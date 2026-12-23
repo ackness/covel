@@ -38,6 +38,7 @@ import {
   describeLogEventsForHost,
   EVENTS_BUDGET,
   fitPackageBlocks,
+  formatActionForContext,
   formatEventLine,
   formatHeldLine,
   formatSpecSummary,
@@ -120,7 +121,7 @@ function buildPackageBody(pkg: PackageInfo, lib: Library): string {
         )
         .map(
           (i) =>
-            `- ${i.ref} [${typeOf(i)}]: ${oneLine(i.name)}${i.type === "thing" && i.byOwner ? " [locked]" : ""}${secretTag(i.secret)}`,
+            `- ${i.ref} [${typeOf(i)}]: ${oneLine(i.name)}${i.type === "thing" && i.byOwner ? " [locked]" : ""}${i.type === "character" && i.acts ? " [acts]" : ""}${secretTag(i.secret)}`,
         ),
       ...callRuntimes.map(
         (r) => `- ${r.ref} [runtime]: ${oneLine(r.description ?? "", 120)}`,
@@ -147,6 +148,7 @@ export function buildHostSystemMessage(
       (t) => t.event !== undefined,
     ),
     hasEffects: hasEffectFields(library),
+    hasMinds: all.some((i) => i.type === "character" && Boolean(i.acts)),
   });
   if (library.packages.length === 0) return rules;
 
@@ -227,11 +229,12 @@ function buildNewlyAddedBlock(
 
 function formatActions(actions: readonly PlayerAction[], lib: Library): string {
   return actions
-    .filter((a) => a.text.trim().length > 0)
-    .map((a) => {
-      if (!a.character) return neutralizeTags(a.text);
+    .map((a) => ({ a, raw: formatActionForContext(a, lib) }))
+    .filter((x) => x.raw.trim().length > 0)
+    .map(({ a, raw }) => {
+      if (!a.character) return neutralizeTags(raw);
       const item = lib.items.get(a.character);
-      return `${item ? `${oneLine(item.name)} (${item.ref})` : a.character}: ${neutralizeTags(a.text)}`;
+      return `${item ? `${oneLine(item.name)} (${item.ref})` : a.character}: ${neutralizeTags(raw)}`;
     })
     .join("\n");
 }
@@ -280,6 +283,9 @@ function formatMaterial(
           i.type === "playbook" && i.summary
             ? `Summary: ${neutralizeTags(i.summary)}`
             : "",
+          i.type === "character" && i.acts
+            ? `Acts: ${neutralizeTags(i.acts)}`
+            : "",
           i.text ? neutralizeTags(i.text) : "",
           Object.keys(i.data).length > 0 ? `Data: ${formatValue(i.data)}` : "",
         ]
@@ -305,6 +311,8 @@ export function buildHostMessages(opts: {
   readonly language: string;
   readonly actions: readonly PlayerAction[];
   readonly opening?: { readonly startItem: Item; readonly playerLine?: string };
+  readonly spokenLines?: string;
+  readonly mindReplies?: string;
 }): {
   readonly messages: readonly ModelMessage[];
   readonly held: readonly {
@@ -335,7 +343,10 @@ export function buildHostMessages(opts: {
   if (opening) {
     pull(`${opening.startItem.text} ${opening.playerLine ?? ""}`, MAX_RELEVANT);
   } else {
-    pull(actions.map((a) => a.text).join(" "), PLAYER_RELEVANT);
+    pull(
+      actions.map((a) => formatActionForContext(a, draft.library)).join(" "),
+      PLAYER_RELEVANT,
+    );
     pull(state.stories.at(-1)?.text ?? "", MAX_RELEVANT);
   }
 
@@ -475,6 +486,8 @@ export function buildHostMessages(opts: {
     opening
       ? `# Opening\n${truncateText(["Begin the story using the opening material above.", opening.playerLine ? neutralizeTags(opening.playerLine) : ""].filter(Boolean).join("\n"), 4_000)}`
       : `# Players' actions\n${truncateText(formatActions(actions, draft.library) || "(no player action)", 4_000)}`,
+    opts.spokenLines,
+    opts.mindReplies,
   ].filter((s): s is string => Boolean(s));
 
   return {

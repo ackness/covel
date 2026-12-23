@@ -8,13 +8,14 @@ import { objSchema } from "../agents/schemas.js";
 import { neutralizeTags } from "../context/index.js";
 import { assembleLibrary } from "../items/index.js";
 import { errorMessage } from "../state/index.js";
-import type {
-  Json,
-  LoadedPackage,
-  Model,
-  ModelMessage,
-  ModelTool,
-  PackageFiles,
+import {
+  MINE,
+  type Json,
+  type LoadedPackage,
+  type Model,
+  type ModelMessage,
+  type ModelTool,
+  type PackageFiles,
 } from "../types.js";
 import { isRecord, parsePositiveInt, toJson } from "../values.js";
 import {
@@ -180,17 +181,21 @@ export async function translateRulesInternal(
     library,
     assembled.originals,
   );
+  const hasOwnActs =
+    info.id !== MINE &&
+    pkg.items.some((i) => i.type === "character" && Boolean(i.acts));
   const groups = [
     {
       kind: "rule" as const,
       queue: toTranslate.filter((s) => s.kind === "rule"),
       buildPrompt: (p: typeof info, inv: string) =>
-        buildTranslateSystemPrompt(p, inv, replaceableRules),
+        buildTranslateSystemPrompt(p, inv, replaceableRules, hasOwnActs),
     },
     {
       kind: "effect" as const,
       queue: toTranslate.filter((s) => s.kind === "effect"),
-      buildPrompt: buildEffectSystemPrompt,
+      buildPrompt: (p: typeof info, inv: string) =>
+        buildEffectSystemPrompt(p, inv, hasOwnActs),
     },
   ];
   const specs: {

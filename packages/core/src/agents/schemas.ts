@@ -238,6 +238,54 @@ export const SETTLE_TOOL: ModelTool = {
   ),
 };
 
+export function buildSettleTool(withSpeech = false): ModelTool {
+  if (!withSpeech) return SETTLE_TOOL;
+  return {
+    name: "settle",
+    description: TOOL_TEXT.settle,
+    input: objSchema(
+      {
+        ...(SETTLE_TOOL.input.properties as Readonly<Record<string, Json>>),
+        speech: {
+          type: "array",
+          description:
+            'Spoken lines from "# Spoken lines" without a fixed recipient: { words: line number, to: public [acts] character or "none" }. Omit unspoken lines.',
+          items: objSchema(
+            { words: { type: "integer", minimum: 1 }, to: STR },
+            ["words", "to"],
+            true,
+          ),
+        },
+      },
+      undefined,
+      true,
+    ),
+  };
+}
+
+export const SPEAK_TOOL: ModelTool = {
+  name: "speak",
+  description: TOOL_TEXT.speak,
+  input: objSchema({ character: STR }, ["character"], true),
+};
+
+export const HEAR_TOOL: ModelTool = {
+  name: "hear",
+  description: TOOL_TEXT.hear,
+  input: objSchema(
+    {
+      character: STR,
+      words: {
+        type: "array",
+        items: { type: "integer", minimum: 1 },
+        minItems: 1,
+      },
+    },
+    ["character", "words"],
+    true,
+  ),
+};
+
 export const VERDICT_TOOL: ModelTool = {
   name: "verdict",
   description:

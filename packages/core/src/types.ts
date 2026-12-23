@@ -170,6 +170,8 @@ export interface CharacterItem extends ItemBase {
   readonly playable: boolean;
   /** Where they are at the start: ref of a place, once the library resolved it. */
   readonly at?: string;
+  /** How this character thinks and speaks when played by their own agent. */
+  readonly acts?: string;
 }
 export interface PlaceItem extends ItemBase {
   readonly type: "place";
@@ -437,7 +439,7 @@ export type TriggerAction = {
   | { readonly kind: "set"; readonly state: string; readonly value: Json }
   | { readonly kind: "add"; readonly state: string; readonly value: number }
   | ({ readonly kind: "give" } & Give)
-  | { readonly kind: "tell"; readonly text: string }
+  | { readonly kind: "tell"; readonly text: string; readonly to?: string }
   /** Makes a secret item of the trigger's own package public for good. */
   | { readonly kind: "reveal"; readonly item: string }
   /** The game reaches an ending. It has one at most, and can go on after it. */
@@ -698,10 +700,18 @@ export interface AppliedChange {
   readonly why: string;
 }
 
+export interface PlayerSpeech {
+  readonly words: string;
+  /** Optional target character ref/name from a UI speech input. */
+  readonly to?: string;
+}
+
 export interface PlayerAction {
   /** Full ref of the acting character. */
   readonly character?: string;
   readonly text: string;
+  /** Spoken lines from a UI speech box; when present (even empty), quotes in `text` are ignored. */
+  readonly speech?: readonly PlayerSpeech[];
 }
 
 export interface StoryPackage {
@@ -790,6 +800,19 @@ export type LogEvent =
       readonly from: string;
       readonly text: string;
       readonly nextTurn?: true;
+    }
+  /** What an `acts` character heard: spoken by `from`, or privately told by a rule when `from` is absent. */
+  | {
+      readonly type: "heard";
+      readonly character: string;
+      readonly text: string;
+      readonly from?: string;
+    }
+  /** What an `acts` character replied in their own voice. */
+  | {
+      readonly type: "said";
+      readonly character: string;
+      readonly text: string;
     }
   | { readonly type: "reveal"; readonly by: Actor; readonly item: string }
   | { readonly type: "end"; readonly by: Actor; readonly text: string }

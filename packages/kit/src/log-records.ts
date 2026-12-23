@@ -64,10 +64,16 @@ export interface StoryAbilityCall {
   readonly output: Json;
 }
 
+export interface StorySaid {
+  readonly character: string;
+  readonly text: string;
+}
+
 export interface StoryRecords {
   readonly turn: number;
   actions: readonly PlayerAction[];
   story?: string;
+  readonly said: StorySaid[];
   readonly changes: StoryChange[];
   readonly gives: StoryGive[];
   readonly moves: StoryMove[];
@@ -93,6 +99,7 @@ export function recordsByStory(
       rec = {
         turn,
         actions: [],
+        said: [],
         changes: [],
         gives: [],
         moves: [],
@@ -159,7 +166,8 @@ export function recordsByStory(
       ev.type === "packages" ||
       ev.type === "plan" ||
       ev.type === "player" ||
-      ev.type === "tell"
+      ev.type === "tell" ||
+      ev.type === "heard"
     ) {
       continue;
     }
@@ -168,6 +176,8 @@ export function recordsByStory(
     if (ev.type === "story") {
       dst.actions = ev.actions;
       dst.story = ev.text;
+    } else if (ev.type === "said") {
+      dst.said.push({ character: ev.character, text: ev.text });
     } else if (ev.type === "change") {
       dst.changes.push({ by: ev.by, change: ev.change });
     } else if (ev.type === "give") {

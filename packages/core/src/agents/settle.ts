@@ -14,6 +14,7 @@ import {
 } from "../triggers/index.js";
 import type { Json, TriggerItem } from "../types.js";
 import { isRecord } from "../values.js";
+import { validateSettleSpeech, type TurnSpeechItem } from "./acts.js";
 
 /** Resolves a full trigger ref or unique bare trigger id among event triggers. */
 export function resolveEventTrigger(
@@ -104,28 +105,45 @@ function earlierFollowUpTurn(
 
 export function handleSettle(
   input: Json,
-  draft: Draft,
+  outerDraft: Draft,
   random: () => number,
-  deniedFollowUps: Set<string> = new Set(),
-): string {
-  if (!isRecord(input)) return "Error: settle input must be an object.";
-  const rawHeld = input.held;
-  const rawEvents = input.events;
+  outerDenied: Set<string> = new Set(),
+  speechOpts?: {
+    readonly strictFirstSettle: boolean;
+    readonly items: readonly TurnSpeechItem[];
+    readonly players: ReadonlySet<string>;
+  },
+): {
+  readonly text: string;
+  readonly ok: boolean;
+  readonly speechAssigned: ReadonlyMap<number, string>;
+} {
+  const fail = (text: string) => ({
+    text,
+    ok: false,
+    speechAssigned: new Map<number, string>(),
+  });
+  if (!isRecord(input)) return fail("Error: settle input must be an object.");
+  const { held: rawHeld, events: rawEvents, speech: rawSpeech } = input;
   if (rawHeld !== undefined && !Array.isArray(rawHeld))
-    return 'Error: "held" must be a list.';
+    return fail('Error: "held" must be a list.');
   if (rawEvents !== undefined && !Array.isArray(rawEvents))
-    return 'Error: "events" must be a list.';
+    return fail('Error: "events" must be a list.');
 
-  const heldList = rawHeld ?? [];
-  const eventsList = rawEvents ?? [];
-  if (heldList.length === 0 && eventsList.length === 0) return "Settled: none.";
+  const strict = speechOpts?.strictFirstSettle === true;
+  const draft = strict ? outerDraft.fork() : outerDraft;
+  const deniedFollowUps = strict ? new Set(outerDenied) : outerDenied;
+  const lines: string[] = [];
+  const errors: string[] = [];
+  const refuse = (line: string) => {
+    errors.push(line);
+    lines.push(line);
+  };
 
   const allEvents = new Map<string, TriggerItem>();
   for (const item of draft.library.triggers.values()) {
     if (isEventTrigger(item)) allEvents.set(item.ref, item);
   }
-
-  const lines: string[] = [];
   const unlockedFromHeld: {
     readonly step: TriggerItem;
     readonly turn: number;
@@ -147,20 +165,20 @@ export function handleSettle(
 
   // Phase 1: held events from earlier turns (and follow-up steps unlocked for that same earlier turn).
   const seenHeld = new Set<string>();
-  for (const entry of heldList) {
+  for (const entry of rawHeld ?? []) {
     if (
       !isRecord(entry) ||
       typeof entry.event !== "string" ||
       typeof entry.happened !== "boolean"
     ) {
-      lines.push(
+      refuse(
         'Refused held entry: needs "event" (string) and "happened" (boolean).',
       );
       continue;
     }
     const resolved = resolveEventTrigger(entry.event, allEvents);
     if (!resolved.ok) {
-      lines.push(`Refused held: ${resolved.reason}.`);
+      refuse(`Refused held: ${resolved.reason}.`);
       continue;
     }
     const trigger = resolved.trigger;
@@ -198,7 +216,7 @@ export function handleSettle(
 
     const picked = resolveOutcomeCase(entry.case, trigger, heldInfo?.outcome);
     if (!picked.ok) {
-      lines.push(`Refused held ${trigger.ref}: ${picked.reason}.`);
+      refuse(`Refused held ${trigger.ref}: ${picked.reason}.`);
       continue;
     }
     if (heldInfo?.outcome !== undefined && picked.index !== heldInfo.outcome) {
@@ -206,7 +224,7 @@ export function handleSettle(
       const heldLabel = heldOutcome?.if
         ? `case ${heldInfo.outcome + 1} ("${oneLine(heldOutcome.if, 80)}")`
         : `case ${heldInfo.outcome + 1}`;
-      lines.push(
+      refuse(
         `Refused held ${trigger.ref}: this held event was recorded for ${heldLabel}; confirm that case, or deny it (happened: false) and report the other case under "events".`,
       );
       continue;
@@ -272,14 +290,14 @@ export function handleSettle(
 
   // Phase 2: new events caused in this turn.
   const seenEvents = new Set<string>();
-  for (const entry of eventsList) {
+  for (const entry of rawEvents ?? []) {
     if (!isRecord(entry) || typeof entry.event !== "string") {
-      lines.push('Refused event entry: needs "event" (string).');
+      refuse('Refused event entry: needs "event" (string).');
       continue;
     }
     const resolved = resolveEventTrigger(entry.event, allEvents);
     if (!resolved.ok) {
-      lines.push(`Refused: ${resolved.reason}.`);
+      refuse(`Refused: ${resolved.reason}.`);
       continue;
     }
     const trigger = resolved.trigger;
@@ -296,7 +314,7 @@ export function handleSettle(
 
     const picked = resolveOutcomeCase(entry.case, trigger);
     if (!picked.ok) {
-      lines.push(`Refused ${trigger.ref}: ${picked.reason}.`);
+      refuse(`Refused ${trigger.ref}: ${picked.reason}.`);
       continue;
     }
     const outcomeBlocked = triggerIneligibleReason(trigger, draft, {
@@ -336,10 +354,40 @@ export function handleSettle(
     }
   }
 
+  let speechAssigned: ReadonlyMap<number, string> = new Map();
+  if (speechOpts && rawSpeech !== undefined && rawSpeech !== null) {
+    if (!Array.isArray(rawSpeech))
+      refuse('Refused speech: "speech" must be a list.');
+    else
+      speechAssigned = validateSettleSpeech(
+        rawSpeech,
+        speechOpts.items,
+        draft.library,
+        speechOpts.players,
+        lines,
+        refuse,
+      );
+  }
+
+  if (strict && errors.length > 0) {
+    // Not what would have been settled: none of it was.
+    return fail(
+      [
+        ...errors,
+        "Nothing was settled. Fix the errors above and call settle again with everything that belongs in it, not only the corrections.",
+      ].join("\n"),
+    );
+  }
+  if (strict) {
+    outerDraft.absorb(draft);
+    for (const ref of deniedFollowUps) outerDenied.add(ref);
+  }
+
   for (const { step, turn, afterSentence } of unlockedFromHeld) {
     if (
-      !deniedFollowUps.has(step.ref) &&
-      triggerIneligibleReason(step, draft, { allowDropped: true }) === undefined
+      !outerDenied.has(step.ref) &&
+      triggerIneligibleReason(step, outerDraft, { allowDropped: true }) ===
+        undefined
     ) {
       const seq = afterSentence
         ? ` (${formatAfterStepClause(afterSentence, `turn ${turn}`)})`
@@ -350,5 +398,12 @@ export function handleSettle(
     }
   }
 
-  return lines.join("\n");
+  return {
+    text:
+      lines.length === 0 && !rawHeld?.length && !rawEvents?.length
+        ? "Settled: none."
+        : lines.join("\n"),
+    ok: true,
+    speechAssigned,
+  };
 }

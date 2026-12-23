@@ -86,6 +86,7 @@ export function presentItemForCode(
       else delete out.always;
       break;
     case "character": {
+      delete out.acts;
       if (item.playable) out.playable = true;
       else delete out.playable;
       const at = placeOf(item.ref, fullLib, state);

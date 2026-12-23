@@ -3481,4 +3481,155 @@ items:
     expect(bufAgree.err).toEqual([]);
     expect(bufAgree.out.join("\n")).toContain("风灯不重。");
   });
+
+  it("announces world acts on new game, passes quotes, prints character replies as a separate paragraph, and hides acts and private tells in covel play", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "acts-world");
+    const savePath = path.join(tmp, "acts.jsonl");
+    mkdirSync(worldDir, { recursive: true });
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      `kind: world
+id: ferry
+name: 夜渡
+language: zh-CN
+start: pier
+items:
+  - { type: place, id: pier, name: 渡口 }
+  - { type: character, id: ning, name: 阿宁, at: pier, text: 船夫。, acts: 守口如瓶PLAY-ACTS-SECRET。 }
+  - type: trigger
+    id: show
+    name: 亮印
+    event: 玩家出示旧印
+    repeat: once
+    do: [{ tell: 你认出旧印PLAY-TOLD-SECRET。, to: ning }]
+`,
+    );
+
+    const rec = (summary: string) => ({
+      toolCalls: [{ name: "record", input: { summary } }],
+    });
+    const hostSteps = [
+      "渡口雾色渐浓。",
+      {
+        toolCalls: [
+          {
+            name: "settle",
+            input: {
+              events: [{ event: "ferry#show" }],
+              held: [],
+              speech: [{ words: 1, to: "ferry#ning" }],
+            },
+          },
+        ],
+      },
+      "阿宁没有多言，解开了缆绳。",
+    ];
+    const host: Model = async (req) => {
+      if (req.tools.length === 0) {
+        return { text: "（压低声音）上船吧。", toolCalls: [] };
+      }
+      const next = hostSteps.shift() ?? "故事。";
+      return scriptedModel([next])(req);
+    };
+
+    const buf = makeBufferIO();
+    const res = await runPlay({
+      dir: worldDir,
+      savePath,
+      say: ["我把印给她看，轻声问「走不走？」", "/log", "/quit"],
+      models: {
+        host,
+        keeper: scriptedModel([rec("开场"), rec("登船")]),
+        judge: silentJudge,
+      },
+      io: buf.io,
+    });
+    expect(res.exitCode).toBe(0);
+    expect(buf.err).toEqual([]);
+    const out = buf.out.join("\n");
+    expect(out).toContain("这个世界里：1 个人物由独立的 agent 扮演");
+    expect(out).toContain(
+      "阿宁：（压低声音）上船吧。\n\n阿宁没有多言，解开了缆绳。",
+    );
+    expect(out).toContain("  阿宁: （压低声音）上船吧。");
+    expect(out).not.toContain("PLAY-ACTS-SECRET");
+    expect(out).not.toContain("PLAY-TOLD-SECRET");
+  });
+
+  it("prompts consent for library/rival and displays Cen Zhou's reply in covel play with --agree", async () => {
+    const tmp = makeTempDir();
+    const savePath = path.join(tmp, "rival.jsonl");
+    const rec = (summary: string) => ({
+      toolCalls: [{ name: "record", input: { summary } }],
+    });
+
+    const bufNoAgree = makeBufferIO();
+    const rNo = await runPlay({
+      dir: libDir("mist-harbor"),
+      withDirs: [libDir("rival")],
+      savePath,
+      say: ["/quit"],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([rec("开场")]),
+        judge: silentJudge,
+      },
+      io: bufNoAgree.io,
+    });
+    expect(rNo.exitCode).toBe(0);
+    const outNo = bufNoAgree.out.join("\n");
+    expect(outNo).toContain("插件「对手」（covel/rival）启用前需要同意：");
+    expect(outNo).toContain("1 个人物由独立的 agent 扮演");
+    expect(outNo).toContain("不含代码。");
+    expect(outNo).toContain("--agree covel/rival");
+    expect(outNo).not.toContain("追查失物，但很怕冤枉无辜");
+
+    const hostSteps = [
+      {
+        toolCalls: [
+          {
+            name: "settle",
+            input: {
+              events: [],
+              held: [],
+              speech: [{ words: 1, to: "covel/rival#zhou" }],
+            },
+          },
+        ],
+      },
+      "岑舟把目光落在你提着的灯上。",
+    ];
+    const host: Model = async (req) => {
+      if (req.tools.length === 0) {
+        return {
+          text: "（翻开账册）灯掉海里了？什么时候的事？",
+          toolCalls: [],
+        };
+      }
+      const next = hostSteps.shift() ?? "故事。";
+      return scriptedModel([next])(req);
+    };
+    const bufAgree = makeBufferIO();
+    const rYes = await runPlay({
+      dir: libDir("mist-harbor"),
+      withDirs: [libDir("rival")],
+      agree: ["covel/rival"],
+      savePath,
+      say: ["我骗他「灯掉海里了」", "/quit"],
+      models: {
+        host,
+        keeper: scriptedModel([rec("问话")]),
+        judge: silentJudge,
+      },
+      io: bufAgree.io,
+    });
+    expect(rYes.exitCode).toBe(0);
+    expect(bufAgree.err).toEqual([]);
+    const outYes = bufAgree.out.join("\n");
+    expect(outYes).toContain(
+      "岑舟：（翻开账册）灯掉海里了？什么时候的事？\n\n岑舟把目光落在你提着的灯上。",
+    );
+    expect(outYes).not.toContain("追查失物，但很怕冤枉无辜");
+  });
 });

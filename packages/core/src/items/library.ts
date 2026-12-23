@@ -401,7 +401,11 @@ function assemble(
       const restored: Item =
         entity.type === "thing"
           ? { ...entity, byOwner: false, source: undefined }
-          : { ...entity, source: undefined };
+          : entity.type === "character"
+            ? (({ acts: _acts, ...rest }) => ({ ...rest, source: undefined }))(
+                entity,
+              )
+            : { ...entity, source: undefined };
       items.set(ref, restored);
     }
   }
@@ -1205,7 +1209,7 @@ function resolveEffects(
         if (!rawEff) continue;
         const effRep = createReporter(problems, itemWho(item));
         const sr = subReport(effRep.report, fieldName);
-        const parsed = readEffectBody(rawEff, pkgKind, sr);
+        const parsed = readEffectBody(rawEff, pkgKind, sr, pkgId);
         if (effRep.failed() || !parsed) continue;
 
         const when = parsed.when

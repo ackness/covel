@@ -19,6 +19,7 @@ import {
   findMatchingEffectGives,
   findMatchingGiveEvents,
   hasEffectFields,
+  heldEventTriggers,
   isEventTrigger,
   isPrevTurnLateFired,
   runConditionTriggers,
@@ -40,6 +41,7 @@ import {
   type PlayerAction,
 } from "../types.js";
 import { isRecord, MAX_THING_COUNT, toJson } from "../values.js";
+import { activePlayerSet, createTurnMinds, hasMind } from "./acts.js";
 import {
   runtimeToModelTool,
   selectInitialRuntimes,
@@ -47,16 +49,23 @@ import {
   type RuntimeRegistry,
 } from "./runtimes.js";
 import { invokeCallRuntime } from "./runtime.js";
-import { abortError, callModel, type CallBudget } from "./budget.js";
+import {
+  abortError,
+  callModel,
+  DEFAULT_LIMITS,
+  type CallBudget,
+} from "./budget.js";
 import { parseChoices } from "./choices.js";
 import { handleLook } from "./look.js";
 import { runAgentLoop } from "./loop.js";
 import {
   applyChangeTool,
   buildGiveTool,
+  buildSettleTool,
+  HEAR_TOOL,
   HOST_TOOLS,
   MOVE_TOOL,
-  SETTLE_TOOL,
+  SPEAK_TOOL,
   withoutId,
 } from "./schemas.js";
 import { handleSettle } from "./settle.js";
@@ -78,6 +87,7 @@ export interface HostTurnOptions {
   readonly signal: AbortSignal;
   readonly codeMs: number;
   readonly settleMs?: number;
+  readonly actsMs?: number;
   readonly opening?: { readonly startItem: Item; readonly playerLine?: string };
 }
 
@@ -301,6 +311,33 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   runHeldNonEventTriggers(draft, random);
   runConditionTriggers(draft, random);
 
+  const players = activePlayerSet(draft.state, opts.actions);
+  const hasMinds = !opts.opening && hasMind(draft.library, players);
+  const minds =
+    hasMinds ||
+    (!opts.opening && opts.actions.some((a) => a.speech !== undefined))
+      ? createTurnMinds({
+          draft,
+          actions: opts.actions,
+          players,
+          model: opts.model,
+          language: opts.language,
+          signal,
+          actsMs: opts.actsMs ?? DEFAULT_LIMITS.actsMs,
+          hasMinds,
+        })
+      : undefined;
+
+  const mustSettleFirst =
+    !opts.opening &&
+    (heldEventTriggers(draft).length > 0 ||
+      eligibleEventTriggers(draft).length > 0 ||
+      Boolean(minds?.needsSpeechSettle()));
+
+  // When nothing needs settling and all speech recipients are fixed, deliver before step 0.
+  const preReplies =
+    !mustSettleFirst && hasMinds && minds ? await minds.deliver() : "";
+
   const {
     messages: initialMessages,
     held,
@@ -312,11 +349,15 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     language: opts.language,
     actions: opts.actions,
     opening: opts.opening,
+    spokenLines: minds?.spokenLines,
+    mindReplies: preReplies || undefined,
   });
 
-  const mustSettleFirst =
-    !opts.opening && (held.length > 0 || events.length > 0);
   let settleDone = !mustSettleFirst;
+  let settleTried = false;
+  let settleSucceeded = !mustSettleFirst;
+  // Whether the host had a chance to say who the spoken lines were for.
+  let speechSettled = false;
   let settleReminded = false;
   const deniedFollowUps = new Set<string>();
   const activeRuntimes = new Set(
@@ -340,6 +381,10 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     const hasPlaces = items.some((i) => i.type === "place");
     // Recompute from `draft.library` so newly created typed items expose `settle` in the same turn.
     const hasEvents = [...draft.library.triggers.values()].some(isEventTrigger);
+    const showSettle = hasEvents || Boolean(minds?.needsSpeechSettle());
+    const settleTool = showSettle
+      ? buildSettleTool(Boolean(hasMinds && minds && minds.items.length > 0))
+      : undefined;
     const giveTool = buildGiveTool(hasEvents || hasEffectFields(draft.library));
     const runtimeTools = [...activeRuntimes]
       .map((ref) => {
@@ -353,7 +398,8 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       ...HOST_TOOLS,
       ...(hasThings ? [giveTool] : []),
       ...(hasPlaces ? [MOVE_TOOL] : []),
-      ...(hasEvents ? [SETTLE_TOOL] : []),
+      ...(settleTool ? [settleTool] : []),
+      ...(hasMinds ? [SPEAK_TOOL, HEAR_TOOL] : []),
       ...runtimeTools,
     ];
   };
@@ -361,6 +407,13 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   const runTool = async (call: ModelToolCall): Promise<string> => {
     const clean = toJson(call.input);
     if (!clean.ok) return `Error: ${clean.reason}`;
+    if (hasMinds && minds && (call.name === "speak" || call.name === "hear")) {
+      if (!settleSucceeded || (!speechSettled && minds.needsSpeechSettle()))
+        return `Error: call settle first before using ${call.name}; list in "speech" which spoken lines were for whom.`;
+      return call.name === "speak"
+        ? minds.handleSpeak(clean.value)
+        : minds.handleHear(clean.value);
+    }
     switch (call.name) {
       case "look":
         return handleLook(clean.value, {
@@ -391,11 +444,43 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
         draft.push({ type: "plan", text: clean.value.text });
         return "Plan updated.";
       case "settle":
-        settleDone = true;
         return withFollowUp(
           draft,
           random,
-          () => handleSettle(clean.value, draft, random, deniedFollowUps),
+          async () => {
+            // An event in here may reveal the first one who can hear them.
+            const couldBeHeard = Boolean(minds?.needsSpeechSettle());
+            const res = handleSettle(
+              clean.value,
+              draft,
+              random,
+              deniedFollowUps,
+              hasMinds && minds
+                ? {
+                    strictFirstSettle: !settleTried && !settleSucceeded,
+                    items: minds.items,
+                    players,
+                  }
+                : undefined,
+            );
+            if (!hasMinds || !minds) {
+              settleDone = true;
+              return res.text;
+            }
+            if (!res.ok) {
+              if (settleTried) settleDone = true;
+              settleTried = true;
+              return res.text;
+            }
+            settleTried = true;
+            settleDone = true;
+            settleSucceeded = true;
+            speechSettled ||=
+              couldBeHeard ||
+              (isRecord(clean.value) && Array.isArray(clean.value.speech));
+            const replyBlock = await minds.deliver(res.speechAssigned);
+            return replyBlock ? `${res.text}\n\n${replyBlock}` : res.text;
+          },
           false,
         );
       default: {
@@ -426,10 +511,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     model: opts.model,
     initialMessages,
     getTools,
-    getToolChoice: (step) =>
-      !settleDone && (step === 0 || settleReminded)
-        ? { tool: "settle" }
-        : "auto",
+    getToolChoice: () => (!settleDone ? { tool: "settle" } : "auto"),
     onSkippedTool: (tool) => {
       if (tool !== "settle") return undefined;
       if (settleReminded) {
@@ -437,7 +519,11 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
         return undefined;
       }
       settleReminded = true;
-      return "Before writing the story, call settle first to confirm any held events and report any events that happened (pass empty lists if none happened).";
+      return held.length === 0 &&
+        events.length === 0 &&
+        minds?.needsSpeechSettle()
+        ? 'Before writing the story, call settle first to list in "speech" which numbered lines under "# Spoken lines" were actually spoken aloud (pass an empty list if none were spoken aloud).'
+        : "Before writing the story, call settle first to confirm any held events and report any events that happened (pass empty lists if none happened).";
     },
     maxSteps: HOST_MAX_STEPS,
     budget,

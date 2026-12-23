@@ -99,19 +99,19 @@ Every item can have:
 
 ## Types the kernel knows
 
-| Type        | Purpose                                                                                                                                                     |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `note`      | Setting, places, factions, advice for the host. `always: true` keeps it in front of the host every turn; keep those short                                   |
-| `character` | A person. `playable: true` offers the character to players, `at: pier` says where they are at the start. Any other fields you like are for the host to read |
-| `place`     | Somewhere people and things can be. Any other fields you like are for the host to read                                                                      |
-| `thing`     | Something that can be had, given and used up                                                                                                                |
-| `state`     | Something that changes during play                                                                                                                          |
-| `playbook`  | How to run a kind of scene. The host sees `summary` and reads `text` when it fits                                                                           |
-| `trigger`   | Something that must happen, when a condition is met or an event took place                                                                                  |
-| `rule`      | What happens, in plain sentences. They become triggers once you have confirmed them                                                                         |
-| `type`      | Defines a new type for others to fill in                                                                                                                    |
-| `view`      | A panel for the player that lists the items of a type, with a button if you like                                                                            |
-| `runtime`   | A plugin function wired to a named export in `code/index.js` (`call`, `player`, `after`, or `check`)                                                        |
+| Type        | Purpose                                                                                                                                                                                                            |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `note`      | Setting, places, factions, advice for the host. `always: true` keeps it in front of the host every turn; keep those short                                                                                          |
+| `character` | A person. `playable: true` offers the character to players, `at: pier` says where they are at the start, `acts` lets them think and speak as an isolated agent. Any other fields you like are for the host to read |
+| `place`     | Somewhere people and things can be. Any other fields you like are for the host to read                                                                                                                             |
+| `thing`     | Something that can be had, given and used up                                                                                                                                                                       |
+| `state`     | Something that changes during play                                                                                                                                                                                 |
+| `playbook`  | How to run a kind of scene. The host sees `summary` and reads `text` when it fits                                                                                                                                  |
+| `trigger`   | Something that must happen, when a condition is met or an event took place                                                                                                                                         |
+| `rule`      | What happens, in plain sentences. They become triggers once you have confirmed them                                                                                                                                |
+| `type`      | Defines a new type for others to fill in                                                                                                                                                                           |
+| `view`      | A panel for the player that lists the items of a type, with a button if you like                                                                                                                                   |
+| `runtime`   | A plugin function wired to a named export in `code/index.js` (`call`, `player`, `after`, or `check`)                                                                                                               |
 
 **A type nobody defines is fine.** The item is material the host can find and
 read. When a package that defines the type is active, matching items are checked
@@ -260,6 +260,7 @@ and nobody has to repeat them:
 | `set: { harbor-open: false }`, `add: { lamp-oil: -5 }` | changes states                                                                                                              |
 | `give: { thing: key, from: mara, to: player }`         | hands over `count` of a thing, 1 when left out. Always write both ends: `to: none` uses it up, `from: none` makes a new one |
 | `tell: 灯灭了。`                                       | the host brings this into the story; at most 1,000 characters                                                               |
+| `{ tell: 你决定留下来。, to: xiao-man }`               | privately tells one of this package's `acts` characters; does not become narration for the host                             |
 | `reveal: clock-truth`                                  | a secret item of this package is no longer secret; the player can read it from then on                                      |
 | `end: 渡轮靠岸，你平安到达。`                          | an ending; a game has one at most and can go on after it                                                                    |
 
@@ -454,6 +455,52 @@ for `run`, displaying the panel never dry-runs the function and only checks that
 the last turn is settled. How a panel looks is up to the app, and a view holds
 no script.
 
+### Characters who think for themselves (`acts`)
+
+Give a `character` an `acts` paragraph to have an isolated agent play that person:
+
+```yaml
+type: character
+id: zhou
+name: 岑舟
+text: 巡检，正在追查失物，怕冤枉人。
+acts: 听完新消息，自己决定追问、核查还是放行。只说你当面会说的话。
+```
+
+**Who sees what.**
+
+- **The character's agent** sees only its own `name`, `text`, and `acts`; what rules
+  privately told it (`tell … to`); the player's spoken words it heard or overheard
+  (with speaker and turn number); and its own previous replies. It has no tools and
+  sees no states, things, stories, summaries, secrets, or other characters.
+- **`acts` and private `tell … to` content** go only to that character and the host —
+  never to `GameView`, `covel play` output, pre-enable consent text, the keeper, the
+  judge, or plugin functions and agents (`heard` and `said` are not delivered to `after`).
+- **Spoken lines and replies:** an app can pass `PlayerAction.speech` (`{ words, to? }[]`);
+  when omitted (including in `covel play`), the kernel extracts outermost quoted spans
+  (`「」`, `“”`, `"…"`) and lets the host decide during `settle` which lines were actually
+  spoken aloud and to whom (so thoughts in quotes stay private). Characters run after the
+  first valid `settle` (or immediately before the host when nothing needs settling and all
+  recipients are fixed), concurrently, at most once per character and 4 character calls per
+  turn (`actsMs`, default 60 s). A character revealed during the turn hears the words as
+  soon as the host settles whom they were for. Their replies are dialogue only — never instructions or
+  state writes — and appear as their own paragraph in `covel play`. Characters who are
+  still secret, player-controlled characters, and characters created during play (`session` or `mine`)
+  cannot run with `acts`.
+
+**When to write `acts`.** Write `acts` only for characters whose decisions genuinely
+depend on _not_ knowing what the player hid — an investigator, rival, witness, or
+someone the player can lie to. Leave ordinary characters without `acts` so the host plays
+them directly at no extra model cost.
+
+**When to write a rule with `tell … to`.** Because an `acts` character never sees states,
+things, or stories, write a `rule` (or `trigger`) with `{ tell: ..., to: <character> }`
+whenever a state change, handover, or off-screen event should privately inform that
+character (for example: once trust is high enough, they decide to stay). `to` can only
+target an `acts` character of the same package (never `mine`), fires atomically with the
+rule's other actions, and is already known in the same turn when settled before the
+character replies.
+
 ## Naming other items
 
 Inside a package use the bare `id`; it only ever means an item of the same
@@ -566,6 +613,16 @@ that `needs` it stay inactive while the world plays on.
   plugins check transfers or write the same public state or thing, the manifest
   adds a reminder note that stays out of the key, so adding or removing another
   plugin does not invalidate prior consent.
+- A plugin with `acts` characters also asks before activating (one entry per
+  package stating how many characters run as independent agents — only "some" when
+  one of them is secret — up to 4 extra
+  model calls per turn, and possibly one extra settle call; keyed by those
+  character refs so editing `acts` prose does not ask again). World-owned
+  `acts` characters need no consent and are noted once when a new game opens.
+  Private `tell … to` actions appear in consent text only as "privately tells
+  X something" (with secret targets redacted, and any world rule containing one
+  hiding its original sentence when replaced), while their full text and target
+  enter the consent key so edits still re-ask.
 - Adding or agreeing to an extension mid-game takes effect from the next story:
   new characters, places, things, rules and panels appear in `view()` once that
   story records them in the log.
@@ -573,8 +630,9 @@ that `needs` it stay inactive while the world plays on.
 **What stays after uninstall.** Characters, places and things an extension
 brought into a game remain in that game after the package is removed, with
 their first-seen starting place and opening stock fixed (so reinstalling an
-edited package does not shift counts) and their locks removed while secrets
-stay secret. If a reinstalled package reuses an existing `brought` ID with a
+edited package does not shift counts), their locks removed, and any `acts`
+dropped (the host plays them instead; prior `heard`/`said` stay in the log if
+the package is reinstalled) while secrets stay secret. If a reinstalled package reuses an existing `brought` ID with a
 different item type, the original entity stays in the game and the conflicting
 item is skipped with a notice. States, triggers and panels stop running when
 the package is gone, but recorded values stay in the log and pick up where they

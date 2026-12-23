@@ -1,5 +1,5 @@
 /** Safe wrapping of untrusted text, budget truncation, and shared formatters. */
-import { findEffectEntrypoints } from "../items/index.js";
+import { findEffectEntrypoints, restrictLibrary } from "../items/index.js";
 import type { SearchDoc } from "../search.js";
 import {
   cmpRef,
@@ -22,6 +22,7 @@ import {
   type Json,
   type Library,
   type LogEvent,
+  type PlayerAction,
   type StateItem,
   type ThingItem,
   type TriggerItem,
@@ -45,6 +46,26 @@ export function oneLine(text: string, max = 100): string {
   const raw = text.replace(/\s+/g, " ").trim();
   const cut = raw.length <= max ? raw : `${raw.slice(0, max - 3).trimEnd()}...`;
   return neutralizeTags(cut);
+}
+
+/** Unified action text including optional UI speech lines without disclosing secret targets. */
+export function formatActionForContext(
+  action: PlayerAction,
+  library: Library,
+): string {
+  if (!action.speech?.length) return action.text;
+  const pub = restrictLibrary(library, (i) => !i.secret);
+  const spoken = action.speech
+    .map((s) => {
+      if (!s.to) return `"${s.words}"`;
+      const res = pub.resolve(s.to, undefined, ["character"]);
+      const item = res.ok ? pub.items.get(res.ref) : undefined;
+      const to = item ? oneLine(item.name) : s.to;
+      return `(to ${to}) "${s.words}"`;
+    })
+    .join(" ");
+  const text = action.text.trim();
+  return text ? `${text} ${spoken}` : spoken;
 }
 
 export interface PackageBlockOpts {
@@ -326,6 +347,13 @@ export function describeLogEventsForHost(
   for (const ev of events) {
     if (ev.type === "tell") {
       mustHappen.push(`- ${neutralizeTags(ev.text)}`);
+    } else if (ev.type === "heard" && ev.from === undefined) {
+      const ch = library.items.get(ev.character);
+      if (ch?.type === "character" && ch.acts) {
+        effects.push(
+          `- Privately told ${oneLine(ch.name)} (${ch.ref})${ch.secret ? " [secret]" : ""}: ${formatValue(ev.text)}`,
+        );
+      }
     } else if (ev.type === "reveal") {
       const item = library.items.get(ev.item);
       if (item) {

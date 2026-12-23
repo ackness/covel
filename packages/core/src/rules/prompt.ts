@@ -91,6 +91,7 @@ export function buildTriggerInventory(
           const at = (c.at ? visibleHolderRef(c.at) : undefined) ?? "unknown";
           const tags = [
             c.playable ? "[playable]" : "",
+            c.acts && c.package === pkgId ? "[acts]" : "",
             secretNote(c).trim(),
           ].filter(Boolean);
           return `- ${nameOf(c)} (${oneLine(c.name)}) [character] | at: ${at}${tags.length ? ` ${tags.join(" ")}` : ""}`;
@@ -238,6 +239,10 @@ export function buildReplaceableWorldRules(
     );
     const hiddenLabel = secretLabel(lang);
 
+    const hasPrivateTell = (t: TriggerItem) =>
+      t.outcomes.some((o) =>
+        o.do.some((a) => a.kind === "tell" && a.to !== undefined),
+      );
     for (const tr of candidates) {
       const safeName = mentionsAnySecret(tr.name, worldAllItems)
         ? hiddenLabel
@@ -246,6 +251,8 @@ export function buildReplaceableWorldRules(
       const canUseSentence =
         rule !== undefined &&
         !rule.secret &&
+        !hasPrivateTell(tr) &&
+        !rule.items.some((i) => i.type === "trigger" && hasPrivateTell(i)) &&
         !mentionsAnySecret(rule.sentence, worldAllItems);
       if (canUseSentence) {
         lines.push(
@@ -293,12 +300,17 @@ const WHEN_FORMAT = [
   "    - Combinators: `all: [...]`, `any: [...]`, `not: { ... }`.",
 ].join("\n");
 
-const doActionsFormat = (forRule: boolean) =>
+const doActionsFormat = (forRule: boolean, hasOwnActs = false) =>
   [
     '    - `{ "set": { "<state>": <value> } }` (replaces the whole value; a list cannot be added to, so answer `missing` when a sentence needs that)',
     '    - `{ "add": { "<state>": <number> } }`',
     '    - `{ "give": { "thing": "<thing>", "from": "<holder|none>", "to": "<holder|none>", "count": 1 } }` (both `from` and `to` required; never both `"none"`)',
     '    - `{ "tell": "<text>" }`',
+    ...(hasOwnActs
+      ? [
+          '    - `{ "tell": "<text>", "to": "<own-acts-character>" }` (privately tells one of this package\'s `[acts]` characters something only they know; never use `to` for characters without `[acts]` or from another package)',
+        ]
+      : []),
     forRule
       ? '    - `{ "reveal": "<own-secret-item>" }` (never target your own counter state)'
       : '    - `{ "reveal": "<own-secret-item>" }`',
@@ -309,6 +321,7 @@ export function buildTranslateSystemPrompt(
   info: PackageInfo,
   inventory: string,
   replaceableRules = "",
+  hasOwnActs = false,
 ): string {
   const langNote = info.language
     ? `Package language is "${info.language}". Write event, if, forbid, tell, end, counter state name, and missing explanations in the author's language.`
@@ -323,8 +336,15 @@ export function buildTranslateSystemPrompt(
   const replacesExample = hasReplaces
     ? `\n8. Replacing a world rule (omit unchanged \`event\`/\`when\`/\`repeat\` to inherit them; include BOTH sides of an exchange in \`give\`):\n   \`{ "rule": 8, "items": [{ "type": "trigger", "id": "alt-exchange", "name": "Return lantern for coins", "replaces": "mist-harbor#exchange", "do": [{ "give": { "thing": "mist-harbor#lamp", "from": "player", "to": "mist-harbor#mara" } }, { "give": { "thing": "mist-harbor#coin", "from": "mist-harbor#mara", "to": "player", "count": 2 } }] }] }\``
     : "";
+  const actsExampleNum = hasReplaces ? 9 : 8;
+  const actsExample = hasOwnActs
+    ? `\n${actsExampleNum}. Private tell to an \`[acts]\` character of this package:\n   \`{ "rule": ${actsExampleNum}, "items": [{ "type": "trigger", "id": "xiao-man-stays", "name": "Xiao Man thinks it over", "when": { "trust[mara]": { "min": 3 } }, "repeat": "once", "do": [{ "tell": "You decide to stay and keep Old Ge company.", "to": "xiao-man" }] }] }\``
+    : "";
   const replacesRule = hasReplaces
     ? '\n- **Replacing a world rule:** when a sentence changes or overrides a rule listed under "## Replaceable world rules", emit a trigger with `replaces: "<world>#<id>"` and omit unchanged `event`/`when`/`repeat`/`chance`. Never target a rule not listed there.'
+    : "";
+  const actsRule = hasOwnActs
+    ? '\n- **Private character tell (`tell` + `to`):** when a sentence states what an `[acts]` character of this package learns, realizes, or decides privately, use `{ "tell": "<text in second person to that character>", "to": "<id>" }`. Only characters of this package marked `[acts]` may appear in `to`; for characters without `[acts]`, use plain `{ "tell": "<text>" }` for the host instead.'
     : "";
 
   return `You translate plain-language author rules for package "${info.id}" (${info.kind}) into Covel trigger definitions.
@@ -352,7 +372,7 @@ ${WHEN_FORMAT}
   - \`chance\`: number strictly between 0 and 1 (e.g. \`0.3\` for 30%). Omit when always happens.
 - **What it does** (EXACTLY ONE of \`do\`, \`cases\`, or \`forbid\`):
   - \`do\`: non-empty list of actions:
-${doActionsFormat(true)}
+${doActionsFormat(true, hasOwnActs)}
   - \`cases\` (requires \`event\`, 2-6 entries): \`[{ "if": "<short label>", "do": [...] }, ...]\`.
   - \`forbid\` (requires \`when\`; NO \`event\`, \`repeat\`, \`chance\`, \`do\`, or \`cases\`): \`"<what must not happen>"\`.
 
@@ -371,7 +391,7 @@ ${doActionsFormat(true)}
 6. Counting N times (counter state with initial \`value: 0\` + increment trigger + threshold trigger):
    \`{ "rule": 6, "items": [{ "type": "state", "id": "lie-count", "name": "Times lied to Mara", "value": 0, "min": 0 }, { "type": "trigger", "id": "count-lie", "name": "Count lies to Mara", "event": "Player lies to Mara", "do": [{ "add": { "lie-count": 1 } }] }, { "type": "trigger", "id": "third-lie", "name": "Mara loses trust", "when": { "lie-count": { "min": 3 } }, "repeat": "once", "do": [{ "tell": "Mara sees through your lies and stops trusting you." }] }] }\`
 7. Missing item or unsupported rule:
-   \`{ "rule": 7, "missing": "There is no thing named \\"ferry ticket\\"." }\`${replacesExample}
+   \`{ "rule": 7, "missing": "There is no thing named \\"ferry ticket\\"." }\`${replacesExample}${actsExample}
 
 # Rules
 
@@ -386,16 +406,20 @@ ${doActionsFormat(true)}
 - **Secrets and \`reveal\`:** Do NOT write \`secret: true\` on triggers or counter states—a \`[secret]\` rule makes its triggers secret automatically when loaded. Giving a secret \`thing\` to \`player\` via \`give\` automatically makes that \`thing\` public, so do NOT add a redundant \`reveal\` for that \`thing\` (only use \`reveal\` for separate secret items such as a secret \`note\` explaining what it proves).
 - **\`[only triggers change it]\`:** such a state keeps its initial value until a trigger uses \`set\` or \`add\`. When a sentence tells how it comes about ("when the player reads the letter"), write that as an \`event\` and \`set\` the state in \`do\`. Wait for it in \`when\` only where another sentence or trigger sets it.
 - **Counting N times:** produce three items: a counter \`state\` starting at \`value: 0\` (\`min: 0\`) with a human-readable \`name\`, a trigger that adds \`1\` each time, and a trigger with \`when: { "<counter>": { "min": N } }\` that executes the outcome.
-- **"Cannot do X" / "not allowed to do X":** write \`when\` + \`forbid\`.${replacesRule}`;
+- **"Cannot do X" / "not allowed to do X":** write \`when\` + \`forbid\`.${replacesRule}${actsRule}`;
 }
 
 export function buildEffectSystemPrompt(
   info: PackageInfo,
   inventory: string,
+  hasOwnActs = false,
 ): string {
   const langNote = info.language
     ? `Package language is "${info.language}". Write tell, end, and missing explanations in the author's language.`
     : "Write tell, end, and missing explanations in the same language as each effect sentence.";
+  const actsRule = hasOwnActs
+    ? '\n- **Private character tell (`tell` + `to`):** only use `{ "tell": "...", "to": "<id>" }` for this package\'s `[acts]` characters; for all others use plain `{ "tell": "..." }`.'
+    : "";
 
   return `You translate plain-language effect sentences written inside items of package "${info.id}" (${info.kind}) into Covel effect definitions.
 ${langNote}
@@ -418,7 +442,7 @@ ${WHEN_FORMAT}
   - \`repeat: "many"\`: ONLY when the sentence explicitly says it can be repeated (e.g. "can buy multiple times", "repeatable").
 - **What it does** (REQUIRED):
   - \`do\`: non-empty list of actions:
-${doActionsFormat(false)}
+${doActionsFormat(false, hasOwnActs)}
 
 Do NOT write \`event\`, \`chance\`, \`cases\`, \`forbid\`, \`type\`, \`id\`, \`name\`, or \`items\`.
 
@@ -440,5 +464,5 @@ Do NOT write \`event\`, \`chance\`, \`cases\`, \`forbid\`, \`type\`, \`id\`, \`n
 - **Place and presence conditions go in \`when\`:** write "at the pier" or "in person" (at the same place) using \`at\` (and required items or states using \`has\` or state comparisons) in \`when\`.
 - **No \`event\`, \`chance\`, \`cases\`, or \`forbid\`.** Use the item name, description, and event sentences given in the user message as background to resolve pronouns (like "give it to her") to the right names from "# Available names".
 - **Secrets and \`reveal\`:** Giving a secret \`thing\` to \`player\` via \`give\` automatically makes that \`thing\` public—do NOT add a redundant \`reveal\` for it. Completing all steps/events of a secret item (such as a secret quest) also reveals that item automatically—do NOT add a redundant \`reveal\` for the item itself (only use \`reveal\` for separate secret items such as a secret \`note\`).
-- **\`[only triggers change it]\`:** such a state keeps its initial value until a trigger or effect uses \`set\` or \`add\`. Only wait for it in \`when\` if another trigger or effect sets it.`;
+- **\`[only triggers change it]\`:** such a state keeps its initial value until a trigger or effect uses \`set\` or \`add\`. Only wait for it in \`when\` if another trigger or effect sets it.${actsRule}`;
 }

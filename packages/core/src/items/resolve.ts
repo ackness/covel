@@ -215,7 +215,9 @@ export function restrictLibrary(
     // The source lists every written field, for reports to the author only.
     const plain = { ...item, about: known(item.about), source: undefined };
     if (plain.type === "character") {
-      items.set(item.ref, { ...plain, at: known(plain.at) });
+      // `acts` is private to the host and the character's own agent.
+      const { acts: _acts, ...rest } = plain;
+      items.set(item.ref, { ...rest, at: known(plain.at) });
     } else if (plain.type === "thing") {
       const stock = Object.fromEntries(
         Object.entries(plain.stock).filter(

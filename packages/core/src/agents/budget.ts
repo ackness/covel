@@ -13,10 +13,14 @@ export interface Limits {
   readonly settleCalls: number;
   readonly settleMs: number;
   readonly codeMs: number;
+  /** Time limit for each character (`acts`) agent call; capped by remaining `hostMs`. */
+  readonly actsMs: number;
 }
 
 /** Maximum model calls per single run of a plugin agent runtime. */
 export const AGENT_MAX_STEPS = 6;
+/** Maximum character (`acts`) agent calls per turn, including failed/timed-out calls. */
+export const ACTS_MAX_CALLS_PER_TURN = 4;
 
 export const DEFAULT_LIMITS: Limits = {
   hostCalls: 30,
@@ -24,6 +28,7 @@ export const DEFAULT_LIMITS: Limits = {
   settleCalls: 12,
   settleMs: 2 * 60_000,
   codeMs: 20_000,
+  actsMs: 60_000,
 };
 
 /** The longest delay a timer accepts; a longer one would fire at once. */

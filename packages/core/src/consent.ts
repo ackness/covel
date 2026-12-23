@@ -15,7 +15,9 @@ import {
 import { parseRef } from "./refs.js";
 import {
   buildOverlapNotes,
+  canonicalActsPayload,
   canonicalRuntimePayload,
+  describeActsCharacters,
   describeRuntime,
   runtimeNeedsConsent,
 } from "./runtime-consent.js";
@@ -41,6 +43,7 @@ import { cmpRef } from "./state/index.js";
 import { eachTriggerRef, effectOf } from "./triggers/index.js";
 import {
   MINE,
+  type CharacterItem,
   type Condition,
   type Effect,
   type Item,
@@ -218,7 +221,9 @@ function canonicalAction(action: TriggerAction): Json {
         count: action.count,
       };
     case "tell":
-      return { kind: "tell", text: action.text };
+      return action.to !== undefined
+        ? { kind: "tell", text: action.text, to: action.to }
+        : { kind: "tell", text: action.text };
     case "reveal":
       return { kind: "reveal", item: action.item };
     case "end":
@@ -783,6 +788,20 @@ function collectConsentForPackage(
         hostCalls: scope.hostCalls,
       }),
       key: sha256Key(canonicalRuntimePayload(rt, assembled.library, sha256Key)),
+    });
+  }
+
+  // 6. Independent character agents (`acts`): one entry per plugin package.
+  const actsChars = allItems
+    .filter(
+      (i): i is CharacterItem =>
+        i.type === "character" && i.package === pkgId && Boolean(i.acts),
+    )
+    .sort((a, b) => cmpRef(a.ref, b.ref));
+  if (actsChars.length > 0) {
+    items.push({
+      text: describeActsCharacters(actsChars, scope.lang),
+      key: sha256Key(canonicalActsPayload(actsChars.map((c) => c.ref))),
     });
   }
 

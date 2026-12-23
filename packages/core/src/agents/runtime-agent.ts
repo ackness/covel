@@ -5,6 +5,7 @@
  */
 import {
   fitStoryBlock,
+  formatActionForContext,
   formatValue,
   neutralizeTags,
   oneLine,
@@ -124,10 +125,11 @@ function formatStorySection(
   library: Library,
 ): string {
   const actions = story.actions
-    .filter((a) => a.text.trim().length > 0)
-    .map((a) => {
+    .map((a) => ({ a, raw: formatActionForContext(a, library).trim() }))
+    .filter((x) => x.raw.length > 0)
+    .map(({ a, raw }) => {
       const ch = a.character ? library.items.get(a.character) : undefined;
-      const text = neutralizeTags(a.text.trim());
+      const text = neutralizeTags(raw);
       return ch && sees(ch)
         ? `- ${oneLine(ch.name)} (${ch.ref}): ${text}`
         : `- ${text}`;

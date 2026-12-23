@@ -114,7 +114,12 @@ export function buildView(
     panels: buildPanels(panelFull, panelPub, state),
     stories: state.stories.map((s) => ({
       turn: s.turn,
-      actions: s.actions.map((a) => ({ ...a })),
+      actions: s.actions.map((a) => ({
+        ...a,
+        ...(a.speech !== undefined
+          ? { speech: a.speech.map((sp) => ({ ...sp })) }
+          : {}),
+      })),
       text: s.text,
       choices: [...s.choices],
     })),

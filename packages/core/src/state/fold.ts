@@ -102,6 +102,13 @@ export interface FiredStep {
   readonly step: string;
   readonly storyTurn: number;
 }
+/** One private entry in an `acts` character's memory, in chronological log order. */
+export interface CharacterMemoryEntry {
+  readonly kind: "told" | "heard" | "said";
+  readonly turn: number;
+  readonly text: string;
+  readonly from?: string;
+}
 
 /** Active package configuration at a point in the log, with cumulative brought entities. */
 export interface PackagesSnapshot {
@@ -168,6 +175,11 @@ export interface GameState {
   readonly firedSteps: readonly FiredStep[];
   /** Step trigger refs already delivered to each `at: after` runtime. */
   readonly deliveredSteps: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Per-character private log of rule tells, heard player speech, and own replies. */
+  readonly characterMemory: ReadonlyMap<
+    string,
+    readonly CharacterMemoryEntry[]
+  >;
 }
 
 export const EMPTY_STATE: GameState = {
@@ -204,6 +216,7 @@ export const EMPTY_STATE: GameState = {
   recentRuntimes: [],
   firedSteps: [],
   deliveredSteps: new Map(),
+  characterMemory: new Map(),
 };
 
 /** Code-point comparison so ref/trigger ordering never varies across locales. */
@@ -679,6 +692,22 @@ export function apply(
         ...base,
         pendingForHost: [...state.pendingForHost, event],
       };
+    case "heard":
+    case "said": {
+      const entry: CharacterMemoryEntry =
+        event.type === "said"
+          ? { kind: "said", turn, text: event.text }
+          : event.from !== undefined
+            ? { kind: "heard", turn, from: event.from, text: event.text }
+            : { kind: "told", turn, text: event.text };
+      return {
+        ...base,
+        characterMemory: pushMap(state.characterMemory, event.character, entry),
+        ...(entry.kind === "told"
+          ? { pendingForHost: [...state.pendingForHost, event] }
+          : {}),
+      };
+    }
     case "reveal": {
       const revealed = state.revealed.includes(event.item)
         ? state.revealed

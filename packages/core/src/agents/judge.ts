@@ -4,6 +4,7 @@
  * (`decide`), then executes the unified verdicts through the shared trigger engine.
  */
 import {
+  formatActionForContext,
   formatAfterStepClause,
   neutralizeTags,
   oneLine,
@@ -121,9 +122,9 @@ function formatPlayerWords(
   library: Library,
 ): string {
   const lines = actions
-    .filter((a) => a.text.trim().length > 0)
-    .map((a) => {
-      const text = a.text.trim();
+    .map((a) => ({ a, text: formatActionForContext(a, library).trim() }))
+    .filter((x) => x.text.length > 0)
+    .map(({ a, text }) => {
       if (!a.character) return text;
       const ch = library.items.get(a.character);
       return ch ? `${ch.name}: ${text}` : text;

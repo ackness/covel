@@ -9,6 +9,7 @@ import { createInterface } from "node:readline/promises";
 import {
   checkWorldPlayability,
   cleanSingleLine,
+  describeActsCharacters,
   extraPackageRejection,
   foldLog,
   libraryInPlay,
@@ -22,6 +23,7 @@ import {
   type Addition,
   type AgreeResult,
   type AppliedChange,
+  type CharacterItem,
   type DecisionModel,
   type Game,
   type GameState,
@@ -258,6 +260,16 @@ export async function runPlay(
       agreedFlagSet,
     };
     if (initial.stories.length === 0) {
+      const worldActs = [...game.library.items.values()].filter(
+        (i): i is CharacterItem =>
+          i.type === "character" && i.package === worldId && Boolean(i.acts),
+      );
+      if (worldActs.length > 0) {
+        const cost = describeActsCharacters(worldActs, uiLang);
+        io.write(
+          uiLang === "zh" ? `这个世界里：${cost}` : `This world: ${cost}`,
+        );
+      }
       await showTurn(await game.start(), game, store, gameId, ui, io);
     } else {
       io.write(`Resumed at turn ${initial.turn}.`);
@@ -775,15 +787,29 @@ async function showTurn(
   ui: PlayUI,
   io: PlayIO,
 ): Promise<void> {
+  const read = async () => {
+    const { entries } = await store.read(gameId);
+    const state = foldLog(entries);
+    const full = libraryInPlay(game.library, state);
+    return { entries, state, full, rec: recordsByStory(entries).get(res.turn) };
+  };
+  const pre = await read();
+  let hadReply = false;
+  for (const s of pre.rec?.said ?? []) {
+    const ch = pre.full.items.get(s.character);
+    if (!ch || ch.secret) continue;
+    io.write(
+      ui.consent.lang === "zh"
+        ? `${ch.name}：${s.text}`
+        : `${ch.name}: ${s.text}`,
+    );
+    hadReply = true;
+  }
+  if (hadReply) io.write("");
   showStoryAndChoices(res.story, res.choices, io);
   const settled = await res.settled;
-  const { entries } = await store.read(gameId);
-  const state = foldLog(entries);
-  const full = libraryInPlay(game.library, state);
-  const rec = recordsByStory(entries).get(res.turn);
-  if (rec) {
-    showPublicRecords(rec, full, state, io);
-  }
+  const { entries, state, full, rec } = await read();
+  if (rec) showPublicRecords(rec, full, state, io);
   showNewNotices(game, ui, io);
   showNewWithout(entries, ui, io);
   if (!settled.ok) io.error(`Warning: turn ${res.turn} settled with errors.`);
@@ -1399,12 +1425,21 @@ async function showLog(
   const full = libraryInPlay(library, state);
   for (const rec of recordsByStory(entries).values()) {
     const action = rec.actions
-      .map((a) => a.text)
+      .map((a) =>
+        [a.text.trim(), ...(a.speech ?? []).map((s) => `"${s.words}"`)]
+          .filter(Boolean)
+          .join(" "),
+      )
       .filter(Boolean)
       .join(" / ");
     io.write(
       action ? `Turn ${rec.turn}: ${action}` : `Turn ${rec.turn}: (opening)`,
     );
+    for (const s of rec.said) {
+      const ch = full.items.get(s.character);
+      if (!ch || ch.secret) continue;
+      io.write(`  ${ch.name}: ${s.text}`);
+    }
     if (rec.summary) {
       io.write(`  summary: ${rec.summary}`);
     } else if (rec.story) {

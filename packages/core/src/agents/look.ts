@@ -37,6 +37,7 @@ import {
 } from "../types.js";
 import { isRecord } from "../values.js";
 import { isRunnableRuntime, type RuntimeRegistry } from "./runtimes.js";
+import { formatLookMemory } from "./acts.js";
 
 const LOOK_LIMIT = 8;
 const LOOK_BUDGET = 6_000;
@@ -66,6 +67,8 @@ function itemBody(
   ];
   if (item.type === "playbook" && item.summary)
     parts.push(`Summary: ${neutralizeTags(item.summary)}`);
+  if (item.type === "character" && item.acts)
+    parts.push(`Acts: ${neutralizeTags(item.acts)}`);
   if (item.type === "state") {
     parts.push(
       `Spec: ${formatSpecSummary(item.spec)}${item.each ? ` | each ${item.each}` : ""}${item.byOwner ? " | locked" : ""}`,
@@ -212,6 +215,8 @@ function readRef(ref: string, ctx: LookContext): string {
               .join("\n"),
         });
       }
+      const memory = item.acts && formatLookMemory(item.ref, draft);
+      if (memory) parts.push({ kind: "text", text: memory });
     } else if (item.type === "place") {
       const primary = draft.state.players[0];
       const people: string[] = [];

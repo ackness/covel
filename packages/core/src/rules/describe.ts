@@ -353,6 +353,8 @@ function ruleReferencesSecretItem(
         );
       case "reveal":
         return true;
+      case "tell":
+        return action.to !== undefined;
       default:
         return false;
     }
@@ -1389,10 +1391,29 @@ function formatAction(
         action.value >= 0 ? `+${action.value}` : String(action.value);
       return `${st} ${delta}`;
     }
-    case "tell":
+    case "tell": {
+      if (action.to !== undefined) {
+        const target = lookup.resolveItem(action.to);
+        const targetPkg = target?.package ?? parseRef(action.to)?.package;
+        const who = lookup.labelRef(action.to);
+        // Hide private tell text in player consent and when another package views a replaced rule.
+        if (
+          ctx.redactSecrets === true ||
+          redactText ||
+          (targetPkg !== undefined && targetPkg !== ctx.packageId)
+        ) {
+          return zh
+            ? `会私下告诉${who}一件事`
+            : `privately tells ${who} something`;
+        }
+        return zh
+          ? `私下告诉${who}：${safeText(action.text)}`
+          : `Tell ${who} privately: ${safeText(action.text)}`;
+      }
       return zh
         ? `告诉主持人：${safeText(action.text)}`
         : `Tell host: ${safeText(action.text)}`;
+    }
     case "reveal": {
       const item = lookup.labelRef(action.item);
       return zh ? `公开秘密：${item}` : `reveal secret: ${item}`;
