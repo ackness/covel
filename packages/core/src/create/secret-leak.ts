@@ -14,6 +14,7 @@ import {
   type ValueSpec,
 } from "../types.js";
 import { isRecord } from "../values.js";
+import { CODE_FILE } from "./example-schema.js";
 
 export interface SecretNameLeak {
   /** Two secret items may share a name; absent when the secret is a rule. */
@@ -225,11 +226,12 @@ const leakOf = ({ id, name, secretType, copied, foreign }: Secret) => ({
   ...(foreign ? { foreign } : {}),
 });
 
-/** Finds every secret that the package's own name, a public item, a character's `acts`, or a public rule gives away. */
+/** Finds every secret that the package's own name, a public item, a character's `acts`, a public rule, or `code/index.js` (foreign secrets only) gives away. */
 export function findSecretNameLeaks(
   pkg: LoadedPackage,
   types?: readonly TypeItem[],
   extraSecretPkgs?: readonly LoadedPackage[],
+  code?: string,
 ): SecretNameLeak[] {
   const secrets: Secret[] = [];
   const collectFrom = (source: LoadedPackage, foreign?: true) => {
@@ -325,6 +327,21 @@ export function findSecretNameLeaks(
     }
   }
 
+  for (const secret of code ? secrets : []) {
+    // Own secrets may be revealed by code intentionally; only foreign secrets are checked.
+    if (!secret.foreign) continue;
+    const m = new RegExp(`(?<!#)${secret.re.source}`, secret.re.flags).exec(
+      code!,
+    );
+    if (m)
+      addLeak({
+        ...leakOf(secret),
+        field: "code",
+        file: CODE_FILE,
+        line: code!.slice(0, m.index).split("\n").length,
+      });
+  }
+
   return leaks;
 }
 
@@ -362,10 +379,12 @@ export function leakRemedy(
     pkgId && secretId && isReadKind(secretId)
       ? `${pkgId}#${secretId}`
       : secretId;
+  const where =
+    field === "code" ? CODE_FILE : inAgent ? '"agent"' : "public text";
   const ways = [
     inActs
       ? `remove ${subject} from "acts" (tell the character privately through a secret rule instead)`
-      : `remove ${subject} from ${inAgent ? '"agent"' : "public text"}`,
+      : `remove ${subject} from ${where}`,
     ...(canRead
       ? [`add "${readRef}" to "read", so that the kernel keeps it untold`]
       : []),
@@ -382,15 +401,16 @@ export function secretLeakProblems(
   pkg: LoadedPackage,
   types?: readonly TypeItem[],
   extraSecretPkgs?: readonly LoadedPackage[],
+  code?: string,
 ): Problem[] {
   const pkgId = pkg.info?.id;
-  return findSecretNameLeaks(pkg, types, extraSecretPkgs).map((leak) => {
+  return findSecretNameLeaks(pkg, types, extraSecretPkgs, code).map((leak) => {
     const { secretName, copied, field } = leak;
     const inRule = leak.sentence !== undefined;
     const inActs = leak.itemType === "character" && field === "acts";
     return {
       level: "notice",
-      message: `${inActs ? 'character "acts"' : `public ${inRule ? `rule "${leak.sentence}"` : field}`} ${describeLeak(leak)}`,
+      message: `${inActs ? 'character "acts"' : field === "code" ? CODE_FILE : `public ${inRule ? `rule "${leak.sentence}"` : field}`} ${describeLeak(leak)}`,
       hint: leakRemedy(
         leak,
         copied ? "it" : `"${secretName}"`,

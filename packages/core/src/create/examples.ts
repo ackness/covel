@@ -16,7 +16,8 @@ import {
 import { readWhen } from "../items/trigger-read.js";
 import { resolveCond } from "../items/trigger-resolve.js";
 import { memoryStore, silentJudge } from "../memory-store.js";
-import { formatPressRefusal } from "../panels.js";
+import { formatPressRefusal, problemsOfPress } from "../panels.js";
+import { formatRef } from "../refs.js";
 import {
   confirmRules,
   describeCondition,
@@ -28,10 +29,12 @@ import {
   type PlainLanguage,
   type RuleTranslation,
 } from "../rules/index.js";
-import { Draft, foldLog } from "../state/index.js";
+import { Draft, errorMessage, foldLog } from "../state/index.js";
 import { evaluateCondition, isEventTrigger } from "../triggers/index.js";
 import {
   NONE,
+  type Condition,
+  type Item,
   type Json,
   type Library,
   type LoadedPackage,
@@ -40,6 +43,7 @@ import {
   type Model,
   type PackageCode,
   type PackageFiles,
+  type Problem,
   type TypeItem,
 } from "../types.js";
 import {
@@ -461,50 +465,80 @@ function checkThen(
 ): string | undefined {
   const errs: string[] = [];
   const cond = readWhen(raw, (m) => (errs.push(m), undefined));
-  const needs = new Set(lib.packages.map((p) => p.id));
-  const resolveFrom = (from: string) => {
-    const e: string[] = [];
-    const res = cond
-      ? resolveCond(
-          cond,
-          { from, kind: "plugin", needs, library: lib },
-          (m) => (e.push(m), undefined),
-        )
-      : undefined;
-    return { res, errs: e };
+  const scopes =
+    pkgId === worldId ? [pkgId, undefined] : [pkgId, worldId, undefined];
+  const refOf = (name: string, kind: Item["type"]) =>
+    scopes.flatMap((from) => {
+      const r = lib.resolve(name, from, [kind]);
+      return r.ok && lib.items.get(r.ref)?.type === kind ? [r.ref] : [];
+    })[0] ?? name;
+  const holderOf = (name: string, places: boolean) =>
+    scopes
+      .map((from) =>
+        resolveHolder(lib, name, { from, allowNone: false, places }),
+      )
+      .find((r) => r.ok)?.ref ?? name;
+  const qualify = (c: Condition): Condition => {
+    if ("all" in c) return { all: c.all.map(qualify) };
+    if ("any" in c) return { any: c.any.map(qualify) };
+    if ("not" in c) return { not: qualify(c.not) };
+    if ("has" in c)
+      return {
+        ...c,
+        has: {
+          ...c.has,
+          who: holderOf(c.has.who, true),
+          thing: refOf(c.has.thing, "thing"),
+        },
+      };
+    if ("at" in c)
+      return {
+        ...c,
+        at: {
+          who: holderOf(c.at.who, false),
+          place: refOf(c.at.place, "place"),
+        },
+      };
+    if (c.state === "turn") return c;
+    const loc = scopes
+      .map((from) => locate(lib, c.state, from, true))
+      .find((r) => r.ok);
+    return loc
+      ? {
+          ...c,
+          state: formatRef({
+            package: loc.state.package,
+            id: loc.state.id,
+            key: loc.key,
+            path: loc.path,
+          }),
+        }
+      : c;
   };
-  let resolved = resolveFrom(worldId);
-  if (resolved.errs.length > 0 && pkgId !== worldId) {
-    const alt = resolveFrom(pkgId);
-    if (alt.errs.length === 0) resolved = alt;
-  }
-  if (errs.length + resolved.errs.length > 0 || !resolved.res)
-    return `invalid condition: ${[...errs, ...resolved.errs].join("; ")}`;
+  const needs = new Set(lib.packages.map((p) => p.id));
+  const resolved = cond
+    ? resolveCond(
+        qualify(cond),
+        { from: pkgId, kind: "plugin", needs, library: lib },
+        (m) => (errs.push(m), undefined),
+      )
+    : undefined;
+  if (errs.length > 0 || !resolved)
+    return `invalid condition: ${errs.join("; ")}`;
   const st = foldLog(entries);
-  if (evaluateCondition(resolved.res, new Draft(lib, st, st.turn)) === true)
+  if (evaluateCondition(resolved, new Draft(lib, st, st.turn)) === true)
     return undefined;
-  const exp = describeCondition(resolved.res, dctx);
+  const exp = describeCondition(resolved, dctx);
   return say(dctx.language, `当初预期：${exp}`, `expected: ${exp}`);
 }
 
-async function runOneExample(
-  ex: AuthorExample,
-  packages: readonly LoadedPackage[],
-  code: ReadonlyMap<string, PackageCode>,
-  pkgId: string,
-  worldId: string,
-  lang: PlainLanguage,
-): Promise<ExampleReport> {
-  const t = (zh: string, en: string) => say(lang, zh, en);
-  const fail = (setupError: string): ExampleReport => ({
-    title: ex.title,
-    setupError,
-    steps: [],
-  });
+/** Programmatic host for examples: settles first whenever `settle` is available, then runs one queued step. */
+export function createExampleHost() {
   let queued: {
     tool: string;
     input: Json;
     lookRef?: string;
+    settled?: boolean;
     looked?: boolean;
     called?: boolean;
     reply?: string;
@@ -513,14 +547,21 @@ async function runOneExample(
     text: "",
     toolCalls: [{ id: "s0", name: "settle", input: { events: [], held: [] } }],
   };
-  const host: Model = async (req) => {
+  const model: Model = async (req) => {
     const last = req.messages.at(-1);
     if (queued?.called && last?.role === "tool" && queued.reply === undefined)
       queued.reply = last.text;
     const forced =
       typeof req.toolChoice === "object" ? req.toolChoice.tool : undefined;
     if (queued && !queued.called) {
-      if (queued.tool !== "settle" && forced === "settle") return settleCall;
+      if (
+        queued.tool !== "settle" &&
+        !queued.settled &&
+        req.tools.some((x) => x.name === "settle")
+      ) {
+        queued.settled = true;
+        return settleCall;
+      }
       if (
         queued.lookRef &&
         !queued.looked &&
@@ -542,6 +583,30 @@ async function runOneExample(
     }
     return forced === "settle" ? settleCall : { text: "Done.", toolCalls: [] };
   };
+  return {
+    model,
+    queue: (next: { tool: string; input: Json; lookRef?: string } | null) => {
+      queued = next ? { ...next } : null;
+    },
+    reply: () => queued?.reply ?? "",
+  };
+}
+
+async function runOneExample(
+  ex: AuthorExample,
+  packages: readonly LoadedPackage[],
+  code: ReadonlyMap<string, PackageCode>,
+  pkgId: string,
+  worldId: string,
+  lang: PlainLanguage,
+): Promise<ExampleReport> {
+  const t = (zh: string, en: string) => say(lang, zh, en);
+  const fail = (setupError: string): ExampleReport => ({
+    title: ex.title,
+    setupError,
+    steps: [],
+  });
+  const host = createExampleHost();
   const keeper: Model = async () => ({
     text: "",
     toolCalls: [{ id: "k", name: "record", input: { summary: "ok" } }],
@@ -556,7 +621,7 @@ async function runOneExample(
       code,
       store,
       random: () => 0,
-      models: { host, keeper, judge: silentJudge },
+      models: { host: host.model, keeper, judge: silentJudge },
       language: lang === "zh" ? "zh-CN" : "en",
     });
     const fatal = g.library.problems.find(
@@ -596,6 +661,12 @@ async function runOneExample(
     language: lang,
   };
   const steps: ExampleStepReport[] = [];
+  const seenProblems = new Set<Problem>();
+  const takeError = (problems: readonly Problem[]): string | undefined => {
+    const fresh = problems.filter((p) => !seenProblems.has(p));
+    for (const p of fresh) seenProblems.add(p);
+    return fresh.find((p) => p.level === "error")?.message;
+  };
 
   for (const step of ex.steps) {
     const beforeLen = (await store.read("ex")).entries.length;
@@ -605,19 +676,18 @@ async function runOneExample(
     let reason: string | undefined;
     let callOutput: Json | undefined;
     let toolPlan: Exclude<ToolPlan, { readonly error: string }> | undefined;
-    let toolRes:
-      { readonly reply: string; readonly error?: string } | undefined;
+    let toolReply: string | undefined;
 
     if (step.wait !== undefined) {
       action = t(
         `经过 ${step.wait} 回合`,
         `Wait ${step.wait} ${step.wait === 1 ? "turn" : "turns"}`,
       );
-      for (let i = 0; i < step.wait; i++) {
-        queued = null;
-        await (
-          await g.play([{ text: "wait" }])
-        ).settled;
+      for (let i = 0; i < step.wait && stepError === undefined; i++) {
+        host.queue(null);
+        stepError = takeError(
+          (await (await g.play([{ text: "wait" }])).settled).problems,
+        );
       }
     } else if (step.press) {
       const v = resolveItem(lib, step.press.view, "view");
@@ -640,10 +710,15 @@ async function runOneExample(
       else if (tItem?.type !== "other" || tItem.definedBy !== vItem.list)
         stepError = `"${String(step.press.item)}" is not in panel "${String(step.press.view)}"`;
       else {
-        const pr = await g.press({ view: v.ref, item: it.ref });
-        if (!pr.ok) {
-          refused = true;
-          reason = formatPressRefusal(pr, lib, lang);
+        try {
+          const pr = await g.press({ view: v.ref, item: it.ref });
+          stepError = takeError(problemsOfPress(pr));
+          if (stepError === undefined && !pr.ok) {
+            refused = true;
+            reason = formatPressRefusal(pr, lib, lang);
+          }
+        } catch (err) {
+          stepError = errorMessage(err);
         }
       }
     } else {
@@ -652,34 +727,32 @@ async function runOneExample(
       if ("error" in plan) stepError = plan.error;
       else {
         toolPlan = plan;
-        queued = { tool: plan.tool, input: plan.input, lookRef: plan.lookRef };
-        const settled = await (await g.play([{ text: "step" }])).settled;
-        toolRes = {
-          reply: queued.reply ?? "",
-          error: settled.problems.find((p) => p.level === "error")?.message,
-        };
-        queued = null;
+        host.queue(plan);
+        stepError = takeError(
+          (await (await g.play([{ text: "step" }])).settled).problems,
+        );
+        toolReply = host.reply();
+        host.queue(null);
       }
     }
 
     const allEntries = (await store.read("ex")).entries;
     const stepEvents = allEntries.slice(beforeLen).map((e) => e.event);
-    if (toolPlan && toolRes) {
+    if (stepError === undefined && toolPlan && toolReply !== undefined) {
       const hit = stepEvents.find(toolPlan.happened);
-      if (/^Error:/i.test(toolRes.reply)) {
+      if (/^Error:/i.test(toolReply)) {
         // Tool `Error:` means broken example input or runtime failure, never a rule refusal.
-        stepError = toolRes.error ?? stripPrefix(toolRes.reply);
+        stepError = stripPrefix(toolReply);
       } else if (hit) {
         if (hit.type === "call") callOutput = hit.output;
-      } else if (!toolPlan.mayBeNoop || /^Refused\b/i.test(toolRes.reply)) {
+      } else if (!toolPlan.mayBeNoop || /^Refused\b/i.test(toolReply)) {
         refused = true;
         const trigRef = stepEvents.find(
           (e) => e.type === "trigger" && e.status === "refused",
         );
         reason =
           (trigRef?.type === "trigger" && trigRef.reason) ||
-          toolRes.error ||
-          stripPrefix(toolRes.reply.split("\n")[0] ?? "");
+          stripPrefix(toolReply.split("\n")[0] ?? "");
       }
     }
 

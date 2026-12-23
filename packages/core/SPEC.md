@@ -1049,12 +1049,19 @@ checklist, and runs one flow for all three:
   `--allow-code` is passed).
 - **Coded packages (`--allow-code`):** `--allow-code` lets the model write
   `code/index.js` and lets `covel create` execute it on this computer without a
-  sandbox. The checklist marks coded packages on the first line with a
-  no-sandbox warning and includes `--allow-code` in next-step commands. Hand
-  edits to `code/index.js` merge as one whole-file unit alongside `package.yaml`
+  sandbox. Re-organizing a package that already has code (in `idea.record.yaml`
+  or `code/index.js`) without `--allow-code` stops before calling the model or
+  writing any file (viewing the checklist, answering/choosing without `--model`,
+  and unchanged documents still work). The checklist marks coded packages on the
+  first line with a no-sandbox warning and includes `--allow-code` in next-step
+  commands. `code/index.js` is also checked against other packages' secrets
+  (excluding `#ref` references; own secrets are allowed). Hand edits to
+  `code/index.js` merge as one whole-file unit alongside `package.yaml`
   (recorded inside `was` in `idea.record.yaml`, with `--keep`/`--drop` conflict
-  resolution and crash-safe ordering), and live examples re-run against the disk
-  `code/index.js` whenever `--allow-code` is passed.
+  resolution and crash-safe ordering); removing all function runtimes clears
+  `code` and deletes `code/index.js` (or reports a conflict if hand-edited), and
+  live examples re-run against the disk `code/index.js` whenever `--allow-code`
+  is passed.
 - **Characters with `acts`:** characters whose thoughts, withholding, or
   independent decisions are described get `acts` (checked against secret item
   names and noted in the checklist for extra model calls); ordinary characters
@@ -1155,6 +1162,8 @@ whole text — for a public item whose type has an event list, steps after the f
 step 1, the item's name, text, effect fields and other public fields are checked);
 with `--allow-code` it also loads `code/index.js` and checks what that exports.
 Secrets of the packages in `needs` count like the package's own when both are
-given. The prompt of an agent may name an own secret item (except a secret
+given, and `code/index.js` is checked as public text against those foreign
+secrets (excluding `#ref` references; own secrets are not flagged). The prompt
+of an agent may name an own secret item (except a secret
 state's display name, which the runtime does not block) or repeat its text only
 when its `read` or `writes` explicitly names that item.

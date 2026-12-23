@@ -197,7 +197,7 @@ const FRAMEWORK_CHINESE_LINES = {
   "packages/kit/src/authoring.ts": 5,
   "packages/kit/src/create-ask.ts": 25,
   "packages/kit/src/create-folder.ts": 8,
-  "packages/kit/src/create.ts": 8,
+  "packages/kit/src/create.ts": 9,
   "packages/kit/src/lock.ts": 1,
   "packages/kit/src/play.ts": 43,
   "packages/kit/src/rules.ts": 10,

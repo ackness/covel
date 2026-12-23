@@ -245,7 +245,9 @@ function draftIssues(options: DraftCheckOptions): DraftIssue[] {
     ...secretsOfUnrelatedWorld(loaded, options, targetWorld),
   ];
   const fromAuthor = ({ file, itemId, sentence }: RawIssue) =>
-    (file !== undefined && file !== GENERATED_PACKAGE_FILE) ||
+    (file !== undefined &&
+      file !== GENERATED_PACKAGE_FILE &&
+      file !== CODE_FILE) ||
     (itemId !== undefined ? !own.has(itemId) : sentence !== undefined);
   const unique = new Map(
     found
@@ -479,6 +481,7 @@ function secretsOfUnrelatedWorld(
     if (id !== undefined) return !options.isUntouched(id);
     if (leak.sentence !== undefined)
       return !lastRules.has(normalizeSentence(leak.sentence));
+    if (leak.field === "code") return !last || last.code !== record.code;
     return (
       !last ||
       (leak.field !== "name" && leak.field !== "description") ||
@@ -494,7 +497,12 @@ function exposedSecrets(
   extraSecrets: readonly LoadedPackage[],
   keep?: (leak: SecretNameLeak, ruleId?: string) => boolean,
 ): RawIssue[] {
-  return findSecretNameLeaks(pkg, pluginTypes, extraSecrets).flatMap((leak) => {
+  return findSecretNameLeaks(
+    pkg,
+    pluginTypes,
+    extraSecrets,
+    record.code,
+  ).flatMap((leak) => {
     const rule =
       leak.sentence === undefined
         ? undefined
@@ -513,7 +521,7 @@ function exposedSecrets(
     const message = leak.itemId
       ? `item "${leak.itemId}" field "${leak.field}" ${what}; ${remedy(`"${leak.itemId}"`)}`
       : leak.sentence === undefined
-        ? `package.${leak.field} ${what}; ${remedy()}`
+        ? `${leak.field === "code" ? CODE_FILE : `package.${leak.field}`} ${what}; ${remedy()}`
         : `public rule${ruleId ? ` "${ruleId}"` : ""} ${what}; ${remedy("the rule")}`;
     return [
       {

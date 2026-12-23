@@ -6,6 +6,7 @@
 import path from "node:path";
 import {
   buildLibrary,
+  CODE_FILE,
   loadPackage,
   quoteShellArg,
   secretLeakProblems,
@@ -15,7 +16,7 @@ import {
   type Problem,
   type TypeItem,
 } from "@covel/core";
-import { readPackageDir } from "./read-dir.js";
+import { readFileChecked, readPackageDir } from "./read-dir.js";
 
 export interface CheckResult {
   readonly exitCode: 0 | 1;
@@ -28,6 +29,7 @@ interface Entry {
   readonly dir: string;
   readonly label: string;
   readonly pkg?: LoadedPackage;
+  readonly code?: string;
   readonly readError?: Problem;
 }
 
@@ -45,12 +47,15 @@ export function checkPackages(
     (i): i is TypeItem => i.type === "type",
   );
   // An extension is written by who knows the secrets of its world.
-  const leakProblems = pkgs.flatMap((pkg) =>
-    secretLeakProblems(
-      pkg,
-      allTypes,
-      pkgs.filter(({ info }) => info && pkg.info?.needs.includes(info.id)),
-    ),
+  const leakProblems = all.flatMap(({ pkg, code }) =>
+    pkg
+      ? secretLeakProblems(
+          pkg,
+          allTypes,
+          pkgs.filter(({ info }) => info && pkg.info?.needs.includes(info.id)),
+          code,
+        )
+      : [],
   );
   const allLibraryProblems = [...library.problems, ...leakProblems];
   const problems = [
@@ -112,7 +117,19 @@ export function checkPackages(
 function loadOne(dir: string): Entry {
   const label = path.basename(path.resolve(dir));
   try {
-    return { dir, label, pkg: loadPackage(readPackageDir(dir)) };
+    const files = readPackageDir(dir);
+    let code: string | undefined;
+    if (files.has(CODE_FILE)) {
+      try {
+        code = readFileChecked(
+          path.join(path.resolve(dir), CODE_FILE),
+          CODE_FILE,
+        );
+      } catch {
+        // Non-UTF-8 or binary code/index.js is skipped for text secret scanning.
+      }
+    }
+    return { dir, label, pkg: loadPackage(files), code };
   } catch (err) {
     return {
       dir,

@@ -184,39 +184,56 @@ class CreateRun {
       ? parseChoiceFlags(options, this.lang)
       : undefined;
     if (!this.record && !wantsModel(options)) throw this.notOrganizedYet();
-    // Before anything is asked of a model.
-    if (choices || wantsModel(options)) {
+    if (choices || wantsModel(options))
       this.folder.checkWritable(this.record, options.overwrite === true);
-      // It may have been brought in line by hand, so what was confirmed before is void.
-      if (this.caughtUp) this.folder.unconfirm(this.record!.package.id);
+    const defer =
+      wantsModel(options) &&
+      !options.allowCode &&
+      (this.record?.code !== undefined ||
+        this.folder.inspect().diskCode !== undefined);
+    if (defer && choices) {
+      const checked = this.checkChoices(choices);
+      if (checked.appendText) throw this.needsAllowCode();
     }
-    const chosen = choices && this.apply(choices);
-    if (!wantsModel(options)) {
-      // An answer only gets into the package once it is organized.
-      if (chosen?.settledConflict) this.save(this.record!, this.record);
-      await this.show();
-      return [];
+    if (!defer) {
+      if (this.caughtUp && (choices || wantsModel(options)))
+        this.folder.unconfirm(this.record!.package.id);
+      const chosen = choices && this.apply(choices);
+      if (!wantsModel(options)) {
+        // An answer only gets into the package once it is organized.
+        if (chosen?.settledConflict) this.save(this.record!, this.record);
+        await this.show();
+        return [];
+      }
     }
     const model = countedModel(options, this.countRequest);
-    await this.organize(model);
+    await this.organize(model, defer, defer ? choices : undefined);
     const failures = await this.translate(model);
     await this.confirm(await this.show());
     return failures.map((e) => `Translation batch failed: ${e}`);
   }
 
   /** Organizes, and in a terminal asks and organizes again until nothing is chosen. */
-  private async organize(model: Model): Promise<void> {
+  private async organize(
+    model: Model,
+    defer = false,
+    pendingChoices?: CreateChoices,
+  ): Promise<void> {
     const { io, signal, overwrite = false } = this.options;
     const officialPlugins = loadOfficialCodedPlugins();
     for (;;) {
       const idea = this.folder.readIdea();
       const state = this.folder.inspect();
-      const disk = this.folder.checkWritable(this.record, overwrite, state);
+      const record = pendingChoices
+        ? this.checkChoices(pendingChoices).nextRecord
+        : this.record;
+      const disk = this.folder.checkWritable(record, overwrite, state);
       const result = await organize({
         idea,
-        record: this.record,
+        record,
         plugins: this.plugins,
         disk,
+        hasCode: state.diskCode !== undefined,
         lockYaml: state.files.get(LOCK_FILE),
         extraFiles: state.extraFiles,
         officialPlugins,
@@ -227,10 +244,17 @@ class CreateRun {
         signal,
       });
       if (!result.ok) {
+        if (result.needsAllowCode) throw this.needsAllowCode();
         throw this.error(
           `整理没有完成：${result.error}\n这次整理的结果没有保存。`,
           `Organize failed: ${result.error}\nThe result of this run was not saved.`,
         );
+      }
+      if (defer) {
+        if (this.caughtUp) this.folder.unconfirm(this.record!.package.id);
+        if (pendingChoices) this.apply(pendingChoices);
+        defer = false;
+        pendingChoices = undefined;
       }
       this.save(result.record, this.record);
       if (
@@ -293,20 +317,24 @@ class CreateRun {
     this.packageChanged ||= saved.changed && this.hadPackage;
   }
 
-  /** Writes choices down in `idea.md` and the record. */
-  private apply(choices: CreateChoices): {
-    readonly addedText: boolean;
-    readonly settledConflict: boolean;
-  } {
+  private checkChoices(choices: CreateChoices) {
     if (!this.record) throw this.notOrganizedYet();
-    const idea = this.folder.readIdea();
-    const disk = diskOf(this.folder.inspect(), this.options.overwrite);
-    const applied = applyChoices({ idea, record: this.record, choices, disk });
+    const applied = applyChoices({
+      idea: this.folder.readIdea(),
+      record: this.record,
+      choices,
+      disk: diskOf(this.folder.inspect(), this.options.overwrite),
+    });
     if (!applied.ok) throw new Error(applied.error);
-    const { appendText, nextRecord } = applied;
+    return applied;
+  }
+
+  /** Writes choices down in `idea.md` and the record. */
+  private apply(choices: CreateChoices) {
+    const { appendText, nextRecord } = this.checkChoices(choices);
     const settledConflict =
       (nextRecord.conflicts?.length ?? 0) <
-      (this.record.conflicts?.length ?? 0);
+      (this.record!.conflicts?.length ?? 0);
     // First the document: a question it answers is closed whatever the record says.
     if (appendText) this.folder.addToIdea(appendText);
     this.folder.saveRecord(nextRecord);
@@ -473,14 +501,32 @@ class CreateRun {
     return new Error(say(this.lang, zh, en));
   }
 
-  private notOrganizedYet(): Error {
-    const { dir, withDirs = [], configPath } = this.options;
+  private createCommand(extra = ""): string {
+    const { dir, withDirs = [], modelSlot, configPath } = this.options;
+    const slot =
+      modelSlot === undefined
+        ? say(this.lang, "<模型>", "<model>")
+        : quoteShellArg(modelSlot, false);
     const flags = [
       ...withDirs.map((d) => ` --with ${quoteShellArg(d)}`),
-      ` --model ${say(this.lang, "<模型>", "<model>")}`,
+      ` --model ${slot}`,
       ...(configPath ? [` --config ${quoteShellArg(configPath)}`] : []),
+      extra,
     ].join("");
-    const command = `covel create ${quoteShellArg(dir)}${flags}\n${modelSlotNote(this.lang)}`;
+    return `covel create ${quoteShellArg(dir)}${flags}${modelSlot === undefined ? `\n${modelSlotNote(this.lang)}` : ""}`;
+  }
+
+  private needsAllowCode(): Error {
+    const extra = `${this.options.overwrite ? " --overwrite" : ""} --allow-code`;
+    const command = this.createCommand(extra);
+    return this.error(
+      `这个包含代码，重新整理请加上 --allow-code（未修改任何文件）：\n${command}`,
+      `This package contains code; re-organize it with --allow-code (nothing was changed):\n${command}`,
+    );
+  }
+
+  private notOrganizedYet(): Error {
+    const command = this.createCommand();
     return this.error(
       `尚未整理 ${IDEA_FILE}。请先运行：${command}`,
       `${IDEA_FILE} has not been organized yet. Run: ${command}`,

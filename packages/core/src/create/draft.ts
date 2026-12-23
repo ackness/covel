@@ -326,7 +326,13 @@ export class Draft {
       ...(needs ? { needs } : {}),
       suggests: computeSuggests(items, pluginTypes, id),
       items,
-      ...(this.code !== undefined ? { code: this.code } : {}),
+      ...(this.code !== undefined &&
+      kind !== "world" &&
+      items.some(
+        ({ item }) => item.type === "runtime" && item.function !== undefined,
+      )
+        ? { code: this.code }
+        : {}),
       ...(this.examples && this.examples.length > 0
         ? { examples: this.examples }
         : {}),
@@ -413,7 +419,6 @@ export class Draft {
       if (before.kind && before.kind !== pkg.kind) {
         // Written for a package of the old kind.
         if (raw.examples === undefined) this.examples = undefined;
-        if (pkg.kind === "world") this.code = undefined;
       }
     }
     // Left out as asked, so it does not come back with a later call.

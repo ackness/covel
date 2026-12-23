@@ -27,6 +27,7 @@ import {
   type Json,
   type Library,
   type OtherItem,
+  type Problem,
   type StateItem,
   type TypeItem,
   type ViewButton,
@@ -402,6 +403,12 @@ export function buildPanels(
   return panels;
 }
 
+const pressProblems = new WeakMap<PressResult, readonly Problem[]>();
+
+/** Author-only problems recorded during `runPanelPress`, kept off the player-facing result object. */
+export const problemsOfPress = (result: PressResult): readonly Problem[] =>
+  pressProblems.get(result) ?? [];
+
 /**
  * Validates a panel button press and executes the effect or `at: player`
  * runtime onto a fresh draft at `state.turn`. Throws on UI contract errors
@@ -449,15 +456,19 @@ export async function runPanelPress(params: {
   if (state.unsettledTurn !== undefined) {
     return { result: { ok: false, refusal: "unsettled" } };
   }
+  const finish = (result: PressResult) => {
+    if (draft.problems.length) pressProblems.set(result, draft.problems);
+    return { result, draft };
+  };
   if (field !== undefined) {
     const ran = runEffect(fullItem, field, draft, { basis: { by: "player" } });
     if (!ran.ok) {
-      return { result: { ok: false, ...toPressFailure(ran) }, draft };
+      return finish({ ok: false, ...toPressFailure(ran) });
     }
     // Chained condition triggers run immediately; spoiling ones are held because
     // `state.turn` already has a story.
     runConditionTriggers(draft, random);
-    return { result: { ok: true }, draft };
+    return finish({ ok: true });
   }
 
   const rt = full.runtimes.get(run);
@@ -473,7 +484,5 @@ export async function runPanelPress(params: {
     codeMs,
     language,
   });
-  return ran.ok
-    ? { result: { ok: true }, draft }
-    : { result: { ok: false, refusal: "refused" }, draft };
+  return finish(ran.ok ? { ok: true } : { ok: false, refusal: "refused" });
 }

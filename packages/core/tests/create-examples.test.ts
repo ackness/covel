@@ -28,8 +28,12 @@ import {
   type AuthorExample,
   type ExampleStep,
 } from "../src/create/example-schema.js";
-import { formatExampleReports } from "../src/create/examples.js";
+import {
+  createExampleHost,
+  formatExampleReports,
+} from "../src/create/examples.js";
 import { mergePackageData } from "../src/create/merge.js";
+import { buildOrganizeSystemPrompt } from "../src/create/prompt.js";
 import { scriptedModel } from "../src/testing.js";
 
 const makeRecord = (
@@ -479,6 +483,14 @@ items:
       label: "then with unknown item",
       step: { wait: 1, then: { has: { who: "player", thing: "ghost" } } },
     },
+    {
+      label: "press on item missing optional effect field",
+      step: { press: { view: "counter", item: "no-deal-ware" }, refused: true },
+    },
+    {
+      label: "press on unrevealed secret item",
+      step: { press: { view: "counter", item: "secret-ware" }, refused: true },
+    },
   ])(
     "rejects a miswritten step ($label) even when refused: true is set",
     async ({ step }) => {
@@ -493,7 +505,7 @@ items:
     name: Ware
     text: Item for sale.
     fields:
-      deal: effect
+      deal: { kind: effect, optional: true }
   - type: view
     id: counter
     name: Counter
@@ -535,6 +547,16 @@ items:
                   do: [{ give: { thing: "coin", from: "player", to: "mara" } }],
                 },
               },
+              { type: "ware", id: "no-deal-ware", name: "Display" },
+              {
+                type: "ware",
+                id: "secret-ware",
+                name: "Hidden",
+                secret: true,
+                deal: {
+                  do: [{ give: { thing: "coin", from: "player", to: "mara" } }],
+                },
+              },
             ],
             steps: [step],
           },
@@ -544,6 +566,488 @@ items:
       expect(res.failures.length).toBeGreaterThan(0);
     },
   );
+
+  it.each<{
+    readonly label: string;
+    readonly extraItems: string;
+    readonly code: string;
+    readonly step: ExampleStep;
+  }>([
+    {
+      label: "ISO-FP-5 at:check (give) throws + refused:true",
+      extraItems:
+        "  - { type: runtime, id: buggy-check, at: check, on: give, function: buggyCheck }",
+      code: 'export function buggyCheck() { throw new ReferenceError("boom give"); }\n',
+      step: {
+        give: { thing: "lamp", from: "mara", to: "player" },
+        refused: true,
+      },
+    },
+    {
+      label: "ISO-FP-5b at:check (state) throws + refused:true",
+      extraItems:
+        "  - { type: runtime, id: buggy-st, at: check, on: charge, function: buggySt }",
+      code: 'export function buggySt() { throw new TypeError("boom state"); }\n',
+      step: { change: { state: "charge", set: 7 }, refused: true },
+    },
+    {
+      label: "ISO-FP-6 at:player throws + refused:true",
+      extraItems: `  - { type: runtime, id: buggy-btn, at: player, function: buggyBtn }
+  - { type: view, id: act-panel, name: Act, list: ware, show: [name], button: { text: Run, run: buggy-btn } }`,
+      code: 'export function buggyBtn() { throw new TypeError("boom player"); }\n',
+      step: { press: { view: "act-panel", item: "lamp-sale" }, refused: true },
+    },
+    {
+      label: "ISO-FP-7a at:after throws during wait",
+      extraItems:
+        "  - { type: runtime, id: buggy-after, at: after, function: buggyAfter }",
+      code: 'export function buggyAfter(_in, ctx) { if (ctx.turn >= 2) throw new Error("boom after"); }\n',
+      step: { wait: 1 },
+    },
+    {
+      label: "ISO-FP-7b at:after throws during call",
+      extraItems: `  - { type: runtime, id: buggy-after, at: after, function: buggyAfter }
+  - { type: runtime, id: peek, description: Peek., function: peek }`,
+      code: 'export function buggyAfter(_in, ctx) { if (ctx.turn >= 2) throw new Error("boom after"); }\nexport function peek() { return { a: 1 }; }\n',
+      step: { call: "peek", returns: { a: 1 } },
+    },
+  ])(
+    "treats runtime/check errors as step errors ($label)",
+    async ({ extraItems, code, step }) => {
+      const pkgYaml = `kind: plugin
+id: testpkg
+name: Test
+description: Runtime throw check.
+language: en
+items:
+  - { type: state, id: charge, name: Charge, value: 5, min: 0, max: 10 }
+  - { type: type, id: ware, name: Ware, text: Ware., fields: { deal: { kind: effect, optional: true } } }
+${extraItems}
+`;
+      const res = await runExamples({
+        packageFiles: new Map([["package.yaml", pkgYaml]]),
+        code,
+        loadCode: loadCodeInMem,
+        examples: [
+          {
+            title: "Throw check",
+            items: [
+              { type: "place", id: "yard", name: "Yard" },
+              { type: "character", id: "mara", name: "Mara", at: "yard" },
+              { type: "thing", id: "lamp", name: "Lamp", stock: { mara: 1 } },
+              { type: "ware", id: "lamp-sale", name: "Lamp Sale" },
+            ],
+            steps: [step],
+          },
+        ],
+        lang: "en",
+      });
+      expect(res.failures.length).toBeGreaterThan(0);
+      expect(res.reports[0]?.steps[0]?.mismatch).toMatch(/threw|boom/i);
+    },
+  );
+
+  it("resolves mixed plugin/world bare names, per-character states, and display names in then", async () => {
+    const pkgYaml = `kind: plugin
+id: mixpkg
+name: 混合测试
+description: 混合条件解析。
+language: zh-CN
+items:
+  - { type: state, id: charge, name: 电量, value: 5, min: 0, max: 10 }
+  - { type: state, id: char-trust, name: 暗信任, each: character, value: 0 }
+`;
+    const res = await runExamples({
+      packageFiles: new Map([["package.yaml", pkgYaml]]),
+      examples: [
+        {
+          title: "混合条件与中文显示名",
+          items: [
+            { type: "place", id: "yard", name: "院子" },
+            {
+              type: "character",
+              id: "spy",
+              name: "密探",
+              secret: true,
+              at: "yard",
+            },
+            { type: "thing", id: "coin", name: "银币", stock: { player: 2 } },
+            { type: "thing", id: "lamp", name: "提灯", stock: { spy: 1 } },
+          ],
+          steps: [
+            {
+              change: { state: "charge", add: 1 },
+              then: {
+                all: [
+                  { has: { who: "player", thing: "coin", min: 2 } },
+                  { charge: 6 },
+                  { 电量: 6 },
+                ],
+              },
+            },
+            {
+              give: { thing: "提灯", from: "密探", to: "player" },
+              then: { has: { who: "player", thing: "提灯" } },
+            },
+            {
+              change: { state: "char-trust", character: "spy", add: 2 },
+              then: { "char-trust[spy]": 2 },
+            },
+          ],
+        },
+      ],
+      lang: "zh",
+    });
+    expect(res.failures).toEqual([]);
+  });
+
+  it("prompt ctx helper signatures match RuntimeContext and a function using every listed helper runs cleanly", async () => {
+    const prompt = buildOrganizeSystemPrompt({
+      pluginTypes: [],
+      allowCode: true,
+      followUp: false,
+      hasPrevious: false,
+      hasOpenItems: false,
+    });
+    expect(prompt).toContain("ctx.get(stateRef)");
+    expect(prompt).toContain("ctx.give([{ thing, from, to, count? }], why)");
+    expect(prompt).not.toContain("ctx.get(state, char?)");
+    expect(prompt).not.toContain("ctx.give({ thing,");
+
+    const pkgYaml = `kind: plugin
+id: ctxdemo
+name: Ctx Demo
+description: Exercises every ctx helper listed in prompt.
+language: en
+items:
+  - { type: state, id: trust, name: Trust, each: character, value: 3 }
+  - type: runtime
+    id: exercise
+    description: Uses every listed ctx helper.
+    read: [character, thing]
+    writes: [trust, thing]
+    function: exercise
+`;
+    const code = `export function exercise(_in, ctx) {
+  const before = ctx.get("trust[mara]");
+  const after = ctx.change({ state: "trust[mara]", add: 2, why: "helped" });
+  const err = ctx.give([{ thing: "coin", from: "mara", to: "player", count: 1 }], "reward");
+  const heldCount = ctx.held("player").reduce((s, t) => s + t.count, 0);
+  const roll = ctx.random(6);
+  return { before, after, err: err ?? null, heldCount, roll, turn: ctx.turn };
+}
+`;
+    const res = await runExamples({
+      packageFiles: new Map([["package.yaml", pkgYaml]]),
+      code,
+      loadCode: loadCodeInMem,
+      examples: [
+        {
+          title: "Every prompt ctx helper",
+          items: [
+            { type: "place", id: "yard", name: "Yard" },
+            { type: "character", id: "mara", name: "Mara", at: "yard" },
+            { type: "thing", id: "coin", name: "Coin", stock: { mara: 2 } },
+          ],
+          steps: [
+            {
+              call: "exercise",
+              returns: {
+                before: 3,
+                after: 5,
+                err: null,
+                heldCount: 1,
+                roll: 1,
+                turn: 2,
+              },
+              then: {
+                all: [
+                  { "trust[mara]": 5 },
+                  { has: { who: "player", thing: "coin", min: 1 } },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+      lang: "en",
+    });
+    expect(res.failures).toEqual([]);
+  });
+
+  it("rejects foreign secret names and texts in code/index.js during organize while allowing #refs and own secrets", async () => {
+    const world = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          `kind: world
+id: harbor
+name: 雾港
+language: zh-CN
+start: pier
+items:
+  - { type: place, id: pier, name: 码头 }
+  - { type: character, id: mara, name: 玛拉, at: pier }
+  - { type: thing, id: coin, name: 银币, stock: { player: 2, mara: 5 } }
+  - { type: thing, id: secret-key, name: 暗库密钥, secret: true, stock: { mara: 1 }, text: "一把刻着旧船锚标记的锈铜钥匙。" }
+`,
+        ],
+      ]),
+    );
+    const makeExtDraft = (code: string, extraItems: Json[] = []) => ({
+      toolCalls: [
+        {
+          name: "draft",
+          input: {
+            package: {
+              id: "harbor-guard",
+              name: "雾港守卫",
+              language: "zh-CN",
+              kind: "extension",
+              why: "扩展雾港",
+              description: "限制多拿银币。",
+            },
+            items: [
+              ...extraItems,
+              {
+                from: [1],
+                because: "需要代码判断。",
+                item: {
+                  type: "runtime",
+                  id: "guard",
+                  at: "check",
+                  on: "give",
+                  function: "guard",
+                },
+              },
+            ],
+            code,
+            examples: [
+              {
+                title: "正常拿一枚",
+                steps: [
+                  {
+                    give: {
+                      thing: "harbor#coin",
+                      from: "harbor#mara",
+                      to: "player",
+                      count: 1,
+                    },
+                  },
+                ],
+              },
+              {
+                title: "一次拿太多被拒",
+                steps: [
+                  {
+                    give: {
+                      thing: "harbor#coin",
+                      from: "harbor#mara",
+                      to: "player",
+                      count: 3,
+                    },
+                    refused: true,
+                  },
+                ],
+              },
+            ],
+            done: true,
+          },
+        },
+      ],
+    });
+
+    const retry = { toolCalls: [{ name: "draft", input: { done: true } }] };
+
+    // Foreign secret name in extension code -> rejected.
+    const leakedName = await organize({
+      idea: "给雾港的扩展：限制拿银币。",
+      plugins: [world],
+      allowCode: true,
+      loadCode: loadCodeInMem,
+      model: scriptedModel([
+        makeExtDraft(
+          'export function guard({ after }) { if (after.some((t) => t.id === "coin" && t.count > 3)) return "拿到暗库密钥之前不能多拿银币"; }\n',
+        ),
+        retry,
+        retry,
+        retry,
+      ]),
+    });
+    expect(leakedName.ok).toBe(false);
+    if (!leakedName.ok) expect(leakedName.error).toContain("暗库密钥");
+
+    // Foreign secret text copy in extension code -> rejected.
+    const leakedText = await organize({
+      idea: "给雾港的扩展：限制拿银币。",
+      plugins: [world],
+      allowCode: true,
+      loadCode: loadCodeInMem,
+      model: scriptedModel([
+        makeExtDraft(
+          'export function guard({ after }) { if (after.some((t) => t.id === "coin" && t.count > 3)) return "提示：一把刻着旧船锚标记的锈铜钥匙"; }\n',
+        ),
+        retry,
+        retry,
+        retry,
+      ]),
+    });
+    expect(leakedText.ok).toBe(false);
+    if (!leakedText.ok) expect(leakedText.error).toContain("code/index.js");
+
+    // Unrelated `--with` world secret name in a general plugin's code -> rejected.
+    const leakedPlugin = await organize({
+      idea: "通用限重插件：最多拿三个。",
+      plugins: [world],
+      allowCode: true,
+      loadCode: loadCodeInMem,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                package: {
+                  id: "cap",
+                  name: "限数",
+                  language: "zh-CN",
+                  kind: "plugin",
+                  why: "通用",
+                  description: "限数。",
+                },
+                items: [
+                  {
+                    from: [1],
+                    because: "需代码",
+                    item: {
+                      type: "runtime",
+                      id: "guard",
+                      at: "check",
+                      on: "give",
+                      function: "guard",
+                    },
+                  },
+                ],
+                code: 'export function guard({ after }) { if (after.length > 1) return "先找暗库密钥"; }\n',
+                examples: [
+                  {
+                    title: "拿一个",
+                    items: [
+                      { type: "place", id: "a", name: "屋" },
+                      { type: "thing", id: "x", name: "物", stock: { a: 1 } },
+                    ],
+                    steps: [{ give: { thing: "x", from: "a", to: "player" } }],
+                  },
+                  {
+                    title: "拿两个被拒",
+                    items: [
+                      { type: "place", id: "a", name: "屋" },
+                      {
+                        type: "thing",
+                        id: "x",
+                        name: "物1",
+                        stock: { player: 1 },
+                      },
+                      { type: "thing", id: "y", name: "物2", stock: { a: 1 } },
+                    ],
+                    steps: [
+                      {
+                        give: { thing: "y", from: "a", to: "player" },
+                        refused: true,
+                      },
+                    ],
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+        retry,
+        retry,
+        retry,
+      ]),
+    });
+    expect(leakedPlugin.ok).toBe(false);
+    if (!leakedPlugin.ok) expect(leakedPlugin.error).toContain("暗库密钥");
+
+    // `#ref` to foreign secret + own secret name in code -> allowed.
+    const allowed = await organize({
+      idea: "给雾港的扩展：限制拿银币，内部记录血玉印。",
+      plugins: [world],
+      allowCode: true,
+      loadCode: loadCodeInMem,
+      model: scriptedModel([
+        makeExtDraft(
+          'export function guard({ who, after }) { const ref = "harbor#暗库密钥"; if (who === "player" && after.some((t) => t.id === "coin" && t.count > 3)) return "血玉印提示：" + (ref ? "太多了" : ""); }\n',
+          [
+            {
+              from: [1],
+              item: {
+                type: "note",
+                id: "jade",
+                name: "血玉印",
+                secret: true,
+                text: "本包秘密。",
+              },
+            },
+          ],
+        ),
+      ]),
+    });
+    expect(allowed.ok, allowed.ok ? "" : allowed.error).toBe(true);
+  });
+
+  it("example host calls empty settle before give, change, and call whenever settle is available", async () => {
+    const tools = [
+      { name: "settle", description: "", input: {} },
+      { name: "give", description: "", input: {} },
+      { name: "change", description: "", input: {} },
+      { name: "look", description: "", input: {} },
+    ];
+    const req = (extraTools: typeof tools = []) => ({
+      messages: [],
+      tools: [...tools, ...extraTools],
+      toolChoice: "auto" as const,
+      signal: new AbortController().signal,
+    });
+    const host = createExampleHost();
+
+    // give: empty settle first, then give, then Done.
+    host.queue({ tool: "give", input: { gives: [], why: "example" } });
+    const g1 = await host.model(req());
+    expect(g1.toolCalls[0]).toMatchObject({
+      name: "settle",
+      input: { events: [], held: [] },
+    });
+    const g2 = await host.model(req());
+    expect(g2.toolCalls[0]?.name).toBe("give");
+
+    // change: empty settle first, then change.
+    host.queue({ tool: "change", input: { changes: [] } });
+    expect((await host.model(req())).toolCalls[0]?.name).toBe("settle");
+    expect((await host.model(req())).toolCalls[0]?.name).toBe("change");
+
+    // call runtime needing look: empty settle first, then look, then runtime.
+    host.queue({ tool: "weigh", input: {}, lookRef: "bag#weigh" });
+    expect((await host.model(req())).toolCalls[0]?.name).toBe("settle");
+    expect((await host.model(req())).toolCalls[0]?.name).toBe("look");
+    expect(
+      (await host.model(req([{ name: "weigh", description: "", input: {} }])))
+        .toolCalls[0]?.name,
+    ).toBe("weigh");
+
+    // event step itself IS settle -> goes straight to the queued settle without an empty settle first.
+    host.queue({
+      tool: "settle",
+      input: { events: [{ event: "w#ev", happened: true }], held: [] },
+    });
+    const ev = await host.model(req());
+    expect(ev.toolCalls[0]?.input).toEqual({
+      events: [{ event: "w#ev", happened: true }],
+      held: [],
+    });
+  });
 });
 
 describe("code/index.js 3-way merge, conflict choices, and world reclassification cleanup", () => {

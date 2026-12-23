@@ -18,6 +18,7 @@ import {
   type Json,
 } from "@covel/core";
 import { scriptedModel } from "@covel/core/testing";
+import { checkPackages } from "../src/check.js";
 import { runCli } from "../src/cli.js";
 import { runCreate } from "../src/index.js";
 
@@ -442,6 +443,7 @@ describe("kit covel create: --allow-code, code/index.js conflicts, and crash rec
     expect(resumed.stdout).not.toContain("[手改过]");
     expect(resumed.stdout).not.toContain("[手写]");
     expect(resumed.stdout).not.toContain("冲突");
+    expect(existsSync(path.join(dir, CODE_FILE))).toBe(false);
   });
 
   it("deletes old code/index.js when --overwrite produces a package without code", async () => {
@@ -459,6 +461,7 @@ describe("kit covel create: --allow-code, code/index.js conflicts, and crash rec
     writeFileSync(path.join(dir, IDEA_FILE), "纯文字世界：院子开局。\n");
     const noCode = await runCreate({
       dir,
+      allowCode: true,
       overwrite: true,
       model: scriptedModel([
         draft({
@@ -482,5 +485,265 @@ describe("kit covel create: --allow-code, code/index.js conflicts, and crash rec
     });
     expect(noCode.exitCode, noCode.stderr).toBe(0);
     expect(existsSync(path.join(dir, CODE_FILE))).toBe(false);
+  });
+
+  it("refuses re-organizing a coded package without --allow-code (0 model calls, no writes), while view, choices, and unchanged doc still work", async () => {
+    const dir = makeDir();
+    writeFileSync(path.join(dir, IDEA_FILE), BAG_IDEA);
+
+    const created = await runCreate({
+      dir,
+      allowCode: true,
+      model: scriptedModel([
+        draft({
+          ...bagDraft(1000),
+          questions: [
+            {
+              question: "金币算不算重量？",
+              why: "文档没说。",
+              suggest: "金币不计重量。",
+            },
+          ],
+        }),
+      ]),
+    });
+    expect(created.exitCode, created.stderr).toBe(0);
+
+    // Unchanged doc with --model and no --allow-code skips the model cleanly as before.
+    const unchanged = await runCreate({
+      dir,
+      modelSlot: "main",
+      model: scriptedModel([]),
+    });
+    expect(unchanged.exitCode, unchanged.stderr).toBe(0);
+    expect(unchanged.requests).toBe(0);
+
+    // Answering + --model without --allow-code refuses without modifying idea.md or calling the model.
+    const snapBeforeAnswer = Object.fromEntries(
+      [IDEA_FILE, RECORD_FILE, GENERATED_PACKAGE_FILE, CODE_FILE].map((f) => [
+        f,
+        readFileSync(path.join(dir, f), "utf8"),
+      ]),
+    );
+    const ansWithModel = await runCreate({
+      dir,
+      modelSlot: "main",
+      answer: ["1=金币不计重量。"],
+      model: scriptedModel([draft({ done: true })]),
+    });
+    expect(ansWithModel.exitCode).toBe(1);
+    expect(ansWithModel.requests).toBe(0);
+    expect(ansWithModel.stderr).toContain("--allow-code");
+    expect(ansWithModel.stderr).toContain("--model main");
+    expect(
+      Object.fromEntries(
+        [IDEA_FILE, RECORD_FILE, GENERATED_PACKAGE_FILE, CODE_FILE].map((f) => [
+          f,
+          readFileSync(path.join(dir, f), "utf8"),
+        ]),
+      ),
+    ).toEqual(snapBeforeAnswer);
+
+    // Answering WITHOUT --model still works without --allow-code.
+    const ansOnly = await runCreate({ dir, answer: ["1=金币不计重量。"] });
+    expect(ansOnly.exitCode, ansOnly.stderr).toBe(0);
+    expect(readFileSync(path.join(dir, IDEA_FILE), "utf8")).toContain(
+      "金币不计重量。",
+    );
+
+    // Re-organizing the changed doc without --allow-code makes 0 model calls and writes nothing.
+    const snapAfterAnswer = Object.fromEntries(
+      [IDEA_FILE, RECORD_FILE, GENERATED_PACKAGE_FILE, CODE_FILE].map((f) => [
+        f,
+        readFileSync(path.join(dir, f), "utf8"),
+      ]),
+    );
+    const blocked = await runCreate({
+      dir,
+      modelSlot: "main",
+      model: scriptedModel([draft({ done: true })]),
+    });
+    expect(blocked.exitCode).toBe(1);
+    expect(blocked.requests).toBe(0);
+    expect(blocked.stderr).toContain("covel create");
+    expect(blocked.stderr).toContain("--allow-code");
+    expect(blocked.stderr).toContain("--model main");
+    expect(
+      Object.fromEntries(
+        [IDEA_FILE, RECORD_FILE, GENERATED_PACKAGE_FILE, CODE_FILE].map((f) => [
+          f,
+          readFileSync(path.join(dir, f), "utf8"),
+        ]),
+      ),
+    ).toEqual(snapAfterAnswer);
+
+    // Also blocks when only code/index.js exists on disk (no record) with --overwrite and no --allow-code (English).
+    const orphanDir = makeDir();
+    writeFileSync(path.join(orphanDir, IDEA_FILE), "A tiny yard.\n");
+    mkdirSync(path.join(orphanDir, "code"), { recursive: true });
+    writeFileSync(
+      path.join(orphanDir, CODE_FILE),
+      "export function f() { return {}; }\n",
+    );
+    const orphanBlocked = await runCreate({
+      dir: orphanDir,
+      overwrite: true,
+      modelSlot: "fast",
+      model: scriptedModel([draft({ done: true })]),
+    });
+    expect(orphanBlocked.exitCode).toBe(1);
+    expect(orphanBlocked.requests).toBe(0);
+    expect(orphanBlocked.stderr).toContain("--allow-code");
+    expect(orphanBlocked.stderr).toContain("--overwrite");
+    expect(orphanBlocked.stderr).toContain("This package contains code");
+  });
+
+  it("deletes old code/index.js and drops record.code when a coded plugin removes all function runtimes, and conflicts if hand-edited", async () => {
+    const dir = makeDir();
+    writeFileSync(path.join(dir, IDEA_FILE), BAG_IDEA);
+
+    const created = await runCreate({
+      dir,
+      allowCode: true,
+      model: scriptedModel([draft(bagDraft(1000))]),
+    });
+    expect(created.exitCode, created.stderr).toBe(0);
+    expect(existsSync(path.join(dir, CODE_FILE))).toBe(true);
+
+    // Cleanly drop all function runtimes while staying kind: "plugin".
+    writeFileSync(
+      path.join(dir, IDEA_FILE),
+      "通用轻装插件：只写一条提醒，不需要计算重量。\n",
+    );
+    const plainDraft = draft({
+      package: {
+        id: "bag",
+        name: "轻装提醒",
+        language: "zh-CN",
+        kind: "plugin",
+        why: "通用插件",
+        description: "纯文字提醒。",
+      },
+      items: [
+        {
+          from: [1],
+          item: {
+            type: "note",
+            id: "light",
+            name: "轻装",
+            text: "轻装上阵。",
+          },
+        },
+      ],
+      examples: [],
+      done: true,
+    });
+    const toPlain = await runCreate({
+      dir,
+      allowCode: true,
+      model: scriptedModel([plainDraft]),
+    });
+    expect(toPlain.exitCode, toPlain.stderr).toBe(0);
+    expect(existsSync(path.join(dir, CODE_FILE))).toBe(false);
+    expect(readFileSync(path.join(dir, RECORD_FILE), "utf8")).not.toContain(
+      "\ncode:",
+    );
+    expect(toPlain.stdout).not.toContain("含代码");
+
+    // When code/index.js was hand-edited first, removing function runtimes reports a code conflict instead of overwriting.
+    const conflictDir = makeDir();
+    writeFileSync(path.join(conflictDir, IDEA_FILE), BAG_IDEA);
+    await runCreate({
+      dir: conflictDir,
+      allowCode: true,
+      model: scriptedModel([draft(bagDraft(1000))]),
+    });
+    const handEdited = bagCode(900);
+    writeFileSync(path.join(conflictDir, CODE_FILE), handEdited);
+    writeFileSync(
+      path.join(conflictDir, IDEA_FILE),
+      "通用轻装插件：只写一条提醒，不需要计算重量。\n",
+    );
+    const clash = await runCreate({
+      dir: conflictDir,
+      allowCode: true,
+      model: scriptedModel([plainDraft]),
+    });
+    expect(clash.exitCode, clash.stderr).toBe(0);
+    expect(readFileSync(path.join(conflictDir, CODE_FILE), "utf8")).toBe(
+      handEdited,
+    );
+    expect(clash.stdout).toContain("code/index.js");
+    expect(clash.stdout).toContain("冲突");
+
+    // Resolving with --drop 1 (without --model or --allow-code) deletes code/index.js.
+    const dropped = await runCreate({ dir: conflictDir, drop: ["1"] });
+    expect(dropped.exitCode, dropped.stderr).toBe(0);
+    expect(existsSync(path.join(conflictDir, CODE_FILE))).toBe(false);
+  });
+
+  it("reports foreign secret leaks in code/index.js as notices in covel check while ignoring #refs and own secrets", () => {
+    const worldDir = makeDir();
+    writeFileSync(
+      path.join(worldDir, GENERATED_PACKAGE_FILE),
+      `kind: world
+id: harbor
+name: 雾港
+language: zh-CN
+start: pier
+items:
+  - { type: place, id: pier, name: 码头 }
+  - { type: thing, id: secret-key, name: 暗库密钥, secret: true }
+`,
+    );
+    const extDir = makeDir();
+    writeFileSync(
+      path.join(extDir, GENERATED_PACKAGE_FILE),
+      `kind: plugin
+id: ext
+name: 扩展
+description: 检视。
+language: zh-CN
+needs: [harbor]
+items:
+  - { type: note, id: own-sec, name: 血玉印, secret: true, text: 自己的秘密。 }
+  - { type: runtime, id: peek, description: 检视。, function: peek }
+`,
+    );
+    mkdirSync(path.join(extDir, "code"), { recursive: true });
+    writeFileSync(
+      path.join(extDir, CODE_FILE),
+      `export function peek() {
+  const ref = "harbor#暗库密钥";
+  return { notice: "血玉印与暗库密钥都在这里", ref };
+}
+`,
+    );
+    const res = checkPackages([extDir], [worldDir]);
+    expect(res.exitCode).toBe(0);
+    const notices = res.problems.filter((p) => p.level === "notice");
+    expect(
+      notices.some(
+        (p) => p.file === CODE_FILE && p.message.includes("暗库密钥"),
+      ),
+    ).toBe(true);
+    expect(
+      notices.some((p) => p.file === CODE_FILE && p.message.includes("血玉印")),
+    ).toBe(false);
+
+    // Only `#ref` + own secret -> no code/index.js notice.
+    writeFileSync(
+      path.join(extDir, CODE_FILE),
+      `export function peek() {
+  return { ref: "harbor#暗库密钥", own: "血玉印" };
+}
+`,
+    );
+    const clean = checkPackages([extDir], [worldDir]);
+    expect(
+      clean.problems.filter(
+        (p) => p.file === CODE_FILE && p.level === "notice",
+      ),
+    ).toEqual([]);
   });
 });

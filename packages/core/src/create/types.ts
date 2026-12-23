@@ -140,6 +140,8 @@ export interface OrganizeOptions {
   readonly officialPlugins?: readonly AvailablePlugin[];
   /** Enables generating `function` runtimes and `code/index.js`. */
   readonly allowCode?: boolean;
+  /** True when `code/index.js` already exists on disk (even if `disk` is omitted on `--overwrite`). */
+  readonly hasCode?: boolean;
   /** Loader provided by kit to import single-file JS code without core touching the filesystem. */
   readonly loadCode?: CodeLoader;
   /** Already-loaded code modules for `--with` packages. */
@@ -158,6 +160,8 @@ export type OrganizeResult =
   | {
       readonly ok: false;
       readonly error: string;
+      /** Set when re-organizing a coded package without `--allow-code` was blocked before calling the model. */
+      readonly needsAllowCode?: true;
     };
 
 export interface CreateChoices {

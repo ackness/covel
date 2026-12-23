@@ -70,6 +70,17 @@ export async function organize(
     if (staticStop) return { ok: false, error: staticStop };
   }
   if (draft.isUpToDate()) return { ok: true, record: draft.toRecord() };
+  if (
+    !allowCode &&
+    (record?.code !== undefined || disk?.code !== undefined || options.hasCode)
+  ) {
+    return {
+      ok: false,
+      needsAllowCode: true,
+      error:
+        "This package contains code; re-run with --allow-code to organize it.",
+    };
+  }
 
   const allowedKeys = allowCode
     ? [...BASE_DRAFT_KEYS, "code"]
