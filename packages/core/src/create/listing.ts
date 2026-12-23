@@ -26,6 +26,8 @@ export interface CreateListingOptions {
   readonly withPackages?: readonly LoadedPackage[];
   /** An earlier package was replaced in this run, so saved games may not fit it. */
   readonly packageChanged?: boolean;
+  /** Only what the world has so far: the open questions are asked one by one right after. */
+  readonly beforeAsking?: boolean;
   readonly commands: CommandOptions;
 }
 
@@ -47,14 +49,18 @@ export function formatCreateListing(options: CreateListingOptions): string {
     );
   }
   const world = flatText(record.world.name);
-  const sections: [zh: string, en: string, lines: readonly string[]][] = [
-    ["还差什么才能玩", "What is still needed to play", readiness.statusLines],
+  const contents: Section[] = [
     [
       `世界内容（${world}）`,
       `World contents (${world})`,
       listContents(options, lang),
     ],
     ["没用到的段落", "Unused paragraphs", listUnused(idea, record, lang)],
+  ];
+  if (options.beforeAsking) return joinSections(contents, lang);
+  const sections: Section[] = [
+    ["还差什么才能玩", "What is still needed to play", readiness.statusLines],
+    ...contents,
     ["问题与补充", "Questions & suggestions", listOpen(record, lang)],
     [
       "规则与效果译文",
@@ -63,7 +69,16 @@ export function formatCreateListing(options: CreateListingOptions): string {
     ],
     ["下一步", "Next steps", nextSteps],
   ];
-  return sections
+  return joinSections(sections, lang);
+}
+
+type Section = [zh: string, en: string, lines: readonly string[]];
+
+const joinSections = (
+  sections: readonly Section[],
+  lang: PlainLanguage,
+): string =>
+  sections
     .map(([zh, en, lines], i) =>
       [
         `${i + 1}. ${say(lang, zh, en)}`,
@@ -71,7 +86,6 @@ export function formatCreateListing(options: CreateListingOptions): string {
       ].join("\n"),
     )
     .join("\n\n");
-}
 
 function listContents(
   { idea, record, withPackages = [] }: CreateListingOptions,

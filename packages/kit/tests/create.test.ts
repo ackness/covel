@@ -489,6 +489,13 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     model.assertDone();
     expect(res.exitCode, res.stderr).toBe(0);
 
+    // Before asking, only what the world has so far; the whole list comes at the end.
+    const firstAsked = term.transcript.findIndex((t) => t.includes("你的回答"));
+    const opening = term.transcript.slice(0, firstAsked).join("");
+    expect(opening).toContain("世界内容");
+    expect(opening).not.toContain("下一步");
+    expect(term.transcript.at(-1)).toContain("下一步");
+
     // Check acceptance #9: teapot kept its exact ID `teapot`, count 1 for player, and question is gone!
     const parsedRec = parseCreateRecord(
       readFileSync(path.join(worldDir, RECORD_FILE), "utf-8"),
@@ -1154,7 +1161,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(read(typingDir, IDEA_FILE)).toContain("边答边写的一句。");
     expect(recordIn(typingDir).questions).toEqual([]);
 
-    // Replacing a package: record, confirmations, then the package.
+    // Replacing a package: confirmations, record, then the package.
     const buildV1ConfirmedDir = async () => {
       const dir = makeAppendFixture();
       await runCreate({
@@ -1242,25 +1249,27 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       });
       expect(crashed.exitCode, crashTarget).toBe(1);
 
-      if (crashTarget === RECORD_FILE) {
-        // The package that was confirmed is still there, whole.
-        for (const name of [GENERATED_PACKAGE_FILE, LOCK_FILE])
-          expect(snapshotDir(dir)[name]).toEqual(v1[name]);
-      } else {
-        const { rules, effects } = loadPackage(readPackageDir(dir));
-        expect(rules.map((r) => r.status)).not.toContain("confirmed");
-        expect(effects.map((e) => e.confirmed)).not.toContain(true);
-      }
+      if (crashTarget !== GENERATED_PACKAGE_FILE)
+        expect(snapshotDir(dir)[GENERATED_PACKAGE_FILE]).toEqual(
+          v1[GENERATED_PACKAGE_FILE],
+        );
+      const { rules, effects } = loadPackage(readPackageDir(dir));
+      expect(rules.map((r) => r.status)).not.toContain("confirmed");
+      expect(effects.map((e) => e.confirmed)).not.toContain(true);
       // Confirming what is there now does not carry over to what comes next.
       if (crashTarget !== GENERATED_PACKAGE_FILE)
         await runRules({ dir, withDirs, confirm: "all" });
 
+      // Only the record remembers what the model made of the document.
       const resumed = await runCreate({
         dir,
         withDirs,
-        model: scriptedModel([
-          { toolCalls: [{ name: "draft", input: { done: true } }] },
-        ]),
+        model:
+          crashTarget === LOCK_FILE
+            ? v2Model()
+            : scriptedModel([
+                { toolCalls: [{ name: "draft", input: { done: true } }] },
+              ]),
       });
       expect(resumed.exitCode, `${crashTarget}: ${resumed.stderr}`).toBe(0);
       expect(snapshotDir(dir), crashTarget).toEqual(snapshotDir(cleanV2));
@@ -3556,11 +3565,18 @@ describe("covel create while something else changes", () => {
     for (const name of [IDEA_FILE, GENERATED_PACKAGE_FILE])
       writeFileSync(path.join(gold.dir, name), read(poison.dir, name));
 
-    const res = await runCreate({
+    // Also when the run is cut off as soon as the record knows the new world.
+    await runCreate({
       dir: gold.dir,
       overwrite: true,
       model: scriptedModel([draft(poison.input)]),
+      fsHooks: {
+        afterSwap(file) {
+          if (path.basename(file) === RECORD_FILE) throw new Error("cut");
+        },
+      },
     });
+    const res = await runCreate({ dir: gold.dir, model: scriptedModel([]) });
     expect(res.exitCode, res.stderr).toBe(0);
     expect(read(gold.dir, GENERATED_PACKAGE_FILE)).toBe(
       read(poison.dir, GENERATED_PACKAGE_FILE),
@@ -3645,20 +3661,60 @@ describe("covel create while something else changes", () => {
     expect(existsSync(path.join(dir, RECORD_FILE))).toBe(false);
     rmSync(extra);
 
-    await runCreate({ dir, model: scriptedModel([draft(world())]) });
+    const byHand = {
+      beforeSwap(file: string) {
+        if (path.basename(file) === GENERATED_PACKAGE_FILE)
+          appendFileSync(file, "# by hand\n");
+      },
+    };
+    const model = () => scriptedModel([draft(world())]);
+    const appeared = await runCreate({ dir, model: model(), fsHooks: byHand });
+    expect(appeared.exitCode).toBe(1);
+    expect(read(dir, GENERATED_PACKAGE_FILE)).toBe("# by hand\n");
+
+    await runCreate({ dir, model: model(), overwrite: true });
     makeWorld("Start at the hill.", dir);
     const edited = await runCreate({
       dir,
       model: scriptedModel([draft(world("hill"))]),
-      fsHooks: {
-        beforeSwap(file) {
-          if (path.basename(file) === GENERATED_PACKAGE_FILE)
-            appendFileSync(file, "# by hand\n");
-        },
-      },
+      fsHooks: byHand,
     });
     expect(edited.exitCode).toBe(1);
     expect(read(dir, GENERATED_PACKAGE_FILE)).toContain("# by hand");
+    // That is an edit, not a run that was cut off.
+    const { stdout } = await runCreate({ dir });
+    expect(stdout).not.toContain("still the old world");
+
+    const file = path.join(dir, GENERATED_PACKAGE_FILE);
+    writeFileSync(file, `\uFEFF${read(dir, GENERATED_PACKAGE_FILE)}`);
+    const none = scriptedModel([]);
+    const forced = await runCreate({ dir, model: none, overwrite: true });
+    expect(forced.exitCode, forced.stderr).toBe(0);
+    expect(loadPackage(readPackageDir(dir)).info?.start).toBe("hill");
+  });
+
+  it("organizes once more when the document changed while the author only dropped things", async () => {
+    const dir = makeWorld("Start at the dock.\n\nThere is a manor.");
+    const base = world();
+    const manor = { type: "place", id: "manor", name: "Manor" };
+    const res = await runCreate({
+      dir,
+      model: scriptedModel([
+        draft({
+          ...base,
+          items: [...base.items, { from: [2], item: manor }],
+          suggestions: [{ title: "Hill", text: "A new hill.", why: "Room." }],
+        }),
+        draft({}),
+      ]),
+      io: terminal(async () => {
+        makeWorld("Start at the dock.", dir);
+        return "n";
+      }),
+    });
+    expect(res.exitCode, res.stderr).toBe(0);
+    const { items } = loadPackage(readPackageDir(dir));
+    expect(items.map((item) => item.id)).toEqual(["dock"]);
   });
 
   it("asks no model when the package would not fit into the folder", async () => {

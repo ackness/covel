@@ -99,10 +99,16 @@ export class WorldFolder {
     return text;
   }
 
-  /** Whether the package on disk is not the one this record makes. */
+  /** Whether the package on disk is one of ours, but not the one this record makes. */
   isOutdated(record: CreateRecord): boolean {
-    const text = packageOf(record);
-    return text !== undefined && text !== this.read(GENERATED_PACKAGE_FILE);
+    const text = this.read(GENERATED_PACKAGE_FILE);
+    const next = packageOf(record);
+    return (
+      text !== undefined &&
+      next !== undefined &&
+      text !== next &&
+      isUneditedGeneratedFile(text)
+    );
   }
 
   /** Puts `text` after what the author wrote. */
@@ -124,7 +130,7 @@ export class WorldFolder {
    */
   checkWritable(hasRecord: boolean, overwrite: boolean): string | undefined {
     const snapshot = this.readSnapshot();
-    const text = snapshot.files.get(GENERATED_PACKAGE_FILE);
+    const text = this.read(GENERATED_PACKAGE_FILE);
     const isOurs =
       text === undefined || (hasRecord && isUneditedGeneratedFile(text));
     if (!isOurs && !overwrite) {
@@ -140,7 +146,8 @@ export class WorldFolder {
 
   /** Without the package: choices only get into it once they are organized. */
   saveRecord(record: CreateRecord): void {
-    this.replace(RECORD_FILE, formatCreateRecord(record));
+    const text = formatCreateRecord(record);
+    this.replace(RECORD_FILE, text, this.read(RECORD_FILE));
   }
 
   /** Writes the record and the package that follows from it. Returns whether the package changed. */
@@ -150,19 +157,19 @@ export class WorldFolder {
     overwrite: boolean,
   ): boolean {
     const before = this.checkWritable(last !== undefined, overwrite);
-    this.saveRecord(record);
     const next = packageOf(record);
-    if (next === undefined) return false;
-    // What was confirmed is the last package, also if the new one is already there by other means.
-    if (next !== before || next !== (packageOf(last) ?? next))
+    // Confirmations go first, so none is left whatever happens after. They are about the last
+    // package, also if the new one is already there by other means.
+    if (next && (next !== before || next !== (packageOf(last) ?? next)))
       this.unconfirm(record.world.id);
-    if (next === before) return false;
+    this.saveRecord(record);
+    if (next === undefined || next === before) return false;
     this.replace(GENERATED_PACKAGE_FILE, next, before);
     return true;
   }
 
   saveLock(yaml: string): void {
-    this.replace(LOCK_FILE, yaml);
+    this.replace(LOCK_FILE, yaml, this.read(LOCK_FILE));
   }
 
   private unconfirm(worldId: string): void {
@@ -174,7 +181,11 @@ export class WorldFolder {
   }
 
   /** Replaces `before`. If the file is something else by then, somebody is saving it right now. */
-  private replace(name: string, text: string, before = this.read(name)): void {
+  private replace(
+    name: string,
+    text: string,
+    before: string | undefined,
+  ): void {
     const file = this.path(name);
     writeFileAtomic(file, text, MAX_PACKAGE_FILE_BYTES, () => {
       this.hooks.beforeSwap?.(file);

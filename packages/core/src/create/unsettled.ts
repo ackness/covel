@@ -70,6 +70,11 @@ export class Unsettled {
     return lineOf(full);
   }
 
+  /** Whether this item is or was on the ledger, so that the quotes it cites are its own to retry. */
+  concerns(id: string): boolean {
+    return this.entries.has(id) || this.takenQuotes.has(id);
+  }
+
   /** The item was resubmitted and taken. */
   settle(id: string): void {
     const entry = this.entries.get(id);

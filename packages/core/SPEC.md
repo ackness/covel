@@ -704,7 +704,8 @@ covel create <dir> --model <slot> --keep 1,3 --drop 2 --answer "4=on the second 
 `--answer` also edits a suggestion before keeping it; `--defaults` accepts the
 suggested answer for every unanswered question.
 
-Every answer is written into `idea.md` as soon as you give it.
+Every answer is written into `idea.md` as soon as you give it. Ctrl+C stops at once,
+and the next run goes on with what is still open.
 
 `idea.md` stays the source. Edit it and run the same command again whenever you
 like. An item whose lines are still there keeps its name and content; only what you

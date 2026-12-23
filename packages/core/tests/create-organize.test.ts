@@ -4267,28 +4267,59 @@ describe("organize when this run conflicts with what was kept", () => {
   });
 
   it.each([
-    [
-      "a public item repeats the text of a secret",
-      { items: [cite({ ...chief, text: "军令是校尉伪造的。" }, 2)] },
-      "chief",
-    ],
-    ["the world is named after a secret", { world: { name: "夜莺" } }, "order"],
-  ])("does not take it when %s", async (_what, leak, blamed) => {
-    const lines = ["城门开局。", "秘密：军令是校尉伪造的，代号夜莺。"];
-    const secret = {
-      type: "note",
-      id: "order",
-      name: "夜莺",
-      secret: true,
-      text: "军令是校尉伪造的。",
-    };
+    ["an item", { type: "note", id: "s", text: "军令是校尉伪造的。" }],
+    ["a short item", { type: "note", id: "s", text: "他是内鬼。" }],
+    ["a rule", { type: "rule", id: "s", text: "天黑时校尉会放下吊桥。" }],
+  ])("does not show the whole text of %s that is secret", async (_, item) => {
+    const lines = ["城门开局。", `秘密：${item.text}`];
     const res = await again(await first(lines.slice(0, 1)), lines, {
-      ...leak,
-      items: [cite(secret, 2), ...("items" in leak ? leak.items : [])],
+      items: [
+        cite({ ...item, secret: true }, 2),
+        cite({ ...chief, text: `听说${item.text}` }, 2),
+      ],
     });
     if (!res.ok) throw new Error(res.error);
-    expect(res.record.unsettled?.map((u) => u.key)).toEqual([blamed]);
-    expect(res.record.items.map((e) => e.item.id)).not.toContain(blamed);
+    expect(res.record.unsettled?.map((u) => u.key)).toEqual(["chief"]);
+  });
+
+  it("fails rather than name the world after a secret", async () => {
+    const lines = ["城门开局。", "秘密：内应代号夜莺。"];
+    const spy = { type: "note", id: "spy", name: "夜莺", secret: true };
+    const res = await again(await first(lines.slice(0, 1)), lines, {
+      world: { name: "夜莺" },
+      items: [cite(spy, 2)],
+    });
+    expect(!res.ok && res.error).toContain("world.name");
+  });
+
+  it("lets a rejected item change nothing else that came from its paragraph", async () => {
+    const lines = ["城门开局，校尉值班，地上有个口袋。"];
+    const bag = { type: "thing", id: "bag", name: "口袋" };
+    const rejected = cite({ ...bag, stock: { gate: -1 } }, 1);
+    const booked = await first(lines, cite(chief, 1), rejected);
+    expect(booked.unsettled).toMatchObject([{ key: "bag" }]);
+    const res = await again(booked, lines, {
+      items: [
+        cite({ ...chief, name: "副将" }, 1),
+        cite({ ...bag, stock: { gate: 1 } }, 1),
+      ],
+    });
+    if (!res.ok) throw new Error(res.error);
+    expect(res.record.unsettled).toBeUndefined();
+    expect(res.record.items.map((e) => e.item.name)).toEqual([
+      gate.name,
+      chief.name,
+      bag.name,
+    ]);
+  });
+
+  it("does not lose a kept item because the model sent it again as it was", async () => {
+    const lines = ["城门开局，校尉提着灯。", "灯是信物。"];
+    const holder = cite({ ...chief, text: "提着信号灯。" }, 1);
+    const record = await first(lines, holder);
+    const lamp = { type: "note", id: "lamp", name: "信号灯", secret: true };
+    const res = await again(record, lines, { items: [holder, cite(lamp, 2)] });
+    expect(!res.ok && res.error).toContain("信号灯");
   });
 
   it("does not take a number without its value at the start", async () => {

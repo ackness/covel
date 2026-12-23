@@ -14,7 +14,6 @@ import type {
 import { isRecord } from "../values.js";
 
 export interface SecretNameLeak {
-  readonly secretId: string;
   readonly secretName: string;
   /** The public text repeats the whole text of the secret item, not just its name. */
   readonly copied?: true;
@@ -28,8 +27,9 @@ export interface SecretNameLeak {
 }
 
 const ASCII_WORD = /[A-Za-z0-9_]/;
+const WORDS = /\p{Ideographic}|[\p{L}\p{N}_]+/gu;
 /** A shorter text ("a key") may well be said in public too. */
-const MIN_COPIED_TEXT = 6;
+const MIN_COPIED_WORDS = 4;
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -136,8 +136,17 @@ interface Secret {
   readonly copied?: true;
 }
 
-const leakOf = ({ id, name, copied }: Secret) => ({
-  secretId: id,
+/** Matches a public text that repeats all of `text`, if that says enough to be told apart. */
+function copyOf(id: string, name: string, text: string): Secret[] {
+  const sentence = text.trim().replace(/[\p{P}\s]+$/u, "");
+  const re = buildNameMatcher(sentence);
+  const words = sentence.match(WORDS)?.length ?? 0;
+  return re && words >= MIN_COPIED_WORDS
+    ? [{ id, name, re, copied: true }]
+    : [];
+}
+
+const leakOf = ({ name, copied }: Secret) => ({
   secretName: name,
   ...(copied ? { copied } : {}),
 });
@@ -154,14 +163,13 @@ export function findSecretNameLeaks(
     if (!item.secret || item.type === "trigger" || counters.has(item.ref)) {
       continue;
     }
-    const secret = { id: item.id, name: item.name.trim() };
-    const re = buildNameMatcher(item.name);
-    if (re) secrets.push({ ...secret, re });
-    const text =
-      item.text.trim().length >= MIN_COPIED_TEXT
-        ? buildNameMatcher(item.text)
-        : undefined;
-    if (text) secrets.push({ ...secret, re: text, copied: true });
+    const name = item.name.trim();
+    const re = buildNameMatcher(name);
+    if (re) secrets.push({ id: item.id, name, re });
+    secrets.push(...copyOf(item.id, name, item.text));
+  }
+  for (const { secret, sentence, file, line } of pkg.rules) {
+    if (secret) secrets.push(...copyOf(`${file}:${line}`, sentence, sentence));
   }
   if (secrets.length === 0) return [];
 
@@ -233,7 +241,7 @@ export function findSecretNameLeaks(
 /** How the public text gives the secret away, to follow what it stands in. */
 export const describeLeak = ({ secretName, copied }: SecretNameLeak): string =>
   copied
-    ? `repeats the text of secret item "${secretName}"`
+    ? `repeats the text of secret "${secretName}"`
     : `mentions secret item "${secretName}"`;
 
 /** Converts leaks into `notice` Problems for `covel check`. */

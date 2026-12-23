@@ -92,7 +92,8 @@ export class Draft {
   private readonly ideaHash: string;
   private readonly hashes: readonly string[];
   private readonly newParagraphs: readonly IdeaParagraph[];
-  private readonly newTexts: ReadonlySet<string>;
+  /** Those that were not in the document last time, as opposed to being tried again. */
+  private readonly added: ReadonlySet<string>;
   /** Items of the last run whose quotes are gone. */
   private readonly stale: readonly RecordedItem[];
   private readonly goneParagraphs: number;
@@ -147,7 +148,11 @@ export class Draft {
           return !known.has(hash) || retry.has(hash);
         })
       : [];
-    this.newTexts = new Set(this.newParagraphs.map((p) => p.text));
+    this.added = new Set(
+      paragraphs
+        .map((p) => p.text)
+        .filter((_, i) => !known.has(this.hashes[i]!)),
+    );
     this.goneParagraphs = before.filter((hash) => !now.has(hash)).length;
     this.sameOrder = sameJson([...before], [...this.hashes]);
   }
@@ -414,7 +419,16 @@ export class Draft {
         return;
       }
       const last = this.kept.get(read.id)?.recorded;
-      if (last && !this.mayReplace(last, read.recorded)) {
+      const isSame =
+        last !== undefined &&
+        sameJson([...last.from], [...read.recorded.from]) &&
+        sameJson(last.item, read.recorded.item);
+      if (isSame) {
+        // Nothing changes, so it stays an item that this run has not touched.
+        this.unsettled.settle(read.id);
+        this.items.set(read.id, last);
+        report.accepted++;
+      } else if (last && !this.mayReplace(read.id, last, read.recorded)) {
         this.items.set(read.id, last);
         unfounded.set(read.id, read.recorded);
       } else {
@@ -434,14 +448,20 @@ export class Draft {
     }
   }
 
-  private mayReplace(last: RecordedItem, next: RecordedItem): boolean {
+  /** What stands changes only for something new in the document, or to settle what was rejected. */
+  private mayReplace(
+    id: string,
+    last: RecordedItem,
+    next: RecordedItem,
+  ): boolean {
     if (this.pluginsChanged) return true;
-    const isNew = (quote: string) => this.newTexts.has(quote);
+    const fresh = this.unsettled.concerns(id)
+      ? new Set(this.newParagraphs.map((p) => p.text))
+      : this.added;
+    const isNew = (quote: string) => fresh.has(quote);
     return (
-      (sameJson([...last.from], [...next.from]) &&
-        sameJson(last.item, next.item)) ||
-      (next.from.some(isNew) &&
-        last.from.every((q) => !isNew(q) || next.from.includes(q)))
+      next.from.some(isNew) &&
+      last.from.every((q) => !isNew(q) || next.from.includes(q))
     );
   }
 

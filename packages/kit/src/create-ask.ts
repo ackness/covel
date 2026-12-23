@@ -99,7 +99,20 @@ export async function* askChoices(
     answers: new Map([[number, text]]),
   });
 
-  const blockingFirst = [...record.questions].sort(
+  const { questions, suggestions } = record;
+  const open = [
+    questions.length > 0 &&
+      t(`${questions.length} 个问题`, `${questions.length} question(s)`),
+    suggestions.length > 0 &&
+      t(`${suggestions.length} 条补充`, `${suggestions.length} suggestion(s)`),
+  ].filter(Boolean);
+  print(
+    t(
+      `\n还有 ${open.join("、")}。答一条存一条，想停随时按 Ctrl+C，下次接着问。`,
+      `\n${open.join(" and ")} to go through. Every answer is saved at once; press Ctrl+C to stop at any time and go on later.`,
+    ),
+  );
+  const blockingFirst = [...questions].sort(
     (a, b) =>
       Number(Boolean(b.blocking)) - Number(Boolean(a.blocking)) ||
       a.number - b.number,
@@ -127,7 +140,7 @@ export async function* askChoices(
     yield answer(q.number, reply.trim() || q.suggest);
   }
 
-  for (const s of record.suggestions) {
+  for (const s of suggestions) {
     print(
       [
         "",
@@ -181,6 +194,12 @@ export function createTerminalCreateIO(): {
   const rl = interactive
     ? createInterface({ input: process.stdin, output: process.stdout })
     : undefined;
+  // Readline would take Ctrl+C for the end of the answers, and the run would go on and ask a
+  // model. Everything is saved as it goes, so stopping right away loses nothing.
+  rl?.on("SIGINT", () => {
+    process.stdout.write("\n");
+    process.exit(130);
+  });
   return {
     io: {
       interactive,

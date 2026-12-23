@@ -222,12 +222,8 @@ function exposedSecrets(
         message: `item "${leak.itemId}" field "${leak.field}" ${what}; ${remedy(`mark "${leak.itemId}" secret: true`)}`,
       };
     }
-    // The world cannot do without a name, so it is the secret that has to give way.
     if (leak.sentence === undefined)
-      return {
-        itemId: leak.secretId,
-        message: `world.${leak.field} ${what}; ${remedy("")}`,
-      };
+      return { message: `world.${leak.field} ${what}; ${remedy("")}` };
     const sentence = normalizeSentence(leak.sentence);
     const rule = record.items.find(
       ({ item }) =>

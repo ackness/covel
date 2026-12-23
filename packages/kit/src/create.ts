@@ -189,7 +189,7 @@ class CreateRun {
       if (questions.length + suggestions.length === 0) return;
       // Choices are about the text that was organized, not about what replaced it.
       if (this.folder.readIdea() !== idea) return;
-      this.show();
+      this.show(true);
       const choices = askChoices(
         result.record,
         io.readLine.bind(io),
@@ -203,7 +203,7 @@ class CreateRun {
         this.record = { ...this.record, ideaHash };
         isNew = this.apply(choice) || isNew;
       }
-      if (!isNew) return;
+      if (!isNew && this.folder.readIdea() === idea) return;
     }
   }
 
@@ -242,7 +242,7 @@ class CreateRun {
   }
 
   /** Prints the checklist and returns the package it is about. */
-  private show(): Shown {
+  private show(beforeAsking = false): Shown {
     const record = this.record!;
     const files = this.folder.readPackage();
     const inspection = files.has(GENERATED_PACKAGE_FILE)
@@ -256,6 +256,7 @@ class CreateRun {
         outdated: inspection && this.folder.isOutdated(record),
         withPackages: this.plugins,
         packageChanged: this.packageChanged,
+        beforeAsking,
         commands: this.options,
       }),
     );
