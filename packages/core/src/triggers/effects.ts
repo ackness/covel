@@ -9,13 +9,14 @@ import {
   type GameState,
   type GiveShortfall,
 } from "../state/index.js";
-import type {
-  Give,
-  Library,
-  OtherItem,
-  Problem,
-  TriggerAction,
-  TriggerItem,
+import {
+  PLAYER,
+  type Give,
+  type Library,
+  type OtherItem,
+  type Problem,
+  type TriggerAction,
+  type TriggerItem,
 } from "../types.js";
 import {
   actionsHaveEnd,
@@ -51,7 +52,43 @@ export type EffectCheckResult =
 
 export type EffectBasis =
   | { readonly by: "player" }
-  | { readonly by: "trigger"; readonly trigger: string };
+  | { readonly by: "trigger"; readonly trigger: string }
+  | { readonly by: "runtime"; readonly runtime: string };
+
+function isPublicShortfall(shortfall: GiveShortfall, pub: Library): boolean {
+  const thing = pub.items.get(shortfall.thing);
+  if (thing?.type !== "thing") return false;
+  if (shortfall.who === PLAYER) return true;
+  return pub.items.has(shortfall.who);
+}
+
+/** Secret-safe player/cross-package refusal view of an `EffectFailure`. */
+export function publicEffectFailure(
+  failure: EffectFailure,
+  pub: Library,
+): {
+  readonly code: EffectFailureCode;
+  readonly lacking?: readonly GiveShortfall[];
+  /** Present with "refused" only for public `on: give` check refusals. */
+  readonly reason?: string;
+} {
+  if (failure.code === "lacking") {
+    // Hide the shortfall list whenever any holder or thing involved is still secret.
+    if (failure.lacking.every((s) => isPublicShortfall(s, pub))) {
+      return {
+        code: "lacking",
+        lacking: failure.lacking.map((s) => ({ ...s })),
+      };
+    }
+    return { code: "refused" };
+  }
+  return {
+    code: failure.code,
+    ...(failure.code === "refused" && failure.publicReason
+      ? { reason: failure.reason }
+      : {}),
+  };
+}
 
 export type EffectGiveMatch =
   | {

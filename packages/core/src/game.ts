@@ -960,11 +960,12 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         if (turnEpoch !== pressedEpoch) {
           return { ok: false, refusal: "stale" };
         }
-        const { result, draft } = runPanelPress({
+        const { result, draft } = await runPanelPress({
           library: libraryFor(state.turn),
           state,
           target: { view, item },
           random,
+          codeMs: limits.codeMs,
         });
         if (draft?.problems.length) {
           recovered.push(

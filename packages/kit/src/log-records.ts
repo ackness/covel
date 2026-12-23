@@ -216,6 +216,7 @@ export function formatEventBasis(basis: EventBasis): string {
   }
   if (basis.by === "player") return "by player";
   if (basis.by === "trigger") return `by trigger ${basis.trigger}`;
+  if (basis.by === "runtime") return `by runtime ${basis.runtime}`;
   const parts: string[] = [];
   if (basis.probability !== undefined)
     parts.push(`p=${basis.probability.toFixed(2)}`);

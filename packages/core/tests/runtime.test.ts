@@ -10,6 +10,7 @@ import { Draft, foldLog, thingCount } from "../src/state/index.js";
 import { memoryStore, scriptedModel, silentJudge } from "../src/testing.js";
 import {
   PLAYER,
+  type AfterEvent,
   type CheckedGive,
   type GuardedChange,
   type Json,
@@ -21,6 +22,46 @@ import { keep } from "./helpers.js";
 
 const pack = (files: Readonly<Record<string, string>>) =>
   loadPackage(new Map(Object.entries(files)));
+
+const sumWeight = (items: readonly { weight?: Json; count: number }[]) =>
+  items.reduce(
+    (acc, it) =>
+      acc + (typeof it.weight === "number" ? it.weight : 0) * it.count,
+    0,
+  );
+
+const makeBagPlugin = (
+  id: string,
+  maxGrams: number,
+  opts?: {
+    readonly onCall?: (g: CheckedGive) => void;
+    readonly onlyHeavier?: boolean;
+    readonly allPeople?: boolean;
+  },
+) => ({
+  pkg: pack({
+    "package.yaml": [
+      "kind: plugin",
+      `id: ${id}`,
+      `name: ${id}`,
+      "language: zh-CN",
+      "items:",
+      `  - { type: runtime, id: limit, at: check, on: give, function: limit }`,
+    ].join("\n"),
+    "code/index.js": "",
+  }),
+  code: {
+    limit(g: CheckedGive) {
+      opts?.onCall?.(structuredClone(g));
+      const before = sumWeight(g.before);
+      const after = sumWeight(g.after);
+      const applies = opts?.allPeople ? true : g.who === PLAYER;
+      if (!applies) return undefined;
+      if (opts?.onlyHeavier && after <= before) return undefined;
+      return after > maxGrams ? `背带撑不住 ${after} 克` : undefined;
+    },
+  } as PackageCode,
+});
 
 describe("runtime contract section 1: parsing, named exports, unsupported fields, and check exception", () => {
   it("rejects world runtimes, secret/about, wrong-at fields, and Phase 2/3 unsupported fields", () => {
@@ -60,6 +101,8 @@ describe("runtime contract section 1: parsing, named exports, unsupported fields
         "  - { type: runtime, id: call-on, description: d, function: f, on: s }",
         "  - { type: runtime, id: after-in, at: after, function: f, input: { x: number } }",
         "  - { type: runtime, id: player-rt, at: player, function: f }",
+        "  - { type: runtime, id: player-asks, at: player, function: f, asks: 1 }",
+        "  - { type: runtime, id: player-input, at: player, function: f, input: { x: number } }",
         "  - { type: runtime, id: agent-rt, description: d, agent: Do something. }",
         "  - { type: runtime, id: creates-rt, description: d, function: f, creates: [note] }",
         "  - { type: runtime, id: asks-rt, description: d, function: f, asks: 2 }",
@@ -97,7 +140,10 @@ describe("runtime contract section 1: parsing, named exports, unsupported fields
     );
     expect(errFor("call-on")[0]?.message).toContain("at: check");
     expect(errFor("after-in")[0]?.message).toContain("at: call");
-    expect(errFor("player-rt")[0]?.message).toContain("not supported yet");
+    expect(errFor("player-rt")).toEqual([]);
+    expect(lib.runtimes.get("p#player-rt")?.at).toBe("player");
+    expect(errFor("player-asks")[0]?.message).toContain("at: call");
+    expect(errFor("player-input")[0]?.message).toContain("at: call");
     expect(errFor("agent-rt")[0]?.message).toContain("not supported yet");
     expect(errFor("creates-rt")[0]?.message).toContain("not supported yet");
     expect(errFor("asks-rt")[0]?.message).toContain("not supported yet");
@@ -107,14 +153,21 @@ describe("runtime contract section 1: parsing, named exports, unsupported fields
     expect(lib.runtimes.get("p#writes-thing")?.writes).toEqual({
       states: [],
       thing: true,
+      types: [],
     });
-    expect(errFor("writes-type")[0]?.message).toContain("not supported yet");
+    expect(errFor("writes-type")).toEqual([]);
+    expect(lib.runtimes.get("p#writes-type")?.writes).toEqual({
+      states: [],
+      thing: false,
+      types: ["p#quest"],
+    });
     // Full ref `p#thing` resolves to the state named `thing` rather than the kind `thing`.
     expect(errFor("writes-thing-full")).toEqual([]);
     expect(lib.runtimes.has("p#writes-thing-full")).toBe(true);
     expect(lib.runtimes.get("p#writes-thing-full")?.writes).toEqual({
       states: ["p#thing"],
       thing: false,
+      types: [],
     });
   });
 
@@ -1777,46 +1830,6 @@ describe("runtime audit fixes (fix-2 & fix-3)", () => {
 });
 
 describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/give, keeper batches, and after transfers", () => {
-  const sumWeight = (items: readonly { weight?: Json; count: number }[]) =>
-    items.reduce(
-      (acc, it) =>
-        acc + (typeof it.weight === "number" ? it.weight : 0) * it.count,
-      0,
-    );
-
-  const makeBagPlugin = (
-    id: string,
-    maxGrams: number,
-    opts?: {
-      readonly onCall?: (g: CheckedGive) => void;
-      readonly onlyHeavier?: boolean;
-      readonly allPeople?: boolean;
-    },
-  ) => ({
-    pkg: pack({
-      "package.yaml": [
-        "kind: plugin",
-        `id: ${id}`,
-        `name: ${id}`,
-        "language: zh-CN",
-        "items:",
-        `  - { type: runtime, id: limit, at: check, on: give, function: limit }`,
-      ].join("\n"),
-      "code/index.js": "",
-    }),
-    code: {
-      limit(g: CheckedGive) {
-        opts?.onCall?.(structuredClone(g));
-        const before = sumWeight(g.before);
-        const after = sumWeight(g.after);
-        const applies = opts?.allPeople ? true : g.who === PLAYER;
-        if (!applies) return undefined;
-        if (opts?.onlyHeavier && after <= before) return undefined;
-        return after > maxGrams ? `背带撑不住 ${after} 克` : undefined;
-      },
-    } as PackageCode,
-  });
-
   it("acceptance #1: Mist Harbor + quests + harbor-fog + backpack refuses 1025g with public button reason, keeps reward, accepts 975g once, and checks exchanges/played-character/places correctly", async () => {
     const world = pack({
       "package.yaml": [
@@ -2966,5 +2979,979 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
         label,
       ).toBe(true);
     }
+  });
+});
+
+describe("runtime contract section 2, 5 & 9: ctx.apply, at: player buttons, list-state panels, and after events", () => {
+  const settleEvents = (...events: string[]) => ({
+    toolCalls: [
+      {
+        name: "settle",
+        input: { events: events.map((event) => ({ event })), held: [] },
+      },
+    ],
+  });
+
+  it("acceptance #7: delivers after events in order with retry on failure/crash/undo, skips uninstalled turns, holds secret steps until reveal, delivers summary-only steps next turn, and writes no empty delivered logs", async () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - type: quest",
+        "    id: lens",
+        "    name: Cracked Lens",
+        "    steps: [See the crack, Tell Mara]",
+        "  - type: quest",
+        "    id: secret-q",
+        "    name: Hidden Quest",
+        "    secret: true",
+        "    steps: [Find the clue, Confront Lin]",
+        "  - type: quest",
+        "    id: extra",
+        "    name: Extra Quest",
+        "    steps: [Ring the bell, Light the lamp]",
+      ].join("\n"),
+    });
+    const quests = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: quests",
+        "items:",
+        "  - { type: type, id: quest, fields: { steps: [event] } }",
+      ].join("\n"),
+    });
+    const tracker = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: tracker",
+        "needs: [quests]",
+        "items:",
+        "  - { type: state, id: count, value: 0 }",
+        "  - { type: runtime, id: track, at: after, function: track, read: [quest], writes: [count] }",
+        "  - { type: runtime, id: peer, at: after, function: peer, read: [quest] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const extraRules = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: extra-rules",
+        "items:",
+        "  - { type: state, id: flag, value: 0 }",
+        "  - { type: trigger, id: ping, when: { turn: 99 }, do: [{ set: { flag: 1 } }] }",
+      ].join("\n"),
+    });
+
+    // 1. Fail on Turn 1 -> redelivered with Turn 2 in order; peer succeeds on Turn 1 so only track gets redelivered;
+    //    Turn 3 empty events writes NO `delivered` event; secret quest held until revealed then both steps delivered together;
+    //    undo to Turn 1 & replay Turn 2 redelivers Turn 2's steps cleanly.
+    const seenTrack: { turn: number; events: readonly AfterEvent[] }[] = [];
+    const seenPeer: { turn: number; events: readonly AfterEvent[] }[] = [];
+    let failTrack = true;
+    const store1 = memoryStore();
+    const game1 = await openGame({
+      id: "acc-7-retry-secret-undo",
+      packages: [world, quests, tracker],
+      code: new Map<string, PackageCode>([
+        [
+          "tracker",
+          {
+            track(
+              input: { events: readonly AfterEvent[] },
+              ctx: RuntimeContext,
+            ) {
+              seenTrack.push({
+                turn: ctx.turn,
+                events: structuredClone(input.events),
+              });
+              if (failTrack) throw new Error("temporary failure");
+              if (input.events.length > 0) {
+                ctx.change({
+                  state: "count",
+                  add: input.events.length,
+                  why: "counted",
+                });
+              }
+            },
+            peer(
+              input: { events: readonly AfterEvent[] },
+              ctx: RuntimeContext,
+            ) {
+              seenPeer.push({
+                turn: ctx.turn,
+                events: structuredClone(input.events),
+              });
+            },
+          },
+        ],
+      ]),
+      store: store1,
+      models: {
+        host: scriptedModel([
+          // Turn 1: lens step 1 + secret-q step 1 (secret-q stays secret!)
+          settleEvents("w#lens.steps.1", "w#secret-q.steps.1"),
+          "Turn 1 story.",
+          // Turn 2: lens step 2 + secret-q step 2 (reveals secret-q!)
+          settleEvents("w#lens.steps.2", "w#secret-q.steps.2"),
+          "Turn 2 story.",
+          // Turn 3: no steps
+          settleEvents(),
+          "Turn 3 story.",
+          // Replayed Turn 2 after undo(1): lens step 2 only
+          settleEvents("w#lens.steps.2"),
+          "Replayed Turn 2.",
+        ]),
+        keeper: scriptedModel([
+          keep("t1"),
+          keep("t2"),
+          keep("t3"),
+          keep("t2-replay"),
+        ]),
+        judge: silentJudge,
+      },
+    });
+    expect(await game1.agree(game1.pending())).toEqual({ ok: true });
+
+    // Turn 1: track throws (no delivered written for track); peer succeeds (only lens.steps.1, NOT secret-q.steps.1!).
+    await (
+      await game1.start()
+    ).settled;
+    expect(seenPeer[0]!.events.map((e) => [e.item.ref, e.left])).toEqual([
+      ["w#lens", 1],
+    ]);
+    expect(game1.view().values["tracker#count"]).toBe(0);
+    const logAfterT1 = (await store1.read("acc-7-retry-secret-undo")).entries;
+    expect(
+      logAfterT1
+        .filter((e) => e.event.type === "delivered")
+        .map((e) => e.event),
+    ).toEqual([
+      { type: "delivered", runtime: "tracker#peer", steps: ["w#lens.steps.1"] },
+    ]);
+
+    // Turn 2: track now succeeds -> receives lens.steps.1, secret-q.steps.1, lens.steps.2, secret-q.steps.2 in exact log order!
+    // Peer already received lens.steps.1, so peer gets secret-q.steps.1, lens.steps.2, secret-q.steps.2 (no duplicate!).
+    failTrack = false;
+    await (
+      await game1.play([{ text: "continue" }])
+    ).settled;
+    expect(seenTrack[1]!.events.map((e) => [e.item.ref, e.left])).toEqual([
+      ["w#lens", 1],
+      ["w#secret-q", 1],
+      ["w#lens", 0],
+      ["w#secret-q", 0],
+    ]);
+    expect(seenPeer[1]!.events.map((e) => [e.item.ref, e.left])).toEqual([
+      ["w#secret-q", 1],
+      ["w#lens", 0],
+      ["w#secret-q", 0],
+    ]);
+    expect(game1.view().values["tracker#count"]).toBe(4);
+
+    // Turn 3: empty events -> both run, ZERO new `delivered` entries written!
+    const deliveredBeforeT3 = (
+      await store1.read("acc-7-retry-secret-undo")
+    ).entries.filter((e) => e.event.type === "delivered").length;
+    await (
+      await game1.play([{ text: "quiet" }])
+    ).settled;
+    expect(seenTrack[2]!.events).toEqual([]);
+    expect(seenPeer[2]!.events).toEqual([]);
+    const deliveredAfterT3 = (
+      await store1.read("acc-7-retry-secret-undo")
+    ).entries.filter((e) => e.event.type === "delivered").length;
+    expect(deliveredAfterT3).toBe(deliveredBeforeT3);
+
+    // Undo back to Turn 1 (track's Turn 2 delivered + count are gone; peer's Turn 1 delivered stays!) and replay Turn 2!
+    await game1.undo(1);
+    expect(game1.view().values["tracker#count"]).toBe(0);
+    await (
+      await game1.play([{ text: "replay" }])
+    ).settled;
+    expect(seenTrack.at(-1)!.events.map((e) => [e.item.ref, e.left])).toEqual([
+      ["w#lens", 1],
+      ["w#lens", 0],
+    ]);
+    expect(seenPeer.at(-1)!.events.map((e) => [e.item.ref, e.left])).toEqual([
+      ["w#lens", 0],
+    ]);
+    expect(game1.view().values["tracker#count"]).toBe(2);
+
+    // 2. Crash on second store append (settle) -> reopen & settle delivers Turn 1 step ONCE (no duplicate, no loss),
+    //    AND summary-only Turn 1 skips `after` while Turn 2 delivers Turn 1's recorded step!
+    const baseStore2 = memoryStore();
+    let failSecondAppend = true;
+    let appendCount = 0;
+    const flakyStore = {
+      read: (id: string) => baseStore2.read(id),
+      truncate: (id: string, rev: string, seq: number) =>
+        baseStore2.truncate(id, rev, seq),
+      append: async (
+        id: string,
+        rev: string,
+        newEntries: Parameters<typeof baseStore2.append>[2],
+      ) => {
+        appendCount++;
+        if (failSecondAppend && appendCount === 2) {
+          throw new Error("disk full on settle");
+        }
+        return baseStore2.append(id, rev, newEntries);
+      },
+    };
+    const crashSeen: [string, number][][] = [];
+    const trackerCode = new Map<string, PackageCode>([
+      [
+        "tracker",
+        {
+          track(input: { events: readonly AfterEvent[] }) {
+            crashSeen.push(input.events.map((e) => [e.item.ref, e.left]));
+          },
+          peer() {},
+        },
+      ],
+    ]);
+    const game2a = await openGame({
+      id: "acc-7-crash",
+      packages: [world, quests, tracker, extraRules],
+      code: trackerCode,
+      store: flakyStore,
+      models: {
+        host: scriptedModel([settleEvents("w#lens.steps.1"), "Turn 1 story."]),
+        keeper: scriptedModel([keep("t1")]),
+        judge: silentJudge,
+      },
+    });
+    expect(await game2a.agree(game2a.pending())).toEqual({ ok: true });
+    const sCrash = await (await game2a.start()).settled;
+    expect(sCrash.ok).toBe(false);
+    expect(crashSeen).toEqual([[["w#lens", 1]]]);
+
+    // Reopen WITHOUT `extra-rules`: Turn 1 catches up as summary-only (`after` does NOT run on Turn 1!),
+    // then Turn 2 runs normally and delivers Turn 1's recorded `w#lens.steps.1` + Turn 2's `w#lens.steps.2`!
+    failSecondAppend = false;
+    crashSeen.length = 0;
+    const game2b = await openGame({
+      id: "acc-7-crash",
+      packages: [world, quests, tracker],
+      code: trackerCode,
+      store: flakyStore,
+      models: {
+        host: scriptedModel([settleEvents("w#lens.steps.2"), "Turn 2 story."]),
+        keeper: scriptedModel([keep("t1-summary"), keep("t2")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await game2b.play([{ text: "go" }])
+    ).settled;
+    // `after` ran ONCE (only for Turn 2, NOT Turn 1 summary-only), receiving both steps cleanly!
+    expect(crashSeen).toEqual([
+      [
+        ["w#lens", 1],
+        ["w#lens", 0],
+      ],
+    ]);
+
+    // 3. Uninstall tracker on Turn 2 while a step fires -> reinstall on Turn 3 -> Turn 2's step is NEVER delivered!
+    const store3 = memoryStore();
+    const unSeen: [string, number][][] = [];
+    const unCode = new Map<string, PackageCode>([
+      [
+        "tracker",
+        {
+          track(input: { events: readonly AfterEvent[] }) {
+            unSeen.push(input.events.map((e) => [e.item.ref, e.left]));
+          },
+          peer() {},
+        },
+      ],
+    ]);
+    const g3a = await openGame({
+      id: "acc-7-uninstall",
+      packages: [world, quests, tracker],
+      code: unCode,
+      store: store3,
+      models: {
+        host: scriptedModel(["Turn 1."]),
+        keeper: scriptedModel([keep("t1")]),
+        judge: silentJudge,
+      },
+    });
+    expect(await g3a.agree(g3a.pending())).toEqual({ ok: true });
+    await (
+      await g3a.start()
+    ).settled;
+    expect(unSeen).toEqual([[]]);
+
+    // Turn 2 without tracker: w#extra.steps.1 fires while tracker is uninstalled!
+    const g3b = await openGame({
+      id: "acc-7-uninstall",
+      packages: [world, quests],
+      store: store3,
+      models: {
+        host: scriptedModel([settleEvents("w#extra.steps.1"), "Turn 2."]),
+        keeper: scriptedModel([keep("t2")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g3b.play([{ text: "ring" }])
+    ).settled;
+
+    // Turn 3 with tracker reinstalled: w#extra.steps.2 fires -> ONLY step 2 (`left: 0`) is delivered, NOT step 1!
+    const g3c = await openGame({
+      id: "acc-7-uninstall",
+      packages: [world, quests, tracker],
+      code: unCode,
+      store: store3,
+      models: {
+        host: scriptedModel([settleEvents("w#extra.steps.2"), "Turn 3."]),
+        keeper: scriptedModel([keep("t3")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g3c.play([{ text: "lamp" }])
+    ).settled;
+    expect(unSeen).toEqual([[], [["w#extra", 0]]]);
+  });
+
+  it("acceptance #8: at: player buttons are invisible to host, never dry-run on preview, record notices without writing state, roll back 0 bytes on throw/timeout, undo with last turn, prevent double-recording, and support list-state panels", async () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: character, id: mara, name: Mara, at: pier }",
+        "  - { type: thing, id: coin, name: Coin, stock: { player: 2, mara: 10 } }",
+        "  - { type: thing, id: tea, name: Tea, stock: { mara: 5 } }",
+        "  - { type: goods, id: mug, name: Hot Tea, price: 3 }",
+        "  - { type: goods, id: free-sample, name: Tea Sample, price: 0 }",
+      ].join("\n"),
+    });
+    const stall = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: stall",
+        "needs: [w]",
+        "items:",
+        "  - { type: type, id: goods, fields: { price: number } }",
+        "  - { type: state, id: bought, value: 0 }",
+        "  - { type: state, id: ledger, kind: list, value: [{ name: '开张', price: 0 }] }",
+        "  - { type: runtime, id: buy, at: player, function: buy, read: [thing], writes: [bought, ledger, thing] }",
+        "  - { type: view, id: shelf, name: 茶摊, list: goods, show: [name, price], button: { text: 购买, run: buy } }",
+        "  - { type: view, id: history, name: 账本, list: ledger, show: [name, price] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+
+    // Validation check: bad list-state views & bad button.run targets are rejected cleanly!
+    const badViews = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: badv",
+        "needs: [w, stall]",
+        "items:",
+        "  - { type: state, id: secret-list, kind: list, value: [], secret: true }",
+        "  - { type: state, id: num-state, value: 1 }",
+        "  - { type: state, id: char-list, kind: list, each: character, value: [] }",
+        "  - { type: state, id: ok-list, kind: list, value: [] }",
+        "  - { type: runtime, id: call-rt, description: d, function: f }",
+        "  - { type: view, id: v-sec, list: secret-list, show: [a] }",
+        "  - { type: view, id: v-num, list: num-state, show: [a] }",
+        "  - { type: view, id: v-char, list: char-list, show: [a] }",
+        "  - { type: view, id: v-foreign, list: 'stall#ledger', show: [name] }",
+        "  - { type: view, id: v-btn, list: ok-list, show: [a], button: { text: x, run: call-rt } }",
+        "  - { type: view, id: v-badrun, list: 'stall#goods', show: [name], button: { text: x, run: call-rt } }",
+        "  - { type: view, id: v-missing, list: 'stall#goods', show: [name], button: { text: x, run: nope } }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const badLib = buildLibrary([world, stall, badViews], {
+      code: new Map<string, PackageCode>([
+        ["stall", { buy: () => undefined }],
+        ["badv", { f: () => undefined }],
+      ]),
+    });
+    const badErr = (id: string) =>
+      badLib.problems.filter((p) => p.level === "error" && p.item === id);
+    expect(badErr("v-sec")[0]?.message).toContain("secret");
+    expect(badErr("v-num")[0]?.message).toContain('"list"');
+    expect(badErr("v-char")[0]?.message).toContain("per character");
+    expect(badErr("v-foreign")[0]?.message).toContain("list state of");
+    expect(badErr("v-btn")[0]?.message).toContain('cannot have a "button"');
+    expect(badErr("v-badrun")[0]?.message).toContain('requires "at: player"');
+    expect(badErr("v-missing")[0]?.message).toContain("unknown player runtime");
+
+    // Live game tests for Acceptance #8:
+    let calls = 0;
+    let mode: "normal" | "throw" | "timeout" = "normal";
+    const store = memoryStore();
+    const host = scriptedModel([
+      // Turn 1: try calling `buy` and `look("buy")` -> host cannot see or call `at: player`!
+      {
+        toolCalls: [
+          { name: "buy", input: {} },
+          { name: "look", input: { ref: "stall#buy" } },
+        ],
+      },
+      "开场。",
+      // Turn 2: try re-recording the Tea that the button function gave -> refused!
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "tea", from: "mara", to: PLAYER, count: 1 }],
+              why: "dup",
+            },
+          },
+        ],
+      },
+      "第二回合：你喝着刚拿到的热茶。",
+      // Turn 3: after undo, normal quiet turn.
+      "第三回合。",
+    ]);
+    const keeper = scriptedModel([
+      keep("t1"),
+      // Turn 2 keeper also tries recording the Tea from the button function -> dismissed!
+      keep("t2", {
+        gives: [
+          { thing: "tea", from: "mara", to: PLAYER, count: 1, why: "dup" },
+        ],
+      }),
+      keep("t3"),
+    ]);
+
+    const game = await openGame({
+      id: "acc-8-player-btn",
+      packages: [world, stall],
+      code: new Map<string, PackageCode>([
+        [
+          "stall",
+          {
+            async buy(
+              { item }: { item: { ref: string; name: string; price: number } },
+              ctx: RuntimeContext,
+            ) {
+              calls++;
+              if (mode === "throw") {
+                ctx.change({ state: "bought", add: 1, why: "partial" });
+                throw new Error("mid-flight crash");
+              }
+              if (mode === "timeout") {
+                ctx.change({ state: "bought", add: 1, why: "slow" });
+                await new Promise((r) => setTimeout(r, 120));
+                return { notice: "too late" };
+              }
+              const coins =
+                ctx.held(PLAYER).find((t) => t.ref === "w#coin")?.count ?? 0;
+              if (coins < item.price) {
+                return { notice: "钱不够" };
+              }
+              const err = ctx.give(
+                [{ thing: "w#tea", from: "w#mara", to: PLAYER, count: 1 }],
+                `bought ${item.name}`,
+              );
+              if (err) return { notice: err };
+              ctx.change({ state: "bought", add: 1, why: "bought" });
+              ctx.change({
+                state: "ledger",
+                push: { name: item.name, price: item.price },
+                why: "record sale",
+              });
+              return {
+                notice: `买到了 ${item.name}`,
+                tell: `Player bought ${item.name} at the stall.`,
+              };
+            },
+          },
+        ],
+      ]),
+      store,
+      limits: { codeMs: 30 },
+      models: { host, keeper, judge: silentJudge },
+    });
+
+    await (
+      await game.start()
+    ).settled;
+    // Host never saw `buy` in system prompt or tools, and calling/looking it up failed!
+    expect(host.requests[0]!.messages[0]!.text).not.toContain("stall#buy");
+    expect(host.requests[0]!.tools.map((t) => t.name)).not.toContain("buy");
+    const t1Replies = host.requests[1]!.messages.filter(
+      (m) => m.role === "tool",
+    ).map((m) => m.text);
+    expect(t1Replies[0]).toContain("unknown tool");
+    expect(t1Replies[1]).toContain('unknown item "stall#buy"');
+
+    // Rendering panels NEVER calls `buy`! And list-state panel renders rows without buttons!
+    const view1 = game.view();
+    expect(calls).toBe(0);
+    const shelf = view1.panels.find((p) => p.view === "stall#shelf")!;
+    expect(shelf.rows.map((r) => [r.item, r.button])).toEqual([
+      ["w#mug", { text: "购买" }],
+      ["w#free-sample", { text: "购买" }],
+    ]);
+    const history = view1.panels.find((p) => p.view === "stall#history")!;
+    expect(history.rows).toEqual([
+      {
+        item: "stall#ledger[0]",
+        name: "开张",
+        cells: [
+          { field: "name", kind: "value", value: "开张" },
+          { field: "price", kind: "value", value: 0 },
+        ],
+      },
+    ]);
+
+    // 1. Throw after partial write -> refused, ZERO bytes written to store!
+    const lenBeforeThrow = (await store.read("acc-8-player-btn")).entries
+      .length;
+    mode = "throw";
+    expect(
+      await game.press({ view: "stall#shelf", item: "w#free-sample" }),
+    ).toEqual({ ok: false, refusal: "refused" });
+    expect((await store.read("acc-8-player-btn")).entries).toHaveLength(
+      lenBeforeThrow,
+    );
+    expect(game.view().values["stall#bought"]).toBe(0);
+
+    // 2. Timeout after partial write -> refused, ZERO bytes written to store!
+    mode = "timeout";
+    expect(
+      await game.press({ view: "stall#shelf", item: "w#free-sample" }),
+    ).toEqual({ ok: false, refusal: "refused" });
+    expect((await store.read("acc-8-player-btn")).entries).toHaveLength(
+      lenBeforeThrow,
+    );
+    expect(game.view().values["stall#bought"]).toBe(0);
+
+    // 3. Normal return `{ notice: "钱不够" }` -> ok, notice immediately recorded, balance unchanged!
+    mode = "normal";
+    expect(await game.press({ view: "stall#shelf", item: "w#mug" })).toEqual({
+      ok: true,
+    });
+    expect(game.view().notices).toEqual([{ turn: 1, text: "钱不够" }]);
+    expect(game.view().values["stall#bought"]).toBe(0);
+    expect(game.view().things.find((t) => t.thing.id === "coin")?.count).toBe(
+      2,
+    );
+
+    // 4. Successful button press -> writes tea, bought=1, ledger row, notice, tell at turn 1!
+    expect(
+      await game.press({ view: "stall#shelf", item: "w#free-sample" }),
+    ).toEqual({ ok: true });
+    expect(game.view().values["stall#bought"]).toBe(1);
+    expect(game.view().things.find((t) => t.thing.id === "tea")?.count).toBe(1);
+    expect(game.view().notices.at(-1)).toEqual({
+      turn: 1,
+      text: "买到了 Tea Sample",
+    });
+    expect(
+      game.view().panels.find((p) => p.view === "stall#history")!.rows,
+    ).toHaveLength(2);
+
+    // Turn 2: host receives tell + tea transfer in `# Must happen`, host & keeper cannot double-record Tea!
+    // Also recovered author errors from the earlier throw & timeout arrive on Turn 2!
+    const t2Settled = await (await game.play([{ text: "继续" }])).settled;
+    expect(
+      t2Settled.problems.some(
+        (p) => p.level === "error" && p.message.includes("mid-flight crash"),
+      ),
+    ).toBe(true);
+    expect(
+      t2Settled.problems.some(
+        (p) => p.level === "error" && p.message.includes("timed out"),
+      ),
+    ).toBe(true);
+    const t2HostPrompt = host.requests[2]!.messages.at(-1)!.text;
+    expect(t2HostPrompt).toContain("Player bought Tea Sample at the stall.");
+    expect(t2HostPrompt).toContain("Tea (w#tea) x1");
+    const t2HostGiveReply = host.requests[3]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(t2HostGiveReply).toContain(
+      "already took effect after the previous story",
+    );
+    expect(game.view().things.find((t) => t.thing.id === "tea")?.count).toBe(1);
+
+    // Undo to Turn 0 rolls back Turn 1's button writes, notices, and list-state rows completely!
+    await game.undo(0);
+    expect(game.view().values["stall#bought"]).toBe(0);
+    expect(
+      game.view().things.find((t) => t.thing.id === "tea"),
+    ).toBeUndefined();
+    expect(game.view().notices).toEqual([]);
+    expect(
+      game.view().panels.find((p) => p.view === "stall#history")!.rows,
+    ).toHaveLength(1);
+
+    // 5. Unsettled turn -> panel button shows `refusal: "unsettled"` and `press()` returns `unsettled` without running `buy`!
+    const unsettledStore = memoryStore();
+    let failSettle = true;
+    let uCalls = 0;
+    const uGame = await openGame({
+      id: "acc-8-unsettled",
+      packages: [world, stall],
+      code: new Map<string, PackageCode>([
+        [
+          "stall",
+          {
+            buy() {
+              uCalls++;
+              return { notice: "ran" };
+            },
+          },
+        ],
+      ]),
+      store: {
+        read: (id) => unsettledStore.read(id),
+        truncate: (id, rev, seq) => unsettledStore.truncate(id, rev, seq),
+        append: (id, rev, es) => {
+          if (failSettle && es.some((e) => e.event.type === "settled")) {
+            failSettle = false;
+            return Promise.reject(new Error("settle failed"));
+          }
+          return unsettledStore.append(id, rev, es);
+        },
+      },
+      models: {
+        host: scriptedModel(["开场。", "二。"]),
+        keeper: scriptedModel([keep("t1"), keep("t1-retry"), keep("t2")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await uGame.start()
+    ).settled;
+    expect(
+      uGame.view().panels.find((p) => p.view === "stall#shelf")!.rows[0]!
+        .button,
+    ).toEqual({ text: "购买", refusal: "unsettled" });
+    expect(
+      await uGame.press({ view: "stall#shelf", item: "w#free-sample" }),
+    ).toEqual({ ok: false, refusal: "unsettled" });
+    expect(uCalls).toBe(0);
+
+    // 6. Stale press queued behind `play()` returns `stale` without calling `buy`!
+    const playPromise = uGame.play([{ text: "next" }]);
+    const staleRes = await uGame.press({
+      view: "stall#shelf",
+      item: "w#free-sample",
+    });
+    await (
+      await playPromise
+    ).settled;
+    expect(staleRes).toEqual({ ok: false, refusal: "stale" });
+    expect(uCalls).toBe(0);
+  });
+
+  it("acceptance #9 & #12: ctx.apply enforces writes declaration, runs with authoring package permissions, hides secret refusals, chains/rolls back, and races atomically with auto-reward and panel button", async () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: character, id: mara, name: Mara, at: pier }",
+        "  - { type: character, id: spy, name: Spy, at: pier, secret: true }",
+        "  - { type: thing, id: coin, name: Coin, weight: 5, stock: { mara: 20 }, by: owner }",
+        "  - { type: thing, id: secret-key, name: Secret Key, secret: true }",
+        "  - { type: state, id: got-coin, value: false }",
+        "  - { type: trigger, id: saw-coin, when: { has: { who: player, thing: coin, min: 5 } }, repeat: once, do: [{ set: { got-coin: true } }] }",
+        "  - { type: quest, id: q1, name: Quest 1, steps: [Done 1], reward: Mara gives player 5 coins }",
+        "  - { type: quest, id: q2, name: Quest 2, steps: [Done 2], reward: Mara gives player 5 coins }",
+        "  - { type: quest, id: q3, name: Quest 3, steps: [Done 3], reward: Mara gives player 5 coins }",
+        "  - { type: quest, id: secret-q, name: Secret Quest, secret: true, steps: [Secret step], reward: Mara gives player 5 coins }",
+        "  - { type: offer, id: secret-lacking, name: Secret Lacking, deal: Spy gives player secret key }",
+      ].join("\n"),
+      "covel.lock.yaml": [
+        "effects:",
+        ...["q1", "q2", "q3", "secret-q"].map((id) =>
+          [
+            `  - item: ${id}`,
+            "    field: reward",
+            "    sentence: Mara gives player 5 coins",
+            "    after: steps",
+            "    confirmed: true",
+            "    effect:",
+            "      repeat: once",
+            "      do:",
+            "        - { give: { thing: coin, from: mara, to: player, count: 5 } }",
+          ].join("\n"),
+        ),
+        "  - item: secret-lacking",
+        "    field: deal",
+        "    sentence: Spy gives player secret key",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: many",
+        "      do:",
+        "        - { give: { thing: secret-key, from: spy, to: player, count: 1 } }",
+      ].join("\n"),
+    });
+    const quests = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: quests",
+        "items:",
+        "  - { type: type, id: quest, fields: { steps: [event], reward: effect } }",
+        "  - { type: type, id: offer, fields: { deal: effect } }",
+        "  - { type: trigger, id: finish, each: quest, event: steps, do: [{ apply: reward }] }",
+        "  - { type: view, id: board, name: Quests, list: quest, show: [name, steps, reward], button: { text: Claim, apply: reward } }",
+      ].join("\n"),
+    });
+    const runner = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: runner",
+        "needs: [quests]",
+        "items:",
+        "  - { type: runtime, id: no-decl, description: d, function: noDecl }",
+        "  - { type: runtime, id: wrong-decl, description: d, function: wrongDecl, writes: [offer] }",
+        "  - { type: runtime, id: applier, description: d, function: applier, writes: [quest, offer], input: { item: text, field: text, failAfter: { kind: flag, optional: true } } }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const bag = makeBagPlugin("bag", 10);
+
+    const runnerCode: PackageCode = {
+      noDecl(_i: unknown, ctx: RuntimeContext) {
+        return ctx.apply("w#q1", "reward");
+      },
+      wrongDecl(_i: unknown, ctx: RuntimeContext) {
+        return ctx.apply("w#q1", "reward");
+      },
+      applier(
+        input: { item: string; field: string; failAfter?: boolean },
+        ctx: RuntimeContext,
+      ) {
+        const res = ctx.apply(input.item, input.field);
+        if (input.failAfter) throw new Error("rollback apply");
+        return { res: res ?? null };
+      },
+    };
+    const env = { random: () => 0.5, codeMs: 5_000 };
+
+    // 1. Undeclared `ctx.apply` (neither any type nor the item's type) throws naming `writes` and the type!
+    const lib = buildLibrary([world, quests, runner], {
+      code: new Map([["runner", runnerCode]]),
+    });
+    expect(lib.problems).toEqual([]);
+    const d1 = new Draft(lib, foldLog([]), 1);
+    expect(
+      await invokeCallRuntime(
+        d1,
+        lib.runtimes.get("runner#no-decl")!,
+        { kind: "host" },
+        {},
+        env,
+      ),
+    ).toEqual({ error: "the runtime failed" });
+    expect(
+      await invokeCallRuntime(
+        d1,
+        lib.runtimes.get("runner#wrong-decl")!,
+        { kind: "host" },
+        {},
+        env,
+      ),
+    ).toEqual({ error: "the runtime failed" });
+    expect(d1.problems[0]!.message).toContain('"writes"');
+    expect(d1.problems[0]!.message).toContain("quests#quest");
+    expect(d1.problems[1]!.message).toContain('"writes"');
+    expect(d1.problems[1]!.message).toContain("quests#quest");
+
+    // 2. Foreign secret item and nonexistent item both return `unknown item ...` (never `undefined`, no leak!);
+    //    secret shortfall inside effect returns generic "change was refused" (never names `spy` or `secret-key`)!
+    const d2 = new Draft(lib, foldLog([]), 1);
+    const secItemRes = await invokeCallRuntime(
+      d2,
+      lib.runtimes.get("runner#applier")!,
+      { kind: "host" },
+      { item: "w#secret-q", field: "reward" },
+      env,
+    );
+    expect(secItemRes).toEqual({
+      output: { res: 'unknown item "w#secret-q"' },
+    });
+    const missingRes = await invokeCallRuntime(
+      d2,
+      lib.runtimes.get("runner#applier")!,
+      { kind: "host" },
+      { item: "w#nope", field: "reward" },
+      env,
+    );
+    expect(missingRes).toEqual({ output: { res: 'unknown item "w#nope"' } });
+    const secLackRes = await invokeCallRuntime(
+      d2,
+      lib.runtimes.get("runner#applier")!,
+      { kind: "host" },
+      { item: "w#secret-lacking", field: "deal" },
+      env,
+    );
+    expect(secLackRes).toEqual({ output: { res: "change was refused" } });
+
+    // 3. Authoring package permissions (world's `by: owner` coins!) + immediate chaining + rollback on throw!
+    const d3 = new Draft(lib, foldLog([]), 1);
+    d3.push({ type: "trigger", trigger: "w#q1.steps.1", status: "fired" });
+    // Rollback case first: apply runs, chains `got-coin`, then throws -> everything rolls back and q1 stays claimable!
+    expect(
+      await invokeCallRuntime(
+        d3,
+        lib.runtimes.get("runner#applier")!,
+        { kind: "host" },
+        { item: "w#q1", field: "reward", failAfter: true },
+        env,
+      ),
+    ).toEqual({ error: "the runtime failed" });
+    expect(d3.state.values.get("w#got-coin")).toBeUndefined();
+    expect(
+      thingCount(lib.items.get("w#coin") as ThingItem, PLAYER, d3.state),
+    ).toBe(0);
+
+    // Succeeding case: world's locked `coin` transfers, `saw-coin` chains immediately!
+    expect(
+      await invokeCallRuntime(
+        d3,
+        lib.runtimes.get("runner#applier")!,
+        { kind: "host" },
+        { item: "w#q1", field: "reward" },
+        env,
+      ),
+    ).toEqual({ output: { res: null } });
+    expect(d3.state.values.get("w#got-coin")).toBe(true);
+    expect(
+      thingCount(lib.items.get("w#coin") as ThingItem, PLAYER, d3.state),
+    ).toBe(5);
+
+    // 4. Public `on: give` check refusal is returned verbatim by `ctx.apply`!
+    const libBag = buildLibrary([world, quests, runner, bag.pkg], {
+      code: new Map([
+        ["runner", runnerCode],
+        ["bag", bag.code],
+      ]),
+    });
+    const dBag = new Draft(libBag, foldLog([]), 1);
+    dBag.push({ type: "trigger", trigger: "w#q1.steps.1", status: "fired" });
+    expect(
+      await invokeCallRuntime(
+        dBag,
+        libBag.runtimes.get("runner#applier")!,
+        { kind: "host" },
+        { item: "w#q1", field: "reward" },
+        env,
+      ),
+    ).toEqual({ output: { res: "背带撑不住 25 克" } });
+
+    // 5. Race between auto `each`, `ctx.apply`, and panel button on `repeat: once` effects: only the FIRST succeeds!
+    //    - q1: auto `each` wins on settle -> `ctx.apply` and button get `used`!
+    //    - q2: (without `each` auto-trigger) `ctx.apply` wins -> button gets `used`!
+    //    - q3: (without `each` auto-trigger) button wins -> `ctx.apply` gets `used`!
+    const questsNoAuto = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: quests",
+        "items:",
+        "  - { type: type, id: quest, fields: { steps: [event], reward: effect } }",
+        "  - { type: type, id: offer, fields: { deal: effect } }",
+        "  - { type: view, id: board, name: Quests, list: quest, show: [name, steps, reward], button: { text: Claim, apply: reward } }",
+      ].join("\n"),
+    });
+
+    // 5a: auto `each` wins q1!
+    const gAuto = await openGame({
+      id: "acc-9-auto-first",
+      packages: [world, quests, runner],
+      code: new Map([["runner", runnerCode]]),
+      store: memoryStore(),
+      models: {
+        host: scriptedModel([
+          settleEvents("w#q1.steps.1"),
+          {
+            toolCalls: [
+              { name: "applier", input: { item: "w#q1", field: "reward" } },
+            ],
+          },
+          "Turn 1.",
+        ]),
+        keeper: scriptedModel([keep("t1")]),
+        judge: silentJudge,
+      },
+    });
+    expect(await gAuto.agree(gAuto.pending())).toEqual({ ok: true });
+    await (
+      await gAuto.start()
+    ).settled;
+    expect(gAuto.view().things.find((t) => t.thing.id === "coin")?.count).toBe(
+      5,
+    );
+    expect(await gAuto.press({ view: "quests#board", item: "w#q1" })).toEqual({
+      ok: false,
+      refusal: "used",
+    });
+
+    // 5b: `ctx.apply` wins q2, then button loses (`used`); button wins q3, then `ctx.apply` loses (`used`)!
+    const hostRace = scriptedModel([
+      settleEvents("w#q2.steps.1", "w#q3.steps.1"),
+      {
+        toolCalls: [
+          { name: "applier", input: { item: "w#q2", field: "reward" } },
+        ],
+      },
+      "Turn 1.",
+      {
+        toolCalls: [
+          { name: "applier", input: { item: "w#q3", field: "reward" } },
+        ],
+      },
+      "Turn 2.",
+    ]);
+    const gRace = await openGame({
+      id: "acc-9-apply-vs-btn",
+      packages: [world, questsNoAuto, runner],
+      code: new Map([["runner", runnerCode]]),
+      store: memoryStore(),
+      models: {
+        host: hostRace,
+        keeper: scriptedModel([keep("t1"), keep("t2")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gRace.start()
+    ).settled;
+    // q2 already claimed via ctx.apply (5 coins) -> button press fails with `used`!
+    expect(await gRace.press({ view: "quests#board", item: "w#q2" })).toEqual({
+      ok: false,
+      refusal: "used",
+    });
+    // q3 claimed via button press (now 10 coins)!
+    expect(await gRace.press({ view: "quests#board", item: "w#q3" })).toEqual({
+      ok: true,
+    });
+    expect(gRace.view().things.find((t) => t.thing.id === "coin")?.count).toBe(
+      10,
+    );
+    // Turn 2: ctx.apply tries q3 -> gets "already took effect once", still 10 coins!
+    await (
+      await gRace.play([{ text: "next" }])
+    ).settled;
+    const t2ApplyReply = hostRace.requests[4]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(JSON.parse(t2ApplyReply)).toEqual({
+      res: "already took effect once",
+    });
+    expect(gRace.view().things.find((t) => t.thing.id === "coin")?.count).toBe(
+      10,
+    );
   });
 });

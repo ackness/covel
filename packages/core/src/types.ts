@@ -258,17 +258,26 @@ export interface TypeItem extends ItemBase {
   readonly type: "type";
   readonly fields: FieldSpecs;
 }
+export type ViewButton = { readonly text: string } & (
+  | {
+      /** The effect field it sets off. */
+      readonly apply: string;
+      readonly run?: undefined;
+    }
+  | {
+      /** Resolved full ref of an `at: player` runtime of this package. */
+      readonly run: string;
+      readonly apply?: undefined;
+    }
+);
+
 export interface ViewItem extends ItemBase {
   readonly type: "view";
-  /** Ref of a type, once the library resolved it. */
+  /** Ref of a type or an own public list state, once the library resolved it. */
   readonly list: string;
-  /** "name", "text" and fields of the type. */
+  /** "name", "text" and fields of the type, or element fields for a list state. */
   readonly show: readonly string[];
-  readonly button?: {
-    readonly text: string;
-    /** The effect field it sets off. */
-    readonly apply: string;
-  };
+  readonly button?: ViewButton;
 }
 export type RuntimeAt = "call" | "player" | "after" | "check";
 
@@ -295,11 +304,13 @@ export interface RuntimeWrites {
   readonly states: readonly string[];
   /** True when `writes` includes "thing" (allowed to transfer items). */
   readonly thing: boolean;
+  /** Resolved full refs of `type` items (own or `needs`) whose effects this runtime may apply. */
+  readonly types: readonly string[];
 }
 
 export interface RuntimeItem extends ItemBase {
   readonly type: "runtime";
-  readonly at: "call" | "after" | "check";
+  readonly at: RuntimeAt;
   readonly description?: string;
   /** Only for `at: check`: "give" or a state ref (resolved by buildLibrary). */
   readonly on?: string;
@@ -482,8 +493,21 @@ export interface RuntimeContext {
    * Returns undefined on success, or a refusal reason string (redacted when secrets are involved).
    */
   give(gives: readonly GiveRequestEntry[], why: string): string | undefined;
+  /**
+   * Runs a confirmed effect field of an item belonging to a declared type in writes,
+   * using the item's authoring package permissions. Returns undefined on success or a
+   * secret-safe refusal reason string.
+   */
+  apply(item: string, field: string): string | undefined;
   /** Most recently written story and earlier summaries; requires "story" in read. */
   readonly story: RuntimeStory | undefined;
+}
+
+/** One delivered step event in an `at: after` runtime's `{ events }` input. */
+export interface AfterEvent {
+  readonly item: CodeItem;
+  /** Steps remaining after this one (0 when the last step finished). */
+  readonly left: number;
 }
 
 /**
@@ -520,7 +544,7 @@ export interface Runtime {
   readonly ref: string;
   readonly package: string;
   readonly id: string;
-  readonly at: "call" | "after" | "check";
+  readonly at: RuntimeAt;
   readonly description?: string;
   /** "give" or resolved full state ref, for `at: check`. */
   readonly on?: string;
@@ -663,6 +687,12 @@ export type LogEvent =
       readonly input: Json;
       readonly output: Json;
     }
+  /** Step trigger refs successfully delivered to an `at: after` runtime. */
+  | {
+      readonly type: "delivered";
+      readonly runtime: string;
+      readonly steps: readonly string[];
+    }
   /** What became of a trigger, or of an effect. Written before the effects it had. */
   | {
       readonly type: "trigger";
@@ -770,9 +800,10 @@ export type EventBasis =
       /** From a language model: the paragraph of the story, from 1. */
       readonly paragraph?: number;
     }
-  /** Of an effect: a button, or a trigger with `each`. */
+  /** Of an effect: a button, a trigger with `each`, or a runtime calling `ctx.apply`. */
   | { readonly by: "player" }
-  | { readonly by: "trigger"; readonly trigger: string };
+  | { readonly by: "trigger"; readonly trigger: string }
+  | { readonly by: "runtime"; readonly runtime: string };
 
 export interface LogEntry {
   /** 1, 2, 3 … without gaps. */

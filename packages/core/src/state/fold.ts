@@ -96,6 +96,11 @@ export interface RecordedCall {
   readonly input: Json;
   readonly output: Json;
 }
+/** One fired item-step trigger recorded in chronological order with the story turn it happened in. */
+export interface FiredStep {
+  readonly step: string;
+  readonly storyTurn: number;
+}
 
 /** Active package configuration at a point in the log, with cumulative brought entities. */
 export interface PackagesSnapshot {
@@ -148,6 +153,10 @@ export interface GameState {
   readonly movesByTurn: ReadonlyMap<number, readonly RecordedMove[]>;
   readonly callsByTurn: ReadonlyMap<number, readonly RecordedCall[]>;
   readonly recentRuntimes: readonly string[];
+  /** Item-step triggers that have fired in chronological log order. */
+  readonly firedSteps: readonly FiredStep[];
+  /** Step trigger refs already delivered to each `at: after` runtime. */
+  readonly deliveredSteps: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 export const EMPTY_STATE: GameState = {
@@ -177,6 +186,8 @@ export const EMPTY_STATE: GameState = {
   movesByTurn: new Map(),
   callsByTurn: new Map(),
   recentRuntimes: [],
+  firedSteps: [],
+  deliveredSteps: new Map(),
 };
 
 /** Code-point comparison so ref/trigger ordering never varies across locales. */
@@ -305,6 +316,10 @@ export const firedStoryTurn = (status: TriggerStatus): number | undefined =>
 export const isAutoActor = (by: Actor): boolean =>
   by.kind === "trigger" || by.kind === "runtime";
 
+/** True for the basis of an effect: events of the story come from the host, a judge or a condition. */
+export const isEffectBasis = (basis: EventBasis | undefined): boolean =>
+  basis?.by === "player" || basis?.by === "trigger" || basis?.by === "runtime";
+
 /** What triggers or runtimes handed over after the story of `turn`: the next story tells it. */
 export const lateTriggerGives = (
   state: GameState,
@@ -346,6 +361,7 @@ const union = (a: readonly string[], b: readonly string[]): string[] => [
 
 const DEFAULT_TRIGGER_RECORD: TriggerRecord = { armed: true };
 const DEFAULT_TRIGGER_STATUS: TriggerStatus = { armed: true, firedEver: false };
+const STEP_TRIGGER_RE = /^.+#[^.[\]]+\.[^.[\]]+\.\d+$/;
 
 /** Applies one log event, returning the next immutable GameState. */
 export function apply(
@@ -460,6 +476,14 @@ export function apply(
           output: event.output,
         }),
       };
+    case "delivered": {
+      const next = new Set(state.deliveredSteps.get(event.runtime));
+      for (const step of event.steps) next.add(step);
+      return {
+        ...base,
+        deliveredSteps: new Map(state.deliveredSteps).set(event.runtime, next),
+      };
+    }
     case "trigger": {
       // `unsure` is logged for traceability only and never affects state or eligibility.
       if (event.status === "unsure") return base;
@@ -489,6 +513,7 @@ export function apply(
 
       let nextRec: TriggerRecord;
       let firedEver = prev.firedEver;
+      let firedStep: FiredStep | undefined;
       switch (event.status) {
         case "fired": {
           const earlierTurn =
@@ -499,6 +524,12 @@ export function apply(
               : cur.held && cur.held.turn < turn
                 ? cur.held.turn
                 : undefined;
+          if (!prev.firedEver && STEP_TRIGGER_RE.test(event.trigger)) {
+            firedStep = {
+              step: event.trigger,
+              storyTurn: earlierTurn ?? turn,
+            };
+          }
           firedEver = true;
           nextRec = {
             armed: false,
@@ -582,10 +613,9 @@ export function apply(
             : {}),
         };
       }
-      // Effects are identified by basis.by ("player" | "trigger"). A later success
+      // A later success of an effect
       // supersedes any un-narrated refusal for the same effect, and surfaces state-only effects to the host.
-      const isEffect =
-        event.basis?.by === "player" || event.basis?.by === "trigger";
+      const isEffect = isEffectBasis(event.basis);
       let pendingForHost = state.pendingForHost;
       if (event.status === "fired" && isEffect) {
         pendingForHost = [
@@ -606,6 +636,7 @@ export function apply(
         ...base,
         triggers: new Map(state.triggers).set(event.trigger, status),
         pendingForHost,
+        ...(firedStep ? { firedSteps: [...state.firedSteps, firedStep] } : {}),
       };
     }
     case "tell":

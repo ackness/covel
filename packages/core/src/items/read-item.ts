@@ -20,6 +20,7 @@ import {
   type Problem,
   type RuntimeAt,
   type Source,
+  type ViewButton,
 } from "../types.js";
 import {
   allMisfits,
@@ -314,11 +315,11 @@ function readView(
     }
   }
 
-  let button: { readonly text: string; readonly apply: string } | undefined;
+  let button: ViewButton | undefined;
   const rawButton = r.raw("button");
   if (rawButton !== undefined) {
     if (!isRecord(rawButton)) {
-      report('"button" must be a mapping with "text" and "apply"', {
+      report('"button" must be a mapping with "text" and "apply" or "run"', {
         field: "button",
       });
     } else {
@@ -327,17 +328,29 @@ function readView(
       if (br.raw("text") === undefined) {
         report('button needs "text"', { field: "button.text" });
       }
-      const rawApply = br.raw("apply");
-      let apply: string | undefined;
-      if (rawApply === undefined) {
-        report('button needs "apply"', { field: "button.apply" });
-      } else if (typeof rawApply === "string" && isItemId(rawApply.trim())) {
-        apply = rawApply.trim();
-      } else {
-        report('"apply" must be a field name', { field: "button.apply" });
-      }
+      const apply = br.raw("apply");
+      const run = br.raw("run");
+      const [key, raw] = apply !== undefined ? ["apply", apply] : ["run", run];
+      const id =
+        typeof raw === "string" && isItemId(raw.trim())
+          ? raw.trim()
+          : undefined;
+      if (raw === undefined)
+        report('button needs "apply" or "run"', { field: "button" });
+      else if (apply !== undefined && run !== undefined)
+        report('button cannot have both "apply" and "run"', {
+          field: "button.run",
+        });
+      else if (!id)
+        report(
+          key === "apply"
+            ? '"apply" must be a field name'
+            : '"run" must be a runtime ID of this package',
+          { field: `button.${key}` },
+        );
+      else if (text)
+        button = key === "apply" ? { text, apply: id } : { text, run: id };
       br.unknown("all", true);
-      if (text && apply) button = { text, apply };
     }
   }
 
@@ -390,9 +403,6 @@ function readRuntime(
     report('a runtime cannot have "about"', { field: "about" });
 
   const at = r.raw("at") === undefined ? "call" : r.oneOf("at", RUNTIME_ATS);
-  if (at === "player") {
-    report('"at: player" is not supported yet', { field: "at" });
-  }
 
   const hasFn = r.raw("function") !== undefined;
   const hasAgent = r.raw("agent") !== undefined;
@@ -483,14 +493,7 @@ function readRuntime(
   const read = readList("read");
   const writes = readList("writes");
 
-  if (
-    !at ||
-    at === "player" ||
-    !fn ||
-    fn === "default" ||
-    hasAgent ||
-    (at === "check" && !on)
-  ) {
+  if (!at || !fn || fn === "default" || hasAgent || (at === "check" && !on)) {
     return undefined;
   }
   return {

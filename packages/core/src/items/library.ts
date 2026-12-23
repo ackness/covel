@@ -429,7 +429,6 @@ function assemble(
   matchTypes(items, types, problems);
   reportSuggestedUndefinedTypes(active, items, types, problems);
   const pkgById = new Map(base.packages.map((p) => [p.id, p]));
-  resolveViews(items, types, pkgById, problems);
   base.runtimes = resolveRuntimes({
     active,
     items,
@@ -439,6 +438,7 @@ function assemble(
     unchecked,
     problems,
   });
+  resolveViews(items, types, base.runtimes, pkgById, problems);
 
   // Names mean the same for every trigger and effect, also when some turn out broken.
   // Compute each package's trigger lookup scope once rather than per trigger.
@@ -526,7 +526,7 @@ function assemble(
     }
   }
 
-  reportUnusedEffectFields(items, types, problems);
+  reportUnusedEffectFields(items, types, base.runtimes, problems);
   resolveEffects(active, items, triggerScopeFor, problems);
   for (const stuck of stuckTriggers(
     items,
@@ -972,10 +972,11 @@ function matchTypes(
   }
 }
 
-/** Resolves each view's `list` type and checks its `show` and `button.apply` fields. */
+/** Resolves each view's `list` (type or own public list state), `show`, and `button` (`apply` or `run`). */
 function resolveViews(
   items: Map<string, Item>,
   types: readonly TypeItem[],
+  runtimes: ReadonlyMap<string, Runtime>,
   pkgById: ReadonlyMap<string, PackageInfo>,
   problems: Problem[],
 ) {
@@ -985,8 +986,50 @@ function resolveViews(
     const rep = createReporter(problems, itemWho(view));
     const info = pkgById.get(view.package);
     const allowed = new Set([view.package, ...(info?.needs ?? [])]);
+
+    const parsed = parseRef(view.list);
+    const listed =
+      parsed && parsed.key === undefined && parsed.path.length === 0
+        ? items.get(`${parsed.package ?? view.package}#${parsed.id}`)
+        : undefined;
+    // A secret state of another package stays unknown.
+    if (
+      listed?.type === "state" &&
+      (listed.package === view.package || !listed.secret)
+    ) {
+      const wrong =
+        listed.package !== view.package
+          ? `view can only list a list state of "${view.package}", not "${listed.package}"`
+          : listed.secret
+            ? `view cannot list secret state "${listed.ref}"`
+            : listed.spec.kind !== "list"
+              ? `state "${listed.ref}" has kind "${listed.spec.kind}"; view "list" requires a "list" state or a type`
+              : listed.each !== undefined
+                ? `state "${listed.ref}" is per character; view "list" requires a plain "list" state`
+                : undefined;
+      if (wrong) rep.report(wrong, { field: "list" });
+      if (view.button)
+        rep.report('a view listing a state cannot have a "button"', {
+          field: "button",
+        });
+      if (rep.failed()) items.delete(view.ref);
+      else items.set(view.ref, { ...view, list: listed.ref });
+      continue;
+    }
+
+    const ownListStates = [...items.values()]
+      .filter(
+        (i) =>
+          i.package === view.package &&
+          i.type === "state" &&
+          !i.secret &&
+          i.spec.kind === "list" &&
+          i.each === undefined,
+      )
+      .map((i) => i.id);
     const found = findType(types, view.list, view.package, {
       allowedPackages: allowed,
+      extraKnown: ownListStates,
     });
     if (!found.ok) {
       const { message, hint } = formatScopedTypeError(view.list, found);
@@ -1008,7 +1051,8 @@ function resolveViews(
         });
       }
     }
-    if (view.button) {
+    let resolvedButton = view.button;
+    if (view.button?.apply !== undefined) {
       const btnField = Object.hasOwn(type.fields, view.button.apply)
         ? type.fields[view.button.apply]
         : undefined;
@@ -1023,9 +1067,36 @@ function resolveViews(
           { field: "button.apply" },
         );
       }
+    } else if (view.button?.run !== undefined) {
+      const rtRef = `${view.package}#${view.button.run}`;
+      const rt = runtimes.get(rtRef);
+      const ownPlayerIds = [...runtimes.values()]
+        .filter((r) => r.package === view.package && r.at === "player")
+        .map((r) => r.id);
+      if (!rt) {
+        rep.report(
+          `unknown player runtime "${view.button.run}" in "button.run"`,
+          {
+            field: "button.run",
+            hint: hintOf(nearest(view.button.run, ownPlayerIds, 1)),
+          },
+        );
+      } else if (rt.at !== "player") {
+        rep.report(
+          `runtime "${view.button.run}" has "at: ${rt.at}"; button "run" requires "at: player"`,
+          { field: "button.run" },
+        );
+      } else {
+        resolvedButton = { text: view.button.text, run: rt.ref };
+      }
     }
     if (rep.failed()) items.delete(view.ref);
-    else items.set(view.ref, { ...view, list: type.ref });
+    else
+      items.set(view.ref, {
+        ...view,
+        list: type.ref,
+        ...(resolvedButton ? { button: resolvedButton } : {}),
+      });
   }
 }
 
@@ -1293,7 +1364,7 @@ function collectEffectEntrypoints(
           }
         }
       }
-    } else if (item.type === "view" && item.button) {
+    } else if (item.type === "view" && item.button?.apply) {
       ensure(item.list, item.button.apply).hasButton = true;
     }
   }
@@ -1314,15 +1385,21 @@ export function findEffectEntrypoints(
   );
 }
 
-/** Notices `effect` fields of a `type` that neither an `each` trigger nor a view button runs. */
+/** Notices `effect` fields of a `type` that no trigger, view button, or runtime (`writes`) runs. */
 function reportUnusedEffectFields(
   items: ReadonlyMap<string, Item>,
   types: readonly TypeItem[],
+  runtimes: ReadonlyMap<string, Runtime>,
   problems: Problem[],
 ) {
   const entrypoints = collectEffectEntrypoints(items.values());
+  const runtimeWritableTypes = new Set<string>();
+  for (const rt of runtimes.values()) {
+    for (const typeRef of rt.writes.types) runtimeWritableTypes.add(typeRef);
+  }
 
   for (const typeItem of types) {
+    if (runtimeWritableTypes.has(typeItem.ref)) continue;
     for (const [fieldName, fieldSpec] of Object.entries(typeItem.fields)) {
       if (fieldSpec.means !== "effect") continue;
       const entry = entrypoints.get(`${typeItem.ref}\0${fieldName}`);

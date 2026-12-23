@@ -2,29 +2,36 @@
  * Player-facing panels (`GameView.panels`), step-progress redaction shared with
  * `GameView.revealed`, and button execution (`Game.press`).
  */
+import { runPlayerRuntime } from "./agents/index.js";
 import { restrictLibrary } from "./items/index.js";
 import {
   copyItem,
   copyJson,
   Draft,
+  presentItemForCode,
+  readStateValue,
+  runtimeSeesSecretOrPublic,
   type GameState,
   type GiveShortfall,
 } from "./state/index.js";
 import {
   checkEffect,
+  publicEffectFailure,
   runConditionTriggers,
   runEffect,
   stepsOfItem,
   type EffectFailure,
 } from "./triggers/index.js";
-import {
-  PLAYER,
-  type Json,
-  type Library,
-  type OtherItem,
-  type TypeItem,
-  type ViewItem,
+import type {
+  Json,
+  Library,
+  OtherItem,
+  StateItem,
+  TypeItem,
+  ViewButton,
+  ViewItem,
 } from "./types.js";
+import { isRecord } from "./values.js";
 
 export type PressRefusal =
   /** The last turn is not recorded yet. */
@@ -167,13 +174,6 @@ const effectSentenceOf = (
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
-function isPublicShortfall(shortfall: GiveShortfall, pub: Library): boolean {
-  const thing = pub.items.get(shortfall.thing);
-  if (thing?.type !== "thing") return false;
-  if (shortfall.who === PLAYER) return true;
-  return pub.items.has(shortfall.who);
-}
-
 /** Maps an internal effect failure to a secret-safe player refusal code. */
 function toPressFailure(
   failure: EffectFailure,
@@ -183,21 +183,11 @@ function toPressFailure(
   readonly lacking?: readonly GiveShortfall[];
   readonly reason?: string;
 } {
-  if (failure.code === "lacking") {
-    // Hide the shortfall list whenever any holder or thing involved is still secret.
-    if (failure.lacking.every((s) => isPublicShortfall(s, pub))) {
-      return {
-        refusal: "lacking",
-        lacking: failure.lacking.map((s) => ({ ...s })),
-      };
-    }
-    return { refusal: "refused" };
-  }
+  const safe = publicEffectFailure(failure, pub);
   return {
-    refusal: failure.code,
-    ...(failure.code === "refused" && failure.publicReason
-      ? { reason: failure.reason }
-      : {}),
+    refusal: safe.code,
+    ...(safe.lacking ? { lacking: safe.lacking } : {}),
+    ...(safe.reason ? { reason: safe.reason } : {}),
   };
 }
 
@@ -260,6 +250,61 @@ function buildRowCells(
   return cells;
 }
 
+function buildListStateRows(
+  stateItem: StateItem,
+  view: ViewItem,
+  state: GameState,
+): PanelRow[] {
+  const rawList = readStateValue(stateItem, state);
+  if (!Array.isArray(rawList)) return [];
+  const rows: PanelRow[] = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const el = rawList[i]!;
+    const cells: PanelCell[] = [];
+    let name: string | undefined;
+    if (isRecord(el)) {
+      if (typeof el.name === "string" && el.name.trim()) {
+        name = el.name.trim();
+      }
+      for (const field of view.show) {
+        if (!Object.hasOwn(el, field) || el[field] === undefined) continue;
+        const val = copyJson(el[field]!);
+        cells.push({ field, kind: "value", value: val });
+        if (name === undefined) {
+          name = typeof val === "string" ? val : JSON.stringify(val);
+        }
+      }
+    } else {
+      name = typeof el === "string" ? el : JSON.stringify(el);
+    }
+    rows.push({
+      item: `${stateItem.ref}[${i}]`,
+      name: name ?? `#${i + 1}`,
+      cells,
+    });
+  }
+  return rows;
+}
+
+function buildButton(
+  item: OtherItem,
+  { text, apply, run }: ViewButton,
+  pub: Library,
+  draft: Draft,
+): PanelButton | undefined {
+  if (apply === undefined) {
+    // Showing a panel never runs code to find out what it would do.
+    if (draft.state.unsettledTurn !== undefined)
+      return { text, refusal: "unsettled" };
+    return draft.library.runtimes.get(run)?.fn
+      ? { text }
+      : { text, refusal: "refused" };
+  }
+  if (effectSentenceOf(item, apply) === undefined) return undefined;
+  const { ok: _ok, ...refused } = evaluateButton(item, apply, pub, draft);
+  return { text, ...refused };
+}
+
 /** Builds all player-visible panels in package and file order, without secrets. */
 export function buildPanels(
   full: Library,
@@ -285,30 +330,31 @@ export function buildPanels(
   const panels: Panel[] = [];
 
   for (const view of views) {
-    const typeItem = full.items.get(view.list);
-    if (typeItem?.type !== "type") continue;
+    const target = full.items.get(view.list);
+    if (
+      target?.type === "state" &&
+      target.spec.kind === "list" &&
+      !target.secret &&
+      target.each === undefined
+    ) {
+      panels.push({
+        view: view.ref,
+        name: view.name,
+        rows: buildListStateRows(target, view, state),
+      });
+      continue;
+    }
+    if (target?.type !== "type") continue;
 
     const rows: PanelRow[] = [];
     for (const item of publicOthers) {
       if (item.definedBy !== view.list) continue;
-      const cells = buildRowCells(item, typeItem, view, full, state);
+      const cells = buildRowCells(item, target, view, full, state);
       // Omit buttons before the game starts (`turn === 0`) so views never advertise unpressable buttons.
-      let button: PanelButton | undefined;
-      if (
-        state.turn > 0 &&
-        view.button &&
-        effectSentenceOf(item, view.button.apply) !== undefined
-      ) {
-        const verdict = evaluateButton(item, view.button.apply, pub, draft);
-        button = verdict.ok
-          ? { text: view.button.text }
-          : {
-              text: view.button.text,
-              refusal: verdict.refusal,
-              ...(verdict.lacking ? { lacking: verdict.lacking } : {}),
-              ...(verdict.reason ? { reason: verdict.reason } : {}),
-            };
-      }
+      const button =
+        state.turn > 0 && view.button
+          ? buildButton(item, view.button, pub, draft)
+          : undefined;
       rows.push({
         item: item.ref,
         name: item.name,
@@ -322,17 +368,18 @@ export function buildPanels(
 }
 
 /**
- * Validates a panel button press and executes the effect + chained condition
- * triggers onto a fresh draft at `state.turn`. Throws on UI contract errors
+ * Validates a panel button press and executes the effect or `at: player`
+ * runtime onto a fresh draft at `state.turn`. Throws on UI contract errors
  * (unknown view/item, wrong type, secret item, missing button).
  */
-export function runPanelPress(params: {
+export async function runPanelPress(params: {
   readonly library: Library;
   readonly state: GameState;
   readonly target: { readonly view: string; readonly item: string };
   readonly random: () => number;
-}): { readonly result: PressResult; readonly draft?: Draft } {
-  const { library, state, target, random } = params;
+  readonly codeMs: number;
+}): Promise<{ readonly result: PressResult; readonly draft?: Draft }> {
+  const { library, state, target, random, codeMs } = params;
   const draft = new Draft(library, state, state.turn);
   const full = draft.library;
   const pub = restrictLibrary(full, (i) => !i.secret);
@@ -356,22 +403,40 @@ export function runPanelPress(params: {
       `Item "${target.item}" does not belong to panel view "${viewItem.ref}"`,
     );
   }
-  const field = viewItem.button.apply;
-  if (effectSentenceOf(fullItem, field) === undefined) {
+
+  const { apply: field, run } = viewItem.button;
+  if (field !== undefined && effectSentenceOf(fullItem, field) === undefined) {
     throw new Error(
       `Item "${fullItem.ref}" has no "${field}" button in view "${viewItem.ref}"`,
     );
   }
-
   if (state.unsettledTurn !== undefined) {
     return { result: { ok: false, refusal: "unsettled" } };
   }
-  const ran = runEffect(fullItem, field, draft, { basis: { by: "player" } });
-  if (!ran.ok) {
-    return { result: { ok: false, ...toPressFailure(ran, pub) }, draft };
+  if (field !== undefined) {
+    const ran = runEffect(fullItem, field, draft, { basis: { by: "player" } });
+    if (!ran.ok) {
+      return { result: { ok: false, ...toPressFailure(ran, pub) }, draft };
+    }
+    // Chained condition triggers run immediately; spoiling ones are held because
+    // `state.turn` already has a story.
+    runConditionTriggers(draft, random);
+    return { result: { ok: true }, draft };
   }
-  // Chained condition triggers run immediately; spoiling ones are held because
-  // `state.turn` already has a story.
-  runConditionTriggers(draft, random);
-  return { result: { ok: true }, draft };
+
+  const rt = full.runtimes.get(run);
+  if (!rt?.fn) return { result: { ok: false, refusal: "refused" } };
+  const presented = presentItemForCode(
+    fullItem,
+    (it) => runtimeSeesSecretOrPublic(it, rt),
+    full,
+    state,
+  );
+  const ran = await runPlayerRuntime(draft, rt, presented, {
+    random,
+    codeMs,
+  });
+  return ran.ok
+    ? { result: { ok: true }, draft }
+    : { result: { ok: false, refusal: "refused" }, draft };
 }

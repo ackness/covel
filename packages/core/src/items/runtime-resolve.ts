@@ -272,6 +272,7 @@ export function resolveRuntimes(params: {
       const readTypes: string[] = [];
       const refs: string[] = [];
       const writeStates: string[] = [];
+      const writeTypes: string[] = [];
       let writesThing = false;
       let onRef: string | undefined;
       let boundFn: RuntimeFn | StateCheckFn | GiveCheckFn | undefined;
@@ -358,7 +359,7 @@ export function resolveRuntimes(params: {
           }
         }
 
-        // Own package states and "thing"; executing effects (types) is not supported yet.
+        // Own package states, "thing", and types (own or `needs`) for `ctx.apply`.
         for (const raw of rt.writes) {
           if (raw === "thing") {
             writesThing = true;
@@ -379,30 +380,33 @@ export function resolveRuntimes(params: {
             if (!writeStates.includes(own.ref)) writeStates.push(own.ref);
             continue;
           }
-          const isAllowedType =
-            own?.type === "type" ||
-            (p.package !== undefined
-              ? allowedPkgs.has(p.package) &&
-                types.some((t) => t.ref === `${p.package}#${p.id}`)
-              : findType(types, raw, id, { allowedPackages: allowedPkgs }).ok);
-          if (isAllowedType) {
-            rep.report(
-              `writing type "${raw}" (executing effects) is not supported yet`,
-              { field: "writes" },
-            );
+          const foundType = findType(types, raw, id, {
+            allowedPackages: allowedPkgs,
+          });
+          if (foundType.ok) {
+            if (!writeTypes.includes(foundType.type.ref))
+              writeTypes.push(foundType.type.ref);
+          } else if (
+            foundType.kind === "ambiguous" ||
+            foundType.kind === "outside-needs"
+          ) {
+            const { message, hint } = formatScopedTypeError(raw, foundType);
+            rep.report(message, { field: "writes", hint });
           } else if (p.package !== undefined && p.package !== id) {
             rep.report(
-              `cannot write "${raw}": "writes" only allows states of "${id}"`,
+              `cannot write "${raw}": "writes" only allows states of "${id}", "thing", or types in scope`,
               { field: "writes" },
             );
           } else if (own) {
-            rep.report(`"${raw}" is a ${own.type}, not a state`, {
+            rep.report(`"${raw}" is a ${own.type}, not a state or type`, {
               field: "writes",
             });
           } else {
-            rep.report(`unknown state "${raw}" in "writes"`, {
+            rep.report(`unknown state or type "${raw}" in "writes"`, {
               field: "writes",
-              hint: hintOf(nearest(p.id, ownStateIds, 1)),
+              hint: hintOf(
+                nearest(p.id, ["thing", ...ownStateIds, ...allowedTypeIds], 1),
+              ),
             });
           }
         }
@@ -425,7 +429,11 @@ export function resolveRuntimes(params: {
           ...(onRef !== undefined ? { on: onRef } : {}),
           input: rt.input,
           reads: { kinds, types: readTypes, refs },
-          writes: { states: writeStates, thing: writesThing },
+          writes: {
+            states: writeStates,
+            thing: writesThing,
+            types: writeTypes,
+          },
           ...(boundFn ? { fn: boundFn } : {}),
         });
       }

@@ -5,6 +5,7 @@ import {
   cmpRef,
   heldBy,
   isAutoActor,
+  isEffectBasis,
   placeOf,
   type Draft,
   type GameState,
@@ -316,7 +317,7 @@ export function describeLogEventsForHost(
     if (
       ev.type === "trigger" &&
       ev.status === "fired" &&
-      (ev.basis?.by === "player" || ev.basis?.by === "trigger")
+      isEffectBasis(ev.basis)
     ) {
       firedEffects.add(ev.trigger);
     }
@@ -376,7 +377,7 @@ export function describeLogEventsForHost(
     } else if (
       ev.type === "trigger" &&
       ev.status === "fired" &&
-      (ev.basis?.by === "player" || ev.basis?.by === "trigger")
+      isEffectBasis(ev.basis)
     ) {
       const parsed = parseEffectRef(ev.trigger, library);
       if (parsed) {

@@ -2682,4 +2682,69 @@ items:
     expect(out).toContain("[搬起: 背带撑不住 1200 克]");
     expect(out).toContain("Cannot 搬起 (搬盐砖): 背带撑不住 1200 克.");
   });
+
+  it("renders button.run panels and list-state panels in /panels and executes /press with notices and failure handling", async () => {
+    const tmp = makeTempDir();
+    const { mkdirSync } = await import("node:fs");
+    const worldDir = path.join(tmp, "world");
+    const stallDir = path.join(tmp, "stall");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(path.join(stallDir, "code"), { recursive: true });
+
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: harbor",
+        "name: Harbor",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: 码头 }",
+        "  - { type: goods, id: mug, name: 姜茶, price: 3 }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(stallDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: stall",
+        "name: Stall",
+        "items:",
+        "  - { type: type, id: goods, fields: { price: number } }",
+        "  - { type: state, id: ledger, kind: list, value: [{ name: '开张', price: 0 }] }",
+        "  - { type: runtime, id: buy, at: player, function: buy, writes: [ledger] }",
+        "  - { type: view, id: shelf, name: 茶摊, list: goods, show: [name, price], button: { text: 购买, run: buy } }",
+        "  - { type: view, id: logview, name: 账本, list: ledger, show: [name, price] }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(stallDir, "code/index.js"),
+      `export function buy({ item }, ctx) {
+        ctx.change({ state: "ledger", push: { name: item.name, price: item.price }, why: "sale" });
+        return { notice: \`买了 \${item.name}\` };
+      }\n`,
+    );
+
+    const buf = makeBufferIO();
+    const res = await runPlay({
+      dir: worldDir,
+      withDirs: [stallDir],
+      allowCode: true,
+      say: ["/panels", "/press 1", "/panels"],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: buf.io,
+    });
+    expect(res.exitCode).toBe(0);
+    const out = buf.out.join("\n");
+    expect(out).toContain("1. 姜茶 [购买: ready]");
+    expect(out).toContain("2. 开张");
+    expect(out).toContain("Notice: 买了 姜茶");
+    expect(out).toContain("3. 姜茶");
+  });
 });

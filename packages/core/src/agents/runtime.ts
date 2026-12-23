@@ -17,10 +17,16 @@ import {
   runtimeStateView,
   type Draft,
 } from "../state/index.js";
-import { hasStoryThisTurn, runConditionTriggers } from "../triggers/index.js";
+import {
+  hasStoryThisTurn,
+  publicEffectFailure,
+  runConditionTriggers,
+  runEffect,
+} from "../triggers/index.js";
 import {
   READ_KINDS,
   type Actor,
+  type AfterEvent,
   type CodeItem,
   type Item,
   type Json,
@@ -266,6 +272,50 @@ function makeContext(
       }
       return undefined;
     },
+    apply(itemRef, fieldName) {
+      alive();
+      if (typeof itemRef !== "string" || !itemRef.trim())
+        return "apply needs an item name";
+      if (typeof fieldName !== "string" || !fieldName.trim())
+        return "apply needs an effect field name";
+      const field = fieldName.trim();
+      // Own secrets are known here: an error to the author may name what to declare for them.
+      const known = restrictLibrary(
+        sub.library,
+        (i) => (!i.secret || i.package === pkg) && i.type !== "type",
+      );
+      const res = resolveOwnFirst(known, itemRef);
+      const item = res.ok ? sub.library.items.get(res.ref) : undefined;
+      const type = item?.type === "other" ? item.definedBy : undefined;
+      if (
+        type ? !rt.writes.types.includes(type) : rt.writes.types.length === 0
+      ) {
+        const name = type?.startsWith(`${pkg}#`)
+          ? type.slice(pkg.length + 1)
+          : type;
+        throw new Error(
+          `Runtime "${rt.ref}" is not allowed to apply effects${type ? ` of type "${type}"` : ""}; add ${name ? `"${name}"` : "a type"} to "writes"`,
+        );
+      }
+      if (!item) return `unknown item "${itemRef}"`;
+      if (!sees(item)) {
+        throw new Error(
+          `Runtime "${rt.ref}" cannot access secret item "${item.ref}"; add "${readToken(item)}" to "read"`,
+        );
+      }
+      if (item.type !== "other" || !type)
+        return `"${itemRef}" has no effect field "${field}"`;
+      const ran = runEffect(item, field, sub, {
+        basis: { by: "runtime", runtime: rt.ref },
+        onSuccess: () => runConditionTriggers(sub, env.random),
+      });
+      if (ran.ok) return undefined;
+      const pub = restrictLibrary(sub.library, (i) => !i.secret);
+      const safe = publicEffectFailure(ran, pub);
+      return safe.code === "refused"
+        ? (safe.reason ?? "change was refused")
+        : ran.reason;
+    },
     get story(): RuntimeStory | undefined {
       alive();
       if (!rt.reads.kinds.includes("story")) {
@@ -325,6 +375,7 @@ async function runRuntimeFn(
   rt: Runtime,
   input: Readonly<Record<string, Json>>,
   env: RuntimeEnv,
+  onSuccess?: (sub: Draft) => void,
 ): Promise<
   | { readonly value: Json }
   | { readonly failure: string; readonly timedOut: boolean }
@@ -365,6 +416,7 @@ async function runRuntimeFn(
     // Re-check elapsed time after `toJson` so slow getters on the return value count too.
     checkTimeout();
     emitReturnMessages(sub, rt, out.value);
+    onSuccess?.(sub);
     draft.absorb(sub);
     return { value: out.value };
   } catch (err) {
@@ -374,6 +426,26 @@ async function runRuntimeFn(
       signal.aborted || performance.now() - startedAt > env.codeMs;
     return { failure: timedOut ? "timed out" : errorMessage(err), timedOut };
   }
+}
+
+/** Runs an `at: player` runtime for a panel button press onto `draft`; rolls back completely on failure. */
+export async function runPlayerRuntime(
+  draft: Draft,
+  rt: Runtime,
+  item: CodeItem,
+  env: RuntimeEnv,
+): Promise<{ readonly ok: boolean }> {
+  const res = await runRuntimeFn(draft, rt, { item }, env);
+  if ("failure" in res) {
+    draft.problems.push({
+      level: "error",
+      package: rt.package,
+      item: rt.id,
+      message: `Player runtime "${rt.ref}" ${res.timedOut ? res.failure : `threw: ${res.failure}`}`,
+    });
+    return { ok: false };
+  }
+  return { ok: true };
 }
 
 export async function invokeCallRuntime(
@@ -465,6 +537,36 @@ export function orderAfterRuntimes(library: Library): Runtime[] {
   );
 }
 
+/** Collects undelivered public step events eligible for `rt`, in chronological log order. */
+function collectAfterEvents(
+  draft: Draft,
+  rt: Runtime,
+): { readonly events: readonly AfterEvent[]; readonly stepRefs: string[] } {
+  if (rt.reads.types.length === 0) return { events: [], stepRefs: [] };
+  const delivered = draft.state.deliveredSteps.get(rt.ref);
+  const sees = (it: Item) => runtimeSeesSecretOrPublic(it, rt);
+  const events: AfterEvent[] = [];
+  const stepRefs: string[] = [];
+
+  for (const fired of draft.state.firedSteps) {
+    if (delivered?.has(fired.step)) continue;
+    const trig = draft.library.triggers.get(fired.step);
+    if (!trig?.step) continue;
+    const item = draft.library.items.get(trig.step.item);
+    if (item?.type !== "other" || !item.definedBy || item.secret) continue;
+    if (!rt.reads.types.includes(item.definedBy)) continue;
+    // Only steps from stories written while `rt`'s package was active are delivered.
+    const snap = draft.state.storyPackages.get(fired.storyTurn);
+    if (!snap || !snap.use.some((p) => p.id === rt.package)) continue;
+    events.push({
+      item: presentItemForCode(item, sees, draft.library, draft.state),
+      left: trig.step.count - trig.step.index,
+    });
+    stepRefs.push(fired.step);
+  }
+  return { events, stepRefs };
+}
+
 /**
  * Runs every active `at: after` runtime once per turn in dependency order.
  * Each runtime gets its own forked draft and its own independent timeout so
@@ -476,7 +578,22 @@ export async function runAfterRuntimes(
   codeMs: number,
 ): Promise<void> {
   for (const rt of orderAfterRuntimes(draft.library)) {
-    const res = await runRuntimeFn(draft, rt, {}, { random, codeMs });
+    const { events, stepRefs } = collectAfterEvents(draft, rt);
+    const res = await runRuntimeFn(
+      draft,
+      rt,
+      { events: events as unknown as Json },
+      { random, codeMs },
+      stepRefs.length > 0
+        ? (sub) => {
+            sub.push({
+              type: "delivered",
+              runtime: rt.ref,
+              steps: stepRefs,
+            });
+          }
+        : undefined,
+    );
     if ("failure" in res) {
       draft.problems.push({
         level: "error",

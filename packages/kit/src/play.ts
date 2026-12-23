@@ -1043,8 +1043,9 @@ function formatPublicTrigger(
   library: Library,
 ): string | undefined {
   if (tr.status === "reset") return undefined;
-  // Trigger-initiated effects stay hidden so secret `each` triggers never leak.
-  if (tr.basis?.by === "trigger") return undefined;
+  // Trigger/runtime-initiated effects stay hidden so secret `each` triggers or internal runtimes never leak.
+  if (tr.basis?.by === "trigger" || tr.basis?.by === "runtime")
+    return undefined;
   if (tr.basis?.by === "player") {
     if (tr.status !== "fired") return undefined;
     const dot = tr.trigger.lastIndexOf(".");
