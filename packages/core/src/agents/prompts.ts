@@ -163,6 +163,7 @@ export function agentRuntimeRules(opts: {
 - Write player-facing content in ${opts.language}.
 - [secret] marks material that only you know. Never write secret facts, names, or values into created items, notices, reasons, or your final result.
 - Use only the materials and tools given here; there is no way to look anything up.
+- Never set a state whose value was left out of the materials: you would erase it. Use add, push or remove.
 - ${finish}
 
 # Task

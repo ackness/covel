@@ -296,7 +296,9 @@ describe("library/ packages", () => {
     const runtimesSection = spec.split("## Runtimes\n")[1]!;
     const yamlBlocks = [...runtimesSection.matchAll(/```yaml\n([\s\S]*?)```/g)];
     const fnYaml = yamlBlocks[0]![1]!;
-    const agentYaml = yamlBlocks[1]![1]!;
+    // The second agent goes next to the first one
+    const agentYaml =
+      yamlBlocks[1]![1]! + yamlBlocks[2]![1]!.replace(/^(?=.)/gm, "  ");
     const jsBlock = runtimesSection.split("```js\n")[1]!.split("```")[0]!;
     const tmp = mkdtempSync(path.join(os.tmpdir(), "covel-spec-runtimes-"));
     try {
@@ -324,7 +326,7 @@ describe("library/ packages", () => {
       ]);
       expect(agentRes.exitCode).toBe(0);
       expect(agentRes.stdout).toContain(
-        "covel/personal-story: 1 item, no problems",
+        "covel/personal-story: 2 items, no problems",
       );
     } finally {
       rmSync(tmp, { recursive: true, force: true });
@@ -1256,31 +1258,35 @@ describe("library/ packages", () => {
     }
   });
 
-  it("runs library/light-bag with mist-harbor + harbor-fog (missing weight -> 0 + unknown) and full acceptance #1/#10 (1025g refused, 975g once, atomic swap, secret recipient redacted)", async () => {
+  it("runs library/light-bag in the real harbor and on acceptance #1/#10 (1025g refused, 975g once, atomic swap, secret recipient redacted)", async () => {
     const bagCode = await loadCode(libDir("light-bag"));
     const bagPkg = loadDir(libDir("light-bag"));
 
-    // Part A: real mist-harbor + quests + harbor-fog + light-bag (things have no weight -> 0g & listed in unknown).
+    // Part A: the real harbor. The lantern has to be put down before the reward fits;
+    // Lin Cheng's stock is over the limit from the start and he can still be handed things.
     const harborHost = scriptedModel([
       call("weigh", {}),
       "雾港码头上微风湿冷。",
+      settleStep([{ event: "mist-harbor#cracked-lens.steps.1" }]),
+      call("give", {
+        gives: [{ thing: "brass-lantern", from: "pier", to: "player" }],
+        why: "提上风灯",
+      }),
+      call("give", {
+        gives: [{ thing: "arrow", from: "player", to: "lin-cheng" }],
+        why: "分给林澄一支",
+      }),
+      "你提着风灯上了塔，看见折射镜上的裂痕。",
+      settleStep([{ event: "mist-harbor#cracked-lens.steps.2" }]),
+      "玛拉听完，转身去取那壶灯油。",
       settleStep(),
-      call("create", {
-        type: "thing",
-        name: "铁锚链",
-        at: "player",
-        weight: 900,
+      call("give", {
+        gives: [{ thing: "brass-lantern", from: "player", to: "pier" }],
+        why: "放下风灯",
       }),
-      call("weigh", {}),
-      call("create", {
-        type: "thing",
-        name: "铜铃铛",
-        at: "player",
-        weight: 200,
-      }),
-      "你扛起铁锚链，再也拿不动那只铜铃铛。",
+      "你把风灯搁回栈桥边。",
     ]);
-    const harborKeeper = scriptedModel([rec(), rec()]);
+    const harborKeeper = scriptedModel([rec(), rec(), rec(), rec()]);
     const harborGame = await openGame({
       id: "bag-real-harbor",
       packages: [
@@ -1299,20 +1305,34 @@ describe("library/ packages", () => {
     await settled(harborGame.start());
     expect(
       harborHost.requests[1]!.messages.find((m) => m.role === "tool")?.text,
-    ).toBe('{"grams":0,"limit":1000,"unknown":["信号箭","铜币"]}');
+    ).toBe('{"grams":175,"limit":1000,"unknown":[]}');
 
-    await settled(harborGame.play([{ text: "搬铁锚链和铜铃铛" }]));
-    const turn2Tools = harborHost.requests
-      .at(-1)!
-      .messages.filter((m) => m.role === "tool")
-      .map((m) => m.text);
-    expect(turn2Tools).toContain(
-      '{"grams":900,"limit":1000,"unknown":["信号箭","铜币"]}',
-    );
-    expect(turn2Tools.some((t) => t.includes("1100"))).toBe(true);
-    expect(harborGame.view().things.map((t) => t.thing.name)).not.toContain(
-      "铜铃铛",
-    );
+    await settled(harborGame.play([{ text: "提灯上塔" }]));
+    expect(thingCounts(harborGame)).toMatchObject({
+      "brass-lantern": 1,
+      arrow: 2,
+    });
+    await settled(harborGame.play([{ text: "告诉玛拉裂痕的事" }]));
+    const tooHeavy = {
+      refusal: "refused",
+      reason: "最多背 1000 克（将达 1225 克），请先放下些东西。",
+    };
+    const lens = "mist-harbor#cracked-lens";
+    expect(rowInPanel(harborGame, "任务", lens).button).toEqual({
+      text: "领取",
+      ...tooHeavy,
+    });
+    expect(await pressRow(harborGame, "任务", lens)).toEqual({
+      ok: false,
+      ...tooHeavy,
+    });
+    await settled(harborGame.play([{ text: "放下风灯" }]));
+    expect(await pressRow(harborGame, "任务", lens)).toEqual({ ok: true });
+    expect(thingCounts(harborGame)["refined-oil"]).toBe(1);
+    expect(await pressRow(harborGame, "任务", lens)).toEqual({
+      ok: false,
+      refusal: "used",
+    });
     harborHost.assertDone();
     harborKeeper.assertDone();
 

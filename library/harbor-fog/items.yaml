@@ -13,6 +13,7 @@ items:
   - type: thing
     id: arrow
     name: 信号箭
+    weight: 50
     stock: { player: 3 }
     keys: [信号箭, 响箭, 箭]
     text: 三支缠着红油布的信号箭，起雾迷航时朝天放出能给港里报信。

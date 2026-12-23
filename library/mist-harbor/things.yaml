@@ -2,33 +2,39 @@ type: thing
 items:
   - id: wick-shears
     name: 铁剪
+    weight: 350
     stock: { mara: 1 }
     keys: [铁剪, 灯芯剪]
     text: 一把沉手的黑铁剪刀，刃口沾着焦黑的灯芯灰，玛拉总捏在手里修剪灯芯。
   - id: brass-lantern
     name: 铜壳风灯
+    weight: 600
     stock: { pier: 1 }
     keys: [风灯, 铜壳风灯, 提灯]
     text: 栈桥边备着的一盏铜壳煤油风灯，提手磨得发亮，雾夜出门照路用。
   - id: half-manifest
     name: 半本旧货单
+    weight: 80
     secret: true
     stock: { lin-cheng: 1 }
     keys: [货单, 旧货单, 货簿]
     text: 被海水泡皱又阴干的半本纸册，边角发黄，几页墨迹晕开但仍辨得出船名与批号。
   - id: copper-coin
     name: 铜币
+    weight: 5
     stock: { player: 5 }
     by: owner
     keys: [铜币, 零钱, 铜钱]
     text: 港里日常找零用的旧铜币，边缘被海水和掌心磨得发圆。
   - id: refined-oil
     name: 精炼灯油
+    weight: 500
     stock: { mara: 1 }
     keys: [精炼灯油, 油壶, 细油]
     text: 封着蜡口的铜嘴小油壶，装满滤过杂质的清亮灯油，添进风灯里也不起黑烟。
   - id: hemp-rope
     name: 浸油麻绳
+    weight: 450
     stock: { lin-cheng: 3 }
     keys: [麻绳, 缆绳, 绳子]
     text: 浸过桐油防潮的粗麻绳，盘得整整齐齐，走湿滑礁石或系小艇都用得上。

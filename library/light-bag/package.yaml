@@ -3,11 +3,11 @@ id: covel/light-bag
 name: 轻便背包
 version: 1.0.0
 language: zh-CN
-description: 给每个受影响的人（玩家与角色）设定 1000 克随身负重上限；只有超过上限且比转移前更重时才拒绝，未标明 weight 的物品按 0 克计。
+description: 每个人（玩家与角色）随身最多带 1000 克，会让谁从不超变成超重的转移就拒绝；本来就超重的人（例如存货多的商人）照常收付。重量看物品的 weight（单件克数），没写的按 0 克计，全都没写就不起作用。
 items:
   - type: runtime
     id: limit
-    description: 每次物品转移时检查每个受影响的人（玩家与角色）的公开物品总重，超过 1000 克且变重则拒绝。
+    description: 每次物品转移时检查每个受影响的人（玩家与角色）的公开物品总重，从不超过 1000 克变成超过就拒绝。
     at: check
     on: give
     function: limit

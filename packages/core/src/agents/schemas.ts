@@ -378,9 +378,6 @@ export function applyChangeTool(
   opts?: {
     readonly from?: string;
     readonly onApplied?: () => void;
-    readonly beforeChange?: (
-      raw: Readonly<Record<string, Json>>,
-    ) => string | undefined;
   },
 ): string {
   if (!isRecord(input)) return "Error: change input must be an object.";
@@ -396,11 +393,10 @@ export function applyChangeTool(
       if (!isRecord(entry) || typeof entry.state !== "string")
         return "Refused: each change needs a state name.";
       const raw = withCharacter(entry, draft.library, opts?.from);
-      const blocked = opts?.beforeChange?.(raw);
-      if (blocked !== undefined) return `Refused ${raw.state}: ${blocked}`;
       const before = draft.events.length;
       const res = draft.change(by, raw);
-      if (typeof res === "string") return `Refused ${raw.state}: ${res}`;
+      // As it was asked for: the full name would tell hidden states from missing ones.
+      if (typeof res === "string") return `Refused ${entry.state}: ${res}`;
       if (draft.events.length > before) opts?.onApplied?.();
       const note = res.note ? ` (${res.note})` : "";
       const key = res.change.key ? `[${res.change.key}]` : "";

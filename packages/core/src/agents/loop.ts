@@ -30,9 +30,8 @@ export interface AgentLoopOptions {
   readonly shouldStop?: () => boolean;
   /** Stops immediately after a tool call finishes without running remaining calls in the same reply. */
   readonly stopAfterCall?: () => boolean;
-  /** Deduplicate identical tool calls within a single reply (default true; predicate filters cached results). */
-  readonly dedupeCalls?:
-    boolean | ((call: ModelToolCall, text: string) => boolean);
+  /** Whether the same call twice in one reply runs only once (default: always). */
+  readonly dedupeCalls?: false | ((call: ModelToolCall) => boolean);
   /** Called when a forced tool choice was skipped; returning text appends a user reminder and continues. */
   readonly onSkippedTool?: (
     toolName: string,
@@ -101,15 +100,16 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
     const answered: { readonly call: ModelToolCall; readonly text: string }[] =
       [];
     for (const call of reply.toolCalls) {
-      // Some models stutter; the same call twice in one reply runs once unless disabled.
-      const twin =
-        opts.dedupeCalls === false
-          ? undefined
-          : answered.find(
-              (a) =>
-                a.call.name === call.name &&
-                sameJson(a.call.input as Json, call.input as Json),
-            );
+      // Some models stutter.
+      const once =
+        opts.dedupeCalls !== false && (opts.dedupeCalls?.(call) ?? true);
+      const twin = once
+        ? answered.find(
+            (a) =>
+              a.call.name === call.name &&
+              sameJson(a.call.input as Json, call.input as Json),
+          )
+        : undefined;
       const text = twin
         ? twin.text
         : await answerCall(
@@ -118,14 +118,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
             step,
             opts,
           );
-      if (
-        !twin &&
-        (typeof opts.dedupeCalls === "function"
-          ? opts.dedupeCalls(call, text)
-          : opts.dedupeCalls !== false)
-      ) {
-        answered.push({ call, text });
-      }
+      answered.push({ call, text });
       messages.push({ role: "tool", callId: call.id, text });
       if (opts.stopAfterCall?.()) return { text: "", messages };
     }

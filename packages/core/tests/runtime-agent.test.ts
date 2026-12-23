@@ -1926,9 +1926,10 @@ describe("agent runtimes audit-7 regressions", () => {
       .map((m) => m.text);
     expect(replies1[0]).toMatch(/Refused:.*\[secret\]/);
     expect(replies1[1]).toMatch(/Refused:.*\[secret\]/);
-    expect(replies1[2]).toMatch(/Refused:.*\[secret\]/);
-    expect(replies1[3]).toMatch(/Refused pub:.*\[secret\]/);
-    expect(replies1[4]).toMatch(/Refused pub-list:.*\[secret\]/);
+    // An ID alone is a short word the author picked, not the secret.
+    expect(replies1[2]).toBe("Created session#hidden-text.");
+    expect(replies1[3]).toMatch(/Refused:.*\[secret\]/);
+    expect(replies1[4]).toMatch(/Refused:.*\[secret\]/);
     expect(replies1[5]).toMatch(/^Changed p#sec-box:/);
     expect(replies1[6]).toBe("Created session#guessed.");
     expect(replies1[7]).toMatch(/Refused:.*\[secret\]/);
@@ -1939,7 +1940,6 @@ describe("agent runtimes audit-7 regressions", () => {
     );
     expect(draft1.state.created.has("session#copy1")).toBe(false);
     expect(draft1.state.created.has("session#copy2")).toBe(false);
-    expect(draft1.state.created.has("session#hidden-text")).toBe(false);
     expect(draft1.state.created.has("session#guessed")).toBe(true);
     expect(draft1.state.notices.map((n) => n.text)).toEqual([
       "All clear at the harbor.",
@@ -2039,7 +2039,7 @@ describe("agent runtimes audit-7 regressions", () => {
       "# Events\n(none this turn)",
     );
 
-    // Part B: individually oversized events (8,500-char text -> drop text; 9,000-char extra -> item ref/name & step)
+    // Part B: individually oversized events shrink to item ref/name & step and
     // still deliver cleanly without malformed JSON and without blocking a normal event after them.
     const worldB = pack({
       "package.yaml": [
@@ -2102,11 +2102,13 @@ describe("agent runtimes audit-7 regressions", () => {
       "w#big-extra",
       "w#small",
     ]);
-    // big-text dropped `text` while keeping `steps`; big-extra fell back to ref/name + step/event.
-    expect((parsed[0]!.item as Record<string, unknown>).text).toBeUndefined();
-    expect((parsed[0]!.item as Record<string, unknown>).steps).toEqual([
-      "Step text",
-    ]);
+    // Both big ones fell back to ref/name + step/event.
+    expect(parsed[0]).toEqual({
+      item: { ref: "w#big-text", name: "Big Text" },
+      step: "w#big-text.steps.1",
+      event: "Step text",
+      left: 0,
+    });
     expect(parsed[1]!.step).toBe("w#big-extra.steps.1");
     expect(parsed[1]!.event).toBe("Step extra");
     expect((parsed[2]!.item as Record<string, unknown>).text).toBe("Short.");
@@ -2649,6 +2651,217 @@ describe("agent runtimes audit-7 regressions", () => {
         message: expect.stringMatching(/add "hidden" to "writes"/),
       }),
     );
+  });
+
+  it("stops a secret the agent typed from reaching players by any way out, says which words, and leaves everyday words and the author's own alone", async () => {
+    const plugin = pack({
+      "package.yaml": JSON.stringify({
+        kind: "plugin",
+        id: "p",
+        items: [
+          {
+            type: "note",
+            id: "lamp",
+            name: "灯",
+            text: "The prince is the assassin.",
+            clue: "He limps on the left.",
+            secret: true,
+          },
+          {
+            type: "note",
+            id: "letter",
+            name: "密信",
+            text: "Sign with <b>raven</b>.",
+            secret: true,
+          },
+          // Far too long for a pattern; it must not break any call below
+          {
+            type: "note",
+            id: "tome",
+            name: "长卷",
+            text: "秘史".repeat(33_000),
+            secret: true,
+          },
+          { type: "state", id: "gold", name: "gold", value: 5, secret: true },
+          {
+            type: "state",
+            id: "culprit",
+            name: "progress",
+            value: "the old ferryman",
+            secret: true,
+          },
+          { type: "state", id: "helper", value: "玛拉", secret: true },
+          { type: "state", id: "set", value: 0, secret: true },
+          { type: "state", id: "journal", value: "" },
+          { type: "state", id: "count", value: 0 },
+          {
+            type: "trigger",
+            id: "found",
+            when: { count: { min: 3 } },
+            do: [{ notice: "灯亮了：The prince is the assassin." }],
+          },
+          {
+            type: "runtime",
+            id: "jot",
+            description: "Write a line.",
+            function: "jot",
+            input: { line: "text" },
+            writes: ["journal"],
+          },
+          {
+            type: "runtime",
+            id: "hint",
+            description: "Give the author's hint.",
+            function: "hint",
+            input: { about: "text" },
+          },
+          {
+            type: "runtime",
+            id: "task",
+            description: "Task.",
+            agent: "Work.",
+            read: ["lamp", "letter", "tome"],
+            writes: ["journal", "count", "gold", "culprit", "helper", "set"],
+            creates: ["note"],
+            tools: ["jot", "hint"],
+            output: { notice: "text" },
+          },
+        ],
+      }),
+      "code/index.js": "",
+    });
+    const code: PackageCode = {
+      jot({ line }: { line: string }, ctx: RuntimeContext) {
+        ctx.change({ state: "journal", set: line, why: "Noted." });
+        return { notice: `Journal: ${line}` };
+      },
+      hint: () => ({ notice: "Remember: the prince is the assassin." }),
+    };
+    const lib = buildLibrary([MIN_WORLD, plugin], {
+      code: new Map([["p", code]]),
+    });
+    const run = async (name: string, input: Record<string, Json>) => {
+      const draft = new Draft(lib, foldLog([]), 1);
+      let reply: string | undefined;
+      let step = 0;
+      const out = await invokeCallRuntime(
+        draft,
+        lib.runtimes.get("p#task")!,
+        { kind: "host" },
+        {},
+        {
+          random: () => 0.5,
+          codeMs: 5_000,
+          settleMs: 5_000,
+          model: async (req) => {
+            step += 1;
+            if (step > 1) reply ??= req.messages.at(-1)!.text;
+            const call =
+              step === 1
+                ? { name, input }
+                : { name: "answer", input: { notice: "Done." } };
+            return { text: "", toolCalls: [{ id: `c${step}`, ...call }] };
+          },
+        },
+      );
+      return { draft, reply, out };
+    };
+    const change = (state: string, set: Json, why = "x") =>
+      ["change", { state, set, why }] as const;
+
+    const refused = [
+      [["jot", { line: "the prince is  THE assassin." }], "p#lamp"],
+      [["answer", { notice: "He limps on the left." }], "p#lamp"],
+      [["answer", { notice: "看见一盏灯。" }], "p#lamp"],
+      [["answer", { notice: "Sign with &lt;b>raven&lt;/b>." }], "p#letter"],
+      [change("journal", "Ask the old ferryman."), "p#culprit"],
+      [change("count", 1, "It was the old ferryman."), "p#culprit"],
+      [
+        ["create", { type: "note", name: "n", text: "p#gold is low" }],
+        "p#gold",
+      ],
+    ] as const;
+    for (const [[name, input], ref] of refused) {
+      const { draft, reply, out } = await run(name, { ...input });
+      expect(reply, ref).toMatch(/^Refused: players would read ".+\[secret\]/s);
+      expect(out).toEqual({ output: { notice: "Done." } });
+      expect(draft.state.notices.map((n) => n.text)).toEqual(["Done."]);
+      expect(draft.events.map((e) => e.type)).toEqual(["notice", "call"]);
+      expect(draft.problems.map((p) => p.message)).toEqual([
+        `Agent "p#task" was stopped from showing players something of secret "${ref}"`,
+      ]);
+    }
+
+    const allowed = [
+      // IDs and names of states, a public name, and a field called like a secret
+      ["answer", { notice: "Gold and lamp oil show progress." }],
+      change("journal", "玛拉来了。"),
+      ["create", { type: "note", name: "set", text: "A set of cups." }],
+      // Only the secret state itself holds it
+      change("culprit", "the old ferryman's son", "The old plan changed."),
+      // The author's own words, set off by the agent
+      change("count", 3),
+      ["hint", { about: "p#lamp" }],
+    ] as const;
+    for (const [name, input] of allowed) {
+      const { draft, reply } = await run(name, { ...input });
+      expect(reply ?? "", name).not.toContain("[secret]");
+      expect(draft.problems).toEqual([]);
+    }
+  });
+
+  it("answers the same about a hidden state and a missing one when a character is named", async () => {
+    const lib = buildLibrary([
+      MIN_WORLD,
+      pack({
+        "package.yaml": [
+          "kind: plugin",
+          "id: p",
+          "items:",
+          "  - { type: state, id: n, value: 0 }",
+          "  - { type: state, id: hidden, value: 0, secret: true }",
+          "  - { type: runtime, id: task, description: Work., agent: Work., writes: [n], output: { ok: flag } }",
+        ].join("\n"),
+      }),
+    ]);
+    const replies: string[] = [];
+    let step = 0;
+    await invokeCallRuntime(
+      new Draft(lib, foldLog([]), 1),
+      lib.runtimes.get("p#task")!,
+      { kind: "host" },
+      {},
+      {
+        random: () => 0.5,
+        codeMs: 5_000,
+        settleMs: 5_000,
+        model: async (req) => {
+          if (step++ > 0) {
+            replies.push(
+              ...req.messages
+                .filter((m) => m.role === "tool")
+                .map((m) => m.text),
+            );
+            return {
+              text: "",
+              toolCalls: [{ id: "a", name: "answer", input: { ok: true } }],
+            };
+          }
+          return {
+            text: "",
+            toolCalls: ["hidden", "missing"].map((state) => ({
+              id: state,
+              name: "change",
+              input: { state, character: "w#mara", add: 1, why: "x" },
+            })),
+          };
+        },
+      },
+    );
+    expect(replies).toEqual([
+      'Refused hidden: unknown state "hidden"',
+      'Refused missing: unknown state "missing"',
+    ]);
   });
 
   it("uses bound agent writable states per state consistently across buildLibrary and inspectRuleLock", () => {

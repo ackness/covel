@@ -806,32 +806,44 @@ items:
     writes: [thing]
 ```
 
-- **Fields**: non-empty `agent` prompt; optional `tools` listing bare IDs of
-  own `at: call` **function** runtimes (other `at`, agents, foreign refs, or
-  broken functions disable the agent); optional `output` (field shorthand).
-  Types in `writes` and `asks` are errors; use a `call` function in `tools`.
-- **Materials**: declared `read` items go directly into the prompt as
-  YAML-shaped JSON (named own secrets marked `[secret]`), one whole entry per
-  line up to 8,000 characters per category with omitted counts noted (never
-  partial lines; `story` packs latest story, actions, and earlier summaries
-  newest-first). Writable own states are always included. `call` agents reject
-  `input` JSON over 8,000 characters without running; `after` agents mark only
-  events packed into `# Events` as delivered (shrinking an oversized event by
-  dropping `text`, then to item ref/name and step so it never blocks later
-  ones). No lookup tool.
-- **Tools**: listed `tools` run via `call` with each function's own permissions
-  (without changing `recentRuntimes`; collisions with `change`/`create`/`answer`
-  are renamed); `change`, `create`, and `answer` appear when `writes` states,
-  `creates`, or `output` are set. Direct copies of visible `[secret]`
-  names/IDs/text in `answer.notice`, `create`, or public `change` values are
-  refused and retryable; hidden targets give the same refusal as missing ones.
-- **Execution**: runs on the host model in a forked draft for up to 6 model
-  calls and wall-clock `settleMs` (no reply-level call dedupe; failed calls are
-  never cached; `call` agents spend host budget and share its signal; `after`
-  agents have independent 6 calls and `settleMs`). With `output`, a valid
-  `answer` stops immediately (6th call forces `answer` alone); without `output`,
-  the 6th call keeps tool definitions with `toolChoice: "none"` (ignoring stray
-  calls) and returns the reply text.
+An `after` agent runs once at the end of each turn. This one tells the player
+something when a quest step was finished:
+
+```yaml
+- type: runtime
+  id: echo
+  at: after
+  agent: |
+    If one of the events matters to somebody the player knows, write one sentence
+    about how they take it. Otherwise leave notice out.
+  read: [character, "covel/quests#quest"]
+  output:
+    notice: { kind: text, optional: true }
+```
+
+- **`output`** lists the fields of the result, written like `input`. The agent
+  hands them in with the `answer` tool; without `output` its last reply is the
+  result. As with functions, `notice` goes to the player and `tell` to the host.
+- **`tools`** lists bare IDs of own `at: call` functions the agent may use, each
+  with that function's own permissions. Anything else there disables the agent.
+  Types in `writes` and `asks` are errors: leave those to a function in `tools`.
+- **What it sees**: everything in `read` and the states in `writes`, one whole
+  entry per line, up to 8,000 characters for each kind; what does not fit is
+  counted, not cut in half. It cannot look anything else up. A `call` agent
+  refuses an `input` over 8,000 characters. Events that do not fit an `after`
+  agent come next turn.
+- **What it can do**: `writes` states and `creates` give it the `change` and
+  `create` tools. A refusal says why, and it may try again. States it may not
+  know of are refused like ones that do not exist.
+- **Secrets**: own secrets named in `read` or `writes` are marked for it. Text it
+  copies from them (a name, a ref, the text, a field or a value) is refused
+  wherever players would read it, also through one of its `tools`, and the author
+  gets a notice. For a secret state only the value and description count, not
+  its name. A paraphrase cannot be caught: do not give an agent a secret it
+  does not need.
+- **Limits**: 6 model calls on the host model and `settleMs` for the whole run.
+  Calls of a `call` agent count towards the host's. If it runs out or fails,
+  nothing it did is kept, and an `after` agent gets the same events next turn.
 
 ## covel create
 

@@ -8,11 +8,12 @@ const weightOf = (thing) =>
 const grams = (held) =>
   held.reduce((sum, thing) => sum + thing.count * (weightOf(thing) ?? 0), 0);
 
-// Applies to every affected person (player and characters, including hidden ones)
-// and only blocks transfers that leave someone heavier past the limit.
+// Applies to every affected person (player and characters, including hidden ones).
+// Whoever is over the limit already, like a merchant with a full stock, may still
+// be paid and trade; only the exchange that takes somebody over it is refused.
 export function limit({ before, after }) {
   const next = grams(after);
-  if (next > LIMIT && next > grams(before)) {
+  if (next > LIMIT && grams(before) <= LIMIT) {
     return `最多背 ${LIMIT} 克（将达 ${next} 克），请先放下些东西。`;
   }
 }

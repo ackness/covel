@@ -10,8 +10,6 @@ import {
   oneLine,
   truncateText,
 } from "../context/index.js";
-import { parseRef } from "../refs.js";
-import { createSecretMatcher } from "../rules/describe.js";
 import {
   cmpRef,
   errorMessage,
@@ -28,6 +26,7 @@ import {
   type Item,
   type Json,
   type Library,
+  type LogEvent,
   type Model,
   type ModelTool,
   type ModelToolCall,
@@ -55,12 +54,11 @@ import {
   buildAgentChangeTool,
   buildAgentCreateTool,
 } from "./schemas.js";
+import { findCopiedSecret } from "./secret-copy.js";
 
 const AGENT_MAX_STEPS = 6;
 export const AGENT_CATEGORY_BUDGET = 8_000;
 const AGENT_KERNEL_TOOLS = new Set(["change", "create", "answer"]);
-const SECRET_COPY_REFUSAL =
-  "contains [secret] content; remove it and try again.";
 const omitMore = (n: number) => `... (${n} more omitted)`;
 
 /**
@@ -94,8 +92,7 @@ function packWholeLines<T>(
 
 /**
  * Formats one `after` step event for `# Events`. An individually oversized event
- * drops `text` first, then shrinks to item ref/name and step so it never blocks
- * later events.
+ * shrinks to item ref/name and step so it never blocks later events.
  */
 function formatAfterEvent(
   event: AfterEvent,
@@ -105,12 +102,6 @@ function formatAfterEvent(
 ): string {
   const full = formatValue(event as unknown as Json);
   if (full.length <= maxChars) return full;
-  const { text: _text, ...withoutText } = event.item;
-  const noText = formatValue({
-    item: withoutText,
-    left: event.left,
-  } as unknown as Json);
-  if (noText.length <= maxChars) return noText;
   const trig = stepRef ? library.triggers.get(stepRef) : undefined;
   return formatValue({
     item: {
@@ -256,45 +247,6 @@ function buildAgentMaterials(
   };
 }
 
-/**
- * True when `value` contains the name, ID, ref, or body text of any item that
- * is still secret and visible to `rt`. Shared across `answer.notice`, `create`,
- * and public `change` values.
- */
-function containsVisibleSecret(
-  value: Json,
-  rt: Runtime,
-  library: Library,
-  createSchemaKeys?: ReadonlySet<string>,
-): boolean {
-  const secrets = [...library.items.values()].filter(
-    (i) => i.secret && runtimeCanSeeItem(i, rt),
-  );
-  if (secrets.length === 0) return false;
-  const matcher = createSecretMatcher([
-    ...secrets,
-    ...secrets.map((i) => ({
-      ...i,
-      name: /\p{L}|\p{N}/u.test(i.text) ? i.text : "",
-      id: i.ref,
-    })),
-  ]);
-  const walk = (v: Json, topCreate: boolean): boolean => {
-    if (typeof v === "string") return matcher.matches(v);
-    if (Array.isArray(v)) return v.some((entry) => walk(entry, false));
-    if (isRecord(v)) {
-      return Object.entries(v).some(([k, val]) => {
-        if (topCreate && k === "type") return false;
-        const badKey =
-          !(topCreate && createSchemaKeys?.has(k)) && matcher.matches(k);
-        return badKey || walk(val, false);
-      });
-    }
-    return false;
-  };
-  return walk(value, createSchemaKeys !== undefined);
-}
-
 /** Runs one `call` or `after` agent runtime in a forked draft, rolling back on failure. */
 export async function runAgentRuntime(
   draft: Draft,
@@ -352,9 +304,6 @@ export async function runAgentRuntime(
     rt.creates.types.some((r) => sub.library.items.get(r)?.type === "type")
       ? buildAgentCreateTool(rt, sub.library)
       : undefined;
-  const createSchemaKeys = isRecord(createTool?.input.properties)
-    ? new Set(Object.keys(createTool.input.properties))
-    : undefined;
   const answerTool = rt.output ? buildAgentAnswerTool(rt) : undefined;
   const allTools: readonly ModelTool[] = [
     ...[...toolRegistry.byToolName].map(([n, r]) => runtimeToModelTool(r, n)),
@@ -375,13 +324,34 @@ export async function runAgentRuntime(
     return reply;
   };
 
-  const leaksSecret = (value: Json, forCreate = false) =>
-    containsVisibleSecret(
-      value,
-      rt,
-      sub.library,
-      forCreate ? createSchemaKeys : undefined,
-    );
+  /** Why a call must not stand: players would read a secret that the agent put in. */
+  const secretRefusal = (
+    input: Json,
+    events: readonly LogEvent[],
+    after: Draft,
+  ): string | undefined => {
+    const copied = findCopiedSecret(input, events, sub, after, rt);
+    if (!copied) return undefined;
+    sub.problems.push({
+      level: "notice",
+      package: rt.package,
+      item: rt.id,
+      message: `Agent "${rt.ref}" was stopped from showing players something of secret "${copied.item.ref}"`,
+    });
+    return `Refused: players would read "${truncateText(copied.text, 200, "...")}", which is [secret]. Nothing of this call was kept; leave it out and try again.`;
+  };
+  /** Runs one tool call apart and keeps what it did only if no secret got out. */
+  const guarded = async (
+    input: Json,
+    run: (attempt: Draft) => string | Promise<string>,
+  ): Promise<string> => {
+    const attempt = sub.fork();
+    const reply = await run(attempt);
+    const refusal = secretRefusal(input, attempt.events, attempt);
+    if (refusal === undefined) sub.absorb(attempt);
+    else sub.problems.push(...attempt.problems);
+    return refusal ?? reply;
+  };
 
   let acceptedOutput: Readonly<Record<string, Json>> | undefined;
   const execTool = async (call: ModelToolCall): Promise<string> => {
@@ -393,47 +363,46 @@ export async function runAgentRuntime(
       const misfits = allMisfits(rt.output!, clean.value);
       if (misfits.length > 0)
         return `Error: ${misfits.map((m) => m.reason).join("; ")}. Fix the fields and call answer again.`;
-      if (
-        typeof clean.value.notice === "string" &&
-        leaksSecret(clean.value.notice)
-      )
-        return `Refused: ${SECRET_COPY_REFUSAL}`;
+      const { notice } = clean.value;
+      const refusal =
+        typeof notice === "string"
+          ? secretRefusal(
+              notice,
+              [{ type: "notice", from: rt.ref, text: notice }],
+              sub,
+            )
+          : undefined;
+      if (refusal !== undefined) return refusal;
       acceptedOutput = clean.value;
       return "Accepted.";
     }
-    if (call.name === "change" && changeTool) {
-      return applyChangeTool(clean.value, sub, actor, {
-        from: rt.package,
-        beforeChange: (raw) => {
-          const p = parseRef(String(raw.state));
-          const st =
-            p && (p.package === undefined || p.package === rt.package)
-              ? sub.library.items.get(`${rt.package}#${p.id}`)
-              : undefined;
-          return st?.type === "state" &&
-            !st.secret &&
-            rt.writes.states.includes(st.ref) &&
-            ((raw.set !== undefined && leaksSecret(raw.set)) ||
-              (raw.push !== undefined && leaksSecret(raw.push)))
-            ? SECRET_COPY_REFUSAL
-            : undefined;
-        },
-        onApplied: () => runConditionTriggers(sub, env.random),
-      });
-    }
-    if (call.name === "create" && createTool) {
-      if (leaksSecret(clean.value, true))
-        return `Refused: ${SECRET_COPY_REFUSAL}`;
-      try {
-        return `Created ${createFromRuntime({ sub, rt, rawInput: clean.value, random: env.random, language: env.language })}.`;
-      } catch (err) {
-        return `Refused: ${errorMessage(err)}`;
+    return guarded(clean.value, async (attempt) => {
+      if (call.name === "change" && changeTool) {
+        return applyChangeTool(clean.value, attempt, actor, {
+          from: rt.package,
+          onApplied: () => runConditionTriggers(attempt, env.random),
+        });
       }
-    }
-    const toolRt = toolRegistry.byToolName.get(call.name);
-    if (!toolRt) return `Error: unknown tool "${call.name}".`;
-    const res = await invokeTool(sub, toolRt, actor, clean.value, toolEnv);
-    return "error" in res ? `Error: ${res.error}.` : JSON.stringify(res.output);
+      if (call.name === "create" && createTool) {
+        try {
+          return `Created ${createFromRuntime({ sub: attempt, rt, rawInput: clean.value, random: env.random, language: env.language })}.`;
+        } catch (err) {
+          return `Refused: ${errorMessage(err)}`;
+        }
+      }
+      const toolRt = toolRegistry.byToolName.get(call.name);
+      if (!toolRt) return `Error: unknown tool "${call.name}".`;
+      const res = await invokeTool(
+        attempt,
+        toolRt,
+        actor,
+        clean.value,
+        toolEnv,
+      );
+      return "error" in res
+        ? `Error: ${res.error}.`
+        : JSON.stringify(res.output);
+    });
   };
   const runTool = async (call: ModelToolCall): Promise<string> => {
     checkDeadline();
