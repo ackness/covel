@@ -533,7 +533,7 @@ describe("runtime pre-activation consent (step 6 section 11)", () => {
     });
     expect(gBag2.pending().packages.map((p) => p.id)).toEqual(["bag-b"]);
     expect(gBag2.pending().packages[0]!.notes).toEqual([
-      "提醒：「背包」和「负重」都会检查你拿到或交出的东西。",
+      "提醒：「背包」和「负重」都会检查每个人拿到或交出的东西。",
     ]);
     expect(await gBag2.agree(gBag2.pending())).toEqual({ ok: true });
 
@@ -765,14 +765,18 @@ describe("runtime pre-activation consent (step 6 section 11)", () => {
         name: "轻便背包",
         hasCode: true,
         items: ["每次有人拿到或交出东西之前检查，可能会拦下这次转移。"],
-        notes: ["提醒：「轻便背包」和「负重规则」都会检查你拿到或交出的东西。"],
+        notes: [
+          "提醒：「轻便背包」和「负重规则」都会检查每个人拿到或交出的东西。",
+        ],
       },
       {
         id: "bag-2",
         name: "负重规则",
         hasCode: true,
         items: ["每次有人拿到或交出东西之前检查，可能会拦下这次转移。"],
-        notes: ["提醒：「轻便背包」和「负重规则」都会检查你拿到或交出的东西。"],
+        notes: [
+          "提醒：「轻便背包」和「负重规则」都会检查每个人拿到或交出的东西。",
+        ],
       },
       {
         id: "dealer",
@@ -798,7 +802,8 @@ describe("runtime pre-activation consent (step 6 section 11)", () => {
         name: "旁白助手",
         hasCode: true,
         items: [
-          "主持人需要时运行。会读取故事；每回合最多多调用 2 次模型。",
+          // `echo` below uses it after each story, without the host.
+          "主持人需要时，或每回合故事之后自动运行。会读取故事；每回合最多多调用 2 次模型。",
           `每回合故事之后运行：可改动本包状态「气氛」。会读取人物；每回合最多多调用 ${AGENT_MAX_STEPS + 2} 次模型（含工具最多 2 次）。`,
           `主持人需要时运行。每次最多调用 ${AGENT_MAX_STEPS} 次模型，与主持人共用本回合最多 ${hostCalls} 次的上限，经工具每回合最多另调用 2 次模型。`,
         ],
@@ -828,7 +833,7 @@ describe("runtime pre-activation consent (step 6 section 11)", () => {
           "Checks before anyone receives or hands over things, and may block the transfer.",
         ],
         notes: [
-          'Note: "Light Bag" and "Weight Limit" both check what you receive or hand over.',
+          'Note: "Light Bag" and "Weight Limit" both check what anyone receives or hands over.',
         ],
       },
       {
@@ -839,7 +844,7 @@ describe("runtime pre-activation consent (step 6 section 11)", () => {
           "Checks before anyone receives or hands over things, and may block the transfer.",
         ],
         notes: [
-          'Note: "Light Bag" and "Weight Limit" both check what you receive or hand over.',
+          'Note: "Light Bag" and "Weight Limit" both check what anyone receives or hands over.',
         ],
       },
       {
@@ -866,7 +871,7 @@ describe("runtime pre-activation consent (step 6 section 11)", () => {
         name: "Story Helper",
         hasCode: true,
         items: [
-          "Runs when the host needs it. Reads the story; up to 2 extra model calls per turn.",
+          "Runs when the host needs it, or by itself after each turn's story. Reads the story; up to 2 extra model calls per turn.",
           `Runs after each turn's story: can change this package's state "Mood". Reads characters; up to ${AGENT_MAX_STEPS + 2} extra model calls per turn (including up to 2 via its tools).`,
           `Runs when the host needs it. Up to ${AGENT_MAX_STEPS} model calls per run, sharing the host's limit of ${hostCalls} per turn, plus up to 2 extra model calls per turn via its tools.`,
         ],
@@ -923,7 +928,7 @@ describe("runtime pre-activation consent (step 6 section 11)", () => {
       .pending()
       .packages.find((p) => p.id === "secret-slug-a")!.notes;
     expect(dupNotes).toEqual([
-      "提醒：「背包」和「背包」都会检查你拿到或交出的东西。",
+      "提醒：「背包」和「背包」都会检查每个人拿到或交出的东西。",
     ]);
     expect(JSON.stringify(dupNotes)).not.toContain("secret-slug");
 

@@ -552,8 +552,8 @@ that `needs` it stay inactive while the world plays on.
   story without retroactively firing already-finished items.
 - A plugin runtime also asks before the package activates when its `writes`
   includes `thing` or a type, when it is `at: check` with `on: give`, or when it
-  calls a model (`agent` or `asks`). Read-only runtimes and runtimes that only
-  check or write their own package's states need no consent. Each entry is
+  calls a model (`agent` or `asks`). Function runtimes that only read, create
+  items, or check or write their own package's states need no consent. Each entry is
   generated in plain language from the runtime's declarations (never its
   `description`), stating when it runs, what it writes, creates, or blocks, what
   it reads (calling out `story` separately), and how many extra model calls it
@@ -861,8 +861,9 @@ items:
     writes: [thing]
 ```
 
-An `after` agent runs once at the end of each turn. This one tells the player
-something when a quest step was finished:
+An `after` agent runs once at the end of each turn, whether or not anything
+happened. This one, added to the `items` above, tells the player something when a
+quest step was finished:
 
 ```yaml
 - type: runtime
@@ -890,12 +891,14 @@ something when a quest step was finished:
 - **What it can do**: `writes` states and `creates` give it the `change` and
   `create` tools. A refusal says why, and it may try again. States it may not
   know of are refused like ones that do not exist.
-- **Secrets**: own secrets named in `read` or `writes` are marked for it. Text it
-  copies from them (a name, a ref, the text, a field or a value) is refused
-  wherever players would read it, also through one of its `tools`, and the author
-  gets a notice. For a secret state only the value and description count, not
-  its name. A paraphrase cannot be caught: do not give an agent a secret it
-  does not need.
+- **Secrets**: own secrets named in `read` or `writes` are marked for it. What it
+  copies from them (a name, a ref, a whole sentence of the text, a text field or
+  value) is refused wherever players would read it, also through one of its
+  `tools`, and the author gets a notice. For a secret state only the value and
+  description count, not its name. Numbers, very short values and paraphrases are
+  not caught: do not give an agent a secret it does not need.
+- **Consent**: a package with an agent stays off until the player agrees, see
+  [What players are asked](#extensions-of-a-world).
 - **Limits**: 6 model calls on the host model and `settleMs` for the whole run.
   Calls of a `call` agent count towards the host's. If it runs out or fails,
   nothing it did is kept, and an `after` agent gets the same events next turn.

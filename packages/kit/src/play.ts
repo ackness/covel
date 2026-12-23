@@ -568,8 +568,8 @@ async function handlePendingConsent(params: ConsentParams): Promise<void> {
         } else {
           io.write(
             zh
-              ? `已停用扩展「${pkg.name}」（${pkg.id}），世界照常运行。`
-              : `Skipped extension "${pkg.name}" (${pkg.id}); playing without it.`,
+              ? `已停用「${pkg.name}」（${pkg.id}），世界照常运行。`
+              : `Skipped "${pkg.name}" (${pkg.id}); playing without it.`,
           );
         }
       } else {
@@ -579,8 +579,8 @@ async function handlePendingConsent(params: ConsentParams): Promise<void> {
               ? `「${pkg.name}」照旧启用，上面这些先不执行；加 --agree ${pkg.id} 以同意。`
               : `"${pkg.name}" stays active; the automatic runs above are skipped for now. Pass --agree ${pkg.id} to allow them.`
             : zh
-              ? `扩展「${pkg.name}」（${pkg.id}）未同意，暂不启用；加 --agree ${pkg.id} 以启用。`
-              : `Extension "${pkg.name}" (${pkg.id}) is inactive without consent; pass --agree ${pkg.id} to enable it.`,
+              ? `「${pkg.name}」（${pkg.id}）未同意，暂不启用；加 --agree ${pkg.id} 以启用。`
+              : `"${pkg.name}" (${pkg.id}) is inactive without consent; pass --agree ${pkg.id} to enable it.`,
         );
       }
     }

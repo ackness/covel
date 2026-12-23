@@ -186,7 +186,7 @@ const FRAMEWORK_CHINESE_LINES = {
   "packages/core/src/midgame.ts": 35,
   "packages/core/src/mine.ts": 1,
   "packages/core/src/rules/describe.ts": 117,
-  "packages/core/src/runtime-consent.ts": 32,
+  "packages/core/src/runtime-consent.ts": 33,
   "packages/kit/src/authoring.ts": 5,
   "packages/kit/src/create-ask.ts": 19,
   "packages/kit/src/create-folder.ts": 4,

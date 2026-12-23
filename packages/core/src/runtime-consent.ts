@@ -155,7 +155,16 @@ export function describeRuntime(
     .filter((i): i is ViewItem => i.type === "view")
     .sort((a, b) => cmpRef(a.ref, b.ref));
 
-  let whenPart = t("主持人需要时运行", "Runs when the host needs it");
+  // The host is not the only one to call it: an agent of the package may, on its own.
+  const alsoAfter = [...library.runtimes.values()].some(
+    (r) => r.at === "after" && r.tools.includes(rt.ref),
+  );
+  let whenPart = alsoAfter
+    ? t(
+        "主持人需要时，或每回合故事之后自动运行",
+        "Runs when the host needs it, or by itself after each turn's story",
+      )
+    : t("主持人需要时运行", "Runs when the host needs it");
   if (rt.at === "after") {
     whenPart = t("每回合故事之后运行", "Runs after each turn's story");
   } else if (rt.at === "player") {
@@ -369,7 +378,10 @@ export function buildOverlapNotes(
   for (const rt of library.runtimes.values()) {
     if (rt.at === "check" && rt.on === "give")
       add(
-        t("检查你拿到或交出的东西", "check what you receive or hand over"),
+        t(
+          "检查每个人拿到或交出的东西",
+          "check what anyone receives or hands over",
+        ),
         rt.package,
       );
     for (const ref of rt.writes.states)
@@ -386,11 +398,6 @@ export function buildOverlapNotes(
       for (const eff of Object.values(item.effects ?? {}))
         addActions(eff.do, item.package);
   }
-  for (const r of [...assembled.replacements.values()].flat())
-    addActions(
-      r.trigger.outcomes.flatMap((o) => o.do),
-      r.package,
-    );
 
   return (pkgId) =>
     [...doers]

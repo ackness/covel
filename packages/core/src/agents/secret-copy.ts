@@ -16,8 +16,8 @@ import type {
 } from "../types.js";
 import { isRecord } from "../values.js";
 
-/** Shorter values are ordinary words such as "calm"; names and refs always count. */
-const MIN_VALUE_CHARS = 5;
+/** These say more with fewer characters: a code, or anything in Chinese. */
+const DENSE = /\p{Script=Han}|\d/u;
 const WORD = /[a-z0-9_]/;
 
 /** As compared: one line, lower case, and tags as they were before a prompt escaped them. */
@@ -56,21 +56,36 @@ function stateValues(st: StateItem, draft: Draft): string[] {
   return values.flatMap((v) => freeText(v, st.spec));
 }
 
-function secretTexts(item: Item, draft: Draft): string[] {
+/**
+ * The text and each of its sentences, bare: an agent rarely quotes a whole note.
+ * Shorter pieces are ordinary words such as "calm".
+ */
+const pieces = (text: string): string[] =>
+  [text, ...text.split(/[。！？!?；;…\n]|\.(?=\s|$)/u)]
+    .map((part) => plain(part).replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, ""))
+    .filter((part) => part.length >= (DENSE.test(part) ? 4 : 5));
+
+/** What must not be repeated of a secret; a state may have changed during the call. */
+function secretTexts(item: Item, before: Draft, after: Draft): string[] {
   const type =
     item.type === "other" && item.definedBy
-      ? draft.library.items.get(item.definedBy)
+      ? after.library.items.get(item.definedBy)
       : undefined;
   const fields = type?.type === "type" ? type.fields : undefined;
   const said = [
     item.text,
     ...freeText(item.data as Json, { kind: "record", fields }),
     ...(item.type === "state"
-      ? [item.rule ?? "", ...stateValues(item, draft)]
+      ? [
+          item.rule ?? "",
+          ...stateValues(item, before),
+          ...stateValues(item, after),
+        ]
       : []),
-  ].filter((text) => flatText(text).length >= MIN_VALUE_CHARS);
+  ].flatMap(pieces);
   // A state is named after what it tracks, often a plain word like "gold".
-  return [item.ref, ...(item.type === "state" ? [] : [item.name]), ...said];
+  const names = item.type === "state" ? [item.ref] : [item.ref, item.name];
+  return [...names.map(plain), ...said];
 }
 
 /** True when `text` has `part` in it, and not just inside a longer Latin word. */
@@ -133,22 +148,19 @@ export function findCopiedSecret(
   );
   if (!shown) return undefined;
   const typed = plain(allText(input).join("\n"));
-  const publicNames = new Set(
+  // The author may have written the same name or sentence in public, too.
+  const inPublic = new Set(
     [...before.library.items.values()]
       .filter((i) => !i.secret)
-      .map((i) => plain(i.name)),
+      .flatMap((i) => [plain(i.name), ...pieces(i.text)]),
   );
   for (const item of secrets) {
-    for (const text of [
-      ...secretTexts(item, after),
-      ...(item.type === "state" ? stateValues(item, before) : []),
-    ]) {
-      const part = plain(text);
+    for (const text of secretTexts(item, before, after)) {
       if (
-        /\p{L}|\p{N}/u.test(part) &&
-        !publicNames.has(part) &&
-        mentions(typed, part) &&
-        mentions(shown, part)
+        /\p{L}|\p{N}/u.test(text) &&
+        !inPublic.has(text) &&
+        mentions(typed, text) &&
+        mentions(shown, text)
       )
         return { item, text };
     }
