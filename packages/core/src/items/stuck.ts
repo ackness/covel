@@ -9,6 +9,7 @@ import type {
   Item,
   Json,
   OtherItem,
+  Runtime,
   TriggerAction,
   TriggerItem,
 } from "../types.js";
@@ -35,10 +36,23 @@ interface StuckNode {
   readonly toResult: (states: readonly string[]) => StuckTrigger;
 }
 
-/** For resolved triggers and item effects. Code can do anything to the states of its package. */
+/** State refs that an active bound agent runtime declares in `writes`. */
+export function agentWritableStates(
+  runtimes: ReadonlyMap<string, Runtime>,
+): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const rt of runtimes.values()) {
+    if (rt.agent === undefined) continue;
+    for (const ref of rt.writes.states) out.add(ref);
+  }
+  return out;
+}
+
+/** For resolved triggers and item effects. Code can change any state of its package; bound agents only their declared `writes`. */
 export function stuckTriggers(
   items: ReadonlyMap<string, Item>,
   hasCode: (pkg: string) => boolean,
+  writableStates?: ReadonlySet<string>,
 ): StuckTrigger[] {
   const changes = new Map<string, { path: string; value?: Json }[]>();
 
@@ -46,7 +60,12 @@ export function stuckTriggers(
   const possible = (ref: string): readonly Json[] | undefined => {
     const { state, path } = split(ref);
     const item = items.get(state);
-    if (item?.type !== "state" || !item.byOwner || hasCode(item.package))
+    if (
+      item?.type !== "state" ||
+      !item.byOwner ||
+      hasCode(item.package) ||
+      writableStates?.has(state)
+    )
       return undefined;
     const values = [
       path.reduce<Json>(

@@ -30,8 +30,9 @@ export interface AgentLoopOptions {
   readonly shouldStop?: () => boolean;
   /** Stops immediately after a tool call finishes without running remaining calls in the same reply. */
   readonly stopAfterCall?: () => boolean;
-  /** Deduplicate identical tool calls within a single reply (default true). */
-  readonly dedupeCalls?: boolean;
+  /** Deduplicate identical tool calls within a single reply (default true; predicate filters cached results). */
+  readonly dedupeCalls?:
+    boolean | ((call: ModelToolCall, text: string) => boolean);
   /** Called when a forced tool choice was skipped; returning text appends a user reminder and continues. */
   readonly onSkippedTool?: (
     toolName: string,
@@ -117,7 +118,14 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
             step,
             opts,
           );
-      answered.push({ call, text });
+      if (
+        !twin &&
+        (typeof opts.dedupeCalls === "function"
+          ? opts.dedupeCalls(call, text)
+          : opts.dedupeCalls !== false)
+      ) {
+        answered.push({ call, text });
+      }
       messages.push({ role: "tool", callId: call.id, text });
       if (opts.stopAfterCall?.()) return { text: "", messages };
     }

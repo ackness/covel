@@ -47,7 +47,7 @@ import {
   validatePackageChecks,
   type RuntimeExports,
 } from "./runtime-resolve.js";
-import { stuckTriggers } from "./stuck.js";
+import { agentWritableStates, stuckTriggers } from "./stuck.js";
 import { readEffectBody } from "./trigger-read.js";
 import {
   mergeReplacedTrigger,
@@ -526,14 +526,8 @@ function assemble(
   resolveEffects(active, items, triggerScopeFor, problems);
   for (const stuck of stuckTriggers(
     items,
-    (pkg) =>
-      (active.get(pkg)?.hasCode ?? false) ||
-      [...base.runtimes.values()].some(
-        (r) =>
-          r.package === pkg &&
-          r.agent !== undefined &&
-          r.writes.states.length > 0,
-      ),
+    (pkg) => active.get(pkg)?.hasCode ?? false,
+    agentWritableStates(base.runtimes),
   )) {
     const namesText = stuck.states.map((s) => `"${s}"`).join(" or ");
     if (stuck.kind === "trigger") {

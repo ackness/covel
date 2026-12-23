@@ -57,7 +57,11 @@ export type RuntimeOutcome =
 
 export type RuntimePayload =
   | { readonly kind: "call"; readonly input: Readonly<Record<string, Json>> }
-  | { readonly kind: "after"; readonly events: readonly AfterEvent[] };
+  | {
+      readonly kind: "after";
+      readonly events: readonly AfterEvent[];
+      readonly stepRefs?: readonly string[];
+    };
 
 export interface RuntimeRegistry {
   readonly byToolName: ReadonlyMap<string, Runtime>;

@@ -3,6 +3,7 @@
  * YAML-shaped item projection, log-backed `call` deduplication, and
  * dependency-ordered `after` execution with independent timeouts.
  */
+import { formatValue } from "../context/index.js";
 import { KERNEL_TYPES, locate, restrictLibrary } from "../items/index.js";
 import { parseRef } from "../refs.js";
 import {
@@ -39,7 +40,7 @@ import {
 import { isRecord, misfitFields, sameJson, toJson } from "../values.js";
 import { abortError, withSignal } from "./budget.js";
 import { askJudge, normalizeAskRequest } from "./judge.js";
-import { runAgentRuntime } from "./runtime-agent.js";
+import { AGENT_CATEGORY_BUDGET, runAgentRuntime } from "./runtime-agent.js";
 import { createFromRuntime } from "./runtime-create.js";
 import {
   emitReturnMessages,
@@ -477,7 +478,7 @@ async function executeRuntime(
   payload: RuntimePayload,
   env: RuntimeEnv,
   label: "Runtime" | "After runtime" | "Player runtime",
-  onSuccess?: (sub: Draft) => void,
+  onSuccess?: (sub: Draft, deliveredCount?: number) => void,
 ): Promise<RuntimeOutcome> {
   const isAgent = rt.agent !== undefined;
   const res = isAgent
@@ -525,6 +526,14 @@ export async function invokeCallRuntime(
   const input = cleanIn.value;
   const bad = misfitFields(runtime.input, input);
   if (bad) return { error: bad };
+  if (runtime.agent !== undefined) {
+    const inputLen = formatValue(input).length;
+    if (inputLen > AGENT_CATEGORY_BUDGET) {
+      return {
+        error: `input is too long (${inputLen} characters; max ${AGENT_CATEGORY_BUDGET})`,
+      };
+    }
+  }
 
   // Deduplicate from draft + log `call` records (no separate cache, so rolled-back calls never stick).
   const prior = (draft.state.callsByTurn.get(draft.turn) ?? []).find(
@@ -648,12 +657,16 @@ export async function runAfterRuntimes(
     await executeRuntime(
       draft,
       rt,
-      { kind: "after", events },
+      { kind: "after", events, stepRefs },
       afterEnv,
       "After runtime",
       stepRefs.length > 0
-        ? (sub) =>
-            sub.push({ type: "delivered", runtime: rt.ref, steps: stepRefs })
+        ? (sub, deliveredCount) => {
+            const sent = stepRefs.slice(0, deliveredCount ?? stepRefs.length);
+            if (sent.length > 0) {
+              sub.push({ type: "delivered", runtime: rt.ref, steps: sent });
+            }
+          }
         : undefined,
     );
   }

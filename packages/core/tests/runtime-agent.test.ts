@@ -6,7 +6,12 @@ import {
   selectInitialRuntimes,
 } from "../src/agents/index.js";
 import { openGame } from "../src/game.js";
-import { buildLibrary, loadPackage } from "../src/items/index.js";
+import {
+  buildLibrary,
+  formatRuleLock,
+  loadPackage,
+} from "../src/items/index.js";
+import { inspectRuleLock } from "../src/rules/index.js";
 import { Draft, foldLog } from "../src/state/index.js";
 import {
   memoryStore,
@@ -283,7 +288,8 @@ describe("agent runtimes acceptance 11: rollback, answer-first stop, 6th-step co
         "  - { type: trigger, id: on-hit, when: { count: { min: 1 } }, do: [{ set: { hit: true } }] }",
         // Name collides with built-in agent tool `change`!
         "  - { type: runtime, id: change, description: Bump count., function: bump, input: { tag: text }, writes: [count] }",
-        "  - { type: runtime, id: helper, description: Run helper agent., agent: Use the bump tool then submit answer., tools: [change], writes: [count], output: { ok: flag, notice: { kind: text, optional: true }, tell: { kind: text, optional: true } } }",
+        "  - { type: runtime, id: peek, description: Read count., function: peek }",
+        "  - { type: runtime, id: helper, description: Run helper agent., agent: Use the bump tool then submit answer., tools: [change, peek], writes: [count], output: { ok: flag, notice: { kind: text, optional: true }, tell: { kind: text, optional: true } } }",
       ].join("\n"),
       "code/index.js": "",
     });
@@ -320,9 +326,14 @@ describe("agent runtimes acceptance 11: rollback, answer-first stop, 6th-step co
       // Host sees helper failed; directly calls `p_change` (host kernel also has `change`, so host sees `p_change`!)
       { toolCalls: [{ name: "p_change", input: { tag: "a" } }] },
       "Turn 2 story.",
-      // Turn 3: host calls helper -> succeeds via p_change + answer(notice, tell)
+      // Turn 3: host calls helper -> succeeds via p_change + peek (never called by host) + answer(notice, tell)
       { toolCalls: [{ name: "helper", input: {} }] },
-      { toolCalls: [{ name: "p_change", input: { tag: "b" } }] },
+      {
+        toolCalls: [
+          { name: "p_change", input: { tag: "b" } },
+          { name: "peek", input: {} },
+        ],
+      },
       {
         toolCalls: [
           {
@@ -356,6 +367,9 @@ describe("agent runtimes acceptance 11: rollback, answer-first stop, 6th-step co
                 why: `bump ${String(input.tag)}`,
               });
               return { ran: toolRuns };
+            },
+            peek(_input: Readonly<Record<string, Json>>, ctx: RuntimeContext) {
+              return { count: ctx.get("count") };
             },
           },
         ],
@@ -405,20 +419,28 @@ describe("agent runtimes acceptance 11: rollback, answer-first stop, 6th-step co
       "answer",
       "change",
       "p_change",
+      "peek",
     ]);
 
-    // Turn 3: agent succeeds, emits notice and next-turn tell, and its call to `p#change`
-    // must NOT push `p#change` ahead of `p#helper` in `recentRuntimes`!
+    // Turn 3: agent succeeds, emits notice and next-turn tell, and its inner calls to
+    // `p#change` and `p#peek` (never called directly by the host) must stay out of `recentRuntimes`.
     const t3 = await (await game.play([{ text: "Use helper" }])).settled;
     expect(t3.ok).toBe(true);
     expect(toolRuns).toBe(3);
     expect(game.view().values["p#count"]).toBe(2);
     expect(game.view().notices.some((n) => n.text === "完成")).toBe(true);
 
-    const logState = foldLog((await store.read("agent-rollback")).entries);
-    // Turn 2 direct host call recorded `p#change`, then Turn 3 host call recorded `p#helper`
-    // (the inner `p#change` called by `p#helper` had `by.kind === "runtime"` and did NOT reorder recentRuntimes!).
+    const logEntries = (await store.read("agent-rollback")).entries;
+    const logState = foldLog(logEntries);
+    expect(logEntries.map((e) => e.event)).toContainEqual(
+      expect.objectContaining({
+        type: "call",
+        by: { kind: "runtime", ref: "p#helper" },
+        runtime: "p#peek",
+      }),
+    );
     expect(logState.recentRuntimes).toEqual(["p#helper", "p#change"]);
+    expect(logState.recentRuntimes).not.toContain("p#peek");
     expect(
       selectInitialRuntimes(game.library, logState.recentRuntimes, 1),
     ).toEqual(["p#helper"]);
@@ -525,7 +547,8 @@ describe("agent runtimes acceptance 11: rollback, answer-first stop, 6th-step co
     expect(reqs2[5]!.tools.map((t) => t.name)).toEqual(["answer"]);
     expect(reqs2[5]!.toolChoice).toEqual({ tool: "answer" });
 
-    // 3. Free-text agent (no `output`): 6th call has NO tools and `toolChoice: "none"`, empty text succeeds.
+    // 3. Free-text agent (no `output`): 6th call keeps tool definitions with `toolChoice: "none"`,
+    // ignores any stray tool calls returned by the model, and returns the reply text (even empty).
     const draft3 = new Draft(lib, foldLog([]), 1);
     const reqs3: ModelRequest[] = [];
     const scripted3 = scriptedModel([
@@ -554,7 +577,15 @@ describe("agent runtimes acceptance 11: rollback, answer-first stop, 6th-step co
           { name: "change", input: { state: "step-count", add: 1, why: "5" } },
         ],
       },
-      "",
+      {
+        text: "",
+        toolCalls: [
+          {
+            name: "change",
+            input: { state: "step-count", add: 99, why: "must not run" },
+          },
+        ],
+      },
     ]);
     const out3 = await invokeCallRuntime(
       draft3,
@@ -574,7 +605,7 @@ describe("agent runtimes acceptance 11: rollback, answer-first stop, 6th-step co
     expect(out3).toEqual({ output: "" });
     expect(draft3.value({ kind: "host" }, "p#step-count")).toBe(5);
     expect(reqs3).toHaveLength(6);
-    expect(reqs3[5]!.tools).toEqual([]);
+    expect(reqs3[5]!.tools.map((t) => t.name)).toEqual(["change"]);
     expect(reqs3[5]!.toolChoice).toBe("none");
   });
 });
@@ -1774,5 +1805,932 @@ describe("agent runtimes acceptance: materials truncation, writable states witho
     expect(rewardJson2).toContain('"set"');
     expect(rewardJson2).toContain('"add"');
     expect(rewardJson2).not.toContain('"give"');
+  });
+});
+
+describe("agent runtimes audit-7 regressions", () => {
+  it("refuses direct copies of visible secrets in answer.notice, create, and public change values while allowing secret states, tells, unmentioned secrets, and retries", async () => {
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: note, id: hidden-text, name: DarkwaterCodename, text: DarkwaterTreasureMarker, secret: true }",
+        "  - { type: note, id: unseen-note, name: UnseenWord, text: UnseenBody, secret: true }",
+        "  - { type: state, id: pub, value: blank }",
+        "  - { type: state, id: pub-list, value: [] }",
+        "  - { type: state, id: sec-box, value: blank, secret: true }",
+        "  - { type: runtime, id: leak-test, description: Task., agent: Write., read: [hidden-text], writes: [pub, pub-list, sec-box], creates: [character], output: { notice: text, tell: text } }",
+      ].join("\n"),
+    });
+    const lib = buildLibrary([MIN_WORLD, plugin]);
+    const rt = lib.runtimes.get("p#leak-test")!;
+
+    // 1. Secret copies in create, public change (set & push), and answer.notice are all refused;
+    // writing to secret state and using unmentioned secret word succeed; clean retry commits.
+    const draft1 = new Draft(lib, foldLog([]), 1);
+    const reqs1: ModelRequest[] = [];
+    const model1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "create",
+            input: {
+              type: "character",
+              id: "copy1",
+              name: "DarkwaterCodename",
+              text: "Safe.",
+            },
+          },
+          {
+            name: "create",
+            input: {
+              type: "character",
+              id: "copy2",
+              name: "Safe",
+              text: "DarkwaterTreasureMarker",
+            },
+          },
+          {
+            name: "create",
+            input: {
+              type: "character",
+              id: "hidden-text",
+              name: "Safe",
+              text: "Safe.",
+            },
+          },
+          {
+            name: "change",
+            input: { state: "pub", set: "p#hidden-text", why: "x" },
+          },
+          {
+            name: "change",
+            input: { state: "pub-list", push: "DarkwaterCodename", why: "x" },
+          },
+          {
+            name: "change",
+            input: { state: "sec-box", set: "DarkwaterCodename", why: "x" },
+          },
+          {
+            name: "create",
+            input: {
+              type: "character",
+              id: "guessed",
+              name: "UnseenWord",
+              text: "Allowed guess.",
+            },
+          },
+          {
+            name: "answer",
+            input: {
+              notice:
+                "Found DarkwaterCodename p#hidden-text DarkwaterTreasureMarker",
+              tell: "DarkwaterCodename",
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "answer",
+            input: {
+              notice: "All clear at the harbor.",
+              tell: "DarkwaterCodename",
+            },
+          },
+        ],
+      },
+    ]);
+    const out1 = await invokeCallRuntime(
+      draft1,
+      rt,
+      { kind: "host" },
+      {},
+      {
+        random: () => 0.5,
+        codeMs: 5_000,
+        settleMs: 5_000,
+        model: async (req) => {
+          reqs1.push(req);
+          return model1(req);
+        },
+      },
+    );
+    expect(out1).toEqual({
+      output: { notice: "All clear at the harbor.", tell: "DarkwaterCodename" },
+    });
+    const replies1 = reqs1[1]!.messages
+      .filter((m) => m.role === "tool")
+      .map((m) => m.text);
+    expect(replies1[0]).toMatch(/Refused:.*\[secret\]/);
+    expect(replies1[1]).toMatch(/Refused:.*\[secret\]/);
+    expect(replies1[2]).toMatch(/Refused:.*\[secret\]/);
+    expect(replies1[3]).toMatch(/Refused pub:.*\[secret\]/);
+    expect(replies1[4]).toMatch(/Refused pub-list:.*\[secret\]/);
+    expect(replies1[5]).toMatch(/^Changed p#sec-box:/);
+    expect(replies1[6]).toBe("Created session#guessed.");
+    expect(replies1[7]).toMatch(/Refused:.*\[secret\]/);
+    expect(draft1.value({ kind: "host" }, "p#pub")).toBe("blank");
+    expect(draft1.value({ kind: "host" }, "p#pub-list")).toEqual([]);
+    expect(draft1.value({ kind: "host" }, "p#sec-box")).toBe(
+      "DarkwaterCodename",
+    );
+    expect(draft1.state.created.has("session#copy1")).toBe(false);
+    expect(draft1.state.created.has("session#copy2")).toBe(false);
+    expect(draft1.state.created.has("session#hidden-text")).toBe(false);
+    expect(draft1.state.created.has("session#guessed")).toBe(true);
+    expect(draft1.state.notices.map((n) => n.text)).toEqual([
+      "All clear at the harbor.",
+    ]);
+  });
+
+  it("marks only events packed into # Events as delivered, and shrinks individually oversized events so they never block later ones", async () => {
+    const quests = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: type, id: quest, fields: { steps: [event], extra: { kind: list, optional: true } } }",
+        "  - { type: runtime, id: watch, at: after, agent: Watch., read: [quest], output: { ok: flag } }",
+      ].join("\n"),
+    });
+
+    // Part A: three 3,200-char quests complete in Turn 1 -> Turn 1 delivers a & b, Turn 2 delivers c, Turn 3 gets (none).
+    const worldA = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        ...["a", "b", "c"].map(
+          (k) =>
+            `  - { type: quest, id: ${k}, name: Quest ${k}, steps: [Do ${k}], text: "${k.repeat(3_200)}" }`,
+        ),
+      ].join("\n"),
+    });
+    const agentPromptsA: string[] = [];
+    const storeA = memoryStore();
+    const scriptedA = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "settle",
+            input: {
+              held: [],
+              events: ["a", "b", "c"].map((k) => ({
+                event: `w#${k}.steps.1`,
+                because: "Done.",
+              })),
+            },
+          },
+        ],
+      },
+      "Turn 1 story.",
+      { toolCalls: [{ name: "answer", input: { ok: true } }] },
+      "Turn 2 story.",
+      { toolCalls: [{ name: "answer", input: { ok: true } }] },
+      "Turn 3 story.",
+      { toolCalls: [{ name: "answer", input: { ok: true } }] },
+    ]);
+    const gameA = await openGame({
+      id: "partial-deliver",
+      packages: [worldA, quests],
+      store: storeA,
+      models: {
+        host: async (req) => {
+          if (req.messages[0]?.text.startsWith("You are a plugin agent")) {
+            agentPromptsA.push(req.messages[1]!.text);
+          }
+          return scriptedA(req);
+        },
+        keeper: scriptedModel([keep("T1"), keep("T2"), keep("T3")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gameA.start()
+    ).settled;
+    await (
+      await gameA.play([{ text: "Next" }])
+    ).settled;
+    await (
+      await gameA.play([{ text: "More" }])
+    ).settled;
+
+    const deliveredA = (await storeA.read("partial-deliver")).entries
+      .map((e) => e.event)
+      .filter((e) => e.type === "delivered");
+    expect(deliveredA).toEqual([
+      {
+        type: "delivered",
+        runtime: "p#watch",
+        steps: ["w#a.steps.1", "w#b.steps.1"],
+      },
+      { type: "delivered", runtime: "p#watch", steps: ["w#c.steps.1"] },
+    ]);
+    expect(agentPromptsA[0]!.split("\n\n")[0]).toContain(
+      "... (1 more omitted)",
+    );
+    expect(agentPromptsA[1]!.split("\n\n")[0]).toContain('"ref":"w#c"');
+    expect(agentPromptsA[2]!.split("\n\n")[0]).toBe(
+      "# Events\n(none this turn)",
+    );
+
+    // Part B: individually oversized events (8,500-char text -> drop text; 9,000-char extra -> item ref/name & step)
+    // still deliver cleanly without malformed JSON and without blocking a normal event after them.
+    const worldB = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        `  - { type: quest, id: big-text, name: Big Text, steps: [Step text], text: "${"T".repeat(8_500)}" }`,
+        `  - { type: quest, id: big-extra, name: Big Extra, steps: [Step extra], extra: [${["E", "F", "G"].map((c) => `"${c.repeat(3_100)}"`).join(", ")}] }`,
+        "  - { type: quest, id: small, name: Small, steps: [Step small], text: Short. }",
+      ].join("\n"),
+    });
+    const agentPromptsB: string[] = [];
+    const storeB = memoryStore();
+    const scriptedB = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "settle",
+            input: {
+              held: [],
+              events: ["big-text", "big-extra", "small"].map((k) => ({
+                event: `w#${k}.steps.1`,
+                because: "Done.",
+              })),
+            },
+          },
+        ],
+      },
+      "Turn 1 story.",
+      { toolCalls: [{ name: "answer", input: { ok: true } }] },
+    ]);
+    const gameB = await openGame({
+      id: "shrink-deliver",
+      packages: [worldB, quests],
+      store: storeB,
+      models: {
+        host: async (req) => {
+          if (req.messages[0]?.text.startsWith("You are a plugin agent")) {
+            agentPromptsB.push(req.messages[1]!.text);
+          }
+          return scriptedB(req);
+        },
+        keeper: scriptedModel([keep("T1")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gameB.start()
+    ).settled;
+    const eventsBlock = agentPromptsB[0]!.split("\n\n")[0]!;
+    const eventJsonLines = eventsBlock.split("\n").slice(1);
+    expect(eventJsonLines).toHaveLength(3);
+    const parsed = eventJsonLines.map(
+      (l) => JSON.parse(l) as Record<string, unknown>,
+    );
+    expect(parsed.map((x) => (x.item as Record<string, unknown>).ref)).toEqual([
+      "w#big-text",
+      "w#big-extra",
+      "w#small",
+    ]);
+    // big-text dropped `text` while keeping `steps`; big-extra fell back to ref/name + step/event.
+    expect((parsed[0]!.item as Record<string, unknown>).text).toBeUndefined();
+    expect((parsed[0]!.item as Record<string, unknown>).steps).toEqual([
+      "Step text",
+    ]);
+    expect(parsed[1]!.step).toBe("w#big-extra.steps.1");
+    expect(parsed[1]!.event).toBe("Step extra");
+    expect((parsed[2]!.item as Record<string, unknown>).text).toBe("Short.");
+    const deliveredB = (await storeB.read("shrink-deliver")).entries
+      .map((e) => e.event)
+      .filter((e) => e.type === "delivered");
+    expect(deliveredB).toEqual([
+      {
+        type: "delivered",
+        runtime: "p#watch",
+        steps: ["w#big-text.steps.1", "w#big-extra.steps.1", "w#small.steps.1"],
+      },
+    ]);
+  });
+
+  it("runs mixed function and agent after runtimes in authored package order while preserving forward tool references", async () => {
+    const order1 = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: state, id: n, value: 0, by: owner }",
+        "  - { type: runtime, id: first, at: after, agent: Call helper., tools: [helper], output: { ok: flag } }",
+        "  - { type: runtime, id: second, at: after, function: second, writes: [n] }",
+        "  - { type: runtime, id: helper, description: Set 4., function: helper, writes: [n] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const order2 = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: state, id: n, value: 0, by: owner }",
+        "  - { type: runtime, id: first, at: after, function: firstFn, writes: [n] }",
+        "  - { type: runtime, id: second, at: after, agent: Add., writes: [n], output: { ok: flag } }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+
+    const store1 = memoryStore();
+    const g1 = await openGame({
+      id: "after-order-1",
+      packages: [MIN_WORLD, order1],
+      code: new Map<string, PackageCode>([
+        [
+          "p",
+          {
+            helper(_i: unknown, ctx: RuntimeContext) {
+              ctx.change({ state: "n", set: 4, why: "from helper" });
+              return { ok: true };
+            },
+            second(_i: unknown, ctx: RuntimeContext) {
+              const seen = ctx.get("n");
+              ctx.change({ state: "n", add: 1, why: "inc" });
+              return { notice: `saw ${String(seen)}` };
+            },
+          },
+        ],
+      ]),
+      store: store1,
+      models: {
+        host: scriptedModel([
+          "Story.",
+          {
+            toolCalls: [
+              { name: "helper", input: {} },
+              { name: "answer", input: { ok: true } },
+            ],
+          },
+        ]),
+        keeper: scriptedModel([keep("T1")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g1.start()
+    ).settled;
+    expect([...g1.library.runtimes.keys()]).toEqual([
+      "p#first",
+      "p#second",
+      "p#helper",
+    ]);
+    expect(g1.view().values["p#n"]).toBe(5);
+    expect(g1.view().notices.map((n) => n.text)).toEqual(["saw 4"]);
+    // Also verifies `after` agent calling a tool function leaves `recentRuntimes` empty (item 11).
+    const log1 = (await store1.read("after-order-1")).entries;
+    expect(log1.map((e) => e.event)).toContainEqual(
+      expect.objectContaining({
+        type: "call",
+        by: { kind: "runtime", ref: "p#first" },
+        runtime: "p#helper",
+      }),
+    );
+    expect(foldLog(log1).recentRuntimes).toEqual([]);
+
+    const g2 = await openGame({
+      id: "after-order-2",
+      packages: [MIN_WORLD, order2],
+      code: new Map<string, PackageCode>([
+        [
+          "p",
+          {
+            firstFn(_i: unknown, ctx: RuntimeContext) {
+              ctx.change({ state: "n", set: 10, why: "first" });
+            },
+          },
+        ],
+      ]),
+      store: memoryStore(),
+      models: {
+        host: scriptedModel([
+          "Story.",
+          {
+            toolCalls: [
+              { name: "change", input: { state: "n", add: 2, why: "second" } },
+              { name: "answer", input: { ok: true } },
+            ],
+          },
+        ]),
+        keeper: scriptedModel([keep("T1")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g2.start()
+    ).settled;
+    expect(g2.view().values["p#n"]).toBe(12);
+  });
+
+  it("enforces wall-clock settleMs on both call and after agents even when a synchronous tool blocks past the deadline", async () => {
+    for (const at of ["call", "after"] as const) {
+      const plugin = pack({
+        "package.yaml": [
+          "kind: plugin",
+          "id: p",
+          "items:",
+          "  - { type: state, id: n, value: 0, by: owner }",
+          `  - { type: runtime, id: dojob, at: ${at}, description: Work., agent: Work., tools: [slow], output: { ok: flag } }`,
+          "  - { type: runtime, id: slow, description: Slow., function: slow, writes: [n] }",
+        ].join("\n"),
+        "code/index.js": "",
+      });
+      const store = memoryStore();
+      const agentReply = {
+        toolCalls: [
+          { name: "slow", input: {} },
+          { name: "answer", input: { ok: true } },
+        ],
+      };
+      const game = await openGame({
+        id: `sync-timeout-${at}`,
+        packages: [MIN_WORLD, plugin],
+        code: new Map<string, PackageCode>([
+          [
+            "p",
+            {
+              slow(_i: unknown, ctx: RuntimeContext) {
+                const start = performance.now();
+                while (performance.now() - start < 60) {
+                  // Busy-wait synchronously past settleMs while codeMs is large.
+                }
+                ctx.change({ state: "n", set: 23, why: "slowly" });
+                return { notice: "slowly" };
+              },
+            },
+          ],
+        ]),
+        store,
+        limits: { settleMs: 15, codeMs: 1_000 },
+        models: {
+          host: scriptedModel(
+            at === "call"
+              ? [
+                  { toolCalls: [{ name: "dojob", input: {} }] },
+                  agentReply,
+                  "Story.",
+                ]
+              : ["Story.", agentReply],
+          ),
+          keeper: scriptedModel([keep("T1")]),
+          judge: silentJudge,
+        },
+      });
+      const settled = await (await game.start()).settled;
+      expect(settled.ok).toBe(false);
+      expect(settled.problems).toContainEqual(
+        expect.objectContaining({
+          level: "error",
+          package: "p",
+          item: "dojob",
+          message: expect.stringMatching(/timed out/),
+        }),
+      );
+      expect(game.view().values["p#n"]).toBe(0);
+      expect(game.view().notices).toEqual([]);
+      const calls = (await store.read(`sync-timeout-${at}`)).entries
+        .map((e) => e.event)
+        .filter((e) => e.type === "call");
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("never caches failed runtime calls within one reply in agents or the host, while preserving agent sequential state changes", async () => {
+    // Part A: agent same-reply `finish(), change(n=1), finish()` and `toggle` (1 -> 0 -> 1).
+    const pluginA = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: state, id: n, value: 0, by: owner }",
+        "  - { type: state, id: done, value: false, by: owner }",
+        "  - { type: runtime, id: runit, description: Work., agent: Work., tools: [finish], writes: [n], output: { ok: flag } }",
+        "  - { type: runtime, id: finish, description: Finish., function: finish, writes: [done] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    let finishRuns = 0;
+    const libA = buildLibrary([MIN_WORLD, pluginA], {
+      code: new Map<string, PackageCode>([
+        [
+          "p",
+          {
+            finish(_i: unknown, ctx: RuntimeContext) {
+              finishRuns++;
+              if (ctx.get("n") !== 1) throw new Error("not ready");
+              ctx.change({ state: "done", set: true, why: "ready" });
+              return "done";
+            },
+          },
+        ],
+      ]),
+    });
+
+    const draftSame = new Draft(libA, foldLog([]), 1);
+    const outSame = await invokeCallRuntime(
+      draftSame,
+      libA.runtimes.get("p#runit")!,
+      { kind: "host" },
+      {},
+      {
+        random: () => 0.5,
+        codeMs: 5_000,
+        settleMs: 5_000,
+        model: scriptedModel([
+          {
+            toolCalls: [
+              { name: "finish", input: {} },
+              { name: "change", input: { state: "n", set: 1, why: "prep" } },
+              { name: "finish", input: {} },
+            ],
+          },
+          { toolCalls: [{ name: "answer", input: { ok: true } }] },
+        ]),
+      },
+    );
+    expect(outSame).toEqual({ output: { ok: true } });
+    expect(finishRuns).toBe(2);
+    expect(draftSame.value({ kind: "host" }, "p#done")).toBe(true);
+
+    const draftToggle = new Draft(libA, foldLog([]), 1);
+    const outToggle = await invokeCallRuntime(
+      draftToggle,
+      libA.runtimes.get("p#runit")!,
+      { kind: "host" },
+      {},
+      {
+        random: () => 0.5,
+        codeMs: 5_000,
+        settleMs: 5_000,
+        model: scriptedModel([
+          {
+            toolCalls: [
+              { name: "change", input: { state: "n", set: 1, why: "step" } },
+              { name: "change", input: { state: "n", set: 0, why: "step" } },
+              { name: "change", input: { state: "n", set: 1, why: "step" } },
+            ],
+          },
+          { toolCalls: [{ name: "answer", input: { ok: true } }] },
+        ]),
+      },
+    );
+    expect(outToggle).toEqual({ output: { ok: true } });
+    expect(draftToggle.value({ kind: "host" }, "p#n")).toBe(1);
+    expect(draftToggle.events.filter((e) => e.type === "change")).toHaveLength(
+      3,
+    );
+
+    // Part B: host calling a failing agent twice in the same reply re-runs it instead of reusing the error.
+    const pluginB = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: runtime, id: flaky, description: Flaky., agent: Work., output: { ok: flag } }",
+      ].join("\n"),
+    });
+    let agentCalls = 0;
+    const storeB = memoryStore();
+    const gB = await openGame({
+      id: "host-same-reply-fail",
+      packages: [MIN_WORLD, pluginB],
+      store: storeB,
+      models: {
+        host: scriptedModel([
+          {
+            toolCalls: [
+              { name: "flaky", input: {} },
+              { name: "flaky", input: {} },
+            ],
+          },
+          () => {
+            agentCalls++;
+            throw new Error("transient failure");
+          },
+          () => {
+            agentCalls++;
+            return { toolCalls: [{ name: "answer", input: { ok: true } }] };
+          },
+          "Story.",
+        ]),
+        keeper: scriptedModel([keep("T1")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gB.start()
+    ).settled;
+    expect(agentCalls).toBe(2);
+    const loggedCalls = (await storeB.read("host-same-reply-fail")).entries
+      .map((e) => e.event)
+      .filter((e) => e.type === "call");
+    expect(loggedCalls).toHaveLength(1);
+  });
+
+  it("rejects oversized agent input without running and emits no partial lines for oversized notes, writable states, or squeezed summaries", async () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        `  - { type: note, id: a, text: "${"A".repeat(9_000)}" }`,
+        "  - { type: note, id: b, text: Short. }",
+      ].join("\n"),
+    });
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        `  - { type: state, id: n, value: [${["X", "Y", "Z"].map((c) => `"${c.repeat(3_100)}"`).join(", ")}], rule: Keep items. }`,
+        "  - { type: runtime, id: worker, description: Work., agent: Work., read: [story, note], writes: [n], input: { a: text, b: text, c: text } }",
+      ].join("\n"),
+    });
+    const lib = buildLibrary([world, plugin]);
+    const rt = lib.runtimes.get("p#worker")!;
+    const logEntries = [
+      {
+        seq: 1,
+        turn: 1,
+        event: {
+          type: "story" as const,
+          actions: [],
+          text: "Old.",
+          choices: [],
+        },
+      },
+      {
+        seq: 2,
+        turn: 1,
+        event: {
+          type: "kept" as const,
+          turn: 1,
+          summary: `First ${"L".repeat(290)}`,
+        },
+      },
+      {
+        seq: 3,
+        turn: 2,
+        event: {
+          type: "story" as const,
+          actions: [{ text: "hello" }],
+          text: "S".repeat(8_100),
+          choices: [],
+        },
+      },
+    ];
+
+    // 1. Oversized input JSON (> 8,000 chars) is rejected immediately without invoking the model.
+    const model1 = scriptedModel(["Should not run."]);
+    const res1 = await invokeCallRuntime(
+      new Draft(lib, foldLog(logEntries), 3),
+      rt,
+      { kind: "host" },
+      { a: "A".repeat(4_000), b: "B".repeat(4_000), c: "C" },
+      { model: model1, random: () => 0.5, codeMs: 500, settleMs: 500 },
+    );
+    expect(res1).toEqual({ error: expect.stringMatching(/too long/i) });
+    expect(model1.requests).toHaveLength(0);
+
+    // 2. Normal input runs; oversized first note, oversized writable list, and squeezed earlier summary
+    // all emit only `... (N more omitted)` with zero partial lines.
+    const model2 = scriptedModel(["Done."]);
+    const res2 = await invokeCallRuntime(
+      new Draft(lib, foldLog(logEntries), 3),
+      rt,
+      { kind: "host" },
+      { a: "short", b: "short", c: "C" },
+      { model: model2, random: () => 0.5, codeMs: 500, settleMs: 500 },
+    );
+    expect(res2).toEqual({ output: "Done." });
+    const prompt = model2.requests[0]!.messages[1]!.text;
+    expect(prompt).toContain("# Writable states\n... (1 more omitted)");
+    expect(prompt).toContain("# note\n... (2 more omitted)");
+    expect(prompt).toContain(
+      "## Earlier summaries (newest first)\n... (1 more omitted)",
+    );
+    expect(prompt).not.toContain("- Turn 1:");
+    for (const line of prompt.split("\n")) {
+      if (line.startsWith("{")) expect(() => JSON.parse(line)).not.toThrow();
+    }
+  });
+
+  it("gives agents identical unknown-state refusals for unmentioned secret items and missing names in change and create while keeping function diagnostics intact", async () => {
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: state, id: n, value: 0, by: owner }",
+        "  - { type: state, id: m, value: 0, by: owner }",
+        "  - { type: state, id: hidden, value: SECRET, secret: true }",
+        "  - { type: thing, id: ownconcealed, secret: true }",
+        "  - { type: type, id: quest, fields: { prize: effect } }",
+        "  - { type: runtime, id: task, description: Work., agent: Work., read: [state], writes: [n], creates: [quest], output: { ok: flag } }",
+        "  - { type: runtime, id: fn, description: Fn., function: fn, writes: [n] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const lib = buildLibrary([MIN_WORLD, plugin], {
+      code: new Map<string, PackageCode>([
+        [
+          "p",
+          {
+            fn(_i: unknown, ctx: RuntimeContext) {
+              ctx.change({ state: "hidden", set: "x", why: "fn attempt" });
+            },
+          },
+        ],
+      ]),
+    });
+
+    // 1. Agent: hidden state, hidden non-state, and missing state all return identical `unknown state`
+    // in both `change` and `create`, while public `m` still names `writes` and author notices are logged.
+    const draftA = new Draft(lib, foldLog([]), 1);
+    const reqsA: ModelRequest[] = [];
+    const modelA = scriptedModel([
+      {
+        toolCalls: [
+          { name: "change", input: { state: "hidden", set: "x", why: "try" } },
+          {
+            name: "change",
+            input: { state: "ownconcealed", set: "x", why: "try" },
+          },
+          { name: "change", input: { state: "missing", set: "x", why: "try" } },
+          { name: "change", input: { state: "m", set: 1, why: "try" } },
+          {
+            name: "create",
+            input: {
+              type: "quest",
+              id: "q1",
+              name: "Q1",
+              prize: { do: [{ set: { hidden: "x" } }] },
+            },
+          },
+          {
+            name: "create",
+            input: {
+              type: "quest",
+              id: "q2",
+              name: "Q2",
+              prize: { do: [{ set: { missing: "x" } }] },
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "answer", input: { ok: true } }] },
+    ]);
+    const outA = await invokeCallRuntime(
+      draftA,
+      lib.runtimes.get("p#task")!,
+      { kind: "host" },
+      {},
+      {
+        random: () => 0.5,
+        codeMs: 5_000,
+        settleMs: 5_000,
+        model: async (req) => {
+          reqsA.push(req);
+          return modelA(req);
+        },
+      },
+    );
+    expect(outA).toEqual({ output: { ok: true } });
+    const repliesA = reqsA[1]!.messages
+      .filter((m) => m.role === "tool")
+      .map((m) => m.text);
+    expect(repliesA[0]).toBe('Refused hidden: unknown state "hidden"');
+    expect(repliesA[1]).toBe(
+      'Refused ownconcealed: unknown state "ownconcealed"',
+    );
+    expect(repliesA[2]).toBe('Refused missing: unknown state "missing"');
+    expect(repliesA[3]).toContain('add "m" to "writes"');
+    expect(repliesA[4]).toBe('Refused: unknown state "hidden"');
+    expect(repliesA[5]).toBe('Refused: unknown state "missing"');
+    expect(
+      draftA.problems.filter(
+        (p) =>
+          p.level === "notice" &&
+          p.message.includes('add "hidden" to "writes"'),
+      ),
+    ).toHaveLength(2);
+
+    // 2. Function runtime still reports the author-facing `writes` suggestion.
+    const draftF = new Draft(lib, foldLog([]), 1);
+    const outF = await invokeCallRuntime(
+      draftF,
+      lib.runtimes.get("p#fn")!,
+      { kind: "host" },
+      {},
+      { random: () => 0.5, codeMs: 5_000 },
+    );
+    expect(outF).toEqual({ error: "the runtime failed" });
+    expect(draftF.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        item: "fn",
+        message: expect.stringMatching(/add "hidden" to "writes"/),
+      }),
+    );
+  });
+
+  it("uses bound agent writable states per state consistently across buildLibrary and inspectRuleLock", () => {
+    const sentence = "Tell the player about the signal.";
+    const makeFiles = (extraRuntime: string) =>
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: p",
+            "items:",
+            "  - { type: state, id: n, value: 0, by: owner }",
+            "  - { type: state, id: other, value: 0, by: owner }",
+            `  - ${extraRuntime}`,
+          ].join("\n"),
+        ],
+        ["rules.md", `---\ntype: rule\n---\n- ${sentence}\n`],
+        [
+          "covel.lock.yaml",
+          formatRuleLock({
+            rules: [
+              {
+                sentence,
+                confirmed: true,
+                items: [
+                  {
+                    type: "trigger",
+                    id: "done",
+                    when: { n: { min: 1 } },
+                    do: [{ notice: "Triggered." }],
+                  },
+                ],
+              },
+            ],
+            effects: [],
+          }),
+        ],
+      ]);
+
+    // 1. Agent writes `n`: neither buildLibrary nor inspectRuleLock flags `n` as stuck.
+    const filesN = makeFiles(
+      "{ type: runtime, id: writer, description: W., agent: Work., writes: [n] }",
+    );
+    const libN = buildLibrary([MIN_WORLD, loadPackage(filesN)]);
+    expect(libN.problems).toEqual([]);
+    expect([...inspectRuleLock(filesN).findings.values()]).toEqual([]);
+
+    // 2. Agent writes only `other`: BOTH buildLibrary and inspectRuleLock flag `n` as stuck.
+    const filesOther = makeFiles(
+      "{ type: runtime, id: writer, description: W., agent: Work., writes: [other] }",
+    );
+    const libOther = buildLibrary([MIN_WORLD, loadPackage(filesOther)]);
+    expect(libOther.problems).toContainEqual(
+      expect.objectContaining({
+        level: "notice",
+        item: "done",
+        message: expect.stringMatching(/p#n/),
+      }),
+    );
+    expect([...inspectRuleLock(filesOther).findings.values()]).toContainEqual(
+      expect.objectContaining({
+        stuck: { partly: false, states: ["p#n"] },
+      }),
+    );
+
+    // 3. Broken agent declaring `writes: [n]` (bad tools) is not bound: BOTH still flag `n` as stuck.
+    const filesBroken = makeFiles(
+      "{ type: runtime, id: writer, description: W., agent: Work., writes: [n], tools: [missing] }",
+    );
+    const libBroken = buildLibrary([MIN_WORLD, loadPackage(filesBroken)]);
+    expect(libBroken.problems).toContainEqual(
+      expect.objectContaining({
+        level: "notice",
+        item: "done",
+        message: expect.stringMatching(/p#n/),
+      }),
+    );
+    expect([...inspectRuleLock(filesBroken).findings.values()]).toContainEqual(
+      expect.objectContaining({
+        stuck: { partly: false, states: ["p#n"] },
+      }),
+    );
   });
 });

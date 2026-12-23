@@ -14,7 +14,6 @@ import {
   unresolved,
   type Report,
 } from "../items/index.js";
-import { parseRef } from "../refs.js";
 import { pickPlainLanguage } from "../rules/describe.js";
 import {
   canonicalHolder,
@@ -23,7 +22,7 @@ import {
   formatUnresolved,
   resolveRuntimeHolder,
   runtimeSeesSecretOrPublic,
-  runtimeStateView,
+  runtimeWriteStateView,
   type Draft,
 } from "../state/index.js";
 import { runConditionTriggers } from "../triggers/index.js";
@@ -117,28 +116,15 @@ function resolveDynamicEffect(params: {
       return { kind: "give", ...one! };
     }
     if (action.kind === "set" || action.kind === "add") {
-      const p = parseRef(action.state);
-      if (p?.package !== undefined && p.package !== pkg) {
-        throw new Error(
-          `runtime "${rt.ref}" cannot write state "${p.package}#${p.id}" of another package; "writes" only allows states of "${pkg}"`,
-        );
-      }
-      const target = p ? `${pkg}#${p.id}` : action.state;
-      if (
-        sub.library.items.get(target)?.type === "state" &&
-        !rt.writes.states.includes(target)
-      ) {
-        throw new Error(
-          `runtime "${rt.ref}" is not allowed to write state "${target}"; add "${p!.id === "thing" ? target : p!.id}" to "writes"`,
-        );
-      }
+      const checked = runtimeWriteStateView(sub, rt, pkg, rt.ref, action.state);
+      if (!checked.ok) throw new Error(checked.reason);
       const resolved = resolveAction(
         action,
         {
           from: pkg,
           kind: "plugin",
           needs: new Set([SESSION, ...sub.library.packages.map((i) => i.id)]),
-          library: runtimeStateView(sub.library, target, rt),
+          library: checked.view,
         },
         report,
       );

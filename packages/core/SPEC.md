@@ -807,33 +807,31 @@ items:
 ```
 
 - **Fields**: non-empty `agent` prompt; optional `tools` listing bare IDs of
-  this package's own `at: call` **function** runtimes (referencing an agent,
-  another `at`, another package, or a function that failed to build is an error
-  and disables the agent); optional `output` (same field shorthand as `input`).
-  Writing a type name in `writes` or setting `asks` is an error; execute
-  effects or ask the judge through a `call` function listed in `tools`.
-- **Materials**: everything declared in `read` is placed directly in the prompt
-  in the same YAML-shaped JSON (named own secrets marked `[secret]`), one item
-  per line, up to 8,000 characters per category on whole-item boundaries with
-  the omitted count noted. `story` packs the latest full story, players' words,
-  and earlier summaries newest-first. Writable own states are always included
-  with their current values and rules even when omitted from `read`. `call`
-  agents also receive `input`; `after` agents receive `events`. Agents have no
-  lookup tool.
+  own `at: call` **function** runtimes (other `at`, agents, foreign refs, or
+  broken functions disable the agent); optional `output` (field shorthand).
+  Types in `writes` and `asks` are errors; use a `call` function in `tools`.
+- **Materials**: declared `read` items go directly into the prompt as
+  YAML-shaped JSON (named own secrets marked `[secret]`), one whole entry per
+  line up to 8,000 characters per category with omitted counts noted (never
+  partial lines; `story` packs latest story, actions, and earlier summaries
+  newest-first). Writable own states are always included. `call` agents reject
+  `input` JSON over 8,000 characters without running; `after` agents mark only
+  events packed into `# Events` as delivered (shrinking an oversized event by
+  dropping `text`, then to item ref/name and step so it never blocks later
+  ones). No lookup tool.
 - **Tools**: listed `tools` run via `call` with each function's own permissions
-  (their calls do not affect the host's `recentRuntimes`, and names colliding
-  with `change`/`create`/`answer` are renamed automatically); `change` is given
-  when own states are writable; `create` is given when `creates` is set (schema
-  generated from `creates` and type fields); `answer` is given when `output` is
-  set.
+  (without changing `recentRuntimes`; collisions with `change`/`create`/`answer`
+  are renamed); `change`, `create`, and `answer` appear when `writes` states,
+  `creates`, or `output` are set. Direct copies of visible `[secret]`
+  names/IDs/text in `answer.notice`, `create`, or public `change` values are
+  refused and retryable; hidden targets give the same refusal as missing ones.
 - **Execution**: runs on the host model in a forked draft for up to 6 model
-  calls and `settleMs` (`call` agents spend 1 from the host's turn budget per
-  model call and share the host signal; `after` agents have their own 6 calls
-  and `settleMs`, unaffected by keeper timeouts). With `output`, only a valid
-  `answer` call finishes the run (stopping immediately without running later
-  calls in the same reply; the 6th call offers only `answer` and forces it).
-  Without `output`, the final reply text (possibly empty) is the result and the
-  6th call offers no tools.
+  calls and wall-clock `settleMs` (no reply-level call dedupe; failed calls are
+  never cached; `call` agents spend host budget and share its signal; `after`
+  agents have independent 6 calls and `settleMs`). With `output`, a valid
+  `answer` stops immediately (6th call forces `answer` alone); without `output`,
+  the 6th call keeps tool definitions with `toolChoice: "none"` (ignoring stray
+  calls) and returns the reply text.
 
 ## covel create
 

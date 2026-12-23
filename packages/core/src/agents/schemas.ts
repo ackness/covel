@@ -375,7 +375,13 @@ export function applyChangeTool(
   input: Json,
   draft: Draft,
   by: Actor,
-  opts?: { readonly from?: string; readonly onApplied?: () => void },
+  opts?: {
+    readonly from?: string;
+    readonly onApplied?: () => void;
+    readonly beforeChange?: (
+      raw: Readonly<Record<string, Json>>,
+    ) => string | undefined;
+  },
 ): string {
   if (!isRecord(input)) return "Error: change input must be an object.";
   const list = Array.isArray(input.changes)
@@ -390,6 +396,8 @@ export function applyChangeTool(
       if (!isRecord(entry) || typeof entry.state !== "string")
         return "Refused: each change needs a state name.";
       const raw = withCharacter(entry, draft.library, opts?.from);
+      const blocked = opts?.beforeChange?.(raw);
+      if (blocked !== undefined) return `Refused ${raw.state}: ${blocked}`;
       const before = draft.events.length;
       const res = draft.change(by, raw);
       if (typeof res === "string") return `Refused ${raw.state}: ${res}`;

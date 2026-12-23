@@ -5,6 +5,7 @@
  * belongs to one sentence, and none can lean on the counter of another.
  */
 import {
+  agentWritableStates,
   assembleLibrary,
   effectSentenceInItem,
   formatRuleLock,
@@ -327,7 +328,11 @@ export function openRuleLock(
     const coded = new Set(
       [loaded, ...withPackages].filter((p) => p.hasCode).map((p) => p.info?.id),
     );
-    const allStuck = stuckTriggers(library.items, (id) => coded.has(id));
+    const allStuck = stuckTriggers(
+      library.items,
+      (id) => coded.has(id),
+      agentWritableStates(library.runtimes),
+    );
     const foundTriggers = new Map(
       allStuck
         .filter((s) => s.kind === "trigger")

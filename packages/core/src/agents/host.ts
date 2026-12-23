@@ -442,6 +442,9 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     maxSteps: HOST_MAX_STEPS,
     budget,
     signal,
+    // Failed runtime calls never stick; successful ones and built-in tools keep stutter dedupe.
+    dedupeCalls: (call, text) =>
+      !runtimeRegistry.byToolName.has(call.name) || !text.startsWith("Error:"),
     runTool,
     report: (p) => draft.problems.push(p),
   });

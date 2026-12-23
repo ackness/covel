@@ -277,6 +277,7 @@ export function resolveRuntimes(params: {
 
     // Resolve function runtimes before agent runtimes so `tools` can verify
     // that every referenced `at: call` function built cleanly regardless of order.
+    const pkgRuntimes = new Map<string, Runtime>();
     for (const rt of [...fnRuntimes, ...agentRuntimes]) {
       const isAgent = rt.agent !== undefined;
       if (!isAgent) requestedFns.add(rt.fn!);
@@ -534,7 +535,7 @@ export function resolveRuntimes(params: {
           for (const raw of rt.tools) {
             const target = isItemId(raw) ? ownRuntimesById.get(raw) : undefined;
             if (target && target.agent === undefined && target.at === "call") {
-              if (!runtimes.has(target.ref)) {
+              if (!pkgRuntimes.has(target.ref)) {
                 rep.report(
                   `agent runtime "${rt.id}" cannot use tool "${raw}" because function runtime "${target.ref}" failed to build`,
                   { field: "tools" },
@@ -565,7 +566,7 @@ export function resolveRuntimes(params: {
       if (rep.failed()) {
         items.delete(rt.ref);
       } else {
-        runtimes.set(rt.ref, {
+        pkgRuntimes.set(rt.ref, {
           ref: rt.ref,
           package: id,
           id: rt.id,
@@ -592,6 +593,11 @@ export function resolveRuntimes(params: {
           ...(rt.output !== undefined ? { output: rt.output } : {}),
         });
       }
+    }
+    // Preserve authored order within each package even when functions and agents are mixed.
+    for (const item of pkg.items) {
+      const bound = pkgRuntimes.get(item.ref);
+      if (bound) runtimes.set(item.ref, bound);
     }
 
     reportDefaultExport(id, ownExports, unchecked, problems);

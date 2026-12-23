@@ -174,6 +174,50 @@ export function runtimeStateView(
   );
 }
 
+/**
+ * Checks a runtime's write scope for `rawState` and returns the state view for
+ * `locate()` / `resolveAction()`. Unmentioned own secrets stay hidden from
+ * agents (matching nonexistent names) while recording an author notice.
+ */
+export function runtimeWriteStateView(
+  draft: Draft,
+  rt: Runtime | undefined,
+  from: string,
+  byRef: string,
+  rawState: string,
+):
+  | { readonly ok: true; readonly view: Library }
+  | { readonly ok: false; readonly reason: string } {
+  const p = parseRef(rawState);
+  if (!p) return { ok: false, reason: `invalid state reference "${rawState}"` };
+  if (p.package !== undefined && p.package !== from) {
+    return {
+      ok: false,
+      reason: `runtime "${byRef}" cannot write state "${p.package}#${p.id}" of another package; "writes" only allows states of "${from}"`,
+    };
+  }
+  const targetRef = `${from}#${p.id}`;
+  const own = draft.library.items.get(targetRef);
+  const visible = !own || !rt?.agent || runtimeSeesSecretOrPublic(own, rt);
+  if (own?.type === "state" && (!rt || !rt.writes.states.includes(targetRef))) {
+    const writeToken = p.id === "thing" ? targetRef : p.id;
+    const msg = `runtime "${byRef}" is not allowed to write state "${targetRef}"; add "${writeToken}" to "writes"`;
+    if (visible) return { ok: false, reason: msg };
+    if (rt) {
+      draft.problems.push({
+        level: "notice",
+        package: rt.package,
+        item: rt.id,
+        message: msg,
+      });
+    }
+  }
+  return {
+    ok: true,
+    view: runtimeStateView(draft.library, visible ? targetRef : "", rt),
+  };
+}
+
 /** Restricted view for `ctx.give` and dynamic effect `give`: own + public things, visible holders. */
 function runtimeGiveView(library: Library, rt: Runtime | undefined): Library {
   if (!rt) return restrictLibrary(library, () => false);
@@ -419,31 +463,15 @@ export class Draft {
     const from = actorPackageOf(by, this.library);
     let loc;
     if (by.kind === "runtime") {
-      const p = parseRef(raw.state);
-      if (!p) return fail(`invalid state reference "${raw.state}"`);
-      if (p.package !== undefined && p.package !== from) {
-        return fail(
-          `runtime "${by.ref}" cannot write state "${p.package}#${p.id}" of another package; "writes" only allows states of "${from}"`,
-        );
-      }
-      const rt = this.library.runtimes.get(by.ref);
-      const targetRef = `${from}#${p.id}`;
-      const own = this.library.items.get(targetRef);
-      if (
-        own?.type === "state" &&
-        (!rt || !rt.writes.states.includes(targetRef))
-      ) {
-        const writeToken = p.id === "thing" ? targetRef : p.id;
-        return fail(
-          `runtime "${by.ref}" is not allowed to write state "${targetRef}"; add "${writeToken}" to "writes"`,
-        );
-      }
-      loc = locate(
-        runtimeStateView(this.library, targetRef, rt),
+      const checked = runtimeWriteStateView(
+        this,
+        this.library.runtimes.get(by.ref),
+        from!,
+        by.ref,
         raw.state,
-        from,
-        true,
       );
+      if (!checked.ok) return fail(checked.reason);
+      loc = locate(checked.view, raw.state, from, true);
     } else {
       loc = this.locate(by, raw.state);
     }
