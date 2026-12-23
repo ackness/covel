@@ -458,7 +458,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     }
     if (hasMinds && minds && (call.name === "speak" || call.name === "hear")) {
       if (!settleSucceeded || (!speechSettled && minds.needsSpeechSettle()))
-        return `Error: call settle first before using ${call.name}; list in "speech" which spoken lines were for whom.`;
+        return `Error: call settle first before using ${call.name}${minds.needsSpeechSettle() ? '; list in "speech" which spoken lines were for whom' : ""}.`;
       return call.name === "speak"
         ? minds.handleSpeak(clean.value)
         : minds.handleHear(clean.value);

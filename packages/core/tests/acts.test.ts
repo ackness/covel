@@ -702,6 +702,25 @@ items:
     expect(got.indexOf("船底漏水了")).toBeLessThan(got.indexOf("听见了？"));
   });
 
+  it("asks for no spoken lines when a speak comes too early and there are none", async () => {
+    const h = await openActsHarness({
+      world: pkg(`
+kind: world
+id: w
+start: pier
+items:
+  - { type: place, id: pier, name: 渡口 }
+  - { type: character, id: a, name: 阿甲, at: pier, acts: 爱听墙角。 }
+  - { type: trigger, id: ring, event: 敲钟, do: [{ tell: 钟响了。 }] }
+`),
+    });
+    await h.start();
+    await h.play("我跟阿甲打招呼", toolCall("speak", { character: "a" }));
+    expect(h.hostReqs[1]!.messages.at(-1)!.text).toBe(
+      "Error: call settle first before using speak.",
+    );
+  });
+
   describe("words said without quotation marks", () => {
     const world = pkg(`
 kind: world
