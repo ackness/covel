@@ -25,7 +25,6 @@ import {
   type Model,
   type PackageFiles,
   type PlainLanguage,
-  type TypeItem,
 } from "@covel/core";
 import {
   checkWithPackagesActive,
@@ -241,14 +240,10 @@ class CreateRun {
         idea,
         record,
         withPackages: this.plugins,
-        pluginTypes: this.plugins.flatMap((p) =>
-          p.items.filter((i): i is TypeItem => i.type === "type"),
-        ),
-        ruleInspection: files.has(GENERATED_PACKAGE_FILE)
+        inspection: files.has(GENERATED_PACKAGE_FILE)
           ? inspectRuleLock(files, this.plugins)
           : undefined,
         packageChanged: this.packageChanged,
-        ideaModified: sha256Hex(idea) !== record.ideaHash,
         commands: this.options,
       }),
     );
@@ -257,7 +252,7 @@ class CreateRun {
 
   /** In a terminal, puts what `shown` waits for into force once the author says yes. */
   private async confirm(shown: PackageFiles): Promise<void> {
-    const { dir, withDirs = [], modelSlot, configPath, io } = this.options;
+    const { io } = this.options;
     if (!io?.interactive || !io.readLine || !isReady(this.record!)) return;
     const pending = inspectRuleLock(shown, this.plugins).sentences.flatMap(
       (s, i) => (s.status === "pending" ? [i + 1] : []),
@@ -283,14 +278,11 @@ class CreateRun {
     this.folder.write([lock]);
     this.print(
       formatPostConfirmMessage({
-        dir,
-        withDirs,
-        withPkgs: this.plugins,
+        commands: this.options,
+        withPackages: this.plugins,
         inspection: inspectRuleLock(new Map([...shown, lock]), this.plugins),
-        confirmedNums: confirmed.confirmed,
+        confirmed: confirmed.confirmed,
         lang: this.lang,
-        modelSlot,
-        configPath,
       }),
     );
   }

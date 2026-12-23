@@ -1,18 +1,16 @@
 /** What `covel create` and `covel rules` both check and say. */
 import path from "node:path";
 import {
-  assessWorldReadiness,
+  assessReadiness,
   buildLibrary,
   cleanSingleLine,
-  countUnorganizedParagraphs,
-  formatNextStepLines,
+  formatNextSteps,
   IDEA_FILE,
   packageNeedsConsent,
   parseCreateRecord,
   RECORD_FILE,
   say,
-  sha256Hex,
-  splitIdea,
+  type CommandOptions,
   type CreateRecord,
   type LoadedPackage,
   type PlainLanguage,
@@ -92,94 +90,52 @@ export function checkWithPackagesActive(opts: {
   return lines.length > 0 ? [...new Set(lines)].join("\n") : undefined;
 }
 
-/** Formats the plain-language post-confirm message (no lock filename) using the shared readiness/playability check. */
+/** What the author reads after confirming: what is in force, what is not, and what to do next. */
 export function formatPostConfirmMessage(opts: {
-  readonly dir: string;
-  readonly withDirs: readonly string[];
-  readonly withPkgs?: readonly LoadedPackage[];
+  readonly commands: CommandOptions;
+  readonly withPackages: readonly LoadedPackage[];
   readonly inspection: RuleLockInspection;
-  readonly confirmedNums: readonly number[];
+  readonly confirmed: readonly number[];
   readonly lang: PlainLanguage;
-  readonly modelSlot?: string;
-  readonly configPath?: string;
 }): string {
-  const {
-    dir,
-    withDirs,
-    withPkgs = [],
-    inspection,
-    confirmedNums,
-    lang,
-    modelSlot,
-    configPath,
-  } = opts;
-  const t = (zh: string, en: string) => say(lang, zh, en);
-  const head = t(
-    `已确认第 ${confirmedNums.join("、")} 条，已记下。`,
-    `Confirmed #${confirmedNums.join(", #")}; saved.`,
-  );
-
-  const root = path.resolve(dir);
-  const { record, paraNumByText, ideaModified, unorganizedParagraphs } =
-    readOptionalRecordContext(root);
-
-  const pkgInfo = inspection.package.info;
-  const pluginNeedsConsent =
-    pkgInfo?.kind === "plugin"
-      ? packageNeedsConsent(pkgInfo.id, [inspection.package, ...withPkgs])
-      : false;
-
-  const readiness = assessWorldReadiness(
+  const { commands, withPackages, inspection, confirmed, lang } = opts;
+  const { info } = inspection.package;
+  const readiness = assessReadiness(
     {
+      ...readOrigin(commands.dir),
       inspection,
-      withPackages: withPkgs,
-      record,
-      paraNumByText,
-      ideaModified,
-      unorganizedParagraphs,
-      pluginNeedsConsent,
+      withPackages,
+      needsConsent:
+        info?.kind === "plugin" &&
+        packageNeedsConsent(info.id, [inspection.package, ...withPackages]),
     },
     lang,
   );
-  const nextLines = formatNextStepLines({
-    readiness,
-    record,
-    commands: { dir, withDirs, modelSlot, configPath },
-    lang,
-  });
-  return [head, ...readiness.statusLines, ...nextLines].join("\n");
+  return [
+    say(
+      lang,
+      `已确认第 ${confirmed.join("、")} 条，已记下。`,
+      `Confirmed #${confirmed.join(", #")}; saved.`,
+    ),
+    ...readiness.statusLines,
+    ...formatNextSteps(readiness, commands, lang, "first"),
+  ].join("\n");
 }
 
-/** Reads `idea.record.yaml` and `idea.md` for notes; a package may have neither. */
-export function readOptionalRecordContext(root: string): {
+/** The document and record a package was made from; it may have neither. */
+export function readOrigin(dir: string): {
   readonly record?: CreateRecord;
-  readonly paraNumByText?: ReadonlyMap<string, number>;
-  readonly ideaModified: boolean;
-  readonly unorganizedParagraphs: number;
+  readonly idea?: string;
 } {
   const read = (name: string) => {
     try {
-      return readFileChecked(path.join(root, name), name);
+      return readFileChecked(path.join(path.resolve(dir), name), name);
     } catch {
       return undefined;
     }
   };
   const parsed = parseCreateRecord(read(RECORD_FILE) ?? "");
-  const record = parsed.ok ? parsed.record : undefined;
-  const idea = record && read(IDEA_FILE);
-  if (!record || idea === undefined)
-    return { record, ideaModified: false, unorganizedParagraphs: 0 };
-  return {
-    record,
-    ideaModified: sha256Hex(idea) !== record.ideaHash,
-    unorganizedParagraphs: countUnorganizedParagraphs(idea, record),
-    // Reversed so a repeated paragraph keeps its first number.
-    paraNumByText: new Map(
-      splitIdea(idea)
-        .map((p): [string, number] => [p.text, p.index])
-        .reverse(),
-    ),
-  };
+  return parsed.ok ? { record: parsed.record, idea: read(IDEA_FILE) } : {};
 }
 
 export const errorText = (err: unknown): string =>

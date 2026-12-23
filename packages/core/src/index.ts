@@ -56,7 +56,7 @@ export {
 } from "./rules/index.js";
 export {
   applyChoices,
-  assessWorldReadiness,
+  assessReadiness,
   cleanSingleLine,
   computePluginHashes,
   countUnorganizedParagraphs,
@@ -64,7 +64,7 @@ export {
   findSecretNameLeaks,
   formatCreateListing,
   formatCreateRecord,
-  formatNextStepLines,
+  formatNextSteps,
   formatRulesInactiveNotes,
   GENERATED_ITEMS_FILE,
   GENERATED_PACKAGE_FILE,
@@ -84,7 +84,7 @@ export {
   splitIdea,
   type ApplyChoicesOptions,
   type ApplyChoicesResult,
-  type CommandFormatOptions,
+  type CommandOptions,
   type CreateChoices,
   type CreateListingOptions,
   type CreateRecord,
@@ -93,15 +93,16 @@ export {
   type OpenSuggestion,
   type OrganizeOptions,
   type OrganizeResult,
+  type NextStep,
   type ParseRecordResult,
+  type Readiness,
+  type ReadinessInput,
   type RecordedItem,
   type RecordedStart,
   type RejectedEntry,
   type SecretNameLeak,
   type UnsettledItem,
   type WorldMeta,
-  type WorldReadinessInput,
-  type WorldReadinessSummary,
 } from "./create/index.js";
 export { packageNeedsConsent } from "./consent.js";
 export { createSearch, type SearchDoc, type SearchHit } from "./search.js";

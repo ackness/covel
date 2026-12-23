@@ -36,7 +36,7 @@ import {
   errorText,
   formatPostConfirmMessage,
   missingRecordPlugins,
-  readOptionalRecordContext,
+  readOrigin,
 } from "./authoring.js";
 import { acquirePackageLock, writeFileAtomic, type FileLock } from "./lock.js";
 import { modelFromSlot } from "./model.js";
@@ -196,13 +196,15 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
       out.push(formatConfirmedListing(inspection, confirmedNums));
       out.push(
         formatPostConfirmMessage({
-          dir: options.dir,
-          withDirs,
-          withPkgs,
+          commands: {
+            dir: options.dir,
+            withDirs,
+            configPath: options.configPath,
+          },
+          withPackages: withPkgs,
           inspection,
-          confirmedNums,
+          confirmed: confirmedNums,
           lang,
-          configPath: options.configPath,
         }),
       );
     } else {
@@ -602,7 +604,7 @@ function rulesInactiveNotes(
   inspection: RuleLockInspection,
   lang: PlainLanguage,
 ): string | undefined {
-  const { record } = readOptionalRecordContext(path.resolve(dir));
+  const { record } = readOrigin(dir);
   return formatRulesInactiveNotes({ inspection, record, lang });
 }
 
