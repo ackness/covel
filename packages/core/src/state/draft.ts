@@ -172,10 +172,7 @@ export function runtimeStateView(
 }
 
 /** Restricted view for `ctx.give` and dynamic effect `give`: own + public things, visible holders. */
-export function runtimeGiveView(
-  library: Library,
-  rt: Runtime | undefined,
-): Library {
+function runtimeGiveView(library: Library, rt: Runtime | undefined): Library {
   if (!rt) return restrictLibrary(library, () => false);
   return restrictLibrary(
     library,

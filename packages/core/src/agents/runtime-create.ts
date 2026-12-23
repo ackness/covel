@@ -7,14 +7,15 @@
  */
 import {
   KERNEL_TYPES,
-  locate,
   readDo,
   readItem,
+  resolveAction,
   resolvePlace,
   restrictLibrary,
   unresolved,
+  type Report,
 } from "../items/index.js";
-import { formatRef, parseRef } from "../refs.js";
+import { parseRef } from "../refs.js";
 import {
   describeDynamicActions,
   pickPlainLanguage,
@@ -22,7 +23,6 @@ import {
 import {
   formatUnresolved,
   resolveRuntimeHolder,
-  runtimeGiveView,
   runtimeSeesSecretOrPublic,
   runtimeStateView,
   type Draft,
@@ -42,15 +42,8 @@ import {
   type Runtime,
   type TriggerAction,
   type TypeItem,
-  type ValueSpec,
 } from "../types.js";
-import {
-  allMisfits,
-  isRecord,
-  MAX_THING_COUNT,
-  misfit,
-  toJson,
-} from "../values.js";
+import { allMisfits, isRecord, MAX_THING_COUNT, toJson } from "../values.js";
 
 const FORBIDDEN_CREATE_FIELDS = ["acts", "secret", "by"] as const;
 
@@ -116,161 +109,62 @@ function resolveDynamicEffect(params: {
     throw new Error(`effect field "${fieldName}" needs "do"`);
   }
 
-  const problems: Problem[] = [];
-  const parsed = readDo(
-    rawEffect.do,
-    (message, opts) => {
-      problems.push({ level: opts?.notice ? "notice" : "error", message });
-      return undefined;
-    },
-    `${fieldName}.do`,
-    { pkgKind: "plugin", hasEach: false },
-  );
-  const firstErr = problems.find((p) => p.level === "error");
-  if (!parsed || firstErr) {
-    throw new Error(
-      firstErr?.message ?? `invalid "do" in effect "${fieldName}"`,
-    );
-  }
+  const report: Report = (message, opts) => {
+    if (!opts?.notice) throw new Error(message);
+    return undefined;
+  };
+  const parsed = readDo(rawEffect.do, report, `${fieldName}.do`, {
+    pkgKind: "plugin",
+    hasEach: false,
+  });
+  if (!parsed) throw new Error(`invalid "do" in effect "${fieldName}"`);
 
   const pkg = rt.package;
-  const giveLib = runtimeGiveView(sub.library, rt);
-  const resolvedActions: TriggerAction[] = [];
-
-  for (const action of parsed) {
+  // Only what `writes` of the runtime allows, as if it did it itself; a table gives no further rights.
+  const resolveOne = (action: TriggerAction): TriggerAction => {
+    if (action.kind === "give") {
+      const { thing, from, to, count } = action;
+      const prepared = sub.prepareGive(
+        { kind: "runtime", ref: rt.ref },
+        { gives: [{ thing, from, to, count }], why: fieldName },
+      );
+      if (typeof prepared === "string") throw new Error(prepared);
+      return { kind: "give", ...prepared.gives[0]! };
+    }
     if (action.kind === "set" || action.kind === "add") {
       const p = parseRef(action.state);
-      if (!p) {
-        throw new Error(`invalid state reference "${action.state}"`);
-      }
-      if (p.package !== undefined && p.package !== pkg) {
+      if (p?.package !== undefined && p.package !== pkg) {
         throw new Error(
           `runtime "${rt.ref}" cannot write state "${p.package}#${p.id}" of another package; "writes" only allows states of "${pkg}"`,
         );
       }
-      const targetRef = `${pkg}#${p.id}`;
-      const own = sub.library.items.get(targetRef);
-      if (own?.type === "state" && !rt.writes.states.includes(targetRef)) {
-        const writeToken = p.id === "thing" ? targetRef : p.id;
+      const target = p ? `${pkg}#${p.id}` : action.state;
+      if (
+        sub.library.items.get(target)?.type === "state" &&
+        !rt.writes.states.includes(target)
+      ) {
         throw new Error(
-          `runtime "${rt.ref}" is not allowed to write state "${targetRef}"; add "${writeToken}" to "writes"`,
+          `runtime "${rt.ref}" is not allowed to write state "${target}"; add "${p!.id === "thing" ? target : p!.id}" to "writes"`,
         );
       }
-      const loc = locate(
-        runtimeStateView(sub.library, targetRef, rt),
-        action.state,
-        pkg,
-        true,
+      const resolved = resolveAction(
+        action,
+        {
+          from: pkg,
+          kind: "plugin",
+          needs: new Set([SESSION, ...sub.library.packages.map((i) => i.id)]),
+          library: runtimeStateView(sub.library, target, rt),
+        },
+        report,
       );
-      if (!loc.ok) throw new Error(formatUnresolved(loc, false));
-      if (loc.key === "*") {
-        throw new Error(
-          `state "${loc.state.ref}" needs one character in [...], not "*"`,
-        );
-      }
-      let spec: ValueSpec | undefined = loc.state.spec;
-      for (const seg of loc.path) {
-        if (!spec) break;
-        if (spec.kind !== "record") {
-          throw new Error(
-            `state "${loc.state.ref}" is ${spec.kind} and has no field ".${seg}"`,
-          );
-        }
-        if (!spec.fields) {
-          spec = undefined;
-          break;
-        }
-        if (!Object.hasOwn(spec.fields, seg)) {
-          throw new Error(`state "${loc.state.ref}" has no field "${seg}"`);
-        }
-        spec = spec.fields[seg]!.spec;
-      }
-      const fullRef = formatRef({
-        package: loc.state.package,
-        id: loc.state.id,
-        key: loc.key,
-        path: loc.path,
-      });
-      if (action.kind === "add") {
-        if (spec && spec.kind !== "number") {
-          throw new Error(
-            `"add" requires a number state, but "${fullRef}" is ${spec.kind}`,
-          );
-        }
-        resolvedActions.push({
-          kind: "add",
-          state: fullRef,
-          value: action.value,
-        });
-      } else {
-        const reason = spec ? misfit(spec, action.value) : undefined;
-        if (reason) throw new Error(`value for "${fullRef}" ${reason}`);
-        resolvedActions.push({
-          kind: "set",
-          state: fullRef,
-          value: action.value,
-        });
-      }
-      continue;
+      if (!resolved) throw new Error(`invalid "${action.kind}"`);
+      return resolved;
     }
-
-    if (action.kind === "give") {
-      if (!rt.writes.thing) {
-        throw new Error(
-          `runtime "${rt.ref}" is not allowed to give things in effect "${fieldName}"; add "thing" to "writes"`,
-        );
-      }
-      const ownT = giveLib.resolve(action.thing, pkg, ["thing"]);
-      const tRes = ownT.ok
-        ? ownT
-        : giveLib.resolve(action.thing, undefined, ["thing"]);
-      if (!tRes.ok) {
-        throw new Error(
-          formatUnresolved(unresolved("thing", action.thing, tRes), false),
-        );
-      }
-      const thing = giveLib.items.get(tRes.ref)!;
-      if (thing.type !== "thing") {
-        throw new Error(`"${action.thing}" is a ${thing.type}, not a thing`);
-      }
-      // Dynamic effects follow runtime `writes: [thing]` rules, never extension privileges.
-      if (thing.byOwner && thing.package !== pkg) {
-        throw new Error(
-          `thing "${thing.ref}" is locked (by: owner) and can only be given by package "${thing.package}"`,
-        );
-      }
-      const fromRes = resolveRuntimeHolder(giveLib, action.from, pkg, {
-        allowNone: true,
-        players: sub.state.players,
-      });
-      if (!fromRes.ok) throw new Error(formatUnresolved(fromRes, false));
-      if (fromRes.ref === NONE && thing.package !== pkg) {
-        throw new Error(
-          `runtime "${rt.ref}" cannot give "${thing.ref}" from "none"; "from: none" is only allowed for things of package "${pkg}"`,
-        );
-      }
-      const toRes = resolveRuntimeHolder(giveLib, action.to, pkg, {
-        allowNone: true,
-        players: sub.state.players,
-      });
-      if (!toRes.ok) throw new Error(formatUnresolved(toRes, false));
-      if (fromRes.ref === NONE && toRes.ref === NONE) {
-        throw new Error('"from" and "to" cannot both be "none"');
-      }
-      resolvedActions.push({
-        kind: "give",
-        thing: thing.ref,
-        from: fromRes.ref,
-        to: toRes.ref,
-        count: action.count,
-      });
-      continue;
-    }
-
     throw new Error(
       `dynamic effect "${fieldName}" only allows "give", "set", and "add" actions (got "${action.kind}")`,
     );
-  }
+  };
+  const resolvedActions = parsed.map(resolveOne);
 
   const plainLang = pickPlainLanguage(language, textHint);
   const plainText = describeDynamicActions(resolvedActions, {

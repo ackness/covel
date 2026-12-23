@@ -42,5 +42,7 @@ export {
   ruleCounterRefs,
 } from "./rule-read.js";
 export { stuckTriggers, type StuckTrigger } from "./stuck.js";
+export type { Report } from "./report.js";
 export { readDo, readEffectBody } from "./trigger-read.js";
+export { resolveAction } from "./trigger-resolve.js";
 export { findType } from "./type-lookup.js";
