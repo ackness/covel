@@ -581,7 +581,9 @@ export function createExampleHost() {
         toolCalls: [{ id: "act", name: queued.tool, input: queued.input }],
       };
     }
-    return forced === "settle" ? settleCall : { text: "Done.", toolCalls: [] };
+    return forced === "settle" || req.toolChoice === "required"
+      ? settleCall
+      : { text: "Done.", toolCalls: [] };
   };
   return {
     model,

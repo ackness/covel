@@ -24,6 +24,7 @@ import {
 } from "./triggers/index.js";
 import {
   PLAYER,
+  type Holder,
   type Json,
   type Library,
   type OtherItem,
@@ -79,24 +80,25 @@ export function formatPressRefusal(
   >,
   library: Library,
   lang: "zh" | "en",
+  holderName?: (who: Holder) => string,
 ): string {
   const zh = lang === "zh";
   if (pr.reason) return pr.reason.replace(/\s+/g, " ").trim();
   if (pr.refusal === "lacking" && pr.lacking?.length) {
-    return pr.lacking
-      .map((s) => {
-        const who =
-          s.who === PLAYER
-            ? zh
-              ? "玩家"
-              : "Player"
-            : (library.items.get(s.who)?.name ?? s.who);
-        const thing = library.items.get(s.thing)?.name ?? s.thing;
-        return zh
-          ? `${who}缺少 ${thing} ×${s.missing}`
-          : `${who} is short ${s.missing} ${thing}`;
-      })
-      .join(zh ? "；" : "; ");
+    const parts = pr.lacking.map((s) => {
+      const who = holderName
+        ? holderName(s.who)
+        : s.who === PLAYER
+          ? zh
+            ? "玩家"
+            : PLAYER
+          : (library.items.get(s.who)?.name ?? s.who);
+      const thing = library.items.get(s.thing)?.name ?? s.thing;
+      return zh
+        ? `${who}缺少 ${thing} ×${s.missing}`
+        : `${who} needs ${s.missing} more ${thing}`;
+    });
+    return zh ? parts.join("；") : `missing items: ${parts.join("; ")}`;
   }
   return PRESS_REFUSAL_TEXT[pr.refusal][zh ? 0 : 1];
 }

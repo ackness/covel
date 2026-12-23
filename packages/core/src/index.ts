@@ -114,6 +114,7 @@ export {
   type SecretNameLeak,
   type UnsettledItem,
 } from "./create/index.js";
+export { formatPressRefusal } from "./panels.js";
 export { packageNeedsConsent } from "./consent.js";
 export { describeActsCharacters } from "./runtime-consent.js";
 export { createSearch, type SearchDoc, type SearchHit } from "./search.js";

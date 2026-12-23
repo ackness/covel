@@ -1050,9 +1050,9 @@ checklist, and runs one flow for all three:
 - **Coded packages (`--allow-code`):** `--allow-code` lets the model write
   `code/index.js` and lets `covel create` execute it on this computer without a
   sandbox. Re-organizing a package that already has code (in `idea.record.yaml`
-  or `code/index.js`) without `--allow-code` stops before calling the model or
-  writing any file (viewing the checklist, answering/choosing without `--model`,
-  and unchanged documents still work). The checklist marks coded packages on the
+  or `code/index.js`) without `--allow-code` stops before calling the model
+  (viewing the checklist, answering/choosing without `--model`, and unchanged
+  documents still work). The checklist marks coded packages on the
   first line with a no-sandbox warning and includes `--allow-code` in next-step
   commands. `code/index.js` is also checked against other packages' secrets
   (excluding `#ref` references; own secrets are allowed). Hand edits to

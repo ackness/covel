@@ -1047,6 +1047,14 @@ items:
       events: [{ event: "w#ev", happened: true }],
       held: [],
     });
+
+    // wait step (no queued tool) when the new engine requires a first-step tool call -> settles immediately.
+    host.queue(null);
+    const waitReq = await host.model({ ...req(), toolChoice: "required" });
+    expect(waitReq.toolCalls[0]).toMatchObject({
+      name: "settle",
+      input: { events: [], held: [] },
+    });
   });
 });
 

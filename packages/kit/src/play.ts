@@ -12,6 +12,7 @@ import {
   describeActsCharacters,
   extraPackageRejection,
   foldLog,
+  formatPressRefusal,
   libraryInPlay,
   loadPackage,
   MINE,
@@ -30,7 +31,6 @@ import {
   type GameStore,
   type GameView,
   type Give,
-  type GiveShortfall,
   type Holder,
   type Json,
   type Library,
@@ -43,7 +43,6 @@ import {
   type PendingConsent,
   type PendingPackage,
   type PlainLanguage,
-  type PressRefusal,
   type ReplaceConflict,
   type TurnResult,
 } from "@covel/core";
@@ -921,40 +920,6 @@ function flattenPanelRows(
   return out;
 }
 
-function formatPressRefusal(
-  refusal: PressRefusal,
-  lacking: readonly GiveShortfall[] | undefined,
-  reason: string | undefined,
-  library: Library,
-  state: GameState,
-): string {
-  switch (refusal) {
-    case "unsettled":
-      return "last turn is not settled yet";
-    case "stale":
-      return "the game moved on; try again";
-    case "unconfirmed":
-      return "not confirmed by the author yet";
-    case "unfinished":
-      return "finish all steps first";
-    case "used":
-      return "already used";
-    case "condition":
-      return "requirements are not met right now";
-    case "lacking": {
-      if (!lacking?.length) return "missing required items";
-      const parts = lacking.map((s) => {
-        const who = holderLabel(s.who, library, state);
-        const thing = library.items.get(s.thing)?.name ?? s.thing;
-        return `${who} needs ${s.missing} more ${thing}`;
-      });
-      return `missing items: ${parts.join("; ")}`;
-    }
-    case "refused":
-      return reason ?? "cannot be used right now";
-  }
-}
-
 function formatButtonStatus(
   button: PanelButton,
   library: Library,
@@ -962,11 +927,14 @@ function formatButtonStatus(
 ): string {
   return button.refusal
     ? formatPressRefusal(
-        button.refusal,
-        button.lacking,
-        button.reason,
+        {
+          refusal: button.refusal,
+          lacking: button.lacking,
+          reason: button.reason,
+        },
         library,
-        state,
+        "en",
+        (who) => holderLabel(who, library, state),
       )
     : "ready";
 }
@@ -1076,7 +1044,7 @@ async function handlePress(
 
   if (!res.ok) {
     io.write(
-      `Cannot ${picked.row.button.text} (${picked.row.name}): ${formatPressRefusal(res.refusal, res.lacking, res.reason, full, state)}.`,
+      `Cannot ${picked.row.button.text} (${picked.row.name}): ${formatPressRefusal(res, full, "en", (who) => holderLabel(who, full, state))}.`,
     );
     return;
   }
