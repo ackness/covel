@@ -24,6 +24,7 @@ import {
 } from "./rule-read.js";
 import {
   createReporter,
+  fileStem,
   lineAt,
   reader,
   reportAt,
@@ -72,7 +73,6 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
     );
     return { items: [], rules: [], effects: [], hasCode, problems };
   }
-  const manifestStart = problems.length;
   const manifest = readManifest(manifestText, problems);
   if (!manifest)
     return { items: [], rules: [], effects: [], hasCode, problems };
@@ -88,19 +88,20 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
   }
 
   const items: Item[] = [];
+  let broken: LoadedPackage["broken"];
+  const noteBrokenFile = (text: string, since: number) => {
+    // What a broken entry was cannot be told from its remains, so a plugin that may have lost a
+    // secret or a check is not used. A world stays playable: its own problems are shown as they are.
+    if (
+      info.kind !== "plugin" ||
+      !problems.slice(since).some((p) => p.level === "error")
+    )
+      return;
+    if (/\bsecret\b["']?\s*(?:[:：]|true\b)/.test(text)) broken = "secret";
+    else if (mentionsCheck(text)) broken ??= "check";
+  };
   const ruleCollector = createRuleCollector(info.id, problems);
   const seen = new Map<string, Source | undefined>();
-  const brokenCheck: string[] = [];
-  const noteCheckErrors = (file: string, rawText: string, since: number) => {
-    // Simple conservative rule: any errored plugin file mentioning "check" holds the package back.
-    if (
-      info.kind !== "world" &&
-      mentionsCheck(rawText) &&
-      problems.slice(since).some((p) => p.level === "error")
-    ) {
-      brokenCheck.push(file);
-    }
-  };
   const add = (item: Item) => {
     if (seen.has(item.id)) {
       const first = seen.get(item.id);
@@ -132,7 +133,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
       ruleCollector,
       problems,
     );
-  noteCheckErrors("package.yaml", manifestText, manifestStart);
+  noteBrokenFile(manifestText, 0);
   for (const file of paths) {
     if (file === "package.yaml" || file === LOCK_FILE || isIgnoredPath(file))
       continue;
@@ -181,24 +182,27 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
           hint: "items belong in .md, .yaml, .yml or .json files",
         },
       );
-    noteCheckErrors(file, content, before);
+    noteBrokenFile(content, before);
   }
+  const lockText = files.get(LOCK_FILE);
+  const beforeLock = problems.length;
   const { rules, effects } = applyRuleLock({
     pkg: info.id,
     pkgKind: info.kind,
-    lockText: files.get(LOCK_FILE),
+    lockText,
     authoredRules: ruleCollector.rules,
     addItem: add,
     problems,
   });
+  if (lockText) noteBrokenFile(lockText, beforeLock);
   return {
     info,
     items,
     rules,
     effects,
     hasCode,
-    ...(brokenCheck.length > 0 ? { brokenCheck } : {}),
     problems,
+    ...(broken ? { broken } : {}),
   };
 }
 
@@ -434,7 +438,7 @@ function readMarkdown(
     pkg,
     pkgKind,
     source: { file, line: 1, fields },
-    fallbackId: file.slice(file.lastIndexOf("/") + 1, -3),
+    fallbackId: fileStem(file),
     markdownBody: split.body,
   });
   if (item) add(item);

@@ -26,6 +26,7 @@ import {
   openGame,
   parseCreateRecord,
   RECORD_FILE,
+  sha256Hex,
   thingCount,
 } from "@covel/core";
 import { memoryStore, scriptedModel, silentJudge } from "@covel/core/testing";
@@ -2403,5 +2404,2245 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     const cliHelp = await runCli(["create", "--help"]);
     expect(cliHelp.exitCode).toBe(0);
     expect(cliHelp.stdout).toContain("covel create <dir>");
+  });
+
+  it("fix-2: streams CLI conflict before clearing pending, handles every byte-cut offset and 甲 vs 甲乙, enforces 2000-file limit in resume & rules, and auto-qualifies ambiguous plugin tables", async () => {
+    const tmp = makeTempDir();
+
+    // 1. Item 2: cut at EVERY single byte offset (0..wantBytes.length-1, including missing only trailing \n!)
+    //    AND verify `"甲"` vs `"甲乙"` is NOT treated as already pasted!
+    const baseIdea = "院子是起点。"; // intentionally NO trailing newline
+    const makeSmallWorld = async () => {
+      const dir = path.join(makeTempDir(), "cut-every-byte");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, IDEA_FILE), baseIdea, "utf-8");
+      const r = await runCreate({
+        dir,
+        model: scriptedModel([
+          {
+            toolCalls: [
+              {
+                name: "draft",
+                input: {
+                  world: { id: "tiny", name: "小院", language: "zh-CN" },
+                  start: { item: "yard", from: [1] },
+                  items: [
+                    {
+                      from: [1],
+                      item: { type: "place", id: "yard", name: "院子" },
+                    },
+                  ],
+                  questions: [
+                    {
+                      question: "茶壶归谁？",
+                      why: "未定",
+                      suggest: "甲",
+                    },
+                  ],
+                  suggestions: [
+                    {
+                      title: "加花盆",
+                      text: "院子里放一只花盆。",
+                      why: "好看",
+                    },
+                  ],
+                  done: true,
+                },
+              },
+            ],
+          },
+        ]),
+      });
+      expect(r.exitCode, r.stderr).toBe(0);
+      return dir;
+    };
+
+    // Baseline clean append for byte-exact comparison.
+    const cleanDir = await makeSmallWorld();
+    expect(
+      (await runCreate({ dir: cleanDir, answer: ["1=甲"] })).exitCode,
+    ).toBe(0);
+    const fullAfter = readFileSync(path.join(cleanDir, IDEA_FILE));
+    const wantLen = fullAfter.length - Buffer.byteLength(baseIdea, "utf-8");
+    expect(wantLen).toBeGreaterThan(20);
+
+    // Cut at EVERY single byte offset k = 0..wantLen-1!
+    const templateDir = await makeSmallWorld();
+    const templateRec = readFileSync(path.join(templateDir, RECORD_FILE));
+    const templatePkg = readFileSync(
+      path.join(templateDir, GENERATED_PACKAGE_FILE),
+    );
+    const templateItems = readFileSync(
+      path.join(templateDir, GENERATED_ITEMS_FILE),
+    );
+    const workDir = path.join(makeTempDir(), "every-byte-loop");
+    mkdirSync(workDir, { recursive: true });
+
+    for (let k = 0; k < wantLen; k++) {
+      writeFileSync(path.join(workDir, IDEA_FILE), baseIdea, "utf-8");
+      writeFileSync(path.join(workDir, RECORD_FILE), templateRec);
+      writeFileSync(path.join(workDir, GENERATED_PACKAGE_FILE), templatePkg);
+      writeFileSync(path.join(workDir, GENERATED_ITEMS_FILE), templateItems);
+
+      const cutRes = await runCreate({
+        dir: workDir,
+        answer: ["1=甲"],
+        fsHooks: {
+          appendFile(filePath, bytes) {
+            if (k > 0) {
+              const fd = openSync(filePath, "a");
+              try {
+                writeSync(fd, bytes.subarray(0, k));
+              } finally {
+                closeSync(fd);
+              }
+            }
+            throw new Error(`cut at byte ${k}`);
+          },
+        },
+      });
+      expect(cutRes.exitCode, `cut at ${k}`).toBe(1);
+
+      // Recovery + immediate subsequent `--keep 2` MUST BOTH succeed (proving trailing \n AND ideaHash are exact)!
+      const recRes = await runCreate({ dir: workDir, keep: ["2"] });
+      expect(recRes.exitCode, `recover+${k}: ${recRes.stderr}`).toBe(0);
+      expect(
+        readFileSync(path.join(workDir, IDEA_FILE), "utf-8"),
+        `byte ${k}`,
+      ).toContain("- 问：茶壶归谁？ 答：甲\n- 院子里放一只花盆。\n");
+    }
+
+    // `"甲"` vs `"甲乙"`: editing the pending line to `"甲乙"` MUST NOT settle `"甲"`!
+    const abDir = await makeSmallWorld();
+    await runCreate({
+      dir: abDir,
+      answer: ["1=甲"],
+      fsHooks: {
+        writeAtomic(filePath, content) {
+          writeFileSync(filePath, content, "utf-8");
+          throw new Error("crash after pending");
+        },
+      },
+    });
+    writeFileSync(
+      path.join(abDir, IDEA_FILE),
+      `${baseIdea}\n\n## 已确认的补充\n\n- 问：茶壶归谁？ 答：甲乙\n`,
+      "utf-8",
+    );
+    const abRes = await runCreate({ dir: abDir });
+    expect(abRes.exitCode).toBe(1);
+    expect(abRes.stderr).toContain("答：甲");
+    const abRec = parseCreateRecord(
+      readFileSync(path.join(abDir, RECORD_FILE), "utf-8"),
+    );
+    expect(abRec.ok && abRec.record.questions.some((q) => q.number === 1)).toBe(
+      true,
+    );
+
+    // 2. Item 1: Non-TTY piped CLI MUST write unwritten conflict answer to stderr BEFORE clearing pendingAppend!
+    const pipeDir = await makeSmallWorld();
+    await runCreate({
+      dir: pipeDir,
+      answer: ["1=自填的唯一答案"],
+      fsHooks: {
+        writeAtomic(filePath, content) {
+          writeFileSync(filePath, content, "utf-8");
+          throw new Error("crash before append");
+        },
+      },
+    });
+    writeFileSync(
+      path.join(pipeDir, IDEA_FILE),
+      `${baseIdea}\n作者后来改了文档。\n`,
+      "utf-8",
+    );
+    // Run real piped child process executing cli.ts, killing itself IMMEDIATELY after renameSync clears idea.record.yaml!
+    const cliMod = JSON.stringify(
+      path.resolve(import.meta.dirname, "../src/cli.ts"),
+    );
+    const pipeScript = `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const origRename = fs.renameSync;
+      fs.renameSync = (...args) => {
+        const out = origRename(...args);
+        if (String(args[1]).endsWith("idea.record.yaml")) process.exit(99);
+        return out;
+      };
+      syncBuiltinESMExports();
+      const { runCli } = await import(${cliMod});
+      const res = await runCli(["create", process.argv[1]]);
+      if (res.stderr) console.error(res.stderr);
+      process.exit(res.exitCode);
+    `;
+    const pipeOut = await new Promise<{
+      code: number | null;
+      stdout: string;
+      stderr: string;
+    }>((resolve) => {
+      const child = spawn(
+        process.execPath,
+        ["--import", "tsx", "--input-type=module", "-e", pipeScript, pipeDir],
+        { stdio: ["pipe", "pipe", "pipe"] },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => (stdout += String(d)));
+      child.stderr.on("data", (d) => (stderr += String(d)));
+      child.on("close", (code) => resolve({ code, stdout, stderr }));
+    });
+    expect(pipeOut.code).toBe(99);
+    // Even though process died right after renameSync, piped stderr ALREADY received the unwritten answer!
+    expect(pipeOut.stderr).toContain("自填的唯一答案");
+
+    // 3. Item 7: 2000-file limit enforced on BOTH create resume (writing: true) AND covel rules adding covel.lock.yaml!
+    const limDir = path.join(makeTempDir(), "file-limit-resume");
+    mkdirSync(limDir, { recursive: true });
+    writeFileSync(path.join(limDir, IDEA_FILE), baseIdea, "utf-8");
+    const crashStep1 = await runCreate({
+      dir: limDir,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "lim", name: "限数", language: "zh-CN" },
+                start: { item: "yard", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "院子" },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+      fsHooks: {
+        writeAtomic(filePath, content) {
+          writeFileSync(filePath, content, "utf-8");
+          if (filePath.endsWith(RECORD_FILE))
+            throw new Error("cut after step1");
+        },
+      },
+    });
+    expect(crashStep1.exitCode).toBe(1);
+    expect(existsSync(path.join(limDir, GENERATED_PACKAGE_FILE))).toBe(false);
+    // Add 1,999 small files in assets/ -> resuming would create 2,001 files (> 2,000), MUST refuse!
+    mkdirSync(path.join(limDir, "assets"), { recursive: true });
+    for (let i = 0; i < 1999; i++) {
+      writeFileSync(path.join(limDir, "assets", `a${i}.bin`), "x");
+    }
+    const resumeOver = await runCreate({ dir: limDir });
+    expect(resumeOver.exitCode).toBe(1);
+    expect(resumeOver.stderr).toContain("2000");
+    expect(existsSync(path.join(limDir, GENERATED_PACKAGE_FILE))).toBe(false);
+
+    // `covel rules --model` adding covel.lock.yaml to a 2,000-file package (1,998 assets + package.yaml + items.yaml) MUST refuse!
+    const rulesLimDir = path.join(makeTempDir(), "rules-file-limit");
+    mkdirSync(path.join(rulesLimDir, "assets"), { recursive: true });
+    writeFileSync(
+      path.join(rulesLimDir, GENERATED_PACKAGE_FILE),
+      "kind: world\nid: rlim\nname: 限数\nlanguage: zh-CN\nstart: yard\n",
+    );
+    writeFileSync(
+      path.join(rulesLimDir, GENERATED_ITEMS_FILE),
+      [
+        "items:",
+        "  - { type: place, id: yard, name: 院子 }",
+        "  - { type: rule, text: 天黑关门。 }",
+      ].join("\n"),
+    );
+    for (let i = 0; i < 1998; i++) {
+      writeFileSync(path.join(rulesLimDir, "assets", `b${i}.bin`), "x");
+    }
+    const rulesOver = await runRules({
+      dir: rulesLimDir,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "translate",
+              input: {
+                results: [
+                  {
+                    rule: 1,
+                    items: [
+                      {
+                        type: "trigger",
+                        id: "close",
+                        event: "天黑",
+                        do: [{ tell: "关门。" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(rulesOver.exitCode).toBe(1);
+    expect(rulesOver.stderr).toContain("2000");
+    expect(existsSync(path.join(rulesLimDir, LOCK_FILE))).toBe(false);
+
+    // 4. Item 8: Adding a 2nd plugin that ALSO defines table `task` auto-qualifies old bare `task` -> `plug-a#task`,
+    //    AND `covel rules` missing `plug-a` says which plugin is missing (NOT that idea.record.yaml is broken)!
+    const plugADir = path.join(tmp, "plug-a");
+    const plugBDir = path.join(tmp, "plug-b");
+    mkdirSync(plugADir, { recursive: true });
+    mkdirSync(plugBDir, { recursive: true });
+    writeFileSync(
+      path.join(plugADir, GENERATED_PACKAGE_FILE),
+      "kind: plugin\nid: plug-a\nname: 插件甲\nlanguage: zh-CN\nitems:\n  - { type: type, id: task, fields: { note: text } }\n",
+    );
+    writeFileSync(
+      path.join(plugBDir, GENERATED_PACKAGE_FILE),
+      "kind: plugin\nid: plug-b\nname: 插件乙\nlanguage: zh-CN\nitems:\n  - { type: type, id: task, fields: { goal: text } }\n",
+    );
+    const ambDir = path.join(tmp, "amb-world");
+    mkdirSync(ambDir, { recursive: true });
+    writeFileSync(path.join(ambDir, IDEA_FILE), "院子是起点。有一个任务。\n");
+    const rPlugA = await runCreate({
+      dir: ambDir,
+      withDirs: [plugADir],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "amb", name: "同名表", language: "zh-CN" },
+                start: { item: "yard", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "院子" },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "task",
+                      id: "t1",
+                      name: "甲任务",
+                      note: "说明",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(rPlugA.exitCode, rPlugA.stderr).toBe(0);
+
+    // `covel rules --confirm all` WITHOUT plug-a says missing `plug-a`, NOT broken record!
+    const rulesMissingPlug = await runRules({ dir: ambDir, confirm: "all" });
+    expect(rulesMissingPlug.exitCode).toBe(1);
+    expect(rulesMissingPlug.stderr).toContain("plug-a");
+    expect(rulesMissingPlug.stderr).toContain("--with");
+    expect(rulesMissingPlug.stderr).not.toContain("fix or remove");
+
+    // Adding plug-b (which also defines `task`) auto-qualifies `t1` to `plug-a#task` cleanly!
+    const rBothPlugs = await runCreate({
+      dir: ambDir,
+      withDirs: [plugADir, plugBDir],
+      model: scriptedModel([
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(rBothPlugs.exitCode, rBothPlugs.stderr).toBe(0);
+    const itemsAfterQual = readFileSync(
+      path.join(ambDir, GENERATED_ITEMS_FILE),
+      "utf-8",
+    );
+    expect(itemsAfterQual).toContain("type: plug-a#task");
+  });
+
+  it("fix-3: rejects missing plugin on locked re-read (preserving startup resume), keeps pendingAppend on write EIO, and qualifies bare types after interactive wait", async () => {
+    const plugA = makeTempDir();
+    writeFileSync(
+      path.join(plugA, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: plug-a",
+        "items:",
+        "  - type: type",
+        "    id: task",
+        "    fields:",
+        "      goal: text",
+      ].join("\n"),
+    );
+    const plugB = makeTempDir();
+    writeFileSync(
+      path.join(plugB, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: plug-b",
+        "items:",
+        "  - type: type",
+        "    id: task",
+        "    fields:",
+        "      detail: text",
+      ].join("\n"),
+    );
+
+    // 1. Item 2: Window A waits without plugins; Window B adds plug-a + task `mission` (keeping #1 open).
+    // When Window A answers #1, locked re-read MUST reject immediately (missing plug-a) and write NOTHING!
+    const dir2 = makeTempDir();
+    writeFileSync(
+      path.join(dir2, IDEA_FILE),
+      "旧码头在雾里。\n\n还有个找信的委托，细节未定。\n",
+    );
+    const baseDraft = {
+      world: { id: "dock-race", name: "旧码头", language: "zh-CN" },
+      start: { item: "dock", from: [1] },
+      items: [{ from: [1], item: { type: "place", id: "dock", name: "码头" } }],
+      questions: [
+        {
+          question: "委托交给谁？",
+          why: "需要明确接委托的人",
+          suggest: "交给老船夫。",
+        },
+      ],
+      done: true,
+    };
+    const modelB = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              ...baseDraft,
+              items: [
+                ...baseDraft.items,
+                {
+                  from: [2],
+                  item: {
+                    type: "task",
+                    id: "mission",
+                    name: "找信",
+                    goal: "找到丢失的信",
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ]);
+    let snapshotAfterB = { idea: "", record: "", items: "" };
+    const winAModel = scriptedModel([
+      { toolCalls: [{ name: "draft", input: baseDraft }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const winA = await runCreate({
+      dir: dir2,
+      model: winAModel,
+      io: {
+        interactive: true,
+        write() {},
+        error() {},
+        async readLine() {
+          const winB = await runCreate({
+            dir: dir2,
+            withDirs: [plugA],
+            model: modelB,
+          });
+          expect(winB.exitCode, winB.stderr).toBe(0);
+          snapshotAfterB = {
+            idea: readFileSync(path.join(dir2, IDEA_FILE), "utf-8"),
+            record: readFileSync(path.join(dir2, RECORD_FILE), "utf-8"),
+            items: readFileSync(path.join(dir2, GENERATED_ITEMS_FILE), "utf-8"),
+          };
+          return "交给老船夫。";
+        },
+      },
+    });
+    expect(winA.exitCode).toBe(1);
+    expect(winA.stderr).toContain("plug-a");
+    expect(winA.stderr).toContain("--with");
+    expect(winAModel.requests).toHaveLength(1);
+    expect(readFileSync(path.join(dir2, IDEA_FILE), "utf-8")).toBe(
+      snapshotAfterB.idea,
+    );
+    expect(readFileSync(path.join(dir2, RECORD_FILE), "utf-8")).toBe(
+      snapshotAfterB.record,
+    );
+    expect(readFileSync(path.join(dir2, GENERATED_ITEMS_FILE), "utf-8")).toBe(
+      snapshotAfterB.items,
+    );
+
+    // Startup resume order preserved: interrupted pendingAppend with `plugins: ["plug-a"]` still finishes resuming first even without `--with plug-a`.
+    const recB = parseCreateRecord(snapshotAfterB.record);
+    expect(recB.ok).toBe(true);
+    if (!recB.ok) return;
+    const beforeBuf = readFileSync(path.join(dir2, IDEA_FILE));
+    const pendingText =
+      "\n## 已确认的补充\n\n- 问：委托交给谁？ 答：老船夫。\n";
+    writeFileSync(
+      path.join(dir2, RECORD_FILE),
+      formatCreateRecord({
+        ...recB.record,
+        pendingAppend: {
+          beforeHash: sha256Hex(beforeBuf),
+          beforeSize: beforeBuf.length,
+          text: pendingText,
+          processedNumbers: [1],
+          rejected: [],
+        },
+      }),
+    );
+    const resumedWithoutWith = await runCreate({ dir: dir2 });
+    expect(resumedWithoutWith.stdout).toContain("#1");
+    expect(readFileSync(path.join(dir2, IDEA_FILE), "utf-8")).toContain(
+      "问：委托交给谁？ 答：老船夫。",
+    );
+    expect(resumedWithoutWith.exitCode).toBe(1);
+    expect(resumedWithoutWith.stderr).toContain("plug-a");
+
+    // 2. Same-class check: existing record has `plugins: ["plug-a"]` + bare `task` `mission` + open #1;
+    // passing `--with plug-a --with plug-b --answer 1=... --model` re-qualifies `task` -> `plug-a#task` after appendChoicesLocked!
+    const dirQual = makeTempDir();
+    writeFileSync(
+      path.join(dirQual, IDEA_FILE),
+      "旧码头在雾里。\n\n还有个找信的委托，细节未定。\n",
+    );
+    const initQual = await runCreate({
+      dir: dirQual,
+      withDirs: [plugA],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                ...baseDraft,
+                items: [
+                  ...baseDraft.items,
+                  {
+                    from: [2],
+                    item: {
+                      type: "task",
+                      id: "mission",
+                      name: "找信",
+                      goal: "找到丢失的信",
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(initQual.exitCode, initQual.stderr).toBe(0);
+    const winAQual = await runCreate({
+      dir: dirQual,
+      withDirs: [plugA, plugB],
+      answer: ["1=交给老船夫。"],
+      model: scriptedModel([
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(winAQual.exitCode, winAQual.stderr).toBe(0);
+    expect(
+      readFileSync(path.join(dirQual, GENERATED_ITEMS_FILE), "utf-8"),
+    ).toContain("plug-a#task");
+
+    // 3. Item 4: Case 3 complete-line commit write failure (EIO) must NOT be caught as decode error or clear pendingAppend!
+    const dir4 = makeTempDir();
+    const ideaOrig = "盐井村在山脚。\n";
+    writeFileSync(path.join(dir4, IDEA_FILE), ideaOrig);
+    const setup4 = await runCreate({
+      dir: dir4,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "salt-eio", name: "盐井村", language: "zh-CN" },
+                start: { item: "village", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "village", name: "盐井村" },
+                  },
+                ],
+                questions: [
+                  {
+                    question: "井水咸吗？",
+                    why: "需要设定",
+                    suggest: "很咸。",
+                  },
+                ],
+                suggestions: [
+                  {
+                    title: "添一口古钟",
+                    text: "村口添一口古钟。",
+                    why: "丰富场景",
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(setup4.exitCode, setup4.stderr).toBe(0);
+    const rec4 = parseCreateRecord(
+      readFileSync(path.join(dir4, RECORD_FILE), "utf-8"),
+    );
+    expect(rec4.ok).toBe(true);
+    if (!rec4.ok) return;
+    const origBuf4 = readFileSync(path.join(dir4, IDEA_FILE));
+    const pending4 = "\n## 已确认的补充\n\n- 问：井水咸吗？ 答：很咸。\n";
+    writeFileSync(
+      path.join(dir4, IDEA_FILE),
+      `${ideaOrig}${pending4}\n作者自己又补了一句。\n`,
+    );
+    writeFileSync(
+      path.join(dir4, RECORD_FILE),
+      formatCreateRecord({
+        ...rec4.record,
+        pendingAppend: {
+          beforeHash: sha256Hex(origBuf4),
+          beforeSize: origBuf4.length,
+          text: pending4,
+          processedNumbers: [1, 2],
+          rejected: [{ kind: "suggestion", text: "村口添一口古钟。" }],
+        },
+      }),
+    );
+
+    let writeCalls = 0;
+    const eioRes = await runCreate({
+      dir: dir4,
+      fsHooks: {
+        writeAtomic(filePath, content) {
+          writeCalls++;
+          if (writeCalls === 1) throw new Error("EIO: disk write failed");
+          writeFileSync(filePath, content);
+        },
+      },
+    });
+    expect(eioRes.exitCode).toBe(1);
+    expect(eioRes.stderr).toContain("EIO: disk write failed");
+    expect(eioRes.stderr).not.toContain("未自动追加");
+    expect(writeCalls).toBe(1);
+    const recAfterEio = parseCreateRecord(
+      readFileSync(path.join(dir4, RECORD_FILE), "utf-8"),
+    );
+    expect(recAfterEio.ok).toBe(true);
+    if (!recAfterEio.ok) return;
+    expect(recAfterEio.record.pendingAppend?.rejected).toEqual([
+      { kind: "suggestion", text: "村口添一口古钟。" },
+    ]);
+  });
+
+  it("fix-4: omits world-changed hint on first build (A.11), skips organize on noop to translate (B.2), shows playability+next cmd after confirm without lock filename (A.9), allows step 2+ secrets in covel check (B.11), and qualifies interactive same-name snapshot (D.2)", async () => {
+    const tmp = makeTempDir();
+    const questsDir = writeQuestsPlugin(path.join(tmp, "quests"));
+    const dir = path.join(tmp, "world");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      path.join(dir, IDEA_FILE),
+      [
+        "戏园前厅在正中。",
+        "",
+        "小徒弟在前厅。",
+        "",
+        "真收据藏在库房。",
+        "",
+        "任务：打听线索后找到真收据。",
+        "",
+        "规则：天黑不能出门。",
+      ].join("\n"),
+    );
+
+    // 1. A.11: first build writes package -> MUST NOT show "这个世界改过了"; also B.11 public quest passes!
+    // Intentionally fail translation on round 1 so rule stays untranslated for B.2 test!
+    let translateFailOnce = true;
+    const round1Draft = {
+      text: "",
+      toolCalls: [
+        {
+          id: "c1",
+          name: "draft",
+          input: {
+            world: { id: "hall-w", name: "戏园", language: "zh-CN" },
+            start: { item: "hall", from: [1] },
+            items: [
+              { from: [1], item: { type: "place", id: "hall", name: "前厅" } },
+              {
+                from: [2],
+                item: {
+                  type: "character",
+                  id: "apprentice",
+                  name: "小徒弟",
+                  playable: true,
+                  at: "hall",
+                },
+              },
+              {
+                from: [3],
+                item: {
+                  type: "thing",
+                  id: "receipt",
+                  name: "真收据",
+                  secret: true,
+                  stock: { hall: 1 },
+                },
+              },
+              {
+                from: [4],
+                item: {
+                  type: "quest",
+                  id: "main-q",
+                  name: "保住戏园",
+                  steps: ["在前厅打听线索", "找到真收据"],
+                },
+              },
+              {
+                from: [5],
+                item: { type: "rule", id: "r-night", text: "天黑时不能出门。" },
+              },
+            ],
+            done: true,
+          },
+        },
+      ],
+    };
+    const rFirst = await runCreate({
+      dir,
+      withDirs: [questsDir],
+      model: async (req) => {
+        if (req.tools?.some((t) => t.name === "draft")) return round1Draft;
+        if (translateFailOnce) {
+          translateFailOnce = false;
+          throw new Error("temporary network blip");
+        }
+        return {
+          text: "",
+          toolCalls: [
+            {
+              id: "c2",
+              name: "translate",
+              input: {
+                results: [
+                  {
+                    rule: 1,
+                    items: [
+                      {
+                        type: "trigger",
+                        id: "no-leave",
+                        name: "天黑禁出",
+                        when: { turn: { min: 1 } },
+                        forbid: "出门",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      },
+    });
+    expect(rFirst.exitCode).toBe(1); // translation failed
+    expect(rFirst.stdout).not.toContain("这个世界改过了");
+    expect(rFirst.stdout).not.toContain("世界包已更新");
+
+    // 2. B.11: `covel check` with quests plugin reports 0 secret-leak notices for step 2 secret!
+    const chk = checkPackages([dir], [questsDir]);
+    expect(chk.exitCode).toBe(0);
+    expect(chk.problems.filter((p) => p.message.includes("secret"))).toEqual(
+      [],
+    );
+
+    // 3. B.2 + A.9 (interactive confirm): re-running with unchanged idea.md SKIPS organize model (0 draft calls)
+    // and goes straight to translate (1 request), then interactive confirm says 已记下 + 现在可以玩了 + covel play (NO covel.lock.yaml)!
+    let sawDraftCall = false;
+    const rSkipOrg = await runCreate({
+      dir,
+      withDirs: [questsDir],
+      model: async (req) => {
+        if (req.tools?.some((t) => t.name === "draft")) {
+          sawDraftCall = true;
+          throw new Error("organize model should not be called on noop");
+        }
+        return {
+          text: "",
+          toolCalls: [
+            {
+              id: "c2",
+              name: "translate",
+              input: {
+                results: [
+                  {
+                    rule: 1,
+                    items: [
+                      {
+                        type: "trigger",
+                        id: "no-leave",
+                        name: "天黑禁出",
+                        when: { turn: { min: 1 } },
+                        forbid: "出门",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      },
+      io: {
+        interactive: true,
+        write() {},
+        error() {},
+        async readLine() {
+          return "y";
+        },
+      },
+    });
+    expect(rSkipOrg.exitCode, rSkipOrg.stderr).toBe(0);
+    expect(sawDraftCall).toBe(false);
+    expect(rSkipOrg.requests).toBe(1);
+    expect(rSkipOrg.stdout).toContain("已记下");
+    expect(rSkipOrg.stdout).toContain("现在可以玩了");
+    expect(rSkipOrg.stdout).toContain(`covel play ${dir} --with ${questsDir}`);
+    expect(rSkipOrg.stdout).not.toContain("covel.lock.yaml");
+
+    // 4. A.11 (second update shows new world-changed wording) + A.9 (`covel rules --confirm` partial vs complete):
+    writeFileSync(
+      path.join(dir, IDEA_FILE),
+      `${readFileSync(path.join(dir, IDEA_FILE), "utf-8")}\n\n规则：起雾不能开窗。\n`,
+    );
+    const rUpdate = await runCreate({
+      dir,
+      withDirs: [questsDir],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    from: [6],
+                    item: {
+                      type: "rule",
+                      id: "r-fog",
+                      text: "起雾时不能开窗。",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+        {
+          toolCalls: [
+            {
+              name: "translate",
+              input: {
+                results: [
+                  {
+                    rule: 1,
+                    items: [
+                      {
+                        type: "trigger",
+                        id: "no-window",
+                        name: "起雾关窗",
+                        when: { turn: { min: 1 } },
+                        forbid: "开窗",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(rUpdate.exitCode, rUpdate.stderr).toBe(0);
+    expect(rUpdate.stdout).toContain(
+      "这个世界改过了。以前没玩完的存档还想接着玩，就先把旧目录复制一份；新的要从头开一局。",
+    );
+
+    const confPart = await runRules({
+      dir,
+      withDirs: [questsDir],
+      confirm: "1",
+    });
+    expect(confPart.exitCode).toBe(0);
+    expect(confPart.stdout).toContain("已记下");
+    expect(confPart.stdout).not.toContain("covel.lock.yaml");
+    expect(confPart.stdout).toContain("可以开局");
+    expect(confPart.stdout).toContain("还有 1 条没确认，玩的时候不会生效");
+    expect(confPart.stdout).toContain(
+      `covel rules ${dir} --with ${questsDir} --confirm all`,
+    );
+    expect(confPart.stdout).toContain(`covel play ${dir} --with ${questsDir}`);
+
+    const confAll = await runRules({
+      dir,
+      withDirs: [questsDir],
+      confirm: "all",
+    });
+    expect(confAll.exitCode).toBe(0);
+    expect(confAll.stdout).toContain("已记下");
+    expect(confAll.stdout).not.toContain("covel.lock.yaml");
+    expect(confAll.stdout).toContain("现在可以玩了");
+    expect(confAll.stdout).toContain(`covel play ${dir} --with ${questsDir}`);
+
+    // 5. D.2: interactive same-name plugin snapshot swap inside `readLine` -> next round (with plugA + plugB)
+    // shows `plug-a#task` in prompt AND final items.yaml, and `mission` is NOT dropped!
+    const plugA = makeTempDir();
+    writeFileSync(
+      path.join(plugA, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: plug-a",
+        "items:",
+        "  - type: type",
+        "    id: task",
+        "    fields:",
+        "      goal: text",
+      ].join("\n"),
+    );
+    const plugB = makeTempDir();
+    writeFileSync(
+      path.join(plugB, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: plug-b",
+        "items:",
+        "  - type: type",
+        "    id: task",
+        "    fields:",
+        "      detail: text",
+      ].join("\n"),
+    );
+    const ideaD2 = "旧码头在雾里。\n\n还有个找信的委托，细节未定。\n";
+    const baseDraftD2 = {
+      world: { id: "dock-d2", name: "旧码头", language: "zh-CN" },
+      start: { item: "dock", from: [1] },
+      items: [{ from: [1], item: { type: "place", id: "dock", name: "码头" } }],
+      questions: [
+        {
+          question: "委托交给谁？",
+          why: "需要明确接委托的人",
+          suggest: "交给老船夫。",
+        },
+      ],
+      done: true,
+    };
+    // Prepare a valid plug-a-only snapshot in a scratch dir so readLine can swap it onto disk cleanly.
+    const snapDir = makeTempDir();
+    writeFileSync(path.join(snapDir, IDEA_FILE), ideaD2);
+    const rSnap = await runCreate({
+      dir: snapDir,
+      withDirs: [plugA],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                ...baseDraftD2,
+                items: [
+                  ...baseDraftD2.items,
+                  {
+                    from: [2],
+                    item: {
+                      type: "task",
+                      id: "mission",
+                      name: "找信",
+                      goal: "找到丢失的信",
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(rSnap.exitCode, rSnap.stderr).toBe(0);
+    const snapRec = readFileSync(path.join(snapDir, RECORD_FILE), "utf-8");
+    const snapPkg = readFileSync(
+      path.join(snapDir, GENERATED_PACKAGE_FILE),
+      "utf-8",
+    );
+    const snapItems = readFileSync(
+      path.join(snapDir, GENERATED_ITEMS_FILE),
+      "utf-8",
+    );
+
+    const dirD2 = makeTempDir();
+    writeFileSync(path.join(dirD2, IDEA_FILE), ideaD2);
+    const mD2 = scriptedModel([
+      { toolCalls: [{ name: "draft", input: baseDraftD2 }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const rD2 = await runCreate({
+      dir: dirD2,
+      withDirs: [plugA, plugB],
+      model: mD2,
+      io: {
+        interactive: true,
+        write() {},
+        error() {},
+        async readLine() {
+          // Swap in the valid plug-a-only snapshot (bare `type: task` `mission`) while waiting for answer!
+          writeFileSync(path.join(dirD2, RECORD_FILE), snapRec);
+          writeFileSync(path.join(dirD2, GENERATED_PACKAGE_FILE), snapPkg);
+          writeFileSync(path.join(dirD2, GENERATED_ITEMS_FILE), snapItems);
+          return "交给老船夫。";
+        },
+      },
+    });
+    expect(rD2.exitCode, rD2.stderr).toBe(0);
+    // Round 2 user prompt MUST already show `plug-a#task`!
+    const d2Round2Prompt = mD2.requests[1]!.messages[1]!.text;
+    expect(d2Round2Prompt).toContain('"type":"plug-a#task"');
+    expect(d2Round2Prompt).toContain('"id":"mission"');
+    // Final items.yaml MUST contain `plug-a#task` and `mission` (not dropped)!
+    const d2FinalItems = readFileSync(
+      path.join(dirD2, GENERATED_ITEMS_FILE),
+      "utf-8",
+    );
+    expect(d2FinalItems).toContain("type: plug-a#task");
+    expect(d2FinalItems).toContain("id: mission");
+  });
+
+  it("fix-5 #2 & #3: matches covel play playability in confirm/listing, distinguishes plugin consent notice, uses single-quoted paths, preserves --config, and separates <模型> note onto its own line", async () => {
+    // 1. Hand-written world with invalid start (`start: gone`) + 1 valid event rule:
+    //    `covel rules --confirm all` MUST report cannot open (`还不能开局`) instead of "现在可以玩了"!
+    const brokenDir = makeTempDir("covel-fix5-broken-");
+    writeFileSync(
+      path.join(brokenDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: broken-w",
+        "name: 坏起点世界",
+        "language: zh-CN",
+        "start: gone",
+        "items:",
+        "  - { type: place, id: yard, name: 院子 }",
+        "  - { type: rule, text: 玩家敲门时，院子回响。 }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(brokenDir, LOCK_FILE),
+      [
+        "rules:",
+        "  - sentence: 玩家敲门时，院子回响。",
+        "    confirmed: false",
+        "    items:",
+        "      - type: trigger",
+        "        id: knock",
+        "        name: 敲门回响",
+        "        event: 玩家敲门",
+        "        do: [{ tell: 院子回响。 }]",
+      ].join("\n"),
+    );
+    const confBroken = await runRules({ dir: brokenDir, confirm: "all" });
+    expect(confBroken.exitCode, confBroken.stderr).toBe(0);
+    expect(confBroken.stdout).toContain("还不能开局");
+    expect(confBroken.stdout).toContain("gone");
+    expect(confBroken.stdout).not.toContain("现在可以玩了");
+
+    // 2. Valid playable world with 2 rules: confirming #1 only says "可以开局" + "还有 1 条没确认，玩的时候不会生效"
+    //    AND prints BOTH `covel rules ... --confirm all` AND `covel play ...`!
+    //    Also test `$cash` in dir path and explicit `--config`!
+    const baseTmp = makeTempDir("covel-fix5-dollar-");
+    const dollarDir = path.join(baseTmp, "world-$cash");
+    mkdirSync(dollarDir);
+    const customConfig = path.join(baseTmp, "my $cfg.toml");
+    writeFileSync(
+      path.join(dollarDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: dollar-w",
+        "name: 现金镇",
+        "language: zh-CN",
+        "start: yard",
+        "items:",
+        "  - { type: place, id: yard, name: 院子 }",
+        "  - { type: rule, text: 玩家敲门时，门吱呀响。 }",
+        "  - { type: rule, text: 玩家喊人时，狗叫两声。 }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(dollarDir, LOCK_FILE),
+      [
+        "rules:",
+        "  - sentence: 玩家敲门时，门吱呀响。",
+        "    confirmed: false",
+        "    items:",
+        "      - type: trigger",
+        "        id: knock",
+        "        name: 敲门",
+        "        event: 玩家敲门",
+        "        do: [{ tell: 门吱呀响。 }]",
+        "  - sentence: 玩家喊人时，狗叫两声。",
+        "    confirmed: false",
+        "    items:",
+        "      - type: trigger",
+        "        id: shout",
+        "        name: 喊人",
+        "        event: 玩家喊人",
+        "        do: [{ tell: 狗叫两声。 }]",
+      ].join("\n"),
+    );
+    const conf1 = await runRules({
+      dir: dollarDir,
+      configPath: customConfig,
+      confirm: "1",
+    });
+    expect(conf1.exitCode, conf1.stderr).toBe(0);
+    expect(conf1.stdout).toContain("可以开局");
+    expect(conf1.stdout).toContain("还有 1 条没确认，玩的时候不会生效");
+    expect(conf1.stdout).toContain(`'${dollarDir}'`);
+    expect(conf1.stdout).not.toContain(`"${dollarDir}"`);
+    expect(conf1.stdout).toContain(`--config '${customConfig}'`);
+    expect(conf1.stdout).toContain("covel play ");
+
+    // Confirm #2 -> all ready: "现在可以玩了。" + `covel play '...' --config '...'`
+    const conf2 = await runRules({
+      dir: dollarDir,
+      configPath: customConfig,
+      confirm: "2",
+    });
+    expect(conf2.exitCode, conf2.stderr).toBe(0);
+    expect(conf2.stdout).toContain("现在可以玩了");
+    expect(conf2.stdout).toContain(
+      `covel play '${dollarDir}' --config '${customConfig}'`,
+    );
+
+    // 3. View-only create on `$cash` dir without record: single-quoted path + `--config` + `<模型>` note on separate line!
+    const noRecDir = path.join(baseTmp, "idea-$cash");
+    mkdirSync(noRecDir);
+    writeFileSync(path.join(noRecDir, IDEA_FILE), "一个关于小镇的故事。\n");
+    const noRecRes = await runCreate({
+      dir: noRecDir,
+      configPath: customConfig,
+    });
+    expect(noRecRes.exitCode).toBe(1);
+    expect(noRecRes.stderr).toContain(
+      `covel create '${noRecDir}' --model <模型> --config '${customConfig}'`,
+    );
+    // `<模型>` explanation must be on its own line, NOT glued onto the command line!
+    const cmdLine = noRecRes.stderr
+      .split("\n")
+      .find((l) => l.includes("covel create "));
+    expect(cmdLine).toBeDefined();
+    expect(cmdLine).not.toContain("llm.toml");
+    expect(noRecRes.stderr).toContain("llm.toml");
+
+    // 4. Plugin confirm wording: cross-package plugin mentions player consent; self-contained plugin does not!
+    const selfPlugDir = path.join(baseTmp, "self-plug");
+    mkdirSync(selfPlugDir);
+    writeFileSync(
+      path.join(selfPlugDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: self-plug",
+        "name: 自管插件",
+        "language: zh-CN",
+        "items:",
+        "  - { type: state, id: mood, name: 心情, value: 0, by: owner }",
+        "  - { type: rule, text: 玩家吹哨时，心情加一。 }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(selfPlugDir, LOCK_FILE),
+      [
+        "rules:",
+        "  - sentence: 玩家吹哨时，心情加一。",
+        "    confirmed: false",
+        "    items:",
+        "      - type: trigger",
+        "        id: whistle",
+        "        name: 吹哨",
+        "        event: 玩家吹哨",
+        "        do: [{ add: { mood: 1 } }]",
+      ].join("\n"),
+    );
+    const confSelf = await runRules({ dir: selfPlugDir, confirm: "all" });
+    expect(confSelf.exitCode, confSelf.stderr).toBe(0);
+    expect(confSelf.stdout).toContain("这个插件的规则都确认了");
+    expect(confSelf.stdout).not.toContain("还要问玩家同不同意");
+
+    const crossPlugDir = path.join(baseTmp, "cross-plug");
+    mkdirSync(crossPlugDir);
+    writeFileSync(
+      path.join(crossPlugDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: cross-plug",
+        "name: 改世界插件",
+        "language: zh-CN",
+        "needs: [dollar-w]",
+        "items:",
+        "  - { type: rule, text: 玩家吹哨时，给玩家一块石头。 }",
+      ].join("\n"),
+    );
+    // Add a thing to dollarDir so cross-plug writes a foreign world thing!
+    writeFileSync(
+      path.join(dollarDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: dollar-w",
+        "name: 现金镇",
+        "language: zh-CN",
+        "start: yard",
+        "items:",
+        "  - { type: place, id: yard, name: 院子 }",
+        "  - { type: thing, id: stone, name: 石头, stock: { yard: 3 }, by: owner }",
+        "  - { type: rule, text: 玩家敲门时，门吱呀响。 }",
+        "  - { type: rule, text: 玩家喊人时，狗叫两声。 }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(crossPlugDir, LOCK_FILE),
+      [
+        "rules:",
+        "  - sentence: 玩家吹哨时，给玩家一块石头。",
+        "    confirmed: false",
+        "    items:",
+        "      - type: trigger",
+        "        id: give-stone",
+        "        name: 送石头",
+        "        event: 玩家吹哨",
+        "        do: [{ give: { thing: 'dollar-w#stone', from: 'dollar-w#yard', to: player } }]",
+      ].join("\n"),
+    );
+    const confCross = await runRules({
+      dir: crossPlugDir,
+      withDirs: [dollarDir],
+      confirm: "all",
+    });
+    expect(confCross.exitCode, confCross.stderr).toBe(0);
+    expect(confCross.stdout).toContain(
+      "这个插件的规则都确认了；会改世界的那几条，开局时还要问玩家同不同意",
+    );
+
+    // 5. Fix-5 #8: first interactive run builds package on round 1, answers non-blocking Q on round 2 ->
+    //    still NO "这个世界改过了" hint because no package existed when the command started!
+    //    Then a SECOND invocation that modifies the existing package DOES show "这个世界改过了".
+    const firstInterDir = path.join(baseTmp, "first-interactive");
+    mkdirSync(firstInterDir);
+    writeFileSync(
+      path.join(firstInterDir, IDEA_FILE),
+      "开局在港口。还没想好是否有一只猫。\n",
+    );
+    const mInter = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "port-cat", name: "猫港", language: "zh-CN" },
+              start: { item: "port", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "port", name: "港口" },
+                },
+              ],
+              questions: [
+                {
+                  question: "港口要不要放一只猫？",
+                  why: "文档说还没想好。",
+                  suggest: "港口有一只橘猫。",
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [3],
+                  item: {
+                    type: "character",
+                    id: "cat",
+                    name: "橘猫",
+                    at: "port",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rInter1 = await runCreate({
+      dir: firstInterDir,
+      model: mInter,
+      io: {
+        interactive: true,
+        write() {},
+        error() {},
+        async readLine() {
+          return "港口有一只橘猫。";
+        },
+      },
+    });
+    expect(rInter1.exitCode, rInter1.stderr).toBe(0);
+    expect(rInter1.stdout).not.toContain("这个世界改过了");
+
+    // Second invocation edits idea.md on an ALREADY-existing package -> MUST show "这个世界改过了"
+    writeFileSync(
+      path.join(firstInterDir, IDEA_FILE),
+      `${readFileSync(path.join(firstInterDir, IDEA_FILE), "utf-8")}\n港口多了一盏灯笼。\n`,
+    );
+    const mInter2 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [4],
+                  item: {
+                    type: "thing",
+                    id: "lamp",
+                    name: "灯笼",
+                    stock: { port: 1 },
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rInter2 = await runCreate({ dir: firstInterDir, model: mInter2 });
+    expect(rInter2.exitCode, rInter2.stderr).toBe(0);
+    expect(rInter2.stdout).toContain("这个世界改过了");
+
+    // 6. Fix-5 #2 / Fix-6 #8 (edited idea.md without re-organizing): listing says "可以开局" + "现在玩的内容里还没有这些" + both commands!
+    writeFileSync(
+      path.join(firstInterDir, IDEA_FILE),
+      `${readFileSync(path.join(firstInterDir, IDEA_FILE), "utf-8")}\n码头边新增一条旧木船。\n`,
+    );
+    const viewEdited = await runCreate({ dir: firstInterDir });
+    expect(viewEdited.exitCode, viewEdited.stderr).toBe(0);
+    expect(viewEdited.stdout).toContain("可以开局，但还有没生效的内容");
+    expect(viewEdited.stdout).toContain("现在玩的内容里还没有这些");
+    expect(viewEdited.stdout).not.toContain("上一版");
+    expect(viewEdited.stdout).toContain(
+      `covel create ${firstInterDir} --model <模型>`,
+    );
+    expect(viewEdited.stdout).toContain(`covel play ${firstInterDir}`);
+
+    // 7. Fix-5 "不改" (Report 1): same world paired with event-list plugin has NO leak notice;
+    //    paired with plain-list plugin, `covel check` DOES report the secret name leak!
+    const leakWorldDir = path.join(baseTmp, "leak-world");
+    const eventPlugDir = path.join(baseTmp, "event-plug");
+    const plainPlugDir = path.join(baseTmp, "plain-plug");
+    mkdirSync(leakWorldDir);
+    mkdirSync(eventPlugDir);
+    mkdirSync(plainPlugDir);
+    writeFileSync(
+      path.join(leakWorldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: leak-w",
+        "name: 井村",
+        "language: zh-CN",
+        "start: well",
+        "items:",
+        "  - { type: place, id: well, name: 井边 }",
+        "  - { type: note, id: box, name: 金匣, secret: true, text: 藏在井底。 }",
+        "  - type: quest",
+        "    id: q1",
+        "    name: 查案",
+        "    steps: [去井边, 找到金匣]",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(eventPlugDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: q-event",
+        "name: 事件任务插件",
+        "items:",
+        "  - type: type",
+        "    id: quest",
+        "    name: 任务",
+        "    fields:",
+        "      steps: [event]",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(plainPlugDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: q-plain",
+        "name: 普通列表任务插件",
+        "items:",
+        "  - type: type",
+        "    id: quest",
+        "    name: 任务",
+        "    fields:",
+        "      steps: { kind: list }",
+      ].join("\n"),
+    );
+    const chkEvent = checkPackages([leakWorldDir], [eventPlugDir]);
+    expect(chkEvent.exitCode).toBe(0);
+    expect(chkEvent.problems.filter((p) => p.message.includes("金匣"))).toEqual(
+      [],
+    );
+    const chkPlain = checkPackages([leakWorldDir], [plainPlugDir]);
+    expect(chkPlain.exitCode).toBe(0);
+    expect(
+      chkPlain.problems.some(
+        (p) => p.level === "notice" && p.message.includes("金匣"),
+      ),
+    ).toBe(true);
+  });
+
+  it("allows re-organizing when an upgraded plugin adds required fields while still rejecting broken record shape", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "world");
+    const plugDir = path.join(tmp, "plug-p");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(plugDir, { recursive: true });
+
+    writeFileSync(
+      path.join(plugDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: p",
+        "name: 任务插件",
+        "language: zh-CN",
+        "items:",
+        "  - type: type",
+        "    id: quest",
+        "    name: 任务",
+        "    fields:",
+        "      steps: [event]",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(worldDir, IDEA_FILE),
+      "开局在广场。\n\n任务是找到银钥匙。\n\n广场中央有座石碑。\n",
+    );
+
+    const r1 = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "sq-w", name: "广场世界", language: "zh-CN" },
+                start: { item: "yard", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "广场" },
+                  },
+                  {
+                    from: [2],
+                    item: {
+                      type: "quest",
+                      id: "find-key",
+                      name: "找钥匙",
+                      steps: ["找到银钥匙"],
+                    },
+                  },
+                  {
+                    from: [3],
+                    item: {
+                      type: "note",
+                      id: "stele",
+                      name: "石碑",
+                      text: "广场中央有座石碑。",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(r1.exitCode, r1.stderr).toBe(0);
+
+    // Upgrade plugin `p` (same ID) to require `goal: text`
+    writeFileSync(
+      path.join(plugDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: p",
+        "name: 任务插件",
+        "language: zh-CN",
+        "items:",
+        "  - type: type",
+        "    id: quest",
+        "    name: 任务",
+        "    fields:",
+        "      steps: [event]",
+        "      goal: text",
+      ].join("\n"),
+    );
+
+    // View-only must NOT claim idea.record.yaml is broken!
+    const viewUpgraded = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+    });
+    expect(viewUpgraded.exitCode, viewUpgraded.stderr).toBe(0);
+    expect(viewUpgraded.stderr).not.toContain("idea.record.yaml is invalid");
+
+    // Re-organizing fixes `find-key` in 1 call, showing old JSON to model and preserving id & middle order!
+    const mUpgrade = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: {
+                    type: "quest",
+                    id: "find-key",
+                    name: "找钥匙",
+                    steps: ["找到银钥匙"],
+                    goal: "拿到银钥匙",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const r2 = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+      model: mUpgrade,
+    });
+    expect(r2.exitCode, r2.stderr).toBe(0);
+    expect(r2.requests).toBe(1);
+    const userPrompt = mUpgrade.requests[0]!.messages[1]!.text;
+    expect(userPrompt).toContain("find-key");
+    expect(userPrompt).toContain("找到银钥匙");
+    const parsedRec = parseCreateRecord(
+      readFileSync(path.join(worldDir, RECORD_FILE), "utf-8"),
+    );
+    expect(parsedRec.ok).toBe(true);
+    if (parsedRec.ok) {
+      expect(parsedRec.record.items.map((e) => e.item.id)).toEqual([
+        "yard",
+        "find-key",
+        "stele",
+      ]);
+    }
+
+    // Breaking record shape itself (e.g. disallowed kernel type `trigger` in record) MUST still fail strictly!
+    const recPath = path.join(worldDir, RECORD_FILE);
+    const tampered = readFileSync(recPath, "utf-8").replace(
+      "type: p#quest",
+      "type: trigger",
+    );
+    writeFileSync(recPath, tampered, "utf-8");
+    const rTampered = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+      model: scriptedModel([]),
+    });
+    expect(rTampered.exitCode).toBe(1);
+    expect(rTampered.requests).toBe(0);
+    expect(rTampered.stderr).toContain("idea.record.yaml is invalid");
+  });
+
+  it("stores full plugin type refs, allows rules confirm with mistyped record type, and tracks mistyped record rows on organize ledger", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "world");
+    const plugA = path.join(tmp, "plug-a");
+    const plugA2 = path.join(tmp, "plug-a2");
+    const plugB = path.join(tmp, "plug-b");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(plugA, { recursive: true });
+    mkdirSync(plugA2, { recursive: true });
+    mkdirSync(plugB, { recursive: true });
+
+    writeFileSync(
+      path.join(plugA, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: a",
+        "name: 插件甲",
+        "items:",
+        "  - { type: type, id: quest, name: 任务, fields: { steps: [event] } }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(plugA2, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: a2",
+        "name: 插件甲二",
+        "items:",
+        "  - { type: type, id: quest, name: 任务二, fields: { goal: text } }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(plugB, "package.yaml"),
+      "kind: plugin\nid: b\nname: 插件乙\ndescription: 第一版说明\n",
+    );
+    writeFileSync(
+      path.join(worldDir, IDEA_FILE),
+      "开局在广场，任务是找到银钥匙。玩家吹哨时，提醒主持人回应。\n",
+    );
+
+    const r1 = await runCreate({
+      dir: worldDir,
+      withDirs: [plugA, plugB],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "sq-w", name: "广场", language: "zh-CN" },
+                start: { item: "yard", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "广场" },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "quest",
+                      id: "find-key",
+                      name: "找钥匙",
+                      steps: ["找到银钥匙"],
+                    },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "rule",
+                      id: "r1",
+                      text: "玩家吹哨时，提醒主持人回应。",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+        {
+          toolCalls: [
+            {
+              name: "translate",
+              input: {
+                results: [
+                  {
+                    rule: 1,
+                    items: [
+                      {
+                        type: "trigger",
+                        id: "whistle",
+                        event: "玩家吹哨",
+                        do: [{ tell: "回应" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(r1.exitCode, r1.stderr).toBe(0);
+    // Both record and items.yaml store qualified `a#quest`!
+    expect(readFileSync(path.join(worldDir, RECORD_FILE), "utf-8")).toContain(
+      "type: a#quest",
+    );
+    expect(
+      readFileSync(path.join(worldDir, GENERATED_ITEMS_FILE), "utf-8"),
+    ).toContain("type: a#quest");
+
+    // Adding a second plugin defining `quest` leaves the existing `a#quest` row valid and unchanged!
+    const viewWithA2 = await runCreate({
+      dir: worldDir,
+      withDirs: [plugA, plugB, plugA2],
+    });
+    expect(viewWithA2.exitCode, viewWithA2.stderr).toBe(0);
+    expect(viewWithA2.stdout).not.toContain("对不上");
+
+    // Hand-edit record to mistype `a#quest` -> `a#qest` AND change unrelated plugin `b`'s description:
+    const recPath = path.join(worldDir, RECORD_FILE);
+    writeFileSync(
+      recPath,
+      readFileSync(recPath, "utf-8").replace("type: a#quest", "type: a#qest"),
+    );
+    writeFileSync(
+      path.join(plugB, "package.yaml"),
+      "kind: plugin\nid: b\nname: 插件乙\ndescription: 第二版说明\n",
+    );
+
+    // `covel rules --confirm all` is NOT refused because record shape itself is valid!
+    const conf = await runRules({
+      dir: worldDir,
+      withDirs: [plugA, plugB],
+      confirm: "all",
+    });
+    expect(conf.exitCode, conf.stderr).toBe(0);
+
+    // `covel create --model` rejects 3 times for mistyped `find-key`, then keeps it in items and reports mismatch!
+    const rMismatch = await runCreate({
+      dir: worldDir,
+      withDirs: [plugA, plugB],
+      model: scriptedModel([
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(rMismatch.exitCode, rMismatch.stderr).toBe(0);
+    expect(rMismatch.stdout).toContain("「找钥匙」");
+    expect(rMismatch.stdout).toContain("插件的表对不上");
+    expect(rMismatch.stdout).not.toContain("现在可以玩了");
+  });
+
+  it("preserves mismatched quest across crash/resume and restores quest and confirmed reward when switching back, keeps unsettled across runs without triggering followUp, and uses one plugin snapshot for final listing", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "world");
+    const plugDir = path.join(tmp, "quests");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(plugDir, { recursive: true });
+
+    const questsV1 = [
+      "kind: plugin",
+      "id: quests",
+      "name: 任务插件",
+      "items:",
+      "  - type: type",
+      "    id: quest",
+      "    name: 任务",
+      "    fields:",
+      "      steps: [event]",
+      "      reward: { kind: effect, optional: true }",
+      "  - type: trigger",
+      "    id: finish",
+      "    each: quest",
+      "    event: steps",
+      "    do: [{ apply: reward }]",
+    ].join("\n");
+    const questsV2 = questsV1.replace(
+      "      steps: [event]",
+      "      steps: [event]\n      goal: text",
+    );
+    writeFileSync(path.join(plugDir, "package.yaml"), questsV1);
+    writeFileSync(
+      path.join(worldDir, IDEA_FILE),
+      "开局在码头，声望为 0，任务是点灯，点灯后声望加 5。\n",
+    );
+
+    // 1. Build world with quest + reward, then confirm reward.
+    const build1 = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "isle", name: "岛", language: "zh-CN" },
+                start: { item: "dock", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "dock", name: "码头" },
+                  },
+                  {
+                    from: [1],
+                    item: { type: "state", id: "fame", name: "声望", value: 0 },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "quest",
+                      id: "q",
+                      name: "灯火",
+                      steps: ["点灯"],
+                      reward: "声望加 5",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+        {
+          toolCalls: [
+            {
+              name: "translate",
+              input: {
+                results: [
+                  {
+                    rule: 1,
+                    effect: { repeat: "once", do: [{ add: { fame: 5 } }] },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(build1.exitCode, build1.stderr).toBe(0);
+    const conf1 = await runRules({
+      dir: worldDir,
+      withDirs: [plugDir],
+      confirm: "all",
+    });
+    expect(conf1.exitCode, conf1.stderr).toBe(0);
+
+    // 2. Upgrade plugin to require `goal: text`; bare done x4 crashes right after 1st writeAtomic!
+    writeFileSync(path.join(plugDir, "package.yaml"), questsV2);
+    const bareDone = async () => ({
+      text: "",
+      toolCalls: [{ id: "d", name: "draft", input: { done: true } }],
+    });
+    const cut = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+      model: bareDone,
+      fsHooks: {
+        writeAtomic(file, content) {
+          writeFileSync(file, content);
+          throw new Error("power cut");
+        },
+      },
+    });
+    expect(cut.exitCode).toBe(1);
+    expect(cut.stderr).toContain("power cut");
+    expect(cut.requests).toBe(4);
+
+    // 3. Resume with bare done -> 0 model requests, quest STILL in items & listing reports mismatch (not ready)!
+    const resumed = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+      model: bareDone,
+    });
+    expect(resumed.exitCode, resumed.stderr).toBe(0);
+    expect(resumed.requests).toBe(0);
+    expect(resumed.stdout).toContain("灯火");
+    expect(resumed.stdout).toContain("插件的表对不上");
+    expect(resumed.stdout).not.toContain("现在可以玩了");
+    expect(
+      readFileSync(path.join(worldDir, GENERATED_ITEMS_FILE), "utf-8"),
+    ).toContain("id: q");
+
+    // 4. Third bare-done run with unchanged table -> still 0 requests!
+    const third = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+      model: bareDone,
+    });
+    expect(third.exitCode, third.stderr).toBe(0);
+    expect(third.requests).toBe(0);
+
+    // 5. Switch plugin back to questsV1 -> quest AND confirmed reward automatically work again!
+    writeFileSync(path.join(plugDir, "package.yaml"), questsV1);
+    const restoredLib = buildLibrary(
+      [
+        loadPackage(readPackageDir(worldDir)),
+        loadPackage(readPackageDir(plugDir)),
+      ],
+      { code: "unchecked" },
+    );
+    const qRestored = restoredLib.items.get("isle#q");
+    expect(qRestored?.type).toBe("other");
+    expect(qRestored?.type === "other" && qRestored.definedBy).toBe(
+      "quests#quest",
+    );
+    expect(
+      qRestored?.type === "other" && qRestored.effects?.reward,
+    ).toBeDefined();
+
+    // 6. Unsettled item persists across runs AND does NOT mark next run as followUp (suggestion accepted)!
+    const w2 = path.join(tmp, "world-unsettled");
+    mkdirSync(w2, { recursive: true });
+    writeFileSync(path.join(w2, IDEA_FILE), "开局在广场，地上有个口袋。\n");
+    const u1 = await runCreate({
+      dir: w2,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "sq", name: "广场", language: "zh-CN" },
+                start: { item: "sq", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "sq", name: "广场" },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "thing",
+                      id: "bag",
+                      name: "口袋",
+                      stock: { sq: -1 },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(u1.exitCode, u1.stderr).toBe(0);
+    expect(u1.stdout).toContain("没有收下「口袋」");
+
+    // View-only listing ALSO shows unsettled item!
+    const uView = await runCreate({ dir: w2 });
+    expect(uView.exitCode, uView.stderr).toBe(0);
+    expect(uView.stdout).toContain("没有收下「口袋」");
+
+    // Next run fixes bag AND proposes a new suggestion -> MUST NOT ignore suggestion as followUp!
+    const uFix = await runCreate({
+      dir: w2,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    from: [1],
+                    item: {
+                      type: "thing",
+                      id: "bag",
+                      name: "口袋",
+                      stock: { sq: 1 },
+                    },
+                  },
+                ],
+                suggestions: [
+                  {
+                    title: "夏季有雨",
+                    text: "广场每逢夏季会下阵雨。",
+                    why: "增加氛围。",
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(uFix.exitCode, uFix.stderr).toBe(0);
+    expect(uFix.stdout).toContain("夏季有雨");
+    expect(uFix.stdout).not.toContain("没有收下「口袋」");
+
+    // 7. Suggestion 8: if plugin table upgrades on disk during model call, final listing uses the same
+    //    plugin snapshot for inspection, plugin hash, and next-step command (`继续整理`).
+    const w3 = path.join(tmp, "world-snap");
+    const p3 = path.join(tmp, "plug-snap");
+    mkdirSync(w3, { recursive: true });
+    mkdirSync(p3, { recursive: true });
+    writeFileSync(path.join(p3, "package.yaml"), questsV1);
+    writeFileSync(path.join(w3, IDEA_FILE), "开局在码头，任务是点灯。\n");
+    const snapRes = await runCreate({
+      dir: w3,
+      withDirs: [p3],
+      model: async () => {
+        // Mutate plugin table on disk during model call!
+        writeFileSync(path.join(p3, "package.yaml"), questsV2);
+        return {
+          text: "",
+          toolCalls: [
+            {
+              id: "c1",
+              name: "draft",
+              input: {
+                world: { id: "isle3", name: "岛", language: "zh-CN" },
+                start: { item: "dock", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "dock", name: "码头" },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "quest",
+                      id: "q",
+                      name: "灯火",
+                      steps: ["点灯"],
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        };
+      },
+    });
+    expect(snapRes.exitCode, snapRes.stderr).toBe(0);
+    expect(snapRes.stdout).toContain("插件的表对不上");
+    expect(snapRes.stdout).toContain("继续整理");
+  });
+
+  it("stops immediately with exit 1 when any --with plugin cannot activate (missing needs), in both view-only and --model modes and with or without package.yaml (fix-9 #7)", async () => {
+    const tmp = makeTempDir();
+    const helperDir = path.join(tmp, "helper");
+    const plugDir = path.join(tmp, "quests");
+    mkdirSync(helperDir, { recursive: true });
+    mkdirSync(plugDir, { recursive: true });
+    writeFileSync(
+      path.join(helperDir, "package.yaml"),
+      "kind: plugin\nid: helper\nname: 助手\n",
+    );
+    const questsBase = [
+      "kind: plugin",
+      "id: quests",
+      "name: 任务插件",
+      "items:",
+      "  - type: type",
+      "    id: quest",
+      "    name: 任务",
+      "    fields: { steps: [event] }",
+    ].join("\n");
+    writeFileSync(path.join(plugDir, "package.yaml"), questsBase);
+
+    for (const blocking of [false, true]) {
+      const worldDir = path.join(tmp, `w-${blocking}`);
+      mkdirSync(worldDir, { recursive: true });
+      writeFileSync(
+        path.join(worldDir, IDEA_FILE),
+        blocking ? "点灯，开局还没定。" : "码头开局，点灯，住处还没定。",
+      );
+      writeFileSync(path.join(plugDir, "package.yaml"), questsBase);
+
+      const first = await runCreate({
+        dir: worldDir,
+        withDirs: [plugDir],
+        model: scriptedModel([
+          {
+            toolCalls: [
+              {
+                name: "draft",
+                input: {
+                  world: { id: "isle", name: "岛", language: "zh-CN" },
+                  ...(blocking ? {} : { start: { item: "dock", from: [1] } }),
+                  items: [
+                    {
+                      from: [1],
+                      item: { type: "place", id: "dock", name: "码头" },
+                    },
+                    {
+                      from: [1],
+                      item: {
+                        type: "quest",
+                        id: "q",
+                        name: "灯火",
+                        steps: ["点灯"],
+                      },
+                    },
+                  ],
+                  questions: [
+                    blocking
+                      ? {
+                          question: "从哪开局？",
+                          why: "还没定。",
+                          suggest: "在码头开局。",
+                          blocking: true,
+                        }
+                      : {
+                          question: "住在哪里？",
+                          why: "还没定。",
+                          suggest: "住在海边。",
+                        },
+                  ],
+                  done: true,
+                },
+              },
+            ],
+          },
+        ]),
+      });
+      expect(first.exitCode, first.stderr).toBe(0);
+
+      // Upgrade plugin to require `helper` (missing from --with):
+      writeFileSync(
+        path.join(plugDir, "package.yaml"),
+        `${questsBase}\nneeds: [helper]\n`,
+      );
+      const recBefore = readFileSync(path.join(worldDir, RECORD_FILE), "utf-8");
+
+      // View-only exits 1 immediately, explains missing helper & --with, writes nothing!
+      const viewFail = await runCreate({ dir: worldDir, withDirs: [plugDir] });
+      expect(viewFail.exitCode).toBe(1);
+      expect(viewFail.stderr).toContain("任务插件");
+      expect(viewFail.stderr).toContain("helper");
+      expect(viewFail.stderr).toContain("--with");
+      expect(readFileSync(path.join(worldDir, RECORD_FILE), "utf-8")).toBe(
+        recBefore,
+      );
+
+      // Model mode ALSO exits 1 immediately with 0 requests and writes nothing!
+      const modelFail = await runCreate({
+        dir: worldDir,
+        withDirs: [plugDir],
+        model: scriptedModel([]),
+      });
+      expect(modelFail.exitCode).toBe(1);
+      expect(modelFail.requests).toBe(0);
+      expect(modelFail.stderr).toContain("helper");
+      expect(modelFail.stderr).toContain("--with");
+      expect(readFileSync(path.join(worldDir, RECORD_FILE), "utf-8")).toBe(
+        recBefore,
+      );
+
+      // Adding `--with helper` succeeds cleanly!
+      const fixedView = await runCreate({
+        dir: worldDir,
+        withDirs: [plugDir, helperDir],
+      });
+      expect(fixedView.exitCode, fixedView.stderr).toBe(0);
+    }
+  });
+});
+
+describe("covel create with a --with package that stops being active", () => {
+  const plugin = (needs = "") =>
+    `kind: plugin\nid: tide\nname: 潮汐\nlanguage: zh-CN\n${needs}`;
+  const idea = "码头开局，掌柜叫什么还没定。";
+  const input = {
+    world: { id: "isle", name: "岛", language: "zh-CN" },
+    start: { item: "dock", from: [1] },
+    items: [{ from: [1], item: { type: "place", id: "dock", name: "码头" } }],
+    questions: [
+      { question: "掌柜叫什么？", why: "没写。", suggest: "掌柜叫老陈。" },
+    ],
+    done: true,
+  };
+  const draft = { toolCalls: [{ name: "draft", input }] };
+  const setUp = () => {
+    const root = makeTempDir();
+    const [dir, plug] = [path.join(root, "isle"), path.join(root, "tide")];
+    for (const d of [dir, plug]) mkdirSync(d);
+    writeFileSync(path.join(dir, IDEA_FILE), idea);
+    writeFileSync(path.join(plug, "package.yaml"), plugin());
+    const needHelper = () =>
+      writeFileSync(
+        path.join(plug, "package.yaml"),
+        plugin("needs: [helper]\n"),
+      );
+    return { opts: { dir, withDirs: [plug] }, dir, needHelper };
+  };
+  const cutAfterFirstWrite: CreateFsHooks = {
+    writeAtomic(file, content) {
+      writeFileSync(file, content);
+      throw new Error("cut");
+    },
+  };
+
+  it.each(["pendingAppend", "writing"] as const)(
+    "stops before finishing an interrupted write (%s)",
+    async (left) => {
+      const { opts, dir, needHelper } = setUp();
+      if (left === "pendingAppend") {
+        const made = await runCreate({
+          ...opts,
+          model: scriptedModel([draft]),
+        });
+        expect(made.exitCode, made.stderr).toBe(0);
+      }
+      const cut = await runCreate({
+        ...opts,
+        ...(left === "writing"
+          ? { model: scriptedModel([draft]) }
+          : { defaults: true }),
+        fsHooks: cutAfterFirstWrite,
+      });
+      expect(cut.exitCode).toBe(1);
+      const files = () =>
+        readdirSync(dir).map((f) => [
+          f,
+          readFileSync(path.join(dir, f), "utf-8"),
+        ]);
+      const before = files();
+      expect(JSON.stringify(before)).toContain(`${left}:`);
+
+      needHelper();
+      const res = await runCreate(opts);
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain("helper");
+      expect(files()).toEqual(before);
+    },
+  );
+
+  it("says so when the package changed while the model worked", async () => {
+    const { opts, dir, needHelper } = setUp();
+    const reply = scriptedModel([draft]);
+    const res = await runCreate({
+      ...opts,
+      model: async (req) => {
+        needHelper();
+        return reply(req);
+      },
+    });
+    expect(res.exitCode).toBe(1);
+    expect(res.stderr).toContain("helper");
+    expect(res.stdout).not.toContain("covel create");
+    expect(existsSync(path.join(dir, RECORD_FILE))).toBe(true);
   });
 });

@@ -60,13 +60,30 @@ export interface PendingAppend {
   readonly rejected: readonly RejectedEntry[];
 }
 
+/** Pending rejected item carried across runs until fixed, removed, or its quotes vanish. */
+export interface UnsettledItem {
+  /** Valid item ID, or monotonic anonymous key ("!1", "!2", ...). */
+  readonly key: string;
+  /** Where it was submitted when it is no item: a plugin's table may be called "question" too. */
+  readonly list?: "questions" | "suggestions";
+  readonly type: string;
+  readonly name?: string;
+  readonly reason: string;
+  /** Original paragraph quotes cited by this entry (empty if no valid paragraph was cited). */
+  readonly from: readonly string[];
+}
+
 export interface CreateRecord {
   /** SHA-256 hex of `idea.md` after the last organize or clean tool append. */
   readonly ideaHash: string;
   /** SHA-256 hashes of every paragraph at the last organize, to detect new/changed paragraphs. */
   readonly paragraphHashes: readonly string[];
-  /** Sorted plugin package IDs passed via `--with` at the last organize. */
-  readonly plugins: readonly string[];
+  /** Pending rejected items carried across runs; their quotes derive paragraphs needing retry. */
+  readonly unsettled?: readonly UnsettledItem[];
+  /** Monotonic next anonymous key number ("!1", "!2", ...), never reused. */
+  readonly nextUnsettled?: number;
+  /** Sorted map from plugin package ID to SHA-256 hash of its type definitions and descriptions. */
+  readonly plugins: Readonly<Record<string, string>>;
   readonly world: WorldMeta;
   readonly start?: RecordedStart;
   /** Sorted plugin package IDs whose types are actually used in `items`. */
@@ -84,13 +101,6 @@ export interface CreateRecord {
   readonly pendingAppend?: PendingAppend;
 }
 
-export interface DroppedItem {
-  readonly id: string;
-  readonly type: string;
-  readonly name?: string;
-  readonly reason: string;
-}
-
 export interface OrganizeOptions {
   readonly idea: string;
   readonly record?: CreateRecord;
@@ -105,7 +115,6 @@ export type OrganizeResult =
   | {
       readonly ok: true;
       readonly record: CreateRecord;
-      readonly dropped: readonly DroppedItem[];
     }
   | {
       readonly ok: false;

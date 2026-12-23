@@ -5,19 +5,21 @@
  * with `--confirm` after checking them. Writes only `covel.lock.yaml`,
  * atomically via temp file + rename and within the package file size limit.
  */
-import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
   confirmRules,
   formatDuplicateGiveHints,
   formatRuleListing,
   formatRuleSentenceBlock,
+  formatRulesInactiveNotes,
   inspectRuleLock,
   loadPackage,
   LOCK_FILE,
   mergeRuleLock,
+  modelSlotNote,
   parseCreateRecord,
   pickPlainLanguage,
+  quoteShellArg,
   RECORD_FILE,
   translateRules,
   type ConfirmFailure,
@@ -27,12 +29,24 @@ import {
   type PlainLanguage,
   type Problem,
   type RuleLockInspection,
-  type TypeItem,
 } from "@covel/core";
-import { formatProblem, quoteArg } from "./check.js";
+import { formatProblem } from "./check.js";
+import {
+  checkWithPackagesActive,
+  formatPostConfirmMessage,
+  missingRecordPlugins,
+  readOptionalRecordContext,
+} from "./create.js";
 import { acquirePackageLock, writeFileAtomic, type FileLock } from "./lock.js";
 import { modelFromSlot } from "./model.js";
-import { MAX_PACKAGE_FILE_BYTES, readPackageDir } from "./read-dir.js";
+import {
+  checkPackageFileLimit,
+  MAX_PACKAGE_FILE_BYTES,
+  readFileChecked,
+  readPackageDir,
+  readPackageDirStats,
+  type PackageDirSnapshot,
+} from "./read-dir.js";
 
 export interface RulesOptions {
   readonly dir: string;
@@ -52,11 +66,6 @@ export interface RulesResult {
   readonly requests?: number;
 }
 
-const UTF8_KEEP_BOM = new TextDecoder("utf-8", {
-  fatal: true,
-  ignoreBOM: true,
-});
-
 /**
  * Refuses writes/confirmations when `idea.record.yaml` is broken or marks an
  * interrupted `covel create` package write. Missing record is fine (hand-authored worlds).
@@ -66,40 +75,25 @@ function checkCreateRecordWritable(
   withPkgs?: readonly LoadedPackage[],
 ): string | undefined {
   const recPath = path.join(path.resolve(dir), RECORD_FILE);
-  let stat;
-  try {
-    stat = lstatSync(recPath);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    return `Cannot read ${RECORD_FILE}: ${errorText(err)}. Refusing to modify ${LOCK_FILE}.`;
-  }
-  if (stat.isSymbolicLink() || !stat.isFile()) {
-    return `${RECORD_FILE} is not a regular file. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
-  }
-  if (stat.size > MAX_PACKAGE_FILE_BYTES) {
-    return `${RECORD_FILE} exceeds 1 MB. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
-  }
+  const bad = (msg: string) =>
+    `${msg}. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
   let text: string;
   try {
-    const buf = readFileSync(recPath);
-    if (buf.includes(0)) {
-      return `${RECORD_FILE} is not valid text. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
-    }
-    text = UTF8_KEEP_BOM.decode(buf);
+    text = readFileChecked(recPath, RECORD_FILE).text;
   } catch (err) {
-    return `Cannot decode ${RECORD_FILE}: ${errorText(err)}. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    return bad(errorText(err));
   }
-  const pluginTypes = withPkgs
-    ? withPkgs.flatMap((p) =>
-        p.items.filter((i): i is TypeItem => i.type === "type"),
-      )
-    : undefined;
-  const parsed = parseCreateRecord(text, pluginTypes);
-  if (!parsed.ok) {
-    return `${parsed.error}. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
-  }
+  const parsed = parseCreateRecord(text);
+  if (!parsed.ok) return bad(parsed.error);
   if (parsed.record.writing) {
-    return `Package write is in progress or was interrupted; run \`covel create ${quoteArg(dir)}\` first before running \`covel rules\`.`;
+    return `Package write is in progress or was interrupted; run \`covel create ${quoteShellArg(dir)}\` first before running \`covel rules\`.`;
+  }
+  if (withPkgs !== undefined) {
+    const missing = missingRecordPlugins(parsed.record, withPkgs);
+    if (missing.length > 0) {
+      return `Missing plugin(s) ${missing.join(", ")} recorded in ${RECORD_FILE}; pass them with --with <dir>.`;
+    }
   }
   return undefined;
 }
@@ -175,11 +169,18 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
         const pre = inspectRuleLock(targetFiles, withPkgs);
         const lang = packageUiLanguage(pre);
         const stderr = confirmed.failures
-          ? formatConfirmFailures(confirmed.failures, cmdBase, lang)
+          ? formatConfirmFailures(
+              confirmed.failures,
+              cmdBase,
+              options.configPath,
+              lang,
+            )
           : confirmed.error;
         return { exitCode: 1, stdout: "", stderr };
       }
       if (confirmed.changed) {
+        const limitErr = checkPackageFileLimit(inputs.targetSnap, [LOCK_FILE]);
+        if (limitErr) return { exitCode: 1, stdout: "", stderr: limitErr };
         const writeErr = tryWriteAtomic(lockPath, confirmed.lockYaml);
         if (writeErr) return { exitCode: 1, stdout: "", stderr: writeErr };
       }
@@ -199,11 +200,15 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
     if (confirmedNums.length > 0) {
       out.push(formatConfirmedListing(inspection, confirmedNums));
       out.push(
-        lang === "zh"
-          ? `已确认第 ${confirmedNums.join("、")} 条，已更新 ${LOCK_FILE}。`
-          : hasEffects
-            ? `Confirmed #${confirmedNums.join(", #")} and updated ${LOCK_FILE}.`
-            : `Confirmed rule(s) ${confirmedNums.join(", ")} and updated ${LOCK_FILE}.`,
+        formatPostConfirmMessage({
+          dir: options.dir,
+          withDirs,
+          withPkgs,
+          inspection,
+          confirmedNums,
+          lang,
+          configPath: options.configPath,
+        }),
       );
     } else {
       out.push(formatRuleListing(inspection));
@@ -216,9 +221,9 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
             ? "No pending rules or effects to confirm."
             : "No pending rules to confirm.",
       );
+      const notes = rulesInactiveNotes(options.dir, inspection, lang);
+      if (notes) out.push(notes);
     }
-    const unloaded = formatInactiveHint(inspection, lang);
-    if (unloaded) out.push(unloaded);
     return {
       exitCode: 0,
       stdout: out.filter(Boolean).join("\n\n"),
@@ -227,7 +232,14 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
   }
 
   const initial = readPackageInputs(options.dir, withDirs);
-  if (!initial.ok) return { exitCode: 1, stdout: "", stderr: initial.error };
+  if (!initial.ok) {
+    return {
+      exitCode: 1,
+      stdout: "",
+      stderr: initial.error,
+      ...(wantsTranslate ? { requests: 0 } : {}),
+    };
+  }
   const { targetFiles, targetPkg, withPkgs } = initial;
 
   if (wantsTranslate) {
@@ -340,6 +352,12 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
           return { exitCode: 1, stdout: "", stderr, requests };
         }
         if (merged.changed) {
+          const limitErr = checkPackageFileLimit(reread.targetSnap, [
+            LOCK_FILE,
+          ]);
+          if (limitErr) {
+            return { exitCode: 1, stdout: "", stderr: limitErr, requests };
+          }
           const writeErr = tryWriteAtomic(lockPath, merged.lockYaml);
           if (writeErr)
             return { exitCode: 1, stdout: "", stderr: writeErr, requests };
@@ -358,14 +376,18 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
         : `Used ${requests} ${requests === 1 ? "request" : "requests"}.`,
     ];
     if (inspection.sentences.some((s) => s.status === "pending")) {
+      const configFlag = options.configPath
+        ? ` --config ${quoteShellArg(options.configPath)}`
+        : "";
+      const confirmCmd = `${cmdBase} --confirm all${configFlag}`;
       footer.push(
         lang === "zh"
-          ? `确认请运行：${cmdBase} --confirm all（或指定编号，如 --confirm 1,3）`
-          : `To confirm, run: ${cmdBase} --confirm all (or specific numbers, e.g. --confirm 1,3)`,
+          ? `确认请运行：${confirmCmd}\n也可以只确认几条，把 all 换成编号，例如 --confirm 1,3`
+          : `To confirm, run: ${confirmCmd}\nOr confirm specific entries by replacing all with numbers, e.g. --confirm 1,3`,
       );
     }
-    const unloaded = formatInactiveHint(inspection, lang);
-    if (unloaded) footer.push(unloaded);
+    const notes = rulesInactiveNotes(options.dir, inspection, lang);
+    if (notes) footer.push(notes);
     const listing = formatRuleListing(inspection);
     const stdout = [listing, footer.join("\n")].filter(Boolean).join("\n\n");
     const stderr =
@@ -396,8 +418,8 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
   );
   const lang = packageUiLanguage(inspection);
   const listing = formatRuleListing(inspection);
-  const unloaded = formatInactiveHint(inspection, lang);
-  const stdout = [listing, unloaded].filter(Boolean).join("\n\n");
+  const notes = rulesInactiveNotes(options.dir, inspection, lang);
+  const stdout = [listing, notes].filter(Boolean).join("\n\n");
   const stderrLines = [...lockErrors, ...loadErrors];
   if (stderrLines.length > 0) {
     return { exitCode: 1, stdout, stderr: stderrLines.join("\n") };
@@ -411,19 +433,21 @@ function readPackageInputs(
 ):
   | {
       readonly ok: true;
+      readonly targetSnap: PackageDirSnapshot;
       readonly targetFiles: PackageFiles;
       readonly targetPkg: LoadedPackage;
       readonly withPkgs: LoadedPackage[];
     }
   | { readonly ok: false; readonly error: string } {
-  let targetFiles: PackageFiles;
+  let targetSnap: PackageDirSnapshot;
   let withPkgs: LoadedPackage[];
   try {
-    targetFiles = readPackageDir(dir);
+    targetSnap = readPackageDirStats(dir);
     withPkgs = withDirs.map((d) => loadPackage(readPackageDir(d)));
   } catch (err) {
     return { ok: false, error: errorText(err) };
   }
+  const targetFiles = targetSnap.files;
   const targetPkg = loadPackage(targetFiles);
   if (!targetPkg.info) {
     const errs = targetPkg.problems
@@ -434,7 +458,18 @@ function readPackageInputs(
       error: errs.join("\n") || "package.yaml is missing or invalid",
     };
   }
-  return { ok: true, targetFiles, targetPkg, withPkgs };
+  const lang = pickPlainLanguage(
+    targetPkg.info.language,
+    `${targetPkg.info.name} ${targetPkg.rules.map((r) => r.sentence).join(" ")}`,
+  );
+  const withErr = checkWithPackagesActive({
+    target: targetPkg,
+    withPkgs,
+    withDirs,
+    lang,
+  });
+  if (withErr) return { ok: false, error: withErr };
+  return { ok: true, targetSnap, targetFiles, targetPkg, withPkgs };
 }
 
 function formatDirLoadErrors(
@@ -462,14 +497,15 @@ function formatDirLoadErrors(
 
 function formatRulesCommand(dir: string, withDirs?: readonly string[]): string {
   const withFlags = (withDirs ?? [])
-    .map((d) => ` --with ${quoteArg(d)}`)
+    .map((d) => ` --with ${quoteShellArg(d)}`)
     .join("");
-  return `covel rules ${quoteArg(dir)}${withFlags}`;
+  return `covel rules ${quoteShellArg(dir)}${withFlags}`;
 }
 
 function formatConfirmFailures(
   failures: readonly ConfirmFailure[],
   cmdBase: string,
+  configPath: string | undefined,
   lang: PlainLanguage,
 ): string {
   const zh = lang === "zh";
@@ -483,13 +519,15 @@ function formatConfirmFailures(
   const needsWith = failures.some((f) =>
     f.errors.some((e) => e.includes("stays inactive")),
   );
+  const configFlag = configPath ? ` --config ${quoteShellArg(configPath)}` : "";
+  const modelCmd = `${cmdBase} --model ${zh ? "<模型>" : "<model>"}${configFlag}`;
   const next = zh
     ? needsWith
-      ? `请用 --with <目录> 提供缺少的依赖包，或修正后重译：${cmdBase} --model <slot>`
-      : `请修正包内容或重新翻译后再确认：${cmdBase} --model <slot>`
+      ? `请用 --with <目录> 提供缺少的依赖包，或修正后重译：${modelCmd}\n${modelSlotNote(lang)}`
+      : `请修正包内容或重新翻译后再确认：${modelCmd}\n${modelSlotNote(lang)}`
     : needsWith
-      ? `Pass missing dependencies with --with <dir>, or fix and re-translate: ${cmdBase} --model <slot>`
-      : `Fix the package or re-translate before confirming: ${cmdBase} --model <slot>`;
+      ? `Pass missing dependencies with --with <dir>, or fix and re-translate: ${modelCmd}\n${modelSlotNote(lang)}`
+      : `Fix the package or re-translate before confirming: ${modelCmd}\n${modelSlotNote(lang)}`;
   return [...blocks, next].join("\n");
 }
 
@@ -544,12 +582,7 @@ function formatConfirmedListing(
       others.push(formatRuleSentenceBlock(i, inspection));
     }
   }
-  const activeHead =
-    uiLang === "zh"
-      ? hasEffects
-        ? "刚生效的："
-        : "刚生效的规则："
-      : "Now in force:";
+  const activeHead = uiLang === "zh" ? "刚确认的：" : "Just confirmed:";
   const otherHead =
     uiLang === "zh"
       ? hasEffects
@@ -569,22 +602,13 @@ function formatConfirmedListing(
   return sections.join("\n\n");
 }
 
-function formatInactiveHint(
+function rulesInactiveNotes(
+  dir: string,
   inspection: RuleLockInspection,
   lang: PlainLanguage,
 ): string | undefined {
-  const n = inspection.inactiveEffects;
-  if (n === 0) return undefined;
-  const suggests = inspection.missingSuggests;
-  if (lang === "zh") {
-    const maybe =
-      suggests.length > 0 ? `（可能是：${suggests.join("、")}）` : "";
-    return `提示：有 ${n} 句效果当前用不上（类型未加载或字段不是效果），译文已保留；需要时用 --with 加上对应插件${maybe}。`;
-  }
-  const noun = n === 1 ? "effect is" : "effects are";
-  const maybe =
-    suggests.length > 0 ? ` (possibly: ${suggests.join(", ")})` : "";
-  return `Note: ${n} translated ${noun} currently inactive (type not loaded or field is not an effect) and kept as-is; pass the matching plugin with --with${maybe}.`;
+  const { record } = readOptionalRecordContext(path.resolve(dir));
+  return formatRulesInactiveNotes({ inspection, record, lang });
 }
 
 /** Writes to a hidden temp file in the same directory, then renames into place. */

@@ -22,7 +22,7 @@ import {
 import { allMisfits } from "../values.js";
 import { fieldHint, hintOf, nearest } from "./near.js";
 import { KERNEL_TYPES } from "./read-item.js";
-import { createReporter, reportAt, subReport } from "./report.js";
+import { createReporter, fileStem, reportAt, subReport } from "./report.js";
 import {
   extendLibrary,
   locate,
@@ -38,6 +38,7 @@ import {
   effectSentenceInItem,
   LOCK_FILE,
   normalizeSentence,
+  RULE_HINTS,
   ruleCounterRefs,
 } from "./rule-read.js";
 import {
@@ -140,8 +141,10 @@ export function assembleLibrary(
   const prepared = options?.preparedCode;
 
   // Also those of packages that stay inactive: their authors need them most.
-  for (const pkg of packages)
+  for (const pkg of packages) {
+    if (pkg.broken === "secret" && options?.sanitizeForPlayer) continue;
     for (const problem of pkg.problems) problems.push(problem);
+  }
   const exported = new Map<string, RuntimeExports>();
   const active = chooseActive(
     packages,
@@ -242,18 +245,24 @@ function collectSecretItemsByPkg(
 const FOREIGN_REF_RE =
   /([a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)?)#[^\s"',;)]+/g;
 
+const flatSpaces = (s: string) => s.replace(/\s+/g, " ").trim();
+
 function textMentionsOwnSecret(
   text: string | undefined,
   pkgId: string,
   ownSecrets: readonly SecretItemInfo[],
 ): boolean {
   if (!text || ownSecrets.length === 0) return false;
+  const flat = flatSpaces(text);
   for (const s of ownSecrets) {
-    if (text.includes(`"${s.id}"`) || text.includes(`${pkgId}#${s.id}`)) {
+    if (
+      s.id &&
+      (text.includes(`"${s.id}"`) || text.includes(`${pkgId}#${s.id}`))
+    ) {
       return true;
     }
-    const name = s.name.trim();
-    if (name && name !== s.id && text.includes(name)) return true;
+    const name = flatSpaces(s.name);
+    if (name && name !== s.id && flat.includes(name)) return true;
   }
   return false;
 }
@@ -269,19 +278,20 @@ export function sanitizePluginProblem(
   ownSecrets?: readonly SecretItemInfo[],
 ): Problem {
   const secrets = ownSecrets ?? [];
-  if (secrets.length > 0 && p.item !== undefined) {
-    const bareItem = p.item.startsWith(`${pkgId}#`)
-      ? p.item.slice(pkgId.length + 1)
-      : p.item;
-    if (secrets.some((s) => s.id === bareItem)) {
-      return {
-        level: p.level,
-        message: "a secret item has a problem",
-        ...(p.package !== undefined ? { package: p.package } : {}),
-        ...(p.file !== undefined ? { file: p.file } : {}),
-        ...(p.line !== undefined ? { line: p.line } : {}),
-      };
-    }
+  // An item without an ID may be reported by its name, or go by that of its file.
+  const isSecret = (word: string | undefined) =>
+    word && secrets.some((s) => s.id === word || s.name === word);
+  if (
+    isSecret(p.item?.replace(`${pkgId}#`, "")) ||
+    isSecret(p.file && fileStem(p.file)) ||
+    textMentionsOwnSecret(p.message, pkgId, secrets) ||
+    textMentionsOwnSecret(p.field, pkgId, secrets)
+  ) {
+    return {
+      level: p.level,
+      message: "a secret item has a problem",
+      ...(p.package !== undefined ? { package: p.package } : {}),
+    };
   }
 
   const hasForeign = (text: string | undefined): boolean => {
@@ -291,20 +301,6 @@ export function sanitizePluginProblem(
     }
     return false;
   };
-
-  if (
-    textMentionsOwnSecret(p.message, pkgId, secrets) ||
-    textMentionsOwnSecret(p.field, pkgId, secrets)
-  ) {
-    return {
-      level: p.level,
-      message: "a secret item has a problem",
-      ...(p.package !== undefined ? { package: p.package } : {}),
-      ...(p.file !== undefined ? { file: p.file } : {}),
-      ...(p.line !== undefined ? { line: p.line } : {}),
-      ...(p.item !== undefined ? { item: p.item } : {}),
-    };
-  }
 
   if (hasForeign(p.message) || hasForeign(p.field) || hasForeign(p.hint)) {
     const cleanField = p.field
@@ -761,6 +757,14 @@ function chooseActive(
         );
       continue;
     }
+    if (pkg.broken) {
+      reportAt(
+        problems,
+        { package: info.id },
+        `package "${info.id}" stays inactive: a file with ${pkg.broken === "secret" ? '"secret" items' : 'the word "check"'} has errors`,
+      );
+      continue;
+    }
     const fault = codeFault(pkg);
     if (fault) {
       reportAt(
@@ -1158,7 +1162,7 @@ function resolveEffects(
             reportAt(problems, itemWho(item), "effect is not translated yet", {
               field: fieldName,
               notice: true,
-              hint: 'run "covel rules <dir> --with <plugin-dir> --model <slot>"',
+              hint: RULE_HINTS.untranslated,
             });
           }
           continue;
@@ -1172,7 +1176,7 @@ function resolveEffects(
             {
               field: fieldName,
               notice: true,
-              hint: 'fix the package or sentence, then run "covel rules <dir> --with <plugin-dir> --model <slot>"',
+              hint: RULE_HINTS.missing,
             },
           );
           continue;
@@ -1185,7 +1189,7 @@ function resolveEffects(
             {
               field: fieldName,
               notice: true,
-              hint: 'run "covel rules <dir> --with <plugin-dir>" to review, then "--confirm all" or "--confirm <n>"',
+              hint: RULE_HINTS.pending,
             },
           );
           continue;
@@ -1194,7 +1198,7 @@ function resolveEffects(
           reportAt(problems, itemWho(item), "effect is not confirmed yet", {
             field: fieldName,
             notice: true,
-            hint: 'run "covel rules <dir> --with <plugin-dir>" to review, then "--confirm all" or "--confirm <n>"',
+            hint: RULE_HINTS.pending,
           });
           continue;
         }
@@ -1322,11 +1326,14 @@ export interface EffectEntrypoints {
   readonly triggerPackages: readonly string[];
   /** Whether any active `view` has a button applying this effect field. */
   readonly hasButton: boolean;
+  /** Unique raw `view.name` values of active views whose button applies this effect field. */
+  readonly buttonPanels: readonly string[];
 }
 
 const EMPTY_ENTRYPOINTS: EffectEntrypoints = {
   triggerPackages: [],
   hasButton: false,
+  buttonPanels: [],
 };
 
 /** Indexes which active `each` triggers and view buttons can execute each `(typeRef, field)`. */
@@ -1340,13 +1347,21 @@ function collectEffectEntrypoints(
       readonly triggerPackages: string[];
       readonly seenPkg: Set<string>;
       hasButton: boolean;
+      readonly buttonPanels: string[];
+      readonly seenPanel: Set<string>;
     }
   >();
   const ensure = (typeRef: string, field: string) => {
     const key = `${typeRef}\0${field}`;
     let entry = map.get(key);
     if (!entry) {
-      entry = { triggerPackages: [], seenPkg: new Set(), hasButton: false };
+      entry = {
+        triggerPackages: [],
+        seenPkg: new Set(),
+        hasButton: false,
+        buttonPanels: [],
+        seenPanel: new Set(),
+      };
       map.set(key, entry);
     }
     return entry;
@@ -1365,7 +1380,12 @@ function collectEffectEntrypoints(
         }
       }
     } else if (item.type === "view" && item.button?.apply) {
-      ensure(item.list, item.button.apply).hasButton = true;
+      const entry = ensure(item.list, item.button.apply);
+      entry.hasButton = true;
+      if (!entry.seenPanel.has(item.name)) {
+        entry.seenPanel.add(item.name);
+        entry.buttonPanels.push(item.name);
+      }
     }
   }
   return map;
@@ -1469,4 +1489,66 @@ function resolveStarts(
       ? resolvedStarts[0]!
       : undefined;
   return { packages, start };
+}
+
+export interface WorldPlayability {
+  readonly playable: boolean;
+  /** World-level errors matching the filter `covel play` uses to block opening. */
+  readonly worldErrors: readonly Problem[];
+  /** True when `library.start` is missing or does not resolve to an item in `library`. */
+  readonly missingStart: boolean;
+}
+
+/**
+ * Shared playability check used by `covel play`, `covel rules`, and `covel create`.
+ * A world can open iff it has a valid start item in `library` and zero world-level
+ * errors; unconfirmed or untranslated rules and broken extra packages do not stop opening.
+ */
+export function checkWorldPlayability(
+  worldPkg: LoadedPackage,
+  library: Library,
+): WorldPlayability {
+  const worldId = worldPkg.info?.id;
+  const ownProblems = new Set(worldPkg.problems);
+  const worldErrors: Problem[] = [];
+  const seen = new Set<Problem>();
+  const push = (p: Problem) => {
+    if (p.level !== "error" || seen.has(p)) return;
+    seen.add(p);
+    worldErrors.push(p);
+  };
+  for (const p of worldPkg.problems) push(p);
+  for (const p of library.problems) {
+    if (
+      ownProblems.has(p) ||
+      (worldId !== undefined && p.package === worldId) ||
+      (worldId === undefined && p.package === undefined)
+    ) {
+      push(p);
+    }
+  }
+  const missingStart = !library.start || !library.items.has(library.start);
+  return {
+    playable: worldErrors.length === 0 && !missingStart,
+    worldErrors,
+    missingStart,
+  };
+}
+
+/**
+ * Shared extra (`--with`) package filter used by `covel play` and playability
+ * checks: rejects unreadable manifests, a second world, or a world-ID collision.
+ */
+export function extraPackageRejection(
+  pkg: LoadedPackage,
+  worldId: string | undefined,
+): string | undefined {
+  if (!pkg.info) return "package manifest could not be read";
+  if (pkg.info.kind === "world") {
+    return `cannot attach a second world package ("${pkg.info.id}")`;
+  }
+  if (worldId !== undefined && pkg.info.id === worldId) {
+    return `package id "${pkg.info.id}" collides with the world package`;
+  }
+  return undefined;
 }

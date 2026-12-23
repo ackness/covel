@@ -6,6 +6,8 @@
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
+  checkWorldPlayability,
+  extraPackageRejection,
   foldLog,
   libraryInPlay,
   loadPackage,
@@ -117,17 +119,11 @@ function loadExtraPackage(
       error:
         errs.length > 0
           ? errs.join("; ")
-          : "package manifest could not be read",
+          : extraPackageRejection(pkg, worldId)!,
     };
   }
-  if (pkg.info.kind === "world") {
-    return { error: `cannot attach a second world package ("${pkg.info.id}")` };
-  }
-  if (worldId !== undefined && pkg.info.id === worldId) {
-    return {
-      error: `package id "${pkg.info.id}" collides with the world package`,
-    };
-  }
+  const rejection = extraPackageRejection(pkg, worldId);
+  if (rejection) return { error: rejection };
   return { entry: { dir, pkg } };
 }
 
@@ -145,7 +141,6 @@ export async function runPlay(
       pkg: loadPackage(readPackageDir(options.dir)),
     };
     const worldId = worldEntry.pkg.info?.id;
-    const worldProblemSet = new Set(worldEntry.pkg.problems);
     let loaded: PackageWithDir[] = [worldEntry];
     for (const withDir of options.withDirs ?? []) {
       const extra = loadExtraPackage(withDir, worldId);
@@ -212,15 +207,9 @@ export async function runPlay(
       return { exitCode: 1 };
     }
 
-    const errors = game.library.problems.filter((p) => p.level === "error");
-    const worldErrors = errors.filter(
-      (p) =>
-        worldProblemSet.has(p) ||
-        (worldId !== undefined && p.package === worldId) ||
-        (worldId === undefined && p.package === undefined),
-    );
-    if (worldErrors.length > 0) {
-      for (const p of worldErrors) {
+    const playability = checkWorldPlayability(worldEntry.pkg, game.library);
+    if (playability.worldErrors.length > 0) {
+      for (const p of playability.worldErrors) {
         io.error(
           formatProblem(
             p,
@@ -230,11 +219,16 @@ export async function runPlay(
       }
       return { exitCode: 1 };
     }
-    const worldErrorSet = new Set(worldErrors);
-    for (const p of errors) {
-      if (worldErrorSet.has(p)) continue;
+    const worldErrorSet = new Set(playability.worldErrors);
+    for (const p of game.library.problems) {
+      if (p.level !== "error" || worldErrorSet.has(p)) continue;
       io.error(
-        formatProblem(p, p.package ? dirByPkg.get(p.package) : undefined),
+        formatProblem(
+          p,
+          p.file !== undefined && p.package
+            ? dirByPkg.get(p.package)
+            : undefined,
+        ),
       );
     }
 
@@ -291,12 +285,10 @@ export async function runPlay(
 
 function formatPendingPackage(
   pkg: PendingPackage,
-  pkgNames: ReadonlyMap<string, string>,
   lang: PlainLanguage,
 ): string {
   const zh = lang === "zh";
-  const targetsText = pkg.targets
-    .map((id) => pkgNames.get(id) ?? id)
+  const targetsText = pkg.targetNames
     .map((n) => (zh ? `「${n}」` : `"${n}"`))
     .join(zh ? "、" : ", ");
   const head = zh
@@ -341,15 +333,15 @@ async function askReplacement(
   if (!interactive || !io.readLine) {
     io.error(
       zh
-        ? `多个扩展都要替换「${conflict.targetName}」（${conflict.target}），非交互模式无法选择，相关待启用扩展暂不启用。`
-        : `Multiple extensions replace "${conflict.targetName}" (${conflict.target}); cannot choose non-interactively, skipping conflicting pending extensions.`,
+        ? `多个扩展都要替换「${conflict.targetName}」，非交互模式无法选择，相关待启用扩展暂不启用。`
+        : `Multiple extensions replace "${conflict.targetName}"; cannot choose non-interactively, skipping conflicting pending extensions.`,
     );
     return undefined;
   }
   io.write(
     zh
-      ? `多个扩展都要替换「${conflict.targetName}」（${conflict.target}）：`
-      : `Multiple extensions replace "${conflict.targetName}" (${conflict.target}):`,
+      ? `多个扩展都要替换「${conflict.targetName}」：`
+      : `Multiple extensions replace "${conflict.targetName}":`,
   );
   io.write(zh ? "  原来：" : "  Before:");
   for (const l of conflict.original.split("\n")) io.write(`    ${l}`);
@@ -440,13 +432,8 @@ async function submitChosen(
 }
 
 async function handlePendingConsent(params: ConsentParams): Promise<void> {
-  const { game, loaded, agreeFlags, interactive, lang, io } = params;
+  const { game, agreeFlags, interactive, lang, io } = params;
   const zh = lang === "zh";
-  const pkgNames = new Map(
-    loaded
-      .filter((e) => e.pkg.info)
-      .map((e) => [e.pkg.info!.id, e.pkg.info!.name] as const),
-  );
   const agreedFlagSet = new Set(
     (agreeFlags ?? [])
       .flatMap((raw) => raw.split(","))
@@ -463,7 +450,7 @@ async function handlePendingConsent(params: ConsentParams): Promise<void> {
     const chosen: string[] = [];
     for (const pkg of pending.packages) {
       const alreadyActive = activeIds.has(pkg.id);
-      io.write(formatPendingPackage(pkg, pkgNames, lang));
+      io.write(formatPendingPackage(pkg, lang));
       if (agreedFlagSet.has(pkg.id)) {
         chosen.push(pkg.id);
       } else if (interactive && io.readLine && agreeFlags === undefined) {

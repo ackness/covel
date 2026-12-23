@@ -104,7 +104,7 @@ function reportDefaultExport(
 
 /**
  * Validates every `at: check` runtime in a plugin before library assembly.
- * If ANY check cannot be built (`loadPackage` failure, `brought` ID collision on
+ * If ANY check cannot be built (`brought` ID collision on
  * the check or its `on` state, bad `on`, missing `code/`, or missing/non-function
  * export), reports errors and returns false so the entire plugin and its
  * dependents stay inactive.
@@ -123,8 +123,7 @@ export function validatePackageChecks(
   const checks = pkg.items.filter(
     (i): i is RuntimeItem => i.type === "runtime" && i.at === "check",
   );
-  const brokenFiles = pkg.brokenCheck ?? [];
-  if (brokenFiles.length === 0 && checks.length === 0) return true;
+  if (checks.length === 0) return true;
 
   const ownItems = new Map(pkg.items.map((i) => [i.ref, i] as const));
   const ownStateIds = pkg.items
@@ -138,7 +137,7 @@ export function validatePackageChecks(
       : undefined;
   };
 
-  let ok = brokenFiles.length === 0;
+  let ok = true;
   for (const chk of checks) {
     const rep = createReporter(problems, itemWho(chk));
     const chkTaken = broughtCollision(chk.ref);
@@ -192,14 +191,10 @@ export function validatePackageChecks(
 
   if (!ok) {
     reportDefaultExport(id, exports, unchecked, problems);
-    const reason =
-      brokenFiles.length > 0
-        ? `${brokenFiles.join(", ")} had errors and mentions "check"; fix those errors first`
-        : 'a "check" runtime could not be built';
     reportAt(
       problems,
       { package: id, source: info.source },
-      `package "${id}" stays inactive because ${reason}`,
+      `package "${id}" stays inactive because a "check" runtime could not be built`,
     );
     return false;
   }

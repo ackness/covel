@@ -98,7 +98,6 @@ describe("runtime contract section 1: parsing, named exports, unsupported fields
         "  - { type: state, id: s, value: 0 }",
         "  - { type: state, id: thing, value: 0 }",
         "  - { type: type, id: quest, fields: { reward: effect } }",
-        "  - { type: runtime, id: sec, description: d, function: f, secret: true }",
         "  - { type: runtime, id: abt, description: d, function: f, about: s }",
         "  - { type: runtime, id: no-desc, function: f }",
         "  - { type: runtime, id: no-impl, description: d }",
@@ -122,9 +121,20 @@ describe("runtime contract section 1: parsing, named exports, unsupported fields
       ].join("\n"),
       "code/index.js": "",
     });
-    const lib = buildLibrary([world, plugin], {
+    // On its own: a file with a broken `secret` holds its whole plugin back.
+    const secret = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: q",
+        "items:",
+        "  - { type: runtime, id: sec, description: d, function: f, secret: true }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const lib = buildLibrary([world, plugin, secret], {
       code: new Map([["p", { f: () => null }]]),
     });
+    expect(lib.packages.map((x) => x.id)).toEqual(["w", "p"]);
     const errFor = (item: string) =>
       lib.problems.filter((p) => p.level === "error" && p.item === item);
 
@@ -1125,14 +1135,11 @@ describe("runtime audit fixes (fix-2 & fix-3)", () => {
         code: new Map([["p", { deny: () => "denied" }]]),
       });
       expect(lib.packages.map((x) => x.id)).toEqual(["w"]);
-      expect(
-        lib.problems.some(
-          (pr) =>
-            pr.level === "error" &&
-            pr.message.includes(badFile) &&
-            pr.message.includes('"check"'),
-        ),
-      ).toBe(true);
+      const errors = lib.problems.filter((pr) => pr.level === "error");
+      expect(errors.map((pr) => pr.file)).toContain(badFile);
+      expect(errors.map((pr) => pr.message)).toContain(
+        'package "p" stays inactive: a file with the word "check" has errors',
+      );
     },
   );
 

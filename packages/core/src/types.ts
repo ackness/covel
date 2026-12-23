@@ -120,9 +120,9 @@ export interface LoadedPackage {
    */
   readonly effects: readonly LockEffectEntry[];
   readonly hasCode: boolean;
-  /** Files in a plugin that had errors while mentioning "check" (disables the package). */
-  readonly brokenCheck?: readonly string[];
   readonly problems: readonly Problem[];
+  /** A plugin file that mentions a secret or a check has errors: the plugin stays inactive until that is fixed. */
+  readonly broken?: "secret" | "check";
 }
 
 // ------------------------------------------------------------------- items

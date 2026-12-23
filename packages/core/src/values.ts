@@ -414,3 +414,50 @@ export function kindOf(value: Json): ValueSpec["kind"] | undefined {
   if (Array.isArray(value)) return "list";
   return value === null ? undefined : "record";
 }
+
+/** Deterministic canonical JSON form of a ValueSpec for hashing and consent keys. */
+export function canonicalValueSpec(spec: ValueSpec): Json {
+  switch (spec.kind) {
+    case "flag":
+      return { kind: "flag" };
+    case "text":
+      return {
+        kind: "text",
+        ...(spec.options !== undefined ? { options: [...spec.options] } : {}),
+      };
+    case "number":
+      return {
+        kind: "number",
+        ...(spec.min !== undefined ? { min: spec.min } : {}),
+        ...(spec.max !== undefined ? { max: spec.max } : {}),
+      };
+    case "list":
+      return {
+        kind: "list",
+        ...(spec.max !== undefined ? { max: spec.max } : {}),
+      };
+    case "record":
+      return {
+        kind: "record",
+        ...(spec.fields !== undefined
+          ? { fields: canonicalFieldSpecs(spec.fields) }
+          : {}),
+      };
+  }
+}
+
+/** Deterministic canonical JSON form of FieldSpecs (sorted keys) for hashing. */
+export function canonicalFieldSpecs(fields: FieldSpecs): Json {
+  return Object.fromEntries(
+    Object.entries(fields)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, f]) => [
+        k,
+        {
+          spec: canonicalValueSpec(f.spec),
+          ...(f.optional ? { optional: true } : {}),
+          ...(f.means !== undefined ? { means: f.means } : {}),
+        },
+      ]),
+  );
+}

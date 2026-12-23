@@ -18,21 +18,24 @@ import type {
   OpenSuggestion,
   PendingAppend,
   RejectedEntry,
+  UnsettledItem,
 } from "./types.js";
 
 const ZH_HEADING = "## 已确认的补充";
 const EN_HEADING = "## Confirmed additions";
-const ANSWERED_QA_ZH = /^(?:[-*+]\s+)?问[：:]\s*(.+?)\s+答[：:]/;
-const ANSWERED_QA_EN = /^(?:[-*+]\s+)?Q:\s*(.+?)\s+A:/i;
-// Strip NUL and C0/DEL control bytes (newlines/tabs are collapsed to spaces by flatText).
-const CONTROL_CHARS = new RegExp(
-  "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]",
-  "g",
-);
+const QA_ZH = { q: /^问[：:]\s*/, a: /^\s*答[：:]\s*\S/ };
+const QA_EN = { q: /^q:\s*/i, a: /^\s*a:\s*\S/i };
+// Non-global pattern for .test() checks; global copy for replacement (newlines/tabs are kept/collapsed by flatText).
+const HAS_CONTROL_CHAR = new RegExp("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]");
+const CONTROL_CHARS = new RegExp(HAS_CONTROL_CHAR.source, "g");
 
 /** Bilingual text picker shared across author-facing create messages. */
 export const say = (lang: PlainLanguage, zh: string, en: string): string =>
   lang === "zh" ? zh : en;
+
+/** Returns true if text contains NUL or disallowed C0/DEL control bytes. */
+export const hasControlChars = (text: string): boolean =>
+  HAS_CONTROL_CHAR.test(text);
 
 /** Strips non-whitespace control characters and collapses whitespace into one line. */
 export const cleanSingleLine = (text: string): string =>
@@ -226,7 +229,7 @@ function formatAppendChunk(
   const body = `${bullets.join("\n")}\n`;
   if (existingIdea.length === 0) return `${heading}\n\n${body}`;
   const endsWithNewline = existingIdea.endsWith("\n");
-  if (endsUnderConfirmedHeading(existingIdea, heading)) {
+  if (endsUnderConfirmedHeading(existingIdea)) {
     return `${endsWithNewline ? "" : "\n"}${body}`;
   }
   const endsWithBlankLine = /\r?\n[ \t]*\r?\n$/.test(existingIdea);
@@ -234,46 +237,55 @@ function formatAppendChunk(
   return `${sep}${heading}\n\n${body}`;
 }
 
-function endsUnderConfirmedHeading(idea: string, heading: string): boolean {
-  const clean = idea.startsWith("\uFEFF") ? idea.slice(1) : idea;
+const splitDocLines = (idea: string): string[] =>
+  (idea.startsWith("\uFEFF") ? idea.slice(1) : idea).split(/\r\n?|\n/);
+
+function endsUnderConfirmedHeading(idea: string): boolean {
   let lastHeading: string | undefined;
-  for (const line of clean.replace(/\r\n?/g, "\n").split("\n")) {
+  for (const line of splitDocLines(idea)) {
     const trimmed = line.trim();
     if (/^#{1,6}(?:\s|$)/.test(trimmed)) lastHeading = trimmed;
   }
-  return (
-    lastHeading === heading ||
-    lastHeading === ZH_HEADING ||
-    lastHeading === EN_HEADING
-  );
+  return lastHeading === ZH_HEADING || lastHeading === EN_HEADING;
 }
 
-/** Counts non-heading paragraphs in `idea` whose hash was not in the last organize. */
+/** Derives paragraph hashes that need retry from the quotes cited by `unsettled` entries. */
+export function unsettledParagraphHashes(
+  unsettled: readonly UnsettledItem[] | undefined,
+): Set<string> {
+  const out = new Set<string>();
+  for (const entry of unsettled ?? []) {
+    for (const q of entry.from) out.add(sha256Hex(q));
+  }
+  return out;
+}
+
+/** Counts paragraphs in `idea` absent from `paragraphHashes` or cited by an `unsettled` entry. */
 export function countUnorganizedParagraphs(
-  idea: string,
-  record: Pick<CreateRecord, "paragraphHashes">,
+  idea: string | readonly IdeaParagraph[],
+  record: Pick<CreateRecord, "paragraphHashes" | "unsettled">,
 ): number {
   const seen = new Set(record.paragraphHashes);
-  let count = 0;
-  for (const p of splitIdea(idea)) {
-    if (!p.heading && !seen.has(sha256Hex(p.text))) count++;
-  }
-  return count;
+  const retry = unsettledParagraphHashes(record.unsettled);
+  return (typeof idea === "string" ? splitIdea(idea) : idea).filter((p) => {
+    if (p.text === ZH_HEADING || p.text === EN_HEADING) return false;
+    const hash = sha256Hex(p.text);
+    return !seen.has(hash) || retry.has(hash);
+  }).length;
 }
 
 /** Applies a finished PendingAppend (or direct choice batch) to a CreateRecord. */
-export function commitPendingAppend(
+export const commitPendingAppend = (
   record: CreateRecord,
   pending: PendingAppend,
-  nextIdeaHash?: string,
-): CreateRecord {
-  return applyProcessedToRecord(
+  nextIdeaHash = record.ideaHash,
+): CreateRecord =>
+  applyProcessedToRecord(
     record,
     pending.processedNumbers,
     pending.rejected,
-    nextIdeaHash ?? record.ideaHash,
+    nextIdeaHash,
   );
-}
 
 function applyProcessedToRecord(
   record: CreateRecord,
@@ -307,14 +319,26 @@ export function normalizeChoiceKey(text: string): string {
   return cleanSingleLine(text).toLowerCase();
 }
 
-/** Extracts normalized question keys already answered in `idea.md` (`问：... 答：` / `Q: ... A:`). */
-export function extractAnsweredQuestions(
-  paragraphs: readonly IdeaParagraph[],
-): Set<string> {
-  const out = new Set<string>();
-  for (const p of paragraphs) {
-    const m = ANSWERED_QA_ZH.exec(p.text) ?? ANSWERED_QA_EN.exec(p.text);
-    if (m?.[1]) out.add(normalizeChoiceKey(m[1]));
+/** Returns true if any single line of `idea` answers `question` (Q/A prefix + non-empty answer). */
+export function isAnswered(idea: string, question: string): boolean {
+  const qKey = normalizeChoiceKey(question);
+  if (!qKey) return false;
+  for (const rawLine of splitDocLines(idea)) {
+    const line = cleanSingleLine(rawLine).replace(/^[-*+]\s+/, "");
+    const pair = QA_ZH.q.test(line)
+      ? QA_ZH
+      : QA_EN.q.test(line)
+        ? QA_EN
+        : undefined;
+    if (!pair) continue;
+    const rest = line.replace(pair.q, "").toLowerCase();
+    if (!rest.startsWith(qKey)) continue;
+    const after = rest.slice(qKey.length);
+    if (
+      pair.a.test(after) &&
+      (pair === QA_ZH || !/^[a-z0-9]/.test(after) || !/[a-z0-9]$/.test(qKey))
+    )
+      return true;
   }
-  return out;
+  return false;
 }

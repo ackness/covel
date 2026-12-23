@@ -329,7 +329,6 @@ describe("Step 3 reading: fields, item sentences, each/apply/notice, view, lock,
           "id: bv",
           "needs: [quests]",
           "items:",
-          "  - { type: view, id: v-secret, secret: true, list: quest, show: [name] }",
           "  - { type: view, id: v-extra, list: quest, show: [name], extra: 1 }",
           "  - { type: view, id: v-dup, list: quest, show: [name, name] }",
           "  - { type: view, id: v-btn, list: quest, show: [name], button: { text: Go, apply: steps } }",
@@ -337,12 +336,27 @@ describe("Step 3 reading: fields, item sentences, each/apply/notice, view, lock,
       }),
     );
     const libBadView = buildLibrary([q1, badView]);
-    for (const id of ["v-secret", "v-extra", "v-dup", "v-btn"]) {
+    for (const id of ["v-extra", "v-dup", "v-btn"]) {
       expect(libBadView.items.has(`bv#${id}`)).toBe(false);
       expect(
         libBadView.problems.some((p) => p.level === "error" && p.item === id),
       ).toBe(true);
     }
+    const secretView = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: sv",
+          "needs: [quests]",
+          "items:",
+          "  - { type: view, id: v-secret, secret: true, list: quest, show: [name] }",
+        ].join("\n"),
+      }),
+    );
+    expect(secretView.items).toEqual([]);
+    expect(secretView.problems).toMatchObject([
+      { level: "error", item: "v-secret" },
+    ]);
   });
 
   it("handles lock effects strictly, preserves effects on rule lock rewrites, matches after/sentence, and updates stuckTriggers", () => {

@@ -15,17 +15,21 @@ import {
 import { parseRef } from "./refs.js";
 import {
   collectOriginalSentences,
+  createPlayerNameIndex,
+  createSecretMatcher,
   describeEffect,
   describeRuleItems,
   findConfirmedWorldRuleForTrigger,
-  flatText,
+  formatEffectHeading,
   formatEffectWaitSuffix,
-  formatForeignEachApply,
-  mentionsAnySecret,
+  formatAutoRun,
+  labelPlayerItem,
   pickPlainLanguage,
   secretLabel,
   type DescribeContext,
   type PlainLanguage,
+  type PlayerNameIndex,
+  type SecretMatcher,
 } from "./rules/index.js";
 import { cmpRef } from "./state/index.js";
 import { eachTriggerRef, effectOf } from "./triggers/index.js";
@@ -41,9 +45,8 @@ import type {
   StateItem,
   TriggerAction,
   TriggerItem,
-  ValueSpec,
 } from "./types.js";
-import { isRecord } from "./values.js";
+import { canonicalValueSpec, isRecord } from "./values.js";
 
 /** One resolved cross-package change or replacement shown to the player. */
 export interface ConsentItem {
@@ -60,6 +63,8 @@ export interface PendingPackage {
   readonly hasCode: boolean;
   /** Package IDs whose items this extension writes or replaces. */
   readonly targets: readonly string[];
+  /** Player-safe display names corresponding to `targets`. */
+  readonly targetNames: readonly string[];
   readonly items: readonly ConsentItem[];
 }
 
@@ -140,49 +145,6 @@ function stableJson(value: Json): string {
 
 function sha256Key(value: Json): string {
   return sha256Hex(stableJson(value));
-}
-
-function canonicalValueSpec(spec: ValueSpec): Json {
-  switch (spec.kind) {
-    case "flag":
-      return { kind: "flag" };
-    case "text":
-      return {
-        kind: "text",
-        ...(spec.options !== undefined ? { options: [...spec.options] } : {}),
-      };
-    case "number":
-      return {
-        kind: "number",
-        ...(spec.min !== undefined ? { min: spec.min } : {}),
-        ...(spec.max !== undefined ? { max: spec.max } : {}),
-      };
-    case "list":
-      return {
-        kind: "list",
-        ...(spec.max !== undefined ? { max: spec.max } : {}),
-      };
-    case "record":
-      return {
-        kind: "record",
-        ...(spec.fields !== undefined
-          ? {
-              fields: Object.fromEntries(
-                Object.entries(spec.fields)
-                  .sort(([a], [b]) => cmpRef(a, b))
-                  .map(([k, f]) => [
-                    k,
-                    {
-                      spec: canonicalValueSpec(f.spec),
-                      ...(f.optional ? { optional: true } : {}),
-                      ...(f.means !== undefined ? { means: f.means } : {}),
-                    },
-                  ]),
-              ),
-            }
-          : {}),
-      };
-  }
 }
 
 function canonicalCounterState(st: StateItem): Json {
@@ -436,42 +398,65 @@ function canonicalEffectKey(
   });
 }
 
-function summarizeItemEffect(params: {
-  readonly item: OtherItem;
-  readonly field: string;
-  readonly effect: Effect;
+/** What every entry of one manifest is worded with: one library, one language, one set of secrets. */
+interface ConsentScope {
   readonly assembled: AssembledLibrary;
   readonly allItems: readonly Item[];
   readonly lang: PlainLanguage;
+  readonly getSecretMatcher: () => SecretMatcher;
+  readonly getPlayerIndex: () => PlayerNameIndex;
+  readonly getOriginalSentences: () => ReadonlyMap<string, string>;
+}
+
+function describeContext(
+  scope: ConsentScope,
+  packageId: string,
+): DescribeContext {
+  const { assembled, lang } = scope;
+  return {
+    library: assembled.library,
+    package: assembled.active.get(packageId),
+    packageId,
+    language: lang,
+    redactSecrets: true,
+    secretMatcher: scope.getSecretMatcher(),
+    playerIndex: scope.getPlayerIndex(),
+    originals: assembled.originals,
+    originalSentences: scope.getOriginalSentences(),
+  };
+}
+
+function summarizeItemEffect(params: {
+  readonly scope: ConsentScope;
+  readonly item: OtherItem;
+  readonly field: string;
+  readonly effect: Effect;
   readonly trusted: ReadonlySet<string>;
   /** Foreign plugin about to run the effect: named in the text, not part of the key. */
   readonly runner?: string;
 }): {
-  readonly safeName: string;
+  readonly heading: string;
   readonly waitLine: string;
   readonly body: string;
   readonly key: string;
 } {
-  const { item, field, effect, assembled, allItems, lang, trusted, runner } =
-    params;
-  const itemPkg = assembled.active.get(item.package);
-  const secretText = secretLabel(lang);
-  const typeItem = assembled.library.items.get(item.definedBy!);
-  const eventField =
-    typeItem?.type === "type" ? extractEventField(item, typeItem) : undefined;
+  const { scope, item, field, effect, trusted, runner } = params;
+  const { assembled, allItems, lang } = scope;
+  const secretMatcher = scope.getSecretMatcher();
+  const safe = (text: string, forceRedact = false) =>
+    secretMatcher.safe(text, lang, forceRedact);
+  const definedBy = assembled.library.items.get(item.definedBy!);
+  const typeItem = definedBy?.type === "type" ? definedBy : undefined;
+  const eventField = typeItem ? extractEventField(item, typeItem) : undefined;
   const rawEvents = eventField?.events ?? [];
-  const normEvents = rawEvents.map(normalizeSentence);
   const rawSentence =
     Object.hasOwn(item.data, field) && typeof item.data[field] === "string"
       ? normalizeSentence(item.data[field] as string)
       : "";
-  const safeName =
-    item.secret || mentionsAnySecret(item.name, allItems)
-      ? secretText
-      : flatText(item.name);
-  const safeSteps = rawEvents.map((s) =>
-    item.secret || mentionsAnySecret(s, allItems) ? secretText : flatText(s),
-  );
+  const safeName = item.secret
+    ? secretLabel(lang)
+    : labelPlayerItem(item, scope.getPlayerIndex());
+  const safeSteps = rawEvents.map((s) => safe(s, item.secret));
   const body = describeEffect(
     {
       itemId: item.id,
@@ -482,34 +467,39 @@ function summarizeItemEffect(params: {
       field,
       after: eventField?.field,
       afterKind: eventField?.kind,
-      events: safeSteps,
+      events:
+        item.secret && rawEvents.length > 0 ? [secretLabel(lang)] : safeSteps,
       sentence: "",
       status: "confirmed",
       effect,
       secret: item.secret,
     },
     {
-      library: assembled.library,
-      package: itemPkg,
-      packageId: item.package,
-      language: lang,
-      redactSecrets: true,
-      originals: assembled.originals,
+      ...describeContext(scope, item.package),
       executorPackages: runner ? new Set([...trusted, runner]) : trusted,
     },
   );
-  const waitLine = formatEffectWaitSuffix(safeSteps, lang);
-  const key = canonicalEffectKey(
-    item,
-    field,
-    rawSentence,
-    effect,
-    eventField?.field,
-    normEvents,
-    allItems,
-    trusted,
-  );
-  return { safeName, waitLine, body, key };
+  return {
+    heading: formatEffectHeading({
+      typeItem,
+      itemTitle: safeName,
+      field,
+      lang,
+      safeText: safe,
+    }),
+    waitLine: formatEffectWaitSuffix(safeSteps, lang, item.secret),
+    body,
+    key: canonicalEffectKey(
+      item,
+      field,
+      rawSentence,
+      effect,
+      eventField?.field,
+      rawEvents.map(normalizeSentence),
+      allItems,
+      trusted,
+    ),
+  };
 }
 
 function foreignWritePackages(
@@ -532,26 +522,16 @@ function foreignWritePackages(
 /** Collects every resolved cross-package change or replacement of plugin `pkgId`. */
 function collectConsentForPackage(
   pkgId: string,
-  assembled: AssembledLibrary,
-  language: string,
-  originalSentences: ReadonlyMap<string, string>,
+  scope: ConsentScope,
 ): PackageConsent {
+  const { assembled, allItems } = scope;
   const pkg = assembled.active.get(pkgId);
   if (!pkg?.info || pkg.info.kind === "world") {
     return { targets: [], items: [] };
   }
 
-  const lang = pickPlainLanguage(language, pkg.info.name);
-  const allItems = [...assembled.library.items.values()];
-  const descCtx: DescribeContext = {
-    library: assembled.library,
-    package: pkg,
-    packageId: pkgId,
-    language: lang,
-    redactSecrets: true,
-    originals: assembled.originals,
-    originalSentences,
-  };
+  let cachedDescCtx: DescribeContext | undefined;
+  const getDescCtx = () => (cachedDescCtx ??= describeContext(scope, pkgId));
 
   const targets = new Set<string>();
   const items: ConsentItem[] = [];
@@ -624,7 +604,10 @@ function collectConsentForPackage(
     }
     const orderedTriggers = ruleTriggers.map((e) => e.trigger);
     items.push({
-      text: describeRuleItems([...ruleStates, ...orderedTriggers], descCtx),
+      text: describeRuleItems(
+        [...ruleStates, ...orderedTriggers],
+        getDescCtx(),
+      ),
       key: sha256Key({
         kind: "rule",
         sentence: normalizeSentence(rule.sentence),
@@ -655,7 +638,7 @@ function collectConsentForPackage(
     if (touched.length === 0) continue;
     for (const p of touched) targets.add(p);
     items.push({
-      text: describeRuleItems([tr], descCtx),
+      text: describeRuleItems([tr], getDescCtx()),
       key: sha256Key({
         kind: "trigger",
         trigger: canonicalResolvedTrigger(tr),
@@ -675,7 +658,7 @@ function collectConsentForPackage(
       targets.add(p);
     }
     items.push({
-      text: describeRuleItems([repl.trigger], descCtx),
+      text: describeRuleItems([repl.trigger], getDescCtx()),
       key: sha256Key({
         kind: "trigger",
         trigger: canonicalTriggerEntry(repl.trigger, repl, assembled),
@@ -708,16 +691,14 @@ function collectConsentForPackage(
       for (const p of touched) targets.add(p);
 
       const summary = summarizeItemEffect({
+        scope,
         item,
         field,
         effect,
-        assembled,
-        allItems,
-        lang,
         trusted,
       });
       items.push({
-        text: `${summary.safeName} · ${field}${summary.waitLine}\n${summary.body}`,
+        text: `${summary.heading}${summary.waitLine}\n${summary.body}`,
         key: summary.key,
       });
     }
@@ -739,17 +720,14 @@ interface ForeignEachEntry {
  */
 function collectForeignEachConsentForPackage(
   pkgId: string,
-  assembled: AssembledLibrary,
-  language: string,
+  scope: ConsentScope,
 ): readonly ForeignEachEntry[] {
+  const { assembled, allItems, lang } = scope;
   const pkg = assembled.active.get(pkgId);
   if (!pkg?.info || pkg.info.kind === "world") {
     return [];
   }
 
-  const lang = pickPlainLanguage(language, pkg.info.name);
-  const secretText = secretLabel(lang);
-  const allItems = [...assembled.library.items.values()];
   const allOthers = allItems
     .filter(
       (i): i is OtherItem =>
@@ -784,13 +762,6 @@ function collectForeignEachConsentForPackage(
     if (applyFields.length === 0) continue;
 
     const typeRef = tr.each!.type;
-    const typeItem = assembled.library.items.get(typeRef);
-    const typeName = typeItem?.name ?? typeRef;
-    const typeLabel =
-      typeItem?.secret || mentionsAnySecret(typeName, allItems)
-        ? secretText
-        : flatText(typeName);
-
     // A package's secret items share one entry, so not even their number leaks.
     const groups = new Map<
       string,
@@ -808,16 +779,14 @@ function collectForeignEachConsentForPackage(
         const effect = effectOf(item, field);
         if (!effect) return [];
         const summary = summarizeItemEffect({
+          scope,
           item,
           field,
           effect,
-          assembled,
-          allItems,
-          lang,
           trusted,
           runner: pkgId,
         });
-        return [{ field, effect, summary }];
+        return [{ effect, summary }];
       });
       const first = effects[0];
       if (!first) continue;
@@ -826,13 +795,14 @@ function collectForeignEachConsentForPackage(
       let group = groups.get(groupKey);
       if (!group) {
         group = {
-          text: formatForeignEachApply({
-            typeLabel,
-            itemName: first.summary.safeName,
-            waitSuffix: item.secret ? "" : first.summary.waitLine,
-            bodies: item.secret ? [] : effects.map((e) => e.summary.body),
-            lang,
-          }),
+          text: item.secret
+            ? formatAutoRun(first.summary.heading, lang)
+            : effects
+                .map(
+                  ({ summary: { heading, waitLine, body } }) =>
+                    `${formatAutoRun(heading + waitLine, lang)}\n${body}`,
+                )
+                .join("\n"),
           targets: new Set(),
           items: [],
           keys: [],
@@ -889,44 +859,76 @@ const problemKey = (p: Problem): string =>
  */
 export function resolveGameLibraries(opts: {
   readonly packages: readonly LoadedPackage[];
-  readonly preparedCode: PreparedCode;
+  readonly preparedCode?: PreparedCode;
+  readonly code?: "unchecked";
   readonly brought?: ReadonlyMap<string, Item>;
   readonly agreed: Readonly<Record<string, readonly string[]>>;
   readonly replacing: Readonly<Record<string, string>>;
   readonly revision: string;
   readonly language?: string;
 }): ResolvedGameLibraries {
-  const { packages, preparedCode, brought, agreed, replacing, revision } = opts;
-
-  const allRes = assembleLibrary(packages, {
-    preparedCode,
+  const { packages, preparedCode, code, brought, agreed, replacing, revision } =
+    opts;
+  const assembleOpts = {
+    ...(code === "unchecked" ? { code } : { preparedCode }),
     keepWorldOnIdCollision: true,
     brought,
     replacing,
     sanitizeForPlayer: true,
-  });
+  };
+
+  const allRes = assembleLibrary(packages, assembleOpts);
   const worldInfo = allRes.library.packages.find((p) => p.kind === "world");
   const language =
     opts.language ??
     worldInfo?.language ??
     allRes.library.packages.find((p) => p.language)?.language ??
     "English";
+  const lang = pickPlainLanguage(language, worldInfo?.name ?? "");
 
-  let pool = [...allRes.active.values()];
-  let cur = allRes;
-  const sentencesCache = new Map<AssembledLibrary, Map<string, string>>();
-  const sentencesFor = (a: AssembledLibrary): Map<string, string> => {
-    let cached = sentencesCache.get(a);
+  // Build ONE secret matcher lazily only when a plugin manifest or conflict actually needs it.
+  let cachedSecretMatcher: SecretMatcher | undefined;
+  const getSecretMatcher = (): SecretMatcher =>
+    (cachedSecretMatcher ??= createSecretMatcher([
+      ...allRes.library.items.values(),
+      ...packages.flatMap((p) => [
+        ...p.items,
+        ...p.rules.flatMap((r) => r.items),
+      ]),
+    ]));
+  const scopeCache = new Map<AssembledLibrary, ConsentScope>();
+  const scopeFor = (assembled: AssembledLibrary): ConsentScope => {
+    let cached = scopeCache.get(assembled);
     if (!cached) {
-      cached = collectOriginalSentences(
-        a.active.values(),
-        a.library,
-        a.originals,
-      );
-      sentencesCache.set(a, cached);
+      const { active, library, originals } = assembled;
+      let cachedIndex: PlayerNameIndex | undefined;
+      let cachedSentences: ReadonlyMap<string, string> | undefined;
+      cached = {
+        assembled,
+        allItems: [...library.items.values()],
+        lang,
+        getSecretMatcher,
+        getPlayerIndex: () =>
+          (cachedIndex ??= createPlayerNameIndex(
+            library,
+            lang,
+            getSecretMatcher(),
+          )),
+        getOriginalSentences: () =>
+          (cachedSentences ??= collectOriginalSentences(
+            active.values(),
+            library,
+            originals,
+            getSecretMatcher(),
+          )),
+      };
+      scopeCache.set(assembled, cached);
     }
     return cached;
   };
+
+  let pool = [...allRes.active.values()];
+  let cur = allRes;
   const unagreed = new Map<
     string,
     {
@@ -951,17 +953,11 @@ export function resolveGameLibraries(opts: {
 
   for (;;) {
     recordRepls(cur.replacements);
-    const curSentences = sentencesFor(cur);
     const dropNow = new Set<string>();
     for (const pkgId of cur.active.keys()) {
       const pkg = cur.active.get(pkgId)!;
       if (pkg.info!.kind === "world") continue;
-      const ownConsent = collectConsentForPackage(
-        pkgId,
-        cur,
-        language,
-        curSentences,
-      );
+      const ownConsent = collectConsentForPackage(pkgId, scopeFor(cur));
       const agreedKeys = Object.hasOwn(agreed, pkgId)
         ? agreed[pkgId]
         : undefined;
@@ -969,8 +965,7 @@ export function resolveGameLibraries(opts: {
         dropNow.add(pkgId);
         const eachConsent = collectForeignEachConsentForPackage(
           pkgId,
-          allRes,
-          language,
+          scopeFor(allRes),
         );
         const targets = [
           ...new Set([
@@ -1003,13 +998,7 @@ export function resolveGameLibraries(opts: {
       if (!grew) break;
     }
     pool = pool.filter((p) => !removed.has(p.info!.id));
-    cur = assembleLibrary(pool, {
-      preparedCode,
-      keepWorldOnIdCollision: true,
-      brought,
-      replacing,
-      sanitizeForPlayer: true,
-    });
+    cur = assembleLibrary(pool, assembleOpts);
   }
 
   // Active packages stay active even when foreign `each`+`apply` pairs are not
@@ -1021,7 +1010,7 @@ export function resolveGameLibraries(opts: {
     if (pkg.info!.kind === "world") continue;
     const known = new Set(Object.hasOwn(agreed, pkgId) ? agreed[pkgId] : []);
     const unknownIn = (assembled: AssembledLibrary) =>
-      collectForeignEachConsentForPackage(pkgId, assembled, language).filter(
+      collectForeignEachConsentForPackage(pkgId, scopeFor(assembled)).filter(
         (e) => !known.has(e.item.key),
       );
     const running = unknownIn(cur);
@@ -1076,53 +1065,54 @@ export function resolveGameLibraries(opts: {
   };
 
   // Build sorted PendingPackage list.
+  const safeAny = (text: string, forceRedact = false) =>
+    getSecretMatcher().safe(text, lang, forceRedact);
+  const pkgNameById = new Map<string, string>();
+  if (unagreed.size > 0) {
+    for (const p of packages) {
+      if (p.info && !pkgNameById.has(p.info.id)) {
+        pkgNameById.set(p.info.id, safeAny(p.info.name));
+      }
+    }
+  }
   const pendingPackages: PendingPackage[] = [...unagreed.values()]
     .sort((a, b) => cmpRef(a.pkg.info!.id, b.pkg.info!.id))
     .map(({ pkg, consent }) => ({
       id: pkg.info!.id,
-      name: flatText(pkg.info!.name),
+      name: safeAny(pkg.info!.name),
       hasCode: pkg.hasCode,
       targets: consent.targets,
+      targetNames: consent.targets.map(
+        (id) => pkgNameById.get(id) ?? safeAny(id),
+      ),
       items: consent.items,
     }));
 
-  const lang = pickPlainLanguage(language, worldInfo?.name ?? "");
-  const allItems = [...allRes.library.items.values()];
   const describeConflict = (
     target: string,
     candidates: readonly ResolvedReplacement[],
   ): ReplaceConflict | undefined => {
     const orig = allRes.originals.get(target) ?? cur.originals.get(target);
     if (!orig) return undefined;
-    const targetName = mentionsAnySecret(orig.name, allItems)
-      ? secretLabel(lang)
-      : flatText(orig.name);
+    const allScope = scopeFor(allRes);
+    const targetName = safeAny(orig.name, orig.secret);
     const originalText =
-      sentencesFor(allRes).get(target) ??
-      describeRuleItems([orig], {
-        library: allRes.library,
-        packageId: orig.package,
-        language: lang,
-        redactSecrets: true,
-      });
+      allScope.getOriginalSentences().get(target) ??
+      describeRuleItems([orig], describeContext(allScope, orig.package));
     const options = candidates.map((cand): ReplaceChoiceOption => {
       const pkg =
         allRes.active.get(cand.package) ?? unagreed.get(cand.package)?.pkg;
-      const pkgName = pkg?.info ? flatText(pkg.info.name) : cand.package;
+      const pkgName = pkg?.info
+        ? safeAny(pkg.info.name)
+        : safeAny(cand.package);
       const ctxAssembled = unagreed.get(cand.package)?.assembled ?? allRes;
-      const ctxSentences = sentencesFor(ctxAssembled);
       return {
         package: cand.package,
         packageName: pkgName,
-        text: describeRuleItems([cand.trigger], {
-          library: ctxAssembled.library,
-          package: pkg,
-          packageId: cand.package,
-          language: lang,
-          redactSecrets: true,
-          originals: ctxAssembled.originals,
-          originalSentences: ctxSentences,
-        }),
+        text: describeRuleItems(
+          [cand.trigger],
+          describeContext(scopeFor(ctxAssembled), cand.package),
+        ),
         key: sha256Key({
           kind: "replace-option",
           target: cand.target,
@@ -1164,4 +1154,19 @@ export function resolveGameLibraries(opts: {
     },
     describeConflict,
   };
+}
+
+/** True when plugin `pkgId` has confirmed cross-package changes requiring player consent. */
+export function packageNeedsConsent(
+  pkgId: string,
+  packages: readonly LoadedPackage[],
+): boolean {
+  const resolved = resolveGameLibraries({
+    packages,
+    code: "unchecked",
+    agreed: {},
+    replacing: {},
+    revision: "0",
+  });
+  return resolved.pending.packages.some((p) => p.id === pkgId);
 }

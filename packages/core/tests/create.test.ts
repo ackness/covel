@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   applyChoices,
+  assessWorldReadiness,
   buildLibrary,
   commitPendingAppend,
+  computePluginHashes,
   countUnorganizedParagraphs,
   derivePackageFiles,
   findDuplicateGiveOverlaps,
@@ -22,8 +24,8 @@ import {
   sha256Hex,
   splitIdea,
   stripLockConfirmations,
-  validateRecordPluginTypes,
   type CreateRecord,
+  type TypeItem,
 } from "../src/index.js";
 import { formatRuleLock } from "../src/items/index.js";
 
@@ -136,7 +138,7 @@ describe("record parsing, canonical serialization, and package derivation", () =
   const sampleRecord: CreateRecord = {
     ideaHash: sha256Hex(sampleIdea),
     paragraphHashes: splitIdea(sampleIdea).map((p) => sha256Hex(p.text)),
-    plugins: ["covel/quests"],
+    plugins: { "covel/quests": sha256Hex("quests") },
     world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
     start: { item: "yard", from: ["院子里有老井。"] },
     suggests: ["covel/quests"],
@@ -286,7 +288,7 @@ describe("record parsing, canonical serialization, and package derivation", () =
         "plugin item type when plugins empty",
         formatCreateRecord({
           ...sampleRecord,
-          plugins: [],
+          plugins: {},
           items: [
             ...sampleRecord.items,
             {
@@ -322,26 +324,116 @@ describe("record parsing, canonical serialization, and package derivation", () =
           },
         }),
       ],
+      [
+        "pendingAppend empty text",
+        formatCreateRecord({
+          ...sampleRecord,
+          pendingAppend: {
+            beforeHash: sampleRecord.ideaHash,
+            beforeSize: 10,
+            text: "",
+            processedNumbers: [1],
+            rejected: [],
+          },
+        }),
+      ],
+      [
+        "pendingAppend control char NUL",
+        formatCreateRecord({
+          ...sampleRecord,
+          pendingAppend: {
+            beforeHash: sampleRecord.ideaHash,
+            beforeSize: 10,
+            text: "- bad\x00text\n",
+            processedNumbers: [1],
+            rejected: [],
+          },
+        }),
+      ],
+      [
+        "pendingAppend empty processedNumbers",
+        formatCreateRecord({
+          ...sampleRecord,
+          pendingAppend: {
+            beforeHash: sampleRecord.ideaHash,
+            beforeSize: 10,
+            text: "- x\n",
+            processedNumbers: [],
+            rejected: [],
+          },
+        }),
+      ],
+      [
+        "rule secret string true instead of boolean",
+        formatCreateRecord({
+          ...sampleRecord,
+          items: [
+            ...sampleRecord.items.slice(0, 2),
+            {
+              from: ["院子里有老井。"],
+              item: {
+                type: "rule",
+                id: "lock-gate",
+                text: "天黑时锁上大门。",
+                secret: "true",
+              },
+            },
+          ],
+        }),
+      ],
+      [
+        "place secret string true instead of boolean",
+        formatCreateRecord({
+          ...sampleRecord,
+          items: [
+            {
+              from: ["院子里有老井。"],
+              item: { type: "place", id: "yard", name: "院子", secret: "true" },
+            },
+          ],
+        }),
+      ],
+      [
+        "kernel item invalid shape (stock non-object)",
+        formatCreateRecord({
+          ...sampleRecord,
+          items: [
+            {
+              from: ["院子里有老井。"],
+              item: { type: "thing", id: "cup", name: "茶杯", stock: "player" },
+            },
+          ],
+        }),
+      ],
     ];
     for (const [label, text] of badCases) {
       const res = parseCreateRecord(text);
       expect(res.ok, label).toBe(false);
     }
 
-    // Active plugin type validation catches unknown plugin table names when plugins are loaded.
-    const withUnknownPluginType: CreateRecord = {
+    // Record shape checks reject unrecorded plugin refs while accepting mistyped rows of recorded plugins.
+    const unknownPluginRec = formatCreateRecord({
       ...sampleRecord,
       items: [
         ...sampleRecord.items,
         {
           from: ["院子里有老井。"],
-          item: { type: "ghost-table", id: "g1", name: "幽灵" },
+          item: { type: "ghost#table", id: "g1", name: "幽灵" },
         },
       ],
-    };
-    expect(validateRecordPluginTypes(withUnknownPluginType, [])).toContain(
-      "ghost-table",
-    );
+    });
+    expect(parseCreateRecord(unknownPluginRec).ok).toBe(false);
+    const mistypedRecordedPlugRec = formatCreateRecord({
+      ...sampleRecord,
+      items: [
+        ...sampleRecord.items,
+        {
+          from: ["院子里有老井。"],
+          item: { type: "covel/quests#qest", id: "g2", name: "错表行" },
+        },
+      ],
+    });
+    expect(parseCreateRecord(mistypedRecordedPlugRec).ok).toBe(true);
   });
 
   it("derives byte-deterministic package.yaml and items.yaml stripping rule ids", () => {
@@ -368,7 +460,7 @@ describe("applyChoices", () => {
   const baseRecord: CreateRecord = {
     ideaHash: sha256Hex(ideaZh),
     paragraphHashes: splitIdea(ideaZh).map((p) => sha256Hex(p.text)),
-    plugins: [],
+    plugins: {},
     world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
     suggests: [],
     items: [],
@@ -609,7 +701,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
           [
             "items:",
             "  - { type: place, id: yard, name: 窑场, text: 院子里有只 monkey 和一把钥匙。 }",
-            "  - { type: character, id: han, name: 老韩, at: yard, keys: [铜笛藏家], text: 老韩平时很安静，提到玺字就变色。, noteMeta: { nested: [含铜笛] } }",
+            "  - { type: character, id: han, name: 老韩, at: yard, keys: [铜笛藏家], text: 老韩平时很安静，提到玺字就变色。, noteMeta: { nested: [含铜笛] }, 铜笛: 藏在暗格里 }",
             "  - { type: state, id: mood, name: 传闻, value: 都在找铜笛, options: [安静, 都在找铜笛] }",
             "  - { type: thing, id: whistle, name: 铜笛, stock: { han: 1 }, secret: true, text: 铜笛表面发暗。 }",
             "  - { type: thing, id: seal, name: 玺, stock: { han: 1 }, secret: true, text: 古旧玉印。 }",
@@ -642,6 +734,13 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
           l.itemId === "han" &&
           l.field === "noteMeta" &&
           l.secretName === "铜笛",
+      ),
+    ).toBe(true);
+    // Top-level custom field key on public character also checked!
+    expect(
+      leaks.some(
+        (l) =>
+          l.itemId === "han" && l.field === "铜笛" && l.secretName === "铜笛",
       ),
     ).toBe(true);
     expect(
@@ -752,7 +851,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const record: CreateRecord = {
       ideaHash: sha256Hex(idea),
       paragraphHashes: splitIdea(idea).map((p) => sha256Hex(p.text)),
-      plugins: ["quests"],
+      plugins: { quests: sha256Hex("quests") },
       world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
       start: { item: "yard", from: ["院子和后巷各有一名守卫。"] },
       suggests: ["quests"],
@@ -886,10 +985,10 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     // Disambiguated duplicate character names by place, NOT raw IDs.
     expect(listing).toContain("守卫（院子）");
     expect(listing).toContain("守卫（后巷）");
-    expect(listing).toContain("锁住");
+    expect(listing).toContain("只有规则能让它换手");
     expect(listing).toContain("未使用的风土人情描写");
     expect(listing).toContain("可能会给两次");
-    expect(listing).toContain("先把旧的目录复制一份");
+    expect(listing).toContain("先把旧目录复制一份");
     expect(listing).toContain(
       "covel rules worlds/salt --with plugins/quests --confirm all",
     );
@@ -912,7 +1011,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const baseRec: CreateRecord = {
       ideaHash: sha256Hex(idea),
       paragraphHashes: splitIdea(idea).map((p) => sha256Hex(p.text)),
-      plugins: [],
+      plugins: {},
       world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
       start: { item: "yard", from: ["院子东侧有守卫甲。"] },
       suggests: [],
@@ -982,7 +1081,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       commands: { dir: "my world/$50", modelSlot: "main" },
     });
     expect(listQ).toContain("--defaults");
-    expect(listQ).toContain('想自己答：加上 --answer "1=你的回答"');
+    expect(listQ).toContain('--answer "编号=回答"');
     expect(listQ.split("6. 下一步")[1]).not.toContain("奖励 $50");
 
     // 2. Unorganized appended paragraphs -> first line says "有 1 段还没整理进去", gives --model command, never playable!
@@ -1012,5 +1111,931 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     expect(listNoPkg).not.toContain("已具备游玩条件");
     expect(listNoPkg).not.toContain("开始试玩");
     expect(listNoPkg).toContain("covel create world --model main");
+  });
+
+  it("prints each shared source paragraph in full once in section 2 and abbreviates repeats with [n] in both zh and en", () => {
+    const longZh = `院子与后巷的漫长描写：${"风沙吹过古盐道石阶。".repeat(20)}`;
+    const ideaZh = `# 盐井驿\n\n${longZh}\n`;
+    const recZh: CreateRecord = {
+      ideaHash: sha256Hex(ideaZh),
+      paragraphHashes: splitIdea(ideaZh).map((p) => sha256Hex(p.text)),
+      plugins: {},
+      world: { id: "salt", name: "盐井驿", language: "zh-CN" },
+      start: { item: "yard", from: [longZh] },
+      suggests: [],
+      items: [
+        { from: [longZh], item: { type: "place", id: "yard", name: "院子" } },
+        { from: [longZh], item: { type: "place", id: "alley", name: "后巷" } },
+        {
+          from: [longZh],
+          item: { type: "character", id: "a", name: "甲", at: "yard" },
+        },
+        {
+          from: [longZh],
+          item: { type: "character", id: "b", name: "乙", at: "alley" },
+        },
+      ],
+      nextNumber: 1,
+      questions: [],
+      suggestions: [],
+      rejected: [],
+    };
+    const outZh = formatCreateListing({ idea: ideaZh, record: recZh });
+    const sec2Zh = outZh.split("2. 世界内容")[1]!.split("3. 没用到的段落")[0]!;
+    expect(sec2Zh.split(longZh).length - 1).toBe(1);
+    expect(sec2Zh).toContain("[2]（见上）");
+    expect(sec2Zh.match(/\[2\]/g)?.length).toBe(5); // start + 4 items
+
+    const longEn =
+      `A long paragraph about the observatory: ${"waves hit the mossy stones. ".repeat(10)}`.trim();
+    const ideaEn = `# Lake\n\n${longEn}\n`;
+    const recEn: CreateRecord = {
+      ...recZh,
+      ideaHash: sha256Hex(ideaEn),
+      paragraphHashes: splitIdea(ideaEn).map((p) => sha256Hex(p.text)),
+      world: { id: "lake", name: "Lake", language: "en" },
+      start: { item: "yard", from: [longEn] },
+      items: [
+        { from: [longEn], item: { type: "place", id: "yard", name: "Jetty" } },
+        {
+          from: [longEn],
+          item: { type: "character", id: "a", name: "Ines", at: "yard" },
+        },
+      ],
+    };
+    const outEn = formatCreateListing({ idea: ideaEn, record: recEn });
+    const sec2En = outEn
+      .split("2. World contents")[1]!
+      .split("3. Unused paragraphs")[0]!;
+    expect(sec2En.split(longEn).length - 1).toBe(1);
+    expect(sec2En).toContain("[2] (see above)");
+    expect(sec2En.match(/\[2\]/g)?.length).toBe(3); // start + 2 items
+  });
+
+  it("enforces fix-4 Part A plain-language listing (zh & en) and B.11 event-list step 2+ secret tolerance", () => {
+    const questType: TypeItem = {
+      type: "type",
+      ref: "covel/quests#quest",
+      package: "covel/quests",
+      id: "quest",
+      name: "任务",
+      text: "",
+      secret: false,
+      keys: [],
+      data: {},
+      fields: {
+        stages: { spec: { kind: "list" }, means: "event", optional: false },
+        outcome: { spec: { kind: "text" }, means: "effect", optional: true },
+      },
+    };
+    const questTypeEn: TypeItem = { ...questType, name: "Quest" };
+
+    const ideaZh = "院子西边是道具库房。\n\n小徒弟在院子。\n\n密室里有真收据。";
+    const recZh: CreateRecord = {
+      ideaHash: sha256Hex(ideaZh),
+      paragraphHashes: splitIdea(ideaZh).map((p) => sha256Hex(p.text)),
+      plugins: { "covel/quests": sha256Hex("quests") },
+      world: { id: "tea-yard", name: "戏园", language: "zh-CN" },
+      start: undefined,
+      suggests: ["covel/quests"],
+      items: [
+        {
+          from: ["院子西边是道具库房。"],
+          item: { type: "place", id: "yard", name: "院子" },
+        },
+        {
+          from: ["小徒弟在院子。"],
+          item: {
+            type: "character",
+            id: "apprentice",
+            name: "小徒弟",
+            playable: true,
+            at: "yard",
+          },
+        },
+        {
+          from: ["院子西边是道具库房。"],
+          item: {
+            type: "state",
+            id: "locked-door",
+            name: "道具库房已上锁",
+            value: false,
+            by: "owner",
+          },
+        },
+        {
+          from: ["密室里有真收据。"],
+          item: {
+            type: "thing",
+            id: "receipt",
+            name: "真收据",
+            secret: true,
+            stock: { yard: 1 },
+            by: "owner",
+          },
+        },
+        {
+          from: ["院子西边是道具库房。"],
+          item: {
+            type: "quest",
+            id: "main-q",
+            name: "保住戏园",
+            text: "查清来龙去脉。",
+            stages: ["去院子打听线索", "找到真收据"],
+            outcome: "戏园保住了",
+          },
+        },
+      ],
+      nextNumber: 9,
+      questions: [
+        {
+          number: 1,
+          question: "开局在哪？",
+          why: "需要起点",
+          suggest: "在院子。",
+          blocking: true,
+        },
+      ],
+      suggestions: [
+        { number: 5, title: "热茶", text: "加 3 碗热茶。", why: "方便互动" },
+        { number: 6, title: "账本", text: "加旧账本。", why: "多一条线索" },
+        { number: 7, title: "阁楼", text: "加二楼阁楼。", why: "交代去向" },
+        { number: 8, title: "音效", text: "自备雨声音效。", why: "增添氛围" },
+      ],
+      rejected: [],
+    };
+
+    const listZh = formatCreateListing({
+      idea: ideaZh,
+      record: recZh,
+      pluginTypes: [questType],
+      packageChanged: false,
+      commands: { dir: "worlds/tea", withDirs: ["library/quests"] },
+    });
+    expect(listZh).not.toContain("锁住");
+    expect(listZh).toContain("只有规则能改");
+    expect(listZh).toContain("只有规则能让它换手");
+    expect(listZh).toContain("开局：不成立");
+    expect(listZh.replaceAll("真收据", "收据")).not.toMatch(
+      /\b(?:true|false)\b|[真假]/,
+    );
+    expect(listZh).toContain("任务：保住戏园");
+    expect(listZh).toContain("依次要发生：去院子打听线索 → 找到真收据");
+    expect(listZh).toContain("做到以后：戏园保住了");
+    expect(listZh).not.toContain("[quest]");
+    expect(listZh).not.toContain("stages:");
+    expect(listZh).not.toContain("outcome:");
+    expect(listZh).toContain("[在 院子，主角]");
+    expect(listZh).not.toContain("可选主角");
+    expect(listZh).not.toContain("--keep 5");
+    expect(listZh).toContain(
+      '直接运行会在终端逐条问；也可以在后面加参数：--answer "编号=回答"、--keep 编号、--drop 编号、--defaults（问题都按建议）。',
+    );
+    expect(listZh).toContain("--model <模型>");
+    expect(listZh).toContain("llm.toml");
+    expect(listZh).not.toContain("这个世界改过了");
+
+    const listZhChanged = formatCreateListing({
+      idea: ideaZh,
+      record: recZh,
+      pluginTypes: [questType],
+      packageChanged: true,
+      commands: { dir: "worlds/tea", modelSlot: "fast" },
+    });
+    expect(listZhChanged).toContain(
+      "这个世界改过了。以前没玩完的存档还想接着玩，就先把旧目录复制一份；新的要从头开一局。",
+    );
+
+    const listTwo = formatCreateListing({
+      idea: ideaZh,
+      record: {
+        ...recZh,
+        items: [
+          ...recZh.items,
+          {
+            from: ["小徒弟在院子。"],
+            item: {
+              type: "character",
+              id: "partner",
+              name: "师姐",
+              playable: true,
+              at: "yard",
+            },
+          },
+        ],
+      },
+      pluginTypes: [questType],
+    });
+    expect(listTwo).toContain("可选主角");
+
+    const listEn = formatCreateListing({
+      idea: "Yard.",
+      record: {
+        ...recZh,
+        ideaHash: sha256Hex("Yard."),
+        paragraphHashes: [sha256Hex("Yard.")],
+        world: { id: "tea-yard", name: "Tea Yard", language: "en" },
+        start: { item: "yard", from: ["Yard."] },
+        items: [
+          {
+            from: ["Yard."],
+            item: { type: "place", id: "yard", name: "Yard" },
+          },
+          {
+            from: ["Yard."],
+            item: {
+              type: "character",
+              id: "hero",
+              name: "Apprentice",
+              playable: true,
+              at: "yard",
+            },
+          },
+          {
+            from: ["Yard."],
+            item: {
+              type: "state",
+              id: "door",
+              name: "Door Locked",
+              value: false,
+              by: "owner",
+            },
+          },
+          {
+            from: ["Yard."],
+            item: {
+              type: "thing",
+              id: "key",
+              name: "Key",
+              stock: { yard: 1 },
+              by: "owner",
+            },
+          },
+          {
+            from: ["Yard."],
+            item: {
+              type: "quest",
+              id: "q1",
+              name: "Save Hall",
+              stages: ["Ask around", "Find proof"],
+              outcome: "Hall is saved",
+            },
+          },
+        ],
+      },
+      pluginTypes: [questTypeEn],
+      packageChanged: true,
+      commands: { dir: "worlds/tea" },
+    });
+    expect(listEn).toContain("only rules can change it");
+    expect(listEn).toContain("only rules can transfer it");
+    expect(listEn).toContain("starts: no");
+    expect(listEn).not.toMatch(/\b(?:true|false)\b/);
+    expect(listEn).toContain("Quest: Save Hall");
+    expect(listEn).toContain("In order: Ask around -> Find proof");
+    expect(listEn).toContain("Once done: Hall is saved");
+    expect(listEn).toContain("main character");
+    expect(listEn).not.toContain("--keep 5");
+    expect(listEn).toContain(
+      '--answer "<n>=<answer>", --keep <n>, --drop <n>, --defaults',
+    );
+    expect(listEn).toContain("--model <model>");
+    expect(listEn).toContain("llm.toml");
+    expect(listEn).toContain("This world changed.");
+
+    // B.11: step 2+ mentioning secret name is NOT a leak; step 1 & effect DO leak!
+    const pkgB11Clean = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          "kind: world\nid: tea-yard\nname: 戏园\nlanguage: zh-CN\nstart: yard\n",
+        ],
+        [
+          "items.yaml",
+          [
+            "items:",
+            "  - { type: place, id: yard, name: 院子 }",
+            "  - { type: thing, id: receipt, name: 真收据, secret: true, stock: { yard: 1 } }",
+            "  - type: quest",
+            "    id: main-q",
+            "    name: 保住戏园",
+            "    text: 查清真相。",
+            "    stages: [去院子打听线索, 在库房找到真收据]",
+            "    outcome: 保住戏园",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    expect(findSecretNameLeaks(pkgB11Clean, [questType])).toEqual([]);
+
+    const pkgB11Step1 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          "kind: world\nid: tea-yard\nname: 戏园\nlanguage: zh-CN\nstart: yard\n",
+        ],
+        [
+          "items.yaml",
+          [
+            "items:",
+            "  - { type: place, id: yard, name: 院子 }",
+            "  - { type: thing, id: receipt, name: 真收据, secret: true, stock: { yard: 1 } }",
+            "  - type: quest",
+            "    id: main-q",
+            "    name: 保住戏园",
+            "    stages: [直接寻找真收据, 拆穿房东]",
+            "    outcome: 亮出真收据保住戏园",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    expect(
+      findSecretNameLeaks(pkgB11Step1, [questType])
+        .map((l) => l.field)
+        .sort(),
+    ).toEqual(["outcome", "stages"]);
+
+    // Fix-5 #9: secret playable character must NOT turn the sole public playable character into "可选主角" / "playable character"!
+    const recWithSecretPlayable: CreateRecord = {
+      ...recZh,
+      items: [
+        ...recZh.items,
+        {
+          from: ["密室里有真收据。"],
+          item: {
+            type: "character",
+            id: "shadow-hero",
+            name: "暗影替身",
+            playable: true,
+            secret: true,
+            at: "yard",
+          },
+        },
+      ],
+    };
+    const listSecretPlayZh = formatCreateListing({
+      idea: ideaZh,
+      record: recWithSecretPlayable,
+      pluginTypes: [questType],
+      commands: { dir: "tea-yard" },
+    });
+    expect(listSecretPlayZh).toContain("[在 院子，主角]");
+    expect(listSecretPlayZh).not.toContain("可选主角");
+    const listSecretPlayEn = formatCreateListing({
+      idea: ideaZh,
+      record: {
+        ...recWithSecretPlayable,
+        world: { id: "tea-yard", name: "Tea Theater", language: "en" },
+      },
+      pluginTypes: [questTypeEn],
+      commands: { dir: "tea-yard" },
+    });
+    expect(listSecretPlayEn).toContain("[at 院子, main character]");
+    expect(listSecretPlayEn).not.toContain("playable character");
+  });
+
+  it("emits neutral interactive command with placeholder hint, accurate not-included wording, and inactiveEffects notice", () => {
+    const idea = "# 茶馆\n\n院子在城南。\n";
+    const baseRecord: CreateRecord = {
+      ideaHash: sha256Hex(idea),
+      paragraphHashes: [sha256Hex("# 茶馆"), sha256Hex("院子在城南。")],
+      plugins: {},
+      world: { id: "tea", name: "茶馆", language: "zh-CN" },
+      start: { item: "yard", from: ["院子在城南。"] },
+      suggests: [],
+      items: [
+        {
+          from: ["院子在城南。"],
+          item: { type: "place", id: "yard", name: "院子" },
+        },
+      ],
+      nextNumber: 5,
+      questions: [
+        {
+          number: 1,
+          question: "起点在哪？",
+          why: "未写",
+          suggest: "在院子。",
+          blocking: true,
+        },
+      ],
+      suggestions: [
+        { number: 2, title: "猫", text: "院子里有一只猫。", why: "生动" },
+        { number: 3, title: "鸟", text: "檐下有一只鸟。", why: "有趣" },
+      ],
+      rejected: [],
+    };
+
+    // Item 5: neutral command without --defaults / --keep / --drop, plus placeholder hint line!
+    const listZh = formatCreateListing({
+      idea,
+      record: baseRecord,
+      commands: { dir: "worlds/tea", modelSlot: "main", configPath: "my.toml" },
+    });
+    const nextZh = listZh.split("6. 下一步")[1]!;
+    expect(nextZh).toContain(
+      "处理问题或补充并继续整理：covel create worlds/tea --model main --config my.toml",
+    );
+    expect(nextZh).not.toMatch(/--model main --config my\.toml\s+--/);
+    expect(nextZh).not.toContain("--keep 2");
+    expect(nextZh).not.toContain("--drop 3");
+    expect(nextZh).toContain('--answer "编号=回答"');
+    expect(nextZh).toContain("--keep 编号");
+    expect(nextZh).toContain("--drop 编号");
+    expect(nextZh).toContain("--defaults");
+
+    const listEn = formatCreateListing({
+      idea: "# Tea\n\nYard.\n",
+      record: {
+        ...baseRecord,
+        ideaHash: sha256Hex("# Tea\n\nYard.\n"),
+        paragraphHashes: [sha256Hex("# Tea"), sha256Hex("Yard.")],
+        world: { id: "tea", name: "Tea", language: "en" },
+      },
+      commands: { dir: "worlds/tea", modelSlot: "main" },
+    });
+    const nextEn = listEn.split("6. Next steps")[1]!;
+    expect(nextEn).toContain("covel create worlds/tea --model main\n");
+    expect(nextEn).not.toContain("--keep 2");
+    expect(nextEn).toContain('--answer "<n>=<answer>"');
+    expect(nextEn).toContain("--keep <n>");
+    expect(nextEn).toContain("--drop <n>");
+    expect(nextEn).toContain("--defaults");
+
+    // Item 8: playable world with unorganized paragraph, blocking question, and inactiveEffects!
+    const pkgFiles = new Map([
+      [
+        "package.yaml",
+        "kind: world\nid: tea\nname: 茶馆\nlanguage: zh-CN\nstart: yard\nsuggests: [quests]\n",
+      ],
+      [
+        "items.yaml",
+        [
+          "items:",
+          "  - { type: place, id: yard, name: 院子 }",
+          "  - { type: quest, id: q1, name: 任务, steps: [去院子], reward: 给玩家铜币 }",
+        ].join("\n"),
+      ],
+      [
+        "covel.lock.yaml",
+        [
+          "effects:",
+          "  - item: q1",
+          "    field: reward",
+          "    sentence: 给玩家铜币",
+          "    confirmed: true",
+          "    effect:",
+          "      repeat: once",
+          '      do: [{ tell: "ok" }]',
+        ].join("\n"),
+      ],
+    ]);
+    const textRewardPlugin = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: quests",
+            "name: 任务",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    fields:",
+            "      steps: [event]",
+            "      reward: text",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const insp = inspectRuleLock(pkgFiles, [textRewardPlugin]);
+    expect(insp.inactiveEffects).toBe(1);
+
+    const list8Zh = formatCreateListing({
+      idea: `${idea}\n新加一段茶客。\n`,
+      record: baseRecord,
+      ruleInspection: insp,
+      ideaModified: true,
+      commands: { dir: "worlds/tea", modelSlot: "main" },
+    });
+    expect(list8Zh).toContain("现在玩的内容里还没有这些");
+    expect(list8Zh).toContain("答了才会写进世界");
+    expect(list8Zh).not.toContain("上一版");
+    expect(list8Zh).toContain("1 条已译效果现在用不上");
+
+    const readyInactive = assessWorldReadiness(
+      {
+        inspection: insp,
+        withPackages: [textRewardPlugin],
+        record: { ...baseRecord, questions: [], suggestions: [] },
+      },
+      "zh",
+    );
+    expect(readyInactive.allReady).toBe(false);
+    expect(readyInactive.needsOrganize).toBe(true);
+    expect(readyInactive.statusLines.join("\n")).toContain("1 条已译效果");
+
+    const readyEn = assessWorldReadiness(
+      {
+        inspection: insp,
+        record: baseRecord,
+        unorganizedParagraphs: 1,
+      },
+      "en",
+    );
+    const enText = readyEn.statusLines.join("\n");
+    expect(enText).toContain("what you play now does not include them yet");
+    expect(enText).toContain(
+      "answers will be written into the world once given",
+    );
+    expect(enText).not.toContain("previous version");
+    expect(enText).toContain("1 translated effect");
+  });
+
+  it("lists unmatched plugin table items as material-only, separates inactive effects from rule confirm commands, ignores missing-only inactive effects, and prefixes dash paths with ./", () => {
+    const plugV2 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: p",
+            "name: 任务",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    name: 任务",
+            "    fields:",
+            "      steps: [event]",
+            "      goal: text",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const idea = "开局在广场，任务是找到银钥匙。\n";
+    const worldFiles = new Map([
+      [
+        "package.yaml",
+        "kind: world\nid: sq\nname: 广场\nlanguage: zh-CN\nstart: yard\nsuggests: [p]\n",
+      ],
+      [
+        "items.yaml",
+        [
+          "items:",
+          "  - { type: place, id: yard, name: 广场 }",
+          "  - { type: p#quest, id: find-key, name: 找钥匙, steps: [找到银钥匙] }",
+        ].join("\n"),
+      ],
+    ]);
+    const inspUnmatched = inspectRuleLock(worldFiles, [plugV2]);
+    const recOldHash: CreateRecord = {
+      ideaHash: sha256Hex(idea),
+      paragraphHashes: [sha256Hex("开局在广场，任务是找到银钥匙。")],
+      plugins: { p: "0".repeat(64) },
+      world: { id: "sq", name: "广场", language: "zh-CN" },
+      start: { item: "yard", from: ["开局在广场，任务是找到银钥匙。"] },
+      suggests: ["p"],
+      items: [
+        {
+          from: ["开局在广场，任务是找到银钥匙。"],
+          item: { type: "place", id: "yard", name: "广场" },
+        },
+        {
+          from: ["开局在广场，任务是找到银钥匙。"],
+          item: {
+            type: "p#quest",
+            id: "find-key",
+            name: "找钥匙",
+            steps: ["找到银钥匙"],
+          },
+        },
+      ],
+      nextNumber: 1,
+      questions: [],
+      suggestions: [],
+      rejected: [],
+    };
+    const readyUnmatched = assessWorldReadiness(
+      { inspection: inspUnmatched, withPackages: [plugV2], record: recOldHash },
+      "zh",
+    );
+    expect(readyUnmatched.canOpen).toBe(true);
+    expect(readyUnmatched.allReady).toBe(false);
+    expect(readyUnmatched.needsOrganize).toBe(true);
+    const unmatchedText = readyUnmatched.statusLines.join("\n");
+    expect(unmatchedText).toContain("「找钥匙」");
+    expect(unmatchedText).toContain("只当资料");
+    expect(unmatchedText).not.toContain("现在可以玩了");
+
+    // Report #9: reward changed to text, record ALREADY synced with new plugin hash, ordinary rule still pending ->
+    // needsOrganize is FALSE, wording says rewrite/switch back, and next steps give confirm command!
+    const textRewardPlug = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: quests",
+            "name: 任务",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    fields:",
+            "      steps: [event]",
+            "      reward: text",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const syncedHash = computePluginHashes([textRewardPlug]);
+    const filesPendingAndInactive = new Map([
+      [
+        "package.yaml",
+        "kind: world\nid: sq\nname: 广场\nlanguage: zh-CN\nstart: yard\nsuggests: [quests]\n",
+      ],
+      [
+        "items.yaml",
+        [
+          "items:",
+          "  - { type: place, id: yard, name: 广场 }",
+          "  - { type: quests#quest, id: q1, name: 找钥匙, steps: [找到钥匙], reward: 给玩家铜币 }",
+          "  - { type: quests#quest, id: q2, name: 缺译任务, steps: [进屋], reward: 模糊的奖励 }",
+          "  - { type: rule, text: 玩家敲钟时，提醒主持人回应。 }",
+        ].join("\n"),
+      ],
+      [
+        "covel.lock.yaml",
+        [
+          "rules:",
+          "  - sentence: 玩家敲钟时，提醒主持人回应。",
+          "    confirmed: false",
+          "    items:",
+          "      - { type: trigger, id: bell, event: 玩家敲钟, do: [{ tell: 回应 }] }",
+          "effects:",
+          "  - item: q1",
+          "    field: reward",
+          "    sentence: 给玩家铜币",
+          "    confirmed: true",
+          "    effect: { repeat: once, do: [{ tell: ok }] }",
+          "  - item: q2",
+          "    field: reward",
+          "    sentence: 模糊的奖励",
+          "    missing: 没写给多少",
+        ].join("\n"),
+      ],
+    ]);
+    const inspSynced = inspectRuleLock(filesPendingAndInactive, [
+      textRewardPlug,
+    ]);
+    // Only q1 has an actual translation; q2 is missing-only and must NOT be counted as translated!
+    expect(inspSynced.inactiveEffects).toBe(1);
+
+    const syncedRecord: CreateRecord = {
+      ...recOldHash,
+      plugins: syncedHash,
+      suggests: ["quests"],
+    };
+    const listingSynced = formatCreateListing({
+      idea,
+      record: syncedRecord,
+      withPackages: [textRewardPlug],
+      ruleInspection: inspSynced,
+      commands: {
+        dir: "-my-world",
+        withDirs: ["-plug"],
+        modelSlot: "main",
+        configPath: "-offline.toml",
+      },
+    });
+    expect(listingSynced).toContain("1 条已译效果现在用不上");
+    expect(listingSynced).not.toContain("请重新整理");
+    // Pending ordinary rule gets its confirm command AND dash paths get `./` prefix!
+    expect(listingSynced).toContain(
+      "covel rules ./-my-world --with ./-plug --confirm all --config ./-offline.toml",
+    );
+    expect(listingSynced).toContain(
+      "covel play ./-my-world --with ./-plug --config ./-offline.toml",
+    );
+  });
+
+  it("detects secret name leaks across whitespace variants in both directions without substring false positives", () => {
+    const pkg1 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: world",
+            "id: w",
+            "name: 岛",
+            "language: zh-CN",
+            "start: dock",
+            "items:",
+            "  - { type: place, id: dock, name: 码头 }",
+            '  - { type: note, id: box, name: "Gold  Box", secret: true, text: 隐秘 }',
+            '  - { type: state, id: hint, name: 线索, value: "Gold Box" }',
+            '  - { type: state, id: ok1, name: 正常, value: "GoldBox Gold Boxes" }',
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const leaks1 = findSecretNameLeaks(pkg1);
+    expect(leaks1.map((l) => l.itemId)).toEqual(["hint"]);
+
+    const pkg2 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: world",
+            "id: w",
+            "name: 岛",
+            "language: zh-CN",
+            "start: dock",
+            "items:",
+            "  - { type: place, id: dock, name: 码头 }",
+            '  - { type: note, id: box, name: "Gold Box", secret: true, text: 隐秘 }',
+            '  - { type: state, id: hint, name: 线索, value: "Gold\\n\\t  Box" }',
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const leaks2 = findSecretNameLeaks(pkg2);
+    expect(leaks2.map((l) => l.itemId)).toEqual(["hint"]);
+  });
+
+  it("uses disk row names (id-disambiguated on duplicates), gives one combined advice sentence for unusable rows with or without rewards, and tags unsettled lines with paragraph numbers or keys (fix-9 #9, #10, #11)", () => {
+    const strictPlug = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: quests",
+            "name: 任务插件",
+            "items:",
+            "  - { type: type, id: quest, name: 任务, fields: { steps: [event], goal: text } }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+
+    // #9: disk package still has "灯火" while newer blocked record renamed `q` to "守夜" ->
+    //     listing names disk's "灯火", never "守夜"! Same when new record deleted `q`.
+    const diskFiles = new Map([
+      [
+        "package.yaml",
+        "kind: world\nid: isle\nname: 岛\nlanguage: zh-CN\nstart: dock\nsuggests: [quests]\n",
+      ],
+      [
+        "items.yaml",
+        [
+          "items:",
+          "  - { type: place, id: dock, name: 码头 }",
+          "  - { type: quests#quest, id: q, name: 灯火, steps: [点灯] }",
+        ].join("\n"),
+      ],
+    ]);
+    const inspDisk = inspectRuleLock(diskFiles, [strictPlug]);
+    const pNew = "守夜到天亮。";
+    const pStart = "还没想好从哪开局。";
+    const recRenamed: CreateRecord = {
+      ideaHash: sha256Hex(`${pNew}\n\n${pStart}`),
+      paragraphHashes: [sha256Hex(pNew), sha256Hex(pStart)],
+      plugins: computePluginHashes([strictPlug]),
+      world: { id: "isle", name: "岛", language: "zh-CN" },
+      suggests: ["quests"],
+      items: [
+        {
+          from: [pNew],
+          item: {
+            type: "quests#quest",
+            id: "q",
+            name: "守夜",
+            steps: ["等到天亮"],
+            goal: "守夜",
+          },
+        },
+      ],
+      nextNumber: 2,
+      questions: [
+        {
+          number: 1,
+          question: "从哪开局？",
+          why: "还没定。",
+          suggest: "在码头开局。",
+          blocking: true,
+        },
+      ],
+      suggestions: [],
+      rejected: [],
+    };
+    const listRenamed = formatCreateListing({
+      idea: `${pNew}\n\n${pStart}`,
+      record: recRenamed,
+      withPackages: [strictPlug],
+      ruleInspection: inspDisk,
+      commands: { dir: "./isle", withDirs: ["./quests"] },
+    });
+    const sec1Renamed = listRenamed.split("\n\n")[0]!;
+    expect(sec1Renamed).toContain("「灯火」");
+    expect(sec1Renamed).not.toContain("「守夜」");
+    // #10: even with NO reward, unusable row gets full fix advice in one sentence!
+    expect(sec1Renamed).toContain("和插件的表对不上");
+    expect(sec1Renamed).toContain("改写那句话");
+    expect(sec1Renamed).toContain("换回原来的插件");
+
+    // Deleted from new record -> still names disk's "灯火", not raw "q"!
+    const recDeleted: CreateRecord = { ...recRenamed, items: [] };
+    const listDeleted = formatCreateListing({
+      idea: `${pNew}\n\n${pStart}`,
+      record: recDeleted,
+      withPackages: [strictPlug],
+      ruleInspection: inspDisk,
+    });
+    expect(listDeleted.split("\n\n")[0]).toContain("「灯火」");
+    expect(listDeleted.split("\n\n")[0]).not.toContain("「q」");
+
+    // Duplicate disk names ("灯火" on q1 valid + q2 mismatched) -> disambiguates using disk `id` (`灯火（q2）`)!
+    const dupDiskFiles = new Map([
+      [
+        "package.yaml",
+        "kind: world\nid: isle\nname: 岛\nlanguage: zh-CN\nstart: dock\nsuggests: [quests]\n",
+      ],
+      [
+        "items.yaml",
+        [
+          "items:",
+          "  - { type: place, id: dock, name: 码头 }",
+          "  - { type: quests#quest, id: q1, name: 灯火, steps: [点灯], goal: 守塔 }",
+          "  - { type: quests#quest, id: q2, name: 灯火, steps: [再点灯] }",
+        ].join("\n"),
+      ],
+    ]);
+    const inspDup = inspectRuleLock(dupDiskFiles, [strictPlug]);
+    const readyDup = assessWorldReadiness(
+      { inspection: inspDup, withPackages: [strictPlug] },
+      "zh",
+    );
+    const dupText = readyDup.statusLines.join("\n");
+    expect(dupText).toContain("「灯火（q2）」");
+    expect(dupText).not.toContain("「灯火（q1）」");
+
+    // #11: same-name unsettled entries include paragraph numbers (or key when quoteless / same-paragraph duplicate).
+    const uIdea = "码头开局。\n\n堤边有灯。\n\n山上也有灯。";
+    const recUnsettled: CreateRecord = {
+      ideaHash: sha256Hex(uIdea),
+      paragraphHashes: [
+        sha256Hex("码头开局。"),
+        sha256Hex("堤边有灯。"),
+        sha256Hex("山上也有灯。"),
+      ],
+      unsettled: [
+        {
+          key: "!1",
+          type: "thing",
+          name: "灯",
+          reason: 'items[0]: requires a valid "id"',
+          from: ["堤边有灯。"],
+        },
+        {
+          key: "!2",
+          type: "thing",
+          name: "灯",
+          reason: 'items[0]: requires a valid "id"',
+          from: ["山上也有灯。"],
+        },
+        {
+          key: "!3",
+          type: "thing",
+          name: "灯",
+          reason: "bad shape",
+          from: [],
+        },
+      ],
+      nextUnsettled: 4,
+      plugins: {},
+      world: { id: "isle", name: "岛", language: "zh-CN" },
+      start: { item: "dock", from: ["码头开局。"] },
+      suggests: [],
+      items: [
+        {
+          from: ["码头开局。"],
+          item: { type: "place", id: "dock", name: "码头" },
+        },
+      ],
+      nextNumber: 1,
+      questions: [],
+      suggestions: [],
+      rejected: [],
+    };
+    const uList = formatCreateListing({
+      idea: uIdea,
+      record: recUnsettled,
+      ruleInspection: inspectRuleLock(derivePackageFiles(recUnsettled).files),
+    });
+    const uSec1 = uList.split("\n\n")[0]!;
+    expect(uSec1).toContain("没有收下「灯」（第 2 段）：");
+    expect(uSec1).toContain("没有收下「灯」（第 3 段）：");
+    expect(uSec1).toContain("没有收下「灯」（!3）：");
   });
 });

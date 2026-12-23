@@ -4,6 +4,8 @@
  * and effect translations share the exact same wording and numbering as
  * `covel rules`.
  */
+import { checkWorldPlayability, findType } from "../items/index.js";
+import { parseRef } from "../refs.js";
 import {
   flatText,
   formatRuleListing,
@@ -11,51 +13,649 @@ import {
   type PlainLanguage,
   type RuleLockInspection,
 } from "../rules/index.js";
-import { PLAYER, type Json } from "../types.js";
+import {
+  PLAYER,
+  type Json,
+  type LoadedPackage,
+  type OtherItem,
+  type Problem,
+  type TypeItem,
+} from "../types.js";
 import { isRecord } from "../values.js";
 import { countUnorganizedParagraphs, say } from "./choices.js";
+import { computePluginHashes, samePluginHashes } from "./record.js";
 import { splitIdea } from "./split.js";
-import type { CreateRecord, DroppedItem, RecordedItem } from "./types.js";
+import type { CreateRecord, RecordedItem } from "./types.js";
+
+export interface CommandFormatOptions {
+  readonly dir: string;
+  readonly withDirs?: readonly string[];
+  readonly modelSlot?: string;
+  readonly configPath?: string;
+}
 
 export interface CreateListingOptions {
   readonly idea: string;
   readonly record: CreateRecord;
   readonly ruleInspection?: RuleLockInspection;
-  /** Broken items or invalid draft entries skipped after 3 done retries. */
-  readonly dropped?: readonly DroppedItem[];
+  /** Active `--with` packages loaded alongside the world. */
+  readonly withPackages?: readonly LoadedPackage[];
+  /** Active plugin type definitions for rendering table names and event/effect field meanings. */
+  readonly pluginTypes?: readonly TypeItem[];
   /** True when the generated package changed in this run (shows save warning). */
   readonly packageChanged?: boolean;
   /** True when `idea.md` has been edited since `record.ideaHash`. */
   readonly ideaModified?: boolean;
-  readonly commands?: {
-    readonly dir: string;
-    readonly withDirs?: readonly string[];
-    readonly modelSlot?: string;
+  readonly commands?: CommandFormatOptions;
+}
+
+export interface WorldReadinessInput {
+  readonly inspection?: RuleLockInspection;
+  /** Active `--with` packages loaded alongside the target. */
+  readonly withPackages?: readonly LoadedPackage[];
+  readonly record?: CreateRecord;
+  /** Optional paragraph text -> 1-based number map for tagging unsettled lines. */
+  readonly paraNumByText?: ReadonlyMap<string, number>;
+  readonly ideaModified?: boolean;
+  readonly unorganizedParagraphs?: number;
+  /** True when a plugin package has cross-package modifications requiring player consent. */
+  readonly pluginNeedsConsent?: boolean;
+}
+
+export interface WorldReadinessSummary {
+  readonly isPlugin: boolean;
+  readonly canOpen: boolean;
+  readonly allReady: boolean;
+  readonly statusLines: readonly string[];
+  readonly nPend: number;
+  readonly nUntr: number;
+  readonly nMiss: number;
+  readonly hasBlocking: boolean;
+  readonly needsOrganize: boolean;
+  readonly hasRecord: boolean;
+  readonly hasErrors: boolean;
+}
+
+/** POSIX-literal single-quoting; path arguments starting with `-` get `./` prefixed. */
+export function quoteShellArg(arg: string, asPath = true): string {
+  const value = asPath && arg.startsWith("-") ? `./${arg}` : arg;
+  if (/^[\w./:@%+=,-]+$/.test(value)) return value;
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+/** Shared `<模型>` explanation line placed on its own line after any command using `<模型>`. */
+export function modelSlotNote(lang: PlainLanguage): string {
+  return say(
+    lang,
+    "其中 <模型> 填你在 llm.toml 里起的名字。",
+    "Replace <model> with a slot name from your llm.toml.",
+  );
+}
+
+function havePluginsChanged(
+  record: CreateRecord | undefined,
+  withPackages: readonly LoadedPackage[] | undefined,
+): boolean {
+  if (record === undefined || withPackages === undefined) return false;
+  const activePlugins = withPackages.filter((p) => p.info?.kind === "plugin");
+  return !samePluginHashes(record.plugins, computePluginHashes(activePlugins));
+}
+
+function diagnoseInactiveTablesAndEffects(opts: {
+  readonly inspection: RuleLockInspection;
+  readonly record?: CreateRecord;
+  readonly lang: PlainLanguage;
+}): string[] {
+  const { inspection, record, lang } = opts;
+  const t = (zh: string, en: string) => say(lang, zh, en);
+  const worldId = inspection.package.info?.id;
+  const reasons: string[] = [];
+
+  if (inspection.package.info?.kind === "world") {
+    const activeTypes = [...inspection.library.items.values()].filter(
+      (i): i is TypeItem => i.type === "type",
+    );
+    const unusable: OtherItem[] = [];
+    const byName = new Map<string, number>();
+    for (const i of inspection.library.items.values()) {
+      if (i.package !== worldId || i.type !== "other") continue;
+      const n = flatText(i.name);
+      byName.set(n, (byName.get(n) ?? 0) + 1);
+      if (i.definedBy !== undefined) continue;
+      const inActive = findType(activeTypes, i.typeName, worldId ?? "");
+      if (
+        parseRef(i.typeName)?.package ||
+        record !== undefined ||
+        inActive.ok ||
+        inActive.kind === "ambiguous"
+      ) {
+        unusable.push(i);
+      }
+    }
+    if (unusable.length > 0) {
+      const names = unusable
+        .map((i) => {
+          const n = flatText(i.name);
+          const label =
+            (byName.get(n) ?? 0) > 1
+              ? t(`${n}（${i.id}）`, `${n} (${i.id})`)
+              : n;
+          return t(`「${label}」`, `"${label}"`);
+        })
+        .join(t("、", ", "));
+      const pl = unusable.length > 1;
+      reasons.push(
+        t(
+          `${names}的插件没加载或和插件的表对不上，玩的时候只当资料，不会推进也不给奖励；可以加上对应插件、改写那句话，或者换回原来的插件。`,
+          `${names} ${pl ? "have" : "has"} an unloaded plugin or ${pl ? "do" : "does"} not match the plugin table; during play ${pl ? "they are" : "it is"} only read as material (no progress or rewards) — load the matching plugin, rewrite that sentence, or switch back to the previous plugin.`,
+        ),
+      );
+    }
+  }
+
+  const nInactive = inspection.inactiveEffects;
+  if (nInactive > 0) {
+    const missing = inspection.missingSuggests;
+    const pl = nInactive > 1;
+    const hint =
+      missing.length > 0
+        ? t(
+            `（可能要用 --with 加上：${missing.join("、")}）`,
+            ` (you may need --with: ${missing.join(", ")})`,
+          )
+        : "";
+    reasons.push(
+      t(
+        `还有 ${nInactive} 条已译效果现在用不上，玩的时候不会生效${hint}。`,
+        `${nInactive} translated ${pl ? "effects are" : "effect is"} currently inactive and will not take effect during play${hint}.`,
+      ),
+    );
+  }
+
+  return reasons;
+}
+
+/** Shared note block for `covel rules` list/translate/no-op confirm using the same table/effect checks as `covel create`. */
+export function formatRulesInactiveNotes(opts: {
+  readonly inspection: RuleLockInspection;
+  readonly record?: CreateRecord;
+  readonly lang: PlainLanguage;
+}): string | undefined {
+  const reasons = diagnoseInactiveTablesAndEffects(opts);
+  if (reasons.length === 0) return undefined;
+  const prefix = say(opts.lang, "提示：", "Note: ");
+  return reasons.map((r) => `${prefix}${r}`).join("\n");
+}
+
+/**
+ * Shared readiness assessment used by `covel create` (sections 1 & 6 and
+ * interactive confirm) and `covel rules --confirm`. Playability uses the exact
+ * same `checkWorldPlayability` rule as `covel play`.
+ */
+export function assessWorldReadiness(
+  input: WorldReadinessInput,
+  lang: PlainLanguage,
+): WorldReadinessSummary {
+  const t = (zh: string, en: string) => say(lang, zh, en);
+  const { inspection, record } = input;
+  const unorganized = input.unorganizedParagraphs ?? 0;
+  const ideaModified = input.ideaModified === true;
+  const hasRecord = record !== undefined;
+  const unsettled = record?.unsettled ?? [];
+  const blocking = record
+    ? record.questions.filter((q) => q.blocking === true)
+    : [];
+  const hasBlocking = blocking.length > 0;
+  const countOf = (st: string) =>
+    inspection ? inspection.sentences.filter((s) => s.status === st).length : 0;
+  const nPend = countOf("pending");
+  const nUntr = countOf("untranslated");
+  const nMiss = countOf("missing");
+  const isPlugin = inspection?.package.info?.kind === "plugin";
+  const pluginsChanged = havePluginsChanged(record, input.withPackages);
+
+  const formatErr = (p: Problem): string => {
+    const target = [p.item, p.field].filter(Boolean).join(".");
+    return target ? `${target}: ${flatText(p.message)}` : flatText(p.message);
+  };
+
+  const tableReasons = inspection
+    ? diagnoseInactiveTablesAndEffects({ inspection, record, lang })
+    : [];
+
+  const inactiveRuleReasons = (): string[] => {
+    const reasons: string[] = [];
+    if (nPend > 0) {
+      reasons.push(
+        t(
+          `还有 ${nPend} 条没确认，玩的时候不会生效。`,
+          `${nPend} rule(s)/effect(s) are not confirmed yet and will not take effect during play.`,
+        ),
+      );
+    }
+    if (nUntr > 0) {
+      reasons.push(
+        t(
+          `还有 ${nUntr} 条没翻译，玩的时候不会生效。`,
+          `${nUntr} rule(s)/effect(s) are not translated yet and will not take effect during play.`,
+        ),
+      );
+    }
+    if (nMiss > 0) {
+      reasons.push(
+        t(
+          `还有 ${nMiss} 条没看懂，玩的时候不会生效，请把原句写明白后再${hasRecord ? "整理" : "翻译"}。`,
+          `${nMiss} rule(s)/effect(s) could not be understood and will not take effect during play; clarify them and ${hasRecord ? "re-organize" : "re-translate"}.`,
+        ),
+      );
+    }
+    reasons.push(...tableReasons);
+    return reasons;
+  };
+
+  if (isPlugin && inspection) {
+    const pkgId = inspection.package.info!.id;
+    const ownSet = new Set(inspection.package.problems);
+    const errors = [
+      ...inspection.package.problems.filter((p) => p.level === "error"),
+      ...inspection.library.problems.filter(
+        (p) => p.level === "error" && !ownSet.has(p) && p.package === pkgId,
+      ),
+    ];
+    const inactive = inactiveRuleReasons();
+    const statusLines: string[] = [];
+    const allReady = errors.length === 0 && inactive.length === 0;
+    if (errors.length > 0) {
+      statusLines.push(t("还不能使用：", "Not ready to use yet:"));
+      for (const e of errors) statusLines.push(`  - ${formatErr(e)}`);
+      if (inactive.length > 0) {
+        statusLines.push(t("另外还有没生效的内容：", "Also not active yet:"));
+        for (const r of inactive) statusLines.push(`  - ${r}`);
+      }
+    } else if (inactive.length > 0) {
+      statusLines.push(
+        t("还有没生效的内容：", "Some rules are not active yet:"),
+      );
+      for (const r of inactive) statusLines.push(`  - ${r}`);
+    } else {
+      statusLines.push(
+        input.pluginNeedsConsent
+          ? t(
+              "这个插件的规则都确认了；会改世界的那几条，开局时还要问玩家同不同意。",
+              "All rules in this plugin are confirmed; rules that modify the world still ask the player for consent when starting a game.",
+            )
+          : t(
+              "这个插件的规则都确认了。",
+              "All rules in this plugin are confirmed.",
+            ),
+      );
+    }
+    return {
+      isPlugin: true,
+      canOpen: false,
+      allReady,
+      statusLines,
+      nPend,
+      nUntr,
+      nMiss,
+      hasBlocking: false,
+      needsOrganize: false,
+      hasRecord: false,
+      hasErrors: errors.length > 0,
+    };
+  }
+
+  let canOpen = false;
+  let hasErrors = false;
+  const cantOpenReasons: string[] = [];
+  if (inspection) {
+    const playability = checkWorldPlayability(
+      inspection.package,
+      inspection.library,
+    );
+    canOpen = playability.playable;
+    hasErrors = playability.worldErrors.length > 0 || playability.missingStart;
+    if (!canOpen) {
+      for (const e of playability.worldErrors) {
+        cantOpenReasons.push(formatErr(e));
+      }
+      if (
+        playability.missingStart &&
+        !playability.worldErrors.some((e) => e.field === "start")
+      ) {
+        cantOpenReasons.push(
+          t("没有合格的开局起点。", "No valid starting item."),
+        );
+      }
+    }
+  } else {
+    if (blocking.length > 0) {
+      for (const q of blocking) {
+        cantOpenReasons.push(
+          t(
+            `还有必须回答的问题 #${q.number}：${flatText(q.question)}`,
+            `Required question #${q.number}: ${flatText(q.question)}`,
+          ),
+        );
+      }
+    } else if (record && !record.start) {
+      cantOpenReasons.push(
+        t("还没有确定开局起点。", "Starting point is not set yet."),
+      );
+    } else {
+      cantOpenReasons.push(
+        t(
+          "这个世界还没生成好，需要先整理。",
+          "The world has not been generated yet; organize first.",
+        ),
+      );
+    }
+  }
+
+  const inactiveReasons = inactiveRuleReasons();
+  if (unorganized > 0) {
+    inactiveReasons.push(
+      t(
+        `idea.md 有 ${unorganized} 段还没整理进去${canOpen ? "；现在玩的内容里还没有这些" : ""}。`,
+        `idea.md has ${unorganized} paragraph(s) not organized yet${canOpen ? "; what you play now does not include them yet" : ""}.`,
+      ),
+    );
+  } else if (ideaModified) {
+    inactiveReasons.push(
+      t(
+        `idea.md 改过，还没整理进去${canOpen ? "；现在玩的内容里还没有这些" : ""}。`,
+        `idea.md was edited and has not been organized yet${canOpen ? "; what you play now does not include them yet" : ""}.`,
+      ),
+    );
+  }
+  if (canOpen && blocking.length > 0) {
+    const detail = blocking
+      .map((q) => `#${q.number}：${flatText(q.question)}`)
+      .join(t("；", "; "));
+    inactiveReasons.push(
+      t(
+        `还有 ${blocking.length} 个必须回答的问题（${detail}）；答了才会写进世界。`,
+        `${blocking.length} required question(s) still need an answer (${detail}); answers will be written into the world once given.`,
+      ),
+    );
+  }
+  const unsettledEntries = unsettled.map((u) => {
+    const label = u.name ? flatText(u.name) : u.key;
+    const nums = input.paraNumByText
+      ? [
+          ...new Set(
+            u.from
+              .map((q) => input.paraNumByText!.get(q))
+              .filter((n): n is number => n !== undefined),
+          ),
+        ].sort((a, b) => a - b)
+      : [];
+    return { u, label, nums, sig: `${label}\0${nums.join(",")}` };
+  });
+  for (const { u, label, nums, sig } of unsettledEntries) {
+    const dup = unsettledEntries.filter((x) => x.sig === sig).length > 1;
+    const base =
+      nums.length > 0
+        ? t(
+            `第 ${nums.join("、")} 段`,
+            `${nums.length === 1 ? "paragraph" : "paragraphs"} ${nums.join(", ")}`,
+          )
+        : "";
+    const loc = base
+      ? dup
+        ? t(`（${base}，${u.key}）`, ` (${base}, ${u.key})`)
+        : t(`（${base}）`, ` (${base})`)
+      : u.name
+        ? t(`（${u.key}）`, ` (${u.key})`)
+        : "";
+    inactiveReasons.push(
+      t(
+        `没有收下「${label}」${loc}：${flatText(u.reason)}`,
+        `Not accepted "${label}"${loc}: ${flatText(u.reason)}`,
+      ),
+    );
+  }
+
+  const allReady = canOpen && inactiveReasons.length === 0;
+  const statusLines: string[] = [];
+  if (allReady) {
+    statusLines.push(t("现在可以玩了。", "Ready to play now."));
+  } else if (canOpen) {
+    statusLines.push(
+      t(
+        "可以开局，但还有没生效的内容：",
+        "You can start playing, though some parts are not active yet:",
+      ),
+      ...inactiveReasons.map((r) => `  - ${r}`),
+    );
+  } else {
+    statusLines.push(
+      t("还不能开局：", "Cannot start playing yet:"),
+      ...cantOpenReasons.map((r) => `  - ${r}`),
+    );
+    if (inactiveReasons.length > 0) {
+      statusLines.push(
+        t("另外还有没生效的内容：", "Also not active yet:"),
+        ...inactiveReasons.map((r) => `  - ${r}`),
+      );
+    }
+  }
+
+  const needsOrganize =
+    hasRecord &&
+    (ideaModified ||
+      unorganized > 0 ||
+      unsettled.length > 0 ||
+      pluginsChanged ||
+      (!hasBlocking && record.start !== undefined && !inspection));
+
+  return {
+    isPlugin: false,
+    canOpen,
+    allReady,
+    statusLines,
+    nPend,
+    nUntr,
+    nMiss,
+    hasBlocking,
+    needsOrganize,
+    hasRecord,
+    hasErrors,
   };
 }
 
-/** POSIX-literal quoting so `$`, backticks, or spaces never expand in shells. */
-function quoteShellArg(arg: string): string {
-  if (/^[\w./:@%+=,-]+$/.test(arg)) return arg;
-  return `'${arg.replace(/'/g, "'\\''")}'`;
+/**
+ * Formats the primary next command (plus `covel play` whenever the world can open,
+ * and `<模型>` note on its own line when needed). Shared by section 6 of `covel create`
+ * and post-confirm output of `covel create` / `covel rules`.
+ */
+export function formatNextStepLines(opts: {
+  readonly readiness: WorldReadinessSummary;
+  readonly record?: CreateRecord;
+  readonly commands?: CommandFormatOptions;
+  readonly lang: PlainLanguage;
+  readonly includeChoiceDetails?: boolean;
+  readonly packageChanged?: boolean;
+}): string[] {
+  const { readiness, record, commands, lang } = opts;
+  const t = (zh: string, en: string) => say(lang, zh, en);
+  const lines: string[] = [];
+  const dir = quoteShellArg(commands?.dir ?? "<dir>");
+  const withFlags = (commands?.withDirs ?? [])
+    .map((d) => ` --with ${quoteShellArg(d)}`)
+    .join("");
+  const configFlag = commands?.configPath
+    ? ` --config ${quoteShellArg(commands.configPath)}`
+    : "";
+  const unknownModel = commands?.modelSlot === undefined;
+  const modelFlag = ` --model ${unknownModel ? t("<模型>", "<model>") : quoteShellArg(commands!.modelSlot!, false)}`;
+  const createCmd = `covel create ${dir}${withFlags}${modelFlag}${configFlag}`;
+  const rulesModelCmd = `covel rules ${dir}${withFlags}${modelFlag}${configFlag}`;
+  const rulesConfirmCmd = `covel rules ${dir}${withFlags} --confirm all${configFlag}`;
+  const playCmd = `covel play ${dir}${withFlags}${configFlag}`;
+  const checkCmd = `covel check ${dir}${withFlags}`;
+  let usedModelFlag = false;
+  let emittedPlay = false;
+
+  const pushChoiceLines = () => {
+    usedModelFlag = true;
+    lines.push(
+      opts.includeChoiceDetails
+        ? t(
+            `处理问题或补充并继续整理：${createCmd}`,
+            `Handle questions/suggestions and re-organize: ${createCmd}`,
+          )
+        : t(`下一步：${createCmd}`, `Next: ${createCmd}`),
+    );
+    lines.push(
+      t(
+        '直接运行会在终端逐条问；也可以在后面加参数：--answer "编号=回答"、--keep 编号、--drop 编号、--defaults（问题都按建议）。',
+        'Run as-is to answer interactively in the terminal, or append: --answer "<n>=<answer>", --keep <n>, --drop <n>, --defaults (use suggested answers).',
+      ),
+    );
+  };
+
+  if (readiness.isPlugin) {
+    if (readiness.hasErrors) {
+      lines.push(
+        t(
+          `下一步：先修好上面的问题，再运行 ${checkCmd}`,
+          `Next: fix the error(s) above, then run ${checkCmd}`,
+        ),
+      );
+    } else if (readiness.nPend > 0) {
+      lines.push(t(`下一步：${rulesConfirmCmd}`, `Next: ${rulesConfirmCmd}`));
+    } else if (readiness.nUntr > 0 || readiness.nMiss > 0) {
+      usedModelFlag = true;
+      lines.push(t(`下一步：${rulesModelCmd}`, `Next: ${rulesModelCmd}`));
+    } else {
+      lines.push(
+        t(
+          `下一步：在玩世界时加上 --with ${dir}`,
+          `Next: pass --with ${dir} when playing a world`,
+        ),
+      );
+    }
+  } else if (readiness.needsOrganize) {
+    usedModelFlag = true;
+    lines.push(
+      opts.includeChoiceDetails
+        ? t(`继续整理：${createCmd}`, `Organize now: ${createCmd}`)
+        : t(`下一步：${createCmd}`, `Next: ${createCmd}`),
+    );
+  } else if (readiness.hasBlocking && record) {
+    pushChoiceLines();
+  } else if (!readiness.canOpen) {
+    if (readiness.hasRecord) {
+      usedModelFlag = true;
+      lines.push(
+        opts.includeChoiceDetails
+          ? t(`继续整理：${createCmd}`, `Organize now: ${createCmd}`)
+          : t(`下一步：${createCmd}`, `Next: ${createCmd}`),
+      );
+    } else {
+      lines.push(
+        t(
+          `下一步：先修好上面的问题，再运行 ${checkCmd}`,
+          `Next: fix the error(s) above, then run ${checkCmd}`,
+        ),
+      );
+    }
+  } else if (opts.includeChoiceDetails) {
+    const hasChoices = Boolean(
+      record && (record.questions.length > 0 || record.suggestions.length > 0),
+    );
+    if (hasChoices) pushChoiceLines();
+    if (readiness.nPend > 0) {
+      lines.push(
+        t(
+          `确认规则与效果：${rulesConfirmCmd}`,
+          `Confirm rules and effects: ${rulesConfirmCmd}`,
+        ),
+      );
+      lines.push(
+        t(
+          "如果某条译得不对，请把 idea.md 里那句话写得更明白（写出名字，不用“他”），再整理一次。",
+          'If a translation looks wrong, clarify that sentence in idea.md (use exact names instead of pronouns like "he/she") and re-organize.',
+        ),
+      );
+    } else if (readiness.nUntr > 0) {
+      usedModelFlag = true;
+      lines.push(
+        t(
+          `翻译规则与效果：${rulesModelCmd}`,
+          `Translate rules and effects: ${rulesModelCmd}`,
+        ),
+      );
+    }
+    if (readiness.nMiss > 0) {
+      usedModelFlag = true;
+      const fixCmd = readiness.hasRecord ? createCmd : rulesModelCmd;
+      lines.push(
+        t(
+          `有句子没看懂，请改写 idea.md 中对应的句子后再整理：${fixCmd}`,
+          `Some sentences could not be understood; clarify them in idea.md and re-organize: ${fixCmd}`,
+        ),
+      );
+    } else if (!hasChoices && readiness.nPend === 0 && readiness.nUntr === 0) {
+      emittedPlay = true;
+      lines.push(t(`开始试玩：${playCmd}`, `Play now: ${playCmd}`));
+    }
+  } else if (readiness.nPend > 0) {
+    lines.push(t(`下一步：${rulesConfirmCmd}`, `Next: ${rulesConfirmCmd}`));
+  } else if (readiness.nUntr > 0) {
+    usedModelFlag = true;
+    lines.push(t(`下一步：${rulesModelCmd}`, `Next: ${rulesModelCmd}`));
+  } else if (readiness.nMiss > 0) {
+    usedModelFlag = true;
+    const fixCmd = readiness.hasRecord ? createCmd : rulesModelCmd;
+    lines.push(t(`下一步：${fixCmd}`, `Next: ${fixCmd}`));
+  } else {
+    emittedPlay = true;
+    lines.push(t(`下一步：${playCmd}`, `Next: ${playCmd}`));
+  }
+
+  if (unknownModel && usedModelFlag) {
+    lines.push(modelSlotNote(lang));
+  }
+
+  if (readiness.canOpen && !emittedPlay) {
+    lines.push(t(`也可以先试玩：${playCmd}`, `Or play now: ${playCmd}`));
+  }
+
+  if (opts.packageChanged) {
+    lines.push(
+      t(
+        "提示：这个世界改过了。以前没玩完的存档还想接着玩，就先把旧目录复制一份；新的要从头开一局。",
+        "Note: This world changed. To finish an older save, copy the old folder first; start a new game for the updated world.",
+      ),
+    );
+  }
+
+  return lines;
 }
 
 /** Renders the complete 6-part author checklist in the author's language. */
 export function formatCreateListing(options: CreateListingOptions): string {
-  const { idea, record, ruleInspection, dropped = [] } = options;
+  const { idea, record, ruleInspection } = options;
   const lang = pickPlainLanguage(record.world.language, idea);
   const t = (zh: string, en: string) => say(lang, zh, en);
   const paragraphs = splitIdea(idea);
-  const unorganized = countUnorganizedParagraphs(idea, record);
+  const unorganized = countUnorganizedParagraphs(paragraphs, record);
 
   const paraNumByText = new Map<string, number>();
   for (const p of paragraphs) {
     if (!paraNumByText.has(p.text)) paraNumByText.set(p.text, p.index);
   }
   const labeler = createItemLabeler(record.items, paraNumByText, lang);
+  const shownQuotes = new Set<string>();
   const formatQuote = (from: readonly string[]): string => {
     const parts = from.map((q) => {
       const n = paraNumByText.get(q);
+      if (n !== undefined && shownQuotes.has(q)) {
+        return t(`[${n}]（见上）`, `[${n}] (see above)`);
+      }
+      shownQuotes.add(q);
       return n !== undefined ? `[${n}] ${flatText(q)}` : flatText(q);
     });
     return t(`原话：${parts.join("；")}`, `Source: ${parts.join("; ")}`);
@@ -69,6 +669,26 @@ export function formatCreateListing(options: CreateListingOptions): string {
     (p) => !p.heading && !usedQuotes.has(p.text),
   );
 
+  const pluginTypes: readonly TypeItem[] = options.pluginTypes
+    ? options.pluginTypes
+    : ruleInspection
+      ? [...ruleInspection.library.items.values()].filter(
+          (i): i is TypeItem => i.type === "type",
+        )
+      : [];
+
+  const readiness = assessWorldReadiness(
+    {
+      inspection: ruleInspection,
+      withPackages: options.withPackages,
+      record,
+      paraNumByText,
+      ideaModified: options.ideaModified === true,
+      unorganizedParagraphs: unorganized,
+    },
+    lang,
+  );
+
   const section = (zh: string, en: string, body: readonly string[]) =>
     [t(zh, en), ...body].join("\n");
 
@@ -76,19 +696,12 @@ export function formatCreateListing(options: CreateListingOptions): string {
     section(
       "1. 还差什么才能玩",
       "1. What is still needed to play",
-      buildMissingSection(
-        record,
-        ruleInspection,
-        dropped,
-        unorganized,
-        options.ideaModified === true,
-        lang,
-      ),
+      readiness.statusLines.map((line) => `  ${line}`),
     ),
     section(
       `2. 世界内容（${flatText(record.world.name)}）`,
       `2. World contents (${flatText(record.world.name)})`,
-      buildWorldSection(record, labeler, formatQuote, lang),
+      buildWorldSection(record, labeler, formatQuote, pluginTypes, lang),
     ),
     section(
       "3. 没用到的段落",
@@ -110,15 +723,14 @@ export function formatCreateListing(options: CreateListingOptions): string {
     section(
       "6. 下一步",
       "6. Next steps",
-      buildNextSteps(
+      formatNextStepLines({
+        readiness,
         record,
-        ruleInspection,
-        options.commands,
-        options.packageChanged === true,
-        options.ideaModified === true,
-        unorganized,
+        commands: options.commands,
         lang,
-      ),
+        includeChoiceDetails: true,
+        packageChanged: options.packageChanged === true,
+      }).map((line) => `  ${line}`),
     ),
   ].join("\n\n");
 }
@@ -236,116 +848,20 @@ function groupBy<T>(
   return map;
 }
 
-function buildMissingSection(
-  record: CreateRecord,
-  inspection: RuleLockInspection | undefined,
-  dropped: readonly DroppedItem[],
-  unorganized: number,
-  ideaModified: boolean,
-  lang: PlainLanguage,
-): string[] {
-  const t = (zh: string, en: string) => say(lang, zh, en);
-  const lines: string[] = [];
-  if (unorganized > 0) {
-    lines.push(
-      t(
-        `  - 有 ${unorganized} 段还没整理进去。`,
-        `  - ${unorganized} paragraph(s) have not been organized yet.`,
-      ),
-    );
-  }
-  if (ideaModified) {
-    lines.push(
-      t(
-        "  - idea.md 在上次整理之后被修改过，需要重新整理。",
-        "  - idea.md was edited since the last organize and needs to be re-organized.",
-      ),
-    );
-  }
-  const blocking = record.questions.filter((q) => q.blocking === true);
-  if (blocking.length > 0) {
-    for (const q of blocking) {
-      lines.push(
-        t(
-          `  - 必答问题 #${q.number}：${flatText(q.question)}`,
-          `  - Required question #${q.number}: ${flatText(q.question)}`,
-        ),
-      );
-    }
-  } else if (!record.start) {
-    lines.push(
-      t("  - 还没有确定开局起点。", "  - Starting point is not set yet."),
-    );
-  }
-  for (const d of dropped) {
-    const label = d.name ? flatText(d.name) : d.id;
-    lines.push(
-      t(
-        `  - 没有收下「${label}」：${flatText(d.reason)}`,
-        `  - Not accepted "${label}": ${flatText(d.reason)}`,
-      ),
-    );
-  }
-  if (blocking.length === 0 && record.start) {
-    if (!inspection) {
-      lines.push(
-        t(
-          "  - 世界包尚未生成，需要重新整理后才能玩。",
-          "  - World package has not been generated yet; re-organize first to play.",
-        ),
-      );
-    } else {
-      const countOf = (st: string) =>
-        inspection.sentences.filter((s) => s.status === st).length;
-      const nUntr = countOf("untranslated");
-      const nPend = countOf("pending");
-      const nMiss = countOf("missing");
-      if (nUntr > 0)
-        lines.push(
-          t(
-            `  - 还有 ${nUntr} 条规则或效果尚未翻译。`,
-            `  - ${nUntr} rule(s)/effect(s) are not translated yet.`,
-          ),
-        );
-      if (nPend > 0)
-        lines.push(
-          t(
-            `  - 还有 ${nPend} 条规则或效果待确认。`,
-            `  - ${nPend} rule(s)/effect(s) are waiting for confirmation.`,
-          ),
-        );
-      if (nMiss > 0)
-        lines.push(
-          t(
-            `  - 有 ${nMiss} 句规则或效果没看懂，需要把文档写明白再整理。`,
-            `  - ${nMiss} rule(s)/effect(s) could not be understood; clarify them in idea.md and re-organize.`,
-          ),
-        );
-    }
-  }
-  if (lines.length === 0) {
-    lines.push(
-      t(
-        "  - 已具备游玩条件，没有必须补充的内容。",
-        "  - Ready to play; nothing required is missing.",
-      ),
-    );
-  }
-  return lines;
-}
-
 function buildWorldSection(
   record: CreateRecord,
   labeler: ItemLabeler,
   formatQuote: (from: readonly string[]) => string,
+  pluginTypes: readonly TypeItem[],
   lang: PlainLanguage,
 ): string[] {
   const t = (zh: string, en: string) => say(lang, zh, en);
+  const startQuote = record.start ? formatQuote(record.start.from) : "";
   const lines: string[] = [
     record.start
       ? t(
-          `  起点：${labeler.labelById(record.start.item)}（${formatQuote(record.start.from)}）`,
-          `  Start: ${labeler.labelById(record.start.item)} (${formatQuote(record.start.from)})`,
+          `  起点：${labeler.labelById(record.start.item)}（${startQuote}）`,
+          `  Start: ${labeler.labelById(record.start.item)} (${startQuote})`,
         )
       : t("  起点：未定", "  Start: not set yet"),
   ];
@@ -383,6 +899,21 @@ function buildWorldSection(
   const prose = (e: RecordedItem, tag = "") =>
     `${labeler.labelItem(e)}${tag}${descOf(e)}`;
 
+  const resolvePluginType = (rawType: string): TypeItem | undefined => {
+    const found = findType(pluginTypes, rawType, record.world.id);
+    return found.ok ? found.type : undefined;
+  };
+  const playableCount = record.items.filter(
+    (e) =>
+      e.item.type === "character" &&
+      e.item.playable === true &&
+      e.item.secret !== true,
+  ).length;
+  const playableTag =
+    playableCount === 1
+      ? t("主角", "main character")
+      : t("可选主角", "playable character");
+
   pushGroup("地点：", "Places:", bucket("place"), (e) => prose(e));
   pushGroup("人物：", "Characters:", bucket("character"), (e) => {
     const tags: string[] = [];
@@ -390,7 +921,7 @@ function buildWorldSection(
       const atName = labeler.labelById(e.item.at.trim());
       tags.push(t(`在 ${atName}`, `at ${atName}`));
     }
-    if (e.item.playable === true) tags.push(t("可选主角", "playable"));
+    if (e.item.playable === true) tags.push(playableTag);
     return prose(e, tags.length > 0 ? ` [${tags.join(t("，", ", "))}]` : "");
   });
   pushGroup("资料：", "Notes:", bucket("note"), (e) => prose(e));
@@ -401,10 +932,10 @@ function buildWorldSection(
     formatThingSummary(e, labeler, lang),
   );
   pushGroup("玩家要做什么：", "Player goals & tables:", bucket("goal"), (e) =>
-    formatTableItemSummary(e, labeler, lang),
+    formatTableItemSummary(e, labeler, resolvePluginType, lang, true),
   );
   pushGroup("秘密：", "Secrets:", bucket("secret"), (e) =>
-    formatSecretSummary(e, labeler, lang),
+    formatSecretSummary(e, labeler, resolvePluginType, lang),
   );
   pushGroup("规则句子：", "Rules:", bucket("rule"), (e) =>
     typeof e.item.text === "string" ? flatText(e.item.text) : "",
@@ -423,8 +954,8 @@ function formatStateSummary(
   if (it.value !== undefined && it.value !== null) {
     parts.push(
       t(
-        `初始 ${plainVal(it.value, lang)}`,
-        `starts at ${plainVal(it.value, lang)}`,
+        `开局：${plainVal(it.value, lang)}`,
+        `starts: ${plainVal(it.value, lang)}`,
       ),
     );
   }
@@ -437,7 +968,8 @@ function formatStateSummary(
     parts.push(t(`可选 ${opts}`, `options: ${opts}`));
   }
   if (it.each === "character") parts.push(t("每人各一份", "per character"));
-  if (it.by === "owner") parts.push(t("锁住", "locked"));
+  if (it.by === "owner")
+    parts.push(t("只有规则能改", "only rules can change it"));
   if (typeof it.rule === "string" && it.rule.trim())
     parts.push(flatText(it.rule));
   return parts.length > 0
@@ -464,7 +996,10 @@ function formatThingSummary(
     stockParts.length > 0
       ? stockParts.join(t("，", ", "))
       : t("开局无人持有", "unheld at start");
-  const lockText = it.by === "owner" ? t("，锁住", ", locked") : "";
+  const lockText =
+    it.by === "owner"
+      ? t("，只有规则能让它换手", ", only rules can transfer it")
+      : "";
   const desc =
     typeof it.text === "string" && it.text.trim()
       ? ` — ${flatText(it.text)}`
@@ -475,13 +1010,32 @@ function formatThingSummary(
   );
 }
 
+function joinDetails(parts: readonly string[], lang: PlainLanguage): string {
+  let out = "";
+  for (const part of parts) {
+    if (!part) continue;
+    if (!out) {
+      out = part;
+    } else if (/[。！？.!?]$/.test(out)) {
+      out += lang === "zh" ? part : ` ${part}`;
+    } else {
+      out += say(lang, "；", "; ") + part;
+    }
+  }
+  return out;
+}
+
 function formatTableItemSummary(
   entry: RecordedItem,
   labeler: ItemLabeler,
+  resolvePluginType: (rawType: string) => TypeItem | undefined,
   lang: PlainLanguage,
+  includeTypePrefix = false,
 ): string {
   const t = (zh: string, en: string) => say(lang, zh, en);
   const it = entry.item;
+  const rawType = typeof it.type === "string" ? it.type.trim() : "";
+  const typeItem = resolvePluginType(rawType);
   const ignore = new Set([
     "type",
     "id",
@@ -491,25 +1045,58 @@ function formatTableItemSummary(
     "about",
     "keys",
   ]);
-  const details: string[] = [];
+  const descParts: string[] = [];
+  const eventParts: string[] = [];
+  const effectParts: string[] = [];
+  const otherParts: string[] = [];
   if (typeof it.text === "string" && it.text.trim())
-    details.push(flatText(it.text));
+    descParts.push(flatText(it.text));
   for (const [k, v] of Object.entries(it)) {
     if (ignore.has(k)) continue;
-    details.push(
-      Array.isArray(v)
-        ? `${k}: ${v.map((x) => plainVal(x, lang)).join(t(" → ", " -> "))}`
-        : `${k}: ${plainVal(v, lang)}`,
-    );
+    const spec = typeItem?.fields[k];
+    if (spec?.means === "event") {
+      if (Array.isArray(v)) {
+        eventParts.push(
+          t(
+            `依次要发生：${v.map((x) => plainVal(x, lang)).join(" → ")}`,
+            `In order: ${v.map((x) => plainVal(x, lang)).join(" -> ")}`,
+          ),
+        );
+      } else {
+        eventParts.push(
+          t(
+            `要发生：${plainVal(v, lang)}`,
+            `Must happen: ${plainVal(v, lang)}`,
+          ),
+        );
+      }
+    } else if (spec?.means === "effect") {
+      effectParts.push(
+        t(`做到以后：${plainVal(v, lang)}`, `Once done: ${plainVal(v, lang)}`),
+      );
+    } else {
+      otherParts.push(
+        Array.isArray(v)
+          ? `${k}${t("：", ": ")}${v.map((x) => plainVal(x, lang)).join(t(" → ", " -> "))}`
+          : `${k}${t("：", ": ")}${plainVal(v, lang)}`,
+      );
+    }
   }
+  const details = [...descParts, ...eventParts, ...effectParts, ...otherParts];
+  const prefix =
+    includeTypePrefix && typeItem
+      ? `${flatText(typeItem.name)}${t("：", ": ")}`
+      : "";
+  const title = `${prefix}${labeler.labelItem(entry)}`;
   return details.length > 0
-    ? `${labeler.labelItem(entry)} — ${details.join(t("；", "; "))}`
-    : labeler.labelItem(entry);
+    ? `${title} — ${joinDetails(details, lang)}`
+    : title;
 }
 
 function formatSecretSummary(
   entry: RecordedItem,
   labeler: ItemLabeler,
+  resolvePluginType: (rawType: string) => TypeItem | undefined,
   lang: PlainLanguage,
 ): string {
   const type = typeof entry.item.type === "string" ? entry.item.type : "note";
@@ -521,7 +1108,13 @@ function formatSecretSummary(
     state: "状态",
     rule: "规则",
   };
-  const label = `[${lang === "zh" ? (kindZh[type] ?? type) : type}] `;
+  const typeItem = resolvePluginType(type);
+  const typeLabel = typeItem
+    ? flatText(typeItem.name)
+    : lang === "zh"
+      ? (kindZh[type] ?? type)
+      : type;
+  const label = `[${typeLabel}] `;
   if (type === "rule") {
     return `${label}${typeof entry.item.text === "string" ? flatText(entry.item.text) : ""}`;
   }
@@ -530,7 +1123,7 @@ function formatSecretSummary(
   if (type === "state")
     return `${label}${formatStateSummary(entry, labeler, lang)}`;
   if (type !== "note" && type !== "character" && type !== "place") {
-    return `${label}${formatTableItemSummary(entry, labeler, lang)}`;
+    return `${label}${formatTableItemSummary(entry, labeler, resolvePluginType, lang)}`;
   }
   const desc =
     typeof entry.item.text === "string" && entry.item.text.trim()
@@ -596,8 +1189,8 @@ function buildRulesSection(
     return [
       say(
         lang,
-        "  （先答完必答问题并生成世界包后，再翻译规则与效果）",
-        "  (answer required questions first; rules and effects are translated once the package is written)",
+        "  （先答完必答问题把世界整理出来，再翻译规则与效果）",
+        "  (answer required questions first; rules and effects are translated once the world is ready)",
       ),
     ];
   }
@@ -609,135 +1202,16 @@ function buildRulesSection(
     .map((line) => `  ${line}`);
 }
 
-function buildNextSteps(
-  record: CreateRecord,
-  inspection: RuleLockInspection | undefined,
-  commands: CreateListingOptions["commands"],
-  packageChanged: boolean,
-  ideaModified: boolean,
-  unorganized: number,
-  lang: PlainLanguage,
-): string[] {
-  const t = (zh: string, en: string) => say(lang, zh, en);
-  const lines: string[] = [];
-  const dir = quoteShellArg(commands?.dir ?? "<dir>");
-  const withFlags = (commands?.withDirs ?? [])
-    .map((d) => ` --with ${quoteShellArg(d)}`)
-    .join("");
-  const modelFlag = ` --model ${quoteShellArg(commands?.modelSlot ?? "<slot>")}`;
-  const createCmd = `covel create ${dir}${withFlags}${modelFlag}`;
-  const hasBlocking = record.questions.some((q) => q.blocking === true);
-
-  if (
-    ideaModified ||
-    unorganized > 0 ||
-    (!hasBlocking && record.start && !inspection)
-  ) {
-    lines.push(t(`  继续整理：${createCmd}`, `  Organize now: ${createCmd}`));
-  } else if (record.questions.length > 0 || record.suggestions.length > 0) {
-    const flags: string[] = [];
-    const firstQ = record.questions[0];
-    if (firstQ) flags.push("--defaults");
-    if (record.suggestions[0])
-      flags.push(`--keep ${record.suggestions[0].number}`);
-    if (record.suggestions[1])
-      flags.push(`--drop ${record.suggestions[1].number}`);
-    lines.push(
-      t(
-        `  处理问题或补充并继续整理：${createCmd} ${flags.join(" ")}`,
-        `  Apply choices and re-organize: ${createCmd} ${flags.join(" ")}`,
-      ),
-    );
-    if (firstQ) {
-      lines.push(
-        t(
-          `  想自己答：加上 --answer "${firstQ.number}=你的回答"`,
-          `  To answer yourself: add --answer "${firstQ.number}=your answer"`,
-        ),
-      );
-    }
-  }
-
-  if (
-    !hasBlocking &&
-    record.start &&
-    inspection &&
-    unorganized === 0 &&
-    !ideaModified
-  ) {
-    const hasPending = inspection.sentences.some((s) => s.status === "pending");
-    const hasUntranslated = inspection.sentences.some(
-      (s) => s.status === "untranslated",
-    );
-    const hasMissing = inspection.sentences.some((s) => s.status === "missing");
-    if (hasPending) {
-      lines.push(
-        t(
-          `  确认规则与效果：covel rules ${dir}${withFlags} --confirm all`,
-          `  Confirm rules and effects: covel rules ${dir}${withFlags} --confirm all`,
-        ),
-      );
-      lines.push(
-        t(
-          "  如果某条译得不对，请把 idea.md 里那句话写得更明白（写出名字，不用“他”），再整理一次。",
-          '  If a translation looks wrong, clarify that sentence in idea.md (use exact names instead of pronouns like "he/she") and re-organize.',
-        ),
-      );
-    } else if (hasUntranslated) {
-      lines.push(
-        t(
-          `  翻译规则与效果：covel rules ${dir}${withFlags}${modelFlag}`,
-          `  Translate rules and effects: covel rules ${dir}${withFlags}${modelFlag}`,
-        ),
-      );
-    }
-    if (hasMissing) {
-      lines.push(
-        t(
-          `  有句子没看懂，请改写 idea.md 中对应的句子后再整理：${createCmd}`,
-          `  Some sentences could not be understood; clarify them in idea.md and re-organize: ${createCmd}`,
-        ),
-      );
-    } else if (
-      !hasPending &&
-      !hasUntranslated &&
-      record.questions.length === 0 &&
-      record.suggestions.length === 0
-    ) {
-      lines.push(
-        t(
-          `  开始试玩：covel play ${dir}${withFlags}`,
-          `  Play now: covel play ${dir}${withFlags}`,
-        ),
-      );
-    }
-  }
-
-  if (packageChanged) {
-    lines.push(
-      t(
-        "  提示：世界包已更新。如果有没玩完的存档，先把旧的目录复制一份，新包开新局。",
-        "  Note: The package changed. If you have an unfinished save, copy the old world folder first and start a new game with the updated package.",
-      ),
-    );
-  }
-  return lines.length > 0
-    ? lines
-    : [
-        t(
-          `  再次查看：covel create ${dir}${withFlags}`,
-          `  Review again: covel create ${dir}${withFlags}`,
-        ),
-      ];
-}
-
 function plainVal(value: Json, lang: PlainLanguage): string {
   if (value === null) return say(lang, "空", "empty");
   if (typeof value === "boolean")
-    return say(lang, value ? "真" : "假", value ? "true" : "false");
-  return typeof value === "string"
-    ? flatText(value)
-    : typeof value === "number"
-      ? String(value)
-      : flatText(JSON.stringify(value));
+    return say(lang, value ? "成立" : "不成立", value ? "yes" : "no");
+  if (typeof value === "string") return flatText(value);
+  if (typeof value === "number") return String(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((v) => plainVal(v, lang)).join(say(lang, "、", ", "))}]`;
+  }
+  return `{${Object.entries(value)
+    .map(([k, v]) => `${k}: ${plainVal(v, lang)}`)
+    .join(say(lang, "，", ", "))}}`;
 }

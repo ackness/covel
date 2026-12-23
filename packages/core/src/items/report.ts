@@ -15,6 +15,10 @@ export type ReportAt = {
 export type Report = (message: string, at?: ReportAt) => undefined;
 export type Who = { package?: string; item?: string; source?: Source };
 
+/** The ID a Markdown item gets from its file name. */
+export const fileStem = (file: string): string =>
+  file.slice(file.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "");
+
 export function lineAt(source?: Source, field?: string): number | undefined {
   const map = source?.fields;
   if (map && field) {

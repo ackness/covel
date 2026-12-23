@@ -278,7 +278,8 @@ export function readItem(
   for (const problem of local)
     if (!skipped || problem.level === "error" || problem.hint)
       problems.push(problem);
-  return skipped ? undefined : { ...item!, data: r.rest() };
+  if (skipped) return undefined;
+  return { ...item!, data: r.rest() };
 }
 
 function readView(

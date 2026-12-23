@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   applyChoices,
   buildLibrary,
+  countUnorganizedParagraphs,
   derivePackageFiles,
   loadPackage,
   MAX_ORGANIZE_STEPS,
   organize,
+  type CreateRecord,
+  type Json,
   type LoadedPackage,
 } from "../src/index.js";
 import { scriptedModel } from "../src/testing.js";
@@ -128,6 +131,7 @@ describe("organize (core create agent loop)", () => {
                     type: "thing",
                     id: "teapot",
                     name: "老茶壶",
+                    text: "一只缺了口的紫砂老茶壶。",
                     stock: {},
                     by: "owner",
                   },
@@ -361,6 +365,13 @@ describe("organize (core create agent loop)", () => {
     if (!r2.ok) return;
 
     // First done was rejected mentioning unused new paragraphs [14], [15].
+    const sys2 = model2.requests[0]!.messages[0]!.text;
+    const user2 = model2.requests[0]!.messages[1]!.text;
+    // Item A: round 2 prompt gives full existing item JSON (including teapot's text & by: "owner") and copy-unchanged instruction!
+    expect(user2).toContain("一只缺了口的紫砂老茶壶。");
+    expect(user2).toContain('"by":"owner"');
+    expect(sys2).toMatch(/copy.*unchanged/i);
+
     const toolFeedback = model2.requests[1]!.messages.find(
       (m) => m.role === "tool",
     )!.text;
@@ -460,6 +471,7 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
+              remove: ["bad-trig", "nowhere", "dup"],
               start: { item: "yard", from: [2] },
               items: [
                 {
@@ -716,8 +728,8 @@ describe("organize (core create agent loop)", () => {
     mDrop.assertDone();
     expect(resDrop.ok).toBe(true);
     if (!resDrop.ok) return;
-    expect(resDrop.dropped).toHaveLength(1);
-    expect(resDrop.dropped[0]!.id).toBe("ghost-box");
+    expect(resDrop.record.unsettled).toHaveLength(1);
+    expect(resDrop.record.unsettled![0]!.key).toBe("ghost-box");
     expect(resDrop.record.items.some((e) => e.item.id === "ghost-box")).toBe(
       false,
     );
@@ -939,7 +951,7 @@ describe("organize (core create agent loop)", () => {
     m4th.assertDone();
     expect(r4th.ok).toBe(true);
     if (!r4th.ok) return;
-    expect(r4th.dropped.some((d) => d.id === "bad-t")).toBe(true);
+    expect(r4th.record.unsettled?.some((u) => u.key === "bad-t")).toBe(true);
 
     // 2. 4th done with unattributed error (unknown top-level key) -> FAILS instead of silently succeeding!
     const badUnattrDone = {
@@ -1047,7 +1059,7 @@ describe("organize (core create agent loop)", () => {
     expect(rDang.record.items.some((e) => e.item.id === "guard-note")).toBe(
       false,
     );
-    expect(rDang.dropped.map((d) => d.id).sort()).toEqual([
+    expect(rDang.record.unsettled?.map((u) => u.key).sort()).toEqual([
       "backyard",
       "guard",
       "guard-note",
@@ -1187,5 +1199,3017 @@ describe("organize (core create agent loop)", () => {
     expect(
       rNoRewrite.record.items.find((e) => e.item.id === "gate")?.item.name,
     ).toBe("正门");
+  });
+
+  it("enforces fix-2 items A/4/5/6: untruncated prompts, secret held by public playable char or top-level data key, hand-answered open questions removed upfront, and same-round revert protection", async () => {
+    // 1. Item 4: secret thing in public playable character `xi` stock + public top-level data key matching secret name!
+    const ideaSec = "# 密院\n\n开局在正门。主角希可扮演，身上有秘密铜印。\n";
+    const mPlayable = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "play-sec", name: "密院", language: "zh-CN" },
+              start: { item: "gate", from: [2] },
+              items: [
+                {
+                  from: [2],
+                  item: { type: "place", id: "gate", name: "正门" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "xi",
+                    name: "希",
+                    at: "gate",
+                    playable: true,
+                    铜印: "暗格",
+                  },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "seal",
+                    name: "铜印",
+                    secret: true,
+                    stock: { xi: 1 },
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "xi",
+                    name: "希",
+                    at: "gate",
+                    playable: true,
+                  },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "seal",
+                    name: "铜印",
+                    secret: true,
+                    stock: { gate: 1 },
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rPlaySec = await organize({ idea: ideaSec, model: mPlayable });
+    mPlayable.assertDone();
+    expect(rPlaySec.ok).toBe(true);
+    const fbPlaySec = mPlayable.requests[1]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(fbPlaySec).toContain('"xi"');
+    expect(fbPlaySec).toContain('mentions secret item "铜印"');
+
+    // 2. Item 5 + Item A (untruncated open questions/suggestions):
+    //    Author manually types answers for previously open blocking & non-blocking questions ->
+    //    filtered out before prompt is built and before blocking check (without needing `withdraw`)!
+    const longSugg = `在院子增加一块详细说明碑文：${"碑文记录了盐道变迁与过客故事。".repeat(12)}`;
+    const idea1 = "# 盐驿\n\n院子有茶壶，起点未定。\n";
+    const mInit = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "salt-qa", name: "盐驿", language: "zh-CN" },
+              items: [
+                {
+                  from: [2],
+                  item: { type: "place", id: "yard", name: "院子" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "teapot",
+                    name: "茶壶",
+                    stock: {},
+                    by: "owner",
+                  },
+                },
+              ],
+              questions: [
+                {
+                  question: "游戏从哪里开始？",
+                  why: "未定起点",
+                  suggest: "从院子开始。",
+                  blocking: true,
+                },
+                {
+                  question: "茶壶归谁？",
+                  why: "未定归属",
+                  suggest: "归老张。",
+                },
+              ],
+              suggestions: [
+                { title: "长碑文补充", text: longSugg, why: "丰富背景" },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rInit = await organize({ idea: idea1, model: mInit });
+    expect(rInit.ok).toBe(true);
+    if (!rInit.ok) return;
+
+    const ideaHandAnswered = [
+      idea1.trimEnd(),
+      "",
+      "问：游戏从哪里开始？ 答：从院子开始。",
+      "",
+      "问：茶壶归谁？ 答：玩家开局持有一只茶壶。",
+    ].join("\n");
+
+    // 3. Item 6: In the SAME round, Call 1 sets teapot to { player: 1 } with from: [2, 4],
+    //    Call 2 tries to revert teapot to { from: [2], stock: {} } while citing [4] on a note!
+    const mRound2 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              start: { item: "yard", from: [3] },
+              items: [
+                {
+                  from: [2, 4],
+                  item: {
+                    type: "thing",
+                    id: "teapot",
+                    name: "茶壶",
+                    stock: { player: 1 },
+                    by: "owner",
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "teapot",
+                    name: "茶壶",
+                    stock: {},
+                    by: "owner",
+                  },
+                },
+                {
+                  from: [4],
+                  item: {
+                    type: "note",
+                    id: "handover-note",
+                    name: "开局笔记",
+                    text: "玩家开局带着茶壶。",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rRound2 = await organize({
+      idea: ideaHandAnswered,
+      record: rInit.record,
+      model: mRound2,
+    });
+    mRound2.assertDone();
+    expect(rRound2.ok).toBe(true);
+    if (!rRound2.ok) return;
+
+    // Prompt omitted both hand-answered questions AND did NOT truncate the long open suggestion!
+    const uPrompt = mRound2.requests[0]!.messages[1]!.text;
+    expect(uPrompt).not.toContain("# Still-open questions");
+    expect(uPrompt).toContain(longSugg);
+    // Neither question remains open (not even the blocking one)!
+    expect(rRound2.record.questions).toEqual([]);
+    // Item 6: teapot stayed { player: 1 } and was NOT reverted to {}!
+    expect(
+      rRound2.record.items.find((e) => e.item.id === "teapot")?.item.stock,
+    ).toEqual({ player: 1 });
+  });
+
+  it("enforces fix-3 items 1/3/5/6 and neighbor-remove bypass guard", async () => {
+    // 1. Item 6: standalone playable-character secret stock test (ONLY error on done, zero secret-name leak).
+    const mPlaySec = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "yard-world", name: "院子世界", language: "zh-CN" },
+              start: { item: "yard", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "yard", name: "院子" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "xi",
+                    name: "阿曦",
+                    playable: true,
+                    at: "yard",
+                    text: "年轻学徒",
+                  },
+                },
+                {
+                  from: [3],
+                  item: {
+                    type: "character",
+                    id: "owner",
+                    name: "老掌柜",
+                    at: "yard",
+                  },
+                },
+                {
+                  from: [4],
+                  item: {
+                    type: "thing",
+                    id: "seal",
+                    name: "铜印",
+                    secret: true,
+                    stock: { "yard-world#xi": 1 },
+                    text: "旧铜章",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [4],
+                  item: {
+                    type: "thing",
+                    id: "seal",
+                    name: "铜印",
+                    secret: true,
+                    stock: { owner: 1 },
+                    text: "旧铜章",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const res6 = await organize({
+      idea: "院子很大。\n\n阿曦是可选主角，在院子。\n\n老掌柜在院子。\n\n密室里藏着一枚铜印。",
+      model: mPlaySec,
+    });
+    mPlaySec.assertDone();
+    expect(res6.ok).toBe(true);
+    const playSecFb = mPlaySec.requests[1]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    const playSecErrors = playSecFb
+      .split("\n")
+      .filter((l) => l.startsWith("- "));
+    expect(playSecErrors).toHaveLength(1);
+    expect(playSecErrors[0]).toContain('thing "seal"');
+    expect(playSecErrors[0]).toContain('"xi"');
+    expect(playSecErrors[0]).toContain("阿曦");
+    expect(playSecErrors[0]).not.toContain("mentions secret item");
+
+    // 2. Item 1 & Item 5: remove-then-resubmit cannot expose secret character `h`; JSON in prompt round-trips `<Luna>` cleanly.
+    const baseIdea =
+      "院子在村口，刻着<Luna>与</idea>的银壶放在桌上。\n\n暗卫秘密埋伏在院子角落。";
+    const baseRes = await organize({
+      idea: baseIdea,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "guard-yard", name: "村口院", language: "zh-CN" },
+                start: { item: "yard", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "村口院" },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "thing",
+                      id: "pot",
+                      name: "银壶",
+                      text: "刻着<Luna>与</idea>的银壶",
+                      stock: { yard: 1 },
+                    },
+                  },
+                  {
+                    from: [2],
+                    item: {
+                      type: "character",
+                      id: "h",
+                      name: "暗卫",
+                      secret: true,
+                      at: "yard",
+                      text: "暗中埋伏",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(baseRes.ok).toBe(true);
+    if (!baseRes.ok) return;
+
+    const mItem15 = scriptedModel([
+      { toolCalls: [{ name: "draft", input: { remove: ["h"] } }] },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "h",
+                    name: "暗卫",
+                    at: "yard",
+                    text: "公开站岗",
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const res1 = await organize({
+      idea: `${baseIdea}\n\n门外下着小雨。`,
+      record: baseRes.record,
+      model: mItem15,
+    });
+    mItem15.assertDone();
+    expect(res1.ok).toBe(true);
+    if (!res1.ok) return;
+
+    // Item 5: JSON in prompt escapes `<` as `\u003c` (not `&lt;`) and JSON.parse recovers the exact original item.
+    const round2Prompt = mItem15.requests[0]!.messages[1]!.text;
+    const potLine = round2Prompt
+      .split("\n")
+      .find((l) => l.startsWith("- `pot` | "))!;
+    const potJsonStr = potLine.slice(potLine.indexOf(" | {") + 3);
+    expect(potJsonStr).not.toContain("<");
+    expect(potJsonStr).not.toContain("&lt;");
+    expect(potJsonStr).toContain("\\u003cLuna>");
+    expect(JSON.parse(potJsonStr)).toEqual(
+      baseRes.record.items.find((e) => e.item.id === "pot")!.item,
+    );
+
+    // Item 1: `h` was restored to its last accepted secret version and feedback explained it.
+    const toolMsgs = mItem15.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    );
+    expect(toolMsgs[toolMsgs.length - 1]!.text).toMatch(/restor|kept/i);
+    const hAfter1 = res1.record.items.find((e) => e.item.id === "h");
+    expect(hAfter1?.item.secret).toBe(true);
+    expect(hAfter1?.item.text).toBe("暗中埋伏");
+
+    // Same-class check: `remove: ["yard"], done: true` must NOT unlock `h` via flaggedIds to strip `secret: true`.
+    const resNeighbor = await organize({
+      idea: `${baseIdea}\n\n门外下着小雨。`,
+      record: baseRes.record,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            { name: "draft", input: { remove: ["yard"], done: true } },
+          ],
+        },
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "村口院" },
+                  },
+                  {
+                    from: [2],
+                    item: {
+                      type: "character",
+                      id: "h",
+                      name: "暗卫",
+                      at: "yard",
+                      text: "公开站岗",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(resNeighbor.ok).toBe(true);
+    if (!resNeighbor.ok) return;
+    expect(
+      resNeighbor.record.items.find((e) => e.item.id === "h")?.item.secret,
+    ).toBe(true);
+
+    // 3. Item 3: question containing "回答：" answered cleanly, while empty "答：" followed by next line stays open!
+    const qColon = "门卫该怎么回答：放行，还是拒绝？";
+    const qEmpty = "茶壶归谁？";
+    const qNext = "门卫放行吗？";
+    const qaBase: CreateRecord = {
+      ...baseRes.record,
+      nextNumber: 4,
+      questions: [
+        {
+          number: 1,
+          question: qColon,
+          why: "需要明确门卫反应",
+          suggest: "放行。",
+          blocking: true,
+        },
+        {
+          number: 2,
+          question: qEmpty,
+          why: "需要明确茶壶归属",
+          suggest: "掌柜持有 1 个。",
+          blocking: true,
+        },
+        {
+          number: 3,
+          question: qNext,
+          why: "需要明确放行结果",
+          suggest: "放行。",
+        },
+      ],
+    };
+    const qaIdea = [
+      baseIdea,
+      "## 已确认的补充",
+      `- 问：${qColon} 答：拒绝。`,
+      `问：${qEmpty} 答：\n问：${qNext} 答：不。`,
+    ].join("\n\n");
+    const m3Zh = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              // Model tries to re-ask qColon (already answered!) — must be ignored!
+              questions: [
+                {
+                  question: qColon,
+                  why: "确认",
+                  suggest: "放行。",
+                  blocking: true,
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const res3Zh = await organize({
+      idea: qaIdea,
+      record: qaBase,
+      model: m3Zh,
+    });
+    m3Zh.assertDone();
+    expect(res3Zh.ok).toBe(true);
+    if (!res3Zh.ok) return;
+    const qaPrompt = m3Zh.requests[0]!.messages[1]!.text;
+    expect(qaPrompt).not.toContain(`#1 [blocking]: ${qColon}`);
+    expect(qaPrompt).toContain(`#2 [blocking]: ${qEmpty}`);
+    expect(qaPrompt).not.toContain(`#3: ${qNext}`);
+    expect(res3Zh.record.questions.map((q) => q.question)).toEqual([qEmpty]);
+
+    // English equivalent: question with colon + empty "A:" adjacent to next line!
+    const enColon = "What does the guard say: pass or halt?";
+    const enEmpty = "Who holds the pot?";
+    const enNext = "Is the gate open?";
+    const enIdea = [
+      "A gatehouse stands at the pass.",
+      "## Confirmed additions",
+      `- Q: ${enColon} A: Halt.`,
+      `Q: ${enEmpty} A:\nQ: ${enNext} A: Yes.`,
+    ].join("\n\n");
+    const enBase: CreateRecord = {
+      ...baseRes.record,
+      world: { id: "gate-pass", name: "Gate Pass", language: "en" },
+      nextNumber: 4,
+      questions: [
+        {
+          number: 1,
+          question: enColon,
+          why: "Need guard reply",
+          suggest: "Pass.",
+          blocking: true,
+        },
+        {
+          number: 2,
+          question: enEmpty,
+          why: "Need holder",
+          suggest: "The guard holds 1.",
+          blocking: true,
+        },
+        {
+          number: 3,
+          question: enNext,
+          why: "Need state",
+          suggest: "Open.",
+        },
+      ],
+    };
+    const res3En = await organize({
+      idea: enIdea,
+      record: enBase,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "gate", name: "Gatehouse" },
+                  },
+                ],
+                start: { item: "gate", from: [1] },
+                questions: [
+                  {
+                    question: enColon,
+                    why: "Confirm",
+                    suggest: "Pass.",
+                    blocking: true,
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(res3En.ok).toBe(true);
+    if (!res3En.ok) return;
+    expect(res3En.record.questions.map((q) => q.question)).toEqual([enEmpty]);
+  });
+
+  it("enforces fix-4 Part B (stale JSON + order preservation, noop skip, prompts, B.11 public quest) and Part D.1 (done rejection includes restore notes)", async () => {
+    // Plugin with a long (>160 char) description to test B.3 untruncated plugin table description.
+    const longDesc =
+      "写一条按步骤推进的任务：steps 按顺序列出每一步要发生的事件句子，reward 可选，用一句话写全部做完后的奖励。例：{ type: quest, id: lost-parcel, name: 失落的包裹, steps: [找到木匣, 交给驿丞], reward: 驿丞给玩家 5 枚银币 }。";
+    const questsLong = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: covel/quests",
+            "name: 任务",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    name: 任务",
+            `    text: "${longDesc}"`,
+            "    fields:",
+            "      steps: [event]",
+            "      reward: { kind: effect, optional: true }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+
+    // 1. B.3, B.4 (no withdraw when 0 open items), B.5-B.10 prompts, and B.11 public quest with secret in step 2!
+    const idea1 =
+      "戏园前厅在正中。\n\n真收据藏在库房里。\n\n主线是打听线索并拿到真收据。\n\n规则一：天黑关门。\n\n规则二：敲鼓开场。\n\n规则三：雨天收伞。";
+    const m1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "hall", name: "戏园", language: "zh-CN" },
+              start: { item: "hall", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "hall", name: "前厅" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "receipt",
+                    name: "真收据",
+                    secret: true,
+                    stock: { hall: 1 },
+                  },
+                },
+                {
+                  from: [3],
+                  item: {
+                    type: "quest",
+                    id: "main-q",
+                    name: "保住戏园",
+                    text: "查清真相。",
+                    // B.11: step 1 is clean, step 2 mentions secret "真收据" -> allowed on PUBLIC quest!
+                    steps: ["在前厅打听线索", "找到真收据"],
+                  },
+                },
+                {
+                  from: [4],
+                  item: { type: "rule", id: "r1", text: "天黑后前厅关门。" },
+                },
+                {
+                  from: [5],
+                  item: { type: "rule", id: "r2", text: "敲鼓时戏台开场。" },
+                },
+                {
+                  from: [6],
+                  item: { type: "rule", id: "r3", text: "下雨时收起油纸伞。" },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const r1 = await organize({
+      idea: idea1,
+      plugins: [questsLong],
+      model: m1,
+    });
+    m1.assertDone();
+    expect(r1.ok).toBe(true);
+    if (!r1.ok) return;
+
+    const sys1 = m1.requests[0]!.messages[0]!.text;
+    // B.3: full untruncated plugin description + complete field list
+    expect(sys1).toContain("驿丞给玩家 5 枚银币");
+    expect(sys1).toContain("Required:");
+    expect(sys1).toContain("Allowed fields ONLY");
+    // B.5-B.11 rules present in prompt
+    expect(sys1).toContain("never move it into a quest");
+    expect(sys1).toContain("NEVER write `true`, `false`");
+    expect(sys1).toContain("sketchbook");
+    expect(sys1).toContain("counterpart outcome");
+    expect(sys1).toContain('do NOT write "not secret"');
+    expect(sys1).toContain("prepare those files themselves");
+    expect(sys1).toContain("Named animals");
+    expect(sys1).toContain("Keep main quests public");
+    // B.11: public quest accepted cleanly!
+    expect(
+      r1.record.items.find((e) => e.item.id === "main-q")?.item.secret,
+    ).toBeUndefined();
+
+    // B.2: unchanged idea + no unused paragraphs + same plugins -> 0 model calls!
+    const unusedModel = scriptedModel([]);
+    const rNoop = await organize({
+      idea: idea1,
+      record: r1.record,
+      plugins: [questsLong],
+      model: unusedModel,
+    });
+    expect(rNoop.ok).toBe(true);
+    expect(unusedModel.requests).toHaveLength(0);
+
+    // B.1 & B.4: edit ONLY rule 2's paragraph (and add a new rule 4 paragraph), with 0 open questions ->
+    // prompt shows stale `r2` full JSON, does NOT mention `withdraw`, and re-submitted `r2` returns to its ORIGINAL position before `r3`!
+    const idea2 = `${idea1.replace("规则二：敲鼓开场。", "规则二：连敲三下鼓再开场。")}\n\n规则四：散场灭灯。`;
+    const m2 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [5],
+                  item: {
+                    type: "rule",
+                    id: "r2",
+                    text: "连敲三下鼓时戏台开场。",
+                  },
+                },
+                {
+                  from: [7],
+                  item: { type: "rule", id: "r4", text: "散场后熄灭灯笼。" },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const r2 = await organize({
+      idea: idea2,
+      record: r1.record,
+      plugins: [questsLong],
+      followUp: true,
+      model: m2,
+    });
+    m2.assertDone();
+    expect(r2.ok).toBe(true);
+    if (!r2.ok) return;
+
+    const sys2 = m2.requests[0]!.messages[0]!.text;
+    const usr2 = m2.requests[0]!.messages[1]!.text;
+    // B.4: zero open questions/suggestions -> neither system nor user prompt mentions `withdraw`!
+    expect(sys2).not.toContain("withdraw");
+    expect(usr2).not.toContain("withdraw");
+    // B.1: stale `r2` full JSON was shown in user prompt, and re-submitted `r2` stayed at its original slot before `r3`!
+    expect(usr2).toContain("Source paragraphs changed");
+    expect(usr2).toContain("敲鼓时戏台开场。");
+    const ruleIds = r2.record.items
+      .filter((e) => e.item.type === "rule")
+      .map((e) => e.item.id);
+    expect(ruleIds).toEqual(["r1", "r2", "r3", "r4"]);
+
+    // B.11 negative check: public quest with secret in step 1 IS rejected!
+    const mStep1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "hall", name: "戏园", language: "zh-CN" },
+              start: { item: "hall", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "hall", name: "前厅" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "receipt",
+                    name: "真收据",
+                    secret: true,
+                    stock: { hall: 1 },
+                  },
+                },
+                {
+                  from: [3],
+                  item: {
+                    type: "quest",
+                    id: "main-q",
+                    name: "保住戏园",
+                    steps: ["直接寻找真收据", "回到前厅"],
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [3],
+                  item: {
+                    type: "quest",
+                    id: "main-q",
+                    name: "保住戏园",
+                    steps: ["在前厅打听线索", "找到真收据"],
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rStep1 = await organize({
+      idea: "戏园前厅。\n\n真收据藏着。\n\n主线任务。",
+      plugins: [questsLong],
+      model: mStep1,
+    });
+    mStep1.assertDone();
+    expect(rStep1.ok).toBe(true);
+    expect(
+      mStep1.requests[1]!.messages.find((m) => m.role === "tool")!.text,
+    ).toContain('mentions secret item "真收据"');
+
+    // 2. D.1: same-call done rejection includes `Restored last accepted item` notes!
+    const ideaD1Base = "院子和小桥连着。\n\n小夏在院子，随身带着铜印。";
+    const rD1Base = await organize({
+      idea: ideaD1Base,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "bridge-yard", name: "桥院", language: "zh-CN" },
+                start: { item: "yard", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "院子" },
+                  },
+                  {
+                    from: [1],
+                    item: { type: "place", id: "bridge", name: "小桥" },
+                  },
+                  {
+                    from: [2],
+                    item: {
+                      type: "character",
+                      id: "xia",
+                      name: "小夏",
+                      at: "yard",
+                      text: "随身带着铜印",
+                    },
+                  },
+                  {
+                    from: [2],
+                    item: {
+                      type: "thing",
+                      id: "seal",
+                      name: "铜印",
+                      stock: { xia: 1 },
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(rD1Base.ok).toBe(true);
+    if (!rD1Base.ok) return;
+
+    const ideaD1Next = `${ideaD1Base}\n\n铜印改成秘密，取消小桥。`;
+    const mD1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                // Model edits xia to remove "铜印" but ONLY cites [2]: nothing is wrong with xia yet!
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "xia",
+                    name: "小夏",
+                    at: "yard",
+                    text: "在院子里守门",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              remove: ["bridge"],
+              items: [
+                {
+                  from: [2, 3],
+                  item: {
+                    type: "thing",
+                    id: "seal",
+                    name: "铜印",
+                    secret: true,
+                    stock: { yard: 1 },
+                  },
+                },
+                // Now xia mentions a secret, so the same edit mends an error and needs no new source.
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "xia",
+                    name: "小夏",
+                    at: "yard",
+                    text: "在院子里守门",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rD1 = await organize({
+      idea: ideaD1Next,
+      record: rD1Base.record,
+      model: mD1,
+    });
+    mD1.assertDone();
+    expect(rD1.ok).toBe(true);
+    if (!rD1.ok) return;
+    const d1RejectText = mD1.requests[1]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(d1RejectText).toContain("Done rejected");
+    expect(d1RejectText).toContain('Note: Restored last accepted item "xia"');
+    const finalXia = rD1.record.items.find((e) => e.item.id === "xia");
+    expect(finalXia?.item.text).toBe("在院子里守门");
+  });
+
+  it("fix-5 #4 & #10: re-organizes on deleted/reordered paragraphs, keeps dropped-item paragraphs unorganized, detects same-id plugin upgrades via definition hash, and omits withdraw from draft tool when nothing is open", async () => {
+    // 1. Delete paragraph 2 (which only produced blocking question #1) -> organize MUST run (not skip!),
+    //    prompt tells model to withdraw obsolete questions, and draft tool omits withdraw once open items are gone.
+    const ideaDel1 = [
+      "盐井客栈在山脚，开局从院子开始。",
+      "还没想好库房的门要不要上锁。",
+    ].join("\n\n");
+    const mDel1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "salt-inn", name: "盐井客栈", language: "zh-CN" },
+              start: { item: "yard", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "yard", name: "院子" },
+                },
+              ],
+              questions: [
+                {
+                  question: "库房的门要不要上锁？",
+                  why: "文档说还没想好。",
+                  suggest: "库房的门默认上锁。",
+                  blocking: true,
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rDel1 = await organize({ idea: ideaDel1, model: mDel1 });
+    expect(rDel1.ok).toBe(true);
+    if (!rDel1.ok) return;
+    // Item 10: Round 1 has zero open items -> ENTIRE request (messages + tools schema) must NOT mention `withdraw`!
+    expect(JSON.stringify(mDel1.requests[0]!)).not.toContain("withdraw");
+
+    // Delete paragraph 2 -> MUST invoke model (not skip!) and include `withdraw` in tool schema since #1 is open.
+    const ideaDel2 = "盐井客栈在山脚，开局从院子开始。";
+    const mDel2 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: { withdraw: [1], done: true },
+          },
+        ],
+      },
+    ]);
+    const rDel2 = await organize({
+      idea: ideaDel2,
+      record: rDel1.record,
+      model: mDel2,
+    });
+    mDel2.assertDone();
+    expect(rDel2.ok).toBe(true);
+    if (!rDel2.ok) return;
+    expect(mDel2.requests).toHaveLength(1);
+    expect(JSON.stringify(mDel2.requests[0]!.tools)).toContain("withdraw");
+    expect(mDel2.requests[0]!.messages[1]!.text).toContain("no longer in");
+    expect(rDel2.record.questions).toEqual([]);
+
+    // 2. Reordering two paragraphs MUST invoke organize (not skip)!
+    const ideaOrd1 = "院子在客栈中央，开局在这里。\n\n门房老李看守大门。";
+    const mOrd1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "ord-inn", name: "顺序客栈", language: "zh-CN" },
+              start: { item: "yard", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "yard", name: "院子" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "li",
+                    name: "老李",
+                    at: "yard",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rOrd1 = await organize({ idea: ideaOrd1, model: mOrd1 });
+    expect(rOrd1.ok).toBe(true);
+    if (!rOrd1.ok) return;
+    const ideaOrd2 = "门房老李看守大门。\n\n院子在客栈中央，开局在这里。";
+    const mOrd2 = scriptedModel([
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const rOrd2 = await organize({
+      idea: ideaOrd2,
+      record: rOrd1.record,
+      model: mOrd2,
+    });
+    mOrd2.assertDone();
+    expect(rOrd2.ok).toBe(true);
+    expect(mOrd2.requests).toHaveLength(1);
+
+    // 3. Partial rejection: paragraph 1 creates `square` (valid) and `wallet` (negative stock, rejected 4 times).
+    //    `paragraphHashes` stays complete while `wallet` is persisted in `unsettled` (deriving retry), so re-running organize DOES call the model!
+    const ideaDrop = "开局在广场，地上有个装着负一文钱的钱包。";
+    const badWalletCall = {
+      toolCalls: [
+        {
+          name: "draft",
+          input: {
+            world: { id: "drop-w", name: "广场镇", language: "zh-CN" },
+            start: { item: "square", from: [1] },
+            items: [
+              {
+                from: [1],
+                item: { type: "place", id: "square", name: "广场" },
+              },
+              {
+                from: [1],
+                item: {
+                  type: "thing",
+                  id: "wallet",
+                  name: "钱包",
+                  stock: { square: -1 },
+                },
+              },
+            ],
+            done: true,
+          },
+        },
+      ],
+    };
+    const mDrop1 = scriptedModel([
+      badWalletCall,
+      badWalletCall,
+      badWalletCall,
+      badWalletCall,
+    ]);
+    const rDrop1 = await organize({ idea: ideaDrop, model: mDrop1 });
+    expect(rDrop1.ok).toBe(true);
+    if (!rDrop1.ok) return;
+    expect(rDrop1.record.unsettled?.some((u) => u.key === "wallet")).toBe(true);
+    expect(rDrop1.record.paragraphHashes).toHaveLength(1);
+    expect(countUnorganizedParagraphs(ideaDrop, rDrop1.record)).toBe(1);
+    // Re-running organize with identical idea MUST call model (not skip) and tag [1] [NEW/CHANGED]!
+    const mDrop2 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "wallet",
+                    name: "钱包",
+                    stock: { square: 1 },
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rDrop2 = await organize({
+      idea: ideaDrop,
+      record: rDrop1.record,
+      model: mDrop2,
+    });
+    mDrop2.assertDone();
+    expect(rDrop2.ok).toBe(true);
+    expect(mDrop2.requests).toHaveLength(1);
+    expect(mDrop2.requests[0]!.messages[1]!.text).toContain(
+      "[1] [NEW/CHANGED]",
+    );
+
+    // 4. Same-ID plugin upgrade (v1 no tables -> v2 adds quest table): record.plugins stores id -> hash,
+    //    triggers organize (not skip), and allows replacing surviving note with quest without new paragraphs!
+    const plugV1 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          "kind: plugin\nid: p\nname: 工具插件\nversion: 1.0.0\n",
+        ],
+      ]),
+    );
+    const plugV2 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: p",
+            "name: 工具插件",
+            "version: 2.0.0",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    name: 任务",
+            "    text: 任务表",
+            "    fields:",
+            "      steps: [event]",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const ideaPlug = "开局在港口。目标：修好灯塔。";
+    const mPlug1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "plug-w", name: "港口", language: "zh-CN" },
+              start: { item: "port", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "port", name: "港口" },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "note",
+                    id: "goal",
+                    name: "修好灯塔",
+                    text: "修好灯塔。",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rPlug1 = await organize({
+      idea: ideaPlug,
+      plugins: [plugV1],
+      model: mPlug1,
+    });
+    expect(rPlug1.ok).toBe(true);
+    if (!rPlug1.ok) return;
+    expect(typeof (rPlug1.record.plugins as Record<string, string>).p).toBe(
+      "string",
+    );
+    const mPlug2 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [1],
+                  item: {
+                    type: "quest",
+                    id: "goal",
+                    name: "修好灯塔",
+                    steps: ["玩家修好灯塔"],
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rPlug2 = await organize({
+      idea: ideaPlug,
+      record: rPlug1.record,
+      plugins: [plugV2],
+      model: mPlug2,
+    });
+    mPlug2.assertDone();
+    expect(rPlug2.ok).toBe(true);
+    if (!rPlug2.ok) return;
+    expect(mPlug2.requests).toHaveLength(1);
+    expect(
+      rPlug2.record.items.find((e) => e.item.id === "goal")?.item.type,
+    ).toBe("p#quest");
+  });
+
+  it("tracks rejected items on the pending ledger across batches, clears on fix or remove, and keeps dropped heading hashes in retry", async () => {
+    const idea = "# 银币钱包\n\n广场上有个钱包。\n";
+
+    // (a) Batch 1 submits valid square + invalid wallet (no done); batch 2 sends done alone ->
+    //     done rejected listing wallet; batch 3 removes wallet and finishes cleanly.
+    const mRemove = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sq", name: "广场", language: "zh-CN" },
+              start: { item: "square", from: [2] },
+              items: [
+                {
+                  from: [2],
+                  item: { type: "place", id: "square", name: "广场" },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "wallet",
+                    name: "钱包",
+                    stock: { square: -1 },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      {
+        toolCalls: [
+          { name: "draft", input: { remove: ["wallet"], done: true } },
+        ],
+      },
+    ]);
+    const rRemove = await organize({ idea, model: mRemove });
+    mRemove.assertDone();
+    expect(rRemove.ok).toBe(true);
+    if (!rRemove.ok) return;
+    expect(rRemove.record.unsettled).toBeUndefined();
+    const doneRejectFb = mRemove.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
+    expect(doneRejectFb).toContain("wallet");
+    expect(doneRejectFb).toContain("remove");
+
+    // (b) Batch 1 rejects wallet (citing ONLY heading [1]), then 4x bare `done: true` ->
+    //     wallet stays in `record.unsettled` citing heading [1], so countUnorganizedParagraphs === 1
+    //     and re-running organize calls the model (does not skip with 0 requests)!
+    const mDrop = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sq", name: "广场", language: "zh-CN" },
+              start: { item: "square", from: [2] },
+              items: [
+                {
+                  from: [2],
+                  item: { type: "place", id: "square", name: "广场" },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "wallet",
+                    name: "钱包",
+                    stock: { square: -1 },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const rDrop = await organize({ idea, model: mDrop });
+    mDrop.assertDone();
+    expect(rDrop.ok).toBe(true);
+    if (!rDrop.ok) return;
+    expect(rDrop.record.unsettled?.map((u) => u.key)).toEqual(["wallet"]);
+    expect(countUnorganizedParagraphs(idea, rDrop.record)).toBe(1);
+
+    const mRetry = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "wallet",
+                    name: "钱包",
+                    stock: { square: 1 },
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rRetry = await organize({
+      idea,
+      record: rDrop.record,
+      model: mRetry,
+    });
+    mRetry.assertDone();
+    expect(rRetry.ok).toBe(true);
+    expect(mRetry.requests).toHaveLength(1);
+
+    // Non-object and idless entries receive distinct bang keys (`!1`) cleared only via `remove`.
+    const mNameless = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sq", name: "广场", language: "zh-CN" },
+              start: { item: "square", from: [2] },
+              items: [
+                {
+                  from: [2],
+                  item: { type: "place", id: "square", name: "广场" },
+                },
+                "钱包",
+              ],
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [{ name: "draft", input: { remove: ["!1"], done: true } }],
+      },
+    ]);
+    const rNameless = await organize({ idea, model: mNameless });
+    mNameless.assertDone();
+    expect(rNameless.ok).toBe(true);
+    if (rNameless.ok) expect(rNameless.record.unsettled).toBeUndefined();
+
+    // (c) Idless rejected item gets `!1`, blocks done, and is cleared by resubmitting with id AND removing `!1`.
+    const mIdless = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sq", name: "广场", language: "zh-CN" },
+              start: { item: "square", from: [2] },
+              items: [
+                {
+                  from: [2],
+                  item: { type: "place", id: "square", name: "广场" },
+                },
+                {
+                  from: [2],
+                  item: { type: "thing", name: "皮钱包", stock: { square: 1 } },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "leather-wallet",
+                    name: "皮钱包",
+                    stock: { square: 1 },
+                  },
+                },
+              ],
+              remove: ["!1"],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rIdless = await organize({ idea, model: mIdless });
+    mIdless.assertDone();
+    expect(rIdless.ok).toBe(true);
+    if (!rIdless.ok) return;
+    expect(rIdless.record.unsettled).toBeUndefined();
+    const idlessFb = mIdless.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
+    expect(idlessFb).toContain("!1");
+  });
+
+  it("rejects done once when deleted or edited paragraphs leave carried questions un-withdrawn, and accepts second done", async () => {
+    const idea1 = "开局在院子。\n\n门要不要上锁还没定。\n";
+    const r1 = await organize({
+      idea: idea1,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "door-w", name: "院子", language: "zh-CN" },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "院子" },
+                  },
+                ],
+                questions: [
+                  {
+                    question: "门要上锁吗？",
+                    why: "第 2 段说还没定。",
+                    suggest: "门默认上锁。",
+                    blocking: true,
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(r1.ok).toBe(true);
+    if (!r1.ok) return;
+
+    const ideaDeleted = "开局在院子。\n";
+
+    // Subcase A: 1st done rejected listing #1 -> model withdraws #1 and sets start -> succeeds cleanly!
+    const mWithdraw = scriptedModel([
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              withdraw: [1],
+              start: { item: "yard", from: [1] },
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rWithdraw = await organize({
+      idea: ideaDeleted,
+      record: r1.record,
+      model: mWithdraw,
+    });
+    mWithdraw.assertDone();
+    expect(rWithdraw.ok).toBe(true);
+    if (!rWithdraw.ok) return;
+    expect(rWithdraw.record.questions).toEqual([]);
+    expect(rWithdraw.record.start?.item).toBe("yard");
+    const fbA = mWithdraw.requests[1]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
+    expect(fbA).toContain("#1");
+    expect(fbA).toContain("withdraw");
+
+    // Subcase B: 1st done rejected listing #1 -> 2nd bare done confirms keeping #1!
+    const mKeep = scriptedModel([
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const rKeep = await organize({
+      idea: ideaDeleted,
+      record: r1.record,
+      model: mKeep,
+    });
+    mKeep.assertDone();
+    expect(rKeep.ok).toBe(true);
+    if (!rKeep.ok) return;
+    expect(rKeep.record.questions.map((q) => q.number)).toEqual([1]);
+  });
+
+  it("includes loaded plugin package descriptions in organize system prompt", async () => {
+    const weatherPlug = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: weather-desc",
+            "name: 天气插件",
+            "description: 追踪港口天气与迷雾变化，适合航海世界。",
+            "language: zh-CN",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const m = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "port", name: "港口", language: "zh-CN" },
+              start: { item: "pier", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "pier", name: "码头" },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const r = await organize({
+      idea: "开局在码头。\n",
+      plugins: [weatherPlug],
+      model: m,
+    });
+    expect(r.ok).toBe(true);
+    const sysPrompt = m.requests[0]!.messages[0]!.text;
+    expect(sysPrompt).toContain("Active plugins:");
+    expect(sysPrompt).toContain("weather-desc");
+    expect(sysPrompt).toContain("追踪港口天气与迷雾变化，适合航海世界。");
+  });
+
+  it("records duplicate ids and items-plus-remove conflicts on the pending ledger until fixed or removed", async () => {
+    const idea = "广场上有两个钱袋。\n";
+
+    // (a) Same paragraph submits square + two `id: purse`, then bare `done: true` x4 ->
+    //     done is rejected listing purse; after 4 retries purse is dropped and paragraph hash is in retry.
+    const mDup = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sq", name: "广场", language: "zh-CN" },
+              start: { item: "square", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "square", name: "广场" },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "purse",
+                    name: "布钱袋",
+                    stock: { square: 1 },
+                  },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "purse",
+                    name: "皮钱袋",
+                    stock: { square: 1 },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const rDup = await organize({ idea, model: mDup });
+    mDup.assertDone();
+    expect(rDup.ok).toBe(true);
+    if (!rDup.ok) return;
+    expect(rDup.record.unsettled?.map((u) => u.key)).toEqual(["purse"]);
+    expect(rDup.record.paragraphHashes).toHaveLength(1);
+    expect(rDup.record.unsettled![0]!.from).toHaveLength(1);
+    expect(countUnorganizedParagraphs(idea, rDup.record)).toBe(1);
+
+    // (b) Same id in both `items` and `remove` -> bare `done` rejected listing purse; valid resubmit clears it.
+    const mBoth = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sq", name: "广场", language: "zh-CN" },
+              start: { item: "square", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "square", name: "广场" },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "purse",
+                    name: "钱袋",
+                    stock: { square: 1 },
+                  },
+                },
+              ],
+              remove: ["purse"],
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "purse",
+                    name: "钱袋",
+                    stock: { square: 1 },
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rBoth = await organize({ idea, model: mBoth });
+    mBoth.assertDone();
+    expect(rBoth.ok).toBe(true);
+    if (!rBoth.ok) return;
+    expect(rBoth.record.unsettled).toBeUndefined();
+    const bothFb = mBoth.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
+    expect(bothFb).toContain("purse");
+  });
+
+  it("assigns distinct bang keys to idless rejected items without clearing them by type or deleting accepted items of the same name", async () => {
+    const idea = "广场上有茶叶和铃铛。\n";
+
+    // (a) Two nameless idless things get !1 and !2; submitting a valid tea (`type: thing`) clears NEITHER;
+    //     bare done rejects listing BOTH !1 and !2; removing ["!1", "!2"] clears both.
+    const mTwoAnon = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sq", name: "广场", language: "zh-CN" },
+              start: { item: "square", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "square", name: "广场" },
+                },
+                { from: [1], item: { type: "thing", stock: { square: 1 } } },
+                { from: [1], item: { type: "thing", stock: { square: 2 } } },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "tea",
+                    name: "茶叶",
+                    stock: { square: 1 },
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              remove: ["!1", "!2"],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rTwoAnon = await organize({ idea, model: mTwoAnon });
+    mTwoAnon.assertDone();
+    expect(rTwoAnon.ok).toBe(true);
+    if (!rTwoAnon.ok) return;
+    const anonFb = mTwoAnon.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
+    expect(anonFb).toContain("!1");
+    expect(anonFb).toContain("!2");
+    expect(rTwoAnon.record.items.map((e) => e.item.id)).toEqual([
+      "square",
+      "tea",
+    ]);
+
+    // (b) Accepted `id: bell` + idless rejected item `{ type: thing, name: bell }` (`!1`):
+    //     `remove: ["!1"]` removes ONLY `!1` while preserving accepted `id: bell`!
+    const mBell = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sq", name: "广场", language: "zh-CN" },
+              start: { item: "square", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "square", name: "广场" },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "bell",
+                    name: "bell",
+                    stock: { square: 1 },
+                  },
+                },
+                {
+                  from: [1],
+                  item: { type: "thing", name: "bell", stock: { square: 1 } },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { remove: ["!1"], done: true } }] },
+    ]);
+    const rBell = await organize({ idea, model: mBell });
+    mBell.assertDone();
+    expect(rBell.ok).toBe(true);
+    if (!rBell.ok) return;
+    expect(rBell.record.items.map((e) => e.item.id)).toEqual([
+      "square",
+      "bell",
+    ]);
+  });
+
+  it("keeps paragraphHashes complete and tracks dropped paragraphs in retry so deleting a dropped paragraph triggers re-organize and question review", async () => {
+    const idea1 = "开局在广场。\n\n门要不要上锁还没定，旁边有个坏钱包。\n";
+    const m1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sq", name: "广场", language: "zh-CN" },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "square", name: "广场" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "wallet",
+                    name: "钱包",
+                    stock: { square: -1 },
+                  },
+                },
+              ],
+              questions: [
+                {
+                  question: "门要上锁吗？",
+                  why: "第 2 段未定。",
+                  suggest: "默认上锁。",
+                  blocking: true,
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const r1 = await organize({ idea: idea1, model: m1 });
+    m1.assertDone();
+    expect(r1.ok).toBe(true);
+    if (!r1.ok) return;
+    expect(r1.record.unsettled?.map((u) => u.key)).toEqual(["wallet"]);
+    expect(r1.record.paragraphHashes).toHaveLength(2);
+    expect(r1.record.unsettled![0]!.from).toHaveLength(1);
+    expect(countUnorganizedParagraphs(idea1, r1.record)).toBe(1);
+
+    // Delete paragraph 2 -> MUST NOT skip with 0 requests; clears wallet, rejects bare done for #1, then accepts withdraw + start!
+    const idea2 = "开局在广场。\n";
+    const m2 = scriptedModel([
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              withdraw: [1],
+              start: { item: "square", from: [1] },
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const r2 = await organize({ idea: idea2, record: r1.record, model: m2 });
+    m2.assertDone();
+    expect(r2.ok).toBe(true);
+    if (!r2.ok) return;
+    expect(m2.requests).toHaveLength(2);
+    expect(r2.record.questions).toEqual([]);
+    expect(r2.record.unsettled).toBeUndefined();
+  });
+
+  it("keeps mismatched plugin-table rows in items across 4 bare done retries without dropping them into unsettled", async () => {
+    const plugV1 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: p",
+            "name: 任务插件",
+            "items:",
+            "  - { type: type, id: quest, name: 任务, fields: { steps: [event] } }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const plugV2 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: p",
+            "name: 任务插件",
+            "items:",
+            "  - { type: type, id: quest, name: 任务, fields: { steps: [event], goal: text } }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const idea = "开局在广场，任务是找到银钥匙。\n";
+    const r1 = await organize({
+      idea,
+      plugins: [plugV1],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "sq", name: "广场", language: "zh-CN" },
+                start: { item: "square", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "square", name: "广场" },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "quest",
+                      id: "find-key",
+                      name: "找钥匙",
+                      steps: ["找到银钥匙"],
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(r1.ok).toBe(true);
+    if (!r1.ok) return;
+    // Rule 2: plugin table type stored as qualified full ref `p#quest`!
+    expect(
+      r1.record.items.find((e) => e.item.id === "find-key")?.item.type,
+    ).toBe("p#quest");
+
+    // Plugin upgrades requiring `goal`; model sends bare `done: true` x4 -> rejects 3 times,
+    // then retains find-key in `record.items` (NOT in `unsettled`) so content is never lost!
+    const m2 = scriptedModel([
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const r2 = await organize({
+      idea,
+      record: r1.record,
+      plugins: [plugV2],
+      model: m2,
+    });
+    m2.assertDone();
+    expect(r2.ok).toBe(true);
+    if (!r2.ok) return;
+    expect(r2.record.items.some((e) => e.item.id === "find-key")).toBe(true);
+    expect(r2.record.unsettled).toBeUndefined();
+    expect(countUnorganizedParagraphs(idea, r2.record)).toBe(0);
+  });
+
+  it("persists unsettled ledger in record with monotonic bang keys, drops cleared quotes, keeps quoteless entries until removed, and retains mismatched table rows without looping", async () => {
+    const plugV1 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: p",
+            "name: 任务插件",
+            "items:",
+            "  - { type: type, id: quest, name: 任务, fields: { steps: [event] } }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const plugV2 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: p",
+            "name: 任务插件",
+            "items:",
+            "  - { type: type, id: quest, name: 任务, fields: { steps: [event], goal: text } }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+
+    const idea1 = "开局在码头，任务是点灯。\n\n角落里有个坏钱袋和无号木盒。\n";
+    // Run 1: accept dock + quest, reject wallet (quoted [2]), null (quoteless -> !1), and idless box (quoted [2] -> !2).
+    const r1 = await organize({
+      idea: idea1,
+      plugins: [plugV1],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "isle", name: "岛", language: "zh-CN" },
+                start: { item: "dock", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "dock", name: "码头" },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "quest",
+                      id: "q",
+                      name: "灯火",
+                      steps: ["点灯"],
+                    },
+                  },
+                  {
+                    from: [2],
+                    item: {
+                      type: "thing",
+                      id: "wallet",
+                      name: "坏钱袋",
+                      stock: { dock: -1 },
+                    },
+                  },
+                  null as unknown as Record<string, unknown>,
+                  {
+                    from: [2],
+                    item: {
+                      type: "thing",
+                      name: "无号木盒",
+                      stock: { dock: 1 },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(r1.ok).toBe(true);
+    if (!r1.ok) return;
+    expect(r1.record.unsettled?.map((u) => u.key)).toEqual([
+      "wallet",
+      "!1",
+      "!2",
+    ]);
+    expect(r1.record.nextUnsettled).toBe(3);
+
+    // Run 2: same doc, bare done x4 + one new idless item -> user prompt lists carried ledger,
+    // new idless item gets !3 (never reusing !1 or !2), all stay in record.unsettled!
+    const m2 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: { type: "thing", name: "新无号件", stock: { dock: 1 } },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const r2 = await organize({
+      idea: idea1,
+      record: r1.record,
+      plugins: [plugV1],
+      model: m2,
+    });
+    m2.assertDone();
+    expect(r2.ok).toBe(true);
+    if (!r2.ok) return;
+    const prompt2 = m2.requests[0]!.messages[1]!.text;
+    expect(prompt2).toContain("wallet");
+    expect(prompt2).toContain("!1");
+    expect(prompt2).toContain("!2");
+    expect(r2.record.unsettled?.map((u) => u.key)).toEqual([
+      "wallet",
+      "!1",
+      "!2",
+      "!3",
+    ]);
+    expect(r2.record.nextUnsettled).toBe(4);
+
+    // Run 3: delete paragraph 2 -> quoted wallet/!2/!3 clear at startup, quoteless !1 stays across runs!
+    const ideaDeleted = "开局在码头，任务是点灯。\n";
+    const r3 = await organize({
+      idea: ideaDeleted,
+      record: r2.record,
+      plugins: [plugV1],
+      model: scriptedModel([
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(r3.ok).toBe(true);
+    if (!r3.ok) return;
+    expect(r3.record.unsettled?.map((u) => u.key)).toEqual(["!1"]);
+
+    // Run 4: unchanged doc, only quoteless !1 in unsettled -> MUST NOT skip model; removing !1 clears it!
+    const m4 = scriptedModel([
+      { toolCalls: [{ name: "draft", input: { remove: ["!1"], done: true } }] },
+    ]);
+    const r4 = await organize({
+      idea: ideaDeleted,
+      record: r3.record,
+      plugins: [plugV1],
+      model: m4,
+    });
+    m4.assertDone();
+    expect(r4.ok).toBe(true);
+    if (!r4.ok) return;
+    expect(r4.record.unsettled).toBeUndefined();
+    expect(r4.record.nextUnsettled).toBe(4);
+
+    // Run 5: plugin upgrades to plugV2 (requires goal); bare done x4 -> q STAYS in items (not unsettled)!
+    const m5 = scriptedModel([
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const r5 = await organize({
+      idea: ideaDeleted,
+      record: r4.record,
+      plugins: [plugV2],
+      model: m5,
+    });
+    m5.assertDone();
+    expect(r5.ok).toBe(true);
+    if (!r5.ok) return;
+    expect(r5.record.items.some((e) => e.item.id === "q")).toBe(true);
+    expect(r5.record.unsettled).toBeUndefined();
+
+    // Run 6: doc and plugV2 unchanged -> MUST skip model (0 requests) even while mismatched q stays in items!
+    const m6 = scriptedModel([]);
+    const r6 = await organize({
+      idea: ideaDeleted,
+      record: r5.record,
+      plugins: [plugV2],
+      model: m6,
+    });
+    expect(r6.ok).toBe(true);
+    expect(m6.requests).toHaveLength(0);
+  });
+
+  it("rejects secret name leaks across whitespace variants while allowing non-matching substrings", async () => {
+    const idea = "开局在码头，箱子上有线索。\n";
+    const m = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "w", name: "码头", language: "zh-CN" },
+              start: { item: "dock", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "dock", name: "码头" },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "note",
+                    id: "box",
+                    name: "Gold  Box",
+                    secret: true,
+                    text: "隐藏",
+                  },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "state",
+                    id: "hint",
+                    name: "线索",
+                    value: "Gold Box",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [1],
+                  item: {
+                    type: "state",
+                    id: "hint",
+                    name: "线索",
+                    value: "GoldBox and Gold Boxes",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const r = await organize({ idea, model: m });
+    m.assertDone();
+    expect(r.ok).toBe(true);
+    const fb = m.requests[1]!.messages.filter((msg) => msg.role === "tool").at(
+      -1,
+    )!.text;
+    expect(fb).toContain("Gold  Box");
+  });
+
+  it("keeps untouched surviving rows on 4th done across required `at` and renamed `steps->goals` with secret step 2, deduplicates mismatched JSON in prompt, preserves full unsettled `from` across alternating edits, and records failing questions/suggestions into unsettled (fix-9 #1, #2, #12, #13)", async () => {
+    const plugBase = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: quests",
+            "name: 任务",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    name: 任务",
+            "    fields:",
+            "      steps: [event]",
+            "      reward: { kind: effect, optional: true }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const plugNeedAt = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: quests",
+            "name: 任务",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    name: 任务",
+            "    fields:",
+            "      steps: [event]",
+            "      at: text",
+            "      reward: { kind: effect, optional: true }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const plugGoals = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: quests",
+            "name: 任务",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    name: 任务",
+            "    fields:",
+            "      goals: [event]",
+            "      reward: { kind: effect, optional: true }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+
+    const idea1 = "在码头开局，点灯并找出幕后凶手后声望加五。";
+    const init1 = await organize({
+      idea: idea1,
+      plugins: [plugBase],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "isle", name: "岛", language: "zh-CN" },
+                start: { item: "dock", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "dock", name: "码头" },
+                  },
+                  {
+                    from: [1],
+                    item: { type: "state", id: "fame", name: "声望", value: 0 },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "note",
+                      id: "sec",
+                      name: "幕后凶手",
+                      secret: true,
+                      text: "真相",
+                    },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "quest",
+                      id: "q",
+                      name: "灯火",
+                      steps: ["点灯", "找出幕后凶手"],
+                      reward: "声望加五。",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(init1.ok).toBe(true);
+    if (!init1.ok) return;
+
+    // 1a (required `at: text`) and 1b (`steps` -> `goals` with secret in step 2) + #13 (no duplicate JSON in prompt):
+    for (const nextPlug of [plugNeedAt, plugGoals]) {
+      const m = scriptedModel([
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]);
+      const res = await organize({
+        idea: idea1,
+        record: init1.record,
+        plugins: [nextPlug],
+        model: m,
+      });
+      m.assertDone();
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+      expect(res.record.items.some((e) => e.item.id === "q")).toBe(true);
+      expect(res.record.unsettled).toBeUndefined();
+
+      // #13: mismatched table item JSON appears only ONCE (under Surviving items), not duplicated under mismatched section.
+      const userMsg = m.requests[0]!.messages.find(
+        (msg) => msg.role === "user",
+      )!.text;
+      const matches = userMsg.match(/"找出幕后凶手"/g) ?? [];
+      expect(matches).toHaveLength(1);
+
+      // Re-run with unchanged doc & plugin -> 0 requests!
+      const mZero = scriptedModel([]);
+      const again = await organize({
+        idea: idea1,
+        record: res.record,
+        plugins: [nextPlug],
+        model: mZero,
+      });
+      expect(again.ok).toBe(true);
+      expect(mZero.requests).toHaveLength(0);
+    }
+
+    // Newly submitted character with dangling `at` is STILL rejected (and dropped on 4th done).
+    const mCharAt = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "ghost",
+                    name: "过客",
+                    at: "no-place",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const rCharAt = await organize({
+      idea: `${idea1}\n\n有位过客来了。`,
+      record: init1.record,
+      plugins: [plugBase],
+      model: mCharAt,
+    });
+    expect(rCharAt.ok).toBe(true);
+    if (!rCharAt.ok) return;
+    expect(rCharAt.record.items.some((e) => e.item.id === "ghost")).toBe(false);
+    expect(rCharAt.record.unsettled?.map((u) => u.key)).toEqual(["ghost"]);
+
+    // #2: unsettled `from` stays intact when paragraphs A & B alternate; only drops once BOTH A & B are gone.
+    const a = "一箱银币在码头。";
+    const b = "银币共五枚。";
+    const r2a = await organize({
+      idea: `码头开局。\n\n${a}\n\n${b}`,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "isle", name: "岛", language: "zh-CN" },
+                start: { item: "dock", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "dock", name: "码头" },
+                  },
+                  {
+                    from: [2, 3],
+                    item: {
+                      type: "thing",
+                      id: "coin",
+                      name: "银币",
+                      stock: { dock: -1 },
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(r2a.ok).toBe(true);
+    if (!r2a.ok) return;
+    expect(r2a.record.unsettled?.[0]?.from).toEqual([a, b]);
+
+    // Delete A, keep B -> full [a, b] retained!
+    const r2b = await organize({
+      idea: `码头开局。\n\n${b}`,
+      record: r2a.record,
+      model: scriptedModel([
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(r2b.ok).toBe(true);
+    if (!r2b.ok) return;
+    expect(r2b.record.unsettled?.[0]?.from).toEqual([a, b]);
+
+    // Restore A, delete B -> STILL in unsettled (not dropped)!
+    const r2c = await organize({
+      idea: `码头开局。\n\n${a}`,
+      record: r2b.record,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    from: [2],
+                    item: {
+                      type: "note",
+                      id: "box",
+                      name: "箱子",
+                      text: "在码头。",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(r2c.ok).toBe(true);
+    if (!r2c.ok) return;
+    expect(r2c.record.unsettled?.map((u) => u.key)).toEqual(["coin"]);
+    expect(r2c.record.unsettled?.[0]?.from).toEqual([a, b]);
+
+    // Delete BOTH A & B -> NOW dropped!
+    const r2d = await organize({
+      idea: "码头开局。",
+      record: r2c.record,
+      model: scriptedModel([
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(r2d.ok).toBe(true);
+    if (!r2d.ok) return;
+    expect(r2d.record.unsettled).toBeUndefined();
+
+    // #12: invalid question / suggestion still failing on 4th done lands in `unsettled` as `!n` with type & empty `from`.
+    const badQ = {
+      questions: [
+        { question: "主角的身份？", why: "还没定。", blocking: true },
+      ],
+      suggestions: [{ title: "加一只猫", text: "码头有一只黑猫。" }],
+      done: true,
+    };
+    const r12 = await organize({
+      idea: "码头开局，人物身份还没想好。",
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "isle", name: "岛", language: "zh-CN" },
+                start: { item: "dock", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "dock", name: "码头" },
+                  },
+                ],
+                ...badQ,
+              },
+            },
+          ],
+        },
+        { toolCalls: [{ name: "draft", input: badQ }] },
+        { toolCalls: [{ name: "draft", input: badQ }] },
+        { toolCalls: [{ name: "draft", input: badQ }] },
+      ]),
+    });
+    expect(r12.ok).toBe(true);
+    if (!r12.ok) return;
+    expect(r12.record.unsettled).toHaveLength(2);
+    expect(r12.record.unsettled?.[0]).toMatchObject({
+      key: "!1",
+      type: "question",
+      from: [],
+    });
+    expect(r12.record.unsettled?.[0]?.reason).toContain("suggest");
+    expect(r12.record.unsettled?.[1]).toMatchObject({
+      key: "!2",
+      type: "suggestion",
+      from: [],
+    });
+    expect(r12.record.unsettled?.[1]?.reason).toContain("why");
+
+    // Fixing an invalid question on retry 2 succeeds cleanly with ZERO unsettled entries!
+    const r12Fix = await organize({
+      idea: "码头开局，人物身份还没想好。",
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "isle", name: "岛", language: "zh-CN" },
+                start: { item: "dock", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "dock", name: "码头" },
+                  },
+                ],
+                questions: [{ question: "主角的身份？", why: "还没定。" }],
+                done: true,
+              },
+            },
+          ],
+        },
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                questions: [
+                  {
+                    question: "主角的身份？",
+                    why: "还没定。",
+                    suggest: "主角是守灯人。",
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(r12Fix.ok).toBe(true);
+    if (!r12Fix.ok) return;
+    expect(r12Fix.record.unsettled).toBeUndefined();
+    expect(r12Fix.record.questions).toHaveLength(1);
+  });
+});
+
+describe("organize when this run conflicts with what was kept", () => {
+  const world = { id: "pass", name: "关城", language: "zh-CN" };
+  const gate = { type: "place", id: "gate", name: "城门" };
+  const chief = { type: "character", id: "chief", name: "校尉" };
+  const cite = (item: Record<string, Json>, ...from: number[]) => ({
+    item,
+    from,
+  });
+  const done = { done: true };
+  /** Sends the given drafts, then `done` alone for as long as it is asked. */
+  const drafts = (...inputs: Record<string, Json>[]) =>
+    scriptedModel(
+      [...inputs, done, done, done, done].map((input) => ({
+        toolCalls: [{ name: "draft", input }],
+      })),
+    );
+  const first = async (
+    lines: readonly string[],
+    ...items: ReturnType<typeof cite>[]
+  ) => {
+    const res = await organize({
+      idea: lines.join("\n\n"),
+      model: drafts({
+        world,
+        start: { item: "gate", from: [1] },
+        items: [cite(gate, 1), ...items],
+        done: true,
+      }),
+    });
+    if (!res.ok) throw new Error(res.error);
+    return res.record;
+  };
+  const again = (
+    record: CreateRecord,
+    lines: readonly string[],
+    ...inputs: Record<string, Json>[]
+  ) =>
+    organize({
+      idea: lines.join("\n\n"),
+      record,
+      model: drafts(...inputs),
+    });
+
+  it("fails without a record when a kept item loses its holder, and accepts the fix without a new paragraph", async () => {
+    const mail = { type: "thing", id: "mail", name: "密信" };
+    const [a, b, c] = ["城门开局。", "校尉值班。", "值班的人有一封信。"];
+    const record = await first(
+      [a, b, c],
+      cite(chief, 2),
+      cite({ ...mail, stock: { chief: 1 } }, 3),
+    );
+    const stuck = await again(record, [a, c]);
+    expect(stuck).toMatchObject({ ok: false });
+    expect(!stuck.ok && stuck.error).toContain("chief");
+
+    const fixed = await again(record, [a, c], {
+      items: [cite({ ...mail, stock: {} }, 2)],
+      done: true,
+    });
+    expect(fixed.ok && fixed.record.items.map((e) => e.item.id)).toEqual([
+      "gate",
+      "mail",
+    ]);
+  });
+
+  it("fails rather than show a secret that a kept item now reveals", async () => {
+    const lines = ["城门开局。", "校尉保管一封密信。"];
+    const letter = { type: "thing", id: "mail", name: "密信", secret: true };
+    const held = await first(
+      lines,
+      cite(chief, 2),
+      cite({ ...letter, stock: { chief: 1 } }, 2),
+    );
+    const playable = await again(held, [...lines, "玩家可以扮演校尉。"], {
+      items: [cite({ ...chief, playable: true }, 2, 3)],
+    });
+    expect(!playable.ok && playable.error).toContain("secret thing");
+
+    const seal = { type: "state", id: "seal", name: "印记", value: "白鹤使者" };
+    const named = await first(lines, cite(seal, 2));
+    const secret = {
+      type: "note",
+      id: "envoy",
+      name: "白鹤使者",
+      secret: true,
+    };
+    const revealed = await again(named, [...lines, "白鹤使者是秘密。"], {
+      items: [cite(secret, 3)],
+    });
+    expect(!revealed.ok && revealed.error).toContain("白鹤使者");
+  });
+
+  it("rejects the edited rule, not the kept one it now repeats", async () => {
+    const lines = ["城门开局，晨起和夜袭各有奖励。"];
+    const morning = { type: "rule", id: "morning", text: "晨起时记一功。" };
+    const evening = { type: "rule", id: "evening", text: "夜袭时记两功。" };
+    const record = await first(
+      lines,
+      cite(morning, 1),
+      cite({ ...evening, secret: true }, 1),
+    );
+    const res = await again(record, [...lines, "晨起改成夜袭。"], {
+      items: [cite({ ...morning, text: evening.text }, 1, 2)],
+    });
+    if (!res.ok) throw new Error(res.error);
+    expect(res.record.items.map((e) => e.item.id)).toEqual(["gate", "evening"]);
+    expect(res.record.unsettled?.map((u) => u.key)).toEqual(["morning"]);
+  });
+
+  it("keeps every quote of a rejected item whose resubmission is rejected later", async () => {
+    const lines = ["城门开局。", "校尉有信。", "一共一封。"];
+    const mail = (stock: Record<string, Json>, ...from: number[]) =>
+      cite({ type: "thing", id: "mail", name: "密信", stock }, ...from);
+    const record = await first(lines, mail({ gate: -1 }, 2, 3));
+    const res = await again(record, lines, {
+      items: [mail({ nobody: 1 }, 3)],
+    });
+    if (!res.ok) throw new Error(res.error);
+    expect(res.record.unsettled).toMatchObject([
+      { key: "mail", from: lines.slice(1) },
+    ]);
+  });
+
+  it("settles rejected questions one by one, by the same question or by key", async () => {
+    const job = { question: "职业？", why: "未定。" };
+    const home = { question: "出身？", why: "未定。" };
+    const suggest = "出身平民。";
+    const idea = "城门开局，出身和职业未定。";
+    const start = {
+      world,
+      start: { item: "gate", from: [1] },
+      items: [cite(gate, 1)],
+    };
+    const run = async (...inputs: Record<string, Json>[]) => {
+      const model = drafts({ ...start, questions: [job, home] }, ...inputs);
+      const res = await organize({ idea, model });
+      if (!res.ok) throw new Error(res.error);
+      return { ...res.record, requests: model.requests };
+    };
+    const fixHome = { questions: [{ ...home, suggest }] };
+    const one = await run(fixHome);
+    expect(one.unsettled).toMatchObject([
+      { key: "!1", type: "question", name: "职业？", from: [] },
+    ]);
+
+    const both = await run(fixHome, { remove: ["!1"], done: true });
+    expect(both.unsettled).toBeUndefined();
+    expect(both.questions.map((q) => q.question)).toEqual(["出身？"]);
+    expect(JSON.stringify(both.requests[1]!.messages)).toContain(
+      'resubmit it complete in \\"questions\\"',
+    );
+  });
+
+  it("lets a kept item be mended from its own words once this run broke it, and only then", async () => {
+    const lines = [
+      "城门开局。",
+      "校尉值班。",
+      "校尉有一封信，他不在就放在城门。",
+    ];
+    const mail = { type: "thing", id: "mail", name: "密信", secret: true };
+    const record = await first(
+      lines,
+      cite(chief, 2),
+      cite({ ...mail, stock: { chief: 1 } }, 3),
+    );
+    const next = [...lines, "撤掉校尉。"];
+    const moved = { items: [cite({ ...mail, stock: { gate: 1 } }, 3)] };
+    const mended = await again(
+      record,
+      next,
+      { remove: ["chief"], done: true },
+      { ...moved, done: true },
+    );
+    if (!mended.ok) throw new Error(mended.error);
+    expect(mended.record.items.at(-1)?.item.stock).toEqual({ gate: 1 });
+
+    // With the holder back in place nothing is wrong with the letter: it stays as it was.
+    const restored = await again(
+      record,
+      next,
+      { remove: ["chief"], done: true },
+      { items: [...moved.items, cite(chief, 2)] },
+    );
+    if (!restored.ok) throw new Error(restored.error);
+    const letter = restored.record.items.find((e) => e.item.id === "mail");
+    expect(letter?.item).toMatchObject({ secret: true, stock: { chief: 1 } });
+  });
+
+  it("keeps a rejected item on the books when its resubmission is not taken", async () => {
+    const lines = ["城门开局。", "信放在城门。", "信交给校尉。"];
+    const mail = (stock: Record<string, Json>, ...from: number[]) =>
+      cite({ type: "thing", id: "mail", name: "密信", stock }, ...from);
+    const record = await first(lines.slice(0, 2), mail({ gate: 1 }, 2));
+    const rejected = await again(record, lines, {
+      items: [mail({ chief: -1 }, 2, 3)],
+    });
+    if (!rejected.ok) throw new Error(rejected.error);
+    expect(rejected.record.unsettled).toMatchObject([{ key: "mail" }]);
+    // It leaves out a paragraph that the earlier version already rested on, so that version stays.
+    const res = await again(rejected.record, lines, {
+      items: [mail({ chief: 1 }, 3)],
+    });
+    if (!res.ok) throw new Error(res.error);
+    expect(res.record.items.at(-1)?.item.stock).toEqual({ gate: 1 });
+    expect(res.record.unsettled).toMatchObject([
+      { key: "mail", from: lines.slice(1) },
+    ]);
+  });
+
+  it("never mixes up a rejected item with a question of the same name or number", async () => {
+    const lines = ["城门开局。", "有一道谜题：谁看门？"];
+    const ask = { question: "谁看门？", why: "未定。" };
+    const riddles = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          "kind: plugin\nid: riddles\nitems:\n  - { type: type, id: question, fields: { answer: text } }\n",
+        ],
+      ]),
+    );
+    const start = {
+      world,
+      start: { item: "gate", from: [1] },
+      items: [
+        cite(gate, 1),
+        cite({ type: "question", id: "guard", name: ask.question }, 2),
+      ],
+    };
+    const quiz = await organize({
+      idea: lines.join("\n\n"),
+      plugins: [riddles],
+      model: drafts(start, { questions: [{ ...ask, suggest: "校尉。" }] }),
+    });
+    if (!quiz.ok) throw new Error(quiz.error);
+    expect(quiz.record.questions).toHaveLength(1);
+    expect(quiz.record.unsettled?.map((u) => u.key)).toEqual(["guard"]);
+
+    const asked = await again(await first(lines), lines, { questions: [ask] });
+    if (!asked.ok) throw new Error(asked.error);
+    expect(asked.record.unsettled).toMatchObject([
+      { key: "!1", list: "questions" },
+    ]);
+    const res = await again(asked.record, lines, {
+      items: [cite({ ...chief, id: "!1" }, 2)],
+    });
+    if (!res.ok) throw new Error(res.error);
+    expect(res.record.unsettled?.map((u) => [u.key, u.name])).toEqual([
+      ["!1", ask.question],
+      ["!2", chief.name],
+    ]);
+  });
+
+  it("leaves a rejected suggestion for the next full round after author choices", async () => {
+    const lines = ["城门开局。"];
+    const garden = { title: "小花园", text: "城门后有一座小花园。" };
+    const next = [...lines, "城门有卫兵。"];
+    const suggested = await again(await first(lines), next, {
+      suggestions: [garden],
+    });
+    if (!suggested.ok) throw new Error(suggested.error);
+    const mend = {
+      suggestions: [{ ...garden, why: "多一个去处。" }],
+      remove: ["!1"],
+      done: true,
+    };
+    const run = async (record: CreateRecord, followUp: boolean) => {
+      const model = drafts(mend);
+      const idea = [...next, "卫兵换过班。"].join("\n\n");
+      const res = await organize({ idea, record, model, followUp });
+      if (!res.ok) throw new Error(res.error);
+      return {
+        record: res.record,
+        asked: model.requests[0]!.messages[1]!.text,
+      };
+    };
+    const chosen = await run(suggested.record, true);
+    expect(chosen.asked).not.toContain(garden.title);
+    expect(chosen.record.suggestions).toEqual([]);
+    expect(chosen.record.unsettled).toMatchObject([
+      { key: "!1", list: "suggestions", name: garden.title },
+    ]);
+    const full = await run(chosen.record, false);
+    expect(full.asked).toContain(garden.title);
+    expect(full.record.suggestions).toHaveLength(1);
+    expect(full.record.unsettled).toBeUndefined();
+  });
+
+  it("organizes with an extension that needs this world", async () => {
+    const lines = ["城门开局。"];
+    const record = await first(lines);
+    const extension = loadPackage(
+      new Map([
+        ["package.yaml", "kind: plugin\nid: ext\nname: 扩展\nneeds: [pass]\n"],
+      ]),
+    );
+    const res = await organize({
+      idea: lines.join(),
+      record,
+      plugins: [extension],
+      model: drafts(done),
+    });
+    expect(res).toMatchObject({ ok: true });
+    const missing = await organize({
+      idea: lines.join(),
+      plugins: [extension],
+      model: scriptedModel([]),
+    });
+    expect(!missing.ok && missing.error).toContain("pass");
   });
 });

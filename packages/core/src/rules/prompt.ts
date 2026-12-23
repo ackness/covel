@@ -340,7 +340,7 @@ ${fullInventory}
 
 # Trigger format
 
-Each object in \`items\` has \`type: "trigger"\` (or \`type: "state"\` only for a hidden counter) and a short unique \`id\` (letters, digits, "-" or "_"). Give each a \`name\` of a few words in the author's language: players can see it as the reason of a change, so it gives no secret away. Omit \`text\`.
+Each object in \`items\` has \`type: "trigger"\` (or \`type: "state"\` only for a hidden counter) and a short unique \`id\` (letters, digits, "-" or "_"). Give each a \`name\` of a few words in the author's language: players can see it as the reason of a change, so it gives no secret away. Omit \`text\`, \`secret\`, and \`by\` (when a numbered rule is marked \`[secret]\`, its triggers inherit secrecy automatically when loaded; hidden counter states are always secret and locked).
 
 - **What triggers it** (at least one of \`when\` or \`event\`, unless omitted with \`replaces\`):
 ${WHEN_FORMAT}
@@ -359,17 +359,17 @@ ${doActionsFormat(true)}
 # Examples
 
 1. Event + exchange (notice BOTH items in \`give\`):
-   \`{ "rule": 1, "items": [{ "type": "trigger", "id": "exchange", "name": "Return the lantern", "event": "Player returns the lantern to Mara", "repeat": "once", "do": [{ "give": { "thing": "lamp", "from": "player", "to": "mara" } }, { "give": { "thing": "key", "from": "mara", "to": "player" } }] }] }\`
+   \`{ "rule": 1, "items": [{ "type": "trigger", "id": "exchange", "name": "Return the lantern", "event": "Player returns the lantern to Mara", "repeat": "once", "do": [{ "give": { "thing": "lamp", "from": "player", "to": "mara", "count": 1 } }, { "give": { "thing": "key", "from": "mara", "to": "player", "count": 1 } }] }] }\`
 2. Condition + chance + tell:
-   \`{ "rule": 2, "items": [{ "type": "trigger", "id": "drifting-boat", "when": { "tide": "high" }, "chance": 0.3, "do": [{ "tell": "An empty skiff bumps against the pilings." }] }] }\`
+   \`{ "rule": 2, "items": [{ "type": "trigger", "id": "drifting-boat", "name": "Drifting skiff", "when": { "tide": "high" }, "chance": 0.3, "do": [{ "tell": "An empty skiff bumps against the pilings." }] }] }\`
 3. Event + precondition + cases:
-   \`{ "rule": 3, "items": [{ "type": "trigger", "id": "persuade", "event": "Player asks Lin Cheng to sail", "when": { "at": { "who": "player", "place": "pier" } }, "cases": [{ "if": "speaks sincerely", "do": [{ "add": { "trust[lin-cheng]": 1 } }] }, { "if": "threatens him", "do": [{ "add": { "trust[lin-cheng]": -2 } }] }] }] }\`
+   \`{ "rule": 3, "items": [{ "type": "trigger", "id": "persuade", "name": "Persuade Lin Cheng", "event": "Player asks Lin Cheng to sail", "when": { "at": { "who": "player", "place": "pier" } }, "cases": [{ "if": "speaks sincerely", "do": [{ "add": { "trust[lin-cheng]": 1 } }] }, { "if": "threatens him", "do": [{ "add": { "trust[lin-cheng]": -2 } }] }] }] }\`
 4. Prohibition (\`forbid\`):
-   \`{ "rule": 4, "items": [{ "type": "trigger", "id": "fog-stops-boats", "when": { "sky": "fog" }, "forbid": "Sail out of the harbor" }] }\`
+   \`{ "rule": 4, "items": [{ "type": "trigger", "id": "fog-stops-boats", "name": "Fog stops sailing", "when": { "sky": "fog" }, "forbid": "Sail out of the harbor" }] }\`
 5. Every-turn state change:
-   \`{ "rule": 5, "items": [{ "type": "trigger", "id": "fog-oil", "when": { "fog": true }, "repeat": "every-turn", "do": [{ "add": { "lamp-oil": -5 } }] }] }\`
+   \`{ "rule": 5, "items": [{ "type": "trigger", "id": "fog-oil", "name": "Lamp burns oil in fog", "when": { "fog": true }, "repeat": "every-turn", "do": [{ "add": { "lamp-oil": -5 } }] }] }\`
 6. Counting N times (counter state with initial \`value: 0\` + increment trigger + threshold trigger):
-   \`{ "rule": 6, "items": [{ "type": "state", "id": "lie-count", "name": "Times lied to Mara", "value": 0, "min": 0 }, { "type": "trigger", "id": "count-lie", "event": "Player lies to Mara", "do": [{ "add": { "lie-count": 1 } }] }, { "type": "trigger", "id": "third-lie", "when": { "lie-count": { "min": 3 } }, "repeat": "once", "do": [{ "tell": "Mara sees through your lies and stops trusting you." }] }] }\`
+   \`{ "rule": 6, "items": [{ "type": "state", "id": "lie-count", "name": "Times lied to Mara", "value": 0, "min": 0 }, { "type": "trigger", "id": "count-lie", "name": "Count lies to Mara", "event": "Player lies to Mara", "do": [{ "add": { "lie-count": 1 } }] }, { "type": "trigger", "id": "third-lie", "name": "Mara loses trust", "when": { "lie-count": { "min": 3 } }, "repeat": "once", "do": [{ "tell": "Mara sees through your lies and stops trusting you." }] }] }\`
 7. Missing item or unsupported rule:
    \`{ "rule": 7, "missing": "There is no thing named \\"ferry ticket\\"." }\`${replacesExample}
 
@@ -379,6 +379,7 @@ ${doActionsFormat(true)}
 - **Events describe only what happened.** Write full character and thing names in \`event\`, without consequences. Put all consequences in \`do\` (or \`cases\`). \`do\` must never be empty.
 - **Use \`when\` whenever existing states, \`has\`, \`at\`, or \`turn\` already express the condition.** Do not turn a condition on states/items/places into an \`event\`.
 - **CRITICAL — Every handover in an event MUST also be in \`give\`.** Whenever an \`event\` involves someone giving, returning, paying, handing over, or consuming a thing, you MUST include a \`give\` action for that thing in \`do\` (e.g. both the item the player hands over AND the item they receive). Never omit the item the player gives away or spends.
+- **Secrets and \`reveal\`:** Do NOT write \`secret: true\` on triggers or counter states—a \`[secret]\` rule makes its triggers secret automatically when loaded. Giving a secret \`thing\` to \`player\` via \`give\` automatically makes that \`thing\` public, so do NOT add a redundant \`reveal\` for that \`thing\` (only use \`reveal\` for separate secret items such as a secret \`note\` explaining what it proves).
 - **\`[only triggers change it]\`:** such a state keeps its initial value until a trigger uses \`set\` or \`add\`. When a sentence tells how it comes about ("when the player reads the letter"), write that as an \`event\` and \`set\` the state in \`do\`. Wait for it in \`when\` only where another sentence or trigger sets it.
 - **Counting N times:** produce three items: a counter \`state\` starting at \`value: 0\` (\`min: 0\`) with a human-readable \`name\`, a trigger that adds \`1\` each time, and a trigger with \`when: { "<counter>": { "min": N } }\` that executes the outcome.
 - **"Cannot do X" / "not allowed to do X":** write \`when\` + \`forbid\`.${replacesRule}`;
@@ -434,5 +435,6 @@ Do NOT write \`event\`, \`chance\`, \`cases\`, \`forbid\`, \`type\`, \`id\`, \`n
 - **CRITICAL — Every trade or exchange MUST include BOTH sides in \`give\`.** If the player pays or hands over something and receives something back, include BOTH the \`give\` from the player AND the \`give\` to the player in \`do\`.
 - **Place and presence conditions go in \`when\`:** write "at the pier" or "in person" (at the same place) using \`at\` (and required items or states using \`has\` or state comparisons) in \`when\`.
 - **No \`event\`, \`chance\`, \`cases\`, or \`forbid\`.** Use the item name, description, and event sentences given in the user message as background to resolve pronouns (like "give it to her") to the right names from "# Available names".
+- **Secrets and \`reveal\`:** Giving a secret \`thing\` to \`player\` via \`give\` automatically makes that \`thing\` public—do NOT add a redundant \`reveal\` for it. Completing all steps/events of a secret item (such as a secret quest) also reveals that item automatically—do NOT add a redundant \`reveal\` for the item itself (only use \`reveal\` for separate secret items such as a secret \`note\`).
 - **\`[only triggers change it]\`:** such a state keeps its initial value until a trigger or effect uses \`set\` or \`add\`. Only wait for it in \`when\` if another trigger or effect sets it.`;
 }

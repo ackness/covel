@@ -177,6 +177,10 @@ give what they do not have.
   up, but never add one to a thing a package made. The host can create new things.
 - Lock a thing with `by: owner` when it must only change hands the way your
   triggers say.
+- While a plugin's file with `secret:` in it has an error, the whole plugin stays
+  inactive, and players are told only that: what a broken entry was cannot be
+  told from its remains. It counts as not installed: what another plugin says in
+  its own words is shown. `covel check` shows its author where the error is.
 - A `secret` thing is no longer secret once the player has it. Let its text say
   what it looks like, and put what it reveals into a secret note.
 - `weight` is grams for one of them.
@@ -502,10 +506,16 @@ cannot be replaced.
 items, activate without asking. Whenever an extension writes another package's
 states or things or replaces a world rule, the kernel lists every resolved
 change in plain language (one entry per rule sentence, standalone trigger, or
-effect; before and after for replacements, showing a replaced public rule's
-source sentence when neither the sentence nor its compiled items reference a
-secret; any secret name or value written
-only as a generic placeholder; duplicate names tagged with their package name;
+effect, showing only its first waited step plus the count of remaining steps
+while the key still covers them all; before and after for replacements,
+showing a replaced public rule's source sentence when neither the sentence nor
+its compiled items mention or reference any secret across the manifest's
+packages; any secret name or value written only as a generic placeholder,
+including in state paths, type, panel and target package names; and an extension's own secret rules/effects (whose when/event/`each` condition, written
+string values, and written object keys are hidden while targets and numeric
+changes stay visible); duplicate names tagged with their package name
+(or an ordinal by ref when package names do not separate them, never internal
+IDs);
 and whether `code/` is present) along with a SHA-256 behavior key, and asks the
 player once per package (`--agree <id>` outside a terminal). Raw rule internals
 never leave the kernel. Until the player agrees, the extension and anything
@@ -604,17 +614,18 @@ Field shorthand is the same everywhere: a kind, or an object with `kind` and its
 limits. Only plugins can define `runtime` items, and a `runtime` cannot set
 `secret: true` or `about`.
 
-| `at`     | Who runs it                                                              | Allowed fields                                                  |
-| -------- | ------------------------------------------------------------------------ | --------------------------------------------------------------- |
-| `call`   | The host, as a tool (default when `at` is omitted)                       | `description` (required), `function`, `input`, `read`, `writes` |
-| `player` | A panel button `button: { text, run: <runtime id> }` (invisible to host) | `description`, `function`, `read`, `writes`                     |
-| `after`  | The kernel, once every turn after the keeper                             | `description`, `function`, `read`, `writes`                     |
-| `check`  | The kernel, before a transfer (`on: give`) or a change to an own state   | `description`, `function`, `on` (required)                      |
+| `at`     | Who runs it                                                              | Allowed fields                                                                     |
+| -------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `call`   | The host, as a tool (default when `at` is omitted)                       | `description` (required), `function`, `input`, `read`, `writes`, `creates`, `asks` |
+| `player` | A panel button `button: { text, run: <runtime id> }` (invisible to host) | `description`, `function`, `read`, `writes`, `creates`                             |
+| `after`  | The kernel, once every turn after the keeper                             | `description`, `function`, `read`, `writes`, `creates`, `asks`                     |
+| `check`  | The kernel, before a transfer (`on: give`) or a change to an own state   | `description`, `function`, `on` (required)                                         |
 
 When a named export is missing or is not a function, that runtime is skipped and
 the rest of the package works — except for `at: check`, where any failure (a bad
 `on`, missing `code/`, or missing/non-function export) keeps the whole plugin
 and packages that `needs` it inactive so nothing it meant to block slips through.
+So does an error in any of its files that has the word `check` in it.
 Extra unused exports in `code/index.js` produce a notice.
 
 ### Permissions (`read` and `writes`)
@@ -821,14 +832,34 @@ suggested answer for every unanswered question.
 
 Edit `idea.md` as your source of truth and re-run `covel create <dir> --model <slot>`
 whenever it changes (keep passing the same `--with` plugins; to drop a plugin, copy
-`idea.md` alone into an empty folder). Do not edit the generated `package.yaml`,
-`items.yaml`, `idea.record.yaml` or `covel.lock.yaml` by hand; if `package.yaml` or
-`items.yaml` was changed outside the tool, `covel create` stops unless you pass
-`--overwrite`.
+`idea.md` alone into an empty folder). Both `covel create` and `covel rules` check
+every `--with` package before anything else and stop without writing, not even
+finishing an interrupted write, if one cannot activate (e.g. missing `needs` or load error). When every paragraph hash
+matches in the same order, the `--with` plugins and their table definitions and
+descriptions have not changed, no items were dropped or paragraphs left unused, and
+validation passes, `covel create` skips calling the organize model and goes straight
+to translating rules and effects. Plugin table types are stored as full names
+(`pkg#type`) in the record and `items.yaml`. Unsettled rejected items, questions and suggestions
+persist in `unsettled` inside `idea.record.yaml` (with monotonic `!n` keys for
+entries without a valid `id`, keeping all original cited paragraphs intact) until
+fixed, explicitly removed, or every cited paragraph vanishes, while `paragraphHashes`
+stays complete so deletions, reorders, and retries are all detected cleanly.
+Untouched surviving items whose source quotes remain and were neither resubmitted nor
+removed are never dropped. If one of them still has an error on the final `done`,
+this run's changes conflict with it: the run fails, nothing is written and the
+previous package stays playable. The exception is a row that no longer fits an
+updated plugin table: it stays in `items` as material and recovers automatically
+when switching back without re-running the model when nothing else changed. Unusable plugin table rows are listed by their disk names (tagged with `id`
+on duplicates) in one combined notice. Do not edit the generated
+`package.yaml`, `items.yaml`, `idea.record.yaml` or `covel.lock.yaml` by hand; if
+`package.yaml` or `items.yaml` was changed outside the tool, `covel create` stops
+unless you pass `--overwrite`.
 
 ## When something is wrong
 
 One broken item is skipped, and the report names its file, line, item and field.
 The rest of the package still works. `covel check <folder>` lists every problem
-(including a notice when public text mentions a secret item's name);
+(including a notice when public text mentions a secret item's name — for a public item
+whose type has an event list, steps after the first are hidden until reached, so only
+step 1, the item's name, text, effect fields and other public fields are checked);
 with `--allow-code` it also loads `code/index.js` and checks what that exports.

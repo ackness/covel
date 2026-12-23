@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -1623,7 +1624,7 @@ items:
     expect(outNoAgree).toContain(
       "扩展「雾港海雾」（harbor-fog）会改动「雾港」",
     );
-    expect(outNoAgree).toContain("当：海雾 为 真（每回合末）");
+    expect(outNoAgree).toContain("当：‘海雾’成立（每回合末）");
     expect(outNoAgree).toContain("灯油 -5");
     expect(outNoAgree).toContain("不含代码");
     expect(outNoAgree).toContain("--agree harbor-fog");
@@ -2746,5 +2747,269 @@ items:
     expect(out).toContain("2. 开张");
     expect(out).toContain("Notice: 买了 姜茶");
     expect(out).toContain("3. 姜茶");
+  });
+
+  it("uses sanitized targetNames in play consent and hides internal conflict target refs", async () => {
+    const tmp = makeTempDir();
+    const { mkdirSync } = await import("node:fs");
+    const worldDir = path.join(tmp, "w");
+    const extADir = path.join(tmp, "ext-a");
+    const extBDir = path.join(tmp, "ext-b");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(extADir, { recursive: true });
+    mkdirSync(extBDir, { recursive: true });
+
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: w",
+        "name: 金匣山谷",
+        "language: zh-CN",
+        "start: well",
+        "items:",
+        "  - { type: place, id: well, name: 古井 }",
+        "  - { type: state, id: rep, name: 声望, value: 0 }",
+        "  - type: trigger",
+        "    id: 发现-金匣",
+        "    name: 井边事件",
+        "    event: 在井边搜索",
+        "    do: [{ add: { rep: 1 } }]",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(extADir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: ext-a",
+        "name: 扩展甲",
+        "language: zh-CN",
+        "needs: [w]",
+        "items:",
+        "  - { type: note, id: secret-box, name: 金匣, secret: true, text: 井底秘宝。 }",
+        "  - type: trigger",
+        "    id: repl-a",
+        '    replaces: "w#发现-金匣"',
+        '    do: [{ add: { "w#rep": 2 } }]',
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(extBDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: ext-b",
+        "name: 扩展乙",
+        "language: zh-CN",
+        "needs: [w]",
+        "items:",
+        "  - type: trigger",
+        "    id: repl-b",
+        '    replaces: "w#发现-金匣"',
+        '    do: [{ add: { "w#rep": 3 } }]',
+      ].join("\n"),
+    );
+
+    const buf = makeBufferIO();
+    const res = await runPlay({
+      dir: worldDir,
+      withDirs: [extADir, extBDir],
+      agree: ["ext-a", "ext-b"],
+      say: ["/quit"],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: buf.io,
+    });
+    expect(res.exitCode).toBe(0);
+    const allText = `${buf.out.join("\n")}\n${buf.err.join("\n")}`;
+    expect(allText).toContain("「一项秘密内容」");
+    expect(allText).toContain("多个扩展都要替换「井边事件」，");
+    expect(allText).not.toContain("金匣");
+    expect(allText).not.toContain("w#发现-金匣");
+
+    // Interactive conflict prompt also omits `(w#...)` and uses sanitized targetName
+    const interOut: string[] = [];
+    const interErr: string[] = [];
+    const replies = ["y", "y", "1", "/quit"];
+    const resInt = await runPlay({
+      dir: worldDir,
+      withDirs: [extADir, extBDir],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: {
+        interactive: true,
+        write: (t) => interOut.push(t),
+        error: (t) => interErr.push(t),
+        readLine: async (prompt) => {
+          interOut.push(prompt);
+          return replies.shift() ?? null;
+        },
+      },
+    });
+    expect(resInt.exitCode).toBe(0);
+    const intText = `${interOut.join("\n")}\n${interErr.join("\n")}`;
+    expect(intText).toContain("多个扩展都要替换「井边事件」：");
+    expect(intText).not.toContain("金匣");
+    expect(intText).not.toContain("w#发现-金匣");
+  });
+
+  it("hides broken secret state names and explicit ids in runPlay stdout/stderr while covel check and broken world errors stay visible", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "world");
+    const extAutoDir = path.join(tmp, "ext-auto");
+    const extIdDir = path.join(tmp, "ext-id");
+    const brokenWorldDir = path.join(tmp, "broken-world");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(extAutoDir, { recursive: true });
+    mkdirSync(extIdDir, { recursive: true });
+    mkdirSync(brokenWorldDir, { recursive: true });
+
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: isle",
+        "name: 岛",
+        "language: zh-CN",
+        "start: dock",
+        "items:",
+        "  - { type: place, id: dock, name: 码头 }",
+        '  - { type: state, id: msg, name: 口令, value: "无" }',
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(extAutoDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: club",
+        "name: 行会",
+        "language: zh-CN",
+        "needs: [isle]",
+        "items:",
+        "  - { type: state, name: 幕后凶手, secret: true, kind: number, value: 未知 }",
+        '  - { type: trigger, id: t, event: 幕后凶手现身, do: [{ set: { "isle#msg": "警报" } }] }',
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(extIdDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: club",
+        "name: 行会",
+        "language: zh-CN",
+        "needs: [isle]",
+        "items:",
+        "  - { type: state, id: black-ritual, name: 幕后凶手, secret: true, kind: number, value: 未知 }",
+        '  - { type: trigger, id: t, event: 幕后凶手现身, do: [{ set: { "isle#msg": "警报" } }] }',
+      ].join("\n"),
+    );
+
+    for (const dir of [extAutoDir, extIdDir]) {
+      const buf = makeBufferIO();
+      const res = await runPlay({
+        dir: worldDir,
+        withDirs: [dir],
+        say: ["/quit"],
+        models: {
+          host: scriptedModel(["入夜。"]),
+          keeper: scriptedModel([
+            { toolCalls: [{ name: "record", input: { summary: "入夜" } }] },
+          ]),
+          judge: silentJudge,
+        },
+        io: buf.io,
+      });
+      expect(res.exitCode).toBe(0);
+      const out = `${buf.out.join("\n")}\n${buf.err.join("\n")}`;
+      expect(out).toContain('club package "club" stays inactive');
+      expect(out).not.toContain("幕后凶手");
+      expect(out).not.toContain("black-ritual");
+
+      // Author `covel check` still sees the full diagnostic!
+      const chk = await runCli(["check", worldDir, dir]);
+      expect(chk.exitCode).toBe(1);
+      expect(`${chk.stdout}\n${chk.stderr}`).toContain("number");
+      expect(`${chk.stdout}\n${chk.stderr}`).toContain(
+        dir === extIdDir ? "black-ritual" : "幕后凶手",
+      );
+    }
+
+    // World's own broken secret error still displays verbatim (game cannot open, author-only).
+    writeFileSync(
+      path.join(brokenWorldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: broken-w",
+        "name: 坏岛",
+        "language: zh-CN",
+        "start: dock",
+        "items:",
+        "  - { type: place, id: dock, name: 码头 }",
+        "  - { type: state, id: hidden-val, name: 幕后凶手, secret: true, kind: number, value: 未知 }",
+      ].join("\n"),
+    );
+    const brokenBuf = makeBufferIO();
+    const brokenPlay = await runPlay({
+      dir: brokenWorldDir,
+      say: ["/quit"],
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      io: brokenBuf.io,
+    });
+    expect(brokenPlay.exitCode).toBe(1);
+    expect(brokenBuf.err.join("\n")).toContain("hidden-val");
+
+    // Fix-9 #4: broken secret markdown file `幕后凶手.md` never exposes its filename in player stderr,
+    // printing only that `club` stays inactive; author `covel check` keeps file:line.
+    const extFileDir = path.join(tmp, "ext-file");
+    mkdirSync(extFileDir, { recursive: true });
+    writeFileSync(
+      path.join(extFileDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: club",
+        "name: 行会",
+        "language: zh-CN",
+        "needs: [isle]",
+        "items:",
+        '  - { type: trigger, id: t, event: 幕后凶手现身, do: [{ set: { "isle#msg": "警报" } }] }',
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(extFileDir, "幕后凶手.md"),
+      "---\ntype: state\nsecret: true\nkind: number\nvalue: 未知\n---\n",
+    );
+    const fileBuf = makeBufferIO();
+    const fileRes = await runPlay({
+      dir: worldDir,
+      withDirs: [extFileDir],
+      say: ["/quit"],
+      models: {
+        host: scriptedModel(["入夜。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "入夜" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: fileBuf.io,
+    });
+    expect(fileRes.exitCode).toBe(0);
+    expect(fileBuf.err.join("\n")).toContain(
+      'club package "club" stays inactive',
+    );
+    expect(
+      `${fileBuf.out.join("\n")}\n${fileBuf.err.join("\n")}`,
+    ).not.toContain("幕后凶手");
+    const fileChk = await runCli(["check", worldDir, extFileDir]);
+    expect(fileChk.exitCode).toBe(1);
+    expect(`${fileChk.stdout}\n${fileChk.stderr}`).toContain("幕后凶手.md:5");
   });
 });
