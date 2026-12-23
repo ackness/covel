@@ -2817,6 +2817,73 @@ describe("mid-game additions audit-8 regressions", () => {
     });
   });
 
+  it("20b: agreeing that an extension may run a new quest does not also hand it a rule", async () => {
+    const quests = questsPlug();
+    const pays = (id: string, count: number) => ({
+      type: "trigger",
+      id,
+      name: `${count} 枚`,
+      replaces: "bay#pay",
+      do: [giveAction("bay#coin", "none", "player", count)],
+    });
+    const packages = [
+      bayWorld([
+        {
+          type: "trigger",
+          id: "pay",
+          name: "还灯",
+          event: "还灯",
+          do: [giveAction("coin")],
+        },
+      ]),
+      quests,
+      plugJson(
+        "extra",
+        [
+          pays("ex", 2),
+          {
+            type: "trigger",
+            id: "auto",
+            each: "quests#quest",
+            event: "steps",
+            do: [{ apply: "reward" }],
+          },
+        ],
+        ["bay", "quests"],
+      ),
+    ];
+    for (const when of ["with the addition", "later"] as const) {
+      const a = await openHarness(packages);
+      expect(await a.game.agree(a.game.pending())).toEqual({ ok: true });
+      await a.add(
+        [{ type: "rule", id: "r1", text: "还灯给 3 枚。" }],
+        [{ items: [pays("t1", 3)] }],
+        { replacing: { "bay#pay": MINE } },
+      );
+      expect(await a.game.removeAddition(1)).toEqual({ ok: true });
+      await a.add(
+        [
+          {
+            type: "quest",
+            id: "q1",
+            name: "冒险",
+            steps: ["第一步"],
+            reward: "给 1 枚金币",
+          },
+        ],
+        [{ effect: { repeat: "once", do: [giveAction("bay#coin")] } }],
+        { packages: when === "later" ? [MINE] : [MINE, "extra"] },
+      );
+      if (when === "later") {
+        const pending = a.game.pending();
+        expect(pending.packages.map((p) => p.id)).toEqual(["extra"]);
+        expect(await a.game.agree(pending)).toEqual({ ok: true });
+      }
+      expect(a.game.pending().packages).toEqual([]);
+      expect(a.game.library.triggers.get("bay#pay")?.package, when).toBe("bay");
+    }
+  });
+
   it("21: finds dependents of a state whose id is also an item field name", async () => {
     const a = await openHarness([bayWorld()]);
     await a.add([{ type: "state", id: "name", name: "名声", value: 0 }]);

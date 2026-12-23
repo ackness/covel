@@ -292,6 +292,10 @@ function planConsentCommit(
       .map(([target]) => target),
   );
   const nextReplacing: Record<string, string> = { ...prevReplacing };
+  // An active extension's manifest only lists what it newly runs, never the
+  // rules it replaces, so agreeing to it is no reason to switch one.
+  const listsReplacements = (pid: string) =>
+    chosenPkgIds.includes(pid) && (pid === MINE || !activeBefore.has(pid));
   const undecided: ReplaceConflict[] = [];
   for (const [target, candidates] of sim.active.replacements) {
     const candIds = candidates.map((c) => c.package);
@@ -307,7 +311,7 @@ function planConsentCommit(
       // Preserve a prior choice for an uninstalled extension rather than letting another silently take over.
       if (
         !Object.hasOwn(nextReplacing, target) ||
-        chosenPkgIds.includes(candIds[0]!) ||
+        listsReplacements(candIds[0]!) ||
         newMineReplacement
       ) {
         nextReplacing[target] = candIds[0]!;
