@@ -6,13 +6,16 @@ import {
 } from "../src/agents/index.js";
 import { openGame } from "../src/game.js";
 import { buildLibrary, loadPackage } from "../src/items/index.js";
-import { Draft, foldLog } from "../src/state/index.js";
+import { Draft, foldLog, thingCount } from "../src/state/index.js";
 import { memoryStore, scriptedModel, silentJudge } from "../src/testing.js";
-import type {
-  GuardedChange,
-  Json,
-  PackageCode,
-  RuntimeContext,
+import {
+  PLAYER,
+  type CheckedGive,
+  type GuardedChange,
+  type Json,
+  type PackageCode,
+  type RuntimeContext,
+  type ThingItem,
 } from "../src/types.js";
 import { keep } from "./helpers.js";
 
@@ -100,14 +103,19 @@ describe("runtime contract section 1: parsing, named exports, unsupported fields
     expect(errFor("asks-rt")[0]?.message).toContain("not supported yet");
     expect(errFor("tools-fn")[0]?.message).toContain("agent");
     expect(errFor("output-fn")[0]?.message).toContain("agent");
-    expect(errFor("writes-thing")[0]?.message).toContain("not supported yet");
+    expect(errFor("writes-thing")).toEqual([]);
+    expect(lib.runtimes.get("p#writes-thing")?.writes).toEqual({
+      states: [],
+      thing: true,
+    });
     expect(errFor("writes-type")[0]?.message).toContain("not supported yet");
     // Full ref `p#thing` resolves to the state named `thing` rather than the kind `thing`.
     expect(errFor("writes-thing-full")).toEqual([]);
     expect(lib.runtimes.has("p#writes-thing-full")).toBe(true);
-    expect(lib.runtimes.get("p#writes-thing-full")?.writes.states).toEqual([
-      "p#thing",
-    ]);
+    expect(lib.runtimes.get("p#writes-thing-full")?.writes).toEqual({
+      states: ["p#thing"],
+      thing: false,
+    });
   });
 
   it("rejects default exports and drops only broken call/after runtimes, while any broken check disables the whole plugin and its dependents", () => {
@@ -162,7 +170,7 @@ describe("runtime contract section 1: parsing, named exports, unsupported fields
       }),
     );
 
-    // Case 2: broken `at: check` (on: give, unknown on, missing export, disallowed read) disables whole plugin + dependent.
+    // Case 2: broken `at: check` (missing on, unknown on, missing export on state or give, disallowed read) disables whole plugin + dependent.
     const dep = pack({
       "package.yaml": [
         "kind: plugin",
@@ -178,9 +186,9 @@ describe("runtime contract section 1: parsing, named exports, unsupported fields
       readonly code?: PackageCode;
     }[] = [
       {
-        label: "on: give (not supported yet)",
-        yaml: "  - { type: runtime, id: c, at: check, on: give, function: chk }",
-        code: { chk: () => undefined },
+        label: "on: give missing export",
+        yaml: "  - { type: runtime, id: c, at: check, on: give, function: missingGiveChk }",
+        code: { other: () => undefined },
       },
       {
         label: "missing on",
@@ -1765,5 +1773,1198 @@ describe("runtime audit fixes (fix-2 & fix-3)", () => {
         { random: () => 0.5, codeMs: 5_000 },
       ),
     ).toEqual({ output: [20, 21] });
+  });
+});
+
+describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/give, keeper batches, and after transfers", () => {
+  const sumWeight = (items: readonly { weight?: Json; count: number }[]) =>
+    items.reduce(
+      (acc, it) =>
+        acc + (typeof it.weight === "number" ? it.weight : 0) * it.count,
+      0,
+    );
+
+  const makeBagPlugin = (
+    id: string,
+    maxGrams: number,
+    opts?: {
+      readonly onCall?: (g: CheckedGive) => void;
+      readonly onlyHeavier?: boolean;
+      readonly allPeople?: boolean;
+    },
+  ) => ({
+    pkg: pack({
+      "package.yaml": [
+        "kind: plugin",
+        `id: ${id}`,
+        `name: ${id}`,
+        "language: zh-CN",
+        "items:",
+        `  - { type: runtime, id: limit, at: check, on: give, function: limit }`,
+      ].join("\n"),
+      "code/index.js": "",
+    }),
+    code: {
+      limit(g: CheckedGive) {
+        opts?.onCall?.(structuredClone(g));
+        const before = sumWeight(g.before);
+        const after = sumWeight(g.after);
+        const applies = opts?.allPeople ? true : g.who === PLAYER;
+        if (!applies) return undefined;
+        if (opts?.onlyHeavier && after <= before) return undefined;
+        return after > maxGrams ? `背带撑不住 ${after} 克` : undefined;
+      },
+    } as PackageCode,
+  });
+
+  it("acceptance #1: Mist Harbor + quests + harbor-fog + backpack refuses 1025g with public button reason, keeps reward, accepts 975g once, and checks exchanges/played-character/places correctly", async () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: mist-harbor",
+        "name: 雾港",
+        "language: zh-CN",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: 码头 }",
+        "  - { type: character, id: hero, name: 守灯学徒, at: pier, playable: true }",
+        "  - { type: character, id: mara, name: 玛拉, at: pier }",
+        "  - { type: thing, id: lamp, name: 航标灯, weight: 200, stock: { hero: 1 } }",
+        "  - { type: thing, id: copper-coin, name: 铜币, weight: 5, stock: { mara: 20 }, by: owner }",
+        "  - { type: thing, id: brass-key, name: 铜钥匙, weight: 180, stock: { mara: 1 } }",
+        "  - { type: thing, id: crate, name: 木箱, weight: 2000, stock: { pier: 1 } }",
+        "  - type: quest",
+        "    id: cracked-lens",
+        "    name: 裂开的镜片",
+        "    steps: [把裂痕的事告诉玛拉]",
+        "    reward: 玛拉给玩家 5 枚铜币",
+        "  - type: trigger",
+        "    id: return-lamp",
+        "    event: 玩家把航标灯还给玛拉换铜钥匙",
+        "    repeat: once",
+        "    do:",
+        "      - { give: { thing: lamp, from: player, to: mara } }",
+        "      - { give: { thing: brass-key, from: mara, to: player } }",
+      ].join("\n"),
+      "covel.lock.yaml": [
+        "effects:",
+        "  - item: cracked-lens",
+        "    field: reward",
+        "    sentence: 玛拉给玩家 5 枚铜币",
+        "    after: steps",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: once",
+        "      do:",
+        "        - { give: { thing: copper-coin, from: mara, to: player, count: 5 } }",
+      ].join("\n"),
+    });
+    const quests = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: covel/quests",
+        "name: 任务",
+        "items:",
+        "  - { type: type, id: quest, fields: { steps: [event], reward: effect } }",
+        "  - { type: trigger, id: finish, each: quest, event: steps, do: [{ notice: '完成「{name}」' }, { apply: reward }] }",
+        "  - { type: view, id: board, name: 任务, list: quest, show: [name, steps, reward], button: { text: 领取, apply: reward } }",
+      ].join("\n"),
+    });
+    const fog = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: harbor-fog",
+        "name: 雾港海雾",
+        "needs: [mist-harbor]",
+        "items:",
+        "  - { type: thing, id: arrow, name: 信号箭, weight: 50, stock: { player: 16 } }",
+      ].join("\n"),
+    });
+    const calls: CheckedGive[] = [];
+    const bag = makeBagPlugin("bag", 1000, {
+      onlyHeavier: true,
+      onCall: (g) => calls.push(g),
+    });
+
+    const host = scriptedModel([
+      "开场：你背着航标灯和 16 支信号箭站在码头。",
+      // Turn 2: settle quest step -> auto reward fails (1025g > 1000g).
+      {
+        toolCalls: [
+          {
+            name: "settle",
+            input: {
+              events: [
+                {
+                  event: "mist-harbor#cracked-lens.steps.1",
+                  because: "告诉了玛拉",
+                },
+              ],
+            },
+          },
+        ],
+      },
+      "玛拉递来铜币，但你背不动。",
+      // Turn 3: drop 1 arrow to pier (now 950g) + place-to-none heavy crate (not checked!).
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [
+                {
+                  thing: "harbor-fog#arrow",
+                  from: "mist-harbor#hero",
+                  to: "mist-harbor#pier",
+                  count: 1,
+                },
+              ],
+              why: "放下一支信号箭",
+            },
+          },
+          {
+            name: "give",
+            input: {
+              gives: [
+                {
+                  thing: "mist-harbor#crate",
+                  from: "mist-harbor#pier",
+                  to: "none",
+                  count: 1,
+                },
+              ],
+              why: "清走木箱",
+            },
+          },
+        ],
+      },
+      "你放下一支信号箭，码头上的旧木箱也被拖走了。",
+      // Turn 4: atomic swap at 975g: return lamp (-200g) + get key (+180g) = 955g <= 1000g!
+      {
+        toolCalls: [
+          {
+            name: "settle",
+            input: {
+              events: [
+                { event: "mist-harbor#return-lamp", because: "还灯换钥匙" },
+              ],
+            },
+          },
+        ],
+      },
+      "你把航标灯还给玛拉，接过铜钥匙。",
+    ]);
+    const keeper = scriptedModel([
+      keep("开场"),
+      keep("完成裂开的镜片但背不动奖励"),
+      keep("放下一支信号箭"),
+      keep("还灯换钥匙"),
+    ]);
+
+    const game = await openGame({
+      id: "acc-1-mist-harbor",
+      packages: [world, quests, fog, bag.pkg],
+      code: new Map([["bag", bag.code]]),
+      store: memoryStore(),
+      models: { host, keeper, judge: silentJudge },
+    });
+    expect(await game.agree(game.pending())).toEqual({ ok: true });
+
+    // Opening stock (lamp 200g + 16 arrows 800g = 1000g) does not trigger `on: give`.
+    await (
+      await game.start({ character: "mist-harbor#hero" })
+    ).settled;
+    expect(calls).toEqual([]);
+
+    // Turn 2: quest finishes, auto reward refused (1025g), panel shows public refusal reason, reward stays intact.
+    await (
+      await game.play([{ text: "把裂痕告诉玛拉" }])
+    ).settled;
+    const rewardRow = () =>
+      game
+        .view()
+        .panels.find((p) => p.view === "covel/quests#board")!
+        .rows.find((r) => r.item === "mist-harbor#cracked-lens")!;
+    expect(rewardRow().button).toEqual({
+      text: "领取",
+      refusal: "refused",
+      reason: "背带撑不住 1025 克",
+    });
+    expect(
+      await game.press({
+        view: "covel/quests#board",
+        item: "mist-harbor#cracked-lens",
+      }),
+    ).toEqual({
+      ok: false,
+      refusal: "refused",
+      reason: "背带撑不住 1025 克",
+    });
+    expect(
+      game.view().things.find((t) => t.thing.id === "copper-coin"),
+    ).toBeUndefined();
+
+    // Turn 3: drop 1 arrow (played hero folded into player -> checked ONCE as "player"),
+    // and place -> none crate transfer is NOT passed to `on: give` at all!
+    calls.length = 0;
+    await (
+      await game.play([{ text: "放下一支信号箭" }])
+    ).settled;
+    expect(calls.map((c) => c.who)).toEqual([PLAYER]);
+    expect(rewardRow().button).toEqual({ text: "领取" });
+
+    // Press button -> 975g succeeds ONCE; second press is `used`!
+    expect(
+      await game.press({
+        view: "covel/quests#board",
+        item: "mist-harbor#cracked-lens",
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      game.view().things.find((t) => t.thing.id === "copper-coin")?.count,
+    ).toBe(5);
+    expect(
+      await game.press({
+        view: "covel/quests#board",
+        item: "mist-harbor#cracked-lens",
+      }),
+    ).toEqual({ ok: false, refusal: "used" });
+
+    // Turn 4: atomic swap (975 - 200 + 180 = 955g) succeeds!
+    await (
+      await game.play([{ text: "还灯换钥匙" }])
+    ).settled;
+    const heldNames = Object.fromEntries(
+      game.view().things.map((t) => [t.thing.id, t.count]),
+    );
+    expect(heldNames).toEqual({
+      arrow: 15,
+      "brass-key": 1,
+      "copper-coin": 5,
+    });
+  });
+
+  it("acceptance #2: two backpacks check in ref order with isolated copies, secret things stay hidden until after first handover, and panel/press never leak secret characters or secret states", async () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: character, id: mara, name: Mara, at: pier }",
+        "  - { type: character, id: spy, name: Spy, at: pier, secret: true }",
+        "  - { type: thing, id: brick, name: Brick, weight: 350, stock: { mara: 4, spy: 2 }, about: spy }",
+        "  - { type: thing, id: pearl, name: Black Pearl, weight: 900, stock: { mara: 1 }, secret: true }",
+        "  - { type: thing, id: coin, name: Coin, weight: 5, stock: { mara: 5 } }",
+        "  - { type: offer, id: feed-spy, name: Feed Spy, deal: Give a brick to the courier }",
+      ].join("\n"),
+      "covel.lock.yaml": [
+        "effects:",
+        "  - item: feed-spy",
+        "    field: deal",
+        "    sentence: Give a brick to the courier",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: many",
+        "      do:",
+        "        - { give: { thing: brick, from: mara, to: spy, count: 1 } }",
+      ].join("\n"),
+    });
+    const shop = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: shop",
+        "items:",
+        "  - { type: type, id: offer, fields: { deal: effect } }",
+        "  - { type: view, id: counter, name: Counter, list: offer, show: [name, deal], button: { text: Go, apply: deal } }",
+      ].join("\n"),
+    });
+    const sguard = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: sguard",
+        "needs: [shop]",
+        "items:",
+        "  - { type: state, id: vault, value: 0, secret: true }",
+        "  - { type: runtime, id: chk, at: check, on: vault, function: chk }",
+        "  - { type: offer, id: touch-secret-state, name: Touch Secret, deal: Mark secret flag }",
+      ].join("\n"),
+      "covel.lock.yaml": [
+        "effects:",
+        "  - item: touch-secret-state",
+        "    field: deal",
+        "    sentence: Mark secret flag",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: many",
+        "      do:",
+        "        - { add: { vault: 1 } }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+
+    const order: string[] = [];
+    const seenByB: CheckedGive[] = [];
+    const bagA = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: bag-a",
+        "items:",
+        "  - { type: runtime, id: limit, at: check, on: give, function: limit }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const bagB = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: bag-b",
+        "items:",
+        "  - { type: runtime, id: limit, at: check, on: give, function: limit }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+
+    const lib = buildLibrary([world, shop, sguard, bagA, bagB], {
+      code: new Map<string, PackageCode>([
+        ["sguard", { chk: () => "SECRET_VAULT_VALUE_999" }],
+        [
+          "bag-a",
+          {
+            limit(g: CheckedGive) {
+              order.push(`a:${g.who ?? "hidden"}`);
+              const before = sumWeight(g.before);
+              const after = sumWeight(g.after);
+              // Mutate argument AFTER reading to prove bag-b gets a fresh isolated copy.
+              (g.after as unknown[]).push({ weight: 999_999, count: 1 });
+              return after > 1000 && after > before
+                ? `bag-a refused ${after}`
+                : undefined;
+            },
+          },
+        ],
+        [
+          "bag-b",
+          {
+            limit(g: CheckedGive) {
+              order.push(`b:${g.who ?? "hidden"}`);
+              seenByB.push(structuredClone(g));
+              const before = sumWeight(g.before);
+              const after = sumWeight(g.after);
+              return after > 600 && after > before
+                ? `bag-b refused ${after}`
+                : undefined;
+            },
+          },
+        ],
+      ]),
+    });
+
+    const d = new Draft(lib, foldLog([]), 1);
+    const brick = lib.items.get("w#brick") as ThingItem;
+    const pearl = lib.items.get("w#pearl") as ThingItem;
+
+    // 1. bag-a allows 700g (2 bricks), bag-b refuses 700g (> 600g) -> single ledger stays 0 for player!
+    const r700 = d.give(
+      { kind: "host" },
+      {
+        gives: [{ thing: "w#brick", from: "w#mara", to: PLAYER, count: 2 }],
+        why: "heavy",
+      },
+    );
+    expect(r700).toBe("bag-b refused 700");
+    expect(thingCount(brick, PLAYER, d.state)).toBe(0);
+    // bag-a's mutation did NOT reach bag-b, and secret `about: spy` / `stock.spy` were stripped!
+    expect(seenByB.every((s) => !JSON.stringify(s).includes("spy"))).toBe(true);
+    expect(seenByB.every((s) => !JSON.stringify(s).includes("999999"))).toBe(
+      true,
+    );
+
+    // 2. First refusal stops immediately: bag-a refuses 1050g (3 bricks) -> bag-b never runs!
+    order.length = 0;
+    const r1050 = d.give(
+      { kind: "host" },
+      {
+        gives: [{ thing: "w#brick", from: "w#mara", to: PLAYER, count: 3 }],
+        why: "too heavy",
+      },
+    );
+    expect(r1050).toBe("bag-a refused 1050");
+    expect(order.every((o) => o.startsWith("a:"))).toBe(true);
+
+    // 3. Heavy 900g secret pearl handed to player: excluded from BOTH before & after on first handover,
+    //    so it passes! On the next transfer (adding a 5g coin), pearl is now public -> 905g refused by bag-b!
+    seenByB.length = 0;
+    expect(
+      typeof d.give(
+        { kind: "host" },
+        {
+          gives: [{ thing: "w#pearl", from: "w#mara", to: PLAYER, count: 1 }],
+          why: "find",
+        },
+      ),
+    ).toBe("object");
+    expect(JSON.stringify(seenByB)).not.toMatch(/pearl|Black Pearl/i);
+    expect(thingCount(pearl, PLAYER, d.state)).toBe(1);
+    expect(
+      d.give(
+        { kind: "host" },
+        {
+          gives: [{ thing: "w#coin", from: "w#mara", to: PLAYER, count: 1 }],
+          why: "tip",
+        },
+      ),
+    ).toBe("bag-b refused 905");
+
+    // 4. Panel preview and press for secret-character overweight & secret-state check:
+    //    NO `reason` exposed and NO secret strings anywhere in `game.view()` or `press()`!
+    const spySeen: CheckedGive[] = [];
+    const game = await openGame({
+      id: "acc-2-secret-panel",
+      packages: [world, shop, sguard, bagB],
+      code: new Map<string, PackageCode>([
+        ["sguard", { chk: () => "SECRET_VAULT_VALUE_999" }],
+        [
+          "bag-b",
+          {
+            limit(g: CheckedGive) {
+              spySeen.push(structuredClone(g));
+              const before = sumWeight(g.before);
+              const after = sumWeight(g.after);
+              return after > 800 && after > before
+                ? `spy-has-${after}`
+                : undefined;
+            },
+          },
+        ],
+      ]),
+      store: memoryStore(),
+      models: {
+        host: scriptedModel(["Start."]),
+        keeper: scriptedModel([keep("t1")]),
+        judge: silentJudge,
+      },
+    });
+    expect(await game.agree(game.pending())).toEqual({ ok: true });
+    await (
+      await game.start()
+    ).settled;
+    spySeen.length = 0;
+
+    const view = game.view();
+    const rows = view.panels.find((p) => p.view === "shop#counter")!.rows;
+    expect(rows.find((r) => r.item === "w#feed-spy")!.button).toEqual({
+      text: "Go",
+      refusal: "refused",
+    });
+    expect(
+      rows.find((r) => r.item === "sguard#touch-secret-state")!.button,
+    ).toEqual({
+      text: "Go",
+      refusal: "refused",
+    });
+    // Secret character was checked with `who` omitted (`!("who" in g)`).
+    expect(spySeen.some((s) => !Object.hasOwn(s, "who"))).toBe(true);
+
+    const pressSpy = await game.press({
+      view: "shop#counter",
+      item: "w#feed-spy",
+    });
+    const pressVault = await game.press({
+      view: "shop#counter",
+      item: "sguard#touch-secret-state",
+    });
+    expect(pressSpy).toEqual({ ok: false, refusal: "refused" });
+    expect(pressVault).toEqual({ ok: false, refusal: "refused" });
+    const serialized = JSON.stringify({ view, pressSpy, pressVault });
+    expect(serialized).not.toContain("spy-has-");
+    expect(serialized).not.toContain("SECRET_VAULT_VALUE_999");
+    expect(serialized).not.toContain("w#spy");
+  });
+
+  it("acceptance #3: ctx.held & ctx.give enforce read/writes declarations, locked/secret/from:none rules, on: give checks, immediate condition chaining, and rollback on throw", async () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: character, id: mara, name: Mara, at: pier }",
+        "  - { type: character, id: lin, name: Lin, at: pier }",
+        "  - { type: character, id: spy, name: Spy, at: pier, secret: true }",
+        "  - { type: thing, id: ring, name: Ring, weight: 10, count: 999, stock: { mara: 1, pier: 2 } }",
+        "  - { type: thing, id: crown, name: Crown, weight: 100, stock: { mara: 1 }, by: owner }",
+        "  - { type: thing, id: secret-gem, name: Secret Gem, weight: 5, stock: { mara: 1 }, secret: true }",
+        "  - { type: state, id: ever-held, value: false }",
+        "  - type: trigger",
+        "    id: saw-ring",
+        "    when: { has: { who: player, thing: ring } }",
+        "    repeat: once",
+        "    do: [{ set: { ever-held: true } }]",
+      ].join("\n"),
+    });
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "needs: [w]",
+        "items:",
+        "  - { type: thing, id: token, name: Token, weight: 2, stock: { 'w#mara': 2 }, by: owner }",
+        "  - { type: thing, id: hidden-sigil, name: Hidden Sigil, weight: 1, stock: { 'w#mara': 1 }, secret: true }",
+        "  - { type: thing, id: named-sigil, name: Named Sigil, weight: 1, stock: { 'w#mara': 1 }, secret: true }",
+        "  - { type: runtime, id: no-read, description: d, function: noRead }",
+        "  - { type: runtime, id: no-write, description: d, function: noWrite }",
+        "  - { type: runtime, id: inspect, description: d, function: inspect, read: [thing, named-sigil] }",
+        "  - { type: runtime, id: transfer, description: d, function: transfer, writes: [thing], input: { mode: text } }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const bag = makeBagPlugin("bag", 50);
+
+    const lib = buildLibrary([world, plugin, bag.pkg], {
+      code: new Map<string, PackageCode>([
+        ["bag", bag.code],
+        [
+          "p",
+          {
+            noRead(_i: unknown, ctx: RuntimeContext) {
+              return ctx.held(PLAYER);
+            },
+            noWrite(_i: unknown, ctx: RuntimeContext) {
+              return ctx.give(
+                [{ thing: "w#ring", from: "w#mara", to: PLAYER }],
+                "x",
+              );
+            },
+            inspect(_i: unknown, ctx: RuntimeContext) {
+              const maraHeld = ctx.held("w#mara");
+              const pierHeld = ctx.held("w#pier");
+              // Mutate returned copy to verify isolation.
+              (maraHeld as unknown[]).push({ fake: true });
+              return {
+                maraIds: ctx.held("w#mara").map((x) => [x.ref, x.count]),
+                ringWeightAndCount: ctx
+                  .held("w#mara")
+                  .find((x) => x.ref === "w#ring"),
+                pierIds: pierHeld.map((x) => [x.ref, x.count]),
+                spyHeld: ctx.held("w#spy"),
+                ghostHeld: ctx.held("w#nobody"),
+              };
+            },
+            transfer({ mode }: { mode: string }, ctx: RuntimeContext) {
+              if (mode === "rules") {
+                return {
+                  foreignLocked: ctx.give(
+                    [{ thing: "w#crown", from: "w#mara", to: PLAYER }],
+                    "steal",
+                  ),
+                  foreignSecret: ctx.give(
+                    [{ thing: "w#secret-gem", from: "w#mara", to: PLAYER }],
+                    "peek",
+                  ),
+                  foreignSpy: ctx.give(
+                    [{ thing: "w#ring", from: "w#mara", to: "w#spy" }],
+                    "hand",
+                  ),
+                  foreignFromNone: ctx.give(
+                    [{ thing: "w#ring", from: "none", to: PLAYER }],
+                    "conjure",
+                  ),
+                  ownFromNone: ctx.give(
+                    [{ thing: "token", from: "none", to: PLAYER, count: 2 }],
+                    "mint",
+                  ),
+                  ownLocked: ctx.give(
+                    [{ thing: "token", from: "w#mara", to: PLAYER, count: 1 }],
+                    "grant",
+                  ),
+                  ownSecret: ctx.give(
+                    [
+                      {
+                        thing: "hidden-sigil",
+                        from: "w#mara",
+                        to: PLAYER,
+                        count: 1,
+                      },
+                    ],
+                    "bestow",
+                  ),
+                  checkRefused: ctx.give(
+                    [
+                      {
+                        thing: "token",
+                        from: "none",
+                        to: PLAYER,
+                        count: 100,
+                      },
+                    ],
+                    "too many tokens",
+                  ),
+                };
+              }
+              // Pass-through ring: mara -> player, then player -> lin.
+              const r1 = ctx.give(
+                [{ thing: "w#ring", from: "w#mara", to: PLAYER }],
+                "hand to player",
+              );
+              const r2 = ctx.give(
+                [{ thing: "w#ring", from: PLAYER, to: "w#lin" }],
+                "pass to lin",
+              );
+              if (mode === "rollback") throw new Error("abort after chain");
+              return { r1, r2 };
+            },
+          },
+        ],
+      ]),
+    });
+    expect(lib.problems).toEqual([]);
+
+    const env = { random: () => 0.5, codeMs: 5_000 };
+
+    // 1. Missing read / writes declarations throw naming the field to add.
+    const dErr = new Draft(lib, foldLog([]), 1);
+    expect(
+      await invokeCallRuntime(
+        dErr,
+        lib.runtimes.get("p#no-read")!,
+        { kind: "host" },
+        {},
+        env,
+      ),
+    ).toEqual({ error: "the runtime failed" });
+    expect(
+      await invokeCallRuntime(
+        dErr,
+        lib.runtimes.get("p#no-write")!,
+        { kind: "host" },
+        {},
+        env,
+      ),
+    ).toEqual({ error: "the runtime failed" });
+    expect(dErr.problems[0]!.message).toContain('add "thing" to "read"');
+    expect(dErr.problems[1]!.message).toContain('add "thing" to "writes"');
+
+    // 2. ctx.held returns YAML-shaped copies (kernel `count` wins over author `count: 999`),
+    //    shows named own secret, hides foreign/unnamed secrets, and returns [] for hidden/missing holders.
+    const dInspect = new Draft(lib, foldLog([]), 1);
+    const inspected = await invokeCallRuntime(
+      dInspect,
+      lib.runtimes.get("p#inspect")!,
+      { kind: "host" },
+      {},
+      env,
+    );
+    expect("output" in inspected).toBe(true);
+    const out = (inspected as { output: Record<string, Json> }).output;
+    expect(out.maraIds).toEqual([
+      ["p#named-sigil", 1],
+      ["p#token", 2],
+      ["w#crown", 1],
+      ["w#ring", 1],
+    ]);
+    expect(out.ringWeightAndCount).toMatchObject({
+      ref: "w#ring",
+      weight: 10,
+      count: 1,
+    });
+    expect(out.pierIds).toEqual([["w#ring", 2]]);
+    expect(out.spyHeld).toEqual([]);
+    expect(out.ghostHeld).toEqual([]);
+
+    // 3. ctx.give permission boundaries & on: give refusal return value.
+    const dRules = new Draft(lib, foldLog([]), 1);
+    const rulesRes = await invokeCallRuntime(
+      dRules,
+      lib.runtimes.get("p#transfer")!,
+      { kind: "host" },
+      { mode: "rules" },
+      env,
+    );
+    expect("output" in rulesRes).toBe(true);
+    const rOut = (rulesRes as { output: Record<string, Json> }).output;
+    expect(String(rOut.foreignLocked)).toContain("locked");
+    expect(String(rOut.foreignSecret)).toContain(
+      'unknown thing "w#secret-gem"',
+    );
+    expect(String(rOut.foreignSpy)).toContain('unknown holder "w#spy"');
+    expect(String(rOut.foreignFromNone)).toContain("only allowed for things");
+    expect(rOut.ownFromNone).toBeUndefined();
+    expect(rOut.ownLocked).toBeUndefined();
+    expect(rOut.ownSecret).toBeUndefined();
+    expect(String(rOut.checkRefused)).toContain("背带撑不住");
+    expect(
+      thingCount(lib.items.get("p#token") as ThingItem, PLAYER, dRules.state),
+    ).toBe(3);
+
+    // 4. Pass-through ring inside one function: rollback discards BOTH gives and chained trigger!
+    const dRoll = new Draft(lib, foldLog([]), 1);
+    expect(
+      await invokeCallRuntime(
+        dRoll,
+        lib.runtimes.get("p#transfer")!,
+        { kind: "host" },
+        { mode: "rollback" },
+        env,
+      ),
+    ).toEqual({ error: "the runtime failed" });
+    expect(dRoll.state.values.get("w#ever-held")).toBeUndefined();
+    expect(
+      thingCount(lib.items.get("w#ring") as ThingItem, "w#mara", dRoll.state),
+    ).toBe(1);
+
+    // 5. Same pass-through ring succeeding: "player ever held ring" fires immediately in between!
+    const dChain = new Draft(lib, foldLog([]), 1);
+    const chainRes = await invokeCallRuntime(
+      dChain,
+      lib.runtimes.get("p#transfer")!,
+      { kind: "host" },
+      { mode: "pass" },
+      env,
+    );
+    expect(chainRes).toEqual({ output: {} });
+    expect(dChain.state.values.get("w#ever-held")).toBe(true);
+    expect(
+      thingCount(lib.items.get("w#ring") as ThingItem, PLAYER, dChain.state),
+    ).toBe(0);
+    expect(
+      thingCount(lib.items.get("w#ring") as ThingItem, "w#lin", dChain.state),
+    ).toBe(1);
+  });
+
+  it("acceptance #9: post-story after runtime transfers are narrated next turn without host or keeper double-recording, while pre-story call transfers stay in the same turn", async () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: character, id: mara, name: Mara, at: pier }",
+        "  - { type: thing, id: coin, name: Coin, stock: { mara: 20 } }",
+        "  - { type: thing, id: pebble, name: Pebble, stock: { mara: 5 } }",
+      ].join("\n"),
+    });
+    const stipend = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: stipend",
+        "needs: [w]",
+        "items:",
+        "  - { type: runtime, id: pay, at: after, function: pay, writes: [thing] }",
+        "  - { type: runtime, id: hand-pebble, description: Give 1 pebble now, function: handPebble, writes: [thing] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const host = scriptedModel([
+      // Turn 1: call runtime gives 1 pebble before story -> narrated this turn, NOT next turn!
+      { toolCalls: [{ name: "hand-pebble", input: {} }] },
+      "Mara hands you a pebble.",
+      // Turn 2: host tries re-recording the 5 coins that `after` already gave after Turn 1 -> refused!
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "coin", from: "mara", to: PLAYER, count: 5 }],
+              why: "stipend",
+            },
+          },
+        ],
+      },
+      "Mara hands you 5 coins.",
+    ]);
+    const keeper = scriptedModel([
+      keep("Turn 1."),
+      // Turn 2 keeper also tries recording the 5 coins -> dismissed!
+      keep("Turn 2.", {
+        gives: [
+          { thing: "coin", from: "mara", to: PLAYER, count: 5, why: "stipend" },
+        ],
+      }),
+    ]);
+
+    const game = await openGame({
+      id: "acc-9-after-give",
+      packages: [world, stipend],
+      code: new Map<string, PackageCode>([
+        [
+          "stipend",
+          {
+            pay(_i: unknown, ctx: RuntimeContext) {
+              if (ctx.turn === 1) {
+                ctx.give(
+                  [{ thing: "w#coin", from: "w#mara", to: PLAYER, count: 5 }],
+                  "daily stipend",
+                );
+              }
+            },
+            handPebble(_i: unknown, ctx: RuntimeContext) {
+              ctx.give(
+                [{ thing: "w#pebble", from: "w#mara", to: PLAYER, count: 1 }],
+                "keepsake",
+              );
+              return { ok: true };
+            },
+          },
+        ],
+      ]),
+      store: memoryStore(),
+      models: { host, keeper, judge: silentJudge },
+    });
+
+    await (
+      await game.start()
+    ).settled;
+    // Same-turn tool follow-up showed the pebble; after Turn 1, player holds 1 pebble + 5 coins.
+    const turn1ToolReply = host.requests[1]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(turn1ToolReply).toContain("Pebble (w#pebble) x1");
+    expect(
+      Object.fromEntries(game.view().things.map((t) => [t.thing.id, t.count])),
+    ).toEqual({ coin: 5, pebble: 1 });
+
+    await (
+      await game.play([{ text: "next" }])
+    ).settled;
+    // Turn 2 host prompt `# Must happen` announces the 5 coins, NOT the earlier pebble!
+    const turn2HostPrompt = host.requests[2]!.messages.at(-1)!.text;
+    expect(turn2HostPrompt).toContain("# Must happen");
+    expect(turn2HostPrompt).toContain("Coin (w#coin) x5");
+    expect(turn2HostPrompt).not.toContain("gave Pebble (w#pebble)");
+    // Turn 2 host give was refused!
+    const turn2HostGiveReply = host.requests[3]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(turn2HostGiveReply).toContain(
+      "already took effect after the previous story",
+    );
+    // Turn 2 keeper saw the 5 coins in `# Already recorded`, and its repeat was dismissed!
+    const turn2KeeperPrompt = keeper.requests[1]!.messages.at(-1)!.text;
+    expect(turn2KeeperPrompt).toContain("Turn 1: give w#coin x5");
+    // Still 5 coins, never 10 or 15!
+    expect(game.view().things.find((t) => t.thing.id === "coin")?.count).toBe(
+      5,
+    );
+  });
+
+  it("acceptance #10: keeper commits gives atomically (3-party trade & event/reward bundle), permanently dismisses give & state check refusals without retry, tells host next turn, and hides secret-character overweight reasons", async () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: character, id: mara, name: Mara, at: pier }",
+        "  - { type: character, id: lin, name: Lin, at: pier }",
+        "  - { type: character, id: courier, name: Secret Courier, at: pier, secret: true }",
+        "  - { type: thing, id: pack, name: Luggage, weight: 985, stock: { player: 1 } }",
+        "  - { type: thing, id: coin, name: Coin, weight: 5, stock: { player: 3, mara: 5 } }",
+        "  - { type: thing, id: arrow, name: Arrow, weight: 50, stock: { lin: 2, player: 1 } }",
+        "  - { type: thing, id: cargo, name: Cargo, weight: 990, stock: { courier: 1 } }",
+        "  - { type: offer, id: lin-gift, name: Lin Gift, deal: Lin gives player 1 arrow }",
+      ].join("\n"),
+      "covel.lock.yaml": [
+        "effects:",
+        "  - item: lin-gift",
+        "    field: deal",
+        "    sentence: Lin gives player 1 arrow",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: once",
+        "      do:",
+        "        - { give: { thing: arrow, from: lin, to: player, count: 1 } }",
+      ].join("\n"),
+    });
+    const shop = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: shop",
+        "items:",
+        "  - { type: type, id: offer, fields: { deal: effect } }",
+      ].join("\n"),
+    });
+    const bag = makeBagPlugin("bag", 1000, { allPeople: true });
+    const scorePkg = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: scorepkg",
+        "items:",
+        "  - { type: state, id: score, name: Score, value: 0 }",
+        "  - { type: runtime, id: cap, at: check, on: score, function: cap }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+
+    // 1. 3-party trade in keeper: pay 3 coins (player -> mara) + receive 1 arrow (lin -> player, net 1085g -> refused!).
+    //    Wait: use an uncluttered world without the lin-gift effect for the backpack check test, and test the effect bundle separately.
+    const worldTrade = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: character, id: mara, name: Mara, at: pier }",
+        "  - { type: character, id: lin, name: Lin, at: pier }",
+        "  - { type: character, id: courier, name: Secret Courier, at: pier, secret: true }",
+        "  - { type: thing, id: pack, name: Luggage, weight: 985, stock: { player: 1 } }",
+        "  - { type: thing, id: coin, name: Coin, weight: 5, stock: { player: 3 } }",
+        "  - { type: thing, id: arrow, name: Arrow, weight: 50, stock: { lin: 2 } }",
+        "  - { type: thing, id: cargo, name: Cargo, weight: 990, stock: { courier: 1 } }",
+      ].join("\n"),
+    });
+
+    const host = scriptedModel([
+      "Turn 1: you paid Mara 3 coins and took an arrow from Lin, and gained 7 score.",
+      // Turn 2: host tries handing an arrow to the secret courier (990 + 50 = 1040g > 1000g) -> generic refusal!
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "arrow", from: "lin", to: "courier", count: 1 }],
+              why: "secret delivery",
+            },
+          },
+        ],
+      },
+      "Turn 2 story.",
+    ]);
+    const keeper = scriptedModel([
+      // Round 1: 3-party trade (refused by bag) + score +7 (refused by score cap) -> BOTH dismissed, NO round 2!
+      keep("Paid Mara and took arrow; score +7.", {
+        changes: [{ state: "scorepkg#score", add: 7, why: "big win" }],
+        gives: [
+          { thing: "coin", from: PLAYER, to: "mara", count: 3, why: "pay" },
+          { thing: "arrow", from: "lin", to: PLAYER, count: 1, why: "goods" },
+        ],
+      }),
+      // Turn 2 keeper:
+      keep("Turn 2."),
+    ]);
+
+    const game = await openGame({
+      id: "acc-10-keeper",
+      packages: [worldTrade, bag.pkg, scorePkg],
+      code: new Map<string, PackageCode>([
+        ["bag", bag.code],
+        [
+          "scorepkg",
+          {
+            cap: ({ after }: GuardedChange) =>
+              typeof after === "number" && after > 5
+                ? "score cap is 5"
+                : undefined,
+          },
+        ],
+      ]),
+      store: memoryStore(),
+      models: { host, keeper, judge: silentJudge },
+    });
+    await (
+      await game.start()
+    ).settled;
+
+    // Neither payment (3 coins) nor arrow nor score (+7) was recorded, and keeper took ONLY 1 call (no retry)!
+    expect(keeper.requests).toHaveLength(1);
+    expect(
+      Object.fromEntries(game.view().things.map((t) => [t.thing.id, t.count])),
+    ).toEqual({ coin: 3, pack: 1 });
+    expect(game.view().values["scorepkg#score"]).toBe(0);
+
+    // Turn 2: host prompt receives BOTH unrecorded notices (one for the 3-party exchange, one for score),
+    // and host trying to hand an arrow to secret courier gets ONLY generic "change was refused"!
+    await (
+      await game.play([{ text: "next" }])
+    ).settled;
+    const turn2HostMsg = host.requests[1]!.messages.at(-1)!.text;
+    expect(turn2HostMsg).toContain("背带撑不住 1035 克");
+    expect(turn2HostMsg).toContain("Coin (w#coin) x3");
+    expect(turn2HostMsg).toContain("Arrow (w#arrow) x1");
+    expect(turn2HostMsg).toContain("score cap is 5");
+    const secretCourierReply = host.requests[2]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(secretCourierReply).toBe("Refused: change was refused");
+
+    // 2. Even if another typo forces a Round 2 correction, keeper STILL cannot sneak in a smaller score (+5)
+    //    or retry a check-refused transfer!
+    const keeperRetry = scriptedModel([
+      keep("Turn 1.", {
+        changes: [
+          { state: "scorepkg#score", add: 7, why: "big win" },
+          { set: 1, why: "forces round 2" },
+        ],
+        gives: [
+          { thing: "coin", from: PLAYER, to: "mara", count: 3, why: "pay" },
+          { thing: "arrow", from: "lin", to: PLAYER, count: 1, why: "goods" },
+        ],
+      }),
+      keep("Try smaller.", {
+        changes: [{ state: "scorepkg#score", add: 5, why: "smaller win" }],
+        gives: [
+          { thing: "coin", from: PLAYER, to: "mara", count: 1, why: "smaller" },
+        ],
+      }),
+    ]);
+    const gameRetry = await openGame({
+      id: "acc-10-no-sneak",
+      packages: [worldTrade, bag.pkg, scorePkg],
+      code: new Map<string, PackageCode>([
+        ["bag", bag.code],
+        [
+          "scorepkg",
+          {
+            cap: ({ after }: GuardedChange) =>
+              typeof after === "number" && after > 5
+                ? "score cap is 5"
+                : undefined,
+          },
+        ],
+      ]),
+      store: memoryStore(),
+      models: {
+        host: scriptedModel(["Story."]),
+        keeper: keeperRetry,
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gameRetry.start()
+    ).settled;
+    expect(gameRetry.view().values["scorepkg#score"]).toBe(0);
+    expect(
+      gameRetry.view().things.find((t) => t.thing.id === "coin")?.count,
+    ).toBe(3);
+
+    // 3. Payment bundled with an effect-matched reward in ONE record call -> payment is NOT deducted alone!
+    const gameBundle = await openGame({
+      id: "acc-10-effect-bundle",
+      packages: [world, shop],
+      store: memoryStore(),
+      models: {
+        host: scriptedModel(["Story."]),
+        keeper: scriptedModel([
+          keep("Paid Mara and got Lin's arrow.", {
+            gives: [
+              { thing: "coin", from: PLAYER, to: "mara", count: 3, why: "pay" },
+              {
+                thing: "arrow",
+                from: "lin",
+                to: PLAYER,
+                count: 1,
+                why: "gift",
+              },
+            ],
+          }),
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gameBundle.start()
+    ).settled;
+    expect(
+      gameBundle.view().things.find((t) => t.thing.id === "coin")?.count,
+    ).toBe(3);
+    expect(
+      gameBundle.view().things.find((t) => t.thing.id === "arrow")?.count,
+    ).toBe(1);
+  });
+
+  it("acceptance #12: bad on: give check return/throw/Promise refuses writes, records author problems (including on panel press), and hides internal error text from players", async () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: character, id: mara, name: Mara, at: pier }",
+        "  - { type: thing, id: coin, name: Coin, stock: { mara: 5 } }",
+        "  - { type: offer, id: tip, name: Tip, deal: Mara gives player 1 coin }",
+      ].join("\n"),
+      "covel.lock.yaml": [
+        "effects:",
+        "  - item: tip",
+        "    field: deal",
+        "    sentence: Mara gives player 1 coin",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: many",
+        "      do:",
+        "        - { give: { thing: coin, from: mara, to: player, count: 1 } }",
+      ].join("\n"),
+    });
+    const shop = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: shop",
+        "items:",
+        "  - { type: type, id: offer, fields: { deal: effect } }",
+        "  - { type: view, id: counter, name: Counter, list: offer, show: [name, deal], button: { text: Take, apply: deal } }",
+      ].join("\n"),
+    });
+    const badBag = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: badbag",
+        "items:",
+        "  - { type: runtime, id: limit, at: check, on: give, function: limit }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+
+    const badChecks: readonly [string, () => unknown][] = [
+      [
+        "throw",
+        () => {
+          throw new Error("boom");
+        },
+      ],
+      ["resolved promise", () => Promise.resolve(undefined)],
+      ["rejected promise", () => Promise.reject(new Error("late boom"))],
+      ["number", () => 7],
+      ["empty string", () => ""],
+      ["whitespace string", () => "   "],
+    ];
+
+    for (const [label, limit] of badChecks) {
+      const game = await openGame({
+        id: `acc-12-${label.replaceAll(" ", "-")}`,
+        packages: [world, shop, badBag],
+        code: new Map<string, PackageCode>([["badbag", { limit }]]),
+        store: memoryStore(),
+        models: {
+          host: scriptedModel(["Start.", "Next."]),
+          keeper: scriptedModel([keep("t1"), keep("t2")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await game.start()
+      ).settled;
+      const btn = game.view().panels.find((p) => p.view === "shop#counter")!
+        .rows[0]!.button;
+      // Player sees generic refusal (NO `reason` exposing internal failure message).
+      expect(btn, label).toEqual({ text: "Take", refusal: "refused" });
+      const pressed = await game.press({
+        view: "shop#counter",
+        item: "w#tip",
+      });
+      expect(pressed, label).toEqual({ ok: false, refusal: "refused" });
+      // Author receives the error on the next turn via recovered problems!
+      const nextSettled = await (await game.play([{ text: "go" }])).settled;
+      expect(
+        nextSettled.problems.some(
+          (p) => p.level === "error" && p.package === "badbag",
+        ),
+        label,
+      ).toBe(true);
+    }
   });
 });

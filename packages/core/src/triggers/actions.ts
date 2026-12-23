@@ -28,7 +28,13 @@ export type ActionBatchResult =
       readonly lacking: readonly GiveShortfall[];
       readonly reason: string;
     }
-  | { readonly ok: false; readonly kind: "refused"; readonly reason: string };
+  | {
+      readonly ok: false;
+      readonly kind: "refused";
+      readonly reason: string;
+      /** Present only for `on: give` check refusals when every affected person is public. */
+      readonly publicReason?: true;
+    };
 
 export const effectRef = (itemRef: string, field: string): string =>
   `${itemRef}.${field}`;
@@ -171,6 +177,14 @@ export function executeActionBatch(
           kind: "lacking",
           lacking: res.lacking,
           reason: res.reason,
+        };
+      }
+      if ("checkRefused" in res) {
+        return {
+          ok: false,
+          kind: "refused",
+          reason: res.reason,
+          ...(res.publicReason ? { publicReason: true } : {}),
         };
       }
       continue;

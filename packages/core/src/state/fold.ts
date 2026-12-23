@@ -301,13 +301,17 @@ export const firedStoryTurn = (status: TriggerStatus): number | undefined =>
     ? (status.handled.storyTurn ?? status.handled.turn)
     : undefined;
 
-/** What triggers handed over after the story of `turn`: the next story tells it. */
+/** True when an actor is kernel-driven (trigger/effect or plugin runtime). */
+export const isAutoActor = (by: Actor): boolean =>
+  by.kind === "trigger" || by.kind === "runtime";
+
+/** What triggers or runtimes handed over after the story of `turn`: the next story tells it. */
 export const lateTriggerGives = (
   state: GameState,
   turn: number,
 ): readonly Give[] =>
   (state.givesByTurn.get(turn) ?? [])
-    .filter((r) => r.by.kind === "trigger" && r.late)
+    .filter((r) => isAutoActor(r.by) && r.late)
     .flatMap((r) => r.gives);
 
 /** Net non-zero deltas per (thing, holder) for one exchange, skipping NONE. */
@@ -390,14 +394,16 @@ export function apply(
           next.set(holder, (next.get(holder) ?? 0) + delta);
         thingDeltas.set(thing, next);
       }
+      const notifyHost =
+        event.by.kind === "trigger" ||
+        (event.by.kind === "runtime" && afterStory);
       const playerTouchedThings = new Set(state.playerTouchedThings);
-      const pendingFirstForPlayer =
-        event.by.kind === "trigger"
-          ? new Set(state.pendingFirstForPlayer)
-          : state.pendingFirstForPlayer;
+      const pendingFirstForPlayer = notifyHost
+        ? new Set(state.pendingFirstForPlayer)
+        : state.pendingFirstForPlayer;
       for (const g of event.gives) {
         if (
-          event.by.kind === "trigger" &&
+          notifyHost &&
           g.to === PLAYER &&
           !state.playerTouchedThings.has(g.thing) &&
           !state.revealed.includes(g.thing)
@@ -411,10 +417,9 @@ export function apply(
         ...base,
         thingDeltas,
         playerTouchedThings,
-        pendingForHost:
-          event.by.kind === "trigger"
-            ? [...state.pendingForHost, event]
-            : state.pendingForHost,
+        pendingForHost: notifyHost
+          ? [...state.pendingForHost, event]
+          : state.pendingForHost,
         pendingFirstForPlayer,
         givesByTurn: pushMap(state.givesByTurn, turn, {
           by: event.by,

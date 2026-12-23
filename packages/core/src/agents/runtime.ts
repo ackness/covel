@@ -9,22 +9,19 @@ import {
   cmpRef,
   copyJson,
   errorMessage,
-  holdersOf,
-  placeOf,
-  readStateValue,
+  presentHeldBy,
+  presentItemForCode,
+  resolveRuntimeHolder,
   runtimeCanSeeItem,
   runtimeSeesSecretOrPublic,
   runtimeStateView,
   type Draft,
-  type GameState,
 } from "../state/index.js";
 import { hasStoryThisTurn, runConditionTriggers } from "../triggers/index.js";
 import {
-  PLAYER,
   READ_KINDS,
   type Actor,
   type CodeItem,
-  type FieldSpecs,
   type Item,
   type Json,
   type Library,
@@ -32,7 +29,6 @@ import {
   type RuntimeContext,
   type RuntimeFn,
   type RuntimeStory,
-  type ValueSpec,
 } from "../types.js";
 import { isRecord, misfitFields, sameJson, toJson } from "../values.js";
 import { abortError, withSignal } from "./budget.js";
@@ -51,118 +47,6 @@ export interface RuntimeEnv {
 
 export type RuntimeCallOutcome =
   { readonly output: Json } | { readonly error: string };
-
-function specConstraints(spec: ValueSpec): Record<string, Json> {
-  const out: Record<string, Json> = {};
-  if (spec.kind === "number") {
-    if (spec.min !== undefined) out.min = spec.min;
-    if (spec.max !== undefined) out.max = spec.max;
-  } else if (spec.kind === "text") {
-    if (spec.options !== undefined) out.options = [...spec.options];
-  } else if (spec.kind === "list") {
-    if (spec.max !== undefined) out.max = spec.max;
-  } else if (spec.kind === "record" && spec.fields !== undefined) {
-    out.fields = fieldSpecsToYaml(spec.fields);
-  }
-  return out;
-}
-
-function fieldSpecsToYaml(fields: FieldSpecs): Record<string, Json> {
-  const out: Record<string, Json> = {};
-  for (const [name, f] of Object.entries(fields)) {
-    const extra = specConstraints(f.spec);
-    if (f.optional) extra.optional = true;
-    out[name] =
-      Object.keys(extra).length > 0
-        ? { kind: f.spec.kind, ...extra }
-        : f.spec.kind;
-  }
-  return out;
-}
-
-/** Projects an item into the YAML-shaped copy exposed to runtime code (kernel fields win on collision). */
-function presentItemForCode(
-  item: Item,
-  rt: Runtime,
-  fullLib: Library,
-  state: GameState,
-): CodeItem {
-  const isVisible = (ref: string): boolean => {
-    const it = fullLib.items.get(ref);
-    return it !== undefined && runtimeSeesSecretOrPublic(it, rt);
-  };
-
-  const out: Record<string, Json> = {};
-  for (const [k, v] of Object.entries(item.data)) {
-    out[k] = copyJson(v);
-  }
-
-  out.ref = item.ref;
-  out.id = item.id;
-  out.type = item.type === "other" ? item.typeName : item.type;
-  out.name = item.name;
-  out.text = item.text;
-  if (item.secret) out.secret = true;
-  else delete out.secret;
-  if (item.about !== undefined && isVisible(item.about)) {
-    out.about = item.about;
-  } else {
-    delete out.about;
-  }
-  if (item.keys.length > 0) out.keys = [...item.keys];
-  else delete out.keys;
-
-  switch (item.type) {
-    case "note":
-      if (item.always) out.always = true;
-      else delete out.always;
-      break;
-    case "character": {
-      if (item.playable) out.playable = true;
-      else delete out.playable;
-      const at = placeOf(item.ref, fullLib, state);
-      if (at !== undefined && isVisible(at)) out.at = at;
-      else delete out.at;
-      break;
-    }
-    case "thing": {
-      if (item.byOwner) out.by = "owner";
-      else delete out.by;
-      const stock: Record<string, number> = {};
-      for (const { holder, count } of holdersOf(item, fullLib, state)) {
-        if (holder === PLAYER || isVisible(holder)) stock[holder] = count;
-      }
-      out.stock = stock;
-      break;
-    }
-    case "state": {
-      out.kind = item.spec.kind;
-      Object.assign(out, specConstraints(item.spec));
-      if (item.each) out.each = item.each;
-      else delete out.each;
-      if (item.rule !== undefined) out.rule = item.rule;
-      else delete out.rule;
-      if (item.byOwner) out.by = "owner";
-      else delete out.by;
-      if (item.each === "character") {
-        const vals: Record<string, Json> = {};
-        for (const ch of fullLib.items.values()) {
-          if (ch.type !== "character" || !isVisible(ch.ref)) continue;
-          vals[ch.ref] = copyJson(readStateValue(item, state, ch.ref));
-        }
-        out.value = vals;
-      } else {
-        out.value = copyJson(readStateValue(item, state));
-      }
-      break;
-    }
-    case "playbook":
-      out.summary = item.summary;
-      break;
-  }
-
-  return out as CodeItem;
-}
 
 function matchReadableType(rawType: string, rt: Runtime): string | undefined {
   if (rt.reads.types.includes(rawType)) return rawType;
@@ -193,8 +77,9 @@ function makeContext(
     if (closed() || signal.aborted)
       throw new Error("RuntimeContext is no longer active");
   };
+  const sees = (item: Item) => runtimeSeesSecretOrPublic(item, rt);
   const present = (item: Item): CodeItem =>
-    presentItemForCode(item, rt, sub.library, sub.state);
+    presentItemForCode(item, sees, sub.library, sub.state);
   const readToken = (item: Item): string =>
     (READ_KINDS as readonly string[]).includes(item.id) ? item.ref : item.id;
   const resolveOwnFirst = (lib: Library, ref: string) => {
@@ -344,6 +229,42 @@ function makeContext(
             runtimeCanSeeItem(i, rt),
         )
         .map(present);
+    },
+    held(who) {
+      alive();
+      if (!rt.reads.kinds.includes("thing")) {
+        throw new Error(
+          `Runtime "${rt.ref}" is not allowed to read held things; add "thing" to "read"`,
+        );
+      }
+      if (typeof who !== "string") return [];
+      const visibleHolders = restrictLibrary(
+        sub.library,
+        (i) => (i.type === "character" || i.type === "place") && sees(i),
+      );
+      const resolved = resolveRuntimeHolder(visibleHolders, who, pkg, {
+        allowNone: false,
+        players: sub.state.players,
+      });
+      if (!resolved.ok) return [];
+      return presentHeldBy(resolved.ref, sees, sub.library, sub.state);
+    },
+    give(gives, why) {
+      alive();
+      if (!rt.writes.thing) {
+        throw new Error(
+          `Runtime "${rt.ref}" is not allowed to give things; add "thing" to "writes"`,
+        );
+      }
+      const clean = toJson({ gives, why });
+      if (!clean.ok) return `give ${clean.reason}`;
+      const beforeLen = sub.events.length;
+      const res = sub.give(actor, clean.value);
+      if (typeof res === "string") return res;
+      if (sub.events.length > beforeLen) {
+        runConditionTriggers(sub, env.random);
+      }
+      return undefined;
     },
     get story(): RuntimeStory | undefined {
       alive();

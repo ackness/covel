@@ -4,6 +4,7 @@ import type { SearchDoc } from "../search.js";
 import {
   cmpRef,
   heldBy,
+  isAutoActor,
   placeOf,
   type Draft,
   type GameState,
@@ -274,7 +275,7 @@ function formatThingAmount(g: Give, library: Library): string {
     : `${g.thing} x${g.count}`;
 }
 
-function formatGiveForHost(
+export function formatGiveForHost(
   g: Give,
   library: Library,
   state: GameState,
@@ -339,7 +340,7 @@ export function describeLogEventsForHost(
       }
     } else if (ev.type === "end") {
       mustHappen.push(`- Ending reached: ${neutralizeTags(ev.text)}`);
-    } else if (ev.type === "give" && ev.by.kind === "trigger") {
+    } else if (ev.type === "give" && isAutoActor(ev.by)) {
       for (const g of ev.gives) {
         const thing = library.items.get(g.thing);
         // Secret or missing things stay private to the host in tool returns, never `# Must happen`.

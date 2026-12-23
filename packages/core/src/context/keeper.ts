@@ -1,6 +1,11 @@
 /** Builds keeper messages from a restricted public library view (no secrets, no reasons). */
 import { keeperRules, keeperSummaryRules } from "../agents/prompts.js";
-import { cmpRef, type Draft, type StoryTurn } from "../state/index.js";
+import {
+  cmpRef,
+  isAutoActor,
+  type Draft,
+  type StoryTurn,
+} from "../state/index.js";
 import {
   NONE,
   PLAYER,
@@ -109,9 +114,9 @@ export function buildKeeperMessages(
   const prevTurn = story.turn - 1;
   if (prevTurn >= 1) {
     for (const { by, change, late } of state.changesByTurn.get(prevTurn) ?? [])
-      if (by.kind === "trigger" && late) pushChange(prevTurn, change);
+      if (isAutoActor(by) && late) pushChange(prevTurn, change);
     for (const { by, gives, late } of state.givesByTurn.get(prevTurn) ?? [])
-      if (by.kind === "trigger" && late) pushGives(prevTurn, gives);
+      if (isAutoActor(by) && late) pushGives(prevTurn, gives);
   }
 
   const turns = [

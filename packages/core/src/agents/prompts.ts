@@ -88,7 +88,7 @@ export function keeperRules(opts: PromptFeatureFlags = {}): string {
     '- changes: states that this part of the story changed. Follow each state\'s rule. Record only what the story shows as having happened. A plan, a wish, a threat, a rumour or a lie changes nothing. When the rule gives a pace, such as "5 per hour", judge how much time passed and convert its units. Leave out states that stay as they are.',
     ...(opts.hasThings
       ? [
-          '- gives: things that changed hands or were used up in this part of the story (use "none" as to when used up). Leave out things that did not move or were already recorded.',
+          '- gives: things that changed hands or were used up in this part of the story (use "none" as to when used up). All entries in one record call count as one atomic exchange; call record separately for unrelated exchanges. Leave out things that did not move or were already recorded.',
         ]
       : []),
     ...(opts.hasPlaces

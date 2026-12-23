@@ -36,6 +36,7 @@ export type EffectFailure =
       readonly ok: false;
       readonly code: Exclude<EffectFailureCode, "lacking">;
       readonly reason: string;
+      readonly publicReason?: true;
     }
   | {
       readonly ok: false;
@@ -222,6 +223,7 @@ export function checkEffect(
           ok: false,
           code: "refused",
           reason: res.reason,
+          ...(res.publicReason ? { publicReason: true } : {}),
           problems: sub.problems,
         };
   }
@@ -282,7 +284,12 @@ export function runEffect(
         lacking: checked.lacking,
         reason: checked.reason,
       }
-    : { ok: false, code: checked.code, reason: checked.reason };
+    : {
+        ok: false,
+        code: checked.code,
+        reason: checked.reason,
+        ...(checked.publicReason ? { publicReason: true } : {}),
+      };
 }
 
 /**

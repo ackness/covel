@@ -2594,4 +2594,92 @@ items:
     expect(agreeBuf.err.join("\n")).toBe("");
     expect(agreeBuf.out.join("\n")).toContain("铜板 x4");
   });
+
+  it("displays public on: give check refusal reasons on /panels and /press without exposing generic failures", async () => {
+    const tmp = makeTempDir();
+    const { mkdirSync } = await import("node:fs");
+    const worldDir = path.join(tmp, "world");
+    const shopDir = path.join(tmp, "shop");
+    const bagDir = path.join(tmp, "bag");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(shopDir, { recursive: true });
+    mkdirSync(path.join(bagDir, "code"), { recursive: true });
+
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: harbor",
+        "name: Harbor",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: 码头 }",
+        "  - { type: character, id: mara, name: 玛拉, at: pier }",
+        "  - { type: thing, id: brick, name: 盐砖, weight: 600, stock: { player: 1, mara: 2 } }",
+        "  - { type: offer, id: take-brick, name: 搬盐砖, deal: 玛拉给玩家 1 块盐砖 }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(worldDir, "covel.lock.yaml"),
+      [
+        "effects:",
+        "  - item: take-brick",
+        "    field: deal",
+        "    sentence: 玛拉给玩家 1 块盐砖",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: many",
+        "      do:",
+        "        - { give: { thing: brick, from: mara, to: player, count: 1 } }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(shopDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: shop",
+        "name: Shop",
+        "items:",
+        "  - { type: type, id: offer, fields: { deal: effect } }",
+        "  - { type: view, id: counter, name: 货台, list: offer, show: [name, deal], button: { text: 搬起, apply: deal } }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(bagDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: bag",
+        "name: Bag",
+        "items:",
+        "  - { type: runtime, id: limit, at: check, on: give, function: limit }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(bagDir, "code/index.js"),
+      `export function limit({ who, after }) {
+        const w = after.reduce((a, x) => a + (x.weight ?? 0) * x.count, 0);
+        return who === "player" && w > 1000 ? \`背带撑不住 \${w} 克\` : undefined;
+      }\n`,
+    );
+
+    const buf = makeBufferIO();
+    const res = await runPlay({
+      dir: worldDir,
+      withDirs: [shopDir, bagDir],
+      allowCode: true,
+      say: ["/panels", "/press 1"],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: buf.io,
+    });
+    expect(res.exitCode).toBe(0);
+    const out = buf.out.join("\n");
+    expect(out).toContain("[搬起: 背带撑不住 1200 克]");
+    expect(out).toContain("Cannot 搬起 (搬盐砖): 背带撑不住 1200 克.");
+  });
 });

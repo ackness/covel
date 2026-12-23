@@ -6,6 +6,7 @@
 import { parseRef } from "../refs.js";
 import {
   READ_KINDS,
+  type GiveCheckFn,
   type Item,
   type LoadedPackage,
   type PackageInfo,
@@ -57,7 +58,7 @@ function bindRuntimeExport(
   exports: RuntimeExports | undefined,
   unchecked: boolean,
   report: Report,
-): RuntimeFn | StateCheckFn | undefined {
+): RuntimeFn | StateCheckFn | GiveCheckFn | undefined {
   if (!pkg.hasCode) {
     report(
       `runtime "${rt.id}" needs function "${rt.fn}" in code/index.js, but package "${pkg.info!.id}" has no code/`,
@@ -80,7 +81,7 @@ function bindRuntimeExport(
     });
     return undefined;
   }
-  return val as RuntimeFn | StateCheckFn;
+  return val as RuntimeFn | StateCheckFn | GiveCheckFn;
 }
 
 function reportDefaultExport(
@@ -146,34 +147,41 @@ export function validatePackageChecks(
       );
     }
     const rawOn = chk.on ?? "";
-    const p = parseRef(rawOn);
-    if (!p || p.key !== undefined || p.path.length > 0) {
-      rep.report(`invalid state reference "${rawOn}" in "on"`, { field: "on" });
-    } else if (p.package !== undefined && p.package !== id) {
-      rep.report(`check "on" must be a state of "${id}", not "${p.package}"`, {
-        field: "on",
-      });
-    } else {
-      const targetRef = `${id}#${p.id}`;
-      const stateTaken = broughtCollision(targetRef);
-      const existing = ownItems.get(targetRef);
-      if (stateTaken) {
+    if (rawOn !== "give") {
+      const p = parseRef(rawOn);
+      if (!p || p.key !== undefined || p.path.length > 0) {
+        rep.report(`invalid state reference "${rawOn}" in "on"`, {
+          field: "on",
+        });
+      } else if (p.package !== undefined && p.package !== id) {
         rep.report(
-          `state "${rawOn}" in "on" conflicts with an existing ${stateTaken.type} from this game`,
-          { field: "on" },
-        );
-      } else if (existing?.type !== "state") {
-        rep.report(
-          existing
-            ? `"${rawOn}" is a ${existing.type}, not a state`
-            : `unknown state "${rawOn}" in "on"`,
+          `check "on" must be a state of "${id}", not "${p.package}"`,
           {
             field: "on",
-            ...(existing
-              ? {}
-              : { hint: hintOf(nearest(p.id, ownStateIds, 1)) }),
           },
         );
+      } else {
+        const targetRef = `${id}#${p.id}`;
+        const stateTaken = broughtCollision(targetRef);
+        const existing = ownItems.get(targetRef);
+        if (stateTaken) {
+          rep.report(
+            `state "${rawOn}" in "on" conflicts with an existing ${stateTaken.type} from this game`,
+            { field: "on" },
+          );
+        } else if (existing?.type !== "state") {
+          rep.report(
+            existing
+              ? `"${rawOn}" is a ${existing.type}, not a state`
+              : `unknown state "${rawOn}" in "on"`,
+            {
+              field: "on",
+              ...(existing
+                ? {}
+                : { hint: hintOf(nearest(p.id, ownStateIds, 1)) }),
+            },
+          );
+        }
       }
     }
     bindRuntimeExport(pkg, chk, exports, unchecked, rep.report);
@@ -264,14 +272,15 @@ export function resolveRuntimes(params: {
       const readTypes: string[] = [];
       const refs: string[] = [];
       const writeStates: string[] = [];
+      let writesThing = false;
       let onRef: string | undefined;
-      let boundFn: RuntimeFn | StateCheckFn | undefined;
+      let boundFn: RuntimeFn | StateCheckFn | GiveCheckFn | undefined;
 
       if (rt.at === "check") {
-        onRef = `${id}#${parseRef(rt.on!)!.id}`;
+        onRef = rt.on === "give" ? "give" : `${id}#${parseRef(rt.on!)!.id}`;
         items.set(rt.ref, { ...rt, on: onRef });
         if (!unchecked && ownExports) {
-          boundFn = ownExports.get(rt.fn) as StateCheckFn;
+          boundFn = ownExports.get(rt.fn) as StateCheckFn | GiveCheckFn;
           usedExports.add(rt.fn);
         }
       } else {
@@ -349,12 +358,10 @@ export function resolveRuntimes(params: {
           }
         }
 
-        // Phase 1: own package states only; thing and types report not supported yet.
+        // Own package states and "thing"; executing effects (types) is not supported yet.
         for (const raw of rt.writes) {
           if (raw === "thing") {
-            rep.report('"writes: thing" is not supported yet', {
-              field: "writes",
-            });
+            writesThing = true;
             continue;
           }
           const p = parseRef(raw);
@@ -418,7 +425,7 @@ export function resolveRuntimes(params: {
           ...(onRef !== undefined ? { on: onRef } : {}),
           input: rt.input,
           reads: { kinds, types: readTypes, refs },
-          writes: { states: writeStates },
+          writes: { states: writeStates, thing: writesThing },
           ...(boundFn ? { fn: boundFn } : {}),
         });
       }

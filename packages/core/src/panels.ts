@@ -45,6 +45,8 @@ export type PressResult =
       readonly refusal: PressRefusal;
       /** Present with "lacking" only when every holder and thing is public. */
       readonly lacking?: readonly GiveShortfall[];
+      /** Present with "refused" only for public `on: give` check refusals. */
+      readonly reason?: string;
     };
 
 export interface PanelButton {
@@ -53,6 +55,8 @@ export interface PanelButton {
   readonly refusal?: PressRefusal;
   /** Present with "lacking" only when every holder and thing is public. */
   readonly lacking?: readonly GiveShortfall[];
+  /** Present with "refused" only for public `on: give` check refusals. */
+  readonly reason?: string;
 }
 
 export type PanelCell = { readonly field: string } & (
@@ -177,6 +181,7 @@ function toPressFailure(
 ): {
   readonly refusal: PressRefusal;
   readonly lacking?: readonly GiveShortfall[];
+  readonly reason?: string;
 } {
   if (failure.code === "lacking") {
     // Hide the shortfall list whenever any holder or thing involved is still secret.
@@ -188,7 +193,12 @@ function toPressFailure(
     }
     return { refusal: "refused" };
   }
-  return { refusal: failure.code };
+  return {
+    refusal: failure.code,
+    ...(failure.code === "refused" && failure.publicReason
+      ? { reason: failure.reason }
+      : {}),
+  };
 }
 
 /** Evaluates a panel button using the same unsettled + `checkEffect` + secret-filter rules as `runPanelPress`. */
@@ -296,6 +306,7 @@ export function buildPanels(
               text: view.button.text,
               refusal: verdict.refusal,
               ...(verdict.lacking ? { lacking: verdict.lacking } : {}),
+              ...(verdict.reason ? { reason: verdict.reason } : {}),
             };
       }
       rows.push({

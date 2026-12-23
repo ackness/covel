@@ -1086,25 +1086,48 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     ]);
     const keeper1 = scriptedModel([
       keep("Traded lamp for key."),
-      // Turn 2 keeper tries to re-record exact (lamp, player->mara) [refused],
-      // gives ration to Mara (player->mara != player->none) [allowed!],
-      // and adds fatigue (late state changes are listed, not blocked!) [allowed!].
-      keep("Narrated swap and shared ration.", {
-        changes: [
-          { state: "fatigue", add: 1, why: "long walk" },
-          { set: 1, why: "no state named, so worth a correction" },
-        ],
-        gives: [
-          { thing: "lamp", from: "player", to: "mara", count: 1, why: "dup" },
+      // Turn 2 keeper sends unrelated exchanges in separate record calls:
+      // re-recording exact (lamp, player->mara) [refused],
+      // giving ration to Mara (player->mara != player->none) [allowed!],
+      // and adding fatigue (late state changes are listed, not blocked!) [allowed!].
+      {
+        toolCalls: [
           {
-            thing: "ration",
-            from: "player",
-            to: "mara",
-            count: 1,
-            why: "shared",
+            name: "record",
+            input: {
+              summary: "Narrated swap and shared ration.",
+              changes: [
+                { state: "fatigue", add: 1, why: "long walk" },
+                { set: 1, why: "no state named, so worth a correction" },
+              ],
+              gives: [
+                {
+                  thing: "lamp",
+                  from: "player",
+                  to: "mara",
+                  count: 1,
+                  why: "dup",
+                },
+              ],
+            },
+          },
+          {
+            name: "record",
+            input: {
+              summary: "Narrated swap and shared ration.",
+              gives: [
+                {
+                  thing: "ration",
+                  from: "player",
+                  to: "mara",
+                  count: 1,
+                  why: "shared",
+                },
+              ],
+            },
           },
         ],
-      }),
+      },
       keep("Narrated swap and shared ration."),
     ]);
     const judge1 = scriptedDecisionModel([
@@ -1146,7 +1169,11 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     expect(k2Prompt).toContain("Turn 1: give w#ration x1 (player -> none)");
     expect(k2Prompt).not.toContain("hidden-clock");
     // Exact (lamp, player->mara) was refused; (ration, player->mara) and fatigue +1 succeeded!
-    const k2Correction = keeper1.requests[2]!.messages.at(-1)!.text;
+    const k2Correction = keeper1.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    )
+      .map((m) => m.text)
+      .join("\n");
     expect(k2Correction).toContain(
       "w#lamp: already recorded after the previous story",
     );

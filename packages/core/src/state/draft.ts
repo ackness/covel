@@ -9,10 +9,13 @@ import {
 import { formatRef, parseRef } from "../refs.js";
 import {
   NONE,
+  PLAYER,
   type Actor,
   type AppliedChange,
   type ChangeRequest,
+  type CheckedGive,
   type Give,
+  type GiveCheckFn,
   type GuardedChange,
   type Holder,
   type Item,
@@ -46,17 +49,28 @@ import {
   type TriggerStatus,
 } from "./fold.js";
 import {
+  canonicalHolder,
   findGiveShortfalls,
   formatGiveShortfalls,
   libraryInPlay,
   placeOf,
   type GiveShortfall,
 } from "./things.js";
+import { presentHeldBy } from "./present.js";
 
 export interface ChangeApplied {
   readonly change: AppliedChange;
   readonly note?: string;
 }
+
+export type ChangeResult =
+  | ChangeApplied
+  | {
+      readonly refused: true;
+      readonly reason: string;
+      /** True when refused specifically by an `at: check` runtime. */
+      readonly byCheck: boolean;
+    };
 
 export interface PreparedGive {
   readonly gives: readonly Give[];
@@ -72,6 +86,24 @@ export interface GiveShortfallRefusal {
   readonly lacking: readonly GiveShortfall[];
   readonly reason: string;
 }
+
+export interface GiveCheckRefusal {
+  readonly checkRefused: true;
+  readonly reason: string;
+  /** True only when a check explicitly returned a non-empty string and all affected people are public. */
+  readonly publicReason: boolean;
+}
+
+export type CommitGiveResult =
+  GiveApplied | GiveShortfallRefusal | GiveCheckRefusal;
+
+type SyncCheckOutcome =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      readonly publicReason: boolean;
+    };
 
 export interface PreparedMove {
   readonly who: Holder;
@@ -134,6 +166,32 @@ export function runtimeStateView(
       (i.type === "character" &&
         (rt ? runtimeSeesSecretOrPublic(i, rt) : !i.secret)),
   );
+}
+
+/** Restricted view for `ctx.give`: own things + public things, plus visible holders. */
+function runtimeGiveView(library: Library, rt: Runtime | undefined): Library {
+  if (!rt) return restrictLibrary(library, () => false);
+  return restrictLibrary(
+    library,
+    (i) =>
+      (i.type === "thing" && (!i.secret || i.package === rt.package)) ||
+      ((i.type === "character" || i.type === "place") &&
+        runtimeSeesSecretOrPublic(i, rt)),
+  );
+}
+
+/** Resolves a holder for runtime code: own package first, else any visible package. */
+export function resolveRuntimeHolder(
+  lib: Library,
+  name: string,
+  fromPkg: string,
+  opts: { readonly allowNone: boolean; readonly players: readonly string[] },
+) {
+  const own = resolveHolder(lib, name, { from: fromPkg, ...opts });
+  if (own.ok) return own;
+  const trimmed = name.trim();
+  if (trimmed === PLAYER || trimmed === NONE) return own;
+  return resolveHolder(lib, name, opts);
 }
 
 /** True when `item` is within `rt`'s declared read scope. */
@@ -273,24 +331,81 @@ export class Draft {
     return traversePath(readStateValue(st, this.state, charRef), path);
   }
 
+  /** Runs one synchronous `at: check` function, recording author problems and redacting private targets. */
+  private runSyncCheck(
+    chk: Runtime,
+    targetLabel: string,
+    publicTarget: boolean,
+    invoke: () => unknown,
+  ): SyncCheckOutcome {
+    const failedMsg = publicTarget
+      ? `check for "${targetLabel}" failed`
+      : "change was refused";
+    let refusal: unknown;
+    try {
+      refusal = invoke();
+    } catch (err) {
+      this.problems.push({
+        level: "error",
+        package: chk.package,
+        item: chk.id,
+        message: `Check "${chk.ref}" threw on "${targetLabel}": ${errorMessage(err)}`,
+      });
+      return { ok: false, reason: failedMsg, publicReason: false };
+    }
+    if (refusal === undefined) return { ok: true };
+    if (typeof refusal === "string" && refusal.trim().length > 0) {
+      return {
+        ok: false,
+        reason: publicTarget ? refusal.trim() : "change was refused",
+        publicReason: publicTarget,
+      };
+    }
+    // An async check answers too late; its rejection must not go unhandled.
+    Promise.resolve(refusal).catch(() => {});
+    this.problems.push({
+      level: "error",
+      package: chk.package,
+      item: chk.id,
+      message:
+        typeof refusal === "string"
+          ? `Check "${chk.ref}" returned an empty string on "${targetLabel}"`
+          : `Check "${chk.ref}" returned a non-string value on "${targetLabel}"`,
+    });
+    return { ok: false, reason: failedMsg, publicReason: false };
+  }
+
   change(by: Actor, request: unknown): ChangeApplied | string {
+    const res = this.changeWithOutcome(by, request);
+    return "refused" in res ? res.reason : res;
+  }
+
+  /** Like `change`, but distinguishes `at: check` refusals from input/rule errors. */
+  changeWithOutcome(by: Actor, request: unknown): ChangeResult {
+    const fail = (reason: string, byCheck = false): ChangeResult => ({
+      refused: true,
+      reason,
+      byCheck,
+    });
     let raw: unknown = request;
     if (isCode(by)) {
       const clean = toJson(raw);
-      if (!clean.ok) return `change ${clean.reason}`;
+      if (!clean.ok) return fail(`change ${clean.reason}`);
       raw = clean.value;
     }
-    if (!isRecord(raw)) return "change must be an object";
-    if (typeof raw.state !== "string") return "change needs a state name";
-    if (typeof raw.why !== "string") return "a change must say why";
+    if (!isRecord(raw)) return fail("change must be an object");
+    if (typeof raw.state !== "string") return fail("change needs a state name");
+    if (typeof raw.why !== "string") return fail("a change must say why");
 
     const from = actorPackageOf(by, this.library);
     let loc;
     if (by.kind === "runtime") {
       const p = parseRef(raw.state);
-      if (!p) return `invalid state reference "${raw.state}"`;
+      if (!p) return fail(`invalid state reference "${raw.state}"`);
       if (p.package !== undefined && p.package !== from) {
-        return `runtime "${by.ref}" cannot write state "${p.package}#${p.id}" of another package; "writes" only allows states of "${from}"`;
+        return fail(
+          `runtime "${by.ref}" cannot write state "${p.package}#${p.id}" of another package; "writes" only allows states of "${from}"`,
+        );
       }
       const rt = this.library.runtimes.get(by.ref);
       const targetRef = `${from}#${p.id}`;
@@ -300,7 +415,9 @@ export class Draft {
         (!rt || !rt.writes.states.includes(targetRef))
       ) {
         const writeToken = p.id === "thing" ? targetRef : p.id;
-        return `runtime "${by.ref}" is not allowed to write state "${targetRef}"; add "${writeToken}" to "writes"`;
+        return fail(
+          `runtime "${by.ref}" is not allowed to write state "${targetRef}"; add "${writeToken}" to "writes"`,
+        );
       }
       loc = locate(
         runtimeStateView(this.library, targetRef, rt),
@@ -311,13 +428,15 @@ export class Draft {
     } else {
       loc = this.locate(by, raw.state);
     }
-    if (!loc.ok) return formatUnresolved(loc, by.kind === "host");
+    if (!loc.ok) return fail(formatUnresolved(loc, by.kind === "host"));
     if (loc.key === "*")
-      return `state "${loc.state.ref}" needs one character in [...], not "*"`;
+      return fail(
+        `state "${loc.state.ref}" needs one character in [...], not "*"`,
+      );
 
     const { state: st, key, path } = loc;
     if (by.kind === "trigger" && st.secret && from !== st.package)
-      return "target is not available";
+      return fail("target is not available");
     if (
       st.byOwner &&
       from !== st.package &&
@@ -327,16 +446,20 @@ export class Draft {
         triggerCanWritePackage(from, st.package, this.library)
       )
     )
-      return `state "${st.ref}" is locked (by: owner) and can only be changed by code or triggers of package "${st.package}"`;
+      return fail(
+        `state "${st.ref}" is locked (by: owner) and can only be changed by code or triggers of package "${st.package}"`,
+      );
     const why = raw.why.trim();
-    if (!why && by.kind !== "trigger") return "a change must say why";
+    if (!why && by.kind !== "trigger") return fail("a change must say why");
     const op = parseOp(raw);
-    if (typeof op === "string") return op;
+    if (typeof op === "string") return fail(op);
 
     const before = readStateValue(st, this.state, key);
     const applied = applyChange(st.spec, before, path, op);
     if (!applied.ok) {
-      return `${formatRef({ package: st.package, id: st.id, key, path })}: ${applied.reason}`;
+      return fail(
+        `${formatRef({ package: st.package, id: st.id, key, path })}: ${applied.reason}`,
+      );
     }
 
     const change: AppliedChange = {
@@ -359,9 +482,6 @@ export class Draft {
       (!keyItem.secret || keyItem.package === st.package);
     // Refusal text is only exposed when both the state and the affected character are public.
     const publicTarget = !st.secret && !(keyItem?.secret ?? false);
-    const failedMsg = publicTarget
-      ? `check for "${st.ref}" failed`
-      : "change was refused";
     for (const chk of checks) {
       const guarded: GuardedChange = {
         state: st.ref,
@@ -370,37 +490,12 @@ export class Draft {
         before: copyJson(before),
         after: copyJson(applied.value),
       };
-      let refusal: unknown;
-      try {
+      const outcome = this.runSyncCheck(chk, st.ref, publicTarget, () => {
         // Call without a receiver; copy once at the code border.
         const fn = chk.fn as StateCheckFn;
-        refusal = fn(guarded);
-      } catch (err) {
-        this.problems.push({
-          level: "error",
-          package: chk.package,
-          item: chk.id,
-          message: `Check "${chk.ref}" threw on "${st.ref}": ${errorMessage(err)}`,
-        });
-        return failedMsg;
-      }
-      if (refusal !== undefined) {
-        if (typeof refusal === "string" && refusal.trim().length > 0) {
-          return publicTarget ? refusal.trim() : "change was refused";
-        }
-        // An async check answers too late; its rejection must not go unhandled.
-        Promise.resolve(refusal).catch(() => {});
-        this.problems.push({
-          level: "error",
-          package: chk.package,
-          item: chk.id,
-          message:
-            typeof refusal === "string"
-              ? `Check "${chk.ref}" returned an empty string on "${st.ref}"`
-              : `Check "${chk.ref}" returned a non-string value on "${st.ref}"`,
-        });
-        return failedMsg;
-      }
+        return fn(guarded);
+      });
+      if (!outcome.ok) return fail(outcome.reason, true);
     }
 
     this.push({ type: "change", by, change });
@@ -412,18 +507,49 @@ export class Draft {
     request: unknown,
     view?: Library,
   ): PreparedGive | string {
-    if (by.kind !== "host" && by.kind !== "keeper" && by.kind !== "trigger")
+    if (
+      by.kind !== "host" &&
+      by.kind !== "keeper" &&
+      by.kind !== "trigger" &&
+      by.kind !== "runtime"
+    )
       return "not allowed to give things";
+    const rt =
+      by.kind === "runtime" ? this.library.runtimes.get(by.ref) : undefined;
+    if (by.kind === "runtime" && (!rt || !rt.writes.thing))
+      return `runtime "${by.ref}" is not allowed to give things; add "thing" to "writes"`;
     if (!isRecord(request)) return "give must be an object";
     if (!Array.isArray(request.gives) || request.gives.length === 0)
       return "give requires a non-empty gives list";
     const why = typeof request.why === "string" ? request.why.trim() : "";
     if (!why && by.kind !== "trigger") return "give must say why";
 
-    const lib = view ?? this.viewFor(by);
+    const lib =
+      view ??
+      (by.kind === "runtime"
+        ? runtimeGiveView(this.library, rt)
+        : this.viewFor(by));
     const fromPkg = actorPackageOf(by, this.library);
     const withHint = by.kind === "host";
     const resolved: Give[] = [];
+
+    const resolveThing = (name: string) => {
+      const own = lib.resolve(name, fromPkg, ["thing"]);
+      return own.ok || by.kind !== "runtime"
+        ? own
+        : lib.resolve(name, undefined, ["thing"]);
+    };
+    const resolveEnd = (name: string) =>
+      by.kind === "runtime" && fromPkg
+        ? resolveRuntimeHolder(lib, name, fromPkg, {
+            allowNone: true,
+            players: this.state.players,
+          })
+        : resolveHolder(lib, name, {
+            from: fromPkg,
+            allowNone: true,
+            players: this.state.players,
+          });
 
     for (const entry of request.gives) {
       if (!isRecord(entry)) return "each give entry must be an object";
@@ -439,7 +565,7 @@ export class Draft {
       )
         return `give count must be a whole number between 1 and ${MAX_THING_COUNT}`;
 
-      const tRes = lib.resolve(entry.thing, fromPkg, ["thing"]);
+      const tRes = resolveThing(entry.thing);
       if (!tRes.ok)
         return formatUnresolved(
           unresolved("thing", entry.thing, tRes),
@@ -461,23 +587,17 @@ export class Draft {
       )
         return `thing "${thing.ref}" is locked (by: owner) and can only be given by package "${thing.package}"`;
 
-      const fRes = resolveHolder(lib, entry.from, {
-        from: fromPkg,
-        allowNone: true,
-        players: this.state.players,
-      });
+      const fRes = resolveEnd(entry.from);
       if (!fRes.ok) return formatUnresolved(fRes, withHint);
       if (fRes.ref === NONE) {
         if (by.kind === "host")
           return 'host cannot give from "none"; use the create tool to make a new thing';
         if (by.kind === "keeper") return 'keeper cannot give from "none"';
+        if (by.kind === "runtime" && thing.package !== fromPkg)
+          return `runtime "${by.ref}" cannot give "${thing.ref}" from "none"; "from: none" is only allowed for things of package "${fromPkg}"`;
       }
 
-      const toRes = resolveHolder(lib, entry.to, {
-        from: fromPkg,
-        allowNone: true,
-        players: this.state.players,
-      });
+      const toRes = resolveEnd(entry.to);
       if (!toRes.ok) return formatUnresolved(toRes, withHint);
       if (fRes.ref === NONE && toRes.ref === NONE)
         return '"from" and "to" cannot both be "none"';
@@ -492,10 +612,7 @@ export class Draft {
     return { gives: resolved, why };
   }
 
-  commitGive(
-    by: Actor,
-    prepared: PreparedGive,
-  ): GiveApplied | GiveShortfallRefusal {
+  commitGive(by: Actor, prepared: PreparedGive): CommitGiveResult {
     const gives = prepared.gives.filter((g) => g.from !== g.to);
     const deltas = netGiveDeltas(gives);
     if (deltas.size === 0) return { gives, note: "no change" };
@@ -505,6 +622,75 @@ export class Draft {
         lacking,
         reason: formatGiveShortfalls(lacking, this.library)!,
       };
+    }
+
+    const checks = [...this.library.runtimes.values()]
+      .filter((r) => r.at === "check" && r.on === "give" && r.fn !== undefined)
+      .sort((a, b) => cmpRef(a.ref, b.ref));
+    if (checks.length > 0) {
+      const seenPeople = new Set<string>();
+      const affectedPeople: Holder[] = [];
+      for (const byHolder of deltas.values()) {
+        for (const rawHolder of byHolder.keys()) {
+          const holder = canonicalHolder(rawHolder, this.state);
+          if (seenPeople.has(holder)) continue;
+          if (
+            holder === PLAYER ||
+            this.library.items.get(holder)?.type === "character"
+          ) {
+            seenPeople.add(holder);
+            affectedPeople.push(holder);
+          }
+        }
+      }
+      affectedPeople.sort((a, b) =>
+        a === b ? 0 : a === PLAYER ? -1 : b === PLAYER ? 1 : cmpRef(a, b),
+      );
+
+      if (affectedPeople.length > 0) {
+        // Use the pre-give library so things secret before this transfer stay excluded from both sides.
+        const publicOnly = (item: Item) => !item.secret;
+        const afterState = apply(
+          this.state,
+          { type: "give", by, gives, why: "" },
+          this.turn,
+        );
+        const allPeoplePublic = affectedPeople.every(
+          (h) => h === PLAYER || this.library.items.get(h)?.secret !== true,
+        );
+        const snapshots: readonly CheckedGive[] = affectedPeople.map((h) => {
+          const isPublic =
+            h === PLAYER || this.library.items.get(h)?.secret !== true;
+          return {
+            ...(isPublic ? { who: h } : {}),
+            before: presentHeldBy(h, publicOnly, this.library, this.state),
+            after: presentHeldBy(h, publicOnly, this.library, afterState),
+          };
+        });
+
+        for (const chk of checks) {
+          for (const snap of snapshots) {
+            const input = structuredClone(snap);
+            const outcome = this.runSyncCheck(
+              chk,
+              "give",
+              allPeoplePublic,
+              () => {
+                // Call without a receiver; every check sees an isolated copy.
+                const fn = chk.fn as GiveCheckFn;
+                return fn(input);
+              },
+            );
+            if (!outcome.ok) {
+              return {
+                checkRefused: true,
+                reason: outcome.reason,
+                publicReason: outcome.publicReason,
+              };
+            }
+          }
+        }
+      }
     }
 
     // The reason was given for all lines, so it may tell of one that is not kept.
@@ -517,7 +703,7 @@ export class Draft {
     const prepared = this.prepareGive(by, request);
     if (typeof prepared === "string") return prepared;
     const res = this.commitGive(by, prepared);
-    return "lacking" in res ? res.reason : res;
+    return "lacking" in res || "checkRefused" in res ? res.reason : res;
   }
 
   prepareMove(

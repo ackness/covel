@@ -591,11 +591,11 @@ Field shorthand is the same everywhere: a kind, or an object with `kind` and its
 limits. Only plugins can define `runtime` items, and a `runtime` cannot set
 `secret: true` or `about`.
 
-| `at`    | Who runs it                                                 | Allowed fields                                                  |
-| ------- | ----------------------------------------------------------- | --------------------------------------------------------------- |
-| `call`  | The host, as a tool (default when `at` is omitted)          | `description` (required), `function`, `input`, `read`, `writes` |
-| `after` | The kernel, once every turn after the keeper                | `description`, `function`, `read`, `writes`                     |
-| `check` | The kernel, before a change to one of this package's states | `description`, `function`, `on` (required)                      |
+| `at`    | Who runs it                                                            | Allowed fields                                                  |
+| ------- | ---------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `call`  | The host, as a tool (default when `at` is omitted)                     | `description` (required), `function`, `input`, `read`, `writes` |
+| `after` | The kernel, once every turn after the keeper                           | `description`, `function`, `read`, `writes`                     |
+| `check` | The kernel, before a transfer (`on: give`) or a change to an own state | `description`, `function`, `on` (required)                      |
 
 When a named export is missing or is not a function, that runtime is skipped and
 the rest of the package works — except for `at: check`, where any failure (a bad
@@ -617,8 +617,11 @@ absent) reads as `undefined` without revealing whether it exists.
   an own secret state)** to be seen. Other packages' secrets are never visible.
   Bare kind names (`thing`, `state`, …) always mean the kind; use `package#id`
   for an item or state with that ID.
-- `writes`: states of this package only. States of other packages can never be
-  changed by functions, locked or not.
+- `writes`: states of this package, or `thing` (transferring own things and
+  other packages' public unlocked things; `from: none` is only allowed for own
+  things). States of other packages can never be changed by functions, locked or
+  not. Bare `thing` means item transfers; use `package#thing` for a state with
+  that ID.
 
 ### Running a function (`call` and `after`)
 
@@ -641,21 +644,23 @@ without resending `notice` or `tell`. Give `call` runtimes an input, such as
 
 `ctx` works until the function finishes:
 
-| `ctx`                    | Meaning                                                                                                                                                                              |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `random(sides)`          | A whole number from 1 to `sides`. The only source of chance                                                                                                                          |
-| `get("health[mara].hp")` | The current value (`null` while empty, `undefined` when declared but absent/hidden). Throws when undeclared                                                                          |
-| `change({...})`          | `{ state, why }` and one of `set`, `add`, `push`, `remove`. Returns the new whole value of the state, throws when undeclared or refused, and chains condition triggers at once       |
-| `item("mara")`           | A YAML-shaped copy of one item (`{ ref, id, type, name, text, ... }`, author fields at top level, live `at`/`stock`/`value`, kernel fields win on collision). Throws when undeclared |
-| `items("character")`     | YAML-shaped copies of all visible items of one kind or type. Throws when undeclared                                                                                                  |
-| `story`                  | `{ turn, actions, text, earlier }` — the latest written story and earlier summaries (`after` sees this turn's story); `undefined` before the first story. Requires `read: [story]`   |
-| `turn`, `signal`         | Number of the turn; an `AbortSignal` for long work                                                                                                                                   |
+| `ctx`                    | Meaning                                                                                                                                                                                  |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `random(sides)`          | A whole number from 1 to `sides`. The only source of chance                                                                                                                              |
+| `get("health[mara].hp")` | The current value (`null` while empty, `undefined` when declared but absent/hidden). Throws when undeclared                                                                              |
+| `change({...})`          | `{ state, why }` and one of `set`, `add`, `push`, `remove`. Returns the new whole value of the state, throws when undeclared or refused, and chains condition triggers at once           |
+| `item("mara")`           | A YAML-shaped copy of one item (`{ ref, id, type, name, text, ... }`, author fields at top level, live `at`/`stock`/`value`, kernel fields win on collision). Throws when undeclared     |
+| `items("character")`     | YAML-shaped copies of all visible items of one kind or type. Throws when undeclared                                                                                                      |
+| `held("player")`         | YAML-shaped copies of all visible things currently held by `"player"`, a character, or a place, each with `count`. Requires `read: [thing]`                                              |
+| `give(gives, why)`       | Transfers one atomic batch `[{ thing, from, to, count? }]`; returns `undefined` on success or a refusal reason string, and chains condition triggers at once. Requires `writes: [thing]` |
+| `story`                  | `{ turn, actions, text, earlier }` — the latest written story and earlier summaries (`after` sees this turn's story); `undefined` before the first story. Requires `read: [story]`       |
+| `turn`, `signal`         | Number of the turn; an `AbortSignal` for long work                                                                                                                                       |
 
 `add` stops at `min` and `max`; `set` outside of them is refused. `remove` takes one
 entry out of a list, found by its value or by its `id` or `name`. Every
-successful `change` immediately runs condition triggers whose `when` became true
-inside the function's draft; if the function later fails, those chained triggers
-roll back with it.
+successful `change` or `give` immediately runs condition triggers whose `when`
+became true inside the function's draft; if the function later fails, those
+chained triggers roll back with it.
 
 ```js
 export function strike({ target }, ctx) {
@@ -676,17 +681,37 @@ export function strike({ target }, ctx) {
 triggers (skipped on summary-only catch-up turns). Depended-on packages (`needs`)
 run first, peers and mutual-dependency cycles by package ID, and runtimes within
 a package in authored order. Each runs in its own draft with its own timeout,
-unaffected by a keeper timeout; a failure drops only its own writes.
+unaffected by a keeper timeout; a failure drops only its own writes. Items
+transferred by an `after` runtime are brought into the next turn's story by the
+host and are not recorded a second time by the host or the keeper.
 
-**`at: check` (`on: <state>`)** is a synchronous function with no `ctx`. Before
-any change to that state is committed, every `check` on it runs in fixed ref
-order against the same before/after snapshot: `{ state, key, path, before, after }`
-(`why` is omitted, and `key` is omitted when the character is hidden from the
-state's package), stopping at the first refusal. Returning `undefined` allows
-the change; returning a non-empty string refuses it with that reason; returning
-anything else (an empty string, a non-string, a Promise) or throwing refuses
-the change and reports an error to the author. When either the state or the
-affected character is secret, everyone receives only a generic refusal reason.
+**`at: check`** is a synchronous function with no `ctx`. Every matching `check`
+runs in fixed ref order against the same before/after snapshot, stopping at the
+first refusal. Returning `undefined` allows the write; returning a non-empty
+string refuses it with that reason; returning anything else (an empty string, a
+non-string, a Promise) or throwing refuses the write and reports an error to the
+author.
+
+- **`on: <state>`**: runs before any change to that state with
+  `{ state, key, path, before, after }` (`why` is omitted, and `key` is omitted
+  when the character is hidden from the state's package). When either the state
+  or the affected character is secret, everyone receives only a generic refusal
+  reason.
+- **`on: give`**: runs before any item transfer (triggers, effects, buttons,
+  host, keeper, functions; opening `stock` is exempt) once per affected person
+  with `{ who, before, after }` covering the net inventory before and after the
+  entire batch (`who` is `"player"` or a public character ref, with the played
+  character folded into `"player"`, and omitted for a secret character; places
+  and `"none"` are not checked). Items in `before` and `after` are YAML-shaped
+  copies with `count`; items that were secret before the transfer are excluded
+  from both lists even if the transfer would reveal them. The refusal reason is
+  returned verbatim (and shown on panel buttons under `refused`) only when all
+  affected people are public; otherwise everyone receives only the generic
+  refusal reason. Triggers and effects refused by `on: give` keep their
+  opportunity/reward intact just like shortfalls. In the keeper, all `gives` of
+  one `record` call commit as one atomic exchange, except that what another actor
+  already moved is left out as done; any `check`-refused change or transfer batch
+  is dismissed without retry and reported to the host on the next turn.
 
 Code is plain JavaScript that imports nothing but its own files in `code/`. Keep
 everything a game must remember in states: a module variable is shared by all

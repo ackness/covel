@@ -293,13 +293,15 @@ export interface RuntimeRead {
 export interface RuntimeWrites {
   /** Resolved full refs of own package states this runtime may change. */
   readonly states: readonly string[];
+  /** True when `writes` includes "thing" (allowed to transfer items). */
+  readonly thing: boolean;
 }
 
 export interface RuntimeItem extends ItemBase {
   readonly type: "runtime";
   readonly at: "call" | "after" | "check";
   readonly description?: string;
-  /** Only for `at: check`: state ref (resolved by buildLibrary). */
+  /** Only for `at: check`: "give" or a state ref (resolved by buildLibrary). */
   readonly on?: string;
   /** Named export in `code/index.js`. */
   readonly fn: string;
@@ -438,6 +440,16 @@ export type CodeItem = Readonly<Record<string, Json>> & {
   readonly secret?: true;
 };
 
+/** A held thing as package code and `on: give` checks see it: `CodeItem` plus `count`. */
+export type HeldCodeItem = CodeItem & { readonly count: number };
+
+export interface GiveRequestEntry {
+  readonly thing: string;
+  readonly from: string;
+  readonly to: string;
+  readonly count?: number;
+}
+
 export interface RuntimeStory {
   readonly turn: number;
   readonly actions: readonly PlayerAction[];
@@ -463,6 +475,13 @@ export interface RuntimeContext {
   change(change: ChangeRequest): Json;
   item(ref: string): CodeItem | undefined;
   items(type: string): readonly CodeItem[];
+  /** Visible things currently held by `who` (copies, with `count`). Requires "thing" in read. */
+  held(who: string): readonly HeldCodeItem[];
+  /**
+   * Transfers one atomic batch of things; requires "thing" in writes.
+   * Returns undefined on success, or a refusal reason string (redacted when secrets are involved).
+   */
+  give(gives: readonly GiveRequestEntry[], why: string): string | undefined;
   /** Most recently written story and earlier summaries; requires "story" in read. */
   readonly story: RuntimeStory | undefined;
 }
@@ -474,12 +493,24 @@ export interface RuntimeContext {
  */
 export type GuardedChange = Omit<AppliedChange, "why">;
 
+/**
+ * What a `check` with `on: give` sees once per affected person before a
+ * transfer batch is committed. `who` is omitted when the affected character is
+ * secret; secret things are excluded from both `before` and `after`.
+ */
+export interface CheckedGive {
+  readonly who?: Holder;
+  readonly before: readonly HeldCodeItem[];
+  readonly after: readonly HeldCodeItem[];
+}
+
 export type RuntimeFn = (
   input: Readonly<Record<string, Json>>,
   ctx: RuntimeContext,
 ) => Json | undefined | Promise<Json | undefined>;
 
 export type StateCheckFn = (change: GuardedChange) => string | undefined;
+export type GiveCheckFn = (give: CheckedGive) => string | undefined;
 
 /** Named exports of a plugin's `code/index.js`. */
 export type PackageCode = Readonly<Record<string, unknown>>;
@@ -491,13 +522,13 @@ export interface Runtime {
   readonly id: string;
   readonly at: "call" | "after" | "check";
   readonly description?: string;
-  /** Resolved full state ref, for `at: check`. */
+  /** "give" or resolved full state ref, for `at: check`. */
   readonly on?: string;
   readonly input: FieldSpecs;
   readonly reads: RuntimeRead;
   readonly writes: RuntimeWrites;
   /** Bound JS function when code was loaded (absent in "unchecked" mode). */
-  readonly fn?: RuntimeFn | StateCheckFn;
+  readonly fn?: RuntimeFn | StateCheckFn | GiveCheckFn;
 }
 
 // ----------------------------------------------------------------- library

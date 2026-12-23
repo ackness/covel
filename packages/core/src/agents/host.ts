@@ -160,7 +160,8 @@ function handleGive(input: Json, draft: Draft): string {
   }
 
   const res = draft.commitGive({ kind: "host" }, prepared);
-  if ("lacking" in res) return `Refused: ${res.reason}`;
+  if ("lacking" in res || "checkRefused" in res)
+    return `Refused: ${res.reason}`;
   if (res.note) return `No change (${res.note}).`;
   // The judge and the keeper leave these alone now; the host may still report them.
   // `apart` never consumes or drops effects or item steps.

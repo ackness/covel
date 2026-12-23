@@ -722,6 +722,7 @@ function flattenPanelRows(
 function formatPressRefusal(
   refusal: PressRefusal,
   lacking: readonly GiveShortfall[] | undefined,
+  reason: string | undefined,
   library: Library,
   state: GameState,
 ): string {
@@ -748,7 +749,7 @@ function formatPressRefusal(
       return `missing items: ${parts.join("; ")}`;
     }
     case "refused":
-      return "cannot be used right now";
+      return reason ?? "cannot be used right now";
   }
 }
 
@@ -758,7 +759,13 @@ function formatButtonStatus(
   state: GameState,
 ): string {
   return button.refusal
-    ? formatPressRefusal(button.refusal, button.lacking, library, state)
+    ? formatPressRefusal(
+        button.refusal,
+        button.lacking,
+        button.reason,
+        library,
+        state,
+      )
     : "ready";
 }
 
@@ -867,7 +874,7 @@ async function handlePress(
 
   if (!res.ok) {
     io.write(
-      `Cannot ${picked.row.button.text} (${picked.row.name}): ${formatPressRefusal(res.refusal, res.lacking, full, state)}.`,
+      `Cannot ${picked.row.button.text} (${picked.row.name}): ${formatPressRefusal(res.refusal, res.lacking, res.reason, full, state)}.`,
     );
     return;
   }

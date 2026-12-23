@@ -459,7 +459,7 @@ function readRuntime(
         { field: "on" },
       );
     } else if (typeof rawOn === "string" && rawOn.trim() === "give") {
-      report('"on: give" is not supported yet', { field: "on" });
+      on = "give";
     } else {
       on = r.ref("on");
     }

@@ -1088,19 +1088,56 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // shop offer rope (skipped, NOT held), and different count (recorded!).
     const storeB = memoryStore();
     const keeperB = scriptedModel([
-      keep("开场", {
-        gives: [
+      // Unrelated transfers belong in separate record calls so the tip is not bundled with deferred rewards.
+      {
+        toolCalls: [
           {
-            thing: "badge",
-            from: "mara",
-            to: "player",
-            count: 5,
-            why: "reward",
+            name: "record",
+            input: {
+              summary: "开场",
+              gives: [
+                {
+                  thing: "badge",
+                  from: "mara",
+                  to: "player",
+                  count: 5,
+                  why: "reward",
+                },
+              ],
+            },
           },
-          { thing: "rope", from: "mara", to: "player", count: 1, why: "shop" },
-          { thing: "badge", from: "mara", to: "player", count: 2, why: "tip" },
+          {
+            name: "record",
+            input: {
+              summary: "开场",
+              gives: [
+                {
+                  thing: "rope",
+                  from: "mara",
+                  to: "player",
+                  count: 1,
+                  why: "shop",
+                },
+              ],
+            },
+          },
+          {
+            name: "record",
+            input: {
+              summary: "开场",
+              gives: [
+                {
+                  thing: "badge",
+                  from: "mara",
+                  to: "player",
+                  count: 2,
+                  why: "tip",
+                },
+              ],
+            },
+          },
         ],
-      }),
+      },
       keep("步一后给奖", {
         gives: [
           {

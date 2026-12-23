@@ -1401,6 +1401,91 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     ).toBe(1);
   });
 
+  it("counts the gives of one record call as one exchange: leaves out what the host recorded, asks again for all of it when one name is wrong", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          makeChar("w", "mara", { name: "Mara" }),
+          makeThing("w", "coin", { name: "Coin", stock: { player: 6 } }),
+          makeThing("w", "bread", { name: "Bread", stock: { "w#mara": 2 } }),
+        ],
+      },
+    ]);
+    const paid = { thing: "coin", from: "player", to: "mara", count: 3 };
+    const got = (thing: string) => ({ thing, from: "mara", to: "player" });
+    const record = async (
+      state: ReturnType<typeof foldLog>,
+      ...replies: Parameters<typeof keep>[1][]
+    ) => {
+      const settleDraft = new Draft(library, state, 1);
+      const model = scriptedModel(replies.map((r) => keep("Bought.", r)));
+      await runKeeperForStory({
+        settleDraft,
+        story: { turn: 1, actions: [], text: "Bought.", choices: [] },
+        model,
+        budget: createCallBudget(6),
+        signal: new AbortController().signal,
+      });
+      model.assertDone();
+      const has = (id: string) =>
+        thingCount(
+          library.items.get(id) as ThingItem,
+          PLAYER,
+          settleDraft.state,
+        );
+      return { model, coin: has("w#coin"), bread: has("w#bread") };
+    };
+
+    // The host already took the money: the goods must still arrive.
+    const hostPaid = foldLog([
+      {
+        seq: 1,
+        turn: 1,
+        event: {
+          type: "give",
+          by: { kind: "host" },
+          gives: [{ thing: "w#coin", from: PLAYER, to: "w#mara", count: 3 }],
+          why: "paid",
+        },
+      },
+    ]);
+    const why = "bought";
+    for (const count of [3, 2])
+      expect(
+        await record(hostPaid, {
+          gives: [
+            { ...paid, count, why },
+            { ...got("bread"), why },
+          ],
+        }),
+      ).toMatchObject({ coin: 3, bread: 1 });
+
+    // One wrong name holds back the whole exchange, so the keeper is told to repeat all of it.
+    const again = await record(
+      foldLog([]),
+      {
+        gives: [
+          { ...paid, why },
+          { ...got("bread"), why },
+          { ...got("glimmer"), why },
+        ],
+      },
+      {
+        gives: [
+          { ...paid, why },
+          { ...got("bread"), why },
+        ],
+      },
+    );
+    expect(again).toMatchObject({ coin: 3, bread: 1 });
+    expect(again.model.requests[1]!.messages.at(-1)!.text).toContain(
+      "none of them was recorded",
+    );
+  });
+
   it("leaves a world without event triggers with identical prompts and tools (no settle tool, no apart field, no extra rules)", async () => {
     const library = buildTestLibrary([
       {
@@ -1936,31 +2021,56 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     ]);
     const kDraft = new Draft(library, keeperSeed, 2);
     const kModel = scriptedModel([
-      keep("Recorded.", {
-        gives: [
+      // Three unrelated transfers in separate record calls: missed event, held event, and ineligible end branch.
+      {
+        toolCalls: [
           {
-            thing: "rope",
-            from: "player",
-            to: "mara",
-            count: 1,
-            why: "missed event",
+            name: "record",
+            input: {
+              summary: "Recorded.",
+              gives: [
+                {
+                  thing: "rope",
+                  from: "player",
+                  to: "mara",
+                  count: 1,
+                  why: "missed event",
+                },
+              ],
+            },
           },
           {
-            thing: "bell",
-            from: "player",
-            to: "mara",
-            count: 1,
-            why: "held event",
+            name: "record",
+            input: {
+              summary: "Recorded.",
+              gives: [
+                {
+                  thing: "bell",
+                  from: "player",
+                  to: "mara",
+                  count: 1,
+                  why: "held event",
+                },
+              ],
+            },
           },
           {
-            thing: "token",
-            from: "player",
-            to: "mara",
-            count: 1,
-            why: "ineligible end branch",
+            name: "record",
+            input: {
+              summary: "Recorded.",
+              gives: [
+                {
+                  thing: "token",
+                  from: "player",
+                  to: "mara",
+                  count: 1,
+                  why: "ineligible end branch",
+                },
+              ],
+            },
           },
         ],
-      }),
+      },
     ]);
     await runKeeperForStory({
       settleDraft: kDraft,
@@ -2011,32 +2121,57 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     ]);
     const catchDraft = new Draft(library, catchUpSeed, 2);
     const catchModel = scriptedModel([
-      keep("Turn 1 caught up.", {
-        gives: [
+      // Unrelated transfers belong in separate record calls; the malformed change triggers a reply inspection.
+      {
+        toolCalls: [
           {
-            thing: "badge",
-            from: "player",
-            to: "mara",
-            count: 1,
-            why: "turn 1 timed event",
+            name: "record",
+            input: {
+              summary: "Turn 1 caught up.",
+              gives: [
+                {
+                  thing: "badge",
+                  from: "player",
+                  to: "mara",
+                  count: 1,
+                  why: "turn 1 timed event",
+                },
+              ],
+            },
           },
           {
-            thing: "rope",
-            from: "player",
-            to: "mara",
-            count: 1,
-            why: "turn 1 missed event",
+            name: "record",
+            input: {
+              summary: "Turn 1 caught up.",
+              gives: [
+                {
+                  thing: "rope",
+                  from: "player",
+                  to: "mara",
+                  count: 1,
+                  why: "turn 1 missed event",
+                },
+              ],
+            },
           },
           {
-            thing: "chalk",
-            from: "player",
-            to: "mara",
-            count: 1,
-            why: "unrelated gift",
+            name: "record",
+            input: {
+              summary: "Turn 1 caught up.",
+              gives: [
+                {
+                  thing: "chalk",
+                  from: "player",
+                  to: "mara",
+                  count: 1,
+                  why: "unrelated gift",
+                },
+              ],
+              changes: [{ set: 1, why: "inspect keeper reply" }],
+            },
           },
         ],
-        changes: [{ set: 1, why: "inspect keeper reply" }],
-      }),
+      },
       keep("Fixed."),
     ]);
     await runKeeperForStory({
@@ -2084,10 +2219,14 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
         message: expect.stringContaining("w#ev-missed"),
       }),
     );
-    const catchReply = catchModel.requests[1]!.messages.at(-1)!.text;
-    expect(catchReply).toContain("left for the host to settle");
-    expect(catchReply).not.toContain("ev-timed");
-    expect(catchReply).not.toContain("ev-missed");
+    const catchReplies = catchModel.requests[1]!.messages.filter(
+      (m) => m.role === "tool",
+    )
+      .map((m) => m.text)
+      .join("\n");
+    expect(catchReplies).toContain("left for the host to settle");
+    expect(catchReplies).not.toContain("ev-timed");
+    expect(catchReplies).not.toContain("ev-missed");
   });
 
   it("reminds once when forced settle is skipped on step 0, then either settles or finishes without failing", async () => {
@@ -2896,27 +3035,65 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
 
     const settleDraft = new Draft(library, hostState, 1);
     const keeperModel = scriptedModel([
-      // Round 1: tries duplicate rope give (same `to: player` even with different `from: lin`),
-      // duplicate Mara move (to a DIFFERENT place `pier` so no-change cannot mask it!),
-      // locked lamp give, valid coin give, valid player move, and new character with `at`.
-      keep("Mara went up and Lin gave a coin.", {
-        characters: [{ name: "Ferryman", text: "Old sailor.", at: "Pier" }],
-        gives: [
-          { thing: "rope", from: "lin", to: "player", count: 1, why: "dup" },
+      // Round 1: unrelated transfers in separate record calls — duplicate rope give
+      // (same `to: player` even with different `from: lin`), locked lamp give, valid coin give,
+      // plus duplicate Mara move, valid player move, and new character with `at`.
+      {
+        toolCalls: [
           {
-            thing: "lamp",
-            from: "mara",
-            to: "player",
-            count: 1,
-            why: "locked",
+            name: "record",
+            input: {
+              summary: "Mara went up and Lin gave a coin.",
+              characters: [
+                { name: "Ferryman", text: "Old sailor.", at: "Pier" },
+              ],
+              gives: [
+                {
+                  thing: "rope",
+                  from: "lin",
+                  to: "player",
+                  count: 1,
+                  why: "dup",
+                },
+              ],
+              moves: [
+                { who: "mara", to: "pier" },
+                { who: "player", to: "tower" },
+              ],
+            },
           },
-          { thing: "coin", from: "lin", to: "player", count: 1, why: "change" },
+          {
+            name: "record",
+            input: {
+              summary: "Mara went up and Lin gave a coin.",
+              gives: [
+                {
+                  thing: "lamp",
+                  from: "mara",
+                  to: "player",
+                  count: 1,
+                  why: "locked",
+                },
+              ],
+            },
+          },
+          {
+            name: "record",
+            input: {
+              summary: "Mara went up and Lin gave a coin.",
+              gives: [
+                {
+                  thing: "coin",
+                  from: "lin",
+                  to: "player",
+                  count: 1,
+                  why: "change",
+                },
+              ],
+            },
+          },
         ],
-        moves: [
-          { who: "mara", to: "pier" },
-          { who: "player", to: "tower" },
-        ],
-      }),
+      },
       // Round 2 (correction): resends accepted coin give & tries moving player to a DIFFERENT place `pier`!
       // Both must be ignored so coin is not double-deducted and player stays at tower!
       keep("Corrected.", {
@@ -3057,18 +3234,41 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
     expect(thingCount(coin, PLAYER, d1.state)).toBe(1);
     expect(thingCount(coin, "w#a", d1.state)).toBe(2);
 
-    // Case 2: Round 1 sends `a -> player` and `a -> bbb` (refused); Round 2 corrects to `a -> b` -> MUST be recorded!
+    // Case 2: Round 1 sends two unrelated record calls — `a -> player` succeeds, `a -> bbb` fails;
+    // Round 2 corrects to `a -> b` -> both recorded!
     const d2 = new Draft(library, foldLog([]), 1);
     await runKeeperForStory({
       settleDraft: d2,
       story: { turn: 1, actions: [], text: "A paid you and B.", choices: [] },
       model: scriptedModel([
-        keep("Paid both.", {
-          gives: [
-            { thing: "coin", from: "a", to: "player", count: 1, why: "p" },
-            { thing: "coin", from: "a", to: "bbb", count: 1, why: "b" },
+        {
+          toolCalls: [
+            {
+              name: "record",
+              input: {
+                summary: "Paid both.",
+                gives: [
+                  {
+                    thing: "coin",
+                    from: "a",
+                    to: "player",
+                    count: 1,
+                    why: "p",
+                  },
+                ],
+              },
+            },
+            {
+              name: "record",
+              input: {
+                summary: "Paid both.",
+                gives: [
+                  { thing: "coin", from: "a", to: "bbb", count: 1, why: "b" },
+                ],
+              },
+            },
           ],
-        }),
+        },
         keep("Fixed.", {
           gives: [{ thing: "coin", from: "a", to: "b", count: 1, why: "b" }],
         }),

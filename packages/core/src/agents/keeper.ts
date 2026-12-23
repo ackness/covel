@@ -1,5 +1,10 @@
 /** Keeper agent for ONE story: restricted view, no double-recording, one correction round. */
-import { buildKeeperMessages } from "../context/index.js";
+import {
+  buildKeeperMessages,
+  formatGiveForHost,
+  formatHolderLabel,
+  oneLine,
+} from "../context/index.js";
 import { locate, parseCreated, resolvePlace } from "../items/index.js";
 import { idFromName } from "../refs.js";
 import {
@@ -76,6 +81,14 @@ interface RecordState {
   readonly possibleEvents?: ReadonlySet<string>;
   readonly acceptedTargets: AcceptedChange[];
   readonly acceptedGives: Give[];
+  /** Targets/routes already refused by a `check` or deferred to host: never retry on round 2. */
+  readonly checkRefusedChanges: {
+    readonly state: string;
+    readonly key?: string;
+    readonly path: readonly string[];
+  }[];
+  readonly checkRefusedGives: Give[];
+  readonly deferredGives: Give[];
   readonly acceptedMoves: Set<string>;
   readonly acceptedChars: Set<string>;
   correction: boolean;
@@ -223,6 +236,20 @@ function addChange(entry: Json, rec: RecordState): string | undefined {
     if (dup) return undefined;
   }
 
+  if (
+    rec.checkRefusedChanges.some(
+      (o) =>
+        o.state === loc.state.ref &&
+        o.key === loc.key &&
+        pathsOverlap(o.path, loc.path),
+    )
+  ) {
+    return dismiss(
+      rec,
+      `${name}: already refused by a check; do not record it again`,
+    );
+  }
+
   // A state made in this turn already starts at the value it has after it.
   const madeIn = rec.draft.state.createdIn.get(loc.state.ref);
   if (
@@ -240,8 +267,29 @@ function addChange(entry: Json, rec: RecordState): string | undefined {
     );
   }
 
-  const res = rec.draft.change(KEEPER, raw);
-  if (typeof res === "string") return `${name}: ${res}`;
+  const res = rec.draft.changeWithOutcome(KEEPER, raw);
+  if ("refused" in res) {
+    if (!res.byCheck) return `${name}: ${res.reason}`;
+    rec.checkRefusedChanges.push({
+      state: loc.state.ref,
+      key: loc.key,
+      path: loc.path,
+    });
+    const who = loc.key
+      ? ` for ${formatHolderLabel(loc.key, rec.view, rec.draft.state, false)}`
+      : "";
+    const path = loc.path.length > 0 ? `.${loc.path.join(".")}` : "";
+    const op =
+      ops.length === 1
+        ? `${ops[0]!} ${JSON.stringify(raw[ops[0]!])}`
+        : "change";
+    rec.draft.push({
+      type: "tell",
+      from: "keeper",
+      text: `The story described changing ${oneLine(loc.state.name)} (${loc.state.ref})${who}${path} (${op}), but it was not recorded because: ${res.reason}.`,
+    });
+    return dismiss(rec, `${name}: ${res.reason} (do not retry)`);
+  }
   rec.acceptedTargets.push({
     state: loc.state.ref,
     key: loc.key,
@@ -255,46 +303,106 @@ function addChange(entry: Json, rec: RecordState): string | undefined {
 const sameGiveSide = (a: Give, thing: string, from: string, to: string) =>
   a.thing === thing && (a.from === from || a.to === to);
 
-function addGive(entry: Json, rec: RecordState): string | undefined {
-  if (!isRecord(entry) || typeof entry.thing !== "string")
-    return "give: needs a thing name";
-  const label = entry.thing;
-  const prepared = rec.draft.prepareGive(
-    KEEPER,
-    { gives: [entry], why: entry.why },
-    rec.view,
-  );
-  if (typeof prepared === "string")
-    return refuseName(rec, "thing", label, `${label}: ${prepared}`);
+/**
+ * Commits all `gives` of ONE `record` call as a single atomic exchange: if any
+ * entry fails validation, matches a rule/event/reward, or is refused by a
+ * check, none of the exchange is recorded.
+ */
+function addGives(
+  entries: readonly Json[],
+  summary: string,
+  rec: RecordState,
+): string[] {
+  if (entries.length === 0) return [];
+  const entryWhys = entries
+    .map((e) => (isRecord(e) && typeof e.why === "string" ? e.why.trim() : ""))
+    .filter(Boolean);
+  const batchWhy = [...new Set(entryWhys)].join("; ") || summary;
 
-  const g = prepared.gives[0]!;
+  const { state } = rec.draft;
+  const prepared: Give[] = [];
+  const lines: string[] = [];
+  for (const entry of entries) {
+    if (!isRecord(entry) || typeof entry.thing !== "string") {
+      lines.push("give: needs a thing name");
+      continue;
+    }
+    const label = entry.thing;
+    const one = rec.draft.prepareGive(
+      KEEPER,
+      { gives: [entry], why: batchWhy },
+      rec.view,
+    );
+    if (typeof one !== "string") {
+      prepared.push(one.gives[0]!);
+      continue;
+    }
+    lines.push(refuseName(rec, "thing", label, `${label}: ${one}`));
+  }
+  const failed = [...lines];
+
   // 1. Keeper's own duplicate across any call/round: exact (thing, from, to, count).
-  if (rec.acceptedGives.some((o) => sameGiveExact(o, g, rec.draft.state)))
-    return undefined;
-  // 2. Exact match against what another actor or the previous post-story trigger already recorded.
-  if (rec.blockedGives.some((b) => sameGiveExact(b, g, rec.draft.state)))
-    return dismiss(
-      rec,
-      `${g.thing}: already recorded by another actor; do not record it again`,
-    );
-  if (rec.toldGives.some((b) => sameGiveExact(b, g, rec.draft.state)))
-    return dismiss(
-      rec,
-      `${g.thing}: already recorded after the previous story; do not record it again`,
-    );
+  const own = prepared.filter(
+    (g) => !rec.acceptedGives.some((o) => sameGiveExact(o, g, state)),
+  );
 
-  // 3. Collect both event and effect/each hits together so a different-count transfer
+  // 2. Never let a later call retry part of an exchange that was refused by a check or deferred.
+  const stopped = (
+    done: readonly Give[],
+    same: typeof sameGiveExact,
+    why: string,
+  ): string[] => {
+    const g = own.find((g) => done.some((d) => same(d, g, state)));
+    return g
+      ? [dismiss(rec, `${g.thing}: ${why}; do not record it again`)]
+      : [];
+  };
+  const stop = [
+    ...stopped(
+      rec.checkRefusedGives,
+      sameGiveRoute,
+      "already refused by a check",
+    ),
+    ...(rec.correction
+      ? stopped(rec.deferredGives, sameGiveExact, "left for the host to settle")
+      : []),
+  ];
+  if (stop.length > 0) return stop;
+
+  // 3. What another actor already moved is done: leave it out and record the rest,
+  //    or a price paid by a rule would cost the player the goods.
+  const leaveOut = (
+    gives: readonly Give[],
+    done: readonly Give[],
+    same: typeof sameGiveExact,
+    why: string,
+  ): Give[] =>
+    gives.filter((g) => {
+      if (!done.some((d) => same(d, g, state))) return true;
+      lines.push(dismiss(rec, `${g.thing}: ${why}; do not record it again`));
+      return false;
+    });
+  const BY_OTHER = "already recorded by another actor";
+  const AFTER_LAST = "already recorded after the previous story";
+  let rest = leaveOut(own, rec.toldGives, sameGiveExact, AFTER_LAST);
+  rest = leaveOut(rest, rec.blockedGives, sameGiveExact, BY_OTHER);
+  if (rest.length === 0) return lines;
+  if (failed.length > 0) {
+    // Without the hopeless name the rest of the exchange can still be recorded: worth another try.
+    for (const l of failed) rec.settled.delete(l);
+    return lines;
+  }
+
+  // 4. Collect both event and effect/each hits together so a different-count transfer
   //    or a matching ordinary event never masks a quest/effect step that needs host review.
   const catchUp = rec.storyTurn < rec.draft.turn;
-  const catchUpEvents = catchUp
-    ? findAnyGiveEvents(prepared.gives, rec.draft)
-    : [];
-  const currentEvents = catchUp
-    ? []
-    : findMatchingGiveEvents(prepared.gives, rec.draft, {
+  const catchUpEvents = catchUp ? findAnyGiveEvents(rest, rec.draft) : [];
+  const currentEvents = !catchUp
+    ? findMatchingGiveEvents(rest, rec.draft, {
         assumeWhenTrue: rec.possibleEvents,
-      });
-  const effectMatched = findMatchingEffectGives(prepared.gives, rec.draft, {
+      })
+    : [];
+  const effectMatched = findMatchingEffectGives(rest, rec.draft, {
     storyTurn: rec.storyTurn,
   });
   if (
@@ -303,9 +411,12 @@ function addGive(entry: Json, rec: RecordState): string | undefined {
     effectMatched.length > 0
   ) {
     if (catchUpEvents.length > 0) {
+      const desc = rest
+        .map((g) => `${g.thing} (${g.from} -> ${g.to})`)
+        .join(", ");
       rec.draft.problems.push({
         level: "notice",
-        message: `Keeper skipped transfer of ${g.thing} (${g.from} -> ${g.to}) while catching up turn ${rec.storyTurn} because it matches event ${catchUpEvents.map((t) => t.ref).join(", ")}`,
+        message: `Keeper skipped transfer of ${desc} while catching up turn ${rec.storyTurn} because it matches event ${catchUpEvents.map((t) => t.ref).join(", ")}`,
       });
     }
     for (const m of currentEvents) {
@@ -319,9 +430,12 @@ function addGive(entry: Json, rec: RecordState): string | undefined {
       }
     }
     if (effectMatched.length > 0) {
+      const desc = rest
+        .map((g) => `${g.thing} x${g.count} (${g.from} -> ${g.to})`)
+        .join(", ");
       rec.draft.problems.push({
         level: "notice",
-        message: `Keeper skipped transfer of ${g.thing} x${g.count} (${g.from} -> ${g.to}) on turn ${rec.storyTurn} because it matches ${effectMatched.map((m) => m.ref).join(", ")}`,
+        message: `Keeper skipped transfer of ${desc} on turn ${rec.storyTurn} because it matches ${effectMatched.map((m) => m.ref).join(", ")}`,
       });
       if (!catchUp) {
         const heldSteps = new Set<string>();
@@ -342,31 +456,59 @@ function addGive(entry: Json, rec: RecordState): string | undefined {
         }
       }
     }
-    rec.deferred.push(`${g.thing} (left for the host to settle)`);
-    return undefined;
+    rec.deferredGives.push(...rest);
+    for (const g of rest) {
+      rec.deferred.push(`${g.thing} (left for the host to settle)`);
+    }
+    return lines;
   }
 
-  // 4. Partial overlap with another actor's transfer or previous-turn route: dismiss as likely miscount.
-  if (rec.blockedGives.some((b) => sameGiveSide(b, g.thing, g.from, g.to)))
-    return dismiss(
-      rec,
-      `${g.thing}: already recorded by another actor; do not record it again`,
-    );
-  if (rec.toldGives.some((b) => sameGiveRoute(b, g, rec.draft.state)))
-    return dismiss(
-      rec,
-      `${g.thing}: already recorded after the previous story; do not record it again`,
-    );
-
-  const res = rec.draft.commitGive(KEEPER, prepared);
-  if ("lacking" in res) return `${label}: ${res.reason}`;
-  rec.acceptedGives.push(...res.gives);
-  rec.accepted.push(
-    res.note
-      ? `give ${g.thing} (${res.note})`
-      : `give ${g.thing} (${g.from} -> ${g.to})`,
+  // 5. Partial overlap with what another actor moved: most likely the same transfer, miscounted.
+  rest = leaveOut(
+    rest,
+    rec.blockedGives,
+    (b, g) => sameGiveSide(b, g.thing, g.from, g.to),
+    BY_OTHER,
   );
-  return undefined;
+  rest = leaveOut(rest, rec.toldGives, sameGiveRoute, AFTER_LAST);
+  if (rest.length === 0) return lines;
+
+  const res = rec.draft.commitGive(KEEPER, {
+    gives: rest,
+    why: batchWhy,
+  });
+  if ("lacking" in res) {
+    return [...lines, `${rest.map((g) => g.thing).join(", ")}: ${res.reason}`];
+  }
+  if ("checkRefused" in res) {
+    rec.checkRefusedGives.push(...rest);
+    const described = rest
+      .map((g) =>
+        formatGiveForHost(g, rec.view, rec.draft.state).replace(/\.$/, ""),
+      )
+      .join("; ");
+    rec.draft.push({
+      type: "tell",
+      from: "keeper",
+      text: `The story described ${described}, but it was not recorded because: ${res.reason}.`,
+    });
+    return [
+      ...lines,
+      dismiss(
+        rec,
+        `${rest.map((g) => g.thing).join(", ")}: ${res.reason} (do not retry)`,
+      ),
+    ];
+  }
+  rec.acceptedGives.push(...res.gives);
+  for (const g of rest) {
+    rec.accepted.push(
+      res.note
+        ? `give ${g.thing} (${res.note})`
+        : `give ${g.thing} (${g.from} -> ${g.to})`,
+    );
+  }
+  return lines;
 }
 
 function addMove(entry: Json, rec: RecordState): string | undefined {
@@ -401,11 +543,10 @@ function addMove(entry: Json, rec: RecordState): string | undefined {
  * Characters first: the others can name one from the same call. Handovers last:
  * a change or a move can make the event possible that they belong to.
  */
-const RECORD_FIELDS = [
+const RECORD_ITEM_FIELDS = [
   ["characters", addCharacter],
   ["changes", addChange],
   ["moves", addMove],
-  ["gives", addGive],
 ] as const;
 
 export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
@@ -453,6 +594,9 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     possibleEvents: opts.possibleEvents,
     acceptedTargets: [],
     acceptedGives: [],
+    checkRefusedChanges: [],
+    checkRefusedGives: [],
+    deferredGives: [],
     acceptedMoves: new Set(),
     acceptedChars: new Set(),
     correction: false,
@@ -493,12 +637,8 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       summaries.push(summary);
 
     const refused: string[] = [];
-    for (const [field, add] of RECORD_FIELDS) {
-      if (
-        summaryOnly ||
-        (field === "gives" && !rec.hasThings) ||
-        (field === "moves" && !rec.hasPlaces)
-      ) {
+    for (const [field, add] of RECORD_ITEM_FIELDS) {
+      if (summaryOnly || (field === "moves" && !rec.hasPlaces)) {
         if (Object.hasOwn(input, field) && input[field] !== undefined) {
           const line = `record has no field "${field}"`;
           refused.push(summaryOnly ? dismiss(rec, line) : line);
@@ -513,6 +653,24 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       for (const entry of entries) {
         const err = add(entry, rec);
         if (err) refused.push(err);
+      }
+    }
+
+    let exchangeRefused = false;
+    // Handovers last (after characters, changes and moves) and as one atomic batch.
+    if (summaryOnly || !rec.hasThings) {
+      if (Object.hasOwn(input, "gives") && input.gives !== undefined) {
+        const line = 'record has no field "gives"';
+        refused.push(summaryOnly ? dismiss(rec, line) : line);
+      }
+    } else if (input.gives !== undefined) {
+      if (!Array.isArray(input.gives)) {
+        refused.push("gives: must be a list");
+      } else {
+        const lines = addGives(input.gives, summary, rec);
+        refused.push(...lines);
+        exchangeRefused =
+          input.gives.length > 1 && lines.some((l) => !rec.settled.has(l));
       }
     }
 
@@ -532,12 +690,18 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       lines.push("Nothing recorded by this call.");
     if (rec.deferred.length > 0)
       lines.push(`Left for the host to settle: ${rec.deferred.join(", ")}.`);
-    if (refused.length > 0 && rounds < 2)
-      lines.push(
-        "Refused:",
-        ...refused.map((line) => `- ${line}`),
-        "Call record once more with only the corrected entries (or leave them out).",
-      );
+    if (refused.length > 0 && rounds < 2) {
+      lines.push("Refused:", ...refused.map((line) => `- ${line}`));
+      if (correctable.length > 0) {
+        lines.push(
+          "Call record once more with only the corrected entries (or leave them out).",
+        );
+        if (exchangeRefused)
+          lines.push(
+            "The gives of one call are one exchange and none of them was recorded: repeat all of them, without what cannot be recorded.",
+          );
+      }
+    }
     if (summaries.length === 0)
       lines.push("The summary is missing: call record once more with it.");
     return lines.join("\n");
