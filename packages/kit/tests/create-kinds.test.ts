@@ -165,6 +165,40 @@ describe("kit covel create: CLI, filesystem safety, official catalog, and power-
     },
   );
 
+  it("reads back the record of a plugin that fills its own table", async () => {
+    const dir = makeTmp();
+    writeFileSync(path.join(dir, IDEA_FILE), "Sights to see, like the pond.\n");
+    const model = scriptedModel([
+      draft({
+        package: {
+          id: "sights",
+          name: "Sights",
+          language: "en",
+          kind: "plugin",
+          why: "it names no world",
+          description: "Sights to see.",
+        },
+        items: [
+          {
+            from: [1],
+            item: { type: "sight", id: "pond", name: "Pond", look: "Green." },
+          },
+          {
+            from: [1],
+            because: "No table for it.",
+            item: { type: "type", id: "sight", fields: { look: "text" } },
+          },
+        ],
+        done: true,
+      }),
+    ]);
+    const res = await runCreate({ dir, model });
+    expect(res.exitCode, res.stderr).toBe(0);
+    const again = await runCreate({ dir, model: scriptedModel([]) });
+    expect(again.exitCode, again.stderr).toBe(0);
+    expect(again.stdout).toContain("Pond");
+  });
+
   it("writes a plugin, prints plugin play hint on confirm, and recovers cleanly from a power cut mid kind-change", async () => {
     const dir = makeTmp();
     writeFileSync(

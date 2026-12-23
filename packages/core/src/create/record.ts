@@ -484,7 +484,6 @@ export function validateDraftItem(
   opts?: {
     readonly plugins?: readonly string[];
     readonly pkgKind?: PackageInfo["kind"];
-    readonly ownTypeIds?: ReadonlySet<string>;
     readonly officialPlugins?: readonly AvailablePlugin[];
   },
 ):
@@ -611,7 +610,7 @@ export function validateDraftItem(
       matchedType = found.type;
     } else if (
       opts?.plugins !== undefined &&
-      !(parsedType.package === undefined && opts.ownTypeIds?.has(rawType)) &&
+      parsedType.package !== pkgId &&
       (opts.plugins.length === 0 ||
         (parsedType.package !== undefined &&
           !opts.plugins.includes(parsedType.package)))
@@ -1104,11 +1103,6 @@ function readRecordedItems(
 ): RecordedItem[] | undefined {
   const seenIds = new Set<string>();
   const pkgKind = pkg ? manifestKindOf(pkg.kind) : "world";
-  const ownTypeIds = new Set(
-    Array.isArray(val)
-      ? parseOwnTypes(val, pkg?.id ?? "world").map((t) => t.id)
-      : [],
-  );
   return readList(val, "items", errors, (entry, where) => {
     const obj = readObj(entry, where, ["from", "because", "item"], errors);
     if (!obj) return undefined;
@@ -1123,7 +1117,7 @@ function readRecordedItems(
       `${where}.item`,
       pkg?.id ?? "world",
       undefined,
-      { plugins, pkgKind, ownTypeIds },
+      { plugins, pkgKind },
     );
     if (!checked.ok) {
       errors.push(...checked.errors);
