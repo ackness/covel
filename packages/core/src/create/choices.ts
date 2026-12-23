@@ -9,11 +9,20 @@ import {
   type PlainLanguage,
 } from "../rules/index.js";
 import { sha256Hex } from "./hash.js";
+import {
+  applyConflictChoice,
+  conflictKey,
+  mergePackageData,
+  samePackageData,
+  type PackageData,
+} from "./merge.js";
+import { derivePackageData } from "./record.js";
 import { splitIdea, type IdeaParagraph } from "./split.js";
 import type {
   ApplyChoicesResult,
   CreateChoices,
   CreateRecord,
+  OpenConflict,
   OpenQuestion,
   OpenSuggestion,
   RejectedEntry,
@@ -42,11 +51,13 @@ export interface ApplyChoicesOptions {
   readonly idea: string;
   readonly record: CreateRecord;
   readonly choices: CreateChoices;
+  /** Current parsed `package.yaml` on disk, needed when resolving merge conflicts. */
+  readonly disk?: PackageData;
 }
 
 /** Validates choices against `idea` + `record`, producing append text and next record state. */
 export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
-  const { idea, record, choices } = opts;
+  const { idea, record, choices, disk } = opts;
   const lang = pickPlainLanguage(record.world.language, idea);
   const fail = (zh: string, en: string): ApplyChoicesResult => ({
     ok: false,
@@ -65,6 +76,9 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
   );
   const suggestionByNum = new Map<number, OpenSuggestion>(
     record.suggestions.map((s) => [s.number, s]),
+  );
+  const conflictByNum = new Map<number, OpenConflict>(
+    (record.conflicts ?? []).map((c) => [c.number, c]),
   );
   const keepNums = [...new Set(choices.keep ?? [])];
   const dropNums = [...new Set(choices.drop ?? [])];
@@ -85,8 +99,8 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
     fail(`无效的编号「${n}」。`, `Invalid choice number "${n}".`);
   const notOpen = (n: number) =>
     fail(
-      `#${n} 不是当前待处理的问题或补充。`,
-      `#${n} is not an open question or suggestion.`,
+      `#${n} 不是当前待处理的问题、补充或冲突。`,
+      `#${n} is not an open question, suggestion, or conflict.`,
     );
   const conflict = (n: number, a: string, b: string) =>
     fail(
@@ -104,7 +118,8 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
         `#${num} is a question, not a suggestion; use --answer "${num}=..." or --defaults.`,
       );
     }
-    if (!suggestionByNum.has(num)) return notOpen(num);
+    if (!suggestionByNum.has(num) && !conflictByNum.has(num))
+      return notOpen(num);
   }
 
   for (const num of dropNums) {
@@ -120,12 +135,31 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
       }
       continue;
     }
-    if (!suggestionByNum.has(num)) return notOpen(num);
+    if (!suggestionByNum.has(num) && !conflictByNum.has(num))
+      return notOpen(num);
+  }
+
+  if (!record.was || !disk) {
+    const missing = [...keepNums, ...dropNums].find((n) =>
+      conflictByNum.has(n),
+    );
+    if (missing !== undefined) {
+      return fail(
+        `缺少磁盘上的 package.yaml，无法处理冲突 #${missing}。`,
+        `Cannot resolve conflict #${missing} without package.yaml on disk.`,
+      );
+    }
   }
 
   const effectiveAnswers = new Map<number, string>();
   for (const [num, rawText] of answerMap) {
     if (!Number.isInteger(num) || num < 1) return badNum(num);
+    if (conflictByNum.has(num)) {
+      return fail(
+        `#${num} 是文档和手改的冲突，不能用 --answer；请用 --keep ${num}（留手改的）或 --drop ${num}（用文档的）。`,
+        `#${num} is a conflict between the document and a hand edit and cannot use --answer; use --keep ${num} (keep hand edit) or --drop ${num} (use document).`,
+      );
+    }
     if (!questionByNum.has(num) && !suggestionByNum.has(num)) {
       return notOpen(num);
     }
@@ -165,7 +199,24 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
 
   const bullets: string[] = [];
   const addedRejected: RejectedEntry[] = [];
+  let nextWas = record.was;
+  const nextPkgData =
+    nextWas && disk && processedNumbers.some((n) => conflictByNum.has(n))
+      ? derivePackageData(record)
+      : undefined;
+
   for (const num of processedNumbers) {
+    const c = conflictByNum.get(num);
+    if (c) {
+      nextWas = applyConflictChoice(
+        nextWas!,
+        disk!,
+        nextPkgData!,
+        c,
+        dropSet.has(num) ? "drop" : "keep",
+      );
+      continue;
+    }
     const q = questionByNum.get(num);
     if (q) {
       if (dropSet.has(num)) {
@@ -201,11 +252,15 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
   const known = new Set(
     record.rejected.map((r) => `${r.kind}\0${normalizeChoiceKey(r.text)}`),
   );
+  const remainingConflicts = (record.conflicts ?? []).filter(
+    (c) => !done.has(c.number),
+  );
+  const { conflicts: _dropped, ...baseRecord } = record;
   return {
     ok: true,
     appendText,
     nextRecord: {
-      ...record,
+      ...baseRecord,
       ideaHash: sha256Hex(`${idea}${appendText}`),
       questions: record.questions.filter((q) => !done.has(q.number)),
       suggestions: record.suggestions.filter((s) => !done.has(s.number)),
@@ -215,6 +270,10 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
           (r) => !known.has(`${r.kind}\0${normalizeChoiceKey(r.text)}`),
         ),
       ],
+      ...(nextWas !== undefined ? { was: nextWas } : {}),
+      ...(remainingConflicts.length > 0
+        ? { conflicts: remainingConflicts }
+        : {}),
     },
   };
 }
@@ -282,17 +341,34 @@ export function normalizeChoiceKey(text: string): string {
 }
 
 /**
- * The record without the questions and suggestions that `idea` already settles.
- * The document is written first, so after a cut the record may lag behind it.
+ * The record without questions/suggestions already settled in `idea`, and
+ * with `was`/conflicts reconciled against `disk`: if merging `was` with `disk`
+ * produces `disk` cleanly, the package already caught up so `was` is dropped.
  */
 export function withoutSettled(
   record: CreateRecord,
   idea: string,
+  disk?: PackageData,
 ): CreateRecord {
+  let was = record.was;
+  let conflicts = record.conflicts;
+  if (was && disk) {
+    const merged = mergePackageData(was, disk, derivePackageData(record));
+    if (merged.conflicts.length === 0 && samePackageData(merged.data, disk)) {
+      was = undefined;
+      conflicts = undefined;
+    } else if (conflicts?.length) {
+      const live = new Set(merged.conflicts.map(conflictKey));
+      conflicts = conflicts.filter((c) => live.has(conflictKey(c)));
+    }
+  }
+  const { was: _w, conflicts: _c, ...rest } = record;
   return {
-    ...record,
+    ...rest,
     questions: record.questions.filter((q) => !isAnswered(idea, q.question)),
     suggestions: record.suggestions.filter((s) => !isStated(idea, s.text)),
+    ...(was !== undefined ? { was } : {}),
+    ...(conflicts && conflicts.length > 0 ? { conflicts } : {}),
   };
 }
 

@@ -7,7 +7,13 @@ export {
   type ApplyChoicesOptions,
 } from "./choices.js";
 export { sha256Hex } from "./hash.js";
-export { formatCreateListing, type CreateListingOptions } from "./listing.js";
+export {
+  formatCreateListing,
+  openConflicts,
+  type CreateListingOptions,
+} from "./listing.js";
+export type { PackageData } from "./merge.js";
+export { planPackage } from "./package-plan.js";
 export {
   formatNextSteps,
   modelSlotNote,
@@ -27,9 +33,10 @@ export {
   derivePackageFiles,
   formatCreateRecord,
   hashPluginDefinitions,
-  isUneditedGeneratedFile,
   parseCreateRecord,
+  parsePackageYaml,
   samePluginHashes,
+  type ParsePackageYamlResult,
   type ParseRecordResult,
 } from "./record.js";
 export {
@@ -45,6 +52,7 @@ export {
   type ApplyChoicesResult,
   type CreateChoices,
   type CreateRecord,
+  type OpenConflict,
   type OpenQuestion,
   type OpenSuggestion,
   type OrganizeOptions,

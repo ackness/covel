@@ -952,10 +952,45 @@ the lines it came from are gone. When it was a change to an item, the item stays
 was until then. Rows that no longer fit the table of an updated
 plugin stay in the world as material and work again once they fit.
 
-Do not edit `package.yaml`, `idea.record.yaml` or `covel.lock.yaml` by hand: once
-`package.yaml` was changed outside the tool, `covel create` stops unless you pass
-`--overwrite`. Beside them the folder may hold `assets/`, `readme.md` and `setup.md`,
-but no other package files.
+You can edit `package.yaml` by hand — hand edits are merged field by field on
+later runs instead of overwritten. For example:
+
+```text
+1. Edit the lamp's `stock` to `{ pier: 1 }` in `package.yaml`, and change the
+   lamp's description in `idea.md`: `covel create` keeps `{ pier: 1 }` and
+   updates the description.
+2. Move the lamp in `idea.md` to the market as well: `covel create` leaves
+   `package.yaml` untouched and asks in plain words under the same numbering
+   (`#1 Fog Lamp's location: document says "Market x1", package was hand-edited to "Pier x1".`).
+3. Run `covel create <dir> --keep 1` to keep the hand edit or `--drop 1` to use
+   the document (no `--model` needed); `package.yaml` updates once all conflicts
+   are chosen. Answers to questions get into it when you organize again.
+```
+
+- Top-level fields of `package.yaml` (header, items, and `rule` entries — keyed
+  by `part`: `""` for the header, item `id`, or `rule: <sentence>` ignoring
+  extra whitespace) merge one by one; hand-added entries stay, hand-deleted
+  entries stay deleted while the document leaves them alone, and hand-edited
+  entries are marked in the checklist. When only `package.yaml` changed and
+  `idea.md` did not, `covel create` skips the model and leaves `package.yaml`
+  byte-for-byte untouched.
+- Conflicts are recorded by `{ number, part, field? }` and share numbering with
+  questions and suggestions. `--answer` is rejected for conflicts, `--defaults`
+  skips them (neither side is default), and in a terminal each conflict is asked
+  one by one.
+- Comments in `package.yaml` are not preserved when `package.yaml` is rewritten;
+  you are warned right before a rewrite that drops them. Do not edit
+  `idea.record.yaml` or `covel.lock.yaml` by hand. A broken `package.yaml`, a
+  `package.yaml` with another `id`, or a pre-existing `package.yaml` without
+  `idea.record.yaml` stops before writing unless you pass `--overwrite` (which
+  discards hand edits and regenerates from `idea.md`).
+- Other package files in the folder (such as `more.yaml` or `.md` item files)
+  belong to the author: `covel create` shows their items to the model (whose IDs
+  cannot be reused), validates the merged `package.yaml` together with them
+  before writing, and never modifies them. When they do not fit together,
+  `package.yaml` stays as it is and the offending items are named; fix the part
+  written by hand and run the command again. What was organized is kept, so no model
+  is asked again.
 
 One command works on a folder at a time. Another one waits a few seconds and then says
 so; `covel rules --confirm` does not wait at all, because the numbers may change:

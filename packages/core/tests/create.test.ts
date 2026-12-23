@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { samePackageData } from "../src/create/merge.js";
+import { derivePackageData } from "../src/create/record.js";
 import {
   applyChoices,
   assessReadiness,
@@ -15,10 +17,10 @@ import {
   formatRuleListing,
   IDEA_FILE,
   inspectRuleLock,
-  isUneditedGeneratedFile,
   loadPackage,
   LOCK_FILE,
   parseCreateRecord,
+  parsePackageYaml,
   RECORD_FILE,
   secretLeakProblems,
   sha256Hex,
@@ -352,15 +354,38 @@ describe("record parsing, canonical serialization, and package derivation", () =
     expect(text).toContain("suggests:");
     expect(text).toContain("covel/quests");
 
-    // The file tells by itself whether somebody edited it.
-    expect(isUneditedGeneratedFile(text)).toBe(true);
-    for (const edited of [
-      `${text}# mine\n`,
-      text.replace("type: rule", "type: note"),
-      text.split("\n").slice(2).join("\n"),
-      "",
-    ])
-      expect(isUneditedGeneratedFile(edited)).toBe(false);
+    // Generated package.yaml invites hand edits and has no author comments.
+    expect(text).toContain("edit this file by hand");
+    const parsedPkg = parsePackageYaml(text);
+    expect(parsedPkg.ok).toBe(true);
+    if (parsedPkg.ok) {
+      expect(parsedPkg.hasAuthorComments).toBe(false);
+      expect(
+        samePackageData(parsedPkg.data, derivePackageData(sampleRecord)),
+      ).toBe(true);
+    }
+    const edited = parsePackageYaml(`${text}# mine\n`);
+    expect(edited.ok && edited.hasAuthorComments).toBe(true);
+
+    // Record round-trips `was` and `conflicts` and validates their invariants.
+    const withWas: CreateRecord = {
+      ...sampleRecord,
+      nextNumber: 5,
+      was: derivePackageData(sampleRecord),
+      conflicts: [{ number: 4, part: "yard", field: "name" }],
+    };
+    const parsedWas = parseCreateRecord(formatCreateRecord(withWas));
+    expect(parsedWas.ok).toBe(true);
+    if (parsedWas.ok) {
+      expect(parsedWas.record.conflicts).toEqual(withWas.conflicts);
+      expect(samePackageData(parsedWas.record.was!, withWas.was!)).toBe(true);
+    }
+    expect(
+      parseCreateRecord(formatCreateRecord({ ...withWas, was: undefined })).ok,
+    ).toBe(false);
+    expect(
+      parseCreateRecord(formatCreateRecord({ ...withWas, nextNumber: 4 })).ok,
+    ).toBe(false);
 
     const pkg = loadPackage(files);
     expect(pkg.problems.filter((p) => p.level === "error")).toEqual([]);
@@ -575,6 +600,85 @@ describe("applyChoices", () => {
         r2.nextRecord,
       ),
     ).toBe(2);
+  });
+
+  it("handles conflict choices: --keep, --drop, rejects --answer, and ignores conflicts on --defaults", () => {
+    const basePkg = derivePackageData(baseRecord);
+    const was = {
+      ...basePkg,
+      items: [{ type: "thing", id: "pot", name: "茶壶", stock: { inn: 1 } }],
+    };
+    const disk = {
+      ...basePkg,
+      items: [{ type: "thing", id: "pot", name: "茶壶", stock: { yard: 1 } }],
+    };
+    const rec: CreateRecord = {
+      ...baseRecord,
+      items: [
+        {
+          from: ["院子里有茶壶，还没定归谁。"],
+          item: { type: "thing", id: "pot", name: "茶壶", stock: { shop: 1 } },
+        },
+      ],
+      nextNumber: 5,
+      was,
+      conflicts: [{ number: 4, part: "pot", field: "stock" }],
+    };
+
+    const badAnswer = applyChoices({
+      idea: ideaZh,
+      record: rec,
+      disk,
+      choices: { answers: new Map([[4, "院子"]]) },
+    });
+    expect(badAnswer.ok).toBe(false);
+    if (!badAnswer.ok) {
+      expect(badAnswer.error).toContain("--keep 4");
+      expect(badAnswer.error).toContain("--drop 4");
+    }
+
+    // --defaults answers questions only and leaves conflict #4 open.
+    const defs = applyChoices({
+      idea: ideaZh,
+      record: rec,
+      disk,
+      choices: { defaults: true },
+    });
+    expect(defs.ok).toBe(true);
+    if (defs.ok) {
+      expect(defs.nextRecord.questions).toHaveLength(0);
+      expect(defs.nextRecord.conflicts).toEqual(rec.conflicts);
+    }
+
+    const kept = applyChoices({
+      idea: ideaZh,
+      record: rec,
+      disk,
+      choices: { keep: [4] },
+    });
+    expect(kept.ok).toBe(true);
+    if (kept.ok) {
+      expect(kept.appendText).toBe("");
+      expect(kept.nextRecord.conflicts).toBeUndefined();
+      const keptItems = kept.nextRecord.was?.items as
+        readonly Record<string, unknown>[] | undefined;
+      expect(keptItems?.[0]?.stock).toEqual({ shop: 1 });
+    }
+
+    const dropped = applyChoices({
+      idea: ideaZh,
+      record: rec,
+      disk,
+      choices: { drop: [4] },
+    });
+    expect(dropped.ok).toBe(true);
+    if (dropped.ok) {
+      expect(dropped.appendText).toBe("");
+      expect(dropped.nextRecord.conflicts).toBeUndefined();
+      const droppedItems = dropped.nextRecord.was?.items as
+        readonly Record<string, unknown>[] | undefined;
+      expect(droppedItems?.[0]?.stock).toEqual({ yard: 1 });
+    }
   });
 });
 

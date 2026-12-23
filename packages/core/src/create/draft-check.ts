@@ -12,17 +12,40 @@ import {
   PLAYER,
   type Library,
   type LoadedPackage,
+  type PackageFiles,
   type Problem,
   type TypeItem,
 } from "../types.js";
-import { derivePackageFiles } from "./record.js";
+import {
+  fromPackageMap,
+  handEdits,
+  RULE_PREFIX,
+  toPackageMap,
+  type HandEdit,
+  type PackageData,
+} from "./merge.js";
+import { derivePackageData, formatPackageYaml } from "./record.js";
 import { describeLeak, findSecretNameLeaks } from "./secret-leak.js";
-import type { CreateRecord } from "./types.js";
+import { GENERATED_PACKAGE_FILE, type CreateRecord } from "./types.js";
+
+/** What the author wrote without the model. */
+export interface AuthorOwned {
+  readonly extraFiles: PackageFiles;
+  readonly extraPkg?: LoadedPackage;
+  readonly edits: ReadonlyMap<string, HandEdit>;
+  /** Ids the model must not take, with the file each is in. */
+  readonly ids: ReadonlyMap<string, string>;
+}
 
 export interface DraftIssue {
   /** The item to blame, if it is in the draft. */
   readonly itemId?: string;
   readonly message: string;
+}
+
+interface RawIssue extends DraftIssue {
+  readonly file?: string;
+  readonly sentence?: string;
 }
 
 export interface DraftCheckOptions {
@@ -31,6 +54,7 @@ export interface DraftCheckOptions {
   readonly worldIsNamed: boolean;
   readonly plugins: readonly LoadedPackage[];
   readonly pluginTypes: readonly TypeItem[];
+  readonly author?: AuthorOwned;
   /** Items that an earlier run took and nobody touched in this one. */
   readonly isUntouched: (id: string) => boolean;
   /** Why an earlier row does not fit its plugin table any more. */
@@ -39,39 +63,143 @@ export interface DraftCheckOptions {
   readonly allowMaterial: boolean;
 }
 
-export function checkDraft(options: DraftCheckOptions): DraftIssue[] {
-  const { record, plugins } = options;
-  const loaded = loadPackage(derivePackageFiles(record));
-  const read = (packages: readonly LoadedPackage[]) =>
-    buildLibrary(packages, { code: "unchecked" });
-  const alone = read([loaded]);
-  const withPlugins = plugins.length > 0 ? read([loaded, ...plugins]) : alone;
-  const libraries = new Set([withPlugins, alone]);
-  const { issues: tableIssues, material } = unfitRows(withPlugins, options);
+/** Loads only extra author-written package files alongside a stub manifest. */
+export function loadExtraPackage(
+  worldId: string,
+  extraFiles: PackageFiles | undefined,
+): LoadedPackage | undefined {
+  if (!extraFiles || extraFiles.size === 0) return undefined;
+  const stub = `kind: world\nid: ${worldId}\nstart: _\nitems: []\n`;
+  return loadPackage(new Map([[GENERATED_PACKAGE_FILE, stub], ...extraFiles]));
+}
 
-  const found = [
+/** Collects author-owned items and hand edits from extra files and `package.yaml`. */
+export function collectAuthorOwned(
+  worldId: string,
+  last: CreateRecord | undefined,
+  disk: PackageData | undefined,
+  extraFiles: PackageFiles = new Map(),
+): AuthorOwned {
+  const extraPkg = loadExtraPackage(worldId, extraFiles);
+  const was = last?.was ?? (last ? derivePackageData(last) : undefined);
+  const edits =
+    disk && was ? handEdits(was, disk) : new Map<string, HandEdit>();
+  const ids = new Map(
+    (extraPkg?.items ?? []).map((i) => [i.id, i.source?.file ?? "extra file"]),
+  );
+  for (const [part, edit] of edits) {
+    if (
+      edit.kind === "added" &&
+      part &&
+      !part.startsWith(RULE_PREFIX) &&
+      !part.startsWith("\0") &&
+      !ids.has(part)
+    ) {
+      ids.set(part, GENERATED_PACKAGE_FILE);
+    }
+  }
+  return { extraFiles, extraPkg, edits, ids };
+}
+
+export function loadWorldLibs(
+  data: PackageData,
+  extraFiles: PackageFiles,
+  plugins: readonly LoadedPackage[],
+) {
+  const loaded = loadPackage(
+    new Map([[GENERATED_PACKAGE_FILE, formatPackageYaml(data)], ...extraFiles]),
+  );
+  const alone = buildLibrary([loaded], { code: "unchecked" });
+  const withPlugins =
+    plugins.length > 0
+      ? buildLibrary([loaded, ...plugins], { code: "unchecked" })
+      : alone;
+  return {
+    loaded,
+    alone,
+    withPlugins,
+    libraries: new Set([withPlugins, alone]),
+  };
+}
+
+export function worldProblems(
+  libraries: ReadonlySet<Library>,
+  loaded: LoadedPackage,
+  worldId: string | undefined,
+): Problem[] {
+  const typeOf = new Map<string, string>(
+    loaded.items.map((item) => [item.id, item.type]),
+  );
+  return [...libraries].flatMap((lib) =>
+    lib.problems.filter((p) => {
+      const pointsNowhere =
+        p.field === "about" ||
+        (p.field === "at" && typeOf.get(p.item ?? "") === "character");
+      return (
+        (p.level === "error" || pointsNowhere) &&
+        (!worldId || !p.package || p.package === worldId)
+      );
+    }),
+  );
+}
+
+/**
+ * Checks the model's draft together with author-added entries and extra files
+ * (omitting hand-deleted entries, leaving hand-edited fields to the pre-write check).
+ */
+export function checkDraft(options: DraftCheckOptions): DraftIssue[] {
+  const { record, plugins, author } = options;
+  const draftMap = toPackageMap(derivePackageData(record));
+  for (const [part, edit] of author?.edits ?? []) {
+    if (edit.kind === "deleted") draftMap.delete(part);
+    else if (edit.kind === "added" && edit.entry)
+      draftMap.set(part, edit.entry);
+  }
+  const { loaded, alone, withPlugins, libraries } = loadWorldLibs(
+    fromPackageMap(draftMap),
+    author?.extraFiles ?? new Map(),
+    plugins,
+  );
+  const { issues: tableIssues, material } = unfitRows(withPlugins, options);
+  const found: RawIssue[] = [
     ...missingBasics(options),
     ...repeatedRules(options),
-    ...[...libraries].flatMap((library) => libraryIssues(library, record)),
+    ...libraryIssues(libraries, loaded, record),
     ...tableIssues,
     ...exposedSecretThings(loaded, alone, record.world.id),
     ...exposedSecrets(loaded, options),
   ];
+  const fromAuthor = (i: RawIssue) => {
+    if (i.file !== undefined && i.file !== GENERATED_PACKAGE_FILE) return true;
+    if (i.itemId !== undefined && author?.ids.has(i.itemId)) return true;
+    if (i.sentence === undefined || !author) return false;
+    const s = normalizeSentence(i.sentence);
+    return (
+      author.edits.get(`${RULE_PREFIX}${s}`)?.kind === "added" ||
+      (author.extraPkg?.rules.some(
+        (r) => normalizeSentence(r.sentence) === s,
+      ) ??
+        false)
+    );
+  };
   const unique = new Map(
-    found.map((issue) => [`${issue.itemId ?? ""}\0${issue.message}`, issue]),
+    found
+      .filter((i) => !fromAuthor(i) && (!i.itemId || !material.has(i.itemId)))
+      .map(({ itemId, message }) => [
+        `${itemId ?? ""}\0${message}`,
+        itemId !== undefined ? { itemId, message } : { message },
+      ]),
   );
-  return [...unique.values()].filter(
-    ({ itemId }) => !itemId || !material.has(itemId),
-  );
+  return [...unique.values()];
 }
 
-const waitsForAnswer = (record: CreateRecord): boolean =>
+export const waitsForAnswer = (record: CreateRecord): boolean =>
   record.questions.some((q) => q.blocking === true);
 
 function missingBasics({
   record,
   worldIsNamed,
-}: DraftCheckOptions): DraftIssue[] {
+}: DraftCheckOptions): RawIssue[] {
   const messages: string[] = [];
   if (!worldIsNamed)
     messages.push(
@@ -84,10 +212,7 @@ function missingBasics({
   return messages.map((message) => ({ message }));
 }
 
-function repeatedRules({
-  record,
-  isUntouched,
-}: DraftCheckOptions): DraftIssue[] {
+function repeatedRules({ record, isUntouched }: DraftCheckOptions): RawIssue[] {
   const firstBySentence = new Map<string, { id: string; secret: boolean }>();
   return record.items.flatMap(({ item }) => {
     if (item.type !== "rule") return [];
@@ -114,43 +239,45 @@ function repeatedRules({
   });
 }
 
-const problemIssue = (p: Problem, itemId: string | undefined): DraftIssue => {
+export const problemIssue = (
+  p: Problem,
+  itemId: string | undefined,
+  file = p.file,
+): RawIssue => {
   const target = [p.item, p.field].filter(Boolean).join(".");
   return {
     itemId,
+    file,
     message: `${target ? `${target}: ` : ""}${p.message}${p.hint ? ` (${p.hint})` : ""}`,
   };
 };
 
-function libraryIssues(library: Library, record: CreateRecord): DraftIssue[] {
-  const typeOf = new Map(
-    record.items.map(({ item }) => [String(item.id), item.type]),
-  );
-  return library.problems
-    .filter((p) => {
-      const pointsNowhere =
-        p.field === "about" ||
-        (p.field === "at" && typeOf.get(p.item ?? "") === "character");
-      if (p.level !== "error" && !pointsNowhere) return false;
-      if (p.package && p.package !== record.world.id) return false;
-      const waitsForStart =
-        record.start === undefined &&
-        waitsForAnswer(record) &&
-        p.file === "package.yaml" &&
-        p.field === "start" &&
-        p.message === 'world package needs "start"';
-      return !waitsForStart;
-    })
-    .map((p) => problemIssue(p, typeOf.has(p.item ?? "") ? p.item : undefined));
+function libraryIssues(
+  libraries: ReadonlySet<Library>,
+  loaded: LoadedPackage,
+  record: CreateRecord,
+): RawIssue[] {
+  return worldProblems(libraries, loaded, record.world.id)
+    .filter(
+      (p) =>
+        !(
+          record.start === undefined &&
+          waitsForAnswer(record) &&
+          p.file === GENERATED_PACKAGE_FILE &&
+          p.field === "start" &&
+          p.message === 'world package needs "start"'
+        ),
+    )
+    .map((p) => problemIssue(p, p.item));
 }
 
 /** Rows written for a plugin table have to fit one. */
 function unfitRows(
   library: Library,
   options: DraftCheckOptions,
-): { readonly issues: DraftIssue[]; readonly material: ReadonlySet<string> } {
+): { readonly issues: RawIssue[]; readonly material: ReadonlySet<string> } {
   const worldId = options.record.world.id;
-  const issues: DraftIssue[] = [];
+  const issues: RawIssue[] = [];
   const material = new Set<string>();
   for (const item of library.items.values()) {
     if (item.package !== worldId || item.type !== "other") continue;
@@ -163,10 +290,15 @@ function unfitRows(
       (p) => p.package === worldId && p.item === item.id,
     );
     if (related.length > 0) {
-      issues.push(...related.map((p) => problemIssue(p, item.id)));
+      issues.push(
+        ...related.map((p) =>
+          problemIssue(p, item.id, p.file ?? item.source?.file),
+        ),
+      );
     } else {
       issues.push({
         itemId: item.id,
+        file: item.source?.file,
         message:
           options.misfitOf(item.id) ??
           `item "${item.id}" has type "${item.typeName}" which does not match any active plugin type`,
@@ -181,7 +313,7 @@ function exposedSecretThings(
   world: LoadedPackage,
   library: Library,
   worldId: string,
-): DraftIssue[] {
+): RawIssue[] {
   return world.items.flatMap((item) => {
     if (item.type !== "thing" || !item.secret) return [];
     return Object.keys(item.stock).flatMap((rawHolder) => {
@@ -194,13 +326,15 @@ function exposedSecretThings(
           : who?.type === "character" && who.playable && !who.secret
             ? `public playable character "${who.id}" (${who.name}) stock (picking that character immediately reveals it to the player)`
             : undefined;
-      if (!where) return [];
-      return [
-        {
-          itemId: item.id,
-          message: `thing "${item.id}": a secret thing cannot start in ${where}; give it to a non-playable character or place, or remove secret: true`,
-        },
-      ];
+      return where
+        ? [
+            {
+              itemId: item.id,
+              file: item.source?.file,
+              message: `thing "${item.id}": a secret thing cannot start in ${where}; give it to a non-playable character or place, or remove secret: true`,
+            },
+          ]
+        : [];
     });
   });
 }
@@ -209,7 +343,7 @@ function exposedSecretThings(
 function exposedSecrets(
   world: LoadedPackage,
   { record, pluginTypes }: DraftCheckOptions,
-): DraftIssue[] {
+): RawIssue[] {
   return findSecretNameLeaks(world, pluginTypes).map((leak) => {
     const what = describeLeak(leak);
     const remedy = (mark: string) =>
@@ -223,11 +357,15 @@ function exposedSecrets(
     if (leak.itemId) {
       return {
         itemId: leak.itemId,
+        file: leak.file,
         message: `item "${leak.itemId}" field "${leak.field}" ${what}; ${remedy(`mark "${leak.itemId}" secret: true`)}`,
       };
     }
     if (leak.sentence === undefined)
-      return { message: `world.${leak.field} ${what}; ${remedy("")}` };
+      return {
+        file: leak.file,
+        message: `world.${leak.field} ${what}; ${remedy("")}`,
+      };
     const sentence = normalizeSentence(leak.sentence);
     const rule = record.items.find(
       ({ item }) =>
@@ -237,6 +375,8 @@ function exposedSecrets(
     const ruleId = rule && String(rule.item.id);
     return {
       itemId: ruleId,
+      file: leak.file,
+      sentence: leak.sentence,
       message: `public rule${ruleId ? ` "${ruleId}"` : ""} ${what}; ${remedy("mark the rule secret: true")}`,
     };
   });

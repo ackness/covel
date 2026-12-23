@@ -69,6 +69,13 @@ export function formatNextSteps(
       ),
     ],
     organize: [t("继续整理：", "Organize now: "), create],
+    resolve: [
+      t("解决冲突：", "Resolve conflicts: "),
+      t(
+        `covel create ${target}${config} --keep <编号>（留手改的）或 --drop <编号>（用文档的）`,
+        `covel create ${target}${config} --keep <n> (keep hand edit) or --drop <n> (use document)`,
+      ),
+    ],
     answer: [handle, create],
     choose: [handle, create],
     confirm: [

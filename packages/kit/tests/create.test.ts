@@ -1432,27 +1432,33 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       ]),
     });
 
-    // 2. Unexpected extra package files (`old.yaml`, uppercase `ITEMS.YAML`, >1 MB `assets/big.bin`) -> refused, 0 bytes changed!
+    // 2. Extra author package files (`old.yaml`, `ITEMS.YAML`) are allowed and never modified;
+    //    files over 1 MB (`assets/big.bin`) are still refused without touching a single byte!
     for (const [rel, data] of [
       ["old.yaml", Buffer.from("items: []\n")],
       ["ITEMS.YAML", Buffer.from("items: []\n")],
-      ["assets/big.bin", Buffer.alloc(1_048_577, 1)],
     ] as const) {
       const target = path.join(dir, rel);
-      mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, data);
       const snapExtra = snapshotDir(dir);
-      const extraRes = await runCreate({
-        dir,
-        withDirs: [questsDir],
-        model: unusedModel,
-      });
-      expect(extraRes.exitCode, rel).toBe(1);
+      const extraRes = await runCreate({ dir, withDirs: [questsDir] });
+      expect(extraRes.exitCode, rel).toBe(0);
       expect(snapshotDir(dir), rel).toEqual(snapExtra);
       rmSync(target);
     }
+    const big = path.join(dir, "assets/big.bin");
+    mkdirSync(path.dirname(big), { recursive: true });
+    writeFileSync(big, Buffer.alloc(1_048_577, 1));
+    const snapBig = snapshotDir(dir);
+    expect(
+      (await runCreate({ dir, withDirs: [questsDir], model: unusedModel }))
+        .exitCode,
+    ).toBe(1);
+    expect(snapshotDir(dir)).toEqual(snapBig);
+    rmSync(big);
 
-    // 3. Hand-edited `package.yaml` -> refused for BOTH `--model` AND `--keep` alone (0 bytes changed)!
+    // 3. Hand-edited `package.yaml` is allowed and kept untouched when idea.md didn't change,
+    //    while broken YAML or a mismatched package id is refused unless `--overwrite`.
     //    AND when confirmed, hand-editing it to match target + `--overwrite` MUST still strip confirmations (#6)!
     expect(
       (await runRules({ dir, withDirs: [questsDir], confirm: "all" })).exitCode,
@@ -1463,18 +1469,27 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     );
     writeFileSync(
       path.join(dir, GENERATED_PACKAGE_FILE),
-      `${origItems}# hand edit\n`,
+      "kind: world\nitems: [\n",
       "utf-8",
     );
-    const snap3 = snapshotDir(dir);
+    const snapBrokenPkg = snapshotDir(dir);
     expect(
       (await runCreate({ dir, withDirs: [questsDir], model: unusedModel }))
         .exitCode,
     ).toBe(1);
+    expect(snapshotDir(dir)).toEqual(snapBrokenPkg);
+
+    writeFileSync(
+      path.join(dir, GENERATED_PACKAGE_FILE),
+      origItems.replace(/id: \S+/, "id: other-world"),
+      "utf-8",
+    );
+    const snapWrongId = snapshotDir(dir);
     expect(
-      (await runCreate({ dir, withDirs: [questsDir], keep: ["4"] })).exitCode,
+      (await runCreate({ dir, withDirs: [questsDir], model: unusedModel }))
+        .exitCode,
     ).toBe(1);
-    expect(snapshotDir(dir)).toEqual(snap3);
+    expect(snapshotDir(dir)).toEqual(snapWrongId);
 
     // Hand-edit it to the EXACT content the next model output will derive, with lock still confirmed!
     const exactNewItems = origItems.replace(
@@ -3055,12 +3070,14 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(viewWithA2.exitCode, viewWithA2.stderr).toBe(0);
     expect(viewWithA2.stdout).not.toContain("对不上");
 
-    // Hand-edit record to mistype `a#quest` -> `a#qest` AND change unrelated plugin `b`'s description:
-    const recPath = path.join(worldDir, RECORD_FILE);
-    writeFileSync(
-      recPath,
-      readFileSync(recPath, "utf-8").replace("type: a#quest", "type: a#qest"),
-    );
+    // Simulate a mistyped `a#quest` -> `a#qest` row in both record and package AND change unrelated plugin `b`'s description:
+    for (const file of [RECORD_FILE, GENERATED_PACKAGE_FILE]) {
+      const target = path.join(worldDir, file);
+      writeFileSync(
+        target,
+        readFileSync(target, "utf-8").replace("type: a#quest", "type: a#qest"),
+      );
+    }
     writeFileSync(
       path.join(plugB, "package.yaml"),
       "kind: plugin\nid: b\nname: 插件乙\ndescription: 第二版说明\n",
@@ -3647,18 +3664,19 @@ describe("covel create while something else changes", () => {
   it("takes in or overwrites nothing that was put into the folder while the model worked", async () => {
     const dir = makeWorld("Start at the dock.");
     const extra = path.join(dir, "extra.yaml");
-    const added = await runCreate({
+    // An extra file colliding with an item ID written while the model works keeps the package out.
+    const collided = await runCreate({
       dir,
       model: scriptedModel([
         () => {
-          writeFileSync(extra, "type: note\nitems: [{ id: side }]\n");
+          writeFileSync(extra, "type: note\nitems: [{ id: dock }]\n");
           return draft(world());
         },
       ]),
     });
-    expect(added.exitCode).toBe(1);
-    expect(added.stderr).toContain("extra.yaml");
-    expect(existsSync(path.join(dir, RECORD_FILE))).toBe(false);
+    expect(collided.exitCode).toBe(1);
+    expect(collided.stderr).toContain("dock");
+    expect(existsSync(path.join(dir, GENERATED_PACKAGE_FILE))).toBe(false);
     rmSync(extra);
 
     const byHand = {
@@ -3681,9 +3699,9 @@ describe("covel create while something else changes", () => {
     });
     expect(edited.exitCode).toBe(1);
     expect(read(dir, GENERATED_PACKAGE_FILE)).toContain("# by hand");
-    // That is an edit, not a run that was cut off.
+    // `was` is still saved because package.yaml was not updated yet; the next run merges it cleanly.
     const { stdout } = await runCreate({ dir });
-    expect(stdout).not.toContain("still the old world");
+    expect(stdout).toContain("still the old world");
 
     const file = path.join(dir, GENERATED_PACKAGE_FILE);
     writeFileSync(file, `\uFEFF${read(dir, GENERATED_PACKAGE_FILE)}`);
@@ -3691,6 +3709,73 @@ describe("covel create while something else changes", () => {
     const forced = await runCreate({ dir, model: none, overwrite: true });
     expect(forced.exitCode, forced.stderr).toBe(0);
     expect(loadPackage(readPackageDir(dir)).info?.start).toBe("hill");
+  });
+
+  it("asks the model nothing twice when what it made could not be written at first", async () => {
+    const dir = makeWorld("Start at the dock.");
+    const cut = await runCreate({
+      dir,
+      model: scriptedModel([draft(world())]),
+      fsHooks: {
+        afterSwap() {
+          throw new Error("cut");
+        },
+      },
+    });
+    expect(cut.stderr).toBe("cut");
+    const none = () => scriptedModel([]);
+    const first = await runCreate({ dir, model: none() });
+    expect(first.exitCode, first.stderr).toBe(0);
+
+    // The author keeps a lamp at the dock, which then goes away in the document.
+    const file = path.join(dir, GENERATED_PACKAGE_FILE);
+    const withLamp = `${read(dir, GENERATED_PACKAGE_FILE)}  - { type: thing, id: lamp, name: Lamp, stock: { dock: 1 } }\n`;
+    writeFileSync(file, withLamp);
+    makeWorld("Start at the hill.", dir);
+    const unfit = await runCreate({
+      dir,
+      model: scriptedModel([draft(world("hill"))]),
+    });
+    expect(unfit.exitCode).toBe(1);
+    expect(unfit.stderr).toContain("lamp");
+    expect(read(dir, GENERATED_PACKAGE_FILE)).toBe(withLamp);
+
+    writeFileSync(file, withLamp.replace("dock: 1", "hill: 1"));
+    const fixed = await runCreate({ dir, model: none() });
+    expect(fixed.exitCode, fixed.stderr).toBe(0);
+    const { items } = loadPackage(readPackageDir(dir));
+    expect(items.map((item) => item.id)).toEqual(["hill", "lamp"]);
+  });
+
+  it("leaves the package alone until an answer is organized, and then takes no old text for a hand edit", async () => {
+    const dir = makeWorld("Start at the dock.");
+    await runCreate({ dir, model: scriptedModel([draft(world())]) });
+    const old = read(dir, GENERATED_PACKAGE_FILE);
+    makeWorld("Start at the dock. It is new.", dir);
+    const questions = [{ ...ask("Who?"), blocking: true }];
+    const asked = await runCreate({
+      dir,
+      model: scriptedModel([draft({ ...world("dock", "New."), questions })]),
+      overwrite: true,
+    });
+    expect(asked.exitCode, asked.stderr).toBe(0);
+    const answered = await runCreate({ dir, answer: ["1=Lin."] });
+    expect(answered.exitCode, answered.stderr).toBe(0);
+    expect(read(dir, GENERATED_PACKAGE_FILE)).toBe(old);
+
+    const organized = world("dock", "New.");
+    const next = await runCreate({
+      dir,
+      model: scriptedModel([
+        draft({
+          ...organized,
+          items: [{ ...organized.items[0], from: [1, 3] }],
+        }),
+      ]),
+    });
+    expect(next.exitCode, next.stderr).toBe(0);
+    expect(next.stdout).not.toContain("by hand");
+    expect(loadPackage(readPackageDir(dir)).items[0]?.text).toBe("New.");
   });
 
   it("organizes once more when the document changed while the author only dropped things", async () => {
@@ -3745,5 +3830,266 @@ describe("covel create while something else changes", () => {
     expect(res.stdout).toContain('Not accepted "Hill"');
     expect(res.stdout).not.toContain("Organize now:");
     expect(res.stdout).toContain("Play now:");
+  });
+});
+
+describe("step 8: field-by-field hand-edit merge", () => {
+  const IDEA_ZH =
+    "雾镇有一座钟楼、一个码头和一个市集。\n\n看塔人阿灯住在钟楼里，话不多。\n\n一盏雾灯放在钟楼。雾灯是铜的。\n\n一根船桨放在码头。\n\n游戏从码头开始。\n";
+
+  const makeTownModel = (opts?: {
+    extraItems?: () => Record<string, unknown>[];
+  }) => {
+    const seen: string[] = [];
+    const places: Record<string, string> = {
+      钟楼: "tower",
+      码头: "pier",
+      市集: "market",
+    };
+    const model = async (req: {
+      tools?: readonly { name: string }[];
+      messages: readonly { text: string }[];
+    }) => {
+      const text = req.messages.map((m) => m.text).join("\n");
+      seen.push(text);
+      const all = [
+        .../<idea>([\s\S]*?)<\/idea>/
+          .exec(text)![1]!
+          .matchAll(/^\s*\[(\d+)\]\s?(.*)/gm),
+      ].map((m) => ({ no: Number(m[1]), text: m[2]! }));
+      const at = (re: RegExp) => all.find((p) => re.test(p.text));
+      const town = at(/雾镇有/)!;
+      const deng = at(/看塔人/)!;
+      const lamp = at(/雾灯放在/);
+      const oar = at(/船桨/);
+      const start = at(/游戏从/)!;
+      const where = lamp && places[/雾灯放在(..)/.exec(lamp.text)![1]!]!;
+      const extra = opts?.extraItems?.() ?? [];
+      return {
+        text: "",
+        toolCalls: [
+          {
+            id: "d",
+            name: "draft",
+            input: {
+              world: { id: "fog-town", name: "雾镇", language: "zh-CN" },
+              start: { item: "pier", from: [start.no] },
+              items: [
+                ...Object.entries(places).map(([name, id]) => ({
+                  from: [town.no],
+                  item: { type: "place", id, name },
+                })),
+                {
+                  from: [deng.no],
+                  item: {
+                    type: "character",
+                    id: "deng",
+                    name: "阿灯",
+                    at: "tower",
+                    text: /，(.*)。/.exec(deng.text)![1]!,
+                  },
+                },
+                ...(lamp
+                  ? [
+                      {
+                        from: [lamp.no],
+                        item: {
+                          type: "thing",
+                          id: "lamp",
+                          name: "雾灯",
+                          stock: { [where!]: 1 },
+                          text:
+                            "一盏" +
+                            /雾灯是(.)的/.exec(lamp.text)![1]! +
+                            "灯。",
+                        },
+                      },
+                    ]
+                  : []),
+                ...(oar
+                  ? [
+                      {
+                        from: [oar.no],
+                        item: {
+                          type: "thing",
+                          id: "oar",
+                          name: "船桨",
+                          stock: { pier: 1 },
+                        },
+                      },
+                    ]
+                  : []),
+                ...extra.map((item) => ({ from: [town.no], item })),
+              ],
+              done: true,
+            },
+          },
+        ],
+      };
+    };
+    return { model, seen };
+  };
+
+  it("preserves comments and bytes when only package.yaml changed, and warns before dropping comments on rewrite", async () => {
+    const dir = makeTempDir();
+    writeFileSync(path.join(dir, IDEA_FILE), IDEA_ZH);
+    const { model } = makeTownModel();
+    expect((await runCreate({ dir, model })).exitCode).toBe(0);
+
+    // Hand-edit package.yaml with an author comment; idea.md unchanged -> 0 requests, 0 bytes changed, no warning.
+    const pkgPath = path.join(dir, GENERATED_PACKAGE_FILE);
+    const commented = readFileSync(pkgPath, "utf-8").replace(
+      "tower: 1",
+      "pier: 1 # 手改到码头",
+    );
+    writeFileSync(pkgPath, commented);
+    const idle = await runCreate({ dir, model: scriptedModel([]) });
+    expect(idle.exitCode, idle.stderr).toBe(0);
+    expect(idle.requests).toBe(0);
+    expect(readFileSync(pkgPath, "utf-8")).toBe(commented);
+    expect(idle.stdout).not.toContain("注释");
+    expect(idle.stdout).toMatch(/雾灯.*手改/);
+
+    // Now edit idea.md -> rewrites package.yaml, warns about comments, keeps hand edit.
+    writeFileSync(
+      path.join(dir, IDEA_FILE),
+      IDEA_ZH.replace("雾灯是铜的", "雾灯是银的"),
+    );
+    const merged = await runCreate({ dir, model });
+    expect(merged.exitCode, merged.stderr).toBe(0);
+    expect(merged.stdout).toContain("注释");
+    const after = loadPackage(readPackageDir(dir));
+    const lamp = after.items.find((i) => i.id === "lamp");
+    expect(lamp?.type === "thing" && lamp.stock).toEqual({ pier: 1 });
+    expect(lamp?.text).toBe("一盏银灯。");
+  });
+
+  it("handles extra author files (valid YAML with items: and Markdown), rejects ID collisions, and reports hand-edit validation errors without model retries", async () => {
+    const dir = makeTempDir();
+    writeFileSync(path.join(dir, IDEA_FILE), IDEA_ZH);
+    let injected = false;
+    const { model, seen } = makeTownModel({
+      extraItems: () => {
+        if (injected) return [];
+        injected = true;
+        return [{ type: "place", id: "ferry", name: "另一条船" }];
+      },
+    });
+    expect(
+      (await runCreate({ dir, model: makeTownModel().model })).exitCode,
+    ).toBe(0);
+
+    const moreYaml =
+      "# 作者手写\ntype: place\nitems:\n  - id: ferry\n    name: 渡船甲板\n    text: 晃得厉害。\n";
+    const extraMd =
+      "---\ntype: note\nid: tide-log\nname: 潮汐笔记\n---\n涨潮时码头会被淹。\n";
+    writeFileSync(path.join(dir, "more.yaml"), moreYaml);
+    writeFileSync(path.join(dir, "tide.md"), extraMd);
+
+    // Hand-edit deng.at -> ferry (defined in more.yaml) and edit idea.md.
+    const pkgPath = path.join(dir, GENERATED_PACKAGE_FILE);
+    writeFileSync(
+      pkgPath,
+      readFileSync(pkgPath, "utf-8").replace("at: tower", "at: ferry"),
+    );
+    writeFileSync(
+      path.join(dir, IDEA_FILE),
+      IDEA_ZH.replace("话不多", "爱唠叨"),
+    );
+
+    const r1 = await runCreate({ dir, model });
+    expect(r1.exitCode, r1.stderr).toBe(0);
+    expect(seen[0]).toContain("渡船甲板");
+    expect(seen[0]).toContain("潮汐笔记");
+    expect(readFileSync(path.join(dir, "more.yaml"), "utf-8")).toBe(moreYaml);
+    expect(readFileSync(path.join(dir, "tide.md"), "utf-8")).toBe(extraMd);
+    const pkg1 = loadPackage(readPackageDir(dir));
+    expect(pkg1.items.find((i) => i.id === "ferry")?.source?.file).toBe(
+      "more.yaml",
+    );
+    const deng1 = pkg1.items.find((i) => i.id === "deng");
+    expect(deng1?.type === "character" && deng1.at).toBe("ferry");
+    expect(deng1?.text).toBe("爱唠叨");
+
+    // Rename ferry -> boat in more.yaml; deng.at="ferry" is now broken.
+    // Model must NOT be retried (only 1 call), package.yaml stays untouched, stderr names 阿灯/deng.
+    writeFileSync(
+      path.join(dir, "more.yaml"),
+      moreYaml.replace("id: ferry", "id: boat"),
+    );
+    writeFileSync(
+      path.join(dir, IDEA_FILE),
+      IDEA_ZH.replace("话不多", "很安静"),
+    );
+    const beforePkg = readFileSync(pkgPath, "utf-8");
+    const freshModel = makeTownModel();
+    const r2 = await runCreate({ dir, model: freshModel.model });
+    expect(r2.exitCode).toBe(1);
+    expect(r2.requests).toBe(1);
+    expect(r2.stderr).toMatch(/阿灯|deng/);
+    expect(readFileSync(pkgPath, "utf-8")).toBe(beforePkg);
+  });
+
+  it("asks conflicts interactively one by one, preserves conflict number across value changes, and updates package once resolved", async () => {
+    const dir = makeTempDir();
+    writeFileSync(path.join(dir, IDEA_FILE), IDEA_ZH);
+    const { model } = makeTownModel();
+    expect((await runCreate({ dir, model })).exitCode).toBe(0);
+
+    // Move lamp on disk to pier and in idea.md to market.
+    const pkgPath = path.join(dir, GENERATED_PACKAGE_FILE);
+    writeFileSync(
+      pkgPath,
+      readFileSync(pkgPath, "utf-8").replace("tower: 1", "pier: 1"),
+    );
+    writeFileSync(
+      path.join(dir, IDEA_FILE),
+      IDEA_ZH.replace("雾灯放在钟楼", "雾灯放在市集"),
+    );
+
+    // First run non-interactive -> conflict #1 recorded.
+    const rConflict = await runCreate({ dir, model });
+    expect(rConflict.exitCode, rConflict.stderr).toBe(0);
+    expect(rConflict.stdout).toContain(
+      "#1 雾灯的位置：文档写的是「市集 ×1」，包里手改成了「码头 ×1」。",
+    );
+    // --defaults skips conflict without erroring on it (no open questions).
+    expect((await runCreate({ dir, defaults: true })).exitCode).toBe(1);
+    // --answer rejects conflict with guidance.
+    const badAns = await runCreate({ dir, answer: ["1=钟楼"] });
+    expect(badAns.exitCode).toBe(1);
+    expect(badAns.stderr).toContain("--keep 1");
+
+    // Re-running after changing doc value keeps the SAME conflict number #1!
+    writeFileSync(
+      path.join(dir, IDEA_FILE),
+      IDEA_ZH.replace("雾灯放在钟楼", "雾灯放在市集").replace(
+        "话不多",
+        "爱唠叨",
+      ),
+    );
+    const rSameNum = await runCreate({ dir, model });
+    expect(rSameNum.exitCode, rSameNum.stderr).toBe(0);
+    expect(rSameNum.stdout).toContain("#1 雾灯的位置：");
+
+    // Interactive terminal: invalid input re-prompts, then 'k' keeps hand edit and flushes package.yaml!
+    const replies = ["what", "k"];
+    const rInteractive = await runCreate({
+      dir,
+      model,
+      io: {
+        interactive: true,
+        write: () => {},
+        error: () => {},
+        readLine: async () => replies.shift() ?? null,
+      },
+    });
+    expect(rInteractive.exitCode, rInteractive.stderr).toBe(0);
+    expect(rInteractive.stdout).toContain("冲突 #1");
+    expect(rInteractive.stdout).toContain("请输入 k");
+    const afterPkg = loadPackage(readPackageDir(dir));
+    const lamp = afterPkg.items.find((i) => i.id === "lamp");
+    expect(lamp?.type === "thing" && lamp.stock).toEqual({ pier: 1 });
+    expect(afterPkg.items.find((i) => i.id === "deng")?.text).toBe("爱唠叨");
   });
 });

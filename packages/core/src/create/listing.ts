@@ -6,12 +6,25 @@ import {
   type PlainLanguage,
   type RuleLockInspection,
 } from "../rules/index.js";
-import type { LoadedPackage, TypeItem } from "../types.js";
+import type { Json, LoadedPackage, PackageFiles, TypeItem } from "../types.js";
+import { isRecord } from "../values.js";
 import { say } from "./choices.js";
+import { loadExtraPackage } from "./draft-check.js";
 import { labelItems } from "./item-label.js";
-import { itemSummarizer } from "./item-summary.js";
+import { itemSummarizer, plainValue } from "./item-summary.js";
+import {
+  conflictKey,
+  handEdits,
+  mergePackageData,
+  partKey,
+  RULE_PREFIX,
+  toPackageMap,
+  type PackageData,
+  type PackageItem,
+} from "./merge.js";
 import { formatNextSteps, type CommandOptions } from "./next-steps.js";
 import { assessReadiness } from "./readiness.js";
+import { derivePackageData } from "./record.js";
 import { paragraphNumbers, splitIdea } from "./split.js";
 import type { CreateRecord, RecordedItem } from "./types.js";
 
@@ -20,8 +33,10 @@ export interface CreateListingOptions {
   readonly record: CreateRecord;
   /** The package on disk; absent before the first one is made. */
   readonly inspection?: RuleLockInspection;
-  /** That package is not the one the record makes: the last run was cut off in between. */
-  readonly outdated?: boolean;
+  /** Current parsed `package.yaml` on disk, for marking hand edits and live conflicts. */
+  readonly disk?: PackageData;
+  /** Extra author-written files in the folder, for resolving display names in listing/conflicts. */
+  readonly extraFiles?: PackageFiles;
   /** The `--with` packages loaded alongside the world. */
   readonly withPackages?: readonly LoadedPackage[];
   /** An earlier package was replaced in this run, so saved games may not fit it. */
@@ -32,10 +47,10 @@ export interface CreateListingOptions {
 }
 
 export function formatCreateListing(options: CreateListingOptions): string {
-  const { idea, record, inspection, outdated, withPackages } = options;
+  const { idea, record, inspection, withPackages } = options;
   const lang = pickPlainLanguage(record.world.language, idea);
   const readiness = assessReadiness(
-    { inspection, outdated, withPackages, record, idea },
+    { inspection, withPackages, record, idea },
     lang,
   );
   const nextSteps = formatNextSteps(readiness, options.commands, lang, "all");
@@ -61,7 +76,7 @@ export function formatCreateListing(options: CreateListingOptions): string {
   const sections: Section[] = [
     ["还差什么才能玩", "What is still needed to play", readiness.statusLines],
     ...contents,
-    ["问题与补充", "Questions & suggestions", listOpen(record, lang)],
+    ["问题与补充", "Questions & suggestions", listOpen(options, lang)],
     [
       "规则与效果译文",
       "Translated rules & effects",
@@ -88,12 +103,39 @@ const joinSections = (
     .join("\n\n");
 
 function listContents(
-  { idea, record, withPackages = [] }: CreateListingOptions,
+  { idea, record, disk, extraFiles, withPackages = [] }: CreateListingOptions,
   lang: PlainLanguage,
 ): string[] {
   const t = (zh: string, en: string) => say(lang, zh, en);
   const numbers = paragraphNumbers(idea);
-  const labels = labelItems(record.items, numbers, lang);
+  const nextPkg = derivePackageData(record);
+  const base = record.was ?? nextPkg;
+  const shownPkg = disk ? mergePackageData(base, disk, nextPkg).data : nextPkg;
+  const edits = disk ? handEdits(base, disk) : new Map();
+  const fromByPart = new Map(
+    record.items.map(({ from, item }) => [partKey(item), from]),
+  );
+  const handTag = t(" [手改过]", " [edited by hand]");
+  const ownTag = t(" [手写]", " [hand-written]");
+  const shownItems = Array.isArray(shownPkg.items)
+    ? (shownPkg.items as readonly PackageItem[])
+    : [];
+  const display = shownItems.map((item) => {
+    const part = partKey(item);
+    const edit = edits.get(part);
+    const tag =
+      edit?.kind === "added" ? ownTag : edit?.kind === "edited" ? handTag : "";
+    return { entry: { from: fromByPart.get(part) ?? [], item }, tag };
+  });
+
+  const labels = labelItems(
+    [
+      ...display.map((d) => d.entry),
+      ...extraRecorded(record.world.id, extraFiles),
+    ],
+    numbers,
+    lang,
+  );
   const tables = withPackages.flatMap((p) =>
     p.items.filter((i): i is TypeItem => i.type === "type"),
   );
@@ -113,10 +155,18 @@ function listContents(
   };
 
   const lines = [t("起点：未定", "Start: not set yet")];
-  if (record.start) {
-    const start = labels.byId(record.start.item);
-    const source = quote(record.start.from);
-    lines[0] = t(`起点：${start}（${source}）`, `Start: ${start} (${source})`);
+  const startEdited = edits.get("")?.fields?.includes("start") === true;
+  const startId =
+    typeof shownPkg.start === "string" ? shownPkg.start : undefined;
+  if (startId) {
+    const from = startEdited ? [] : (record.start?.from ?? []);
+    const source = from.length > 0 ? quote(from) : undefined;
+    const note = source
+      ? t(`（${source}）`, ` (${source})`)
+      : startEdited
+        ? handTag
+        : "";
+    lines[0] = `${t("起点：", "Start: ")}${labels.byId(startId)}${note}`;
   }
   const titles: Readonly<Record<string, string>> = {
     place: t("地点：", "Places:"),
@@ -134,11 +184,14 @@ function listContents(
     return Object.hasOwn(titles, type) ? type : "table";
   };
   for (const [group, title] of Object.entries(titles)) {
-    const entries = record.items.filter((entry) => groupOf(entry) === group);
+    const entries = display.filter((d) => groupOf(d.entry) === group);
     if (entries.length === 0) continue;
     lines.push(title);
-    for (const entry of entries)
-      lines.push(`  - ${summarize(entry)} | ${quote(entry.from)}`);
+    for (const { entry, tag } of entries) {
+      lines.push(
+        `  - ${summarize(entry)}${tag}${entry.from.length > 0 ? ` | ${quote(entry.from)}` : ""}`,
+      );
+    }
   }
   return lines;
 }
@@ -158,9 +211,22 @@ function listUnused(
     : unused.map((p) => `[${p.index}] ${flatText(p.text)}`);
 }
 
-function listOpen(record: CreateRecord, lang: PlainLanguage): string[] {
+function listOpen(
+  { idea, record, disk, extraFiles }: CreateListingOptions,
+  lang: PlainLanguage,
+): string[] {
   const t = (zh: string, en: string) => say(lang, zh, en);
   const why = (text: string) => `    ${t("原因：", "Why: ")}${flatText(text)}`;
+  const conflicts = openConflicts({
+    record,
+    disk,
+    extraFiles,
+    idea,
+    lang,
+  }).flatMap(({ number, text }) => [
+    `  #${number} ${text}`,
+    `    ${t(`--keep ${number} 留手改的；--drop ${number} 用文档的`, `--keep ${number} to keep hand edit; --drop ${number} to use document`)}`,
+  ]);
   const questions = [...record.questions]
     .sort(
       (a, b) =>
@@ -177,11 +243,20 @@ function listOpen(record: CreateRecord, lang: PlainLanguage): string[] {
     `    ${t("内容：", "Addition: ")}${flatText(s.text)}`,
     why(s.why),
   ]);
-  if (questions.length + suggestions.length === 0)
+  if (conflicts.length + questions.length + suggestions.length === 0)
     return [
       t("（无待处理的问题或补充）", "(no open questions or suggestions)"),
     ];
   return [
+    ...(conflicts.length > 0
+      ? [
+          t(
+            "冲突（文档和包里手改的不一致，选定之前包不更新）：",
+            "Conflicts (document and hand edits disagree; package waits until chosen):",
+          ),
+          ...conflicts,
+        ]
+      : []),
     ...(questions.length > 0 ? [t("问题：", "Questions:"), ...questions] : []),
     ...(suggestions.length > 0
       ? [t("补充：", "Suggestions:"), ...suggestions]
@@ -206,4 +281,123 @@ function listRules(
   return inspection
     ? formatRuleListing(inspection, lang).split("\n")
     : [say(lang, "（尚无规则或效果）", "(no rules or effects)")];
+}
+
+const extraRecorded = (
+  worldId: string,
+  extraFiles?: PackageFiles,
+): RecordedItem[] =>
+  (loadExtraPackage(worldId, extraFiles)?.items ?? []).map((i) => ({
+    from: [],
+    item: { type: i.type, id: i.id, name: i.name },
+  }));
+
+const FIELD_LABELS: Readonly<Record<string, readonly [string, string]>> = {
+  name: ["名字", "name"],
+  text: ["介绍", "description"],
+  stock: ["位置", "location"],
+  at: ["位置", "location"],
+  value: ["开局数值", "starting value"],
+  by: ["谁能改", "who can change it"],
+  secret: ["秘密", "secret"],
+  playable: ["能不能扮演", "playable"],
+  rule: ["变化规则", "change rule"],
+  start: ["开局地点", "start"],
+  language: ["语言", "language"],
+  about: ["所属条目", "about"],
+  suggests: ["推荐插件", "suggested plugins"],
+  always: ["总是展示", "always shown"],
+};
+
+/** Live open merge conflicts formatted in plain language for both listing and terminal prompts. */
+export function openConflicts(opts: {
+  readonly record: CreateRecord;
+  readonly disk?: PackageData;
+  readonly extraFiles?: PackageFiles;
+  readonly idea?: string;
+  readonly lang: PlainLanguage;
+}): readonly { readonly number: number; readonly text: string }[] {
+  const { record, disk, extraFiles, idea = "", lang } = opts;
+  if (!record.was || !disk || !record.conflicts?.length) return [];
+  const t = (zh: string, en: string) => say(lang, zh, en);
+  const byKey = new Map(
+    mergePackageData(record.was, disk, derivePackageData(record)).conflicts.map(
+      (c) => [conflictKey(c), c],
+    ),
+  );
+  // Feed every known item into `labelItems` so duplicate names are told apart cleanly.
+  const byId = new Map<string, RecordedItem>(
+    record.items.map((e) => [partKey(e.item), e]),
+  );
+  for (const [k, item] of [
+    ...toPackageMap(record.was),
+    ...toPackageMap(disk),
+  ]) {
+    if (k && !byId.has(k) && !k.startsWith(RULE_PREFIX) && !k.startsWith("\0"))
+      byId.set(k, { from: [], item });
+  }
+  for (const e of extraRecorded(record.world.id, extraFiles)) {
+    const k = partKey(e.item);
+    if (!byId.has(k)) byId.set(k, e);
+  }
+  const labels = labelItems([...byId.values()], paragraphNumbers(idea), lang);
+
+  const fmtVal = (field: string, v: Json | undefined): string => {
+    if (v === undefined) return t("没写", "not set");
+    if (field === "by" && v === "owner")
+      return t("只有规则能改", "only rules can change it");
+    if (
+      (field === "at" || field === "about" || field === "start") &&
+      typeof v === "string"
+    )
+      return labels.byId(v);
+    if (field === "stock" && isRecord(v))
+      return (
+        Object.entries(v)
+          .map(([h, c]) => `${labels.byId(h)} ${t("×", "x")}${String(c)}`)
+          .join(t("、", ", ")) || t("无人持有", "unheld")
+      );
+    return plainValue(v, lang);
+  };
+
+  return record.conflicts.flatMap((open) => {
+    const c = byKey.get(conflictKey(open));
+    if (!c) return [];
+    const ruleText = c.part.startsWith(RULE_PREFIX)
+      ? c.part.slice(RULE_PREFIX.length)
+      : undefined;
+    const subject =
+      c.part === ""
+        ? t("世界", "World")
+        : ruleText !== undefined
+          ? t(`规则「${ruleText}」`, `Rule "${ruleText}"`)
+          : labels.byId(c.part);
+    if (c.field === undefined) {
+      const text =
+        c.disk !== undefined
+          ? t(
+              `「${subject}」在包里手改过，但文档里已经删掉了。留手改的，还是按文档删掉？`,
+              `"${subject}" was edited by hand in the package, but removed from the document. Keep the hand edit, or delete it?`,
+            )
+          : t(
+              `「${subject}」在包里手删了，但文档里又改了它。保持删掉，还是按文档恢复？`,
+              `"${subject}" was deleted by hand in the package, but updated in the document. Keep it deleted, or restore it from the document?`,
+            );
+      return [{ number: open.number, text }];
+    }
+    const named = FIELD_LABELS[c.field];
+    const fieldText = named
+      ? say(lang, named[0], named[1])
+      : t(`「${c.field}」`, `"${c.field}"`);
+    const [doc, hand] = [fmtVal(c.field, c.next), fmtVal(c.field, c.disk)];
+    return [
+      {
+        number: open.number,
+        text: t(
+          `${subject}的${fieldText}：文档写的是「${doc}」，包里手改成了「${hand}」。`,
+          `${subject}'s ${fieldText}: document says "${doc}", package was hand-edited to "${hand}".`,
+        ),
+      },
+    ];
+  });
 }

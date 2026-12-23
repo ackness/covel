@@ -2,7 +2,8 @@
  * Data structures for `covel create`: the record persisted in `idea.record.yaml`,
  * choice selection and organize inputs/outputs.
  */
-import type { Json, LoadedPackage, Model } from "../types.js";
+import type { Json, LoadedPackage, Model, PackageFiles } from "../types.js";
+import type { PackageData } from "./merge.js";
 
 export const IDEA_FILE = "idea.md";
 export const RECORD_FILE = "idea.record.yaml";
@@ -40,6 +41,15 @@ export interface OpenSuggestion {
   readonly why: string;
 }
 
+/** An open merge conflict tracked in `idea.record.yaml`; values are computed live from `was`, disk, and record. */
+export interface OpenConflict {
+  readonly number: number;
+  /** Entry key: `""` for package header, item ID, or `"rule: <sentence>"`. */
+  readonly part: string;
+  /** Top-level field name, or omitted for a whole-entry conflict. */
+  readonly field?: string;
+}
+
 export interface RejectedEntry {
   readonly kind: "question" | "suggestion";
   readonly text: string;
@@ -74,17 +84,25 @@ export interface CreateRecord {
   /** Sorted plugin package IDs whose types are actually used in `items`. */
   readonly suggests: readonly string[];
   readonly items: readonly RecordedItem[];
-  /** Monotonic next number for questions and suggestions (never reused). */
+  /** Monotonic next number for questions, suggestions, and conflicts (never reused). */
   readonly nextNumber: number;
   readonly questions: readonly OpenQuestion[];
   readonly suggestions: readonly OpenSuggestion[];
   readonly rejected: readonly RejectedEntry[];
+  /** Package snapshot `package.yaml` was last written from; present only while the package has not caught up. */
+  readonly was?: PackageData;
+  /** Open merge conflicts awaiting `--keep` or `--drop`. */
+  readonly conflicts?: readonly OpenConflict[];
 }
 
 export interface OrganizeOptions {
   readonly idea: string;
   readonly record?: CreateRecord;
   readonly plugins?: readonly LoadedPackage[];
+  /** Current parsed `package.yaml` on disk; omitted on first run or `--overwrite`. */
+  readonly disk?: PackageData;
+  /** Other package files in the folder (never modified by `covel create`). */
+  readonly extraFiles?: PackageFiles;
   readonly model: Model;
   readonly signal?: AbortSignal;
 }

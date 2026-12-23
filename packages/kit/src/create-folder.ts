@@ -1,27 +1,31 @@
 /**
  * The folder of one world: the author's `idea.md`, the record of what was made
- * of it, and the package that follows from the record.
+ * of it, the generated `package.yaml` (which may be hand-edited), and any extra
+ * author-written files that are read and checked alongside it but never modified.
  *
- * Every file is replaced whole, so nothing here needs repair after a run that
- * was cut off. `idea.md` comes first and says by itself which questions it
- * answers; the package can always be made again from the record.
+ * Every file is replaced whole. Before updating `package.yaml`, the record saves
+ * `was` (what `package.yaml` was last written from) so a cut at any point never
+ * mistakes an outdated package for hand edits.
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
 import {
-  derivePackageFiles,
   formatCreateRecord,
   GENERATED_PACKAGE_FILE,
   IDEA_FILE,
-  isUneditedGeneratedFile,
   LOCK_FILE,
   parseCreateRecord,
+  parsePackageYaml,
   pickPlainLanguage,
+  planPackage,
   RECORD_FILE,
   say,
   stripLockConfirmations,
   type CreateRecord,
+  type LoadedPackage,
+  type PackageData,
   type PackageFiles,
+  type ParsePackageYamlResult,
   type PlainLanguage,
 } from "@covel/core";
 import { errorText } from "./authoring.js";
@@ -40,18 +44,22 @@ export interface CreateFsHooks {
   afterSwap?(filePath: string): void;
 }
 
+/** One consistent reading of the folder and its `package.yaml`. */
+export interface FolderState {
+  readonly snapshot: PackageDirSnapshot;
+  readonly files: PackageFiles;
+  readonly extraFiles: PackageFiles;
+  /** Raw bytes of `package.yaml` (preserving BOM for atomic-swap checks). */
+  readonly diskText: string | undefined;
+  readonly parsed: ParsePackageYamlResult | undefined;
+}
+
 const OWN_FILES = [GENERATED_PACKAGE_FILE, LOCK_FILE];
-const ALLOWED_DOC_FILES = ["readme.md", "setup.md"];
 
 /** Whether the record has all that a package needs. Until then an earlier package stays. */
 export const isReady = (record: CreateRecord): boolean =>
   record.start !== undefined &&
   !record.questions.some((q) => q.blocking === true);
-
-const packageOf = (record: CreateRecord | undefined): string | undefined =>
-  record && isReady(record)
-    ? derivePackageFiles(record).get(GENERATED_PACKAGE_FILE)
-    : undefined;
 
 export class WorldFolder {
   /** What the author writes in, as far as `idea.md` tells. */
@@ -64,22 +72,15 @@ export class WorldFolder {
     this.lang = pickPlainLanguage(undefined, this.readIdea());
   }
 
-  readPackage(): PackageFiles {
-    return this.readSnapshot().files;
-  }
-
-  private readSnapshot(): PackageDirSnapshot {
+  inspect(): FolderState {
     const snapshot = readPackageDirStats(this.dir);
-    const foreign = [...snapshot.files.keys()].filter(
-      (rel) =>
-        !OWN_FILES.includes(rel) &&
-        !ALLOWED_DOC_FILES.includes(rel.toLowerCase()),
+    const extraFiles = new Map(
+      [...snapshot.files].filter(([rel]) => !OWN_FILES.includes(rel)),
     );
-    if (foreign.length === 0) return snapshot;
-    throw this.error(
-      `目录里有别的文件（${foreign.join("、")}），未写入任何内容。请先移走或删掉它们。`,
-      `Refusing to write: directory contains other package files (${foreign.join(", ")}). Remove or move them first.`,
-    );
+    const diskText = this.read(GENERATED_PACKAGE_FILE);
+    const parsed =
+      diskText !== undefined ? parsePackageYaml(diskText) : undefined;
+    return { snapshot, files: snapshot.files, extraFiles, diskText, parsed };
   }
 
   readRecord(): CreateRecord | undefined {
@@ -99,18 +100,6 @@ export class WorldFolder {
     return text;
   }
 
-  /** Whether the package on disk is one of ours, but not the one this record makes. */
-  isOutdated(record: CreateRecord): boolean {
-    const text = this.read(GENERATED_PACKAGE_FILE);
-    const next = packageOf(record);
-    return (
-      text !== undefined &&
-      next !== undefined &&
-      text !== next &&
-      isUneditedGeneratedFile(text)
-    );
-  }
-
   /** Puts `text` after what the author wrote. */
   addToIdea(text: string): void {
     try {
@@ -125,47 +114,92 @@ export class WorldFolder {
   }
 
   /**
-   * Throws when the package was edited by hand, was not made from a record, or
-   * cannot be written. Returns the text of the package that may be replaced.
+   * Validates that `package.yaml` can be written: refuses an untracked package,
+   * broken YAML, or a package belonging to a different ID unless `--overwrite`.
    */
-  checkWritable(hasRecord: boolean, overwrite: boolean): string | undefined {
-    const snapshot = this.readSnapshot();
-    const text = this.read(GENERATED_PACKAGE_FILE);
-    const isOurs =
-      text === undefined || (hasRecord && isUneditedGeneratedFile(text));
-    if (!isOurs && !overwrite) {
-      throw this.error(
-        `检测到生成文件被手改过或并非由当前记录生成（${GENERATED_PACKAGE_FILE}），未覆盖任何文件。如确认要覆盖，请加上 --overwrite。`,
-        `Refusing to overwrite hand-edited or untracked generated file(s) (${GENERATED_PACKAGE_FILE}). Re-run with --overwrite to replace them.`,
-      );
+  checkWritable(
+    record: CreateRecord | undefined,
+    overwrite: boolean,
+    state: FolderState = this.inspect(),
+  ): PackageData | undefined {
+    let disk: PackageData | undefined;
+    if (state.diskText !== undefined && !overwrite) {
+      if (record === undefined) {
+        throw this.error(
+          `目录里已经有 ${GENERATED_PACKAGE_FILE}，但没有 ${RECORD_FILE} 记录，未覆盖任何文件。如确认要覆盖，请加上 --overwrite。`,
+          `Refusing to overwrite existing ${GENERATED_PACKAGE_FILE} without ${RECORD_FILE}. Re-run with --overwrite to replace it.`,
+        );
+      }
+      if (!state.parsed?.ok) {
+        throw this.error(
+          `无法读取 ${GENERATED_PACKAGE_FILE}（${state.parsed?.error ?? "invalid"}），未修改任何文件。请先修好它，或加上 --overwrite 重新生成。`,
+          `Cannot read ${GENERATED_PACKAGE_FILE} (${state.parsed?.error ?? "invalid"}); nothing was changed. Fix it first, or re-run with --overwrite to regenerate.`,
+        );
+      }
+      const data = state.parsed.data;
+      if (data.kind !== "world" || data.id !== record.world.id) {
+        const found = typeof data.id === "string" ? data.id : "(none)";
+        throw this.error(
+          `${GENERATED_PACKAGE_FILE} 属于另一个包（${found}），不是当前记录的世界（${record.world.id}），未修改任何文件。如确认要覆盖，请加上 --overwrite。`,
+          `${GENERATED_PACKAGE_FILE} belongs to another package (${found}), not this record's world (${record.world.id}); nothing was changed. Re-run with --overwrite to replace it.`,
+        );
+      }
+      disk = data;
     }
-    const tooMany = checkPackageFileLimit(snapshot, OWN_FILES);
+    const tooMany = checkPackageFileLimit(state.snapshot, OWN_FILES);
     if (tooMany) throw new Error(tooMany);
-    return text;
+    return disk;
   }
 
-  /** Without the package: choices only get into it once they are organized. */
+  /** Writes `idea.record.yaml` only when its bytes actually change. */
   saveRecord(record: CreateRecord): void {
     const text = formatCreateRecord(record);
-    this.replace(RECORD_FILE, text, this.read(RECORD_FILE));
+    const before = this.read(RECORD_FILE);
+    if (before !== text) this.replace(RECORD_FILE, text, before);
   }
 
-  /** Writes the record and the package that follows from it. Returns whether the package changed. */
-  save(
-    record: CreateRecord,
-    last: CreateRecord | undefined,
-    overwrite: boolean,
-  ): boolean {
-    const before = this.checkWritable(last !== undefined, overwrite);
-    const next = packageOf(record);
-    // Confirmations go first, so none is left whatever happens after. They are about the last
-    // package, also if the new one is already there by other means.
-    if (next && (next !== before || next !== (packageOf(last) ?? next)))
-      this.unconfirm(record.world.id);
-    this.saveRecord(record);
-    if (next === undefined || next === before) return false;
-    this.replace(GENERATED_PACKAGE_FILE, next, before);
-    return true;
+  /** Plans the save in core and writes files along the single crash-safe `was` sequence. */
+  save(opts: {
+    readonly record: CreateRecord;
+    readonly last: CreateRecord | undefined;
+    readonly plugins: readonly LoadedPackage[];
+    readonly overwrite: boolean;
+    readonly warn?: (text: string) => void;
+  }): { readonly record: CreateRecord; readonly changed: boolean } {
+    const { record, last, plugins, overwrite, warn } = opts;
+    const state = this.inspect();
+    const disk = this.checkWritable(last, overwrite, state);
+    const plan = planPackage({
+      record,
+      last,
+      disk,
+      diskText: state.diskText,
+      extraFiles: state.extraFiles,
+      plugins,
+      lang: this.lang,
+    });
+    // Confirmations go first, so none is left whatever happens after.
+    if (plan.unconfirm) this.unconfirm(plan.record.world.id);
+    if (plan.write) {
+      this.saveRecord(plan.write.before);
+      if (state.parsed?.ok && state.parsed.hasAuthorComments) {
+        warn?.(
+          say(
+            this.lang,
+            `提示：${GENERATED_PACKAGE_FILE} 里有注释，重新写出时不会保留。`,
+            `Note: ${GENERATED_PACKAGE_FILE} contains comments that will not be kept when it is rewritten.`,
+          ),
+        );
+      }
+      this.replace(
+        GENERATED_PACKAGE_FILE,
+        plan.write.packageYaml,
+        state.diskText,
+      );
+    }
+    this.saveRecord(plan.record);
+    if (plan.error) throw new Error(plan.error);
+    return { record: plan.record, changed: plan.write !== undefined };
   }
 
   saveLock(yaml: string): void {

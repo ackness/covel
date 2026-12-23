@@ -85,11 +85,12 @@ export function parseChoiceFlags(
 }
 
 /**
- * Asks about every open question and suggestion until the author stops. Each
+ * Asks about every open conflict, question, and suggestion until the author stops. Each
  * choice comes out as soon as it is made, so that it can be saved right away.
  */
 export async function* askChoices(
   record: CreateRecord,
+  conflicts: readonly { readonly number: number; readonly text: string }[],
   readLine: NonNullable<CreateIO["readLine"]>,
   print: (text: string) => void,
   lang: PlainLanguage,
@@ -101,6 +102,8 @@ export async function* askChoices(
 
   const { questions, suggestions } = record;
   const open = [
+    conflicts.length > 0 &&
+      t(`${conflicts.length} 处冲突`, `${conflicts.length} conflict(s)`),
     questions.length > 0 &&
       t(`${questions.length} 个问题`, `${questions.length} question(s)`),
     suggestions.length > 0 &&
@@ -112,6 +115,35 @@ export async function* askChoices(
       `\n${open.join(" and ")} to go through. Every answer is saved at once; press Ctrl+C to stop at any time and go on later.`,
     ),
   );
+
+  for (const { number, text } of conflicts) {
+    print(`\n${t(`冲突 #${number}：${text}`, `Conflict #${number}: ${text}`)}`);
+    for (;;) {
+      const reply = await readLine(
+        t(
+          "留哪边？（k=留手改的 / d=用文档的 / 直接回车=暂不决定）：",
+          "Which side? (k=keep hand edit / d=use document / Enter=decide later): ",
+        ),
+      );
+      if (reply === null) return;
+      const trimmed = reply.trim();
+      if (!trimmed) break;
+      if (/^(?:k|keep|留|手改|留手改)$/i.test(trimmed)) {
+        yield { keep: [number] };
+        break;
+      }
+      if (/^(?:d|drop|文档|用文档|删)$/i.test(trimmed)) {
+        yield { drop: [number] };
+        break;
+      }
+      print(
+        t(
+          "请输入 k（留手改的）、d（用文档的），或直接回车暂不决定。",
+          "Enter k (keep hand edit), d (use document), or press Enter to decide later.",
+        ),
+      );
+    }
+  }
   const blockingFirst = [...questions].sort(
     (a, b) =>
       Number(Boolean(b.blocking)) - Number(Boolean(a.blocking)) ||

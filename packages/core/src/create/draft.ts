@@ -3,7 +3,7 @@
  * still stands in the document, and every `draft` call changes it.
  */
 import { hintOf, nearest } from "../items/near.js";
-import type { Json, LoadedPackage, TypeItem } from "../types.js";
+import type { Json, LoadedPackage, PackageFiles, TypeItem } from "../types.js";
 import { isRecord, parsePositiveInt, sameJson } from "../values.js";
 import {
   cleanSingleLine,
@@ -13,7 +13,12 @@ import {
   unsettledParagraphHashes,
 } from "./choices.js";
 import type { ParsedDraftCall } from "./draft-call.js";
-import { checkDraft, type DraftIssue } from "./draft-check.js";
+import {
+  checkDraft,
+  collectAuthorOwned,
+  type AuthorOwned,
+  type DraftIssue,
+} from "./draft-check.js";
 import {
   citedQuotes,
   PROMPTS,
@@ -24,6 +29,7 @@ import {
   type PromptList,
 } from "./draft-parts.js";
 import { sha256Hex } from "./hash.js";
+import type { PackageData } from "./merge.js";
 import { buildOrganizeUserPrompt } from "./prompt.js";
 import {
   computeSuggests,
@@ -54,6 +60,10 @@ export interface DraftOptions {
   readonly pluginHashes: Readonly<Record<string, string>>;
   /** The last run, without what the document has settled since. */
   readonly last?: CreateRecord;
+  /** Current parsed `package.yaml` on disk (omitted on first run or `--overwrite`). */
+  readonly disk?: PackageData;
+  /** Other package files in the folder (never modified by `covel create`). */
+  readonly extraFiles?: PackageFiles;
 }
 
 /** An item the last run took whose quotes are all still in the document. */
@@ -103,6 +113,7 @@ export class Draft {
   private readonly goneParagraphs: number;
   private readonly sameOrder: boolean;
   private readonly pluginsChanged: boolean;
+  private readonly author: AuthorOwned;
 
   constructor(private readonly options: DraftOptions) {
     const { last, paragraphs, pluginTypes } = options;
@@ -161,6 +172,12 @@ export class Draft {
     );
     this.goneParagraphs = before.filter((hash) => !now.has(hash)).length;
     this.sameOrder = sameJson([...before], [...this.hashes]);
+    this.author = collectAuthorOwned(
+      this.worldId,
+      last,
+      options.disk,
+      options.extraFiles,
+    );
   }
 
   get hasOpenPrompts(): boolean {
@@ -186,6 +203,7 @@ export class Draft {
         misfit === undefined ? [] : [{ id, reason: misfit }],
       ),
       unsettledItems: this.unsettled.list(),
+      author: this.author,
       followUp: this.followUp,
     });
   }
@@ -251,6 +269,7 @@ export class Draft {
       worldIsNamed: Boolean(this.world.name?.trim()),
       plugins: this.options.plugins,
       pluginTypes: this.options.pluginTypes,
+      author: this.author,
       isUntouched: (id) => this.kept.get(id)?.untouched === true,
       misfitOf: (id) => this.kept.get(id)?.misfit,
       allowMaterial,
@@ -429,6 +448,13 @@ export class Draft {
           from: [...cited, ...removed],
         });
         report.rejected.add(line);
+        return;
+      }
+      if (this.author.ids.has(read.id)) {
+        const where = this.author.ids.get(read.id);
+        report.errors.push(
+          `item "${read.id}" collides with an author-owned item${where ? ` in ${where}` : ""}; author-owned items must not be rewritten and their IDs cannot be reused — choose a different id or omit it`,
+        );
         return;
       }
       const last = this.kept.get(read.id)?.recorded;

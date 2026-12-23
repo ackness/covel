@@ -35,6 +35,7 @@ import {
   type ValueSpec,
 } from "../types.js";
 import { cleanSingleLine } from "./choices.js";
+import type { AuthorOwned } from "./draft-check.js";
 import type { IdeaParagraph } from "./split.js";
 import type { CreateRecord, RecordedItem, UnsettledItem } from "./types.js";
 
@@ -420,6 +421,7 @@ export function buildOrganizeUserPrompt(opts: {
     readonly reason: string;
   }[];
   readonly unsettledItems?: readonly UnsettledItem[];
+  readonly author?: AuthorOwned;
   readonly followUp: boolean;
 }): string {
   const paragraphIndexByText = new Map<string, number>();
@@ -536,6 +538,9 @@ export function buildOrganizeUserPrompt(opts: {
     }
   }
 
+  const authorSection = formatAuthorOwnedSection(opts.author);
+  if (authorSection) sections.push(authorSection);
+
   sections.push(
     opts.followUp
       ? `Incorporate the new paragraphs into the draft (no new suggestions in this follow-up round)${hasOpenItems ? ", withdraw any resolved or obsolete questions" : ""}, and pass done: true when finished.`
@@ -543,6 +548,38 @@ export function buildOrganizeUserPrompt(opts: {
   );
 
   return sections.join("\n\n");
+}
+
+function formatAuthorOwnedSection(
+  author: AuthorOwned | undefined,
+): string | undefined {
+  if (!author) return undefined;
+  const lines = [
+    ...(author.extraPkg?.items ?? []).map(
+      (i) =>
+        `- [from ${i.source?.file ?? "extra file"}] \`${i.id}\` (${i.type === "other" ? i.typeName : i.type}, ${fullLine(i.name)})${i.text.trim() ? `: ${fullLine(i.text)}` : ""}`,
+    ),
+    ...(author.extraPkg?.rules ?? []).map(
+      (r) =>
+        `- [rule from ${r.file}] ${fullLine(r.sentence)}${r.secret ? " [secret]" : ""}`,
+    ),
+    ...[...author.edits].map(([part, edit]) => {
+      const who = part === "" ? "package header" : `\`${part}\``;
+      if (edit.kind === "added")
+        return `- [hand-added] ${who} | ${neutralizeTags(safeJson(edit.entry))}`;
+      if (edit.kind === "deleted") return `- [hand-deleted] ${who}`;
+      const fields = (edit.fields ?? [])
+        .map((f) => `${f}=${neutralizeTags(safeJson(edit.entry?.[f] ?? null))}`)
+        .join(", ");
+      return `- [hand-edited] ${who}: ${fields}`;
+    }),
+  ];
+  return lines.length > 0
+    ? [
+        "# Author-owned items and hand edits (owned by the author — do NOT rewrite them and do NOT reuse their IDs; you may reference them by `id`)",
+        ...lines,
+      ].join("\n")
+    : undefined;
 }
 
 // ------------------------------------------------ mid-game extension mode

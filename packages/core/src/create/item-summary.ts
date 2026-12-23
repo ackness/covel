@@ -168,7 +168,7 @@ function joinSentences(parts: readonly string[], lang: PlainLanguage): string {
   }, "");
 }
 
-function plainValue(value: Json, lang: PlainLanguage): string {
+export function plainValue(value: Json, lang: PlainLanguage): string {
   const plain = (v: Json) => plainValue(v, lang);
   if (value === null) return say(lang, "空", "empty");
   if (typeof value === "boolean")

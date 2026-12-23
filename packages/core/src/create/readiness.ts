@@ -18,8 +18,6 @@ export interface ReadinessInput {
   readonly inspection?: RuleLockInspection;
   /** The `--with` packages loaded alongside it. */
   readonly withPackages?: readonly LoadedPackage[];
-  /** The package is not the one this record makes: the last run was cut off in between. */
-  readonly outdated?: boolean;
   /** Both absent for a package that `covel create` did not make. */
   readonly record?: CreateRecord;
   readonly idea?: string;
@@ -29,11 +27,12 @@ export interface ReadinessInput {
 
 /**
  * What the author can do next. Questions that must be answered are `answer`;
- * `choose` is for those that may stay open.
+ * `choose` is for those that may stay open; `resolve` is for merge conflicts.
  */
 export type NextStep =
   | "fix"
   | "organize"
+  | "resolve"
   | "answer"
   | "choose"
   | "confirm"
@@ -109,12 +108,21 @@ function assessPlugin(
 }
 
 function assessWorld(
-  { inspection, outdated, withPackages = [], idea }: ReadinessInput,
+  { inspection, withPackages = [], idea }: ReadinessInput,
   record: CreateRecord | undefined,
   lang: PlainLanguage,
 ): Readiness {
   const blockers = openingBlockers(inspection, record, lang);
   const canOpen = blockers.length === 0;
+  const openConflicts = record?.conflicts ?? [];
+  const hasBlocking =
+    record !== undefined && blockingQuestions(record).length > 0;
+  // `was` without open conflicts or blocking questions means an earlier run stopped mid-write.
+  const outdated =
+    record?.was !== undefined &&
+    openConflicts.length === 0 &&
+    !hasBlocking &&
+    inspection !== undefined;
   const newIdea =
     record && idea !== undefined
       ? unorganizedIdea(idea, record, canOpen, lang)
@@ -126,6 +134,15 @@ function assessWorld(
             lang,
             "上次没有写完，能玩到的还是旧的世界；再整理一次就会换成新的。",
             "The last run was cut off, so what you play is still the old world; organize again to get the new one.",
+          ),
+        ]
+      : []),
+    ...(openConflicts.length > 0
+      ? [
+          say(
+            lang,
+            `还有 ${openConflicts.length} 处文档和手改的冲突没选定；选定之前，玩到的还是旧的世界。`,
+            `${openConflicts.length} conflict(s) between the document and hand edits are still open; until chosen, what you play is still the old world.`,
           ),
         ]
       : []),
@@ -160,11 +177,13 @@ function assessWorld(
     ),
     steps: mustOrganize
       ? ["organize"]
-      : record && blockingQuestions(record).length > 0
-        ? ["answer"]
-        : canOpen
-          ? stepsWhilePlayable(countRules(inspection), record)
-          : [record ? "organize" : "fix"],
+      : openConflicts.length > 0
+        ? ["resolve"]
+        : hasBlocking
+          ? ["answer"]
+          : canOpen
+            ? stepsWhilePlayable(countRules(inspection), record)
+            : [record ? "organize" : "fix"],
   };
 }
 

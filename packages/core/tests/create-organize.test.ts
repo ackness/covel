@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { derivePackageData } from "../src/create/record.js";
 import {
   applyChoices,
   buildLibrary,
@@ -4407,5 +4408,102 @@ describe("organize when this run conflicts with what was kept", () => {
       model: scriptedModel([]),
     });
     expect(!missing.ok && missing.error).toContain("pass");
+  });
+
+  it("shows author-owned items and hand edits to the model, rejects colliding ids, validates against extra files, and skips model retries on author errors", async () => {
+    const lines = ["城门开局。", "守卫阿城在城门。"];
+    const guard = {
+      type: "character",
+      id: "cheng",
+      name: "阿城",
+      at: "gate",
+      text: "尽职。",
+    };
+    const record = await first(lines, cite(guard, 2));
+    const basePkg = derivePackageData(record);
+    const baseItems = basePkg.items as readonly Record<string, Json>[];
+    const disk = {
+      ...basePkg,
+      items: [
+        ...baseItems.map((i) => (i.id === "cheng" ? { ...i, at: "ferry" } : i)),
+        { type: "note", id: "gulls", name: "海鸥", text: "总在叫。" },
+      ],
+    };
+    const extraFiles = new Map([
+      [
+        "more.yaml",
+        "type: place\nitems:\n  - id: ferry\n    name: 渡船甲板\n    text: 晃得厉害。\n",
+      ],
+    ]);
+
+    // 1. Nothing changed in idea.md -> 0 model calls even with hand edits and extra files.
+    const idleModel = scriptedModel([]);
+    const idle = await organize({
+      idea: lines.join("\n\n"),
+      record,
+      disk,
+      extraFiles,
+      model: idleModel,
+    });
+    expect(idle.ok).toBe(true);
+    expect(idleModel.requests).toHaveLength(0);
+
+    // 2. Model sees author-owned items, gets rejected on colliding id (`ferry` or `gulls`),
+    //    and succeeds cleanly once it omits/renames them.
+    const model = drafts(
+      {
+        items: [
+          cite({ ...guard, text: "话很少。" }, 2),
+          cite({ type: "place", id: "ferry", name: "另一条船" }, 2),
+          cite({ type: "note", id: "gulls", name: "另一群鸥" }, 2),
+        ],
+        done: true,
+      },
+      {
+        items: [cite({ ...guard, text: "话很少。" }, 2)],
+        done: true,
+      },
+    );
+    const updated = await organize({
+      idea: ["城门开局。", "守卫阿城在城门，话很少。"].join("\n\n"),
+      record,
+      disk,
+      extraFiles,
+      model,
+    });
+    expect(updated.ok).toBe(true);
+    expect(model.requests).toHaveLength(2);
+    const promptText = model.requests[0]!.messages[1]!.text;
+    expect(promptText).toContain("Author-owned items and hand edits");
+    expect(promptText).toContain("渡船甲板");
+    expect(promptText).toContain("gulls");
+    expect(promptText).toContain('at="ferry"');
+    if (updated.ok) {
+      expect(
+        updated.record.items.find((e) => e.item.id === "ferry"),
+      ).toBeUndefined();
+      expect(
+        updated.record.items.find((e) => e.item.id === "gulls"),
+      ).toBeUndefined();
+      expect(updated.record.unsettled).toBeUndefined();
+    }
+
+    // 3. Author error (hand-edited cheng.at="ferry" broken when ferry->boat) does NOT make the model retry.
+    const brokenExtra = new Map([
+      ["more.yaml", "type: place\nitems:\n  - id: boat\n    name: 小船\n"],
+    ]);
+    const singleCall = drafts({
+      items: [cite({ ...guard, text: "很安静。" }, 2)],
+      done: true,
+    });
+    const noRetry = await organize({
+      idea: ["城门开局。", "守卫阿城在城门，很安静。"].join("\n\n"),
+      record,
+      disk,
+      extraFiles: brokenExtra,
+      model: singleCall,
+    });
+    expect(noRetry.ok).toBe(true);
+    expect(singleCall.requests).toHaveLength(1);
   });
 });

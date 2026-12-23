@@ -47,14 +47,16 @@ export async function organize(
   const inspected = inspectPlugins(plugins, options.record);
   if (!inspected.ok) return { ok: false, error: inspected.error };
   const { pluginTypes, pluginHashes } = inspected;
-  const { idea, record } = options;
+  const { idea, record, disk, extraFiles } = options;
   const draft = new Draft({
     idea,
     paragraphs,
     plugins,
     pluginTypes,
     pluginHashes,
-    last: record && withoutSettled(record, idea),
+    last: record && withoutSettled(record, idea, disk),
+    disk,
+    extraFiles,
   });
   if (draft.isUpToDate()) return { ok: true, record: draft.toRecord() };
 
