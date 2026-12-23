@@ -112,7 +112,7 @@ export function keeperRules(opts: PromptFeatureFlags = {}): string {
       : []),
     ...(opts.hasPlaces
       ? [
-          '- moves: who went to a known place, or "none" when they left all known places. For a new character, you may include "at".',
+          '- moves: who is somewhere else at the end of this part of the story than "# Where everyone is" says, also when the host has moved them already: a known place, or "none" when they left all known places. For a new character, you may include "at".',
         ]
       : []),
     '- characters: people who appeared for the first time, have a name or a clear role, and may return. Check the list of known characters first; the same person can go by another name. News about somebody known belongs in the summary. [player] marks the ones the players play; the story may call them "you".',

@@ -3442,6 +3442,7 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
         items: [
           makePlace("w", "pier", { name: "Pier" }),
           makePlace("w", "tower", { name: "Tower" }),
+          makePlace("w", "vault", { name: "Vault", secret: true }),
           makeChar("w", "mara", { name: "Mara", at: "pier" }),
           makeChar("w", "lin", { name: "Lin", at: "pier" }),
           makeThing("w", "rope", {
@@ -3461,7 +3462,7 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
       },
     ]);
 
-    // Host already recorded: Mara gave 1 rope to player, and Mara moved to Tower.
+    // Host already recorded: Mara gave 1 rope to player, Mara moved to Tower, and Lin to a secret place.
     const hostState = foldLog([
       {
         seq: 1,
@@ -3483,13 +3484,23 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
           to: "w#tower",
         },
       },
+      {
+        seq: 3,
+        turn: 1,
+        event: {
+          type: "move",
+          by: { kind: "host" },
+          who: "w#lin",
+          to: "w#vault",
+        },
+      },
     ]);
 
     const settleDraft = new Draft(library, hostState, 1);
     const keeperModel = scriptedModel([
       // Round 1: unrelated transfers in separate record calls — duplicate rope give
       // (same `to: player` even with different `from: lin`), locked lamp give, valid coin give,
-      // plus duplicate Mara move, valid player move, and new character with `at`.
+      // plus Mara's way back, a guess about Lin, valid player move, and new character with `at`.
       {
         toolCalls: [
           {
@@ -3510,6 +3521,7 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
               ],
               moves: [
                 { who: "mara", to: "pier" },
+                { who: "lin", to: "pier" },
                 { who: "player", to: "tower" },
               ],
             },
@@ -3561,7 +3573,7 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
       story: {
         turn: 1,
         actions: [],
-        text: "Mara went to the tower; Lin gave you a coin; a Ferryman arrived at the pier.",
+        text: "Mara went up the tower and came back to the pier; Lin gave you a coin; a Ferryman arrived at the pier.",
         choices: [],
       },
       model: keeperModel,
@@ -3575,6 +3587,7 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
     expect(keeperUser).not.toContain("Lamp");
     expect(keeperUser).toContain("give w#rope x1");
     expect(keeperUser).toContain("move w#mara -> w#tower");
+    expect(keeperUser).not.toContain("vault");
 
     // Coin moved ONCE (not twice on correction resend); rope was NOT touched by keeper; Ferryman has at=pier.
     const coin = library.items.get("w#coin") as ThingItem;
@@ -3586,14 +3599,18 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
     expect(placeOf(PLAYER, settleDraft.library, settleDraft.state)).toBe(
       "w#tower",
     );
+    // The host had only recorded her way up. It alone knows where Lin is.
     expect(placeOf("w#mara", settleDraft.library, settleDraft.state)).toBe(
-      "w#tower",
+      "w#pier",
+    );
+    expect(placeOf("w#lin", settleDraft.library, settleDraft.state)).toBe(
+      "w#vault",
     );
     expect(
       placeOf("session#ferryman", settleDraft.library, settleDraft.state),
     ).toBe("w#pier");
     expect(settleDraft.events.filter((e) => e.type === "give")).toHaveLength(1);
-    expect(settleDraft.events.filter((e) => e.type === "move")).toHaveLength(1);
+    expect(settleDraft.events.filter((e) => e.type === "move")).toHaveLength(2);
   });
 
   it("reads look player as the player even when nothing is known about them", () => {

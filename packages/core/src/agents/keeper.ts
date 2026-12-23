@@ -139,7 +139,7 @@ const refuseName = (
 const samePath = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((p, i) => p === b[i]);
 
-function collectBlocked(state: GameState, storyTurn: number) {
+function collectBlocked(state: GameState, storyTurn: number, view: Library) {
   const changes: AppliedChange[] = [];
   for (const [turn, list] of state.changesByTurn) {
     if (turn >= storyTurn)
@@ -150,10 +150,16 @@ function collectBlocked(state: GameState, storyTurn: number) {
     if (turn >= storyTurn)
       for (const r of list) if (r.by.kind !== "keeper") gives.push(...r.gives);
   }
+  // Where the story leaves somebody counts, also after a move of the host in the same turn:
+  // it may have recorded only the first leg. A place the keeper cannot see is not its to correct.
   const moved = new Set<string>();
   for (const [turn, list] of state.movesByTurn) {
     if (turn >= storyTurn)
-      for (const r of list) if (r.by.kind !== "keeper") moved.add(r.who);
+      for (const { by, who, to } of list) {
+        const hidden = to !== NONE && !view.items.has(to);
+        if (by.kind !== "keeper" && (turn > storyTurn || hidden))
+          moved.add(who);
+      }
   }
   return { changes, gives, moved };
 }
@@ -632,7 +638,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       message: `${unseenStates} states did not fit into the keeper's prompt on turn ${story.turn}, so it cannot record changes of them`,
     });
 
-  const blocked = collectBlocked(storyDraft.state, story.turn);
+  const blocked = collectBlocked(storyDraft.state, story.turn, initialView);
   const rec: RecordState = {
     draft: storyDraft,
     view: initialView,

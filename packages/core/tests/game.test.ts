@@ -2361,12 +2361,11 @@ describe("openGame and full turn lifecycle", () => {
     ]);
     const keeper = scriptedModel([
       keep("T1."),
-      // Turn 2 keeper tries duplicate give & move using "player" -> MUST be blocked!
+      // Turn 2 keeper tries duplicate give using "player" -> MUST be blocked!
       keep("T2.", {
         gives: [
           { thing: "coin", from: "player", to: "b", count: 1, why: "dup" },
         ],
-        moves: [{ who: "player", to: "none" }],
       }),
       keep("T2 clean."),
     ]);
@@ -2390,7 +2389,7 @@ describe("openGame and full turn lifecycle", () => {
     );
     // Keeper on Turn 2 must NOT see Secret Diary (it was given away before A became player)!
     expect(keeper.requests[1]!.messages[1]!.text).not.toContain("Secret Diary");
-    // Player has 2 coins left (not 1) and stays at Pier (not unknown)!
+    // Player has 2 coins left (not 1) and is at Pier!
     expect(game.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
       ["w#coin", 2],
     ]);
@@ -2410,7 +2409,7 @@ describe("openGame and full turn lifecycle", () => {
       },
       character: "a",
       turn2: [],
-      expected: { player: 2, b: 0, c: 0, place: "w#x" },
+      expected: { player: 2, b: 0, c: 0, place: "w#y" },
     },
     {
       name: "the host then records another payment like it",

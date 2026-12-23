@@ -193,7 +193,8 @@ give what they do not have.
 ### Where people are
 
 A character starts `at` a place, the player at `start` when that is a place, or else
-where the character they play is. The host and the keeper record who goes where.
+where the character they play is. The host and the keeper record who goes where;
+after a story, the place where it leaves them counts.
 Without any of this it is unknown where somebody is, and that is fine.
 
 `player` and `none` cannot be the `id` of a character or a place.
