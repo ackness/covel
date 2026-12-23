@@ -77,14 +77,31 @@ export function normalizeActions(
 ): PlayerAction[] {
   const solo = players.length === 1 ? players[0] : undefined;
   return actions.map((a) => {
+    const speech =
+      a.speech !== undefined
+        ? a.speech
+            .filter(
+              (s) => typeof s?.words === "string" && s.words.trim().length > 0,
+            )
+            .map((s) => {
+              const words = s.words.trim();
+              const to =
+                typeof s.to === "string" && s.to.trim().length > 0
+                  ? s.to.trim()
+                  : undefined;
+              return to !== undefined ? { words, to } : { words };
+            })
+        : undefined;
+    const extra = speech !== undefined ? { speech } : {};
     if (a.character !== undefined) {
       return {
         character: resolvePlayableCharacter(a.character, library).ref,
         text: a.text,
+        ...extra,
       };
     }
     return solo !== undefined
-      ? { character: solo, text: a.text }
-      : { text: a.text };
+      ? { character: solo, text: a.text, ...extra }
+      : { text: a.text, ...extra };
   });
 }

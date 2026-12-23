@@ -10,6 +10,7 @@ import {
   parseRef,
 } from "../refs.js";
 import {
+  MINE,
   NONE,
   PLAYER,
   SESSION,
@@ -194,11 +195,26 @@ export function readItem(
             notice: true,
           });
       }
+      const rawActs = r.raw("acts");
+      let acts: string | undefined;
+      if (rawActs !== undefined) {
+        if (base.package === SESSION || base.package === MINE) {
+          rep.report(
+            'characters added or created during play cannot have "acts"; the host plays them',
+            { field: "acts" },
+          );
+        } else if (typeof rawActs !== "string" || !rawActs.trim()) {
+          rep.report('"acts" must be non-empty text', { field: "acts" });
+        } else {
+          acts = rawActs.trim();
+        }
+      }
       item = {
         ...base,
         type: "character",
         playable: r.flag("playable") ?? false,
         ...(at !== undefined ? { at } : {}),
+        ...(acts !== undefined ? { acts } : {}),
       };
       break;
     }

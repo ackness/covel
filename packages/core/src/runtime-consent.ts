@@ -2,7 +2,11 @@
  * Plain-language consent entries, canonical behavior keys, and cross-plugin
  * overlap reminders for plugin runtimes in `game.pending()`.
  */
-import { AGENT_MAX_STEPS, DEFAULT_LIMITS } from "./agents/budget.js";
+import {
+  ACTS_MAX_CALLS_PER_TURN,
+  AGENT_MAX_STEPS,
+  DEFAULT_LIMITS,
+} from "./agents/budget.js";
 import { locate, type AssembledLibrary } from "./items/index.js";
 import {
   labelPlayerItem,
@@ -51,6 +55,21 @@ const quote = (label: string, lang: PlainLanguage) =>
     : lang === "zh"
       ? `「${label}」`
       : `"${label}"`;
+
+/** Canonical payload for a plugin's `[acts]` characters: only refs, so `acts` text edits do not re-ask. */
+export function canonicalActsPayload(characterRefs: readonly string[]): Json {
+  return { kind: "acts", characters: sorted(uniq(characterRefs)) };
+}
+
+/** Renders the package-level consent entry for a plugin's independent `[acts]` characters. */
+export function describeActsCharacters(
+  count: number,
+  lang: PlainLanguage,
+): string {
+  return lang === "zh"
+    ? `${count} 个人物由独立的 agent 扮演，每回合最多多调用 ${ACTS_MAX_CALLS_PER_TURN} 次模型，另外可能多一次结算。`
+    : `${count} ${count === 1 ? "character is" : "characters are"} played by independent agents, up to ${ACTS_MAX_CALLS_PER_TURN} extra model calls per turn, plus possibly one extra settle call.`;
+}
 
 /** True when a plugin runtime requires player consent before the package activates. */
 export const runtimeNeedsConsent = (rt: Runtime): boolean =>

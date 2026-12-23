@@ -1,6 +1,7 @@
 /** Load-time reading of trigger `each`, `when`, `do`/`cases` outcomes and `forbid`. */
 import { isItemId, parseRef } from "../refs.js";
 import {
+  MINE,
   NONE,
   type Comparison,
   type Condition,
@@ -67,6 +68,7 @@ export type TriggerFields = Pick<
 
 export interface ReadDoOptions {
   readonly pkgKind?: PackageInfo["kind"];
+  readonly pkg?: string;
   readonly hasEach?: boolean;
 }
 
@@ -120,6 +122,7 @@ export function readTriggerFields(
       },
       report,
       pkgKind,
+      pkg,
     );
   }
 
@@ -189,7 +192,7 @@ export function readTriggerFields(
   let outcomes: readonly Outcome[] | undefined;
   let forbid: string | undefined;
 
-  const doOpts: ReadDoOptions = { pkgKind, hasEach: false };
+  const doOpts: ReadDoOptions = { pkgKind, pkg, hasEach: false };
   if (hasDo) {
     const actions = readDo(rawDo, report, "do", doOpts);
     if (actions) outcomes = [{ do: actions }];
@@ -263,6 +266,7 @@ function readEachTriggerFields(
   },
   report: Report,
   pkgKind?: PackageInfo["kind"],
+  pkg?: string,
 ): TriggerFields | undefined {
   let ok = true;
   if (pkgKind === "world") {
@@ -323,7 +327,7 @@ function readEachTriggerFields(
     report('"each" trigger needs "do"', { field: "do" });
     ok = false;
   } else {
-    actions = readDo(raw.rawDo, report, "do", { pkgKind, hasEach: true });
+    actions = readDo(raw.rawDo, report, "do", { pkgKind, pkg, hasEach: true });
     if (!actions) ok = false;
   }
 
@@ -593,6 +597,7 @@ export function readEffectBody(
   raw: Readonly<Record<string, Json>>,
   pkgKind: PackageInfo["kind"],
   report: Report,
+  pkg?: string,
 ): Effect | undefined {
   let ok = true;
   const sub: Report = (message, opts) => {
@@ -608,6 +613,7 @@ export function readEffectBody(
   const when = raw.when !== undefined ? readWhen(raw.when, sub) : undefined;
   const actions = readDo(raw.do ?? null, sub, "do", {
     pkgKind,
+    pkg,
     hasEach: false,
   });
   if (!ok || !actions || !repeat) return undefined;
@@ -627,13 +633,19 @@ function readAction(
   const fail = (message: string, field: string, hint?: string) => [
     report(message, { field, hint }),
   ];
-  const [only, ...others] = isRecord(entry) ? Object.entries(entry) : [];
-  if (!only || others.length)
+  const entries = isRecord(entry) ? Object.entries(entry) : [];
+  const hasTellTo =
+    entries.length === 2 &&
+    Object.hasOwn(entry as Record<string, Json>, "tell") &&
+    Object.hasOwn(entry as Record<string, Json>, "to");
+  if (!hasTellTo && entries.length !== 1)
     return fail(
       `each action in "do" must have exactly one of: ${ACTION_KINDS.join(", ")}`,
       at,
     );
-  const [kind, body] = only;
+  const [kind, body] = hasTellTo
+    ? (["tell", (entry as Record<string, Json>).tell!] as const)
+    : entries[0]!;
   const field = `${at}.${kind}`;
   if (kind === "tell" || kind === "end") {
     const text = readBoundedText(
@@ -644,7 +656,33 @@ function readAction(
       report,
       false,
     );
-    return [text !== undefined ? { kind, text, field } : undefined];
+    if (!hasTellTo)
+      return [text !== undefined ? { kind, text, field } : undefined];
+    if (opts.pkg === MINE) {
+      report(
+        'mid-game rules cannot use "tell" with "to"; remove "to" to tell the host instead',
+        { field: `${at}.to` },
+      );
+      return [undefined];
+    }
+    const rawTo = (entry as Record<string, Json>).to;
+    const p = typeof rawTo === "string" ? parseRef(rawTo) : undefined;
+    if (!p || p.key !== undefined || p.path.length > 0) {
+      report('"to" in "tell" must be a character reference', {
+        field: `${at}.to`,
+      });
+      return [undefined];
+    }
+    return [
+      text !== undefined
+        ? {
+            kind: "tell",
+            text,
+            to: (rawTo as string).trim(),
+            field: `${at}.to`,
+          }
+        : undefined,
+    ];
   }
   if (kind === "notice") {
     if (opts.pkgKind === "world") {

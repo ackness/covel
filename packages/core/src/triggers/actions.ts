@@ -214,7 +214,11 @@ export function executeActionBatch(
       continue;
     }
     if (action.kind === "tell") {
-      sub.push({ type: "tell", from: actor.ref, text: action.text });
+      if (action.to !== undefined) {
+        sub.push({ type: "heard", character: action.to, text: action.text });
+      } else {
+        sub.push({ type: "tell", from: actor.ref, text: action.text });
+      }
       continue;
     }
     if (action.kind === "notice") {

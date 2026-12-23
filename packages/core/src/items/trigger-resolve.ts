@@ -329,7 +329,36 @@ export function resolveAction(
   eachType?: TypeItem,
 ): TriggerAction | undefined {
   const sr = subReport(report, action.field ?? "do");
-  if (action.kind === "tell") return { kind: "tell", text: action.text };
+  if (action.kind === "tell") {
+    if (action.to === undefined) return { kind: "tell", text: action.text };
+    const tp = parseRef(action.to);
+    if (tp?.package && tp.package !== ctx.from) {
+      return sr(
+        `"tell" with "to" can only target a character of "${ctx.from}", not "${tp.package}"`,
+      );
+    }
+    const res = ctx.library.resolve(action.to, ctx.from, ["character"]);
+    if (!res.ok) {
+      const { reason, hint } = unresolved("character", action.to, res);
+      return sr(reason, { hint });
+    }
+    const item = ctx.library.items.get(res.ref)!;
+    if (item.package !== ctx.from) {
+      return sr(
+        `"tell" with "to" can only target a character of "${ctx.from}"`,
+      );
+    }
+    if (item.type !== "character") {
+      return sr(`"${action.to}" is a ${item.type}, not a character`);
+    }
+    if (!item.acts) {
+      return sr(
+        `character "${item.ref}" has no "acts" and is played by the host`,
+        { hint: 'remove "to" to tell the host instead' },
+      );
+    }
+    return { kind: "tell", text: action.text, to: item.ref };
+  }
   if (action.kind === "end") return { kind: "end", text: action.text };
   if (action.kind === "notice") {
     if (ctx.kind === "world") {

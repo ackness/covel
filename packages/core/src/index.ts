@@ -107,6 +107,7 @@ export {
 export { packageNeedsConsent } from "./consent.js";
 export { createSearch, type SearchDoc, type SearchHit } from "./search.js";
 export {
+  ACTS_MAX_CALLS_PER_TURN,
   DEFAULT_LIMITS,
   openGame,
   type AgreeAdditionResult,
@@ -145,6 +146,7 @@ export {
   libraryInPlay,
   placeOf,
   thingCount,
+  type CharacterMemoryEntry,
   type Ending,
   type GameState,
   type GiveShortfall,

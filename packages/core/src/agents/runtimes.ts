@@ -113,8 +113,15 @@ export function buildRuntimeToolRegistry(
 }
 
 /** Assigns tool names once per game from all active `at: call` runtimes in code-point ref order. */
-export const buildRuntimeRegistry = (library: Library): RuntimeRegistry =>
-  buildRuntimeToolRegistry(activeCallRuntimes(library), HOST_KERNEL_TOOLS);
+export const buildRuntimeRegistry = (library: Library): RuntimeRegistry => {
+  const hasActs = [...library.items.values()].some(
+    (i) => i.type === "character" && Boolean(i.acts),
+  );
+  const reserved = hasActs
+    ? new Set([...HOST_KERNEL_TOOLS, "speak", "hear"])
+    : HOST_KERNEL_TOOLS;
+  return buildRuntimeToolRegistry(activeCallRuntimes(library), reserved);
+};
 
 export function selectInitialRuntimes(
   library: Library,
@@ -180,6 +187,9 @@ export function readRuntimeStory(sub: Draft): RuntimeStory | undefined {
     actions: last.actions.map((a) => ({
       ...(a.character !== undefined ? { character: a.character } : {}),
       text: a.text,
+      ...(a.speech !== undefined
+        ? { speech: a.speech.map((sp) => ({ ...sp })) }
+        : {}),
     })),
     text: last.text,
     earlier,

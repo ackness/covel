@@ -14,6 +14,7 @@ import {
 } from "../triggers/index.js";
 import type { Json, TriggerItem } from "../types.js";
 import { isRecord } from "../values.js";
+import { validateSettleSpeech, type TurnSpeechItem } from "./acts.js";
 
 /** Resolves a full trigger ref or unique bare trigger id among event triggers. */
 export function resolveEventTrigger(
@@ -102,23 +103,71 @@ function earlierFollowUpTurn(
     : undefined;
 }
 
+export interface SettleSpeechOptions {
+  /** Reject malformed or unresolved settle calls atomically before first speech delivery. */
+  readonly strictFirstSettle: boolean;
+  readonly items: readonly TurnSpeechItem[];
+  readonly players: ReadonlySet<string>;
+  readonly speechAlreadyDelivered: boolean;
+}
+
+export interface SettleOutcome {
+  readonly text: string;
+  readonly valid: boolean;
+  readonly speechAssigned: ReadonlyMap<number, string>;
+}
+
 export function handleSettle(
   input: Json,
   draft: Draft,
   random: () => number,
   deniedFollowUps: Set<string> = new Set(),
 ): string {
-  if (!isRecord(input)) return "Error: settle input must be an object.";
+  return handleSettleWithResult(input, draft, random, deniedFollowUps).text;
+}
+
+export function handleSettleWithResult(
+  input: Json,
+  outerDraft: Draft,
+  random: () => number,
+  outerDenied: Set<string> = new Set(),
+  speechOpts?: SettleSpeechOptions,
+): SettleOutcome {
+  const invalid = (text: string): SettleOutcome => ({
+    text,
+    valid: false,
+    speechAssigned: new Map(),
+  });
+  if (!isRecord(input))
+    return invalid("Error: settle input must be an object.");
   const rawHeld = input.held;
   const rawEvents = input.events;
+  const rawSpeech = input.speech;
   if (rawHeld !== undefined && !Array.isArray(rawHeld))
-    return 'Error: "held" must be a list.';
+    return invalid('Error: "held" must be a list.');
   if (rawEvents !== undefined && !Array.isArray(rawEvents))
-    return 'Error: "events" must be a list.';
+    return invalid('Error: "events" must be a list.');
+  if (rawSpeech !== undefined && !Array.isArray(rawSpeech))
+    return invalid('Error: "speech" must be a list.');
 
   const heldList = rawHeld ?? [];
   const eventsList = rawEvents ?? [];
-  if (heldList.length === 0 && eventsList.length === 0) return "Settled: none.";
+  const strict = speechOpts?.strictFirstSettle === true;
+  const checkedSpeech =
+    speechOpts && !speechOpts.speechAlreadyDelivered && rawSpeech !== undefined
+      ? validateSettleSpeech(
+          rawSpeech,
+          speechOpts.items,
+          outerDraft.library,
+          speechOpts.players,
+        )
+      : undefined;
+  if (strict && checkedSpeech?.formatError)
+    return invalid(checkedSpeech.formatError);
+
+  const draft = strict ? outerDraft.fork() : outerDraft;
+  const deniedFollowUps = strict ? new Set(outerDenied) : outerDenied;
+  let hasCallError = false;
 
   const allEvents = new Map<string, TriggerItem>();
   for (const item of draft.library.triggers.values()) {
@@ -153,6 +202,7 @@ export function handleSettle(
       typeof entry.event !== "string" ||
       typeof entry.happened !== "boolean"
     ) {
+      hasCallError = true;
       lines.push(
         'Refused held entry: needs "event" (string) and "happened" (boolean).',
       );
@@ -160,6 +210,7 @@ export function handleSettle(
     }
     const resolved = resolveEventTrigger(entry.event, allEvents);
     if (!resolved.ok) {
+      hasCallError = true;
       lines.push(`Refused held: ${resolved.reason}.`);
       continue;
     }
@@ -198,10 +249,12 @@ export function handleSettle(
 
     const picked = resolveOutcomeCase(entry.case, trigger, heldInfo?.outcome);
     if (!picked.ok) {
+      hasCallError = true;
       lines.push(`Refused held ${trigger.ref}: ${picked.reason}.`);
       continue;
     }
     if (heldInfo?.outcome !== undefined && picked.index !== heldInfo.outcome) {
+      hasCallError = true;
       const heldOutcome = trigger.outcomes[heldInfo.outcome];
       const heldLabel = heldOutcome?.if
         ? `case ${heldInfo.outcome + 1} ("${oneLine(heldOutcome.if, 80)}")`
@@ -274,11 +327,13 @@ export function handleSettle(
   const seenEvents = new Set<string>();
   for (const entry of eventsList) {
     if (!isRecord(entry) || typeof entry.event !== "string") {
+      hasCallError = true;
       lines.push('Refused event entry: needs "event" (string).');
       continue;
     }
     const resolved = resolveEventTrigger(entry.event, allEvents);
     if (!resolved.ok) {
+      hasCallError = true;
       lines.push(`Refused: ${resolved.reason}.`);
       continue;
     }
@@ -296,6 +351,7 @@ export function handleSettle(
 
     const picked = resolveOutcomeCase(entry.case, trigger);
     if (!picked.ok) {
+      hasCallError = true;
       lines.push(`Refused ${trigger.ref}: ${picked.reason}.`);
       continue;
     }
@@ -336,10 +392,36 @@ export function handleSettle(
     }
   }
 
+  if (strict && hasCallError) {
+    return invalid(
+      [...lines, "Fix the errors above and call settle again."].join("\n"),
+    );
+  }
+  if (strict) {
+    outerDraft.absorb(draft);
+    for (const ref of deniedFollowUps) outerDenied.add(ref);
+  }
+
+  let speechAssigned: ReadonlyMap<number, string> = new Map();
+  if (speechOpts?.speechAlreadyDelivered) {
+    if (rawSpeech !== undefined && rawSpeech.length > 0) {
+      lines.push(
+        "Speech was already settled this turn; use hear to let someone overhear spoken lines.",
+      );
+    }
+  } else if (checkedSpeech) {
+    if (checkedSpeech.formatError) lines.push(checkedSpeech.formatError);
+    else {
+      lines.push(...checkedSpeech.lines);
+      speechAssigned = checkedSpeech.assigned;
+    }
+  }
+
   for (const { step, turn, afterSentence } of unlockedFromHeld) {
     if (
-      !deniedFollowUps.has(step.ref) &&
-      triggerIneligibleReason(step, draft, { allowDropped: true }) === undefined
+      !outerDenied.has(step.ref) &&
+      triggerIneligibleReason(step, outerDraft, { allowDropped: true }) ===
+        undefined
     ) {
       const seq = afterSentence
         ? ` (${formatAfterStepClause(afterSentence, `turn ${turn}`)})`
@@ -350,5 +432,9 @@ export function handleSettle(
     }
   }
 
-  return lines.join("\n");
+  return {
+    text: lines.join("\n") || "Settled: none.",
+    valid: true,
+    speechAssigned,
+  };
 }

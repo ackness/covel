@@ -563,6 +563,7 @@ describe("library/ packages", () => {
       libDir("light-bag"),
       libDir("personal-story"),
       libDir("six-streak"),
+      libDir("rival"),
     ];
     const allStatic = checkPackages(allDirs);
     expect(allStatic.exitCode).toBe(0);
@@ -579,6 +580,7 @@ describe("library/ packages", () => {
     expect(allWithCode.stdout).toContain(
       "covel/six-streak: 2 items, no problems",
     );
+    expect(allWithCode.stdout).toContain("covel/rival: 1 item, no problems");
     expect(allWithCode.stdout).toContain("covel/light-bag#limit");
     expect(allWithCode.stdout).toContain("covel/light-bag#weigh");
     expect(allWithCode.stdout).toContain("covel/six-streak#track");
@@ -2250,5 +2252,112 @@ items:
     expect(fired).toContain("mist-harbor#alone-upstairs");
     hostAlone.assertDone();
     keeperAlone.assertDone();
+  });
+
+  it("checks covel/rival alone and plays it with mist-harbor (consent, isolation, uninstall -> brought, reinstall)", async () => {
+    const alone = checkPackages([libDir("rival")]);
+    expect(alone.exitCode).toBe(0);
+    expect(alone.problems).toEqual([]);
+    expect(alone.output).toBe("covel/rival: 1 item, no problems");
+    const files = readPackageDir(libDir("rival"));
+    expect(loadPackage(files).hasCode).toBe(false);
+    expect([...files.keys()].some((f) => f.startsWith("code/"))).toBe(false);
+    const source = [...files.values()].join("\n");
+    for (const token of ["mist-harbor", "雾港", "玛拉", "林澄", "灯塔"]) {
+      expect(source).not.toContain(token);
+    }
+
+    const store = memoryStore();
+    const mindReqs: ModelRequest[] = [];
+    const makeModel = (hostSteps: ScriptedStep[]): Model => {
+      const q = [...hostSteps];
+      return async (req) => {
+        if (req.tools.length === 0) {
+          mindReqs.push(req);
+          return { text: "（眯起眼）你说是海风吹掉的？", toolCalls: [] };
+        }
+        const next = q.shift() ?? "故事。";
+        return scriptedModel([next])(req);
+      };
+    };
+
+    const g1 = await openGame({
+      id: "rival-e2e",
+      packages: [loadDir(libDir("mist-harbor")), loadDir(libDir("rival"))],
+      code: new Map(),
+      store,
+      models: {
+        host: makeModel([
+          "驳船靠岸，岑舟站在石阶边。",
+          call("settle", {
+            events: [],
+            held: [],
+            speech: [{ words: 1, to: "covel/rival#zhou" }],
+          }),
+          "岑舟盯着你空着的手。",
+        ]),
+        keeper: scriptedModel([rec(), rec()]),
+        judge: silentJudge,
+      },
+      random: () => 0.5,
+    });
+    expect(g1.pending().packages.map((p) => p.id)).toEqual(["covel/rival"]);
+    expect(await g1.agree(g1.pending())).toEqual({ ok: true });
+    await settled(g1.start());
+    await settled(g1.play([{ text: "我骗他「灯掉海里了」" }]));
+
+    expect(mindReqs).toHaveLength(1);
+    const prompt1 = mindReqs[0]!.messages.map((m) => m.text).join("\n");
+    expect(prompt1).toContain("灯掉海里了");
+    expect(prompt1).not.toContain("骗");
+    expect(prompt1).not.toContain("玛拉");
+    expect(prompt1).not.toContain("灯油");
+
+    // Uninstall rival: Cen Zhou stays via brought without acts; 0 mind calls.
+    mindReqs.length = 0;
+    const g2 = await openGame({
+      id: "rival-e2e",
+      packages: [loadDir(libDir("mist-harbor"))],
+      code: new Map(),
+      store,
+      models: {
+        host: makeModel([settleStep(), "岑舟只是点了点头。"]),
+        keeper: scriptedModel([rec()]),
+        judge: silentJudge,
+      },
+      random: () => 0.5,
+    });
+    expect(g2.view().characters.some((c) => c.ref === "covel/rival#zhou")).toBe(
+      true,
+    );
+    await settled(g2.play([{ text: "我对岑舟说「明天见」" }]));
+    expect(mindReqs).toHaveLength(0);
+
+    // Reinstall rival: no re-consent needed, remembers earlier conversation.
+    const g3 = await openGame({
+      id: "rival-e2e",
+      packages: [loadDir(libDir("mist-harbor")), loadDir(libDir("rival"))],
+      code: new Map(),
+      store,
+      models: {
+        host: makeModel([
+          call("settle", {
+            events: [],
+            held: [],
+            speech: [{ words: 1, to: "covel/rival#zhou" }],
+          }),
+          "岑舟翻出旧记录。",
+        ]),
+        keeper: scriptedModel([rec()]),
+        judge: silentJudge,
+      },
+      random: () => 0.5,
+    });
+    expect(g3.pending().packages).toHaveLength(0);
+    await settled(g3.play([{ text: "我问岑舟「查得怎么样」" }]));
+    expect(mindReqs).toHaveLength(1);
+    const prompt3 = mindReqs[0]!.messages.map((m) => m.text).join("\n");
+    expect(prompt3).toContain("灯掉海里了");
+    expect(prompt3).toContain("你说是海风吹掉的");
   });
 });

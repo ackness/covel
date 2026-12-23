@@ -1,6 +1,7 @@
 /** Game lifecycle: queue, turn, per-half limits, two-phase atomic storage, crash recovery, undo. */
 import {
   abortError,
+  ACTS_MAX_CALLS_PER_TURN,
   buildRuntimeRegistry,
   createCallBudget,
   DEFAULT_LIMITS,
@@ -105,6 +106,7 @@ import {
 
 const MAX_KEEPER_CATCHUP = 3;
 export {
+  ACTS_MAX_CALLS_PER_TURN,
   DEFAULT_LIMITS,
   type AgreeAdditionResult,
   type AgreeChoices,
@@ -245,7 +247,13 @@ function collectNewBrought(
     }
     if (item.package === worldPkg || item.package === SESSION) continue;
     if (prevBrought.has(item.ref)) continue;
-    out.push({ ...copyItem(item), source: undefined });
+    const copy = copyItem(item);
+    if (copy.type === "character") {
+      const { acts: _acts, ...rest } = copy;
+      out.push({ ...rest, source: undefined });
+    } else {
+      out.push({ ...copy, source: undefined });
+    }
   }
   out.sort((a, b) => cmpRef(a.ref, b.ref));
   return out;
@@ -774,6 +782,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         signal,
         codeMs: limits.codeMs,
         settleMs: limits.settleMs,
+        actsMs: limits.actsMs,
         opening: prepared
           ? { startItem: prepared.startItem, playerLine: prepared.playerLine }
           : undefined,

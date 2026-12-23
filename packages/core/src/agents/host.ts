@@ -19,6 +19,7 @@ import {
   findMatchingEffectGives,
   findMatchingGiveEvents,
   hasEffectFields,
+  heldEventTriggers,
   isEventTrigger,
   isPrevTurnLateFired,
   runConditionTriggers,
@@ -41,25 +42,39 @@ import {
 } from "../types.js";
 import { isRecord, MAX_THING_COUNT, toJson } from "../values.js";
 import {
+  activePlayerSet,
+  formatMindReplies,
+  formatSpokenLinesSection,
+  hasAnyMind,
+  TurnMinds,
+} from "./acts.js";
+import {
   runtimeToModelTool,
   selectInitialRuntimes,
   type RuntimeEnv,
   type RuntimeRegistry,
 } from "./runtimes.js";
 import { invokeCallRuntime } from "./runtime.js";
-import { abortError, callModel, type CallBudget } from "./budget.js";
+import {
+  abortError,
+  callModel,
+  DEFAULT_LIMITS,
+  type CallBudget,
+} from "./budget.js";
 import { parseChoices } from "./choices.js";
 import { handleLook } from "./look.js";
 import { runAgentLoop } from "./loop.js";
 import {
   applyChangeTool,
   buildGiveTool,
+  buildSettleTool,
+  HEAR_TOOL,
   HOST_TOOLS,
   MOVE_TOOL,
-  SETTLE_TOOL,
+  SPEAK_TOOL,
   withoutId,
 } from "./schemas.js";
-import { handleSettle } from "./settle.js";
+import { handleSettleWithResult } from "./settle.js";
 
 const HOST_MAX_STEPS = 12;
 
@@ -78,6 +93,7 @@ export interface HostTurnOptions {
   readonly signal: AbortSignal;
   readonly codeMs: number;
   readonly settleMs?: number;
+  readonly actsMs?: number;
   readonly opening?: { readonly startItem: Item; readonly playerLine?: string };
 }
 
@@ -301,6 +317,36 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   runHeldNonEventTriggers(draft, random);
   runConditionTriggers(draft, random);
 
+  const players = activePlayerSet(draft.state, opts.actions);
+  const hasMinds = !opts.opening && hasAnyMind(draft.library, players);
+  const hasExplicitSpeech =
+    !opts.opening && opts.actions.some((a) => a.speech !== undefined);
+  const minds =
+    hasMinds || hasExplicitSpeech
+      ? new TurnMinds({
+          draft,
+          actions: opts.actions,
+          model: opts.model,
+          language: opts.language,
+          signal,
+          actsMs: opts.actsMs ?? DEFAULT_LIMITS.actsMs,
+        })
+      : undefined;
+
+  const preHeld = heldEventTriggers(draft);
+  const preEvents = eligibleEventTriggers(draft);
+  const mustSettleFirst =
+    !opts.opening &&
+    (preHeld.length > 0 ||
+      preEvents.length > 0 ||
+      Boolean(minds?.needsSpeechSettle));
+
+  // When nothing needs settling and all speech recipients are fixed, deliver before step 0.
+  const preDelivered =
+    !mustSettleFirst && hasMinds && minds?.hasFixedDeliveries
+      ? await minds.deliverOnce()
+      : [];
+
   const {
     messages: initialMessages,
     held,
@@ -312,11 +358,18 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     language: opts.language,
     actions: opts.actions,
     opening: opts.opening,
+    spokenLines:
+      hasMinds && minds
+        ? formatSpokenLinesSection(minds.items, draft.library, players)
+        : undefined,
+    mindReplies:
+      preDelivered.length > 0
+        ? formatMindReplies(preDelivered, true)
+        : undefined,
   });
 
-  const mustSettleFirst =
-    !opts.opening && (held.length > 0 || events.length > 0);
   let settleDone = !mustSettleFirst;
+  let settleSucceeded = !mustSettleFirst;
   let settleReminded = false;
   const deniedFollowUps = new Set<string>();
   const activeRuntimes = new Set(
@@ -340,6 +393,10 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     const hasPlaces = items.some((i) => i.type === "place");
     // Recompute from `draft.library` so newly created typed items expose `settle` in the same turn.
     const hasEvents = [...draft.library.triggers.values()].some(isEventTrigger);
+    const showSettle = hasEvents || Boolean(minds?.needsSpeechSettle);
+    const settleTool = showSettle
+      ? buildSettleTool(Boolean(hasMinds && minds && minds.items.length > 0))
+      : undefined;
     const giveTool = buildGiveTool(hasEvents || hasEffectFields(draft.library));
     const runtimeTools = [...activeRuntimes]
       .map((ref) => {
@@ -353,7 +410,8 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       ...HOST_TOOLS,
       ...(hasThings ? [giveTool] : []),
       ...(hasPlaces ? [MOVE_TOOL] : []),
-      ...(hasEvents ? [SETTLE_TOOL] : []),
+      ...(settleTool ? [settleTool] : []),
+      ...(hasMinds ? [SPEAK_TOOL, HEAR_TOOL] : []),
       ...runtimeTools,
     ];
   };
@@ -391,45 +449,78 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
         draft.push({ type: "plan", text: clean.value.text });
         return "Plan updated.";
       case "settle":
-        settleDone = true;
-        return withFollowUp(
-          draft,
-          random,
-          () => handleSettle(clean.value, draft, random, deniedFollowUps),
-          false,
-        );
-      default: {
-        const rt = runtimeRegistry.byToolName.get(call.name);
-        if (!rt) return `Error: unknown tool "${call.name}".`;
         return withFollowUp(
           draft,
           random,
           async () => {
-            const res = await invokeCallRuntime(
-              draft,
-              rt,
-              { kind: "host" },
+            const res = handleSettleWithResult(
               clean.value,
-              env,
+              draft,
+              random,
+              deniedFollowUps,
+              minds && hasMinds
+                ? {
+                    strictFirstSettle: !settleSucceeded,
+                    items: minds.items,
+                    players,
+                    speechAlreadyDelivered: minds.hasDelivered,
+                  }
+                : undefined,
             );
-            return "error" in res
-              ? `Error: ${res.error}.`
-              : JSON.stringify(res.output);
+            if (!res.valid) return res.text;
+            settleDone = true;
+            settleSucceeded = true;
+            const parts = [res.text];
+            if (minds && hasMinds && !minds.hasDelivered) {
+              const reports = await minds.deliverOnce(res.speechAssigned);
+              const replyBlock = formatMindReplies(reports, false);
+              if (replyBlock) parts.push(replyBlock);
+            }
+            return parts.filter(Boolean).join("\n\n");
           },
           false,
         );
-      }
+      case "speak":
+        if (hasMinds && minds) {
+          if (!settleSucceeded)
+            return "Error: call settle first before using speak.";
+          return minds.handleSpeak(clean.value);
+        }
+        break;
+      case "hear":
+        if (hasMinds && minds) {
+          if (!settleSucceeded)
+            return "Error: call settle first before using hear.";
+          return minds.handleHear(clean.value);
+        }
+        break;
     }
+    const rt = runtimeRegistry.byToolName.get(call.name);
+    if (!rt) return `Error: unknown tool "${call.name}".`;
+    return withFollowUp(
+      draft,
+      random,
+      async () => {
+        const res = await invokeCallRuntime(
+          draft,
+          rt,
+          { kind: "host" },
+          clean.value,
+          env,
+        );
+        return "error" in res
+          ? `Error: ${res.error}.`
+          : JSON.stringify(res.output);
+      },
+      false,
+    );
   };
 
   const loopRes = await runAgentLoop({
     model: opts.model,
     initialMessages,
     getTools,
-    getToolChoice: (step) =>
-      !settleDone && (step === 0 || settleReminded)
-        ? { tool: "settle" }
-        : "auto",
+    getToolChoice: () => (!settleDone ? { tool: "settle" } : "auto"),
     onSkippedTool: (tool) => {
       if (tool !== "settle") return undefined;
       if (settleReminded) {
@@ -437,7 +528,11 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
         return undefined;
       }
       settleReminded = true;
-      return "Before writing the story, call settle first to confirm any held events and report any events that happened (pass empty lists if none happened).";
+      return held.length === 0 &&
+        events.length === 0 &&
+        minds?.needsSpeechSettle
+        ? 'Before writing the story, call settle first to list in "speech" which numbered lines under "# Spoken lines" were actually spoken aloud (pass an empty list if none were spoken aloud).'
+        : "Before writing the story, call settle first to confirm any held events and report any events that happened (pass empty lists if none happened).";
     },
     maxSteps: HOST_MAX_STEPS,
     budget,

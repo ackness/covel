@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
+  ACTS_MAX_CALLS_PER_TURN,
   checkWorldPlayability,
   cleanSingleLine,
   extraPackageRejection,
@@ -55,6 +56,7 @@ import {
   type StoryGive,
   type StoryMove,
   type StoryReveal,
+  type StorySaid,
   type StoryTrigger,
 } from "./log-records.js";
 import {
@@ -258,6 +260,17 @@ export async function runPlay(
       agreedFlagSet,
     };
     if (initial.stories.length === 0) {
+      const worldActsCount = [...game.library.items.values()].filter(
+        (i) =>
+          i.type === "character" && i.package === worldId && Boolean(i.acts),
+      ).length;
+      if (worldActsCount > 0) {
+        io.write(
+          uiLang === "zh"
+            ? `这个世界里有 ${worldActsCount} 个人物由独立的 agent 扮演，每回合最多多调用 ${ACTS_MAX_CALLS_PER_TURN} 次模型，另外可能多一次结算。`
+            : `This world has ${worldActsCount} ${worldActsCount === 1 ? "character" : "characters"} played by independent agents (up to ${ACTS_MAX_CALLS_PER_TURN} extra model calls per turn, plus possibly one extra settle call).`,
+        );
+      }
       await showTurn(await game.start(), game, store, gameId, ui, io);
     } else {
       io.write(`Resumed at turn ${initial.turn}.`);
@@ -775,6 +788,13 @@ async function showTurn(
   ui: PlayUI,
   io: PlayIO,
 ): Promise<void> {
+  const preEntries = (await store.read(gameId)).entries;
+  const preState = foldLog(preEntries);
+  const preFull = libraryInPlay(game.library, preState);
+  const preRec = recordsByStory(preEntries).get(res.turn);
+  if (preRec?.said.length) {
+    showCharacterReplies(preRec.said, preFull, ui.consent.lang, io);
+  }
   showStoryAndChoices(res.story, res.choices, io);
   const settled = await res.settled;
   const { entries } = await store.read(gameId);
@@ -787,6 +807,22 @@ async function showTurn(
   showNewNotices(game, ui, io);
   showNewWithout(entries, ui, io);
   if (!settled.ok) io.error(`Warning: turn ${res.turn} settled with errors.`);
+}
+
+function showCharacterReplies(
+  said: readonly StorySaid[],
+  full: Library,
+  lang: PlainLanguage,
+  io: PlayIO,
+): void {
+  let shown = false;
+  for (const s of said) {
+    const ch = full.items.get(s.character);
+    if (!ch || ch.secret) continue;
+    io.write(lang === "zh" ? `${ch.name}：${s.text}` : `${ch.name}: ${s.text}`);
+    shown = true;
+  }
+  if (shown) io.write("");
 }
 
 function showNewWithout(
@@ -1399,12 +1435,21 @@ async function showLog(
   const full = libraryInPlay(library, state);
   for (const rec of recordsByStory(entries).values()) {
     const action = rec.actions
-      .map((a) => a.text)
+      .map((a) => {
+        const spoken = a.speech?.map((s) => `"${s.words}"`).join(" ") ?? "";
+        const text = a.text.trim();
+        return text && spoken ? `${text} ${spoken}` : text || spoken;
+      })
       .filter(Boolean)
       .join(" / ");
     io.write(
       action ? `Turn ${rec.turn}: ${action}` : `Turn ${rec.turn}: (opening)`,
     );
+    for (const s of rec.said) {
+      const ch = full.items.get(s.character);
+      if (!ch || ch.secret) continue;
+      io.write(`  ${ch.name}: ${s.text}`);
+    }
     if (rec.summary) {
       io.write(`  summary: ${rec.summary}`);
     } else if (rec.story) {
