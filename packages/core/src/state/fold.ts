@@ -1,5 +1,6 @@
 /** Single log reducer (`apply`), `foldLog`, and small value/path helpers. */
 import {
+  MINE,
   NONE,
   PLAYER,
   type Actor,
@@ -145,6 +146,12 @@ export interface GameState {
   readonly packages?: PackagesSnapshot;
   /** `packages` snapshot in effect right before each turn's story event. */
   readonly storyPackages: ReadonlyMap<number, PackagesSnapshot>;
+  /** Highest `Addition.n` ever committed in this timeline (resets on undo). */
+  readonly maxMineN: number;
+  /** Every item/trigger ID ever used by `MINE` in this timeline (including removed additions; resets on undo). */
+  readonly usedMineIds: ReadonlySet<string>;
+  /** Active `MINE` additions committed since the last story, shown to the host on the next turn only. */
+  readonly pendingMineAdditions: readonly Addition[];
   readonly summaries: ReadonlyMap<number, string>;
   readonly unkeptTurns: readonly number[];
   /** Unkept turns whose `settled` skipped rules because rule-bearing packages were missing. */
@@ -183,6 +190,9 @@ export const EMPTY_STATE: GameState = {
   notices: [],
   stories: [],
   storyPackages: new Map(),
+  maxMineN: 0,
+  usedMineIds: new Set(),
+  pendingMineAdditions: [],
   summaries: new Map(),
   unkeptTurns: [],
   summaryOnlyTurns: new Map(),
@@ -698,8 +708,77 @@ export function apply(
         // First-seen wins: initial stock and starting place stay fixed for the game.
         if (!brought.has(item.ref)) brought.set(item.ref, item);
       }
+      let maxMineN = state.maxMineN;
+      let usedMineIds = state.usedMineIds;
+      const addUsedId = (id: string) => {
+        if (usedMineIds.has(id)) return;
+        if (usedMineIds === state.usedMineIds) {
+          usedMineIds = new Set(state.usedMineIds);
+        }
+        (usedMineIds as Set<string>).add(id);
+      };
+      for (const item of event.brought) {
+        if (item.package === MINE) addUsedId(item.id);
+      }
+      for (const addition of event.mine) {
+        if (addition.n > maxMineN) maxMineN = addition.n;
+        for (const rawItem of addition.items) {
+          if (typeof rawItem.id === "string" && rawItem.id.trim()) {
+            addUsedId(rawItem.id.trim());
+          }
+        }
+        for (const rule of addition.lock.rules) {
+          for (const rawItem of rule.items ?? []) {
+            if (typeof rawItem.id === "string" && rawItem.id.trim()) {
+              addUsedId(rawItem.id.trim());
+            }
+          }
+        }
+      }
+      const prevMine = state.packages?.mine ?? [];
+      const prevNs = new Set(prevMine.map((a) => a.n));
+      const curNs = new Set(event.mine.map((a) => a.n));
+      const removedMine = prevMine.filter((a) => !curNs.has(a.n));
+      let nextTriggers: Map<string, TriggerStatus> | undefined;
+      if (removedMine.length > 0) {
+        // Clear `mine`'s per-package trigger record for removed replacements so a
+        // later replacement on the same target cannot inherit a stale `held` record,
+        // while leaving `firedEver`, shared records, and other packages untouched.
+        const targetsOf = (list: readonly Addition[]) =>
+          new Set(
+            list.flatMap((add) =>
+              add.lock.rules.flatMap((r) =>
+                (r.items ?? []).flatMap((it) =>
+                  typeof it.replaces === "string" && it.replaces.trim()
+                    ? [it.replaces.trim()]
+                    : [],
+                ),
+              ),
+            ),
+          );
+        const stillReplaced = targetsOf(event.mine);
+        for (const targetRef of targetsOf(removedMine)) {
+          if (stillReplaced.has(targetRef)) continue;
+          const status = state.triggers.get(targetRef);
+          if (!status?.byPackage?.has(MINE)) continue;
+          const nextByPkg = new Map(status.byPackage);
+          nextByPkg.delete(MINE);
+          nextTriggers ??= new Map(state.triggers);
+          const { byPackage: _old, ...rest } = status;
+          nextTriggers.set(
+            targetRef,
+            nextByPkg.size > 0 ? { ...rest, byPackage: nextByPkg } : rest,
+          );
+        }
+      }
+      const newlyAdded = event.mine.filter((a) => !prevNs.has(a.n));
+      const pendingMineAdditions = [
+        ...state.pendingMineAdditions.filter((a) => curNs.has(a.n)),
+        ...newlyAdded,
+      ];
       return {
         ...base,
+        triggers: nextTriggers ?? state.triggers,
         packages: {
           use: event.use,
           agreed: event.agreed,
@@ -707,6 +786,9 @@ export function apply(
           brought,
           mine: event.mine,
         },
+        maxMineN,
+        usedMineIds,
+        pendingMineAdditions,
       };
     }
     case "story":
@@ -715,6 +797,10 @@ export function apply(
         pendingForHost: state.pendingForNextTurn,
         pendingForNextTurn: [],
         pendingFirstForPlayer: new Set(),
+        // Only clear newly-added prompts once `mine` was actually active in this story.
+        pendingMineAdditions: state.packages?.use.some((p) => p.id === MINE)
+          ? []
+          : state.pendingMineAdditions,
         players: union(
           state.players,
           event.actions.flatMap((a) => a.character ?? []),

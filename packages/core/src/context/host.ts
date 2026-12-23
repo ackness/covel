@@ -1,6 +1,7 @@
 /** Builds host messages for prompt caching (fair-share static system + history + turn user). */
 import { hostRules } from "../agents/prompts.js";
 import { isRunnableRuntime } from "../agents/runtimes.js";
+import { normalizeSentence } from "../items/index.js";
 import { createSearch } from "../search.js";
 import {
   openingStock,
@@ -17,7 +18,9 @@ import {
   prevStepSentenceInTurn,
 } from "../triggers/index.js";
 import {
+  MINE,
   PLAYER,
+  type Addition,
   type CharacterItem,
   type Item,
   type Library,
@@ -157,6 +160,69 @@ export function buildHostSystemMessage(
     Math.max(0, SYSTEM_BUDGET - rules.length - 2),
   );
   return `${rules}\n\n${fitted.join("\n\n")}`;
+}
+
+function buildNewlyAddedBlock(
+  additions: readonly Addition[],
+  library: Library,
+  language: string,
+): string | undefined {
+  if (additions.length === 0) return undefined;
+  if (!library.packages.some((p) => p.id === MINE)) return undefined;
+  const lines: string[] = [];
+  for (const add of additions) {
+    for (const raw of add.items) {
+      if (raw.type === "rule") {
+        const norm =
+          typeof raw.text === "string" ? normalizeSentence(raw.text) : "";
+        const lockRule = norm
+          ? add.lock.rules.find((r) => normalizeSentence(r.sentence) === norm)
+          : undefined;
+        // The whole sentence is only true while every part of it is in effect.
+        const triggers =
+          lockRule?.items?.filter((it) => it.type === "trigger") ?? [];
+        const inEffect = triggers.every((it) => {
+          const ref =
+            typeof it.replaces === "string"
+              ? it.replaces.trim()
+              : `${MINE}#${String(it.id).trim()}`;
+          return library.triggers.get(ref)?.package === MINE;
+        });
+        if (triggers.length === 0 || !inEffect) continue;
+        const sentence = oneLine(raw.text as string, 240);
+        if (sentence)
+          lines.push(`- [rule]${secretTag(raw.secret === true)} ${sentence}`);
+        continue;
+      }
+      const id = typeof raw.id === "string" ? raw.id.trim() : "";
+      const ref = id ? `${MINE}#${id}` : "";
+      const item = ref ? library.items.get(ref) : undefined;
+      if (!item) continue;
+      const atPart =
+        item.type === "character" && item.at
+          ? ` (at ${oneLine(library.items.get(item.at)?.name ?? item.at)})`
+          : "";
+      const desc = item.text.trim() ? ` — ${oneLine(item.text, 240)}` : "";
+      lines.push(
+        `- ${item.ref} [${typeOf(item)}]: ${oneLine(item.name)}${atPart}${item.type === "thing" && item.byOwner ? " [locked]" : ""}${secretTag(item.secret)}${desc}`,
+      );
+    }
+  }
+  if (lines.length === 0) return undefined;
+  const trimmedLang = language.trim().toLowerCase();
+  const zh =
+    trimmedLang.startsWith("zh") ||
+    (!trimmedLang && /\p{Script=Han}/u.test(lines.join("")));
+  return section(
+    zh ? "# 这一局刚加了" : "# Newly added in this game",
+    [
+      zh
+        ? "这一局刚加了：请在接下来的故事里自然带出来。"
+        : "Newly added in this game; weave these naturally into the story:",
+      ...lines,
+    ],
+    2_000,
+  );
 }
 
 function formatActions(actions: readonly PlayerAction[], lib: Library): string {
@@ -385,6 +451,11 @@ export function buildHostMessages(opts: {
     section("# Where everyone is", locationLines, PLACES_BUDGET),
     section("# Who has what", holdingLines, THINGS_BUDGET),
     section("# Created during play", createdLines, 1_500),
+    buildNewlyAddedBlock(
+      draft.state.pendingMineAdditions,
+      draft.library,
+      language,
+    ),
     pending.mustHappen.length > 0
       ? `# Must happen\n${pending.mustHappen.join("\n")}`
       : undefined,

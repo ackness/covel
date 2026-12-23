@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -10,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { StaleGameError, type LogEntry } from "@covel/core";
+import { StaleGameError, type LogEntry, type Model } from "@covel/core";
 import {
   scriptedDecisionModel,
   scriptedModel,
@@ -2261,6 +2262,7 @@ items:
     // Nobody to ask: the clashing ones wait, everything else is enabled.
     const quiet = await play(withDirs, [], ["b", "c", "e", "g"]);
     expect(quiet.err).toContain("非交互模式无法选择");
+    expect(quiet.err).toContain("为了避免");
     expect(quiet.err).toContain('"c" was not enabled');
     expect(quiet.err).not.toContain('"g" was not enabled');
     expect(quiet.out).toMatch(/名声\D*1\b/);
@@ -2272,6 +2274,10 @@ items:
     }
     const quietLater = await play(withDirs, [], ["d", "g"], "quiet.json");
     expect(quietLater.err).toContain("非交互模式无法选择");
+    expect(quietLater.err).toContain("为了避免");
+    expect(quietLater.err).toContain("包b");
+    expect(quietLater.err).toContain("包c");
+    expect(quietLater.err).toContain("暂不启用「包d」（d）");
     expect(quietLater.err).toContain('"d" was not enabled');
     expect(quietLater.err).not.toContain('"g" was not enabled');
     // Asked in the order d, e, g, then which of b and c to use.
@@ -3011,5 +3017,412 @@ items:
     const fileChk = await runCli(["check", worldDir, extFileDir]);
     expect(fileChk.exitCode).toBe(1);
     expect(`${fileChk.stdout}\n${fileChk.stderr}`).toContain("幕后凶手.md:5");
+  });
+
+  it("supports /add, /added, /remove, /export, cannot refusals, and --say with/without --agree mine", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "kiln");
+    mkdirSync(worldDir, { recursive: true });
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: kiln",
+        "name: 窑镇",
+        "language: zh-CN",
+        "start: yard",
+        "items:",
+        "  - { type: place, id: yard, name: 窑场 }",
+        "  - { type: character, id: han, name: 韩师傅, at: yard }",
+        "  - { type: thing, id: coin, name: 铜板, stock: { player: 3 }, by: owner }",
+      ].join("\n"),
+    );
+
+    let seq = 0;
+    const makeModel = (): Model => async (req) => {
+      const names = (req.tools ?? []).map((t) => t.name);
+      if (names.includes("draft")) {
+        const text = req.messages
+          .map((m) => ("text" in m ? m.text : ""))
+          .join("\n");
+        if (text.includes("限重")) {
+          return {
+            text: "",
+            toolCalls: [
+              {
+                id: `d-${++seq}`,
+                name: "draft",
+                input: { cannot: "背包限重需要代码，局内添加不支持写代码。" },
+              },
+            ],
+          };
+        }
+        return {
+          text: "",
+          toolCalls: [
+            {
+              id: `d-${++seq}`,
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    item: {
+                      type: "place",
+                      id: "cellar",
+                      name: "地窖",
+                      text: "阴凉的地窖。",
+                    },
+                  },
+                  {
+                    item: {
+                      type: "character",
+                      id: "ge",
+                      name: "老葛",
+                      at: "cellar",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        };
+      }
+      if (names.includes("record")) {
+        return {
+          text: "",
+          toolCalls: [
+            { id: `r-${++seq}`, name: "record", input: { summary: "记下了" } },
+          ],
+        };
+      }
+      return { text: "窑场安静。", toolCalls: [] };
+    };
+
+    // Non-interactive without --agree mine: refuses to add and hints --agree mine
+    const quietBuf = makeBufferIO();
+    const quietRes = await runPlay({
+      dir: worldDir,
+      say: ["/add 加个地窖和老葛", "/added"],
+      models: { host: makeModel(), keeper: makeModel(), judge: silentJudge },
+      io: quietBuf.io,
+    });
+    expect(quietRes.exitCode).toBe(0);
+    expect(quietBuf.out.join("\n")).toContain("--agree mine");
+    expect(quietBuf.out.join("\n")).toContain("还没有自己加过内容");
+
+    // Non-interactive with --agree mine: adds cleanly, handles cannot, exports 3 files, refuses overwrite
+    const exportDir = path.join(tmp, "kiln-extra");
+    const badDir = path.join(tmp, "mine");
+    const okBuf = makeBufferIO();
+    const okRes = await runPlay({
+      dir: worldDir,
+      agree: ["mine"],
+      say: [
+        "/add 加个背包限重",
+        "/add 加个地窖和老葛",
+        "/added",
+        `/export ${badDir}`,
+        `/export ${exportDir}`,
+        `/export ${exportDir}`,
+        "/remove 1",
+        "/added",
+      ],
+      models: { host: makeModel(), keeper: makeModel(), judge: silentJudge },
+      io: okBuf.io,
+    });
+    expect(okRes.exitCode).toBe(0);
+    expect(okBuf.err.join("\n")).toBe("");
+    const outText = okBuf.out.join("\n");
+    expect(outText).toContain("需要代码");
+    expect(outText).toContain("1. 地窖、老葛");
+    expect(outText).toContain("保留名");
+    expect(outText).toContain("目录已存在");
+    expect(existsSync(badDir)).toBe(false);
+    expect(
+      readFileSync(path.join(exportDir, "package.yaml"), "utf8"),
+    ).toContain("id: kiln-extra");
+    expect(readFileSync(path.join(exportDir, "items.yaml"), "utf8")).toContain(
+      "地窖",
+    );
+    expect(
+      readFileSync(path.join(exportDir, "covel.lock.yaml"), "utf8"),
+    ).toContain("rules:");
+  });
+
+  it("submits actual chosen packages before asking replacement conflicts in /add (audit-8 item 6)", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "bay");
+    const extraDir = path.join(tmp, "extra");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(extraDir, { recursive: true });
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      JSON.stringify({
+        kind: "world",
+        id: "bay",
+        name: "港口",
+        language: "zh-CN",
+        start: "yard",
+        items: [
+          { type: "place", id: "yard", name: "庭院" },
+          {
+            type: "thing",
+            id: "coin",
+            name: "金币",
+            stock: { player: 10 },
+            by: "owner",
+          },
+          {
+            type: "trigger",
+            id: "pay",
+            name: "还灯",
+            event: "还灯",
+            do: [
+              { give: { thing: "coin", from: "none", to: "player", count: 1 } },
+            ],
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      path.join(extraDir, "package.yaml"),
+      JSON.stringify({
+        kind: "plugin",
+        id: "extra",
+        name: "包甲",
+        needs: ["bay"],
+        items: [
+          {
+            type: "trigger",
+            id: "ex-pay",
+            name: "二枚",
+            replaces: "bay#pay",
+            do: [
+              {
+                give: {
+                  thing: "bay#coin",
+                  from: "none",
+                  to: "player",
+                  count: 2,
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const makeModel = (): Model => {
+      let seq = 0;
+      return async (req) => {
+        const names = (req.tools ?? []).map((t) => t.name);
+        if (names.includes("draft")) {
+          return {
+            text: "",
+            toolCalls: [
+              {
+                id: `d-${++seq}`,
+                name: "draft",
+                input: {
+                  items: [
+                    { item: { type: "rule", id: "r", text: "还灯给 3 枚。" } },
+                  ],
+                  done: true,
+                },
+              },
+            ],
+          };
+        }
+        if (names.includes("translate")) {
+          return {
+            text: "",
+            toolCalls: [
+              {
+                id: `t-${++seq}`,
+                name: "translate",
+                input: {
+                  results: [
+                    {
+                      rule: 1,
+                      items: [
+                        {
+                          type: "trigger",
+                          id: "three",
+                          name: "三枚",
+                          replaces: "bay#pay",
+                          do: [
+                            {
+                              give: {
+                                thing: "bay#coin",
+                                from: "none",
+                                to: "player",
+                                count: 3,
+                              },
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        }
+        if (names.includes("record")) {
+          return {
+            text: "",
+            toolCalls: [
+              { id: `r-${++seq}`, name: "record", input: { summary: "OK" } },
+            ],
+          };
+        }
+        return { text: "故事。", toolCalls: [] };
+      };
+    };
+
+    // 6a: Interactive decline of `extra` -> /add commits `mine` directly with NO conflict menu
+    const declinedLines = ["n", "/add 还灯给 3 枚", "y", "/added", "/quit"];
+    const declinedOut: string[] = [];
+    const declinedErr: string[] = [];
+    const declinedSave = path.join(tmp, "declined.log");
+    const rDeclined = await runPlay({
+      dir: worldDir,
+      withDirs: [extraDir],
+      savePath: declinedSave,
+      models: {
+        host: makeModel(),
+        keeper: makeModel(),
+        judge: silentJudge,
+      },
+      io: {
+        interactive: true,
+        write: (s) => declinedOut.push(s),
+        error: (s) => declinedErr.push(s),
+        readLine: async (q) => {
+          declinedOut.push(q);
+          return declinedLines.shift() ?? null;
+        },
+      },
+    });
+    expect(rDeclined.exitCode).toBe(0);
+    expect(declinedErr).toEqual([]);
+    expect(declinedOut.join("\n")).not.toContain("请选择要使用哪一个");
+    expect(declinedOut.join("\n")).toContain("已添加（#1）");
+
+    // 6b: Non-interactive `--agree mine` with declined `extra` succeeds cleanly
+    const sayBuf = makeBufferIO();
+    const rSay = await runPlay({
+      dir: worldDir,
+      withDirs: [extraDir],
+      agree: ["mine"],
+      say: ["/add 还灯给 3 枚", "/added"],
+      models: { host: makeModel(), keeper: makeModel(), judge: silentJudge },
+      io: sayBuf.io,
+    });
+    expect(rSay.exitCode).toBe(0);
+    expect(sayBuf.err).toEqual([]);
+    expect(sayBuf.out.join("\n")).toContain("已添加（#1）");
+
+    // 6c: When `extra` IS enabled, interactive /add DOES ask conflict menu and respects choice 1 (`extra`)
+    const bothLines = ["y", "/add 还灯给 3 枚", "y", "1", "/quit"];
+    const bothOut: string[] = [];
+    const bothSave = path.join(tmp, "both.log");
+    const rBoth = await runPlay({
+      dir: worldDir,
+      withDirs: [extraDir],
+      savePath: bothSave,
+      models: { host: makeModel(), keeper: makeModel(), judge: silentJudge },
+      io: {
+        interactive: true,
+        write: (s) => bothOut.push(s),
+        error: (s) => bothOut.push(s),
+        readLine: async (q) => {
+          bothOut.push(q);
+          return bothLines.shift() ?? null;
+        },
+      },
+    });
+    expect(rBoth.exitCode).toBe(0);
+    expect(bothOut.join("\n")).toContain("请选择要使用哪一个");
+    const savedRepl = readFileSync(bothSave, "utf8")
+      .trim()
+      .split("\n")
+      .flatMap((l) => JSON.parse(l).append)
+      .filter((x: { event: { type: string } }) => x.event.type === "packages")
+      .map(
+        (x: { event: { replacing: Record<string, string> } }) =>
+          x.event.replacing,
+      )
+      .at(-1);
+    expect(savedRepl).toEqual({ "bay#pay": "extra" });
+  });
+
+  it("enforces MAX_PACKAGE_FILE_BYTES (1 MB) per file on /export without creating target dir (audit-8 item 15)", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "bay");
+    mkdirSync(worldDir, { recursive: true });
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      JSON.stringify({
+        kind: "world",
+        id: "bay",
+        name: "港口",
+        language: "zh-CN",
+        start: "yard",
+        items: [{ type: "place", id: "yard", name: "庭院" }],
+      }),
+    );
+    let seq = 0;
+    const model: Model = async (req) => {
+      const names = (req.tools ?? []).map((t) => t.name);
+      if (names.includes("draft")) {
+        return {
+          text: "",
+          toolCalls: [
+            {
+              id: `d-${++seq}`,
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    item: {
+                      type: "note",
+                      id: "huge",
+                      name: "长记",
+                      text: "桃".repeat(350_000),
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        };
+      }
+      if (names.includes("record")) {
+        return {
+          text: "",
+          toolCalls: [
+            { id: `r-${++seq}`, name: "record", input: { summary: "OK" } },
+          ],
+        };
+      }
+      return { text: "故事。", toolCalls: [] };
+    };
+    const largeDir = path.join(tmp, "too-large");
+    const largeBuf = makeBufferIO();
+    const rLarge = await runPlay({
+      dir: worldDir,
+      agree: ["mine"],
+      say: ["/add 长记录", `/export ${largeDir}`],
+      models: { host: model, keeper: model, judge: silentJudge },
+      io: largeBuf.io,
+    });
+    expect(rLarge.exitCode).toBe(0);
+    expect(existsSync(largeDir)).toBe(false);
+    expect(largeBuf.err.join("\n")).toContain("items.yaml");
+    expect(largeBuf.err.join("\n")).toContain("1048576");
   });
 });

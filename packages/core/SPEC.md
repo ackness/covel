@@ -569,6 +569,45 @@ never recorded alone. In `covel play`, broken extra `--with` packages are
 disabled with a warning naming their directory and reason while the world plays
 on.
 
+### Adding during play
+
+In `covel play`, a player can add to the current game with one sentence. World
+and plugin files are never touched.
+
+- `/add <sentence>` has the host model write the new items and translate any
+  rules, tries them in the current game, then lists in plain language what will
+  be added and changed: conditions, how often, actions, custom fields the host
+  sees, and `always`. Nothing is saved until the player says yes (`y`, or
+  `--agree mine` with `--say`); that one yes covers everything on the list. If
+  something cannot work in this game, it says so instead of asking.
+- It can add items, rules, and rows for the tables of active plugins. It cannot
+  change existing items, reuse an ID this game has used (removed ones too), or
+  write `code/`, `type`, `view`, or `each`. Changing something means removing
+  that addition and asking again.
+- The writing model only sees what the player can see: public items (quests up
+  to the current step), public states and earlier additions; never secrets or
+  what the host improvised. Referring to a secret item fails exactly like an
+  unknown one. A new name that happens to match a secret is accepted as is.
+- Additions apply from the next story, whose host is told once what was added. A
+  rule is mentioned only if all of it works. `/undo` takes additions back too.
+- `/added` lists additions with their numbers. `/remove <n>` takes one out,
+  unless another addition refers to something in it, which is then named.
+  People, places and things already in play stay, as after an uninstall. A rule
+  it replaced goes back to the world's own.
+- `/export <dir>` writes the additions as an ordinary extension: `package.yaml`,
+  `items.yaml` and `covel.lock.yaml`, named after the directory. The player's
+  sentences and the numbers are left out. It refuses an existing directory, a
+  package ID this game has seen, a file over 1 MB, and anything that would work
+  differently in a fresh game.
+
+The additions form one package with the reserved ID `mine`. In code,
+`proposeAddition` returns the list and `agreeAddition` accepts only the last one
+that game instance showed. An altered or older proposal, or one from before a
+reopen, is `invalid`: ask again. If the game moved on meanwhile (a turn, an
+undo), the answer is `stale` with a new list. If another extension replaces the
+same rule, the answer is `conflict` with the choices; pass the same proposal
+again with `replacing`.
+
 ## Runtimes
 
 A plugin adds behavior with `type: runtime` items. Each runtime is written in

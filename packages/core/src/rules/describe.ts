@@ -11,6 +11,7 @@ import {
 } from "../items/index.js";
 import { parseRef } from "../refs.js";
 import {
+  MINE,
   NONE,
   PLAYER,
   type Comparison,
@@ -45,6 +46,8 @@ export interface SecretMatcher {
 export interface PlayerNameIndex {
   readonly language: PlainLanguage;
   readonly secretMatcher: SecretMatcher;
+  /** Matches only `MINE`'s own secret items so coincidental world-secret names on `MINE` stay unredacted. */
+  readonly mineSecretMatcher: SecretMatcher;
   readonly byName: ReadonlyMap<string, readonly Item[]>;
   readonly displayNameByRef: ReadonlyMap<string, string>;
   readonly pkgLabelById: ReadonlyMap<string, string>;
@@ -157,6 +160,12 @@ export function createSecretMatcher(items: Iterable<Item>): SecretMatcher {
   return { matches, safe };
 }
 
+const NO_SECRET_MATCHER: SecretMatcher = {
+  matches: () => false,
+  safe: (text, lang, forceRedact = false) =>
+    forceRedact ? secretLabel(lang) : flatText(text),
+};
+
 /** Shared O(1) name-collision & package-label index builder (no cross-call cache). */
 function buildNameIndex(
   items: Iterable<Item>,
@@ -165,14 +174,33 @@ function buildNameIndex(
   redactSecrets: boolean,
   isHidden: (item: Item) => boolean,
   matcher: SecretMatcher,
+  ownPkgId?: string,
 ): PlayerNameIndex {
+  const itemList = [...items];
+  const mineSecretMatcher = createSecretMatcher(
+    itemList.filter((i) => i.secret && i.package === MINE),
+  );
   const byName = new Map<string, Item[]>();
   const displayNameByRef = new Map<string, string>();
-  const display = (raw: string) =>
-    redactSecrets ? matcher.safe(raw, language) : flatText(raw);
-  for (const item of items) {
+  const displayPkg = (id: string, raw: string) =>
+    redactSecrets
+      ? id !== MINE
+        ? matcher.safe(raw, language)
+        : flatText(raw)
+      : id === ownPkgId
+        ? flatText(raw)
+        : matcher.safe(raw, language);
+  for (const item of itemList) {
     if (isHidden(item)) continue;
-    const name = display(item.name);
+    // `mine` authors cannot see foreign secrets, so matching names on `mine` are coincidence and stay unredacted.
+    const name = redactSecrets
+      ? (item.package === MINE ? mineSecretMatcher : matcher).safe(
+          item.name,
+          language,
+        )
+      : item.package === ownPkgId
+        ? flatText(item.name)
+        : matcher.safe(item.name, language);
     displayNameByRef.set(item.ref, name);
     const list = byName.get(name);
     if (list) list.push(item);
@@ -180,11 +208,13 @@ function buildNameIndex(
   }
   const pkgLabelById = new Map<string, string>();
   for (const p of packages) {
-    if (!pkgLabelById.has(p.id)) pkgLabelById.set(p.id, display(p.name));
+    if (!pkgLabelById.has(p.id))
+      pkgLabelById.set(p.id, displayPkg(p.id, p.name));
   }
   return {
     language,
     secretMatcher: matcher,
+    mineSecretMatcher,
     byName,
     displayNameByRef,
     pkgLabelById,
@@ -477,11 +507,7 @@ export function describeEffect(
       )
     : { triggerPackages: [], hasButton: false, buttonPanels: [] };
   const buttonPanels = [
-    ...new Set(
-      entrypoints.buttonPanels.map((n) =>
-        plain.redactSecrets === true ? lookup.safeText(n) : flatText(n),
-      ),
-    ),
+    ...new Set(entrypoints.buttonPanels.map((n) => lookup.safeForeignText(n))),
   ];
   // The table's own plugin running its effects goes without saying; name everyone
   // once another plugin does, so a player sees why this change came up.
@@ -718,6 +744,8 @@ interface NameLookup {
   readonly isHiddenRef: (rawRef: string) => boolean;
   readonly mentionsSecret: (text: string) => boolean;
   readonly safeText: (text: string, forceRedact?: boolean) => string;
+  readonly safeForeignText: (text: string, forceRedact?: boolean) => string;
+  readonly mentionsForeignSecret: (text: string) => boolean;
   readonly labelItem: (item: Item) => string;
   readonly labelRef: (rawRef: string) => string;
   readonly labelHolder: (rawRef: string) => string;
@@ -743,15 +771,25 @@ export function labelPlayerItem(
   index: PlayerNameIndex,
   extraLocalItems: readonly Item[] = [],
 ): string {
-  const { language, secretMatcher, byName, displayNameByRef, pkgLabelById } =
-    index;
+  const {
+    language,
+    secretMatcher,
+    mineSecretMatcher,
+    byName,
+    displayNameByRef,
+    pkgLabelById,
+  } = index;
   if (item.secret) return secretLabel(language);
   const zh = language === "zh";
   const safe = (text: string) => secretMatcher.safe(text, language);
-  const name = displayNameByRef.get(item.ref) ?? safe(item.name);
+  const safeOf = (it: Item) =>
+    it.package === MINE
+      ? mineSecretMatcher.safe(it.name, language)
+      : safe(it.name);
+  const name = displayNameByRef.get(item.ref) ?? safeOf(item);
   const group = [
     ...(byName.get(name) ?? []),
-    ...extraLocalItems.filter((o) => !o.secret && safe(o.name) === name),
+    ...extraLocalItems.filter((o) => !o.secret && safeOf(o) === name),
   ];
   if (group.every((o) => o.ref === item.ref)) return name;
   const labelPkg = (pkgId: string) => pkgLabelById.get(pkgId) ?? safe(pkgId);
@@ -848,14 +886,24 @@ function buildLookup(
       ctx.redactSecrets === true,
       (item) => isHiddenItem(item, ctx),
       matcher,
+      ctx.packageId,
     );
   }
   const {
-    secretMatcher: matcher,
+    secretMatcher: allMatcher,
+    mineSecretMatcher,
     byName,
     displayNameByRef,
     pkgLabelById,
   } = index;
+  // For `mine`, authored strings are redacted only against `mine`'s own secrets
+  // (when redacting) so coincidental matches with world secrets stay verbatim.
+  const ownMatcher =
+    ctx.packageId === MINE
+      ? ctx.redactSecrets === true
+        ? mineSecretMatcher
+        : NO_SECRET_MATCHER
+      : allMatcher;
 
   const isHiddenRef = (rawRef: string): boolean => {
     const item = resolveItem(rawRef);
@@ -865,13 +913,17 @@ function buildLookup(
   // Single choke point for all string values written into plain language:
   // hides all secrets when `redactSecrets` is true, and always hides foreign secrets.
   const safe = (text: string, forceRedact = false): string =>
-    matcher.safe(text, ctx.language, forceRedact);
+    ownMatcher.safe(text, ctx.language, forceRedact);
+  const safeForeign = (text: string, forceRedact = false): string =>
+    allMatcher.safe(text, ctx.language, forceRedact);
 
   const labelPackage = (pkgId: string): string => {
     const cached = pkgLabelById.get(pkgId);
     if (cached !== undefined) return cached;
     const raw = ctx.package?.info?.id === pkgId ? ctx.package.info.name : pkgId;
-    return ctx.redactSecrets === true ? safe(raw) : flatText(raw);
+    return ctx.redactSecrets === true && pkgId !== MINE
+      ? safeForeign(raw)
+      : flatText(raw);
   };
 
   const labelItem = (item: Item): string => {
@@ -892,7 +944,7 @@ function buildLookup(
 
   const labelRef = (rawRef: string): string => {
     const item = resolveItem(rawRef);
-    return item ? labelItem(item) : safe(rawRef);
+    return item ? labelItem(item) : safeForeign(rawRef);
   };
 
   const labelHolder = (rawRef: string): string => {
@@ -904,8 +956,10 @@ function buildLookup(
   return {
     resolveItem,
     isHiddenRef,
-    mentionsSecret: matcher.matches,
+    mentionsSecret: ownMatcher.matches,
     safeText: safe,
+    safeForeignText: safeForeign,
+    mentionsForeignSecret: allMatcher.matches,
     labelItem,
     labelRef,
     labelHolder,
@@ -993,8 +1047,8 @@ function formatTrigger(
           : undefined;
       })();
     const targetName = orig
-      ? lookup.safeText(orig.name, isHiddenItem(orig, ctx))
-      : lookup.safeText(targetRef);
+      ? lookup.safeForeignText(orig.name, isHiddenItem(orig, ctx))
+      : lookup.safeForeignText(targetRef);
     const pkgLabel = targetPkg ? lookup.labelPackage(targetPkg) : undefined;
     const head = pkgLabel
       ? zh
@@ -1004,6 +1058,19 @@ function formatTrigger(
         ? `替换规则「${targetName}」：`
         : `Replaces rule "${targetName}":`;
 
+    const inheritedWhen = Boolean(
+      orig &&
+      ((trigger.when === undefined && orig.when !== undefined) ||
+        (trigger.whenPackage !== undefined &&
+          trigger.whenPackage !== trigger.package)),
+    );
+    const inheritedEvent = Boolean(
+      orig &&
+      trigger.forbid === undefined &&
+      ((trigger.event === undefined && orig.event !== undefined) ||
+        (trigger.eventPackage !== undefined &&
+          trigger.eventPackage !== trigger.package)),
+    );
     const effectiveNow: TriggerItem = orig
       ? {
           ...trigger,
@@ -1027,12 +1094,28 @@ function formatTrigger(
         ...formatTriggerBody(effectiveNow, lookup, ctx).map((l) => `  ${l}`),
       ];
     }
+    // When `mine` replaces a world rule, `Before:` and any inherited world
+    // `when`/`event` still redact world secrets while `mine`'s own `After:` does not.
+    const origLookup: NameLookup =
+      ctx.packageId === MINE
+        ? {
+            ...lookup,
+            safeText: lookup.safeForeignText,
+            mentionsSecret: lookup.mentionsForeignSecret,
+          }
+        : lookup;
     const origSentence = ctx.originalSentences?.get(targetRef);
     const origLines =
-      origSentence !== undefined && !lookup.mentionsSecret(origSentence)
+      origSentence !== undefined && !lookup.mentionsForeignSecret(origSentence)
         ? [origSentence]
-        : formatTriggerBody(orig, lookup, ctx);
-    const nowLines = formatTriggerBody(effectiveNow, lookup, ctx);
+        : formatTriggerBody(orig, origLookup, ctx);
+    const nowLines = formatTriggerBody(
+      effectiveNow,
+      lookup,
+      ctx,
+      inheritedWhen ? origLookup : lookup,
+      inheritedEvent ? origLookup : lookup,
+    );
     return [
       head,
       zh ? "  原来：" : "  Before:",
@@ -1048,6 +1131,8 @@ function formatTriggerBody(
   trigger: TriggerItem,
   lookup: NameLookup,
   ctx: DescribeContext,
+  whenLookup: NameLookup = lookup,
+  eventLookup: NameLookup = lookup,
 ): string[] {
   const zh = ctx.language === "zh";
   const redactText = isHiddenItem(trigger, ctx);
@@ -1088,7 +1173,7 @@ function formatTriggerBody(
     const whenText = redactText
       ? secretLabel(ctx.language)
       : trigger.when
-        ? formatCondition(trigger.when, lookup, ctx)
+        ? formatCondition(trigger.when, whenLookup, ctx)
         : "";
     const secretTag =
       trigger.secret && !ctx.redactSecrets
@@ -1135,9 +1220,9 @@ function formatTriggerBody(
       ? `当：${secretLabel("zh")}（${modifiers.join("，")}）`
       : `When: ${secretLabel("en")} (${modifiers.join(", ")})`;
   } else if (trigger.event !== undefined) {
-    const eventText = safeText(trigger.event);
+    const eventText = eventLookup.safeText(trigger.event, redactText);
     if (trigger.when) {
-      const whenText = formatCondition(trigger.when, lookup, ctx);
+      const whenText = formatCondition(trigger.when, whenLookup, ctx);
       head = zh
         ? `当：${eventText}（前提：${whenText}，${modifiers.join("，")}）`
         : `When: ${eventText} (requires: ${whenText}; ${modifiers.join(", ")})`;
@@ -1148,7 +1233,7 @@ function formatTriggerBody(
     }
   } else {
     const whenText = trigger.when
-      ? formatCondition(trigger.when, lookup, ctx)
+      ? formatCondition(trigger.when, whenLookup, ctx)
       : "";
     head = zh
       ? `当：${whenText}（${modifiers.join("，")}）`
@@ -1561,10 +1646,15 @@ function formatStateRef(
   if (!parsed) return lookup.labelRef(trimmed);
 
   const baseRef = parsed.package ? `${parsed.package}#${parsed.id}` : parsed.id;
-  const stateName = lookup.labelRef(baseRef);
+  const stateItem = lookup.resolveItem(baseRef);
+  const stateName = stateItem
+    ? lookup.labelItem(stateItem)
+    : lookup.safeForeignText(baseRef);
+  const pathSafe =
+    stateItem?.package === MINE ? lookup.safeText : lookup.safeForeignText;
   const pathPart =
     parsed.path.length > 0
-      ? `.${parsed.path.map((seg) => lookup.safeText(seg)).join(".")}`
+      ? `.${parsed.path.map((seg) => pathSafe(seg)).join(".")}`
       : "";
   if (parsed.key === undefined) return `${stateName}${pathPart}`;
   if (parsed.key === "*") {

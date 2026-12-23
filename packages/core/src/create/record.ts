@@ -18,6 +18,7 @@ import {
   type Json,
   type LoadedPackage,
   type PackageFiles,
+  type PackageInfo,
   type Problem,
   type TypeItem,
 } from "../types.js";
@@ -408,13 +409,16 @@ export function allowedTypeSummary(pluginTypes: readonly TypeItem[]): string {
   return [...KERNEL_DRAFT_TYPES, ...extra].join(", ");
 }
 
-/** Shared item shape validator used by both `draft` submissions and `parseCreateRecord`. */
+/** Shared item shape validator used by `draft` submissions (world and extension modes) and `parseCreateRecord`. */
 export function validateDraftItem(
   rawItem: Readonly<Record<string, Json>>,
   label: string,
-  worldId: string,
+  pkgId: string,
   pluginTypes: readonly TypeItem[] | undefined,
-  opts?: { readonly plugins?: readonly string[] },
+  opts?: {
+    readonly plugins?: readonly string[];
+    readonly pkgKind?: PackageInfo["kind"];
+  },
 ):
   | {
       readonly ok: true;
@@ -481,12 +485,15 @@ export function validateDraftItem(
   // Disallowed bare kernel types are always rejected even if a plugin defines the same bare name.
   if (DISALLOWED_KERNEL_TYPES.has(rawType)) {
     const matches = (pluginTypes ?? []).filter((t) => t.id === rawType);
+    const hasEach = rawType === "trigger" && rawItem.each !== undefined;
     errors.push(
       matches.length > 0
         ? `${who}: bare type "${rawType}" is a disallowed kernel type; use the plugin's full type name: ${matches.map((t) => t.ref).join(", ")}`
-        : rawType === "trigger"
-          ? `${who}: type "trigger" is not allowed; write a plain sentence using type "rule" instead`
-          : `${who}: type "${rawType}" is not allowed${pluginTypes ? `; allowed types: ${allowedTypeSummary(pluginTypes)}` : ""}`,
+        : hasEach
+          ? `${who}: "trigger" with "each" is not allowed; write a plain sentence using type "rule" or fill an active plugin table instead`
+          : rawType === "trigger"
+            ? `${who}: type "trigger" is not allowed; write a plain sentence using type "rule" instead`
+            : `${who}: type "${rawType}" is not allowed${pluginTypes ? `; allowed types: ${allowedTypeSummary(pluginTypes)}` : ""}`,
     );
     return { ok: false, errors };
   }
@@ -494,7 +501,7 @@ export function validateDraftItem(
   let matchedType: TypeItem | undefined;
   if (!KERNEL_DRAFT_TYPES.has(rawType)) {
     if (pluginTypes !== undefined) {
-      const found = findType(pluginTypes, rawType, worldId, {
+      const found = findType(pluginTypes, rawType, pkgId, {
         extraKnown: [...KERNEL_DRAFT_TYPES],
       });
       if (!found.ok) {
@@ -534,8 +541,8 @@ export function validateDraftItem(
     id: rawId,
   };
   const parsed = readItem(normalizedRaw, itemProblems, {
-    pkg: worldId,
-    pkgKind: "world",
+    pkg: pkgId,
+    pkgKind: opts?.pkgKind ?? "world",
   });
   for (const p of itemProblems) {
     if (p.level === "error" || p.hint || p.message.includes("unknown field")) {
@@ -636,6 +643,22 @@ export interface DerivedPackage {
   readonly hashes: GeneratedFileHashes;
 }
 
+/** Canonicalizes one draft item for `items.yaml` (stripping temporary `id` from `type: rule`). */
+export function serializePackageItem(
+  item: Readonly<Record<string, Json>>,
+): Readonly<Record<string, Json>> {
+  const rawType = typeof item.type === "string" ? item.type.trim() : "";
+  if (rawType === "rule") {
+    // Rule IDs exist only for draft updates and are stripped from the package.
+    return {
+      type: "rule",
+      text: item.text ?? "",
+      ...(item.secret === true ? { secret: true } : {}),
+    };
+  }
+  return canonicalItemRecord(item);
+}
+
 /** Deterministically derives `package.yaml` and `items.yaml` from a CreateRecord. */
 export function derivePackageFiles(
   record: Pick<CreateRecord, "world" | "start" | "suggests" | "items">,
@@ -655,18 +678,9 @@ export function derivePackageFiles(
     lineWidth: 0,
   })}`;
 
-  const outputItems = record.items.map(({ item }) => {
-    const rawType = typeof item.type === "string" ? item.type.trim() : "";
-    if (rawType === "rule") {
-      // Rule IDs exist only for `organize` updates and are stripped from the package.
-      return {
-        type: "rule",
-        text: item.text ?? "",
-        ...(item.secret === true ? { secret: true } : {}),
-      };
-    }
-    return canonicalItemRecord(item);
-  });
+  const outputItems = record.items.map(({ item }) =>
+    serializePackageItem(item),
+  );
 
   const itemsYaml = `${GENERATED_HEADER}${stringify(
     { items: outputItems },
@@ -687,27 +701,40 @@ export function derivePackageFiles(
   };
 }
 
-/** Computes sorted `suggests` plugin IDs from the plugin types used in `items`. */
-export function computeSuggests(
-  items: readonly RecordedItem[],
+/** Computes sorted `suggests` plugin IDs from the plugin types used in raw item objects. */
+export function computeSuggestsForItems(
+  items: readonly Readonly<Record<string, Json>>[],
   pluginTypes: readonly TypeItem[],
-  worldId: string,
+  pkgId: string,
 ): string[] {
   const used = new Set<string>();
-  for (const { item } of items) {
+  for (const item of items) {
     const rawType = typeof item.type === "string" ? item.type.trim() : "";
     if (!rawType || KERNEL_DRAFT_TYPES.has(rawType)) continue;
-    const found = findType(pluginTypes, rawType, worldId);
+    const found = findType(pluginTypes, rawType, pkgId);
     if (found.ok) {
-      used.add(found.type.package);
+      if (found.type.package !== pkgId) used.add(found.type.package);
     } else {
       const parsed = parseRef(rawType);
-      if (parsed?.package && parsed.package !== worldId) {
+      if (parsed?.package && parsed.package !== pkgId) {
         used.add(parsed.package);
       }
     }
   }
   return [...used].sort();
+}
+
+/** Computes sorted `suggests` plugin IDs from the plugin types used in `RecordedItem[]`. */
+export function computeSuggests(
+  items: readonly RecordedItem[],
+  pluginTypes: readonly TypeItem[],
+  worldId: string,
+): string[] {
+  return computeSuggestsForItems(
+    items.map((e) => e.item),
+    pluginTypes,
+    worldId,
+  );
 }
 
 // ---------------------------------------------------------------- validators

@@ -29,15 +29,19 @@ export {
   confirmRules,
   inspectRuleLock,
   mergeRuleLock,
+  mergeRuleLockInternal,
+  openRuleLock,
   stripLockConfirmations,
   type ConfirmFailure,
   type ConfirmRulesResult,
   type MergeRuleLockResult,
+  type OpenRuleLock,
   type RuleFindings,
   type RuleLockInspection,
 } from "./lock.js";
 export {
   translateRules,
+  translateRulesInternal,
   type TranslateRulesOptions,
   type TranslateRulesResult,
 } from "./translate.js";

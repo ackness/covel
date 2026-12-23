@@ -217,6 +217,11 @@ export interface TriggerItem extends ItemBase {
    * inherits `when` from the original trigger; absent means `this.package`).
    */
   readonly whenPackage?: string;
+  /**
+   * Package that authored `event` (the world when a replacement inherits
+   * `event` from the original trigger; absent means `this.package`).
+   */
+  readonly eventPackage?: string;
   /** Checked by code. Next to an event: it must hold for the event to count. */
   readonly when?: Condition;
   /** What must have happened, in a sentence. An agent or a judge answers it. */

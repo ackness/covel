@@ -56,6 +56,18 @@ const mentionsCheck = (value: Json): boolean => {
 };
 
 export function loadPackage(files: PackageFiles): LoadedPackage {
+  return loadPackageInternal(files, false);
+}
+
+/** Internal-only loader allowing the kernel's reserved `MINE` synthetic package. */
+export function loadMinePackage(files: PackageFiles): LoadedPackage {
+  return loadPackageInternal(files, true);
+}
+
+function loadPackageInternal(
+  files: PackageFiles,
+  allowMine: boolean,
+): LoadedPackage {
   const paths = [...files.keys()].sort((a, b) => (a < b ? -1 : 1));
   const codePaths = paths.filter((p) => {
     const s = p.split("/");
@@ -73,7 +85,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
     );
     return { items: [], rules: [], effects: [], hasCode, problems };
   }
-  const manifest = readManifest(manifestText, problems);
+  const manifest = readManifest(manifestText, problems, allowMine);
   if (!manifest)
     return { items: [], rules: [], effects: [], hasCode, problems };
 
@@ -206,7 +218,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
   };
 }
 
-function readManifest(text: string, problems: Problem[]) {
+function readManifest(text: string, problems: Problem[], allowMine = false) {
   const fileRep = createReporter(problems, {
     source: { file: "package.yaml" },
   });
@@ -233,7 +245,7 @@ function readManifest(text: string, problems: Problem[]) {
       'package "id" must be lowercase letters, digits and "-", optionally "owner/name"',
       { field: "id" },
     );
-  else if (rawId === SESSION || rawId === MINE)
+  else if (rawId === SESSION || (rawId === MINE && !allowMine))
     rep.report(`package id "${rawId}" is reserved`, { field: "id" });
   else {
     id = rawId;
