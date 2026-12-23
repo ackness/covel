@@ -4,7 +4,10 @@
  * queuing, settling, and log writes.
  */
 import {
+  describeItemEffect,
+  problemKey,
   resolveGameLibraries,
+  trustedExecutorPackages,
   type AgreeChoices,
   type AgreeResult,
   type PendingConsent,
@@ -14,12 +17,14 @@ import {
 import { say } from "./create/choices.js";
 import { validateCombinedMine } from "./create/extend.js";
 import {
-  assembleLibrary,
   findType,
   normalizeSentence,
+  type AssembledLibrary,
   type PreparedCode,
+  type ResolvedReplacement,
 } from "./items/index.js";
 import {
+  additionReplaceTargets,
   buildMineFiles,
   findDependentAdditions,
   loadMineFromAdditions,
@@ -28,9 +33,15 @@ import {
 } from "./mine.js";
 import { isPackageId } from "./refs.js";
 import {
+  collectOriginalSentences,
+  createPlayerNameIndex,
+  createSecretMatcher,
   describeRuleItems,
   flatText,
+  labelPlayerItem,
   type PlainLanguage,
+  type PlayerNameIndex,
+  type SecretMatcher,
 } from "./rules/describe.js";
 import { cmpRef, type GameState } from "./state/index.js";
 import {
@@ -43,6 +54,7 @@ import {
   type LoadedPackage,
   type LogEvent,
   type PackageFiles,
+  type RuleItem,
   type RuleLock,
   type StoryPackage,
   type TypeItem,
@@ -72,8 +84,15 @@ export type AgreeAdditionResult =
   | { readonly ok: true }
   | {
       readonly ok: false;
-      readonly reason: "stale" | "unsettled" | "conflict" | "invalid";
+      readonly reason: "stale" | "unsettled" | "invalid";
       readonly proposal?: PendingAddition;
+      readonly message: string;
+    }
+  | {
+      /** Submit the same proposal again with a pick for each of these. */
+      readonly ok: false;
+      readonly reason: "conflict";
+      readonly conflicts: readonly ReplaceConflict[];
       readonly message: string;
     };
 
@@ -105,6 +124,7 @@ export interface GamePlanContext {
   readonly otherActivePackages: readonly LoadedPackage[];
   readonly pluginTypes: readonly TypeItem[];
   readonly currentPending: PendingConsent;
+  readonly lastProposal?: PendingAddition;
   readonly preparedCode: PreparedCode;
   readonly packagesWithMine: (
     mineList: readonly Addition[],
@@ -423,24 +443,64 @@ export function planAgree(
   });
 }
 
+const BASE_SKIP = ["type", "id", "name", "text", "secret", "about", "keys"];
+const EXTRA_FIELD_SKIP: Readonly<Record<string, ReadonlySet<string>>> = {
+  place: new Set(BASE_SKIP),
+  character: new Set([...BASE_SKIP, "at", "playable"]),
+  thing: new Set([...BASE_SKIP, "stock", "by"]),
+  state: new Set([
+    ...BASE_SKIP,
+    "value",
+    "kind",
+    "min",
+    "max",
+    "options",
+    "fields",
+    "each",
+    "by",
+    "rule",
+  ]),
+  note: new Set([...BASE_SKIP, "always"]),
+};
+
 /**
  * Formats plain-language "what was added" lines for a proposed `Addition`.
- * Never shows raw YAML or internal IDs, and never redacts `mine`'s own names
- * against world secrets.
+ * Never shows raw YAML or internal IDs, redacts foreign secrets through the
+ * player name index, and keeps `mine`'s own coincidental names verbatim.
  */
 function describeAddedItems(opts: {
   readonly addition: Addition;
-  readonly library: Library;
+  readonly assembled: AssembledLibrary;
   readonly minePkg: LoadedPackage;
   readonly lang: PlainLanguage;
+  readonly foreignSecretMatcher: SecretMatcher;
+  readonly playerIndex: PlayerNameIndex;
+  readonly originalSentences: ReadonlyMap<string, string>;
   /** Normalized rule sentences already shown in `mine`'s cross-package consent section. */
   readonly consentedRuleSentences?: ReadonlySet<string>;
+  /** `${item.ref}.${field}` effect refs already shown in `mine`'s cross-package consent section. */
+  readonly consentedEffects?: ReadonlySet<string>;
 }): string[] {
-  const { addition, library, minePkg, lang } = opts;
+  const {
+    addition,
+    assembled,
+    minePkg,
+    lang,
+    foreignSecretMatcher,
+    playerIndex,
+    originalSentences,
+  } = opts;
+  const { library } = assembled;
   const t = (zh: string, en: string) => say(lang, zh, en);
   const types = [...library.items.values()].filter(
     (i): i is TypeItem => i.type === "type",
   );
+  const replBySourceRef = new Map<string, ResolvedReplacement>();
+  for (const list of assembled.replacements.values()) {
+    for (const r of list) {
+      if (r.package === MINE) replBySourceRef.set(r.sourceRef, r);
+    }
+  }
   const nameOf = (rawRef: string): string => {
     const trimmed = rawRef.trim();
     if (trimmed === PLAYER) return t("玩家", "player");
@@ -448,7 +508,10 @@ function describeAddedItems(opts: {
     const item = res.ok
       ? library.items.get(res.ref)
       : library.items.get(trimmed);
-    return item ? flatText(item.name) : flatText(trimmed);
+    if (!item) return foreignSecretMatcher.safe(trimmed, lang);
+    // Keep `mine`'s own newly authored secret names visible while routing all foreign names through playerIndex.
+    if (item.package === MINE && item.secret) return flatText(item.name);
+    return labelPlayerItem(item, playerIndex);
   };
   const plainVal = (v: Json): string => {
     if (v === null) return t("空", "empty");
@@ -465,15 +528,30 @@ function describeAddedItems(opts: {
     parts.length > 0
       ? t(`（${parts.join("，")}）`, ` (${parts.join(enSep)})`)
       : "";
-  const skipOther = new Set([
-    "type",
-    "id",
-    "name",
-    "text",
-    "secret",
-    "about",
-    "keys",
-  ]);
+  const extraParts = (
+    raw: Readonly<Record<string, Json>>,
+    skip: ReadonlySet<string>,
+  ): string[] =>
+    Object.entries(raw)
+      .filter(([k]) => !skip.has(k))
+      .map(([k, v]) => `${k}${t("：", ": ")}${plainVal(v)}`);
+  const formatTail = (
+    textPart: string | undefined,
+    extras: readonly string[],
+  ): string => {
+    const parts = [...(textPart ? [textPart] : []), ...extras];
+    return parts.length > 0 ? ` — ${parts.join(t("；", "; "))}` : "";
+  };
+  const baseDescCtx = {
+    library,
+    package: minePkg,
+    packageId: MINE,
+    language: lang,
+    redactSecrets: false,
+    secretMatcher: foreignSecretMatcher,
+    originals: assembled.originals,
+    originalSentences,
+  };
 
   const lines: string[] = [];
   for (const raw of addition.items) {
@@ -488,13 +566,18 @@ function describeAddedItems(opts: {
         (r) => normalizeSentence(r.sentence) === sentence,
       );
       if (loadedRule && loadedRule.items.length > 0) {
-        const desc = describeRuleItems(loadedRule.items, {
-          library,
-          package: minePkg,
-          packageId: MINE,
-          language: lang,
-          redactSecrets: false,
+        const resolvedRuleItems: RuleItem[] = loadedRule.items.map((it) => {
+          if (it.type === "state") {
+            const st = library.items.get(it.ref);
+            return st?.type === "state" ? st : it;
+          }
+          if (it.replaces !== undefined) {
+            return replBySourceRef.get(it.ref)?.trigger ?? it;
+          }
+          const tr = library.items.get(it.ref);
+          return tr?.type === "trigger" ? tr : it;
         });
+        const desc = describeRuleItems(resolvedRuleItems, baseDescCtx);
         lines.push(
           desc
             .split("\n")
@@ -515,83 +598,104 @@ function describeAddedItems(opts: {
         : typeof raw.id === "string"
           ? flatText(raw.id)
           : "";
-    const desc =
+    const textPart =
       typeof raw.text === "string" && raw.text.trim()
-        ? ` — ${flatText(raw.text)}`
-        : "";
+        ? flatText(raw.text)
+        : undefined;
     const aboutTag =
       typeof raw.about === "string" && raw.about.trim()
         ? t(`（补充：${nameOf(raw.about)}）`, ` (about ${nameOf(raw.about)})`)
         : "";
 
-    if (rawType === "place") {
-      lines.push(`${t("地点：", "Place: ")}${displayName}${secretTag}${desc}`);
-    } else if (rawType === "character") {
-      const tags: string[] = [];
-      if (typeof raw.at === "string" && raw.at.trim())
-        tags.push(t(`在${nameOf(raw.at)}`, `at ${nameOf(raw.at)}`));
-      if (raw.playable === true) tags.push(t("可选主角", "playable"));
-      lines.push(
-        `${t("人物：", "Character: ")}${displayName}${parens(tags)}${secretTag}${desc}`,
-      );
-    } else if (rawType === "thing") {
-      const stockParts = isRecord(raw.stock)
-        ? Object.entries(raw.stock).map(([h, count]) =>
+    if (
+      rawType === "place" ||
+      rawType === "character" ||
+      rawType === "thing" ||
+      rawType === "state" ||
+      rawType === "note"
+    ) {
+      const details: string[] = [];
+      let label: string;
+      let enSep = ", ";
+      if (rawType === "place") {
+        label = t("地点：", "Place: ");
+      } else if (rawType === "character") {
+        label = t("人物：", "Character: ");
+        if (typeof raw.at === "string" && raw.at.trim())
+          details.push(t(`在${nameOf(raw.at)}`, `at ${nameOf(raw.at)}`));
+        if (raw.playable === true) details.push(t("可选主角", "playable"));
+      } else if (rawType === "thing") {
+        label = t("物品：", "Thing: ");
+        enSep = "; ";
+        const stockParts = isRecord(raw.stock)
+          ? Object.entries(raw.stock).map(([h, count]) =>
+              t(
+                `${nameOf(h)} ×${String(count)}`,
+                `${nameOf(h)} x${String(count)}`,
+              ),
+            )
+          : [];
+        if (stockParts.length > 0) details.push(stockParts.join(t("，", ", ")));
+        if (raw.by === "owner")
+          details.push(t("只有规则能让它换手", "only rules can transfer it"));
+      } else if (rawType === "state") {
+        label = t("状态：", "State: ");
+        enSep = "; ";
+        if (raw.value !== undefined && raw.value !== null)
+          details.push(
+            t(`开局：${plainVal(raw.value)}`, `starts: ${plainVal(raw.value)}`),
+          );
+        if (typeof raw.min === "number" || typeof raw.max === "number")
+          details.push(
             t(
-              `${nameOf(h)} ×${String(count)}`,
-              `${nameOf(h)} x${String(count)}`,
+              `范围 ${typeof raw.min === "number" ? raw.min : ""}..${typeof raw.max === "number" ? raw.max : ""}`,
+              `range ${typeof raw.min === "number" ? raw.min : ""}..${typeof raw.max === "number" ? raw.max : ""}`,
             ),
-          )
-        : [];
-      const details: string[] = [];
-      if (stockParts.length > 0) details.push(stockParts.join(t("，", ", ")));
-      if (raw.by === "owner")
-        details.push(t("只有规则能让它换手", "only rules can transfer it"));
-      lines.push(
-        `${t("物品：", "Thing: ")}${displayName}${parens(details, "; ")}${secretTag}${desc}`,
+          );
+        if (Array.isArray(raw.options) && raw.options.length > 0)
+          details.push(
+            t(
+              `可选 ${raw.options.map(plainVal).join("、")}`,
+              `options: ${raw.options.map(plainVal).join(", ")}`,
+            ),
+          );
+        if (raw.each === "character")
+          details.push(t("每人各一份", "per character"));
+        if (raw.by === "owner")
+          details.push(t("只有规则能改", "only rules can change it"));
+        if (typeof raw.rule === "string" && raw.rule.trim())
+          details.push(flatText(raw.rule));
+      } else {
+        label = t("资料：", "Note: ");
+        if (raw.always === true)
+          details.push(t("每回合都给主持人看", "always shown to host"));
+      }
+      const tail = formatTail(
+        textPart,
+        extraParts(raw, EXTRA_FIELD_SKIP[rawType]!),
       );
-    } else if (rawType === "state") {
-      const details: string[] = [];
-      if (raw.value !== undefined && raw.value !== null)
-        details.push(
-          t(`开局：${plainVal(raw.value)}`, `starts: ${plainVal(raw.value)}`),
-        );
-      if (typeof raw.min === "number" || typeof raw.max === "number")
-        details.push(
-          t(
-            `范围 ${typeof raw.min === "number" ? raw.min : ""}..${typeof raw.max === "number" ? raw.max : ""}`,
-            `range ${typeof raw.min === "number" ? raw.min : ""}..${typeof raw.max === "number" ? raw.max : ""}`,
-          ),
-        );
-      if (Array.isArray(raw.options) && raw.options.length > 0)
-        details.push(
-          t(
-            `可选 ${raw.options.map(plainVal).join("、")}`,
-            `options: ${raw.options.map(plainVal).join(", ")}`,
-          ),
-        );
-      if (raw.each === "character")
-        details.push(t("每人各一份", "per character"));
-      if (raw.by === "owner")
-        details.push(t("只有规则能改", "only rules can change it"));
-      if (typeof raw.rule === "string" && raw.rule.trim())
-        details.push(flatText(raw.rule));
       lines.push(
-        `${t("状态：", "State: ")}${displayName}${parens(details, "; ")}${secretTag}`,
-      );
-    } else if (rawType === "note") {
-      lines.push(
-        `${t("资料：", "Note: ")}${displayName}${aboutTag}${secretTag}${desc}`,
+        `${label}${displayName}${parens(details, enSep)}${aboutTag}${secretTag}${tail}`,
       );
     } else {
       const found = findType(types, rawType, MINE);
       const typeItem = found.ok ? found.type : undefined;
-      const typeLabel = typeItem ? flatText(typeItem.name) : flatText(rawType);
+      const typeLabel = typeItem
+        ? foreignSecretMatcher.safe(typeItem.name, lang)
+        : flatText(rawType);
+      const resolvedItem =
+        typeof raw.id === "string" && raw.id.trim()
+          ? library.items.get(`${MINE}#${raw.id.trim()}`)
+          : undefined;
       const parts: string[] = [];
-      if (typeof raw.text === "string" && raw.text.trim())
-        parts.push(flatText(raw.text));
+      const effectBlocks: string[] = [];
+      const effectFieldCount = typeItem
+        ? Object.values(typeItem.fields).filter((f) => f.means === "effect")
+            .length
+        : 0;
+      if (textPart) parts.push(textPart);
       for (const [k, v] of Object.entries(raw)) {
-        if (skipOther.has(k)) continue;
+        if (EXTRA_FIELD_SKIP.place!.has(k)) continue;
         const fSpec = typeItem?.fields[k];
         if (fSpec?.means === "event") {
           parts.push(
@@ -606,13 +710,44 @@ function describeAddedItems(opts: {
           parts.push(
             t(`做到以后：${plainVal(v)}`, `Once done: ${plainVal(v)}`),
           );
+          if (
+            resolvedItem?.type === "other" &&
+            resolvedItem.definedBy &&
+            resolvedItem.effects?.[k] &&
+            !opts.consentedEffects?.has(`${resolvedItem.ref}.${k}`)
+          ) {
+            const body = describeItemEffect({
+              item: resolvedItem,
+              field: k,
+              effect: resolvedItem.effects[k]!,
+              ctx: {
+                ...baseDescCtx,
+                executorPackages: trustedExecutorPackages(
+                  MINE,
+                  resolvedItem.definedBy,
+                  library.packages,
+                ),
+              },
+              safeName: displayName,
+            });
+            if (body) {
+              const prefix = effectFieldCount > 1 ? `${k}${t("：", ": ")}` : "";
+              effectBlocks.push(
+                body
+                  .split("\n")
+                  .map((l, i) => `  ${i === 0 ? prefix : ""}${l}`)
+                  .join("\n"),
+              );
+            }
+          }
         } else {
           parts.push(`${k}${t("：", ": ")}${plainVal(v)}`);
         }
       }
       const detail = parts.length > 0 ? ` — ${parts.join(t("；", "; "))}` : "";
+      const head = `${typeLabel}${t("：", ": ")}${displayName}${aboutTag}${secretTag}${detail}`;
       lines.push(
-        `${typeLabel}${t("：", ": ")}${displayName}${aboutTag}${secretTag}${detail}`,
+        effectBlocks.length > 0 ? [head, ...effectBlocks].join("\n") : head,
       );
     }
   }
@@ -629,7 +764,11 @@ export function stageAddition(
   candidateLock: RuleLock,
   note: string,
 ):
-  | { readonly ok: true; readonly proposal: PendingAddition }
+  | {
+      readonly ok: true;
+      readonly proposal: PendingAddition;
+      readonly assembled: AssembledLibrary;
+    }
   | { readonly ok: false; readonly message: string } {
   const {
     state,
@@ -666,16 +805,7 @@ export function stageAddition(
     items: structuredClone(candidateItems),
     lock: structuredClone(candidateLock),
   };
-  const nextMine = [...existingMine, addition];
-  const nextMinePkg = loadMineFromAdditions(nextMine, {
-    worldId,
-    language,
-    lang: plainLang,
-    pluginTypes,
-  });
-  if (!nextMinePkg) {
-    return { ok: false, message: "Could not load candidate addition." };
-  }
+  const { minePkg: nextMinePkg, assembled } = check;
 
   const baseKeysByPkg = new Map(
     currentPending.packages.map((p) => [
@@ -702,23 +832,51 @@ export function stageAddition(
     const before = baseKeysByPkg.get(pkg.id);
     return pkg.items.some((item) => !before?.has(item.key));
   });
-  const relevantConflicts = sim.pending.conflicts.filter((c) =>
-    c.options.some((o) => o.package === MINE),
-  );
+  // Only show conflicts with already-active non-`mine` extensions (never declined ones).
+  const relevantConflicts = sim.pending.conflicts
+    .map((c) => ({
+      ...c,
+      options: c.options.filter(
+        (o) => o.package === MINE || activeNonMineIds.has(o.package),
+      ),
+    }))
+    .filter(
+      (c) => c.options.length >= 2 && c.options.some((o) => o.package === MINE),
+    );
 
-  const previewLib = assembleLibrary([nextMinePkg, ...otherActivePackages], {
-    code: "unchecked",
-  }).library;
+  const foreignSecretMatcher = createSecretMatcher(
+    gamePackages.flatMap((p) =>
+      p.info?.id === MINE
+        ? []
+        : [...p.items, ...p.rules.flatMap((r) => r.items)],
+    ),
+  );
+  const playerIndex = createPlayerNameIndex(
+    assembled.library,
+    plainLang,
+    foreignSecretMatcher,
+  );
+  const originalSentences = collectOriginalSentences(
+    assembled.active.values(),
+    assembled.library,
+    assembled.originals,
+    foreignSecretMatcher,
+  );
   const added = describeAddedItems({
     addition,
-    library: previewLib,
+    assembled,
     minePkg: nextMinePkg,
     lang: plainLang,
+    foreignSecretMatcher,
+    playerIndex,
+    originalSentences,
     consentedRuleSentences: sim.consentedRuleSentences.get(MINE),
+    consentedEffects: sim.consentedEffects.get(MINE),
   });
 
   return {
     ok: true,
+    assembled,
     proposal: {
       revision,
       addition,
@@ -730,6 +888,58 @@ export function stageAddition(
       }),
     },
   };
+}
+
+/**
+ * What of `addition` would come out differently in the live game (with
+ * `brought` and the actual choices) from what the player was shown.
+ */
+function liveMismatches(
+  addition: Addition,
+  shown: AssembledLibrary,
+  live: AssembledLibrary,
+  before: Library,
+): string[] {
+  const newIds = new Set(
+    [
+      ...addition.items.filter((r) => r.type !== "rule"),
+      ...addition.lock.rules.flatMap((r) => r.items ?? []),
+    ].flatMap((r) => (typeof r.id === "string" ? r.id.trim() : [])),
+  );
+  const known = new Set(before.problems.map(problemKey));
+  const problems = live.library.problems.filter(
+    (p) =>
+      p.package === MINE &&
+      !known.has(problemKey(p)) &&
+      (p.level === "error" ||
+        ((p.field === "at" || p.field === "about") &&
+          p.item !== undefined &&
+          newIds.has(p.item))),
+  );
+  if (problems.length > 0) {
+    return problems.map((p) =>
+      [[p.item, p.field].filter(Boolean).join("."), p.message]
+        .filter(Boolean)
+        .join(": "),
+    );
+  }
+  // A replacement sits under the rule it replaces, not under its own ref.
+  const resolved = (from: AssembledLibrary, id: string) => {
+    const ref = `${MINE}#${id}`;
+    return (
+      [...from.replacements.values()].flat().find((r) => r.sourceRef === ref)
+        ?.trigger ?? from.library.items.get(ref)
+    );
+  };
+  return [...newIds]
+    .filter(
+      (id) =>
+        !sameJson(
+          resolved(live, id) as unknown as Json,
+          resolved(shown, id) as unknown as Json,
+        ),
+    )
+    .map((id) => `"${id}" would not work in this game as shown`);
 }
 
 /** Validates and plans `game.agreeAddition(proposal, choices)` against current state. */
@@ -744,7 +954,18 @@ export function planAgreeAddition(
       readonly finalRes: ResolvedGameLibraries;
     }
   | Extract<AgreeAdditionResult, { ok: false }> {
-  const { state, revision, plainLang } = ctx;
+  const { state, plainLang, lastProposal } = ctx;
+  if (
+    !isRecord(proposal) ||
+    !isRecord(proposal.addition) ||
+    typeof proposal.addition.note !== "string"
+  ) {
+    return {
+      ok: false,
+      reason: "invalid",
+      message: "Invalid addition proposal.",
+    };
+  }
   const fresh = stageAddition(
     ctx,
     proposal.addition.items,
@@ -755,8 +976,12 @@ export function planAgreeAddition(
     return { ok: false, reason: "invalid", message: fresh.message };
   }
   if (
-    proposal.revision !== revision ||
-    proposal.addition.n !== state.maxMineN + 1
+    !lastProposal ||
+    !sameJson(proposal as unknown as Json, lastProposal as unknown as Json) ||
+    !sameJson(
+      fresh.proposal as unknown as Json,
+      lastProposal as unknown as Json,
+    )
   ) {
     return {
       ok: false,
@@ -771,44 +996,48 @@ export function planAgreeAddition(
   }
 
   const curMine = state.packages?.mine ?? [];
-  const nextMine = [...curMine, structuredClone(proposal.addition)];
-  const chosenPkgIds = pickChosenPackages(proposal.pending, choices, [MINE]);
+  const nextMine = [...curMine, structuredClone(lastProposal.addition)];
+  const chosenPkgIds = pickChosenPackages(lastProposal.pending, choices, [
+    MINE,
+  ]);
 
   const res = planConsentCommit(ctx, {
     packagesForSim: ctx.packagesWithMine(nextMine),
-    manifest: proposal.pending,
+    manifest: lastProposal.pending,
     chosenPkgIds,
     choices,
     nextMine,
     isAddingMine: true,
   });
   if (res.ok && !res.noop) {
+    const liveIssues = liveMismatches(
+      lastProposal.addition,
+      fresh.assembled,
+      res.finalRes.active,
+      ctx.activeLibrary,
+    );
+    if (liveIssues.length > 0) {
+      return {
+        ok: false,
+        reason: "invalid",
+        message: liveIssues.join("; "),
+      };
+    }
     return { ok: true, event: res.event, finalRes: res.finalRes };
   }
   if (!res.ok && res.reason === "conflict") {
-    const relevantIds = new Set([
-      MINE,
-      ...proposal.pending.packages.map((p) => p.id),
-    ]);
     return {
       ok: false,
       reason: "conflict",
-      proposal: {
-        ...proposal,
-        pending: {
-          ...res.pending,
-          packages: res.pending.packages.filter((p) => relevantIds.has(p.id)),
-          conflicts: res.pending.conflicts.filter((c) =>
-            c.options.some((o) => o.package === MINE),
-          ),
-        },
-      },
+      conflicts: res.pending.conflicts.filter((c) =>
+        c.options.some((o) => o.package === MINE),
+      ),
       message: res.message,
     };
   }
   return {
     ok: false,
-    reason: !res.ok ? res.reason : "stale",
+    reason: "stale",
     proposal: fresh.proposal,
     message: !res.ok ? res.message : "Pending consent changed.",
   };
@@ -825,16 +1054,7 @@ export function planRemoveAddition(
       readonly finalRes: ResolvedGameLibraries;
     }
   | Extract<RemoveAdditionResult, { ok: false }> {
-  const {
-    state,
-    revision,
-    worldId,
-    language,
-    plainLang,
-    otherActivePackages,
-    pluginTypes,
-    preparedCode,
-  } = ctx;
+  const { state, revision, language, plainLang, preparedCode } = ctx;
   const curMine = state.packages?.mine ?? [];
   if (!curMine.some((a) => a.n === n)) {
     return {
@@ -848,12 +1068,7 @@ export function planRemoveAddition(
     };
   }
 
-  const dependents = findDependentAdditions(curMine, n, otherActivePackages, {
-    worldId,
-    language,
-    lang: plainLang,
-    pluginTypes,
-  });
+  const dependents = findDependentAdditions(curMine, n);
   if (dependents.length > 0) {
     const desc = dependents
       .map((d) =>
@@ -881,24 +1096,7 @@ export function planRemoveAddition(
   };
 
   // Drop `mine` replacement selections whose replacement belonged to the removed addition.
-  const remainingMinePkg = loadMineFromAdditions(remaining, {
-    worldId,
-    language,
-    lang: plainLang,
-    pluginTypes,
-  });
-  const remainingMineReplTargets = new Set<string>();
-  if (remainingMinePkg) {
-    const checkAsm = assembleLibrary(
-      [remainingMinePkg, ...otherActivePackages],
-      { code: "unchecked" },
-    );
-    for (const [tRef, list] of checkAsm.replacements) {
-      if (list.some((r) => r.package === MINE)) {
-        remainingMineReplTargets.add(tRef);
-      }
-    }
-  }
+  const remainingMineReplTargets = additionReplaceTargets(remaining);
   for (const [tRef, winner] of Object.entries(nextReplacing)) {
     if (winner === MINE && !remainingMineReplTargets.has(tRef)) {
       delete nextReplacing[tRef];
@@ -970,16 +1168,25 @@ export function planExportMine(
       ),
     };
   }
-  if (
-    trimmed === worldId ||
-    activeLibrary.packages.some((p) => p.id === trimmed)
-  ) {
+  const seenPkgIds = new Set<string>([
+    worldId,
+    ...ctx.knownPkgIds,
+    ...activeLibrary.packages.map((p) => p.id),
+  ]);
+  for (const item of state.packages?.brought.values() ?? []) {
+    seenPkgIds.add(item.package);
+  }
+  for (const p of state.packages?.use ?? []) seenPkgIds.add(p.id);
+  for (const snap of state.storyPackages.values()) {
+    for (const p of snap.use) seenPkgIds.add(p.id);
+  }
+  if (seenPkgIds.has(trimmed)) {
     return {
       ok: false,
       error: say(
         plainLang,
-        `「${trimmed}」和当前局里已有的包重名，请换一个目录名。`,
-        `"${trimmed}" collides with a package in this game; choose another directory name.`,
+        `「${trimmed}」和这一局见过的包重名，请换一个目录名。`,
+        `"${trimmed}" collides with a package seen in this game; choose another directory name.`,
       ),
     };
   }

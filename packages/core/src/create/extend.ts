@@ -7,8 +7,11 @@
 import { createCallBudget, runAgentLoop } from "../agents/index.js";
 import {
   assembleLibrary,
+  LOCK_FILE,
   normalizeSentence,
+  readRawRuleLock,
   resolveHolder,
+  type AssembledLibrary,
 } from "../items/index.js";
 import { hintOf, nearest } from "../items/near.js";
 import {
@@ -20,7 +23,6 @@ import {
 } from "../mine.js";
 import {
   mergeRuleLockInternal,
-  openRuleLock,
   translateRulesInternal,
   type PlainLanguage,
 } from "../rules/index.js";
@@ -32,8 +34,6 @@ import {
   type Json,
   type Library,
   type LoadedPackage,
-  type LockEffectEntry,
-  type LockRuleEntry,
   type Model,
   type ModelMessage,
   type Problem,
@@ -92,8 +92,10 @@ export type ExtendGameResult =
 
 /**
  * Validates that `[...existingMine, candidate]` assembles cleanly without
- * `brought`, every existing and new rule/effect stays active, and no duplicate
- * rule sentences exist. Shared by both draft completion and commit-time re-check.
+ * `brought`, every existing and new rule/effect stays active, all candidate
+ * items obey mid-game draft type limits, and no duplicate rule sentences exist.
+ * Returns the loaded `mine` package and assembled library on success so callers
+ * do not rebuild them.
  */
 export function validateCombinedMine(opts: {
   readonly existingMine: readonly Addition[];
@@ -108,7 +110,11 @@ export function validateCombinedMine(opts: {
   /** True before translation: skips checking that new rules/effects are translated yet. */
   readonly beforeTranslation?: boolean;
 }):
-  | { readonly ok: true }
+  | {
+      readonly ok: true;
+      readonly minePkg: LoadedPackage;
+      readonly assembled: AssembledLibrary;
+    }
   | { readonly ok: false; readonly issues: readonly string[] } {
   const {
     existingMine,
@@ -126,11 +132,18 @@ export function validateCombinedMine(opts: {
     }
   };
 
-  if (candidateItems.length === 0) {
+  if (!Array.isArray(candidateItems) || candidateItems.length === 0) {
     return { ok: false, issues: ["no items were added"] };
   }
+  if (
+    !isRecord(candidateLock) ||
+    !Array.isArray(candidateLock.rules) ||
+    !Array.isArray(candidateLock.effects)
+  ) {
+    return { ok: false, issues: ["invalid rule lock"] };
+  }
 
-  // Check ID uniqueness against `usedMineIds` and within `candidateItems`.
+  // Check draft types, ID uniqueness against `usedMineIds`, and duplicate rules.
   const candidateIds = new Set<string>();
   const existingRuleSentences = new Set<string>();
   for (const add of existingMine) {
@@ -142,38 +155,67 @@ export function validateCombinedMine(opts: {
   }
 
   const candidateRuleSentences = new Set<string>();
-  for (const raw of candidateItems) {
+  candidateItems.forEach((raw, idx) => {
+    const label = `items[${idx}]`;
+    if (!isRecord(raw)) {
+      push(`${label}: must be an object`);
+      return;
+    }
     if (raw.type === "rule") {
-      const norm =
-        typeof raw.text === "string" ? normalizeSentence(raw.text) : "";
-      if (!norm) {
-        push("rule sentence cannot be empty");
-      } else if (existingRuleSentences.has(norm)) {
+      // Serialized rules drop their temporary draft `id`; validate with a placeholder ID.
+      const checkedRule = validateDraftItem(
+        {
+          ...raw,
+          id:
+            typeof raw.id === "string" && raw.id.trim()
+              ? raw.id
+              : `rule-${idx + 1}`,
+        },
+        label,
+        MINE,
+        pluginTypes,
+        { pkgKind: "plugin" },
+      );
+      if (!checkedRule.ok) {
+        for (const err of checkedRule.errors) push(err);
+        return;
+      }
+      const norm = normalizeSentence(String(checkedRule.item.text ?? ""));
+      if (existingRuleSentences.has(norm)) {
         push(`rule "${norm}" duplicates an existing rule in this game`);
       } else if (candidateRuleSentences.has(norm)) {
         push(`duplicate rule sentence "${norm}" in this addition`);
       } else {
         candidateRuleSentences.add(norm);
       }
-      continue;
+      return;
     }
-    const id = typeof raw.id === "string" ? raw.id.trim() : "";
-    if (!id) {
-      push('every non-rule item needs a valid "id"');
-      continue;
+    const checked = validateDraftItem(raw, label, MINE, pluginTypes, {
+      pkgKind: "plugin",
+    });
+    if (!checked.ok) {
+      for (const err of checked.errors) push(err);
+      return;
     }
-    if (usedMineIds.has(id)) {
+    if (usedMineIds.has(checked.id)) {
       push(
-        `item "${id}" cannot be added: id "${id}" was already used in this game; choose a fresh id`,
+        `item "${checked.id}" cannot be added: id "${checked.id}" was already used in this game; choose a fresh id`,
       );
     }
-    if (candidateIds.has(id)) {
-      push(`duplicate item id "${id}" in this addition`);
+    if (candidateIds.has(checked.id)) {
+      push(`duplicate item id "${checked.id}" in this addition`);
     }
-    candidateIds.add(id);
-  }
+    candidateIds.add(checked.id);
+  });
   for (const r of candidateLock.rules) {
     for (const it of r.items ?? []) {
+      if (!isRecord(it)) {
+        push("invalid translated rule item");
+        continue;
+      }
+      if (it.each !== undefined) {
+        push('translated rule trigger cannot use "each"');
+      }
       const id = typeof it.id === "string" ? it.id.trim() : "";
       if (id && (usedMineIds.has(id) || candidateIds.has(id))) {
         push(`translated rule item id "${id}" collides with an existing id`);
@@ -286,7 +328,8 @@ export function validateCombinedMine(opts: {
     }
   }
 
-  // Verify existing rules/effects (and after translation, new ones too) are all active.
+  // Every trigger must still be active. What a rule may do on its own was
+  // checked when it was translated; only its targets can go away later.
   for (const rule of minePkg.rules) {
     const isNew = candidateRuleSentences.has(normalizeSentence(rule.sentence));
     if (isNew && opts.beforeTranslation) continue;
@@ -296,16 +339,21 @@ export function validateCombinedMine(opts: {
       );
       continue;
     }
-    const hasTrigger = rule.items.some((it) => {
-      if (it.type !== "trigger") return false;
-      if (it.replaces !== undefined) {
-        const cands = assembled.replacements.get(it.replaces);
-        return Boolean(cands?.some((c) => c.sourceRef === it.ref));
+    for (const it of rule.items) {
+      if (it.type !== "trigger") continue;
+      const active =
+        it.replaces !== undefined
+          ? assembled.replacements
+              .get(it.replaces)
+              ?.some((c) => c.sourceRef === it.ref)
+          : lib.triggers.get(it.ref)?.package === MINE;
+      if (!active) {
+        push(
+          it.replaces !== undefined
+            ? `${it.id}.replaces: target is not available`
+            : `rule "${rule.sentence}" trigger "${it.id}" is not active`,
+        );
       }
-      return lib.triggers.get(it.ref)?.package === MINE;
-    });
-    if (!hasTrigger) {
-      push(`rule "${rule.sentence}" did not produce an active trigger`);
     }
   }
 
@@ -330,7 +378,9 @@ export function validateCombinedMine(opts: {
     }
   }
 
-  return issues.length === 0 ? { ok: true } : { ok: false, issues };
+  return issues.length === 0
+    ? { ok: true, minePkg, assembled }
+    : { ok: false, issues };
 }
 
 /** Runs the authoring agent in extension mode and translates any new rules and effects. */
@@ -401,14 +451,12 @@ export async function extendGame(
     maxSteps: MAX_EXTEND_STEPS,
     reminder:
       'Call the draft tool to submit new items (with done: true when finished), or pass "cannot" if the request cannot be added.',
-    onGiveUp: (text) => {
-      const trimmed = text.trim();
-      if (trimmed && draftItems.size === 0) {
-        cannotReason = trimmed;
-      } else {
-        failedReason =
-          "Model replied with text instead of calling the draft tool.";
-      }
+    onGiveUp: () => {
+      failedReason = say(
+        options.lang,
+        "模型未提交有效内容，请换个说法再试。",
+        "Model did not submit a valid addition; please try rephrasing.",
+      );
     },
   });
 
@@ -647,7 +695,6 @@ export async function extendGame(
       .map((it) => normalizeSentence(String(it.text))),
   );
 
-  // Check whether any new rules or effect fields need translation.
   const preFiles = buildMineFiles({
     id: MINE,
     name: minePackageName(options.lang),
@@ -659,145 +706,72 @@ export async function extendGame(
     ],
     pluginTypes,
   });
-  const preLock = openRuleLock(preFiles, options.otherActivePackages, {
-    allowMine: true,
-  });
-  if (!preLock.ok) {
-    return { ok: false, kind: "error", message: preLock.error };
-  }
-
-  const isNewSentence = (s: (typeof preLock.sentences)[number]): boolean =>
-    s.kind === "rule"
-      ? newRuleSentences.has(normalizeSentence(s.sentence))
-      : newItemIds.has(s.effect.itemId);
-  const newSentences = preLock.sentences.filter(isNewSentence);
-  // Existing rules/effects must still validate cleanly before we add on top of them.
-  for (const s of preLock.sentences) {
-    if (newSentences.includes(s)) continue;
-    const existing = preLock.entryOf(s);
-    const errs =
-      existing &&
-      ((existing.kind === "rule" && existing.entry.items) ||
-        (existing.kind === "effect" && existing.entry.effect))
-        ? preLock.check(
-            s,
-            existing.kind === "rule"
-              ? { kind: "rule", items: existing.entry.items }
-              : { kind: "effect", effect: existing.entry.effect },
-            { redactForeign: true },
-          )
-        : ["existing rule/effect is missing a valid translation"];
-    if (errs.length > 0) {
-      return {
-        ok: false,
-        kind: "error",
-        message: say(
-          options.lang,
-          `已有规则或效果校验失败：${errs.join("；")}`,
-          `Existing rule or effect failed validation: ${errs.join("; ")}`,
-        ),
-      };
-    }
-  }
-
-  let newLock: RuleLock = { rules: [], effects: [] };
-  if (newSentences.length > 0) {
-    const trRes = await translateRulesInternal(
-      {
-        files: preFiles,
-        withPackages: options.otherActivePackages,
-        model: options.model,
-        signal,
-      },
-      true,
-    );
-    if (trRes.errors.length > 0) {
-      return {
-        ok: false,
-        kind: "error",
-        message: trRes.errors.join("; "),
-      };
-    }
-    const merged = mergeRuleLockInternal(
-      {
-        files: preFiles,
-        withPackages: options.otherActivePackages,
-        translations: trRes.translations,
-      },
-      { allowMine: true, extraTakenNames: options.usedMineIds },
-    );
-    if (!merged.ok) {
-      return { ok: false, kind: "error", message: merged.error };
-    }
-
-    const postFiles = new Map(preFiles);
-    postFiles.set("covel.lock.yaml", merged.lockYaml);
-    const postLock = openRuleLock(postFiles, options.otherActivePackages, {
+  const trRes = await translateRulesInternal(
+    {
+      files: preFiles,
+      withPackages: options.otherActivePackages,
+      model: options.model,
+      signal,
+    },
+    {
       allowMine: true,
-    });
-    if (!postLock.ok) {
-      return { ok: false, kind: "error", message: postLock.error };
-    }
-
-    const rulesOut: LockRuleEntry[] = [];
-    const effectsOut: LockEffectEntry[] = [];
-    const missingReasons: string[] = [];
-
-    for (const s of postLock.sentences) {
-      if (!isNewSentence(s)) continue;
-      const entry = postLock.entryOf(s);
-      if (!entry) {
-        missingReasons.push(
-          say(
-            options.lang,
-            `「${s.sentence}」没能译出来`,
-            `"${s.sentence}" could not be translated`,
-          ),
-        );
-        continue;
-      }
-      if (entry.kind === "rule") {
-        if (entry.entry.missing || !entry.entry.items?.length) {
-          missingReasons.push(
-            entry.entry.missing ??
-              say(
-                options.lang,
-                `「${s.sentence}」没能译出来`,
-                `"${s.sentence}" could not be translated`,
-              ),
-          );
-        } else {
-          rulesOut.push({ ...entry.entry, confirmed: true });
-        }
-      } else {
-        if (entry.entry.missing || !entry.entry.effect) {
-          missingReasons.push(
-            entry.entry.missing ??
-              say(
-                options.lang,
-                `「${s.sentence}」没能译出来`,
-                `"${s.sentence}" could not be translated`,
-              ),
-          );
-        } else {
-          effectsOut.push({ ...entry.entry, confirmed: true });
-        }
-      }
-    }
-
-    if (missingReasons.length > 0) {
-      return {
-        ok: false,
-        kind: "cannot",
-        message: missingReasons.join(say(options.lang, "；", "; ")),
-      };
-    }
-
-    newLock = normalizeOwnLockRefs(
-      { rules: rulesOut, effects: effectsOut },
-      MINE,
-    );
+      onlySentences: (s) =>
+        s.kind === "rule"
+          ? newRuleSentences.has(normalizeSentence(s.sentence))
+          : newItemIds.has(s.effect.itemId),
+    },
+  );
+  if (trRes.errors.length > 0) {
+    return { ok: false, kind: "error", message: trRes.errors.join("; ") };
   }
+  if (trRes.attempted === 0) {
+    return { ok: true, items: finalItems, lock: { rules: [], effects: [] } };
+  }
+  const missing = [...trRes.translations.values()].flatMap(
+    (t) => t.entry.entry.missing ?? [],
+  );
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      kind: "cannot",
+      message: missing.join(say(options.lang, "；", "; ")),
+    };
+  }
+  const merged = mergeRuleLockInternal(
+    {
+      files: preFiles,
+      withPackages: options.otherActivePackages,
+      translations: trRes.translations,
+    },
+    { allowMine: true, extraTakenNames: options.usedMineIds },
+  );
+  if (!merged.ok) return { ok: false, kind: "error", message: merged.error };
+
+  const lockProblems: Problem[] = [];
+  const parsedLock = readRawRuleLock(
+    new Map([[LOCK_FILE, merged.lockYaml]]),
+    MINE,
+    lockProblems,
+  );
+  if (!parsedLock.ok) {
+    return {
+      ok: false,
+      kind: "error",
+      message: lockProblems[0]?.message ?? "merged rule lock is invalid",
+    };
+  }
+
+  const newLock = normalizeOwnLockRefs(
+    {
+      rules: parsedLock.entries
+        .filter((r) => newRuleSentences.has(normalizeSentence(r.sentence)))
+        .map(({ line: _line, ...r }) => ({ ...r, confirmed: true })),
+      effects: parsedLock.effects
+        .filter((f) => newItemIds.has(f.item))
+        .map(({ line: _line, ...f }) => ({ ...f, confirmed: true })),
+    },
+    MINE,
+  );
 
   // Final check of the combined extension without `brought`.
   const finalCheck = validateCombinedMine({

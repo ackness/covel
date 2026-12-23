@@ -15,9 +15,7 @@ import {
   loadMinePackage,
   loadPackage,
   LOCK_FILE,
-  type AssembledLibrary,
   type PreparedCode,
-  type ResolvedReplacement,
 } from "./items/index.js";
 import { formatRef, parseRef } from "./refs.js";
 import { flatText, type PlainLanguage } from "./rules/describe.js";
@@ -32,7 +30,6 @@ import {
   type LockEffectEntry,
   type LockRuleEntry,
   type PackageFiles,
-  type Problem,
   type RuleLock,
   type TypeItem,
 } from "./types.js";
@@ -243,149 +240,114 @@ export function additionHasRules(addition: Addition): boolean {
   });
 }
 
-/** Display names of non-rule items defined in one addition (for `/added` and dependency errors). */
-export function additionDisplayNames(addition: Addition): string[] {
-  const names: string[] = [];
-  for (const item of addition.items) {
-    if (item.type === "rule") continue;
-    const raw =
-      typeof item.name === "string" && item.name.trim()
-        ? flatText(item.name)
-        : typeof item.id === "string" && item.id.trim()
-          ? item.id.trim()
-          : undefined;
-    if (raw) names.push(raw);
-  }
-  return names;
-}
-
-function mineReplacementsBySource(
-  asm: AssembledLibrary,
-): Map<string, ResolvedReplacement> {
-  const out = new Map<string, ResolvedReplacement>();
-  for (const list of asm.replacements.values()) {
-    for (const r of list) {
-      if (r.package === MINE) out.set(r.sourceRef, r);
-    }
-  }
-  return out;
-}
-
-const entryChanged = (before: unknown, after: unknown): boolean => {
-  if (before === undefined && after === undefined) return false;
-  if (before === undefined || after === undefined) return true;
-  return !sameJson(
-    normalizeForCompare(before, MINE, MINE),
-    normalizeForCompare(after, MINE, MINE),
+/** World trigger refs replaced by any rule trigger in `additions`. */
+export const additionReplaceTargets = (
+  additions: readonly Addition[],
+): Set<string> =>
+  new Set(
+    additions.flatMap((add) =>
+      add.lock.rules.flatMap((r) =>
+        (r.items ?? []).flatMap((it) =>
+          typeof it.replaces === "string" && it.replaces.trim()
+            ? [it.replaces.trim()]
+            : [],
+        ),
+      ),
+    ),
   );
-};
+
+const SKIP_DEP_KEYS = new Set(["id", "type", "name", "text"]);
+
+function stringRefsTarget(
+  raw: string,
+  targetIds: ReadonlySet<string>,
+): boolean {
+  const isOwn = (p: ReturnType<typeof parseRef>) =>
+    Boolean(p && (!p.package || p.package === MINE) && targetIds.has(p.id));
+  const parsed = parseRef(raw.trim());
+  if (!parsed) return false;
+  if (isOwn(parsed)) return true;
+  return Boolean(
+    parsed.key && parsed.key !== "*" && isOwn(parseRef(parsed.key)),
+  );
+}
+
+function valueRefsTarget(
+  value: unknown,
+  targetIds: ReadonlySet<string>,
+): boolean {
+  if (typeof value === "string") return stringRefsTarget(value, targetIds);
+  if (Array.isArray(value))
+    return value.some((v) => valueRefsTarget(v, targetIds));
+  if (!isRecord(value)) return false;
+  return Object.entries(value).some(
+    ([k, v]) =>
+      !SKIP_DEP_KEYS.has(k) &&
+      (stringRefsTarget(k, targetIds) || valueRefsTarget(v, targetIds)),
+  );
+}
 
 /**
- * Finds remaining additions that depend on `targetN` by assembling with and
- * without `targetN` (without `brought`) and comparing every remaining item,
- * effect, trigger, replacement, and problem. Catches both broken refs and
- * short names that would silently fall back to a same-id world item.
+ * Finds remaining additions that reference any ID defined by `targetN` anywhere
+ * in their `items` or `lock` (keys and string values, skipping `id`, `type`,
+ * `name`, `text`), whether currently active or inactive.
  */
 export function findDependentAdditions(
   additions: readonly Addition[],
   targetN: number,
-  otherActivePackages: readonly LoadedPackage[],
-  opts: {
-    readonly worldId: string;
-    readonly language?: string;
-    readonly lang: PlainLanguage;
-    readonly pluginTypes?: readonly TypeItem[];
-  },
 ): DependentAddition[] {
-  if (!additions.some((a) => a.n === targetN)) return [];
-  const remaining = additions.filter((a) => a.n !== targetN);
-  if (remaining.length === 0) return [];
+  const target = additions.find((a) => a.n === targetN);
+  if (!target) return [];
+  const trimmedId = (raw: Readonly<Record<string, Json>>) =>
+    typeof raw.id === "string" && raw.id.trim() ? [raw.id.trim()] : [];
+  const targetIds = new Set([
+    ...target.items.flatMap((r) => (r.type === "rule" ? [] : trimmedId(r))),
+    ...target.lock.rules.flatMap((r) => (r.items ?? []).flatMap(trimmedId)),
+  ]);
+  if (targetIds.size === 0) return [];
 
-  const beforePkg = loadMineFromAdditions(additions, opts);
-  const afterPkg = loadMineFromAdditions(remaining, opts);
-  if (!beforePkg || !afterPkg) {
-    return remaining
-      .sort((a, b) => a.n - b.n)
-      .map((a) => ({ n: a.n, note: a.note, names: additionDisplayNames(a) }));
-  }
-
-  const beforeAsm = assembleLibrary([beforePkg, ...otherActivePackages], {
-    code: "unchecked",
-  });
-  const afterAsm = assembleLibrary([afterPkg, ...otherActivePackages], {
-    code: "unchecked",
-  });
-  const afterRepls = mineReplacementsBySource(afterAsm);
-  const ownerById = new Map<string, number>();
-  for (const other of remaining) {
+  const dependents: DependentAddition[] = [];
+  for (const other of additions
+    .filter((a) => a.n !== targetN)
+    .sort((a, b) => a.n - b.n)) {
+    const names = new Set<string>();
+    const addName = (raw: string | undefined) => {
+      const label = raw ? flatText(raw) : "";
+      if (label) names.add(label);
+    };
+    const coveredEffectItems = new Set<string>();
     for (const raw of other.items) {
-      if (raw.type !== "rule" && typeof raw.id === "string" && raw.id.trim()) {
-        ownerById.set(raw.id.trim(), other.n);
+      if (raw.type === "rule") continue;
+      const id = typeof raw.id === "string" ? raw.id.trim() : "";
+      if (id) coveredEffectItems.add(id);
+      const effHits =
+        id !== "" &&
+        other.lock.effects.some(
+          (e) => e.item === id && valueRefsTarget(e.effect, targetIds),
+        );
+      if (valueRefsTarget(raw, targetIds) || effHits) {
+        addName(
+          typeof raw.name === "string" && raw.name.trim() ? raw.name : id,
+        );
       }
     }
     for (const r of other.lock.rules) {
-      for (const it of r.items ?? []) {
-        if (typeof it.id === "string" && it.id.trim()) {
-          ownerById.set(it.id.trim(), other.n);
-        }
+      if (valueRefsTarget(r.items, targetIds))
+        addName(r.sentence || other.note);
+    }
+    for (const e of other.lock.effects) {
+      if (
+        !coveredEffectItems.has(e.item) &&
+        valueRefsTarget(e.effect, targetIds)
+      ) {
+        addName(e.sentence || e.item);
       }
     }
-  }
-
-  const depNs = new Set<number>();
-  const ownerOfRef = (ref: string): number | undefined => {
-    const id = parseRef(ref)?.id;
-    return id ? ownerById.get(id) : undefined;
-  };
-  const checkOwner = (
-    owner: number | undefined,
-    before: unknown,
-    after: unknown,
-  ) => {
-    if (owner !== undefined && entryChanged(before, after)) depNs.add(owner);
-  };
-
-  for (const item of beforeAsm.library.items.values()) {
-    if (item.package === MINE && item.type !== "trigger") {
-      checkOwner(
-        ownerById.get(item.id),
-        item,
-        afterAsm.library.items.get(item.ref),
-      );
+    if (names.size > 0) {
+      dependents.push({ n: other.n, note: other.note, names: [...names] });
     }
   }
-  for (const tr of beforeAsm.library.triggers.values()) {
-    if (tr.package === MINE && tr.replaces === undefined) {
-      checkOwner(
-        ownerOfRef(tr.step?.item ?? tr.ref),
-        tr,
-        afterAsm.library.triggers.get(tr.ref),
-      );
-    }
-  }
-  for (const [sourceRef, repl] of mineReplacementsBySource(beforeAsm)) {
-    checkOwner(ownerOfRef(sourceRef), repl, afterRepls.get(sourceRef));
-  }
-
-  const probKey = (p: Problem) =>
-    `${p.item ?? ""}\0${p.field ?? ""}\0${p.message}`;
-  const beforeProblems = new Set(
-    beforeAsm.library.problems.filter((p) => p.package === MINE).map(probKey),
-  );
-  for (const p of afterAsm.library.problems) {
-    if (p.package !== MINE) continue;
-    if (p.level !== "error" && p.field !== "at" && p.field !== "about")
-      continue;
-    if (beforeProblems.has(probKey(p))) continue;
-    const owner = p.item ? ownerById.get(p.item) : undefined;
-    if (owner !== undefined) depNs.add(owner);
-    else for (const other of remaining) depNs.add(other.n);
-  }
-
-  return remaining
-    .filter((a) => depNs.has(a.n))
-    .sort((a, b) => a.n - b.n)
-    .map((a) => ({ n: a.n, note: a.note, names: additionDisplayNames(a) }));
+  return dependents;
 }
 
 function describeItemMismatch(
@@ -471,7 +433,7 @@ export function verifyExportedMine(opts: {
     );
   }
 
-  // Only active `mine` items (excluding `brought`-only removed entities) are compared.
+  // Compare the exact item sets on both sides (excluding `brought`-only removed `mine` entities).
   const activeMineRefs = new Set(liveMinePkg.items.map((i) => i.ref));
   const liveItems = [...liveLibrary.items.values()]
     .filter(
@@ -479,6 +441,15 @@ export function verifyExportedMine(opts: {
         i.package === MINE && activeMineRefs.has(i.ref) && i.type !== "trigger",
     )
     .sort((a, b) => cmpRef(a.ref, b.ref));
+  const liveByRef = new Map(liveItems.map((i) => [i.ref, i]));
+  const blankItems = [...blankLib.items.values()]
+    .filter((i) => i.package === exportId && i.type !== "trigger")
+    .sort((a, b) => cmpRef(a.ref, b.ref));
+  for (const blankItem of blankItems) {
+    if (!liveByRef.has(rewritePkgRef(blankItem.ref, exportId, MINE))) {
+      return fail(`exported item "${blankItem.id}" is not active in this game`);
+    }
+  }
 
   for (const liveItem of liveItems) {
     const blankItem = blankLib.items.get(

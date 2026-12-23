@@ -1,5 +1,6 @@
 /** Builds host messages for prompt caching (fair-share static system + history + turn user). */
 import { hostRules } from "../agents/prompts.js";
+import { normalizeSentence } from "../items/index.js";
 import { createSearch } from "../search.js";
 import {
   openingStock,
@@ -165,17 +166,31 @@ function buildNewlyAddedBlock(
   language: string,
 ): string | undefined {
   if (additions.length === 0) return undefined;
+  if (!library.packages.some((p) => p.id === MINE)) return undefined;
   const lines: string[] = [];
   for (const add of additions) {
-    let emitted = false;
     for (const raw of add.items) {
       if (raw.type === "rule") {
-        const sentence =
-          typeof raw.text === "string" ? oneLine(raw.text, 240) : "";
-        if (sentence) {
-          lines.push(`- [rule] ${neutralizeTags(sentence)}`);
-          emitted = true;
-        }
+        const norm =
+          typeof raw.text === "string" ? normalizeSentence(raw.text) : "";
+        const lockRule = norm
+          ? add.lock.rules.find((r) => normalizeSentence(r.sentence) === norm)
+          : undefined;
+        const activeInLib = Boolean(
+          lockRule?.items?.some((it) => {
+            if (it.type !== "trigger") return false;
+            const ref =
+              typeof it.replaces === "string" && it.replaces.trim()
+                ? it.replaces.trim()
+                : typeof it.id === "string" && it.id.trim()
+                  ? `${MINE}#${it.id.trim()}`
+                  : "";
+            return ref !== "" && library.triggers.get(ref)?.package === MINE;
+          }),
+        );
+        if (!activeInLib) continue;
+        const sentence = oneLine(raw.text as string, 240);
+        if (sentence) lines.push(`- [rule] ${sentence}`);
         continue;
       }
       const id = typeof raw.id === "string" ? raw.id.trim() : "";
@@ -184,18 +199,12 @@ function buildNewlyAddedBlock(
       if (!item) continue;
       const atPart =
         item.type === "character" && item.at
-          ? ` (at ${library.items.get(item.at)?.name ?? item.at})`
+          ? ` (at ${oneLine(library.items.get(item.at)?.name ?? item.at)})`
           : "";
-      const desc = item.text.trim()
-        ? ` — ${neutralizeTags(oneLine(item.text, 240))}`
-        : "";
+      const desc = item.text.trim() ? ` — ${oneLine(item.text, 240)}` : "";
       lines.push(
         `- ${item.ref} [${typeOf(item)}]: ${oneLine(item.name)}${atPart}${item.type === "thing" && item.byOwner ? " [locked]" : ""}${secretTag(item.secret)}${desc}`,
       );
-      emitted = true;
-    }
-    if (!emitted && add.note.trim()) {
-      lines.push(`- ${neutralizeTags(oneLine(add.note, 240))}`);
     }
   }
   if (lines.length === 0) return undefined;

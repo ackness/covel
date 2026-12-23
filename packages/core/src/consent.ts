@@ -116,6 +116,8 @@ interface PackageConsent {
   readonly items: readonly ConsentItem[];
   /** Normalized sentences of `type: rule` items included in `items`. */
   readonly ruleSentences: readonly string[];
+  /** `${item.ref}.${field}` keys of item effects included in `items`. */
+  readonly effectRefs: readonly string[];
 }
 
 export interface ResolvedGameLibraries {
@@ -125,6 +127,8 @@ export interface ResolvedGameLibraries {
   readonly pending: PendingConsent;
   /** Normalized `type: rule` sentences already listed in each pending package's consent manifest. */
   readonly consentedRuleSentences: ReadonlyMap<string, ReadonlySet<string>>;
+  /** `${item.ref}.${field}` effect refs already listed in each pending package's consent manifest. */
+  readonly consentedEffects: ReadonlyMap<string, ReadonlySet<string>>;
   /** What to ask the player when `candidates` all replace `target`. */
   readonly describeConflict: (
     target: string,
@@ -238,6 +242,9 @@ function canonicalResolvedTrigger(trigger: TriggerItem): Json {
       ? { each: { type: trigger.each.type, event: trigger.each.event } }
       : {}),
     ...(trigger.event !== undefined ? { event: trigger.event } : {}),
+    ...(trigger.eventPackage !== undefined
+      ? { eventPackage: trigger.eventPackage }
+      : {}),
     ...(trigger.when !== undefined
       ? { when: canonicalCondition(trigger.when) }
       : {}),
@@ -309,7 +316,7 @@ function canonicalTriggerEntry(
  * transitive `needs`, and any world package. Any other plugin executing the
  * effect via `each`+`apply` is consented on that plugin's own manifest instead.
  */
-function trustedExecutorPackages(
+export function trustedExecutorPackages(
   itemPkgId: string,
   typeRef: string,
   packages: readonly PackageInfo[],
@@ -431,6 +438,51 @@ function describeContext(
   };
 }
 
+/** Renders one resolved item effect via `describeEffect`, shared by consent manifests and mid-game summaries. */
+export function describeItemEffect(params: {
+  readonly item: OtherItem;
+  readonly field: string;
+  readonly effect: Effect;
+  readonly ctx: DescribeContext & {
+    readonly executorPackages?: ReadonlySet<string>;
+  };
+  readonly safeName?: string;
+  readonly safeSteps?: readonly string[];
+  readonly eventField?: ReturnType<typeof extractEventField>;
+}): string {
+  const { item, field, effect, ctx } = params;
+  const def = ctx.library?.items.get(item.definedBy!);
+  const eventField =
+    params.eventField !== undefined
+      ? params.eventField
+      : def?.type === "type"
+        ? extractEventField(item, def)
+        : undefined;
+  const rawEvents = eventField?.events ?? [];
+  const safeSteps = params.safeSteps ?? rawEvents;
+  return describeEffect(
+    {
+      itemId: item.id,
+      itemRef: item.ref,
+      itemName: params.safeName ?? item.name,
+      itemText: "",
+      typeRef: item.definedBy!,
+      field,
+      after: eventField?.field,
+      afterKind: eventField?.kind,
+      events:
+        ctx.redactSecrets && item.secret && rawEvents.length > 0
+          ? [secretLabel(ctx.language)]
+          : safeSteps,
+      sentence: "",
+      status: "confirmed",
+      effect,
+      secret: item.secret,
+    },
+    ctx,
+  );
+}
+
 function summarizeItemEffect(params: {
   readonly scope: ConsentScope;
   readonly item: OtherItem;
@@ -468,28 +520,18 @@ function summarizeItemEffect(params: {
     ? secretLabel(lang)
     : labelPlayerItem(item, playerIndex);
   const safeSteps = rawEvents.map((s) => ownSafe(s, item.secret));
-  const body = describeEffect(
-    {
-      itemId: item.id,
-      itemRef: item.ref,
-      itemName: safeName,
-      itemText: "",
-      typeRef: item.definedBy!,
-      field,
-      after: eventField?.field,
-      afterKind: eventField?.kind,
-      events:
-        item.secret && rawEvents.length > 0 ? [secretLabel(lang)] : safeSteps,
-      sentence: "",
-      status: "confirmed",
-      effect,
-      secret: item.secret,
-    },
-    {
+  const body = describeItemEffect({
+    item,
+    field,
+    effect,
+    ctx: {
       ...describeContext(scope, item.package),
       executorPackages: runner ? new Set([...trusted, runner]) : trusted,
     },
-  );
+    safeName,
+    safeSteps,
+    eventField,
+  });
   return {
     heading: formatEffectHeading({
       typeItem,
@@ -538,7 +580,7 @@ function collectConsentForPackage(
   const { assembled, allItems } = scope;
   const pkg = assembled.active.get(pkgId);
   if (!pkg?.info || pkg.info.kind === "world") {
-    return { targets: [], items: [], ruleSentences: [] };
+    return { targets: [], items: [], ruleSentences: [], effectRefs: [] };
   }
 
   let cachedDescCtx: DescribeContext | undefined;
@@ -547,6 +589,7 @@ function collectConsentForPackage(
   const targets = new Set<string>();
   const items: ConsentItem[] = [];
   const ruleSentences: string[] = [];
+  const effectRefs: string[] = [];
 
   const ownRepls = [...assembled.replacements.values()]
     .flat()
@@ -711,6 +754,7 @@ function collectConsentForPackage(
         effect,
         trusted,
       });
+      effectRefs.push(`${item.ref}.${field}`);
       items.push({
         text: `${summary.heading}${summary.waitLine}\n${summary.body}`,
         key: summary.key,
@@ -718,7 +762,12 @@ function collectConsentForPackage(
     }
   }
 
-  return { targets: [...targets].sort(cmpRef), items, ruleSentences };
+  return {
+    targets: [...targets].sort(cmpRef),
+    items,
+    ruleSentences,
+    effectRefs,
+  };
 }
 
 interface ForeignEachEntry {
@@ -863,7 +912,7 @@ function isConsentSatisfied(
   return items.every((item) => known.has(item.key));
 }
 
-const problemKey = (p: Problem): string =>
+export const problemKey = (p: Problem): string =>
   `${p.level}\0${p.package ?? ""}\0${p.file ?? ""}\0${p.line ?? ""}\0${p.item ?? ""}\0${p.field ?? ""}\0${p.message}`;
 
 /**
@@ -990,7 +1039,12 @@ export function resolveGameLibraries(opts: {
         const items = [...ownConsent.items, ...eachConsent.map((e) => e.item)];
         unagreed.set(pkgId, {
           pkg,
-          consent: { targets, items, ruleSentences: ownConsent.ruleSentences },
+          consent: {
+            targets,
+            items,
+            ruleSentences: ownConsent.ruleSentences,
+            effectRefs: ownConsent.effectRefs,
+          },
           assembled: cur,
         });
       }
@@ -1046,6 +1100,7 @@ export function resolveGameLibraries(opts: {
         targets,
         items: pendingEntries.map((e) => e.item),
         ruleSentences: [],
+        effectRefs: [],
       },
       assembled: cur,
     });
@@ -1161,9 +1216,13 @@ export function resolveGameLibraries(opts: {
   }
 
   const consentedRuleSentences = new Map<string, ReadonlySet<string>>();
+  const consentedEffects = new Map<string, ReadonlySet<string>>();
   for (const [pkgId, entry] of unagreed) {
     if (entry.consent.ruleSentences.length > 0) {
       consentedRuleSentences.set(pkgId, new Set(entry.consent.ruleSentences));
+    }
+    if (entry.consent.effectRefs.length > 0) {
+      consentedEffects.set(pkgId, new Set(entry.consent.effectRefs));
     }
   }
 
@@ -1175,6 +1234,7 @@ export function resolveGameLibraries(opts: {
       conflicts,
     },
     consentedRuleSentences,
+    consentedEffects,
     describeConflict,
   };
 }

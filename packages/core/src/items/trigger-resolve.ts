@@ -165,7 +165,9 @@ export function mergeReplacedTrigger(
     };
   }
 
+  const inheritedEvent = ext.event === undefined && orig.event !== undefined;
   const event = ext.event ?? orig.event;
+  const eventPackage = inheritedEvent ? orig.package : undefined;
   const repeat = ext.repeat ?? orig.repeat;
   const chance = ext.chance ?? orig.chance;
 
@@ -200,6 +202,7 @@ export function mergeReplacedTrigger(
     ...(when !== undefined ? { when } : {}),
     ...(whenPackage !== undefined ? { whenPackage } : {}),
     ...(event !== undefined ? { event } : {}),
+    ...(eventPackage !== undefined ? { eventPackage } : {}),
     ...(repeat !== undefined ? { repeat } : {}),
     ...(chance !== undefined ? { chance } : {}),
     outcomes: ext.outcomes,
