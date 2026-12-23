@@ -1,0 +1,18 @@
+kind: plugin
+id: covel/light-bag
+name: 轻便背包
+version: 1.0.0
+language: zh-CN
+description: 给每个受影响的人（玩家与角色）设定 1000 克随身负重上限；只有超过上限且比转移前更重时才拒绝，未标明 weight 的物品按 0 克计。
+items:
+  - type: runtime
+    id: limit
+    description: 每次物品转移时检查每个受影响的人（玩家与角色）的公开物品总重，超过 1000 克且变重则拒绝。
+    at: check
+    on: give
+    function: limit
+  - type: runtime
+    id: weigh
+    description: 查询玩家当前随身物品的已知总重（克）、1000 克上限，以及未标明重量的物品名单。应当调用：玩家询问负重、盘点背包，或拿取重物前需要确认剩余承重时。不要调用：普通行动中无须每回合调用。
+    read: [thing]
+    function: weigh

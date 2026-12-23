@@ -13,9 +13,12 @@ import {
   buildLibrary,
   loadPackage,
   openGame,
+  type DecisionModel,
   type Game,
+  type GameStore,
   type LoadedPackage,
   type Model,
+  type ModelRequest,
   type OtherItem,
   type PackageCode,
   type Panel,
@@ -184,6 +187,28 @@ async function openPkgs(
 const loadDir = (dir: string): LoadedPackage =>
   loadPackage(readPackageDir(dir));
 
+const loadCode = async (dir: string): Promise<PackageCode> => ({
+  ...((await import(
+    pathToFileURL(path.join(dir, "code/index.js")).href
+  )) as PackageCode),
+});
+
+const diceRollCalls = (count: number, prefix: string): ScriptedStep => ({
+  toolCalls: Array.from({ length: count }, (_, i) => ({
+    name: "check",
+    input: { action: `${prefix}-${i + 1}` },
+  })),
+});
+
+const d20Random = (faces: readonly number[]): (() => number) => {
+  let i = 0;
+  return () => {
+    const face = faces[i++];
+    if (face === undefined) throw new Error("unexpected extra random call");
+    return (face - 0.5) / 20;
+  };
+};
+
 async function settled<T extends { readonly settled: Promise<unknown> }>(
   turnPromise: Promise<T>,
 ) {
@@ -266,24 +291,41 @@ describe("library/ packages", () => {
     expect(res.output).toContain("code/ was not run or checked");
   });
 
-  it("checks the verbatim first Code example from packages/core/SPEC.md with covel check --allow-code", async () => {
+  it("checks the verbatim function and agent examples from packages/core/SPEC.md Runtimes section", async () => {
     const spec = readFileSync(path.join(root, "packages/core/SPEC.md"), "utf8");
-    const codeSection = spec.split("## Code\n")[1]!;
-    const yamlBlock = codeSection.split("```yaml\n")[1]!.split("```")[0]!;
-    const jsBlock = codeSection.split("```js\n")[1]!.split("```")[0]!;
-    const tmp = mkdtempSync(path.join(os.tmpdir(), "covel-spec-code-"));
+    const runtimesSection = spec.split("## Runtimes\n")[1]!;
+    const yamlBlocks = [...runtimesSection.matchAll(/```yaml\n([\s\S]*?)```/g)];
+    const fnYaml = yamlBlocks[0]![1]!;
+    const agentYaml = yamlBlocks[1]![1]!;
+    const jsBlock = runtimesSection.split("```js\n")[1]!.split("```")[0]!;
+    const tmp = mkdtempSync(path.join(os.tmpdir(), "covel-spec-runtimes-"));
     try {
-      mkdirSync(path.join(tmp, "code"));
+      const fnDir = path.join(tmp, "fn-demo");
+      mkdirSync(path.join(fnDir, "code"), { recursive: true });
       writeFileSync(
-        path.join(tmp, "package.yaml"),
+        path.join(fnDir, "package.yaml"),
         "kind: plugin\nid: spec-demo\n",
       );
-      writeFileSync(path.join(tmp, "runtimes.yaml"), yamlBlock);
-      writeFileSync(path.join(tmp, "code/index.js"), jsBlock);
-      const res = await runCli(["check", tmp, "--allow-code"]);
-      expect(res.exitCode).toBe(0);
-      expect(res.stdout).toContain("spec-demo: 2 items, no problems");
-      expect(res.stdout).toContain("runtimes: spec-demo#check");
+      writeFileSync(path.join(fnDir, "runtimes.yaml"), fnYaml);
+      writeFileSync(path.join(fnDir, "code/index.js"), jsBlock);
+      const fnRes = await runCli(["check", fnDir, "--allow-code"]);
+      expect(fnRes.exitCode).toBe(0);
+      expect(fnRes.stdout).toContain("spec-demo: 2 items, no problems");
+      expect(fnRes.stdout).toContain("runtimes: spec-demo#check");
+
+      const agentDir = path.join(tmp, "agent-demo");
+      mkdirSync(agentDir, { recursive: true });
+      writeFileSync(path.join(agentDir, "package.yaml"), agentYaml);
+      const agentRes = await runCli([
+        "check",
+        agentDir,
+        "--with",
+        libDir("quests"),
+      ]);
+      expect(agentRes.exitCode).toBe(0);
+      expect(agentRes.stdout).toContain(
+        "covel/personal-story: 1 item, no problems",
+      );
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
@@ -508,7 +550,7 @@ describe("library/ packages", () => {
     expect(four.library.about("mist-harbor#mara")).toHaveLength(1);
     expect(four.library.about("mist-harbor#pier")).toHaveLength(1);
 
-    const six = checkPackages([
+    const allDirs = [
       libDir("mist-harbor"),
       libDir("weather"),
       libDir("dice"),
@@ -516,9 +558,28 @@ describe("library/ packages", () => {
       libDir("quests"),
       libDir("shop"),
       libDir("harbor-fog"),
-    ]);
-    expect(six.exitCode).toBe(0);
-    expect(six.problems).toEqual([]);
+      libDir("light-bag"),
+      libDir("personal-story"),
+      libDir("six-streak"),
+    ];
+    const allStatic = checkPackages(allDirs);
+    expect(allStatic.exitCode).toBe(0);
+    expect(allStatic.problems).toEqual([]);
+
+    const allWithCode = await runCli(["check", ...allDirs, "--allow-code"]);
+    expect(allWithCode.exitCode).toBe(0);
+    expect(allWithCode.stdout).toContain(
+      "covel/light-bag: 2 items, no problems",
+    );
+    expect(allWithCode.stdout).toContain(
+      "covel/personal-story: 1 item, no problems",
+    );
+    expect(allWithCode.stdout).toContain(
+      "covel/six-streak: 2 items, no problems",
+    );
+    expect(allWithCode.stdout).toContain("covel/light-bag#limit");
+    expect(allWithCode.stdout).toContain("covel/light-bag#weigh");
+    expect(allWithCode.stdout).toContain("covel/six-streak#track");
 
     const fogCheck = checkPackages(
       [libDir("harbor-fog")],
@@ -1138,5 +1199,935 @@ describe("library/ packages", () => {
     ).toBe("condition");
     host.assertDone();
     keeper.assertDone();
+  });
+
+  it("checks light-bag, personal-story, and six-streak individually with no world names", async () => {
+    const bagRes = await runCli(["check", libDir("light-bag"), "--allow-code"]);
+    expect(bagRes.exitCode).toBe(0);
+    expect(bagRes.stdout).toContain("covel/light-bag: 2 items, no problems");
+
+    const storyRes = await runCli([
+      "check",
+      libDir("personal-story"),
+      "--with",
+      libDir("quests"),
+    ]);
+    expect(storyRes.exitCode).toBe(0);
+    expect(storyRes.stdout).toBe("covel/personal-story: 1 item, no problems");
+    expect(loadDir(libDir("personal-story")).hasCode).toBe(false);
+
+    const streakRes = await runCli([
+      "check",
+      libDir("six-streak"),
+      "--with",
+      libDir("dice"),
+      "--allow-code",
+    ]);
+    expect(streakRes.exitCode).toBe(0);
+    expect(streakRes.stdout).toContain(
+      "covel/six-streak: 2 items, no problems",
+    );
+    expect(streakRes.stdout).toContain("covel/six-streak#track");
+
+    const worldTokens = [
+      "mist-harbor",
+      "雾港",
+      "玛拉",
+      "林澄",
+      "阿七",
+      "灯塔",
+      "码头",
+      "铜币",
+      "信号箭",
+      "night-ferry",
+      "渡轮",
+    ];
+    for (const dir of [
+      libDir("light-bag"),
+      libDir("personal-story"),
+      libDir("six-streak"),
+    ]) {
+      const source = [...readPackageDir(dir).values()].join("\n").toLowerCase();
+      for (const token of worldTokens) {
+        expect(source, `${dir} must not mention "${token}"`).not.toContain(
+          token,
+        );
+      }
+    }
+  });
+
+  it("runs library/light-bag with mist-harbor + harbor-fog (missing weight -> 0 + unknown) and full acceptance #1/#10 (1025g refused, 975g once, atomic swap, secret recipient redacted)", async () => {
+    const bagCode = await loadCode(libDir("light-bag"));
+    const bagPkg = loadDir(libDir("light-bag"));
+
+    // Part A: real mist-harbor + quests + harbor-fog + light-bag (things have no weight -> 0g & listed in unknown).
+    const harborHost = scriptedModel([
+      call("weigh", {}),
+      "雾港码头上微风湿冷。",
+      settleStep(),
+      call("create", {
+        type: "thing",
+        name: "铁锚链",
+        at: "player",
+        weight: 900,
+      }),
+      call("weigh", {}),
+      call("create", {
+        type: "thing",
+        name: "铜铃铛",
+        at: "player",
+        weight: 200,
+      }),
+      "你扛起铁锚链，再也拿不动那只铜铃铛。",
+    ]);
+    const harborKeeper = scriptedModel([rec(), rec()]);
+    const harborGame = await openGame({
+      id: "bag-real-harbor",
+      packages: [
+        loadDir(libDir("mist-harbor")),
+        loadDir(libDir("quests")),
+        loadDir(libDir("harbor-fog")),
+        bagPkg,
+      ],
+      code: new Map([["covel/light-bag", bagCode]]),
+      store: memoryStore(),
+      models: { host: harborHost, keeper: harborKeeper, judge: silentJudge },
+      random: () => 0.5,
+    });
+    expect(await harborGame.agree(harborGame.pending())).toEqual({ ok: true });
+
+    await settled(harborGame.start());
+    expect(
+      harborHost.requests[1]!.messages.find((m) => m.role === "tool")?.text,
+    ).toBe('{"grams":0,"limit":1000,"unknown":["信号箭","铜币"]}');
+
+    await settled(harborGame.play([{ text: "搬铁锚链和铜铃铛" }]));
+    const turn2Tools = harborHost.requests
+      .at(-1)!
+      .messages.filter((m) => m.role === "tool")
+      .map((m) => m.text);
+    expect(turn2Tools).toContain(
+      '{"grams":900,"limit":1000,"unknown":["信号箭","铜币"]}',
+    );
+    expect(turn2Tools.some((t) => t.includes("1100"))).toBe(true);
+    expect(harborGame.view().things.map((t) => t.thing.name)).not.toContain(
+      "铜铃铛",
+    );
+    harborHost.assertDone();
+    harborKeeper.assertDone();
+
+    // Part B: contract #1 & #10 exact weights with real library/light-bag + library/quests.
+    const weightedWorld = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          `kind: world
+id: harbor-weights
+name: 雾港称重
+language: zh-CN
+start: pier
+items:
+  - { type: place, id: pier, name: 码头 }
+  - { type: character, id: mara, name: 玛拉, at: pier }
+  - { type: character, id: lin, name: 林澄, at: pier }
+  - { type: character, id: porter, name: 搬运工, at: pier }
+  - { type: character, id: spy, name: 密探, at: pier, secret: true }
+  - { type: thing, id: lamp, name: 航标灯, weight: 200, stock: { player: 1 }, by: owner }
+  - { type: thing, id: arrow, name: 信号箭, weight: 50, stock: { player: 16 } }
+  - { type: thing, id: charm, name: 旧护符, stock: { player: 1 } }
+  - { type: thing, id: coin, name: 铜币, weight: 5, stock: { mara: 20 }, by: owner }
+  - { type: thing, id: token, name: 筹码, weight: 0, stock: { player: 4 } }
+  - { type: thing, id: key, name: 铜钥匙, weight: 220, stock: { mara: 1 }, by: owner }
+  - { type: thing, id: crate, name: 货箱, weight: 300, stock: { lin: 1 } }
+  - { type: thing, id: parcel, name: 盐包, weight: 600, stock: { porter: 2 } }
+  - { type: thing, id: lead, name: 铅块, weight: 980, stock: { spy: 1 } }
+  - type: quest
+    id: cracked-lens
+    name: 裂开的镜片
+    steps: [玩家把裂痕的事告诉玛拉]
+    reward: 玛拉给玩家 5 枚铜币
+  - type: trigger
+    id: return-lamp
+    event: 玩家把航标灯还给玛拉换铜钥匙
+    repeat: once
+    do:
+      - give: { thing: lamp, from: player, to: mara }
+      - give: { thing: key, from: mara, to: player }
+`,
+        ],
+        [
+          "covel.lock.yaml",
+          `rules: []
+effects:
+  - item: cracked-lens
+    field: reward
+    sentence: 玛拉给玩家 5 枚铜币
+    after: steps
+    confirmed: true
+    effect:
+      repeat: once
+      do:
+        - give: { thing: coin, from: mara, to: player, count: 5 }
+`,
+        ],
+      ]),
+    );
+
+    // Turn 1: weigh returns 1000g (lamp 200 + 16*50 arrows; weight:0 token is known; charm is unknown).
+    const host = scriptedModel([
+      call("weigh", {}),
+      "你背着航标灯、十六支信号箭和一枚旧护符站在码头。",
+      settleStep([{ event: "harbor-weights#cracked-lens.steps.1" }]),
+      "你把裂痕的事告诉了玛拉，但她递来的铜币太沉了。",
+      settleStep(),
+      call("give", {
+        gives: [
+          { thing: "arrow", from: "player", to: "pier", count: 1 },
+          { thing: "parcel", from: "porter", to: "pier", count: 1 },
+        ],
+        why: "放下信号箭和盐包",
+      }),
+      "你放下一支信号箭，搬运工也卸下一袋盐包。",
+      settleStep([{ event: "harbor-weights#return-lamp" }]),
+      "你把航标灯还给玛拉，换来铜钥匙。",
+      // Turn 5 (Contract #10): host tries giving an arrow to secret spy (980 -> 1030g) -> refused & redacted;
+      // keeper tries atomic pay-Mara + take-heavy-crate-from-Lin -> crate refused, so payment is NOT recorded either.
+      settleStep(),
+      call("give", {
+        gives: [{ thing: "arrow", from: "player", to: "spy", count: 1 }],
+        why: "递给暗角的人",
+      }),
+      "暗角里的身影背不动信号箭；你又付给玛拉筹码、想从林澄那里抱走沉重货箱。",
+      settleStep(),
+      "林澄笑着摇摇头，你也没掏出筹码。",
+    ]);
+    const keeper = scriptedModel([
+      rec(),
+      rec(),
+      rec(),
+      rec(),
+      rec({
+        gives: [
+          {
+            thing: "harbor-weights#token",
+            from: "player",
+            to: "harbor-weights#mara",
+            count: 2,
+            why: "付给玛拉",
+          },
+          {
+            thing: "harbor-weights#crate",
+            from: "harbor-weights#lin",
+            to: "player",
+            count: 1,
+            why: "从林澄处拿货箱",
+          },
+        ],
+      }),
+      rec(),
+    ]);
+
+    const game = await openGame({
+      id: "bag-acc-1",
+      packages: [weightedWorld, loadDir(libDir("quests")), bagPkg],
+      code: new Map([["covel/light-bag", bagCode]]),
+      store: memoryStore(),
+      models: { host, keeper, judge: silentJudge },
+      random: () => 0.5,
+    });
+    expect(await game.agree(game.pending())).toEqual({ ok: true });
+
+    await settled(game.start());
+    expect(
+      host.requests[1]!.messages.find((m) => m.role === "tool")?.text,
+    ).toBe('{"grams":1000,"limit":1000,"unknown":["旧护符"]}');
+
+    // Turn 2: 1025g refused; reason shown to player; reward kept intact.
+    await settled(game.play([{ text: "告诉玛拉裂痕的事" }]));
+    expect(
+      rowInPanel(game, "任务", "harbor-weights#cracked-lens").button,
+    ).toEqual({
+      text: "领取",
+      refusal: "refused",
+      reason: "最多背 1000 克（将达 1025 克），请先放下些东西。",
+    });
+    expect(await pressRow(game, "任务", "harbor-weights#cracked-lens")).toEqual(
+      {
+        ok: false,
+        refusal: "refused",
+        reason: "最多背 1000 克（将达 1025 克），请先放下些东西。",
+      },
+    );
+    expect(thingCounts(game).coin).toBeUndefined();
+
+    // Turn 3: drop 1 arrow (950g) and overweight porter drops 1 parcel (1200 -> 600g, allowed).
+    await settled(game.play([{ text: "放下一支信号箭" }]));
+    expect(
+      rowInPanel(game, "任务", "harbor-weights#cracked-lens").button,
+    ).toEqual({
+      text: "领取",
+    });
+    expect(await pressRow(game, "任务", "harbor-weights#cracked-lens")).toEqual(
+      {
+        ok: true,
+      },
+    );
+    expect(thingCounts(game)).toMatchObject({ lamp: 1, arrow: 15, coin: 5 });
+    // Claiming a second time is refused as "used".
+    expect(await pressRow(game, "任务", "harbor-weights#cracked-lens")).toEqual(
+      {
+        ok: false,
+        refusal: "used",
+      },
+    );
+
+    // Turn 4: atomic swap (975 - 200 + 220 = 995g <= 1000g) succeeds as one batch.
+    await settled(game.play([{ text: "还灯换铜钥匙" }]));
+    expect(thingCounts(game)).toMatchObject({
+      arrow: 15,
+      charm: 1,
+      coin: 5,
+      key: 1,
+    });
+    expect(thingCounts(game).lamp).toBeUndefined();
+
+    // Turn 5 (Contract #10): secret recipient refusal is redacted; keeper's overweight batch records neither payment nor crate.
+    await settled(game.play([{ text: "递箭给暗角的人，并向林澄买货箱" }]));
+    expect(thingCounts(game)).toMatchObject({ arrow: 15, token: 4 });
+    expect(thingCounts(game).crate).toBeUndefined();
+    const giveToolReply = host.requests
+      .at(-1)!
+      .messages.filter((m) => m.role === "tool")
+      .map((m) => m.text)
+      .find((t) => t.startsWith("Refused:"));
+    expect(giveToolReply).toBe("Refused: change was refused");
+
+    await settled(game.play([{ text: "四处看看" }]));
+    const lastHostUser = [...host.requests.at(-1)!.messages]
+      .reverse()
+      .find((m) => m.role === "user")!.text;
+    expect(lastHostUser).toContain("最多背 1000 克");
+    host.assertDone();
+    keeper.assertDone();
+  });
+
+  it("runs library/six-streak with library/dice across acceptance #4 (multi-roll, break after 10th, no-roll turn, mid-game install, summary-only catch-up, zero model calls, hidden before unlock, undo)", async () => {
+    const dicePkg = loadDir(libDir("dice"));
+    const streakPkg = loadDir(libDir("six-streak"));
+    const harborPkg = loadDir(libDir("mist-harbor"));
+    const fogPkg = loadDir(libDir("harbor-fog"));
+    const diceCode = await loadCode(libDir("dice"));
+    const streakCode = await loadCode(libDir("six-streak"));
+    const codeMap = new Map<string, PackageCode>([
+      ["covel/dice", diceCode],
+      ["covel/six-streak", streakCode],
+    ]);
+    // Wrap silentJudge to verify six-streak itself never invokes judge (only mist-harbor's own event does).
+    let judgeCalls = 0;
+    const spyJudge: DecisionModel = {
+      async decide(req) {
+        judgeCalls++;
+        return silentJudge.decide(req);
+      },
+    };
+
+    // 4a: multi-roll per turn, no-roll turn, break after 10th, only notifies once, hidden before unlock, undo.
+    const storeA = memoryStore();
+    const hostA = scriptedModel([
+      "冷雾漫过码头。",
+      // Fire mist-harbor's only once-event on turn 2 so later turns have zero judge calls at all.
+      settleStep([{ event: "mist-harbor#alone-upstairs" }]),
+      diceRollCalls(3, "t2"),
+      "连掷三回都是顺手。",
+      "这一回合风平浪静，没有检定。",
+      diceRollCalls(8, "t4"),
+      "一连串掷骰在最后一刻失手。",
+      diceRollCalls(10, "t5"),
+      "又一轮连掷六点。",
+      // After undo(3): replay turn 4 (broken before 10) then turn 5 (reaches 10).
+      diceRollCalls(8, "r4"),
+      "中途失手一次，末尾又转运。",
+      diceRollCalls(9, "r5"),
+      "这次终于连着十次六点。",
+    ]);
+    const keeperA = scriptedModel([
+      rec(),
+      rec(),
+      rec(),
+      rec(),
+      rec(),
+      rec(),
+      rec(),
+    ]);
+    const gameA = await openGame({
+      id: "streak-main",
+      packages: [harborPkg, dicePkg, streakPkg],
+      code: codeMap,
+      store: storeA,
+      models: { host: hostA, keeper: keeperA, judge: spyJudge },
+      random: d20Random([
+        6,
+        6,
+        6, // turn 2: 3
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        2, // turn 4: hits 10 then breaks
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6, // turn 5: 10 more -> still only 1 notice
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        1,
+        6, // replay turn 4: 3+6=9, breaks on 1, ends at 1
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6,
+        6, // replay turn 5: 1+9=10 -> unlocks!
+      ]),
+    });
+    expect(await gameA.agree(gameA.pending())).toEqual({ ok: true });
+
+    await settled(gameA.start());
+    await settled(gameA.play([{ text: "连掷三次" }]));
+    const judgeCallsAfterT2 = judgeCalls;
+    // Hidden before unlocking: invisible in view(), notices, panels, and keeper prompts.
+    expect(gameA.view().values["covel/six-streak#progress"]).toBeUndefined();
+    expect(gameA.view().notices).toEqual([]);
+    expect(gameA.view().panels).toEqual([]);
+    const beforeUnlockDump =
+      JSON.stringify(gameA.view()) + JSON.stringify(keeperA.requests);
+    for (const token of ["six-streak", "隐藏计数", "隐藏成就", "progress"]) {
+      expect(beforeUnlockDump).not.toContain(token);
+    }
+
+    await settled(gameA.play([{ text: "休息一回合" }]));
+    expect(gameA.view().notices).toEqual([]);
+
+    await settled(gameA.play([{ text: "连掷八次" }]));
+    expect(gameA.view().notices.map((n) => n.text)).toEqual([
+      "隐藏成就：连续十次掷出 6！",
+    ]);
+
+    await settled(gameA.play([{ text: "再掷十次" }]));
+    expect(gameA.view().notices.map((n) => n.text)).toEqual([
+      "隐藏成就：连续十次掷出 6！",
+    ]);
+    // Zero judge/ask calls across turns 3..5 (and zero `asked` log entries).
+    expect(judgeCalls).toBe(judgeCallsAfterT2);
+    expect(
+      (await storeA.read("streak-main")).entries.filter(
+        (e) => e.event.type === "asked",
+      ),
+    ).toEqual([]);
+
+    // Undo rewinds awarded state and recounts accurately on replay.
+    await gameA.undo(3);
+    expect(gameA.view().notices).toEqual([]);
+    await settled(gameA.play([{ text: "重来第四回合" }]));
+    expect(gameA.view().notices).toEqual([]);
+    await settled(gameA.play([{ text: "重来第五回合" }]));
+    expect(gameA.view().notices.map((n) => n.text)).toEqual([
+      "隐藏成就：连续十次掷出 6！",
+    ]);
+    expect(judgeCalls).toBe(judgeCallsAfterT2);
+    hostA.assertDone();
+    keeperA.assertDone();
+
+    // 4b: mid-game install does not bridge prior rolls and recounts from the new segment.
+    const storeMid = memoryStore();
+    const hostMid1 = scriptedModel([
+      "开场。",
+      settleStep(),
+      diceRollCalls(5, "m2"),
+      "安装前掷了五次 6。",
+    ]);
+    const keeperMid1 = scriptedModel([rec(), rec()]);
+    const gameMid1 = await openGame({
+      id: "streak-mid",
+      packages: [harborPkg, dicePkg],
+      code: new Map([["covel/dice", diceCode]]),
+      store: storeMid,
+      models: { host: hostMid1, keeper: keeperMid1, judge: silentJudge },
+      random: d20Random([6, 6, 6, 6, 6]),
+    });
+    expect(await gameMid1.agree(gameMid1.pending())).toEqual({ ok: true });
+    await settled(gameMid1.start());
+    await settled(gameMid1.play([{ text: "五次检定" }]));
+
+    const hostMid2 = scriptedModel([
+      settleStep(),
+      "装上后这回合没掷骰。",
+      settleStep(),
+      diceRollCalls(5, "m4"),
+      "装上后先掷五次 6。",
+      settleStep(),
+      diceRollCalls(5, "m5"),
+      "再掷五次 6。",
+    ]);
+    const keeperMid2 = scriptedModel([rec(), rec(), rec()]);
+    const gameMid2 = await openGame({
+      id: "streak-mid",
+      packages: [harborPkg, dicePkg, streakPkg],
+      code: codeMap,
+      store: storeMid,
+      models: { host: hostMid2, keeper: keeperMid2, judge: silentJudge },
+      random: d20Random([6, 6, 6, 6, 6, 6, 6, 6, 6, 6]),
+    });
+    expect(await gameMid2.agree(gameMid2.pending())).toEqual({ ok: true });
+    await settled(gameMid2.play([{ text: "先不掷" }]));
+    expect(gameMid2.view().notices).toEqual([]);
+    await settled(gameMid2.play([{ text: "掷五次" }]));
+    expect(gameMid2.view().notices).toEqual([]);
+    await settled(gameMid2.play([{ text: "再掷五次" }]));
+    expect(gameMid2.view().notices.map((n) => n.text)).toEqual([
+      "隐藏成就：连续十次掷出 6！",
+    ]);
+    hostMid1.assertDone();
+    hostMid2.assertDone();
+
+    // 4c: a summary-only catch-up turn in the middle breaks the chain and recounts from the current segment.
+    const storeCatchUp = memoryStore();
+    const hostC1 = scriptedModel([
+      "开场。",
+      settleStep(),
+      diceRollCalls(5, "c2"),
+      "第二回合掷了五次 6。",
+      settleStep(),
+      diceRollCalls(3, "c3"),
+      "第三回合又掷了三次 6，但记录员断了。",
+    ]);
+    let c1KeepCalls = 0;
+    const keeperC1Base = scriptedModel([rec(), rec()]);
+    const keeperC1: Model = async (req) => {
+      c1KeepCalls++;
+      if (c1KeepCalls === 3) throw new Error("keeper unavailable on turn 3");
+      return keeperC1Base(req);
+    };
+    const gameC1 = await openGame({
+      id: "streak-catchup",
+      packages: [harborPkg, dicePkg, streakPkg, fogPkg],
+      code: codeMap,
+      store: storeCatchUp,
+      models: { host: hostC1, keeper: keeperC1, judge: silentJudge },
+      random: d20Random([6, 6, 6, 6, 6, 6, 6, 6]),
+    });
+    expect(await gameC1.agree(gameC1.pending())).toEqual({ ok: true });
+    await settled(gameC1.start());
+    await settled(gameC1.play([{ text: "掷五次" }]));
+    const t3 = await gameC1.play([{ text: "再掷三次" }]);
+    expect((await t3.settled).ok).toBe(false);
+
+    // Reopen without harbor-fog: turn 3 settles as summary-only (skips after), then turn 4 recounts from its 2 sixes.
+    const hostC2 = scriptedModel([
+      settleStep(),
+      diceRollCalls(2, "c4"),
+      "第四回合掷两次 6。",
+      settleStep(),
+      diceRollCalls(8, "c5"),
+      "第五回合掷八次 6。",
+    ]);
+    const keeperC2 = scriptedModel([rec(), rec(), rec()]);
+    const gameC2 = await openGame({
+      id: "streak-catchup",
+      packages: [harborPkg, dicePkg, streakPkg],
+      code: codeMap,
+      store: storeCatchUp,
+      models: { host: hostC2, keeper: keeperC2, judge: silentJudge },
+      random: d20Random([6, 6, 6, 6, 6, 6, 6, 6, 6, 6]),
+    });
+    expect(gameC2.pending().packages).toEqual([]);
+    await settled(gameC2.play([{ text: "掷两次" }]));
+    const keptTurn3 = (await storeCatchUp.read("streak-catchup")).entries.find(
+      (e) => e.event.type === "kept" && e.event.turn === 3,
+    );
+    expect(keptTurn3?.event).toMatchObject({
+      type: "kept",
+      turn: 3,
+      without: ["harbor-fog"],
+    });
+    expect(gameC2.view().notices).toEqual([]);
+    await settled(gameC2.play([{ text: "掷八次" }]));
+    expect(gameC2.view().notices.map((n) => n.text)).toEqual([
+      "隐藏成就：连续十次掷出 6！",
+    ]);
+    hostC1.assertDone();
+    hostC2.assertDone();
+    keeperC2.assertDone();
+
+    // 4d: covel play (/state, /panels, /log) shows nothing about six-streak before unlock.
+    const buf = makeBufferIO();
+    const playRes = await runPlay({
+      dir: libDir("mist-harbor"),
+      withDirs: [libDir("dice"), libDir("six-streak")],
+      allowCode: true,
+      say: ["翻墙", "/state", "/panels", "/log", "/quit"],
+      models: {
+        host: scriptedModel([
+          "雾气漫过码头。",
+          settleStep(),
+          diceRollCalls(2, "p2"),
+          "你顺利翻过湿墙。",
+        ]),
+        keeper: scriptedModel([rec(), rec()]),
+        judge: silentJudge,
+      },
+      io: buf.io,
+    });
+    expect(playRes.exitCode).toBe(0);
+    const termOut = buf.out.join("\n");
+    for (const token of ["six-streak", "隐藏计数", "隐藏成就", "progress"]) {
+      expect(termOut).not.toContain(token);
+    }
+  });
+
+  it("runs library/personal-story with library/quests across acceptance #6 (no prefilled quests, locked reward refused, no secrets in prompts, uninstall/reinstall freeze & resume, no double claim, undo)", async () => {
+    const emptyQuestWorld = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          `kind: world
+id: harbor-blank
+name: 空任务港
+language: zh-CN
+start: pier
+items:
+  - { type: place, id: pier, name: 码头, text: 湿滑的石阶。 }
+  - { type: place, id: cellar, name: 密室, text: 地下暗室。, secret: true }
+  - { type: character, id: mara, name: 玛拉, at: pier, text: 守灯人。 }
+  - { type: character, id: smuggler, name: 暗桩, at: cellar, text: 走私头目。, secret: true }
+  - { type: thing, id: copper-coin, name: 铜币, stock: { mara: 20 }, by: owner }
+  - { type: thing, id: hemp-rope, name: 浸油麻绳, stock: { mara: 3 } }
+  - { type: thing, id: pearl, name: 黑珠, stock: { mara: 1 }, secret: true }
+  - { type: note, id: truth, name: 真相, text: 绝密走私计划。, secret: true }
+  - { type: state, id: tide, name: 潮水, value: 落 }
+  - { type: state, id: secret-clock, name: 暗线计时, value: 7, secret: true }
+`,
+        ],
+      ]),
+    );
+    const questsPkg = loadDir(libDir("quests"));
+    const storyPkg = loadDir(libDir("personal-story"));
+    const store: GameStore = memoryStore();
+    const agentRequests: ModelRequest[] = [];
+
+    const openPersonal = async (
+      pkgs: readonly LoadedPackage[],
+      hostSteps: readonly ScriptedStep[],
+      keeperSteps: readonly ScriptedStep[],
+      judge: Model | DecisionModel = silentJudge,
+    ) => {
+      const scripted = scriptedModel(hostSteps);
+      const hostModel: Model = async (req) => {
+        if (
+          (req.messages[0]?.text ?? "").startsWith("You are a plugin agent")
+        ) {
+          agentRequests.push(req);
+        }
+        return scripted(req);
+      };
+      const keeper = scriptedModel(keeperSteps);
+      const game = await openGame({
+        id: "personal-acc-6",
+        packages: pkgs,
+        code: new Map(),
+        store,
+        models: { host: hostModel, keeper, judge },
+        random: () => 0.5,
+      });
+      expect(await game.agree(game.pending())).toEqual({ ok: true });
+      return { game, scripted, keeper };
+    };
+
+    // Start with zero prefilled quests, weave creates a 2-step quest after locked coin is refused, step 1 completes.
+    const s1 = await openPersonal(
+      [emptyQuestWorld, questsPkg, storyPkg],
+      [
+        "码头上弥漫着薄雾，玛拉正在检查缆绳。",
+        call("weave", {}),
+        // Agent attempt 1: locked copper-coin reward -> refused!
+        call("create", {
+          type: "covel/quests#quest",
+          id: "bad-coin",
+          name: "索要铜币",
+          text: "拿走锁住的铜币。",
+          steps: ["玩家帮玛拉收缆绳"],
+          reward: {
+            do: [
+              {
+                give: {
+                  thing: "harbor-blank#copper-coin",
+                  from: "harbor-blank#mara",
+                  to: "player",
+                  count: 2,
+                },
+              },
+            ],
+          },
+        }),
+        // Agent attempt 2: unlocked hemp-rope reward -> accepted!
+        call("create", {
+          type: "covel/quests#quest",
+          id: "mend-rope",
+          name: "修补断缆",
+          text: "帮玛拉找到断绳并系牢。",
+          steps: ["玩家在码头找到断开的麻绳", "玩家帮玛拉把麻绳系牢"],
+          reward: {
+            do: [
+              {
+                give: {
+                  thing: "harbor-blank#hemp-rope",
+                  from: "harbor-blank#mara",
+                  to: "player",
+                  count: 1,
+                },
+              },
+            ],
+          },
+        }),
+        "已补写个人任务「修补断缆」。",
+        settleStep([{ event: "session#mend-rope.steps.1" }]),
+        "你在栈桥边找到了断开的麻绳。",
+      ],
+      [rec(), rec()],
+    );
+
+    await settled(s1.game.start());
+    expect(panelNamed(s1.game, "任务").rows).toEqual([]);
+
+    await settled(s1.game.play([{ text: "在码头帮玛拉找断缆绳" }]));
+    expect(panelNamed(s1.game, "任务").rows.map((r) => r.item)).toEqual([
+      "session#mend-rope",
+    ]);
+    expect(
+      rowInPanel(s1.game, "任务", "session#mend-rope").cells.find(
+        (c) => c.kind === "steps",
+      ),
+    ).toMatchObject({
+      done: ["玩家在码头找到断开的麻绳"],
+      current: "玩家帮玛拉把麻绳系牢",
+      left: 0,
+    });
+    expect(thingCounts(s1.game)).toEqual({});
+
+    // Locked coin was refused and zero secrets leaked into the agent prompts.
+    expect(agentRequests).toHaveLength(3);
+    const agentToolReplies = agentRequests[2]!.messages
+      .filter((m) => m.role === "tool")
+      .map((m) => m.text);
+    expect(agentToolReplies[0]).toMatch(/Refused:.*locked/);
+    expect(agentToolReplies[1]).toBe("Created session#mend-rope.");
+    const agentDump = JSON.stringify(agentRequests);
+    for (const secretWord of [
+      "密室",
+      "cellar",
+      "暗桩",
+      "smuggler",
+      "黑珠",
+      "pearl",
+      "真相",
+      "绝密走私计划",
+      "暗线计时",
+      "secret-clock",
+    ]) {
+      expect(agentDump, `agent prompt leaked "${secretWord}"`).not.toContain(
+        secretWord,
+      );
+    }
+    s1.scripted.assertDone();
+    s1.keeper.assertDone();
+
+    // Uninstall personal-story only -> quest freezes (hidden from panel).
+    const noCreator = await openPersonal([emptyQuestWorld, questsPkg], [], []);
+    expect(panelNamed(noCreator.game, "任务").rows).toEqual([]);
+
+    // Uninstall quests only -> no quest panel.
+    const noQuests = await openPersonal([emptyQuestWorld, storyPkg], [], []);
+    expect(noQuests.game.view().panels).toEqual([]);
+
+    // Uninstall both -> world keeps playing cleanly.
+    const neither = await openPersonal(
+      [emptyQuestWorld],
+      ["海风吹过空荡的栈桥。"],
+      [rec()],
+    );
+    expect(neither.game.view().panels).toEqual([]);
+    await settled(neither.game.play([{ text: "在码头吹风" }]));
+    neither.scripted.assertDone();
+
+    // Reinstall both -> next turn activates both plugins again; half-done quest resumes at step 1 done / step 2 current, then judge catches step 2 and pays once.
+    const step2Judge: DecisionModel = {
+      async decide(req) {
+        const tied = String(req.state.story_of_this_turn ?? "").includes(
+          "系牢了缆绳",
+        );
+        return {
+          answers: Object.fromEntries(
+            Object.entries(req.questions).map(([k, q]) => [
+              k,
+              {
+                kind: "boolean" as const,
+                probability:
+                  tied && q.text.includes("把麻绳系牢") ? 0.95 : 0.01,
+              },
+            ]),
+          ),
+        };
+      },
+    };
+    const restored = await openPersonal(
+      [emptyQuestWorld, questsPkg, storyPkg],
+      [
+        settleStep(),
+        "你回到码头看了一眼断缆。",
+        settleStep(),
+        "你替玛拉把麻绳重新系牢了缆绳。",
+      ],
+      [rec(), rec()],
+      step2Judge,
+    );
+    await settled(restored.game.play([{ text: "查看断缆进度" }]));
+    expect(
+      rowInPanel(restored.game, "任务", "session#mend-rope").cells.find(
+        (c) => c.kind === "steps",
+      ),
+    ).toMatchObject({
+      done: ["玩家在码头找到断开的麻绳"],
+      current: "玩家帮玛拉把麻绳系牢",
+      left: 0,
+    });
+    await settled(restored.game.play([{ text: "帮玛拉把麻绳系牢" }]));
+    expect(restored.game.view().notices.map((n) => n.text)).toEqual([
+      "完成「修补断缆」",
+    ]);
+    expect(thingCounts(restored.game)).toEqual({ "hemp-rope": 1 });
+    expect(
+      rowInPanel(restored.game, "任务", "session#mend-rope").button?.refusal,
+    ).toBe("used");
+    restored.scripted.assertDone();
+
+    // Uninstall both and play a turn, then reinstall both and play a turn -> claimed reward stays used and never pays twice.
+    const uninstalledAgain = await openPersonal(
+      [emptyQuestWorld],
+      ["雾色渐浓。"],
+      [rec()],
+    );
+    await settled(uninstalledAgain.game.play([{ text: "等雾散" }]));
+    expect(uninstalledAgain.game.view().panels).toEqual([]);
+
+    const restoredAgain = await openPersonal(
+      [emptyQuestWorld, questsPkg, storyPkg],
+      ["雾散后回到码头。"],
+      [rec()],
+    );
+    await settled(restoredAgain.game.play([{ text: "回到码头" }]));
+    expect(thingCounts(restoredAgain.game)).toEqual({ "hemp-rope": 1 });
+    expect(
+      await pressRow(restoredAgain.game, "任务", "session#mend-rope"),
+    ).toEqual({ ok: false, refusal: "used" });
+
+    // Undo back to turn 1 removes the created quest, reward, and notices.
+    await restoredAgain.game.undo(1);
+    expect(panelNamed(restoredAgain.game, "任务").rows).toEqual([]);
+    expect(thingCounts(restoredAgain.game)).toEqual({});
+    expect(restoredAgain.game.view().notices).toEqual([]);
+  });
+
+  it("plays mist-harbor cleanly after uninstalling all plugins including light-bag, personal-story, and six-streak (acceptance #13)", async () => {
+    const store = memoryStore();
+    const code = new Map<string, PackageCode>([
+      ["covel/dice", await loadCode(libDir("dice"))],
+      ["covel/light-bag", await loadCode(libDir("light-bag"))],
+      ["covel/six-streak", await loadCode(libDir("six-streak"))],
+    ]);
+
+    const hostWithAll = scriptedModel([
+      "冷雾漫过雾港码头。",
+      settleStep(),
+      call("weigh", {}),
+      call("check", { action: "爬上湿石阶" }),
+      call("weave", {}),
+      call("create", {
+        type: "covel/quests#quest",
+        id: "fog-watch",
+        name: "雾夜巡灯",
+        text: "沿堤岸看一眼雾灯。",
+        steps: ["玩家沿堤岸查看雾灯"],
+      }),
+      "已创建个人任务「雾夜巡灯」。",
+      "你掂了掂行囊，稳步走上湿石阶。",
+    ]);
+    const keeperWithAll = scriptedModel([rec(), rec()]);
+    const withAll = await openGame({
+      id: "all-plugins-uninstall",
+      packages: [
+        loadDir(libDir("mist-harbor")),
+        loadDir(libDir("weather")),
+        loadDir(libDir("dice")),
+        loadDir(libDir("mist-harbor-weather")),
+        loadDir(libDir("quests")),
+        loadDir(libDir("shop")),
+        loadDir(libDir("harbor-fog")),
+        loadDir(libDir("light-bag")),
+        loadDir(libDir("personal-story")),
+        loadDir(libDir("six-streak")),
+      ],
+      code,
+      store,
+      models: { host: hostWithAll, keeper: keeperWithAll, judge: silentJudge },
+      random: d20Random([6]),
+    });
+    expect(await withAll.agree(withAll.pending())).toEqual({ ok: true });
+    await settled(withAll.start());
+    await settled(withAll.play([{ text: "检查背包并登上石阶" }]));
+    expect(panelNamed(withAll, "任务").rows.map((r) => r.item)).toContain(
+      "session#fog-watch",
+    );
+    hostWithAll.assertDone();
+    keeperWithAll.assertDone();
+
+    // Uninstall ALL plugins and keep playing mist-harbor alone.
+    const hostAlone = scriptedModel([
+      settleStep([{ event: "mist-harbor#alone-upstairs" }]),
+      "你独自登上灯塔三层，铜箍轻响一声。",
+    ]);
+    const keeperAlone = scriptedModel([rec()]);
+    const alone = await openGame({
+      id: "all-plugins-uninstall",
+      packages: [loadDir(libDir("mist-harbor"))],
+      code: new Map(),
+      store,
+      models: { host: hostAlone, keeper: keeperAlone, judge: silentJudge },
+      random: () => 0.5,
+    });
+    expect(await alone.agree(alone.pending())).toEqual({ ok: true });
+    await settled(alone.play([{ text: "独自登上灯塔三层" }]));
+    expect(alone.view().panels).toEqual([]);
+    const fired = (await store.read("all-plugins-uninstall")).entries
+      .filter((e) => e.event.type === "trigger" && e.event.status === "fired")
+      .map((e) => (e.event.type === "trigger" ? e.event.trigger : ""));
+    expect(fired).toContain("mist-harbor#alone-upstairs");
+    hostAlone.assertDone();
+    keeperAlone.assertDone();
   });
 });

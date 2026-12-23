@@ -569,12 +569,146 @@ never recorded alone. In `covel play`, broken extra `--with` packages are
 disabled with a warning naming their directory and reason while the world plays
 on.
 
-## Code
+## Runtimes
 
-Write code only for what must be computed exactly: dice, combat, trade.
-Declare each function as a `type: runtime` item in a plugin package, and export
-the matching function by name from `code/index.js` (default exports are not
-supported):
+A plugin adds behavior with `type: runtime` items. Each runtime is written in
+one of two ways: a JavaScript **function** (`function` naming an export in
+`code/index.js`, for exact calculation) or an **agent** (`agent` holding a
+prompt, with no `code/` folder, for judgment and prose). Both are the same
+mechanism: who runs them (`at`), field shorthand (`input` and `output`),
+permissions (`read`, `writes`, `creates`), immediate trigger chaining on every
+write, `notice`/`tell` delivery, per-turn `call` deduplication, and atomic
+rollback on failure all work the same way.
+
+Only plugins can define `runtime` items; `secret: true` and `about` are errors,
+and `function` and `agent` are mutually exclusive.
+
+- **Permissions (`read`, `writes`, `creates`)**: using anything undeclared
+  fails and names the field to add. A declared target that cannot be seen
+  (hidden secret or absent) reads as `undefined` (or is omitted) without
+  revealing whether it exists.
+  - `read`: public kernel kinds (`character` with live `at`, `place`, `thing`
+    with live `stock`, `note`, `state`, `story`), types of this package or
+    `needs`, or individual items and states of this package or `needs`. Public
+    states of this package can be read without declaring them; **a secret item
+    or state of this package must be named explicitly in `read` (or in `writes`
+    for an own secret state)**. Other packages' secrets are never visible. Bare
+    kind names (`thing`, `state`, …) always mean the kind; use `package#id` for
+    an item or state with that ID.
+  - `writes`: own states, `thing`, or (functions only) types of this package or
+    `needs` (for `ctx.apply`). States of other packages can never be written,
+    locked or not. Bare `thing` means transfers; use `package#thing` for a
+    state with that ID. For `thing`: functions may transfer own things and
+    other packages' public unlocked things (`from: none` only for own things);
+    agents have no direct transfer tool, and `writes: [thing]` only allows
+    creating things with `stock` and using **public unlocked** things in
+    dynamic rewards (never `by: owner`, even their own — checked at creation
+    and execution).
+  - `creates` (`call`, `player`, `after`): built-in kinds (`character`,
+    `place`, `thing`, `note`) and types of this package or `needs`. Creates
+    `session` items (never in `mine` or exports) without `acts`, `secret`, or
+    `by`, rejecting duplicate IDs including frozen ones. Creating a `thing`
+    with `stock` requires `writes: [thing]`, creates an empty-stock thing, and
+    distributes all shares atomically through `on: give` checks (like the
+    host's `create` tool); any refusal leaves no item so the ID stays free.
+    Custom typed items take effect in the same turn (steps are judged/settled,
+    panels show them); effect fields take `{ do: [...] }` with only `give`,
+    `set`, and `add`, checked at creation and execution against the creator
+    runtime's `writes` (never inheriting extension privileges), running at most
+    once, and described to players in plain language from current definitions
+    with secrets redacted. Dynamic typed items freeze whenever their creator
+    runtime, required permissions, or defining type's package is inactive, or
+    the type changes so they no longer fit or a filled field changes meaning
+    (hidden from panels, judging, lookups, and `apply`, with IDs reserved), and
+    resume once restored; built-in kinds never freeze.
+- **Results, chaining, and failure**: if a runtime returns a JSON object, a
+  non-empty string `notice` is shown to the player and a non-empty string
+  `tell` is delivered to the host on the next turn. Every successful write
+  (`change`, `give`, `apply`, `create`) immediately runs condition triggers
+  whose `when` became true inside the runtime's draft. On error or timeout, all
+  writes, creates, notices, tells, chained triggers, nested tool calls, `call`
+  records, and `delivered` marks roll back as a whole; only author problems and
+  `asked` judge records stay. The host only learns that it failed, while the
+  author sees the error.
+
+### When a runtime runs (`at`)
+
+| `at`     | Who runs it                                                              | Allowed fields                                                                                                               |
+| -------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `call`   | The host, as a tool (or an agent of this package via `tools`) (default)  | `description` (required), `function` or `agent`, `input`, `read`, `writes`, `creates`, `asks` (fn), `tools`/`output` (agent) |
+| `player` | A panel button `button: { text, run: <runtime id> }` (invisible to host) | `description`, `function`, `read`, `writes`, `creates`                                                                       |
+| `after`  | The kernel, once every turn after the keeper                             | `description`, `function` or `agent`, `read`, `writes`, `creates`, `asks` (fn), `tools`/`output` (agent)                     |
+| `check`  | The kernel, before a transfer (`on: give`) or a change to an own state   | `description`, `function`, `on` (required)                                                                                   |
+
+- **`call`** (default): requires a non-empty `description` and receives
+  declared `input`. The same `call` runtime with the same input runs at most
+  once per turn, checked against the current draft and log `call` records (no
+  separate cache, so rolled-back calls are not remembered); repeats return the
+  previous output without resending `notice` or `tell`. Give `call` runtimes an
+  input, such as `action`, that tells two attempts apart.
+- **`player`**: function only, never exposed to the host and never allowed to
+  call a model (`asks` is disallowed). Receives `{ item }` (a YAML-shaped copy
+  of the row's item). Displaying a panel never dry-runs it. Check preconditions
+  before writing so a normal refusal returns `{ notice: "..." }` without
+  mutating state; throw if a partial write must roll back completely (writing
+  zero bytes to the log).
+- **`after`**: runs once every turn after the keeper and before `every-turn`
+  triggers (skipped on summary-only catch-up turns). Depended-on packages
+  (`needs`) run first, peers and mutual-dependency cycles by package ID, then
+  authored order within each package. Each runs in its own draft with its own
+  timeout, unaffected by keeper timeouts; failure drops only its own writes.
+  Receives undelivered step completions (`{ item, left }`, in log order) — as
+  `{ events }` in a function's input, or under `# Events` for an agent — for
+  types in `read` whose items are currently public and whose stories were
+  written while this package was active; secret items deliver their completed
+  steps together once revealed. Non-empty deliveries write `delivered`
+  atomically with the runtime's writes (and roll back on failure or undo);
+  empty deliveries write nothing. Transfers made by an `after` or `player`
+  runtime after the story are narrated by the host next turn and are not
+  recorded a second time by the host or the keeper.
+- **`check`**: synchronous function with no `ctx`. Any `check` that cannot be
+  built (bad `on`, `brought` ID collision on the check or its `on` state,
+  missing `code/`, or missing/non-function export) keeps the whole plugin and
+  packages that `needs` it inactive so nothing it meant to block slips through;
+  so does an error in any plugin file containing `check` (including unknown
+  `package.yaml` fields whose value contains `check`). Matching checks run in
+  fixed ref order against the same before/after snapshot, stopping at the first
+  refusal. Returning `undefined` allows; a non-empty string refuses with that
+  reason; anything else (empty string, non-string, Promise) or throwing refuses
+  and reports an author error.
+  - **`on: <state>`** (own state): `{ state, key, path, before, after }` (`why`
+    omitted; `key` omitted when the character is hidden from the state's
+    package). When either the state or the affected character is secret,
+    everyone receives only a generic refusal.
+  - **`on: give`**: runs before any item transfer (triggers, effects, buttons,
+    host, keeper, functions, and creating a `thing` with stock; opening `stock`
+    is exempt), once per affected person with `{ who, before, after }` covering
+    net inventory before and after the batch (`who` is `"player"` or a public
+    character ref, with the played character folded into `"player"`, omitted
+    for secret characters; places and `"none"` are unchecked). Lists hold
+    YAML-shaped copies with `count`; items secret before the transfer, or
+    before the rule or effect it belongs to, are excluded from both lists even
+    if that would reveal them. The refusal reason is returned verbatim (and
+    shown on panel buttons under `refused`) only when all affected people are
+    public; otherwise everyone receives only the generic refusal. Refused
+    triggers and effects keep their opportunity/reward intact like shortfalls.
+    In the keeper, all `gives` of one `record` call commit as one atomic
+    exchange (leaving out what another actor already moved); `check`-refused
+    changes or batches are dismissed without retry and told to the host next
+    turn. Separate `record` calls in one reply are separate exchanges even at
+    the same price; only an exact entry-for-entry same-order repeat is dropped.
+    A correctable refused exchange gets a number and stays unrecorded until
+    corrected once as a whole under `exchanges` (other `gives` count only in
+    the first reply); an unresolved number is reported to the author.
+
+### Function runtimes (`function`)
+
+Export each function by name from `code/index.js` (default exports are not
+supported). When a named export is missing or is not a function, that runtime
+is skipped and the rest of the package works (except `at: check`, above); extra
+unused exports produce a notice. Code is plain JavaScript importing nothing
+outside `code/`; keep game state in states, not module variables (shared by all
+games, gone after a restart, untouched by undo).
 
 ```yaml
 items:
@@ -611,144 +745,37 @@ export function check({ bonus = 0 }, ctx) {
 }
 ```
 
-Field shorthand is the same everywhere: a kind, or an object with `kind` and its
-limits. Only plugins can define `runtime` items, and a `runtime` cannot set
-`secret: true` or `about`.
+`call`, `player`, and `after` receive `(input, ctx)` and return any JSON value
+verbatim. Time limit is `codeMs` (20 seconds by default), checked via
+`AbortSignal` and elapsed wall-clock time on return (including return
+conversion). `ctx` closes when the function returns or settles:
 
-| `at`     | Who runs it                                                              | Allowed fields                                                                                                               |
-| -------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `call`   | The host, as a tool (or an agent of this package via `tools`) (default)  | `description` (required), `function` or `agent`, `input`, `read`, `writes`, `creates`, `asks` (fn), `tools`/`output` (agent) |
-| `player` | A panel button `button: { text, run: <runtime id> }` (invisible to host) | `description`, `function`, `read`, `writes`, `creates`                                                                       |
-| `after`  | The kernel, once every turn after the keeper                             | `description`, `function` or `agent`, `read`, `writes`, `creates`, `asks` (fn), `tools`/`output` (agent)                     |
-| `check`  | The kernel, before a transfer (`on: give`) or a change to an own state   | `description`, `function`, `on` (required)                                                                                   |
+| `ctx`                    | Meaning                                                                                                                                                                                                         |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `random(sides)`          | Whole number from 1 to `sides`. The only source of chance                                                                                                                                                       |
+| `get("health[mara].hp")` | Current value (`null` while empty, `undefined` when declared but absent/hidden). Throws when undeclared                                                                                                         |
+| `change({...})`          | `{ state, why }` and one of `set`, `add`, `push`, `remove`. Returns the new whole value, throws when undeclared or refused (`add` clamps to `min`/`max`; `set` outside refuses; `remove` matches value/id/name) |
+| `item("mara")`           | YAML-shaped copy of one item (`{ ref, id, type, name, text, ... }`, author fields at top level, live `at`/`stock`/`value`, kernel fields win on collision). Throws when undeclared                              |
+| `items("character")`     | YAML-shaped copies of all visible items of one kind or type. Throws when undeclared                                                                                                                             |
+| `held("player")`         | YAML-shaped copies of all visible things held by `"player"`, a character, or a place, each with `count`. Requires `read: [thing]`                                                                               |
+| `give(gives, why)`       | Transfers one atomic batch `[{ thing, from, to, count? }]`; returns `undefined` or a refusal reason string. Requires `writes: [thing]`                                                                          |
+| `apply(item, field)`     | Runs a confirmed effect field of an item whose type is in `writes`, using the item's authoring package permissions. Returns `undefined` or a secret-safe refusal string                                         |
+| `create(item)`           | Creates one `session` item declared in `creates` and returns its ref; throws on error, duplicate ID, or refused `stock` check                                                                                   |
+| `ask({...})`             | Closed judge question strictly about `about` (`{ question, about }`, optional `options` of 2–20 choices or integer `scale: [min, max]` of 2–20 values). Returns answer or `null`; throws when `asks` undeclared |
+| `story`                  | `{ turn, actions, text, earlier }` — latest written story and earlier summaries (`after` sees this turn's story); `undefined` before the first story. Requires `read: [story]`                                  |
+| `turn`, `signal`         | Current turn number; `AbortSignal` for long work                                                                                                                                                                |
 
-When a named export is missing or is not a function, that runtime is skipped and
-the rest of the package works — except for `at: check`, where any failure (a bad
-`on`, missing `code/`, or missing/non-function export) keeps the whole plugin
-and packages that `needs` it inactive so nothing it meant to block slips through.
-So does an error in any of its files that has `check` anywhere in it.
-Extra unused exports in `code/index.js` produce a notice.
+**`ctx.ask`** (`asks`: positive whole number, `call` and `after` functions
+only) calls the game's judge model (`DecisionModel` or LLM) with only
+`question` and `about`, with no story or secrets. Extra fields throw and cost
+nothing. Uncertainty, refusals, invalid or conflicting answers, model errors,
+and reaching the per-turn `asks` limit return `null` (reaching the limit also
+reports an author notice). Quota is spent per runtime per turn before sending,
+so concurrent and rolled-back runs count. Each query is logged as `asked`
+(`null` when the function ended before the answer came); any decision-model
+probability stays in the log and is never returned.
 
-### Permissions (`read` and `writes`)
-
-Reading or changing anything that was not declared throws an error naming the
-field to add. A target that was declared but cannot be seen (hidden secret or
-absent) reads as `undefined` without revealing whether it exists.
-
-- `read`: public kernel kinds (`character`, with current `at`; `place`; `thing`,
-  with current `stock`; `note`; `state`; `story`), types of this package or
-  `needs`, or individual items and states of this package or `needs`. Public
-  states of this package can be read without declaring them; **a secret item or
-  state of this package must be named explicitly in `read` (or in `writes` for
-  an own secret state)** to be seen. Other packages' secrets are never visible.
-  Bare kind names (`thing`, `state`, …) always mean the kind; use `package#id`
-  for an item or state with that ID.
-- `writes`: states of this package, `thing` (transferring own things and other
-  packages' public unlocked things; `from: none` is only allowed for own things),
-  or types of this package or `needs` (executing confirmed effect fields of items
-  of that type via `ctx.apply`). States of other packages can never be changed by
-  functions, locked or not. Bare `thing` means item transfers; use
-  `package#thing` for a state with that ID.
-- `creates` (`call`, `player`, `after`): kinds (`character`, `place`, `thing`,
-  `note`) and types of this package or `needs` that the runtime may create via
-  `ctx.create`.
-- `asks` (`call`, `after` functions only; positive whole number): maximum number
-  of `ctx.ask` judge queries per turn for this runtime. Button (`at: player`)
-  and `at: check` runtimes can never call a model.
-
-### Running a function (`call`, `player`, and `after`)
-
-All receive `(input, ctx)`: `call` receives its declared `input`, `player`
-receives `{ item }` (a YAML-shaped copy of the row's item), and `after` receives
-`{ events }` (undelivered public step events for types declared in `read`). A
-function can return any JSON value, and callers see it verbatim. If it returns an
-object, a non-empty string `notice` is shown to the player and a non-empty string
-`tell` is delivered to the host on the next turn.
-
-When a function throws or exceeds its time limit (20 seconds by default, checked
-both via `AbortSignal` and by elapsed wall-clock time on return for slow
-synchronous code), its changes, notices, tells and chained triggers are rolled
-back as a whole; the host only learns that it failed, while the author sees the
-error.
-
-The same `call` runtime with the same input runs at most once per turn, checked
-against the current draft and the log's `call` records (with no separate cache,
-so a rolled-back call is not remembered); a repeat returns the previous output
-without resending `notice` or `tell`. Give `call` runtimes an input, such as
-`action` above, that tells two attempts apart.
-
-`ctx` works until the function finishes:
-
-| `ctx`                    | Meaning                                                                                                                                                                                                                                   |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `random(sides)`          | A whole number from 1 to `sides`. The only source of chance                                                                                                                                                                               |
-| `get("health[mara].hp")` | The current value (`null` while empty, `undefined` when declared but absent/hidden). Throws when undeclared                                                                                                                               |
-| `change({...})`          | `{ state, why }` and one of `set`, `add`, `push`, `remove`. Returns the new whole value of the state, throws when undeclared or refused, and chains condition triggers at once                                                            |
-| `item("mara")`           | A YAML-shaped copy of one item (`{ ref, id, type, name, text, ... }`, author fields at top level, live `at`/`stock`/`value`, kernel fields win on collision). Throws when undeclared                                                      |
-| `items("character")`     | YAML-shaped copies of all visible items of one kind or type. Throws when undeclared                                                                                                                                                       |
-| `held("player")`         | YAML-shaped copies of all visible things currently held by `"player"`, a character, or a place, each with `count`. Requires `read: [thing]`                                                                                               |
-| `give(gives, why)`       | Transfers one atomic batch `[{ thing, from, to, count? }]`; returns `undefined` on success or a refusal reason string, and chains condition triggers at once. Requires `writes: [thing]`                                                  |
-| `apply(item, field)`     | Runs a confirmed effect field of an item whose type is declared in `writes`, using the item's authoring package permissions. Returns `undefined` on success or a secret-safe refusal reason string, and chains condition triggers at once |
-| `create(item)`           | Creates one `session` item of a kind or type declared in `creates` and returns its ref; throws on error, duplicate ID (including frozen items), or refused `stock` check. Chains condition triggers at once                               |
-| `ask({...})`             | Asks the judge one closed question strictly about `about` (`{ question, about }`, plus optional `options` of 2–20 choices or integer `scale: [min, max]` of 2–20 values). Returns the answer or `null`; throws when `asks` is undeclared  |
-| `story`                  | `{ turn, actions, text, earlier }` — the latest written story and earlier summaries (`after` sees this turn's story); `undefined` before the first story. Requires `read: [story]`                                                        |
-| `turn`, `signal`         | Number of the turn; an `AbortSignal` for long work                                                                                                                                                                                        |
-
-`add` stops at `min` and `max`; `set` outside of them is refused. `remove` takes one
-entry out of a list, found by its value or by its `id` or `name`. Every
-successful `change`, `give`, `apply`, or `create` immediately runs condition
-triggers whose `when` became true inside the function's draft; if the function
-later fails, those chained triggers roll back with it.
-
-**`ctx.ask`** uses the game's judge model (either a `DecisionModel` or a plain
-LLM), sending only `question` and `about` with no story or secrets. Uncertainty,
-refusals, invalid or conflicting answers, model errors, and reaching the per-turn
-`asks` limit all return `null` (reaching the limit also reports an author notice).
-A request with any other field throws and costs nothing. Quota is
-spent per runtime per turn before sending the request, so concurrent and
-rolled-back runs still count. Each query is recorded in the log as an `asked`
-event, with `null` when the function ended before the answer came; any
-decision-model probability stays in the log and is never returned.
-
-**`ctx.create`** creates `session` items without `acts`, `secret`, or `by`, and
-rejects duplicate IDs (including frozen ones). Creating a `thing` with `stock`
-requires `writes: [thing]`, creates an empty-stock thing and distributes all
-initial shares atomically through `on: give` checks (just like the host's
-`create` tool); any refusal leaves no item behind so the ID can be reused.
-Custom typed items created in play take effect immediately in the same turn
-(steps are judged/settled, panels show them); their effect fields take
-`{ do: [...] }` with only `give`, `set`, and `add` actions, checked at creation
-and execution against the creating runtime's `writes` (never inheriting
-extension privileges), running at most once. The kernel tells players what they
-do in plain language, by the definitions as they are now and redacting secrets.
-Dynamic typed items freeze whenever their creating runtime, required permissions,
-or defining type's package is inactive, or the type has changed so that they no
-longer fit it or a field they fill in means something else (hidden from panels,
-judging, lookups, and `apply`, while keeping their IDs reserved), and resume their
-progress once all of that is back.
-Built-in kinds (`character`, `place`, `thing`, `note`) never freeze. Dynamic
-items live in `session`, never in `mine` or exports.
-
-```js
-export function strike({ target }, ctx) {
-  const who = ctx.item(target);
-  if (who?.type !== "character")
-    return { error: `there is no character "${target}"` };
-  const damage = ctx.random(6);
-  const health = ctx.change({
-    state: `health[${who.ref}].hp`,
-    add: -damage,
-    why: "hit in a fight",
-  });
-  return { damage, hp: health.hp };
-}
-```
-
-**`at: player`** runs only when the player presses a panel button configured with
-`button: { text, run: <runtime id> }` (never exposed to the host). Check
-preconditions before writing so a normal refusal returns `{ notice: "..." }`
-without mutating state; throw if a partial write must roll back completely
-(writing zero bytes to the log):
+An `at: player` button example:
 
 ```js
 export function claim({ item }, ctx) {
@@ -758,65 +785,15 @@ export function claim({ item }, ctx) {
 }
 ```
 
-**`at: after`** runs once every turn after the keeper and before `every-turn`
-triggers (skipped on summary-only catch-up turns). Depended-on packages (`needs`)
-run first, peers and mutual-dependency cycles by package ID, and runtimes within
-a package in authored order. Each runs in its own draft with its own timeout,
-unaffected by a keeper timeout; a failure drops only its own writes. It receives
-`{ events }` listing undelivered step completions (`{ item, left }`, in log
-order) for types in its `read` whose items are currently public and whose
-stories were written while this package was active. Secret items deliver their
-completed steps together once revealed. Non-empty deliveries write a `delivered`
-entry atomically with the runtime's writes (and roll back on failure or undo);
-empty deliveries write nothing. Items transferred by an `after` or `player`
-runtime after the story are brought into the next turn's story by the host and
-are not recorded a second time by the host or the keeper.
-
-**`at: check`** is a synchronous function with no `ctx`. Every matching `check`
-runs in fixed ref order against the same before/after snapshot, stopping at the
-first refusal. Returning `undefined` allows the write; returning a non-empty
-string refuses it with that reason; returning anything else (an empty string, a
-non-string, a Promise) or throwing refuses the write and reports an error to the
-author.
-
-- **`on: <state>`**: runs before any change to that state with
-  `{ state, key, path, before, after }` (`why` is omitted, and `key` is omitted
-  when the character is hidden from the state's package). When either the state
-  or the affected character is secret, everyone receives only a generic refusal
-  reason.
-- **`on: give`**: runs before any item transfer (triggers, effects, buttons,
-  host, keeper, functions, and creating a `thing` with initial stock; opening
-  `stock` is exempt) once per affected person
-  with `{ who, before, after }` covering the net inventory before and after the
-  entire batch (`who` is `"player"` or a public character ref, with the played
-  character folded into `"player"`, and omitted for a secret character; places
-  and `"none"` are not checked). Items in `before` and `after` are YAML-shaped
-  copies with `count`; items that were secret before the transfer, or before the
-  rule or effect it is part of, are excluded from both lists even if that would
-  reveal them. The refusal reason is
-  returned verbatim (and shown on panel buttons under `refused`) only when all
-  affected people are public; otherwise everyone receives only the generic
-  refusal reason. Triggers and effects refused by `on: give` keep their
-  opportunity/reward intact just like shortfalls. In the keeper, all `gives` of
-  one `record` call commit as one atomic exchange, except that what another actor
-  already moved is left out as done; any `check`-refused change or transfer batch
-  is dismissed without retry and reported to the host on the next turn. Several
-  `record` calls in one reply are separate exchanges, even at the same price; only
-  one that repeats another entry for entry, in the same order, is dropped. An exchange
-  the keeper may still correct gets a number, and nothing of it is recorded until then.
-  It corrects each one as a whole and once, under that number in `exchanges`; other
-  `gives` count only in its first reply. A number that comes to nothing is reported
-  to the author.
-
 ### Agent runtimes (`agent`)
 
-A `call` or `after` runtime can use `agent: <prompt>` instead of `function` — no
-`code/` folder is required:
+A `call` or `after` runtime can use `agent: <prompt>` instead of `function` —
+no `code/` folder is required:
 
 ```yaml
 kind: plugin
-id: personal-story
-needs: [quests]
+id: covel/personal-story
+needs: [covel/quests]
 items:
   - type: runtime
     id: weave
@@ -824,53 +801,39 @@ items:
     agent: |
       Write one personal quest that follows the people or threads the player cares about.
       Use only unlocked things as rewards.
-    read: [story, character, place, thing, state, "quests#quest"]
-    creates: ["quests#quest"]
+    read: [story, character, place, thing, state, "covel/quests#quest"]
+    creates: ["covel/quests#quest"]
     writes: [thing]
 ```
 
-- **Fields**: `agent` (non-empty prompt text) is mutually exclusive with
-  `function`. `tools` lists IDs of this package's own `at: call` **function**
-  runtimes (referencing an agent, another `at`, another package, or a function
-  that failed to build is an error and disables the agent). `output` uses the
-  same field shorthand as `input`. Writing a type name in an agent's `writes` is
-  an error; execute effects through a `call` function listed in `tools` instead.
-- **Materials**: everything declared in `read` is passed directly in the prompt
-  using the same visibility rules and YAML-shaped JSON as functions (public
-  items plus explicitly named own secrets, marked `[secret]`), one item per
-  line, up to 8,000 characters per category on whole-item boundaries with the
-  omitted count noted. `story` gives the latest full story, players' words, and
-  earlier summaries packed from most recent backwards. Writable states are
-  always included with their current values and rules even when omitted from
-  `read`. `call` agents also receive `input`; `after` agents receive `events`
-  with the same success-only delivery rules as `after` functions. Agents have no
+- **Fields**: non-empty `agent` prompt; optional `tools` listing bare IDs of
+  this package's own `at: call` **function** runtimes (referencing an agent,
+  another `at`, another package, or a function that failed to build is an error
+  and disables the agent); optional `output` (same field shorthand as `input`).
+  Writing a type name in `writes` or setting `asks` is an error; execute
+  effects or ask the judge through a `call` function listed in `tools`.
+- **Materials**: everything declared in `read` is placed directly in the prompt
+  in the same YAML-shaped JSON (named own secrets marked `[secret]`), one item
+  per line, up to 8,000 characters per category on whole-item boundaries with
+  the omitted count noted. `story` packs the latest full story, players' words,
+  and earlier summaries newest-first. Writable own states are always included
+  with their current values and rules even when omitted from `read`. `call`
+  agents also receive `input`; `after` agents receive `events`. Agents have no
   lookup tool.
-- **Tools and permissions**: listed `tools` run with each function's own
-  permissions via `call` (their calls do not affect the host's `recentRuntimes`,
-  and colliding names with `change`/`create`/`answer` are renamed automatically);
-  `change` is given when own states are writable; `create` is given when
-  `creates` is set (parameter schema generated from `creates` and type fields,
-  with `{ do: [...] }` effect fields allowing only `give`, `set`, and `add`);
-  `answer` is given when `output` is set. `writes: [thing]` on an agent only
-  allows creating `thing` items with `stock` (checked by `on: give`) and using
-  **public unlocked** things in dynamic rewards (never `by: owner` things, even
-  of its own package — enforced at both creation and execution). Agents have no
-  direct transfer tool.
-- **Execution and failure**: runs on the host model in a forked draft for up to
-  6 model calls (`call` agents spend 1 from the host's turn budget per model
-  call and share the host signal plus `settleMs`; `after` agents have their own
-  6 calls and `settleMs`, unaffected by keeper timeouts). When `output` is set,
-  only a valid `answer` call finishes the run (stopping immediately without
-  running later calls in the same reply; the 6th call offers only `answer` and
-  forces it). Without `output`, the final reply text (possibly empty) is the
-  result and the 6th call offers no tools. `notice` and `tell` in structured
-  results are delivered identically to function returns. Failure rolls back all
-  writes, creates, tool writes, `call` records and `delivered` marks; `asked`
-  judge records from called tools and author-visible problems are preserved.
-
-Code is plain JavaScript that imports nothing but its own files in `code/`. Keep
-everything a game must remember in states: a module variable is shared by all
-games, gone after a restart and not touched by undo.
+- **Tools**: listed `tools` run via `call` with each function's own permissions
+  (their calls do not affect the host's `recentRuntimes`, and names colliding
+  with `change`/`create`/`answer` are renamed automatically); `change` is given
+  when own states are writable; `create` is given when `creates` is set (schema
+  generated from `creates` and type fields); `answer` is given when `output` is
+  set.
+- **Execution**: runs on the host model in a forked draft for up to 6 model
+  calls and `settleMs` (`call` agents spend 1 from the host's turn budget per
+  model call and share the host signal; `after` agents have their own 6 calls
+  and `settleMs`, unaffected by keeper timeouts). With `output`, only a valid
+  `answer` call finishes the run (stopping immediately without running later
+  calls in the same reply; the 6th call offers only `answer` and forces it).
+  Without `output`, the final reply text (possibly empty) is the result and the
+  6th call offers no tools.
 
 ## covel create
 

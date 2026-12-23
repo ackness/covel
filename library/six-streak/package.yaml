@@ -1,0 +1,24 @@
+kind: plugin
+id: covel/six-streak
+name: 隐藏成就
+version: 1.0.0
+language: zh-CN
+needs: [covel/dice]
+description: 监听检定骰记录的隐藏成就示例，不调用模型。
+items:
+  - type: state
+    id: progress
+    name: 隐藏计数
+    secret: true
+    by: owner
+    value: { streak: 0, seen: 0, awarded: false }
+    fields:
+      streak: { kind: number, min: 0 }
+      seen: { kind: number, min: 0 }
+      awarded: flag
+  - type: runtime
+    id: track
+    at: after
+    function: track
+    read: ["covel/dice#rolls"]
+    writes: [progress]

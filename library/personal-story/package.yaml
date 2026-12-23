@@ -1,0 +1,19 @@
+kind: plugin
+id: covel/personal-story
+name: 个人剧情
+version: 1.0.0
+language: zh-CN
+needs: [covel/quests]
+description: 根据玩家的经历、选择与人物关系，补写只属于本局玩家的个人任务。
+items:
+  - type: runtime
+    id: weave
+    description: 为玩家补写一条只属于本局的个人任务。应当调用：玩家手上没有未完成的个人任务，或刚作出重要选择、结下新羁绊、留下值得追查的个人线索时。不要调用：手上已有未完成的个人任务、普通日常过场，或世界自带任务已够推进当前剧情时；不要每回合都调用。
+    agent: |
+      根据玩家最近的选择、人物关系和世界当前状态，用 create 写一条只属于他的个人任务（covel/quests#quest）。
+      要接着他在乎的人、许过的诺或没做完的事，不能与世界的关键剧情或已有任务冲突。
+      steps 写 1 到 3 句具体可判断的事件；若给 reward，只能使用公开且未上锁的物品，也可以不设奖励。
+      若玩家手上已有合适任务或眼下缺少足够线索，直接说明即可，不必硬建。
+    read: [story, character, place, thing, state, "covel/quests#quest"]
+    creates: ["covel/quests#quest"]
+    writes: [thing]
