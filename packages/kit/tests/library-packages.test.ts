@@ -1118,8 +1118,8 @@ describe("library/ packages", () => {
       [ferryPkg, loadDir(libDir("quests")), loadDir(libDir("shop"))],
       [
         "江雾很重，你站在渡口边。",
-        call("move", { who: "player", to: "waiting-room" }),
         settleStep([{ event: "night-ferry#greet-attendant.steps.1" }]),
+        call("move", { who: "player", to: "waiting-room" }),
         "你推门走进候船室跟小满打招呼，她正在炉边温着姜茶。",
         settleStep([{ event: "night-ferry#lost-stub.steps.1" }]),
         "小满听你提起挂钟，低头把一张旧票根递了过来。",

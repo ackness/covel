@@ -1,15 +1,15 @@
 /** Shows a turn in the terminal: its replies and its story, while they are written when the terminal can. */
 import type { PlainLanguage, TurnProgress } from "@covel/core";
+import type { StorySaid } from "./log-records.js";
 import type { PlayIO } from "./play.js";
+
+type Reply = StorySaid & { readonly name: string };
 
 export interface TurnDisplay {
   /** Missing when the terminal cannot show text piece by piece. */
   readonly onProgress?: (progress: TurnProgress) => void;
   /** Shows what a finished turn told, except for what is on the screen already. */
-  finish(
-    replies: readonly { readonly name: string; readonly text: string }[],
-    story: string,
-  ): void;
+  finish(replies: readonly Reply[], story: string): void;
   /** Ends the line of a story that breaks off. */
   stop(): void;
 }
@@ -24,13 +24,12 @@ export function turnDisplay(io: PlayIO, lang: PlainLanguage): TurnDisplay {
     if (shown) io.stream?.("\n");
     shown = "";
   };
-  const showReply = (name: string, text: string) => {
-    const line = lang === "zh" ? `${name}：${text}` : `${name}: ${text}`;
-    if (replies.has(line)) return;
+  const showReply = ({ character, name, text }: Reply) => {
+    if (replies.has(character)) return;
     stop();
-    replies.add(line);
+    replies.add(character);
     begun = true;
-    io.write(line);
+    io.write(lang === "zh" ? `${name}：${text}` : `${name}: ${text}`);
   };
   const showStory = (text: string) => {
     if (text === shown) return;
@@ -47,11 +46,11 @@ export function turnDisplay(io: PlayIO, lang: PlainLanguage): TurnDisplay {
     ...(io.stream
       ? {
           onProgress: (p: TurnProgress) =>
-            p.type === "said" ? showReply(p.name, p.text) : showStory(p.text),
+            p.type === "said" ? showReply(p) : showStory(p.text),
         }
       : {}),
     finish(said, story) {
-      for (const { name, text } of said) showReply(name, text);
+      for (const reply of said) showReply(reply);
       showStory(story);
       stop();
     },

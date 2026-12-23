@@ -625,14 +625,17 @@ items:
     expect(h.mindReqs).toHaveLength(0);
 
     // Next turn: host denies held event; Xiao Man knows judge private tell, NEVER knows denied held tell.
-    await h.play(
-      "我问小满「你怎么了？」",
-      settleCall(
-        [{ words: 1, to: "harbor#xiaoman" }],
-        [],
-        [{ event: "harbor#held-spoil", happened: false }],
-      ),
-    );
+    await h.play("我问小满「你怎么了？」", {
+      toolCalls: [
+        ...settleCall(
+          [{ words: 1, to: "harbor#xiaoman" }],
+          [],
+          [{ event: "harbor#held-spoil", happened: false }],
+        ).toolCalls,
+        { name: "change", input: { state: "trust", add: 1, why: "关心" } },
+      ],
+    });
+    expect(h.game.view().values["harbor#trust"]).toBe(2);
     expect(h.mindReqs).toHaveLength(1);
     const afterJudge = dumpReq(h.mindReqs[0]!);
     expect(afterJudge).toContain("父亲留下的账本");
@@ -1583,6 +1586,141 @@ items:
     expect(dumpReq(h3.mindReqs[0]!)).toContain("你听见港钟响了。");
   });
 
+  const pier = pkg(`
+kind: world
+id: w
+start: pier
+items:
+  - { type: place, id: pier, name: 渡口 }
+  - { type: place, id: tower, name: 灯塔 }
+  - { type: state, id: bell, value: 0 }
+  - { type: trigger, id: ring, event: 敲钟, when: { at: { who: player, place: pier } }, do: [{ add: { bell: 1 } }] }
+`);
+  const ring = settleCall([], [{ event: "w#ring" }]);
+
+  it("blocks a move both before settle and alongside an event that changes the game", async () => {
+    const h = await openActsHarness({ world: pier });
+    await h.start();
+    const move = toolCall("move", { who: "player", to: "tower" });
+    await h.play("敲钟后去灯塔", move, {
+      toolCalls: [...move.toolCalls, ...ring.toolCalls],
+    });
+    expect(h.hostReqs[1]!.messages.at(-1)!.text).toContain("call settle first");
+    expect(h.hostReqs[2]!.messages.at(-2)!.text).toContain(
+      "settle has just changed the game",
+    );
+    expect(h.game.view().place?.ref).toBe("w#pier");
+    expect(h.game.view().values["w#bell"]).toBe(1);
+  });
+
+  it("settles before spending the last call on a lookup", async () => {
+    const h = await openActsHarness({ world: pier, limits: { hostCalls: 1 } });
+    await h.start();
+    await h.play("敲钟", {
+      toolCalls: [{ name: "look", input: { ref: "pier" } }, ...ring.toolCalls],
+    });
+    expect(h.game.view().values["w#bell"]).toBe(1);
+    expect(h.hostReqs[1]!.messages.at(-2)!.text).toContain(
+      "call limit reached",
+    );
+  });
+
+  it("settles before identical changes on either side of it and applies them once", async () => {
+    const h = await openActsHarness({ world: pier });
+    await h.start();
+    const change = {
+      name: "change",
+      input: { state: "bell", add: 2, why: "调钟" },
+    };
+    await h.play("调钟", {
+      toolCalls: [change, ...settleCall().toolCalls, change],
+    });
+    expect(h.game.view().values["w#bell"]).toBe(2);
+    const answers = h.hostReqs[1]!.messages.filter((m) => m.role === "tool");
+    expect(answers[0]!.text).toBe(answers[2]!.text);
+    expect(answers[1]!.text).toContain("Settled: none");
+  });
+
+  const hiddenSpy = `
+kind: world
+id: w
+start: pier
+items:
+  - { type: place, id: pier, name: 渡口 }
+  - { type: character, id: spy, name: 影子, secret: true, acts: 警惕。 }
+`;
+
+  it("keeps a newly revealed reply private if the host fails before the story", async () => {
+    const progress: TurnProgress[] = [];
+    const h = await openActsHarness({
+      world: pkg(`${hiddenSpy}
+  - { type: trigger, id: out, event: 现身, do: [{ reveal: spy }] }
+`),
+      onProgress: (p) => progress.push(p),
+    });
+    await h.start();
+    await expect(
+      h.play(
+        "你是谁",
+        {
+          toolCalls: [
+            ...settleCall([], [{ event: "out" }]).toolCalls,
+            { name: "speak", input: { character: "spy", words: "你是谁" } },
+          ],
+        },
+        () => {
+          throw new Error("model is down");
+        },
+      ),
+    ).rejects.toThrow("model is down");
+    expect(h.mindReqs).toHaveLength(1);
+    expect(progress).toEqual([]);
+  });
+
+  it("holds a turn-start reveal until the first story fragment, then treats the character as known next turn", async () => {
+    const progress: TurnProgress[] = [];
+    const h = await openActsHarness({
+      world: pkg(`${hiddenSpy}
+  - { type: state, id: bell, value: 0 }
+  - { type: trigger, id: tick, when: { turn: 1 }, repeat: every-turn, do: [{ add: { bell: 1 } }] }
+  - { type: trigger, id: out, when: { bell: 1 }, do: [{ reveal: spy }] }
+`),
+      onProgress: (p) => progress.push(p),
+    });
+    await h.start();
+    expect(await h.logEvents()).toContainEqual(
+      expect.objectContaining({
+        type: "trigger",
+        trigger: "w#out",
+        status: "held",
+      }),
+    );
+    const action = { text: "谁", speech: [{ words: "谁", to: "w#spy" }] };
+    const reply = {
+      type: "said",
+      character: "w#spy",
+      name: "影子",
+      text: "（点头）知道了。",
+    };
+    await h.play(action, (req) => {
+      req.onText?.(" ");
+      expect(progress).toEqual([]);
+      req.onText?.("雾");
+      req.onText?.("雾散了。");
+      return "雾散了。";
+    });
+    expect(progress).toEqual([
+      reply,
+      { type: "story", text: "雾" },
+      { type: "story", text: "雾散了。" },
+    ]);
+    progress.length = 0;
+    await h.play(action, () => {
+      expect(progress).toEqual([reply]);
+      return "天亮了。";
+    });
+  });
+
   it("lets one reply settle, look and overhear, whatever the order, and shows replies and story before the turn is over", async () => {
     const progress: TurnProgress[] = [];
     const h = await openActsHarness({
@@ -1639,7 +1777,7 @@ items:
       [1, 2, 3, 4, 5].map((n) => `call-1-${n}`),
     );
     expect(answers[0]!.text).toContain("overheard line 1");
-    expect(answers[1]!.text).toContain("call settle first");
+    expect(answers[1]!.text).toContain("settle has just changed the game");
     expect(answers[2]!.text).toContain("Settled w#ring");
     expect(answers[3]!.text).toContain("渡口");
     expect(answers[4]!.text).toContain("settle has just changed the game");

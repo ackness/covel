@@ -1198,18 +1198,27 @@ describe("openGame and full turn lifecycle", () => {
     expect(order).toEqual(["host-1", "keeper-1", "host-2", "keeper-2"]);
   });
 
-  it("keeps the turn and the old notes when the new ones cannot be written", async () => {
+  const askPlan = { toolCalls: [{ name: "plan", input: {} }] };
+  it.each([
+    [
+      "model failure",
+      () => {
+        throw new Error("model is down");
+      },
+      "model is down",
+    ],
+    ["plain text", "Discard these notes.", "plan"],
+    ["missing text", askPlan, "plan"],
+    ["explicit clear", writePlan(""), undefined],
+  ] as const)("handles private notes (%s)", async (_, reply, error) => {
     const store = memoryStore();
-    const askPlan = { toolCalls: [{ name: "plan", input: {} }] };
     const host = scriptedModel([
       askPlan,
       "The fog comes in.",
       writePlan("Mara will ask about the lamp."),
       { toolCalls: [{ name: "settle", input: {} }, ...askPlan.toolCalls] },
       "The fog stays.",
-      () => {
-        throw new Error("model is down");
-      },
+      reply,
     ]);
     const game = await openGame({
       id: "notes",
@@ -1238,15 +1247,16 @@ describe("openGame and full turn lifecycle", () => {
     const { settled } = await game.play([{ text: "Wait" }]);
     expect(await settled).toMatchObject({
       ok: true,
-      problems: [
-        { level: "notice", message: expect.stringContaining("model is down") },
-      ],
+      problems: error
+        ? [{ level: "notice", message: expect.stringContaining(error) }]
+        : [],
     });
     const plans = (await store.read("notes")).entries.filter(
       (e) => e.event.type === "plan",
     );
     expect(plans.map((e) => [e.turn, e.event])).toEqual([
       [1, { type: "plan", text: "Mara will ask about the lamp." }],
+      ...(error ? [] : [[2, { type: "plan", text: "" }]]),
     ]);
     host.assertDone();
   });

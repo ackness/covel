@@ -368,7 +368,7 @@ export function createTurnMinds(opts: {
   signal: AbortSignal;
   actsMs: number;
   hasMinds: boolean;
-  /** Told of every reply as soon as it is there. */
+  /** Receives replies in recording order once all replies in the batch are in. */
   onSaid?: (character: CharacterItem, text: string) => void;
 }) {
   const { draft, actions, players, model, language, signal, actsMs, hasMinds } =

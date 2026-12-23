@@ -31,8 +31,8 @@ export interface AgentLoopOptions {
   readonly shouldStop?: () => boolean;
   /** Stops immediately after a tool call finishes without running remaining calls in the same reply. */
   readonly stopAfterCall?: () => boolean;
-  /** Calls that run after the others of the same reply, wherever the model put them. */
-  readonly runLast?: (call: ModelToolCall) => boolean;
+  /** Lower ranks run first. Ties and tool results keep the model's order. */
+  readonly rankCall?: (call: ModelToolCall) => number;
   /** Whether the same call twice in one reply runs only once (default: always). */
   readonly dedupeCalls?: false | ((call: ModelToolCall) => boolean);
   /** Called when a forced tool choice was skipped; returning text appends a user reminder and continues. */
@@ -105,11 +105,11 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
 
     const answered: { readonly call: ModelToolCall; readonly text: string }[] =
       [];
-    const last = reply.toolCalls.filter((c) => opts.runLast?.(c));
-    for (const call of [
-      ...reply.toolCalls.filter((c) => !last.includes(c)),
-      ...last,
-    ]) {
+    const { rankCall } = opts;
+    const calls = rankCall
+      ? [...reply.toolCalls].sort((a, b) => rankCall(a) - rankCall(b))
+      : reply.toolCalls;
+    for (const call of calls) {
       // Some models stutter.
       const once =
         opts.dedupeCalls !== false && (opts.dedupeCalls?.(call) ?? true);

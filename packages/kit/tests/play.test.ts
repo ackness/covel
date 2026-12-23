@@ -3644,7 +3644,7 @@ items:
     expect(out).not.toContain("PLAY-TOLD-SECRET");
   });
 
-  it("shows replies and story while they are written, each once, and closes the line of a story that breaks off", async () => {
+  function ferryGame(host: Model) {
     const dir = path.join(makeTempDir(), "ferry");
     mkdirSync(dir, { recursive: true });
     writeFileSync(
@@ -3657,9 +3657,64 @@ start: pier
 items:
   - { type: place, id: pier, name: 渡口 }
   - { type: character, id: ning, name: 阿宁, at: pier, acts: 沉稳。 }
+  - { type: character, id: other, name: 阿宁, at: pier, acts: 沉稳。 }
 `,
     );
     const rec = { toolCalls: [{ name: "record", input: { summary: "记" } }] };
+    return {
+      dir,
+      models: {
+        host: async (req: ModelRequest) =>
+          req.tools.length === 0
+            ? { text: "上船吧。", toolCalls: [] }
+            : host(req),
+        keeper: scriptedModel([rec, rec]),
+        judge: silentJudge,
+      },
+    };
+  }
+
+  it.each([false, true])(
+    "shows matching replies from both characters once each (streaming %s)",
+    async (streaming) => {
+      const buf = makeBufferIO();
+      const host = scriptedModel([
+        "渡口起雾。",
+        {
+          toolCalls: ["ning", "other"].map((character) => ({
+            name: "speak",
+            input: { character },
+          })),
+        },
+        "船动了。",
+      ]);
+      const res = await runPlay({
+        ...ferryGame(host),
+        say: ["登船"],
+        io: { ...buf.io, stream: streaming ? buf.io.write : undefined },
+      });
+      expect(res.exitCode).toBe(0);
+      expect(buf.out.filter((line) => line === "阿宁：上船吧。")).toHaveLength(
+        2,
+      );
+    },
+  );
+
+  it("ends an interrupted opening before reporting the error", async () => {
+    const buf = makeBufferIO();
+    const res = await runPlay({
+      ...ferryGame(async (req) => {
+        req.onText?.("渡口起");
+        throw new Error("model is down");
+      }),
+      say: ["/quit"],
+      io: { ...buf.io, stream: buf.io.write, error: buf.io.write },
+    });
+    expect(res.exitCode).toBe(1);
+    expect(buf.out.slice(-3)).toEqual(["渡口起", "\n", "model is down"]);
+  });
+
+  it("shows replies and story while they are written, each once, and closes the line of a story that breaks off", async () => {
     /** Writes the text in two halves before it replies. */
     const writing =
       (text: string, reply: ScriptedStepResult) => (req: ModelRequest) => {
@@ -3686,15 +3741,7 @@ items:
     ]);
     let screen = "";
     const res = await runPlay({
-      dir,
-      models: {
-        host: async (req) =>
-          req.tools.length === 0
-            ? { text: "上船吧。", toolCalls: [] }
-            : host(req),
-        keeper: scriptedModel([rec, rec]),
-        judge: silentJudge,
-      },
+      ...ferryGame(host),
       io: {
         ...makeBufferIO(["我问「走不走？」", "等着", "/quit"], true).io,
         write: (text) => {

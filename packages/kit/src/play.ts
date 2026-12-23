@@ -278,12 +278,9 @@ export async function runPlay(
       const character =
         options.playAs ??
         (await chooseCharacter(game.library, worldId, consentParams));
-      const display = turnDisplay(io, uiLang);
       await showTurn(
-        await game.start(character ? { character } : undefined, {
-          onProgress: display.onProgress,
-        }),
-        display,
+        (onProgress) =>
+          game.start(character ? { character } : undefined, { onProgress }),
         game,
         store,
         gameId,
@@ -825,11 +822,9 @@ async function handleLine(
       io.write(`> ${text}`);
     }
   }
-  const display = turnDisplay(io, ui.consent.lang);
   try {
     await showTurn(
-      await game.play([{ text }], { onProgress: display.onProgress }),
-      display,
+      (onProgress) => game.play([{ text }], { onProgress }),
       game,
       store,
       gameId,
@@ -837,7 +832,6 @@ async function handleLine(
       io,
     );
   } catch (err) {
-    display.stop();
     // Recovery (`ensureSettled`) may have already persisted `kept.without` before `play` threw.
     try {
       const { entries } = await store.read(gameId);
@@ -854,31 +848,38 @@ async function handleLine(
 }
 
 async function showTurn(
-  res: TurnResult,
-  display: TurnDisplay,
+  run: (onProgress: TurnDisplay["onProgress"]) => Promise<TurnResult>,
   game: Game,
   store: GameStore,
   gameId: string,
   ui: PlayUI,
   io: PlayIO,
 ): Promise<void> {
-  const read = async () => {
+  const display = turnDisplay(io, ui.consent.lang);
+  const read = async (turn: number) => {
     const { entries } = await store.read(gameId);
     const state = foldLog(entries);
     const full = libraryInPlay(game.library, state);
-    return { entries, state, full, rec: recordsByStory(entries).get(res.turn) };
+    return { entries, state, full, rec: recordsByStory(entries).get(turn) };
   };
-  const pre = await read();
-  display.finish(
-    (pre.rec?.said ?? []).flatMap(({ character, text }) => {
-      const ch = pre.full.items.get(character);
-      return ch && !ch.secret ? [{ name: ch.name, text }] : [];
-    }),
-    res.story,
-  );
+  let res: TurnResult;
+  try {
+    res = await run(display.onProgress);
+    const pre = await read(res.turn);
+    display.finish(
+      (pre.rec?.said ?? []).flatMap(({ character, text }) => {
+        const ch = pre.full.items.get(character);
+        return ch && !ch.secret ? [{ character, name: ch.name, text }] : [];
+      }),
+      res.story,
+    );
+  } catch (err) {
+    display.stop();
+    throw err;
+  }
   if (res.choices.length > 0) showChoices(res.choices, io);
   const settled = await res.settled;
-  const { entries, state, full, rec } = await read();
+  const { entries, state, full, rec } = await read(res.turn);
   if (rec) showPublicRecords(rec, full, state, io);
   showNewNotices(game, ui, io);
   showNewWithout(entries, ui, io);

@@ -501,7 +501,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     /** On the last try, go on without the judge or keeper when they fail. */
     lastTry: boolean;
     /** The host's new private notes, written meanwhile. */
-    plan?: Promise<string | undefined>;
+    plan?: Promise<string>;
   }): Promise<{ readonly ok: boolean; readonly problems: readonly Problem[] }> {
     const { turn, lastTry } = ctx;
     const settleDraft = new Draft(libraryFor(turn), state, turn);
@@ -654,7 +654,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       }
 
       const text = await plan;
-      if (text) settleDraft.push({ type: "plan", text });
+      if (text !== undefined) settleDraft.push({ type: "plan", text });
 
       if (settleDraft.events.length > 0) {
         const nextEntries = toEntries(state.seq, turn, settleDraft.events);

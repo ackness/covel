@@ -76,7 +76,7 @@ export function hostRules(
 ${toolLines.join("\n")}
 3. Write the story. The turn ends there; you cannot call tools afterwards. The players read what you write while you write it, so put no other text beside tool calls.
 
-The players are waiting while you do this, and every reply of yours costs them seconds. Put all calls you can already make into one reply${settleLine ? ", such as settle together with look, move, speak and plan" : ""}. Look up only what is not in the material you were given. Write the story as soon as the facts are settled.
+The players are waiting while you do this, and every reply of yours costs them seconds. Put all calls you can already make into one reply${settleLine ? ", such as settle together with look, speak and plan, and with everything else when no event has happened" : ""}. Look up only what is not in the material you were given. Write the story as soon as the facts are settled.
 
 Take the initiative. The world moves without the players: people pursue their own aims, clocks run, earlier choices come back. Most turns need only a few tool calls, a quiet turn may need none.
 
