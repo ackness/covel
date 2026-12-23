@@ -77,7 +77,8 @@ export async function organize(
     disk,
     extraFiles,
   });
-  if (draft.sameSource) {
+  // The same document is still of the same kind: no need to ask a model.
+  if (draft.sameOrder) {
     const staticStop = draft.kindStopError(true);
     if (staticStop) return { ok: false, error: staticStop };
   }

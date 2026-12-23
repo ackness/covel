@@ -27,7 +27,7 @@ import {
 } from "./merge.js";
 import { formatNextSteps, type CommandOptions } from "./next-steps.js";
 import { assessReadiness } from "./readiness.js";
-import { derivePackageData } from "./record.js";
+import { derivePackageData, parseOwnTypes } from "./record.js";
 import { paragraphNumbers, splitIdea } from "./split.js";
 import type { AuthorKind, CreateRecord, RecordedItem } from "./types.js";
 
@@ -244,11 +244,6 @@ function listContents(
     };
   });
 
-  const foreignNames = new Map(
-    withPackages.flatMap((p) =>
-      p.items.map((i) => [i.ref, flatText(i.name)] as const),
-    ),
-  );
   const labels = labelItems(
     [
       ...display.map((d) => d.entry),
@@ -256,12 +251,15 @@ function listContents(
     ],
     numbers,
     lang,
-    foreignNames,
-  );
-  const tables = withPackages.flatMap((p) =>
-    p.items.filter((i): i is TypeItem => i.type === "type"),
+    namesIn(withPackages),
   );
   const items = display.map((d) => d.entry);
+  const tables = [
+    ...parseOwnTypes(items, record.package.id),
+    ...withPackages.flatMap((p) =>
+      p.items.filter((i): i is TypeItem => i.type === "type"),
+    ),
+  ];
   const summarize = itemSummarizer(
     { package: record.package, items },
     labels,
@@ -347,6 +345,11 @@ function listContents(
   return lines;
 }
 
+const namesIn = (packages: readonly LoadedPackage[] = []) =>
+  new Map(
+    packages.flatMap((p) => p.items.map((i) => [i.ref, flatText(i.name)])),
+  );
+
 function listUnused(
   idea: string,
   record: CreateRecord,
@@ -363,7 +366,14 @@ function listUnused(
 }
 
 function listOpen(
-  { idea, record, disk, diskCode, extraFiles }: CreateListingOptions,
+  {
+    idea,
+    record,
+    disk,
+    diskCode,
+    extraFiles,
+    withPackages,
+  }: CreateListingOptions,
   lang: PlainLanguage,
 ): string[] {
   const t = (zh: string, en: string) => say(lang, zh, en);
@@ -373,6 +383,7 @@ function listOpen(
     disk,
     diskCode,
     extraFiles,
+    withPackages,
     idea,
     lang,
   }).flatMap(({ number, text }) => [
@@ -477,6 +488,7 @@ export function openConflicts(opts: {
   readonly disk?: PackageData;
   readonly diskCode?: string;
   readonly extraFiles?: PackageFiles;
+  readonly withPackages?: readonly LoadedPackage[];
   readonly idea?: string;
   readonly lang: PlainLanguage;
 }): readonly { readonly number: number; readonly text: string }[] {
@@ -510,7 +522,12 @@ export function openConflicts(opts: {
     const k = partKey(e.item);
     if (!byId.has(k)) byId.set(k, e);
   }
-  const labels = labelItems([...byId.values()], paragraphNumbers(idea), lang);
+  const labels = labelItems(
+    [...byId.values()],
+    paragraphNumbers(idea),
+    lang,
+    namesIn(opts.withPackages),
+  );
 
   const fmtVal = (field: string, v: Json | undefined): string => {
     if (v === undefined) return t("没写", "not set");

@@ -160,15 +160,16 @@ class CreateRun {
       !options.overwrite && this.hadPackage
         ? loadPackage(state.files)
         : undefined;
-    const withHasWorld = this.plugins.some((p) => p.info?.kind === "world");
-    // While organizing, allow `--with <world>` alongside an old world so reclassification or kindStopError handles it.
-    const targetForCheck =
-      targetPkg?.info &&
-      !(wantsModel(options) && targetPkg.info.kind === "world" && withHasWorld)
-        ? targetPkg
-        : undefined;
+    // A package that was a world may become an extension of one, or has in the record already.
+    const mayBeNoWorld =
+      wantsModel(options) ||
+      (this.record !== undefined && this.record.package.kind !== "world");
+    const isOldWorld =
+      mayBeNoWorld &&
+      targetPkg?.info?.kind === "world" &&
+      this.plugins.some((p) => p.info?.kind === "world");
     const inactive = checkWithPackagesActive({
-      target: targetForCheck,
+      target: isOldWorld ? undefined : targetPkg,
       withPkgs: this.plugins,
       withDirs: options.withDirs ?? [],
       lang: this.lang,
@@ -207,6 +208,7 @@ class CreateRun {
   /** Organizes, and in a terminal asks and organizes again until nothing is chosen. */
   private async organize(model: Model): Promise<void> {
     const { io, signal, overwrite = false } = this.options;
+    const officialPlugins = loadOfficialCodedPlugins();
     for (;;) {
       const idea = this.folder.readIdea();
       const state = this.folder.inspect();
@@ -219,7 +221,7 @@ class CreateRun {
         diskCode: diskCodeOf(state, overwrite),
         lockYaml: state.files.get(LOCK_FILE),
         extraFiles: state.extraFiles,
-        officialPlugins: loadOfficialCodedPlugins(),
+        officialPlugins,
         allowCode: this.options.allowCode,
         loadCode: this.options.allowCode ? loadCodeSource : undefined,
         withCode: await this.loadWithCode(),
@@ -260,6 +262,7 @@ class CreateRun {
         disk: diskOf(now),
         diskCode: diskCodeOf(now),
         extraFiles: now.extraFiles,
+        withPackages: this.plugins,
         idea,
         lang: this.lang,
       });
@@ -487,7 +490,11 @@ class CreateRun {
 
   private requireRecordedPlugins(): void {
     if (!this.record) return;
-    const missing = missingRecordPlugins(this.record, this.plugins);
+    // What extended a world may be something else by now; organizing finds out.
+    const optional = wantsModel(this.options) ? this.record.needs : undefined;
+    const missing = missingRecordPlugins(this.record, this.plugins).filter(
+      (id) => !optional?.includes(id),
+    );
     if (missing.length === 0) return;
     const { dir } = this.options;
     throw this.error(

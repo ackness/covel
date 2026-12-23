@@ -64,6 +64,8 @@ export interface DescribeContext {
   readonly secretMatcher?: SecretMatcher;
   /** Pre-indexed non-secret display names scoped to the current manifest's library. */
   readonly playerIndex?: PlayerNameIndex;
+  /** The table an `each` rule goes through. */
+  readonly eachType?: TypeItem;
   /** Pre-replacement world triggers so `replaces` can render original vs replacement. */
   readonly originals?: ReadonlyMap<string, TriggerItem>;
   /** Safe public source sentence per original world trigger ref (for `replaces` "Before:"). */
@@ -101,6 +103,20 @@ export function formatEffectWaitSuffix(
     : ` (in order: ${steps[0]}, then ${rest} more ${rest === 1 ? "step" : "steps"})`;
 }
 
+/** Names the effect field in brackets where its table has several to mix up. */
+function formatEffectTag(
+  typeItem: TypeItem | undefined,
+  field: string,
+  lang: PlainLanguage,
+  clean: (text: string) => string,
+): string {
+  const effects = Object.values(typeItem?.fields ?? {}).filter(
+    (f) => f.means === "effect",
+  );
+  if (effects.length < 2) return "";
+  return lang === "zh" ? `（${clean(field)}）` : ` (${clean(field)})`;
+}
+
 /** Shared effect heading formatter used by `covel rules`, `covel create`, and player consent. */
 export function formatEffectHeading(opts: {
   readonly typeItem?: TypeItem;
@@ -112,15 +128,7 @@ export function formatEffectHeading(opts: {
   const { typeItem, itemTitle, field, lang } = opts;
   const clean = opts.safeText ?? flatText;
   const typeLabel = typeItem ? clean(typeItem.name) : undefined;
-  const multiEffect =
-    typeItem !== undefined &&
-    Object.values(typeItem.fields).filter((f) => f.means === "effect").length >
-      1;
-  const fieldTag = multiEffect
-    ? lang === "zh"
-      ? `（${clean(field)}）`
-      : ` (${clean(field)})`
-    : "";
+  const fieldTag = formatEffectTag(typeItem, field, lang, clean);
   return typeLabel
     ? lang === "zh"
       ? `${typeLabel}「${itemTitle}」${fieldTag}`
@@ -1176,7 +1184,13 @@ function formatTriggerBody(
         : `When each "${typeLabel}" item finishes all steps (once per item${secretPart}):`;
     return [
       head,
-      ...formatOutcomeActions(actions, lookup, ctx, "  ", redactText),
+      ...formatOutcomeActions(
+        actions,
+        lookup,
+        { ...ctx, eachType: typeItem },
+        "  ",
+        redactText,
+      ),
     ];
   }
 
@@ -1434,10 +1448,17 @@ function formatAction(
       return zh
         ? `提示玩家：${safeText(action.text)}`
         : `Notice player: ${safeText(action.text)}`;
-    case "apply":
+    case "apply": {
+      const tag = formatEffectTag(
+        ctx.eachType,
+        action.effect,
+        ctx.language,
+        safeText,
+      );
       return zh
-        ? "执行该条目的效果（单独成组，失败不影响其余）"
-        : "apply this item's effect (runs separately; failure does not affect the rest)";
+        ? `执行该条目的效果${tag}（单独成组，失败不影响其余）`
+        : `apply this item's effect${tag} (runs separately; failure does not affect the rest)`;
+    }
   }
 }
 

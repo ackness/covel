@@ -1012,8 +1012,10 @@ checklist, and runs one flow for all three:
   one stops with the reason and the `--with <world-dir>` flag to add, writing
   nothing. The model sees the `--with` world's items (full `world#id` names,
   states, starting stock, `[secret]` items, and replaceable public rule
-  sentences), while public extension text still cannot leak the world's secret
-  names.
+  sentences), but nothing players may read can name the world's secrets or
+  repeat their text: names, texts, rules, buttons, the columns of a table, and
+  the prompts of characters and agents. The same goes for a general plugin that
+  is organized next to a world.
 - **General plugins** write `kind: plugin` and `description` without `needs` or
   `start`, and may only reference their own items (any reference to a `--with`
   world is rejected).
@@ -1030,8 +1032,9 @@ checklist, and runs one flow for all three:
   item) awaiting confirmation. Without `--allow-code`, `code` is absent from the
   draft tool and `function`/`at: check`/`at: player` runtimes are rejected,
   naming available official coded plugins (or suggesting `--allow-code`).
-- **Runnable examples (`examples`):** any package defining a `type`, `view`, or
-  function `runtime` must include at least 2 runnable `examples` (kept in
+- **Runnable examples (`examples`):** a package in which something can happen
+  (a table with event or effect fields, a panel button, or a function
+  `runtime`) must include at least 2 runnable `examples` (kept in
   `idea.record.yaml`, never written to `package.yaml`), including at least one
   step expected not to succeed (`refused: true` or a top-level `not` in `then`).
   General plugins provide synthetic `items` per example; worlds and extensions
@@ -1126,7 +1129,7 @@ For example:
 - Comments in `package.yaml` are not preserved when `package.yaml` is rewritten;
   you are warned right before a rewrite that drops them. Do not edit
   `idea.record.yaml` or `covel.lock.yaml` by hand. A broken `package.yaml`, a
-  `package.yaml` with another `id`, or a pre-existing `package.yaml` without
+  `package.yaml` with another `id` or a `kind` changed by hand, or a pre-existing `package.yaml` without
   `idea.record.yaml` stops before writing unless you pass `--overwrite` (which
   discards hand edits and regenerates from `idea.md`).
 - Other package files in the folder (such as `more.yaml` or `.md` item files)
@@ -1150,3 +1153,6 @@ The rest of the package still works. `covel check <folder>` lists every problem
 whole text — for a public item whose type has an event list, steps after the first are hidden until reached, so only
 step 1, the item's name, text, effect fields and other public fields are checked);
 with `--allow-code` it also loads `code/index.js` and checks what that exports.
+Secrets of the packages in `needs` count like the package's own when both are
+given. The prompt of an agent may name a secret only if its `read` or `writes`
+does.

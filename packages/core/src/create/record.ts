@@ -15,6 +15,7 @@ import { parseDocs } from "../items/yaml.js";
 import { isItemId, isPackageId, parseRef } from "../refs.js";
 import {
   SESSION,
+  type Item,
   type Json,
   type LoadedPackage,
   type PackageFiles,
@@ -150,15 +151,24 @@ function canonicalJson(value: Json): Json {
   );
 }
 
+const withoutSource = (item: Item): Item => ({ ...item, source: undefined });
+
 /** Deterministic SHA-256 digest of a `--with` package's definitions (plugin types or world contents). */
 export function hashPluginDefinitions(pkg: LoadedPackage): string {
   if (pkg.info?.kind === "world") {
+    // Where something is written down changes nothing.
+    const rules = pkg.rules.map((r) => ({
+      ...r,
+      items: r.items.map(withoutSource),
+      file: undefined,
+      line: undefined,
+    }));
     return sha256Hex(
-      JSON.stringify(
-        { info: pkg.info, items: pkg.items, rules: pkg.rules },
-        (k, v) =>
-          k === "source" || k === "file" || k === "line" ? undefined : v,
-      ),
+      JSON.stringify({
+        info: { ...pkg.info, source: undefined },
+        items: pkg.items.map(withoutSource),
+        rules,
+      }),
     );
   }
   const types = pkg.items
@@ -177,7 +187,7 @@ export function hashPluginDefinitions(pkg: LoadedPackage): string {
   return sha256Hex(JSON.stringify(payload));
 }
 
-/** Builds a sorted `id -> definition hash` map for active `--with` packages. Generic plugins ignore worlds. */
+/** Builds a sorted `id -> definition hash` map for active `--with` packages. Only extensions look at a world. */
 export function computePluginHashes(
   plugins: readonly LoadedPackage[],
   authorKind?: AuthorKind,
@@ -186,7 +196,7 @@ export function computePluginHashes(
     .filter(
       (p) =>
         p.info !== undefined &&
-        !(authorKind === "plugin" && p.info.kind === "world"),
+        (p.info.kind === "plugin" || authorKind === "extension"),
     )
     .map((p) => [p.info!.id, hashPluginDefinitions(p)] as const)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
@@ -515,7 +525,6 @@ export function validateDraftItem(
   opts?: {
     readonly plugins?: readonly string[];
     readonly pkgKind?: PackageInfo["kind"];
-    readonly ownTypeIds?: ReadonlySet<string>;
     readonly officialPlugins?: readonly AvailablePlugin[];
     readonly allowCode?: boolean;
   },
@@ -644,7 +653,7 @@ export function validateDraftItem(
       matchedType = found.type;
     } else if (
       opts?.plugins !== undefined &&
-      !(parsedType.package === undefined && opts.ownTypeIds?.has(rawType)) &&
+      parsedType.package !== pkgId &&
       (opts.plugins.length === 0 ||
         (parsedType.package !== undefined &&
           !opts.plugins.includes(parsedType.package)))
@@ -1143,11 +1152,6 @@ function readRecordedItems(
 ): RecordedItem[] | undefined {
   const seenIds = new Set<string>();
   const pkgKind = pkg ? manifestKindOf(pkg.kind) : "world";
-  const ownTypeIds = new Set(
-    Array.isArray(val)
-      ? parseOwnTypes(val, pkg?.id ?? "world").map((t) => t.id)
-      : [],
-  );
   return readList(val, "items", errors, (entry, where) => {
     const obj = readObj(entry, where, ["from", "because", "item"], errors);
     if (!obj) return undefined;
@@ -1162,7 +1166,7 @@ function readRecordedItems(
       `${where}.item`,
       pkg?.id ?? "world",
       undefined,
-      { plugins, pkgKind, ownTypeIds, allowCode },
+      { plugins, pkgKind, allowCode },
     );
     if (!checked.ok) {
       errors.push(...checked.errors);

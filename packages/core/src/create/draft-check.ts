@@ -32,7 +32,11 @@ import {
   type PackageItem,
 } from "./merge.js";
 import { derivePackageData, formatPackageYaml } from "./record.js";
-import { describeLeak, findSecretNameLeaks } from "./secret-leak.js";
+import {
+  describeLeak,
+  findSecretNameLeaks,
+  leakRemedy,
+} from "./secret-leak.js";
 import {
   GENERATED_PACKAGE_FILE,
   type CreateRecord,
@@ -239,6 +243,7 @@ function draftIssues(options: DraftCheckOptions): DraftIssue[] {
     ...tableIssues,
     ...exposedSecretThings(loaded, alone, record.package.id),
     ...exposedSecrets(loaded, options, extraSecrets),
+    ...secretsOfUnrelatedWorld(loaded, options, targetWorld),
   ];
   const fromAuthor = ({ file, itemId, sentence }: RawIssue) =>
     (file !== undefined && file !== GENERATED_PACKAGE_FILE) ||
@@ -455,6 +460,19 @@ export function exposedSecretThings(
   });
 }
 
+/** A plugin is not about the world passed along, but the model has read the secrets of that world, too. */
+function secretsOfUnrelatedWorld(
+  pkg: LoadedPackage,
+  options: DraftCheckOptions,
+  world: LoadedPackage | undefined,
+): RawIssue[] {
+  if (!world || options.record.package.kind !== "plugin") return [];
+  // What was there before cannot come from it.
+  return exposedSecrets(pkg, options, [world]).filter(({ itemId }) =>
+    itemId === undefined ? !options.last : !options.isUntouched(itemId),
+  );
+}
+
 /** Later steps of an event list may name secrets: players see them only when they get there. */
 function exposedSecrets(
   pkg: LoadedPackage,
@@ -463,34 +481,18 @@ function exposedSecrets(
 ): RawIssue[] {
   return findSecretNameLeaks(pkg, pluginTypes, extraSecrets).map((leak) => {
     const what = describeLeak(leak);
-    const remedy = (mark: string) =>
-      [
-        "remove it from public text",
-        mark,
-        leak.copied || leak.foreign
-          ? ""
-          : `give "${leak.secretName}" a longer name`,
-      ]
-        .filter(Boolean)
-        .join(", or ");
+    const remedy = (holder?: string) => leakRemedy(leak, "it", holder);
     if (leak.itemId) {
-      if (leak.field === "acts") {
-        return {
-          itemId: leak.itemId,
-          file: leak.file,
-          message: `item "${leak.itemId}" field "acts" ${what}; remove it from "acts" (tell the character privately through a secret rule instead)`,
-        };
-      }
       return {
         itemId: leak.itemId,
         file: leak.file,
-        message: `item "${leak.itemId}" field "${leak.field}" ${what}; ${remedy(`mark "${leak.itemId}" secret: true`)}`,
+        message: `item "${leak.itemId}" field "${leak.field}" ${what}; ${remedy(`"${leak.itemId}"`)}`,
       };
     }
     if (leak.sentence === undefined)
       return {
         file: leak.file,
-        message: `package.${leak.field} ${what}; ${remedy("")}`,
+        message: `package.${leak.field} ${what}; ${remedy()}`,
       };
     const sentence = normalizeSentence(leak.sentence);
     const rule = record.items.find(
@@ -503,7 +505,7 @@ function exposedSecrets(
       itemId: ruleId,
       file: leak.file,
       sentence: leak.sentence,
-      message: `public rule${ruleId ? ` "${ruleId}"` : ""} ${what}; ${remedy("mark the rule secret: true")}`,
+      message: `public rule${ruleId ? ` "${ruleId}"` : ""} ${what}; ${remedy("the rule")}`,
     };
   });
 }

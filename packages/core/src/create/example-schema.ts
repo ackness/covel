@@ -81,13 +81,19 @@ export function validatePluginCode(source: string): string | undefined {
   return undefined;
 }
 
+/** Only what can happen can be tried: a table of plain text has nothing to run. */
 export const needsExamples = (items: readonly RecordedItem[]): boolean =>
-  items.some(
-    ({ item }) =>
-      item.type === "type" ||
-      item.type === "view" ||
-      (item.type === "runtime" && item.function !== undefined),
-  );
+  items.some(({ item }) => {
+    if (item.type === "runtime") return item.function !== undefined;
+    if (item.type === "view") return item.button !== undefined;
+    return (
+      item.type === "type" &&
+      isRecord(item.fields) &&
+      Object.values(item.fields).some((f) =>
+        /^\[?(?:event|effect)\b/.test(String(isRecord(f) ? f.kind : f).trim()),
+      )
+    );
+  });
 
 /** True when a step expects refusal or has a top-level `not` assertion. */
 export const hasFailingStep = (examples: readonly AuthorExample[]): boolean =>
@@ -118,7 +124,7 @@ export function examplesRequirementErrors(
   if (!needsExamples(items)) return errors;
   if (!examples || examples.length < 2) {
     errors.push(
-      'packages with a "type", "view", or function "runtime" require at least 2 examples in "examples"',
+      'a package with event or effect fields, a panel button, or a function "runtime" requires at least 2 examples in "examples"',
     );
   } else if (!hasFailingStep(examples)) {
     errors.push(

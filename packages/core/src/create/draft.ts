@@ -4,6 +4,7 @@
  */
 import { KERNEL_TYPES } from "../items/index.js";
 import { hintOf, nearest } from "../items/near.js";
+import { parseRef } from "../refs.js";
 import { pickPlainLanguage } from "../rules/index.js";
 import type { Json, LoadedPackage, PackageFiles, TypeItem } from "../types.js";
 import { isRecord, parsePositiveInt, sameJson } from "../values.js";
@@ -127,7 +128,8 @@ export class Draft {
   /** Items of the last run whose quotes are gone. */
   private readonly stale: readonly RecordedItem[];
   private readonly goneParagraphs: number;
-  private readonly sameOrder: boolean;
+  /** The document has the paragraphs it had last time. */
+  readonly sameOrder: boolean;
   private readonly pluginsChanged: boolean;
   private readonly author: AuthorOwned;
 
@@ -238,7 +240,7 @@ export class Draft {
   }
 
   /** The model looks at the same as last time, so what was taken then has no reason to change. */
-  get sameSource(): boolean {
+  private get sameSource(): boolean {
     return (
       this.options.last !== undefined && this.sameOrder && !this.pluginsChanged
     );
@@ -248,8 +250,9 @@ export class Draft {
   kindStopError(atDone = false): string | undefined {
     const kind = this.pkg.kind;
     const why = this.pkg.why?.trim() ?? "";
-    // Wait for `why` (unless `done`) so the stop message can quote the model's reason.
-    if (!kind || (!why && !atDone)) return undefined;
+    const last = this.options.last?.package.kind;
+    // Until `done` the model may still say another kind than last time, or why.
+    if (!kind || (!atDone && (!why || kind === last))) return undefined;
     const lang = pickPlainLanguage(this.pkg.language, this.options.idea);
     if (kind === "extension" && !this.options.targetWorld) {
       return say(
@@ -258,8 +261,8 @@ export class Draft {
         `This document is an extension for an existing world${why ? ` (${why})` : ""}, but no world was passed with --with. Re-run with --with <world-dir>; nothing was written.`,
       );
     }
-    if (kind === "world" && this.options.targetWorld?.info) {
-      const w = this.options.targetWorld.info;
+    const w = this.options.targetWorld?.info;
+    if (kind === "world" && w) {
       return say(
         lang,
         `这份文档是独立的世界${why ? `（${why}）` : ""}，不能同时通过 --with 传入另一个世界「${w.name}」（${w.id}）。请去掉那个世界的 --with 参数再运行；这次没有写入任何文件。`,
@@ -392,23 +395,30 @@ export class Draft {
       removed: 0,
     };
     if (raw.package !== undefined && !this.sameSource) {
-      readPackageFields(raw.package, this.pkg, report.errors, {
+      const { pkgId, pkg } = this;
+      const before = { ...pkg };
+      readPackageFields(raw.package, pkg, report.errors, {
         idIsFixed: this.options.last !== undefined,
         notes: report.notes,
         clean: cleanSingleLine,
       });
-      if (this.pkg.kind && this.pkg.kind !== "world" && raw.start === undefined)
-        this.start = undefined;
-      if (this.pkg.kind === "world" && raw.code === undefined)
-        this.code = undefined;
+      this.renameOwnTables(pkgId);
+      // What a plugin says it does is no description of a world.
       if (
-        this.options.last &&
-        this.pkg.kind &&
-        this.pkg.kind !== this.options.last.package.kind &&
-        raw.examples === undefined
+        pkg.kind === "world" &&
+        before.kind !== "world" &&
+        pkg.description === before.description
       )
-        this.examples = undefined;
+        delete pkg.description;
+      if (before.kind && before.kind !== pkg.kind) {
+        // Written for a package of the old kind.
+        if (raw.examples === undefined) this.examples = undefined;
+        if (pkg.kind === "world") this.code = undefined;
+      }
     }
+    // Left out as asked, so it does not come back with a later call.
+    if (this.pkg.kind && this.pkg.kind !== "world" && raw.start === undefined)
+      this.start = undefined;
     this.remove(call, report);
     this.takeItems(call, report);
     if (raw.code !== undefined && this.options.allowCode === true) {
@@ -503,6 +513,19 @@ export class Draft {
       this.pkg.id ??
       fallbackPackageId(this.options.idea, this.pkg.kind ?? "world")
     );
+  }
+
+  /** Rows name their table in full, and the package may get its ID only after them. */
+  private renameOwnTables(before: string): void {
+    if (this.pkgId === before) return;
+    for (const [id, entry] of this.items) {
+      const table = parseRef(String(entry.item.type));
+      if (table?.package !== before) continue;
+      if (this.options.pluginTypes.some((t) => t.ref === entry.item.type))
+        continue;
+      const item = { ...entry.item, type: `${this.pkgId}#${table.id}` };
+      this.items.set(id, { ...entry, item });
+    }
   }
 
   private effectivePluginTypes(): readonly TypeItem[] {

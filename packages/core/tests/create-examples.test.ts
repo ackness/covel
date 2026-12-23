@@ -17,6 +17,7 @@ import {
   withoutSettled,
   type AuthorExample,
   type CreateRecord,
+  type Json,
   type PackageCode,
   type PackageMeta,
   type RecordedItem,
@@ -24,6 +25,7 @@ import {
 import {
   examplesRequirementErrors,
   hasFailingStep,
+  needsExamples,
   parseExamples,
 } from "../src/create/example-schema.js";
 import { mergeCode } from "../src/create/merge.js";
@@ -157,8 +159,18 @@ describe("examples schema & single-file plugin code checks", () => {
         "world",
       )[0],
     ).toMatch(/only allowed for a general plugin/);
-    // Plain worlds need no examples.
+    // Plain worlds need no examples, and neither does what cannot happen.
     expect(examplesRequirementErrors([], undefined, "world")).toEqual([]);
+    const needs = (item: Record<string, Json>) =>
+      needsExamples([{ from: ["p1"], item }]);
+    expect(needs({ type: "type", fields: { look: "text" } })).toBe(false);
+    expect(needs({ type: "type", fields: { steps: ["event"] } })).toBe(true);
+    expect(needs({ type: "type", fields: { pay: { kind: "effect" } } })).toBe(
+      true,
+    );
+    expect(needs({ type: "view", list: "clue" })).toBe(false);
+    expect(needs({ type: "view", button: { text: "Buy" } })).toBe(true);
+    expect(needs({ type: "runtime", at: "after", agent: "Look." })).toBe(false);
   });
 
   it("parses and rejects malformed example steps cleanly", () => {
