@@ -153,12 +153,19 @@ export function reader(
     },
     rest: (): Readonly<Record<string, Json>> =>
       Object.fromEntries(Object.entries(data).filter(([k]) => !seen.has(k))),
-    unknown(mode: "all" | "near-only", error = false) {
-      for (const key of Object.keys(data)) {
+    unknown(
+      mode: "all" | "near-only",
+      error: boolean | ((value: Json) => boolean) = false,
+    ) {
+      for (const [key, value] of Object.entries(data)) {
         if (seen.has(key)) continue;
         const hint = hintOf(nearest(key, seen, 1));
         if (mode === "near-only" && !hint) continue;
-        report(`unknown field "${key}"`, { field: key, hint, notice: !error });
+        report(`unknown field "${key}"`, {
+          field: key,
+          hint,
+          notice: !(typeof error === "function" ? error(value) : error),
+        });
       }
     },
   };

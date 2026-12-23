@@ -155,6 +155,7 @@ export function executeActionBatch(
   },
 ): ActionBatchResult {
   const { actor, why, itemName } = ctx;
+  const libraryBefore = sub.library;
   const gives = actions
     .filter(
       (a): a is Extract<TriggerAction, { kind: "give" }> => a.kind === "give",
@@ -170,7 +171,7 @@ export function executeActionBatch(
       if (typeof prepared === "string") {
         return { ok: false, kind: "refused", reason: prepared };
       }
-      const res = sub.commitGive(actor, prepared);
+      const res = sub.commitGive(actor, prepared, libraryBefore);
       if ("lacking" in res) {
         return {
           ok: false,
@@ -190,13 +191,17 @@ export function executeActionBatch(
       continue;
     }
     if (action.kind === "set" || action.kind === "add") {
-      const res = sub.change(actor, {
-        state: action.state,
-        ...(action.kind === "set"
-          ? { set: action.value }
-          : { add: action.value }),
-        why,
-      });
+      const res = sub.change(
+        actor,
+        {
+          state: action.state,
+          ...(action.kind === "set"
+            ? { set: action.value }
+            : { add: action.value }),
+          why,
+        },
+        libraryBefore,
+      );
       if (typeof res === "string") {
         return { ok: false, kind: "refused", reason: res };
       }

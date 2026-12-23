@@ -45,6 +45,8 @@ export function isValidLanguage(value: string): boolean {
   return value.trim().length > 0 && VALID_LANGUAGE.test(value);
 }
 
+const mentionsCheck = (text: string) => /\bcheck\b/.test(text);
+
 export function loadPackage(files: PackageFiles): LoadedPackage {
   const paths = [...files.keys()].sort((a, b) => (a < b ? -1 : 1));
   const codePaths = paths.filter((p) => {
@@ -86,7 +88,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
     // Simple conservative rule: any errored plugin file mentioning "check" holds the package back.
     if (
       info.kind !== "world" &&
-      /\bcheck\b/.test(rawText) &&
+      mentionsCheck(rawText) &&
       problems.slice(since).some((p) => p.level === "error")
     ) {
       brokenCheck.push(file);
@@ -335,7 +337,12 @@ function readManifest(text: string, problems: Problem[]) {
     suggests: readPkgIds(r.raw("suggests"), "suggests", rep.report) ?? [],
     source,
   };
-  r.unknown("all");
+  r.raw("items");
+  // Misspelt "items", or a check written at the top: a plugin must not run without it.
+  r.unknown(
+    "all",
+    (value) => kind === "plugin" && mentionsCheck(JSON.stringify(value)),
+  );
   return { info, inlineItems, doc };
 }
 

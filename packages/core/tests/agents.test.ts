@@ -1486,6 +1486,95 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     );
   });
 
+  it("takes every record call for a deal of its own: only a complete repeat is dropped, and a correction pays what was sent back", async () => {
+    const goods = ["bread", "tea", "cake"];
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          makeChar("w", "mara", { name: "Mara" }),
+          makeThing("w", "coin", { name: "Coin", stock: { player: 10 } }),
+          ...goods.map((id) => makeThing("w", id, { stock: { "w#mara": 2 } })),
+          makeTrigger("w", "treat", {
+            event: "Mara treats the player to a cake",
+            do: [
+              {
+                kind: "give",
+                thing: "w#cake",
+                from: "w#mara",
+                to: PLAYER,
+                count: 1,
+              },
+            ],
+          }),
+        ],
+      },
+    ]);
+    const why = "bought";
+    const deal = (thing: string, price = 3) => [
+      { thing: "coin", from: "player", to: "mara", count: price, why },
+      { thing, from: "mara", to: "player", why },
+    ];
+    const reply = (...exchanges: ReturnType<typeof deal>[]) => ({
+      toolCalls: exchanges.map((gives) => ({
+        name: "record",
+        input: { summary: "Bought.", gives },
+      })),
+    });
+    const both = [10 - 3 - 3, 1, 1, 0];
+    // `teapot` is a wrong name for the tea; the cake is left for the host to settle.
+    for (const [replies, expected] of [
+      [[reply(deal("bread"), deal("tea"))], both],
+      [[reply(deal("bread"), deal("bread"))], [7, 1, 0, 0]],
+      [[reply(deal("bread"), deal("teapot")), reply(deal("tea"))], both],
+      [
+        [
+          reply(deal("bread"), deal("teapot")),
+          reply(deal("bread"), deal("tea")),
+        ],
+        both,
+      ],
+      [
+        [
+          reply(deal("bread"), deal("teapot")),
+          reply([...deal("bread"), ...deal("tea")]),
+        ],
+        both,
+      ],
+      [[reply(deal("cake"), deal("tea"))], [7, 0, 1, 0]],
+      [
+        [reply(deal("cake"), deal("teapot")), reply(deal("tea"))],
+        [7, 0, 1, 0],
+      ],
+      [
+        [reply(deal("cake"), deal("teapot")), reply(deal("cake", 1))],
+        [10, 0, 0, 0],
+      ],
+    ] as const) {
+      const settleDraft = new Draft(library, foldLog([]), 1);
+      const model = scriptedModel([...replies]);
+      await runKeeperForStory({
+        settleDraft,
+        story: { turn: 1, actions: [], text: "Bought.", choices: [] },
+        model,
+        budget: createCallBudget(6),
+        signal: new AbortController().signal,
+      });
+      model.assertDone();
+      expect(
+        ["coin", ...goods].map((id) =>
+          thingCount(
+            library.items.get(`w#${id}`) as ThingItem,
+            PLAYER,
+            settleDraft.state,
+          ),
+        ),
+      ).toEqual(expected);
+    }
+  });
+
   it("leaves a world without event triggers with identical prompts and tools (no settle tool, no apart field, no extra rules)", async () => {
     const library = buildTestLibrary([
       {

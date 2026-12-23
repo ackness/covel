@@ -403,7 +403,9 @@ items:
   take effect then, the item is finished all the same, and a button can try again.
 - As long as an effect may still happen, the host and the keeper do not carry out its
   exact transfers in its place. The host is told so and can say that a transfer is a
-  separate one. So no reward is given twice.
+  separate one. So no reward is given twice. When the story hands such things over
+  anyway, the keeper records nothing of that exchange, in no other amount either, and
+  the host hears of it in the next turn.
 - Other packages do not learn of a `secret` item before all of its events have
   happened, unless a trigger does `reveal` it earlier. Then it is no longer secret.
 - A type has at most one field with events, and every item of it fills it in. An effect
@@ -735,15 +737,17 @@ author.
   entire batch (`who` is `"player"` or a public character ref, with the played
   character folded into `"player"`, and omitted for a secret character; places
   and `"none"` are not checked). Items in `before` and `after` are YAML-shaped
-  copies with `count`; items that were secret before the transfer are excluded
-  from both lists even if the transfer would reveal them. The refusal reason is
+  copies with `count`; items that were secret before the transfer, or before the
+  rule or effect it is part of, are excluded from both lists even if that would
+  reveal them. The refusal reason is
   returned verbatim (and shown on panel buttons under `refused`) only when all
   affected people are public; otherwise everyone receives only the generic
   refusal reason. Triggers and effects refused by `on: give` keep their
   opportunity/reward intact just like shortfalls. In the keeper, all `gives` of
   one `record` call commit as one atomic exchange, except that what another actor
   already moved is left out as done; any `check`-refused change or transfer batch
-  is dismissed without retry and reported to the host on the next turn.
+  is dismissed without retry and reported to the host on the next turn. Several
+  `record` calls in one reply are separate exchanges, even at the same price.
 
 Code is plain JavaScript that imports nothing but its own files in `code/`. Keep
 everything a game must remember in states: a module variable is shared by all

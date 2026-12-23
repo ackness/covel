@@ -5,6 +5,7 @@ import {
   runAfterRuntimes,
 } from "../src/agents/index.js";
 import { openGame } from "../src/game.js";
+import { executeActionBatch } from "../src/triggers/actions.js";
 import { buildLibrary, loadPackage } from "../src/items/index.js";
 import { Draft, foldLog, thingCount } from "../src/state/index.js";
 import { memoryStore, scriptedModel, silentJudge } from "../src/testing.js";
@@ -1066,6 +1067,22 @@ describe("runtime audit fixes (fix-2 & fix-3)", () => {
         "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
         "limit.md":
           "---\ntype: runtime\nid: c\nat: check\non: x\non: x\nfunction: deny\n---\n",
+        "code/index.js": "",
+      },
+    ],
+    [
+      "misspelt items in package.yaml",
+      "package.yaml",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitem:\n  - ${validCheck}\n`,
+        "code/index.js": "",
+      },
+    ],
+    [
+      "check fields at the top of package.yaml",
+      "package.yaml",
+      {
+        "package.yaml": `kind: plugin\nid: p\ntype: runtime\nat: check\non: x\nfunction: deny\nitems:\n${stateLine}\n`,
         "code/index.js": "",
       },
     ],
@@ -2392,6 +2409,21 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
                     [{ thing: "token", from: "w#mara", to: PLAYER, count: 1 }],
                     "grant",
                   ),
+                  ownSecretShort: ctx.give(
+                    [
+                      {
+                        thing: "hidden-sigil",
+                        from: "w#mara",
+                        to: PLAYER,
+                        count: 9,
+                      },
+                    ],
+                    "too many",
+                  ),
+                  publicShort: ctx.give(
+                    [{ thing: "w#ring", from: "w#mara", to: PLAYER, count: 9 }],
+                    "too many",
+                  ),
                   ownSecret: ctx.give(
                     [
                       {
@@ -2505,6 +2537,8 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
     expect(String(rOut.foreignFromNone)).toContain("only allowed for things");
     expect(rOut.ownFromNone).toBeUndefined();
     expect(rOut.ownLocked).toBeUndefined();
+    expect(rOut.ownSecretShort).toBe("change was refused");
+    expect(rOut.publicShort).toBe("Mara (w#mara) is short 8 of Ring (w#ring)");
     expect(rOut.ownSecret).toBeUndefined();
     expect(String(rOut.checkRefused)).toContain("背带撑不住");
     expect(
@@ -2854,39 +2888,135 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
       gameRetry.view().things.find((t) => t.thing.id === "coin")?.count,
     ).toBe(3);
 
-    // 3. Payment bundled with an effect-matched reward in ONE record call -> payment is NOT deducted alone!
+    // 3. Payment bundled with an effect-matched reward in ONE record call -> payment is NOT deducted alone,
+    //    a correction round cannot sneak in a smaller amount, and the host hears of it (no step to settle here).
+    const bundleHost = scriptedModel(["Story.", "Turn 2 story."]);
+    const bundleGives = (coins: number) => [
+      { thing: "coin", from: PLAYER, to: "mara", count: coins, why: "pay" },
+      { thing: "arrow", from: "lin", to: PLAYER, count: 1, why: "gift" },
+    ];
+    const bundleKeeper = scriptedModel([
+      keep("Paid Mara and got Lin's arrow.", {
+        changes: [{ set: 1, why: "forces round 2" }],
+        gives: bundleGives(3),
+      }),
+      keep("Try smaller.", { gives: bundleGives(1).slice(0, 1) }),
+      keep("Turn 2."),
+    ]);
     const gameBundle = await openGame({
       id: "acc-10-effect-bundle",
       packages: [world, shop],
       store: memoryStore(),
-      models: {
-        host: scriptedModel(["Story."]),
-        keeper: scriptedModel([
-          keep("Paid Mara and got Lin's arrow.", {
-            gives: [
-              { thing: "coin", from: PLAYER, to: "mara", count: 3, why: "pay" },
-              {
-                thing: "arrow",
-                from: "lin",
-                to: PLAYER,
-                count: 1,
-                why: "gift",
-              },
-            ],
-          }),
-        ]),
-        judge: silentJudge,
-      },
+      models: { host: bundleHost, keeper: bundleKeeper, judge: silentJudge },
     });
     await (
       await gameBundle.start()
     ).settled;
-    expect(
-      gameBundle.view().things.find((t) => t.thing.id === "coin")?.count,
-    ).toBe(3);
-    expect(
-      gameBundle.view().things.find((t) => t.thing.id === "arrow")?.count,
-    ).toBe(1);
+    expect(bundleKeeper.requests).toHaveLength(2);
+    const bundleCounts = () =>
+      Object.fromEntries(
+        gameBundle.view().things.map((t) => [t.thing.id, t.count]),
+      );
+    expect(bundleCounts()).toEqual({ pack: 1, coin: 3, arrow: 1 });
+    await (
+      await gameBundle.play([{ text: "next" }])
+    ).settled;
+    expect(bundleHost.requests[1]!.messages.at(-1)!.text).toContain(
+      "The story described player gave Coin (w#coin) x3 to Mara (w#mara); Lin (w#lin) gave Arrow (w#arrow) x1 to player, but it was not recorded because: only Lin Gift (w#lin-gift) can carry out this exchange.",
+    );
+  });
+
+  it("judges secrecy by what was public before the effect: a reveal in the same refused effect leaks nothing, neither to the check nor to the player", async () => {
+    const seen: (CheckedGive | GuardedChange)[] = [];
+    const guard = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: guard",
+        "items:",
+        "  - { type: type, id: offer, fields: { deal: effect } }",
+        "  - { type: view, id: counter, list: offer, show: [name, deal], button: { text: Go, apply: deal } }",
+        "  - { type: character, id: heir, name: Hidden Heir, secret: true }",
+        "  - { type: state, id: mood, name: Mood, each: character, value: 0 }",
+        "  - { type: runtime, id: gate, at: check, on: give, function: deny }",
+        "  - { type: runtime, id: calm, at: check, on: mood, function: deny }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier }",
+        "  - { type: character, id: spy, name: Hidden Heir, secret: true }",
+        "  - { type: thing, id: relic, name: Hidden Grail, stock: { spy: 1 }, secret: true }",
+        "  - { type: offer, id: box, name: Box, deal: Open it }",
+      ].join("\n"),
+      "covel.lock.yaml": [
+        "effects:",
+        "  - item: box",
+        "    field: deal",
+        "    sentence: Open it",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: once",
+        "      do:",
+        "        - { reveal: relic }",
+        "        - { reveal: spy }",
+        "        - { give: { thing: relic, from: spy, to: player } }",
+      ].join("\n"),
+    });
+    const game = await openGame({
+      id: "reveal-then-refused",
+      packages: [world, guard],
+      code: new Map([
+        [
+          "guard",
+          {
+            deny(input: CheckedGive | GuardedChange) {
+              seen.push(input);
+              return `no: ${JSON.stringify(input)}`;
+            },
+          } as PackageCode,
+        ],
+      ]),
+      store: memoryStore(),
+      models: {
+        host: scriptedModel(["Story."]),
+        keeper: scriptedModel([keep("Turn 1.")]),
+        judge: silentJudge,
+      },
+    });
+    expect(game.library.problems.filter((p) => p.level === "error")).toEqual(
+      [],
+    );
+    expect(await game.agree(game.pending())).toEqual({ ok: true });
+    await (
+      await game.start()
+    ).settled;
+
+    expect(game.view().panels[0]!.rows[0]!.button).toEqual({
+      text: "Go",
+      refusal: "refused",
+    });
+    expect(await game.press({ view: "guard#counter", item: "w#box" })).toEqual({
+      ok: false,
+      refusal: "refused",
+    });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(JSON.stringify(seen)).not.toMatch(/spy|relic|Hidden/);
+
+    // The same for a check on a state of somebody who was secret.
+    const mood = executeActionBatch(
+      new Draft(game.library, foldLog([])),
+      [
+        { kind: "reveal", item: "guard#heir" },
+        { kind: "add", state: "guard#mood[guard#heir]", value: 1 },
+      ],
+      { actor: { kind: "trigger", ref: "guard#any" }, why: "test" },
+    );
+    expect(mood).toMatchObject({ ok: false, reason: "change was refused" });
   });
 
   it("acceptance #12: bad on: give check return/throw/Promise refuses writes, records author problems (including on panel press), and hides internal error text from players", async () => {

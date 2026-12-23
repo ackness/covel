@@ -22,6 +22,7 @@ import {
   publicEffectFailure,
   runConditionTriggers,
   runEffect,
+  type EffectFailure,
 } from "../triggers/index.js";
 import {
   READ_KINDS,
@@ -91,6 +92,14 @@ function makeContext(
   const resolveOwnFirst = (lib: Library, ref: string) => {
     const own = lib.resolve(ref, pkg);
     return own.ok ? own : lib.resolve(ref);
+  };
+  /** Code may pass its answer on to the player: nothing secret goes into it. */
+  const refusalText = (failure: EffectFailure): string => {
+    const pub = restrictLibrary(sub.library, (i) => !i.secret);
+    const safe = publicEffectFailure(failure, pub);
+    return safe.code === "refused"
+      ? (safe.reason ?? "change was refused")
+      : failure.reason;
   };
 
   return {
@@ -265,8 +274,12 @@ function makeContext(
       const clean = toJson({ gives, why });
       if (!clean.ok) return `give ${clean.reason}`;
       const beforeLen = sub.events.length;
-      const res = sub.give(actor, clean.value);
-      if (typeof res === "string") return res;
+      const prepared = sub.prepareGive(actor, clean.value);
+      if (typeof prepared === "string") return prepared;
+      const res = sub.commitGive(actor, prepared);
+      if ("lacking" in res)
+        return refusalText({ ok: false, code: "lacking", ...res });
+      if ("checkRefused" in res) return res.reason;
       if (sub.events.length > beforeLen) {
         runConditionTriggers(sub, env.random);
       }
@@ -309,12 +322,7 @@ function makeContext(
         basis: { by: "runtime", runtime: rt.ref },
         onSuccess: () => runConditionTriggers(sub, env.random),
       });
-      if (ran.ok) return undefined;
-      const pub = restrictLibrary(sub.library, (i) => !i.secret);
-      const safe = publicEffectFailure(ran, pub);
-      return safe.code === "refused"
-        ? (safe.reason ?? "change was refused")
-        : ran.reason;
+      return ran.ok ? undefined : refusalText(ran);
     },
     get story(): RuntimeStory | undefined {
       alive();

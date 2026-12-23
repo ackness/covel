@@ -89,6 +89,8 @@ interface RecordState {
   }[];
   readonly checkRefusedGives: Give[];
   readonly deferredGives: Give[];
+  /** Entries of exchanges that were refused whole for one that the keeper may correct. */
+  readonly sentBackGives: Give[];
   readonly acceptedMoves: Set<string>;
   readonly acceptedChars: Set<string>;
   correction: boolean;
@@ -303,6 +305,25 @@ function addChange(entry: Json, rec: RecordState): string | undefined {
 const sameGiveSide = (a: Give, thing: string, from: string, to: string) =>
   a.thing === thing && (a.from === from || a.to === to);
 
+/** The story said it and nothing of it is recorded: the host has to hear that. */
+function tellNotRecorded(
+  rec: RecordState,
+  gives: readonly Give[],
+  reason: string,
+): void {
+  if (gives.length === 0) return;
+  const described = gives
+    .map((g) =>
+      formatGiveForHost(g, rec.view, rec.draft.state).replace(/\.$/, ""),
+    )
+    .join("; ");
+  rec.draft.push({
+    type: "tell",
+    from: "keeper",
+    text: `The story described ${described}, but it was not recorded because: ${reason}.`,
+  });
+}
+
 /**
  * Commits all `gives` of ONE `record` call as a single atomic exchange: if any
  * entry fails validation, matches a rule/event/reward, or is refused by a
@@ -341,33 +362,50 @@ function addGives(
   }
   const failed = [...lines];
 
-  // 1. Keeper's own duplicate across any call/round: exact (thing, from, to, count).
-  const own = prepared.filter(
-    (g) => !rec.acceptedGives.some((o) => sameGiveExact(o, g, state)),
-  );
+  // 1. What this keeper reported before. Every call is a deal of its own, so only a call that
+  //    repeats earlier entries completely is dropped. A correction may put all of it into one
+  //    call: there it is each entry, except those of an exchange that was sent back.
+  const same = (list: readonly Give[]) => (g: Give) =>
+    list.some((o) => sameGiveExact(o, g, state));
+  const accepted = same(rec.acceptedGives);
+  const stopped = [...rec.checkRefusedGives, ...rec.deferredGives];
+  let own = prepared;
+  let isRetry = same(stopped);
+  let retry: Give | undefined;
+  if (failed.length === 0 && prepared.every(accepted)) return lines;
+  if (rec.correction) {
+    const repaired = new Set<Give>();
+    for (const g of prepared) {
+      const i = rec.sentBackGives.findIndex((o) => sameGiveExact(o, g, state));
+      if (i < 0) continue;
+      rec.sentBackGives.splice(i, 1);
+      repaired.add(g);
+    }
+    own = prepared.filter((g) => repaired.has(g) || !accepted(g));
+    // After a refusal another amount is a retry too.
+    isRetry = (g) =>
+      !repaired.has(g) && stopped.some((o) => sameGiveRoute(o, g, state));
+    retry = own.find(isRetry);
+  } else if (failed.length === 0 && prepared.every(isRetry)) {
+    retry = prepared[0];
+  }
 
   // 2. Never let a later call retry part of an exchange that was refused by a check or deferred.
-  const stopped = (
-    done: readonly Give[],
-    same: typeof sameGiveExact,
-    why: string,
-  ): string[] => {
-    const g = own.find((g) => done.some((d) => same(d, g, state)));
-    return g
-      ? [dismiss(rec, `${g.thing}: ${why}; do not record it again`)]
-      : [];
-  };
-  const stop = [
-    ...stopped(
-      rec.checkRefusedGives,
-      sameGiveRoute,
-      "already refused by a check",
-    ),
-    ...(rec.correction
-      ? stopped(rec.deferredGives, sameGiveExact, "left for the host to settle")
-      : []),
-  ];
-  if (stop.length > 0) return stop;
+  if (retry) {
+    const rest = own.filter((g) => !isRetry(g));
+    tellNotRecorded(
+      rec,
+      rest,
+      "it was reported together with something that could not be recorded",
+    );
+    rec.deferredGives.push(...rest);
+    return [
+      dismiss(
+        rec,
+        `${retry.thing}: already refused or left for the host to settle; do not record it again`,
+      ),
+    ];
+  }
 
   // 3. What another actor already moved is done: leave it out and record the rest,
   //    or a price paid by a rule would cost the player the goods.
@@ -390,6 +428,7 @@ function addGives(
   if (failed.length > 0) {
     // Without the hopeless name the rest of the exchange can still be recorded: worth another try.
     for (const l of failed) rec.settled.delete(l);
+    rec.sentBackGives.push(...rest);
     return lines;
   }
 
@@ -429,6 +468,7 @@ function addGives(
         });
       }
     }
+    const heldSteps = new Set<string>();
     if (effectMatched.length > 0) {
       const desc = rest
         .map((g) => `${g.thing} x${g.count} (${g.from} -> ${g.to})`)
@@ -438,7 +478,6 @@ function addGives(
         message: `Keeper skipped transfer of ${desc} on turn ${rec.storyTurn} because it matches ${effectMatched.map((m) => m.ref).join(", ")}`,
       });
       if (!catchUp) {
-        const heldSteps = new Set<string>();
         for (const m of effectMatched) {
           const lastStep = lastStepOfItem(m.item.ref, rec.draft.library);
           if (
@@ -456,6 +495,26 @@ function addGives(
         }
       }
     }
+    // An event or a step the host is asked about brings its own handovers; the others it must hear of.
+    const asked = (g: Give) =>
+      (currentEvents.length > 0 &&
+        findMatchingGiveEvents([g], rec.draft, {
+          assumeWhenTrue: rec.possibleEvents,
+        }).length > 0) ||
+      (heldSteps.size > 0 &&
+        findMatchingEffectGives([g], rec.draft).some((m) =>
+          heldSteps.has(
+            lastStepOfItem(m.item.ref, rec.draft.library)?.ref ?? "",
+          ),
+        ));
+    const owners = effectMatched
+      .filter((m) => rec.view.items.has(m.item.ref))
+      .map((m) => `${oneLine(m.item.name)} (${m.item.ref})`);
+    tellNotRecorded(
+      rec,
+      rest.filter((g) => !asked(g)),
+      `only ${[...new Set(owners)].join(", ") || "a rule"} can carry out this exchange`,
+    );
     rec.deferredGives.push(...rest);
     for (const g of rest) {
       rec.deferred.push(`${g.thing} (left for the host to settle)`);
@@ -478,20 +537,12 @@ function addGives(
     why: batchWhy,
   });
   if ("lacking" in res) {
+    rec.sentBackGives.push(...rest);
     return [...lines, `${rest.map((g) => g.thing).join(", ")}: ${res.reason}`];
   }
   if ("checkRefused" in res) {
     rec.checkRefusedGives.push(...rest);
-    const described = rest
-      .map((g) =>
-        formatGiveForHost(g, rec.view, rec.draft.state).replace(/\.$/, ""),
-      )
-      .join("; ");
-    rec.draft.push({
-      type: "tell",
-      from: "keeper",
-      text: `The story described ${described}, but it was not recorded because: ${res.reason}.`,
-    });
+    tellNotRecorded(rec, rest, res.reason);
     return [
       ...lines,
       dismiss(
@@ -597,6 +648,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     checkRefusedChanges: [],
     checkRefusedGives: [],
     deferredGives: [],
+    sentBackGives: [],
     acceptedMoves: new Set(),
     acceptedChars: new Set(),
     correction: false,

@@ -375,13 +375,25 @@ export class Draft {
     return { ok: false, reason: failedMsg, publicReason: false };
   }
 
-  change(by: Actor, request: unknown): ChangeApplied | string {
-    const res = this.changeWithOutcome(by, request);
+  change(
+    by: Actor,
+    request: unknown,
+    libraryBefore?: Library,
+  ): ChangeApplied | string {
+    const res = this.changeWithOutcome(by, request, libraryBefore);
     return "refused" in res ? res.reason : res;
   }
 
-  /** Like `change`, but distinguishes `at: check` refusals from input/rule errors. */
-  changeWithOutcome(by: Actor, request: unknown): ChangeResult {
+  /**
+   * Like `change`, but distinguishes `at: check` refusals from input/rule errors.
+   * `libraryBefore` is the one before the group of actions this one belongs to: what
+   * was secret then stays secret for checks, since a refusal takes the reveal back.
+   */
+  changeWithOutcome(
+    by: Actor,
+    request: unknown,
+    libraryBefore: Library = this.library,
+  ): ChangeResult {
     const fail = (reason: string, byCheck = false): ChangeResult => ({
       refused: true,
       reason,
@@ -476,12 +488,14 @@ export class Draft {
     const checks = [...this.library.runtimes.values()]
       .filter((r) => r.at === "check" && r.on === st.ref && r.fn !== undefined)
       .sort((a, b) => cmpRef(a.ref, b.ref));
-    const keyItem = key !== undefined ? this.library.items.get(key) : undefined;
+    const keyItem =
+      key !== undefined ? libraryBefore.items.get(key) : undefined;
     const keyVisible =
       keyItem !== undefined &&
       (!keyItem.secret || keyItem.package === st.package);
     // Refusal text is only exposed when both the state and the affected character are public.
-    const publicTarget = !st.secret && !(keyItem?.secret ?? false);
+    const publicTarget =
+      !libraryBefore.items.get(st.ref)?.secret && !(keyItem?.secret ?? false);
     for (const chk of checks) {
       const guarded: GuardedChange = {
         state: st.ref,
@@ -612,7 +626,12 @@ export class Draft {
     return { gives: resolved, why };
   }
 
-  commitGive(by: Actor, prepared: PreparedGive): CommitGiveResult {
+  /** `libraryBefore`: see `changeWithOutcome`. */
+  commitGive(
+    by: Actor,
+    prepared: PreparedGive,
+    libraryBefore: Library = this.library,
+  ): CommitGiveResult {
     const gives = prepared.gives.filter((g) => g.from !== g.to);
     const deltas = netGiveDeltas(gives);
     if (deltas.size === 0) return { gives, note: "no change" };
@@ -648,25 +667,21 @@ export class Draft {
       );
 
       if (affectedPeople.length > 0) {
-        // Use the pre-give library so things secret before this transfer stay excluded from both sides.
+        // Things secret before this transfer stay excluded from both sides.
         const publicOnly = (item: Item) => !item.secret;
+        const isPublic = (h: Holder) =>
+          h === PLAYER || libraryBefore.items.get(h)?.secret !== true;
         const afterState = apply(
           this.state,
           { type: "give", by, gives, why: "" },
           this.turn,
         );
-        const allPeoplePublic = affectedPeople.every(
-          (h) => h === PLAYER || this.library.items.get(h)?.secret !== true,
-        );
-        const snapshots: readonly CheckedGive[] = affectedPeople.map((h) => {
-          const isPublic =
-            h === PLAYER || this.library.items.get(h)?.secret !== true;
-          return {
-            ...(isPublic ? { who: h } : {}),
-            before: presentHeldBy(h, publicOnly, this.library, this.state),
-            after: presentHeldBy(h, publicOnly, this.library, afterState),
-          };
-        });
+        const allPeoplePublic = affectedPeople.every(isPublic);
+        const snapshots: readonly CheckedGive[] = affectedPeople.map((h) => ({
+          ...(isPublic(h) ? { who: h } : {}),
+          before: presentHeldBy(h, publicOnly, libraryBefore, this.state),
+          after: presentHeldBy(h, publicOnly, libraryBefore, afterState),
+        }));
 
         for (const chk of checks) {
           for (const snap of snapshots) {
