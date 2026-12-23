@@ -33,7 +33,7 @@ function escapeRegExp(text: string): string {
 export function buildNameMatcher(name: string): RegExp | undefined {
   const trimmed = name.trim();
   if (!trimmed) return undefined;
-  const escaped = escapeRegExp(trimmed);
+  const escaped = trimmed.split(/\s+/).map(escapeRegExp).join("\\s+");
   const startWord = ASCII_WORD.test(trimmed[0]!);
   const endWord = ASCII_WORD.test(trimmed[trimmed.length - 1]!);
   const prefix = startWord ? "(?<![A-Za-z0-9_])" : "";

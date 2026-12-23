@@ -18,6 +18,7 @@ import type {
   OpenSuggestion,
   PendingAppend,
   RejectedEntry,
+  UnsettledItem,
 } from "./types.js";
 
 const ZH_HEADING = "## 已确认的补充";
@@ -248,13 +249,24 @@ function endsUnderConfirmedHeading(idea: string): boolean {
   return lastHeading === ZH_HEADING || lastHeading === EN_HEADING;
 }
 
-/** Counts paragraphs in `idea` whose hash was not in the last organize or is queued in `retry`. */
+/** Derives paragraph hashes that need retry from the quotes cited by `unsettled` entries. */
+export function unsettledParagraphHashes(
+  unsettled: readonly UnsettledItem[] | undefined,
+): Set<string> {
+  const out = new Set<string>();
+  for (const entry of unsettled ?? []) {
+    for (const q of entry.from) out.add(sha256Hex(q));
+  }
+  return out;
+}
+
+/** Counts paragraphs in `idea` absent from `paragraphHashes` or cited by an `unsettled` entry. */
 export function countUnorganizedParagraphs(
   idea: string | readonly IdeaParagraph[],
-  record: Pick<CreateRecord, "paragraphHashes" | "retry">,
+  record: Pick<CreateRecord, "paragraphHashes" | "unsettled">,
 ): number {
   const seen = new Set(record.paragraphHashes);
-  const retry = new Set(record.retry ?? []);
+  const retry = unsettledParagraphHashes(record.unsettled);
   return (typeof idea === "string" ? splitIdea(idea) : idea).filter((p) => {
     if (p.text === ZH_HEADING || p.text === EN_HEADING) return false;
     const hash = sha256Hex(p.text);

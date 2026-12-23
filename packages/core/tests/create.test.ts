@@ -1817,4 +1817,177 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       "covel play ./-my-world --with ./-plug --config ./-offline.toml",
     );
   });
+
+  it("detects secret name leaks across whitespace variants in both directions without substring false positives", () => {
+    const pkg1 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: world",
+            "id: w",
+            "name: 岛",
+            "language: zh-CN",
+            "start: dock",
+            "items:",
+            "  - { type: place, id: dock, name: 码头 }",
+            '  - { type: note, id: box, name: "Gold  Box", secret: true, text: 隐秘 }',
+            '  - { type: state, id: hint, name: 线索, value: "Gold Box" }',
+            '  - { type: state, id: ok1, name: 正常, value: "GoldBox Gold Boxes" }',
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const leaks1 = findSecretNameLeaks(pkg1);
+    expect(leaks1.map((l) => l.itemId)).toEqual(["hint"]);
+
+    const pkg2 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: world",
+            "id: w",
+            "name: 岛",
+            "language: zh-CN",
+            "start: dock",
+            "items:",
+            "  - { type: place, id: dock, name: 码头 }",
+            '  - { type: note, id: box, name: "Gold Box", secret: true, text: 隐秘 }',
+            '  - { type: state, id: hint, name: 线索, value: "Gold\\n\\t  Box" }',
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const leaks2 = findSecretNameLeaks(pkg2);
+    expect(leaks2.map((l) => l.itemId)).toEqual(["hint"]);
+  });
+
+  it("reports inactive passed plugins and disambiguates duplicate mismatched table rows by paragraph number", () => {
+    // (a) Plugin requires missing `helper` -> listing explains why plugin is inactive, marks quest inactive,
+    //     does NOT say ready, and does NOT suggest re-organizing.
+    const needsPlug = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: covel/quests",
+            "name: 任务插件",
+            "needs: [helper]",
+            "items:",
+            "  - { type: type, id: quest, name: 任务, fields: { steps: [event] } }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const idea1 = "开局在码头，要点灯。\n";
+    const h1 = sha256Hex("开局在码头，要点灯。");
+    const rec1: CreateRecord = {
+      ideaHash: sha256Hex(idea1),
+      paragraphHashes: [h1],
+      plugins: computePluginHashes([needsPlug]),
+      world: { id: "isle", name: "岛", language: "zh-CN" },
+      start: { item: "dock", from: ["开局在码头，要点灯。"] },
+      suggests: ["covel/quests"],
+      items: [
+        {
+          from: ["开局在码头，要点灯。"],
+          item: { type: "place", id: "dock", name: "码头" },
+        },
+        {
+          from: ["开局在码头，要点灯。"],
+          item: {
+            type: "covel/quests#quest",
+            id: "q",
+            name: "灯火",
+            steps: ["点灯"],
+          },
+        },
+      ],
+      nextNumber: 1,
+      questions: [],
+      suggestions: [],
+      rejected: [],
+    };
+    const derived1 = derivePackageFiles(rec1);
+    const insp1 = inspectRuleLock(derived1.files, [needsPlug]);
+    const list1 = formatCreateListing({
+      idea: idea1,
+      record: rec1,
+      withPackages: [needsPlug],
+      ruleInspection: insp1,
+      commands: { dir: "./isle", withDirs: ["./quests"] },
+    });
+    expect(list1).not.toContain("现在可以玩了");
+    expect(list1).toContain("helper");
+    expect(list1).toContain("灯火");
+    expect(list1).toContain("未启用");
+    expect(list1).not.toContain("继续整理");
+
+    // (b) Two same-name quests ("灯火") on paragraphs 1 and 2; only paragraph 2 misses required `goal` ->
+    //     readiness notice disambiguates `灯火（第 2 段）`.
+    const strictPlug = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: quests",
+            "name: 任务插件",
+            "items:",
+            "  - { type: type, id: quest, name: 任务, fields: { steps: [event], goal: text } }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const p1 = "开局在码头，第一个灯火任务有目标。";
+    const p2 = "第二个灯火任务缺少目标。";
+    const idea2 = `${p1}\n\n${p2}\n`;
+    const rec2: CreateRecord = {
+      ideaHash: sha256Hex(idea2),
+      paragraphHashes: [sha256Hex(p1), sha256Hex(p2)],
+      plugins: computePluginHashes([strictPlug]),
+      world: { id: "isle", name: "岛", language: "zh-CN" },
+      start: { item: "dock", from: [p1] },
+      suggests: ["quests"],
+      items: [
+        { from: [p1], item: { type: "place", id: "dock", name: "码头" } },
+        {
+          from: [p1],
+          item: {
+            type: "quests#quest",
+            id: "q1",
+            name: "灯火",
+            steps: ["点灯"],
+            goal: "守塔",
+          },
+        },
+        {
+          from: [p2],
+          item: {
+            type: "quests#quest",
+            id: "q2",
+            name: "灯火",
+            steps: ["再点灯"],
+          },
+        },
+      ],
+      nextNumber: 1,
+      questions: [],
+      suggestions: [],
+      rejected: [],
+    };
+    const derived2 = derivePackageFiles(rec2);
+    const insp2 = inspectRuleLock(derived2.files, [strictPlug]);
+    const list2 = formatCreateListing({
+      idea: idea2,
+      record: rec2,
+      withPackages: [strictPlug],
+      ruleInspection: insp2,
+      commands: { dir: "./isle", withDirs: ["./quests"] },
+    });
+    expect(list2).toContain("「灯火（第 2 段）」");
+    expect(list2).not.toContain("「灯火（第 1 段）」");
+  });
 });

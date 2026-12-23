@@ -23,6 +23,7 @@ import {
   formatEffectHeading,
   formatEffectWaitSuffix,
   formatAutoRun,
+  labelPlayerItem,
   pickPlainLanguage,
   secretLabel,
   type DescribeContext,
@@ -402,27 +403,26 @@ interface ConsentScope {
   readonly assembled: AssembledLibrary;
   readonly allItems: readonly Item[];
   readonly lang: PlainLanguage;
-  readonly secretMatcher: SecretMatcher;
-  readonly playerIndex: PlayerNameIndex;
-  readonly originalSentences: ReadonlyMap<string, string>;
+  readonly getSecretMatcher: () => SecretMatcher;
+  readonly getPlayerIndex: () => PlayerNameIndex;
+  readonly getOriginalSentences: () => ReadonlyMap<string, string>;
 }
 
 function describeContext(
   scope: ConsentScope,
   packageId: string,
 ): DescribeContext {
-  const { assembled, lang, secretMatcher, playerIndex, originalSentences } =
-    scope;
+  const { assembled, lang } = scope;
   return {
     library: assembled.library,
     package: assembled.active.get(packageId),
     packageId,
     language: lang,
     redactSecrets: true,
-    secretMatcher,
-    playerIndex,
+    secretMatcher: scope.getSecretMatcher(),
+    playerIndex: scope.getPlayerIndex(),
     originals: assembled.originals,
-    originalSentences,
+    originalSentences: scope.getOriginalSentences(),
   };
 }
 
@@ -441,7 +441,8 @@ function summarizeItemEffect(params: {
   readonly key: string;
 } {
   const { scope, item, field, effect, trusted, runner } = params;
-  const { assembled, allItems, lang, secretMatcher } = scope;
+  const { assembled, allItems, lang } = scope;
+  const secretMatcher = scope.getSecretMatcher();
   const safe = (text: string, forceRedact = false) =>
     secretMatcher.safe(text, lang, forceRedact);
   const definedBy = assembled.library.items.get(item.definedBy!);
@@ -452,7 +453,9 @@ function summarizeItemEffect(params: {
     Object.hasOwn(item.data, field) && typeof item.data[field] === "string"
       ? normalizeSentence(item.data[field] as string)
       : "";
-  const safeName = safe(item.name, item.secret);
+  const safeName = item.secret
+    ? secretLabel(lang)
+    : labelPlayerItem(item, scope.getPlayerIndex());
   const safeSteps = rawEvents.map((s) => safe(s, item.secret));
   const body = describeEffect(
     {
@@ -527,7 +530,8 @@ function collectConsentForPackage(
     return { targets: [], items: [] };
   }
 
-  const descCtx = describeContext(scope, pkgId);
+  let cachedDescCtx: DescribeContext | undefined;
+  const getDescCtx = () => (cachedDescCtx ??= describeContext(scope, pkgId));
 
   const targets = new Set<string>();
   const items: ConsentItem[] = [];
@@ -600,7 +604,10 @@ function collectConsentForPackage(
     }
     const orderedTriggers = ruleTriggers.map((e) => e.trigger);
     items.push({
-      text: describeRuleItems([...ruleStates, ...orderedTriggers], descCtx),
+      text: describeRuleItems(
+        [...ruleStates, ...orderedTriggers],
+        getDescCtx(),
+      ),
       key: sha256Key({
         kind: "rule",
         sentence: normalizeSentence(rule.sentence),
@@ -631,7 +638,7 @@ function collectConsentForPackage(
     if (touched.length === 0) continue;
     for (const p of touched) targets.add(p);
     items.push({
-      text: describeRuleItems([tr], descCtx),
+      text: describeRuleItems([tr], getDescCtx()),
       key: sha256Key({
         kind: "trigger",
         trigger: canonicalResolvedTrigger(tr),
@@ -651,7 +658,7 @@ function collectConsentForPackage(
       targets.add(p);
     }
     items.push({
-      text: describeRuleItems([repl.trigger], descCtx),
+      text: describeRuleItems([repl.trigger], getDescCtx()),
       key: sha256Key({
         kind: "trigger",
         trigger: canonicalTriggerEntry(repl.trigger, repl, assembled),
@@ -882,31 +889,43 @@ export function resolveGameLibraries(opts: {
   // Build ONE secret matcher lazily only when a plugin manifest or conflict actually needs it.
   let cachedSecretMatcher: SecretMatcher | undefined;
   const getSecretMatcher = (): SecretMatcher =>
-    (cachedSecretMatcher ??= createSecretMatcher([
-      ...allRes.library.items.values(),
-      ...packages.flatMap((p) => [
-        ...p.items,
-        ...p.rules.flatMap((r) => r.items),
-      ]),
-    ]));
+    (cachedSecretMatcher ??= createSecretMatcher(
+      [
+        ...allRes.library.items.values(),
+        ...packages.flatMap((p) => [
+          ...p.items,
+          ...p.rules.flatMap((r) => r.items),
+        ]),
+      ],
+      packages.flatMap((p) =>
+        (p.brokenSecrets ?? []).flatMap((s) => [s.id ?? "", s.name ?? ""]),
+      ),
+    ));
   const scopeCache = new Map<AssembledLibrary, ConsentScope>();
   const scopeFor = (assembled: AssembledLibrary): ConsentScope => {
     let cached = scopeCache.get(assembled);
     if (!cached) {
-      const matcher = getSecretMatcher();
       const { active, library, originals } = assembled;
+      let cachedIndex: PlayerNameIndex | undefined;
+      let cachedSentences: ReadonlyMap<string, string> | undefined;
       cached = {
         assembled,
         allItems: [...library.items.values()],
         lang,
-        secretMatcher: matcher,
-        playerIndex: createPlayerNameIndex(library, lang, matcher),
-        originalSentences: collectOriginalSentences(
-          active.values(),
-          library,
-          originals,
-          matcher,
-        ),
+        getSecretMatcher,
+        getPlayerIndex: () =>
+          (cachedIndex ??= createPlayerNameIndex(
+            library,
+            lang,
+            getSecretMatcher(),
+          )),
+        getOriginalSentences: () =>
+          (cachedSentences ??= collectOriginalSentences(
+            active.values(),
+            library,
+            originals,
+            getSecretMatcher(),
+          )),
       };
       scopeCache.set(assembled, cached);
     }
@@ -1083,7 +1102,7 @@ export function resolveGameLibraries(opts: {
     const allScope = scopeFor(allRes);
     const targetName = safeAny(orig.name, orig.secret);
     const originalText =
-      allScope.originalSentences.get(target) ??
+      allScope.getOriginalSentences().get(target) ??
       describeRuleItems([orig], describeContext(allScope, orig.package));
     const options = candidates.map((cand): ReplaceChoiceOption => {
       const pkg =

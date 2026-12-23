@@ -38,7 +38,6 @@ import {
   type CreateChoices,
   type CreateRecord,
   type DerivedPackage,
-  type DroppedItem,
   type LoadedPackage,
   type Model,
   type PackageFiles,
@@ -242,21 +241,23 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       rec: CreateRecord,
       extra?: {
         readonly inspection?: RuleLockInspection;
-        readonly dropped?: readonly DroppedItem[];
+        readonly withPackages?: readonly LoadedPackage[];
+        readonly pluginTypes?: readonly TypeItem[];
         readonly packageChanged?: boolean;
       },
     ) => {
+      const shownWith = extra?.withPackages ?? withPkgs;
+      const shownTypes = extra?.pluginTypes ?? pluginTypes;
       emitOut(
         formatCreateListing({
           idea: ideaFile.text,
           record: rec,
-          withPackages: withPkgs,
-          pluginTypes,
+          withPackages: shownWith,
+          pluginTypes: shownTypes,
           ruleInspection:
             extra && "inspection" in extra
               ? extra.inspection
-              : inspectDiskPackage(root, withPkgs),
-          dropped: extra?.dropped,
+              : inspectDiskPackage(root, shownWith),
           packageChanged: extra?.packageChanged,
           ideaModified: sha256Hex(ideaFile.buf) !== rec.ideaHash,
           commands: cmdInfo,
@@ -343,7 +344,6 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
         });
 
     // 10. Organize (+ interactive terminal Q&A loop).
-    let droppedItems: readonly DroppedItem[] = [];
     let packageChanged = false;
     const interactive = Boolean(io?.interactive && io.readLine);
 
@@ -355,7 +355,9 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       const ideaBeforeModel = readIdea();
       const unseenChoicesOnly =
         record !== undefined &&
-        countUnorganizedParagraphs(ideaBeforeModel.text, record) > 0 &&
+        countUnorganizedParagraphs(ideaBeforeModel.text, {
+          paragraphHashes: record.paragraphHashes,
+        }) > 0 &&
         sha256Hex(ideaBeforeModel.buf) === record.ideaHash;
 
       const org = await organize({
@@ -380,7 +382,6 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
         );
       }
 
-      droppedItems = org.dropped;
       const writeRes = await persistOrganizedLocked(
         writeCtx,
         recordRaw,
@@ -397,7 +398,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
         sha256Hex(ideaNow.buf) === record.ideaHash &&
         (record.questions.length > 0 || record.suggestions.length > 0)
       ) {
-        emitListing(ideaNow, record, { dropped: droppedItems, packageChanged });
+        emitListing(ideaNow, record, { packageChanged });
         const lang = pickPlainLanguage(record.world.language, ideaNow.text);
         const qa = await promptChoicesInteractive(record, io!, emitOut, lang);
         if (!qa.hasAny) break;
@@ -476,20 +477,23 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       }
     }
 
-    // Snapshot the exact world & plugin files used for the displayed listing so interactive confirm verifies them.
+    // Snapshot the exact world & plugin files used for the displayed listing so inspection,
+    // plugin hashes, table summaries, next commands, and interactive confirm all agree.
     const shownFiles = existsSync(path.join(root, GENERATED_PACKAGE_FILE))
       ? readPackageDir(root)
       : undefined;
     const shownPluginFiles = withDirs.map((d) => readPackageDir(d));
+    const shownPlugins = shownPluginFiles.map((f) => loadPackage(f));
+    const shownPluginTypes = shownPlugins
+      .flatMap((p) => p.items.filter((i): i is TypeItem => i.type === "type"))
+      .sort((a, b) => (a.ref < b.ref ? -1 : 1));
     const finalInspection = shownFiles
-      ? inspectRuleLock(
-          shownFiles,
-          shownPluginFiles.map((f) => loadPackage(f)),
-        )
+      ? inspectRuleLock(shownFiles, shownPlugins)
       : undefined;
     emitListing(finalIdea, record!, {
       inspection: finalInspection,
-      dropped: droppedItems,
+      withPackages: shownPlugins,
+      pluginTypes: shownPluginTypes,
       packageChanged,
     });
 
@@ -1363,31 +1367,8 @@ export function formatPostConfirmMessage(opts: {
   );
 
   const root = path.resolve(dir);
-  let record: CreateRecord | undefined;
-  let ideaModified = false;
-  let unorganizedParagraphs = 0;
-  try {
-    const recPath = path.join(root, RECORD_FILE);
-    if (existsSync(recPath)) {
-      const parsed = parseCreateRecord(
-        readFileChecked(recPath, RECORD_FILE).text,
-      );
-      if (parsed.ok) {
-        record = parsed.record;
-        const ideaPath = path.join(root, IDEA_FILE);
-        if (existsSync(ideaPath)) {
-          const ideaFile = readFileChecked(ideaPath, IDEA_FILE);
-          ideaModified = sha256Hex(ideaFile.buf) !== record.ideaHash;
-          unorganizedParagraphs = countUnorganizedParagraphs(
-            ideaFile.text,
-            record,
-          );
-        }
-      }
-    }
-  } catch {
-    // Ignore unreadable optional record when rendering post-confirm hint.
-  }
+  const { record, idea, ideaModified, unorganizedParagraphs } =
+    readOptionalRecordContext(root);
 
   const pkgInfo = inspection.package.info;
   const pluginNeedsConsent =
@@ -1400,6 +1381,7 @@ export function formatPostConfirmMessage(opts: {
       inspection,
       withPackages: withPkgs,
       record,
+      idea,
       ideaModified,
       unorganizedParagraphs,
       pluginNeedsConsent,
@@ -1413,6 +1395,43 @@ export function formatPostConfirmMessage(opts: {
     lang,
   });
   return [head, ...readiness.statusLines, ...nextLines].join("\n");
+}
+
+/** Reads optional `idea.record.yaml` and `idea.md` for shared `covel rules` / confirm diagnostics. */
+export function readOptionalRecordContext(root: string): {
+  readonly record?: CreateRecord;
+  readonly idea?: string;
+  readonly ideaModified: boolean;
+  readonly unorganizedParagraphs: number;
+} {
+  let record: CreateRecord | undefined;
+  let idea: string | undefined;
+  let ideaModified = false;
+  let unorganizedParagraphs = 0;
+  try {
+    const recPath = path.join(root, RECORD_FILE);
+    if (existsSync(recPath)) {
+      const parsed = parseCreateRecord(
+        readFileChecked(recPath, RECORD_FILE).text,
+      );
+      if (parsed.ok) {
+        record = parsed.record;
+        const ideaPath = path.join(root, IDEA_FILE);
+        if (existsSync(ideaPath)) {
+          const ideaFile = readFileChecked(ideaPath, IDEA_FILE);
+          idea = ideaFile.text;
+          ideaModified = sha256Hex(ideaFile.buf) !== record.ideaHash;
+          unorganizedParagraphs = countUnorganizedParagraphs(
+            ideaFile.text,
+            record,
+          );
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable optional record when rendering diagnostics.
+  }
+  return { record, idea, ideaModified, unorganizedParagraphs };
 }
 
 async function promptConfirmRulesInteractive(opts: {

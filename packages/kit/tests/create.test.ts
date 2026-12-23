@@ -4129,8 +4129,8 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     });
     expect(conf.exitCode, conf.stderr).toBe(0);
 
-    // `covel create --model` puts mistyped `find-key` on the ledger: bare `done: true` x4 CANNOT silently drop it!
-    const rDrop = await runCreate({
+    // `covel create --model` rejects 3 times for mistyped `find-key`, then keeps it in items and reports mismatch!
+    const rMismatch = await runCreate({
       dir: worldDir,
       withDirs: [plugA, plugB],
       model: scriptedModel([
@@ -4140,7 +4140,303 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
         { toolCalls: [{ name: "draft", input: { done: true } }] },
       ]),
     });
-    expect(rDrop.exitCode, rDrop.stderr).toBe(0);
-    expect(rDrop.stdout).toContain("没有收下「找钥匙」");
+    expect(rMismatch.exitCode, rMismatch.stderr).toBe(0);
+    expect(rMismatch.stdout).toContain("「找钥匙」");
+    expect(rMismatch.stdout).toContain("插件的表对不上");
+    expect(rMismatch.stdout).not.toContain("现在可以玩了");
+  });
+
+  it("preserves mismatched quest across crash/resume and restores quest and confirmed reward when switching back, keeps unsettled across runs without triggering followUp, and uses one plugin snapshot for final listing", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "world");
+    const plugDir = path.join(tmp, "quests");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(plugDir, { recursive: true });
+
+    const questsV1 = [
+      "kind: plugin",
+      "id: quests",
+      "name: 任务插件",
+      "items:",
+      "  - type: type",
+      "    id: quest",
+      "    name: 任务",
+      "    fields:",
+      "      steps: [event]",
+      "      reward: { kind: effect, optional: true }",
+      "  - type: trigger",
+      "    id: finish",
+      "    each: quest",
+      "    event: steps",
+      "    do: [{ apply: reward }]",
+    ].join("\n");
+    const questsV2 = questsV1.replace(
+      "      steps: [event]",
+      "      steps: [event]\n      goal: text",
+    );
+    writeFileSync(path.join(plugDir, "package.yaml"), questsV1);
+    writeFileSync(
+      path.join(worldDir, IDEA_FILE),
+      "开局在码头，声望为 0，任务是点灯，点灯后声望加 5。\n",
+    );
+
+    // 1. Build world with quest + reward, then confirm reward.
+    const build1 = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "isle", name: "岛", language: "zh-CN" },
+                start: { item: "dock", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "dock", name: "码头" },
+                  },
+                  {
+                    from: [1],
+                    item: { type: "state", id: "fame", name: "声望", value: 0 },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "quest",
+                      id: "q",
+                      name: "灯火",
+                      steps: ["点灯"],
+                      reward: "声望加 5",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+        {
+          toolCalls: [
+            {
+              name: "translate",
+              input: {
+                results: [
+                  {
+                    rule: 1,
+                    effect: { repeat: "once", do: [{ add: { fame: 5 } }] },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(build1.exitCode, build1.stderr).toBe(0);
+    const conf1 = await runRules({
+      dir: worldDir,
+      withDirs: [plugDir],
+      confirm: "all",
+    });
+    expect(conf1.exitCode, conf1.stderr).toBe(0);
+
+    // 2. Upgrade plugin to require `goal: text`; bare done x4 crashes right after 1st writeAtomic!
+    writeFileSync(path.join(plugDir, "package.yaml"), questsV2);
+    const bareDone = async () => ({
+      text: "",
+      toolCalls: [{ id: "d", name: "draft", input: { done: true } }],
+    });
+    const cut = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+      model: bareDone,
+      fsHooks: {
+        writeAtomic(file, content) {
+          writeFileSync(file, content);
+          throw new Error("power cut");
+        },
+      },
+    });
+    expect(cut.exitCode).toBe(1);
+    expect(cut.stderr).toContain("power cut");
+    expect(cut.requests).toBe(4);
+
+    // 3. Resume with bare done -> 0 model requests, quest STILL in items & listing reports mismatch (not ready)!
+    const resumed = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+      model: bareDone,
+    });
+    expect(resumed.exitCode, resumed.stderr).toBe(0);
+    expect(resumed.requests).toBe(0);
+    expect(resumed.stdout).toContain("灯火");
+    expect(resumed.stdout).toContain("插件的表对不上");
+    expect(resumed.stdout).not.toContain("现在可以玩了");
+    expect(
+      readFileSync(path.join(worldDir, GENERATED_ITEMS_FILE), "utf-8"),
+    ).toContain("id: q");
+
+    // 4. Third bare-done run with unchanged table -> still 0 requests!
+    const third = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+      model: bareDone,
+    });
+    expect(third.exitCode, third.stderr).toBe(0);
+    expect(third.requests).toBe(0);
+
+    // 5. Switch plugin back to questsV1 -> quest AND confirmed reward automatically work again!
+    writeFileSync(path.join(plugDir, "package.yaml"), questsV1);
+    const restoredLib = buildLibrary(
+      [
+        loadPackage(readPackageDir(worldDir)),
+        loadPackage(readPackageDir(plugDir)),
+      ],
+      { code: "unchecked" },
+    );
+    const qRestored = restoredLib.items.get("isle#q");
+    expect(qRestored?.type).toBe("other");
+    expect(qRestored?.type === "other" && qRestored.definedBy).toBe(
+      "quests#quest",
+    );
+    expect(
+      qRestored?.type === "other" && qRestored.effects?.reward,
+    ).toBeDefined();
+
+    // 6. Unsettled item persists across runs AND does NOT mark next run as followUp (suggestion accepted)!
+    const w2 = path.join(tmp, "world-unsettled");
+    mkdirSync(w2, { recursive: true });
+    writeFileSync(path.join(w2, IDEA_FILE), "开局在广场，地上有个口袋。\n");
+    const u1 = await runCreate({
+      dir: w2,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "sq", name: "广场", language: "zh-CN" },
+                start: { item: "sq", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "sq", name: "广场" },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "thing",
+                      id: "bag",
+                      name: "口袋",
+                      stock: { sq: -1 },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(u1.exitCode, u1.stderr).toBe(0);
+    expect(u1.stdout).toContain("没有收下「口袋」");
+
+    // View-only listing ALSO shows unsettled item!
+    const uView = await runCreate({ dir: w2 });
+    expect(uView.exitCode, uView.stderr).toBe(0);
+    expect(uView.stdout).toContain("没有收下「口袋」");
+
+    // Next run fixes bag AND proposes a new suggestion -> MUST NOT ignore suggestion as followUp!
+    const uFix = await runCreate({
+      dir: w2,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    from: [1],
+                    item: {
+                      type: "thing",
+                      id: "bag",
+                      name: "口袋",
+                      stock: { sq: 1 },
+                    },
+                  },
+                ],
+                suggestions: [
+                  {
+                    title: "夏季有雨",
+                    text: "广场每逢夏季会下阵雨。",
+                    why: "增加氛围。",
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(uFix.exitCode, uFix.stderr).toBe(0);
+    expect(uFix.stdout).toContain("夏季有雨");
+    expect(uFix.stdout).not.toContain("没有收下「口袋」");
+
+    // 7. Suggestion 8: if plugin table upgrades on disk during model call, final listing uses the same
+    //    plugin snapshot for inspection, plugin hash, and next-step command (`继续整理`).
+    const w3 = path.join(tmp, "world-snap");
+    const p3 = path.join(tmp, "plug-snap");
+    mkdirSync(w3, { recursive: true });
+    mkdirSync(p3, { recursive: true });
+    writeFileSync(path.join(p3, "package.yaml"), questsV1);
+    writeFileSync(path.join(w3, IDEA_FILE), "开局在码头，任务是点灯。\n");
+    const snapRes = await runCreate({
+      dir: w3,
+      withDirs: [p3],
+      model: async () => {
+        // Mutate plugin table on disk during model call!
+        writeFileSync(path.join(p3, "package.yaml"), questsV2);
+        return {
+          text: "",
+          toolCalls: [
+            {
+              id: "c1",
+              name: "draft",
+              input: {
+                world: { id: "isle3", name: "岛", language: "zh-CN" },
+                start: { item: "dock", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "dock", name: "码头" },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "quest",
+                      id: "q",
+                      name: "灯火",
+                      steps: ["点灯"],
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        };
+      },
+    });
+    expect(snapRes.exitCode, snapRes.stderr).toBe(0);
+    expect(snapRes.stdout).toContain("插件的表对不上");
+    expect(snapRes.stdout).toContain("继续整理");
   });
 });

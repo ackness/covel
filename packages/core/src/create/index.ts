@@ -11,6 +11,7 @@ export {
   assessWorldReadiness,
   formatCreateListing,
   formatNextStepLines,
+  formatRulesInactiveNotes,
   modelSlotNote,
   quoteShellArg,
   type CommandFormatOptions,
@@ -43,7 +44,6 @@ export {
   type ApplyChoicesResult,
   type CreateChoices,
   type CreateRecord,
-  type DroppedItem,
   type GeneratedFileHashes,
   type OpenQuestion,
   type OpenSuggestion,
@@ -53,5 +53,6 @@ export {
   type RecordedItem,
   type RecordedStart,
   type RejectedEntry,
+  type UnsettledItem,
   type WorldMeta,
 } from "./types.js";

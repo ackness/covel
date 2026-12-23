@@ -6148,6 +6148,251 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
       samples.sort((a, b) => a - b);
       // Previously ~385ms due to eager scopeFor(allRes) & createSecretMatcher; should stay well under 80ms.
       expect(samples[1]!).toBeLessThan(80);
+
+      // Also fast when a non-modifying plain plugin or quest-table plugin is loaded (no eager name index)!
+      const plainPlugin = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: lore-pack",
+            "name: 补充资料",
+            "language: zh-CN",
+            "items:",
+            "  - { type: note, id: n, name: 说明, text: 仅补充资料 }",
+          ].join("\n"),
+        }),
+      );
+      const pluginSamples: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        const t0 = performance.now();
+        const g = await openGame({
+          id: `huge-plug-${i}`,
+          packages: [world, plainPlugin],
+          store: memoryStore(),
+          models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+        });
+        expect(g.pending().packages).toEqual([]);
+        expect(g.pending().conflicts).toEqual([]);
+        pluginSamples.push(performance.now() - t0);
+      }
+      pluginSamples.sort((a, b) => a - b);
+      expect(pluginSamples[1]!).toBeLessThan(80);
+    });
+
+    it("redacts when/event conditions and written string values of an extension's own secret triggers and effects while keeping target names and numeric changes", async () => {
+      const world = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: isle",
+            "name: 岛",
+            "language: zh-CN",
+            "start: dock",
+            "items:",
+            "  - { type: place, id: dock, name: 码头 }",
+            '  - { type: state, id: msg, name: 口令, value: "无" }',
+            "  - { type: state, id: fame, name: 声望, value: 0 }",
+          ].join("\n"),
+        }),
+      );
+      const ext = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: club",
+            "name: 行会",
+            "language: zh-CN",
+            "needs: [isle]",
+            "items:",
+            "  - type: trigger",
+            "    id: secret-trig",
+            "    secret: true",
+            "    event: 说出口令",
+            '    when: { "isle#msg": "雨夜开门" }',
+            '    do: [{ set: { "isle#msg": "通关暗号七五二" } }, { add: { "isle#fame": 3 } }]',
+            "  - type: type",
+            "    id: ritual",
+            "    name: 仪式",
+            "    fields: { step: event, reward: effect }",
+            "  - type: trigger",
+            "    id: run-ritual",
+            "    each: ritual",
+            "    event: step",
+            "    do: [{ apply: reward }]",
+            "  - type: ritual",
+            "    id: r1",
+            "    name: 暗门仪式",
+            "    secret: true",
+            "    step: 午夜点烛",
+            "    reward: 改口令并加声望",
+          ].join("\n"),
+          [LOCK_FILE]: formatRuleLock({
+            rules: [],
+            effects: [
+              {
+                item: "r1",
+                field: "reward",
+                sentence: "改口令并加声望",
+                after: "step",
+                confirmed: true,
+                effect: {
+                  when: { "isle#msg": "雨夜开门" },
+                  repeat: "once",
+                  do: [
+                    { set: { "isle#msg": "通关暗号七五二" } },
+                    { add: { "isle#fame": 5 } },
+                  ],
+                },
+              },
+            ],
+          }),
+        }),
+      );
+      const g = await openGame({
+        id: "secret-trigger-effect-consent",
+        packages: [world, ext],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      const items = g.pending().packages[0]!.items;
+      expect(items).toHaveLength(2);
+      const allText = items.map((i) => i.text).join("\n---\n");
+      expect(allText).not.toContain("说出口令");
+      expect(allText).not.toContain("雨夜开门");
+      expect(allText).not.toContain("通关暗号七五二");
+      expect(allText).not.toContain("午夜点烛");
+      expect(allText).not.toContain("暗门仪式");
+      expect(allText).toContain("口令 设为 一项秘密内容");
+      expect(allText).toContain("声望 +3");
+      expect(allText).toContain("声望 +5");
+      expect(items[0]!.text).toContain(
+        "当：一项秘密内容（发生了的每一回合都算一次）",
+      );
+      expect(items[0]!.text).not.toContain("前提：");
+    });
+
+    it("retains broken secret names and ids on LoadedPackage to redact player diagnostics and consent while preserving author check errors", async () => {
+      const world = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: isle",
+            "name: 岛",
+            "language: zh-CN",
+            "start: dock",
+            "items:",
+            "  - { type: place, id: dock, name: 码头 }",
+            '  - { type: state, id: msg, name: 口令, value: "无" }',
+          ].join("\n"),
+        }),
+      );
+      for (const explicitId of [undefined, "black-ritual"]) {
+        const ext = loadPackage(
+          files({
+            "package.yaml": [
+              "kind: plugin",
+              "id: club",
+              "name: 行会",
+              "language: zh-CN",
+              "needs: [isle]",
+              "items:",
+              explicitId
+                ? `  - { type: state, id: ${explicitId}, name: 幕后凶手, secret: true, kind: number, value: 未知 }`
+                : "  - { type: state, name: 幕后凶手, secret: true, kind: number, value: 未知 }",
+              '  - { type: trigger, id: t, event: 幕后凶手现身, do: [{ set: { "isle#msg": "警报" } }] }',
+            ].join("\n"),
+          }),
+        );
+        // Author `pkg.problems` still retains full diagnostic.
+        expect(ext.problems.some((p) => p.message.includes("number"))).toBe(
+          true,
+        );
+        const g = await openGame({
+          id: `broken-secret-${explicitId ?? "auto"}`,
+          packages: [world, ext],
+          store: memoryStore(),
+          models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+        });
+        const probJson = JSON.stringify(g.library.problems);
+        expect(probJson).toContain("a secret item has a problem");
+        expect(probJson).not.toContain("幕后凶手");
+        if (explicitId) expect(probJson).not.toContain(explicitId);
+        const consentText = g.pending().packages[0]!.items[0]!.text;
+        expect(consentText).toContain("一项秘密内容");
+        expect(consentText).not.toContain("幕后凶手");
+      }
+    });
+
+    it("disambiguates same-name table rows in player consent by package name or ref ordinal without leaking internal ids", async () => {
+      const world = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: isle",
+            "name: 岛",
+            "language: zh-CN",
+            "start: dock",
+            "items:",
+            "  - { type: place, id: dock, name: 码头 }",
+            '  - { type: state, id: msg, name: 口令, value: "无" }',
+          ].join("\n"),
+        }),
+      );
+      const ext = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: club",
+            "name: 行会",
+            "language: zh-CN",
+            "needs: [isle]",
+            "items:",
+            "  - { type: type, id: deal, name: 契约, fields: { step: event, reward: effect } }",
+            "  - { type: trigger, id: act, each: deal, event: step, do: [{ apply: reward }] }",
+            "  - { type: deal, id: d1-slug, name: 交易, step: 点灯, reward: 改成甲 }",
+            "  - { type: deal, id: d2-slug, name: 交易, step: 点灯, reward: 改成乙 }",
+          ].join("\n"),
+          [LOCK_FILE]: formatRuleLock({
+            rules: [],
+            effects: [
+              {
+                item: "d1-slug",
+                field: "reward",
+                sentence: "改成甲",
+                after: "step",
+                confirmed: true,
+                effect: {
+                  repeat: "once",
+                  do: [{ set: { "isle#msg": "甲" } }],
+                },
+              },
+              {
+                item: "d2-slug",
+                field: "reward",
+                sentence: "改成乙",
+                after: "step",
+                confirmed: true,
+                effect: {
+                  repeat: "once",
+                  do: [{ set: { "isle#msg": "乙" } }],
+                },
+              },
+            ],
+          }),
+        }),
+      );
+      const g = await openGame({
+        id: "dup-table-row-consent",
+        packages: [world, ext],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      const items = g.pending().packages[0]!.items;
+      expect(items).toHaveLength(2);
+      expect(items[0]!.text).toContain("契约「交易（第 1 个）」");
+      expect(items[1]!.text).toContain("契约「交易（第 2 个）」");
+      expect(items[0]!.text).not.toContain("d1-slug");
+      expect(items[1]!.text).not.toContain("d2-slug");
     });
   });
 });

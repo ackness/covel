@@ -14,6 +14,7 @@ export {
   formatEffectWaitSuffix,
   formatRuleListing,
   formatRuleSentenceBlock,
+  labelPlayerItem,
   mentionsAnySecret,
   pickPlainLanguage,
   safeText,

@@ -15,7 +15,7 @@ import type {
 } from "../types.js";
 import { cleanSingleLine } from "./choices.js";
 import type { IdeaParagraph } from "./split.js";
-import type { CreateRecord, RecordedItem } from "./types.js";
+import type { CreateRecord, RecordedItem, UnsettledItem } from "./types.js";
 
 const POS_INT = { type: "integer", minimum: 1 } as const;
 const POS_INT_LIST = { type: "array", items: POS_INT } as const;
@@ -327,6 +327,11 @@ export function buildOrganizeUserPrompt(opts: {
   readonly removedParagraphCount?: number;
   readonly reorderedParagraphs?: boolean;
   readonly droppedStaleItems: readonly RecordedItem[];
+  readonly mismatchedTableItems?: readonly {
+    readonly entry: RecordedItem;
+    readonly reason: string;
+  }[];
+  readonly unsettledItems?: readonly UnsettledItem[];
   readonly followUp: boolean;
 }): string {
   const paragraphIndexByText = new Map<string, number>();
@@ -377,11 +382,34 @@ export function buildOrganizeUserPrompt(opts: {
     }
     if (opts.droppedStaleItems.length > 0) {
       sections.push(
-        `# Source or plugin table changed — removed from draft (compare each against <idea> and active plugin tables: if it still holds, re-submit with the SAME \`id\` and update only what changed)\n${opts.droppedStaleItems
+        `# Source paragraphs changed — removed from draft (compare each against <idea>: if it still holds, re-submit with the SAME \`id\` and update only what changed)\n${opts.droppedStaleItems
           .map(({ from, item }) => {
             const nums = quoteNums(from);
             const fromTag = nums ? ` | from: [${nums}]` : "";
             return `- \`${typeof item.id === "string" ? item.id : "?"}\`${fromTag} | ${JSON.stringify(item).replace(/</g, "\\u003c")}`;
+          })
+          .join("\n")}`,
+      );
+    }
+    if (opts.mismatchedTableItems && opts.mismatchedTableItems.length > 0) {
+      sections.push(
+        `# Existing items that no longer match active plugin tables (still kept in draft as material; fix and re-submit with the SAME \`id\`, or pass \`id\` in \`remove\` to drop)\n${opts.mismatchedTableItems
+          .map(({ entry: { from, item }, reason }) => {
+            const nums = quoteNums(from);
+            const fromTag = nums ? ` | from: [${nums}]` : "";
+            return `- \`${typeof item.id === "string" ? item.id : "?"}\`${fromTag} | reason: ${fullLine(reason)} | ${JSON.stringify(item).replace(/</g, "\\u003c")}`;
+          })
+          .join("\n")}`,
+      );
+    }
+    if (opts.unsettledItems && opts.unsettledItems.length > 0) {
+      sections.push(
+        `# Unsettled items from earlier run (fix and re-submit with the SAME \`id\`, or for "!n" keys submit a valid \`id\` and pass "!n" in \`remove\`, or pass the key in \`remove\` to drop)\n${opts.unsettledItems
+          .map((u) => {
+            const nums = quoteNums(u.from);
+            const fromTag = nums ? ` | from: [${nums}]` : "";
+            const nameTag = u.name ? ` (${fullLine(u.name)})` : "";
+            return `- \`${u.key}\`${nameTag} [${u.type}]${fromTag}: ${fullLine(u.reason)}`;
           })
           .join("\n")}`,
       );

@@ -219,6 +219,9 @@ function collectSecretItemsByPkg(
         if (item.secret) add(pkgId, item.id, item.name);
       }
     }
+    for (const s of pkg.brokenSecrets ?? []) {
+      if (s.id || s.name) add(pkgId, s.id ?? "", s.name ?? "");
+    }
   }
   return byPkg;
 }
@@ -226,18 +229,24 @@ function collectSecretItemsByPkg(
 const FOREIGN_REF_RE =
   /([a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)?)#[^\s"',;)]+/g;
 
+const flatSpaces = (s: string) => s.replace(/\s+/g, " ").trim();
+
 function textMentionsOwnSecret(
   text: string | undefined,
   pkgId: string,
   ownSecrets: readonly SecretItemInfo[],
 ): boolean {
   if (!text || ownSecrets.length === 0) return false;
+  const flat = flatSpaces(text);
   for (const s of ownSecrets) {
-    if (text.includes(`"${s.id}"`) || text.includes(`${pkgId}#${s.id}`)) {
+    if (
+      s.id &&
+      (text.includes(`"${s.id}"`) || text.includes(`${pkgId}#${s.id}`))
+    ) {
       return true;
     }
-    const name = s.name.trim();
-    if (name && name !== s.id && text.includes(name)) return true;
+    const name = flatSpaces(s.name);
+    if (name && name !== s.id && flat.includes(name)) return true;
   }
   return false;
 }
@@ -257,7 +266,7 @@ export function sanitizePluginProblem(
     const bareItem = p.item.startsWith(`${pkgId}#`)
       ? p.item.slice(pkgId.length + 1)
       : p.item;
-    if (secrets.some((s) => s.id === bareItem)) {
+    if (secrets.some((s) => s.id !== "" && s.id === bareItem)) {
       return {
         level: p.level,
         message: "a secret item has a problem",

@@ -11,6 +11,7 @@ import {
   formatDuplicateGiveHints,
   formatRuleListing,
   formatRuleSentenceBlock,
+  formatRulesInactiveNotes,
   inspectRuleLock,
   loadPackage,
   LOCK_FILE,
@@ -30,7 +31,11 @@ import {
   type RuleLockInspection,
 } from "@covel/core";
 import { formatProblem } from "./check.js";
-import { formatPostConfirmMessage, missingRecordPlugins } from "./create.js";
+import {
+  formatPostConfirmMessage,
+  missingRecordPlugins,
+  readOptionalRecordContext,
+} from "./create.js";
 import { acquirePackageLock, writeFileAtomic, type FileLock } from "./lock.js";
 import { modelFromSlot } from "./model.js";
 import {
@@ -215,9 +220,9 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
             ? "No pending rules or effects to confirm."
             : "No pending rules to confirm.",
       );
+      const notes = rulesInactiveNotes(options.dir, inspection, withPkgs, lang);
+      if (notes) out.push(notes);
     }
-    const unloaded = formatInactiveHint(inspection, lang);
-    if (unloaded) out.push(unloaded);
     return {
       exitCode: 0,
       stdout: out.filter(Boolean).join("\n\n"),
@@ -373,8 +378,13 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
           : `To confirm, run: ${confirmCmd}\nOr confirm specific entries by replacing all with numbers, e.g. --confirm 1,3`,
       );
     }
-    const unloaded = formatInactiveHint(inspection, lang);
-    if (unloaded) footer.push(unloaded);
+    const notes = rulesInactiveNotes(
+      options.dir,
+      inspection,
+      finalWithPkgs,
+      lang,
+    );
+    if (notes) footer.push(notes);
     const listing = formatRuleListing(inspection);
     const stdout = [listing, footer.join("\n")].filter(Boolean).join("\n\n");
     const stderr =
@@ -405,8 +415,8 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
   );
   const lang = packageUiLanguage(inspection);
   const listing = formatRuleListing(inspection);
-  const unloaded = formatInactiveHint(inspection, lang);
-  const stdout = [listing, unloaded].filter(Boolean).join("\n\n");
+  const notes = rulesInactiveNotes(options.dir, inspection, withPkgs, lang);
+  const stdout = [listing, notes].filter(Boolean).join("\n\n");
   const stderrLines = [...lockErrors, ...loadErrors];
   if (stderrLines.length > 0) {
     return { exitCode: 1, stdout, stderr: stderrLines.join("\n") };
@@ -578,22 +588,20 @@ function formatConfirmedListing(
   return sections.join("\n\n");
 }
 
-function formatInactiveHint(
+function rulesInactiveNotes(
+  dir: string,
   inspection: RuleLockInspection,
+  withPkgs: readonly LoadedPackage[],
   lang: PlainLanguage,
 ): string | undefined {
-  const n = inspection.inactiveEffects;
-  if (n === 0) return undefined;
-  const suggests = inspection.missingSuggests;
-  if (lang === "zh") {
-    const maybe =
-      suggests.length > 0 ? `（可能是：${suggests.join("、")}）` : "";
-    return `提示：有 ${n} 句效果当前用不上（类型未加载或字段不是效果），译文已保留；需要时用 --with 加上对应插件${maybe}。`;
-  }
-  const noun = n === 1 ? "effect is" : "effects are";
-  const maybe =
-    suggests.length > 0 ? ` (possibly: ${suggests.join(", ")})` : "";
-  return `Note: ${n} translated ${noun} currently inactive (type not loaded or field is not an effect) and kept as-is; pass the matching plugin with --with${maybe}.`;
+  const { record, idea } = readOptionalRecordContext(path.resolve(dir));
+  return formatRulesInactiveNotes({
+    inspection,
+    withPackages: withPkgs,
+    record,
+    idea,
+    lang,
+  });
 }
 
 /** Writes to a hidden temp file in the same directory, then renames into place. */

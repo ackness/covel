@@ -17,6 +17,7 @@ import {
   type Json,
   type PackageInfo,
   type Problem,
+  type SecretMarker,
   type Source,
 } from "../types.js";
 import {
@@ -111,6 +112,7 @@ export function readItem(
     markdownBody?: string;
     allowedTypes?: ReadonlySet<string>;
     dedupeId?: (baseId: string, rawType: string) => string;
+    onBrokenSecret?: (marker: SecretMarker) => void;
   },
 ): Item | undefined {
   const local: Problem[] = [];
@@ -130,12 +132,29 @@ export function readItem(
   );
   if (id) rep.setItem(id);
 
+  const recordBrokenSecret = () => {
+    if (raw.secret !== true) return;
+    const markerId =
+      id || (typeof raw.id === "string" ? raw.id.trim() : "") || undefined;
+    const markerName =
+      name ||
+      (typeof raw.name === "string" ? raw.name.trim() : "") ||
+      undefined;
+    if (markerId || markerName) {
+      opts.onBrokenSecret?.({
+        ...(markerId ? { id: markerId } : {}),
+        ...(markerName ? { name: markerName } : {}),
+      });
+    }
+  };
+
   if (opts.pkgKind === "world" && (rawType === "type" || rawType === "view")) {
     rep.report(`a world package cannot define a "${rawType}" item`, {
       field: "type",
     });
     for (const problem of local)
       if (problem.level === "error" || problem.hint) problems.push(problem);
+    recordBrokenSecret();
     return undefined;
   }
 
@@ -262,7 +281,11 @@ export function readItem(
   for (const problem of local)
     if (!skipped || problem.level === "error" || problem.hint)
       problems.push(problem);
-  return skipped ? undefined : { ...item!, data: r.rest() };
+  if (skipped) {
+    recordBrokenSecret();
+    return undefined;
+  }
+  return { ...item!, data: r.rest() };
 }
 
 function readView(

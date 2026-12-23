@@ -124,26 +124,29 @@ export function formatEffectHeading(opts: {
 }
 
 /** Precompiles secret item name/id regexes once for a single manifest or lookup. */
-export function createSecretMatcher(items: Iterable<Item>): SecretMatcher {
+export function createSecretMatcher(
+  items: Iterable<Item>,
+  extraNames: Iterable<string> = [],
+): SecretMatcher {
   const seen = new Set<string>();
   const patterns: RegExp[] = [];
+  const addName = (raw: string) => {
+    const key = flatText(raw).toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    const re = buildNameMatcher(raw);
+    if (re) patterns.push(re);
+  };
   for (const item of items) {
     if (!item.secret) continue;
-    for (const raw of [item.name, item.id]) {
-      const flat = flatText(raw);
-      const key = flat.toLowerCase();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      const re = buildNameMatcher(flat);
-      if (re) patterns.push(re);
-    }
+    addName(item.name);
+    addName(item.id);
   }
+  for (const raw of extraNames) addName(raw);
   const matches = (text: string): boolean => {
-    if (patterns.length === 0) return false;
-    const flat = flatText(text);
-    if (!flat) return false;
+    if (patterns.length === 0 || !text) return false;
     for (const re of patterns) {
-      if (re.test(flat)) return true;
+      if (re.test(text)) return true;
     }
     return false;
   };
@@ -151,10 +154,8 @@ export function createSecretMatcher(items: Iterable<Item>): SecretMatcher {
     text: string,
     lang: PlainLanguage,
     forceRedact = false,
-  ): string => {
-    const flat = flatText(text);
-    return forceRedact || matches(flat) ? secretLabel(lang) : flat;
-  };
+  ): string =>
+    forceRedact || matches(text) ? secretLabel(lang) : flatText(text);
   return { matches, safe };
 }
 
@@ -501,9 +502,12 @@ export function describeEffect(
   const hasEnd = eff.effect.do.some((a) => a.kind === "end");
   const repeat = formatEffectRepeat(eff.effect.repeat, hasEnd, entrypoints, zh);
 
+  const redactText = Boolean(plain.redactSecrets && eff.secret);
   const mods: string[] = [];
   if (eff.effect.when) {
-    const whenText = formatCondition(eff.effect.when, lookup, plain);
+    const whenText = redactText
+      ? secretLabel(language)
+      : formatCondition(eff.effect.when, lookup, plain);
     mods.push(zh ? `前提：${whenText}` : `requires: ${whenText}`);
   }
   if (eff.secret) {
@@ -519,7 +523,6 @@ export function describeEffect(
   const head = zh
     ? `${triggerLine}，${repeat}${modText}：`
     : `${triggerLine}, ${repeat}${modText}:`;
-  const redactText = Boolean(plain.redactSecrets && eff.secret);
   const lines = [
     head,
     ...formatOutcomeActions(eff.effect.do, lookup, plain, "  ", redactText),
@@ -698,6 +701,45 @@ function isHiddenItem(item: Item, ctx: DescribeContext): boolean {
   return ctx.redactSecrets === true || item.package !== ctx.packageId;
 }
 
+/**
+ * Disambiguates a public item for player-facing manifests using its unique
+ * package display name, or a 1-based ref-sorted ordinal — never internal IDs.
+ */
+export function labelPlayerItem(
+  item: Item,
+  index: PlayerNameIndex,
+  extraLocalItems: readonly Item[] = [],
+): string {
+  const { language, secretMatcher, byName, displayNameByRef, pkgLabelById } =
+    index;
+  if (item.secret) return secretLabel(language);
+  const zh = language === "zh";
+  const safe = (text: string) => secretMatcher.safe(text, language);
+  const name = displayNameByRef.get(item.ref) ?? safe(item.name);
+  const group = [
+    ...(byName.get(name) ?? []),
+    ...extraLocalItems.filter((o) => !o.secret && safe(o.name) === name),
+  ];
+  if (group.every((o) => o.ref === item.ref)) return name;
+  const labelPkg = (pkgId: string) => pkgLabelById.get(pkgId) ?? safe(pkgId);
+  const crossPkg = group.some((o) => o.package !== item.package);
+  const myPkgName = labelPkg(item.package);
+  const uniquePkg =
+    crossPkg &&
+    group.every((o) => o.ref === item.ref || labelPkg(o.package) !== myPkgName);
+  let tag: string;
+  if (uniquePkg) {
+    tag = myPkgName;
+  } else {
+    const refs = [...new Set([item.ref, ...group.map((o) => o.ref)])].sort(
+      (a, b) => (a < b ? -1 : a > b ? 1 : 0),
+    );
+    const pos = refs.indexOf(item.ref) + 1;
+    tag = zh ? `第 ${pos} 个` : `no. ${pos}`;
+  }
+  return zh ? `${name}（${tag}）` : `${name} (${tag})`;
+}
+
 function buildLookup(
   localList: readonly RuleItem[],
   ctx: DescribeContext,
@@ -801,40 +843,18 @@ function buildLookup(
 
   const labelItem = (item: Item): string => {
     if (isHiddenItem(item, ctx)) return secretLabel(ctx.language);
-    const name =
-      displayNameByRef.get(item.ref) ??
-      (ctx.redactSecrets === true ? safe(item.name) : flatText(item.name));
+    if (ctx.redactSecrets === true) {
+      return labelPlayerItem(item, index, extraLocalItems);
+    }
+    const name = displayNameByRef.get(item.ref) ?? flatText(item.name);
     // Ignore hidden items so a secret item can never leak through disambiguation.
-    const rawGroup = [
+    const group = [
       ...(byName.get(name) ?? []),
       ...extraLocalItems.filter((o) => safe(o.name) === name),
-    ];
-    const group =
-      ctx.redactSecrets === true
-        ? rawGroup
-        : rawGroup.filter((o) => o.ref === item.ref || sameItemType(o, item));
+    ].filter((o) => o.ref === item.ref || sameItemType(o, item));
     if (group.every((o) => o.ref === item.ref)) return name;
     const crossPkg = group.some((o) => o.package !== item.package);
-    let tag: string;
-    if (ctx.redactSecrets === true) {
-      const myPkgName = labelPackage(item.package);
-      const uniquePkg =
-        crossPkg &&
-        group.every(
-          (o) => o.ref === item.ref || labelPackage(o.package) !== myPkgName,
-        );
-      if (uniquePkg) {
-        tag = myPkgName;
-      } else {
-        const refs = [...new Set([item.ref, ...group.map((o) => o.ref)])].sort(
-          (a, b) => (a < b ? -1 : a > b ? 1 : 0),
-        );
-        const pos = refs.indexOf(item.ref) + 1;
-        tag = zh ? `第 ${pos} 个` : `no. ${pos}`;
-      }
-    } else {
-      tag = crossPkg ? item.ref : item.id;
-    }
+    const tag = crossPkg ? item.ref : item.id;
     return zh ? `${name}（${tag}）` : `${name} (${tag})`;
   };
 
@@ -1024,9 +1044,11 @@ function formatTriggerBody(
   }
 
   if (trigger.forbid !== undefined) {
-    const whenText = trigger.when
-      ? formatCondition(trigger.when, lookup, ctx)
-      : "";
+    const whenText = redactText
+      ? secretLabel(ctx.language)
+      : trigger.when
+        ? formatCondition(trigger.when, lookup, ctx)
+        : "";
     const secretTag =
       trigger.secret && !ctx.redactSecrets
         ? zh
@@ -1067,7 +1089,11 @@ function formatTriggerBody(
   }
 
   let head: string;
-  if (trigger.event !== undefined) {
+  if (redactText) {
+    head = zh
+      ? `当：${secretLabel("zh")}（${modifiers.join("，")}）`
+      : `When: ${secretLabel("en")} (${modifiers.join(", ")})`;
+  } else if (trigger.event !== undefined) {
     const eventText = safeText(trigger.event);
     if (trigger.when) {
       const whenText = formatCondition(trigger.when, lookup, ctx);
@@ -1216,7 +1242,13 @@ function formatAction(
           ? `${st} 变为${action.value ? "成立" : "不成立"}`
           : `${st} ${action.value ? "now holds" : "no longer holds"}`;
       }
-      const val = formatPlainValue(action.value, lookup, ctx.language);
+      const val = formatPlainValue(
+        action.value,
+        lookup,
+        ctx.language,
+        false,
+        redactText,
+      );
       return zh ? `${st} 设为 ${val}` : `set ${st} to ${val}`;
     }
     case "add": {
@@ -1510,6 +1542,7 @@ function formatPlainValue(
   lookup: NameLookup,
   lang: PlainLanguage,
   quoteStrings = false,
+  redactStrings = false,
 ): string {
   const zh = lang === "zh";
   if (value === null) return zh ? "空" : "empty";
@@ -1517,18 +1550,19 @@ function formatPlainValue(
     return zh ? (value ? "成立" : "不成立") : value ? "yes" : "no";
   if (typeof value === "number") return String(value);
   if (typeof value === "string") {
-    if (flatText(value).length === 0) return zh ? "空文本" : '""';
-    if (lookup.mentionsSecret(value)) return secretLabel(lang);
-    const safe = lookup.safeText(value);
-    return quoteStrings ? (zh ? `「${safe}」` : `"${safe}"`) : safe;
+    if (redactStrings) return secretLabel(lang);
+    const flat = flatText(value);
+    if (flat.length === 0) return zh ? "空文本" : '""';
+    if (lookup.mentionsSecret(flat)) return secretLabel(lang);
+    return quoteStrings ? (zh ? `「${flat}」` : `"${flat}"`) : flat;
   }
   if (Array.isArray(value)) {
-    return `[${value.map((v) => formatPlainValue(v, lookup, lang, quoteStrings)).join(zh ? "、" : ", ")}]`;
+    return `[${value.map((v) => formatPlainValue(v, lookup, lang, quoteStrings, redactStrings)).join(zh ? "、" : ", ")}]`;
   }
   return `{${Object.entries(value)
     .map(
       ([k, v]) =>
-        `${lookup.safeText(k)}: ${formatPlainValue(v, lookup, lang, quoteStrings)}`,
+        `${lookup.safeText(k)}: ${formatPlainValue(v, lookup, lang, quoteStrings, redactStrings)}`,
     )
     .join(zh ? "，" : ", ")}}`;
 }

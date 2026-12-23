@@ -41,6 +41,7 @@ import {
   type RecordedItem,
   type RecordedStart,
   type RejectedEntry,
+  type UnsettledItem,
   type WorldMeta,
 } from "./types.js";
 
@@ -67,7 +68,8 @@ export const DISALLOWED_KERNEL_TYPES = new Set(
 const ROOT_KEYS = [
   "ideaHash",
   "paragraphHashes",
-  "retry",
+  "unsettled",
+  "nextUnsettled",
   "plugins",
   "world",
   "start",
@@ -227,10 +229,31 @@ export function parseCreateRecord(text: string): ParseRecordResult {
     errors,
     readHash,
   );
-  const retry =
-    root.retry === undefined
+  const unsettled =
+    root.unsettled === undefined
       ? undefined
-      : readList(root.retry, "retry", errors, readHash);
+      : readList(root.unsettled, "unsettled", errors, readUnsettled);
+  const nextUnsettled =
+    root.nextUnsettled === undefined
+      ? undefined
+      : readPosInt(root.nextUnsettled, "nextUnsettled", errors);
+  if (unsettled) {
+    const seenKeys = new Set<string>();
+    for (const u of unsettled) {
+      if (seenKeys.has(u.key)) {
+        errors.push(`unsettled duplicates key "${u.key}"`);
+      }
+      seenKeys.add(u.key);
+      if (nextUnsettled !== undefined && u.key.startsWith("!")) {
+        const n = Number(u.key.slice(1));
+        if (n >= nextUnsettled) {
+          errors.push(
+            `unsettled key "${u.key}" must be less than nextUnsettled (${nextUnsettled})`,
+          );
+        }
+      }
+    }
+  }
   const plugins = readPluginHashes(root.plugins, errors);
   const suggests = readList(root.suggests, "suggests", errors, readPkgId);
   const world = readWorld(root.world, errors);
@@ -337,7 +360,10 @@ export function parseCreateRecord(text: string): ParseRecordResult {
     record: {
       ideaHash: ideaHash!,
       paragraphHashes: paragraphHashes!,
-      ...(retry && retry.length > 0 ? { retry } : {}),
+      ...(unsettled && unsettled.length > 0 ? { unsettled } : {}),
+      ...(nextUnsettled !== undefined && nextUnsettled > 1
+        ? { nextUnsettled }
+        : {}),
       plugins: plugins!,
       world: world!,
       ...(start !== undefined ? { start } : {}),
@@ -394,7 +420,6 @@ export function validateDraftItem(
       readonly ok: true;
       readonly id: string;
       readonly item: Readonly<Record<string, Json>>;
-      readonly matchedType?: TypeItem;
     }
   | { readonly ok: false; readonly errors: readonly string[] } {
   const errors: string[] = [];
@@ -548,7 +573,6 @@ export function validateDraftItem(
         ok: true,
         id: rawId,
         item: canonicalItemRecord(finalItem),
-        matchedType,
       };
 }
 
@@ -557,8 +581,17 @@ export function formatCreateRecord(record: CreateRecord): string {
   const payload: Record<string, unknown> = {
     ideaHash: record.ideaHash,
     paragraphHashes: [...record.paragraphHashes],
-    ...(record.retry && record.retry.length > 0
-      ? { retry: [...record.retry] }
+    ...(record.unsettled && record.unsettled.length > 0
+      ? {
+          unsettled: record.unsettled.map(({ name, ...u }) => ({
+            ...u,
+            ...(name !== undefined ? { name } : {}),
+            from: [...u.from],
+          })),
+        }
+      : {}),
+    ...(record.nextUnsettled !== undefined && record.nextUnsettled > 1
+      ? { nextUnsettled: record.nextUnsettled }
       : {}),
     plugins: Object.fromEntries(
       Object.entries(record.plugins).sort(([a], [b]) =>
@@ -665,7 +698,14 @@ export function computeSuggests(
     const rawType = typeof item.type === "string" ? item.type.trim() : "";
     if (!rawType || KERNEL_DRAFT_TYPES.has(rawType)) continue;
     const found = findType(pluginTypes, rawType, worldId);
-    if (found.ok) used.add(found.type.package);
+    if (found.ok) {
+      used.add(found.type.package);
+    } else {
+      const parsed = parseRef(rawType);
+      if (parsed?.package && parsed.package !== worldId) {
+        used.add(parsed.package);
+      }
+    }
   }
   return [...used].sort();
 }
@@ -763,6 +803,40 @@ function readWorld(
       ? obj.language
       : pushErr(errors, "world.language must be a valid language tag");
   return id && name && language ? { id, name, language } : undefined;
+}
+
+const ANON_KEY = /^![1-9]\d*$/;
+
+function readUnsettled(
+  entry: Json,
+  where: string,
+  errors: string[],
+): UnsettledItem | undefined {
+  const obj = readObj(
+    entry,
+    where,
+    ["key", "type", "name", "reason", "from"],
+    errors,
+  );
+  if (!obj) return undefined;
+  const key =
+    typeof obj.key === "string" &&
+    (isItemId(obj.key.trim()) || ANON_KEY.test(obj.key.trim()))
+      ? obj.key.trim()
+      : pushErr(
+          errors,
+          `${where}.key must be a valid item id or anonymous key like "!1"`,
+        );
+  const type = readStr(obj.type, `${where}.type`, errors);
+  let name: string | undefined;
+  if (obj.name !== undefined) {
+    name = readStr(obj.name, `${where}.name`, errors);
+  }
+  const reason = readStr(obj.reason, `${where}.reason`, errors);
+  const from = readList(obj.from, `${where}.from`, errors, readStr);
+  return key && type && reason && from
+    ? { key, type, ...(name !== undefined ? { name } : {}), reason, from }
+    : undefined;
 }
 
 function readStart(val: Json, errors: string[]): RecordedStart | undefined {

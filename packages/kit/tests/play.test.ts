@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -2706,5 +2707,112 @@ items:
     expect(intText).toContain("多个扩展都要替换「井边事件」：");
     expect(intText).not.toContain("金匣");
     expect(intText).not.toContain("w#发现-金匣");
+  });
+
+  it("hides broken secret state names and explicit ids in runPlay stdout/stderr while covel check and broken world errors stay visible", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "world");
+    const extAutoDir = path.join(tmp, "ext-auto");
+    const extIdDir = path.join(tmp, "ext-id");
+    const brokenWorldDir = path.join(tmp, "broken-world");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(extAutoDir, { recursive: true });
+    mkdirSync(extIdDir, { recursive: true });
+    mkdirSync(brokenWorldDir, { recursive: true });
+
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: isle",
+        "name: 岛",
+        "language: zh-CN",
+        "start: dock",
+        "items:",
+        "  - { type: place, id: dock, name: 码头 }",
+        '  - { type: state, id: msg, name: 口令, value: "无" }',
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(extAutoDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: club",
+        "name: 行会",
+        "language: zh-CN",
+        "needs: [isle]",
+        "items:",
+        "  - { type: state, name: 幕后凶手, secret: true, kind: number, value: 未知 }",
+        '  - { type: trigger, id: t, event: 幕后凶手现身, do: [{ set: { "isle#msg": "警报" } }] }',
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(extIdDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: club",
+        "name: 行会",
+        "language: zh-CN",
+        "needs: [isle]",
+        "items:",
+        "  - { type: state, id: black-ritual, name: 幕后凶手, secret: true, kind: number, value: 未知 }",
+        '  - { type: trigger, id: t, event: 幕后凶手现身, do: [{ set: { "isle#msg": "警报" } }] }',
+      ].join("\n"),
+    );
+
+    for (const dir of [extAutoDir, extIdDir]) {
+      const buf = makeBufferIO();
+      const res = await runPlay({
+        dir: worldDir,
+        withDirs: [dir],
+        say: ["/quit"],
+        models: {
+          host: scriptedModel(["入夜。"]),
+          keeper: scriptedModel([
+            { toolCalls: [{ name: "record", input: { summary: "入夜" } }] },
+          ]),
+          judge: silentJudge,
+        },
+        io: buf.io,
+      });
+      expect(res.exitCode).toBe(0);
+      const out = `${buf.out.join("\n")}\n${buf.err.join("\n")}`;
+      expect(out).toContain("a secret item has a problem");
+      expect(out).toContain("一项秘密内容");
+      expect(out).not.toContain("幕后凶手");
+      expect(out).not.toContain("black-ritual");
+
+      // Author `covel check` still sees the full diagnostic!
+      const chk = await runCli(["check", worldDir, dir]);
+      expect(chk.exitCode).toBe(1);
+      expect(`${chk.stdout}\n${chk.stderr}`).toContain("number");
+      expect(`${chk.stdout}\n${chk.stderr}`).toContain(
+        dir === extIdDir ? "black-ritual" : "幕后凶手",
+      );
+    }
+
+    // World's own broken secret error still displays verbatim (game cannot open, author-only).
+    writeFileSync(
+      path.join(brokenWorldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: broken-w",
+        "name: 坏岛",
+        "language: zh-CN",
+        "start: dock",
+        "items:",
+        "  - { type: place, id: dock, name: 码头 }",
+        "  - { type: state, id: hidden-val, name: 幕后凶手, secret: true, kind: number, value: 未知 }",
+      ].join("\n"),
+    );
+    const brokenBuf = makeBufferIO();
+    const brokenPlay = await runPlay({
+      dir: brokenWorldDir,
+      say: ["/quit"],
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      io: brokenBuf.io,
+    });
+    expect(brokenPlay.exitCode).toBe(1);
+    expect(brokenBuf.err.join("\n")).toContain("hidden-val");
   });
 });

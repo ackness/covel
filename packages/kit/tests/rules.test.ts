@@ -1031,7 +1031,7 @@ describe("covel rules & covel check integration", () => {
         "2. [待确认] 玩家把航标灯还给玛拉时",
       );
       expect(listNoPlugin.stdout).not.toContain("裂开的镜片");
-      expect(listNoPlugin.stdout).toContain("有 2 句效果当前用不上");
+      expect(listNoPlugin.stdout).toContain("2 条已译效果现在用不上");
       expect(listNoPlugin.stdout).toContain("--with");
       expect(listNoPlugin.stdout).toContain("quests");
       expect(listNoPlugin.stdout).toContain("shop");
@@ -1039,7 +1039,7 @@ describe("covel rules & covel check integration", () => {
       // Confirming rule #2 without plugins keeps both effects untouched in covel.lock.yaml!
       const confRuleOnly = await runCli(["rules", worldDir, "--confirm", "2"]);
       expect(confRuleOnly.exitCode).toBe(0);
-      expect(confRuleOnly.stdout).toContain("有 2 句效果当前用不上");
+      expect(confRuleOnly.stdout).toContain("2 条已译效果现在用不上");
       const lockAfterRuleOnly = readFileSync(
         path.join(worldDir, LOCK_FILE),
         "utf-8",
@@ -2351,6 +2351,109 @@ describe("covel rules & covel check integration", () => {
       } finally {
         process.chdir(origCwd);
       }
+    });
+
+    it("aligns inactive plugin, mismatched table row, and inactive effect diagnostics across rules list and confirm without suggesting --with when the plugin is already loaded", async () => {
+      const tmp = makeTempDir();
+      const worldDir = path.join(tmp, "world");
+      const plugDir = path.join(tmp, "quests");
+      mkdirSync(worldDir, { recursive: true });
+      mkdirSync(plugDir, { recursive: true });
+
+      writeFileSync(
+        path.join(plugDir, "package.yaml"),
+        [
+          "kind: plugin",
+          "id: quests",
+          "name: 任务插件",
+          "items:",
+          "  - type: type",
+          "    id: quest",
+          "    name: 任务",
+          "    fields: { steps: [event], goal: text, reward: text }",
+        ].join("\n"),
+      );
+      writeFileSync(
+        path.join(worldDir, "package.yaml"),
+        "kind: world\nid: isle\nname: 岛\nlanguage: zh-CN\nstart: dock\nsuggests: [quests]\n",
+      );
+      writeFileSync(
+        path.join(worldDir, "items.yaml"),
+        [
+          "items:",
+          "  - { type: place, id: dock, name: 码头 }",
+          "  - { type: quests#quest, id: q, name: 灯火, steps: [点灯], reward: 声望加 5 }",
+          "  - { type: rule, text: 玩家吹哨时，提醒主持人回应。 }",
+        ].join("\n"),
+      );
+      writeFileSync(
+        path.join(worldDir, LOCK_FILE),
+        [
+          "rules:",
+          "  - sentence: 玩家吹哨时，提醒主持人回应。",
+          "    confirmed: false",
+          "    items:",
+          "      - { type: trigger, id: whistle, event: 玩家吹哨, do: [{ tell: 回应 }] }",
+          "effects:",
+          "  - item: q",
+          "    field: reward",
+          "    sentence: 声望加 5",
+          "    confirmed: true",
+          "    effect: { repeat: once, do: [{ tell: ok }] }",
+        ].join("\n"),
+      );
+
+      // List-only `covel rules` with active plugin whose table changed: reports mismatched row & inactive effect,
+      // does NOT tell author to add `--with`!
+      const listOnly = await runRules({ dir: worldDir, withDirs: [plugDir] });
+      expect(listOnly.exitCode, listOnly.stderr).toBe(0);
+      expect(listOnly.stdout).toContain("「灯火」");
+      expect(listOnly.stdout).toContain("插件的表对不上");
+      expect(listOnly.stdout).not.toContain("用 --with 加上对应插件");
+
+      // `--confirm all` confirms ordinary rule, reports mismatch once, does NOT suggest `--with`!
+      const conf1 = await runRules({
+        dir: worldDir,
+        withDirs: [plugDir],
+        confirm: "all",
+      });
+      expect(conf1.exitCode, conf1.stderr).toBe(0);
+      expect(conf1.stdout).toContain("「灯火」");
+      expect(conf1.stdout).toContain("插件的表对不上");
+      expect(conf1.stdout).not.toContain("用 --with 加上对应插件");
+
+      // Re-running `--confirm all` with nothing new to confirm STILL reports mismatched row without `--with` hint!
+      const conf2 = await runRules({
+        dir: worldDir,
+        withDirs: [plugDir],
+        confirm: "all",
+      });
+      expect(conf2.exitCode, conf2.stderr).toBe(0);
+      expect(conf2.stdout).toContain("「灯火」");
+      expect(conf2.stdout).toContain("插件的表对不上");
+      expect(conf2.stdout).not.toContain("用 --with 加上对应插件");
+
+      // Plugin now needs missing `helper`: list & confirm explain missing `helper` and inactive quest,
+      // never claiming ready or telling author to re-organize!
+      writeFileSync(
+        path.join(plugDir, "package.yaml"),
+        [
+          "kind: plugin",
+          "id: quests",
+          "name: 任务插件",
+          "needs: [helper]",
+          "items:",
+          "  - type: type",
+          "    id: quest",
+          "    name: 任务",
+          "    fields: { steps: [event] }",
+        ].join("\n"),
+      );
+      const listNeeds = await runRules({ dir: worldDir, withDirs: [plugDir] });
+      expect(listNeeds.exitCode, listNeeds.stderr).toBe(0);
+      expect(listNeeds.stdout).toContain("helper");
+      expect(listNeeds.stdout).toContain("灯火");
+      expect(listNeeds.stdout).not.toContain("现在可以玩了");
     });
   });
 });

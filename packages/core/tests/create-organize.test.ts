@@ -727,8 +727,8 @@ describe("organize (core create agent loop)", () => {
     mDrop.assertDone();
     expect(resDrop.ok).toBe(true);
     if (!resDrop.ok) return;
-    expect(resDrop.dropped).toHaveLength(1);
-    expect(resDrop.dropped[0]!.id).toBe("ghost-box");
+    expect(resDrop.record.unsettled).toHaveLength(1);
+    expect(resDrop.record.unsettled![0]!.key).toBe("ghost-box");
     expect(resDrop.record.items.some((e) => e.item.id === "ghost-box")).toBe(
       false,
     );
@@ -950,7 +950,7 @@ describe("organize (core create agent loop)", () => {
     m4th.assertDone();
     expect(r4th.ok).toBe(true);
     if (!r4th.ok) return;
-    expect(r4th.dropped.some((d) => d.id === "bad-t")).toBe(true);
+    expect(r4th.record.unsettled?.some((u) => u.key === "bad-t")).toBe(true);
 
     // 2. 4th done with unattributed error (unknown top-level key) -> FAILS instead of silently succeeding!
     const badUnattrDone = {
@@ -1058,7 +1058,7 @@ describe("organize (core create agent loop)", () => {
     expect(rDang.record.items.some((e) => e.item.id === "guard-note")).toBe(
       false,
     );
-    expect(rDang.dropped.map((d) => d.id).sort()).toEqual([
+    expect(rDang.record.unsettled?.map((u) => u.key).sort()).toEqual([
       "backyard",
       "guard",
       "guard-note",
@@ -1982,7 +1982,7 @@ describe("organize (core create agent loop)", () => {
     expect(sys2).not.toContain("withdraw");
     expect(usr2).not.toContain("withdraw");
     // B.1: stale `r2` full JSON was shown in user prompt, and re-submitted `r2` stayed at its original slot before `r3`!
-    expect(usr2).toContain("Source or plugin table changed");
+    expect(usr2).toContain("Source paragraphs changed");
     expect(usr2).toContain("敲鼓时戏台开场。");
     const ruleIds = r2.record.items
       .filter((e) => e.item.type === "rule")
@@ -2301,8 +2301,8 @@ describe("organize (core create agent loop)", () => {
     expect(rOrd2.ok).toBe(true);
     expect(mOrd2.requests).toHaveLength(1);
 
-    // 3. Partial drop: paragraph 1 creates `square` (valid) and `wallet` (negative stock, rejected 4 times).
-    //    paragraph 1's hash must NOT be recorded in `paragraphHashes`, so re-running organize DOES call the model!
+    // 3. Partial rejection: paragraph 1 creates `square` (valid) and `wallet` (negative stock, rejected 4 times).
+    //    `paragraphHashes` stays complete while `wallet` is persisted in `unsettled` (deriving retry), so re-running organize DOES call the model!
     const ideaDrop = "开局在广场，地上有个装着负一文钱的钱包。";
     const badWalletCall = {
       toolCalls: [
@@ -2340,9 +2340,9 @@ describe("organize (core create agent loop)", () => {
     const rDrop1 = await organize({ idea: ideaDrop, model: mDrop1 });
     expect(rDrop1.ok).toBe(true);
     if (!rDrop1.ok) return;
-    expect(rDrop1.dropped.some((d) => d.id === "wallet")).toBe(true);
+    expect(rDrop1.record.unsettled?.some((u) => u.key === "wallet")).toBe(true);
     expect(rDrop1.record.paragraphHashes).toHaveLength(1);
-    expect(rDrop1.record.retry).toEqual(rDrop1.record.paragraphHashes);
+    expect(countUnorganizedParagraphs(ideaDrop, rDrop1.record)).toBe(1);
     // Re-running organize with identical idea MUST call model (not skip) and tag [1] [NEW/CHANGED]!
     const mDrop2 = scriptedModel([
       {
@@ -2530,7 +2530,7 @@ describe("organize (core create agent loop)", () => {
     mRemove.assertDone();
     expect(rRemove.ok).toBe(true);
     if (!rRemove.ok) return;
-    expect(rRemove.dropped).toEqual([]);
+    expect(rRemove.record.unsettled).toBeUndefined();
     const doneRejectFb = mRemove.requests[2]!.messages.filter(
       (m) => m.role === "tool",
     ).at(-1)!.text;
@@ -2538,7 +2538,7 @@ describe("organize (core create agent loop)", () => {
     expect(doneRejectFb).toContain("remove");
 
     // (b) Batch 1 rejects wallet (citing ONLY heading [1]), then 4x bare `done: true` ->
-    //     wallet lands in dropped, heading [1] hash is excluded so countUnorganizedParagraphs === 1,
+    //     wallet stays in `record.unsettled` citing heading [1], so countUnorganizedParagraphs === 1
     //     and re-running organize calls the model (does not skip with 0 requests)!
     const mDrop = scriptedModel([
       {
@@ -2576,7 +2576,7 @@ describe("organize (core create agent loop)", () => {
     mDrop.assertDone();
     expect(rDrop.ok).toBe(true);
     if (!rDrop.ok) return;
-    expect(rDrop.dropped.map((d) => d.id)).toEqual(["wallet"]);
+    expect(rDrop.record.unsettled?.map((u) => u.key)).toEqual(["wallet"]);
     expect(countUnorganizedParagraphs(idea, rDrop.record)).toBe(1);
 
     const mRetry = scriptedModel([
@@ -2637,7 +2637,8 @@ describe("organize (core create agent loop)", () => {
     ]);
     const rNameless = await organize({ idea, model: mNameless });
     mNameless.assertDone();
-    expect(rNameless).toMatchObject({ ok: true, dropped: [] });
+    expect(rNameless.ok).toBe(true);
+    if (rNameless.ok) expect(rNameless.record.unsettled).toBeUndefined();
 
     // (c) Idless rejected item gets `!1`, blocks done, and is cleared by resubmitting with id AND removing `!1`.
     const mIdless = scriptedModel([
@@ -2690,7 +2691,7 @@ describe("organize (core create agent loop)", () => {
     mIdless.assertDone();
     expect(rIdless.ok).toBe(true);
     if (!rIdless.ok) return;
-    expect(rIdless.dropped).toEqual([]);
+    expect(rIdless.record.unsettled).toBeUndefined();
     const idlessFb = mIdless.requests[2]!.messages.filter(
       (m) => m.role === "tool",
     ).at(-1)!.text;
@@ -2879,9 +2880,9 @@ describe("organize (core create agent loop)", () => {
     mDup.assertDone();
     expect(rDup.ok).toBe(true);
     if (!rDup.ok) return;
-    expect(rDup.dropped.map((d) => d.id)).toEqual(["purse"]);
+    expect(rDup.record.unsettled?.map((u) => u.key)).toEqual(["purse"]);
     expect(rDup.record.paragraphHashes).toHaveLength(1);
-    expect(rDup.record.retry).toHaveLength(1);
+    expect(rDup.record.unsettled![0]!.from).toHaveLength(1);
     expect(countUnorganizedParagraphs(idea, rDup.record)).toBe(1);
 
     // (b) Same id in both `items` and `remove` -> bare `done` rejected listing purse; valid resubmit clears it.
@@ -2940,7 +2941,7 @@ describe("organize (core create agent loop)", () => {
     mBoth.assertDone();
     expect(rBoth.ok).toBe(true);
     if (!rBoth.ok) return;
-    expect(rBoth.dropped).toEqual([]);
+    expect(rBoth.record.unsettled).toBeUndefined();
     const bothFb = mBoth.requests[2]!.messages.filter(
       (m) => m.role === "tool",
     ).at(-1)!.text;
@@ -3110,12 +3111,12 @@ describe("organize (core create agent loop)", () => {
     m1.assertDone();
     expect(r1.ok).toBe(true);
     if (!r1.ok) return;
-    expect(r1.dropped.map((d) => d.id)).toEqual(["wallet"]);
+    expect(r1.record.unsettled?.map((u) => u.key)).toEqual(["wallet"]);
     expect(r1.record.paragraphHashes).toHaveLength(2);
-    expect(r1.record.retry).toHaveLength(1);
+    expect(r1.record.unsettled![0]!.from).toHaveLength(1);
     expect(countUnorganizedParagraphs(idea1, r1.record)).toBe(1);
 
-    // Delete paragraph 2 -> MUST NOT skip with 0 requests; rejects bare done for #1 then accepts withdraw + start!
+    // Delete paragraph 2 -> MUST NOT skip with 0 requests; clears wallet, rejects bare done for #1, then accepts withdraw + start!
     const idea2 = "开局在广场。\n";
     const m2 = scriptedModel([
       { toolCalls: [{ name: "draft", input: { done: true } }] },
@@ -3138,10 +3139,10 @@ describe("organize (core create agent loop)", () => {
     if (!r2.ok) return;
     expect(m2.requests).toHaveLength(2);
     expect(r2.record.questions).toEqual([]);
-    expect(r2.record.retry).toBeUndefined();
+    expect(r2.record.unsettled).toBeUndefined();
   });
 
-  it("places stale plugin-table rows with intact quotes on the pending ledger so bare done cannot drop them silently", async () => {
+  it("keeps mismatched plugin-table rows in items across 4 bare done retries without dropping them into unsettled", async () => {
     const plugV1 = loadPackage(
       new Map([
         [
@@ -3211,7 +3212,8 @@ describe("organize (core create agent loop)", () => {
       r1.record.items.find((e) => e.item.id === "find-key")?.item.type,
     ).toBe("p#quest");
 
-    // Plugin upgrades requiring `goal`; model sends bare `done: true` x4 -> MUST reject & report dropped + retry!
+    // Plugin upgrades requiring `goal`; model sends bare `done: true` x4 -> rejects 3 times,
+    // then retains find-key in `record.items` (NOT in `unsettled`) so content is never lost!
     const m2 = scriptedModel([
       { toolCalls: [{ name: "draft", input: { done: true } }] },
       { toolCalls: [{ name: "draft", input: { done: true } }] },
@@ -3227,8 +3229,282 @@ describe("organize (core create agent loop)", () => {
     m2.assertDone();
     expect(r2.ok).toBe(true);
     if (!r2.ok) return;
-    expect(r2.dropped.map((d) => d.id)).toEqual(["find-key"]);
-    expect(r2.record.retry).toHaveLength(1);
-    expect(countUnorganizedParagraphs(idea, r2.record)).toBe(1);
+    expect(r2.record.items.some((e) => e.item.id === "find-key")).toBe(true);
+    expect(r2.record.unsettled).toBeUndefined();
+    expect(countUnorganizedParagraphs(idea, r2.record)).toBe(0);
+  });
+
+  it("persists unsettled ledger in record with monotonic bang keys, drops cleared quotes, keeps quoteless entries until removed, and retains mismatched table rows without looping", async () => {
+    const plugV1 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: p",
+            "name: 任务插件",
+            "items:",
+            "  - { type: type, id: quest, name: 任务, fields: { steps: [event] } }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const plugV2 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: p",
+            "name: 任务插件",
+            "items:",
+            "  - { type: type, id: quest, name: 任务, fields: { steps: [event], goal: text } }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+
+    const idea1 = "开局在码头，任务是点灯。\n\n角落里有个坏钱袋和无号木盒。\n";
+    // Run 1: accept dock + quest, reject wallet (quoted [2]), null (quoteless -> !1), and idless box (quoted [2] -> !2).
+    const r1 = await organize({
+      idea: idea1,
+      plugins: [plugV1],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "isle", name: "岛", language: "zh-CN" },
+                start: { item: "dock", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "dock", name: "码头" },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "quest",
+                      id: "q",
+                      name: "灯火",
+                      steps: ["点灯"],
+                    },
+                  },
+                  {
+                    from: [2],
+                    item: {
+                      type: "thing",
+                      id: "wallet",
+                      name: "坏钱袋",
+                      stock: { dock: -1 },
+                    },
+                  },
+                  null as unknown as Record<string, unknown>,
+                  {
+                    from: [2],
+                    item: {
+                      type: "thing",
+                      name: "无号木盒",
+                      stock: { dock: 1 },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(r1.ok).toBe(true);
+    if (!r1.ok) return;
+    expect(r1.record.unsettled?.map((u) => u.key)).toEqual([
+      "wallet",
+      "!1",
+      "!2",
+    ]);
+    expect(r1.record.nextUnsettled).toBe(3);
+
+    // Run 2: same doc, bare done x4 + one new idless item -> user prompt lists carried ledger,
+    // new idless item gets !3 (never reusing !1 or !2), all stay in record.unsettled!
+    const m2 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: { type: "thing", name: "新无号件", stock: { dock: 1 } },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const r2 = await organize({
+      idea: idea1,
+      record: r1.record,
+      plugins: [plugV1],
+      model: m2,
+    });
+    m2.assertDone();
+    expect(r2.ok).toBe(true);
+    if (!r2.ok) return;
+    const prompt2 = m2.requests[0]!.messages[1]!.text;
+    expect(prompt2).toContain("wallet");
+    expect(prompt2).toContain("!1");
+    expect(prompt2).toContain("!2");
+    expect(r2.record.unsettled?.map((u) => u.key)).toEqual([
+      "wallet",
+      "!1",
+      "!2",
+      "!3",
+    ]);
+    expect(r2.record.nextUnsettled).toBe(4);
+
+    // Run 3: delete paragraph 2 -> quoted wallet/!2/!3 clear at startup, quoteless !1 stays across runs!
+    const ideaDeleted = "开局在码头，任务是点灯。\n";
+    const r3 = await organize({
+      idea: ideaDeleted,
+      record: r2.record,
+      plugins: [plugV1],
+      model: scriptedModel([
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(r3.ok).toBe(true);
+    if (!r3.ok) return;
+    expect(r3.record.unsettled?.map((u) => u.key)).toEqual(["!1"]);
+
+    // Run 4: unchanged doc, only quoteless !1 in unsettled -> MUST NOT skip model; removing !1 clears it!
+    const m4 = scriptedModel([
+      { toolCalls: [{ name: "draft", input: { remove: ["!1"], done: true } }] },
+    ]);
+    const r4 = await organize({
+      idea: ideaDeleted,
+      record: r3.record,
+      plugins: [plugV1],
+      model: m4,
+    });
+    m4.assertDone();
+    expect(r4.ok).toBe(true);
+    if (!r4.ok) return;
+    expect(r4.record.unsettled).toBeUndefined();
+    expect(r4.record.nextUnsettled).toBe(4);
+
+    // Run 5: plugin upgrades to plugV2 (requires goal); bare done x4 -> q STAYS in items (not unsettled)!
+    const m5 = scriptedModel([
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const r5 = await organize({
+      idea: ideaDeleted,
+      record: r4.record,
+      plugins: [plugV2],
+      model: m5,
+    });
+    m5.assertDone();
+    expect(r5.ok).toBe(true);
+    if (!r5.ok) return;
+    expect(r5.record.items.some((e) => e.item.id === "q")).toBe(true);
+    expect(r5.record.unsettled).toBeUndefined();
+
+    // Run 6: doc and plugV2 unchanged -> MUST skip model (0 requests) even while mismatched q stays in items!
+    const m6 = scriptedModel([]);
+    const r6 = await organize({
+      idea: ideaDeleted,
+      record: r5.record,
+      plugins: [plugV2],
+      model: m6,
+    });
+    expect(r6.ok).toBe(true);
+    expect(m6.requests).toHaveLength(0);
+  });
+
+  it("rejects secret name leaks across whitespace variants while allowing non-matching substrings", async () => {
+    const idea = "开局在码头，箱子上有线索。\n";
+    const m = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "w", name: "码头", language: "zh-CN" },
+              start: { item: "dock", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "dock", name: "码头" },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "note",
+                    id: "box",
+                    name: "Gold  Box",
+                    secret: true,
+                    text: "隐藏",
+                  },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "state",
+                    id: "hint",
+                    name: "线索",
+                    value: "Gold Box",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [1],
+                  item: {
+                    type: "state",
+                    id: "hint",
+                    name: "线索",
+                    value: "GoldBox and Gold Boxes",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const r = await organize({ idea, model: m });
+    m.assertDone();
+    expect(r.ok).toBe(true);
+    const fb = m.requests[1]!.messages.filter((msg) => msg.role === "tool").at(
+      -1,
+    )!.text;
+    expect(fb).toContain("Gold  Box");
   });
 });

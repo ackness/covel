@@ -9,6 +9,7 @@ import {
   type PackageFiles,
   type PackageInfo,
   type Problem,
+  type SecretMarker,
   type Source,
 } from "../types.js";
 import { isRecord, toJson } from "../values.js";
@@ -78,6 +79,10 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
   }
 
   const items: Item[] = [];
+  const brokenSecrets: SecretMarker[] = [];
+  const onBrokenSecret = (marker: SecretMarker) => {
+    if (marker.id || marker.name) brokenSecrets.push(marker);
+  };
   const ruleCollector = createRuleCollector(info.id, problems);
   const seen = new Map<string, Source | undefined>();
   const add = (item: Item) => {
@@ -91,6 +96,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         `duplicate item id "${item.id}" at ${loc(secondFile, secondLine)} (first defined at ${loc(first?.file ?? "", lineAt(first, "id"))})`,
         { field: "id" },
       );
+      if (item.secret) onBrokenSecret({ id: item.id, name: item.name });
       return;
     }
     seen.set(item.id, item.source);
@@ -110,6 +116,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
       add,
       ruleCollector,
       problems,
+      onBrokenSecret,
     );
   for (const file of paths) {
     if (file === "package.yaml" || file === LOCK_FILE || isIgnoredPath(file))
@@ -125,6 +132,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         add,
         ruleCollector,
         problems,
+        onBrokenSecret,
       );
     else if (lower.endsWith(".yaml") || lower.endsWith(".yml"))
       readStructured(
@@ -136,6 +144,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         add,
         ruleCollector,
         problems,
+        onBrokenSecret,
       );
     else if (lower.endsWith(".json"))
       readStructured(
@@ -147,6 +156,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         add,
         ruleCollector,
         problems,
+        onBrokenSecret,
       );
     else
       reportAt(
@@ -167,7 +177,15 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
     addItem: add,
     problems,
   });
-  return { info, items, rules, effects, hasCode, problems };
+  return {
+    info,
+    items,
+    rules,
+    effects,
+    hasCode,
+    problems,
+    ...(brokenSecrets.length > 0 ? { brokenSecrets } : {}),
+  };
 }
 
 function readManifest(text: string, problems: Problem[]) {
@@ -342,6 +360,26 @@ function readPkgIds(
   return wrong.length && !notice ? undefined : raw.filter(valid);
 }
 
+function recordRawSecretMarker(
+  raw: Record<string, unknown>,
+  defaults: Readonly<Record<string, Json>>,
+  onBrokenSecret: (marker: SecretMarker) => void,
+) {
+  if (
+    raw.secret !== true &&
+    (raw.secret !== undefined || defaults.secret !== true)
+  )
+    return;
+  const id = typeof raw.id === "string" ? raw.id.trim() : "";
+  const name = typeof raw.name === "string" ? raw.name.trim() : "";
+  if (id || name) {
+    onBrokenSecret({
+      ...(id ? { id } : {}),
+      ...(name ? { name } : {}),
+    });
+  }
+}
+
 function readMarkdown(
   pkg: string,
   pkgKind: PackageInfo["kind"],
@@ -350,6 +388,7 @@ function readMarkdown(
   add: (item: Item) => void,
   rules: RuleCollector,
   problems: Problem[],
+  onBrokenSecret: (marker: SecretMarker) => void,
 ) {
   const rep = createReporter(problems, { package: pkg, source: { file } });
   const split = splitFrontmatter(content, rep.report);
@@ -380,7 +419,10 @@ function readMarkdown(
         source: { file, fields },
       });
       data = plainFields(doc.value, own.report);
-      if (own.failed()) return;
+      if (own.failed()) {
+        recordRawSecretMarker(doc.value, {}, onBrokenSecret);
+        return;
+      }
     }
   }
   if (typeof data.type === "string" && data.type.trim() === "rule") {
@@ -402,6 +444,7 @@ function readMarkdown(
     source: { file, line: 1, fields },
     fallbackId: file.slice(file.lastIndexOf("/") + 1, -3),
     markdownBody: split.body,
+    onBrokenSecret,
   });
   if (item) add(item);
 }
@@ -415,6 +458,7 @@ function readStructured(
   add: (item: Item) => void,
   rules: RuleCollector,
   problems: Problem[],
+  onBrokenSecret: (marker: SecretMarker) => void,
 ) {
   const rep = createReporter(problems, { package: pkg, source: { file } });
   for (const doc of parseDocs(content, format, rep.report)) {
@@ -457,6 +501,7 @@ function readStructured(
       add,
       rules,
       problems,
+      onBrokenSecret,
     );
   }
 }
@@ -484,6 +529,7 @@ function readItemList(
   add: (item: Item) => void,
   rules: RuleCollector,
   problems: Problem[],
+  onBrokenSecret: (marker: SecretMarker) => void,
 ) {
   const { pkg, pkgKind, file, doc, defaults } = from;
   const defaultLines: [string, number][] = [];
@@ -509,7 +555,10 @@ function readItemList(
     if (!isRecord(entry))
       return void rep.report('each entry in "items" must be a mapping');
     const own = plainFields(entry, rep.report);
-    if (rep.failed()) return;
+    if (rep.failed()) {
+      recordRawSecretMarker(entry, defaults, onBrokenSecret);
+      return;
+    }
     const merged = { ...defaults, ...own };
     if (typeof merged.type === "string" && merged.type.trim() === "rule") {
       readStructuredRuleEntry(pkg, merged, source, rules, problems);
@@ -519,6 +568,7 @@ function readItemList(
       pkg,
       pkgKind,
       source,
+      onBrokenSecret,
     });
     if (item) add(item);
   });
