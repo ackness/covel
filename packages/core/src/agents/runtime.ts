@@ -24,6 +24,7 @@ import {
   READ_KINDS,
   type Actor,
   type CodeItem,
+  type FieldSpecs,
   type Item,
   type Json,
   type Library,
@@ -31,6 +32,7 @@ import {
   type RuntimeContext,
   type RuntimeFn,
   type RuntimeStory,
+  type ValueSpec,
 } from "../types.js";
 import { isRecord, misfitFields, sameJson, toJson } from "../values.js";
 import { abortError, withSignal } from "./budget.js";
@@ -49,6 +51,34 @@ export interface RuntimeEnv {
 
 export type RuntimeCallOutcome =
   { readonly output: Json } | { readonly error: string };
+
+function specConstraints(spec: ValueSpec): Record<string, Json> {
+  const out: Record<string, Json> = {};
+  if (spec.kind === "number") {
+    if (spec.min !== undefined) out.min = spec.min;
+    if (spec.max !== undefined) out.max = spec.max;
+  } else if (spec.kind === "text") {
+    if (spec.options !== undefined) out.options = [...spec.options];
+  } else if (spec.kind === "list") {
+    if (spec.max !== undefined) out.max = spec.max;
+  } else if (spec.kind === "record" && spec.fields !== undefined) {
+    out.fields = fieldSpecsToYaml(spec.fields);
+  }
+  return out;
+}
+
+function fieldSpecsToYaml(fields: FieldSpecs): Record<string, Json> {
+  const out: Record<string, Json> = {};
+  for (const [name, f] of Object.entries(fields)) {
+    const extra = specConstraints(f.spec);
+    if (f.optional) extra.optional = true;
+    out[name] =
+      Object.keys(extra).length > 0
+        ? { kind: f.spec.kind, ...extra }
+        : f.spec.kind;
+  }
+  return out;
+}
 
 /** Projects an item into the YAML-shaped copy exposed to runtime code (kernel fields win on collision). */
 function presentItemForCode(
@@ -104,6 +134,8 @@ function presentItemForCode(
       break;
     }
     case "state": {
+      out.kind = item.spec.kind;
+      Object.assign(out, specConstraints(item.spec));
       if (item.each) out.each = item.each;
       else delete out.each;
       if (item.rule !== undefined) out.rule = item.rule;
@@ -161,6 +193,8 @@ function makeContext(
   };
   const present = (item: Item): CodeItem =>
     presentItemForCode(item, rt, sub.library, sub.state);
+  const readToken = (item: Item): string =>
+    (READ_KINDS as readonly string[]).includes(item.id) ? item.ref : item.id;
   const resolveOwnFirst = (lib: Library, ref: string) => {
     const own = lib.resolve(ref, pkg);
     return own.ok ? own : lib.resolve(ref);
@@ -190,7 +224,7 @@ function makeContext(
         if (st?.type !== "state") return undefined;
         if (!runtimeSeesSecretOrPublic(st, rt)) {
           throw new Error(
-            `Runtime "${rt.ref}" cannot read secret state "${st.ref}"; add "${st.id}" to "read"`,
+            `Runtime "${rt.ref}" cannot read secret state "${st.ref}"; add "${readToken(st)}" to "read"`,
           );
         }
         if (
@@ -250,7 +284,7 @@ function makeContext(
         const found = sub.library.items.get(pRes.ref)!;
         if (found.package === pkg && found.secret) {
           throw new Error(
-            `Runtime "${rt.ref}" cannot read secret item "${found.ref}"; add "${found.id}" to "read"`,
+            `Runtime "${rt.ref}" cannot read secret item "${found.ref}"; add "${readToken(found)}" to "read"`,
           );
         }
         const suggested =
@@ -358,10 +392,10 @@ function emitReturnMessages(sub: Draft, rt: Runtime, value: Json): void {
 }
 
 /**
- * Forks draft, bounds execution with `AbortSignal.any([env.signal, timeout])`
- * AND checks wall-clock elapsed time on return (so slow synchronous code also
- * times out and rolls back), emits `notice`/`tell` inside the fork, and absorbs
- * only on success while forwarding child problems on failure.
+ * Forks draft, closes `ctx` as soon as the function returns (sync) or settles
+ * (async), converts the return value, bounds execution (including return
+ * conversion) with `AbortSignal` and wall-clock `codeMs`, emits `notice`/`tell`
+ * inside the fork, and absorbs only on success.
  */
 async function runRuntimeFn(
   draft: Draft,
@@ -381,20 +415,33 @@ async function runRuntimeFn(
   const ctx = makeContext(sub, rt, signal, () => closed, env);
   const startedAt = performance.now();
 
-  try {
-    const rawOut = await withSignal(
-      Promise.resolve().then(() =>
-        fn(copyJson(input) as Readonly<Record<string, Json>>, ctx),
-      ),
-      signal,
-    );
+  const checkTimeout = () => {
     if (signal.aborted || performance.now() - startedAt > env.codeMs) {
       throw abortError("timed out");
     }
+  };
+
+  try {
+    const callOut = fn(copyJson(input) as Readonly<Record<string, Json>>, ctx);
+    let rawOut: unknown;
+    // Not any thenable: reading a foreign `then` could run code while ctx is open.
+    if (callOut instanceof Promise) {
+      rawOut = await withSignal(
+        callOut.finally(() => {
+          closed = true;
+        }),
+        signal,
+      );
+    } else {
+      closed = true;
+      rawOut = callOut;
+    }
+    checkTimeout();
     const out = toJson(rawOut);
     if (!out.ok) throw new Error(`returned invalid data: ${out.reason}`);
+    // Re-check elapsed time after `toJson` so slow getters on the return value count too.
+    checkTimeout();
     emitReturnMessages(sub, rt, out.value);
-    closed = true;
     draft.absorb(sub);
     return { value: out.value };
   } catch (err) {

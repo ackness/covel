@@ -170,6 +170,7 @@ export function assembleLibrary(
         exported.get(pkg.info!.id),
         unchecked,
         problems,
+        options?.brought,
       ),
     options?.keepWorldOnIdCollision === true,
   );

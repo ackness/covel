@@ -424,20 +424,27 @@ describe("Draft", () => {
     ]);
     const draft = new Draft(library, foldLog([]));
 
-    // Host updates mood on hidden character -> check still runs & decides, with no key and no why.
+    // Host updates mood on hidden character -> check still runs & decides, with no key and no why,
+    // and refusal reason is redacted to a generic message because the character is secret.
     expect(
       draft.change(
         { kind: "host" },
         { state: "other#mood[world#spy]", set: 99, why: "SECRET_WHY" },
       ),
-    ).toBe("too extreme");
+    ).toBe("change was refused");
     expect(
       typeof draft.change(
         { kind: "host" },
         { state: "other#mood[world#spy]", set: 42, why: "SECRET_WHY" },
       ),
     ).toBe("object");
-    // Host updates mood on public character -> check sees key, still no why.
+    // Host updates mood on public character -> check sees key, still no why, and public refusal stays verbatim.
+    expect(
+      draft.change(
+        { kind: "host" },
+        { state: "other#mood[world#mara]", set: 99, why: "public why" },
+      ),
+    ).toBe("too extreme");
     expect(
       typeof draft.change(
         { kind: "host" },
@@ -445,12 +452,14 @@ describe("Draft", () => {
       ),
     ).toBe("object");
 
-    expect(seen).toHaveLength(3);
+    expect(seen).toHaveLength(4);
     expect("why" in seen[0]!).toBe(false);
     expect("key" in seen[0]!).toBe(false);
     expect("key" in seen[1]!).toBe(false);
     expect(seen[2]!.key).toBe("world#mara");
     expect("why" in seen[2]!).toBe(false);
+    expect(seen[3]!.key).toBe("world#mara");
+    expect("why" in seen[3]!).toBe(false);
   });
 
   it.each<[string, () => unknown]>([

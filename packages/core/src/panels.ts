@@ -357,7 +357,7 @@ export function runPanelPress(params: {
   }
   const ran = runEffect(fullItem, field, draft, { basis: { by: "player" } });
   if (!ran.ok) {
-    return { result: { ok: false, ...toPressFailure(ran, pub) } };
+    return { result: { ok: false, ...toPressFailure(ran, pub) }, draft };
   }
   // Chained condition triggers run immediately; spoiling ones are held because
   // `state.turn` already has a story.

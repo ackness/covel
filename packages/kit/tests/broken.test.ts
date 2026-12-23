@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -40,6 +42,39 @@ describe("covel check on deliberately broken packages", () => {
     const both = await runCli(["check", broken, dir, "--allow-code"]);
     expect(both.exitCode).toBe(1);
     expect(both.stdout).toContain('needs "id"');
+  });
+
+  it("reports file, field, and kind hint statically for a bad runtime input field", async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), "covel-bad-input-"));
+    try {
+      writeFileSync(
+        path.join(tmp, "package.yaml"),
+        [
+          "kind: plugin",
+          "id: bad-input",
+          "items:",
+          "  - type: runtime",
+          "    id: strike",
+          "    description: Hit something.",
+          "    function: strike",
+          "    input:",
+          "      target: txt",
+        ].join("\n") + "\n",
+      );
+      for (const args of [
+        ["check", tmp],
+        ["check", tmp, "--allow-code"],
+      ]) {
+        const res = await runCli(args);
+        expect(res.exitCode).toBe(1);
+        expect(res.stdout).toContain("package.yaml:");
+        expect(res.stdout).toContain("strike.input.target");
+        expect(res.stdout).toContain('unknown kind "txt"');
+        expect(res.stdout).toContain('did you mean "text"?');
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it.each<[string, ExpectedProblem]>([

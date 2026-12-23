@@ -272,6 +272,8 @@ export function runEffect(
         reason: checked.reason,
       });
     }
+  } else if (checked.problems?.length) {
+    draft.problems.push(...checked.problems);
   }
   return checked.code === "lacking"
     ? {

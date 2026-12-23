@@ -112,11 +112,12 @@ function triggerCanWritePackage(
   return info?.kind === "plugin" && info.needs.includes(targetPkg);
 }
 
-/** True when `item` is public or an own secret explicitly named in `rt.reads.refs`. */
+/** True when `item` is public or an own secret explicitly named in `read` or `writes`. */
 export function runtimeSeesSecretOrPublic(item: Item, rt: Runtime): boolean {
   return (
     !item.secret ||
-    (item.package === rt.package && rt.reads.refs.includes(item.ref))
+    (item.package === rt.package &&
+      (rt.reads.refs.includes(item.ref) || rt.writes.states.includes(item.ref)))
   );
 }
 
@@ -298,7 +299,8 @@ export class Draft {
         own?.type === "state" &&
         (!rt || !rt.writes.states.includes(targetRef))
       ) {
-        return `runtime "${by.ref}" is not allowed to write state "${targetRef}"; add "${p.id}" to "writes"`;
+        const writeToken = p.id === "thing" ? targetRef : p.id;
+        return `runtime "${by.ref}" is not allowed to write state "${targetRef}"; add "${writeToken}" to "writes"`;
       }
       loc = locate(
         runtimeStateView(this.library, targetRef, rt),
@@ -351,12 +353,16 @@ export class Draft {
     const checks = [...this.library.runtimes.values()]
       .filter((r) => r.at === "check" && r.on === st.ref && r.fn !== undefined)
       .sort((a, b) => cmpRef(a.ref, b.ref));
+    const keyItem = key !== undefined ? this.library.items.get(key) : undefined;
+    const keyVisible =
+      keyItem !== undefined &&
+      (!keyItem.secret || keyItem.package === st.package);
+    // Refusal text is only exposed when both the state and the affected character are public.
+    const publicTarget = !st.secret && !(keyItem?.secret ?? false);
+    const failedMsg = publicTarget
+      ? `check for "${st.ref}" failed`
+      : "change was refused";
     for (const chk of checks) {
-      const keyItem =
-        key !== undefined ? this.library.items.get(key) : undefined;
-      const keyVisible =
-        keyItem !== undefined &&
-        (!keyItem.secret || keyItem.package === st.package);
       const guarded: GuardedChange = {
         state: st.ref,
         ...(keyVisible ? { key } : {}),
@@ -376,11 +382,11 @@ export class Draft {
           item: chk.id,
           message: `Check "${chk.ref}" threw on "${st.ref}": ${errorMessage(err)}`,
         });
-        return `check for "${st.ref}" failed`;
+        return failedMsg;
       }
       if (refusal !== undefined) {
         if (typeof refusal === "string" && refusal.trim().length > 0) {
-          return refusal.trim();
+          return publicTarget ? refusal.trim() : "change was refused";
         }
         // An async check answers too late; its rejection must not go unhandled.
         Promise.resolve(refusal).catch(() => {});
@@ -393,7 +399,7 @@ export class Draft {
               ? `Check "${chk.ref}" returned an empty string on "${st.ref}"`
               : `Check "${chk.ref}" returned a non-string value on "${st.ref}"`,
         });
-        return `check for "${st.ref}" failed`;
+        return failedMsg;
       }
     }
 

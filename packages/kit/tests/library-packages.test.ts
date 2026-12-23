@@ -1,3 +1,11 @@
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  mkdirSync,
+} from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -256,6 +264,29 @@ describe("library/ packages", () => {
     expect(res.problems).toEqual([]);
     expect(res.output).toContain("covel/dice: 2 items, no problems");
     expect(res.output).toContain("code/ was not run or checked");
+  });
+
+  it("checks the verbatim first Code example from packages/core/SPEC.md with covel check --allow-code", async () => {
+    const spec = readFileSync(path.join(root, "packages/core/SPEC.md"), "utf8");
+    const codeSection = spec.split("## Code\n")[1]!;
+    const yamlBlock = codeSection.split("```yaml\n")[1]!.split("```")[0]!;
+    const jsBlock = codeSection.split("```js\n")[1]!.split("```")[0]!;
+    const tmp = mkdtempSync(path.join(os.tmpdir(), "covel-spec-code-"));
+    try {
+      mkdirSync(path.join(tmp, "code"));
+      writeFileSync(
+        path.join(tmp, "package.yaml"),
+        "kind: plugin\nid: spec-demo\n",
+      );
+      writeFileSync(path.join(tmp, "runtimes.yaml"), yamlBlock);
+      writeFileSync(path.join(tmp, "code/index.js"), jsBlock);
+      const res = await runCli(["check", tmp, "--allow-code"]);
+      expect(res.exitCode).toBe(0);
+      expect(res.stdout).toContain("spec-demo: 2 items, no problems");
+      expect(res.stdout).toContain("runtimes: spec-demo#check");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it("loads and runs covel/dice code/index.js check runtime across all four outcomes and records rolls state", async () => {

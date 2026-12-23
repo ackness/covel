@@ -966,6 +966,11 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
           target: { view, item },
           random,
         });
+        if (draft?.problems.length) {
+          recovered.push(
+            ...draft.problems.map((problem) => ({ turn: state.turn, problem })),
+          );
+        }
         if (!result.ok || !draft || draft.events.length === 0) return result;
         const nextEntries = toEntries(state.seq, state.turn, draft.events);
         revision = await store.append(id, revision, nextEntries);

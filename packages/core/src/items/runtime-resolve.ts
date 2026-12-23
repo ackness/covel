@@ -101,15 +101,17 @@ function reportDefaultExport(
 
 /**
  * Validates every `at: check` runtime in a plugin before library assembly.
- * If ANY check cannot be built (`loadPackage` failure, bad `on`, missing `code/`,
- * or missing/non-function export), reports errors and returns false so the
- * entire plugin and its dependents stay inactive.
+ * If ANY check cannot be built (`loadPackage` failure, `brought` ID collision on
+ * the check or its `on` state, bad `on`, missing `code/`, or missing/non-function
+ * export), reports errors and returns false so the entire plugin and its
+ * dependents stay inactive.
  */
 export function validatePackageChecks(
   pkg: LoadedPackage,
   exports: RuntimeExports | undefined,
   unchecked: boolean,
   problems: Problem[],
+  brought?: ReadonlyMap<string, Item>,
 ): boolean {
   const info = pkg.info!;
   if (info.kind === "world") return true;
@@ -124,10 +126,24 @@ export function validatePackageChecks(
   const ownStateIds = pkg.items
     .filter((i): i is StateItem => i.type === "state")
     .map((s) => s.id);
+  const broughtCollision = (ref: string): Item | undefined => {
+    const b = brought?.get(ref);
+    return b &&
+      (b.type === "character" || b.type === "place" || b.type === "thing")
+      ? b
+      : undefined;
+  };
 
   let ok = !pkg.brokenCheck;
   for (const chk of checks) {
     const rep = createReporter(problems, itemWho(chk));
+    const chkTaken = broughtCollision(chk.ref);
+    if (chkTaken) {
+      rep.report(
+        `check runtime "${chk.id}" conflicts with an existing ${chkTaken.type} from this game`,
+        { field: "id" },
+      );
+    }
     const rawOn = chk.on ?? "";
     const p = parseRef(rawOn);
     if (!p || p.key !== undefined || p.path.length > 0) {
@@ -137,8 +153,15 @@ export function validatePackageChecks(
         field: "on",
       });
     } else {
-      const existing = ownItems.get(`${id}#${p.id}`);
-      if (existing?.type !== "state") {
+      const targetRef = `${id}#${p.id}`;
+      const stateTaken = broughtCollision(targetRef);
+      const existing = ownItems.get(targetRef);
+      if (stateTaken) {
+        rep.report(
+          `state "${rawOn}" in "on" conflicts with an existing ${stateTaken.type} from this game`,
+          { field: "on" },
+        );
+      } else if (existing?.type !== "state") {
         rep.report(
           existing
             ? `"${rawOn}" is a ${existing.type}, not a state`
@@ -227,7 +250,8 @@ export function resolveRuntimes(params: {
       .map((i) => i.ref);
 
     for (const rt of pkg.items) {
-      if (rt.type !== "runtime" || !items.has(rt.ref)) continue;
+      // Only bind items that actually survived in `items` (skip any displaced by brought entities).
+      if (rt.type !== "runtime" || items.get(rt.ref) !== rt) continue;
       requestedFns.add(rt.fn);
 
       const rep = createReporter(problems, itemWho(rt));

@@ -553,9 +553,17 @@ the matching function by name from `code/index.js` (default exports are not
 supported):
 
 ```yaml
-type: runtime
 items:
-  - id: check
+  - type: state
+    id: rolls
+    value: { turn: 0, points: [], total: 0 }
+    fields:
+      turn: { kind: number, min: 0 }
+      points: { kind: list }
+      total: { kind: number, min: 0 }
+    by: owner
+  - type: runtime
+    id: check
     description: Decide an uncertain action by dice. Call it before telling the outcome.
     at: call # call (default) | after | check
     function: check # named export in code/index.js
@@ -581,7 +589,7 @@ export function check({ bonus = 0 }, ctx) {
 
 Field shorthand is the same everywhere: a kind, or an object with `kind` and its
 limits. Only plugins can define `runtime` items, and a `runtime` cannot set
-`secret` or `about`.
+`secret: true` or `about`.
 
 | `at`    | Who runs it                                                 | Allowed fields                                                  |
 | ------- | ----------------------------------------------------------- | --------------------------------------------------------------- |
@@ -605,9 +613,10 @@ absent) reads as `undefined` without revealing whether it exists.
   with current `stock`; `note`; `state`; `story`), types of this package or
   `needs`, or individual items and states of this package or `needs`. Public
   states of this package can be read without declaring them; **a secret item or
-  state of this package must be named explicitly in `read`** to be seen. Other
-  packages' secrets are never visible. Bare kind names (`thing`, `state`, …)
-  always mean the kind; use `package#id` for an item or state with that ID.
+  state of this package must be named explicitly in `read` (or in `writes` for
+  an own secret state)** to be seen. Other packages' secrets are never visible.
+  Bare kind names (`thing`, `state`, …) always mean the kind; use `package#id`
+  for an item or state with that ID.
 - `writes`: states of this package only. States of other packages can never be
   changed by functions, locked or not.
 
@@ -673,11 +682,11 @@ unaffected by a keeper timeout; a failure drops only its own writes.
 any change to that state is committed, every `check` on it runs in fixed ref
 order against the same before/after snapshot: `{ state, key, path, before, after }`
 (`why` is omitted, and `key` is omitted when the character is hidden from the
-state's package). Returning `undefined` allows the change; returning a non-empty
-string refuses it with that reason; returning anything else (an empty string, a
-non-string, a Promise) or throwing refuses the change and reports an error to
-the author. Refusal reasons are kept private whenever the state or affected
-character is not public (and panel buttons never leak internal check reasons).
+state's package), stopping at the first refusal. Returning `undefined` allows
+the change; returning a non-empty string refuses it with that reason; returning
+anything else (an empty string, a non-string, a Promise) or throwing refuses
+the change and reports an error to the author. When either the state or the
+affected character is secret, everyone receives only a generic refusal reason.
 
 Code is plain JavaScript that imports nothing but its own files in `code/`. Keep
 everything a game must remember in states: a module variable is shared by all

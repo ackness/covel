@@ -874,3 +874,742 @@ describe("runtime contract sections 4 & 5: multiple state checks, after ordering
     expect(afterRuns).toBe(1);
   });
 });
+
+describe("runtime audit fixes (fix-2)", () => {
+  it("disables plugin and dependents when YAML/JSON/Markdown parsing drops an at: check runtime, without penalizing ordinary bad items", () => {
+    const world = pack({
+      "package.yaml":
+        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+    });
+    const dep = pack({
+      "package.yaml":
+        "kind: plugin\nid: dep\nneeds: [p]\nitems:\n  - { type: note, id: d, text: Dep. }\n",
+    });
+    const stateLine = "  - { type: state, id: x, value: 0 }";
+    const cases: readonly [string, Readonly<Record<string, string>>][] = [
+      [
+        "dup on inline",
+        {
+          "package.yaml": [
+            "kind: plugin",
+            "id: p",
+            "items:",
+            stateLine,
+            "  - { type: runtime, id: c, at: check, on: x, on: x, function: deny }",
+          ].join("\n"),
+          "code/index.js": "",
+        },
+      ],
+      [
+        "dup function inline",
+        {
+          "package.yaml": [
+            "kind: plugin",
+            "id: p",
+            "items:",
+            stateLine,
+            "  - { type: runtime, id: c, at: check, on: x, function: deny, function: deny }",
+          ].join("\n"),
+          "code/index.js": "",
+        },
+      ],
+      [
+        "broken separate yaml",
+        {
+          "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
+          "limits.yaml":
+            "items:\n  - { type: runtime, id: c, at: check, on: x, function: deny\n",
+          "code/index.js": "",
+        },
+      ],
+      [
+        "header default at: check with dup entry key",
+        {
+          "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
+          "limits.yaml":
+            "type: runtime\nat: check\nitems:\n  - { id: c, on: x, on: x, function: deny }\n",
+          "code/index.js": "",
+        },
+      ],
+      [
+        "dup field in markdown frontmatter",
+        {
+          "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
+          "limit.md":
+            "---\ntype: runtime\nid: c\nat: check\non: x\non: x\nfunction: deny\n---\n",
+          "code/index.js": "",
+        },
+      ],
+      [
+        "unclosed markdown frontmatter with at: check",
+        {
+          "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
+          "limit.md": "---\ntype: runtime\nid: c\nat: check\non: x\n",
+          "code/index.js": "",
+        },
+      ],
+      [
+        "broken json file with at: check",
+        {
+          "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
+          "limits.json":
+            '{"items":[{"type":"runtime","id":"c","at":"check","on":"x","function":"deny",}]}',
+          "code/index.js": "",
+        },
+      ],
+    ];
+
+    for (const [label, files] of cases) {
+      const p = pack(files);
+      const lib = buildLibrary([world, p, dep], {
+        code: new Map([["p", { deny: () => "denied" }]]),
+      });
+      expect(
+        lib.packages.map((x) => x.id),
+        label,
+      ).toEqual(["w"]);
+    }
+
+    // Ordinary bad item in the same package still drops only itself while a valid check stays active.
+    const ordinaryBad = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        stateLine,
+        "  - { type: note, id: bad-note, text: a, text: b }",
+        "  - { type: runtime, id: c, at: check, on: x, function: deny }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const okLib = buildLibrary([world, ordinaryBad, dep], {
+      code: new Map([["p", { deny: () => "denied" }]]),
+    });
+    expect(okLib.packages.map((x) => x.id)).toEqual(["w", "p", "dep"]);
+    expect(okLib.items.has("p#bad-note")).toBe(false);
+    expect(
+      new Draft(okLib, foldLog([])).change(
+        { kind: "host" },
+        { state: "p#x", add: 1, why: "try" },
+      ),
+    ).toBe("denied");
+  });
+
+  it("preserves brought entities on reinstall ID collision, never runs skipped runtimes, and disables package on check/target collision", async () => {
+    const world = pack({
+      "package.yaml":
+        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+    });
+    const dep = pack({
+      "package.yaml":
+        "kind: plugin\nid: dep\nneeds: [p]\nitems:\n  - { type: note, id: d, text: Dep. }\n",
+    });
+
+    for (const kind of [
+      "check",
+      "state",
+      "call",
+      "after",
+      "broken-call",
+    ] as const) {
+      const id = kind === "check" ? "ck" : kind === "state" ? "x" : "f";
+      const oldPkg = pack({
+        "package.yaml": [
+          "kind: plugin",
+          "id: p",
+          "items:",
+          `  - { type: thing, id: ${id}, name: badge, stock: { player: 1 } }`,
+        ].join("\n"),
+      });
+      const rtLine =
+        kind === "check" || kind === "state"
+          ? "  - { type: runtime, id: ck, at: check, on: x, function: deny }"
+          : kind === "after"
+            ? "  - { type: runtime, id: f, at: after, function: f, writes: [x] }"
+            : "  - { type: runtime, id: f, description: Run, function: f, writes: [x] }";
+      const newPkg = pack({
+        "package.yaml": [
+          "kind: plugin",
+          "id: p",
+          "items:",
+          "  - { type: state, id: x, value: 0 }",
+          rtLine,
+        ].join("\n"),
+        "code/index.js": "",
+      });
+
+      const store = memoryStore();
+      const g1 = await openGame({
+        id: `reinstall-${kind}`,
+        packages: [world, oldPkg],
+        code: new Map(),
+        store,
+        models: {
+          host: scriptedModel(["Opening."]),
+          keeper: scriptedModel([keep("S1.")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g1.start()
+      ).settled;
+      expect(g1.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
+        [`p#${id}`, 1],
+      ]);
+
+      let runs = 0;
+      const code = new Map<string, PackageCode>([
+        [
+          "p",
+          kind === "broken-call"
+            ? {}
+            : kind === "check" || kind === "state"
+              ? {
+                  deny() {
+                    runs++;
+                    return "stop";
+                  },
+                }
+              : {
+                  f(_input: unknown, ctx: RuntimeContext) {
+                    runs++;
+                    return ctx.change({ state: "x", add: 1, why: "run" });
+                  },
+                },
+        ],
+      ]);
+      const hostSteps =
+        kind === "call"
+          ? [{ toolCalls: [{ name: "f", input: {} }] }, "Turn 2."]
+          : kind === "check"
+            ? [
+                {
+                  toolCalls: [
+                    {
+                      name: "change",
+                      input: { state: "p#x", add: 1, why: "try" },
+                    },
+                  ],
+                },
+                "Turn 2.",
+              ]
+            : ["Turn 2."];
+      const g2 = await openGame({
+        id: `reinstall-${kind}`,
+        packages: [world, newPkg, dep],
+        code,
+        store,
+        models: {
+          host: scriptedModel(hostSteps),
+          keeper: scriptedModel([keep("S2.")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g2.play([{ text: "next" }])
+      ).settled;
+
+      // Original brought thing always survives intact with count 1.
+      expect(g2.library.items.get(`p#${id}`)?.type, kind).toBe("thing");
+      expect(
+        g2.view().things.map((t) => [t.thing.ref, t.count]),
+        kind,
+      ).toEqual([[`p#${id}`, 1]]);
+      expect(runs, kind).toBe(0);
+      expect(g2.library.runtimes.size, kind).toBe(0);
+
+      if (kind === "check" || kind === "state") {
+        expect(
+          g2.library.packages.map((p) => p.id),
+          kind,
+        ).toEqual(["w"]);
+      } else {
+        expect(
+          g2.library.packages.map((p) => p.id),
+          kind,
+        ).toEqual(["w", "p", "dep"]);
+        expect(g2.view().values["p#x"], kind).toBe(0);
+      }
+    }
+  });
+
+  it("allows reading own secret states declared in writes without repeating them in read", async () => {
+    const world = pack({
+      "package.yaml":
+        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+    });
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: state, id: x, value: 42, secret: true }",
+        "  - { type: runtime, id: f, description: Write secret, function: f, writes: [x] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const lib = buildLibrary([world, plugin], {
+      code: new Map([
+        [
+          "p",
+          {
+            f(_input: unknown, ctx: RuntimeContext) {
+              return {
+                got: ctx.get("x"),
+                itemVal: ctx.item("x")?.value,
+                unchanged: ctx.change({ state: "x", add: 0, why: "noop" }),
+                bumped: ctx.change({ state: "x", add: 1, why: "bump" }),
+              };
+            },
+          },
+        ],
+      ]),
+    });
+    const draft = new Draft(lib, foldLog([]));
+    const res = await invokeCallRuntime(
+      draft,
+      lib.runtimes.get("p#f")!,
+      { kind: "host" },
+      {},
+      { random: () => 0.5, codeMs: 5_000 },
+    );
+    expect(res).toEqual({
+      output: { got: 42, itemVal: 42, unchanged: 42, bumped: 43 },
+    });
+  });
+
+  it("redacts check refusal reasons for secret states and secret characters across host tools and settle triggers while preserving public reasons", async () => {
+    const world = pack({
+      "package.yaml":
+        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+    });
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: state, id: sec, value: 42, secret: true }",
+        "  - { type: state, id: pub, value: 10 }",
+        "  - { type: character, id: masked, secret: true }",
+        "  - { type: character, id: open-npc }",
+        "  - { type: state, id: trust, each: character, value: 37 }",
+        "  - { type: trigger, id: bell, event: The bell rings., do: [{ add: { sec: 1 } }] }",
+        "  - { type: runtime, id: chk-sec, at: check, on: sec, function: deny }",
+        "  - { type: runtime, id: chk-pub, at: check, on: pub, function: deny }",
+        "  - { type: runtime, id: chk-trust, at: check, on: trust, function: deny }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const host = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "change",
+            input: {
+              changes: [
+                { state: "p#sec", add: 1, why: "try sec" },
+                { state: "p#trust[p#masked]", add: 1, why: "try secret char" },
+                { state: "p#pub", add: 1, why: "try pub" },
+                {
+                  state: "p#trust[p#open-npc]",
+                  add: 1,
+                  why: "try public char",
+                },
+              ],
+            },
+          },
+          { name: "settle", input: { events: [{ event: "p#bell" }] } },
+        ],
+      },
+      "Story.",
+    ]);
+    const store = memoryStore();
+    const game = await openGame({
+      id: "redact-check",
+      packages: [world, plugin],
+      code: new Map([
+        ["p", { deny: (c: GuardedChange) => `PRIVATE_${String(c.before)}` }],
+      ]),
+      store,
+      models: {
+        host,
+        keeper: scriptedModel([keep("S1.")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await game.start()
+    ).settled;
+
+    const toolReplies = host.requests[1]!.messages.filter(
+      (m) => m.role === "tool",
+    ).map((m) => m.text);
+    const changeReply = toolReplies[0]!;
+    const settleReply = toolReplies[1]!;
+
+    // Secret state and secret character get generic refusal with no leaked text.
+    expect(changeReply).toContain("Refused p#sec: change was refused");
+    expect(changeReply).toContain(
+      "Refused p#trust[p#masked]: change was refused",
+    );
+    expect(changeReply).not.toContain("PRIVATE_42");
+    expect(settleReply).not.toContain("PRIVATE_42");
+    expect(settleReply).toContain("change was refused");
+
+    // Public state and public character still return the verbatim check reason.
+    expect(changeReply).toContain("Refused p#pub: PRIVATE_10");
+    expect(changeReply).toContain("Refused p#trust[p#open-npc]: PRIVATE_37");
+
+    // Trigger log event also has no secret leak.
+    const triggerLog = (await store.read("redact-check")).entries.find(
+      (e) => e.event.type === "trigger",
+    );
+    expect(triggerLog?.event).toMatchObject({
+      type: "trigger",
+      status: "refused",
+      reason: "change was refused",
+    });
+  });
+
+  it("closes ctx immediately on return and counts return-value conversion against codeMs", async () => {
+    const world = pack({
+      "package.yaml":
+        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+    });
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: state, id: x, value: 0 }",
+        "  - { type: runtime, id: micro, description: d, function: micro, writes: [x] }",
+        "  - { type: runtime, id: getter-write, description: d, function: getterWrite, writes: [x] }",
+        "  - { type: runtime, id: getter-then, description: d, function: getterThen, writes: [x] }",
+        "  - { type: runtime, id: slow-getter, description: d, function: slowGetter, writes: [x] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    let lateErr = "";
+    const lib = buildLibrary([world, plugin], {
+      code: new Map([
+        [
+          "p",
+          {
+            micro(_input: unknown, ctx: RuntimeContext) {
+              queueMicrotask(() => {
+                try {
+                  ctx.change({ state: "x", add: 1, why: "late" });
+                } catch (e) {
+                  lateErr = (e as Error).message;
+                }
+              });
+              return 10;
+            },
+            getterWrite(_input: unknown, ctx: RuntimeContext) {
+              ctx.change({ state: "x", add: 1, why: "first" });
+              return {
+                get val() {
+                  return ctx.change({ state: "x", add: 1, why: "in-getter" });
+                },
+              };
+            },
+            getterThen(_input: unknown, ctx: RuntimeContext) {
+              return {
+                // oxlint-disable-next-line unicorn/no-thenable -- intentionally testing a hostile getter named "then"
+                get then() {
+                  ctx.change({ state: "x", add: 1, why: "in-then-getter" });
+                  return undefined;
+                },
+              };
+            },
+            slowGetter(_input: unknown, ctx: RuntimeContext) {
+              ctx.change({ state: "x", add: 1, why: "before-slow" });
+              return {
+                get total() {
+                  const stop = performance.now() + 50;
+                  while (performance.now() < stop) {
+                    // Busy-wait inside return conversion.
+                  }
+                  return 1;
+                },
+                notice: "late",
+              };
+            },
+          },
+        ],
+      ]),
+    });
+
+    const d1 = new Draft(lib, foldLog([]));
+    expect(
+      await invokeCallRuntime(
+        d1,
+        lib.runtimes.get("p#micro")!,
+        { kind: "host" },
+        {},
+        { random: () => 0.5, codeMs: 5_000 },
+      ),
+    ).toEqual({ output: 10 });
+    await Promise.resolve();
+    expect(lateErr).toContain("no longer active");
+    expect(d1.value({ kind: "host" }, "p#x")).toBe(0);
+
+    const d2 = new Draft(lib, foldLog([]));
+    expect(
+      await invokeCallRuntime(
+        d2,
+        lib.runtimes.get("p#getter-write")!,
+        { kind: "host" },
+        {},
+        { random: () => 0.5, codeMs: 5_000 },
+      ),
+    ).toEqual({ error: "the runtime failed" });
+    expect(d2.events).toEqual([]);
+    expect(d2.value({ kind: "host" }, "p#x")).toBe(0);
+
+    const d3 = new Draft(lib, foldLog([]));
+    expect(
+      await invokeCallRuntime(
+        d3,
+        lib.runtimes.get("p#getter-then")!,
+        { kind: "host" },
+        {},
+        { random: () => 0.5, codeMs: 5_000 },
+      ),
+    ).toEqual({ error: "the runtime failed" });
+    expect(d3.events).toEqual([]);
+    expect(d3.value({ kind: "host" }, "p#x")).toBe(0);
+
+    const d4 = new Draft(lib, foldLog([]));
+    expect(
+      await invokeCallRuntime(
+        d4,
+        lib.runtimes.get("p#slow-getter")!,
+        { kind: "host" },
+        {},
+        { random: () => 0.5, codeMs: 15 },
+      ),
+    ).toEqual({ error: "the runtime timed out" });
+    expect(d4.events).toEqual([]);
+    expect(d4.value({ kind: "host" }, "p#x")).toBe(0);
+  });
+
+  it("carries broken check author errors from panel press to the next turn without polluting preview or log", async () => {
+    const { formatRuleLock } = await import("../src/items/index.js");
+    const world = pack({
+      "package.yaml":
+        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+    });
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: state, id: x, value: 0 }",
+        "  - { type: runtime, id: ck, at: check, on: x, function: bad }",
+        "  - { type: type, id: offer, fields: { deal: effect } }",
+        "  - { type: offer, id: gift, deal: add one }",
+        "  - { type: view, id: shop, list: offer, show: [name, deal], button: { text: Take, apply: deal } }",
+      ].join("\n"),
+      "covel.lock.yaml": formatRuleLock({
+        rules: [],
+        effects: [
+          {
+            item: "gift",
+            field: "deal",
+            sentence: "add one",
+            confirmed: true,
+            effect: { repeat: "once", do: [{ add: { x: 1 } }] },
+          },
+        ],
+      }),
+      "code/index.js": "",
+    });
+    const store = memoryStore();
+    const game = await openGame({
+      id: "panel-err",
+      packages: [world, plugin],
+      code: new Map([
+        [
+          "p",
+          {
+            bad() {
+              throw new Error("CHECK_BOOM");
+            },
+          },
+        ],
+      ]),
+      store,
+      models: {
+        host: scriptedModel(["S1.", "S2."]),
+        keeper: scriptedModel([keep("K1."), keep("K2.")]),
+        judge: silentJudge,
+      },
+    });
+    const first = await (await game.start()).settled;
+    expect(first.problems).toEqual([]);
+
+    // Previewing panels must not produce carried errors.
+    expect(game.view().panels).toHaveLength(1);
+    const seqBefore = (await store.read("panel-err")).entries.length;
+    const pressed = await game.press({ view: "p#shop", item: "p#gift" });
+    expect(pressed).toEqual({ ok: false, refusal: "refused" });
+    expect((await store.read("panel-err")).entries.length).toBe(seqBefore);
+
+    // Next turn carries the author error from the real press.
+    const second = await (await game.play([{ text: "next" }])).settled;
+    expect(second.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        package: "p",
+        item: "ck",
+      }),
+    );
+    expect(second.problems.some((p) => p.message.includes("CHECK_BOOM"))).toBe(
+      true,
+    );
+  });
+
+  it("projects state YAML constraints (min, max, options, fields) as isolated copies alongside live value, and hints full ref on kind collision", async () => {
+    const world = pack({
+      "package.yaml":
+        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+    });
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: state, id: hp, value: 8, min: 0, max: 10 }",
+        "  - { type: state, id: stance, value: calm, options: [calm, irate] }",
+        "  - { type: state, id: stat, value: { hp: 8 }, fields: { hp: { min: 0, max: 10 } } }",
+        "  - { type: state, id: bag, value: [a], max: 5 }",
+        "  - { type: state, id: thing, value: 20, secret: true }",
+        "  - { type: runtime, id: inspect, description: d, function: inspect, read: [state] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    let errors: Record<string, string> = {};
+    const lib = buildLibrary([world, plugin], {
+      code: new Map([
+        [
+          "p",
+          {
+            inspect(_input: unknown, ctx: RuntimeContext) {
+              const hp1 = ctx.item("hp")!;
+              const stance1 = ctx.item("stance")!;
+              const stat1 = ctx.item("stat")!;
+              const bag1 = ctx.item("bag")!;
+              // Mutate returned copies to verify isolation.
+              (stance1.options as string[]).push("mutated");
+              (
+                (stat1.fields as Record<string, Record<string, unknown>>)
+                  .hp as Record<string, unknown>
+              ).max = 999;
+              const getErr = (fn: () => unknown) => {
+                try {
+                  fn();
+                  return "";
+                } catch (e) {
+                  return (e as Error).message;
+                }
+              };
+              errors = {
+                getThing: getErr(() => ctx.get("thing")),
+                itemThing: getErr(() => ctx.item("thing")),
+                writeThing: getErr(() =>
+                  ctx.change({ state: "thing", add: 1, why: "x" }),
+                ),
+              };
+              return {
+                hp: hp1,
+                stanceFresh: ctx.item("stance")!,
+                statFresh: ctx.item("stat")!,
+                bag: bag1,
+                fromItems: ctx.items("state").find((s) => s.id === "hp"),
+              };
+            },
+          },
+        ],
+      ]),
+    });
+    const draft = new Draft(lib, foldLog([]));
+    const res = await invokeCallRuntime(
+      draft,
+      lib.runtimes.get("p#inspect")!,
+      { kind: "host" },
+      {},
+      { random: () => 0.5, codeMs: 5_000 },
+    );
+    expect("output" in res).toBe(true);
+    const out = (res as { output: Record<string, Record<string, Json>> })
+      .output;
+    expect(out.hp).toMatchObject({
+      ref: "p#hp",
+      type: "state",
+      kind: "number",
+      value: 8,
+      min: 0,
+      max: 10,
+    });
+    expect(out.fromItems).toMatchObject({ min: 0, max: 10, value: 8 });
+    expect(out.stanceFresh).toMatchObject({
+      kind: "text",
+      value: "calm",
+      options: ["calm", "irate"],
+    });
+    expect(out.statFresh).toMatchObject({
+      kind: "record",
+      value: { hp: 8 },
+      fields: { hp: { kind: "number", min: 0, max: 10 } },
+    });
+    expect(out.bag).toMatchObject({
+      kind: "list",
+      value: ["a"],
+      max: 5,
+    });
+
+    // Collision with kind `thing` suggests full ref `p#thing` for both read and writes!
+    expect(errors.getThing).toContain('add "p#thing" to "read"');
+    expect(errors.itemThing).toContain('add "p#thing" to "read"');
+    expect(errors.writeThing).toContain('add "p#thing" to "writes"');
+
+    // Following the suggested full ref works end-to-end.
+    const fixed = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: state, id: thing, value: 20, secret: true }",
+        "  - { type: runtime, id: use-thing, description: d, function: useThing, read: [p#thing], writes: [p#thing] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const fixedLib = buildLibrary([world, fixed], {
+      code: new Map([
+        [
+          "p",
+          {
+            useThing(_input: unknown, ctx: RuntimeContext) {
+              return [
+                ctx.get("thing"),
+                ctx.change({ state: "thing", add: 1, why: "ok" }),
+              ];
+            },
+          },
+        ],
+      ]),
+    });
+    expect(fixedLib.problems).toEqual([]);
+    const dFixed = new Draft(fixedLib, foldLog([]));
+    expect(
+      await invokeCallRuntime(
+        dFixed,
+        fixedLib.runtimes.get("p#use-thing")!,
+        { kind: "host" },
+        {},
+        { random: () => 0.5, codeMs: 5_000 },
+      ),
+    ).toEqual({ output: [20, 21] });
+  });
+});
