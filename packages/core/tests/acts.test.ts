@@ -415,6 +415,17 @@ describe("Step 7 — Phase 2: quote extraction and PlayerAction.speech", () => {
     ]);
     expect(extractQuotes('「  」空的不算，it\'s fine，"ok"')).toEqual(["ok"]);
     expect(extractQuotes("「走」「等」「走」")).toEqual(["走", "等", "走"]);
+    // A quote that is never closed takes nothing after it along
+    for (const text of [
+      "未闭合「不算；我对阿宁说「别动」",
+      "他写着“未完，接着我对阿宁说「别动」",
+      '他拿着 5" 的刀，对阿宁说「别动」',
+    ])
+      expect(extractQuotes(text), text).toEqual(["别动"]);
+    expect(extractQuotes("「外「甲」和「乙」")).toEqual(["甲", "乙"]);
+    expect(extractQuotes("「外「甲」和「乙」层」")).toEqual([
+      "外「甲」和「乙」层",
+    ]);
   });
 
   it("preserves explicit speech (including speech: [] and speech-only with empty text) across host, judge, and GameView", async () => {
@@ -898,26 +909,21 @@ items:
 `,
       { "code/index.js": "" },
     );
-    const captured: {
-      fn: unknown;
-      afterEvents: (readonly { type: string }[])[];
-    } = { fn: null, afterEvents: [] };
+    type Ctx = {
+      item: (r: string) => unknown;
+      items: (k: string) => unknown[];
+    };
+    const captured: { fn: unknown[]; after: unknown[] } = { fn: [], after: [] };
     const code = new Map<string, PackageCode>([
       [
         "probe",
         {
-          fn: (ctx: {
-            item: (r: string) => unknown;
-            items: (k: string) => unknown[];
-          }) => {
-            captured.fn = {
-              one: ctx.item("w#ning"),
-              all: ctx.items("character"),
-            };
+          fn: (_input: unknown, ctx: Ctx) => {
+            captured.fn.push(ctx.item("w#ning"), ctx.items("character"));
             return { ok: true };
           },
-          afterWatch: (ctx: { events: readonly { type: string }[] }) => {
-            captured.afterEvents = [...captured.afterEvents, ctx.events];
+          afterWatch: (input: unknown, ctx: Ctx) => {
+            captured.after.push(input, ctx.items("character"));
             return { ok: true };
           },
         },
@@ -977,16 +983,15 @@ items:
       keeperSeen.join("\n"),
       judgeSeen.join("\n"),
       JSON.stringify(captured.fn),
-      JSON.stringify(captured.afterEvents),
+      JSON.stringify(captured.after),
       agentPrompts.join("\n"),
     ];
     for (const s of surfaces) {
       expect(s).not.toContain("ACTS-LEAK-99");
       expect(s).not.toContain("TOLD-LEAK-99");
     }
-    const afterTypes = captured.afterEvents.flat().map((e) => e.type);
-    expect(afterTypes).not.toContain("heard");
-    expect(afterTypes).not.toContain("said");
+    expect(JSON.stringify(captured.fn)).toContain("船夫。");
+    expect(JSON.stringify(captured.after)).toContain("船夫。");
     expect(agentPrompts.length).toBeGreaterThan(0);
   });
 
@@ -1290,6 +1295,48 @@ items:
     ]);
   });
 
+  it("keeps the player's words for a secret character who is revealed during the turn, and never tells how many are secret", async () => {
+    const world = pkg(`
+kind: world
+id: w
+language: zh-CN
+start: pier
+items:
+  - { type: place, id: pier, name: 渡口 }
+  - { type: character, id: spy, name: 影子, at: pier, text: 跟踪的人。, acts: 不轻易开口。, secret: true }
+  - { type: state, id: bell, name: 钟声, value: 0 }
+  - { type: trigger, id: out, name: 现身, when: { bell: 1 }, repeat: once, do: [{ reveal: spy }] }
+`);
+    const h = await openActsHarness({ world });
+    await h.start();
+    await h.play(
+      "我敲响钟，喊道「出来吧」",
+      toolCall("change", { state: "bell", set: 1, why: "钟响了" }),
+      settleCall([{ words: 1, to: "w#spy" }]),
+    );
+    // Nobody could hear them before, so nothing had to be settled first
+    expect(h.hostReqs[0]!.toolChoice).toBe("auto");
+    expect(h.hostReqs[0]!.tools.map((t) => t.name)).not.toContain("settle");
+    expect(dumpReq(h.hostReqs[0]!)).not.toContain("settle.speech");
+    expect(h.mindReqs).toHaveLength(1);
+    expect(dumpReq(h.mindReqs[0]!)).toContain("出来吧");
+
+    const plugin = pkg(`
+kind: plugin
+id: crowd
+items:
+  - { type: character, id: a, name: 甲, acts: 直说。 }
+  - { type: character, id: b, name: 乙, acts: 直说。, secret: true }
+  - { type: character, id: c, name: 丙, acts: 直说。, secret: true }
+`);
+    const asks = (await openActsHarness({ world, plugins: [plugin] })).game
+      .pending()
+      .packages.flatMap((p) => p.items.map((i) => i.text))
+      .join("\n");
+    expect(asks).toContain("有些人物由独立的 agent 扮演");
+    expect(asks).not.toMatch(/\d+ 个人物/);
+  });
+
   it("retries strict settle at most once with acts: 2nd call keeps valid events even with repeated typo, and 2nd unreadable call stops forcing settle", async () => {
     const world = pkg(`
 kind: world
@@ -1328,6 +1375,11 @@ items:
       { tool: "settle" },
       "auto",
     ]);
+    // Nothing of the first call counted, so it does not say that anything was settled.
+    const firstReply = h1.hostReqs[1]!.messages.at(-1)!.text;
+    expect(firstReply).toContain('unknown event "w#typo"');
+    expect(firstReply).toContain("Nothing was settled.");
+    expect(firstReply).not.toContain("w#ring");
     expect(h1.game.view().values["w#bell"]).toBe(1);
     expect(h1.mindReqs).toHaveLength(1);
     expect(dumpReq(h1.mindReqs[0]!)).toContain("你听见港钟响了。");

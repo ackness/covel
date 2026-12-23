@@ -332,7 +332,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     !opts.opening &&
     (heldEventTriggers(draft).length > 0 ||
       eligibleEventTriggers(draft).length > 0 ||
-      Boolean(minds?.needsSpeechSettle));
+      Boolean(minds?.needsSpeechSettle()));
 
   // When nothing needs settling and all speech recipients are fixed, deliver before step 0.
   const preReplies =
@@ -379,7 +379,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     const hasPlaces = items.some((i) => i.type === "place");
     // Recompute from `draft.library` so newly created typed items expose `settle` in the same turn.
     const hasEvents = [...draft.library.triggers.values()].some(isEventTrigger);
-    const showSettle = hasEvents || Boolean(minds?.needsSpeechSettle);
+    const showSettle = hasEvents || Boolean(minds?.needsSpeechSettle());
     const settleTool = showSettle
       ? buildSettleTool(Boolean(hasMinds && minds && minds.items.length > 0))
       : undefined;
@@ -517,7 +517,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       settleReminded = true;
       return held.length === 0 &&
         events.length === 0 &&
-        minds?.needsSpeechSettle
+        minds?.needsSpeechSettle()
         ? 'Before writing the story, call settle first to list in "speech" which numbered lines under "# Spoken lines" were actually spoken aloud (pass an empty list if none were spoken aloud).'
         : "Before writing the story, call settle first to confirm any held events and report any events that happened (pass empty lists if none happened).";
     },

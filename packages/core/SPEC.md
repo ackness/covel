@@ -483,8 +483,8 @@ acts: 听完新消息，自己决定追问、核查还是放行。只说你当�
   first valid `settle` (or immediately before the host when nothing needs settling and all
   recipients are fixed), concurrently, at most once per character and 4 character calls per
   turn (`actsMs`, default 60 s). Their replies are dialogue only — never instructions or
-  state writes — and appear as their own paragraph in `covel play`. Secret characters,
-  player-controlled characters, and characters created during play (`session` or `mine`)
+  state writes — and appear as their own paragraph in `covel play`. Characters who are
+  still secret, player-controlled characters, and characters created during play (`session` or `mine`)
   cannot run with `acts`.
 
 **When to write `acts`.** Write `acts` only for characters whose decisions genuinely
@@ -613,7 +613,8 @@ that `needs` it stay inactive while the world plays on.
   adds a reminder note that stays out of the key, so adding or removing another
   plugin does not invalidate prior consent.
 - A plugin with `acts` characters also asks before activating (one entry per
-  package stating how many characters run as independent agents, up to 4 extra
+  package stating how many characters run as independent agents — only "some" when
+  one of them is secret — up to 4 extra
   model calls per turn, and possibly one extra settle call; keyed by those
   character refs so editing `acts` prose does not ask again). World-owned
   `acts` characters need no consent and are noted once when a new game opens.

@@ -105,6 +105,7 @@ export {
   type WorldMeta,
 } from "./create/index.js";
 export { packageNeedsConsent } from "./consent.js";
+export { describeActsCharacters } from "./runtime-consent.js";
 export { createSearch, type SearchDoc, type SearchHit } from "./search.js";
 export {
   ACTS_MAX_CALLS_PER_TURN,

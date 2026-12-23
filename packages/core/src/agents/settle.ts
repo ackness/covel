@@ -135,9 +135,9 @@ export function handleSettle(
   const draft = strict ? outerDraft.fork() : outerDraft;
   const deniedFollowUps = strict ? new Set(outerDenied) : outerDenied;
   const lines: string[] = [];
-  let failed = false;
+  const errors: string[] = [];
   const refuse = (line: string) => {
-    failed = true;
+    errors.push(line);
     lines.push(line);
   };
 
@@ -377,9 +377,13 @@ export function handleSettle(
     }
   }
 
-  if (strict && failed) {
+  if (strict && errors.length > 0) {
+    // Not what would have been settled: none of it was.
     return fail(
-      [...lines, "Fix the errors above and call settle again."].join("\n"),
+      [
+        ...errors,
+        "Nothing was settled. Fix the errors above and call settle again with everything that belongs in it, not only the corrections.",
+      ].join("\n"),
     );
   }
   if (strict) {

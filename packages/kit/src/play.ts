@@ -7,9 +7,9 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
-  ACTS_MAX_CALLS_PER_TURN,
   checkWorldPlayability,
   cleanSingleLine,
+  describeActsCharacters,
   extraPackageRejection,
   foldLog,
   libraryInPlay,
@@ -23,6 +23,7 @@ import {
   type Addition,
   type AgreeResult,
   type AppliedChange,
+  type CharacterItem,
   type DecisionModel,
   type Game,
   type GameState,
@@ -259,15 +260,14 @@ export async function runPlay(
       agreedFlagSet,
     };
     if (initial.stories.length === 0) {
-      const worldActsCount = [...game.library.items.values()].filter(
-        (i) =>
+      const worldActs = [...game.library.items.values()].filter(
+        (i): i is CharacterItem =>
           i.type === "character" && i.package === worldId && Boolean(i.acts),
-      ).length;
-      if (worldActsCount > 0) {
+      );
+      if (worldActs.length > 0) {
+        const cost = describeActsCharacters(worldActs, uiLang);
         io.write(
-          uiLang === "zh"
-            ? `这个世界里有 ${worldActsCount} 个人物由独立的 agent 扮演，每回合最多多调用 ${ACTS_MAX_CALLS_PER_TURN} 次模型，另外可能多一次结算。`
-            : `This world has ${worldActsCount} ${worldActsCount === 1 ? "character" : "characters"} played by independent agents (up to ${ACTS_MAX_CALLS_PER_TURN} extra model calls per turn, plus possibly one extra settle call).`,
+          uiLang === "zh" ? `这个世界里：${cost}` : `This world: ${cost}`,
         );
       }
       await showTurn(await game.start(), game, store, gameId, ui, io);

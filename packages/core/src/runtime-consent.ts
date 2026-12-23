@@ -19,6 +19,7 @@ import { cmpRef } from "./state/index.js";
 import {
   CREATE_KINDS,
   READ_KINDS,
+  type CharacterItem,
   type Item,
   type Json,
   type Library,
@@ -61,14 +62,17 @@ export function canonicalActsPayload(characterRefs: readonly string[]): Json {
   return { kind: "acts", characters: sorted(uniq(characterRefs)) };
 }
 
-/** Renders the package-level consent entry for a plugin's independent `[acts]` characters. */
+/** Tells the player what `[acts]` characters cost. How many is left out when some are secret. */
 export function describeActsCharacters(
-  count: number,
+  characters: readonly CharacterItem[],
   lang: PlainLanguage,
 ): string {
+  const count = characters.some((c) => c.secret)
+    ? undefined
+    : characters.length;
   return lang === "zh"
-    ? `${count} 个人物由独立的 agent 扮演，每回合最多多调用 ${ACTS_MAX_CALLS_PER_TURN} 次模型，另外可能多一次结算。`
-    : `${count} ${count === 1 ? "character is" : "characters are"} played by independent agents, up to ${ACTS_MAX_CALLS_PER_TURN} extra model calls per turn, plus possibly one extra settle call.`;
+    ? `${count === undefined ? "有些" : `${count} 个`}人物由独立的 agent 扮演，每回合最多多调用 ${ACTS_MAX_CALLS_PER_TURN} 次模型，另外可能多一次结算。`
+    : `${count ?? "Some"} ${count === 1 ? "character is" : "characters are"} played by independent agents, up to ${ACTS_MAX_CALLS_PER_TURN} extra model calls per turn, plus possibly one extra settle call.`;
 }
 
 /** True when a plugin runtime requires player consent before the package activates. */

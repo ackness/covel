@@ -3548,7 +3548,7 @@ items:
     expect(res.exitCode).toBe(0);
     expect(buf.err).toEqual([]);
     const out = buf.out.join("\n");
-    expect(out).toContain("这个世界里有 1 个人物由独立的 agent 扮演");
+    expect(out).toContain("这个世界里：1 个人物由独立的 agent 扮演");
     expect(out).toContain(
       "阿宁：（压低声音）上船吧。\n\n阿宁没有多言，解开了缆绳。",
     );

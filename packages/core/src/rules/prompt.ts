@@ -338,7 +338,7 @@ export function buildTranslateSystemPrompt(
     : "";
   const actsExampleNum = hasReplaces ? 9 : 8;
   const actsExample = hasOwnActs
-    ? `\n${actsExampleNum}. Private tell to an \`[acts]\` character of this package:\n   \`{ "rule": ${actsExampleNum}, "items": [{ "type": "trigger", "id": "xiao-man-stays", "name": "Xiao Man decides to stay", "when": { "trust[mara]": { "min": 3 } }, "repeat": "once", "do": [{ "tell": "You decide to stay and keep Old Ge company.", "to": "xiao-man" }] }] }\``
+    ? `\n${actsExampleNum}. Private tell to an \`[acts]\` character of this package:\n   \`{ "rule": ${actsExampleNum}, "items": [{ "type": "trigger", "id": "xiao-man-stays", "name": "Xiao Man thinks it over", "when": { "trust[mara]": { "min": 3 } }, "repeat": "once", "do": [{ "tell": "You decide to stay and keep Old Ge company.", "to": "xiao-man" }] }] }\``
     : "";
   const replacesRule = hasReplaces
     ? '\n- **Replacing a world rule:** when a sentence changes or overrides a rule listed under "## Replaceable world rules", emit a trigger with `replaces: "<world>#<id>"` and omit unchanged `event`/`when`/`repeat`/`chance`. Never target a rule not listed there.'

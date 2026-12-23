@@ -54,16 +54,18 @@ const charLabel = (ch: { readonly name: string; readonly ref: string }) =>
 const omitNotice = (kind: string) => (n: number) =>
   `... (${n} earlier ${kind} omitted)`;
 
-/** Extracts outermost matched quoted spans (`「」`, `“”`, `"…"`), discarding mismatched or unclosed spans. */
+/**
+ * Extracts outermost matched quoted spans (`「」`, `“”`, `"…"`), discarding
+ * mismatched spans. An unclosed quote is dropped alone, not what comes after it.
+ */
 export function extractQuotes(text: string): string[] {
-  const out: string[] = [];
+  const spans: { readonly start: number; readonly words: string }[] = [];
   const stack: { readonly close: string; readonly start: number }[] = [];
   const closeAt = (idx: number) => {
-    const popped = stack.pop()!;
-    if (stack.length === 0) {
-      const words = text.slice(popped.start, idx).trim();
-      if (words) out.push(words);
-    }
+    const { start } = stack.pop()!;
+    // Quotes inside this one are part of it.
+    while (spans.length > 0 && spans.at(-1)!.start > start) spans.pop();
+    spans.push({ start, words: text.slice(start, idx).trim() });
   };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
@@ -79,7 +81,7 @@ export function extractQuotes(text: string): string[] {
       else stack.push({ close: '"', start: i + 1 });
     }
   }
-  return out;
+  return spans.flatMap(({ words }) => (words ? [words] : []));
 }
 
 /** All player-controlled character refs this turn (logged and newly acting). */
@@ -300,10 +302,13 @@ function formatSpokenLines(
         ? `[addressed to ${labelRef(item.fixedTo)} — fixed]`
         : item.fixedTo === null
           ? "[recipient unavailable — cannot reassign]"
-          : item.source === "box"
-            ? '[spoken aloud — assign recipient or "none" in settle.speech]'
-            : '[quoted — include in settle.speech with recipient or "none" only if actually spoken aloud]';
-    return `${item.num}. ${who}: ${formatValue(item.words)} ${tag}`;
+          : eligible.length === 0
+            ? `[${item.source === "box" ? "spoken aloud" : "quoted"}]`
+            : item.source === "box"
+              ? '[spoken aloud — assign recipient or "none" in settle.speech]'
+              : '[quoted — include in settle.speech with recipient or "none" only if actually spoken aloud]';
+    const words = truncateText(item.words, MAX_SPOKEN_CHARS, "...");
+    return `${item.num}. ${who}: ${formatValue(words)} ${tag}`;
   });
   if (eligible.length)
     lines.unshift(
@@ -472,7 +477,8 @@ export function createTurnMinds(opts: {
 
   return {
     items,
-    needsSpeechSettle:
+    // Asked anew each time: a character may be revealed during the turn.
+    needsSpeechSettle: () =>
       items.some((s) => s.fixedTo === undefined) &&
       hasMind(draft.library, players, true),
     spokenLines: hasMinds
@@ -481,7 +487,8 @@ export function createTurnMinds(opts: {
     hasDelivered: () => delivered,
 
     async deliverOnce(assigned: ReadonlyMap<number, string> = new Map()) {
-      if (delivered) return "";
+      // With nobody to hear them yet, the words wait for whoever is revealed later this turn.
+      if (delivered || !hasMind(draft.library, players, true)) return "";
       delivered = true;
       const targets = new Map<string, CharacterItem>();
       for (const item of items) {

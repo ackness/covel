@@ -800,7 +800,7 @@ function collectConsentForPackage(
     .sort((a, b) => cmpRef(a.ref, b.ref));
   if (actsChars.length > 0) {
     items.push({
-      text: describeActsCharacters(actsChars.length, scope.lang),
+      text: describeActsCharacters(actsChars, scope.lang),
       key: sha256Key(canonicalActsPayload(actsChars.map((c) => c.ref))),
     });
   }
