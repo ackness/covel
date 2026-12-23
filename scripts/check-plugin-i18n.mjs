@@ -176,14 +176,14 @@ const FRAMEWORK_CHINESE_LINES = {
   // The numerals that number a line ("一、") in a secret that an agent may have copied.
   "packages/core/src/agents/secret-copy.ts": 1,
   // Author-facing and player-facing Chinese/English plain-language rendering and CLI output.
-  "packages/core/src/agents/acts.ts": 1,
+  "packages/core/src/agents/acts.ts": 2,
   "packages/core/src/context/host.ts": 2,
   "packages/core/src/create/choices.ts": 16,
   "packages/core/src/create/draft.ts": 2,
   "packages/core/src/create/extend.ts": 4,
   "packages/core/src/create/item-label.ts": 3,
   "packages/core/src/create/item-summary.ts": 31,
-  "packages/core/src/create/listing.ts": 75,
+  "packages/core/src/create/listing.ts": 77,
   "packages/core/src/create/next-steps.ts": 17,
   "packages/core/src/create/package-plan.ts": 1,
   "packages/core/src/create/readiness.ts": 28,
@@ -197,7 +197,7 @@ const FRAMEWORK_CHINESE_LINES = {
   "packages/kit/src/create-folder.ts": 6,
   "packages/kit/src/create.ts": 8,
   "packages/kit/src/lock.ts": 1,
-  "packages/kit/src/play.ts": 39,
+  "packages/kit/src/play.ts": 43,
   "packages/kit/src/rules.ts": 10,
   // Player-name locale pair written into imported world content.
   "apps/server/src/world-import/st/macros.ts": 1,

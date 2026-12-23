@@ -415,6 +415,10 @@ describe("Step 7 — Phase 2: quote extraction and PlayerAction.speech", () => {
     ]);
     expect(extractQuotes('「  」空的不算，it\'s fine，"ok"')).toEqual(["ok"]);
     expect(extractQuotes("「走」「等」「走」")).toEqual(["走", "等", "走"]);
+    expect(extractQuotes("我说『走』，又说『别「动」』")).toEqual([
+      "走",
+      "别「动」",
+    ]);
     // A quote that is never closed takes nothing after it along
     for (const text of [
       "未闭合「不算；我对阿宁说「别动」",
@@ -687,6 +691,126 @@ items:
     expect(got).not.toContain("编造内容");
     expect(got).not.toContain("偷加字段");
     expect(got.indexOf("船底漏水了")).toBeLessThan(got.indexOf("听见了？"));
+  });
+
+  describe("words said without quotation marks", () => {
+    const world = pkg(`
+kind: world
+id: w
+language: zh-CN
+start: pier
+items:
+  - { type: place, id: pier, name: 渡口 }
+  - { type: character, id: a, name: 阿甲, at: pier, acts: 爱追问。 }
+  - { type: character, id: b, name: 阿乙, at: pier, acts: 说话直爽。 }
+`);
+    const speak = (character: string, words?: string) =>
+      toolCall("speak", { character, ...(words ? { words } : {}) });
+    const toolTexts = (h: Awaited<ReturnType<typeof openActsHarness>>) =>
+      h.hostReqs
+        .at(-1)!
+        .messages.filter((m) => m.role === "tool")
+        .map((m) => m.text);
+
+    it("reach the character exactly as picked, with nothing of the text around them, and are forgotten on undo", async () => {
+      const h = await openActsHarness({ world });
+      await h.start();
+      await h.play("我骗阿甲说灯掉进水里了", speak("a", "灯掉进水里了"));
+      expect(h.mindReqs).toHaveLength(1);
+      const got = dumpReq(h.mindReqs[0]!);
+      expect(got).toContain("灯掉进水里了");
+      expect(got).not.toContain("骗");
+
+      await h.game.undo(1);
+      await h.play("我看着阿甲", speak("a"));
+      expect(dumpReq(h.mindReqs[0]!)).not.toContain("灯掉进水里了");
+    });
+
+    it.each([
+      ["made-up words", "我告诉阿甲灯掉进水里了", "灯被你偷了"],
+      [
+        "phrases out of order",
+        "我告诉阿甲灯丢了，船也漏了",
+        "船也漏了，灯丢了",
+      ],
+      ["a quoted line", "我心想「他在撒谎」，朝阿甲笑笑", "他在撒谎"],
+      ["a quoted line with its marks", "我心想「他在撒谎」", "「他在撒谎」"],
+      [
+        "a quoted line about someone else",
+        "我心想「他在撒谎」",
+        "「你在撒谎」",
+      ],
+      [
+        "a quoted line with text beside it",
+        "我心想「灯在包里」，朝阿甲笑笑",
+        "「灯在包里」，笑笑",
+      ],
+      [
+        "text beside a line that was spoken",
+        "我对阿甲说「灯掉了」，其实灯在我包里",
+        "灯在我包里",
+      ],
+    ])("refuses %s", async (_, text, words) => {
+      const h = await openActsHarness({ world });
+      await h.start();
+      const spoken = text.includes("灯掉了") ? [{ words: 1, to: "a" }] : [];
+      await h.play(text, settleCall(spoken), speak("a", words));
+      expect(toolTexts(h).at(-1)).toContain("Refused");
+      expect(h.mindReqs).toHaveLength(spoken.length);
+      expect(JSON.stringify(await h.logEvents())).not.toContain(
+        `"text":"${words}"`,
+      );
+    });
+
+    it("count when the only quotation marks were not speech", async () => {
+      const h = await openActsHarness({ world });
+      await h.start();
+      const words = "“和平百货”什么时候开门";
+      await h.play(`我问阿甲${words}`, settleCall(), speak("a", words));
+      expect(dumpReq(h.mindReqs[0]!)).toContain("什么时候开门");
+    });
+
+    it.each([
+      ["我跟阿甲说我来晚了，问他是不是真要走", "我来晚了……你是不是真要走？"],
+      ["我告诉阿甲：你们，快走", "你们，快走"],
+    ])("may skip what is not said aloud: %s", async (text, words) => {
+      const h = await openActsHarness({ world });
+      await h.start();
+      await h.play(text, speak("a", words));
+      const got = dumpReq(h.mindReqs[0]!);
+      expect(got).toContain(words);
+      expect(got).not.toMatch(/问他|告诉/);
+    });
+
+    it("are not looked for when the app said what is spoken", async () => {
+      const h = await openActsHarness({ world });
+      await h.start();
+      await h.play(
+        { text: "我心想灯在我包里", speech: [{ words: "灯掉了", to: "w#a" }] },
+        speak("a", "灯在我包里"),
+      );
+      expect(toolTexts(h).at(-1)).toContain("Refused");
+    });
+
+    it("let a character who already replied hear them without a second reply, and reach several characters", async () => {
+      const h = await openActsHarness({ world });
+      await h.start();
+      await h.play(
+        "我告诉他们船漏了，明早走",
+        speak("a", "船漏了"),
+        speak("a", "明早走"),
+        speak("a", "明早走"),
+        speak("b", "船漏了，明早走"),
+      );
+      expect(h.mindReqs).toHaveLength(2);
+      expect(toolTexts(h)[1]).toContain("already had their turn");
+      const heard = (await h.logEvents()).filter((e) => e.type === "heard");
+      expect(heard.map((e) => [e.character, e.text])).toEqual([
+        ["w#a", "船漏了"],
+        ["w#a", "明早走"],
+        ["w#b", "船漏了，明早走"],
+      ]);
+    });
   });
 
   it("Acceptance 4: concurrent replies isolated, single timeout degrades with notice, 4-call cap enforced without touching hostCalls, AbortSignal cancels turn", async () => {

@@ -377,7 +377,7 @@ function makeContext(
           `Runtime "${rt.ref}" is not allowed to read story; add "story" to "read"`,
         );
       }
-      return readRuntimeStory(sub);
+      return readRuntimeStory(sub, env.actions);
     },
   };
 }

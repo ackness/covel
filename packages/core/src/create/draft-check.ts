@@ -39,7 +39,7 @@ export interface AuthorOwned {
   readonly extraFiles: PackageFiles;
   readonly extraPkg?: LoadedPackage;
   readonly edits: ReadonlyMap<string, HandEdit>;
-  /** New entries in `package.yaml`; one that cannot be read is left for the save to report. */
+  /** New entries in `package.yaml`; of one that cannot be read, only what others may refer to. */
   readonly added: readonly PackageItem[];
   /** Ids the model must not take, with the file each is in. */
   readonly ids: ReadonlyMap<string, string>;
@@ -53,12 +53,15 @@ export interface DraftIssue {
 
 interface RawIssue extends DraftIssue {
   readonly file?: string;
+  /** The public rule to blame. */
   readonly sentence?: string;
 }
 
 export interface DraftCheckOptions {
   /** The draft as it would be recorded. */
   readonly record: CreateRecord;
+  /** What the last run took. */
+  readonly last?: CreateRecord;
   /** Package metadata fields supplied by the model so far (may be partial). */
   readonly pkg: Partial<PackageMeta>;
   readonly plugins: readonly LoadedPackage[];
@@ -97,13 +100,20 @@ export function collectAuthorOwned(
     (extraPkg?.items ?? []).map((i) => [i.id, i.source?.file ?? "extra file"]),
   );
   const added: PackageItem[] = [];
+  const taken = new Set(last?.items.map(({ item }) => item.id));
   for (const [part, { kind, entry }] of edits) {
     if (kind !== "added" || !entry || part === "") continue;
-    if (canRead(pkgId, entry)) added.push(entry);
+    const { type = null, id = null } = entry;
+    // The least that can be read; a state needs a value too.
+    const bare = { type, id, ...(type === "state" ? { value: 0 } : {}) };
+    const readable = [entry, bare].find((e) => canRead(pkgId, e));
+    if (readable) added.push(readable);
+    // An id that the document had first stays with it; the save asks which one counts.
     if (
       !part.startsWith(RULE_PREFIX) &&
       !part.startsWith("\0") &&
-      !ids.has(part)
+      !ids.has(part) &&
+      !taken.has(part)
     )
       ids.set(part, GENERATED_PACKAGE_FILE);
   }
@@ -176,11 +186,35 @@ export function worldProblems(
  * deleted is not looked at here: only the save knows what comes of both.
  */
 export function checkDraft(options: DraftCheckOptions): DraftIssue[] {
+  const issues = draftIssues(options);
+  const { last, author } = options;
+  if (issues.length === 0 || !last || !author) return issues;
+  // What the author's own content did to the last draft already is not the model's to mend.
+  const keysOf = (more: Partial<DraftCheckOptions>) =>
+    new Set(draftIssues({ ...options, ...more }).map(issueKey));
+  const before = keysOf({ record: last });
+  const alone = keysOf({ author: undefined });
+  return issues.filter((i) => {
+    const key = issueKey(i);
+    return alone.has(key) || !before.has(key);
+  });
+}
+
+const issueKey = ({ itemId = "", message }: DraftIssue): string =>
+  `${itemId}\0${message}`;
+
+function draftIssues(options: DraftCheckOptions): DraftIssue[] {
   const { record, plugins, author } = options;
   const draftMap = toPackageMap(derivePackageData(record));
-  // Where the author has taken over an id, theirs counts.
-  for (const id of author?.ids.keys() ?? []) draftMap.delete(id);
-  for (const entry of author?.added ?? []) draftMap.set(partKey(entry), entry);
+  const own = new Set(record.items.map(({ item }) => item.id));
+  for (const { id } of author?.extraPkg?.items ?? []) {
+    draftMap.delete(id);
+    own.delete(id);
+  }
+  for (const entry of author?.added ?? []) {
+    const part = partKey(entry);
+    if (!draftMap.has(part)) draftMap.set(part, entry);
+  }
   const { loaded, alone, withPlugins, libraries, targetWorld, extraSecrets } =
     loadPackageLibs(
       fromPackageMap(draftMap),
@@ -196,26 +230,16 @@ export function checkDraft(options: DraftCheckOptions): DraftIssue[] {
     ...exposedSecretThings(loaded, alone, record.package.id),
     ...exposedSecrets(loaded, options, extraSecrets),
   ];
-  const fromAuthor = (i: RawIssue) => {
-    if (i.file !== undefined && i.file !== GENERATED_PACKAGE_FILE) return true;
-    if (i.itemId !== undefined && author?.ids.has(i.itemId)) return true;
-    if (i.sentence === undefined || !author) return false;
-    const s = normalizeSentence(i.sentence);
-    return (
-      author.edits.get(`${RULE_PREFIX}${s}`)?.kind === "added" ||
-      (author.extraPkg?.rules.some(
-        (r) => normalizeSentence(r.sentence) === s,
-      ) ??
-        false)
-    );
-  };
+  const fromAuthor = ({ file, itemId, sentence }: RawIssue) =>
+    (file !== undefined && file !== GENERATED_PACKAGE_FILE) ||
+    (itemId !== undefined ? !own.has(itemId) : sentence !== undefined);
   const unique = new Map(
     found
       .filter((i) => !fromAuthor(i) && (!i.itemId || !material.has(i.itemId)))
-      .map(({ itemId, message }) => [
-        `${itemId ?? ""}\0${message}`,
-        itemId !== undefined ? { itemId, message } : { message },
-      ]),
+      .map(({ itemId, message }) => {
+        const issue = itemId !== undefined ? { itemId, message } : { message };
+        return [issueKey(issue), issue];
+      }),
   );
   return [...unique.values()];
 }

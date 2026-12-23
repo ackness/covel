@@ -31,6 +31,7 @@ import {
   type Model,
   type ModelTool,
   type ModelToolCall,
+  type PlayerAction,
   type Runtime,
   type RuntimeStory,
 } from "../types.js";
@@ -124,25 +125,31 @@ function formatStorySection(
   sees: (item: Item) => boolean,
   library: Library,
 ): string {
-  const actions = story.actions
-    .map((a) => ({ a, raw: formatActionForContext(a, library).trim() }))
-    .filter((x) => x.raw.length > 0)
-    .map(({ a, raw }) => {
-      const ch = a.character ? library.items.get(a.character) : undefined;
-      const text = neutralizeTags(raw);
-      return ch && sees(ch)
-        ? `- ${oneLine(ch.name)} (${ch.ref}): ${text}`
-        : `- ${text}`;
-    });
-  const parts = actions.length
-    ? [
-        `## Players' words\n${truncateText(actions.join("\n"), 2_000, "... (truncated)")}`,
-      ]
-    : [];
+  const wordsPart = (title: string, actions: readonly PlayerAction[]) => {
+    const lines = actions
+      .map((a) => ({ a, raw: formatActionForContext(a, library).trim() }))
+      .filter((x) => x.raw.length > 0)
+      .map(({ a, raw }) => {
+        const ch = a.character ? library.items.get(a.character) : undefined;
+        const text = neutralizeTags(raw);
+        return ch && sees(ch)
+          ? `- ${oneLine(ch.name)} (${ch.ref}): ${text}`
+          : `- ${text}`;
+      });
+    return lines.length
+      ? [
+          `## ${title}\n${truncateText(lines.join("\n"), 2_000, "... (truncated)")}`,
+        ]
+      : [];
+  };
+  const parts = [
+    ...wordsPart("Players' words right now (not told yet)", story.now),
+    ...wordsPart(`Players' words in turn ${story.turn}`, story.actions),
+  ];
   const earlier = [...story.earlier]
     .reverse()
     .map((e) => `- Turn ${e.turn}: ${neutralizeTags(e.summary)}`);
-  const used = parts[0] ? parts[0].length + 2 : 0;
+  const used = parts.reduce((sum, part) => sum + part.length + 2, 0);
   parts.push(
     fitStoryBlock(
       story.turn,
@@ -166,6 +173,7 @@ function buildAgentMaterials(
   rt: Runtime,
   sub: Draft,
   payload: RuntimePayload,
+  now: readonly PlayerAction[] | undefined,
 ): { readonly text: string; readonly deliveredCount: number } {
   const sees = (item: Item) => runtimeSeesSecretOrPublic(item, rt);
   const presentLine = (item: Item): string => {
@@ -205,7 +213,7 @@ function buildAgentMaterials(
     }
   }
   if (rt.reads.kinds.includes("story")) {
-    const story = readRuntimeStory(sub);
+    const story = readRuntimeStory(sub, now);
     sections.push(
       story
         ? formatStorySection(story, sees, sub.library)
@@ -423,7 +431,7 @@ export async function runAgentRuntime(
 
   const lastStep = AGENT_MAX_STEPS - 1;
   try {
-    const materials = buildAgentMaterials(rt, sub, payload);
+    const materials = buildAgentMaterials(rt, sub, payload, env.actions);
     const loopRes = await runAgentLoop({
       model: meteredModel,
       initialMessages: [

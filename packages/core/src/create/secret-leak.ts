@@ -14,6 +14,8 @@ import type {
 import { isRecord } from "../values.js";
 
 export interface SecretNameLeak {
+  /** Two secret items may share a name; absent when the secret is a rule. */
+  readonly secretId?: string;
   readonly secretName: string;
   /** The public text repeats the whole text of the secret item, not just its name. */
   readonly copied?: true;
@@ -132,7 +134,7 @@ function resolveItemType(
 }
 
 interface Secret {
-  readonly id: string;
+  readonly id?: string;
   readonly name: string;
   readonly re: RegExp;
   readonly copied?: true;
@@ -141,9 +143,9 @@ interface Secret {
 
 /** Matches a public text that repeats all of `text`, if that says enough to be told apart. */
 function copyOf(
-  id: string,
   name: string,
   text: string,
+  id?: string,
   foreign?: true,
 ): Secret[] {
   const sentence = text.replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
@@ -154,7 +156,8 @@ function copyOf(
     : [];
 }
 
-const leakOf = ({ name, copied, foreign }: Secret) => ({
+const leakOf = ({ id, name, copied, foreign }: Secret) => ({
+  ...(id !== undefined ? { secretId: id } : {}),
   secretName: name,
   ...(copied ? { copied } : {}),
   ...(foreign ? { foreign } : {}),
@@ -178,13 +181,11 @@ export function findSecretNameLeaks(
       const re = buildNameMatcher(name);
       const id = `${tag}${item.id}`;
       if (re) secrets.push({ id, name, re, ...(foreign ? { foreign } : {}) });
-      secrets.push(...copyOf(id, name, item.text, foreign));
+      secrets.push(...copyOf(name, item.text, id, foreign));
     }
-    for (const { secret, sentence, file, line } of source.rules) {
+    for (const { secret, sentence } of source.rules) {
       if (secret)
-        secrets.push(
-          ...copyOf(`${tag}${file}:${line}`, sentence, sentence, foreign),
-        );
+        secrets.push(...copyOf(sentence, sentence, undefined, foreign));
     }
   };
   collectFrom(pkg);
@@ -203,7 +204,8 @@ export function findSecretNameLeaks(
 
   const leaks: SecretNameLeak[] = [];
   const seen = new Set<string>();
-  const addLeak = (key: string, leak: SecretNameLeak) => {
+  const addLeak = (leak: SecretNameLeak) => {
+    const key = JSON.stringify(leak);
     if (seen.has(key)) return;
     seen.add(key);
     leaks.push(leak);
@@ -212,7 +214,7 @@ export function findSecretNameLeaks(
   for (const field of ["name", "description"] as const) {
     for (const secret of secrets) {
       if (!secret.re.test(pkg.info?.[field] ?? "")) continue;
-      addLeak(`package\0${field}\0${secret.id}`, {
+      addLeak({
         ...leakOf(secret),
         field,
         file: "package.yaml",
@@ -232,7 +234,7 @@ export function findSecretNameLeaks(
         if (field === "acts" && !secret.foreign && secret.id === item.id)
           continue;
         if (!secret.re.test(text)) continue;
-        addLeak(`item\0${item.id}\0${field}\0${secret.id}`, {
+        addLeak({
           ...leakOf(secret),
           itemId: item.id,
           itemName: item.name,
@@ -248,7 +250,7 @@ export function findSecretNameLeaks(
     if (rule.secret) continue;
     for (const secret of secrets) {
       if (!secret.re.test(rule.sentence)) continue;
-      addLeak(`rule\0${rule.file}\0${rule.line}\0${secret.id}`, {
+      addLeak({
         ...leakOf(secret),
         sentence: rule.sentence,
         field: "rule",
@@ -262,10 +264,13 @@ export function findSecretNameLeaks(
 }
 
 /** How the public text gives the secret away, to follow what it stands in. */
-export const describeLeak = ({ secretName, copied }: SecretNameLeak): string =>
-  copied
-    ? `repeats the text of secret "${secretName}"`
-    : `mentions secret item "${secretName}"`;
+export const describeLeak = ({
+  secretId,
+  secretName,
+  copied,
+}: SecretNameLeak): string =>
+  (copied ? "repeats the text of secret" : "mentions secret item") +
+  ` "${secretName}"${secretId !== undefined ? ` (${secretId})` : ""}`;
 
 /** Converts leaks into `notice` Problems for `covel check`. */
 export function secretLeakProblems(
@@ -290,7 +295,7 @@ export function secretLeakProblems(
     ];
     return {
       level: "notice",
-      message: `${inActs ? 'character "acts"' : `public ${field}`} ${describeLeak(leak)}`,
+      message: `${inActs ? 'character "acts"' : `public ${inRule ? `rule "${leak.sentence}"` : field}`} ${describeLeak(leak)}`,
       hint: joinOr(ways),
       ...(pkgId !== undefined ? { package: pkgId } : {}),
       ...(leak.file !== undefined ? { file: leak.file } : {}),

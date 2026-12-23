@@ -56,8 +56,21 @@ const charLabel = (ch: { readonly name: string; readonly ref: string }) =>
 const omitNotice = (kind: string) => (n: number) =>
   `... (${n} earlier ${kind} omitted)`;
 
+const QUOTE_PAIRS: Readonly<Record<string, string>> = {
+  "「": "」",
+  "『": "』",
+  "“": "”",
+};
+const CLOSING_QUOTES = Object.values(QUOTE_PAIRS);
+
+const withoutQuoteMarks = (text: string) => text.replace(/[「」『』“”"]/gu, "");
+
+/** What counts when a phrase is looked up: no quote marks, no Chinese pronouns. */
+const bare = (text: string) =>
+  withoutQuoteMarks(text).replace(/[你您我他她它咱]们?/gu, "");
+
 /**
- * Extracts outermost matched quoted spans (`「」`, `“”`, `"…"`), discarding
+ * Extracts outermost matched quoted spans (`「」`, `『』`, `“”`, `"…"`), discarding
  * mismatched spans. An unclosed quote is dropped alone, not what comes after it.
  */
 export function extractQuotes(text: string): string[] {
@@ -72,9 +85,9 @@ export function extractQuotes(text: string): string[] {
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
     const top = stack.at(-1);
-    if (ch === "「" || ch === "“")
-      stack.push({ close: ch === "「" ? "」" : "”", start: i + 1 });
-    else if (ch === "」" || ch === "”") {
+    const close = QUOTE_PAIRS[ch];
+    if (close) stack.push({ close, start: i + 1 });
+    else if (CLOSING_QUOTES.includes(ch)) {
       if (top?.close === ch) closeAt(i);
       else if (top) stack.length = 0;
     } else if (ch === '"') {
@@ -280,7 +293,7 @@ function buildCharacterMessages(
   sections.push(
     nowHeard.length
       ? `# This turn\n${packRecentLines(nowHeard, MIND_CURRENT_BUDGET, omitNotice("lines"))}\n\nRespond in character.`
-      : `# This turn\nTurn ${currentTurn}: No one spoke to you directly this turn. Respond in character if you have something to say or react to.`,
+      : `# This turn\nTurn ${currentTurn}: You heard nobody's words this turn. Respond in character if you have something to say or react to.`,
   );
   return [
     { role: "system" as const, text: characterRules(language) },
@@ -360,6 +373,12 @@ export function createTurnMinds(opts: {
     opts;
   const zh = pickPlainLanguage(language, "") === "zh";
   const items: TurnSpeechItem[] = [];
+  /** What players wrote without an app saying which of it is spoken. */
+  const written: {
+    readonly speaker: string;
+    readonly text: string;
+    readonly quotes: readonly TurnSpeechItem[];
+  }[] = [];
   for (const action of actions) {
     const speaker = action.character ?? PLAYER;
     if (action.speech !== undefined) {
@@ -390,29 +409,33 @@ export function createTurnMinds(opts: {
         });
       }
     } else if (hasMinds) {
-      for (const words of extractQuotes(action.text)) {
-        items.push({
-          num: items.length + 1,
+      const quotes = extractQuotes(action.text).map(
+        (words, i): TurnSpeechItem => ({
+          num: items.length + i + 1,
           speaker,
           words,
           source: "quote",
           fixedTo: undefined,
           spoken: false,
-        });
-      }
+        }),
+      );
+      items.push(...quotes);
+      written.push({ speaker, text: action.text, quotes });
     }
   }
 
   const budget = createCallBudget(ACTS_MAX_CALLS_PER_TURN);
   const results = new Map<string, string | null>();
-  const heardWords = new Map<string, Set<number>>();
+  type Words = Pick<TurnSpeechItem, "speaker" | "words">;
+  const picked: Words[] = [];
+  const heardWords = new Map<string, Set<Words>>();
 
-  const recordHeard = (charRef: string, item: TurnSpeechItem): boolean => {
+  const recordHeard = (charRef: string, item: Words): boolean => {
     const seen =
       heardWords.get(charRef) ??
       heardWords.set(charRef, new Set()).get(charRef)!;
-    if (seen.has(item.num)) return false;
-    seen.add(item.num);
+    if (seen.has(item)) return false;
+    seen.add(item);
     draft.push({
       type: "heard",
       character: charRef,
@@ -437,6 +460,49 @@ export function createTurnMinds(opts: {
       resolvePublicMind(raw, draft.library, players) ??
       `Refused: "${raw}" cannot ${verb} (must be a public active [acts] character not played by a player).`
     );
+  };
+
+  /**
+   * Speech the host picked out of an action without quotation marks. It may skip
+   * what is not said aloud ("I ask her whether"), so each piece between
+   * punctuation is looked up by itself, in the player's order, whatever its
+   * Chinese pronouns: 问她还走不走 is said as 你还走不走. What stands inside a
+   * quote is a numbered line and never comes this way; only a piece that reaches
+   * beyond the quote does, such as a sentence with a shop's name in it. Nothing
+   * counts beside a quote that was spoken: there the player already showed which
+   * words are said aloud.
+   */
+  const pickWords = (raw: Json | undefined): Words | string | null => {
+    if (raw === undefined || raw === null) return null;
+    if (typeof raw !== "string") return 'Error: "words" must be text.';
+    const words = raw.trim();
+    const pieces = withoutQuoteMarks(words)
+      .split(/\p{P}+/u)
+      .flatMap((p) => p.trim() || []);
+    if (pieces.length === 0) return null;
+    const source = written.find(({ text, quotes }) => {
+      if (quotes.some((q) => q.spoken)) return false;
+      const said = bare(text);
+      let from = 0;
+      return pieces.every((p) => {
+        const piece = bare(p);
+        // Nothing but a pronoun: only its own spelling can be looked up.
+        if (!piece) return text.includes(p);
+        if (quotes.some((q) => bare(q.words).includes(piece))) return false;
+        const at = said.indexOf(piece, from);
+        from = at + piece.length;
+        return at >= 0;
+      });
+    });
+    if (!source)
+      return 'Refused: "words" may only hold phrases copied exactly from what a player wrote without quotation marks, in the same order. When they quoted what they said aloud, only those numbered lines are heard.';
+    const known = picked.find(
+      (p) => p.words === words && p.speaker === source.speaker,
+    );
+    if (known) return known;
+    const item = { speaker: source.speaker, words };
+    picked.push(item);
+    return item;
   };
 
   const callOne = async (
@@ -532,7 +598,12 @@ export function createTurnMinds(opts: {
     async handleSpeak(input: Json) {
       const ch = pickTarget(input, "speak");
       if (typeof ch === "string") return ch;
+      const heard = pickWords((input as Record<string, Json>).words);
+      if (typeof heard === "string") return heard;
+      const isNew = heard !== null && recordHeard(ch.ref, heard);
       let text = results.get(ch.ref);
+      if (text !== undefined && isNew)
+        return `${charLabel(ch)} heard this too, but already had their turn to speak.`;
       if (text === undefined) {
         text = await callOne(ch, draft.state, budget.spend());
         saveReply(ch, text);

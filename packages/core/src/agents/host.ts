@@ -373,6 +373,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     judge: opts.judge,
     askCounts: opts.askCounts,
     language: opts.language,
+    actions: opts.actions,
   };
 
   const getTools = (): readonly ModelTool[] => {

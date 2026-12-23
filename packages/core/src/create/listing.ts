@@ -77,7 +77,9 @@ export function formatCreateListing(options: CreateListingOptions): string {
       ),
     );
   }
-  const title = flatText(String(shownPackage(options).data.name));
+  const title = flatText(
+    String(shownPackage(options).data.name ?? record.package.name),
+  );
   const contents: Section[] = [
     [
       `${kindZh}内容（${title}）`,
@@ -383,6 +385,7 @@ const extraRecorded = (
 
 const FIELD_LABELS: Readonly<Record<string, readonly [string, string]>> = {
   kind: ["种类", "kind"],
+  type: ["种类", "type"],
   name: ["名字", "name"],
   description: ["简介", "description"],
   text: ["介绍", "description"],
@@ -477,15 +480,20 @@ export function openConflicts(opts: {
       const which =
         ruleText !== undefined ? subject : t(`「${subject}」`, `"${subject}"`);
       const text =
-        c.disk !== undefined
+        c.disk !== undefined && c.next !== undefined
           ? t(
-              `${which}在包里手改过，但文档里已经删掉了。留手改的，还是按文档删掉？`,
-              `${which} was edited by hand in the package, but removed from the document. Keep the hand edit, or delete it?`,
+              `${which}在包里手写了一条，文档里也新写了一条，但不是同一类东西。留手写的，还是用文档的？`,
+              `${which} was added by hand to the package and is also new in the document, but as another type of item. Keep the one written by hand, or use the document's?`,
             )
-          : t(
-              `${which}在包里手删了，但文档里又改了它。保持删掉，还是按文档恢复？`,
-              `${which} was deleted by hand in the package, but updated in the document. Keep it deleted, or restore it from the document?`,
-            );
+          : c.disk !== undefined
+            ? t(
+                `${which}在包里手改过，但文档里已经删掉了。留手改的，还是按文档删掉？`,
+                `${which} was edited by hand in the package, but removed from the document. Keep the hand edit, or delete it?`,
+              )
+            : t(
+                `${which}在包里手删了，但文档里又改了它。保持删掉，还是按文档恢复？`,
+                `${which} was deleted by hand in the package, but updated in the document. Keep it deleted, or restore it from the document?`,
+              );
       return [{ number: open.number, text }];
     }
     const named = Object.hasOwn(FIELD_LABELS, c.field)

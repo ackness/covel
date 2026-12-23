@@ -114,7 +114,8 @@ export function mergePackageData(
   const conflicts: MergeConflict[] = [];
   for (const part of new Set(["", ...nMap.keys(), ...dMap.keys()])) {
     const [w, d, n] = [wMap.get(part), dMap.get(part), nMap.get(part)];
-    if (d !== undefined && n !== undefined) {
+    // Two new entries of different types are two things, not one with two texts.
+    if (d && n && (w || sameJson(d.type, n.type))) {
       const fields = new Set([...Object.keys(n), ...Object.keys(d)]);
       const merged = [...fields].flatMap((field) => {
         const [disk, next] = [fieldOf(d, field), fieldOf(n, field)];
@@ -154,7 +155,7 @@ export function applyConflictChoice(
         ? {}
         : part.startsWith(RULE_PREFIX)
           ? { type: "rule", text: part.slice(RULE_PREFIX.length) }
-          : { id: part };
+          : { type: fieldOf(src, "type") ?? "note", id: part };
     const value = fieldOf(src, field);
     map.set(
       part,

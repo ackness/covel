@@ -9,6 +9,7 @@ import type {
   Library,
   Model,
   ModelTool,
+  PlayerAction,
   Resolution,
   Runtime,
   RuntimeStory,
@@ -46,6 +47,8 @@ export interface RuntimeEnv {
   /** Outermost draft where `asked` events persist even if nested tool/agent drafts roll back. */
   readonly askDraft?: Draft;
   readonly language?: string;
+  /** What the players do this turn, while its story is not written yet. */
+  readonly actions?: readonly PlayerAction[];
 }
 
 export type RuntimeCallOutcome =
@@ -174,8 +177,23 @@ export function resolveOwnFirst(
   return own.ok ? own : lib.resolve(ref);
 }
 
-/** Reads the latest written story and earlier summaries identically for functions and agents. */
-export function readRuntimeStory(sub: Draft): RuntimeStory | undefined {
+const copyActions = (actions: readonly PlayerAction[]): PlayerAction[] =>
+  actions.map((a) => ({
+    ...(a.character !== undefined ? { character: a.character } : {}),
+    text: a.text,
+    ...(a.speech !== undefined
+      ? { speech: a.speech.map((sp) => ({ ...sp })) }
+      : {}),
+  }));
+
+/**
+ * Reads the latest written story, earlier summaries and this turn's actions
+ * identically for functions and agents.
+ */
+export function readRuntimeStory(
+  sub: Draft,
+  now: readonly PlayerAction[] = [],
+): RuntimeStory | undefined {
   const last = sub.state.stories.at(-1);
   if (!last) return undefined;
   const earlier = sub.state.stories.slice(0, -1).flatMap((s) => {
@@ -184,15 +202,10 @@ export function readRuntimeStory(sub: Draft): RuntimeStory | undefined {
   });
   return {
     turn: last.turn,
-    actions: last.actions.map((a) => ({
-      ...(a.character !== undefined ? { character: a.character } : {}),
-      text: a.text,
-      ...(a.speech !== undefined
-        ? { speech: a.speech.map((sp) => ({ ...sp })) }
-        : {}),
-    })),
+    actions: copyActions(last.actions),
     text: last.text,
     earlier,
+    now: copyActions(now),
   };
 }
 

@@ -11,6 +11,7 @@ import {
   runKeeperForStory,
   selectInitialRuntimes,
 } from "../src/agents/index.js";
+import { handleSettle } from "../src/agents/settle.js";
 import {
   buildHostMessages,
   buildHostSystemMessage,
@@ -758,6 +759,36 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     expect(resolveEventTrigger("b#omen", both)).toEqual({
       ok: true,
       trigger: t2,
+    });
+
+    // Models also name an event by its sentence or by its whole line in the list.
+    for (const raw of [
+      "Another omen happens.",
+      "- b#omen [Signs, step 1/2] [secret]: Another omen happens.",
+    ])
+      expect(resolveEventTrigger(raw, both)).toEqual({ ok: true, trigger: t2 });
+    // A sentence that merely starts with an id names nothing.
+    expect(resolveEventTrigger("omen happens softly", onlyA)).toMatchObject({
+      ok: false,
+    });
+    // A sentence never stands in for another event's ref, and two alike are not guessed between.
+    const like = (id: string, event: string) =>
+      makeTrigger("c", id, { event, do: [{ kind: "tell", text: "x" }] });
+    const twins = new Map(
+      [
+        t1,
+        like("x", "a#omen"),
+        like("y", "It rains."),
+        like("z", "It rains."),
+      ].map((t) => [t.ref, t]),
+    );
+    expect(resolveEventTrigger("a#omen", twins)).toEqual({
+      ok: true,
+      trigger: t1,
+    });
+    expect(resolveEventTrigger("It rains.", twins)).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("c#y, c#z"),
     });
   });
 
@@ -2480,6 +2511,41 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
         ],
       },
     ]);
+
+    // An event listed as not happened does nothing and stays open; a copied list line still names its event.
+    const d0 = new Draft(library, foldLog([]), 2);
+    const denied = handleSettle(
+      { events: [{ event: "gong", because: "nobody did", happened: false }] },
+      d0,
+      () => 0.5,
+    );
+    expect(denied).toMatchObject({ ok: true });
+    handleSettle(
+      { events: [{ event: "ring", because: "only looked", happened: false }] },
+      d0,
+      () => 0.5,
+    );
+    const unclear = handleSettle(
+      { events: [{ event: "ring", because: "no", happened: "false" }] },
+      d0,
+      () => 0.5,
+    );
+    expect(unclear.text).toContain('"happened" must be true or false');
+    expect(d0.value({ kind: "host" }, "w#bell")).toBe(0);
+    handleSettle(
+      {
+        events: [
+          {
+            event: "w#ring [secret]: Player rings the pier bell",
+            because: "rang it",
+            happened: true,
+          },
+        ],
+      },
+      d0,
+      () => 0.5,
+    );
+    expect(d0.value({ kind: "host" }, "w#bell")).toBe(1);
 
     // Case 1: skips settle with plain text -> reminded once -> obeys on step 1 -> settles and writes story!
     const d1 = new Draft(library, foldLog([]), 2);

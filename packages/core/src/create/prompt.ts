@@ -684,7 +684,7 @@ function formatAuthorOwnedSection(
   const lines = [
     ...(author.extraPkg?.items ?? []).map(
       (i) =>
-        `- [from ${i.source?.file ?? "extra file"}] \`${i.id}\` (${i.type === "other" ? i.typeName : i.type}, ${fullLine(i.name)})${i.text.trim() ? `: ${fullLine(i.text)}` : ""}`,
+        `- [from ${i.source?.file ?? "extra file"}] \`${i.id}\` (${i.type === "other" ? i.typeName : i.type}, ${fullLine(i.name)})${i.secret ? " [secret]" : ""}${i.text.trim() ? `: ${fullLine(i.text)}` : ""}`,
     ),
     ...(author.extraPkg?.rules ?? []).map(
       (r) =>
