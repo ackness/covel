@@ -507,6 +507,7 @@ describe("runtime contract section 2: read/writes enforcement, YAML-shaped items
       actions: [],
       text: "Opening story.",
       earlier: [],
+      now: [{ text: "Check items" }],
     });
 
     // `writer` threw on foreign write -> its earlier write to `pub` rolled back!

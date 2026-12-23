@@ -23,20 +23,23 @@ export function resolveEventTrigger(
 ):
   | { readonly ok: true; readonly trigger: TriggerItem }
   | { readonly ok: false; readonly reason: string } {
-  const name = raw.trim();
+  const text = raw.trim();
+  // The list shows "- ref [secret]: sentence", and models copy the whole line.
+  const name = /^(?:- )?(\S+?)(?=:| \[|$)/.exec(text)?.[1] ?? text;
   const direct = allEvents.get(name);
   if (direct) return { ok: true, trigger: direct };
-  const byId = [...allEvents.values()]
-    .filter((t) => t.id === name)
-    .sort((a, b) => cmpRef(a.ref, b.ref));
-  if (byId.length === 1) return { ok: true, trigger: byId[0]! };
-  if (byId.length > 1) {
+  const all = [...allEvents.values()].sort((a, b) => cmpRef(a.ref, b.ref));
+  const bySentence = all.filter((t) => t.event?.trim() === text);
+  const found =
+    bySentence.length > 0 ? bySentence : all.filter((t) => t.id === name);
+  if (found.length === 1) return { ok: true, trigger: found[0]! };
+  if (found.length > 1) {
     return {
       ok: false,
-      reason: `event "${name}" is ambiguous; use a full ref: ${byId.map((t) => t.ref).join(", ")}`,
+      reason: `event "${oneLine(name, 80)}" is ambiguous; use a full ref: ${found.map((t) => t.ref).join(", ")}`,
     };
   }
-  return { ok: false, reason: `unknown event "${name}"` };
+  return { ok: false, reason: `unknown event "${oneLine(name, 80)}"` };
 }
 
 export function resolveOutcomeCase(
@@ -293,6 +296,20 @@ export function handleSettle(
   for (const entry of rawEvents ?? []) {
     if (!isRecord(entry) || typeof entry.event !== "string") {
       refuse('Refused event entry: needs "event" (string).');
+      continue;
+    }
+    // Left out, the entry itself says so; any other value may mean no.
+    if (entry.happened !== undefined && typeof entry.happened !== "boolean") {
+      refuse(
+        `Refused ${oneLine(entry.event, 80)}: "happened" must be true or false.`,
+      );
+      continue;
+    }
+    // Models list events only to say that they did not happen.
+    if (entry.happened === false) {
+      lines.push(
+        `Noted: ${oneLine(entry.event, 80)} did not happen this turn.`,
+      );
       continue;
     }
     const resolved = resolveEventTrigger(entry.event, allEvents);

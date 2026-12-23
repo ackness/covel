@@ -21,7 +21,7 @@ const USAGE = [
   "  covel check <dir>... [--with <dir>]... [--allow-code]",
   "  covel create <dir> [--model <slot>] [--with <dir>]... [--config <file>] [--keep <1,3>]... [--drop <2>]... [--answer <n=text>]... [--defaults] [--overwrite]",
   "  covel rules <dir> [--with <dir>]... [--model <slot>] [--config <file>] [--confirm <all|1,3>]",
-  "  covel play <dir> [--with <dir>]... [--agree <id>]... [--host <slot>] [--keeper <slot>] [--judge <slot>] [--save <file>] [--say <text>]... [--language <tag>] [--allow-code]",
+  "  covel play <dir> [--with <dir>]... [--agree <id>]... [--host <slot>] [--keeper <slot>] [--judge <slot>] [--save <file>] [--as <character>] [--say <text>]... [--language <tag>] [--allow-code]",
   "  covel trial <file> --host <slot> --keeper <slot> [--judge <slot>] --out <dir> [--runs n] [--parallel n] [--max-calls n] [--yes]",
   "  covel trial --score <dir>",
 ].join("\n");
@@ -60,6 +60,7 @@ const PLAY_OPTIONS = {
   judge: { type: "string" },
   config: { type: "string" },
   save: { type: "string" },
+  as: { type: "string" },
   say: { type: "string", multiple: true },
   language: { type: "string" },
   "allow-code": { type: "boolean" },
@@ -215,6 +216,7 @@ async function runPlayCmd(args: readonly string[]): Promise<CliResult> {
     configPath: parsed.values.config,
     savePath: parsed.values.save,
     say: parsed.values.say,
+    playAs: parsed.values.as,
     language: parsed.values.language,
     allowCode: parsed.values["allow-code"],
   });

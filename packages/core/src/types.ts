@@ -503,6 +503,8 @@ export interface RuntimeStory {
     readonly turn: number;
     readonly summary: string;
   }[];
+  /** What the players do this turn, for a `call` while the host prepares the story; empty after it. */
+  readonly now: readonly PlayerAction[];
 }
 
 export interface AskRequest {

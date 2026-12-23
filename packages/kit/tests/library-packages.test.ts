@@ -575,7 +575,7 @@ describe("library/ packages", () => {
       "covel/light-bag: 2 items, no problems",
     );
     expect(allWithCode.stdout).toContain(
-      "covel/personal-story: 1 item, no problems",
+      "covel/personal-story: 2 items, no problems",
     );
     expect(allWithCode.stdout).toContain(
       "covel/six-streak: 2 items, no problems",
@@ -1217,7 +1217,7 @@ describe("library/ packages", () => {
       libDir("quests"),
     ]);
     expect(storyRes.exitCode).toBe(0);
-    expect(storyRes.stdout).toBe("covel/personal-story: 1 item, no problems");
+    expect(storyRes.stdout).toBe("covel/personal-story: 2 items, no problems");
     expect(loadDir(libDir("personal-story")).hasCode).toBe(false);
 
     const streakRes = await runCli([
@@ -1987,6 +1987,7 @@ items:
       [emptyQuestWorld, questsPkg, storyPkg],
       [
         "码头上弥漫着薄雾，玛拉正在检查缆绳。",
+        settleStep(),
         call("weave", {}),
         // Agent attempt 1: locked copper-coin reward -> refused!
         call("create", {
@@ -2055,6 +2056,10 @@ items:
 
     // Locked coin was refused and zero secrets leaked into the agent prompts.
     expect(agentRequests).toHaveLength(3);
+    // It sees what the player does right now, not only the last story.
+    expect(agentRequests[0]!.messages.at(-1)!.text).toContain(
+      "在码头帮玛拉找断缆绳",
+    );
     const agentToolReplies = agentRequests[2]!.messages
       .filter((m) => m.role === "tool")
       .map((m) => m.text);
@@ -2160,7 +2165,7 @@ items:
 
     const restoredAgain = await openPersonal(
       [emptyQuestWorld, questsPkg, storyPkg],
-      ["雾散后回到码头。"],
+      [settleStep(), "雾散后回到码头。"],
       [rec()],
     );
     await settled(restoredAgain.game.play([{ text: "回到码头" }]));
