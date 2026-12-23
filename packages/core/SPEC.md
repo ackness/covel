@@ -936,11 +936,12 @@ items:
     at: after
     when: { pending: true }
     agent: |
-      Read this turn's story. If the player has no unfinished personal quest,
-      use create to write one that follows a promise or someone they care about.
-      Keep it separate from the main story. Reward only with public unlocked things.
-      You may give the host one sentence in tell for the next story.
-      If there is no good lead, create nothing and leave tell out.
+      Read this turn's story. Use create to write one personal quest that follows
+      a promise of the player or someone they care about. Keep it separate from
+      the main story, never write about the same thing twice, and leave at most two
+      unfinished. Reward only with public unlocked things.
+      Tell the host in one sentence who or what reminds the player of it, and where
+      it starts. If there is no good lead, create nothing and leave tell out.
     read: [story, character, place, thing, state, "covel/quests#quest"]
     creates: ["covel/quests#quest"]
     writes: [thing]
