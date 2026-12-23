@@ -295,7 +295,7 @@ const WHEN_FORMAT = [
 
 const doActionsFormat = (forRule: boolean) =>
   [
-    '    - `{ "set": { "<state>": <value> } }`',
+    '    - `{ "set": { "<state>": <value> } }` (replaces the whole value; a list cannot be added to, so answer `missing` when a sentence needs that)',
     '    - `{ "add": { "<state>": <number> } }`',
     '    - `{ "give": { "thing": "<thing>", "from": "<holder|none>", "to": "<holder|none>", "count": 1 } }` (both `from` and `to` required; never both `"none"`)',
     '    - `{ "tell": "<text>" }`',
@@ -378,6 +378,10 @@ ${doActionsFormat(true)}
 - **Never invent names.** If a sentence refers to a character, place, thing, state, option, or secret item that is not in "# Available names" — or requires revealing a non-secret item or an item of another package — answer \`missing\` in the author's language stating what is missing. Also answer \`missing\` for anything triggers cannot do (such as "once per day", arithmetic/formulas, or variables).
 - **Events describe only what happened.** Write full character and thing names in \`event\`, without consequences. Put all consequences in \`do\` (or \`cases\`). \`do\` must never be empty.
 - **Use \`when\` whenever existing states, \`has\`, \`at\`, or \`turn\` already express the condition.** Do not turn a condition on states/items/places into an \`event\`.
+- **Use the states that are listed.** When a listed state already is what the sentence counts, changes, or waits for, use that state; never make a counter that means the same. A counter you make is private to its own rule: no other rule can use it.
+- **Never make up a number.** \`turn\`, \`min\`, \`max\`, \`count\` and \`chance\` come from the sentence or from a listed state. A clock time or deadline ("on the third night", "at noon") is not a turn number: use the listed state that tracks it; if there is none, write it as an \`event\`.
+- **Add nothing the sentence does not say.** Showing, playing, reading, or using a thing is not a handover. If the sentence only states a goal ("the player should ...") and nothing that happens, answer \`missing\` and say that it is a goal, not a rule.
+- **Endings:** when the sentence says that the game or story ends there, use \`end\`; a \`tell\` does not end anything.
 - **CRITICAL — Every handover in an event MUST also be in \`give\`.** Whenever an \`event\` involves someone giving, returning, paying, handing over, or consuming a thing, you MUST include a \`give\` action for that thing in \`do\` (e.g. both the item the player hands over AND the item they receive). Never omit the item the player gives away or spends.
 - **Secrets and \`reveal\`:** Do NOT write \`secret: true\` on triggers or counter states—a \`[secret]\` rule makes its triggers secret automatically when loaded. Giving a secret \`thing\` to \`player\` via \`give\` automatically makes that \`thing\` public, so do NOT add a redundant \`reveal\` for that \`thing\` (only use \`reveal\` for separate secret items such as a secret \`note\` explaining what it proves).
 - **\`[only triggers change it]\`:** such a state keeps its initial value until a trigger uses \`set\` or \`add\`. When a sentence tells how it comes about ("when the player reads the letter"), write that as an \`event\` and \`set\` the state in \`do\`. Wait for it in \`when\` only where another sentence or trigger sets it.

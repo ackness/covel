@@ -2,9 +2,8 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   applyChoices,
-  assessWorldReadiness,
+  assessReadiness,
   buildLibrary,
-  commitPendingAppend,
   computePluginHashes,
   countUnorganizedParagraphs,
   derivePackageFiles,
@@ -16,6 +15,7 @@ import {
   formatRuleListing,
   IDEA_FILE,
   inspectRuleLock,
+  isUneditedGeneratedFile,
   loadPackage,
   LOCK_FILE,
   parseCreateRecord,
@@ -206,14 +206,6 @@ describe("record parsing, canonical serialization, and package derivation", () =
   });
 
   it("rejects corrupted records with specific errors instead of guessing", () => {
-    const validDerived = derivePackageFiles(sampleRecord);
-    const withWriting = formatCreateRecord({
-      ...sampleRecord,
-      files: validDerived.hashes,
-      writing: true,
-    });
-    expect(parseCreateRecord(withWriting).ok).toBe(true);
-
     const badCases: [string, string][] = [
       ["empty", ""],
       ["bad yaml", "ideaHash: [unclosed"],
@@ -234,28 +226,6 @@ describe("record parsing, canonical serialization, and package derivation", () =
         formatCreateRecord({
           ...sampleRecord,
           suggestions: [{ ...sampleRecord.suggestions[0]!, number: 1 }],
-        }),
-      ],
-      ["writing: false", `${formatCreateRecord(sampleRecord)}writing: false\n`],
-      [
-        "writing: object",
-        `${formatCreateRecord(sampleRecord)}writing:\n  packageChanged: false\n`,
-      ],
-      [
-        "writing without files",
-        `${formatCreateRecord(sampleRecord)}writing: true\n`,
-      ],
-      [
-        "writing with tampered files hash",
-        withWriting.replace(validDerived.hashes["items.yaml"], "0".repeat(64)),
-      ],
-      [
-        "writing while blocking question open",
-        formatCreateRecord({
-          ...sampleRecord,
-          files: validDerived.hashes,
-          questions: [{ ...sampleRecord.questions[0]!, blocking: true }],
-          writing: true,
         }),
       ],
       [
@@ -296,71 +266,6 @@ describe("record parsing, canonical serialization, and package derivation", () =
               item: { type: "quest", id: "q1", name: "x" },
             },
           ],
-        }),
-      ],
-      [
-        "pendingAppend non-open number",
-        formatCreateRecord({
-          ...sampleRecord,
-          pendingAppend: {
-            beforeHash: sampleRecord.ideaHash,
-            beforeSize: 10,
-            text: "- x\n",
-            processedNumbers: [99],
-            rejected: [],
-          },
-        }),
-      ],
-      [
-        "pendingAppend duplicate number",
-        formatCreateRecord({
-          ...sampleRecord,
-          pendingAppend: {
-            beforeHash: sampleRecord.ideaHash,
-            beforeSize: 10,
-            text: "- x\n",
-            processedNumbers: [1, 1],
-            rejected: [],
-          },
-        }),
-      ],
-      [
-        "pendingAppend empty text",
-        formatCreateRecord({
-          ...sampleRecord,
-          pendingAppend: {
-            beforeHash: sampleRecord.ideaHash,
-            beforeSize: 10,
-            text: "",
-            processedNumbers: [1],
-            rejected: [],
-          },
-        }),
-      ],
-      [
-        "pendingAppend control char NUL",
-        formatCreateRecord({
-          ...sampleRecord,
-          pendingAppend: {
-            beforeHash: sampleRecord.ideaHash,
-            beforeSize: 10,
-            text: "- bad\x00text\n",
-            processedNumbers: [1],
-            rejected: [],
-          },
-        }),
-      ],
-      [
-        "pendingAppend empty processedNumbers",
-        formatCreateRecord({
-          ...sampleRecord,
-          pendingAppend: {
-            beforeHash: sampleRecord.ideaHash,
-            beforeSize: 10,
-            text: "- x\n",
-            processedNumbers: [],
-            rejected: [],
-          },
         }),
       ],
       [
@@ -436,19 +341,28 @@ describe("record parsing, canonical serialization, and package derivation", () =
     expect(parseCreateRecord(mistypedRecordedPlugRec).ok).toBe(true);
   });
 
-  it("derives byte-deterministic package.yaml and items.yaml stripping rule ids", () => {
-    const d1 = derivePackageFiles(sampleRecord);
-    const d2 = derivePackageFiles(sampleRecord);
-    expect(d1.packageYaml).toBe(d2.packageYaml);
-    expect(d1.itemsYaml).toBe(d2.itemsYaml);
-    expect(d1.hashes).toEqual(d2.hashes);
-    expect(d1.itemsYaml).not.toContain("lock-gate");
-    expect(d1.itemsYaml).toContain("type: rule");
-    expect(d1.itemsYaml).toContain("secret: true");
-    expect(d1.packageYaml).toContain("suggests:");
-    expect(d1.packageYaml).toContain("covel/quests");
+  it("derives one byte-deterministic package.yaml, stripping rule ids", () => {
+    const files = derivePackageFiles(sampleRecord);
+    expect([...derivePackageFiles(sampleRecord)]).toEqual([...files]);
+    expect([...files.keys()]).toEqual(["package.yaml"]);
+    const text = files.get("package.yaml")!;
+    expect(text).not.toContain("lock-gate");
+    expect(text).toContain("type: rule");
+    expect(text).toContain("secret: true");
+    expect(text).toContain("suggests:");
+    expect(text).toContain("covel/quests");
 
-    const pkg = loadPackage(d1.files);
+    // The file tells by itself whether somebody edited it.
+    expect(isUneditedGeneratedFile(text)).toBe(true);
+    for (const edited of [
+      `${text}# mine\n`,
+      text.replace("type: rule", "type: note"),
+      text.split("\n").slice(2).join("\n"),
+      "",
+    ])
+      expect(isUneditedGeneratedFile(edited)).toBe(false);
+
+    const pkg = loadPackage(files);
     expect(pkg.problems.filter((p) => p.level === "error")).toEqual([]);
     expect(pkg.rules).toHaveLength(1);
     expect(pkg.rules[0]!.secret).toBe(true);
@@ -520,7 +434,7 @@ describe("applyChoices", () => {
     );
     expect(res.appendText).toContain("- 增加一个盐库地点。");
     expect(res.appendText).not.toContain("马夫");
-    expect(res.rejected).toEqual([
+    expect(res.nextRecord.rejected).toEqual([
       { kind: "suggestion", text: "增加一名马夫角色。" },
     ]);
     expect(res.nextRecord.questions).toEqual([]);
@@ -605,30 +519,6 @@ describe("applyChoices", () => {
         applyChoices({ idea: ideaZh, record: baseRecord, choices }).ok,
       ).toBe(false);
     }
-
-    // commitPendingAppend clears pendingAppend cleanly.
-    const committed = commitPendingAppend(
-      {
-        ...baseRecord,
-        pendingAppend: {
-          beforeHash: baseRecord.ideaHash,
-          beforeSize: Buffer.byteLength(ideaZh, "utf8"),
-          text: "",
-          processedNumbers: [4],
-          rejected: [{ kind: "suggestion", text: "增加一名马夫角色。" }],
-        },
-      },
-      {
-        beforeHash: baseRecord.ideaHash,
-        beforeSize: Buffer.byteLength(ideaZh, "utf8"),
-        text: "",
-        processedNumbers: [4],
-        rejected: [{ kind: "suggestion", text: "增加一名马夫角色。" }],
-      },
-    );
-    expect(committed.pendingAppend).toBeUndefined();
-    expect(committed.suggestions.map((s) => s.number)).toEqual([3]);
-    expect(committed.rejected).toHaveLength(1);
   });
 
   it("strips NUL and control characters from choices and preserves UTF-8 BOM across repeated appends", () => {
@@ -851,7 +741,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const record: CreateRecord = {
       ideaHash: sha256Hex(idea),
       paragraphHashes: splitIdea(idea).map((p) => sha256Hex(p.text)),
-      plugins: { quests: sha256Hex("quests") },
+      plugins: computePluginHashes([questsPlugin]),
       world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
       start: { item: "yard", from: ["院子和后巷各有一名守卫。"] },
       suggests: ["quests"],
@@ -956,13 +846,12 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
         },
       ],
     });
-    const pkgFiles = new Map([...derived.files, [LOCK_FILE, lockYaml]]);
+    const pkgFiles = new Map([...derived, [LOCK_FILE, lockYaml]]);
     const inspection = inspectRuleLock(pkgFiles, [questsPlugin]);
 
     const overlaps = findDuplicateGiveOverlaps(inspection);
     expect(overlaps).toHaveLength(1);
-    expect(overlaps[0]!.ruleNumber).toBe(1);
-    expect(overlaps[0]!.effectNumber).toBe(2);
+    expect(overlaps[0]!.numbers).toEqual([1, 2]);
 
     const hints = formatDuplicateGiveHints(inspection, "zh");
     expect(hints[0]).toContain("可能会给两次");
@@ -973,7 +862,8 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const listing = formatCreateListing({
       idea,
       record,
-      ruleInspection: inspection,
+      inspection,
+      withPackages: [questsPlugin],
       packageChanged: true,
       commands: {
         dir: "worlds/salt",
@@ -996,7 +886,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     expect(listing).not.toContain("items:");
 
     // Also verify the derived world loads without plugins with zero errors.
-    const alone = buildLibrary([loadPackage(derived.files)]);
+    const alone = buildLibrary([loadPackage(derived)]);
     expect(alone.problems.filter((p) => p.level === "error")).toEqual([]);
   });
 
@@ -1056,7 +946,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       effects: [],
     });
     const missingInsp = inspectRuleLock(
-      new Map([...derived.files, [LOCK_FILE, missingLock]]),
+      new Map([...derived, [LOCK_FILE, missingLock]]),
       [],
     );
 
@@ -1064,7 +954,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const list1 = formatCreateListing({
       idea,
       record: { ...baseRec, questions: [] },
-      ruleInspection: missingInsp,
+      inspection: missingInsp,
       commands: { dir: "my world/$50", modelSlot: "main" },
     });
     expect(list1).toContain("守卫（院子，第 2 段）");
@@ -1077,7 +967,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const listQ = formatCreateListing({
       idea,
       record: baseRec,
-      ruleInspection: missingInsp,
+      inspection: missingInsp,
       commands: { dir: "my world/$50", modelSlot: "main" },
     });
     expect(listQ).toContain("--defaults");
@@ -1093,7 +983,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
         questions: [],
         ideaHash: sha256Hex(ideaWithAppended),
       },
-      ruleInspection: undefined,
+      inspection: undefined,
       commands: { dir: "world", modelSlot: "main" },
     });
     expect(listUnorg).toContain("有 1 段还没整理进去");
@@ -1105,7 +995,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const listNoPkg = formatCreateListing({
       idea,
       record: { ...baseRec, questions: [] },
-      ruleInspection: undefined,
+      inspection: undefined,
       commands: { dir: "world", modelSlot: "main" },
     });
     expect(listNoPkg).not.toContain("已具备游玩条件");
@@ -1140,7 +1030,11 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       suggestions: [],
       rejected: [],
     };
-    const outZh = formatCreateListing({ idea: ideaZh, record: recZh });
+    const outZh = formatCreateListing({
+      idea: ideaZh,
+      record: recZh,
+      commands: { dir: "salt" },
+    });
     const sec2Zh = outZh.split("2. 世界内容")[1]!.split("3. 没用到的段落")[0]!;
     expect(sec2Zh.split(longZh).length - 1).toBe(1);
     expect(sec2Zh).toContain("[2]（见上）");
@@ -1163,7 +1057,11 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
         },
       ],
     };
-    const outEn = formatCreateListing({ idea: ideaEn, record: recEn });
+    const outEn = formatCreateListing({
+      idea: ideaEn,
+      record: recEn,
+      commands: { dir: "lake" },
+    });
     const sec2En = outEn
       .split("2. World contents")[1]!
       .split("3. Unused paragraphs")[0]!;
@@ -1173,28 +1071,34 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
   });
 
   it("enforces fix-4 Part A plain-language listing (zh & en) and B.11 event-list step 2+ secret tolerance", () => {
-    const questType: TypeItem = {
-      type: "type",
-      ref: "covel/quests#quest",
-      package: "covel/quests",
-      id: "quest",
-      name: "任务",
-      text: "",
-      secret: false,
-      keys: [],
-      data: {},
-      fields: {
-        stages: { spec: { kind: "list" }, means: "event", optional: false },
-        outcome: { spec: { kind: "text" }, means: "effect", optional: true },
-      },
-    };
-    const questTypeEn: TypeItem = { ...questType, name: "Quest" };
+    const questsNamed = (name: string) =>
+      loadPackage(
+        new Map([
+          [
+            "package.yaml",
+            [
+              "kind: plugin",
+              "id: covel/quests",
+              "name: Quests",
+              "items:",
+              "  - type: type",
+              "    id: quest",
+              `    name: ${name}`,
+              "    fields: { stages: [event], outcome: { kind: effect, optional: true } }",
+            ].join("\n"),
+          ],
+        ]),
+      );
+    const quests = questsNamed("任务");
+    const questType = quests.items.filter(
+      (i): i is TypeItem => i.type === "type",
+    );
 
     const ideaZh = "院子西边是道具库房。\n\n小徒弟在院子。\n\n密室里有真收据。";
     const recZh: CreateRecord = {
       ideaHash: sha256Hex(ideaZh),
       paragraphHashes: splitIdea(ideaZh).map((p) => sha256Hex(p.text)),
-      plugins: { "covel/quests": sha256Hex("quests") },
+      plugins: computePluginHashes([quests]),
       world: { id: "tea-yard", name: "戏园", language: "zh-CN" },
       start: undefined,
       suggests: ["covel/quests"],
@@ -1268,7 +1172,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const listZh = formatCreateListing({
       idea: ideaZh,
       record: recZh,
-      pluginTypes: [questType],
+      withPackages: [quests],
       packageChanged: false,
       commands: { dir: "worlds/tea", withDirs: ["library/quests"] },
     });
@@ -1298,7 +1202,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const listZhChanged = formatCreateListing({
       idea: ideaZh,
       record: recZh,
-      pluginTypes: [questType],
+      withPackages: [quests],
       packageChanged: true,
       commands: { dir: "worlds/tea", modelSlot: "fast" },
     });
@@ -1324,7 +1228,8 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
           },
         ],
       },
-      pluginTypes: [questType],
+      withPackages: [quests],
+      commands: { dir: "worlds/tea" },
     });
     expect(listTwo).toContain("可选主角");
 
@@ -1334,6 +1239,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
         ...recZh,
         ideaHash: sha256Hex("Yard."),
         paragraphHashes: [sha256Hex("Yard.")],
+        plugins: computePluginHashes([questsNamed("Quest")]),
         world: { id: "tea-yard", name: "Tea Yard", language: "en" },
         start: { item: "yard", from: ["Yard."] },
         items: [
@@ -1383,7 +1289,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
           },
         ],
       },
-      pluginTypes: [questTypeEn],
+      withPackages: [questsNamed("Quest")],
       packageChanged: true,
       commands: { dir: "worlds/tea" },
     });
@@ -1426,7 +1332,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
         ],
       ]),
     );
-    expect(findSecretNameLeaks(pkgB11Clean, [questType])).toEqual([]);
+    expect(findSecretNameLeaks(pkgB11Clean, questType)).toEqual([]);
 
     const pkgB11Step1 = loadPackage(
       new Map([
@@ -1450,7 +1356,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       ]),
     );
     expect(
-      findSecretNameLeaks(pkgB11Step1, [questType])
+      findSecretNameLeaks(pkgB11Step1, questType)
         .map((l) => l.field)
         .sort(),
     ).toEqual(["outcome", "stages"]);
@@ -1476,7 +1382,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const listSecretPlayZh = formatCreateListing({
       idea: ideaZh,
       record: recWithSecretPlayable,
-      pluginTypes: [questType],
+      withPackages: [quests],
       commands: { dir: "tea-yard" },
     });
     expect(listSecretPlayZh).toContain("[在 院子，主角]");
@@ -1487,7 +1393,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
         ...recWithSecretPlayable,
         world: { id: "tea-yard", name: "Tea Theater", language: "en" },
       },
-      pluginTypes: [questTypeEn],
+      withPackages: [questsNamed("Quest")],
       commands: { dir: "tea-yard" },
     });
     expect(listSecretPlayEn).toContain("[at 院子, main character]");
@@ -1614,8 +1520,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const list8Zh = formatCreateListing({
       idea: `${idea}\n新加一段茶客。\n`,
       record: baseRecord,
-      ruleInspection: insp,
-      ideaModified: true,
+      inspection: insp,
       commands: { dir: "worlds/tea", modelSlot: "main" },
     });
     expect(list8Zh).toContain("现在玩的内容里还没有这些");
@@ -1623,7 +1528,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     expect(list8Zh).not.toContain("上一版");
     expect(list8Zh).toContain("1 条已译效果现在用不上");
 
-    const readyInactive = assessWorldReadiness(
+    const readyInactive = assessReadiness(
       {
         inspection: insp,
         withPackages: [textRewardPlugin],
@@ -1631,15 +1536,14 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       },
       "zh",
     );
-    expect(readyInactive.allReady).toBe(false);
-    expect(readyInactive.needsOrganize).toBe(true);
+    expect(readyInactive.steps).toEqual(["organize"]);
     expect(readyInactive.statusLines.join("\n")).toContain("1 条已译效果");
 
-    const readyEn = assessWorldReadiness(
+    const readyEn = assessReadiness(
       {
         inspection: insp,
         record: baseRecord,
-        unorganizedParagraphs: 1,
+        idea: `${idea}\n新加一段茶客。\n`,
       },
       "en",
     );
@@ -1715,13 +1619,12 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       suggestions: [],
       rejected: [],
     };
-    const readyUnmatched = assessWorldReadiness(
+    const readyUnmatched = assessReadiness(
       { inspection: inspUnmatched, withPackages: [plugV2], record: recOldHash },
       "zh",
     );
     expect(readyUnmatched.canOpen).toBe(true);
-    expect(readyUnmatched.allReady).toBe(false);
-    expect(readyUnmatched.needsOrganize).toBe(true);
+    expect(readyUnmatched.steps).toEqual(["organize"]);
     const unmatchedText = readyUnmatched.statusLines.join("\n");
     expect(unmatchedText).toContain("「找钥匙」");
     expect(unmatchedText).toContain("只当资料");
@@ -1799,7 +1702,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       idea,
       record: syncedRecord,
       withPackages: [textRewardPlug],
-      ruleInspection: inspSynced,
+      inspection: inspSynced,
       commands: {
         dir: "-my-world",
         withDirs: ["-plug"],
@@ -1933,7 +1836,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       idea: `${pNew}\n\n${pStart}`,
       record: recRenamed,
       withPackages: [strictPlug],
-      ruleInspection: inspDisk,
+      inspection: inspDisk,
       commands: { dir: "./isle", withDirs: ["./quests"] },
     });
     const sec1Renamed = listRenamed.split("\n\n")[0]!;
@@ -1950,7 +1853,8 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       idea: `${pNew}\n\n${pStart}`,
       record: recDeleted,
       withPackages: [strictPlug],
-      ruleInspection: inspDisk,
+      inspection: inspDisk,
+      commands: { dir: "isle" },
     });
     expect(listDeleted.split("\n\n")[0]).toContain("「灯火」");
     expect(listDeleted.split("\n\n")[0]).not.toContain("「q」");
@@ -1972,7 +1876,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       ],
     ]);
     const inspDup = inspectRuleLock(dupDiskFiles, [strictPlug]);
-    const readyDup = assessWorldReadiness(
+    const readyDup = assessReadiness(
       { inspection: inspDup, withPackages: [strictPlug] },
       "zh",
     );
@@ -2031,7 +1935,8 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const uList = formatCreateListing({
       idea: uIdea,
       record: recUnsettled,
-      ruleInspection: inspectRuleLock(derivePackageFiles(recUnsettled).files),
+      inspection: inspectRuleLock(derivePackageFiles(recUnsettled)),
+      commands: { dir: "isle" },
     });
     const uSec1 = uList.split("\n\n")[0]!;
     expect(uSec1).toContain("没有收下「灯」（第 2 段）：");

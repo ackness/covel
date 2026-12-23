@@ -16,7 +16,6 @@ import type {
   CreateRecord,
   OpenQuestion,
   OpenSuggestion,
-  PendingAppend,
   RejectedEntry,
   UnsettledItem,
 } from "./types.js";
@@ -25,17 +24,15 @@ const ZH_HEADING = "## 已确认的补充";
 const EN_HEADING = "## Confirmed additions";
 const QA_ZH = { q: /^问[：:]\s*/, a: /^\s*答[：:]\s*\S/ };
 const QA_EN = { q: /^q:\s*/i, a: /^\s*a:\s*\S/i };
-// Non-global pattern for .test() checks; global copy for replacement (newlines/tabs are kept/collapsed by flatText).
-const HAS_CONTROL_CHAR = new RegExp("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]");
-const CONTROL_CHARS = new RegExp(HAS_CONTROL_CHAR.source, "g");
+// Newlines and tabs stay: flatText collapses them.
+const CONTROL_CHARS = new RegExp(
+  "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]",
+  "g",
+);
 
 /** Bilingual text picker shared across author-facing create messages. */
 export const say = (lang: PlainLanguage, zh: string, en: string): string =>
   lang === "zh" ? zh : en;
-
-/** Returns true if text contains NUL or disallowed C0/DEL control bytes. */
-export const hasControlChars = (text: string): boolean =>
-  HAS_CONTROL_CHAR.test(text);
 
 /** Strips non-whitespace control characters and collapses whitespace into one line. */
 export const cleanSingleLine = (text: string): string =>
@@ -200,22 +197,25 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
   }
 
   const appendText = formatAppendChunk(idea, bullets, lang);
-  const nextIdeaHash = appendText
-    ? sha256Hex(`${idea}${appendText}`)
-    : record.ideaHash;
-  const nextRecord = applyProcessedToRecord(
-    record,
-    processedNumbers,
-    addedRejected,
-    nextIdeaHash,
+  const done = new Set(processedNumbers);
+  const known = new Set(
+    record.rejected.map((r) => `${r.kind}\0${normalizeChoiceKey(r.text)}`),
   );
   return {
     ok: true,
     appendText,
-    processedNumbers,
-    rejected: addedRejected,
-    nextRecord,
-    changed: true,
+    nextRecord: {
+      ...record,
+      ideaHash: sha256Hex(`${idea}${appendText}`),
+      questions: record.questions.filter((q) => !done.has(q.number)),
+      suggestions: record.suggestions.filter((s) => !done.has(s.number)),
+      rejected: [
+        ...record.rejected,
+        ...addedRejected.filter(
+          (r) => !known.has(`${r.kind}\0${normalizeChoiceKey(r.text)}`),
+        ),
+      ],
+    },
   };
 }
 
@@ -274,49 +274,34 @@ export function countUnorganizedParagraphs(
   }).length;
 }
 
-/** Applies a finished PendingAppend (or direct choice batch) to a CreateRecord. */
-export const commitPendingAppend = (
-  record: CreateRecord,
-  pending: PendingAppend,
-  nextIdeaHash = record.ideaHash,
-): CreateRecord =>
-  applyProcessedToRecord(
-    record,
-    pending.processedNumbers,
-    pending.rejected,
-    nextIdeaHash,
-  );
-
-function applyProcessedToRecord(
-  record: CreateRecord,
-  processedNumbers: readonly number[],
-  addedRejected: readonly RejectedEntry[],
-  nextIdeaHash: string,
-): CreateRecord {
-  const done = new Set(processedNumbers);
-  const rejected = [...record.rejected];
-  const seenRejected = new Set(
-    rejected.map((r) => `${r.kind}\0${normalizeChoiceKey(r.text)}`),
-  );
-  for (const r of addedRejected) {
-    const key = `${r.kind}\0${normalizeChoiceKey(r.text)}`;
-    if (!seenRejected.has(key)) {
-      seenRejected.add(key);
-      rejected.push(r);
-    }
-  }
-  const { pendingAppend: _cleared, ...rest } = record;
-  return {
-    ...rest,
-    ideaHash: nextIdeaHash,
-    questions: record.questions.filter((q) => !done.has(q.number)),
-    suggestions: record.suggestions.filter((s) => !done.has(s.number)),
-    rejected,
-  };
-}
+const withoutBullet = (line: string): string =>
+  cleanSingleLine(line).replace(/^[-*+]\s+/, "");
 
 export function normalizeChoiceKey(text: string): string {
   return cleanSingleLine(text).toLowerCase();
+}
+
+/**
+ * The record without the questions and suggestions that `idea` already settles.
+ * The document is written first, so after a cut the record may lag behind it.
+ */
+export function withoutSettled(
+  record: CreateRecord,
+  idea: string,
+): CreateRecord {
+  return {
+    ...record,
+    questions: record.questions.filter((q) => !isAnswered(idea, q.question)),
+    suggestions: record.suggestions.filter((s) => !isStated(idea, s.text)),
+  };
+}
+
+/** True when `idea` says `text` in a line of its own, as a kept suggestion is written. */
+export function isStated(idea: string, text: string): boolean {
+  const key = normalizeChoiceKey(text);
+  return splitDocLines(idea).some(
+    (line) => normalizeChoiceKey(withoutBullet(line)) === key,
+  );
 }
 
 /** Returns true if any single line of `idea` answers `question` (Q/A prefix + non-empty answer). */
@@ -324,7 +309,7 @@ export function isAnswered(idea: string, question: string): boolean {
   const qKey = normalizeChoiceKey(question);
   if (!qKey) return false;
   for (const rawLine of splitDocLines(idea)) {
-    const line = cleanSingleLine(rawLine).replace(/^[-*+]\s+/, "");
+    const line = withoutBullet(rawLine);
     const pair = QA_ZH.q.test(line)
       ? QA_ZH
       : QA_EN.q.test(line)

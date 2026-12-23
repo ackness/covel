@@ -395,11 +395,14 @@ async function translateBatch(params: {
               new Set(lock.authorNames),
               lock.info.id,
             );
-            const errs = lock.check(
-              sentence,
-              { kind: "rule", items: preview },
-              { redactForeign: true },
-            );
+            const errs = [
+              ...repeatedStates(cleaned, lock.pkg),
+              ...lock.check(
+                sentence,
+                { kind: "rule", items: preview },
+                { redactForeign: true },
+              ),
+            ];
             if (errs.length === 0) {
               // Store pre-rename items; `mergeRuleLock` assigns final IDs once in sentence order.
               accepted.set(idx, {
@@ -557,6 +560,24 @@ function missingLockEntry(sentence: RuleSentence, missing: string): LockEntry {
       missing,
     },
   };
+}
+
+/** Counters that repeat a state of the package: the two would drift apart. */
+function repeatedStates(
+  items: readonly RawRuleItem[],
+  pkg: LoadedPackage,
+): string[] {
+  const states = pkg.items.filter((i) => i.type === "state");
+  return items
+    .filter((raw) => raw.type === "state")
+    .flatMap((raw) => {
+      const same = states.find((s) => s.id === raw.id || s.name === raw.name);
+      return same
+        ? [
+            `there already is a state "${same.id}" (${flatText(same.name)}); use it instead of making another one`,
+          ]
+        : [];
+    });
 }
 
 /** Accepted rules or effects that wait for something which nothing in the package brings about. */

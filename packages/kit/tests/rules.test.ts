@@ -334,13 +334,16 @@ describe("covel rules & covel check integration", () => {
       ]),
     });
 
-    // Start translating rule 2; while the model is running, confirm rule 1 AND edit rule 2!
+    // While rule 2 is being translated nothing else can write, but the author can still edit it.
+    expect((await runRules({ dir, confirm: "1" })).exitCode).toBe(0);
     const concurrent = await runRules({
       dir,
       model: scriptedModel([
         async () => {
-          const conf = await runRules({ dir, confirm: "1" });
-          expect(conf.exitCode).toBe(0);
+          const conf = await runRules({ dir, confirm: "all" });
+          expect(conf.exitCode).toBe(1);
+          expect(conf.stderr).toContain("编号可能会变");
+          expect(conf.stderr).toContain(`covel rules ${quoteShellArg(dir)}。`);
           writeFileSync(
             path.join(dir, "rules.md"),
             [
@@ -378,7 +381,7 @@ describe("covel rules & covel check integration", () => {
       ]),
     });
     expect(concurrent.exitCode).toBe(0);
-    // Rule 1 stayed confirmed (NOT rolled back to pending!), and edited rule 2 dropped the stale translation!
+    // Rule 1 stays confirmed, and what came back for the old rule 2 is dropped.
     const listed = await runCli(["rules", dir]);
     expect(listed.stdout).toContain("1. [已确认]");
     expect(listed.stdout).toContain("2. [未翻译] 起大雾时船只不能出港。");
@@ -705,25 +708,6 @@ describe("covel rules & covel check integration", () => {
       expect(result.stderr).toContain("things.yaml");
       expect(model.requests).toHaveLength(0);
       expect(lockOf(dir)).toBe(lock);
-    });
-
-    it("lets a confirmation made during a translation stand, even if it cannot be checked by then", async () => {
-      const dir = writeWorld(makeTempDir(), { "rules.md": rulesMd(RETURN) });
-      const things = path.join(dir, "things.yaml");
-      const slow = scriptedModel([
-        async () => {
-          const quick = scriptedModel([translation(returned("theirs"))]);
-          await runRules({ dir, model: quick });
-          await runRules({ dir, confirm: "all" });
-          const text = readFileSync(things, "utf-8");
-          writeFileSync(things, text.replace("id: lamp", "id: beacon"));
-          return translation(returned("mine"));
-        },
-      ]);
-      await runRules({ dir, model: slow });
-      expect(lockOf(dir)).toContain("confirmed: true");
-      expect(lockOf(dir)).toContain("id: theirs");
-      expect(lockOf(dir)).not.toContain("id: mine");
     });
 
     it("gives new items no ID that is in use, also not one made from a name or one an author's trigger refers to", async () => {
@@ -1414,35 +1398,18 @@ describe("covel rules & covel check integration", () => {
         lockBeforeCorrupt,
       );
 
-      // --- Item 3: package lock guards read-modify-write; model calls stay outside the lock ---
+      // --- Item 3: numbers may change under another command, so confirming does not wait for it ---
       const held = lockFile(path.join(shiftWorld, ".covel-rules"));
-      let confDone = false;
-      const waitingConf = runRules({
+      const refused = await runRules({
         dir: shiftWorld,
         withDirs: [shopDir],
         confirm: "1",
-      }).then((r) => {
-        confDone = true;
-        return r;
       });
-      await new Promise((r) => setTimeout(r, 150));
-      expect(confDone).toBe(false);
-      // While holding lock, simulate another writer confirming #2 before releasing!
-      const editedLock = lockBeforeCorrupt.replace(
-        "item: y\n    field: deal\n    sentence: 给一根绳子\n    confirmed: false",
-        "item: y\n    field: deal\n    sentence: 给一根绳子\n    confirmed: true",
-      );
-      writeFileSync(path.join(shiftWorld, LOCK_FILE), editedLock, "utf-8");
       held.release();
-      const confAfterLock = await waitingConf;
-      expect(confAfterLock.exitCode).toBe(0);
-      const finalShiftLock = readFileSync(
-        path.join(shiftWorld, LOCK_FILE),
-        "utf-8",
-      );
-      expect(finalShiftLock.match(/confirmed: true/g)).toHaveLength(2);
-      expect(existsSync(path.join(shiftWorld, ".covel-rules.lock"))).toBe(
-        false,
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr).toContain("编号可能会变");
+      expect(readFileSync(path.join(shiftWorld, LOCK_FILE), "utf-8")).toBe(
+        lockBeforeCorrupt,
       );
 
       // --- Item 8: 1 MB UTF-8 write limit rejects oversized lock without touching original ---
@@ -1799,97 +1766,6 @@ describe("covel rules & covel check integration", () => {
       expect(postRes.exitCode).toBe(1);
       expect(postRes.stderr).toContain("things.yaml");
       expect(existsSync(path.join(postCorruptDir, LOCK_FILE))).toBe(false);
-
-      // Lock held during translate merge phase waits for release, then preserves the concurrent confirmation!
-      const lockMergeDir = writeWorld(path.join(tmp, "lock-merge"), {
-        "things.yaml":
-          "type: thing\nitems:\n  - { id: coin, name: 铜币, stock: { mara: 10 } }\n  - { id: rope, name: 绳子, stock: { mara: 5 } }\n",
-        "rules.md": "---\ntype: rule\n---\n",
-        "offers.yaml": [
-          "type: offer",
-          "items:",
-          "  - { id: x, name: 甲, deal: 给一枚铜币 }",
-          "  - { id: y, name: 乙, deal: 给一根绳子 }",
-        ].join("\n"),
-      });
-      // Seed x as pending, y untranslated.
-      writeFileSync(
-        path.join(lockMergeDir, LOCK_FILE),
-        [
-          '# Written by "covel rules". Change the sentence, not this file.',
-          "rules: []",
-          "effects:",
-          "  - item: x",
-          "    field: deal",
-          "    sentence: 给一枚铜币",
-          "    confirmed: false",
-          "    effect:",
-          "      repeat: once",
-          "      do:",
-          "        - give:",
-          "            thing: coin",
-          "            from: mara",
-          "            to: player",
-          "            count: 1",
-          "",
-        ].join("\n"),
-        "utf-8",
-      );
-      const mergeRes = await runRules({
-        dir: lockMergeDir,
-        withDirs: [shopDir],
-        model: scriptedModel([
-          async () => {
-            // Model call is outside the lock, so a concurrent --confirm 1 succeeds immediately!
-            const c = await runRules({
-              dir: lockMergeDir,
-              withDirs: [shopDir],
-              confirm: "1",
-            });
-            expect(c.exitCode).toBe(0);
-            // Hold lock briefly past model return so merge must wait for it.
-            const extraLock = lockFile(path.join(lockMergeDir, ".covel-rules"));
-            setTimeout(() => extraLock.release(), 150);
-            return {
-              toolCalls: [
-                {
-                  name: "translate",
-                  input: {
-                    results: [
-                      {
-                        rule: 1,
-                        effect: {
-                          repeat: "once",
-                          do: [
-                            {
-                              give: {
-                                thing: "rope",
-                                from: "mara",
-                                to: "player",
-                              },
-                            },
-                          ],
-                        },
-                      },
-                    ],
-                  },
-                },
-              ],
-            };
-          },
-        ]),
-      });
-      expect(mergeRes.exitCode).toBe(0);
-      const mergedText = readFileSync(
-        path.join(lockMergeDir, LOCK_FILE),
-        "utf-8",
-      );
-      expect(mergedText).toContain("item: x");
-      expect(mergedText).toContain("confirmed: true");
-      expect(mergedText).toContain("item: y");
-      expect(existsSync(path.join(lockMergeDir, ".covel-rules.lock"))).toBe(
-        false,
-      );
     });
 
     it("fails clearly after waiting 5 seconds when the package lock stays held (item 3 timeout)", async () => {
@@ -1898,9 +1774,10 @@ describe("covel rules & covel check integration", () => {
       });
       const stuck = lockFile(path.join(dir, ".covel-rules"));
       try {
-        const res = await runRules({ dir, confirm: "all" });
+        const res = await runRules({ dir, model: scriptedModel([]) });
         expect(res.exitCode).toBe(1);
-        expect(res.stderr).toContain("Timed out waiting for package lock");
+        expect(res.stderr).toContain(`进程 ${process.pid}`);
+        expect(res.requests).toBe(0);
       } finally {
         stuck.release();
       }

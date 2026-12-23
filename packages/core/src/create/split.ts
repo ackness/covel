@@ -20,6 +20,15 @@ const FENCE_OPEN = /^[ \t]{0,3}(`{3,}|~{3,})/;
 const LIST_ITEM =
   /^[ \t]*(?:[-*+][ \t]+|•[ \t]*|\d+[.)][ \t]+|[\d０-９]+[、．][ \t]*|（[\d０-９]+）[ \t]*)/;
 
+/** The number of each paragraph by its text; a repeated one keeps its first number. */
+export function paragraphNumbers(idea: string): ReadonlyMap<string, number> {
+  return new Map(
+    splitIdea(idea)
+      .reverse()
+      .map((p) => [p.text, p.index]),
+  );
+}
+
 export function splitIdea(raw: string): IdeaParagraph[] {
   const clean = (raw.startsWith("\uFEFF") ? raw.slice(1) : raw).replace(
     /\r\n?/g,

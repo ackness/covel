@@ -266,6 +266,22 @@ export function modelFromSlot(
   );
 }
 
+export interface ModelChoice {
+  readonly modelSlot?: string;
+  readonly configPath?: string;
+  /** Injected model for tests (skips llm.toml loading). */
+  readonly model?: Model;
+}
+
+/** The model a command was asked to use, reporting every request it makes. */
+export function countedModel(
+  { model, modelSlot, configPath }: ModelChoice,
+  onRequest: () => void,
+): Model {
+  if (model) return (request) => (onRequest(), model(request));
+  return modelFromSlot(modelSlot!, configPath, { onRequest });
+}
+
 /**
  * Creates a judge backed by a named slot from llm.toml: returns a DecisionModel
  * for evaluation slots (`gateway.evaluate`) and a normal Model for text slots.

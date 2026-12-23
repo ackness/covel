@@ -301,15 +301,23 @@ Per-type fields:
 - \`character\`: one person (or a named animal). Common fields + optional \`playable\` (boolean; set \`true\` when offered to or representing the player), \`at\` (place \`id\` where they start; omit if undecided).
 - \`place\`: one location where people and things can be. Common fields only (describe connections/exits in \`text\`; there is no built-in exit field).
 - \`thing\`: one holdable/transferable object. Common fields + optional \`stock\` (\`{ <holder>: <positive integer> }\` where holder is \`player\`, a character \`id\`, or a place \`id\`; omit or \`{}\` if unheld), \`by\` (\`"owner"\` so only rules/effects transfer it), \`weight\` (grams, optional custom field).
-- \`state\`: one value that changes during play. Common fields + **either** \`value\` (initial value, which sets the kind) **or** \`kind\` (\`"number"\` | \`"text"\` | \`"flag"\` | \`"list"\` | \`"record"\`, starts empty) + optional \`min\`/\`max\` (numbers), \`options\` (list of allowed strings), \`fields\` (record field specs), \`each\` (\`"character"\` for one value per character), \`rule\` (<= 500 chars plain-language description of when it changes), \`by\` (\`"owner"\` so only rules/effects change it). Unknown fields are rejected.
+- \`state\`: one value that changes during play. Common fields + **either** \`value\` (initial value, which sets the kind; a number always needs it) **or** \`kind\` (\`"text"\` | \`"flag"\` | \`"list"\` | \`"record"\`, starts empty) + optional \`min\`/\`max\` (numbers), \`options\` (list of allowed strings), \`fields\` (record field specs), \`each\` (\`"character"\` for one value per character), \`rule\` (<= 500 chars plain-language description of when it changes), \`by\` (\`"owner"\` so only rules/effects change it). Unknown fields are rejected.
 - \`rule\`: one plain-language game rule. **Allowed fields ONLY:** \`type: "rule"\` (required), \`id\` (required temporary draft ID, stripped when writing the package), \`text\` (required one sentence <= 300 chars), \`secret\` (optional boolean). Do NOT add \`name\`, \`about\`, \`keys\`, or custom fields.`;
 
 const SHARED_RULE_SETTING_VS_RULE = `**Setting vs. rule:** Put what exists and how the world looks into setting items (\`place\`, \`character\`, \`thing\`, \`note\`, \`state\`). Put what MUST happen when a condition holds or an event occurs into \`type: "rule"\` sentences. Anything the author writes as "if ... then ..." / "when ... then ..." MUST stay a \`type: "rule"\`—never move it into a quest or plugin table's \`reward\` / \`effect\` field.
+   - What the player is supposed to achieve ("repair the dam before the flood") is a goal, not a rule: nothing happens by itself. Never write it as a \`rule\`; only what follows from reaching or missing it is one.
    - Example: *"The Red Kiln Inn stands at the canyon mouth."* -> \`{ type: "place", id: "red-kiln-inn", name: "Red Kiln Inn", text: "An inn at the canyon mouth." }\`.
    - Example: *"When the player hands the salt permit to Gatekeeper Shen, Shen unlocks the south gate."* -> \`{ type: "rule", id: "permit-gate", text: "When the player hands the salt permit to Gatekeeper Shen, Shen unlocks the south gate." }\`.`;
 
 const SHARED_RULE_NATURAL_WORDING = `**Natural everyday wording in rules and \`state.rule\`:** Write every \`type: "rule"\` sentence and every \`state\`'s \`rule\` field in the author's everyday speech—NEVER write \`true\`, \`false\`, internal item \`id\`s, or code-like wording such as "state becomes true/false".
-   - Example: write *"The storeroom cannot be entered while it is locked"* and *"When the player unlocks the storeroom door with the brass key in the yard, the storeroom is no longer locked"*, NOT *"When storeroom-locked is true..."* or *"storeroom-locked becomes false"*.`;
+   - Example: write *"The storeroom cannot be entered while it is locked"* and *"When the player unlocks the storeroom door with the brass key in the yard, the storeroom is no longer locked"*, NOT *"When storeroom-locked is true..."* or *"storeroom-locked becomes false"*.
+   - **Keep the author's words:** copy names and key verbs exactly and only add what the sentence needs to stand alone (who, where). NEVER add a handover, a number, or a consequence the author did not write: *"read the letter aloud to the judge"* does not give the judge the letter.
+   - **Endings say so:** when the author calls an outcome an ending, its rule ends by saying that the game ends there. Example: *"When the dam holds through the flood, the villagers light the lanterns again, and the game ends."*`;
+
+const SHARED_RULE_SHARED_STATE = `**One \`state\` for what several rules depend on:** Every rule is translated alone and cannot see what another rule counts or remembers. When two or more rules depend on the same changing thing (time left, a gate open or shut, how many clues were found), write ONE \`state\` for it and call it by its \`name\` in each of those rules, both where it changes and where it matters.
+   - **Rules can add to a number and set a flag, a text or a number; they cannot add to a list.** To keep track of how far something has come, use a number that starts at 0 (*"... , and Clues found goes up by one"*), or a flag for a single yes or no.
+   - **Deadlines and clock times need such a \`state\`** (with \`value\` at the opening and a \`rule\` telling when it goes down); every rule about that time names it. When you add a \`state\` that an existing rule should use, re-submit that rule so it names it too.
+   - Example: \`{ type: "state", id: "days-to-flood", name: "Days until the flood", value: 4, min: 0, rule: "Goes down by one each night." }\` + *"When Days until the flood reaches 0, the lower village is under water."* + *"When the dam is repaired while Days until the flood is at least 1, the villagers light the lanterns again, and the game ends."*`;
 
 const SHARED_RULE_LOCK_OWNER = `**Lock rule-gated items with \`by: "owner"\`:** Put \`by: "owner"\` on any \`thing\` that must ONLY change hands through rules or plugin effects (quest items, keys, passes, currency payouts), so the host and keeper cannot hand it over freely.
    - Example: \`{ type: "thing", id: "salt-permit", name: "Salt Permit", stock: { "old-han": 1 }, by: "owner" }\`.`;
@@ -326,7 +334,7 @@ export function buildOrganizeSystemPrompt(opts: {
     ? ", and `withdraw` any open question or suggestion that is now answered or whose reason is no longer in `<idea>`"
     : "";
   const followUpLine = opts.followUp
-    ? `\n- **Follow-up round:** The author just answered questions or confirmed additions. Do NOT submit any new \`suggestions\` in this round; focus on incorporating the new paragraphs into items, updating \`start\` if answered${withdrawTail}.`
+    ? `\n- **Follow-up round:** Nothing is new except answers and additions the author confirmed. Do NOT submit any new \`suggestions\` in this round; focus on incorporating the new paragraphs into items, updating \`start\` if answered${withdrawTail}.`
     : "";
   const incrementalLine = opts.hasPrevious
     ? `\n- **Updating an earlier draft:** Surviving items whose source paragraphs did not change are already loaded into your draft (their complete JSON is shown below). Keep their IDs stable. Only submit items that are new or need updating (re-submitting an item replaces it completely, so include ALL fields and copy unchanged fields verbatim, citing both original and new paragraph numbers in \`from\`), or \`remove\` items that should be deleted${withdrawTail}.`
@@ -369,24 +377,27 @@ ${tableSection}
 
 3. ${SHARED_RULE_NATURAL_WORDING}
 
-4. **Secrets and gated details stay out of public text and out of the player's starting inventory:** Mark hidden motives, concealed rooms, secret truths, hidden objects, and rules involving secrets with \`secret: true\`. NEVER mention any secret item's \`name\` inside any public item (\`name\`, \`text\`, \`rule\`, or non-hidden fields) or non-secret \`rule\`. NEVER place a \`secret: true\` \`thing\` in \`player\`'s or a public \`playable: true\` character's opening \`stock\`.
+4. ${SHARED_RULE_SHARED_STATE}
+
+5. **Secrets and gated details stay out of public text and out of the player's starting inventory:** Mark hidden motives, concealed rooms, secret truths, hidden objects, and rules involving secrets with \`secret: true\`. NEVER mention any secret item's \`name\` inside any public item (\`name\`, \`text\`, \`rule\`, or non-hidden fields) or non-secret \`rule\`. NEVER place a \`secret: true\` \`thing\` in \`player\`'s or a public \`playable: true\` character's opening \`stock\`.
    - Anything \`<idea>\` says can only be seen or learned after doing something specific MUST NOT appear in public \`text\`; put it in a separate \`secret: true\` \`note\`. Example: *"when talking about the backyard, the player can flip to the page sketching his back"* -> do NOT mention that page in the sketchbook's public \`text\`; put it in a separate \`secret: true\` \`note\`.
    - **Secret \`thing\` text = appearance only; truth = separate secret \`note\`:** Once the player acquires a secret \`thing\`, its own \`text\` becomes visible. Describe ONLY its outward appearance on the \`thing\`, and put what it really proves or reveals into a separate \`secret: true\` \`note\`.
    - Example: \`{ type: "thing", id: "brass-locket", name: "Brass Locket", secret: true, stock: { brewer: 1 }, text: "A tarnished brass locket with a scratched crest." }\` + \`{ type: "note", id: "locket-truth", name: "Crest in the Locket", secret: true, text: "The crest proves the brewer stole the magistrate's estate." }\`.
 
-5. **Player goals & public main quests:** If an active plugin defines a fitting table (such as a quest or offer table), fill that table using its exact field names; otherwise write the objective as a \`note\` and any mandatory outcome as a \`rule\`.
+6. **Player goals & public main quests:** If an active plugin defines a fitting table (such as a quest or offer table), fill that table using its exact field names; otherwise write the objective as a \`note\` and any mandatory outcome as a \`rule\`.
    - **Keep main quests public:** Do NOT mark a main quest \`secret: true\` just because later steps involve secrets. In an event-list field (such as \`steps\`), players only see completed steps and the current step, so keep **step 1** free of any secret item's name (steps 2 and beyond may mention secrets; \`name\`, \`text\`, and \`reward\`/\`effect\` must stay free of secret names).
    - **Write each outcome in ONE place only:** Never duplicate the same handover or ending in BOTH a plugin table's \`effect\` field (such as \`reward\`) AND a \`type: "rule"\`. When a quest leads to the same outcome or ending as an author-written \`rule\`, keep it in the \`rule\` and omit \`reward\` on the quest (if optional).
    - Example (with a \`quest\` plugin defining \`steps: [event]\`, \`reward: effect\`): \`{ type: "quest", id: "fix-mill", name: "Broken Millstone", steps: ["Find the spare iron pin", "Bring the iron pin to Old Han"], reward: "Old Han gives the player 3 silver coins" }\`.
 
-6. ${SHARED_RULE_LOCK_OWNER}
+7. ${SHARED_RULE_LOCK_OWNER}
 
-7. **Ask about anything unclear, missing, or contradictory — never guess:** When \`<idea>\` says "not decided yet", contradicts itself, omits essential gameplay facts (such as who starts holding a thing, how many there are, or where the game opens), or specifies that one outcome ends the story while a counterpart outcome (e.g. success vs. failure) leaves unclear whether the story ends, put it in \`questions\` and leave the uncertain value out rather than guessing.
+8. **Ask about anything unclear, missing, or contradictory — never guess:** When \`<idea>\` says "not decided yet", contradicts itself, omits essential gameplay facts (such as who starts holding a thing, how many there are, how much time there is before a deadline, or where the game opens), or specifies that one outcome ends the story while a counterpart outcome (e.g. success vs. failure) leaves unclear whether the story ends, put it in \`questions\` and leave the uncertain value out rather than guessing.
    - Set \`blocking: true\` ONLY when the world cannot be played until answered (for example, the starting point \`start\` is undecided or contradictory). If there is a \`blocking: true\` question about the opening, omit \`start\` for now.
    - Write \`suggest\` as a complete, standalone sentence in the document's language that makes sense when appended to \`idea.md\`.
    - Example: Doc says *"There is an heirloom teapot, haven't decided who holds it or how many."* -> \`{ type: "thing", id: "teapot", name: "Heirloom Teapot", stock: {} }\` + question \`{ question: "Who starts holding the heirloom teapot and how many are there?", why: "Starting inventory needs a clear holder and quantity.", suggest: "The innkeeper starts with 1 heirloom teapot." }\`.
 
-8. **Keep original material separate from your own additions (\`suggestions\`):** Do NOT invent characters, places, rewards, or plot twists inside \`items\`. Put helpful ideas that are NOT in \`<idea>\` into \`suggestions\` (at most 8 open): location splits, player objectives, hidden rewards, useful plugins, or a list of needed images/music.
+9. **Keep original material separate from your own additions (\`suggestions\`):** Do NOT invent characters, places, rewards, or plot twists inside \`items\`. Put helpful ideas that are NOT in \`<idea>\` into \`suggestions\` (at most 8 open): location splits, player objectives, hidden rewards, useful plugins, or a list of needed images/music.
+   - Suggest only what items and rules can do. Rules react to an event in the story or compare a \`state\`, a place, or who holds what; they cannot run a real-time clock, do arithmetic, or repeat a message for every value of a number.
    - Write each suggestion's \`text\` as a complete sentence in the document's language specifying what to add, how many, and who holds it, so it can be appended verbatim to \`idea.md\` if kept. Only mention secrecy when a suggestion IS secret—do NOT write "not secret" or equivalent on ordinary public suggestions.
    - When suggesting images or audio/music, state clearly that the author needs to prepare those files themselves (never imply they are generated automatically).
    - Example: \`{ title: "Hidden cellar strongbox", text: "Add a secret cellar under the Red Kiln Inn containing 1 locked brass strongbox with 5 silver coins inside.", why: "Rewards players who explore beyond the main yard." }\`.`;
@@ -581,11 +592,13 @@ ${tableSection}
 
 3. ${SHARED_RULE_NATURAL_WORDING}
 
-4. **Filling active plugin tables:** If an active plugin defines a fitting table (such as \`quest\` or \`offer\`), fill that table using its exact field names. Never duplicate the same handover or outcome in both a table's \`effect\` field and a \`type: "rule"\`.
+4. ${SHARED_RULE_SHARED_STATE}
 
-5. ${SHARED_RULE_LOCK_OWNER}
+5. **Filling active plugin tables:** If an active plugin defines a fitting table (such as \`quest\` or \`offer\`), fill that table using its exact field names. Never duplicate the same handover or outcome in both a table's \`effect\` field and a \`type: "rule"\`.
 
-6. **Rule & effect scope:** Rules and plugin-table effects you write may read and change your own added items and public items/states of world \`${opts.worldId}\` (including locked ones). Use \`about: "${opts.worldId}#<id>"\` when adding background notes to an existing public item.`;
+6. ${SHARED_RULE_LOCK_OWNER}
+
+7. **Rule & effect scope:** Rules and plugin-table effects you write may read and change your own added items and public items/states of world \`${opts.worldId}\` (including locked ones). Use \`about: "${opts.worldId}#<id>"\` when adding background notes to an existing public item.`;
 }
 
 function formatVisibleOther(

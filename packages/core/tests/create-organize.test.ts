@@ -7,6 +7,7 @@ import {
   loadPackage,
   MAX_ORGANIZE_STEPS,
   organize,
+  sha256Hex,
   type CreateRecord,
   type Json,
   type LoadedPackage,
@@ -358,7 +359,6 @@ describe("organize (core create agent loop)", () => {
       record: chosen.nextRecord,
       plugins: [quests],
       model: model2,
-      followUp: true,
     });
     model2.assertDone();
     expect(r2.ok).toBe(true);
@@ -393,7 +393,7 @@ describe("organize (core create agent loop)", () => {
 
     // Package loads cleanly BOTH with and without plugins.
     const derived = derivePackageFiles(r2.record);
-    const loaded = loadPackage(derived.files);
+    const loaded = loadPackage(derived);
     expect(
       buildLibrary([loaded, quests], { code: "unchecked" }).problems.filter(
         (p) => p.level === "error",
@@ -1159,7 +1159,7 @@ describe("organize (core create agent loop)", () => {
     expect(plugFb).toContain('bare type "playbook"');
     expect(plugFb).toContain("plug#playbook");
     // Final derived package parses p1 as `other` (plugin table), NOT kernel `playbook`!
-    const derivedPlug = loadPackage(derivePackageFiles(rPlug.record).files);
+    const derivedPlug = loadPackage(derivePackageFiles(rPlug.record));
     expect(derivedPlug.items.find((i) => i.id === "p1")?.type).toBe("other");
     // Already-answered question "茶壶归谁？" was dropped!
     expect(rPlug.record.questions).toEqual([]);
@@ -1970,7 +1970,6 @@ describe("organize (core create agent loop)", () => {
       idea: idea2,
       record: r1.record,
       plugins: [questsLong],
-      followUp: true,
       model: m2,
     });
     m2.assertDone();
@@ -3995,7 +3994,7 @@ describe("organize when this run conflicts with what was kept", () => {
     expect(!revealed.ok && revealed.error).toContain("白鹤使者");
   });
 
-  it("rejects the edited rule, not the kept one it now repeats", async () => {
+  it("rejects the edit of a rule that now repeats a kept one, and leaves both as they were", async () => {
     const lines = ["城门开局，晨起和夜袭各有奖励。"];
     const morning = { type: "rule", id: "morning", text: "晨起时记一功。" };
     const evening = { type: "rule", id: "evening", text: "夜袭时记两功。" };
@@ -4008,8 +4007,44 @@ describe("organize when this run conflicts with what was kept", () => {
       items: [cite({ ...morning, text: evening.text }, 1, 2)],
     });
     if (!res.ok) throw new Error(res.error);
-    expect(res.record.items.map((e) => e.item.id)).toEqual(["gate", "evening"]);
+    expect(res.record.items).toEqual(record.items);
     expect(res.record.unsettled?.map((u) => u.key)).toEqual(["morning"]);
+    // The paragraph still waits, so the next run can get it right.
+    const text = "夜里记一功。";
+    const next = await again(res.record, [...lines, "晨起改成夜袭。"], {
+      items: [cite({ ...morning, text }, 1, 2)],
+    });
+    if (!next.ok) throw new Error(next.error);
+    expect(next.record.unsettled).toBeUndefined();
+    expect(next.record.items[1]?.item.text).toBe(text);
+  });
+
+  it("takes the secret one of two rules that say the same", async () => {
+    const lines = ["城门开局，校尉黎明时倒戈。"];
+    const rule = { type: "rule", text: "黎明时校尉倒戈。" };
+    const { items, unsettled } = await first(
+      lines,
+      cite({ ...rule, id: "open" }, 1),
+      cite({ ...rule, id: "hidden", secret: true }, 1),
+    );
+    expect(items.map((e) => e.item.id)).toEqual(["gate", "hidden"]);
+    expect(unsettled?.map((u) => u.key)).toEqual(["open"]);
+  });
+
+  it("lets a kept item take in a paragraph that only a rejected item without an ID cited", async () => {
+    const lines = ["城门开局。", "校尉值班。", "校尉现在是副将。"];
+    const record = await first(lines.slice(0, 2), cite(chief, 2));
+    const stray = cite({ ...chief, id: "Vice Chief", name: "副将" }, 3);
+    const strayed = await again(record, lines, { items: [stray] });
+    if (!strayed.ok) throw new Error(strayed.error);
+    expect(strayed.record.unsettled?.map((u) => u.key)).toEqual(["!1"]);
+    const res = await again(strayed.record, lines, {
+      remove: ["!1"],
+      items: [cite({ ...chief, name: "副将" }, 2, 3)],
+    });
+    if (!res.ok) throw new Error(res.error);
+    expect(res.record.unsettled).toBeUndefined();
+    expect(res.record.items.at(-1)?.item.name).toBe("副将");
   });
 
   it("keeps every quote of a rejected item whose resubmission is rejected later", async () => {
@@ -4155,7 +4190,7 @@ describe("organize when this run conflicts with what was kept", () => {
     ]);
   });
 
-  it("leaves a rejected suggestion for the next full round after author choices", async () => {
+  it("leaves a rejected suggestion until the author writes something new", async () => {
     const lines = ["城门开局。"];
     const garden = { title: "小花园", text: "城门后有一座小花园。" };
     const next = [...lines, "城门有卫兵。"];
@@ -4168,26 +4203,187 @@ describe("organize when this run conflicts with what was kept", () => {
       remove: ["!1"],
       done: true,
     };
-    const run = async (record: CreateRecord, followUp: boolean) => {
+    const run = async (idea: string, record: CreateRecord) => {
       const model = drafts(mend);
-      const idea = [...next, "卫兵换过班。"].join("\n\n");
-      const res = await organize({ idea, record, model, followUp });
+      const res = await organize({ idea, record, model });
       if (!res.ok) throw new Error(res.error);
       return {
         record: res.record,
         asked: model.requests[0]!.messages[1]!.text,
       };
     };
-    const chosen = await run(suggested.record, true);
+    // The tool wrote the last line itself, so the record knows the document.
+    const idea = [...next, "卫兵换过班。"].join("\n\n");
+    const chosen = await run(idea, {
+      ...suggested.record,
+      ideaHash: sha256Hex(idea),
+    });
     expect(chosen.asked).not.toContain(garden.title);
     expect(chosen.record.suggestions).toEqual([]);
     expect(chosen.record.unsettled).toMatchObject([
       { key: "!1", list: "suggestions", name: garden.title },
     ]);
-    const full = await run(chosen.record, false);
+    const full = await run(`${idea}\n\n天快亮了。`, chosen.record);
     expect(full.asked).toContain(garden.title);
     expect(full.record.suggestions).toHaveLength(1);
     expect(full.record.unsettled).toBeUndefined();
+  });
+
+  it("does not offer again what the author already put in the document", async () => {
+    const garden = {
+      title: "小花园",
+      text: "城门后有一座小花园。",
+      why: "多一个去处。",
+    };
+    const lines = ["城门开局。"];
+    const offered = await organize({
+      idea: lines.join(),
+      model: drafts({
+        world,
+        start: { item: "gate", from: [1] },
+        items: [cite(gate, 1)],
+        suggestions: [garden],
+      }),
+    });
+    if (!offered.ok) throw new Error(offered.error);
+    expect(offered.record.suggestions).toHaveLength(1);
+    // The document got it, the record was never told.
+    const model = drafts({ suggestions: [garden] });
+    const res = await organize({
+      idea: [...lines, `- ${garden.text}`].join("\n\n"),
+      record: offered.record,
+      model,
+    });
+    if (!res.ok) throw new Error(res.error);
+    expect(model.requests[0]!.messages[1]!.text).not.toContain(garden.why);
+    expect(res.record.suggestions).toEqual([]);
+    expect(res.record.unsettled).toBeUndefined();
+  });
+
+  it("changes nothing that stands when neither the document nor a plugin changed", async () => {
+    const lines = ["城门开局，门内有座塔。", "随手记的一句。"];
+    const tower = { type: "place", id: "tower", name: "塔" };
+    const record = await first(lines, cite(tower, 1));
+    const changes: Record<string, Json>[] = [
+      { world: { name: "别的名字" } },
+      { start: { item: "tower", from: [1] } },
+      { remove: ["tower"] },
+      { items: [cite({ ...tower, name: "高塔" }, 1)] },
+    ];
+    for (const input of changes) {
+      const res = await again(record, lines, input);
+      if (!res.ok) throw new Error(res.error);
+      expect(res.record.world).toEqual(record.world);
+      expect(res.record.start).toEqual(record.start);
+      expect(res.record.items).toEqual(record.items);
+    }
+    // What nothing was made of yet can still be picked up.
+    const note = { type: "note", id: "scribble", text: "随手记的一句。" };
+    const more = await again(record, lines, { items: [cite(note, 2)] });
+    expect(more.ok && more.record.items.map((e) => e.item.id)).toEqual([
+      "gate",
+      "tower",
+      "scribble",
+    ]);
+  });
+
+  it("books every rejected item on its own, also under an ID that looks like a key", async () => {
+    const lines = ["城门开局。", "两张字条。"];
+    const res = await again(await first(lines.slice(0, 1)), lines, {
+      items: ["红字条", "蓝字条"].map((name) =>
+        cite({ type: "note", id: "!1", name }, 2),
+      ),
+    });
+    expect(res.ok && res.record.unsettled?.map((u) => [u.key, u.name])).toEqual(
+      [
+        ["!1", "红字条"],
+        ["!2", "蓝字条"],
+      ],
+    );
+  });
+
+  it.each([
+    ["an item", { type: "note", id: "s", text: "军令是校尉伪造的。" }],
+    ["a short item", { type: "note", id: "s", text: "“他是内鬼。”" }],
+    ["a rule", { type: "rule", id: "s", text: "天黑时校尉会放下吊桥。" }],
+  ])("does not show the whole text of %s that is secret", async (_, item) => {
+    const lines = ["城门开局。", `秘密：${item.text}`];
+    const res = await again(await first(lines.slice(0, 1)), lines, {
+      items: [
+        cite({ ...item, secret: true }, 2),
+        cite({ ...chief, text: `听说${item.text.replace("“", "")}` }, 2),
+      ],
+    });
+    if (!res.ok) throw new Error(res.error);
+    expect(res.record.unsettled?.map((u) => u.key)).toEqual(["chief"]);
+  });
+
+  it("fails rather than name the world after a secret", async () => {
+    const lines = ["城门开局。", "秘密：内应代号夜莺。"];
+    const spy = { type: "note", id: "spy", name: "夜莺", secret: true };
+    const res = await again(await first(lines.slice(0, 1)), lines, {
+      world: { name: "夜莺" },
+      items: [cite(spy, 2)],
+    });
+    expect(!res.ok && res.error).toContain("world.name");
+  });
+
+  it("lets a rejected item change nothing else that came from its paragraph", async () => {
+    const lines = ["城门开局，校尉值班，地上有个口袋。"];
+    const bag = { type: "thing", id: "bag", name: "口袋" };
+    const rejected = cite({ ...bag, stock: { gate: -1 } }, 1);
+    const booked = await first(lines, cite(chief, 1), rejected);
+    expect(booked.unsettled).toMatchObject([{ key: "bag" }]);
+    const res = await again(booked, lines, {
+      items: [
+        cite({ ...chief, name: "副将" }, 1),
+        cite({ ...bag, stock: { gate: 1 } }, 1),
+      ],
+    });
+    if (!res.ok) throw new Error(res.error);
+    expect(res.record.unsettled).toBeUndefined();
+    expect(res.record.items.map((e) => e.item.name)).toEqual([
+      gate.name,
+      chief.name,
+      bag.name,
+    ]);
+  });
+
+  it("does not lose a kept item because the model sent it again as it was", async () => {
+    const lines = ["城门开局，校尉提着灯。", "灯是信物。"];
+    const holder = cite({ ...chief, text: "提着信号灯。" }, 1);
+    const record = await first(lines, holder);
+    const lamp = { type: "note", id: "lamp", name: "信号灯", secret: true };
+    const res = await again(record, lines, { items: [holder, cite(lamp, 2)] });
+    expect(!res.ok && res.error).toContain("信号灯");
+  });
+
+  it("does not take a number without its value at the start", async () => {
+    const lines = ["城门开局。", "天亮前要出关。"];
+    const hours = { type: "state", id: "hours", name: "离天亮的时间" };
+    const res = await again(
+      await first(lines.slice(0, 1)),
+      lines,
+      { items: [cite({ ...hours, kind: "number", min: 0 }, 2)], done: true },
+      { items: [cite({ ...hours, value: 6, min: 0 }, 2)] },
+    );
+    if (!res.ok) throw new Error(res.error);
+    expect(res.record.items.at(-1)?.item).toMatchObject({ value: 6 });
+    expect(res.record.unsettled).toBeUndefined();
+
+    const specs: Record<string, Json>[] = [
+      { kind: "number" },
+      { min: 0 },
+      { kind: "number", value: null },
+    ];
+    for (const spec of specs) {
+      const never = await again(await first(lines.slice(0, 1)), lines, {
+        items: [cite({ ...hours, ...spec }, 2)],
+      });
+      expect(never.ok && never.record.unsettled).toMatchObject([
+        { key: "hours", reason: expect.stringContaining("at the start") },
+      ]);
+    }
   });
 
   it("organizes with an extension that needs this world", async () => {
