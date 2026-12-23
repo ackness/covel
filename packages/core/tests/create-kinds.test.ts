@@ -17,6 +17,7 @@ import {
   organize,
   parseCreateRecord,
   planPackage,
+  secretLeakProblems,
   sha256Hex,
   translateRules,
   type CreateRecord,
@@ -634,6 +635,62 @@ describe("covel create: package kinds, because, acts, runtimes, and each rules",
         },
       },
     ],
+    [
+      "the description of a runtime",
+      {
+        because: "查线索。",
+        item: {
+          type: "runtime",
+          id: "inspect",
+          at: "call",
+          description: "查看走私密账。",
+          agent: "整理线索。",
+          read: ["story"],
+        },
+      },
+    ],
+    [
+      "the input of a runtime",
+      {
+        because: "查线索。",
+        item: {
+          type: "runtime",
+          id: "inspect-in",
+          at: "call",
+          description: "整理线索。",
+          agent: "整理线索。",
+          input: { 走私密账: "text" },
+          read: ["story"],
+        },
+      },
+    ],
+    [
+      "the output of a runtime",
+      {
+        because: "每回合提醒。",
+        item: {
+          type: "runtime",
+          id: "whisper-out",
+          at: "after",
+          agent: "整理线索。",
+          output: { clue: { kind: "text", options: ["走私密账", "其他"] } },
+          read: ["story"],
+        },
+      },
+    ],
+    [
+      "the columns of a list-state view",
+      {
+        because: "看得见。",
+        item: {
+          type: "view",
+          id: "log-board",
+          name: "记录板",
+          list: "log",
+          show: ["走私密账"],
+        },
+      },
+    ],
   ])(
     "keeps a secret of the extended world out of %s",
     async (_label, leaking) => {
@@ -657,6 +714,10 @@ describe("covel create: package kinds, because, acts, runtimes, and each rules",
                 name: "线索",
                 fields: { deed: "event", pay: "effect" },
               },
+            },
+            {
+              from: [1],
+              item: { type: "state", id: "log", name: "记录", kind: "list" },
             },
             { from: [1], ...leaking },
           ],
@@ -711,6 +772,208 @@ items:
     expect(leaksOf("story, note")).toHaveLength(1);
     expect(leaksOf("story, cipher")).toEqual([]);
     expect(leaksOf('"ciphers#cipher"')).toEqual([]);
+
+    // Bare READ_KINDS in `read` and "thing" in `writes` mean whole kinds, never same-named items.
+    const kindCollisionPkg = (read: string, writes = "thing") =>
+      loadPackage(
+        new Map([
+          [
+            "package.yaml",
+            `kind: plugin
+id: ciphers
+items:
+  - { type: note, id: story, name: Dark Origin, secret: true, text: Hidden origin. }
+  - { type: note, id: thing, name: Forbidden Relic, secret: true, text: Hidden relic. }
+  - { type: runtime, id: hint, at: after, agent: Tell about Dark Origin and Forbidden Relic., read: [${read}], writes: [${writes}] }
+`,
+          ],
+        ]),
+      );
+    expect(
+      findSecretNameLeaks(kindCollisionPkg("story")).map((l) => l.secretId),
+    ).toEqual(["story", "thing"]);
+    expect(
+      secretLeakProblems(kindCollisionPkg("story")).map((p) => p.hint),
+    ).toEqual([
+      expect.stringContaining('add "ciphers#story" to "read"'),
+      expect.stringContaining('add "ciphers#thing" to "read"'),
+    ]);
+    expect(
+      findSecretNameLeaks(kindCollisionPkg('"ciphers#story", "ciphers#thing"')),
+    ).toEqual([]);
+
+    // Runtime secret-copy intentionally leaves secret state display names unblocked, so `maySay` must not exempt them.
+    const statePkg = (agent: string, extra = "writes: [curse]") =>
+      loadPackage(
+        new Map([
+          [
+            "package.yaml",
+            `kind: plugin
+id: curses
+items:
+  - { type: state, id: curse, name: Blood Pact, secret: true, value: 0, text: Drains your vitality whenever the moon rises. }
+  - { type: runtime, id: omen, at: after, agent: "${agent}", read: [story], ${extra} }
+`,
+          ],
+        ]),
+      );
+    const stateNamePkg = statePkg("Warn the player about the Blood Pact!");
+    expect(
+      findSecretNameLeaks(stateNamePkg).map((l) => [
+        l.itemId,
+        l.field,
+        l.secretId,
+      ]),
+    ).toEqual([["omen", "agent", "curse"]]);
+    expect(secretLeakProblems(stateNamePkg)[0]!.hint).not.toContain(
+      'to "read"',
+    );
+    // Copied text of a secret state IS blocked by secret-copy when the agent reads/writes it.
+    expect(
+      findSecretNameLeaks(
+        statePkg("Drains your vitality whenever the moon rises."),
+      ),
+    ).toEqual([]);
+    expect(
+      secretLeakProblems(
+        statePkg("Drains your vitality whenever the moon rises.", "writes: []"),
+      )[0]!.hint,
+    ).toContain('add "curse" to "read"');
+  });
+
+  it("matches hyphenated secret names without double-reporting type views", () => {
+    const world = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          `kind: world
+id: harbor
+name: Mist Harbor
+language: en
+start: pier
+items:
+  - { type: place, id: pier, name: Old Pier }
+  - { type: note, id: ledger, name: Ember Ledger, secret: true, text: Hidden ledger. }
+`,
+        ],
+      ]),
+    );
+    // Hyphenated column leaks once on `type`, not again on `view.show` or on the row's defined key.
+    const board = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          `kind: plugin
+id: harbor-board
+needs: [harbor]
+items:
+  - { type: type, id: clue, name: Clue, fields: { ember-ledger: text } }
+  - { type: view, id: board, name: Board, list: clue, show: [name, ember-ledger] }
+  - { type: clue, id: c1, name: Scrap, ember-ledger: Torn paper. }
+`,
+        ],
+      ]),
+    );
+    expect(
+      findSecretNameLeaks(board, undefined, [world]).map((l) => [
+        l.itemId,
+        l.field,
+        l.secretId,
+      ]),
+    ).toEqual([["clue", "fields.ember-ledger", "harbor#ledger"]]);
+  });
+
+  it("ignores defined table column names on rows while still checking free keys and values", async () => {
+    const world = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          `kind: world
+id: harbor
+name: Mist Harbor
+language: en
+start: pier
+items:
+  - { type: place, id: pier, name: Old Pier }
+  - { type: note, id: ledger, name: Ember Ledger, secret: true, text: Hidden ledger. }
+  - { type: state, id: price, name: Price, secret: true, value: 0 }
+`,
+        ],
+      ]),
+    );
+    // A row filling a --with plugin's table keeps its required column name even when the world has a same-named secret.
+    const shop = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          `kind: plugin
+id: covel/shop
+name: Shop
+language: en
+description: Shop offers.
+items:
+  - { type: type, id: offer, name: Offer, fields: { price: number, item: text } }
+`,
+        ],
+      ]),
+    );
+    const model = scriptedModel([
+      draft({
+        package: {
+          id: "harbor-shop",
+          name: "Harbor Shop",
+          language: "en",
+          kind: "extension",
+          why: "adds a shop to Mist Harbor",
+          description: "Adds a shop to Mist Harbor.",
+        },
+        items: [
+          {
+            from: [1],
+            item: {
+              type: "offer",
+              id: "lantern-offer",
+              name: "Lantern Offer",
+              price: 5,
+              item: "Lantern",
+            },
+          },
+        ],
+        done: true,
+      }),
+    ]);
+    const res = await organize({
+      idea: "In Mist Harbor, sell a lantern for 5 coins.",
+      plugins: [world, shop],
+      model,
+    });
+    expect(res.ok, res.ok ? "" : res.error).toBe(true);
+    expect(model.requests).toHaveLength(1);
+
+    // Undefined free keys and leaking values on a row are still checked.
+    const shopTypes = shop.items.filter((i) => i.type === "type");
+    const freeKey = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          `kind: plugin
+id: harbor-shop
+needs: [harbor, covel/shop]
+items:
+  - { type: offer, id: bad, name: Bad, price: 5, item: Price, ember-ledger: ok }
+`,
+        ],
+      ]),
+    );
+    expect(
+      findSecretNameLeaks(freeKey, shopTypes, [world]).map((l) => [
+        l.field,
+        l.secretId,
+      ]),
+    ).toEqual([
+      ["item", "harbor#price"],
+      ["ember-ledger", "harbor#ledger"],
+    ]);
   });
 
   it("keeps a secret of an unrelated --with world out of a plugin, but leaves alone what the plugin already said", async () => {
@@ -729,9 +992,12 @@ items:
       text: "翻翻走私密账。",
     };
     const idea = "一条通用资料。";
-    const said = (more: Record<string, Json>) =>
+    const said = (
+      more: Record<string, Json>,
+      pkgMore: Record<string, Json> = {},
+    ) =>
       draft({
-        package: pkg,
+        package: { ...pkg, ...pkgMore },
         items: [{ from: [1], item: { ...note, ...more } }],
         done: true,
       });
@@ -750,6 +1016,67 @@ items:
       model: scriptedModel([]),
     });
     expect(again.ok, again.ok ? "" : again.error).toBe(true);
+
+    // On a later run, a changed package name/description or a new public rule is checked against the unrelated world's secrets.
+    const editedModel = scriptedModel([
+      draft({
+        package: { ...pkg, name: "走私密账本", description: "查走私密账。" },
+        items: [
+          { from: [1, 2], item: { ...note, text: "新说明。" } },
+          {
+            from: [2],
+            item: { type: "rule", id: "r1", text: "每回合检查走私密账。" },
+          },
+        ],
+        done: true,
+      }),
+      draft({
+        package: { ...pkg, name: "通用账本", description: "普通记账。" },
+        remove: ["r1"],
+        done: true,
+      }),
+    ]);
+    const edited = await organize({
+      idea: `${idea}\n\n换个更顺口的名字。`,
+      record: alone.record,
+      plugins: [makeWorld()],
+      model: editedModel,
+    });
+    expect(edited.ok, edited.ok ? "" : edited.error).toBe(true);
+    expect(editedModel.requests).toHaveLength(2);
+    const headerFb = editedModel.requests[1]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(headerFb).toContain("package.name");
+    expect(headerFb).toContain("package.description");
+    expect(headerFb).toContain('public rule "r1"');
+
+    // Unchanged header fields that already named the word on an earlier run stay allowed.
+    const preNamed = await organize({
+      idea,
+      model: scriptedModel([
+        said(
+          { text: "普通说明。" },
+          { name: "走私密账本", description: "查走私密账。" },
+        ),
+      ]),
+    });
+    expect(preNamed.ok, preNamed.ok ? "" : preNamed.error).toBe(true);
+    if (!preNamed.ok) return;
+    const keepHeader = await organize({
+      idea: `${idea}\n\n补一句说明。`,
+      record: preNamed.record,
+      plugins: [makeWorld()],
+      model: scriptedModel([
+        draft({
+          items: [
+            { from: [1, 2], item: { ...note, text: "补一句普通说明。" } },
+          ],
+          done: true,
+        }),
+      ]),
+    });
+    expect(keepHeader.ok, keepHeader.ok ? "" : keepHeader.error).toBe(true);
   });
 
   it("keeps rows of its own table when the package gets its ID later, and forgets a start as soon as it is left out", async () => {

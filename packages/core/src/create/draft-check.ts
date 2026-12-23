@@ -36,6 +36,7 @@ import {
   describeLeak,
   findSecretNameLeaks,
   leakRemedy,
+  type SecretNameLeak,
 } from "./secret-leak.js";
 import {
   GENERATED_PACKAGE_FILE,
@@ -465,10 +466,25 @@ function secretsOfUnrelatedWorld(
   world: LoadedPackage | undefined,
 ): RawIssue[] {
   if (!world || options.record.package.kind !== "plugin") return [];
-  // What was there before cannot come from it.
-  return exposedSecrets(pkg, options, [world]).filter(({ itemId }) =>
-    itemId === undefined ? !options.last : !options.isUntouched(itemId),
+  const { last, record } = options;
+  const lastRules = new Set(
+    last?.items
+      .filter(({ item }) => item.type === "rule" && item.secret !== true)
+      .map(({ item }) => normalizeSentence(String(item.text ?? ""))) ?? [],
   );
+  // What was there before cannot come from it; own secrets were already checked above.
+  return exposedSecrets(pkg, options, [world], (leak, ruleId) => {
+    if (!leak.foreign) return false;
+    const id = leak.itemId ?? ruleId;
+    if (id !== undefined) return !options.isUntouched(id);
+    if (leak.sentence !== undefined)
+      return !lastRules.has(normalizeSentence(leak.sentence));
+    return (
+      !last ||
+      (leak.field !== "name" && leak.field !== "description") ||
+      last.package[leak.field] !== record.package[leak.field]
+    );
+  });
 }
 
 /** Later steps of an event list may name secrets: players see them only when they get there. */
@@ -476,34 +492,36 @@ function exposedSecrets(
   pkg: LoadedPackage,
   { record, pluginTypes }: DraftCheckOptions,
   extraSecrets: readonly LoadedPackage[],
+  keep?: (leak: SecretNameLeak, ruleId?: string) => boolean,
 ): RawIssue[] {
-  return findSecretNameLeaks(pkg, pluginTypes, extraSecrets).map((leak) => {
+  return findSecretNameLeaks(pkg, pluginTypes, extraSecrets).flatMap((leak) => {
+    const rule =
+      leak.sentence === undefined
+        ? undefined
+        : record.items.find(
+            ({ item }) =>
+              item.type === "rule" &&
+              normalizeSentence(String(item.text ?? "")) ===
+                normalizeSentence(leak.sentence!),
+          );
+    const ruleId =
+      rule?.item.id !== undefined ? String(rule.item.id) : undefined;
+    if (keep && !keep(leak, ruleId)) return [];
     const what = describeLeak(leak);
-    const remedy = (holder?: string) => leakRemedy(leak, "it", holder);
-    if (leak.itemId) {
-      return {
-        itemId: leak.itemId,
+    const remedy = (holder?: string) =>
+      leakRemedy(leak, "it", holder, pkg.info?.id);
+    const message = leak.itemId
+      ? `item "${leak.itemId}" field "${leak.field}" ${what}; ${remedy(`"${leak.itemId}"`)}`
+      : leak.sentence === undefined
+        ? `package.${leak.field} ${what}; ${remedy()}`
+        : `public rule${ruleId ? ` "${ruleId}"` : ""} ${what}; ${remedy("the rule")}`;
+    return [
+      {
+        itemId: leak.itemId ?? ruleId,
         file: leak.file,
-        message: `item "${leak.itemId}" field "${leak.field}" ${what}; ${remedy(`"${leak.itemId}"`)}`,
-      };
-    }
-    if (leak.sentence === undefined)
-      return {
-        file: leak.file,
-        message: `package.${leak.field} ${what}; ${remedy()}`,
-      };
-    const sentence = normalizeSentence(leak.sentence);
-    const rule = record.items.find(
-      ({ item }) =>
-        item.type === "rule" &&
-        normalizeSentence(String(item.text ?? "")) === sentence,
-    );
-    const ruleId = rule && String(rule.item.id);
-    return {
-      itemId: ruleId,
-      file: leak.file,
-      sentence: leak.sentence,
-      message: `public rule${ruleId ? ` "${ruleId}"` : ""} ${what}; ${remedy("the rule")}`,
-    };
+        sentence: leak.sentence,
+        message,
+      },
+    ];
   });
 }

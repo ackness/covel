@@ -3,13 +3,15 @@
  * Shared by `organize` (rejected at `done`) and `covel check` (reported as notice).
  */
 import { findType, ruleCounterRefs } from "../items/index.js";
-import type {
-  Item,
-  Json,
-  LoadedPackage,
-  Problem,
-  TypeItem,
-  ValueSpec,
+import {
+  READ_KINDS,
+  type FieldSpecs,
+  type Item,
+  type Json,
+  type LoadedPackage,
+  type Problem,
+  type TypeItem,
+  type ValueSpec,
 } from "../types.js";
 import { isRecord } from "../values.js";
 
@@ -17,6 +19,8 @@ export interface SecretNameLeak {
   /** Two secret items may share a name; absent when the secret is a rule. */
   readonly secretId?: string;
   readonly secretName: string;
+  /** Absent when the secret is a rule. */
+  readonly secretType?: Item["type"];
   /** The public text repeats the whole text of the secret item, not just its name. */
   readonly copied?: true;
   /** The secret belongs to another package (e.g. a world being extended), not this one. */
@@ -43,8 +47,8 @@ function escapeRegExp(text: string): string {
 export function buildNameMatcher(name: string): RegExp | undefined {
   const trimmed = name.trim();
   if (!trimmed) return undefined;
-  // A field of a table may be named after it, with "_" for the spaces.
-  const escaped = trimmed.split(/\s+/).map(escapeRegExp).join("[\\s_]+");
+  // A field of a table may be named after it, with "_" or "-" for the spaces.
+  const escaped = trimmed.split(/\s+/).map(escapeRegExp).join("[\\s_-]+");
   const startWord = ASCII_WORD.test(trimmed[0]!);
   const endWord = ASCII_WORD.test(trimmed[trimmed.length - 1]!);
   const prefix = startWord ? "(?<![A-Za-z0-9_])" : "";
@@ -52,19 +56,25 @@ export function buildNameMatcher(name: string): RegExp | undefined {
   return new RegExp(`${prefix}${escaped}${suffix}`, "i");
 }
 
+const fieldOf = (fields: FieldSpecs | undefined, key: string) =>
+  fields && Object.hasOwn(fields, key) ? fields[key] : undefined;
+
 function collectJsonStrings(
   field: string,
   val: Json,
   out: { field: string; text: string }[],
+  spec?: ValueSpec,
 ): void {
   if (typeof val === "string") {
     if (val.trim()) out.push({ field, text: val });
   } else if (Array.isArray(val)) {
     for (const entry of val) collectJsonStrings(field, entry, out);
   } else if (isRecord(val)) {
+    const fields = spec?.kind === "record" ? spec.fields : undefined;
     for (const [k, v] of Object.entries(val)) {
-      if (k.trim()) out.push({ field, text: k });
-      collectJsonStrings(field, v, out);
+      const sub = fieldOf(fields, k);
+      if (!sub && k.trim()) out.push({ field, text: k });
+      collectJsonStrings(field, v, out, sub?.spec);
     }
   }
 }
@@ -91,29 +101,44 @@ function collectPublicFields(
   typeItem?: TypeItem,
 ): { readonly field: string; readonly text: string }[] {
   const out: { field: string; text: string }[] = [];
-  if (item.name.trim()) out.push({ field: "name", text: item.name });
-  if (item.text.trim()) out.push({ field: "text", text: item.text });
-  for (const key of item.keys) {
-    if (key.trim()) out.push({ field: "keys", text: key });
-  }
+  const push = (field: string, text?: string) => {
+    if (text?.trim()) out.push({ field, text });
+  };
+  const collectFields = (field: string, fields?: FieldSpecs) =>
+    fields && collectSpecStrings(field, { kind: "record", fields }, out);
+  push("name", item.name);
+  push("text", item.text);
+  for (const key of item.keys) push("keys", key);
   if (item.type === "state") {
-    if (item.rule?.trim()) out.push({ field: "rule", text: item.rule });
-    if (item.initial !== null) collectJsonStrings("value", item.initial, out);
+    push("rule", item.rule);
+    if (item.initial !== null)
+      collectJsonStrings("value", item.initial, out, item.spec);
     collectSpecStrings("options", item.spec, out);
   }
-  if (item.type === "playbook" && item.summary.trim()) {
-    out.push({ field: "summary", text: item.summary });
-  }
+  if (item.type === "playbook") push("summary", item.summary);
   // Panels head their columns with the names of the fields.
-  if (item.type === "type")
-    collectSpecStrings("fields", { kind: "record", fields: item.fields }, out);
-  if (item.type === "view" && item.button)
-    out.push({ field: "button", text: item.button.text });
-  if (item.type === "runtime" && item.agent)
-    out.push({ field: "agent", text: item.agent });
+  if (item.type === "type") collectFields("fields", item.fields);
+  if (item.type === "view") {
+    push("button", item.button?.text);
+    // Table columns are checked on `type`; list-state views name their own.
+    const cols = typeItem
+      ? item.show.filter(
+          (c) => c !== "name" && c !== "text" && !fieldOf(typeItem.fields, c),
+        )
+      : item.show;
+    for (const col of cols) push("show", col);
+  }
+  if (item.type === "runtime") {
+    // Host models see a runtime's description and parameter schema as a tool definition.
+    push("description", item.description);
+    push("agent", item.agent);
+    collectFields("input", item.input);
+    collectFields("output", item.output);
+  }
   for (const [key, val] of Object.entries(item.data)) {
-    if (key.trim()) out.push({ field: key, text: key });
-    const fieldSpec = typeItem?.fields[key];
+    const fieldSpec = fieldOf(typeItem?.fields, key);
+    // Defined column names are checked on `type`; only free keys are checked on rows.
+    if (!fieldSpec) push(key, key);
     // Panels only reveal completed steps and the current step, so steps 2+ of an event list do not leak secrets.
     if (
       fieldSpec?.means === "event" &&
@@ -122,7 +147,7 @@ function collectPublicFields(
     ) {
       if (val.length > 0) collectJsonStrings(key, val[0]!, out);
     } else {
-      collectJsonStrings(key, val, out);
+      collectJsonStrings(key, val, out, fieldSpec?.spec);
     }
   }
   return out;
@@ -131,14 +156,28 @@ function collectPublicFields(
 function resolveItemType(
   item: Item,
   allTypes: readonly TypeItem[],
-  pkgId: string,
+  pkg: LoadedPackage,
 ): TypeItem | undefined {
-  if (item.type !== "other" || allTypes.length === 0) return undefined;
-  if (item.definedBy) {
+  if (allTypes.length === 0) return undefined;
+  if (item.type === "other" && item.definedBy) {
     const byRef = allTypes.find((t) => t.ref === item.definedBy);
     if (byRef) return byRef;
   }
-  const found = findType(allTypes, item.typeName, pkgId);
+  const name =
+    item.type === "other"
+      ? item.typeName
+      : item.type === "view"
+        ? item.list
+        : undefined;
+  if (
+    !name ||
+    (item.type === "view" &&
+      pkg.items.some(
+        (i) => i.type === "state" && (i.id === name || i.ref === name),
+      ))
+  )
+    return undefined;
+  const found = findType(allTypes, name, pkg.info?.id ?? "");
   return found.ok ? found.type : undefined;
 }
 
@@ -146,37 +185,42 @@ interface Secret {
   readonly id?: string;
   readonly name: string;
   readonly re: RegExp;
+  readonly secretType?: Item["type"];
   readonly copied?: true;
   readonly foreign?: true;
 }
 
-/** The kernel keeps an agent from telling the secrets it was given; it cannot guard one that it does not know of. */
-const maySay = (item: Item, { id, foreign }: Secret, pkgId: string): boolean =>
-  item.type === "runtime" &&
-  !foreign &&
-  id !== undefined &&
-  [...item.read, ...item.writes].some(
-    (r) => r === id || r === `${pkgId}#${id}`,
+const isReadKind = (raw: string): boolean =>
+  (READ_KINDS as readonly string[]).includes(raw);
+
+/** The kernel guards own secrets an agent reads/writes, except a secret state's display name (`secret-copy.ts`). */
+function maySay(
+  item: Item,
+  { id, secretType, copied, foreign }: Secret,
+  pkgId: string,
+): boolean {
+  if (item.type !== "runtime" || foreign || id === undefined) return false;
+  if (secretType === "state" && !copied) return false;
+  const names = (refs: readonly string[], bareOk: boolean) =>
+    refs.includes(`${pkgId}#${id}`) || (bareOk && refs.includes(id));
+  return (
+    names(item.read, !isReadKind(id)) ||
+    (secretType === "state" && names(item.writes, id !== "thing"))
   );
+}
 
 /** Matches a public text that repeats all of `text`, if that says enough to be told apart. */
-function copyOf(
-  name: string,
-  text: string,
-  id?: string,
-  foreign?: true,
-): Secret[] {
+function copyOf(text: string, base: Omit<Secret, "re">): Secret[] {
   const sentence = text.replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
   const re = buildNameMatcher(sentence);
   const words = sentence.match(WORDS)?.length ?? 0;
-  return re && words >= MIN_COPIED_WORDS
-    ? [{ id, name, re, copied: true, ...(foreign ? { foreign } : {}) }]
-    : [];
+  return re && words >= MIN_COPIED_WORDS ? [{ ...base, re, copied: true }] : [];
 }
 
-const leakOf = ({ id, name, copied, foreign }: Secret) => ({
+const leakOf = ({ id, name, secretType, copied, foreign }: Secret) => ({
   ...(id !== undefined ? { secretId: id } : {}),
   secretName: name,
+  ...(secretType ? { secretType } : {}),
   ...(copied ? { copied } : {}),
   ...(foreign ? { foreign } : {}),
 });
@@ -191,6 +235,7 @@ export function findSecretNameLeaks(
   const collectFrom = (source: LoadedPackage, foreign?: true) => {
     const counters = ruleCounterRefs(source);
     const tag = foreign ? `${source.info?.id ?? ""}#` : "";
+    const f = foreign ? { foreign } : {};
     for (const item of source.items) {
       if (!item.secret || item.type === "trigger" || counters.has(item.ref)) {
         continue;
@@ -198,12 +243,12 @@ export function findSecretNameLeaks(
       const name = item.name.trim();
       const re = buildNameMatcher(name);
       const id = `${tag}${item.id}`;
-      if (re) secrets.push({ id, name, re, ...(foreign ? { foreign } : {}) });
-      secrets.push(...copyOf(name, item.text, id, foreign));
+      const base = { id, name, secretType: item.type, ...f };
+      if (re) secrets.push({ ...base, re });
+      secrets.push(...copyOf(item.text, base));
     }
     for (const { secret, sentence } of source.rules) {
-      if (secret)
-        secrets.push(...copyOf(sentence, sentence, undefined, foreign));
+      if (secret) secrets.push(...copyOf(sentence, { name: sentence, ...f }));
     }
   };
   collectFrom(pkg);
@@ -244,7 +289,7 @@ export function findSecretNameLeaks(
     const fields =
       item.secret || item.type === "trigger"
         ? []
-        : collectPublicFields(item, resolveItemType(item, allTypes, pkgId));
+        : collectPublicFields(item, resolveItemType(item, allTypes, pkg));
     if (item.type === "character" && item.acts?.trim())
       fields.push({ field: "acts", text: item.acts });
     for (const { field, text } of fields) {
@@ -297,20 +342,32 @@ export function leakRemedy(
   leak: SecretNameLeak,
   subject: string,
   holder?: string,
+  pkgId?: string,
 ): string {
-  const { secretId, secretName, copied, foreign, itemType, field } = leak;
+  const { secretId, secretName, secretType, copied, foreign, itemType, field } =
+    leak;
   const inActs = itemType === "character" && field === "acts";
   const inAgent = itemType === "runtime" && field === "agent";
   const canHide =
     holder !== undefined &&
     !inActs &&
     !["type", "view", "runtime"].includes(itemType ?? "");
+  // Secret state display names are not guarded by `secret-copy.ts`, so `read` cannot help.
+  const canRead =
+    inAgent &&
+    !foreign &&
+    secretId !== undefined &&
+    (secretType !== "state" || copied);
+  const readRef =
+    pkgId && secretId && isReadKind(secretId)
+      ? `${pkgId}#${secretId}`
+      : secretId;
   const ways = [
     inActs
       ? `remove ${subject} from "acts" (tell the character privately through a secret rule instead)`
       : `remove ${subject} from ${inAgent ? '"agent"' : "public text"}`,
-    ...(inAgent && !foreign && secretId !== undefined
-      ? [`add "${secretId}" to "read", so that the kernel keeps it untold`]
+    ...(canRead
+      ? [`add "${readRef}" to "read", so that the kernel keeps it untold`]
       : []),
     ...(canHide ? [`mark ${holder} secret: true`] : []),
     ...(copied || foreign ? [] : [`give "${secretName}" a longer name`]),
@@ -342,6 +399,7 @@ export function secretLeakProblems(
           : leak.itemId !== undefined
             ? "this item"
             : undefined,
+        pkgId,
       ),
       ...(pkgId !== undefined ? { package: pkgId } : {}),
       ...(leak.file !== undefined ? { file: leak.file } : {}),

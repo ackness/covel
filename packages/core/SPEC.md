@@ -1012,10 +1012,11 @@ checklist, and runs one flow for all three:
   one stops with the reason and the `--with <world-dir>` flag to add, writing
   nothing. The model sees the `--with` world's items (full `world#id` names,
   states, starting stock, `[secret]` items, and replaceable public rule
-  sentences), but nothing players may read can name the world's secrets or
-  repeat their text: names, texts, rules, buttons, the columns of a table, and
-  the prompts of characters and agents. The same goes for a general plugin that
-  is organized next to a world.
+  sentences), but nothing players or the host may read can name the world's
+  secrets or repeat their text: names, texts, rules, buttons, table and panel
+  columns, runtime descriptions and inputs/outputs, and the prompts of
+  characters and agents. The same goes for a general plugin that is organized
+  next to a world.
 - **General plugins** write `kind: plugin` and `description` without `needs` or
   `start`, and may only reference their own items (any reference to a `--with`
   world is rejected).
@@ -1154,5 +1155,6 @@ whole text — for a public item whose type has an event list, steps after the f
 step 1, the item's name, text, effect fields and other public fields are checked);
 with `--allow-code` it also loads `code/index.js` and checks what that exports.
 Secrets of the packages in `needs` count like the package's own when both are
-given. The prompt of an agent may name a secret only if its `read` or `writes`
-does.
+given. The prompt of an agent may name an own secret item (except a secret
+state's display name, which the runtime does not block) or repeat its text only
+when its `read` or `writes` explicitly names that item.
