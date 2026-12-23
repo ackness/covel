@@ -2528,7 +2528,7 @@ describe("openGame and full turn lifecycle", () => {
     },
   );
 
-  it("chains a character's arrival once before settling the event at the next stop", async () => {
+  it("chains a character's arrivals on a round trip and settles an event at each stop", async () => {
     const library = makeTestPackages([
       {
         id: "w",
@@ -2539,6 +2539,7 @@ describe("openGame and full turn lifecycle", () => {
           makePlace("w", "tower"),
           makeChar("w", "mara", { at: "w#pier" }),
           makeState("w", "oil", { kind: "number" }, 0),
+          makeState("w", "lit", { kind: "flag" }, false),
           makeTrigger("w", "refill", {
             when: { at: { who: "w#mara", place: "w#shop" } },
             do: [{ kind: "add", state: "w#oil", value: 1 }],
@@ -2551,7 +2552,20 @@ describe("openGame and full turn lifecycle", () => {
                 { state: "w#oil", test: { is: 1 } },
               ],
             },
-            do: [{ kind: "tell", text: "The lantern shines." }],
+            do: [
+              { kind: "tell", text: "The lantern shines." },
+              { kind: "set", state: "w#lit", value: true },
+            ],
+          }),
+          makeTrigger("w", "report", {
+            event: "Mara tells the shopkeeper.",
+            when: {
+              all: [
+                { at: { who: "w#mara", place: "w#shop" } },
+                { state: "w#lit", test: { is: true } },
+              ],
+            },
+            do: [{ kind: "tell", text: "The shopkeeper nods." }],
           }),
         ],
       },
@@ -2561,7 +2575,11 @@ describe("openGame and full turn lifecycle", () => {
       "At the pier.",
       {
         toolCalls: [
-          { name: "settle", input: { events: [{ event: "light" }] } },
+          {
+            name: "settle",
+            input: { events: [{ event: "report" }, { event: "light" }] },
+          },
+          shop,
           shop,
           { name: "move", input: { who: "mara", to: "tower" } },
           shop,
@@ -2569,10 +2587,11 @@ describe("openGame and full turn lifecycle", () => {
       },
       "The lantern shines.",
     ]);
+    const store = memoryStore();
     const game = await openGame({
       id: "light",
       ...library,
-      store: memoryStore(),
+      store,
       models: {
         host,
         keeper: scriptedModel([keep("Pier."), keep("Light.")]),
@@ -2585,19 +2604,23 @@ describe("openGame and full turn lifecycle", () => {
     await (
       await game.play([{ text: "Send Mara for oil to light the lamp." }])
     ).settled;
+    const { entries } = await store.read("light");
+    expect(
+      entries.flatMap(({ event: e }) => (e.type === "move" ? [e.to] : [])),
+    ).toEqual(["w#shop", "w#tower", "w#shop"]);
+    // A condition trigger acts once a turn.
     expect(game.view().values["w#oil"]).toBe(1);
     const answers = host.requests[2]!.messages.filter(
       (m) => m.role === "tool",
     ).map((m) => m.text);
     expect(answers).toEqual([
-      expect.stringContaining("Settled w#light."),
+      expect.stringContaining("Settled w#light.\nSettled w#report."),
+      "Moved w#mara to w#shop.",
       "Moved w#mara to w#shop.",
       "Moved w#mara to w#tower.",
       "Moved w#mara to w#shop.",
     ]);
-    expect(answers[0]!.match(/w#refill changed w#oil: 0 -> 1/g)).toHaveLength(
-      1,
-    );
+    expect(answers[0]!.match(/w#refill changed w#oil/g)).toHaveLength(1);
     expect(answers[0]).toContain("The lantern shines.");
   });
 

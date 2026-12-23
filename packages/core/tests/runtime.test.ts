@@ -3654,12 +3654,14 @@ items:
     // 3. Uninstall tracker on Turn 2 while a step fires -> reinstall on Turn 3 -> Turn 2's step is NEVER delivered!
     const store3 = memoryStore();
     const unSeen: [string, number][][] = [];
+    const extraLeft: unknown[] = [];
     const unCode = new Map<string, PackageCode>([
       [
         "tracker",
         {
-          track(input: { events: readonly AfterEvent[] }) {
+          track(input: { events: readonly AfterEvent[] }, ctx: RuntimeContext) {
             unSeen.push(input.events.map((e) => [e.item.ref, e.left]));
+            extraLeft.push(ctx.item("w#extra")?.left);
           },
           peer() {},
         },
@@ -3713,6 +3715,8 @@ items:
       await g3c.play([{ text: "lamp" }])
     ).settled;
     expect(unSeen).toEqual([[], [["w#extra", 0]]]);
+    // The item itself says how far it is, also for steps that are never delivered.
+    expect(extraLeft).toEqual([2, 0]);
   });
 
   it("acceptance #8: at: player buttons are invisible to host, never dry-run on preview, record notices without writing state, roll back 0 bytes on throw/timeout, undo with last turn, prevent double-recording, and support list-state panels", async () => {

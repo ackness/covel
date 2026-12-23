@@ -41,8 +41,12 @@ export interface AgentLoopOptions {
   readonly stopAfterCall?: () => boolean;
   /** Lower ranks run first. Ties and tool results keep the model's order. */
   readonly rankCall?: (call: ModelToolCall) => number;
-  /** Whether the same call twice in one reply runs only once (default: always). */
-  readonly dedupeCalls?: false | ((call: ModelToolCall) => boolean);
+  /**
+   * Whether the same call twice in one reply runs only once (default: always).
+   * `since` holds the calls between the two.
+   */
+  readonly dedupeCalls?:
+    false | ((call: ModelToolCall, since: readonly ReplyCall[]) => boolean);
   /** Called when a forced tool choice was skipped; returning text appends a user reminder and continues. */
   readonly onSkippedTool?: (
     toolName: string,
@@ -114,16 +118,20 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
     const calls: ReplyCall[] = [];
     const results = reply.toolCalls.map((call) => {
       // Some models stutter.
-      const once =
-        opts.dedupeCalls !== false && (opts.dedupeCalls?.(call) ?? true);
-      const twin = once
-        ? calls.find(
-            (a) =>
-              a.call.name === call.name &&
-              sameJson(a.call.input as Json, call.input as Json),
-          )
-        : undefined;
-      if (twin) return twin;
+      const { dedupeCalls } = opts;
+      const twin = calls
+        .map(
+          (a) =>
+            a.call.name === call.name &&
+            sameJson(a.call.input as Json, call.input as Json),
+        )
+        .lastIndexOf(true);
+      if (
+        twin >= 0 &&
+        dedupeCalls !== false &&
+        (dedupeCalls?.(call, calls.slice(twin + 1)) ?? true)
+      )
+        return calls[twin]!;
       const entry: ReplyCall = {
         call,
         tool: tools.find((t) => t.name === call.name),

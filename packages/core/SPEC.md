@@ -888,7 +888,7 @@ conversion). `ctx` closes when the function returns or settles:
 | `random(sides)`          | Whole number from 1 to `sides`. The only source of chance                                                                                                                                                       |
 | `get("health[mara].hp")` | Current value (`null` while empty, `undefined` when declared but absent/hidden). Throws when undeclared                                                                                                         |
 | `change({...})`          | `{ state, why }` and one of `set`, `add`, `push`, `remove`. Returns the new whole value, throws when undeclared or refused (`add` clamps to `min`/`max`; `set` outside refuses; `remove` matches value/id/name) |
-| `item("mara")`           | YAML-shaped copy of one item (`{ ref, id, type, name, text, ... }`, author fields at top level, live `at`/`stock`/`value`, kernel fields win on collision). Throws when undeclared                              |
+| `item("mara")`           | YAML-shaped copy of one item (`{ ref, id, type, name, text, ... }`, author fields at top level, live `at`/`stock`/`value`/`left` (open steps), kernel fields win on collision). Throws when undeclared          |
 | `items("character")`     | YAML-shaped copies of all visible items of one kind or type. Throws when undeclared                                                                                                                             |
 | `held("player")`         | YAML-shaped copies of all visible things held by `"player"`, a character, or a place, each with `count`. Requires `read: [thing]`                                                                               |
 | `give(gives, why)`       | Transfers one atomic batch `[{ thing, from, to, count? }]`; returns `undefined` or a refusal reason string. Requires `writes: [thing]`                                                                          |
@@ -940,8 +940,9 @@ items:
     agent: |
       Read this turn's story. Use create to write one personal quest that follows
       a promise of the player or someone they care about. Keep it separate from
-      the main story, never write about the same thing twice, and leave at most two
-      unfinished. Reward only with public unlocked things.
+      the main story and never write about the same thing twice. Quests whose ref
+      starts with session# are the personal ones; leave at most two of them
+      unfinished (`left` is above 0). Reward only with public unlocked things.
       Tell the host in one sentence who or what reminds the player of it, and where
       it starts. If there is no good lead, create nothing and leave tell out.
     read: [story, character, place, thing, state, "covel/quests#quest"]

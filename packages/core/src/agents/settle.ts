@@ -324,9 +324,16 @@ export function handleSettle(
     runConditionTriggers(draft, random);
   };
 
-  const waiting = new Map<
+  type Picked = ReturnType<typeof resolveOutcomeCase>;
+  const blockedReason = (trigger: TriggerItem, picked: Picked, on: Draft) =>
+    triggerIneligibleReason(trigger, on, {
+      allowDropped: true,
+      outcomeIndex: picked.ok ? picked.index : undefined,
+    });
+  /** Refused events that wait for a condition. `line` is where the refusal stands. */
+  const blocked = new Map<
     TriggerItem,
-    { index: number; because: string; refusal: string }
+    { readonly picked: Picked; readonly because: string; readonly line: number }
   >();
   const seenEvents = new Set<string>();
   for (const entry of rawEvents ?? []) {
@@ -357,64 +364,41 @@ export function handleSettle(
     if (seenEvents.has(trigger.ref)) continue;
     seenEvents.add(trigger.ref);
 
-    const blocked = triggerIneligibleReason(trigger, draft, {
-      allowDropped: true,
-    });
-    const picked = resolveOutcomeCase(entry.case, trigger);
-    if (!picked.ok) {
-      if (blocked !== undefined)
-        lines.push(`Refused ${trigger.ref}: ${blocked}.`);
-      else refuse(`Refused ${trigger.ref}: ${picked.reason}.`);
-      continue;
-    }
-    const outcomeBlocked = triggerIneligibleReason(trigger, draft, {
-      allowDropped: true,
-      checkWhen: false,
-      outcomeIndex: picked.index,
-    });
     const because =
       typeof entry.because === "string" ? oneLine(entry.because, 300) : "";
-    if (blocked !== undefined || outcomeBlocked !== undefined) {
-      const refusal = `Refused ${trigger.ref}: ${blocked ?? outcomeBlocked}.`;
-      if (moves.length && trigger.when && outcomeBlocked === undefined)
-        waiting.set(trigger, { index: picked.index, because, refusal });
-      else lines.push(refusal);
-      continue;
-    }
-    settleEvent(trigger, picked.index, because);
-  }
-
-  // A later event here may have met the condition without a walk.
-  for (const [trigger, { refusal }] of waiting) {
-    if (
-      triggerIneligibleReason(trigger, draft, { allowDropped: true }) ===
-      undefined
-    ) {
-      waiting.delete(trigger);
-      lines.push(refusal);
-    }
+    const picked = resolveOutcomeCase(entry.case, trigger);
+    const reason = blockedReason(trigger, picked, draft);
+    if (reason !== undefined) {
+      if (trigger.when)
+        blocked.set(trigger, { picked, because, line: lines.length });
+      lines.push(`Refused ${trigger.ref}: ${reason}.`);
+    } else if (!picked.ok) refuse(`Refused ${trigger.ref}: ${picked.reason}.`);
+    else settleEvent(trigger, picked.index, because);
   }
 
   // Keep a walk only as far as the last event it made possible.
   const moved = new Map<ReplyCall, MoveApplied>();
   const tried = new Map<ReplyCall, MoveApplied>();
   let walk = draft;
-  for (const move of moves) {
-    if (!waiting.size) break;
+  let waiting = [...blocked];
+  for (const move of strict && errors.length > 0 ? [] : moves) {
+    if (walk === draft) {
+      // What became possible without a walk is no reason for one.
+      waiting = [...blocked].filter(
+        ([trigger, { picked }]) =>
+          picked.ok && blockedReason(trigger, picked, draft) !== undefined,
+      );
+      if (waiting.length === 0) break;
+      walk = draft.fork();
+    }
     const input = toJson(move.call.input);
     if (!input.ok) continue;
-    if (walk === draft) walk = draft.fork();
     const result = walk.move({ kind: "host" }, input.value);
     if (typeof result === "string" || result.note) continue;
     tried.set(move, result);
     runConditionTriggers(walk, random);
-    for (const [trigger, { index, because }] of waiting) {
-      if (
-        triggerIneligibleReason(trigger, walk, {
-          allowDropped: true,
-          outcomeIndex: index,
-        }) !== undefined
-      )
+    for (const [trigger, { picked, because, line }] of waiting) {
+      if (!picked.ok || blockedReason(trigger, picked, walk) !== undefined)
         continue;
       if (walk !== draft) {
         draft.absorb(walk);
@@ -422,11 +406,23 @@ export function handleSettle(
         for (const [call, applied] of tried) moved.set(call, applied);
         tried.clear();
       }
-      waiting.delete(trigger);
-      settleEvent(trigger, index, because);
+      lines[line] = "";
+      blocked.delete(trigger);
+      settleEvent(trigger, picked.index, because);
     }
   }
-  for (const { refusal } of waiting.values()) lines.push(refusal);
+  // The walk may have changed why the others cannot happen.
+  if (moved.size > 0)
+    for (const [trigger, { picked, line }] of blocked) {
+      const reason = blockedReason(trigger, picked, draft);
+      lines[line] = `Refused ${trigger.ref}: ${
+        reason ??
+        (picked.ok
+          ? "it became possible only after the other events here; settle it again if it happened"
+          : picked.reason)
+      }.`;
+      if (reason === undefined && !picked.ok) errors.push(lines[line]);
+    }
 
   let speechAssigned: ReadonlyMap<number, string> = new Map();
   if (speechOpts && rawSpeech !== undefined && rawSpeech !== null) {
@@ -476,7 +472,7 @@ export function handleSettle(
     text:
       lines.length === 0 && !rawHeld?.length && !rawEvents?.length
         ? "Settled: none."
-        : lines.join("\n"),
+        : lines.filter((line) => line !== "").join("\n"),
     ok: true,
     moved,
     // Wider than `errors`: an entry refused for its place or its time may be corrected too.

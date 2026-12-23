@@ -2630,8 +2630,8 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
       [
         "# Events",
         "- w#greet: The player greets somebody",
-        "- w#open-box: The player opens the box with the key [only once the player is at Yard (w#yard): settle it after move]",
-        "- w#whistle: The player whistles [only once the player is at Yard (w#yard) or Pier (w#pier): settle it after move]",
+        "- w#open-box: The player opens the box with the key [only once the player is at Yard (w#yard): call move in the same reply as settle]",
+        "- w#whistle: The player whistles [only once the player is at Yard (w#yard) or Pier (w#pier): call move in the same reply as settle]",
       ].join("\n"),
     );
     const refused = model.requests[1]!.messages.find((m) => m.role === "tool");

@@ -442,7 +442,7 @@ export function buildHostMessages(opts: {
         prevLateFired: isPrevTurnLateFired(trigger, draft),
       });
       return places
-        ? `${line} [only once the player is ${formatEventPlaces(places, draft.library, true)}: settle it after move]`
+        ? `${line} [only once the player is ${formatEventPlaces(places, draft.library, true)}: call move in the same reply as settle]`
         : line;
     }),
     EVENTS_BUDGET,

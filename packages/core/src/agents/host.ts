@@ -625,7 +625,10 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     budget,
     signal,
     // Runtimes answer a repeated call from the log themselves, unless it failed.
-    dedupeCalls: (call) => !runtimeRegistry.byToolName.has(call.name),
+    // After another move, the same move is the way back.
+    dedupeCalls: ({ name }, since) =>
+      !runtimeRegistry.byToolName.has(name) &&
+      !(name === "move" && since.some(({ tool }) => tool === MOVE_TOOL)),
     runTool,
     report: (p) => draft.problems.push(p),
   });

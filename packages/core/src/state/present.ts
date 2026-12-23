@@ -128,6 +128,16 @@ export function presentItemForCode(
     case "playbook":
       out.summary = item.summary;
       break;
+    case "other": {
+      const steps = [...fullLib.triggers.values()].filter(
+        (t) => t.step?.item === item.ref,
+      );
+      if (steps.length > 0)
+        out.left = steps.filter(
+          (t) => !state.triggers.get(t.ref)?.firedEver,
+        ).length;
+      break;
+    }
   }
 
   return out as CodeItem;

@@ -1711,6 +1711,75 @@ ${acts ? "  - { type: character, id: ning, name: 阿宁, at: pier, acts: 沉稳�
     expect(h.game.view().values["w#bell"]).toBe(4);
   });
 
+  it("does not go on for an event that another one made possible after the walk", async () => {
+    const h = await openActsHarness({ world: bells(false) });
+    await h.start();
+    await h.play("去灯塔", settleCall(), move);
+    await h.play("回渡口敲钟，然后再去灯塔", {
+      toolCalls: [
+        ...settleCall([], [{ event: "listen" }, { event: "ring" }]).toolCalls,
+        ...toolCall("move", { who: "player", to: "pier" }).toolCalls,
+        ...move.toolCalls,
+      ],
+    });
+    expect(h.game.view().place?.ref).toBe("w#pier");
+    expect(h.game.view().values["w#bell"]).toBe(1);
+    const answers = h.hostReqs
+      .at(-1)!
+      .messages.filter((m) => m.role === "tool");
+    expect(answers.map((m) => m.text)).toEqual([
+      expect.stringMatching(
+        /^Refused w#listen: it became possible only after .*\nSettled w#ring\./,
+      ),
+      "Moved player to w#pier.",
+      expect.stringContaining("Error: not done"),
+    ]);
+  });
+
+  it.each([false, true])(
+    "says why the other events still cannot happen after the walk (acts: %s)",
+    async (acts) => {
+      const h = await openActsHarness({
+        world: pkg(`${pierYaml}
+  # Can happen now, so with acts the first settle is a strict one.
+  - { type: trigger, id: ring, event: 敲钟, when: { at: { who: player, place: pier } }, do: [{ add: { bell: 1 } }] }
+  - { type: trigger, id: answer, event: 敲响灯塔的钟, when: { at: { who: player, place: tower } }, do: [{ add: { bell: 2 } }] }
+  - { type: trigger, id: silence, event: 听一会儿寂静, when: { all: [{ at: { who: player, place: tower } }, { bell: 0 }] }, do: [{ tell: 很静。 }] }
+  - type: trigger
+    id: talk
+    event: 说服守塔人
+    when: { at: { who: player, place: tower } }
+    cases:
+      - { if: 好言相劝, do: [{ add: { bell: 10 } }] }
+      - { if: 出言威胁, do: [{ add: { bell: 20 } }] }
+${acts ? "  - { type: character, id: ning, name: 阿宁, at: pier, acts: 沉稳。 }" : ""}
+`),
+      });
+      await h.start();
+      const events = ["answer", "silence", "talk"].map((event) => ({ event }));
+      await h.play("去灯塔敲钟", {
+        toolCalls: [...settleCall([], events).toolCalls, ...move.toolCalls],
+      });
+      const [answer, walked] = h.hostReqs
+        .at(-1)!
+        .messages.filter((m) => m.role === "tool")
+        .map((m) => m.text);
+      expect(answer).toContain("Refused w#talk: specify which case happened");
+      expect(answer).not.toContain("not at 灯塔");
+      expect(answer!.includes("Nothing was settled")).toBe(acts);
+      if (acts) {
+        expect(walked).toContain("Error: not done");
+      } else {
+        expect(answer).toContain(
+          "Refused w#silence: its precondition does not hold right now.",
+        );
+        expect(walked).toBe("Moved player to w#tower.");
+      }
+      expect(h.game.view().place?.ref).toBe(acts ? "w#pier" : "w#tower");
+      expect(h.game.view().values["w#bell"]).toBe(acts ? 0 : 2);
+    },
+  );
+
   it("blocks a move both before settle and alongside an event that changes the game", async () => {
     const h = await openActsHarness({ world: pier });
     await h.start();
