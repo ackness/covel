@@ -1,4 +1,5 @@
 /** Whether a package can be played, what in it has no effect yet, and what to do about it. */
+import { packageNeedsConsent } from "../consent.js";
 import { checkWorldPlayability, findType } from "../items/index.js";
 import { parseRef } from "../refs.js";
 import {
@@ -11,7 +12,7 @@ import { countUnorganizedParagraphs, say } from "./choices.js";
 import { sha256Hex } from "./hash.js";
 import { computePluginHashes, samePluginHashes } from "./record.js";
 import { paragraphNumbers } from "./split.js";
-import type { CreateRecord } from "./types.js";
+import type { AuthorKind, CreateRecord } from "./types.js";
 
 export interface ReadinessInput {
   /** The package on disk; absent before the first one is made. */
@@ -21,8 +22,6 @@ export interface ReadinessInput {
   /** Both absent for a package that `covel create` did not make. */
   readonly record?: CreateRecord;
   readonly idea?: string;
-  /** The package is a plugin that changes the world, which players have to agree to. */
-  readonly needsConsent?: boolean;
 }
 
 /**
@@ -53,28 +52,83 @@ export function assessReadiness(
   input: ReadinessInput,
   lang: PlainLanguage,
 ): Readiness {
-  const { inspection, record } = input;
-  return inspection?.package.info?.kind === "plugin"
-    ? assessPlugin(inspection, input.needsConsent === true, lang)
-    : assessWorld(input, record, lang);
-}
+  const { inspection, withPackages = [], record, idea } = input;
+  const authorKind: AuthorKind =
+    record?.package.kind ??
+    (inspection?.package.info?.kind === "plugin" ? "plugin" : "world");
+  const isWorld = authorKind === "world";
+  const blockers = openingBlockers(inspection, record, isWorld, lang);
+  const readyOk = blockers.length === 0;
+  const canOpen = isWorld && readyOk;
+  const openConflicts = record?.conflicts ?? [];
+  const hasBlocking =
+    record !== undefined && blockingQuestions(record).length > 0;
+  // `was` without open conflicts or blocking questions means an earlier run stopped mid-write.
+  const outdated =
+    record?.was !== undefined &&
+    openConflicts.length === 0 &&
+    !hasBlocking &&
+    inspection !== undefined;
+  const newIdea =
+    record && idea !== undefined
+      ? unorganizedIdea(idea, record, readyOk, lang)
+      : [];
+  const oldZh = isWorld ? "能玩到的还是旧的世界" : "磁盘上还是旧的版本";
+  const oldEn = isWorld
+    ? "what you play is still the old world"
+    : "what is on disk is still the old version";
+  const inactive = [
+    ...(outdated
+      ? [
+          say(
+            lang,
+            `上次没有写完，${oldZh}；再整理一次就会换成新的。`,
+            `The last run was cut off, so ${oldEn}; organize again to get the new one.`,
+          ),
+        ]
+      : []),
+    ...(openConflicts.length > 0
+      ? [
+          say(
+            lang,
+            `还有 ${openConflicts.length} 处文档和手改的冲突没选定；选定之前，${oldZh}。`,
+            `${openConflicts.length} conflict(s) between the document and hand edits are still open; until chosen, ${oldEn}.`,
+          ),
+        ]
+      : []),
+    ...(inspection ? inactiveRules(inspection, record, lang) : []),
+    ...newIdea,
+    ...(record && readyOk ? unansweredQuestions(record, lang) : []),
+    ...(record ? unsettledItems(record, idea ?? "", lang) : []),
+  ];
+  const mustOrganize =
+    record !== undefined &&
+    (outdated ||
+      newIdea.length > 0 ||
+      // A suggestion waits until there is something new to look at.
+      record.unsettled?.some((entry) => entry.list !== "suggestions") ||
+      !samePluginHashes(
+        record.plugins,
+        computePluginHashes(withPackages, authorKind),
+      ));
 
-function assessPlugin(
-  inspection: RuleLockInspection,
-  needsConsent: boolean,
-  lang: PlainLanguage,
-): Readiness {
-  const errors = checkWorldPlayability(
-    inspection.package,
-    inspection.library,
-  ).worldErrors.map(describeProblem);
-  const { pending, untranslated, missing } = countRules(inspection);
-  return {
-    canOpen: false,
-    statusLines: formatStatus(
-      errors,
-      inactiveRules(inspection, undefined, lang),
-      {
+  const needsConsent =
+    inspection?.package.info?.kind === "plugin" &&
+    packageNeedsConsent(inspection.package.info.id, [
+      inspection.package,
+      ...withPackages,
+    ]);
+  const headings = isWorld
+    ? {
+        blocked: say(lang, "还不能开局：", "Cannot start playing yet:"),
+        partly: say(
+          lang,
+          "可以开局，但还有没生效的内容：",
+          "You can start playing, though some parts are not active yet:",
+        ),
+        ready: say(lang, "现在可以玩了。", "Ready to play now."),
+      }
+    : {
         blocked: say(lang, "还不能使用：", "Not ready to use yet:"),
         partly: say(
           lang,
@@ -92,97 +146,19 @@ function assessPlugin(
               "这个插件的规则都确认了。",
               "All rules in this plugin are confirmed.",
             ),
-      },
-      lang,
-    ),
-    steps: [
-      errors.length > 0
-        ? "fix"
-        : pending > 0
-          ? "confirm"
-          : untranslated + missing > 0
-            ? "translate"
-            : "use",
-    ],
-  };
-}
-
-function assessWorld(
-  { inspection, withPackages = [], idea }: ReadinessInput,
-  record: CreateRecord | undefined,
-  lang: PlainLanguage,
-): Readiness {
-  const blockers = openingBlockers(inspection, record, lang);
-  const canOpen = blockers.length === 0;
-  const openConflicts = record?.conflicts ?? [];
-  const hasBlocking =
-    record !== undefined && blockingQuestions(record).length > 0;
-  // `was` without open conflicts or blocking questions means an earlier run stopped mid-write.
-  const outdated =
-    record?.was !== undefined &&
-    openConflicts.length === 0 &&
-    !hasBlocking &&
-    inspection !== undefined;
-  const newIdea =
-    record && idea !== undefined
-      ? unorganizedIdea(idea, record, canOpen, lang)
-      : [];
-  const inactive = [
-    ...(outdated
-      ? [
-          say(
-            lang,
-            "上次没有写完，能玩到的还是旧的世界；再整理一次就会换成新的。",
-            "The last run was cut off, so what you play is still the old world; organize again to get the new one.",
-          ),
-        ]
-      : []),
-    ...(openConflicts.length > 0
-      ? [
-          say(
-            lang,
-            `还有 ${openConflicts.length} 处文档和手改的冲突没选定；选定之前，玩到的还是旧的世界。`,
-            `${openConflicts.length} conflict(s) between the document and hand edits are still open; until chosen, what you play is still the old world.`,
-          ),
-        ]
-      : []),
-    ...(inspection ? inactiveRules(inspection, record, lang) : []),
-    ...newIdea,
-    ...(record && canOpen ? unansweredQuestions(record, lang) : []),
-    ...(record ? unsettledItems(record, idea ?? "", lang) : []),
-  ];
-  const mustOrganize =
-    record !== undefined &&
-    (outdated ||
-      newIdea.length > 0 ||
-      // A suggestion waits until there is something new to look at.
-      record.unsettled?.some((entry) => entry.list !== "suggestions") ||
-      !samePluginHashes(record.plugins, computePluginHashes(withPackages)));
+      };
 
   return {
     canOpen,
-    statusLines: formatStatus(
-      blockers,
-      inactive,
-      {
-        blocked: say(lang, "还不能开局：", "Cannot start playing yet:"),
-        partly: say(
-          lang,
-          "可以开局，但还有没生效的内容：",
-          "You can start playing, though some parts are not active yet:",
-        ),
-        ready: say(lang, "现在可以玩了。", "Ready to play now."),
-      },
-      lang,
-    ),
+    statusLines: formatStatus(blockers, inactive, headings, lang),
     steps: mustOrganize
       ? ["organize"]
       : openConflicts.length > 0
         ? ["resolve"]
         : hasBlocking
           ? ["answer"]
-          : canOpen
-            ? stepsWhilePlayable(countRules(inspection), record)
+          : readyOk
+            ? stepsWhilePlayable(countRules(inspection), record, isWorld)
             : [record ? "organize" : "fix"],
   };
 }
@@ -190,12 +166,13 @@ function assessWorld(
 function stepsWhilePlayable(
   { pending, untranslated, missing }: RuleCounts,
   record: CreateRecord | undefined,
+  isWorld: boolean,
 ): NextStep[] {
   const steps: NextStep[] = [];
   if (pending > 0) steps.push("confirm");
   else if (untranslated > 0) steps.push("translate");
   if (missing > 0) steps.push(record ? "clarify" : "translate");
-  if (steps.length === 0) steps.push("play");
+  if (steps.length === 0) steps.push(isWorld ? "play" : "use");
   const open =
     record && record.questions.length + record.suggestions.length > 0;
   return open ? ["choose", ...steps] : steps;
@@ -232,6 +209,7 @@ function describeProblem(p: Problem): string {
 function openingBlockers(
   inspection: RuleLockInspection | undefined,
   record: CreateRecord | undefined,
+  isWorld: boolean,
   lang: PlainLanguage,
 ): string[] {
   if (inspection) {
@@ -240,7 +218,11 @@ function openingBlockers(
       inspection.library,
     );
     const reasons = worldErrors.map(describeProblem);
-    if (missingStart && !worldErrors.some((e) => e.field === "start"))
+    if (
+      isWorld &&
+      missingStart &&
+      !worldErrors.some((e) => e.field === "start")
+    )
       reasons.push(
         say(lang, "没有合格的开局起点。", "No valid starting item."),
       );
@@ -257,12 +239,12 @@ function openingBlockers(
     );
   }
   return [
-    record && !record.start
+    isWorld && record && !record.start
       ? say(lang, "还没有确定开局起点。", "Starting point is not set yet.")
       : say(
           lang,
-          "这个世界还没生成好，需要先整理。",
-          "The world has not been generated yet; organize first.",
+          "这个包还没生成好，需要先整理。",
+          "The package has not been generated yet; organize first.",
         ),
   ];
 }

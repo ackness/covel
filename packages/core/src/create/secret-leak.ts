@@ -17,7 +17,9 @@ export interface SecretNameLeak {
   readonly secretName: string;
   /** The public text repeats the whole text of the secret item, not just its name. */
   readonly copied?: true;
-  /** Absent for a rule, and for the name of the world itself. */
+  /** The secret belongs to another package (e.g. a world being extended), not this one. */
+  readonly foreign?: true;
+  /** Absent for a rule, and for the name of the package itself. */
   readonly itemId?: string;
   readonly itemName?: string;
   readonly sentence?: string;
@@ -134,43 +136,59 @@ interface Secret {
   readonly name: string;
   readonly re: RegExp;
   readonly copied?: true;
+  readonly foreign?: true;
 }
 
 /** Matches a public text that repeats all of `text`, if that says enough to be told apart. */
-function copyOf(id: string, name: string, text: string): Secret[] {
+function copyOf(
+  id: string,
+  name: string,
+  text: string,
+  foreign?: true,
+): Secret[] {
   const sentence = text.replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
   const re = buildNameMatcher(sentence);
   const words = sentence.match(WORDS)?.length ?? 0;
   return re && words >= MIN_COPIED_WORDS
-    ? [{ id, name, re, copied: true }]
+    ? [{ id, name, re, copied: true, ...(foreign ? { foreign } : {}) }]
     : [];
 }
 
-const leakOf = ({ name, copied }: Secret) => ({
+const leakOf = ({ name, copied, foreign }: Secret) => ({
   secretName: name,
   ...(copied ? { copied } : {}),
+  ...(foreign ? { foreign } : {}),
 });
 
-/** Finds every secret that the package's own name, a public item or a public rule gives away. */
+/** Finds every secret that the package's own name, a public item, a character's `acts`, or a public rule gives away. */
 export function findSecretNameLeaks(
   pkg: LoadedPackage,
   types?: readonly TypeItem[],
+  extraSecretPkgs?: readonly LoadedPackage[],
 ): SecretNameLeak[] {
-  const counters = ruleCounterRefs(pkg);
   const secrets: Secret[] = [];
-
-  for (const item of pkg.items) {
-    if (!item.secret || item.type === "trigger" || counters.has(item.ref)) {
-      continue;
+  const collectFrom = (source: LoadedPackage, foreign?: true) => {
+    const counters = ruleCounterRefs(source);
+    const tag = foreign ? `${source.info?.id ?? ""}#` : "";
+    for (const item of source.items) {
+      if (!item.secret || item.type === "trigger" || counters.has(item.ref)) {
+        continue;
+      }
+      const name = item.name.trim();
+      const re = buildNameMatcher(name);
+      const id = `${tag}${item.id}`;
+      if (re) secrets.push({ id, name, re, ...(foreign ? { foreign } : {}) });
+      secrets.push(...copyOf(id, name, item.text, foreign));
     }
-    const name = item.name.trim();
-    const re = buildNameMatcher(name);
-    if (re) secrets.push({ id: item.id, name, re });
-    secrets.push(...copyOf(item.id, name, item.text));
-  }
-  for (const { secret, sentence, file, line } of pkg.rules) {
-    if (secret) secrets.push(...copyOf(`${file}:${line}`, sentence, sentence));
-  }
+    for (const { secret, sentence, file, line } of source.rules) {
+      if (secret)
+        secrets.push(
+          ...copyOf(`${tag}${file}:${line}`, sentence, sentence, foreign),
+        );
+    }
+  };
+  collectFrom(pkg);
+  for (const extra of extraSecretPkgs ?? []) collectFrom(extra, true);
   if (secrets.length === 0) return [];
 
   const typeMap = new Map<string, TypeItem>();
@@ -203,11 +221,16 @@ export function findSecretNameLeaks(
   }
 
   for (const item of pkg.items) {
-    if (item.secret || item.type === "trigger" || item.type === "type")
-      continue;
-    const typeItem = resolveItemType(item, allTypes, pkgId);
-    for (const { field, text } of collectPublicFields(item, typeItem)) {
+    const fields =
+      item.secret || item.type === "trigger" || item.type === "type"
+        ? []
+        : collectPublicFields(item, resolveItemType(item, allTypes, pkgId));
+    if (item.type === "character" && item.acts?.trim())
+      fields.push({ field: "acts", text: item.acts });
+    for (const { field, text } of fields) {
       for (const secret of secrets) {
+        if (field === "acts" && !secret.foreign && secret.id === item.id)
+          continue;
         if (!secret.re.test(text)) continue;
         addLeak(`item\0${item.id}\0${field}\0${secret.id}`, {
           ...leakOf(secret),
@@ -248,21 +271,26 @@ export const describeLeak = ({ secretName, copied }: SecretNameLeak): string =>
 export function secretLeakProblems(
   pkg: LoadedPackage,
   types?: readonly TypeItem[],
+  extraSecretPkgs?: readonly LoadedPackage[],
 ): Problem[] {
   const pkgId = pkg.info?.id;
-  return findSecretNameLeaks(pkg, types).map((leak) => {
-    const { secretName, copied, field } = leak;
+  return findSecretNameLeaks(pkg, types, extraSecretPkgs).map((leak) => {
+    const { secretName, copied, foreign, field } = leak;
     const inRule = leak.sentence !== undefined;
+    const inActs = field === "acts";
+    const subject = copied ? "it" : `"${secretName}"`;
     const ways = [
-      `remove ${copied ? "it" : `"${secretName}"`} from public text`,
-      ...(inRule || leak.itemId !== undefined
+      inActs
+        ? `remove ${subject} from "acts" (tell the character privately through a secret rule instead)`
+        : `remove ${subject} from public text`,
+      ...(!inActs && (inRule || leak.itemId !== undefined)
         ? [`mark ${inRule ? "the rule" : "this item"} secret: true`]
         : []),
-      ...(copied ? [] : [`give "${secretName}" a longer name`]),
+      ...(copied || foreign ? [] : [`give "${secretName}" a longer name`]),
     ];
     return {
       level: "notice",
-      message: `public ${field} ${describeLeak(leak)}`,
+      message: `${inActs ? 'character "acts"' : `public ${field}`} ${describeLeak(leak)}`,
       hint: joinOr(ways),
       ...(pkgId !== undefined ? { package: pkgId } : {}),
       ...(leak.file !== undefined ? { file: leak.file } : {}),

@@ -2,17 +2,36 @@
  * Data structures for `covel create`: the record persisted in `idea.record.yaml`,
  * choice selection and organize inputs/outputs.
  */
-import type { Json, LoadedPackage, Model, PackageFiles } from "../types.js";
+import type {
+  Json,
+  LoadedPackage,
+  Model,
+  PackageFiles,
+  PackageInfo,
+} from "../types.js";
 import type { PackageData } from "./merge.js";
 
 export const IDEA_FILE = "idea.md";
 export const RECORD_FILE = "idea.record.yaml";
 export const GENERATED_PACKAGE_FILE = "package.yaml";
 
-export interface WorldMeta {
+export type AuthorKind = "world" | "extension" | "plugin";
+
+export interface PackageMeta {
   readonly id: string;
   readonly name: string;
   readonly language: string;
+  readonly kind: AuthorKind;
+  readonly why: string;
+  readonly description?: string;
+}
+
+export const manifestKindOf = (kind: AuthorKind): PackageInfo["kind"] =>
+  kind === "world" ? "world" : "plugin";
+
+export interface AvailablePlugin {
+  readonly id: string;
+  readonly description: string;
 }
 
 export interface RecordedStart {
@@ -22,6 +41,8 @@ export interface RecordedStart {
 
 export interface RecordedItem {
   readonly from: readonly string[];
+  /** Why simpler mechanisms were not enough; required on `type`, `view`, `runtime`, kept in record only. */
+  readonly because?: string;
   /** Raw item mapping including `type` and `id`; `rule` drops `id` in the package. */
   readonly item: Readonly<Record<string, Json>>;
 }
@@ -77,10 +98,12 @@ export interface CreateRecord {
   readonly unsettled?: readonly UnsettledItem[];
   /** Monotonic next anonymous key number ("!1", "!2", ...), never reused. */
   readonly nextUnsettled?: number;
-  /** Sorted map from plugin package ID to SHA-256 hash of its type definitions and descriptions. */
+  /** Sorted map from `--with` package ID to SHA-256 hash of its definitions. */
   readonly plugins: Readonly<Record<string, string>>;
-  readonly world: WorldMeta;
+  readonly package: PackageMeta;
   readonly start?: RecordedStart;
+  /** Target world package ID(s) for extensions (`package.kind === "extension"`). */
+  readonly needs?: readonly string[];
   /** Sorted plugin package IDs whose types are actually used in `items`. */
   readonly suggests: readonly string[];
   readonly items: readonly RecordedItem[];
@@ -103,6 +126,8 @@ export interface OrganizeOptions {
   readonly disk?: PackageData;
   /** Other package files in the folder (never modified by `covel create`). */
   readonly extraFiles?: PackageFiles;
+  /** Available official coded plugins read from `library/`, listed when code is requested. */
+  readonly officialPlugins?: readonly AvailablePlugin[];
   readonly model: Model;
   readonly signal?: AbortSignal;
 }

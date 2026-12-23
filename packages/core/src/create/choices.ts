@@ -58,7 +58,7 @@ export interface ApplyChoicesOptions {
 /** Validates choices against `idea` + `record`, producing append text and next record state. */
 export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
   const { idea, record, choices, disk } = opts;
-  const lang = pickPlainLanguage(record.world.language, idea);
+  const lang = pickPlainLanguage(record.package.language, idea);
   const fail = (zh: string, en: string): ApplyChoicesResult => ({
     ok: false,
     error: say(lang, zh, en),

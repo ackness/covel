@@ -30,8 +30,10 @@ import {
 } from "@covel/core";
 import {
   checkWithPackagesActive,
+  commandsWithWorld,
   errorText,
   formatPostConfirmMessage,
+  loadOfficialCodedPlugins,
   missingRecordPlugins,
 } from "./authoring.js";
 import {
@@ -144,8 +146,15 @@ class CreateRun {
       !options.overwrite && this.hadPackage
         ? loadPackage(state.files)
         : undefined;
+    const withHasWorld = this.plugins.some((p) => p.info?.kind === "world");
+    // While organizing, allow `--with <world>` alongside an old world so reclassification or kindStopError handles it.
+    const targetForCheck =
+      targetPkg?.info &&
+      !(wantsModel(options) && targetPkg.info.kind === "world" && withHasWorld)
+        ? targetPkg
+        : undefined;
     const inactive = checkWithPackagesActive({
-      target: targetPkg?.info ? targetPkg : undefined,
+      target: targetForCheck,
       withPkgs: this.plugins,
       withDirs: options.withDirs ?? [],
       lang: this.lang,
@@ -192,6 +201,7 @@ class CreateRun {
         plugins: this.plugins,
         disk,
         extraFiles: state.extraFiles,
+        officialPlugins: loadOfficialCodedPlugins(),
         model,
         signal,
       });
@@ -306,7 +316,7 @@ class CreateRun {
         withPackages: this.plugins,
         packageChanged: this.packageChanged,
         beforeAsking,
-        commands: this.options,
+        commands: commandsWithWorld(this.options, this.plugins),
       }),
     );
     return { state, inspection };
@@ -366,7 +376,7 @@ class CreateRun {
 
   private get lang(): PlainLanguage {
     return this.record
-      ? pickPlainLanguage(this.record.world.language, "")
+      ? pickPlainLanguage(this.record.package.language, "")
       : this.folder.lang;
   }
 

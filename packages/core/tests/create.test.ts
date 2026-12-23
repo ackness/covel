@@ -141,7 +141,13 @@ describe("record parsing, canonical serialization, and package derivation", () =
     ideaHash: sha256Hex(sampleIdea),
     paragraphHashes: splitIdea(sampleIdea).map((p) => sha256Hex(p.text)),
     plugins: { "covel/quests": sha256Hex("quests") },
-    world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
+    package: {
+      id: "salt-post",
+      name: "盐井驿",
+      language: "zh-CN",
+      kind: "world",
+      why: "独立世界",
+    },
     start: { item: "yard", from: ["院子里有老井。"] },
     suggests: ["covel/quests"],
     items: [
@@ -400,7 +406,13 @@ describe("applyChoices", () => {
     ideaHash: sha256Hex(ideaZh),
     paragraphHashes: splitIdea(ideaZh).map((p) => sha256Hex(p.text)),
     plugins: {},
-    world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
+    package: {
+      id: "salt-post",
+      name: "盐井驿",
+      language: "zh-CN",
+      kind: "world",
+      why: "独立世界",
+    },
     suggests: [],
     items: [],
     nextNumber: 5,
@@ -496,7 +508,13 @@ describe("applyChoices", () => {
       ...baseRecord,
       ideaHash: sha256Hex(ideaEn),
       paragraphHashes: splitIdea(ideaEn).map((p) => sha256Hex(p.text)),
-      world: { id: "mill-town", name: "Mill Town", language: "en" },
+      package: {
+        id: "mill-town",
+        name: "Mill Town",
+        language: "en",
+        kind: "world",
+        why: "standalone world",
+      },
       questions: [
         {
           number: 1,
@@ -846,7 +864,13 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       ideaHash: sha256Hex(idea),
       paragraphHashes: splitIdea(idea).map((p) => sha256Hex(p.text)),
       plugins: computePluginHashes([questsPlugin]),
-      world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
+      package: {
+        id: "salt-post",
+        name: "盐井驿",
+        language: "zh-CN",
+        kind: "world",
+        why: "独立世界",
+      },
       start: { item: "yard", from: ["院子和后巷各有一名守卫。"] },
       suggests: ["quests"],
       items: [
@@ -1006,7 +1030,13 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       ideaHash: sha256Hex(idea),
       paragraphHashes: splitIdea(idea).map((p) => sha256Hex(p.text)),
       plugins: {},
-      world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
+      package: {
+        id: "salt-post",
+        name: "盐井驿",
+        language: "zh-CN",
+        kind: "world",
+        why: "独立世界",
+      },
       start: { item: "yard", from: ["院子东侧有守卫甲。"] },
       suggests: [],
       items: [
@@ -1114,7 +1144,13 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       ideaHash: sha256Hex(ideaZh),
       paragraphHashes: splitIdea(ideaZh).map((p) => sha256Hex(p.text)),
       plugins: {},
-      world: { id: "salt", name: "盐井驿", language: "zh-CN" },
+      package: {
+        id: "salt",
+        name: "盐井驿",
+        language: "zh-CN",
+        kind: "world",
+        why: "独立世界",
+      },
       start: { item: "yard", from: [longZh] },
       suggests: [],
       items: [
@@ -1151,7 +1187,13 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       ...recZh,
       ideaHash: sha256Hex(ideaEn),
       paragraphHashes: splitIdea(ideaEn).map((p) => sha256Hex(p.text)),
-      world: { id: "lake", name: "Lake", language: "en" },
+      package: {
+        id: "lake",
+        name: "Lake",
+        language: "en",
+        kind: "world",
+        why: "standalone world",
+      },
       start: { item: "yard", from: [longEn] },
       items: [
         { from: [longEn], item: { type: "place", id: "yard", name: "Jetty" } },
@@ -1203,7 +1245,13 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       ideaHash: sha256Hex(ideaZh),
       paragraphHashes: splitIdea(ideaZh).map((p) => sha256Hex(p.text)),
       plugins: computePluginHashes([quests]),
-      world: { id: "tea-yard", name: "戏园", language: "zh-CN" },
+      package: {
+        id: "tea-yard",
+        name: "戏园",
+        language: "zh-CN",
+        kind: "world",
+        why: "独立世界",
+      },
       start: undefined,
       suggests: ["covel/quests"],
       items: [
@@ -1344,7 +1392,13 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
         ideaHash: sha256Hex("Yard."),
         paragraphHashes: [sha256Hex("Yard.")],
         plugins: computePluginHashes([questsNamed("Quest")]),
-        world: { id: "tea-yard", name: "Tea Yard", language: "en" },
+        package: {
+          id: "tea-yard",
+          name: "Tea Yard",
+          language: "en",
+          kind: "world",
+          why: "standalone world",
+        },
         start: { item: "yard", from: ["Yard."] },
         items: [
           {
@@ -1495,7 +1549,13 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       idea: ideaZh,
       record: {
         ...recWithSecretPlayable,
-        world: { id: "tea-yard", name: "Tea Theater", language: "en" },
+        package: {
+          id: "tea-yard",
+          name: "Tea Theater",
+          language: "en",
+          kind: "world",
+          why: "standalone world",
+        },
       },
       withPackages: [questsNamed("Quest")],
       commands: { dir: "tea-yard" },
@@ -1510,7 +1570,13 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       ideaHash: sha256Hex(idea),
       paragraphHashes: [sha256Hex("# 茶馆"), sha256Hex("院子在城南。")],
       plugins: {},
-      world: { id: "tea", name: "茶馆", language: "zh-CN" },
+      package: {
+        id: "tea",
+        name: "茶馆",
+        language: "zh-CN",
+        kind: "world",
+        why: "独立世界",
+      },
       start: { item: "yard", from: ["院子在城南。"] },
       suggests: [],
       items: [
@@ -1560,7 +1626,13 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
         ...baseRecord,
         ideaHash: sha256Hex("# Tea\n\nYard.\n"),
         paragraphHashes: [sha256Hex("# Tea"), sha256Hex("Yard.")],
-        world: { id: "tea", name: "Tea", language: "en" },
+        package: {
+          id: "tea",
+          name: "Tea",
+          language: "en",
+          kind: "world",
+          why: "standalone world",
+        },
       },
       commands: { dir: "worlds/tea", modelSlot: "main" },
     });
@@ -1700,7 +1772,13 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       ideaHash: sha256Hex(idea),
       paragraphHashes: [sha256Hex("开局在广场，任务是找到银钥匙。")],
       plugins: { p: "0".repeat(64) },
-      world: { id: "sq", name: "广场", language: "zh-CN" },
+      package: {
+        id: "sq",
+        name: "广场",
+        language: "zh-CN",
+        kind: "world",
+        why: "独立世界",
+      },
       start: { item: "yard", from: ["开局在广场，任务是找到银钥匙。"] },
       suggests: ["p"],
       items: [
@@ -1909,7 +1987,13 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       ideaHash: sha256Hex(`${pNew}\n\n${pStart}`),
       paragraphHashes: [sha256Hex(pNew), sha256Hex(pStart)],
       plugins: computePluginHashes([strictPlug]),
-      world: { id: "isle", name: "岛", language: "zh-CN" },
+      package: {
+        id: "isle",
+        name: "岛",
+        language: "zh-CN",
+        kind: "world",
+        why: "独立世界",
+      },
       suggests: ["quests"],
       items: [
         {
@@ -2022,7 +2106,13 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       ],
       nextUnsettled: 4,
       plugins: {},
-      world: { id: "isle", name: "岛", language: "zh-CN" },
+      package: {
+        id: "isle",
+        name: "岛",
+        language: "zh-CN",
+        kind: "world",
+        why: "独立世界",
+      },
       start: { item: "dock", from: ["码头开局。"] },
       suggests: [],
       items: [

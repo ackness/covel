@@ -77,7 +77,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "盐井驿", name: "盐井驿", language: "zh-CN" },
+              package: {
+                id: "盐井驿",
+                name: "盐井驿",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               items: [
                 {
                   from: [3],
@@ -257,7 +263,7 @@ describe("organize (core create agent loop)", () => {
     if (!r1.ok) return;
 
     // Fallback world ID is `world-<6 lowercase letters>`.
-    expect(r1.record.world.id).toMatch(/^world-[a-z]{6}$/);
+    expect(r1.record.package.id).toMatch(/^world-[a-z]{6}$/);
     expect(r1.record.start).toBeUndefined();
     expect(r1.record.suggests).toEqual(["covel/quests"]);
     expect(r1.record.questions.map((q) => q.number)).toEqual([1, 2, 3]);
@@ -292,10 +298,12 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: {
+              package: {
                 id: "new-id-ignored",
                 name: "盐井驿",
                 language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
               },
               start: { item: "yard", from: [12] },
               items: [
@@ -380,7 +388,7 @@ describe("organize (core create agent loop)", () => {
     expect(toolFeedback).toContain("[15]");
 
     // World ID stayed permanently locked to round 1's id!
-    expect(r2.record.world.id).toBe(r1.record.world.id);
+    expect(r2.record.package.id).toBe(r1.record.package.id);
     // followUp dropped the new suggestion; open lists stay empty; nextNumber never resets!
     expect(r2.record.suggestions).toEqual([]);
     expect(r2.record.questions).toEqual([]);
@@ -426,7 +434,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "red-kiln", name: "红窑村", language: "zh-CN" },
+              package: {
+                id: "red-kiln",
+                name: "红窑村",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               items: [
                 {
                   from: [2],
@@ -575,7 +589,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "sec-test", name: "保密测试", language: "zh-CN" },
+              package: {
+                id: "sec-test",
+                name: "保密测试",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "yard", from: [2] },
               items: [
                 {
@@ -699,7 +719,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "red-kiln", name: "红窑村", language: "zh-CN" },
+              package: {
+                id: "red-kiln",
+                name: "红窑村",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "yard", from: [2] },
               items: [
                 {
@@ -742,7 +768,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "red-kiln", name: "红窑村", language: "zh-CN" },
+              package: {
+                id: "red-kiln",
+                name: "红窑村",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               items: [
                 {
                   from: [2],
@@ -784,7 +816,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "old-bridge", name: "古桥镇", language: "zh-CN" },
+              package: {
+                id: "old-bridge",
+                name: "古桥镇",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "bridge", from: [2] },
               items: [
                 {
@@ -922,7 +960,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "secret-court", name: "密院", language: "zh-CN" },
+              package: {
+                id: "secret-court",
+                name: "密院",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "gate", from: [2] },
               items: [
                 {
@@ -965,7 +1009,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "secret-court", name: "密院", language: "zh-CN" },
+              package: {
+                id: "secret-court",
+                name: "密院",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "gate", from: [2] },
               items: [
                 {
@@ -993,7 +1043,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "secret-court", name: "密院", language: "zh-CN" },
+              package: {
+                id: "secret-court",
+                name: "密院",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "gate", from: [2] },
               items: [
                 {
@@ -1089,7 +1145,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "secret-court", name: "密院", language: "zh-CN" },
+              package: {
+                id: "secret-court",
+                name: "密院",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "gate", from: [2] },
               items: [
                 {
@@ -1211,7 +1273,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "play-sec", name: "密院", language: "zh-CN" },
+              package: {
+                id: "play-sec",
+                name: "密院",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "gate", from: [2] },
               items: [
                 {
@@ -1298,7 +1366,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "salt-qa", name: "盐驿", language: "zh-CN" },
+              package: {
+                id: "salt-qa",
+                name: "盐驿",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               items: [
                 {
                   from: [2],
@@ -1435,7 +1509,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "yard-world", name: "院子世界", language: "zh-CN" },
+              package: {
+                id: "yard-world",
+                name: "院子世界",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "yard", from: [1] },
               items: [
                 {
@@ -1532,7 +1612,13 @@ describe("organize (core create agent loop)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "guard-yard", name: "村口院", language: "zh-CN" },
+                package: {
+                  id: "guard-yard",
+                  name: "村口院",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 start: { item: "yard", from: [1] },
                 items: [
                   {
@@ -1756,7 +1842,13 @@ describe("organize (core create agent loop)", () => {
     ].join("\n\n");
     const enBase: CreateRecord = {
       ...baseRes.record,
-      world: { id: "gate-pass", name: "Gate Pass", language: "en" },
+      package: {
+        id: "gate-pass",
+        name: "Gate Pass",
+        language: "en",
+        kind: "world",
+        why: "standalone world",
+      },
       nextNumber: 4,
       questions: [
         {
@@ -1852,7 +1944,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "hall", name: "戏园", language: "zh-CN" },
+              package: {
+                id: "hall",
+                name: "戏园",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "hall", from: [1] },
               items: [
                 {
@@ -1997,7 +2095,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "hall", name: "戏园", language: "zh-CN" },
+              package: {
+                id: "hall",
+                name: "戏园",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "hall", from: [1] },
               items: [
                 {
@@ -2072,7 +2176,13 @@ describe("organize (core create agent loop)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "bridge-yard", name: "桥院", language: "zh-CN" },
+                package: {
+                  id: "bridge-yard",
+                  name: "桥院",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 start: { item: "yard", from: [1] },
                 items: [
                   {
@@ -2203,7 +2313,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "salt-inn", name: "盐井客栈", language: "zh-CN" },
+              package: {
+                id: "salt-inn",
+                name: "盐井客栈",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "yard", from: [1] },
               items: [
                 {
@@ -2264,7 +2380,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "ord-inn", name: "顺序客栈", language: "zh-CN" },
+              package: {
+                id: "ord-inn",
+                name: "顺序客栈",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "yard", from: [1] },
               items: [
                 {
@@ -2311,7 +2433,13 @@ describe("organize (core create agent loop)", () => {
         {
           name: "draft",
           input: {
-            world: { id: "drop-w", name: "广场镇", language: "zh-CN" },
+            package: {
+              id: "drop-w",
+              name: "广场镇",
+              language: "zh-CN",
+              kind: "world",
+              why: "独立世界",
+            },
             start: { item: "square", from: [1] },
             items: [
               {
@@ -2418,7 +2546,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "plug-w", name: "港口", language: "zh-CN" },
+              package: {
+                id: "plug-w",
+                name: "港口",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "port", from: [1] },
               items: [
                 {
@@ -2500,7 +2634,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "sq", name: "广场", language: "zh-CN" },
+              package: {
+                id: "sq",
+                name: "广场",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "square", from: [2] },
               items: [
                 {
@@ -2548,7 +2688,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "sq", name: "广场", language: "zh-CN" },
+              package: {
+                id: "sq",
+                name: "广场",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "square", from: [2] },
               items: [
                 {
@@ -2620,7 +2766,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "sq", name: "广场", language: "zh-CN" },
+              package: {
+                id: "sq",
+                name: "广场",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "square", from: [2] },
               items: [
                 {
@@ -2649,7 +2801,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "sq", name: "广场", language: "zh-CN" },
+              package: {
+                id: "sq",
+                name: "广场",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "square", from: [2] },
               items: [
                 {
@@ -2710,7 +2868,13 @@ describe("organize (core create agent loop)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "door-w", name: "院子", language: "zh-CN" },
+                package: {
+                  id: "door-w",
+                  name: "院子",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 items: [
                   {
                     from: [1],
@@ -2806,7 +2970,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "port", name: "港口", language: "zh-CN" },
+              package: {
+                id: "port",
+                name: "港口",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "pier", from: [1] },
               items: [
                 {
@@ -2843,7 +3013,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "sq", name: "广场", language: "zh-CN" },
+              package: {
+                id: "sq",
+                name: "广场",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "square", from: [1] },
               items: [
                 {
@@ -2894,7 +3070,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "sq", name: "广场", language: "zh-CN" },
+              package: {
+                id: "sq",
+                name: "广场",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "square", from: [1] },
               items: [
                 {
@@ -2961,7 +3143,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "sq", name: "广场", language: "zh-CN" },
+              package: {
+                id: "sq",
+                name: "广场",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "square", from: [1] },
               items: [
                 {
@@ -3030,7 +3218,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "sq", name: "广场", language: "zh-CN" },
+              package: {
+                id: "sq",
+                name: "广场",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "square", from: [1] },
               items: [
                 {
@@ -3076,7 +3270,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "sq", name: "广场", language: "zh-CN" },
+              package: {
+                id: "sq",
+                name: "广场",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               items: [
                 {
                   from: [1],
@@ -3183,7 +3383,13 @@ describe("organize (core create agent loop)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "sq", name: "广场", language: "zh-CN" },
+                package: {
+                  id: "sq",
+                  name: "广场",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 start: { item: "square", from: [1] },
                 items: [
                   {
@@ -3277,7 +3483,13 @@ describe("organize (core create agent loop)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "isle", name: "岛", language: "zh-CN" },
+                package: {
+                  id: "isle",
+                  name: "岛",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 start: { item: "dock", from: [1] },
                 items: [
                   {
@@ -3447,7 +3659,13 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "w", name: "码头", language: "zh-CN" },
+              package: {
+                id: "w",
+                name: "码头",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "dock", from: [1] },
               items: [
                 {
@@ -3580,7 +3798,13 @@ describe("organize (core create agent loop)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "isle", name: "岛", language: "zh-CN" },
+                package: {
+                  id: "isle",
+                  name: "岛",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 start: { item: "dock", from: [1] },
                 items: [
                   {
@@ -3710,7 +3934,13 @@ describe("organize (core create agent loop)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "isle", name: "岛", language: "zh-CN" },
+                package: {
+                  id: "isle",
+                  name: "岛",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 start: { item: "dock", from: [1] },
                 items: [
                   {
@@ -3820,7 +4050,13 @@ describe("organize (core create agent loop)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "isle", name: "岛", language: "zh-CN" },
+                package: {
+                  id: "isle",
+                  name: "岛",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 start: { item: "dock", from: [1] },
                 items: [
                   {
@@ -3863,7 +4099,13 @@ describe("organize (core create agent loop)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "isle", name: "岛", language: "zh-CN" },
+                package: {
+                  id: "isle",
+                  name: "岛",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 start: { item: "dock", from: [1] },
                 items: [
                   {
@@ -3904,7 +4146,13 @@ describe("organize (core create agent loop)", () => {
 });
 
 describe("organize when this run conflicts with what was kept", () => {
-  const world = { id: "pass", name: "关城", language: "zh-CN" };
+  const world = {
+    id: "pass",
+    name: "关城",
+    language: "zh-CN",
+    kind: "world" as const,
+    why: "独立世界",
+  };
   const gate = { type: "place", id: "gate", name: "城门" };
   const chief = { type: "character", id: "chief", name: "校尉" };
   const cite = (item: Record<string, Json>, ...from: number[]) => ({
@@ -3926,7 +4174,7 @@ describe("organize when this run conflicts with what was kept", () => {
     const res = await organize({
       idea: lines.join("\n\n"),
       model: drafts({
-        world,
+        package: world,
         start: { item: "gate", from: [1] },
         items: [cite(gate, 1), ...items],
         done: true,
@@ -4068,7 +4316,7 @@ describe("organize when this run conflicts with what was kept", () => {
     const suggest = "出身平民。";
     const idea = "城门开局，出身和职业未定。";
     const start = {
-      world,
+      package: world,
       start: { item: "gate", from: [1] },
       items: [cite(gate, 1)],
     };
@@ -4160,7 +4408,7 @@ describe("organize when this run conflicts with what was kept", () => {
       ]),
     );
     const start = {
-      world,
+      package: world,
       start: { item: "gate", from: [1] },
       items: [
         cite(gate, 1),
@@ -4240,7 +4488,7 @@ describe("organize when this run conflicts with what was kept", () => {
     const offered = await organize({
       idea: lines.join(),
       model: drafts({
-        world,
+        package: world,
         start: { item: "gate", from: [1] },
         items: [cite(gate, 1)],
         suggestions: [garden],
@@ -4266,7 +4514,7 @@ describe("organize when this run conflicts with what was kept", () => {
     const tower = { type: "place", id: "tower", name: "塔" };
     const record = await first(lines, cite(tower, 1));
     const changes: Record<string, Json>[] = [
-      { world: { name: "别的名字" } },
+      { package: { name: "别的名字" } },
       { start: { item: "tower", from: [1] } },
       { remove: ["tower"] },
       { items: [cite({ ...tower, name: "高塔" }, 1)] },
@@ -4274,7 +4522,7 @@ describe("organize when this run conflicts with what was kept", () => {
     for (const input of changes) {
       const res = await again(record, lines, input);
       if (!res.ok) throw new Error(res.error);
-      expect(res.record.world).toEqual(record.world);
+      expect(res.record.package).toEqual(record.package);
       expect(res.record.start).toEqual(record.start);
       expect(res.record.items).toEqual(record.items);
     }
@@ -4323,10 +4571,10 @@ describe("organize when this run conflicts with what was kept", () => {
     const lines = ["城门开局。", "秘密：内应代号夜莺。"];
     const spy = { type: "note", id: "spy", name: "夜莺", secret: true };
     const res = await again(await first(lines.slice(0, 1)), lines, {
-      world: { name: "夜莺" },
+      package: { name: "夜莺" },
       items: [cite(spy, 2)],
     });
-    expect(!res.ok && res.error).toContain("world.name");
+    expect(!res.ok && res.error).toContain("package.name");
   });
 
   it("lets a rejected item change nothing else that came from its paragraph", async () => {

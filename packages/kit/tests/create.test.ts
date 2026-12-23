@@ -145,7 +145,13 @@ const SALT_ROUND_1 = {
     {
       name: "draft",
       input: {
-        world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
+        package: {
+          id: "salt-post",
+          name: "盐井驿",
+          language: "zh-CN",
+          kind: "world",
+          why: "独立世界",
+        },
         items: [
           {
             from: [3],
@@ -688,7 +694,13 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "bad", name: "坏世界", language: "zh-CN" },
+                package: {
+                  id: "bad",
+                  name: "坏世界",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 items: [
                   {
                     from: [3],
@@ -1208,7 +1220,13 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "salt-post", name: "古盐井驿", language: "zh-CN" },
+                package: {
+                  id: "salt-post",
+                  name: "古盐井驿",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 items: [
                   {
                     from: [15],
@@ -1948,7 +1966,13 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
               {
                 name: "draft",
                 input: {
-                  world: { id: "courtyard", name: "小院", language: "zh-CN" },
+                  package: {
+                    id: "courtyard",
+                    name: "小院",
+                    language: "zh-CN",
+                    kind: "world",
+                    why: "独立世界",
+                  },
                   start: { item: "yard", from: [2] },
                   items: [
                     {
@@ -2081,7 +2105,13 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "amb", name: "同名表", language: "zh-CN" },
+                package: {
+                  id: "amb",
+                  name: "同名表",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 start: { item: "yard", from: [1] },
                 items: [
                   {
@@ -2160,7 +2190,13 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
           id: "c1",
           name: "draft",
           input: {
-            world: { id: "hall-w", name: "戏园", language: "zh-CN" },
+            package: {
+              id: "hall-w",
+              name: "戏园",
+              language: "zh-CN",
+              kind: "world",
+              why: "独立世界",
+            },
             start: { item: "hall", from: [1] },
             items: [
               { from: [1], item: { type: "place", id: "hall", name: "前厅" } },
@@ -2618,7 +2654,13 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
           {
             name: "draft",
             input: {
-              world: { id: "port-cat", name: "猫港", language: "zh-CN" },
+              package: {
+                id: "port-cat",
+                name: "猫港",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "port", from: [1] },
               items: [
                 {
@@ -2825,7 +2867,13 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "sq-w", name: "广场世界", language: "zh-CN" },
+                package: {
+                  id: "sq-w",
+                  name: "广场世界",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 start: { item: "yard", from: [1] },
                 items: [
                   {
@@ -2999,7 +3047,13 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "sq-w", name: "广场", language: "zh-CN" },
+                package: {
+                  id: "sq-w",
+                  name: "广场",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 start: { item: "yard", from: [1] },
                 items: [
                   {
@@ -3152,7 +3206,13 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "isle", name: "岛", language: "zh-CN" },
+                package: {
+                  id: "isle",
+                  name: "岛",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 start: { item: "dock", from: [1] },
                 items: [
                   {
@@ -3278,7 +3338,13 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
             {
               name: "draft",
               input: {
-                world: { id: "sq", name: "广场", language: "zh-CN" },
+                package: {
+                  id: "sq",
+                  name: "广场",
+                  language: "zh-CN",
+                  kind: "world",
+                  why: "独立世界",
+                },
                 start: { item: "sq", from: [1] },
                 items: [
                   {
@@ -3392,7 +3458,13 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
               {
                 name: "draft",
                 input: {
-                  world: { id: "isle", name: "岛", language: "zh-CN" },
+                  package: {
+                    id: "isle",
+                    name: "岛",
+                    language: "zh-CN",
+                    kind: "world",
+                    why: "独立世界",
+                  },
                   ...(blocking ? {} : { start: { item: "dock", from: [1] } }),
                   items: [
                     {
@@ -3475,7 +3547,13 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
 
 describe("covel create while something else changes", () => {
   const world = (id = "dock", text = "") => ({
-    world: { id: "bay", name: "Bay", language: "en" },
+    package: {
+      id: "bay",
+      name: "Bay",
+      language: "en",
+      kind: "world",
+      why: "standalone world",
+    },
     start: { item: id, from: [1] },
     items: [
       { from: [1], item: { type: "place", id, name: id.toUpperCase(), text } },
@@ -3947,7 +4025,13 @@ describe("step 8: field-by-field hand-edit merge", () => {
             id: "d",
             name: "draft",
             input: {
-              world: { id: "fog-town", name: "雾镇", language: "zh-CN" },
+              package: {
+                id: "fog-town",
+                name: "雾镇",
+                language: "zh-CN",
+                kind: "world",
+                why: "独立世界",
+              },
               start: { item: "pier", from: [start.no] },
               items: [
                 ...Object.entries(places).map(([name, id]) => ({

@@ -37,16 +37,19 @@ import {
 } from "./merge.js";
 import {
   GENERATED_PACKAGE_FILE,
+  manifestKindOf,
   RECORD_FILE,
+  type AuthorKind,
+  type AvailablePlugin,
   type CreateRecord,
   type OpenConflict,
   type OpenQuestion,
   type OpenSuggestion,
+  type PackageMeta,
   type RecordedItem,
   type RecordedStart,
   type RejectedEntry,
   type UnsettledItem,
-  type WorldMeta,
 } from "./types.js";
 
 const RECORD_HEADER =
@@ -65,9 +68,7 @@ export const KERNEL_DRAFT_TYPES = new Set([
   "state",
   "rule",
 ]);
-export const DISALLOWED_KERNEL_TYPES = new Set(
-  KERNEL_TYPES.filter((t) => !KERNEL_DRAFT_TYPES.has(t)),
-);
+export const PLUGIN_DRAFT_TYPES = new Set(["type", "view", "runtime"]);
 
 const ROOT_KEYS = [
   "ideaHash",
@@ -75,8 +76,9 @@ const ROOT_KEYS = [
   "unsettled",
   "nextUnsettled",
   "plugins",
-  "world",
+  "package",
   "start",
+  "needs",
   "suggests",
   "items",
   "nextNumber",
@@ -95,6 +97,7 @@ const HEAD_KEY_ORDER = [
   "description",
   "language",
   "start",
+  "needs",
   "suggests",
 ];
 
@@ -107,6 +110,7 @@ const ITEM_KEY_ORDER = [
   "always",
   "playable",
   "at",
+  "acts",
   "stock",
   "by",
   "value",
@@ -117,6 +121,17 @@ const ITEM_KEY_ORDER = [
   "each",
   "rule",
   "fields",
+  "list",
+  "show",
+  "button",
+  "description",
+  "agent",
+  "input",
+  "output",
+  "read",
+  "writes",
+  "creates",
+  "tools",
   "about",
   "keys",
 ];
@@ -131,8 +146,17 @@ function canonicalJson(value: Json): Json {
   );
 }
 
-/** Deterministic SHA-256 digest of a plugin's type definitions and descriptions. */
+/** Deterministic SHA-256 digest of a `--with` package's definitions (plugin types or world contents). */
 export function hashPluginDefinitions(pkg: LoadedPackage): string {
+  if (pkg.info?.kind === "world") {
+    return sha256Hex(
+      JSON.stringify(
+        { info: pkg.info, items: pkg.items, rules: pkg.rules },
+        (k, v) =>
+          k === "source" || k === "file" || k === "line" ? undefined : v,
+      ),
+    );
+  }
   const types = pkg.items
     .filter((i): i is TypeItem => i.type === "type")
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -149,12 +173,17 @@ export function hashPluginDefinitions(pkg: LoadedPackage): string {
   return sha256Hex(JSON.stringify(payload));
 }
 
-/** Builds a sorted `id -> definition hash` map for active `--with` plugins. */
+/** Builds a sorted `id -> definition hash` map for active `--with` packages. Generic plugins ignore worlds. */
 export function computePluginHashes(
   plugins: readonly LoadedPackage[],
+  authorKind?: AuthorKind,
 ): Record<string, string> {
   const entries = plugins
-    .filter((p) => p.info !== undefined)
+    .filter(
+      (p) =>
+        p.info !== undefined &&
+        !(authorKind === "plugin" && p.info.kind === "world"),
+    )
     .map((p) => [p.info!.id, hashPluginDefinitions(p)] as const)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return Object.fromEntries(entries);
@@ -275,12 +304,24 @@ export function parseCreateRecord(text: string): ParseRecordResult {
   }
   const plugins = readPluginHashes(root.plugins, errors);
   const suggests = readList(root.suggests, "suggests", errors, readPkgId);
-  const world = readWorld(root.world, errors);
+  const pkg = readPackageFields(root.package, {}, errors);
   const start =
     root.start === undefined ? undefined : readStart(root.start, errors);
+  const needs =
+    root.needs === undefined
+      ? undefined
+      : readList(root.needs, "needs", errors, readPkgId);
+  if (pkg) {
+    if (pkg.kind !== "world" && start !== undefined)
+      errors.push('"start" is only allowed for a world package');
+    if (pkg.kind === "extension" && (!needs || needs.length === 0))
+      errors.push('extension record requires non-empty "needs"');
+    if (pkg.kind !== "extension" && needs !== undefined && needs.length > 0)
+      errors.push('"needs" is only allowed for an extension');
+  }
   const items = readRecordedItems(
     root.items,
-    world?.id,
+    pkg,
     plugins ? Object.keys(plugins) : undefined,
     errors,
   );
@@ -348,8 +389,9 @@ export function parseCreateRecord(text: string): ParseRecordResult {
         ? { nextUnsettled }
         : {}),
       plugins: plugins!,
-      world: world!,
+      package: pkg!,
       ...(start !== undefined ? { start } : {}),
+      ...(needs && needs.length > 0 ? { needs } : {}),
       suggests: suggests!,
       items: items!,
       nextNumber: nextNumber!,
@@ -380,17 +422,60 @@ export function checkKeys(
   }
 }
 
-export function allowedTypeSummary(pluginTypes: readonly TypeItem[]): string {
-  const kernelSet = new Set(KERNEL_TYPES);
+export function allowedTypeSummary(
+  pluginTypes: readonly TypeItem[],
+  allowPluginTypes = false,
+): string {
   const byId = new Map<string, number>();
   for (const t of pluginTypes) byId.set(t.id, (byId.get(t.id) ?? 0) + 1);
   const extra = pluginTypes.map((t) =>
-    (byId.get(t.id) ?? 0) > 1 || kernelSet.has(t.id) ? t.ref : t.id,
+    (byId.get(t.id) ?? 0) > 1 || KERNEL_TYPES.includes(t.id) ? t.ref : t.id,
   );
-  return [...KERNEL_DRAFT_TYPES, ...extra].join(", ");
+  return [
+    ...KERNEL_DRAFT_TYPES,
+    ...(allowPluginTypes ? PLUGIN_DRAFT_TYPES : []),
+    ...extra,
+  ].join(", ");
 }
 
-/** Shared item shape validator used by `draft` submissions (world and extension modes) and `parseCreateRecord`. */
+/** Parses `type: "type"` items from draft/record entries so own-typed rows can validate. */
+export function parseOwnTypes(
+  entries: Iterable<unknown>,
+  pkgId: string,
+): TypeItem[] {
+  const out: TypeItem[] = [];
+  for (const entry of entries) {
+    if (!isRecord(entry) || !isRecord(entry.item) || entry.item.type !== "type")
+      continue;
+    const parsed = readItem(entry.item, [], { pkg: pkgId, pkgKind: "plugin" });
+    if (parsed?.type === "type") out.push(parsed);
+  }
+  return out;
+}
+
+/** Validates `because`: required iff `rawType` is `type`/`view`/`runtime`, forbidden otherwise. */
+export function readBecause(
+  rawType: string,
+  rawBecause: Json | undefined,
+  label: string,
+  errors: string[],
+  clean = (s: string) => s.trim(),
+): string | undefined {
+  if (PLUGIN_DRAFT_TYPES.has(rawType)) {
+    const text = typeof rawBecause === "string" ? clean(rawBecause) : "";
+    if (text) return text;
+    errors.push(
+      `${label}.because: "${rawType}" requires "because" explaining why simpler items, rules, or active plugin tables are not enough`,
+    );
+  } else if (rawBecause !== undefined) {
+    errors.push(
+      `${label}.because: only "type", "view", and "runtime" items may have "because"; omit it on "${rawType || "this item"}"`,
+    );
+  }
+  return undefined;
+}
+
+/** Shared item shape validator used by `draft` submissions (create and mid-game extension modes) and `parseCreateRecord`. */
 export function validateDraftItem(
   rawItem: Readonly<Record<string, Json>>,
   label: string,
@@ -399,6 +484,8 @@ export function validateDraftItem(
   opts?: {
     readonly plugins?: readonly string[];
     readonly pkgKind?: PackageInfo["kind"];
+    readonly ownTypeIds?: ReadonlySet<string>;
+    readonly officialPlugins?: readonly AvailablePlugin[];
   },
 ):
   | {
@@ -408,6 +495,7 @@ export function validateDraftItem(
     }
   | { readonly ok: false; readonly errors: readonly string[] } {
   const errors: string[] = [];
+  const allowPluginTypes = opts?.pkgKind === "plugin";
   const rawType =
     typeof rawItem.type === "string" ? rawItem.type.trim() : undefined;
   const rawId = typeof rawItem.id === "string" ? rawItem.id.trim() : undefined;
@@ -426,7 +514,7 @@ export function validateDraftItem(
     parsedType.path.length > 0
   ) {
     const allowed = pluginTypes
-      ? ` (allowed: ${allowedTypeSummary(pluginTypes)})`
+      ? ` (allowed: ${allowedTypeSummary(pluginTypes, allowPluginTypes)})`
       : "";
     errors.push(`${who}: requires a valid "type"${allowed}`);
     return { ok: false, errors };
@@ -463,8 +551,11 @@ export function validateDraftItem(
     };
   }
 
+  const isAllowedKernel =
+    KERNEL_DRAFT_TYPES.has(rawType) ||
+    (allowPluginTypes && PLUGIN_DRAFT_TYPES.has(rawType));
   // Disallowed bare kernel types are always rejected even if a plugin defines the same bare name.
-  if (DISALLOWED_KERNEL_TYPES.has(rawType)) {
+  if (KERNEL_TYPES.includes(rawType) && !isAllowedKernel) {
     const matches = (pluginTypes ?? []).filter((t) => t.id === rawType);
     const hasEach = rawType === "trigger" && rawItem.each !== undefined;
     errors.push(
@@ -472,19 +563,37 @@ export function validateDraftItem(
         ? `${who}: bare type "${rawType}" is a disallowed kernel type; use the plugin's full type name: ${matches.map((t) => t.ref).join(", ")}`
         : hasEach
           ? `${who}: "trigger" with "each" is not allowed; write a plain sentence using type "rule" or fill an active plugin table instead`
-          : rawType === "trigger"
-            ? `${who}: type "trigger" is not allowed; write a plain sentence using type "rule" instead`
-            : `${who}: type "${rawType}" is not allowed${pluginTypes ? `; allowed types: ${allowedTypeSummary(pluginTypes)}` : ""}`,
+          : rawType === "trigger" || rawType === "playbook"
+            ? `${who}: type "${rawType}" is not allowed; write a plain sentence using type "rule" (or a "note" for host guidance) instead`
+            : `${who}: type "${rawType}" is not allowed${pluginTypes ? `; allowed types: ${allowedTypeSummary(pluginTypes, allowPluginTypes)}` : ""}`,
+    );
+    return { ok: false, errors };
+  }
+
+  if (
+    allowPluginTypes &&
+    rawType === "runtime" &&
+    (rawItem.function !== undefined ||
+      rawItem.at === "check" ||
+      rawItem.at === "player")
+  ) {
+    const hint = opts?.officialPlugins?.length
+      ? `available official plugins with code: ${opts.officialPlugins.map((p) => `${p.id} (${p.description})`).join("; ")}`
+      : "look for an existing plugin instead";
+    errors.push(
+      `${who}: function runtimes require code, which is not supported right now (${hint})`,
     );
     return { ok: false, errors };
   }
 
   let matchedType: TypeItem | undefined;
-  if (!KERNEL_DRAFT_TYPES.has(rawType)) {
+  if (!isAllowedKernel) {
     if (pluginTypes !== undefined) {
-      const found = findType(pluginTypes, rawType, pkgId, {
-        extraKnown: [...KERNEL_DRAFT_TYPES],
-      });
+      const extraKnown = [
+        ...KERNEL_DRAFT_TYPES,
+        ...(allowPluginTypes ? PLUGIN_DRAFT_TYPES : []),
+      ];
+      const found = findType(pluginTypes, rawType, pkgId, { extraKnown });
       if (!found.ok) {
         const hint =
           found.kind === "ambiguous"
@@ -495,13 +604,14 @@ export function validateDraftItem(
         errors.push(
           found.kind === "ambiguous"
             ? `${who}: type "${rawType}" is defined by several plugins; use a full name: ${found.candidates.map((t) => t.ref).join(", ")}`
-            : `${who}: type "${rawType}" is not allowed${hint ? ` (${hint})` : ""}; allowed types: ${allowedTypeSummary(pluginTypes)}`,
+            : `${who}: type "${rawType}" is not allowed${hint ? ` (${hint})` : ""}; allowed types: ${allowedTypeSummary(pluginTypes, allowPluginTypes)}`,
         );
         return { ok: false, errors };
       }
       matchedType = found.type;
     } else if (
       opts?.plugins !== undefined &&
+      !(parsedType.package === undefined && opts.ownTypeIds?.has(rawType)) &&
       (opts.plugins.length === 0 ||
         (parsedType.package !== undefined &&
           !opts.plugins.includes(parsedType.package)))
@@ -597,13 +707,21 @@ export function formatCreateRecord(record: CreateRecord): string {
         a < b ? -1 : a > b ? 1 : 0,
       ),
     ),
-    world: { ...record.world },
+    package: Object.fromEntries(
+      PACKAGE_META_KEYS.flatMap((k) =>
+        record.package[k] !== undefined ? [[k, record.package[k]]] : [],
+      ),
+    ),
     ...(record.start !== undefined
       ? { start: { item: record.start.item, from: [...record.start.from] } }
+      : {}),
+    ...(record.needs && record.needs.length > 0
+      ? { needs: [...new Set(record.needs)].sort() }
       : {}),
     suggests: [...new Set(record.suggests)].sort(),
     items: record.items.map((e) => ({
       from: [...e.from],
+      ...(e.because !== undefined ? { because: e.because } : {}),
       item: canonicalItemRecord(e.item),
     })),
     nextNumber: record.nextNumber,
@@ -652,18 +770,27 @@ function canonicalPackage(data: PackageData): Record<string, Json> {
 }
 
 /** Derives decoded `package.yaml` data from a record. */
-export const derivePackageData = (
-  record: Pick<CreateRecord, "world" | "start" | "suggests" | "items">,
-): PackageData => ({
-  kind: "world",
-  id: record.world.id,
-  name: record.world.name,
-  language: record.world.language,
-  ...(record.start !== undefined ? { start: record.start.item } : {}),
-  ...(record.suggests.length > 0
-    ? { suggests: [...new Set(record.suggests)].sort() }
+export const derivePackageData = ({
+  package: p,
+  start,
+  needs,
+  suggests,
+  items,
+}: Pick<
+  CreateRecord,
+  "package" | "start" | "needs" | "suggests" | "items"
+>): PackageData => ({
+  kind: manifestKindOf(p.kind),
+  id: p.id,
+  name: p.name,
+  ...(p.description !== undefined ? { description: p.description } : {}),
+  language: p.language,
+  ...(p.kind === "world" && start !== undefined ? { start: start.item } : {}),
+  ...(p.kind === "extension" && needs?.length
+    ? { needs: [...new Set(needs)].sort() }
     : {}),
-  items: record.items.map(({ item }) => serializePackageItem(item)),
+  ...(suggests.length > 0 ? { suggests: [...new Set(suggests)].sort() } : {}),
+  items: items.map(({ item }) => serializePackageItem(item)),
 });
 
 /** Serializes `PackageData` to deterministic `package.yaml` text. */
@@ -701,10 +828,13 @@ export function parsePackageYaml(text: string): ParsePackageYamlResult {
 
 /**
  * Derives the package from a record. It is one file, so that a reader finds
- * either the old world or the new one, never half of each.
+ * either the old package or the new one, never half of each.
  */
 export function derivePackageFiles(
-  record: Pick<CreateRecord, "world" | "start" | "suggests" | "items">,
+  record: Pick<
+    CreateRecord,
+    "package" | "start" | "needs" | "suggests" | "items"
+  >,
 ): PackageFiles {
   return new Map([
     [GENERATED_PACKAGE_FILE, formatPackageYaml(derivePackageData(record))],
@@ -720,7 +850,7 @@ export function computeSuggestsForItems(
   const used = new Set<string>();
   for (const item of items) {
     const rawType = typeof item.type === "string" ? item.type.trim() : "";
-    if (!rawType || KERNEL_DRAFT_TYPES.has(rawType)) continue;
+    if (!rawType || KERNEL_TYPES.includes(rawType)) continue;
     const found = findType(pluginTypes, rawType, pkgId);
     if (found.ok) {
       if (found.type.package !== pkgId) used.add(found.type.package);
@@ -827,19 +957,85 @@ function readPluginHashes(
   return Object.fromEntries(entries);
 }
 
-function readWorld(
-  val: Json | undefined,
+const PACKAGE_META_KEYS = [
+  "id",
+  "name",
+  "language",
+  "kind",
+  "why",
+  "description",
+] as const;
+
+/**
+ * Validates `package` fields into `target`. When `draft` is passed, absent fields
+ * stay unset and a bad `id` becomes a note; otherwise all required fields must be valid.
+ */
+export function readPackageFields(
+  raw: Json | undefined,
+  target: { -readonly [K in keyof PackageMeta]?: PackageMeta[K] },
   errors: string[],
-): WorldMeta | undefined {
-  const obj = readObj(val, "world", ["id", "name", "language"], errors);
+  draft?: {
+    readonly idIsFixed: boolean;
+    readonly notes: string[];
+    readonly clean: (s: string) => string;
+  },
+): PackageMeta | undefined {
+  const obj = readObj(raw, "package", PACKAGE_META_KEYS, errors);
   if (!obj) return undefined;
-  const id = readPkgId(obj.id, "world.id", errors);
-  const name = readStr(obj.name, "world.name", errors);
-  const language =
-    typeof obj.language === "string" && isValidLanguage(obj.language)
-      ? obj.language
-      : pushErr(errors, "world.language must be a valid language tag");
-  return id && name && language ? { id, name, language } : undefined;
+  const str = (key: "name" | "why" | "description") => {
+    const val = obj[key];
+    if (val === undefined && (draft || key === "description")) return;
+    const text =
+      typeof val === "string" ? (draft ? draft.clean(val) : val) : "";
+    if (text.trim()) target[key] = text;
+    else errors.push(`package.${key}: must be non-empty text`);
+  };
+  if (draft) {
+    if (obj.id !== undefined && !draft.idIsFixed) {
+      const id = typeof obj.id === "string" ? obj.id.trim() : "";
+      if (
+        /^[a-z][a-z0-9-]{0,60}$/.test(id) &&
+        isPackageId(id) &&
+        id !== SESSION
+      )
+        target.id = id;
+      else
+        draft.notes.push(
+          "package.id was not valid English lowercase kebab-case; a generated id will be used.",
+        );
+    }
+  } else {
+    target.id = readPkgId(obj.id, "package.id", errors);
+  }
+  str("name");
+  if (obj.language !== undefined || !draft) {
+    if (typeof obj.language === "string" && isValidLanguage(obj.language))
+      target.language = draft ? obj.language.trim() : obj.language;
+    else
+      errors.push(
+        'package.language must be a valid language tag such as "zh-CN" or "en"',
+      );
+  }
+  if (obj.kind !== undefined || !draft) {
+    const k =
+      typeof obj.kind === "string" ? (draft ? obj.kind.trim() : obj.kind) : "";
+    if (k === "world" || k === "extension" || k === "plugin") target.kind = k;
+    else errors.push('package.kind must be "world", "extension", or "plugin"');
+  }
+  str("why");
+  str("description");
+  if (!draft && target.kind && target.kind !== "world" && !target.description) {
+    errors.push(
+      `package.description is required when package.kind is "${target.kind}"`,
+    );
+  }
+  return target.id &&
+    target.name &&
+    target.language &&
+    target.kind &&
+    target.why
+    ? (target as PackageMeta)
+    : undefined;
 }
 
 const ANON_KEY = /^![1-9]\d*$/;
@@ -902,23 +1098,32 @@ function readStart(val: Json, errors: string[]): RecordedStart | undefined {
 
 function readRecordedItems(
   val: Json | undefined,
-  worldId: string | undefined,
+  pkg: PackageMeta | undefined,
   plugins: readonly string[] | undefined,
   errors: string[],
 ): RecordedItem[] | undefined {
   const seenIds = new Set<string>();
+  const pkgKind = pkg ? manifestKindOf(pkg.kind) : "world";
+  const ownTypeIds = new Set(
+    Array.isArray(val)
+      ? parseOwnTypes(val, pkg?.id ?? "world").map((t) => t.id)
+      : [],
+  );
   return readList(val, "items", errors, (entry, where) => {
-    const obj = readObj(entry, where, ["from", "item"], errors);
+    const obj = readObj(entry, where, ["from", "because", "item"], errors);
     if (!obj) return undefined;
     const from = readList(obj.from, `${where}.from`, errors, readStr, true);
     if (!isRecord(obj.item))
       return pushErr(errors, `${where}.item must be a mapping`);
+    const rawType =
+      typeof obj.item.type === "string" ? obj.item.type.trim() : "";
+    const because = readBecause(rawType, obj.because, where, errors);
     const checked = validateDraftItem(
       obj.item,
       `${where}.item`,
-      worldId ?? "world",
+      pkg?.id ?? "world",
       undefined,
-      { plugins },
+      { plugins, pkgKind, ownTypeIds },
     );
     if (!checked.ok) {
       errors.push(...checked.errors);
@@ -928,7 +1133,13 @@ function readRecordedItems(
       return pushErr(errors, `${where}.item.id "${checked.id}" is duplicated`);
     }
     seenIds.add(checked.id);
-    return from ? { from, item: obj.item } : undefined;
+    return from
+      ? {
+          from,
+          ...(because !== undefined ? { because } : {}),
+          item: obj.item,
+        }
+      : undefined;
   });
 }
 

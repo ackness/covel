@@ -16,6 +16,7 @@ import {
   type ModelMessage,
   type ModelTool,
   type PackageFiles,
+  type TypeItem,
 } from "../types.js";
 import { isRecord, parsePositiveInt, toJson } from "../values.js";
 import {
@@ -184,12 +185,26 @@ export async function translateRulesInternal(
   const hasOwnActs =
     info.id !== MINE &&
     pkg.items.some((i) => i.type === "character" && Boolean(i.acts));
+  const ownEventTables =
+    info.kind === "plugin"
+      ? pkg.items.filter(
+          (i): i is TypeItem =>
+            i.type === "type" &&
+            Object.values(i.fields).some((f) => f.means === "event"),
+        )
+      : [];
   const groups = [
     {
       kind: "rule" as const,
       queue: toTranslate.filter((s) => s.kind === "rule"),
       buildPrompt: (p: typeof info, inv: string) =>
-        buildTranslateSystemPrompt(p, inv, replaceableRules, hasOwnActs),
+        buildTranslateSystemPrompt(
+          p,
+          inv,
+          replaceableRules,
+          hasOwnActs,
+          ownEventTables,
+        ),
     },
     {
       kind: "effect" as const,

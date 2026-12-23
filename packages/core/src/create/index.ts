@@ -6,6 +6,7 @@ export {
   withoutSettled,
   type ApplyChoicesOptions,
 } from "./choices.js";
+export { isRecordReady } from "./draft-check.js";
 export { sha256Hex } from "./hash.js";
 export {
   formatCreateListing,
@@ -48,8 +49,11 @@ export { splitIdea, type IdeaParagraph } from "./split.js";
 export {
   GENERATED_PACKAGE_FILE,
   IDEA_FILE,
+  manifestKindOf,
   RECORD_FILE,
   type ApplyChoicesResult,
+  type AuthorKind,
+  type AvailablePlugin,
   type CreateChoices,
   type CreateRecord,
   type OpenConflict,
@@ -57,9 +61,9 @@ export {
   type OpenSuggestion,
   type OrganizeOptions,
   type OrganizeResult,
+  type PackageMeta,
   type RecordedItem,
   type RecordedStart,
   type RejectedEntry,
   type UnsettledItem,
-  type WorldMeta,
 } from "./types.js";

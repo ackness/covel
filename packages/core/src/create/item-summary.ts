@@ -14,6 +14,9 @@ const KINDS_ZH: Readonly<Record<string, string>> = {
   thing: "物品",
   state: "状态",
   rule: "规则",
+  type: "表",
+  view: "面板",
+  runtime: "能力",
 };
 /** Shown by the label or the text, or nothing the author has to know. */
 const NOT_LISTED = new Set([
@@ -27,7 +30,7 @@ const NOT_LISTED = new Set([
 ]);
 
 export function itemSummarizer(
-  { world, items }: Pick<CreateRecord, "world" | "items">,
+  { package: pkg, items }: Pick<CreateRecord, "package" | "items">,
   labels: ItemLabels,
   types: readonly TypeItem[],
   lang: PlainLanguage,
@@ -41,7 +44,7 @@ export function itemSummarizer(
       item.secret !== true,
   );
   const tableOf = ({ item }: RecordedItem): TypeItem | undefined => {
-    const found = findType(types, String(item.type), world.id);
+    const found = findType(types, String(item.type), pkg.id);
     return found.ok ? found.type : undefined;
   };
   /** The label, what is in brackets, and the text of the item. */
@@ -52,7 +55,14 @@ export function itemSummarizer(
 
   const character = (entry: RecordedItem): string => {
     const { item } = entry;
-    if (item.secret === true) return line(entry);
+    const actsTag = textOf(item.acts)
+      ? t(
+          "由单独的 agent 扮演，玩家和他说话时会多用模型",
+          "played by a separate agent; talking to them uses extra model calls",
+        )
+      : "";
+    if (item.secret === true)
+      return line(entry, actsTag ? ` [${actsTag}]` : "");
     const tags: string[] = [];
     const at = textOf(item.at);
     if (at) tags.push(t(`在 ${labels.byId(at)}`, `at ${labels.byId(at)}`));
@@ -63,6 +73,7 @@ export function itemSummarizer(
           : t("可选主角", "playable character"),
       );
     }
+    if (actsTag) tags.push(actsTag);
     return line(entry, tags.length > 0 ? ` [${tags.join(t("，", ", "))}]` : "");
   };
 
@@ -142,6 +153,34 @@ export function itemSummarizer(
     character,
     state,
     thing,
+    type: (entry) => {
+      const text = textOf(entry.item.text);
+      return `${t("多了一张表：", "New table: ")}${labels.of(entry)}${text ? ` — ${text}` : ""}`;
+    },
+    view: (entry) => {
+      const { item } = entry;
+      const list = textOf(item.list);
+      const btn = isRecord(item.button) ? textOf(item.button.text) : "";
+      const parts = [
+        list && t(`展示 ${labels.byId(list)}`, `shows ${labels.byId(list)}`),
+        btn && t(`按钮「${btn}」`, `button "${btn}"`),
+      ].filter(Boolean);
+      return line(
+        entry,
+        parts.length
+          ? t(`（${parts.join("，")}）`, ` (${parts.join(", ")})`)
+          : "",
+      );
+    },
+    runtime: (entry) => {
+      const { item } = entry;
+      const when =
+        item.at === "after"
+          ? t("每回合末运行", "runs after each turn")
+          : t("主持人可调用", "host tool");
+      const desc = textOf(item.description) || textOf(item.text);
+      return `${labels.of(entry)} [${when}${t("，由单独的 agent 运行", ", separate agent")}]${desc ? ` — ${desc}` : ""}`;
+    },
     rule: (entry) => textOf(entry.item.text),
   };
   return (entry) => {

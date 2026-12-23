@@ -21,6 +21,7 @@ import {
   type StateItem,
   type ThingItem,
   type TriggerItem,
+  type TypeItem,
   type ValueSpec,
 } from "../types.js";
 import {
@@ -317,21 +318,45 @@ const doActionsFormat = (forRule: boolean, hasOwnActs = false) =>
     '    - `{ "end": "<text>" }` (at most one per `do`)',
   ].join("\n");
 
+function formatOwnEventTables(tables: readonly TypeItem[]): string {
+  if (tables.length === 0) return "";
+  const lines = tables
+    .slice()
+    .sort((a, b) => cmpRef(a.ref, b.ref))
+    .map((t) => {
+      const ev = Object.entries(t.fields).find(([, f]) => f.means === "event");
+      const effs = Object.entries(t.fields)
+        .filter(([, f]) => f.means === "effect")
+        .map(([k]) => `\`${k}\``);
+      const evKind = ev?.[1].spec.kind === "list" ? "event list" : "event";
+      const effPart =
+        effs.length > 0 ? `; effect field(s): ${effs.join(", ")}` : "";
+      return `- \`${t.id}\` (${oneLine(t.name)}): event field \`${ev![0]}\` (${evKind})${effPart}`;
+    });
+  return `## Own tables with event fields (for \`each\` triggers)\n${lines.join("\n")}`;
+}
+
 export function buildTranslateSystemPrompt(
   info: PackageInfo,
   inventory: string,
   replaceableRules = "",
   hasOwnActs = false,
+  ownEventTables: readonly TypeItem[] = [],
 ): string {
   const langNote = info.language
     ? `Package language is "${info.language}". Write event, if, forbid, tell, end, counter state name, and missing explanations in the author's language.`
     : "Write event, if, forbid, tell, end, counter state name, and missing explanations in the same language as each rule sentence.";
   const hasReplaces = replaceableRules.trim().length > 0;
-  const fullInventory = hasReplaces
-    ? `${inventory}\n\n${replaceableRules}`
-    : inventory;
+  const ownTablesSection = formatOwnEventTables(ownEventTables);
+  const hasEach = ownTablesSection.length > 0;
+  const fullInventory = [inventory, replaceableRules, ownTablesSection]
+    .filter((s) => s.trim().length > 0)
+    .join("\n\n");
   const replacesFormatLine = hasReplaces
     ? '\n- **Replacing a world rule** (optional): `replaces: "<world>#<trigger-id>"` (only a ref listed under "## Replaceable world rules"). Omit `event`, `when`, `repeat`, and `chance` to inherit them from the original rule (you cannot relax `repeat: "once"`); write only what changes (e.g. `do`, `cases`, or `forbid`).'
+    : "";
+  const eachFormatLine = hasEach
+    ? '\n- **For every item of an own table (`each`)**: `{ "type": "trigger", "id": "...", "name": "...", "each": "<table-id>", "event": "<event-field>", "do": [...] }`. It has ONLY `type`, `id`, `name`, `each`, `event`, and `do` (no `when`, `repeat`, `chance`, `cases`, `forbid`, or `replaces`), and takes effect **once per item** when its event (or all steps) finishes. Extra `do` actions: `{ "apply": "<effect-field>" }` (runs that item\'s effect field) and `{ "notice": "<text>" }` (<= 300 chars shown to the player as-is; `{name}` is replaced by the item\'s name).'
     : "";
   const replacesExample = hasReplaces
     ? `\n8. Replacing a world rule (omit unchanged \`event\`/\`when\`/\`repeat\` to inherit them; include BOTH sides of an exchange in \`give\`):\n   \`{ "rule": 8, "items": [{ "type": "trigger", "id": "alt-exchange", "name": "Return lantern for coins", "replaces": "mist-harbor#exchange", "do": [{ "give": { "thing": "mist-harbor#lamp", "from": "player", "to": "mist-harbor#mara" } }, { "give": { "thing": "mist-harbor#coin", "from": "mist-harbor#mara", "to": "player", "count": 2 } }] }] }\``
@@ -340,11 +365,18 @@ export function buildTranslateSystemPrompt(
   const actsExample = hasOwnActs
     ? `\n${actsExampleNum}. Private tell to an \`[acts]\` character of this package:\n   \`{ "rule": ${actsExampleNum}, "items": [{ "type": "trigger", "id": "xiao-man-stays", "name": "Xiao Man thinks it over", "when": { "trust[mara]": { "min": 3 } }, "repeat": "once", "do": [{ "tell": "You decide to stay and keep Old Ge company.", "to": "xiao-man" }] }] }\``
     : "";
+  const eachExampleNum = actsExampleNum + (hasOwnActs ? 1 : 0);
+  const eachExample = hasEach
+    ? `\n${eachExampleNum}. Per-table rule (\`each\`, fires once per item):\n   \`{ "rule": ${eachExampleNum}, "items": [{ "type": "trigger", "id": "finish-item", "name": "Finish item", "each": "<table-id>", "event": "<event-field>", "do": [{ "notice": "Completed {name}" }, { "apply": "<effect-field>" }] }] }\``
+    : "";
   const replacesRule = hasReplaces
     ? '\n- **Replacing a world rule:** when a sentence changes or overrides a rule listed under "## Replaceable world rules", emit a trigger with `replaces: "<world>#<id>"` and omit unchanged `event`/`when`/`repeat`/`chance`. Never target a rule not listed there.'
     : "";
   const actsRule = hasOwnActs
     ? '\n- **Private character tell (`tell` + `to`):** when a sentence states what an `[acts]` character of this package learns, realizes, or decides privately, use `{ "tell": "<text in second person to that character>", "to": "<id>" }`. Only characters of this package marked `[acts]` may appear in `to`; for characters without `[acts]`, use plain `{ "tell": "<text>" }` for the host instead.'
+    : "";
+  const eachRule = hasEach
+    ? '\n- **Per-table rules (`each`):** when a sentence states what happens for every item of a table listed under "## Own tables with event fields" once its event/steps finish, emit an `each` trigger (`each`, `event`, `do` with `apply`/`notice`). An `each` trigger runs at most **once per item**: if the sentence requires each table item to take effect more than once, answer `missing` in the author\'s language explaining that per-table rules only run once per item.'
     : "";
 
   return `You translate plain-language author rules for package "${info.id}" (${info.kind}) into Covel trigger definitions.
@@ -374,7 +406,7 @@ ${WHEN_FORMAT}
   - \`do\`: non-empty list of actions:
 ${doActionsFormat(true, hasOwnActs)}
   - \`cases\` (requires \`event\`, 2-6 entries): \`[{ "if": "<short label>", "do": [...] }, ...]\`.
-  - \`forbid\` (requires \`when\`; NO \`event\`, \`repeat\`, \`chance\`, \`do\`, or \`cases\`): \`"<what must not happen>"\`.
+  - \`forbid\` (requires \`when\`; NO \`event\`, \`repeat\`, \`chance\`, \`do\`, or \`cases\`): \`"<what must not happen>"\`.${eachFormatLine}
 
 # Examples
 
@@ -391,7 +423,7 @@ ${doActionsFormat(true, hasOwnActs)}
 6. Counting N times (counter state with initial \`value: 0\` + increment trigger + threshold trigger):
    \`{ "rule": 6, "items": [{ "type": "state", "id": "lie-count", "name": "Times lied to Mara", "value": 0, "min": 0 }, { "type": "trigger", "id": "count-lie", "name": "Count lies to Mara", "event": "Player lies to Mara", "do": [{ "add": { "lie-count": 1 } }] }, { "type": "trigger", "id": "third-lie", "name": "Mara loses trust", "when": { "lie-count": { "min": 3 } }, "repeat": "once", "do": [{ "tell": "Mara sees through your lies and stops trusting you." }] }] }\`
 7. Missing item or unsupported rule:
-   \`{ "rule": 7, "missing": "There is no thing named \\"ferry ticket\\"." }\`${replacesExample}${actsExample}
+   \`{ "rule": 7, "missing": "There is no thing named \\"ferry ticket\\"." }\`${replacesExample}${actsExample}${eachExample}
 
 # Rules
 
@@ -406,7 +438,7 @@ ${doActionsFormat(true, hasOwnActs)}
 - **Secrets and \`reveal\`:** Do NOT write \`secret: true\` on triggers or counter states—a \`[secret]\` rule makes its triggers secret automatically when loaded. Giving a secret \`thing\` to \`player\` via \`give\` automatically makes that \`thing\` public, so do NOT add a redundant \`reveal\` for that \`thing\` (only use \`reveal\` for separate secret items such as a secret \`note\` explaining what it proves).
 - **\`[only triggers change it]\`:** such a state keeps its initial value until a trigger uses \`set\` or \`add\`. When a sentence tells how it comes about ("when the player reads the letter"), write that as an \`event\` and \`set\` the state in \`do\`. Wait for it in \`when\` only where another sentence or trigger sets it.
 - **Counting N times:** produce three items: a counter \`state\` starting at \`value: 0\` (\`min: 0\`) with a human-readable \`name\`, a trigger that adds \`1\` each time, and a trigger with \`when: { "<counter>": { "min": N } }\` that executes the outcome.
-- **"Cannot do X" / "not allowed to do X":** write \`when\` + \`forbid\`.${replacesRule}${actsRule}`;
+- **"Cannot do X" / "not allowed to do X":** write \`when\` + \`forbid\`.${replacesRule}${actsRule}${eachRule}`;
 }
 
 export function buildEffectSystemPrompt(
