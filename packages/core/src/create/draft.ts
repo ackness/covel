@@ -266,6 +266,7 @@ export class Draft {
   check(allowMaterial = false): DraftIssue[] {
     return checkDraft({
       record: this.toRecord(),
+      last: this.options.last,
       worldIsNamed: Boolean(this.world.name?.trim()),
       plugins: this.options.plugins,
       pluginTypes: this.options.pluginTypes,
@@ -452,6 +453,12 @@ export class Draft {
       }
       if (this.author.ids.has(read.id)) {
         const where = this.author.ids.get(read.id);
+        if (this.kept.has(read.id)) {
+          report.notes.push(
+            `Left out item "${read.id}": the author has written it in ${where}, and that is the one that counts.`,
+          );
+          return;
+        }
         report.errors.push(
           `item "${read.id}" collides with an author-owned item${where ? ` in ${where}` : ""}; author-owned items must not be rewritten and their IDs cannot be reused — choose a different id or omit it`,
         );

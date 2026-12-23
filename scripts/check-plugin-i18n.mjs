@@ -182,7 +182,7 @@ const FRAMEWORK_CHINESE_LINES = {
   "packages/core/src/create/extend.ts": 4,
   "packages/core/src/create/item-label.ts": 3,
   "packages/core/src/create/item-summary.ts": 21,
-  "packages/core/src/create/listing.ts": 56,
+  "packages/core/src/create/listing.ts": 58,
   "packages/core/src/create/next-steps.ts": 16,
   "packages/core/src/create/package-plan.ts": 1,
   "packages/core/src/create/readiness.ts": 27,

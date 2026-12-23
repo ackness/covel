@@ -3632,30 +3632,50 @@ describe("covel create while something else changes", () => {
     return { dir, input };
   };
 
-  it("confirms nothing for a world that was brought in line with the document by hand", async () => {
-    const { dir, input } = await makeRuled();
-    const byHand = (from: string, to: string) =>
-      writeFileSync(
-        path.join(dir, GENERATED_PACKAGE_FILE),
-        read(dir, GENERATED_PACKAGE_FILE).replace(from, to),
-      );
-    byHand("Old.", "Mine.");
-    makeWorld("Start at the new dock. At dawn gain 1 gold.", dir);
-    const clash = await runCreate({
-      dir,
-      model: scriptedModel([draft(input("New."))]),
-    });
-    expect(clash.stdout).toContain('"Mine."');
-    await runRules({ dir, confirm: "all" });
-    expect(read(dir, LOCK_FILE)).toContain("confirmed: true");
+  it.each([
+    ["", []],
+    [
+      ", also when the document has a new question by then",
+      [
+        draft({
+          questions: [{ ...ask("Who is the captain?"), blocking: true }],
+        }),
+        draft({}),
+      ],
+    ],
+  ])(
+    "confirms nothing for a world that was brought in line with the document by hand%s",
+    async (_, later) => {
+      const { dir, input } = await makeRuled();
+      const byHand = (from: string, to: string) =>
+        writeFileSync(
+          path.join(dir, GENERATED_PACKAGE_FILE),
+          read(dir, GENERATED_PACKAGE_FILE).replace(from, to),
+        );
+      byHand("Old.", "Mine.");
+      makeWorld("Start at the new dock. At dawn gain 1 gold.", dir);
+      const clash = await runCreate({
+        dir,
+        model: scriptedModel([draft(input("New."))]),
+      });
+      expect(clash.stdout).toContain('"Mine."');
+      await runRules({ dir, confirm: "all" });
+      expect(read(dir, LOCK_FILE)).toContain("confirmed: true");
 
-    byHand("Mine.", "New.");
-    byHand("Gold", "Poison");
-    const res = await runCreate({ dir, model: scriptedModel([]) });
-    expect(res.exitCode, res.stderr).toBe(0);
-    expect(read(dir, RECORD_FILE)).not.toContain("was:");
-    expect(read(dir, LOCK_FILE)).not.toContain("confirmed: true");
-  });
+      byHand("Mine.", "New.");
+      byHand("Gold", "Poison");
+      if (later.length > 0)
+        appendFileSync(
+          path.join(dir, IDEA_FILE),
+          "\n\nThe captain is Lin or Bo.",
+        );
+      const res = await runCreate({ dir, model: scriptedModel(later) });
+      expect(res.exitCode, res.stderr).toBe(0);
+      if (later.length === 0)
+        expect(read(dir, RECORD_FILE)).not.toContain("was:");
+      expect(read(dir, LOCK_FILE)).not.toContain("confirmed: true");
+    },
+  );
 
   it("does not call a world unfinished that was only cut off after it was written", async () => {
     const { dir, input } = await makeRuled();
@@ -4245,5 +4265,109 @@ describe("step 8: field-by-field hand-edit merge", () => {
       expect(next.exitCode, next.stderr).toBe(0);
       expect(item("deng")?.text).toBe("爱唠叨");
     }
+  });
+
+  it.each([
+    ["package.yaml", (entry: string) => entry],
+    ["more.yaml", (entry: string) => `items:\n${entry}`],
+  ])(
+    "does not send the model after a secret in %s that has the name of a public item",
+    async (name, wrap) => {
+      const { dir, item, inDocument } = await generated();
+      appendFileSync(
+        path.join(dir, name),
+        wrap("  - { type: character, id: double, name: 阿灯, secret: true }\n"),
+      );
+      const idle = await runCreate({ dir, model: scriptedModel([]) });
+      expect(idle.exitCode, idle.stderr).toBe(0);
+      inDocument("雾灯是铜的", "雾灯是银的");
+      const res = await runCreate({ dir, model: makeTownModel().model });
+      expect(res.exitCode, res.stderr).toBe(0);
+      expect(res.requests).toBe(1);
+      expect(item("lamp")?.text).toBe("一盏银灯。");
+    },
+  );
+
+  it("does not send the model after a place that the author turned into something else", async () => {
+    const { dir, item, byHand, inDocument } = await generated();
+    byHand((text) =>
+      text
+        .replace(/  - type: place\n    id: tower\n    name: 钟楼\n/, "")
+        .replace("at: tower", "at: pier")
+        .replace("tower: 1", "pier: 1"),
+    );
+    writeFileSync(
+      path.join(dir, "more.yaml"),
+      "items:\n  - { type: note, id: tower, name: 钟楼, text: 早就塌了。 }\n",
+    );
+    const idle = await runCreate({ dir, model: scriptedModel([]) });
+    expect(idle.exitCode, idle.stderr).toBe(0);
+    inDocument("话不多", "爱唠叨");
+    const res = await runCreate({ dir, model: makeTownModel().model });
+    expect(res.exitCode, res.stderr).toBe(0);
+    expect(res.requests).toBe(1);
+    expect(item("deng")?.text).toBe("爱唠叨");
+  });
+
+  it("lets the model refer to an entry that the author has yet to mend", async () => {
+    const { dir, item, byHand, inDocument } = await generated();
+    byHand((text) => `${text}  - { type: place, id: tavern, keys: 123 }\n`);
+    inDocument("话不多", "爱唠叨");
+    const { model } = makeTownModel();
+    const res = await runCreate({
+      dir,
+      model: async (req) => {
+        const reply = await model(req);
+        for (const { item } of reply.toolCalls[0]!.input.items)
+          if (item.id === "deng") Object.assign(item, { at: "tavern" });
+        return reply;
+      },
+    });
+    expect(res.requests).toBe(1);
+    expect(res.stderr).toContain("keys");
+    byHand((text) => text.replace("123", "[酒]"));
+    const next = await runCreate({ dir, model: scriptedModel([]) });
+    expect(next.exitCode, next.stderr).toBe(0);
+    expect(item("deng")).toMatchObject({ at: "tavern", text: "爱唠叨" });
+  });
+
+  it("has the model mark a rule secret even if the author wrote the same one as a secret", async () => {
+    const rule = "找到黑印就赢了。";
+    const seal = {
+      type: "thing",
+      id: "seal",
+      name: "黑印",
+      secret: true,
+      stock: { tower: 1 },
+    };
+    const rules = [{}, { secret: true }].map((mark) => [
+      seal,
+      { type: "rule", id: "win", text: rule, ...mark },
+    ]);
+    const dir = makeTempDir();
+    writeFileSync(path.join(dir, IDEA_FILE), IDEA_ZH);
+    const first = makeTownModel({ extraItems: () => [seal] });
+    expect((await runCreate({ dir, model: first.model })).exitCode).toBe(0);
+    appendFileSync(
+      path.join(dir, GENERATED_PACKAGE_FILE),
+      `  - { type: rule, text: ${rule}, secret: true }\n`,
+    );
+    appendFileSync(path.join(dir, IDEA_FILE), `\n${rule}\n`);
+    const { model, seen } = makeTownModel({
+      extraItems: () => rules.shift()!,
+    });
+    await runCreate({
+      dir,
+      model: async (req) =>
+        rules.length > 0 ? model(req) : { text: "", toolCalls: [] },
+    });
+    expect(seen[1]).toContain('mentions secret item "黑印"');
+    const record = parseCreateRecord(
+      readFileSync(path.join(dir, RECORD_FILE), "utf-8"),
+    );
+    expect(record.ok && record.record.items.at(-1)?.item).toMatchObject({
+      text: rule,
+      secret: true,
+    });
   });
 });

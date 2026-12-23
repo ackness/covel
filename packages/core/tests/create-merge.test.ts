@@ -361,6 +361,16 @@ describe("applyConflictChoice and crash-recovery idempotency", () => {
       (d: PackageData) => expect(findItem(d, "bell")?.text).toBe("B"),
     ],
     [
+      "both added, as different types",
+      withItem(BASE, { type: "note", id: "bell", text: "A" }),
+      withItem(BASE, { type: "place", id: "bell", text: "B" }),
+      { part: "bell" },
+      (d: PackageData) =>
+        expect(findItem(d, "bell")).toMatchObject({ type: "note", text: "A" }),
+      (d: PackageData) =>
+        expect(findItem(d, "bell")).toMatchObject({ type: "place", text: "B" }),
+    ],
+    [
       "both added, by hand without id and type",
       withItem(BASE, { name: "bell", text: "A" }),
       withItem(BASE, { type: "note", id: "bell", name: "bell", text: "B" }),
@@ -556,6 +566,21 @@ describe("withoutSettled post-write recovery, syncConflicts, handEdits, openConf
       expect(held.error).toMatch(/seal|无名密印/);
       expect(held.record).toEqual({ ...next, was: derivePackageData(last) });
     }
+
+    // One rule that gives it away already does not let another one through.
+    const rules = (...texts: string[]) => [
+      ...things({ stock: { pier: 1 } }, "晴"),
+      ...texts.map((text, i) => ({ type: "rule", id: `r${i}`, text })),
+    ];
+    const [touch, take] = ["摸到无名密印时钟响。", "拿走无名密印时门开。"];
+    const second = plan(
+      rules(touch).map((i) => (i.id === "seal" ? { ...i, secret: true } : i)),
+      record(rules(touch)),
+      record(rules(touch, take)),
+    );
+    expect(second.write).toBeUndefined();
+    expect(second.error).toContain(take);
+    expect(second.error).not.toContain(touch);
 
     // What the author shows on purpose does not hold up the rest.
     const shown = things({ stock: { player: 1 }, secret: true }, "晴");

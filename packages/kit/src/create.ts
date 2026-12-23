@@ -119,6 +119,8 @@ class CreateRun {
   private readonly pluginFiles: readonly PackageFiles[];
   private readonly plugins: readonly LoadedPackage[];
   private readonly hadPackage: boolean;
+  /** The record still says that the package is behind, but it is not. */
+  private readonly caughtUp: boolean;
   private packageChanged = false;
   private record: CreateRecord | undefined;
 
@@ -137,6 +139,7 @@ class CreateRun {
         folder.readIdea(),
         diskOf(state, options.overwrite),
       );
+    this.caughtUp = record?.was !== undefined && !this.record?.was;
     this.hadPackage = state.files.has(GENERATED_PACKAGE_FILE);
     this.pluginFiles = this.readPlugins();
     this.plugins = this.pluginFiles.map((plugin) => loadPackage(plugin));
@@ -164,6 +167,8 @@ class CreateRun {
     // Before anything is asked of a model.
     if (choices || wantsModel(options)) {
       this.folder.checkWritable(this.record, options.overwrite === true);
+      // It may have been brought in line by hand, so what was confirmed before is void.
+      if (this.caughtUp) this.folder.unconfirm(this.record!.world.id);
     }
     const chosen = choices && this.apply(choices);
     if (!wantsModel(options)) {

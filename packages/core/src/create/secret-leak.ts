@@ -262,7 +262,7 @@ export function secretLeakProblems(
     ];
     return {
       level: "notice",
-      message: `public ${field} ${describeLeak(leak)}`,
+      message: `public ${inRule ? `rule "${leak.sentence}"` : field} ${describeLeak(leak)}`,
       hint: joinOr(ways),
       ...(pkgId !== undefined ? { package: pkgId } : {}),
       ...(leak.file !== undefined ? { file: leak.file } : {}),
