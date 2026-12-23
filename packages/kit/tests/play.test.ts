@@ -11,11 +11,17 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { StaleGameError, type LogEntry, type Model } from "@covel/core";
+import {
+  StaleGameError,
+  type LogEntry,
+  type Model,
+  type ModelRequest,
+} from "@covel/core";
 import {
   scriptedDecisionModel,
   scriptedModel,
   silentJudge,
+  type ScriptedStepResult,
 } from "@covel/core/testing";
 import { runCli } from "../src/cli.js";
 import { lockFile } from "../src/lock.js";
@@ -3469,7 +3475,12 @@ items:
       say: ["问重量", "/quit"],
       models: {
         host: scriptedModel([
-          { toolCalls: [{ name: "weigh", input: {} }] },
+          {
+            toolCalls: [
+              { name: "settle", input: {} },
+              { name: "weigh", input: {} },
+            ],
+          },
           "风灯不重。",
         ]),
         keeper: scriptedModel([rec("称重")]),
@@ -3631,6 +3642,90 @@ items:
     expect(out).toContain("  阿宁: （压低声音）上船吧。");
     expect(out).not.toContain("PLAY-ACTS-SECRET");
     expect(out).not.toContain("PLAY-TOLD-SECRET");
+  });
+
+  it("shows replies and story while they are written, each once, and closes the line of a story that breaks off", async () => {
+    const dir = path.join(makeTempDir(), "ferry");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      path.join(dir, "package.yaml"),
+      `kind: world
+id: ferry
+name: 夜渡
+language: zh-CN
+start: pier
+items:
+  - { type: place, id: pier, name: 渡口 }
+  - { type: character, id: ning, name: 阿宁, at: pier, acts: 沉稳。 }
+`,
+    );
+    const rec = { toolCalls: [{ name: "record", input: { summary: "记" } }] };
+    /** Writes the text in two halves before it replies. */
+    const writing =
+      (text: string, reply: ScriptedStepResult) => (req: ModelRequest) => {
+        req.onText?.(text.slice(0, 2));
+        req.onText?.(text);
+        return reply;
+      };
+    const host = scriptedModel([
+      writing("渡口起雾。", "渡口起雾。"),
+      {
+        toolCalls: [
+          { name: "settle", input: { speech: [{ words: 1, to: "ning" }] } },
+        ],
+      },
+      writing("我看看。", {
+        text: "我看看。",
+        toolCalls: [{ name: "look", input: { ref: "pier" } }],
+      }),
+      writing("船动了。\n<cho", "船动了。\n<choices>\n回头\n</choices>"),
+      (req) => {
+        req.onText?.("夜深");
+        throw new Error("model is down");
+      },
+    ]);
+    let screen = "";
+    const res = await runPlay({
+      dir,
+      models: {
+        host: async (req) =>
+          req.tools.length === 0
+            ? { text: "上船吧。", toolCalls: [] }
+            : host(req),
+        keeper: scriptedModel([rec, rec]),
+        judge: silentJudge,
+      },
+      io: {
+        ...makeBufferIO(["我问「走不走？」", "等着", "/quit"], true).io,
+        write: (text) => {
+          screen += `${text}\n`;
+        },
+        error: (text) => {
+          screen += `! ${text}\n`;
+        },
+        stream: (text) => {
+          screen += text;
+        },
+      },
+    });
+    expect(res.exitCode).toBe(0);
+    host.assertDone();
+    expect(screen.slice(screen.indexOf("渡口起雾"))).toBe(
+      [
+        "渡口起雾。",
+        "阿宁：上船吧。",
+        "",
+        // Not a story after all: a tool call came with it.
+        "我看看。",
+        "",
+        "船动了。",
+        "",
+        "1. 回头",
+        "夜深",
+        "! Turn failed (not saved; you can repeat it): model is down",
+        "",
+      ].join("\n"),
+    );
   });
 
   it("prompts consent for library/rival and displays Cen Zhou's reply in covel play with --agree", async () => {

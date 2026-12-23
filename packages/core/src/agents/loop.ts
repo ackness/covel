@@ -4,6 +4,7 @@ import type {
   Json,
   Model,
   ModelMessage,
+  ModelRequest,
   ModelTool,
   ModelToolCall,
   Problem,
@@ -15,9 +16,9 @@ export interface AgentLoopOptions {
   readonly model: Model;
   readonly initialMessages: readonly ModelMessage[];
   readonly getTools: (step: number) => readonly ModelTool[];
-  readonly getToolChoice?: (
-    step: number,
-  ) => "auto" | "none" | { readonly tool: string };
+  readonly getToolChoice?: (step: number) => ModelRequest["toolChoice"];
+  /** Receives a reply that may be the final text while it is being written. */
+  readonly onText?: ModelRequest["onText"];
   readonly maxSteps: number;
   readonly budget: CallBudget;
   readonly signal: AbortSignal;
@@ -30,6 +31,8 @@ export interface AgentLoopOptions {
   readonly shouldStop?: () => boolean;
   /** Stops immediately after a tool call finishes without running remaining calls in the same reply. */
   readonly stopAfterCall?: () => boolean;
+  /** Calls that run after the others of the same reply, wherever the model put them. */
+  readonly runLast?: (call: ModelToolCall) => boolean;
   /** Whether the same call twice in one reply runs only once (default: always). */
   readonly dedupeCalls?: false | ((call: ModelToolCall) => boolean);
   /** Called when a forced tool choice was skipped; returning text appends a user reminder and continues. */
@@ -39,7 +42,7 @@ export interface AgentLoopOptions {
   ) => string | undefined;
   /** When true, the final step uses `getToolChoice(step)` instead of forcing `"none"`. */
   readonly allowLastStepTool?: boolean;
-  /** Called when a reply under `"auto"` has no tool calls; returning text appends a reminder and continues. */
+  /** Called when a reply has no tool calls and none was forced by name; returning text appends a reminder and continues. */
   readonly onNoToolCalls?: (step: number) => string | undefined;
 }
 
@@ -64,6 +67,9 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
       tools,
       toolChoice,
       signal: opts.signal,
+      ...(opts.onText && (toolChoice === "auto" || toolChoice === "none")
+        ? { onText: opts.onText }
+        : {}),
     });
     if (opts.signal.aborted) throw abortError(opts.signal.reason);
 
@@ -99,7 +105,11 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
 
     const answered: { readonly call: ModelToolCall; readonly text: string }[] =
       [];
-    for (const call of reply.toolCalls) {
+    const last = reply.toolCalls.filter((c) => opts.runLast?.(c));
+    for (const call of [
+      ...reply.toolCalls.filter((c) => !last.includes(c)),
+      ...last,
+    ]) {
       // Some models stutter.
       const once =
         opts.dedupeCalls !== false && (opts.dedupeCalls?.(call) ?? true);
@@ -119,9 +129,14 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
             opts,
           );
       answered.push({ call, text });
-      messages.push({ role: "tool", callId: call.id, text });
       if (opts.stopAfterCall?.()) return { text: "", messages };
     }
+    for (const call of reply.toolCalls)
+      messages.push({
+        role: "tool",
+        callId: call.id,
+        text: answered.find((a) => a.call === call)!.text,
+      });
     if (
       typeof toolChoice === "object" &&
       !reply.toolCalls.some((c) => c.name === toolChoice.tool)

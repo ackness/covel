@@ -46,7 +46,7 @@ export function hostRules(
         ]
       : []),
     "   - create: someone or something new that should last, or a new thing worth tracking, such as a guard's suspicion from 0 to 6.",
-    "   - plan: your private notes. What people want, what is coming, which hints you have planted.",
+    "   - plan: ask to bring your private notes up to date: what people want, what is coming, which hints you have planted. You write them after the story.",
   ];
 
   const extraRules = [
@@ -74,7 +74,9 @@ export function hostRules(
 1. Work out what the players are trying to do and what is uncertain about it.
 2. Settle the facts, using tools:
 ${toolLines.join("\n")}
-3. Write the story. The turn ends there; you cannot call tools afterwards.
+3. Write the story. The turn ends there; you cannot call tools afterwards. The players read what you write while you write it, so put no other text beside tool calls.
+
+The players are waiting while you do this, and every reply of yours costs them seconds. Put all calls you can already make into one reply${settleLine ? ", such as settle together with look, move, speak and plan" : ""}. Look up only what is not in the material you were given. Write the story as soon as the facts are settled.
 
 Take the initiative. The world moves without the players: people pursue their own aims, clocks run, earlier choices come back. Most turns need only a few tool calls, a quiet turn may need none.
 
@@ -200,6 +202,10 @@ export function characterRules(language: string): string {
 - Output ONLY what this character says aloud face-to-face and brief visible mannerisms, expression, or tone (for example, a pause, a glance, or a gesture). Do not reveal hidden inner thoughts, do not add headings, system notes, or <choices>, and keep your reply concise.`;
 }
 
+/** Asked for once the story is told, so that nobody waits for it. */
+export const WRITE_PLAN_REQUEST =
+  'The story is told and the turn is over. Now call plan with your new private notes; they replace the ones under "# Your plan". Keep what still matters of those, at most 200 words. Leave out what the records and the stories already say.';
+
 export const TOOL_TEXT = {
   look: "Read or search everything the packages, the records and earlier turns contain. Give ref to read one item in full, or query to search.",
   change:
@@ -208,7 +214,9 @@ export const TOOL_TEXT = {
   move: 'Record that the player or a character moved to a known place, or to "none" when leaving all known places.',
   create:
     'Add something new that lasts: a character, a place, a thing, a note, or a state to track. For a thing, pass "at" (who holds it or which place it is in) and optional "count" (default 1).',
-  plan: "Replace your private notes. Include everything you still want to remember; the earlier notes are gone afterwards.",
+  plan: "Ask to bring your private notes up to date. Call it together with other tools; you are asked for the text once the story is told.",
+  writePlan:
+    "Replace your private notes. Include everything you still want to remember; the earlier notes are gone afterwards.",
   settle:
     "Confirm any held events from earlier turns and report events that the players' actions just caused. Call this before writing the story.",
   speak:

@@ -18,6 +18,7 @@ import {
   type PackageFiles,
   type PlayerAction,
   type TriggerItem,
+  type TurnProgress,
 } from "../src/index.js";
 import { extractQuotes } from "../src/agents/acts.js";
 import { formatRuleLock, loadMinePackage } from "../src/items/index.js";
@@ -71,6 +72,7 @@ async function openActsHarness(opts: {
   judge?: Model;
   limits?: Parameters<typeof openGame>[0]["limits"];
   random?: () => number;
+  onProgress?: (progress: TurnProgress) => void;
 }) {
   const store = opts.store ?? memoryStore();
   const hostReqs: ModelRequest[] = [];
@@ -142,7 +144,7 @@ async function openActsHarness(opts: {
         : Array.isArray(actions)
           ? actions
           : [actions];
-    const turn = await game.play(list);
+    const turn = await game.play(list, { onProgress: opts.onProgress });
     const settled = await turn.settled;
     hostQueue.length = 0;
     return { turn, settled };
@@ -1414,7 +1416,7 @@ items:
     });
     expect(hBadSettle.hostReqs).toHaveLength(2);
     expect(hBadSettle.hostReqs.map((r) => r.toolChoice)).toEqual([
-      { tool: "settle" },
+      "required",
       "auto",
     ]);
   });
@@ -1531,7 +1533,7 @@ items:
       ),
     );
     expect(h1.hostReqs.map((r) => r.toolChoice)).toEqual([
-      { tool: "settle" },
+      "required",
       { tool: "settle" },
       "auto",
     ]);
@@ -1554,7 +1556,7 @@ items:
       { toolCalls: [{ name: "settle", input: { events: 5 } }] },
     );
     expect(h2.hostReqs.map((r) => r.toolChoice)).toEqual([
-      { tool: "settle" },
+      "required",
       { tool: "settle" },
       "auto",
     ]);
@@ -1571,7 +1573,7 @@ items:
       settleCall([{ words: 1, to: "w#ning" }], [{ event: "w#ring" }]),
     );
     expect(h3.hostReqs.map((r) => r.toolChoice)).toEqual([
-      { tool: "settle" },
+      "required",
       { tool: "settle" },
       "auto",
       "auto",
@@ -1579,6 +1581,75 @@ items:
     expect(h3.game.view().values["w#bell"]).toBe(1);
     expect(h3.mindReqs).toHaveLength(1);
     expect(dumpReq(h3.mindReqs[0]!)).toContain("你听见港钟响了。");
+  });
+
+  it("lets one reply settle, look and overhear, whatever the order, and shows replies and story before the turn is over", async () => {
+    const progress: TurnProgress[] = [];
+    const h = await openActsHarness({
+      world: pkg(`
+kind: world
+id: w
+language: zh-CN
+start: pier
+items:
+  - { type: place, id: pier, name: 渡口 }
+  - { type: state, id: bell, value: 0 }
+  - { type: character, id: ning, name: 阿宁, at: pier, acts: 沉稳。 }
+  - { type: character, id: bo, name: 阿伯, at: pier, acts: 耳背。 }
+  - { type: trigger, id: ring, event: 敲钟, do: [{ add: { bell: 1 } }] }
+`),
+      mindHandler: async () => ({ text: "走吧。", toolCalls: [] }),
+      onProgress: (p) => progress.push(p),
+    });
+    await h.start();
+    await h.play(
+      "我对阿宁说「走吗」",
+      {
+        toolCalls: [
+          { name: "hear", input: { character: "w#bo", words: [1] } },
+          { name: "change", input: { state: "bell", set: 9, why: "早了" } },
+          {
+            name: "settle",
+            input: {
+              events: [{ event: "w#ring" }],
+              speech: [{ words: 1, to: "w#ning" }],
+            },
+          },
+          { name: "look", input: { ref: "w#pier" } },
+          { name: "change", input: { state: "bell", set: 9, why: "同时" } },
+        ],
+      },
+      (req) => {
+        for (const soFar of [
+          "船",
+          "船离了岸。\n<cho",
+          "船离了岸。\n<choices>\n回",
+        ])
+          req.onText?.(soFar);
+        return "船离了岸。\n<choices>\n回头\n</choices>";
+      },
+    );
+
+    expect(h.hostReqs.map((r) => [r.toolChoice, Boolean(r.onText)])).toEqual([
+      ["required", false],
+      ["auto", true],
+    ]);
+    const answers = h.hostReqs[1]!.messages.filter((m) => m.role === "tool");
+    expect(answers.map((m) => m.callId)).toEqual(
+      [1, 2, 3, 4, 5].map((n) => `call-1-${n}`),
+    );
+    expect(answers[0]!.text).toContain("overheard line 1");
+    expect(answers[1]!.text).toContain("call settle first");
+    expect(answers[2]!.text).toContain("Settled w#ring");
+    expect(answers[3]!.text).toContain("渡口");
+    expect(answers[4]!.text).toContain("settle has just changed the game");
+    expect(h.game.view().values["w#bell"]).toBe(1);
+    expect(progress).toEqual([
+      { type: "said", character: "w#ning", name: "阿宁", text: "走吧。" },
+      { type: "story", text: "船" },
+      { type: "story", text: "船离了岸。" },
+      { type: "story", text: "船离了岸。" },
+    ]);
   });
 
   it("Acceptance 9: player-controlled characters (including 2nd player on first multiplayer turn) and secret characters cannot be reached and never leak", async () => {

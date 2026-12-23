@@ -5,6 +5,7 @@ import { normalizeSentence } from "../items/index.js";
 import { createSearch } from "../search.js";
 import {
   openingStock,
+  placeOf,
   type Draft,
   type GameState,
   type HeldTrigger,
@@ -56,8 +57,9 @@ import {
 } from "./wrap.js";
 
 const RECENT_TURNS = 8;
-const PLAYER_RELEVANT = 4;
-const MAX_RELEVANT = 6;
+/** Looking something up costs the host another round, so whatever it may need is given up front. */
+const PLAYER_RELEVANT = 10;
+const MAX_RELEVANT = 16;
 const SYSTEM_BUDGET = 32_000;
 
 const typeOf = (i: Item) => (i.type === "other" ? i.typeName : i.type);
@@ -326,27 +328,37 @@ export function buildHostMessages(opts: {
   const chars = all.filter((i): i is CharacterItem => i.type === "character");
 
   const selected: Item[] = opening ? [opening.startItem] : [];
-  const picked = new Set(selected.map((i) => i.ref));
   const search = createSearch(all.filter(isSearchable).map(itemSearchDoc));
-  const pull = (query: string, cap: number) => {
-    const q = query.trim();
-    if (!q || selected.length >= cap) return;
-    for (const hit of search(q, cap)) {
-      if (selected.length >= cap) break;
-      const item = draft.library.items.get(hit.ref);
-      if (item && !picked.has(item.ref)) {
-        selected.push(item);
-        picked.add(item.ref);
-      }
+  const add = (refs: readonly string[], cap: number) => {
+    for (const ref of refs) {
+      if (selected.length >= cap) return;
+      const item = draft.library.items.get(ref);
+      if (item && !selected.includes(item)) selected.push(item);
     }
   };
+  const pull = (query: string, cap: number) =>
+    add(
+      search(query, cap).map((hit) => hit.ref),
+      cap,
+    );
+  const here = placeOf(PLAYER, draft.library, draft.state);
+  const onStage = here
+    ? [
+        here,
+        ...chars
+          .filter((c) => placeOf(c.ref, draft.library, draft.state) === here)
+          .map((c) => c.ref),
+      ]
+    : [];
   if (opening) {
+    add(onStage, MAX_RELEVANT);
     pull(`${opening.startItem.text} ${opening.playerLine ?? ""}`, MAX_RELEVANT);
   } else {
     pull(
       actions.map((a) => formatActionForContext(a, draft.library)).join(" "),
       PLAYER_RELEVANT,
     );
+    add(onStage, MAX_RELEVANT);
     pull(state.stories.at(-1)?.text ?? "", MAX_RELEVANT);
   }
 

@@ -440,6 +440,10 @@ describe("translateRules, mergeRuleLock, confirmRules and live play", () => {
       {
         toolCalls: [
           { name: "settle", input: { events: [{ event: "exchange" }] } },
+        ],
+      },
+      {
+        toolCalls: [
           {
             name: "change",
             input: {
@@ -488,7 +492,7 @@ describe("translateRules, mergeRuleLock, confirmRules and live play", () => {
       "keyx1",
     ]);
 
-    const turn2ToolReply = host.requests[3]!.messages.filter(
+    const turn2ToolReply = host.requests[4]!.messages.filter(
       (m) => m.role === "tool",
     )
       .map((m) => m.text)
@@ -498,7 +502,7 @@ describe("translateRules, mergeRuleLock, confirmRules and live play", () => {
     await (
       await game.play([{ text: "看看码头" }])
     ).settled;
-    const turn3User = host.requests[4]!.messages.at(-1)!.text;
+    const turn3User = host.requests[5]!.messages.at(-1)!.text;
     expect(turn3User).not.toContain("玩家把航标灯还给玛拉");
     host.assertDone();
     keeper.assertDone();

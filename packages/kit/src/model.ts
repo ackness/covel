@@ -26,8 +26,10 @@ import {
   type GatewayOptions,
   type ModelSlotConfig,
   type ResolvedSlotConfig,
+  type StreamEvent,
   type TextGenerationResult,
   type TextMessage,
+  type ToolCallPart,
   type ToolDefinition,
   type UsageSummary,
 } from "@covel/ai-provider";
@@ -68,6 +70,11 @@ export interface TextGateway {
     input: TextGatewayInput,
     options?: GatewayOptions,
   ): Promise<TextGenerationResult>;
+  /** Used when somebody is waiting to read the text. */
+  streamText?(
+    input: TextGatewayInput,
+    options?: GatewayOptions,
+  ): AsyncIterable<StreamEvent>;
   resolveSlot?(presetId?: string, options?: GatewayOptions): SlotMeta | null;
 }
 
@@ -401,7 +408,10 @@ export function modelFromGateway(
           forcedToolRefused,
         );
       },
-      run: (callOptions) => gateway.generateText(request, callOptions),
+      run: (callOptions) =>
+        req.onText && gateway.streamText
+          ? readStream(gateway.streamText(request, callOptions), req.onText)
+          : gateway.generateText(request, callOptions),
       onError: (err, statusCode) => {
         if (
           request.defaults?.toolChoice &&
@@ -417,6 +427,29 @@ export function modelFromGateway(
     });
     return mapReply(res);
   };
+}
+
+/** Collects a streamed reply, handing on its text as it grows. */
+async function readStream(
+  events: AsyncIterable<StreamEvent>,
+  onText: (soFar: string) => void,
+): Promise<TextGenerationResult> {
+  let text = "";
+  let toolCalls: ToolCallPart[] = [];
+  for await (const event of events) {
+    if (event.type === "text-delta" && event.textDelta) {
+      text += event.textDelta;
+      onText(text);
+    } else if (event.type === "tool-call") {
+      toolCalls.push(event);
+    } else if (event.type === "stream-reset") {
+      text = "";
+      toolCalls = [];
+    } else if (event.type === "done") {
+      return { ...event, text, toolCalls };
+    }
+  }
+  throw new ModelError("The model stopped before its reply was complete.");
 }
 
 /** Wraps an ai-provider EvaluationGateway as a @covel/core DecisionModel using `onRefusal: "omit"`. */
@@ -520,15 +553,18 @@ function buildGatewayInput(
   };
   if (req.toolChoice === "auto" || forcedToolRefused) return base;
 
-  const toolName = req.toolChoice.tool;
+  const toolChoice =
+    req.toolChoice === "required"
+      ? req.toolChoice
+      : { name: req.toolChoice.tool };
   const canForce =
-    req.tools.some((t) => t.name === toolName) &&
+    (toolChoice === "required"
+      ? req.tools.length > 0
+      : req.tools.some((t) => t.name === toolChoice.name)) &&
     slotInfo?.metadata?.supportsForcedToolChoice !== false &&
     (slotInfo?.capability?.features === undefined ||
       slotInfo.capability.features.includes("function_calling"));
-  return canForce
-    ? { ...base, defaults: { toolChoice: { name: toolName } } }
-    : base;
+  return canForce ? { ...base, defaults: { toolChoice } } : base;
 }
 
 const mapTools = (tools: readonly ModelTool[]): ToolDefinition[] =>

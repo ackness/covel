@@ -437,6 +437,7 @@ describe("library/ packages", () => {
       "冷雾漫过码头。",
       {
         toolCalls: [
+          { name: "settle", input: {} },
           { name: "check", input: { action: "翻墙" } },
           { name: "check", input: { action: "稳住脚步" } },
           // Host must be refused when trying to edit covel/dice#rolls (by: owner).
@@ -451,7 +452,12 @@ describe("library/ packages", () => {
         ],
       },
       "你翻过湿墙又稳住脚步。",
-      call("check", { action: "撬锁" }),
+      {
+        toolCalls: [
+          { name: "settle", input: {} },
+          { name: "check", input: { action: "撬锁" } },
+        ],
+      },
       "锁舌咔哒一声弹开。",
     ]);
     const keeper = scriptedModel([rec(), rec(), rec()]);

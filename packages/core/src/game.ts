@@ -101,6 +101,7 @@ import {
   type PackageCode,
   type PlayerAction,
   type Problem,
+  type TurnProgress,
   type TypeItem,
 } from "./types.js";
 
@@ -167,6 +168,12 @@ export interface TurnResult {
   }>;
 }
 
+export interface PlayTurnOptions {
+  readonly signal?: AbortSignal;
+  /** Called with what players may read already, before the turn is over. */
+  readonly onProgress?: (progress: TurnProgress) => void;
+}
+
 export interface Game {
   /** Active library as it stands now (updates after agree, add, remove, or undo). */
   readonly library: Library;
@@ -193,11 +200,14 @@ export interface Game {
   /** Current values, characters, stories and choices; without secrets. */
   view(): GameView;
   /** The opening, when the log is empty. Uses library.start. */
-  start(player?: OpeningPlayer): Promise<TurnResult>;
+  start(
+    player?: OpeningPlayer,
+    options?: Pick<PlayTurnOptions, "onProgress">,
+  ): Promise<TurnResult>;
   /** Waits for the previous turn's records first, and retries them if they failed. */
   play(
     actions: readonly PlayerAction[],
-    options?: { signal?: AbortSignal },
+    options?: PlayTurnOptions,
   ): Promise<TurnResult>;
   /** Back to the end of an earlier turn. Waits for a running settle, then truncates. */
   undo(toTurn: number): Promise<void>;
@@ -490,10 +500,19 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     hostProblems: readonly Problem[];
     /** On the last try, go on without the judge or keeper when they fail. */
     lastTry: boolean;
+    /** The host's new private notes, written meanwhile. */
+    plan?: Promise<string | undefined>;
   }): Promise<{ readonly ok: boolean; readonly problems: readonly Problem[] }> {
     const { turn, lastTry } = ctx;
     const settleDraft = new Draft(libraryFor(turn), state, turn);
     settleDraft.problems.push(...ctx.hostProblems);
+    const plan = ctx.plan?.catch((err: unknown) => {
+      settleDraft.problems.push({
+        level: "notice",
+        message: `The host's notes stay as they were: ${errorMessage(err)}`,
+      });
+      return undefined;
+    });
     const budget = createCallBudget(limits.settleCalls);
     let judgeOk = true;
     let keeperOk = true;
@@ -634,6 +653,9 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         }
       }
 
+      const text = await plan;
+      if (text) settleDraft.push({ type: "plan", text });
+
       if (settleDraft.events.length > 0) {
         const nextEntries = toEntries(state.seq, turn, settleDraft.events);
         revision = await store.append(id, revision, nextEntries);
@@ -719,8 +741,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
 
   async function runTurn(
     rawActions: readonly PlayerAction[],
-    turnOpts: {
-      signal?: AbortSignal;
+    turnOpts: PlayTurnOptions & {
       opening?: { player?: OpeningPlayer };
     } = {},
   ): Promise<TurnResult> {
@@ -786,6 +807,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         opening: prepared
           ? { startItem: prepared.startItem, playerLine: prepared.playerLine }
           : undefined,
+        onProgress: turnOpts.onProgress,
       }),
     );
 
@@ -808,6 +830,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       turn,
       hostProblems: hostDraft.problems,
       lastTry: false,
+      plan: hostRes.writePlan?.(AbortSignal.timeout(limits.settleMs)),
     }).then(({ ok, problems }) => ({
       ok,
       problems: [...earlierProblems, ...problems],
@@ -1013,17 +1036,20 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         : storyLib;
       return buildView(viewLib, state, storyLib);
     },
-    start: (player) =>
+    start: (player, startOpts) =>
       enqueue(async () => {
         if (state.stories.length > 0)
           throw new Error("Game has already started");
-        return runTurn([], { opening: { player } });
+        return runTurn([], {
+          opening: { player },
+          onProgress: startOpts?.onProgress,
+        });
       }),
     play: (actions, playOpts) =>
       enqueue(async () => {
         if (playOpts?.signal?.aborted) throw abortError(playOpts.signal.reason);
         await ensureSettled();
-        return runTurn(actions, { signal: playOpts?.signal });
+        return runTurn(actions, playOpts);
       }),
     undo: (toTurn) =>
       enqueue(async () => {

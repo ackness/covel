@@ -145,9 +145,16 @@ export const HOST_TOOLS: readonly ModelTool[] = [
   {
     name: "plan",
     description: TOOL_TEXT.plan,
-    input: objSchema({ text: STR }, ["text"], true),
+    input: objSchema({}, undefined, true),
   },
 ];
+
+/** What `plan` becomes once the story is told and nobody waits for the notes. */
+export const WRITE_PLAN_TOOL: ModelTool = {
+  name: "plan",
+  description: TOOL_TEXT.writePlan,
+  input: objSchema({ text: STR }, ["text"], true),
+};
 
 export function buildGiveTool(hasEvents = false): ModelTool {
   const props: Record<string, Json> = {

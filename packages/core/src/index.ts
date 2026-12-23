@@ -135,6 +135,7 @@ export {
   type PendingAddition,
   type PendingConsent,
   type PendingPackage,
+  type PlayTurnOptions,
   type PressRefusal,
   type PressResult,
   type ProposeAdditionResult,

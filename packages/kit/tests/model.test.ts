@@ -3,7 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import timers from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GatewayOptions, TextGenerationResult } from "@covel/ai-provider";
+import {
+  AiProviderError,
+  type GatewayOptions,
+  type StreamEvent,
+  type TextGenerationResult,
+} from "@covel/ai-provider";
 import type { ModelRequest } from "@covel/core";
 import {
   decisionModelFromGateway,
@@ -237,6 +242,13 @@ describe("modelFromGateway", () => {
     await model(baseRequest({ toolChoice: "none" }));
     expect(inputs[3]!.tools).toBeUndefined();
 
+    const any = modelFromGateway(gateway, "story", { env: {} });
+    await any(baseRequest({ toolChoice: "required" }));
+    expect(inputs.splice(4).map((i) => i.defaults)).toEqual([
+      { toolChoice: "required" },
+      undefined,
+    ]);
+
     const anthropicGateway: TextGateway = {
       resolveSlot() {
         return { protocol: "anthropic-messages-v1", metadata: {} };
@@ -264,6 +276,66 @@ describe("modelFromGateway", () => {
     expect(inputs[4]!.providerRequestMetadata).toEqual({
       tool_choice: { type: "none" },
     });
+  });
+
+  it("streams only for somebody who reads along, and starts the text over when the reply breaks off", async () => {
+    const usage = { inputTokens: 5, outputTokens: 7 };
+    const streams: StreamEvent[][] = [
+      [{ type: "text-delta", textDelta: "Fog " }],
+      [
+        { type: "text-delta", textDelta: "Half" },
+        { type: "tool-call", id: "c0", name: "look", arguments: "{}" },
+        { type: "stream-reset" },
+        { type: "text-delta", textDelta: "The " },
+        { type: "reasoning-delta", reasoningDelta: "hidden" },
+        { type: "text-delta", textDelta: "bell." },
+        { type: "tool-call", id: "c1", name: "look", arguments: '{"ref":"a"}' },
+        { type: "done", finishReason: "stop", usage, reasoningContent: "r" },
+      ],
+    ];
+    let generated = 0;
+    let requestHooks = 0;
+    const gateway: TextGateway = {
+      async generateText() {
+        generated++;
+        return baseResult();
+      },
+      async *streamText(_input, options) {
+        options?.requestBudget?.onAttempt?.();
+        const events = streams.shift()!;
+        yield* events;
+        if (streams.length > 0)
+          throw new AiProviderError({
+            code: "PROVIDER_ERROR",
+            message: "connection lost",
+            provider: "mock",
+            retriable: true,
+          });
+      },
+    };
+    const model = modelFromGateway(gateway, "story", {
+      env: {},
+      onRequest: () => {
+        requestHooks++;
+      },
+    });
+    const seen: string[] = [];
+    const reply = await model(
+      baseRequest({ onText: (soFar) => seen.push(soFar) }),
+    );
+    expect(seen).toEqual(["Fog ", "Half", "The ", "The bell."]);
+    expect(reply).toMatchObject({
+      text: "The bell.",
+      toolCalls: [{ id: "c1", name: "look", input: { ref: "a" } }],
+      continuation: { reasoningContent: "r" },
+      usage: { input: 5, output: 7 },
+    });
+    expect(requestHooks).toBe(2);
+    expect(waits).toEqual([1_000]);
+    expect(generated).toBe(0);
+
+    await model(baseRequest());
+    expect(generated).toBe(1);
   });
 
   it("checks aborted signal before calling onRequest and scrubs API keys from errors", async () => {
@@ -491,6 +563,60 @@ features = ["function_calling"]
     );
     expect(caughtRespCap).toBe(respCapErr);
     expect(capRespUrls).toHaveLength(1);
+  });
+
+  it("sends one streaming request for a reader and one plain request that forces any tool", async () => {
+    const tomlPath = writeConfig(`
+[covel.primary]
+provider = "mockp"
+model = "chat-a"
+baseUrl = "https://primary.example/v1"
+protocol = "openai-chat-v1"
+features = ["function_calling"]
+`);
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      bodies.push(body);
+      const message = { role: "assistant", content: "Fog." };
+      const usage = { prompt_tokens: 3, completion_tokens: 2 };
+      if (!body.stream)
+        return jsonResponse({
+          choices: [{ index: 0, message, finish_reason: "stop" }],
+          usage,
+        });
+      const chunks = [
+        { choices: [{ index: 0, delta: { content: "Fo" } }] },
+        { choices: [{ index: 0, delta: { content: "g." } }] },
+        { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage },
+      ].map((c) => `data: ${JSON.stringify(c)}\n\n`);
+      return new Response([...chunks, "data: [DONE]\n\n"].join(""), {
+        headers: { "content-type": "text/event-stream" },
+      });
+    });
+    let hooks = 0;
+    const model = modelFromSlot("primary", tomlPath, {
+      env: { MOCKP_API_KEY: "test-key" },
+      onRequest: () => {
+        hooks += 1;
+      },
+    });
+    const seen: string[] = [];
+    const streamed = await model(
+      baseRequest({ onText: (soFar) => seen.push(soFar) }),
+    );
+    const plain = await model(baseRequest({ toolChoice: "required" }));
+    expect(seen).toEqual(["Fo", "Fog."]);
+    expect(streamed).toEqual(plain);
+    expect(streamed).toMatchObject({
+      text: "Fog.",
+      usage: { input: 3, output: 2 },
+    });
+    expect(bodies.map((b) => [Boolean(b.stream), b.tool_choice])).toEqual([
+      [true, "auto"],
+      [false, "required"],
+    ]);
+    expect(hooks).toBe(2);
   });
 
   it("stops waiting immediately when req.signal aborts during retry backoff", async () => {

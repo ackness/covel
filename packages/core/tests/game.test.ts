@@ -179,6 +179,10 @@ function makeWorldPackages(
   ]);
 }
 
+const writePlan = (text: string) => ({
+  toolCalls: [{ name: "plan", input: { text } }],
+});
+
 describe("openGame and full turn lifecycle", () => {
   it("runs a whole turn with ability, clamped change, same-turn created character, secret trigger, keeper, and identical system message over three turns", async () => {
     const library = makeWorldPackages();
@@ -222,10 +226,7 @@ describe("openGame and full turn lifecycle", () => {
               ],
             },
           },
-          {
-            name: "plan",
-            input: { text: "SECRET_PLAN_TOKEN: ambush at dawn" },
-          },
+          { name: "plan", input: {} },
           // Bare trigger id resolves to harbor#secret-omen; invalid entry is rejected.
           {
             name: "settle",
@@ -240,6 +241,8 @@ describe("openGame and full turn lifecycle", () => {
         ],
       },
       "You step onto the fog-wrapped pier.\n<choices>\n1. Call out\n2. Climb the stairs\n</choices>",
+      // It asked to update its notes, so it writes them once the story is told.
+      writePlan("SECRET_PLAN_TOKEN: ambush at dawn"),
       // Turn 2: settle step (public-bell is repeatable!) then story.
       { toolCalls: [{ name: "settle", input: {} }] },
       "Footsteps fade upstairs as the dark lighthouse looms.",
@@ -328,9 +331,10 @@ describe("openGame and full turn lifecycle", () => {
     expect(game.view().stories[1]!.actions).toEqual([
       { character: "harbor#hero", text: "Wait" },
     ]);
-    const t2HistUser = host.requests[2]!.messages[1]!.text;
+    const t2HistUser = host.requests[3]!.messages[1]!.text;
     expect(t2HistUser).toBe("(no player action)");
-    const t2User = host.requests[2]!.messages.at(-1)!.text;
+    const t2User = host.requests[3]!.messages.at(-1)!.text;
+    expect(t2User).toContain("SECRET_PLAN_TOKEN: ambush at dawn");
     expect(t2User).toContain(
       "# Player characters\n- harbor#hero (Traveler): A stranger on the pier.",
     );
@@ -356,8 +360,8 @@ describe("openGame and full turn lifecycle", () => {
 
     // System message is byte-for-byte identical across all three turns!
     const sys1 = host.requests[0]!.messages[0]!.text;
-    const sys2 = host.requests[2]!.messages[0]!.text;
-    const sys3 = host.requests[4]!.messages[0]!.text;
+    const sys2 = host.requests[3]!.messages[0]!.text;
+    const sys3 = host.requests[5]!.messages[0]!.text;
     expect(sys1).toBe(sys2);
     expect(sys2).toBe(sys3);
     expect(sys1).toContain("[world]");
@@ -907,7 +911,7 @@ describe("openGame and full turn lifecycle", () => {
       // Turn 1: step 1 calls plan (using the 1 hostCall), step 2 has toolChoice "none" and returns
       // empty text with a stray tool call; retry gets clean messages (no unanswered tool call or
       // empty assistant reply) and returns text alongside another stray tool call which still counts.
-      { toolCalls: [{ name: "plan", input: { text: "initial plan" } }] },
+      { toolCalls: [{ name: "plan", input: {} }] },
       {
         text: "   ",
         toolCalls: [{ name: "plan", input: { text: "stray-must-not-run" } }],
@@ -916,6 +920,7 @@ describe("openGame and full turn lifecycle", () => {
         text: "Recovered story.",
         toolCalls: [{ name: "plan", input: { text: "stray2-must-not-run" } }],
       },
+      writePlan("initial plan"),
       // Turn 2: settle once (uses the 1 hostCall), then empty twice -> fails, nothing stored.
       { toolCalls: [{ name: "settle", input: {} }] },
       "<choices>\nOnly markup\n</choices>",
@@ -1193,6 +1198,59 @@ describe("openGame and full turn lifecycle", () => {
     expect(order).toEqual(["host-1", "keeper-1", "host-2", "keeper-2"]);
   });
 
+  it("keeps the turn and the old notes when the new ones cannot be written", async () => {
+    const store = memoryStore();
+    const askPlan = { toolCalls: [{ name: "plan", input: {} }] };
+    const host = scriptedModel([
+      askPlan,
+      "The fog comes in.",
+      writePlan("Mara will ask about the lamp."),
+      { toolCalls: [{ name: "settle", input: {} }, ...askPlan.toolCalls] },
+      "The fog stays.",
+      () => {
+        throw new Error("model is down");
+      },
+    ]);
+    const game = await openGame({
+      id: "notes",
+      ...makeWorldPackages(),
+      store,
+      models: {
+        host,
+        keeper: scriptedModel([keep("Fog."), keep("More fog.")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await game.start()
+    ).settled;
+    // It is asked with the story in view, and told to write rather than to ask.
+    const asked = host.requests[2]!;
+    expect(asked.toolChoice).toEqual({ tool: "plan" });
+    expect(asked.messages.at(-2)!.text).toBe("The fog comes in.");
+    expect(asked.tools.map((t) => t.name)).toEqual(
+      host.requests[0]!.tools.map((t) => t.name),
+    );
+    expect(asked.tools.find((t) => t.name === "plan")!.input).toMatchObject({
+      required: ["text"],
+    });
+
+    const { settled } = await game.play([{ text: "Wait" }]);
+    expect(await settled).toMatchObject({
+      ok: true,
+      problems: [
+        { level: "notice", message: expect.stringContaining("model is down") },
+      ],
+    });
+    const plans = (await store.read("notes")).entries.filter(
+      (e) => e.event.type === "plan",
+    );
+    expect(plans.map((e) => [e.turn, e.event])).toEqual([
+      [1, { type: "plan", text: "Mara will ask about the lamp." }],
+    ]);
+    host.assertDone();
+  });
+
   it("enforces per-half limits and cuts off a hanging model without storing anything", async () => {
     const library = makeWorldPackages();
 
@@ -1216,8 +1274,8 @@ describe("openGame and full turn lifecycle", () => {
     const host = scriptedModel([
       {
         toolCalls: [
-          { name: "plan", input: { text: "p1" } },
-          { name: "plan", input: { text: "p2" } },
+          { name: "look", input: { search: "oil" } },
+          { name: "look", input: { search: "lamp" } },
         ],
       },
       "Story written after host budget hit zero.",
@@ -2783,7 +2841,7 @@ describe("openGame and full turn lifecycle", () => {
     const t2 = await game.play([{ text: "Listen to Mara" }]);
     const s2 = await t2.settled;
     expect(s2.ok).toBe(true);
-    expect(host.requests[1]!.toolChoice).toEqual({ tool: "settle" });
+    expect(host.requests[1]!.toolChoice).toBe("required");
     const t2User = host.requests[1]!.messages.at(-1)!.text;
     expect(t2User).toContain("# Must happen");
     expect(t2User).toContain("The southwest lens has a crack.");
