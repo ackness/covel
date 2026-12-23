@@ -51,17 +51,21 @@ export function planPackage(opts: {
   readonly last: CreateRecord | undefined;
   /** The package on disk (including `code` if present); absent when hand edits do not count (`--overwrite`). */
   readonly disk?: PackageData;
+  /** Raw `package.yaml` on disk, kept even on `--overwrite` to detect existence and byte equality. */
   readonly diskText?: string;
+  /** Raw `code/index.js` on disk, kept even on `--overwrite` to detect existence and changes. */
+  readonly diskCode?: string;
   readonly extraFiles: PackageFiles;
   readonly plugins: readonly LoadedPackage[];
   readonly lang: PlainLanguage;
 }): PackagePlan {
-  const { last, disk, diskText, extraFiles, plugins, lang } = opts;
+  const { last, disk, diskText, diskCode, extraFiles, plugins, lang } = opts;
   const { was, conflicts: _conflicts, ...record } = opts.record;
   const base = was ?? last?.was ?? (last && derivePackageData(last));
   // Of a package that no record made, everything counts as written by hand.
   const withWas: CreateRecord = { ...record, was: base ?? { items: [] } };
-  const behind: CreateRecord = diskText === undefined ? record : withWas;
+  const behind: CreateRecord =
+    diskText === undefined && diskCode === undefined ? record : withWas;
   if (!isRecordReady(record)) return { unconfirm: false, record: behind };
 
   const next = derivePackageData(record);
@@ -83,7 +87,7 @@ export function planPackage(opts: {
     ? samePackageData(withoutCode(merged.data), withoutCode(disk))
     : packageYaml === diskText);
   const nextCode = codeOf(merged.data);
-  const codeChanged = disk ? nextCode !== codeOf(disk) : nextCode !== undefined;
+  const codeChanged = nextCode !== (diskCode ?? codeOf(disk));
   if (!pkgChanged && !codeChanged) {
     return { unconfirm: !base || !samePackageData(base, next), record };
   }
@@ -105,7 +109,7 @@ export function planPackage(opts: {
     write: {
       before: codeChanged && pkgChanged ? withWas : behind,
       ...(pkgChanged ? { packageYaml } : {}),
-      ...(codeChanged || !disk ? { code: nextCode ?? null } : {}),
+      ...(codeChanged ? { code: nextCode ?? null } : {}),
     },
     record,
   };

@@ -335,6 +335,8 @@ describe("kit covel create: --allow-code, code/index.js conflicts, and crash rec
     });
     expect(refused.exitCode).toBe(1);
     expect(refused.stderr).toContain(CODE_FILE);
+    expect(refused.stderr).toContain(GENERATED_PACKAGE_FILE);
+    expect(refused.stderr).not.toContain(RECORD_FILE);
     expect(refused.stderr).toContain("--overwrite");
     expect(readFileSync(path.join(dir, CODE_FILE), "utf8")).toBe(handEdited);
 
@@ -346,5 +348,139 @@ describe("kit covel create: --allow-code, code/index.js conflicts, and crash rec
     });
     expect(overwritten.exitCode, overwritten.stderr).toBe(0);
     expect(readFileSync(path.join(dir, CODE_FILE), "utf8")).toBe(bagCode(1000));
+  });
+
+  it("keeps was when --overwrite stops at a blocking question on a coded package", async () => {
+    const dir = makeDir();
+    writeFileSync(path.join(dir, IDEA_FILE), BAG_IDEA);
+
+    const created = await runCreate({
+      dir,
+      allowCode: true,
+      model: scriptedModel([draft(bagDraft(1000))]),
+    });
+    expect(created.exitCode, created.stderr).toBe(0);
+
+    // --overwrite with a blocking question leaves the old package + code/index.js on disk.
+    const nextIdea = "通用背包插件：改用轻装规则，等确定负重上限后再写。\n";
+    writeFileSync(path.join(dir, IDEA_FILE), nextIdea);
+    const blocked = await runCreate({
+      dir,
+      allowCode: true,
+      overwrite: true,
+      model: scriptedModel([
+        draft({
+          package: {
+            id: "bag",
+            name: "轻装背包",
+            language: "zh-CN",
+            kind: "plugin",
+            why: "没有提到具体世界",
+            description: "新版轻装插件。",
+          },
+          examples: [],
+          items: [
+            {
+              from: [1],
+              item: {
+                type: "note",
+                id: "light-note",
+                name: "轻装说明",
+                text: "轻装上阵。",
+              },
+            },
+          ],
+          questions: [
+            {
+              question: "新的重量上限是多少？",
+              why: "文档没写具体上限。",
+              suggest: "500 克",
+              blocking: true,
+            },
+          ],
+          done: true,
+        }),
+      ]),
+    });
+    expect(blocked.exitCode, blocked.stderr).toBe(0);
+    expect(readFileSync(path.join(dir, RECORD_FILE), "utf8")).toContain("was:");
+
+    // Answering the blocking question and organizing without --overwrite must not treat the old disk package as hand edits.
+    writeFileSync(
+      path.join(dir, IDEA_FILE),
+      `${nextIdea}\n## 已确认的补充\n\n- 问：新的重量上限是多少？ 答：500 克\n`,
+    );
+    const resumed = await runCreate({
+      dir,
+      allowCode: true,
+      model: scriptedModel([
+        draft({
+          package: {
+            id: "bag",
+            name: "轻装背包",
+            language: "zh-CN",
+            kind: "plugin",
+            why: "没有提到具体世界",
+            description: "最多背 500 克的轻装插件。",
+          },
+          items: [
+            {
+              from: [1, 3],
+              item: {
+                type: "note",
+                id: "light-note",
+                name: "轻装说明",
+                text: "最多背 500 克。",
+              },
+            },
+          ],
+          done: true,
+        }),
+      ]),
+    });
+    expect(resumed.exitCode, resumed.stderr).toBe(0);
+    expect(resumed.stdout).not.toContain("[手改过]");
+    expect(resumed.stdout).not.toContain("[手写]");
+    expect(resumed.stdout).not.toContain("冲突");
+  });
+
+  it("deletes old code/index.js when --overwrite produces a package without code", async () => {
+    const dir = makeDir();
+    writeFileSync(path.join(dir, IDEA_FILE), BAG_IDEA);
+
+    const created = await runCreate({
+      dir,
+      allowCode: true,
+      model: scriptedModel([draft(bagDraft(1000))]),
+    });
+    expect(created.exitCode, created.stderr).toBe(0);
+    expect(existsSync(path.join(dir, CODE_FILE))).toBe(true);
+
+    writeFileSync(path.join(dir, IDEA_FILE), "纯文字世界：院子开局。\n");
+    const noCode = await runCreate({
+      dir,
+      overwrite: true,
+      model: scriptedModel([
+        draft({
+          package: {
+            id: "bag",
+            name: "小院",
+            language: "zh-CN",
+            kind: "world",
+            why: "写了独立开局地点",
+          },
+          start: { item: "yard", from: [1] },
+          items: [
+            {
+              from: [1],
+              item: { type: "place", id: "yard", name: "院子" },
+            },
+          ],
+          done: true,
+        }),
+      ]),
+    });
+    expect(noCode.exitCode, noCode.stderr).toBe(0);
+    expect(existsSync(path.join(dir, CODE_FILE))).toBe(false);
   });
 });

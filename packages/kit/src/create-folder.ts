@@ -175,8 +175,8 @@ export class WorldFolder {
       !overwrite
     ) {
       throw this.error(
-        `目录里已经有 ${CODE_FILE}，但没有 ${RECORD_FILE} 记录，未覆盖任何文件。如确认要覆盖，请加上 --overwrite。`,
-        `Refusing to overwrite existing ${CODE_FILE} without ${RECORD_FILE}. Re-run with --overwrite to replace it.`,
+        `目录里有 ${CODE_FILE}，但没有 ${GENERATED_PACKAGE_FILE}，未覆盖任何文件。请把 ${GENERATED_PACKAGE_FILE} 放回来；如确认要重新生成，请加上 --overwrite。`,
+        `Found ${CODE_FILE} without ${GENERATED_PACKAGE_FILE}; nothing was changed. Restore ${GENERATED_PACKAGE_FILE}, or re-run with --overwrite to regenerate.`,
       );
     }
     const tooMany = checkPackageFileLimit(state.snapshot, OWN_FILES);
@@ -206,8 +206,8 @@ export class WorldFolder {
       record,
       last,
       disk,
-      diskText:
-        overwrite && state.diskCode !== undefined ? undefined : state.diskText,
+      diskText: state.diskText,
+      diskCode: state.diskCode,
       extraFiles: state.extraFiles,
       plugins,
       lang: this.lang,
@@ -238,8 +238,7 @@ export class WorldFolder {
       }
       if (plan.write.code !== undefined) {
         if (plan.write.code === null) {
-          if (state.diskCode !== undefined)
-            this.removeFile(CODE_FILE, state.diskCode);
+          this.removeFile(CODE_FILE, state.diskCode);
         } else {
           mkdirSync(path.dirname(this.path(CODE_FILE)), { recursive: true });
           this.replace(CODE_FILE, plan.write.code, state.diskCode);
