@@ -478,8 +478,11 @@ acts: 听完新消息，自己决定追问、核查还是放行。只说你当�
   judge, or plugin functions and agents (`heard` and `said` are not delivered to `after`).
 - **Spoken lines and replies:** an app can pass `PlayerAction.speech` (`{ words, to? }[]`);
   when omitted (including in `covel play`), the kernel extracts outermost quoted spans
-  (`「」`, `“”`, `"…"`) and lets the host decide during `settle` which lines were actually
-  spoken aloud and to whom (so thoughts in quotes stay private). Characters run after the
+  (`「」`, `『』`, `“”`, `"…"`) and lets the host decide during `settle` which lines were
+  actually spoken aloud and to whom (so thoughts in quotes stay private). When the player
+  quoted nothing they said aloud, the host passes on what was said by copying it from the
+  action with `speak`; the kernel refuses words that are not in the action. The host may
+  copy a few words too many; quotes leave no doubt. Characters run after the
   first valid `settle` (or immediately before the host when nothing needs settling and all
   recipients are fixed), concurrently, at most once per character and 4 character calls per
   turn (`actsMs`, default 60 s). A character revealed during the turn hears the words as

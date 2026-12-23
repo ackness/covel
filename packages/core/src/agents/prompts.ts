@@ -28,7 +28,7 @@ export function hostRules(
     ...(settleLine ? [settleLine] : []),
     ...(opts.hasMinds
       ? [
-          "   - speak: after settle, let a public [acts] character speak in their own voice if they were not already addressed this turn.",
+          '   - speak: after settle, let a public [acts] character speak in their own voice if they were not already addressed this turn. They know neither the story nor what the players do. So when a player talks to one of them without quotation marks, call speak and copy into "words" exactly what is said aloud, and nothing else: from "I lie to her that the boat left", only "the boat left".',
           '   - hear: after settle, let a public [acts] character overhear numbered spoken lines from "# Spoken lines" (records only; they do not reply yet).',
         ]
       : []),
@@ -212,7 +212,7 @@ export const TOOL_TEXT = {
   settle:
     "Confirm any held events from earlier turns and report events that the players' actions just caused. Call this before writing the story.",
   speak:
-    "Let a public [acts] character speak in their own voice this turn (at most once per turn; returns their earlier reply if they already spoke).",
+    'Let a public [acts] character speak in their own voice this turn (at most once per turn; returns their earlier reply if they already spoke). "words" lets them hear what a player said without quotation marks.',
   hear: 'Record that a public [acts] character overheard numbered spoken lines from "# Spoken lines" this turn (does not make them reply).',
   record: "Write down what this part of the story changed.",
 } as const;

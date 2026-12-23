@@ -266,7 +266,18 @@ export function buildSettleTool(withSpeech = false): ModelTool {
 export const SPEAK_TOOL: ModelTool = {
   name: "speak",
   description: TOOL_TEXT.speak,
-  input: objSchema({ character: STR }, ["character"], true),
+  input: objSchema(
+    {
+      character: STR,
+      words: {
+        type: "string",
+        description:
+          "What a player said aloud to this character without quotation marks, copied exactly from the action. Only the words said: no thoughts, intentions or narration. Omit when nothing was said to them, or when it is a numbered spoken line.",
+      },
+    },
+    ["character"],
+    true,
+  ),
 };
 
 export const HEAR_TOOL: ModelTool = {
