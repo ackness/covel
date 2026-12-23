@@ -4193,6 +4193,104 @@ describe("organize when this run conflicts with what was kept", () => {
     expect(full.record.unsettled).toBeUndefined();
   });
 
+  it("does not offer again what the author already put in the document", async () => {
+    const garden = {
+      title: "小花园",
+      text: "城门后有一座小花园。",
+      why: "多一个去处。",
+    };
+    const lines = ["城门开局。"];
+    const offered = await organize({
+      idea: lines.join(),
+      model: drafts({
+        world,
+        start: { item: "gate", from: [1] },
+        items: [cite(gate, 1)],
+        suggestions: [garden],
+      }),
+    });
+    if (!offered.ok) throw new Error(offered.error);
+    expect(offered.record.suggestions).toHaveLength(1);
+    // The document got it, the record was never told.
+    const model = drafts({ suggestions: [garden] });
+    const res = await organize({
+      idea: [...lines, `- ${garden.text}`].join("\n\n"),
+      record: offered.record,
+      model,
+    });
+    if (!res.ok) throw new Error(res.error);
+    expect(model.requests[0]!.messages[1]!.text).not.toContain(garden.why);
+    expect(res.record.suggestions).toEqual([]);
+    expect(res.record.unsettled).toBeUndefined();
+  });
+
+  it("changes nothing that stands when neither the document nor a plugin changed", async () => {
+    const lines = ["城门开局，门内有座塔。", "随手记的一句。"];
+    const tower = { type: "place", id: "tower", name: "塔" };
+    const record = await first(lines, cite(tower, 1));
+    const changes: Record<string, Json>[] = [
+      { world: { name: "别的名字" } },
+      { start: { item: "tower", from: [1] } },
+      { remove: ["tower"] },
+      { items: [cite({ ...tower, name: "高塔" }, 1)] },
+    ];
+    for (const input of changes) {
+      const res = await again(record, lines, input);
+      if (!res.ok) throw new Error(res.error);
+      expect(res.record.world).toEqual(record.world);
+      expect(res.record.start).toEqual(record.start);
+      expect(res.record.items).toEqual(record.items);
+    }
+    // What nothing was made of yet can still be picked up.
+    const note = { type: "note", id: "scribble", text: "随手记的一句。" };
+    const more = await again(record, lines, { items: [cite(note, 2)] });
+    expect(more.ok && more.record.items.map((e) => e.item.id)).toEqual([
+      "gate",
+      "tower",
+      "scribble",
+    ]);
+  });
+
+  it("books every rejected item on its own, also under an ID that looks like a key", async () => {
+    const lines = ["城门开局。", "两张字条。"];
+    const res = await again(await first(lines.slice(0, 1)), lines, {
+      items: ["红字条", "蓝字条"].map((name) =>
+        cite({ type: "note", id: "!1", name }, 2),
+      ),
+    });
+    expect(res.ok && res.record.unsettled?.map((u) => [u.key, u.name])).toEqual(
+      [
+        ["!1", "红字条"],
+        ["!2", "蓝字条"],
+      ],
+    );
+  });
+
+  it.each([
+    [
+      "a public item repeats the text of a secret",
+      { items: [cite({ ...chief, text: "军令是校尉伪造的。" }, 2)] },
+      "chief",
+    ],
+    ["the world is named after a secret", { world: { name: "夜莺" } }, "order"],
+  ])("does not take it when %s", async (_what, leak, blamed) => {
+    const lines = ["城门开局。", "秘密：军令是校尉伪造的，代号夜莺。"];
+    const secret = {
+      type: "note",
+      id: "order",
+      name: "夜莺",
+      secret: true,
+      text: "军令是校尉伪造的。",
+    };
+    const res = await again(await first(lines.slice(0, 1)), lines, {
+      ...leak,
+      items: [cite(secret, 2), ...("items" in leak ? leak.items : [])],
+    });
+    if (!res.ok) throw new Error(res.error);
+    expect(res.record.unsettled?.map((u) => u.key)).toEqual([blamed]);
+    expect(res.record.items.map((e) => e.item.id)).not.toContain(blamed);
+  });
+
   it("does not take a number without its value at the start", async () => {
     const lines = ["城门开局。", "天亮前要出关。"];
     const hours = { type: "state", id: "hours", name: "离天亮的时间" };
@@ -4206,12 +4304,19 @@ describe("organize when this run conflicts with what was kept", () => {
     expect(res.record.items.at(-1)?.item).toMatchObject({ value: 6 });
     expect(res.record.unsettled).toBeUndefined();
 
-    const never = await again(await first(lines.slice(0, 1)), lines, {
-      items: [cite({ ...hours, kind: "number" }, 2)],
-    });
-    expect(never.ok && never.record.unsettled).toMatchObject([
-      { key: "hours", reason: expect.stringContaining("at the start") },
-    ]);
+    const specs: Record<string, Json>[] = [
+      { kind: "number" },
+      { min: 0 },
+      { kind: "number", value: null },
+    ];
+    for (const spec of specs) {
+      const never = await again(await first(lines.slice(0, 1)), lines, {
+        items: [cite({ ...hours, ...spec }, 2)],
+      });
+      expect(never.ok && never.record.unsettled).toMatchObject([
+        { key: "hours", reason: expect.stringContaining("at the start") },
+      ]);
+    }
   });
 
   it("organizes with an extension that needs this world", async () => {

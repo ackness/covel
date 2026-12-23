@@ -10,7 +10,6 @@ import {
   IDEA_FILE,
   inspectRuleLock,
   loadPackage,
-  LOCK_FILE,
   mergeRuleLock,
   modelSlotNote,
   organize,
@@ -19,12 +18,14 @@ import {
   say,
   sha256Hex,
   translateRules,
+  withoutSettled,
   type CreateChoices,
   type CreateRecord,
   type LoadedPackage,
   type Model,
   type PackageFiles,
   type PlainLanguage,
+  type RuleLockInspection,
 } from "@covel/core";
 import {
   checkWithPackagesActive,
@@ -42,19 +43,15 @@ import {
 } from "./create-ask.js";
 import { isReady, WorldFolder, type CreateFsHooks } from "./create-folder.js";
 import { acquirePackageLock } from "./lock.js";
-import { modelFromSlot } from "./model.js";
+import { countedModel, type ModelChoice } from "./model.js";
 import { readPackageDir } from "./read-dir.js";
 
 export type { CreateFsHooks, CreateIO };
 
-export interface CreateOptions extends ChoiceFlags {
+export interface CreateOptions extends ChoiceFlags, ModelChoice {
   readonly dir: string;
   readonly withDirs?: readonly string[];
-  readonly modelSlot?: string;
-  readonly configPath?: string;
   readonly overwrite?: boolean;
-  /** Injected model for tests (skips llm.toml loading). */
-  readonly model?: Model;
   readonly io?: CreateIO;
   readonly fsHooks?: CreateFsHooks;
   readonly signal?: AbortSignal;
@@ -65,6 +62,12 @@ export interface CreateResult {
   readonly stdout: string;
   readonly stderr: string;
   readonly requests: number;
+}
+
+/** What the author has just read, and may confirm. */
+interface Shown {
+  readonly files: PackageFiles;
+  readonly inspection: RuleLockInspection | undefined;
 }
 
 const wantsModel = (options: CreateOptions): boolean =>
@@ -78,15 +81,12 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
   const complain = (text: string) => (errors.push(text), io?.error(text));
   let requests = 0;
 
-  const folder = new WorldFolder(dir, options.fsHooks);
   try {
+    const folder = new WorldFolder(dir, options.fsHooks);
     // Looking takes no lock. Any other run holds it to the end, so what it reads stays true.
     const writes = wantsModel(options) || hasChoiceFlags(options);
-    const idea = folder.readIdea();
     const lock = writes
-      ? await acquirePackageLock(dir, signal, {
-          lang: pickPlainLanguage(undefined, idea),
-        })
+      ? await acquirePackageLock(dir, signal, { lang: folder.lang })
       : undefined;
     try {
       const run = new CreateRun(options, folder, print, () => requests++);
@@ -106,6 +106,8 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
 }
 
 class CreateRun {
+  /** The `--with` packages, read once: a run works with what it started with. */
+  private readonly pluginFiles: readonly PackageFiles[];
   private readonly plugins: readonly LoadedPackage[];
   private readonly hadPackage: boolean;
   private packageChanged = false;
@@ -117,15 +119,16 @@ class CreateRun {
     private readonly print: (text: string) => void,
     private readonly countRequest: () => void,
   ) {
-    const { files, record } = folder.open();
-    this.record = record;
+    const files = folder.readPackage();
+    const record = folder.readRecord();
+    this.record = record && withoutSettled(record, folder.readIdea());
     this.hadPackage = files.has(GENERATED_PACKAGE_FILE);
-    const withDirs = options.withDirs ?? [];
-    this.plugins = withDirs.map((d) => loadPackage(readPackageDir(d)));
+    this.pluginFiles = this.readPlugins();
+    this.plugins = this.pluginFiles.map((plugin) => loadPackage(plugin));
     const inactive = checkWithPackagesActive({
       target: this.hadPackage ? loadPackage(files) : undefined,
       withPkgs: this.plugins,
-      withDirs,
+      withDirs: options.withDirs ?? [],
       lang: this.lang,
     });
     if (inactive) throw new Error(inactive);
@@ -139,17 +142,22 @@ class CreateRun {
       ? parseChoiceFlags(options, this.lang)
       : undefined;
     if (!this.record && !wantsModel(options)) throw this.notOrganizedYet();
-    if (choices || wantsModel(options)) this.refuseHandEdits();
+    // Before anything is asked of a model.
+    if (choices || wantsModel(options)) {
+      this.folder.checkWritable(
+        this.record !== undefined,
+        options.overwrite === true,
+      );
+    }
     if (choices) this.apply(choices);
     if (!wantsModel(options)) {
       this.show();
       return [];
     }
-    const model = this.countedModel();
+    const model = countedModel(options, this.countRequest);
     await this.organize(model);
     const failures = await this.translate(model);
-    const shown = this.show();
-    await this.confirm(shown);
+    await this.confirm(this.show());
     return failures.map((e) => `Translation batch failed: ${e}`);
   }
 
@@ -171,9 +179,9 @@ class CreateRun {
           `Organize failed: ${result.error}\nThe result of this run was not saved.`,
         );
       }
-      this.refuseHandEdits();
+      const { overwrite = false } = this.options;
+      const changed = this.folder.save(result.record, this.record, overwrite);
       this.record = result.record;
-      const changed = this.folder.save(result.record);
       this.packageChanged ||= changed && this.hadPackage;
 
       const { questions, suggestions } = result.record;
@@ -182,17 +190,20 @@ class CreateRun {
       // Choices are about the text that was organized, not about what replaced it.
       if (this.folder.readIdea() !== idea) return;
       this.show();
-      const choices = await askChoices(
+      const choices = askChoices(
         result.record,
         io.readLine.bind(io),
         this.print,
         this.lang,
       );
-      if (!choices) return;
-      // What was just typed counts, even if the document was saved in the meantime.
-      const ideaHash = sha256Hex(this.folder.readIdea());
-      this.record = { ...result.record, ideaHash };
-      if (!this.apply(choices)) return;
+      let isNew = false;
+      for await (const choice of choices) {
+        // What was just typed counts, even if the document was saved in the meantime.
+        const ideaHash = sha256Hex(this.folder.readIdea());
+        this.record = { ...this.record, ideaHash };
+        isNew = this.apply(choice) || isNew;
+      }
+      if (!isNew) return;
     }
   }
 
@@ -204,7 +215,7 @@ class CreateRun {
     if (!applied.ok) throw new Error(applied.error);
     const { appendText, nextRecord } = applied;
     // First the document: a question it answers is closed whatever the record says.
-    if (appendText) this.folder.appendToIdea(appendText, this.lang);
+    if (appendText) this.folder.addToIdea(appendText);
     this.folder.saveRecord(nextRecord);
     this.record = nextRecord;
     return appendText !== "";
@@ -225,37 +236,39 @@ class CreateRun {
     if (translations.size > 0 || errors.length === 0) {
       const merged = mergeRuleLock({ files, withPackages, translations });
       if (!merged.ok) throw new Error(merged.error);
-      if (merged.changed) this.folder.write([[LOCK_FILE, merged.lockYaml]]);
+      if (merged.changed) this.folder.saveLock(merged.lockYaml);
     }
     return errors;
   }
 
   /** Prints the checklist and returns the package it is about. */
-  private show(): PackageFiles {
+  private show(): Shown {
     const record = this.record!;
-    const idea = this.folder.readIdea();
     const files = this.folder.readPackage();
+    const inspection = files.has(GENERATED_PACKAGE_FILE)
+      ? inspectRuleLock(files, this.plugins)
+      : undefined;
     this.print(
       formatCreateListing({
-        idea,
+        idea: this.folder.readIdea(),
         record,
+        inspection,
+        outdated: inspection && this.folder.isOutdated(record),
         withPackages: this.plugins,
-        inspection: files.has(GENERATED_PACKAGE_FILE)
-          ? inspectRuleLock(files, this.plugins)
-          : undefined,
         packageChanged: this.packageChanged,
         commands: this.options,
       }),
     );
-    return files;
+    return { files, inspection };
   }
 
-  /** In a terminal, puts what `shown` waits for into force once the author says yes. */
-  private async confirm(shown: PackageFiles): Promise<void> {
+  /** In a terminal, puts what was shown and waits for it into force once the author says yes. */
+  private async confirm({ files, inspection }: Shown): Promise<void> {
     const { io } = this.options;
-    if (!io?.interactive || !io.readLine || !isReady(this.record!)) return;
-    const pending = inspectRuleLock(shown, this.plugins).sentences.flatMap(
-      (s, i) => (s.status === "pending" ? [i + 1] : []),
+    if (!io?.interactive || !io.readLine) return;
+    if (!inspection || !isReady(this.record!)) return;
+    const pending = inspection.sentences.flatMap((s, i) =>
+      s.status === "pending" ? [i + 1] : [],
     );
     if (pending.length === 0) return;
     const reply = await io.readLine(
@@ -266,48 +279,40 @@ class CreateRun {
       ),
     );
     if (!isYes(reply)) return;
-    const confirmed = confirmRules(shown, pending, this.plugins);
+    const confirmed = confirmRules(files, pending, this.plugins);
     if (!confirmed.ok) throw new Error(confirmed.error);
-    if (!sameFiles(shown, this.folder.readPackage())) {
+    // A plugin has a say in what a rule does, too.
+    const now = [this.folder.readPackage(), ...this.readPlugins()];
+    if (![files, ...this.pluginFiles].every((f, i) => sameFiles(f, now[i]!))) {
       throw this.error(
-        "等你回答的时候，世界包被改过，所以没有确认。请再运行一次。",
-        "The package was changed while waiting for your answer, so nothing was confirmed. Run it again.",
+        "等你回答的时候，世界包或插件被改过，所以没有确认。请再运行一次。",
+        "The world or a plugin was changed while waiting for your answer, so nothing was confirmed. Run it again.",
       );
     }
-    const lock = [LOCK_FILE, confirmed.lockYaml] as const;
-    this.folder.write([lock]);
+    this.folder.saveLock(confirmed.lockYaml);
     this.print(
       formatPostConfirmMessage({
         commands: this.options,
         withPackages: this.plugins,
-        inspection: inspectRuleLock(new Map([...shown, lock]), this.plugins),
+        inspection: inspectRuleLock(this.folder.readPackage(), this.plugins),
         confirmed: confirmed.confirmed,
         lang: this.lang,
       }),
     );
   }
 
+  private readPlugins(): PackageFiles[] {
+    return (this.options.withDirs ?? []).map((dir) => readPackageDir(dir));
+  }
+
   private get lang(): PlainLanguage {
     return this.record
       ? pickPlainLanguage(this.record.world.language, "")
-      : pickPlainLanguage(undefined, this.folder.readIdea());
+      : this.folder.lang;
   }
 
   private error(zh: string, en: string): Error {
     return new Error(say(this.lang, zh, en));
-  }
-
-  private countedModel(): Model {
-    const { model, modelSlot, configPath } = this.options;
-    if (model) return (req) => (this.countRequest(), model(req));
-    return modelFromSlot(modelSlot!, configPath, {
-      onRequest: this.countRequest,
-    });
-  }
-
-  private refuseHandEdits(): void {
-    if (this.options.overwrite) return;
-    this.folder.refuseHandEdits(this.record, this.lang);
   }
 
   private notOrganizedYet(): Error {

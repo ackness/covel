@@ -1,10 +1,10 @@
 /**
  * `covel rules` command: list rules and item effects with status, plain-language
- * summaries and per-entry errors; translate with `--model` (re-reading the
- * directory before merging under a package lock); or confirm pending entries
- * with `--confirm` after checking them. Writes only `covel.lock.yaml`,
- * atomically via temp file + rename and within the package file size limit.
+ * summaries and per-entry errors; translate with `--model`; or confirm pending
+ * entries with `--confirm` after checking them. Writes only `covel.lock.yaml`,
+ * holding the package lock from before it reads until it has written.
  */
+import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   confirmRules,
@@ -21,10 +21,10 @@ import {
   pickPlainLanguage,
   quoteShellArg,
   RECORD_FILE,
+  say,
   translateRules,
   type ConfirmFailure,
   type LoadedPackage,
-  type Model,
   type PackageFiles,
   type PlainLanguage,
   type Problem,
@@ -38,8 +38,12 @@ import {
   missingRecordPlugins,
   readOrigin,
 } from "./authoring.js";
-import { acquirePackageLock, writeFileAtomic, type FileLock } from "./lock.js";
-import { modelFromSlot } from "./model.js";
+import {
+  acquirePackageLock,
+  writeFileAtomic,
+  type PackageLockOptions,
+} from "./lock.js";
+import { countedModel, type ModelChoice } from "./model.js";
 import {
   checkPackageFileLimit,
   MAX_PACKAGE_FILE_BYTES,
@@ -49,14 +53,10 @@ import {
   type PackageDirSnapshot,
 } from "./read-dir.js";
 
-export interface RulesOptions {
+export interface RulesOptions extends ModelChoice {
   readonly dir: string;
   readonly withDirs?: readonly string[];
-  readonly modelSlot?: string;
-  readonly configPath?: string;
   readonly confirm?: string;
-  /** Injected model for tests (skips llm.toml loading). */
-  readonly model?: Model;
   readonly signal?: AbortSignal;
 }
 
@@ -67,417 +67,280 @@ export interface RulesResult {
   readonly requests?: number;
 }
 
-/** Refuses writes when `idea.record.yaml` is broken. Having none is fine (hand-written packages). */
-function checkCreateRecordWritable(
-  dir: string,
-  withPkgs?: readonly LoadedPackage[],
-): string | undefined {
-  const recPath = path.join(path.resolve(dir), RECORD_FILE);
-  const bad = (msg: string) =>
-    `${msg}. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
-  let text: string;
-  try {
-    text = readFileChecked(recPath, RECORD_FILE);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    return bad(errorText(err));
-  }
-  const parsed = parseCreateRecord(text);
-  if (!parsed.ok) return bad(parsed.error);
-  if (withPkgs !== undefined) {
-    const missing = missingRecordPlugins(parsed.record, withPkgs);
-    if (missing.length > 0) {
-      return `Missing plugin(s) ${missing.join(", ")} recorded in ${RECORD_FILE}; pass them with --with <dir>.`;
-    }
-  }
-  return undefined;
+/** One reading of the folder and its `--with` packages. */
+interface Inputs {
+  readonly snapshot: PackageDirSnapshot;
+  readonly files: PackageFiles;
+  readonly pkg: LoadedPackage;
+  readonly withPkgs: readonly LoadedPackage[];
+  readonly lang: PlainLanguage;
 }
 
 export async function runRules(options: RulesOptions): Promise<RulesResult> {
-  const wantsTranslate =
-    options.modelSlot !== undefined || options.model !== undefined;
-  const wantsConfirm = options.confirm !== undefined;
-  if (wantsTranslate && wantsConfirm) {
-    return {
-      exitCode: 1,
-      stdout: "",
-      stderr:
+  const { confirm, model, modelSlot, signal } = options;
+  const wantsModel = modelSlot !== undefined || model !== undefined;
+  const used = { requests: 0 };
+  try {
+    if (wantsModel && confirm !== undefined) {
+      throw new Error(
         "Cannot combine --confirm with --model: review the translated rules first, then run --confirm.",
-    };
+      );
+    }
+    if (confirm !== undefined) return await confirmPending(options, confirm);
+    if (!wantsModel) return list(options);
+    return { ...(await translate(options, used)), ...used };
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    const failed = { exitCode: 1, stdout: "", stderr: errorText(err) } as const;
+    return wantsModel ? { ...failed, ...used } : failed;
   }
+}
 
-  const withDirs = options.withDirs ?? [];
-  const lockPath = path.join(path.resolve(options.dir), LOCK_FILE);
-  const cmdBase = formatRulesCommand(options.dir, withDirs);
+/** Offline; writes nothing. */
+function list(options: RulesOptions): RulesResult {
+  const inputs = readInputs(options);
+  const inspection = inspectRuleLock(inputs.files, inputs.withPkgs);
+  const errors = [
+    ...inputs.pkg.problems
+      .filter((p) => p.level === "error" && p.file === LOCK_FILE)
+      .map((p) => formatProblem(p, options.dir)),
+    ...formatDirLoadErrors(inspection.loadErrors, options, inputs),
+  ];
+  return {
+    exitCode: errors.length > 0 ? 1 : 0,
+    stdout: joinSections(
+      formatRuleListing(inspection),
+      rulesInactiveNotes(options.dir, inspection),
+    ),
+    stderr: errors.join("\n"),
+  };
+}
 
-  if (wantsConfirm) {
-    const parsed = parseConfirmSelector(options.confirm!);
-    if (!parsed.ok) return { exitCode: 1, stdout: "", stderr: parsed.error };
-
-    // Validate the package directory and the create record before taking any lock.
-    try {
-      readPackageDir(options.dir);
-    } catch (err) {
-      return { exitCode: 1, stdout: "", stderr: errorText(err) };
-    }
-    const recordErr = checkCreateRecordWritable(options.dir);
-    if (recordErr) {
-      return { exitCode: 1, stdout: "", stderr: recordErr };
-    }
-
-    let fileLock: FileLock;
-    try {
-      fileLock = await acquirePackageLock(options.dir, options.signal);
-    } catch (err) {
-      if (options.signal?.aborted) throw err;
-      return { exitCode: 1, stdout: "", stderr: errorText(err) };
-    }
-
-    let updatedFiles: PackageFiles;
-    let withPkgs: LoadedPackage[];
-    let confirmedNums: readonly number[];
-    try {
-      const inputs = readPackageInputs(options.dir, withDirs);
-      if (!inputs.ok) return { exitCode: 1, stdout: "", stderr: inputs.error };
-      const { targetFiles } = inputs;
-      withPkgs = inputs.withPkgs;
-      const recordErrNow = checkCreateRecordWritable(options.dir, withPkgs);
-      if (recordErrNow) {
-        return { exitCode: 1, stdout: "", stderr: recordErrNow };
-      }
-
-      const confirmed = confirmRules(targetFiles, parsed.selector, withPkgs);
-      if (!confirmed.ok) {
-        if (confirmed.loadErrors) {
-          return {
-            exitCode: 1,
-            stdout: "",
-            stderr: formatDirLoadErrors(
-              confirmed.loadErrors,
-              options.dir,
-              inputs.targetPkg,
-              withDirs,
-              withPkgs,
-            ).join("\n"),
-          };
-        }
-        const pre = inspectRuleLock(targetFiles, withPkgs);
-        const lang = packageUiLanguage(pre);
-        const stderr = confirmed.failures
-          ? formatConfirmFailures(
-              confirmed.failures,
-              cmdBase,
-              options.configPath,
-              lang,
-            )
-          : confirmed.error;
-        return { exitCode: 1, stdout: "", stderr };
-      }
-      if (confirmed.changed) {
-        const limitErr = checkPackageFileLimit(inputs.targetSnap, [LOCK_FILE]);
-        if (limitErr) return { exitCode: 1, stdout: "", stderr: limitErr };
-        const writeErr = tryWriteAtomic(lockPath, confirmed.lockYaml);
-        if (writeErr) return { exitCode: 1, stdout: "", stderr: writeErr };
-      }
-      updatedFiles = confirmed.changed
-        ? new Map([...targetFiles, [LOCK_FILE, confirmed.lockYaml]])
-        : targetFiles;
-      confirmedNums = confirmed.confirmed;
-    } finally {
-      fileLock.release();
-    }
-
-    const inspection = inspectRuleLock(updatedFiles, withPkgs);
-    const lang = packageUiLanguage(inspection);
-    const hasEffects = inspection.sentences.some((s) => s.kind === "effect");
-    const out: string[] = [];
-
-    if (confirmedNums.length > 0) {
-      out.push(formatConfirmedListing(inspection, confirmedNums));
-      out.push(
-        formatPostConfirmMessage({
-          commands: {
-            dir: options.dir,
-            withDirs,
-            configPath: options.configPath,
-          },
-          withPackages: withPkgs,
-          inspection,
-          confirmed: confirmedNums,
-          lang,
-        }),
+async function translate(
+  options: RulesOptions,
+  used: { requests: number },
+): Promise<RulesResult> {
+  const { inputs, errors } = await locked(options, async () => {
+    const before = readWritableInputs(options);
+    const { loadErrors } = inspectRuleLock(before.files, before.withPkgs);
+    if (loadErrors.length > 0) {
+      throw new Error(
+        formatDirLoadErrors(loadErrors, options, before).join("\n"),
       );
-    } else {
-      out.push(formatRuleListing(inspection));
-      out.push(
-        lang === "zh"
-          ? hasEffects
-            ? "没有待确认的规则或效果。"
-            : "没有待确认的规则。"
-          : hasEffects
-            ? "No pending rules or effects to confirm."
-            : "No pending rules to confirm.",
-      );
-      const notes = rulesInactiveNotes(options.dir, inspection, lang);
-      if (notes) out.push(notes);
     }
+    const { translations, errors } = await translateRules({
+      files: before.files,
+      withPackages: before.withPkgs,
+      model: countedModel(options, () => used.requests++),
+      signal: options.signal,
+    });
+    if (translations.size === 0 && errors.length > 0)
+      return { inputs: before, errors };
+
+    // The author may have edited the package while the model was working.
+    const now = readWritableInputs(options);
+    const merged = mergeRuleLock({
+      files: now.files,
+      withPackages: now.withPkgs,
+      translations,
+    });
+    if (!merged.ok) {
+      throw new Error(
+        merged.loadErrors
+          ? formatDirLoadErrors(merged.loadErrors, options, now).join("\n")
+          : merged.error,
+      );
+    }
+    return {
+      inputs: merged.changed ? saveLock(options, now, merged.lockYaml) : now,
+      errors,
+    };
+  });
+
+  const inspection = inspectRuleLock(inputs.files, inputs.withPkgs);
+  const lang = packageUiLanguage(inspection);
+  const { requests } = used;
+  const footer = [
+    say(
+      lang,
+      `已使用 ${requests} 次请求。`,
+      `Used ${requests} ${requests === 1 ? "request" : "requests"}.`,
+    ),
+  ];
+  const confirmCommand = `${rulesCommand(options)} --confirm all${configFlag(options)}`;
+  if (inspection.sentences.some((s) => s.status === "pending")) {
+    footer.push(
+      say(
+        lang,
+        `确认请运行：${confirmCommand}\n也可以只确认几条，把 all 换成编号，例如 --confirm 1,3`,
+        `To confirm, run: ${confirmCommand}\nOr confirm specific entries by replacing all with numbers, e.g. --confirm 1,3`,
+      ),
+    );
+  }
+  const notes = rulesInactiveNotes(options.dir, inspection);
+  if (notes) footer.push(notes);
+  return {
+    exitCode: errors.length > 0 ? 1 : 0,
+    stdout: joinSections(formatRuleListing(inspection), footer.join("\n")),
+    stderr: errors.map((e) => `Translation batch failed: ${e}`).join("\n"),
+  };
+}
+
+async function confirmPending(
+  options: RulesOptions,
+  raw: string,
+): Promise<RulesResult> {
+  const selector = parseConfirmSelector(raw);
+  const { inputs, confirmed } = await locked(
+    options,
+    () => {
+      const now = readWritableInputs(options);
+      const result = confirmRules(now.files, selector, now.withPkgs);
+      if (!result.ok) throw new Error(confirmError(result, options, now));
+      return {
+        inputs: result.changed ? saveLock(options, now, result.lockYaml) : now,
+        confirmed: result.confirmed,
+      };
+    },
+    // The other command may be changing what the numbers stand for.
+    { waitMs: 0, thenList: rulesCommand(options) },
+  );
+
+  const inspection = inspectRuleLock(inputs.files, inputs.withPkgs);
+  const lang = packageUiLanguage(inspection);
+  if (confirmed.length > 0) {
+    const message = formatPostConfirmMessage({
+      commands: options,
+      withPackages: inputs.withPkgs,
+      inspection,
+      confirmed,
+      lang,
+    });
     return {
       exitCode: 0,
-      stdout: out.filter(Boolean).join("\n\n"),
+      stdout: joinSections(
+        formatConfirmedListing(inspection, confirmed),
+        message,
+      ),
       stderr: "",
     };
   }
-
-  const initial = readPackageInputs(options.dir, withDirs);
-  if (!initial.ok) {
-    return {
-      exitCode: 1,
-      stdout: "",
-      stderr: initial.error,
-      ...(wantsTranslate ? { requests: 0 } : {}),
-    };
-  }
-  const { targetFiles, targetPkg, withPkgs } = initial;
-
-  if (wantsTranslate) {
-    const recordErr = checkCreateRecordWritable(options.dir, withPkgs);
-    if (recordErr) {
-      return { exitCode: 1, stdout: "", stderr: recordErr, requests: 0 };
-    }
-    const pre = inspectRuleLock(targetFiles, withPkgs);
-    if (pre.loadErrors.length > 0) {
-      return {
-        exitCode: 1,
-        stdout: "",
-        stderr: formatDirLoadErrors(
-          pre.loadErrors,
-          options.dir,
-          targetPkg,
-          withDirs,
-          withPkgs,
-        ).join("\n"),
-        requests: 0,
-      };
-    }
-
-    let requests = 0;
-    let model: Model;
-    try {
-      if (options.model) {
-        const base = options.model;
-        model = (req) => {
-          requests++;
-          return base(req);
-        };
-      } else {
-        model = modelFromSlot(options.modelSlot!, options.configPath, {
-          onRequest: () => {
-            requests++;
-          },
-        });
-      }
-    } catch (err) {
-      return { exitCode: 1, stdout: "", stderr: errorText(err) };
-    }
-
-    let translated;
-    try {
-      translated = await translateRules({
-        files: targetFiles,
-        withPackages: withPkgs,
-        model,
-        signal: options.signal,
-      });
-    } catch (err) {
-      if (options.signal?.aborted) throw err;
-      return { exitCode: 1, stdout: "", stderr: errorText(err), requests };
-    }
-
-    // Re-read, merge, and atomically write inside the package lock only when there is something to write.
-    let finalFiles = targetFiles;
-    let finalWithPkgs = withPkgs;
-
-    const dryMerge =
-      translated.translations.size > 0 || translated.errors.length === 0
-        ? mergeRuleLock({
-            files: targetFiles,
-            withPackages: withPkgs,
-            translations: translated.translations,
-          })
-        : undefined;
-    const needsWrite = dryMerge ? !dryMerge.ok || dryMerge.changed : false;
-
-    if (needsWrite) {
-      let fileLock: FileLock;
-      try {
-        fileLock = await acquirePackageLock(options.dir, options.signal);
-      } catch (err) {
-        if (options.signal?.aborted) throw err;
-        return { exitCode: 1, stdout: "", stderr: errorText(err), requests };
-      }
-
-      try {
-        const reread = readPackageInputs(options.dir, withDirs);
-        if (!reread.ok) {
-          return { exitCode: 1, stdout: "", stderr: reread.error, requests };
-        }
-        finalFiles = reread.targetFiles;
-        finalWithPkgs = reread.withPkgs;
-        const recordErrNow = checkCreateRecordWritable(
-          options.dir,
-          finalWithPkgs,
-        );
-        if (recordErrNow) {
-          return { exitCode: 1, stdout: "", stderr: recordErrNow, requests };
-        }
-
-        const merged = mergeRuleLock({
-          files: finalFiles,
-          withPackages: finalWithPkgs,
-          translations: translated.translations,
-        });
-        if (!merged.ok) {
-          const stderr = merged.loadErrors
-            ? formatDirLoadErrors(
-                merged.loadErrors,
-                options.dir,
-                reread.targetPkg,
-                withDirs,
-                finalWithPkgs,
-              ).join("\n")
-            : merged.error;
-          return { exitCode: 1, stdout: "", stderr, requests };
-        }
-        if (merged.changed) {
-          const limitErr = checkPackageFileLimit(reread.targetSnap, [
-            LOCK_FILE,
-          ]);
-          if (limitErr) {
-            return { exitCode: 1, stdout: "", stderr: limitErr, requests };
-          }
-          const writeErr = tryWriteAtomic(lockPath, merged.lockYaml);
-          if (writeErr)
-            return { exitCode: 1, stdout: "", stderr: writeErr, requests };
-          finalFiles = new Map([...finalFiles, [LOCK_FILE, merged.lockYaml]]);
-        }
-      } finally {
-        fileLock.release();
-      }
-    }
-
-    const inspection = inspectRuleLock(finalFiles, finalWithPkgs);
-    const lang = packageUiLanguage(inspection);
-    const footer: string[] = [
-      lang === "zh"
-        ? `已使用 ${requests} 次请求。`
-        : `Used ${requests} ${requests === 1 ? "request" : "requests"}.`,
-    ];
-    if (inspection.sentences.some((s) => s.status === "pending")) {
-      const configFlag = options.configPath
-        ? ` --config ${quoteShellArg(options.configPath)}`
-        : "";
-      const confirmCmd = `${cmdBase} --confirm all${configFlag}`;
-      footer.push(
-        lang === "zh"
-          ? `确认请运行：${confirmCmd}\n也可以只确认几条，把 all 换成编号，例如 --confirm 1,3`
-          : `To confirm, run: ${confirmCmd}\nOr confirm specific entries by replacing all with numbers, e.g. --confirm 1,3`,
-      );
-    }
-    const notes = rulesInactiveNotes(options.dir, inspection, lang);
-    if (notes) footer.push(notes);
-    const listing = formatRuleListing(inspection);
-    const stdout = [listing, footer.join("\n")].filter(Boolean).join("\n\n");
-    const stderr =
-      translated.errors.length > 0
-        ? translated.errors
-            .map((e) => `Translation batch failed: ${e}`)
-            .join("\n")
-        : "";
-    return {
-      exitCode: translated.errors.length > 0 ? 1 : 0,
-      stdout,
-      stderr,
-      requests,
-    };
-  }
-
-  // List-only mode: no network, no file writes; surface lock or source load errors on stderr.
-  const lockErrors = targetPkg.problems
-    .filter((p) => p.level === "error" && p.file === LOCK_FILE)
-    .map((p) => formatProblem(p, options.dir));
-  const inspection = inspectRuleLock(targetFiles, withPkgs);
-  const loadErrors = formatDirLoadErrors(
-    inspection.loadErrors,
-    options.dir,
-    targetPkg,
-    withDirs,
-    withPkgs,
-  );
-  const lang = packageUiLanguage(inspection);
-  const listing = formatRuleListing(inspection);
-  const notes = rulesInactiveNotes(options.dir, inspection, lang);
-  const stdout = [listing, notes].filter(Boolean).join("\n\n");
-  const stderrLines = [...lockErrors, ...loadErrors];
-  if (stderrLines.length > 0) {
-    return { exitCode: 1, stdout, stderr: stderrLines.join("\n") };
-  }
-  return { exitCode: 0, stdout, stderr: "" };
+  const hasEffects = inspection.sentences.some((s) => s.kind === "effect");
+  return {
+    exitCode: 0,
+    stdout: joinSections(
+      formatRuleListing(inspection),
+      say(
+        lang,
+        `没有待确认的规则${hasEffects ? "或效果" : ""}。`,
+        `No pending rules${hasEffects ? " or effects" : ""} to confirm.`,
+      ),
+      rulesInactiveNotes(options.dir, inspection),
+    ),
+    stderr: "",
+  };
 }
 
-function readPackageInputs(
-  dir: string,
-  withDirs: readonly string[],
-):
-  | {
-      readonly ok: true;
-      readonly targetSnap: PackageDirSnapshot;
-      readonly targetFiles: PackageFiles;
-      readonly targetPkg: LoadedPackage;
-      readonly withPkgs: LoadedPackage[];
-    }
-  | { readonly ok: false; readonly error: string } {
-  let targetSnap: PackageDirSnapshot;
-  let withPkgs: LoadedPackage[];
+const joinSections = (
+  ...sections: readonly (string | false | undefined)[]
+): string => sections.filter(Boolean).join("\n\n");
+
+/** Does `work` while no other command touches the folder. */
+async function locked<T>(
+  options: RulesOptions,
+  work: () => T | Promise<T>,
+  wait: Pick<PackageLockOptions, "waitMs" | "thenList"> = {},
+): Promise<T> {
+  // Reading first keeps the lock from creating a folder that is not there.
+  const { lang } = readInputs(options);
+  const lock = await acquirePackageLock(options.dir, options.signal, {
+    lang,
+    ...wait,
+  });
   try {
-    targetSnap = readPackageDirStats(dir);
-    withPkgs = withDirs.map((d) => loadPackage(readPackageDir(d)));
-  } catch (err) {
-    return { ok: false, error: errorText(err) };
+    return await work();
+  } finally {
+    lock.release();
   }
-  const targetFiles = targetSnap.files;
-  const targetPkg = loadPackage(targetFiles);
-  if (!targetPkg.info) {
-    const errs = targetPkg.problems
+}
+
+function readInputs({ dir, withDirs = [] }: RulesOptions): Inputs {
+  const snapshot = readPackageDirStats(dir);
+  const withPkgs = withDirs.map((d) => loadPackage(readPackageDir(d)));
+  const pkg = loadPackage(snapshot.files);
+  if (!pkg.info) {
+    const errors = pkg.problems
       .filter((p) => p.level === "error")
       .map((p) => formatProblem(p, dir));
-    return {
-      ok: false,
-      error: errs.join("\n") || "package.yaml is missing or invalid",
-    };
+    throw new Error(errors.join("\n") || "package.yaml is missing or invalid");
   }
   const lang = pickPlainLanguage(
-    targetPkg.info.language,
-    `${targetPkg.info.name} ${targetPkg.rules.map((r) => r.sentence).join(" ")}`,
+    pkg.info.language,
+    `${pkg.info.name} ${pkg.rules.map((r) => r.sentence).join(" ")}`,
   );
-  const withErr = checkWithPackagesActive({
-    target: targetPkg,
+  const inactive = checkWithPackagesActive({
+    target: pkg,
     withPkgs,
     withDirs,
     lang,
   });
-  if (withErr) return { ok: false, error: withErr };
-  return { ok: true, targetSnap, targetFiles, targetPkg, withPkgs };
+  if (inactive) throw new Error(inactive);
+  return { snapshot, files: snapshot.files, pkg, withPkgs, lang };
+}
+
+/** Also refuses when `idea.record.yaml` is broken. Having none is fine (hand-written packages). */
+function readWritableInputs(options: RulesOptions): Inputs {
+  const inputs = readInputs(options);
+  const recordPath = path.join(path.resolve(options.dir), RECORD_FILE);
+  if (!existsSync(recordPath)) return inputs;
+  const bad = (message: string) =>
+    new Error(
+      `${message}. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`,
+    );
+  let text: string;
+  try {
+    text = readFileChecked(recordPath, RECORD_FILE);
+  } catch (err) {
+    throw bad(errorText(err));
+  }
+  const parsed = parseCreateRecord(text);
+  if (!parsed.ok) throw bad(parsed.error);
+  const missing = missingRecordPlugins(parsed.record, inputs.withPkgs);
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing plugin(s) ${missing.join(", ")} recorded in ${RECORD_FILE}; pass them with --with <dir>.`,
+    );
+  }
+  return inputs;
+}
+
+/** Returns the inputs as they are with the new lock file. */
+function saveLock(
+  options: RulesOptions,
+  inputs: Inputs,
+  lockYaml: string,
+): Inputs {
+  const tooMany = checkPackageFileLimit(inputs.snapshot, [LOCK_FILE]);
+  if (tooMany) throw new Error(tooMany);
+  const lockPath = path.join(path.resolve(options.dir), LOCK_FILE);
+  try {
+    writeFileAtomic(lockPath, lockYaml, MAX_PACKAGE_FILE_BYTES);
+  } catch (err) {
+    throw new Error(`Failed to write ${LOCK_FILE}: ${errorText(err)}`);
+  }
+  return {
+    ...inputs,
+    files: new Map([...inputs.files, [LOCK_FILE, lockYaml]]),
+  };
 }
 
 function formatDirLoadErrors(
   errors: readonly Problem[],
-  dir: string,
-  targetPkg: LoadedPackage,
-  withDirs: readonly string[],
-  withPkgs: readonly LoadedPackage[],
+  { dir, withDirs = [] }: RulesOptions,
+  { pkg, withPkgs }: Inputs,
 ): string[] {
-  const tagOf = (pkg: LoadedPackage, pkgDir: string) =>
-    pkg.info?.id ?? path.basename(path.resolve(pkgDir));
+  const tagOf = (owner: LoadedPackage, ownerDir: string) =>
+    owner.info?.id ?? path.basename(path.resolve(ownerDir));
   // Match `--with` problems by object identity so even broken-manifest packages get their directory path.
   const byProblem = new Map<Problem, { dir: string; tag: string }>();
   for (let i = 0; i < withPkgs.length; i++) {
@@ -485,24 +348,40 @@ function formatDirLoadErrors(
     const owner = { dir: withDirs[i]!, tag: tagOf(wp, withDirs[i]!) };
     for (const p of wp.problems) byProblem.set(p, owner);
   }
-  const targetOwner = { dir, tag: tagOf(targetPkg, dir) };
+  const targetOwner = { dir, tag: tagOf(pkg, dir) };
   return errors.map((p) => {
     const owner = byProblem.get(p) ?? targetOwner;
     return `[${owner.tag}] ${formatProblem(p, owner.dir)}`;
   });
 }
 
-function formatRulesCommand(dir: string, withDirs?: readonly string[]): string {
-  const withFlags = (withDirs ?? [])
-    .map((d) => ` --with ${quoteShellArg(d)}`)
-    .join("");
+function rulesCommand({ dir, withDirs = [] }: RulesOptions): string {
+  const withFlags = withDirs.map((d) => ` --with ${quoteShellArg(d)}`).join("");
   return `covel rules ${quoteShellArg(dir)}${withFlags}`;
+}
+
+const configFlag = ({ configPath }: RulesOptions): string =>
+  configPath ? ` --config ${quoteShellArg(configPath)}` : "";
+
+function confirmError(
+  result: Extract<ReturnType<typeof confirmRules>, { ok: false }>,
+  options: RulesOptions,
+  inputs: Inputs,
+): string {
+  if (result.loadErrors)
+    return formatDirLoadErrors(result.loadErrors, options, inputs).join("\n");
+  if (!result.failures) return result.error;
+  const inspection = inspectRuleLock(inputs.files, inputs.withPkgs);
+  return formatConfirmFailures(
+    result.failures,
+    options,
+    packageUiLanguage(inspection),
+  );
 }
 
 function formatConfirmFailures(
   failures: readonly ConfirmFailure[],
-  cmdBase: string,
-  configPath: string | undefined,
+  options: RulesOptions,
   lang: PlainLanguage,
 ): string {
   const zh = lang === "zh";
@@ -516,8 +395,7 @@ function formatConfirmFailures(
   const needsWith = failures.some((f) =>
     f.errors.some((e) => e.includes("stays inactive")),
   );
-  const configFlag = configPath ? ` --config ${quoteShellArg(configPath)}` : "";
-  const modelCmd = `${cmdBase} --model ${zh ? "<模型>" : "<model>"}${configFlag}`;
+  const modelCmd = `${rulesCommand(options)} --model ${zh ? "<模型>" : "<model>"}${configFlag(options)}`;
   const next = zh
     ? needsWith
       ? `请用 --with <目录> 提供缺少的依赖包，或修正后重译：${modelCmd}\n${modelSlotNote(lang)}`
@@ -528,33 +406,19 @@ function formatConfirmFailures(
   return [...blocks, next].join("\n");
 }
 
-function parseConfirmSelector(
-  raw: string,
-):
-  | { readonly ok: true; readonly selector: "all" | readonly number[] }
-  | { readonly ok: false; readonly error: string } {
+function parseConfirmSelector(raw: string): "all" | readonly number[] {
   const trimmed = raw.trim();
   if (!trimmed) {
-    return {
-      ok: false,
-      error: '--confirm needs "all" or rule numbers like "1,3"',
-    };
+    throw new Error('--confirm needs "all" or rule numbers like "1,3"');
   }
-  if (trimmed.toLowerCase() === "all") {
-    return { ok: true, selector: "all" };
-  }
-  const nums: number[] = [];
-  for (const part of trimmed.split(",")) {
-    const p = part.trim();
-    if (!/^\d+$/.test(p) || Number(p) < 1) {
-      return {
-        ok: false,
-        error: `invalid rule number "${p}" in --confirm (use "all" or positive numbers like "1,3")`,
-      };
-    }
-    nums.push(Number(p));
-  }
-  return { ok: true, selector: nums };
+  if (trimmed.toLowerCase() === "all") return "all";
+  return trimmed.split(",").map((part) => {
+    const text = part.trim();
+    if (/^\d+$/.test(text) && Number(text) >= 1) return Number(text);
+    throw new Error(
+      `invalid rule number "${text}" in --confirm (use "all" or positive numbers like "1,3")`,
+    );
+  });
 }
 
 function packageUiLanguage(inspection: RuleLockInspection): PlainLanguage {
@@ -602,18 +466,8 @@ function formatConfirmedListing(
 function rulesInactiveNotes(
   dir: string,
   inspection: RuleLockInspection,
-  lang: PlainLanguage,
 ): string | undefined {
   const { record } = readOrigin(dir);
+  const lang = packageUiLanguage(inspection);
   return formatRulesInactiveNotes({ inspection, record, lang });
-}
-
-/** Writes to a hidden temp file in the same directory, then renames into place. */
-function tryWriteAtomic(filePath: string, content: string): string | undefined {
-  try {
-    writeFileAtomic(filePath, content, MAX_PACKAGE_FILE_BYTES);
-    return undefined;
-  } catch (err) {
-    return `Failed to write ${LOCK_FILE}: ${errorText(err)}`;
-  }
 }

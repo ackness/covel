@@ -205,14 +205,18 @@ export function packageLockTarget(dir: string): string {
   return path.join(path.resolve(dir), ".covel-rules");
 }
 
+export interface PackageLockOptions {
+  readonly waitMs?: number;
+  readonly retryMs?: number;
+  readonly lang?: PlainLanguage;
+  /** The command that lists the numbers again, when what was asked for goes by number. */
+  readonly thenList?: string;
+}
+
 export async function acquirePackageLock(
   dir: string,
   signal?: AbortSignal,
-  opts?: {
-    readonly waitMs?: number;
-    readonly retryMs?: number;
-    readonly lang?: PlainLanguage;
-  },
+  opts?: PackageLockOptions,
 ): Promise<FileLock> {
   const lockTarget = packageLockTarget(dir);
   const lockPath = `${lockTarget}.lock`;
@@ -233,11 +237,12 @@ export async function acquirePackageLock(
       if (!(err instanceof LockBusyError)) throw err;
       const left = deadline - Date.now();
       if (left <= 0) {
+        const list = opts?.thenList;
         throw new Error(
           say(
             opts?.lang ?? "en",
-            `另一个 covel 命令正在处理这个目录${err.pid ? `（进程 ${err.pid}）` : ""}，请等它结束再运行。确定没有别的 covel 在运行时，可以删掉 ${lockPath} 和 ${takeoverPath}。`,
-            `Another covel command${err.pid ? ` (process ${err.pid})` : ""} is working on this folder; run this again once it is done. If you are sure no other covel process is running, you can delete ${lockPath} and ${takeoverPath}.`,
+            `另一个 covel 命令正在处理这个目录${err.pid ? `（进程 ${err.pid}）` : ""}，请等它结束再运行。${list ? `编号可能会变，请先重新看一遍：${list}。` : ""}确定没有别的 covel 在运行时，可以删掉 ${lockPath} 和 ${takeoverPath}。`,
+            `Another covel command${err.pid ? ` (process ${err.pid})` : ""} is working on this folder; run this again once it is done. ${list ? `The numbers may change, so list them again first: ${list}. ` : ""}If you are sure no other covel process is running, you can delete ${lockPath} and ${takeoverPath}.`,
           ),
         );
       }
@@ -246,16 +251,20 @@ export async function acquirePackageLock(
   }
 }
 
-/** Writes UTF-8 content atomically via a same-directory temp file and rename. */
+/**
+ * Writes UTF-8 content atomically via a same-directory temp file and rename.
+ * `beforeSwap` runs right before the rename; when it throws, the file stays as it is.
+ */
 export function writeFileAtomic(
   filePath: string,
   content: string,
   maxBytes: number,
+  beforeSwap?: () => void,
 ): void {
   const bytes = Buffer.byteLength(content, "utf-8");
   if (bytes > maxBytes) {
     throw new Error(
-      `Refusing to write ${path.basename(filePath)}: ${bytes} bytes exceeds the 1 MB limit (${maxBytes} bytes).`,
+      `Refusing to write ${path.basename(filePath)}: ${bytes} bytes exceeds the 1 MB limit (${maxBytes} bytes)`,
     );
   }
   const dir = path.dirname(filePath);
@@ -264,7 +273,10 @@ export function writeFileAtomic(
     `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${++lockSeq}.tmp`,
   );
   try {
-    writeFileSync(tmp, content, "utf-8");
+    // What the author keeps private stays private.
+    const mode = statSync(filePath, { throwIfNoEntry: false })?.mode;
+    writeFileSync(tmp, content, { encoding: "utf-8", mode });
+    beforeSwap?.();
     renameSync(tmp, filePath);
   } catch (err) {
     try {

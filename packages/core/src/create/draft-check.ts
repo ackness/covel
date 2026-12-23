@@ -16,7 +16,7 @@ import {
   type TypeItem,
 } from "../types.js";
 import { derivePackageFiles } from "./record.js";
-import { findSecretNameLeaks } from "./secret-leak.js";
+import { describeLeak, findSecretNameLeaks } from "./secret-leak.js";
 import type { CreateRecord } from "./types.js";
 
 export interface DraftIssue {
@@ -42,19 +42,20 @@ export interface DraftCheckOptions {
 export function checkDraft(options: DraftCheckOptions): DraftIssue[] {
   const { record, plugins } = options;
   const loaded = loadPackage(derivePackageFiles(record));
-  const libraries = [[loaded, ...plugins], [loaded]].map((packages) =>
-    buildLibrary(packages, { code: "unchecked" }),
-  );
-  const [withPlugins, alone] = libraries as [Library, Library];
+  const read = (packages: readonly LoadedPackage[]) =>
+    buildLibrary(packages, { code: "unchecked" });
+  const alone = read([loaded]);
+  const withPlugins = plugins.length > 0 ? read([loaded, ...plugins]) : alone;
+  const libraries = new Set([withPlugins, alone]);
   const { issues: tableIssues, material } = unfitRows(withPlugins, options);
 
   const found = [
     ...missingBasics(options),
     ...repeatedRules(options),
-    ...libraries.flatMap((library) => libraryIssues(library, record)),
+    ...[...libraries].flatMap((library) => libraryIssues(library, record)),
     ...tableIssues,
     ...exposedSecretThings(loaded, alone, record.world.id),
-    ...secretNamesInPublic(loaded, options),
+    ...exposedSecrets(loaded, options),
   ];
   const unique = new Map(
     found.map((issue) => [`${issue.itemId ?? ""}\0${issue.message}`, issue]),
@@ -201,19 +202,33 @@ function exposedSecretThings(
 }
 
 /** Later steps of an event list may name secrets: players see them only when they get there. */
-function secretNamesInPublic(
+function exposedSecrets(
   world: LoadedPackage,
   { record, pluginTypes }: DraftCheckOptions,
 ): DraftIssue[] {
   return findSecretNameLeaks(world, pluginTypes).map((leak) => {
-    const alt = `or give "${leak.secretName}" a longer name`;
+    const what = describeLeak(leak);
+    const remedy = (mark: string) =>
+      [
+        "remove it from public text",
+        mark,
+        leak.copied ? "" : `give "${leak.secretName}" a longer name`,
+      ]
+        .filter(Boolean)
+        .join(", or ");
     if (leak.itemId) {
       return {
         itemId: leak.itemId,
-        message: `item "${leak.itemId}" field "${leak.field}" mentions secret item "${leak.secretName}"; remove it from public text, mark "${leak.itemId}" secret: true, ${alt}`,
+        message: `item "${leak.itemId}" field "${leak.field}" ${what}; ${remedy(`mark "${leak.itemId}" secret: true`)}`,
       };
     }
-    const sentence = normalizeSentence(leak.sentence ?? "");
+    // The world cannot do without a name, so it is the secret that has to give way.
+    if (leak.sentence === undefined)
+      return {
+        itemId: leak.secretId,
+        message: `world.${leak.field} ${what}; ${remedy("")}`,
+      };
+    const sentence = normalizeSentence(leak.sentence);
     const rule = record.items.find(
       ({ item }) =>
         item.type === "rule" &&
@@ -222,7 +237,7 @@ function secretNamesInPublic(
     const ruleId = rule && String(rule.item.id);
     return {
       itemId: ruleId,
-      message: `public rule${ruleId ? ` "${ruleId}"` : ""} mentions secret item "${leak.secretName}"; mark the rule secret: true, remove "${leak.secretName}" from public text, ${alt}`,
+      message: `public rule${ruleId ? ` "${ruleId}"` : ""} ${what}; ${remedy("mark the rule secret: true")}`,
     };
   });
 }

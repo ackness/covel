@@ -3,6 +3,7 @@ export {
   cleanSingleLine,
   countUnorganizedParagraphs,
   say,
+  withoutSettled,
   type ApplyChoicesOptions,
 } from "./choices.js";
 export { sha256Hex } from "./hash.js";
@@ -38,7 +39,6 @@ export {
 } from "./secret-leak.js";
 export { splitIdea, type IdeaParagraph } from "./split.js";
 export {
-  GENERATED_ITEMS_FILE,
   GENERATED_PACKAGE_FILE,
   IDEA_FILE,
   RECORD_FILE,

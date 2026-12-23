@@ -713,36 +713,39 @@ covel create <dir> --model <slot> --keep 1,3 --drop 2 --answer "4=on the second 
 `--answer` also edits a suggestion before keeping it; `--defaults` accepts the
 suggested answer for every unanswered question.
 
-Edit `idea.md` as your source of truth and re-run `covel create <dir> --model <slot>`
-whenever it changes (keep passing the same `--with` plugins; to drop a plugin, copy
-`idea.md` alone into an empty folder). Both `covel create` and `covel rules` check
-every `--with` package before anything else and stop without writing, not even
-finishing an interrupted write, if one cannot activate (e.g. missing `needs` or load error). When every paragraph hash
-matches in the same order, the `--with` plugins and their table definitions and
-descriptions have not changed, no items were dropped or paragraphs left unused, and
-validation passes, `covel create` skips calling the organize model and goes straight
-to translating rules and effects. Plugin table types are stored as full names
-(`pkg#type`) in the record and `items.yaml`. Unsettled rejected items, questions and suggestions
-persist in `unsettled` inside `idea.record.yaml` (with monotonic `!n` keys for
-entries without a valid `id`, keeping all original cited paragraphs intact) until
-fixed, explicitly removed, or every cited paragraph vanishes, while `paragraphHashes`
-stays complete so deletions, reorders, and retries are all detected cleanly.
-Untouched surviving items whose source quotes remain and were neither resubmitted nor
-removed are never dropped. If one of them still has an error on the final `done`,
-this run's changes conflict with it: the run fails, nothing is written and the
-previous package stays playable. The exception is a row that no longer fits an
-updated plugin table: it stays in `items` as material and recovers automatically
-when switching back without re-running the model when nothing else changed. Unusable plugin table rows are listed by their disk names (tagged with `id`
-on duplicates) in one combined notice. Do not edit the generated
-`package.yaml`, `items.yaml`, `idea.record.yaml` or `covel.lock.yaml` by hand; if
-`package.yaml` or `items.yaml` was changed outside the tool, `covel create` stops
-unless you pass `--overwrite`.
+Every answer is written into `idea.md` as soon as you give it.
+
+`idea.md` stays the source. Edit it and run the same command again whenever you
+like. An item whose lines are still there keeps its name and content; only what you
+wrote anew or changed is organized. When neither the document nor a plugin changed,
+nothing that is already in the world changes. Keep passing the same `--with`
+plugins; to drop one, copy `idea.md` alone into an empty folder. A `--with` package
+that cannot activate (a missing `needs`, an error) stops the command before it
+writes anything.
+
+The world is one generated file, `package.yaml`. It is replaced as a whole and only
+by a world that can be read without errors, so a run that fails or is cut off leaves
+the previous world playable. After a change, all rules and effects wait for you to
+confirm them again.
+
+What could not be taken is listed with the reason, until a later run gets it right or
+the lines it came from are gone. Rows that no longer fit the table of an updated
+plugin stay in the world as material and work again once they fit.
+
+Do not edit `package.yaml`, `idea.record.yaml` or `covel.lock.yaml` by hand: once
+`package.yaml` was changed outside the tool, `covel create` stops unless you pass
+`--overwrite`. Beside them the folder may hold `assets/`, `readme.md` and `setup.md`,
+but no other package files.
+
+One command works on a folder at a time. Another one waits a few seconds and then says
+so; `covel rules --confirm` does not wait at all, because the numbers may change:
+list the rules again first.
 
 ## When something is wrong
 
 One broken item is skipped, and the report names its file, line, item and field.
 The rest of the package still works. `covel check <folder>` lists every problem
-(including a notice when public text mentions a secret item's name — for a public item
-whose type has an event list, steps after the first are hidden until reached, so only
+(including a notice when public text mentions a secret item's name or repeats its
+whole text — for a public item whose type has an event list, steps after the first are hidden until reached, so only
 step 1, the item's name, text, effect fields and other public fields are checked);
 with `--allow-code` it also loads `code/index.js` and checks what that exports.

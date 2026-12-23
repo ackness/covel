@@ -7,15 +7,11 @@ import { createCallBudget, runAgentLoop } from "../agents/index.js";
 import { buildLibrary, loadPackage } from "../items/index.js";
 import { errorMessage } from "../state/index.js";
 import type { LoadedPackage, TypeItem } from "../types.js";
+import { withoutSettled } from "./choices.js";
 import { createDraftStepTracker, parseDraftCall } from "./draft-call.js";
 import { Draft } from "./draft.js";
-import { sha256Hex } from "./hash.js";
 import { buildDraftTool, buildOrganizeSystemPrompt } from "./prompt.js";
-import {
-  computePluginHashes,
-  derivePackageFiles,
-  samePluginHashes,
-} from "./record.js";
+import { computePluginHashes, derivePackageFiles } from "./record.js";
 import { splitIdea } from "./split.js";
 import type { CreateRecord, OrganizeOptions, OrganizeResult } from "./types.js";
 
@@ -51,20 +47,14 @@ export async function organize(
   const inspected = inspectPlugins(plugins, options.record);
   if (!inspected.ok) return { ok: false, error: inspected.error };
   const { pluginTypes, pluginHashes } = inspected;
-  // Suggestions are for something new to look at, not for a second look at the same.
-  const { record } = options;
-  const followUp =
-    record !== undefined &&
-    sha256Hex(options.idea) === record.ideaHash &&
-    samePluginHashes(record.plugins, pluginHashes);
+  const { idea, record } = options;
   const draft = new Draft({
-    idea: options.idea,
+    idea,
     paragraphs,
     plugins,
     pluginTypes,
     pluginHashes,
-    last: record,
-    followUp,
+    last: record && withoutSettled(record, idea),
   });
   if (draft.isUpToDate()) return { ok: true, record: draft.toRecord() };
 
@@ -145,7 +135,7 @@ export async function organize(
           text: buildOrganizeSystemPrompt({
             pluginTypes,
             plugins,
-            followUp,
+            followUp: draft.followUp,
             hasPrevious: record !== undefined,
             hasOpenItems: draft.hasOpenPrompts,
           }),

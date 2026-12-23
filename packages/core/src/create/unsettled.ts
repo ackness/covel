@@ -8,8 +8,10 @@ import { unsettledFix } from "./prompt.js";
 import type { CreateRecord, UnsettledItem } from "./types.js";
 
 export interface Rejection extends Omit<UnsettledItem, "key"> {
-  /** An item id, or the `!n` key of the entry this one replaces. */
+  /** What the item calls itself; a key of its own if that is no valid ID. */
   readonly id?: string;
+  /** The key of the entry this one replaces. */
+  readonly replaces?: string;
 }
 
 export class Unsettled {
@@ -51,12 +53,8 @@ export class Unsettled {
   }
 
   /** Enters what cannot be taken and returns the line that tells the model. */
-  reject({ id, ...entry }: Rejection): string {
-    const known = id !== undefined ? this.entries.get(id) : undefined;
-    const key =
-      id && (isItemId(id) || (known && known.list === entry.list))
-        ? id
-        : `!${this.nextKey++}`;
+  reject({ id, replaces, ...entry }: Rejection): string {
+    const key = replaces ?? (id && isItemId(id) ? id : `!${this.nextKey++}`);
     const before = this.entries.get(key);
     const name = entry.name || before?.name;
     const from = before?.from ?? this.takenQuotes.get(key) ?? [];

@@ -1,6 +1,6 @@
 /**
  * Strict parsing and canonical formatting of `idea.record.yaml`, plus
- * deterministic derivation of `package.yaml` and `items.yaml` from a record.
+ * deterministic derivation of `package.yaml` from a record.
  */
 import { stringify } from "yaml";
 import {
@@ -30,7 +30,6 @@ import {
 } from "../values.js";
 import { sha256Hex } from "./hash.js";
 import {
-  GENERATED_ITEMS_FILE,
   GENERATED_PACKAGE_FILE,
   RECORD_FILE,
   type CreateRecord,
@@ -467,18 +466,6 @@ export function validateDraftItem(
     }
   }
 
-  // It would silently start at 0. A record only repeats what was accepted, so it is not checked again.
-  if (
-    pluginTypes !== undefined &&
-    rawType === "state" &&
-    rawItem.kind === "number" &&
-    rawItem.value === undefined
-  ) {
-    errors.push(
-      `${who}.value: a number needs its value at the start of the game; if nothing says what it is, ask instead of guessing`,
-    );
-  }
-
   if (errors.length > 0 || !rawId) return { ok: false, errors };
 
   const itemProblems: Problem[] = [];
@@ -503,6 +490,17 @@ export function validateDraftItem(
       ok: false,
       errors: errors.length > 0 ? errors : [`${who}: invalid item shape`],
     };
+  }
+  // A record only repeats what was accepted, so it is not checked again.
+  if (
+    pluginTypes !== undefined &&
+    parsed.type === "state" &&
+    parsed.spec.kind === "number" &&
+    parsed.initial === null
+  ) {
+    errors.push(
+      `${who}.value: a number needs its value at the start of the game; if nothing says what it is, ask instead of guessing`,
+    );
   }
   if (matchedType) {
     if (parsed.type !== "other") {
@@ -585,7 +583,7 @@ export function isUneditedGeneratedFile(text: string): boolean {
   return text === signed(text.slice(bodyAt));
 }
 
-/** Canonicalizes one draft item for `items.yaml` (stripping temporary `id` from `type: rule`). */
+/** Canonicalizes one draft item for the package (stripping temporary `id` from `type: rule`). */
 export function serializePackageItem(
   item: Readonly<Record<string, Json>>,
 ): Readonly<Record<string, Json>> {
@@ -601,12 +599,13 @@ export function serializePackageItem(
   return canonicalItemRecord(item);
 }
 
-/** Deterministically derives `package.yaml` and `items.yaml` from a CreateRecord. */
+/**
+ * Derives the package from a record. It is one file, so that a reader finds
+ * either the old world or the new one, never half of each.
+ */
 export function derivePackageFiles(
   record: Pick<CreateRecord, "world" | "start" | "suggests" | "items">,
 ): PackageFiles {
-  const toYaml = (value: unknown) =>
-    signed(stringify(value, { aliasDuplicateObjects: false, lineWidth: 0 }));
   const manifest = {
     kind: "world",
     id: record.world.id,
@@ -616,16 +615,13 @@ export function derivePackageFiles(
     ...(record.suggests.length > 0
       ? { suggests: [...new Set(record.suggests)].sort() }
       : {}),
+    items: record.items.map(({ item }) => serializePackageItem(item)),
   };
-  return new Map([
-    [GENERATED_PACKAGE_FILE, toYaml(manifest)],
-    [
-      GENERATED_ITEMS_FILE,
-      toYaml({
-        items: record.items.map(({ item }) => serializePackageItem(item)),
-      }),
-    ],
-  ]);
+  const yaml = stringify(manifest, {
+    aliasDuplicateObjects: false,
+    lineWidth: 0,
+  });
+  return new Map([[GENERATED_PACKAGE_FILE, signed(yaml)]]);
 }
 
 /** Computes sorted `suggests` plugin IDs from the plugin types used in raw item objects. */

@@ -52,9 +52,8 @@ export interface DraftOptions {
   readonly plugins: readonly LoadedPackage[];
   readonly pluginTypes: readonly TypeItem[];
   readonly pluginHashes: Readonly<Record<string, string>>;
+  /** The last run, without what the document has settled since. */
   readonly last?: CreateRecord;
-  /** The author wrote nothing since the last run but choices: no new suggestions. */
-  readonly followUp: boolean;
 }
 
 /** An item the last run took whose quotes are all still in the document. */
@@ -78,6 +77,8 @@ interface CallReport {
 }
 
 export class Draft {
+  /** The author wrote nothing since the last run but choices: no new suggestions. */
+  readonly followUp: boolean;
   readonly unsettled: Unsettled;
   readonly questions: OpenQuestion[];
   readonly suggestions: OpenSuggestion[];
@@ -88,6 +89,7 @@ export class Draft {
   private nextNumber: number;
   private readonly reminded = new Set<string>();
 
+  private readonly ideaHash: string;
   private readonly hashes: readonly string[];
   private readonly newParagraphs: readonly IdeaParagraph[];
   private readonly newTexts: ReadonlySet<string>;
@@ -102,17 +104,18 @@ export class Draft {
     const texts = new Set(paragraphs.map((p) => p.text));
     const stands = (from: readonly string[]) => from.every((q) => texts.has(q));
 
-    this.unsettled = new Unsettled(last, texts, options.followUp);
+    this.ideaHash = sha256Hex(options.idea);
+    this.pluginsChanged =
+      last !== undefined &&
+      !samePluginHashes(last.plugins, options.pluginHashes);
+    this.followUp = last?.ideaHash === this.ideaHash && !this.pluginsChanged;
+    this.unsettled = new Unsettled(last, texts, this.followUp);
     this.world = { ...last?.world };
     this.start =
       last?.start && stands(last.start.from) ? last.start : undefined;
     this.nextNumber = last?.nextNumber ?? 1;
-    this.questions = (last?.questions ?? []).filter(
-      (q) => !isAnswered(options.idea, q.question),
-    );
-    this.suggestions = (last?.suggestions ?? []).filter(
-      (s) => !isStated(options.idea, s.text),
-    );
+    this.questions = [...(last?.questions ?? [])];
+    this.suggestions = [...(last?.suggestions ?? [])];
 
     this.stale = (last?.items ?? []).filter((entry) => !stands(entry.from));
     for (const entry of last?.items ?? []) {
@@ -147,9 +150,6 @@ export class Draft {
     this.newTexts = new Set(this.newParagraphs.map((p) => p.text));
     this.goneParagraphs = before.filter((hash) => !now.has(hash)).length;
     this.sameOrder = sameJson([...before], [...this.hashes]);
-    this.pluginsChanged =
-      last !== undefined &&
-      !samePluginHashes(last.plugins, options.pluginHashes);
   }
 
   get hasOpenPrompts(): boolean {
@@ -157,10 +157,10 @@ export class Draft {
   }
 
   userPrompt(): string {
-    const { last, paragraphs, followUp } = this.options;
+    const { last, paragraphs } = this.options;
     return buildOrganizeUserPrompt({
       paragraphs,
-      previous: last && { ...last, questions: this.questions },
+      previous: last,
       survivingItems: [...this.items.values()],
       survivingStart: this.start,
       newParagraphIndices: this.newParagraphs.map((p) => p.index),
@@ -175,8 +175,15 @@ export class Draft {
         misfit === undefined ? [] : [{ id, reason: misfit }],
       ),
       unsettledItems: this.unsettled.list(),
-      followUp,
+      followUp: this.followUp,
     });
+  }
+
+  /** The model looks at the same as last time, so what was taken then has no reason to change. */
+  private get sameSource(): boolean {
+    return (
+      this.options.last !== undefined && this.sameOrder && !this.pluginsChanged
+    );
   }
 
   /** Nothing to organize: same document, same plugins, nothing left over, nothing wrong. */
@@ -184,8 +191,7 @@ export class Draft {
     const { last } = this.options;
     return (
       last !== undefined &&
-      this.sameOrder &&
-      !this.pluginsChanged &&
+      this.sameSource &&
       this.unsettled.size === 0 &&
       this.stale.length === 0 &&
       (last.start === undefined || this.start !== undefined) &&
@@ -206,7 +212,7 @@ export class Draft {
       .sort(([a], [b]) => placeOf(a) - placeOf(b))
       .map(([, entry]) => entry);
     return {
-      ideaHash: sha256Hex(idea),
+      ideaHash: this.ideaHash,
       paragraphHashes: this.hashes,
       ...this.unsettled.toRecord(),
       plugins: pluginHashes,
@@ -276,13 +282,13 @@ export class Draft {
       accepted: 0,
       removed: 0,
     };
-    if (raw.world !== undefined) {
+    if (raw.world !== undefined && !this.sameSource) {
       const isFixed = this.options.last !== undefined;
       readWorld(raw.world, this.world, isFixed, report.errors, report.notes);
     }
     this.remove(call, report);
     this.takeItems(call, report);
-    if (raw.start !== undefined) {
+    if (raw.start !== undefined && !(this.sameSource && this.start)) {
       const read = readStart(raw.start, this.options.paragraphs);
       if (read.ok) this.start = read.start;
       else report.errors.push(...read.errors);
@@ -290,7 +296,7 @@ export class Draft {
     if (raw.withdraw !== undefined) this.withdraw(raw.withdraw, report);
     if (raw.questions !== undefined)
       this.takePrompts("questions", raw.questions, report);
-    if (raw.suggestions !== undefined && !this.options.followUp) {
+    if (raw.suggestions !== undefined && !this.followUp) {
       this.takePrompts("suggestions", raw.suggestions, report);
     } else if (Array.isArray(raw.suggestions) && raw.suggestions.length > 0) {
       report.notes.push(
@@ -357,6 +363,12 @@ export class Draft {
   private remove(call: ParsedDraftCall, report: CallReport): void {
     for (const id of call.removeSet) {
       if (call.conflictedReasons.has(id) || call.removeDupes.has(id)) continue;
+      if (this.sameSource && this.kept.has(id)) {
+        report.notes.push(
+          `Kept item "${id}": the document says the same as when it was taken.`,
+        );
+        continue;
+      }
       const wasUnsettled = this.unsettled.drop(id);
       const wasInDraft = this.items.delete(id);
       if (wasInDraft) this.touch(id);
@@ -501,7 +513,7 @@ export class Draft {
         .find((u) => u.list === list && u.name && u.name === name);
       const reject = (reason: string) => {
         const line = this.unsettled.reject({
-          id: earlier?.key,
+          replaces: earlier?.key,
           list,
           type: kind,
           name,
@@ -514,9 +526,9 @@ export class Draft {
       if (!read.ok) return reject(read.errors.join("; "));
       const { text, blocking } = read;
       const same = normalizeChoiceKey(text[key]!);
+      const isSettled = list === "questions" ? isAnswered : isStated;
       const isKnown =
-        seen.has(same) ||
-        (list === "questions" && isAnswered(this.options.idea, text[key]!));
+        seen.has(same) || isSettled(this.options.idea, text[key]!);
       if (!isKnown && open.length >= max)
         return reject(`${label}: at most ${max} open ${list} are allowed`);
       if (earlier) this.unsettled.drop(earlier.key);

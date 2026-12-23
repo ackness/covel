@@ -84,21 +84,20 @@ export function parseChoiceFlags(
   };
 }
 
-/** Asks about every open question and suggestion; `undefined` when nothing was chosen. */
-export async function askChoices(
+/**
+ * Asks about every open question and suggestion until the author stops. Each
+ * choice comes out as soon as it is made, so that it can be saved right away.
+ */
+export async function* askChoices(
   record: CreateRecord,
   readLine: NonNullable<CreateIO["readLine"]>,
   print: (text: string) => void,
   lang: PlainLanguage,
-): Promise<CreateChoices | undefined> {
+): AsyncGenerator<CreateChoices, void> {
   const t = (zh: string, en: string) => say(lang, zh, en);
-  const keep: number[] = [];
-  const drop: number[] = [];
-  const answers = new Map<number, string>();
-  const chosen = () =>
-    keep.length + drop.length + answers.size > 0
-      ? { keep, drop, answers }
-      : undefined;
+  const answer = (number: number, text: string): CreateChoices => ({
+    answers: new Map([[number, text]]),
+  });
 
   const blockingFirst = [...record.questions].sort(
     (a, b) =>
@@ -124,8 +123,8 @@ export async function askChoices(
         "Your answer (press Enter for suggestion): ",
       ),
     );
-    if (reply === null) return chosen();
-    answers.set(q.number, reply.trim() || q.suggest);
+    if (reply === null) return;
+    yield answer(q.number, reply.trim() || q.suggest);
   }
 
   for (const s of record.suggestions) {
@@ -146,14 +145,14 @@ export async function askChoices(
         "Keep? (y=keep / Enter=drop / type modified text): ",
       ),
     );
-    if (reply === null) return chosen();
+    if (reply === null) return;
     const trimmed = reply.trim();
     if (!trimmed || /^(?:n|no|不|不留|删|否)$/i.test(trimmed))
-      drop.push(s.number);
-    else if (/^(?:y|yes|是|留|保留)$/i.test(trimmed)) keep.push(s.number);
-    else answers.set(s.number, trimmed);
+      yield { drop: [s.number] };
+    else if (/^(?:y|yes|是|留|保留)$/i.test(trimmed))
+      yield { keep: [s.number] };
+    else yield answer(s.number, trimmed);
   }
-  return chosen();
 }
 
 export const isYes = (reply: string | null): boolean =>

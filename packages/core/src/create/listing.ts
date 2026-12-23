@@ -20,6 +20,8 @@ export interface CreateListingOptions {
   readonly record: CreateRecord;
   /** The package on disk; absent before the first one is made. */
   readonly inspection?: RuleLockInspection;
+  /** That package is not the one the record makes: the last run was cut off in between. */
+  readonly outdated?: boolean;
   /** The `--with` packages loaded alongside the world. */
   readonly withPackages?: readonly LoadedPackage[];
   /** An earlier package was replaced in this run, so saved games may not fit it. */
@@ -28,10 +30,10 @@ export interface CreateListingOptions {
 }
 
 export function formatCreateListing(options: CreateListingOptions): string {
-  const { idea, record, inspection, withPackages } = options;
+  const { idea, record, inspection, outdated, withPackages } = options;
   const lang = pickPlainLanguage(record.world.language, idea);
   const readiness = assessReadiness(
-    { inspection, withPackages, record, idea },
+    { inspection, outdated, withPackages, record, idea },
     lang,
   );
   const nextSteps = formatNextSteps(readiness, options.commands, lang, "all");

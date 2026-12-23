@@ -1,5 +1,5 @@
 /**
- * Detects secret item names appearing inside public text of the same package.
+ * Detects secret item names, and secret texts copied as a whole, inside public text of the same package.
  * Shared by `organize` (rejected at `done`) and `covel check` (reported as notice).
  */
 import { findType, ruleCounterRefs } from "../items/index.js";
@@ -16,6 +16,9 @@ import { isRecord } from "../values.js";
 export interface SecretNameLeak {
   readonly secretId: string;
   readonly secretName: string;
+  /** The public text repeats the whole text of the secret item, not just its name. */
+  readonly copied?: true;
+  /** Absent for a rule, and for the name of the world itself. */
   readonly itemId?: string;
   readonly itemName?: string;
   readonly sentence?: string;
@@ -25,6 +28,8 @@ export interface SecretNameLeak {
 }
 
 const ASCII_WORD = /[A-Za-z0-9_]/;
+/** A shorter text ("a key") may well be said in public too. */
+const MIN_COPIED_TEXT = 6;
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -124,25 +129,39 @@ function resolveItemType(
   return found.ok ? found.type : undefined;
 }
 
-/** Finds every secret item name mentioned in public items or public rules of `pkg`. */
+interface Secret {
+  readonly id: string;
+  readonly name: string;
+  readonly re: RegExp;
+  readonly copied?: true;
+}
+
+const leakOf = ({ id, name, copied }: Secret) => ({
+  secretId: id,
+  secretName: name,
+  ...(copied ? { copied } : {}),
+});
+
+/** Finds every secret that the package's own name, a public item or a public rule gives away. */
 export function findSecretNameLeaks(
   pkg: LoadedPackage,
   types?: readonly TypeItem[],
 ): SecretNameLeak[] {
   const counters = ruleCounterRefs(pkg);
-  const secrets: {
-    readonly id: string;
-    readonly name: string;
-    readonly re: RegExp;
-  }[] = [];
+  const secrets: Secret[] = [];
 
   for (const item of pkg.items) {
     if (!item.secret || item.type === "trigger" || counters.has(item.ref)) {
       continue;
     }
+    const secret = { id: item.id, name: item.name.trim() };
     const re = buildNameMatcher(item.name);
-    if (!re) continue;
-    secrets.push({ id: item.id, name: item.name.trim(), re });
+    if (re) secrets.push({ ...secret, re });
+    const text =
+      item.text.trim().length >= MIN_COPIED_TEXT
+        ? buildNameMatcher(item.text)
+        : undefined;
+    if (text) secrets.push({ ...secret, re: text, copied: true });
   }
   if (secrets.length === 0) return [];
 
@@ -164,6 +183,17 @@ export function findSecretNameLeaks(
     leaks.push(leak);
   };
 
+  for (const field of ["name", "description"] as const) {
+    for (const secret of secrets) {
+      if (!secret.re.test(pkg.info?.[field] ?? "")) continue;
+      addLeak(`package\0${field}\0${secret.id}`, {
+        ...leakOf(secret),
+        field,
+        file: "package.yaml",
+      });
+    }
+  }
+
   for (const item of pkg.items) {
     if (item.secret || item.type === "trigger" || item.type === "type")
       continue;
@@ -172,8 +202,7 @@ export function findSecretNameLeaks(
       for (const secret of secrets) {
         if (!secret.re.test(text)) continue;
         addLeak(`item\0${item.id}\0${field}\0${secret.id}`, {
-          secretId: secret.id,
-          secretName: secret.name,
+          ...leakOf(secret),
           itemId: item.id,
           itemName: item.name,
           field,
@@ -189,8 +218,7 @@ export function findSecretNameLeaks(
     for (const secret of secrets) {
       if (!secret.re.test(rule.sentence)) continue;
       addLeak(`rule\0${rule.file}\0${rule.line}\0${secret.id}`, {
-        secretId: secret.id,
-        secretName: secret.name,
+        ...leakOf(secret),
         sentence: rule.sentence,
         field: "rule",
         file: rule.file,
@@ -202,23 +230,42 @@ export function findSecretNameLeaks(
   return leaks;
 }
 
-/** Converts secret-name leaks into `notice` Problems for `covel check`. */
+/** How the public text gives the secret away, to follow what it stands in. */
+export const describeLeak = ({ secretName, copied }: SecretNameLeak): string =>
+  copied
+    ? `repeats the text of secret item "${secretName}"`
+    : `mentions secret item "${secretName}"`;
+
+/** Converts leaks into `notice` Problems for `covel check`. */
 export function secretLeakProblems(
   pkg: LoadedPackage,
   types?: readonly TypeItem[],
 ): Problem[] {
   const pkgId = pkg.info?.id;
-  return findSecretNameLeaks(pkg, types).map((leak) => ({
-    level: "notice",
-    message: `public ${leak.field} mentions secret item "${leak.secretName}"`,
-    hint:
-      leak.field === "rule"
-        ? `mark the rule secret: true, remove "${leak.secretName}" from public text, or give "${leak.secretName}" a longer name`
-        : `remove "${leak.secretName}" from public text, mark this item secret: true, or give "${leak.secretName}" a longer name`,
-    ...(pkgId !== undefined ? { package: pkgId } : {}),
-    ...(leak.file !== undefined ? { file: leak.file } : {}),
-    ...(leak.line !== undefined ? { line: leak.line } : {}),
-    ...(leak.itemId !== undefined ? { item: leak.itemId } : {}),
-    field: leak.field,
-  }));
+  return findSecretNameLeaks(pkg, types).map((leak) => {
+    const { secretName, copied, field } = leak;
+    const inRule = leak.sentence !== undefined;
+    const ways = [
+      `remove ${copied ? "it" : `"${secretName}"`} from public text`,
+      ...(inRule || leak.itemId !== undefined
+        ? [`mark ${inRule ? "the rule" : "this item"} secret: true`]
+        : []),
+      ...(copied ? [] : [`give "${secretName}" a longer name`]),
+    ];
+    return {
+      level: "notice",
+      message: `public ${field} ${describeLeak(leak)}`,
+      hint: joinOr(ways),
+      ...(pkgId !== undefined ? { package: pkgId } : {}),
+      ...(leak.file !== undefined ? { file: leak.file } : {}),
+      ...(leak.line !== undefined ? { line: leak.line } : {}),
+      ...(leak.itemId !== undefined ? { item: leak.itemId } : {}),
+      field,
+    };
+  });
 }
+
+const joinOr = (ways: readonly string[]): string =>
+  ways.length > 2
+    ? `${ways.slice(0, -1).join(", ")}, or ${ways.at(-1)}`
+    : ways.join(" or ");

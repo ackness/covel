@@ -15,7 +15,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   buildLibrary,
   foldLog,
-  GENERATED_ITEMS_FILE,
   GENERATED_PACKAGE_FILE,
   IDEA_FILE,
   loadPackage,
@@ -710,7 +709,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, IDEA_FILE), SALT_POST_IDEA, "utf-8");
 
-    // Round 1: blocking question on start -> writes ONLY idea.record.yaml, NOT package.yaml / items.yaml!
+    // Round 1: blocking question on start -> writes ONLY idea.record.yaml, NOT package.yaml!
     const r1 = await runCreate({
       dir,
       withDirs: [questsDir],
@@ -719,9 +718,8 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(r1.exitCode, r1.stderr).toBe(0);
     expect(existsSync(path.join(dir, RECORD_FILE))).toBe(true);
     expect(existsSync(path.join(dir, GENERATED_PACKAGE_FILE))).toBe(false);
-    expect(existsSync(path.join(dir, GENERATED_ITEMS_FILE))).toBe(false);
 
-    // Round 2: answer via CLI flags + --model -> now writes package.yaml & items.yaml!
+    // Round 2: answer via CLI flags + --model -> now writes package.yaml!
     const r2 = await runCreate({
       dir,
       withDirs: [questsDir],
@@ -737,9 +735,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     });
     expect(r2.exitCode, r2.stderr).toBe(0);
     expect(existsSync(path.join(dir, GENERATED_PACKAGE_FILE))).toBe(true);
-    expect(existsSync(path.join(dir, GENERATED_ITEMS_FILE))).toBe(true);
     const v1PkgBytes = readFileSync(path.join(dir, GENERATED_PACKAGE_FILE));
-    const v1ItemsBytes = readFileSync(path.join(dir, GENERATED_ITEMS_FILE));
 
     // Confirm rules so v1 is playable.
     expect(
@@ -747,7 +743,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     ).toBe(0);
 
     // Round 3: edit idea.md so start is undecided again -> re-organize returns a blocking question.
-    // Previous playable package.yaml and items.yaml MUST stay byte-for-byte intact and playable!
+    // Previous playable package.yaml MUST stay byte-for-byte intact and playable!
     const edited = readFileSync(path.join(dir, IDEA_FILE), "utf-8").replace(
       "- 问：游戏从哪里开始？ 答：游戏从驿站院子开始。",
       "- 起点我现在又没想好了。",
@@ -791,9 +787,6 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(r3.exitCode, r3.stderr).toBe(0);
     expect(readFileSync(path.join(dir, GENERATED_PACKAGE_FILE))).toEqual(
       v1PkgBytes,
-    );
-    expect(readFileSync(path.join(dir, GENERATED_ITEMS_FILE))).toEqual(
-      v1ItemsBytes,
     );
     const stillPlayable = buildLibrary(
       [
@@ -1029,9 +1022,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       withDirs,
       ...choices,
       fsHooks: {
-        appendFile(filePath, text) {
-          // Ends in the middle of a letter.
-          appendFileSync(filePath, Buffer.from(text).subarray(0, -5));
+        beforeSwap() {
           throw new Error("disk full");
         },
       },
@@ -1047,7 +1038,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       withDirs,
       ...choices,
       fsHooks: {
-        writeAtomic() {
+        afterSwap() {
           throw new Error("cut");
         },
       },
@@ -1110,7 +1101,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(bomBytes.includes(0)).toBe(false);
     expect(bomBytes.subarray(0, 3)).toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
 
-    // An editor that saves between our read and our append: both texts stay.
+    // An editor that saves at the same moment wins; the author gets their choices back as text.
     const editorDir = makeAppendFixture();
     await runCreate({
       dir: editorDir,
@@ -1122,15 +1113,16 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       withDirs,
       keep: ["4"],
       fsHooks: {
-        appendFile(filePath, text) {
+        beforeSwap(filePath) {
           appendFileSync(filePath, "\n南门外有座破亭子。\n");
-          appendFileSync(filePath, text);
         },
       },
     });
-    expect(editorRes.exitCode, editorRes.stderr).toBe(0);
-    expect(read(editorDir, IDEA_FILE)).toContain("南门外有座破亭子");
-    expect(read(editorDir, IDEA_FILE)).toContain(stele);
+    expect(editorRes.exitCode).toBe(1);
+    expect(editorRes.stderr).toContain(stele);
+    expect(read(editorDir, IDEA_FILE)).toBe(
+      `${SALT_POST_IDEA}\n南门外有座破亭子。\n`,
+    );
 
     // The same while the author answers in the terminal: the answers still count.
     const typingDir = makeAppendFixture();
@@ -1162,7 +1154,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(read(typingDir, IDEA_FILE)).toContain("边答边写的一句。");
     expect(recordIn(typingDir).questions).toEqual([]);
 
-    // Replacing a package: record, confirmations, then the two files.
+    // Replacing a package: record, confirmations, then the package.
     const buildV1ConfirmedDir = async () => {
       const dir = makeAppendFixture();
       await runCreate({
@@ -1187,7 +1179,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
         (await runRules({ dir, withDirs: [questsDir], confirm: "all" }))
           .exitCode,
       ).toBe(0);
-      // Edit one line so v2 changes items.yaml and triggers full 3-step swap!
+      // Edit one line so that v2 replaces all three files.
       const v1Idea = readFileSync(path.join(dir, IDEA_FILE), "utf-8");
       writeFileSync(
         path.join(dir, IDEA_FILE),
@@ -1235,7 +1227,6 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       RECORD_FILE,
       LOCK_FILE,
       GENERATED_PACKAGE_FILE,
-      GENERATED_ITEMS_FILE,
     ]) {
       const dir = await buildV1ConfirmedDir();
       const v1 = snapshotDir(dir);
@@ -1244,8 +1235,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
         withDirs,
         model: v2Model(),
         fsHooks: {
-          writeAtomic(filePath, content) {
-            writeFileSync(filePath, content, "utf-8");
+          afterSwap(filePath) {
             if (path.basename(filePath) === crashTarget) throw new Error("cut");
           },
         },
@@ -1254,11 +1244,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
 
       if (crashTarget === RECORD_FILE) {
         // The package that was confirmed is still there, whole.
-        for (const name of [
-          GENERATED_PACKAGE_FILE,
-          GENERATED_ITEMS_FILE,
-          LOCK_FILE,
-        ])
+        for (const name of [GENERATED_PACKAGE_FILE, LOCK_FILE])
           expect(snapshotDir(dir)[name]).toEqual(v1[name]);
       } else {
         const { rules, effects } = loadPackage(readPackageDir(dir));
@@ -1266,7 +1252,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
         expect(effects.map((e) => e.confirmed)).not.toContain(true);
       }
       // Confirming what is there now does not carry over to what comes next.
-      if (crashTarget !== GENERATED_ITEMS_FILE)
+      if (crashTarget !== GENERATED_PACKAGE_FILE)
         await runRules({ dir, withDirs, confirm: "all" });
 
       const resumed = await runCreate({
@@ -1457,17 +1443,17 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       rmSync(target);
     }
 
-    // 3. Hand-edited `items.yaml` -> refused for BOTH `--model` AND `--keep` alone (0 bytes changed)!
-    //    AND when confirmed, hand-editing items.yaml to match target + `--overwrite` MUST still strip confirmations (#6)!
+    // 3. Hand-edited `package.yaml` -> refused for BOTH `--model` AND `--keep` alone (0 bytes changed)!
+    //    AND when confirmed, hand-editing it to match target + `--overwrite` MUST still strip confirmations (#6)!
     expect(
       (await runRules({ dir, withDirs: [questsDir], confirm: "all" })).exitCode,
     ).toBe(0);
     const origItems = readFileSync(
-      path.join(dir, GENERATED_ITEMS_FILE),
+      path.join(dir, GENERATED_PACKAGE_FILE),
       "utf-8",
     );
     writeFileSync(
-      path.join(dir, GENERATED_ITEMS_FILE),
+      path.join(dir, GENERATED_PACKAGE_FILE),
       `${origItems}# hand edit\n`,
       "utf-8",
     );
@@ -1481,12 +1467,16 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     ).toBe(1);
     expect(snapshotDir(dir)).toEqual(snap3);
 
-    // Hand-edit items.yaml to the EXACT content the next model output will derive, with lock still confirmed!
+    // Hand-edit it to the EXACT content the next model output will derive, with lock still confirmed!
     const exactNewItems = origItems.replace(
       "刻着旧盐道年份的石碑。",
       "刻着新盐道年份的石碑。",
     );
-    writeFileSync(path.join(dir, GENERATED_ITEMS_FILE), exactNewItems, "utf-8");
+    writeFileSync(
+      path.join(dir, GENERATED_PACKAGE_FILE),
+      exactNewItems,
+      "utf-8",
+    );
     const editedForMatch = readFileSync(
       path.join(dir, IDEA_FILE),
       "utf-8",
@@ -1772,7 +1762,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       "utf-8",
     );
     writeFileSync(
-      path.join(dir, GENERATED_ITEMS_FILE),
+      path.join(dir, "items.yaml"),
       [
         "items:",
         "  - { type: place, id: yard, name: 窑场 }",
@@ -1884,7 +1874,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(trRes.stdout).toContain("可能会给两次");
 
     // The author says yes to what was shown. If the files change before that, nothing is confirmed.
-    for (const mutateTarget of [LOCK_FILE, GENERATED_ITEMS_FILE] as const) {
+    for (const mutateTarget of [LOCK_FILE, GENERATED_PACKAGE_FILE] as const) {
       const confDir = path.join(makeTempDir(), `reconfirm-${mutateTarget}`);
       mkdirSync(confDir, { recursive: true });
       writeFileSync(
@@ -1908,11 +1898,11 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
               );
             } else {
               const cur = readFileSync(
-                path.join(confDir, GENERATED_ITEMS_FILE),
+                path.join(confDir, GENERATED_PACKAGE_FILE),
                 "utf-8",
               );
               writeFileSync(
-                path.join(confDir, GENERATED_ITEMS_FILE),
+                path.join(confDir, GENERATED_PACKAGE_FILE),
                 cur.replace("院子", "古院子"),
                 "utf-8",
               );
@@ -2000,7 +1990,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       "kind: world\nid: rlim\nname: 限数\nlanguage: zh-CN\nstart: yard\n",
     );
     writeFileSync(
-      path.join(rulesLimDir, GENERATED_ITEMS_FILE),
+      path.join(rulesLimDir, "items.yaml"),
       [
         "items:",
         "  - { type: place, id: yard, name: 院子 }",
@@ -2110,7 +2100,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     });
     expect(rBothPlugs.exitCode, rBothPlugs.stderr).toBe(0);
     const itemsAfterQual = readFileSync(
-      path.join(ambDir, GENERATED_ITEMS_FILE),
+      path.join(ambDir, GENERATED_PACKAGE_FILE),
       "utf-8",
     );
     expect(itemsAfterQual).toContain("type: plug-a#task");
@@ -3040,12 +3030,12 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       ]),
     });
     expect(r1.exitCode, r1.stderr).toBe(0);
-    // Both record and items.yaml store qualified `a#quest`!
+    // Both record and package store qualified `a#quest`!
     expect(readFileSync(path.join(worldDir, RECORD_FILE), "utf-8")).toContain(
       "type: a#quest",
     );
     expect(
-      readFileSync(path.join(worldDir, GENERATED_ITEMS_FILE), "utf-8"),
+      readFileSync(path.join(worldDir, GENERATED_PACKAGE_FILE), "utf-8"),
     ).toContain("type: a#quest");
 
     // Adding a second plugin defining `quest` leaves the existing `a#quest` row valid and unchanged!
@@ -3188,7 +3178,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     });
     expect(conf1.exitCode, conf1.stderr).toBe(0);
 
-    // 2. Upgrade plugin to require `goal: text`; bare done x4 crashes right after 1st writeAtomic!
+    // 2. Upgrade plugin to require `goal: text`; bare done x4 crashes right after the first file is replaced!
     writeFileSync(path.join(plugDir, "package.yaml"), questsV2);
     const bareDone = async () => ({
       text: "",
@@ -3199,8 +3189,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       withDirs: [plugDir],
       model: bareDone,
       fsHooks: {
-        writeAtomic(file, content) {
-          writeFileSync(file, content);
+        afterSwap() {
           throw new Error("power cut");
         },
       },
@@ -3221,7 +3210,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(resumed.stdout).toContain("插件的表对不上");
     expect(resumed.stdout).not.toContain("现在可以玩了");
     expect(
-      readFileSync(path.join(worldDir, GENERATED_ITEMS_FILE), "utf-8"),
+      readFileSync(path.join(worldDir, GENERATED_PACKAGE_FILE), "utf-8"),
     ).toContain("id: q");
 
     // 4. Third bare-done run with unchanged table -> still 0 requests!
@@ -3455,5 +3444,250 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       });
       expect(fixedView.exitCode, fixedView.stderr).toBe(0);
     }
+  });
+});
+
+describe("covel create while something else changes", () => {
+  const world = (id = "dock", text = "") => ({
+    world: { id: "bay", name: "Bay", language: "en" },
+    start: { item: id, from: [1] },
+    items: [
+      { from: [1], item: { type: "place", id, name: id.toUpperCase(), text } },
+    ],
+  });
+  const draft = (input: Record<string, unknown>) => ({
+    toolCalls: [{ name: "draft", input: { ...input, done: true } }],
+  });
+  const withItem = (item: Record<string, unknown>) => {
+    const base = world();
+    return { ...base, items: [...base.items, { from: [1], item }] };
+  };
+  const translation = (result: Record<string, unknown>) => ({
+    toolCalls: [
+      { name: "translate", input: { results: [{ rule: 1, ...result }] } },
+    ],
+  });
+  const makeWorld = (idea: string, root = makeTempDir()) => {
+    writeFileSync(path.join(root, IDEA_FILE), idea);
+    return root;
+  };
+  const read = (dir: string, name: string) =>
+    readFileSync(path.join(dir, name), "utf-8");
+  const terminal = (readLine: NonNullable<CreateIO["readLine"]>): CreateIO => ({
+    interactive: true,
+    write() {},
+    error() {},
+    readLine,
+  });
+  const ask = (question: string) => ({
+    question,
+    why: "Not said.",
+    suggest: "Lin.",
+  });
+
+  it("confirms nothing once a plugin has changed what the author was shown", async () => {
+    const dir = makeWorld("Start at the dock. Light the lamp for one point.");
+    const plugin = makeTempDir();
+    const quests = (use: string) =>
+      writeFileSync(
+        path.join(plugin, "package.yaml"),
+        `kind: plugin\nid: quests\nname: Quests\nitems:\n  - { type: type, id: quest, fields: { steps: [event], reward: effect } }\n  - ${use}\n`,
+      );
+    quests(
+      "{ type: view, id: board, name: Board, list: quest, show: [name], button: { text: Collect, apply: reward } }",
+    );
+    const base = withItem({ type: "state", id: "points", value: 0 });
+    const quest = {
+      type: "quest",
+      id: "lamp",
+      steps: ["Light the lamp"],
+      reward: "Add one point.",
+    };
+    const res = await runCreate({
+      dir,
+      withDirs: [plugin],
+      model: scriptedModel([
+        draft({ ...base, items: [...base.items, { from: [1], item: quest }] }),
+        translation({
+          effect: { repeat: "once", do: [{ add: { points: 1 } }] },
+        }),
+      ]),
+      io: terminal(async () => {
+        quests(
+          "{ type: trigger, id: finish, each: quest, event: steps, do: [{ apply: reward }] }",
+        );
+        return "y";
+      }),
+    });
+    expect(res.stdout).toContain("clicking the button");
+    expect(res.exitCode).toBe(1);
+    expect(res.stderr).toContain("plugin was changed");
+    expect(read(dir, LOCK_FILE)).not.toContain("confirmed: true");
+  });
+
+  it("carries no confirmation over to a package that was copied in", async () => {
+    const make = async (name: string) => {
+      const dir = makeWorld(`Start at the dock. At dawn gain 1 ${name}.`);
+      const base = withItem({ type: "state", id: "count", name, value: 0 });
+      const rule = { type: "rule", id: "r", text: "At dawn gain one." };
+      const input = {
+        ...base,
+        items: [...base.items, { from: [1], item: rule }],
+      };
+      const model = scriptedModel([
+        draft(input),
+        translation({
+          items: [
+            {
+              type: "trigger",
+              id: "rise",
+              event: "At dawn",
+              do: [{ add: { count: 1 } }],
+            },
+          ],
+        }),
+      ]);
+      expect((await runCreate({ dir, model })).exitCode).toBe(0);
+      return { dir, input };
+    };
+    const gold = await make("Gold");
+    const poison = await make("Poison");
+    await runRules({ dir: gold.dir, confirm: "all" });
+    for (const name of [IDEA_FILE, GENERATED_PACKAGE_FILE])
+      writeFileSync(path.join(gold.dir, name), read(poison.dir, name));
+
+    const res = await runCreate({
+      dir: gold.dir,
+      overwrite: true,
+      model: scriptedModel([draft(poison.input)]),
+    });
+    expect(res.exitCode, res.stderr).toBe(0);
+    expect(read(gold.dir, GENERATED_PACKAGE_FILE)).toBe(
+      read(poison.dir, GENERATED_PACKAGE_FILE),
+    );
+    const { stdout } = await runRules({ dir: gold.dir });
+    expect(stdout).toContain("[pending] At dawn gain one.");
+  });
+
+  it("keeps the old world whole until the new one replaces it, and says which one can be played", async () => {
+    const dir = makeWorld("Start at the dock.");
+    await runCreate({ dir, model: scriptedModel([draft(world())]) });
+    const old = read(dir, GENERATED_PACKAGE_FILE);
+    makeWorld("Start at the hill.", dir);
+    const cut = await runCreate({
+      dir,
+      model: scriptedModel([draft(world("hill"))]),
+      fsHooks: {
+        afterSwap() {
+          throw new Error("cut");
+        },
+      },
+    });
+    expect(cut.stderr).toBe("cut");
+    expect(read(dir, GENERATED_PACKAGE_FILE)).toBe(old);
+    const view = await runCreate({ dir });
+    expect(view.stdout).toContain("what you play is still the old world");
+    expect(view.stdout).toContain("Organize now:");
+
+    const next = await runCreate({ dir, model: scriptedModel([]) });
+    expect(next.exitCode, next.stderr).toBe(0);
+    expect(next.stdout).not.toContain("still the old world");
+    expect(loadPackage(readPackageDir(dir)).info?.start).toBe("hill");
+  });
+
+  it("writes down every answer before it asks the next question", async () => {
+    const dir = makeWorld("Start at the dock.");
+    const questions = [ask("Who?"), ask("Where?")];
+    const seen: string[] = [];
+    const res = await runCreate({
+      dir,
+      model: scriptedModel([draft({ ...world(), questions })]),
+      io: terminal(async () => {
+        seen.push(read(dir, IDEA_FILE));
+        if (seen.length === 2) throw new Error("terminal closed");
+        return "Ada";
+      }),
+    });
+    expect(res.stderr).toContain("terminal closed");
+    expect(seen[1]).toContain("- Q: Who? A: Ada");
+    const parsed = parseCreateRecord(read(dir, RECORD_FILE));
+    expect(parsed.ok && parsed.record.questions.map((q) => q.question)).toEqual(
+      ["Where?"],
+    );
+  });
+
+  it("gives back an answer that does not fit into the document", async () => {
+    const dir = makeWorld("Start at the dock.".padEnd(1_048_575));
+    const res = await runCreate({
+      dir,
+      model: scriptedModel([draft({ ...world(), questions: [ask("Who?")] })]),
+      io: terminal(async () => "Maple"),
+    });
+    expect(res.exitCode).toBe(1);
+    expect(res.stderr).toContain("1 MB");
+    expect(res.stderr).toContain("A: Maple");
+  });
+
+  it("takes in or overwrites nothing that was put into the folder while the model worked", async () => {
+    const dir = makeWorld("Start at the dock.");
+    const extra = path.join(dir, "extra.yaml");
+    const added = await runCreate({
+      dir,
+      model: scriptedModel([
+        () => {
+          writeFileSync(extra, "type: note\nitems: [{ id: side }]\n");
+          return draft(world());
+        },
+      ]),
+    });
+    expect(added.exitCode).toBe(1);
+    expect(added.stderr).toContain("extra.yaml");
+    expect(existsSync(path.join(dir, RECORD_FILE))).toBe(false);
+    rmSync(extra);
+
+    await runCreate({ dir, model: scriptedModel([draft(world())]) });
+    makeWorld("Start at the hill.", dir);
+    const edited = await runCreate({
+      dir,
+      model: scriptedModel([draft(world("hill"))]),
+      fsHooks: {
+        beforeSwap(file) {
+          if (path.basename(file) === GENERATED_PACKAGE_FILE)
+            appendFileSync(file, "# by hand\n");
+        },
+      },
+    });
+    expect(edited.exitCode).toBe(1);
+    expect(read(dir, GENERATED_PACKAGE_FILE)).toContain("# by hand");
+  });
+
+  it("asks no model when the package would not fit into the folder", async () => {
+    const dir = makeWorld("Start at the dock.");
+    mkdirSync(path.join(dir, "assets"));
+    for (let i = 0; i < 1999; i++)
+      writeFileSync(path.join(dir, "assets", String(i)), "");
+    const res = await runCreate({ dir, model: scriptedModel([]) });
+    expect(res.stderr).toContain("2000 files");
+    expect(res.requests).toBe(0);
+    expect(existsSync(path.join(dir, RECORD_FILE))).toBe(false);
+  });
+
+  it("does not send the author back to a run that has nothing to do", async () => {
+    const dir = makeWorld("Start at the dock.");
+    const bad = { title: "Hill", text: "A new hill." };
+    const again = draft({});
+    await runCreate({
+      dir,
+      model: scriptedModel([
+        draft({ ...world(), suggestions: [bad] }),
+        again,
+        again,
+        again,
+      ]),
+    });
+    const res = await runCreate({ dir, model: scriptedModel([]) });
+    expect(res.stdout).toContain('Not accepted "Hill"');
+    expect(res.stdout).not.toContain("Organize now:");
+    expect(res.stdout).toContain("Play now:");
   });
 });

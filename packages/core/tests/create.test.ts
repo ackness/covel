@@ -341,22 +341,23 @@ describe("record parsing, canonical serialization, and package derivation", () =
     expect(parseCreateRecord(mistypedRecordedPlugRec).ok).toBe(true);
   });
 
-  it("derives byte-deterministic package.yaml and items.yaml stripping rule ids", () => {
+  it("derives one byte-deterministic package.yaml, stripping rule ids", () => {
     const files = derivePackageFiles(sampleRecord);
     expect([...derivePackageFiles(sampleRecord)]).toEqual([...files]);
-    const items = files.get("items.yaml")!;
-    expect(items).not.toContain("lock-gate");
-    expect(items).toContain("type: rule");
-    expect(items).toContain("secret: true");
-    expect(files.get("package.yaml")).toContain("suggests:");
-    expect(files.get("package.yaml")).toContain("covel/quests");
+    expect([...files.keys()]).toEqual(["package.yaml"]);
+    const text = files.get("package.yaml")!;
+    expect(text).not.toContain("lock-gate");
+    expect(text).toContain("type: rule");
+    expect(text).toContain("secret: true");
+    expect(text).toContain("suggests:");
+    expect(text).toContain("covel/quests");
 
-    // Each file tells by itself whether somebody edited it.
-    expect([...files.values()].every(isUneditedGeneratedFile)).toBe(true);
+    // The file tells by itself whether somebody edited it.
+    expect(isUneditedGeneratedFile(text)).toBe(true);
     for (const edited of [
-      `${items}# mine\n`,
-      items.replace("type: rule", "type: note"),
-      items.split("\n").slice(2).join("\n"),
+      `${text}# mine\n`,
+      text.replace("type: rule", "type: note"),
+      text.split("\n").slice(2).join("\n"),
       "",
     ])
       expect(isUneditedGeneratedFile(edited)).toBe(false);

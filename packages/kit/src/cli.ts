@@ -6,6 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { loadPackage } from "@covel/core";
+import { errorText } from "./authoring.js";
 import { checkPackages } from "./check.js";
 import { createTerminalCreateIO } from "./create-ask.js";
 import { runCreate } from "./create.js";
@@ -275,9 +276,6 @@ async function runTrialCmd(args: readonly string[]): Promise<CliResult> {
     return { exitCode: 1, stdout: "", stderr: errorText(err) };
   }
 }
-
-const errorText = (err: unknown): string =>
-  err instanceof Error ? err.message : String(err);
 
 function parseOptionalInt(
   raw: string | undefined,

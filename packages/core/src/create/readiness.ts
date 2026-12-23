@@ -18,6 +18,8 @@ export interface ReadinessInput {
   readonly inspection?: RuleLockInspection;
   /** The `--with` packages loaded alongside it. */
   readonly withPackages?: readonly LoadedPackage[];
+  /** The package is not the one this record makes: the last run was cut off in between. */
+  readonly outdated?: boolean;
   /** Both absent for a package that `covel create` did not make. */
   readonly record?: CreateRecord;
   readonly idea?: string;
@@ -107,7 +109,7 @@ function assessPlugin(
 }
 
 function assessWorld(
-  { inspection, withPackages = [], idea }: ReadinessInput,
+  { inspection, outdated, withPackages = [], idea }: ReadinessInput,
   record: CreateRecord | undefined,
   lang: PlainLanguage,
 ): Readiness {
@@ -118,15 +120,26 @@ function assessWorld(
       ? unorganizedIdea(idea, record, canOpen, lang)
       : [];
   const inactive = [
+    ...(outdated
+      ? [
+          say(
+            lang,
+            "上次没有写完，能玩到的还是旧的世界；再整理一次就会换成新的。",
+            "The last run was cut off, so what you play is still the old world; organize again to get the new one.",
+          ),
+        ]
+      : []),
     ...(inspection ? inactiveRules(inspection, record, lang) : []),
     ...newIdea,
     ...(record && canOpen ? unansweredQuestions(record, lang) : []),
     ...(record ? unsettledItems(record, idea ?? "", lang) : []),
   ];
-  const outdated =
+  const mustOrganize =
     record !== undefined &&
-    (newIdea.length > 0 ||
-      (record.unsettled ?? []).length > 0 ||
+    (outdated ||
+      newIdea.length > 0 ||
+      // A suggestion waits until there is something new to look at.
+      record.unsettled?.some((entry) => entry.list !== "suggestions") ||
       !samePluginHashes(record.plugins, computePluginHashes(withPackages)));
 
   return {
@@ -145,7 +158,7 @@ function assessWorld(
       },
       lang,
     ),
-    steps: outdated
+    steps: mustOrganize
       ? ["organize"]
       : record && blockingQuestions(record).length > 0
         ? ["answer"]

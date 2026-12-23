@@ -281,6 +281,21 @@ export function normalizeChoiceKey(text: string): string {
   return cleanSingleLine(text).toLowerCase();
 }
 
+/**
+ * The record without the questions and suggestions that `idea` already settles.
+ * The document is written first, so after a cut the record may lag behind it.
+ */
+export function withoutSettled(
+  record: CreateRecord,
+  idea: string,
+): CreateRecord {
+  return {
+    ...record,
+    questions: record.questions.filter((q) => !isAnswered(idea, q.question)),
+    suggestions: record.suggestions.filter((s) => !isStated(idea, s.text)),
+  };
+}
+
 /** True when `idea` says `text` in a line of its own, as a kept suggestion is written. */
 export function isStated(idea: string, text: string): boolean {
   const key = normalizeChoiceKey(text);

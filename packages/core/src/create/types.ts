@@ -7,7 +7,6 @@ import type { Json, LoadedPackage, Model } from "../types.js";
 export const IDEA_FILE = "idea.md";
 export const RECORD_FILE = "idea.record.yaml";
 export const GENERATED_PACKAGE_FILE = "package.yaml";
-export const GENERATED_ITEMS_FILE = "items.yaml";
 
 export interface WorldMeta {
   readonly id: string;
@@ -22,7 +21,7 @@ export interface RecordedStart {
 
 export interface RecordedItem {
   readonly from: readonly string[];
-  /** Raw item mapping including `type` and `id`; `rule` drops `id` when deriving `items.yaml`. */
+  /** Raw item mapping including `type` and `id`; `rule` drops `id` in the package. */
   readonly item: Readonly<Record<string, Json>>;
 }
 
