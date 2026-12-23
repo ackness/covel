@@ -3,9 +3,10 @@
  * become one package. Nothing is written here.
  */
 import type { PlainLanguage } from "../rules/index.js";
-import type { LoadedPackage, PackageFiles } from "../types.js";
+import type { LoadedPackage, PackageFiles, TypeItem } from "../types.js";
 import { say } from "./choices.js";
 import {
+  exposedSecretThings,
   loadWorldLibs,
   problemIssue,
   waitsForAnswer,
@@ -18,6 +19,7 @@ import {
   type PackageData,
 } from "./merge.js";
 import { derivePackageData, formatPackageYaml } from "./record.js";
+import { secretLeakProblems } from "./secret-leak.js";
 import { GENERATED_PACKAGE_FILE, type CreateRecord } from "./types.js";
 
 export interface PackagePlan {
@@ -76,7 +78,7 @@ export function planPackage(opts: {
       unconfirm: base === undefined || !samePackageData(base, next),
       record,
     };
-  const problems = mergedProblems(merged.data, extraFiles, plugins);
+  const problems = mergedProblems(merged.data, disk, extraFiles, plugins);
   if (problems.length > 0) {
     const list = problems.join("\n");
     return {
@@ -92,16 +94,42 @@ export function planPackage(opts: {
   return { unconfirm: true, write: { before: behind, packageYaml }, record };
 }
 
+/**
+ * What is wrong with the merged package. Each side may be fine alone: one gives
+ * a thing to the player, the other makes it a secret. A secret that the package
+ * on disk gives away already is the author's own doing.
+ */
 function mergedProblems(
-  data: PackageData,
+  merged: PackageData,
+  disk: PackageData | undefined,
   extraFiles: PackageFiles,
   plugins: readonly LoadedPackage[],
 ): string[] {
-  const { loaded, libraries } = loadWorldLibs(data, extraFiles, plugins);
-  const lines = worldProblems(libraries, loaded, loaded.info?.id).map((p) => {
-    const file =
-      p.file && p.file !== GENERATED_PACKAGE_FILE ? `[${p.file}] ` : "";
-    return `- ${file}${problemIssue(p, p.item).message}`;
-  });
-  return [...new Set(lines)];
+  const types = plugins.flatMap((p) =>
+    p.items.filter((i): i is TypeItem => i.type === "type"),
+  );
+  const read = (data: PackageData) => {
+    const { loaded, alone, libraries } = loadWorldLibs(
+      data,
+      extraFiles,
+      plugins,
+    );
+    const id = loaded.info?.id ?? "";
+    const describe = (issue: { file?: string; message: string }) =>
+      `- ${issue.file && issue.file !== GENERATED_PACKAGE_FILE ? `[${issue.file}] ` : ""}${issue.message}`;
+    return {
+      errors: worldProblems(libraries, loaded, id).map((p) =>
+        describe(problemIssue(p, p.item)),
+      ),
+      exposed: [
+        ...exposedSecretThings(loaded, alone, id),
+        ...secretLeakProblems(loaded, types).map((p) =>
+          problemIssue(p, p.item),
+        ),
+      ].map(describe),
+    };
+  };
+  const { errors, exposed } = read(merged);
+  const known = new Set(disk && exposed.length > 0 ? read(disk).exposed : []);
+  return [...new Set([...errors, ...exposed.filter((e) => !known.has(e))])];
 }

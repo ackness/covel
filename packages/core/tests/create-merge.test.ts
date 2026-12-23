@@ -480,6 +480,59 @@ describe("withoutSettled post-write recovery, syncConflicts, handEdits, openConf
     expect(plan(tower, pier, now)).toEqual({ unconfirm: true, record: tower });
   });
 
+  it("writes nothing when a hand edit and the document only together show the player a secret", () => {
+    const things = (seal: PackageItem, sign: string): PackageItem[] => [
+      { type: "place", id: "pier", name: "码头" },
+      { type: "thing", id: "seal", name: "无名密印", ...seal },
+      { type: "note", id: "sign", name: "告示", text: sign },
+    ];
+    const record = (items: PackageItem[]): CreateRecord => ({
+      ideaHash: sha256Hex("x"),
+      paragraphHashes: [],
+      plugins: {},
+      world: { id: "fog-town", name: "雾镇", language: "zh-CN" },
+      start: { item: "pier", from: ["x"] },
+      suggests: [],
+      items: items.map((item) => ({ from: ["x"], item })),
+      nextNumber: 1,
+      questions: [],
+      suggestions: [],
+      rejected: [],
+    });
+    const last = record(things({ stock: { pier: 1 } }, "晴"));
+    const next = record(things({ stock: { pier: 1 }, secret: true }, "晴"));
+    const plan = (
+      items: PackageItem[],
+      from: CreateRecord,
+      to: CreateRecord,
+    ) => {
+      const disk = { ...derivePackageData(from), items };
+      return planPackage({
+        record: to,
+        last: from,
+        disk,
+        diskText: formatPackageYaml(disk),
+        extraFiles: new Map(),
+        plugins: [],
+        lang: "zh",
+      });
+    };
+    for (const byHand of [
+      things({ stock: { player: 1 } }, "晴"),
+      things({ stock: { pier: 1 } }, "谁捡到无名密印，请送回。"),
+    ]) {
+      const held = plan(byHand, last, next);
+      expect(held.write).toBeUndefined();
+      expect(held.error).toMatch(/seal|无名密印/);
+      expect(held.record).toEqual({ ...next, was: derivePackageData(last) });
+    }
+
+    // What the author shows on purpose does not hold up the rest.
+    const shown = things({ stock: { player: 1 }, secret: true }, "晴");
+    const rain = record(things({ stock: { pier: 1 }, secret: true }, "雨"));
+    expect(plan(shown, next, rain).write?.packageYaml).toContain("雨");
+  });
+
   it("preserves numbers for ongoing conflicts and never reuses dropped numbers", () => {
     const first = syncConflicts(
       undefined,

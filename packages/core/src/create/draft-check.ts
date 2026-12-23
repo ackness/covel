@@ -309,7 +309,7 @@ function unfitRows(
 }
 
 /** What the player holds, or may hold by picking a character, is seen at once. */
-function exposedSecretThings(
+export function exposedSecretThings(
   world: LoadedPackage,
   library: Library,
   worldId: string,

@@ -991,7 +991,8 @@ later runs instead of overwritten. For example:
   belong to the author: `covel create` shows their items to the model (whose IDs
   cannot be reused), validates the merged `package.yaml` together with them
   before writing, and never modifies them. When they do not fit together,
-  `package.yaml` stays as it is and the offending items are named; fix the part
+  or only together show the player a secret, `package.yaml` stays as it is and the
+  offending items are named; fix the part
   written by hand and run the command again. What was organized is kept, so no model
   is asked again.
 
