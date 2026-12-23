@@ -138,7 +138,7 @@ interface Secret {
 
 /** Matches a public text that repeats all of `text`, if that says enough to be told apart. */
 function copyOf(id: string, name: string, text: string): Secret[] {
-  const sentence = text.trim().replace(/[\p{P}\s]+$/u, "");
+  const sentence = text.replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
   const re = buildNameMatcher(sentence);
   const words = sentence.match(WORDS)?.length ?? 0;
   return re && words >= MIN_COPIED_WORDS

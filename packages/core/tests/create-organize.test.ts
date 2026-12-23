@@ -3994,7 +3994,7 @@ describe("organize when this run conflicts with what was kept", () => {
     expect(!revealed.ok && revealed.error).toContain("白鹤使者");
   });
 
-  it("rejects the edited rule, not the kept one it now repeats", async () => {
+  it("rejects the edit of a rule that now repeats a kept one, and leaves both as they were", async () => {
     const lines = ["城门开局，晨起和夜袭各有奖励。"];
     const morning = { type: "rule", id: "morning", text: "晨起时记一功。" };
     const evening = { type: "rule", id: "evening", text: "夜袭时记两功。" };
@@ -4007,8 +4007,44 @@ describe("organize when this run conflicts with what was kept", () => {
       items: [cite({ ...morning, text: evening.text }, 1, 2)],
     });
     if (!res.ok) throw new Error(res.error);
-    expect(res.record.items.map((e) => e.item.id)).toEqual(["gate", "evening"]);
+    expect(res.record.items).toEqual(record.items);
     expect(res.record.unsettled?.map((u) => u.key)).toEqual(["morning"]);
+    // The paragraph still waits, so the next run can get it right.
+    const text = "夜里记一功。";
+    const next = await again(res.record, [...lines, "晨起改成夜袭。"], {
+      items: [cite({ ...morning, text }, 1, 2)],
+    });
+    if (!next.ok) throw new Error(next.error);
+    expect(next.record.unsettled).toBeUndefined();
+    expect(next.record.items[1]?.item.text).toBe(text);
+  });
+
+  it("takes the secret one of two rules that say the same", async () => {
+    const lines = ["城门开局，校尉黎明时倒戈。"];
+    const rule = { type: "rule", text: "黎明时校尉倒戈。" };
+    const { items, unsettled } = await first(
+      lines,
+      cite({ ...rule, id: "open" }, 1),
+      cite({ ...rule, id: "hidden", secret: true }, 1),
+    );
+    expect(items.map((e) => e.item.id)).toEqual(["gate", "hidden"]);
+    expect(unsettled?.map((u) => u.key)).toEqual(["open"]);
+  });
+
+  it("lets a kept item take in a paragraph that only a rejected item without an ID cited", async () => {
+    const lines = ["城门开局。", "校尉值班。", "校尉现在是副将。"];
+    const record = await first(lines.slice(0, 2), cite(chief, 2));
+    const stray = cite({ ...chief, id: "Vice Chief", name: "副将" }, 3);
+    const strayed = await again(record, lines, { items: [stray] });
+    if (!strayed.ok) throw new Error(strayed.error);
+    expect(strayed.record.unsettled?.map((u) => u.key)).toEqual(["!1"]);
+    const res = await again(strayed.record, lines, {
+      remove: ["!1"],
+      items: [cite({ ...chief, name: "副将" }, 2, 3)],
+    });
+    if (!res.ok) throw new Error(res.error);
+    expect(res.record.unsettled).toBeUndefined();
+    expect(res.record.items.at(-1)?.item.name).toBe("副将");
   });
 
   it("keeps every quote of a rejected item whose resubmission is rejected later", async () => {
@@ -4268,14 +4304,14 @@ describe("organize when this run conflicts with what was kept", () => {
 
   it.each([
     ["an item", { type: "note", id: "s", text: "军令是校尉伪造的。" }],
-    ["a short item", { type: "note", id: "s", text: "他是内鬼。" }],
+    ["a short item", { type: "note", id: "s", text: "“他是内鬼。”" }],
     ["a rule", { type: "rule", id: "s", text: "天黑时校尉会放下吊桥。" }],
   ])("does not show the whole text of %s that is secret", async (_, item) => {
     const lines = ["城门开局。", `秘密：${item.text}`];
     const res = await again(await first(lines.slice(0, 1)), lines, {
       items: [
         cite({ ...item, secret: true }, 2),
-        cite({ ...chief, text: `听说${item.text}` }, 2),
+        cite({ ...chief, text: `听说${item.text.replace("“", "")}` }, 2),
       ],
     });
     if (!res.ok) throw new Error(res.error);

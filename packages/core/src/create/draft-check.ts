@@ -88,19 +88,23 @@ function repeatedRules({
   record,
   isUntouched,
 }: DraftCheckOptions): DraftIssue[] {
-  const firstBySentence = new Map<string, string>();
+  const firstBySentence = new Map<string, { id: string; secret: boolean }>();
   return record.items.flatMap(({ item }) => {
     if (item.type !== "rule") return [];
     const id = String(item.id);
+    const secret = item.secret === true;
     const sentence = normalizeSentence(String(item.text ?? ""));
     const first = firstBySentence.get(sentence);
     if (first === undefined) {
-      firstBySentence.set(sentence, id);
+      firstBySentence.set(sentence, { id, secret });
       return [];
     }
-    // Blame the rule that changed, not the one that was already there.
-    const [bad, kept] =
-      isUntouched(id) && !isUntouched(first) ? [first, id] : [id, first];
+    // The one that was already there stays; of two new ones, the secret one.
+    const staysInstead =
+      isUntouched(id) === isUntouched(first.id)
+        ? secret && !first.secret
+        : isUntouched(id);
+    const [bad, kept] = staysInstead ? [first.id, id] : [id, first.id];
     return [
       {
         itemId: bad,

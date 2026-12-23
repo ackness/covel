@@ -721,7 +721,8 @@ the previous world playable. After a change, all rules and effects wait for you 
 confirm them again.
 
 What could not be taken is listed with the reason, until a later run gets it right or
-the lines it came from are gone. Rows that no longer fit the table of an updated
+the lines it came from are gone. When it was a change to an item, the item stays as it
+was until then. Rows that no longer fit the table of an updated
 plugin stay in the world as material and work again once they fit.
 
 Do not edit `package.yaml`, `idea.record.yaml` or `covel.lock.yaml` by hand: once

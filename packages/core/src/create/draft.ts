@@ -84,6 +84,8 @@ export class Draft {
   readonly suggestions: OpenSuggestion[];
   private readonly items = new Map<string, RecordedItem>();
   private readonly kept = new Map<string, Kept>();
+  /** `kept` before this run touched any of it. */
+  private readonly standing: ReadonlyMap<string, Kept>;
   private readonly world: { -readonly [K in keyof WorldMeta]?: WorldMeta[K] };
   private start: RecordedStart | undefined;
   private nextNumber: number;
@@ -94,6 +96,8 @@ export class Draft {
   private readonly newParagraphs: readonly IdeaParagraph[];
   /** Those that were not in the document last time, as opposed to being tried again. */
   private readonly added: ReadonlySet<string>;
+  /** The quotes of what the last run could not take, by its key. */
+  private readonly retried: ReadonlyMap<string, readonly string[]>;
   /** Items of the last run whose quotes are gone. */
   private readonly stale: readonly RecordedItem[];
   private readonly goneParagraphs: number;
@@ -136,12 +140,14 @@ export class Draft {
       this.kept.set(id, kept);
       this.items.set(id, kept.recorded);
     }
+    this.standing = new Map(this.kept);
 
     this.hashes = paragraphs.map((p) => sha256Hex(p.text));
     const before = last?.paragraphHashes ?? [];
     const known = new Set(before);
     const now = new Set(this.hashes);
     const retry = unsettledParagraphHashes(this.unsettled.list());
+    this.retried = new Map(this.unsettled.list().map((u) => [u.key, u.from]));
     this.newParagraphs = last
       ? paragraphs.filter((_, i) => {
           const hash = this.hashes[i]!;
@@ -322,10 +328,11 @@ export class Draft {
   }
 
   /**
-   * The model did not get it right: new and edited items that are still wrong
-   * become unsettled. An error on an untouched item means that this run conflicts
-   * with it. Then the run fails and the package stays as it was, rather than
-   * losing the item or writing something broken.
+   * The model did not get it right: new items and edits that are still wrong
+   * become unsettled, and an edited item is what it was before. An error on an
+   * untouched item means that this run conflicts with it. Then the run fails and
+   * the package stays as it was, rather than losing the item or writing something
+   * broken.
    */
   finishWithoutBroken(): OrganizeResult {
     for (let round = 0; ; round++) {
@@ -342,7 +349,13 @@ export class Draft {
       }
       for (const [id, messages] of reasons) {
         const { item, from } = this.items.get(id)!;
-        this.items.delete(id);
+        const before = this.standing.get(id);
+        if (before) {
+          this.kept.set(id, before);
+          this.items.set(id, before.recorded);
+        } else {
+          this.items.delete(id);
+        }
         this.unsettled.reject({
           ...labelsOf(item),
           reason: messages.join("; "),
@@ -455,10 +468,15 @@ export class Draft {
     next: RecordedItem,
   ): boolean {
     if (this.pluginsChanged) return true;
-    const fresh = this.unsettled.concerns(id)
-      ? new Set(this.newParagraphs.map((p) => p.text))
-      : this.added;
-    const isNew = (quote: string) => fresh.has(quote);
+    const own = this.retried.get(id) ?? [];
+    // What was rejected without an ID may have been meant for any item that does not cite it yet.
+    const isUnclaimed = (quote: string) =>
+      !last.from.includes(quote) &&
+      [...this.retried].some(
+        ([key, from]) => key.startsWith("!") && from.includes(quote),
+      );
+    const isNew = (quote: string) =>
+      this.added.has(quote) || own.includes(quote) || isUnclaimed(quote);
     return (
       next.from.some(isNew) &&
       last.from.every((q) => !isNew(q) || next.from.includes(q))
