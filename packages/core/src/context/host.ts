@@ -176,21 +176,20 @@ function buildNewlyAddedBlock(
         const lockRule = norm
           ? add.lock.rules.find((r) => normalizeSentence(r.sentence) === norm)
           : undefined;
-        const activeInLib = Boolean(
-          lockRule?.items?.some((it) => {
-            if (it.type !== "trigger") return false;
-            const ref =
-              typeof it.replaces === "string" && it.replaces.trim()
-                ? it.replaces.trim()
-                : typeof it.id === "string" && it.id.trim()
-                  ? `${MINE}#${it.id.trim()}`
-                  : "";
-            return ref !== "" && library.triggers.get(ref)?.package === MINE;
-          }),
-        );
-        if (!activeInLib) continue;
+        // The whole sentence is only true while every part of it is in effect.
+        const triggers =
+          lockRule?.items?.filter((it) => it.type === "trigger") ?? [];
+        const inEffect = triggers.every((it) => {
+          const ref =
+            typeof it.replaces === "string"
+              ? it.replaces.trim()
+              : `${MINE}#${String(it.id).trim()}`;
+          return library.triggers.get(ref)?.package === MINE;
+        });
+        if (triggers.length === 0 || !inEffect) continue;
         const sentence = oneLine(raw.text as string, 240);
-        if (sentence) lines.push(`- [rule] ${sentence}`);
+        if (sentence)
+          lines.push(`- [rule]${secretTag(raw.secret === true)} ${sentence}`);
         continue;
       }
       const id = typeof raw.id === "string" ? raw.id.trim() : "";

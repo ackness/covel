@@ -92,8 +92,8 @@ export type ExtendGameResult =
 
 /**
  * Validates that `[...existingMine, candidate]` assembles cleanly without
- * `brought`, every existing and new rule/effect stays active, all candidate
- * items obey mid-game draft type limits, and no duplicate rule sentences exist.
+ * `brought`, every existing and new rule/effect stays active, and no duplicate
+ * rule sentences exist.
  * Returns the loaded `mine` package and assembled library on success so callers
  * do not rebuild them.
  */
@@ -132,18 +132,11 @@ export function validateCombinedMine(opts: {
     }
   };
 
-  if (!Array.isArray(candidateItems) || candidateItems.length === 0) {
+  if (candidateItems.length === 0) {
     return { ok: false, issues: ["no items were added"] };
   }
-  if (
-    !isRecord(candidateLock) ||
-    !Array.isArray(candidateLock.rules) ||
-    !Array.isArray(candidateLock.effects)
-  ) {
-    return { ok: false, issues: ["invalid rule lock"] };
-  }
 
-  // Check draft types, ID uniqueness against `usedMineIds`, and duplicate rules.
+  // Check ID uniqueness against `usedMineIds` and duplicate rules.
   const candidateIds = new Set<string>();
   const existingRuleSentences = new Set<string>();
   for (const add of existingMine) {
@@ -155,71 +148,35 @@ export function validateCombinedMine(opts: {
   }
 
   const candidateRuleSentences = new Set<string>();
-  candidateItems.forEach((raw, idx) => {
-    const label = `items[${idx}]`;
-    if (!isRecord(raw)) {
-      push(`${label}: must be an object`);
-      return;
-    }
+  for (const raw of candidateItems) {
     if (raw.type === "rule") {
-      // Serialized rules drop their temporary draft `id`; validate with a placeholder ID.
-      const checkedRule = validateDraftItem(
-        {
-          ...raw,
-          id:
-            typeof raw.id === "string" && raw.id.trim()
-              ? raw.id
-              : `rule-${idx + 1}`,
-        },
-        label,
-        MINE,
-        pluginTypes,
-        { pkgKind: "plugin" },
-      );
-      if (!checkedRule.ok) {
-        for (const err of checkedRule.errors) push(err);
-        return;
-      }
-      const norm = normalizeSentence(String(checkedRule.item.text ?? ""));
+      const norm = normalizeSentence(String(raw.text));
       if (existingRuleSentences.has(norm)) {
         push(`rule "${norm}" duplicates an existing rule in this game`);
       } else if (candidateRuleSentences.has(norm)) {
         push(`duplicate rule sentence "${norm}" in this addition`);
-      } else {
-        candidateRuleSentences.add(norm);
       }
-      return;
+      candidateRuleSentences.add(norm);
+      continue;
     }
-    const checked = validateDraftItem(raw, label, MINE, pluginTypes, {
-      pkgKind: "plugin",
-    });
-    if (!checked.ok) {
-      for (const err of checked.errors) push(err);
-      return;
-    }
-    if (usedMineIds.has(checked.id)) {
+    const id = String(raw.id);
+    if (usedMineIds.has(id)) {
       push(
-        `item "${checked.id}" cannot be added: id "${checked.id}" was already used in this game; choose a fresh id`,
+        `item "${id}" cannot be added: id "${id}" was already used in this game; choose a fresh id`,
       );
     }
-    if (candidateIds.has(checked.id)) {
-      push(`duplicate item id "${checked.id}" in this addition`);
+    if (candidateIds.has(id)) {
+      push(`duplicate item id "${id}" in this addition`);
     }
-    candidateIds.add(checked.id);
-  });
-  for (const r of candidateLock.rules) {
-    for (const it of r.items ?? []) {
-      if (!isRecord(it)) {
-        push("invalid translated rule item");
-        continue;
-      }
-      if (it.each !== undefined) {
-        push('translated rule trigger cannot use "each"');
-      }
-      const id = typeof it.id === "string" ? it.id.trim() : "";
-      if (id && (usedMineIds.has(id) || candidateIds.has(id))) {
-        push(`translated rule item id "${id}" collides with an existing id`);
-      }
+    candidateIds.add(id);
+  }
+  for (const it of candidateLock.rules.flatMap((r) => r.items ?? [])) {
+    if (it.each !== undefined) {
+      push('translated rule trigger cannot use "each"');
+    }
+    const id = typeof it.id === "string" ? it.id.trim() : "";
+    if (id && (usedMineIds.has(id) || candidateIds.has(id))) {
+      push(`translated rule item id "${id}" collides with an existing id`);
     }
   }
   if (issues.length > 0) return { ok: false, issues };
@@ -637,9 +594,13 @@ export async function extendGame(
               'Fix these issues and call draft again with done: true (or drop items and pass "cannot").',
             ].join("\n");
           }
-          failedReason = `Could not produce a valid addition after ${MAX_DONE_REJECTIONS} retries: ${allDoneErrors.join("; ")}`;
+          failedReason = say(
+            options.lang,
+            `试了几次都没写对，请换个说法再试。最后的问题：${allDoneErrors.join("；")}`,
+            `Could not get it right after several tries; please try rephrasing. Last problems: ${allDoneErrors.join("; ")}`,
+          );
           finished = true;
-          return `Failed: ${failedReason}`;
+          return "Failed: no more tries.";
         }
 
         const summary = [

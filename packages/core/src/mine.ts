@@ -240,23 +240,8 @@ export function additionHasRules(addition: Addition): boolean {
   });
 }
 
-/** World trigger refs replaced by any rule trigger in `additions`. */
-export const additionReplaceTargets = (
-  additions: readonly Addition[],
-): Set<string> =>
-  new Set(
-    additions.flatMap((add) =>
-      add.lock.rules.flatMap((r) =>
-        (r.items ?? []).flatMap((it) =>
-          typeof it.replaces === "string" && it.replaces.trim()
-            ? [it.replaces.trim()]
-            : [],
-        ),
-      ),
-    ),
-  );
-
-const SKIP_DEP_KEYS = new Set(["id", "type", "name", "text"]);
+/** What an item says about itself; everything else in it may point at others. */
+const OWN_FIELDS = new Set(["id", "type", "name", "text"]);
 
 function stringRefsTarget(
   raw: string,
@@ -281,16 +266,21 @@ function valueRefsTarget(
     return value.some((v) => valueRefsTarget(v, targetIds));
   if (!isRecord(value)) return false;
   return Object.entries(value).some(
-    ([k, v]) =>
-      !SKIP_DEP_KEYS.has(k) &&
-      (stringRefsTarget(k, targetIds) || valueRefsTarget(v, targetIds)),
+    ([k, v]) => stringRefsTarget(k, targetIds) || valueRefsTarget(v, targetIds),
   );
 }
 
+const itemRefsTarget = (
+  raw: Readonly<Record<string, Json>>,
+  targetIds: ReadonlySet<string>,
+): boolean =>
+  Object.entries(raw).some(
+    ([k, v]) => !OWN_FIELDS.has(k) && valueRefsTarget(v, targetIds),
+  );
+
 /**
  * Finds remaining additions that reference any ID defined by `targetN` anywhere
- * in their `items` or `lock` (keys and string values, skipping `id`, `type`,
- * `name`, `text`), whether currently active or inactive.
+ * in their `items` or `lock`, whether currently active or inactive.
  */
 export function findDependentAdditions(
   additions: readonly Addition[],
@@ -325,14 +315,14 @@ export function findDependentAdditions(
         other.lock.effects.some(
           (e) => e.item === id && valueRefsTarget(e.effect, targetIds),
         );
-      if (valueRefsTarget(raw, targetIds) || effHits) {
+      if (itemRefsTarget(raw, targetIds) || effHits) {
         addName(
           typeof raw.name === "string" && raw.name.trim() ? raw.name : id,
         );
       }
     }
     for (const r of other.lock.rules) {
-      if (valueRefsTarget(r.items, targetIds))
+      if (r.items?.some((it) => itemRefsTarget(it, targetIds)))
         addName(r.sentence || other.note);
     }
     for (const e of other.lock.effects) {
