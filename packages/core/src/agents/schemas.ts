@@ -196,82 +196,71 @@ export const MOVE_TOOL: ModelTool = {
   ),
 };
 
-export const SETTLE_TOOL: ModelTool = {
-  name: "settle",
-  description: TOOL_TEXT.settle,
-  input: objSchema(
-    {
-      held: {
-        type: "array",
-        description:
-          "Confirm held events from earlier turns (and any follow-up step unlocked from confirming one for that same earlier turn): whether each happened, and which case if it has cases.",
-        items: objSchema(
-          {
-            event: STR,
-            happened: { type: "boolean" },
-            case: {
-              type: "integer",
-              minimum: 1,
-              description: "1-based case number, when the event has cases.",
-            },
+export function buildSettleTool({
+  withHeld,
+  withSpeech,
+}: {
+  withHeld: boolean;
+  withSpeech: boolean;
+}): ModelTool {
+  const eventCase = {
+    type: "integer",
+    minimum: 1,
+    description: "1-based case number, when the event has cases.",
+  };
+  const props: Record<string, Json> = {
+    events: {
+      type: "array",
+      description:
+        "Events that the players' actions just caused to happen now.",
+      items: objSchema(
+        {
+          event: STR,
+          because: {
+            type: "string",
+            description:
+              "What was said or done this turn that makes every part of its sentence true.",
           },
-          ["event", "happened"],
-        ),
-      },
-      events: {
-        type: "array",
-        description:
-          "Events that the players' actions just caused to happen now.",
-        items: objSchema(
-          {
-            event: STR,
-            because: {
-              type: "string",
-              description:
-                "What was said or done this turn that makes every part of its sentence true.",
-            },
-            happened: {
-              type: "boolean",
-              description:
-                "Whether that makes it true. False for one you only considered: nothing comes of it.",
-            },
-            case: {
-              type: "integer",
-              minimum: 1,
-              description: "1-based case number, when the event has cases.",
-            },
+          happened: {
+            type: "boolean",
+            description:
+              "Whether that makes it true. False for one you only considered: nothing comes of it.",
           },
-          ["event", "because", "happened"],
-        ),
-      },
+          case: eventCase,
+        },
+        ["event", "because", "happened"],
+      ),
     },
-    undefined,
-    true,
-  ),
-};
-
-export function buildSettleTool(withSpeech = false): ModelTool {
-  if (!withSpeech) return SETTLE_TOOL;
+  };
+  if (withHeld)
+    props.held = {
+      type: "array",
+      description:
+        "Confirm held events from earlier turns (and any follow-up step unlocked from confirming one for that same earlier turn): whether each happened, and which case if it has cases.",
+      items: objSchema(
+        {
+          event: STR,
+          happened: { type: "boolean" },
+          case: eventCase,
+        },
+        ["event", "happened"],
+      ),
+    };
+  if (withSpeech)
+    props.speech = {
+      type: "array",
+      description:
+        'Spoken lines from "# Spoken lines" without a fixed recipient: { words: line number, to: public [acts] character or "none" }. Omit unspoken lines.',
+      items: objSchema(
+        { words: { type: "integer", minimum: 1 }, to: STR },
+        ["words", "to"],
+        true,
+      ),
+    };
   return {
     name: "settle",
-    description: TOOL_TEXT.settle,
-    input: objSchema(
-      {
-        ...(SETTLE_TOOL.input.properties as Readonly<Record<string, Json>>),
-        speech: {
-          type: "array",
-          description:
-            'Spoken lines from "# Spoken lines" without a fixed recipient: { words: line number, to: public [acts] character or "none" }. Omit unspoken lines.',
-          items: objSchema(
-            { words: { type: "integer", minimum: 1 }, to: STR },
-            ["words", "to"],
-            true,
-          ),
-        },
-      },
-      undefined,
-      true,
-    ),
+    description: TOOL_TEXT.settle(withHeld),
+    input: objSchema(props, undefined, true),
   };
 }
 

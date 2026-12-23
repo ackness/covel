@@ -11,6 +11,8 @@ import {
   type HeldTrigger,
 } from "../state/index.js";
 import {
+  NONE,
+  PLAYER,
   type Condition,
   type EventBasis,
   type Give,
@@ -181,6 +183,49 @@ export function eligibleEventTriggers(draft: Draft): TriggerItem[] {
   return [...draft.library.triggers.values()].filter((t) =>
     isEventTriggerEligible(t, draft),
   );
+}
+
+export interface EventInReach {
+  readonly trigger: TriggerItem;
+  /** Set when it only waits for the player to be in one of these places. */
+  readonly places?: readonly string[];
+}
+
+/**
+ * What the turn may bring about: events that can happen here and now, then those
+ * that wait for the player to be in a certain place. A turn often takes them there.
+ */
+export function eventsInReach(draft: Draft): EventInReach[] {
+  const here = eligibleEventTriggers(draft);
+  const visit = (place: string): Draft => {
+    const there = draft.fork();
+    there.commitMove({ kind: "host" }, { who: PLAYER, to: place });
+    return there;
+  };
+  const holds = (t: TriggerItem, there: Draft): boolean =>
+    evaluateCondition(t.when!, there, t.whenPackage ?? t.package) === true;
+  const away = visit(NONE);
+  const waiting = [...draft.library.triggers.values()].filter(
+    (t) =>
+      isEventTrigger(t) &&
+      t.when &&
+      !here.includes(t) &&
+      triggerIneligibleReason(t, draft, { checkWhen: false }) === undefined &&
+      // Being away from here is enough for it: there is no place to name.
+      !holds(t, away),
+  );
+  const visits = [...draft.library.items.values()]
+    .filter((i) => i.type === "place")
+    .map((p) => ({ place: p.ref, there: visit(p.ref) }));
+  return [
+    ...here.map((trigger) => ({ trigger })),
+    ...waiting.flatMap((trigger) => {
+      const places = visits
+        .filter((v) => holds(trigger, v.there))
+        .map((v) => v.place);
+      return places.length > 0 ? [{ trigger, places }] : [];
+    }),
+  ];
 }
 
 export function heldEventTriggers(

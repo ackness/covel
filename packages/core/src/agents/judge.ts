@@ -6,6 +6,7 @@
 import {
   formatActionForContext,
   formatAfterStepClause,
+  formatEventPlaces,
   neutralizeTags,
   oneLine,
 } from "../context/index.js";
@@ -17,7 +18,7 @@ import {
   type StoryTurn,
 } from "../state/index.js";
 import {
-  eligibleEventTriggers,
+  eventsInReach,
   executeTriggerOutcome,
   isPrevTurnLateFired,
   prevStepSentenceInTurn,
@@ -138,17 +139,13 @@ function buildLlmJudgeMessages(params: {
   readonly storyTurn: number;
   readonly paragraphs: readonly string[];
   readonly events: readonly TriggerItem[];
-  readonly afterSentences: ReadonlyMap<string, string>;
+  readonly provisos: ReadonlyMap<string, string>;
 }): readonly ModelMessage[] {
   const storyBody = params.paragraphs
     .map((p, i) => `[${i + 1}] ${neutralizeTags(p)}`)
     .join("\n\n");
   const eventLines = params.events.map((t, i) => {
-    const after = params.afterSentences.get(t.ref);
-    const seqNote = after
-      ? ` (${formatAfterStepClause(after, "this story")})`
-      : "";
-    const head = `${i + 1}. ${oneLine(t.event ?? "", 300)}${seqNote}`;
+    const head = `${i + 1}. ${oneLine(t.event ?? "", 300)}${params.provisos.get(t.ref) ?? ""}`;
     if (t.outcomes.length <= 1) return head;
     const cases = t.outcomes
       .map((o, c) => `   ${c + 1}. ${oneLine(o.if ?? "", 120)}`)
@@ -379,30 +376,28 @@ async function askDecisionJudge(params: {
   readonly playerWords: string;
   readonly storyText: string;
   readonly events: readonly TriggerItem[];
-  readonly afterSentences: ReadonlyMap<string, string>;
+  readonly provisos: ReadonlyMap<string, string>;
   readonly signal: AbortSignal;
 }): Promise<readonly JudgeVerdict[]> {
   const questions: Record<string, DecisionQuestion> = {};
   for (let i = 0; i < params.events.length; i++) {
     const t = params.events[i]!;
-    const after = params.afterSentences.get(t.ref);
+    const where = `story_of_this_turn${params.provisos.get(t.ref) ?? ""}`;
     if (t.outcomes.length <= 1) {
       questions[`e${i}`] = {
         kind: "boolean",
-        text: after
-          ? `Did this happen in story_of_this_turn (${formatAfterStepClause(after, "story_of_this_turn")})? ${t.event!}`
-          : `Did this happen in story_of_this_turn? ${t.event!}`,
+        text: `Did this happen in ${where}? ${t.event!}`,
       };
     } else {
       for (let c = 0; c < t.outcomes.length; c++) {
         questions[`e${i}_c${c}`] = {
           kind: "boolean",
-          text: `Did this happen in story_of_this_turn? ${t.event!} (${t.outcomes[c]!.if!})`,
+          text: `Did this happen in ${where}? ${t.event!} (${t.outcomes[c]!.if!})`,
         };
       }
       questions[`e${i}_pick`] = {
         kind: "choice",
-        text: `Which outcome happened in story_of_this_turn for: ${t.event!}`,
+        text: `Which outcome happened in ${where} for: ${t.event!}`,
         options: {
           none: "It did not happen in story_of_this_turn",
           ...Object.fromEntries(
@@ -437,7 +432,7 @@ async function askLlmJudge(params: {
   readonly playerWords: string;
   readonly story: StoryTurn;
   readonly events: readonly TriggerItem[];
-  readonly afterSentences: ReadonlyMap<string, string>;
+  readonly provisos: ReadonlyMap<string, string>;
   readonly signal: AbortSignal;
   readonly draft: Draft;
 }): Promise<readonly JudgeVerdict[] | undefined> {
@@ -448,7 +443,7 @@ async function askLlmJudge(params: {
     storyTurn: params.story.turn,
     paragraphs,
     events: params.events,
-    afterSentences: params.afterSentences,
+    provisos: params.provisos,
   });
 
   let parsed: readonly JudgeVerdict[] | undefined;
@@ -510,7 +505,8 @@ async function askLlmJudge(params: {
 /**
  * Applies unified judge verdicts to `draft`:
  * 1. `unsure` entries are logged without affecting eligibility.
- * 2. Spoiling `yes` verdicts become `held` for the host to confirm next turn.
+ * 2. `yes` verdicts that would spoil, or that need the player in a place the
+ *    records do not have them in yet, become `held` for the host to confirm next turn.
  * 3. Remaining `yes` verdicts run `give`-bearing ones first, then non-`give`
  *    ones, each in ref order without re-checking `when`; if any `give` verdict
  *    is refused, all non-`give` verdicts become `held` instead of executing.
@@ -562,7 +558,10 @@ export function applyJudgeVerdicts(
     if (v.kind !== "yes") continue;
     const outcome = v.trigger.outcomes[v.outcome];
     if (!outcome) continue;
-    if (triggerSpoils(v.trigger, v.outcome, draft)) {
+    if (
+      triggerIneligibleReason(v.trigger, draft) !== undefined ||
+      triggerSpoils(v.trigger, v.outcome, draft)
+    ) {
       pushHeld(v);
     } else if (outcome.do.some((a) => a.kind === "give")) {
       withGive.push(v);
@@ -598,9 +597,30 @@ export async function runJudgeForStory(
   opts: JudgeStoryOptions,
 ): Promise<{ readonly ok: boolean }> {
   const { turnDraft, story, model, random, budget, signal } = opts;
-  let batch = eligibleEventTriggers(turnDraft).filter(
-    (t) => !isPrevTurnLateFired(t, turnDraft),
-  );
+  const storyRef =
+    typeof model === "function" ? "this story" : "story_of_this_turn";
+  // What has to be true besides the sentence itself, by event.
+  const provisos = new Map<string, string>();
+  const open = (): TriggerItem[] => {
+    const events = eventsInReach(turnDraft).filter(
+      (e) => !isPrevTurnLateFired(e.trigger, turnDraft),
+    );
+    for (const { trigger, places } of events) {
+      const after = prevStepSentenceInTurn(trigger, story.turn, turnDraft);
+      const clauses = [
+        ...(after ? [formatAfterStepClause(after, storyRef)] : []),
+        ...(places
+          ? [
+              `must happen ${formatEventPlaces(places, turnDraft.library, false)}`,
+            ]
+          : []),
+      ];
+      if (clauses.length > 0)
+        provisos.set(trigger.ref, ` (${clauses.join("; ")})`);
+    }
+    return events.map((e) => e.trigger);
+  };
+  let batch = open();
   if (batch.length === 0) return { ok: true };
 
   if (!budget.spend()) {
@@ -617,11 +637,6 @@ export async function runJudgeForStory(
   try {
     for (;;) {
       for (const t of batch) asked.add(t.ref);
-      const afterSentences = new Map<string, string>();
-      for (const t of batch) {
-        const after = prevStepSentenceInTurn(t, story.turn, turnDraft);
-        if (after) afterSentences.set(t.ref, after);
-      }
 
       const verdicts =
         typeof model === "function"
@@ -631,7 +646,7 @@ export async function runJudgeForStory(
               playerWords,
               story,
               events: batch,
-              afterSentences,
+              provisos,
               signal,
               draft: turnDraft,
             })
@@ -641,7 +656,7 @@ export async function runJudgeForStory(
               playerWords,
               storyText: story.text,
               events: batch,
-              afterSentences,
+              provisos,
               signal,
             });
       if (!verdicts) {
@@ -653,11 +668,8 @@ export async function runJudgeForStory(
       }
       applyJudgeVerdicts(verdicts, turnDraft, random);
 
-      const nextSteps = eligibleEventTriggers(turnDraft).filter(
-        (t) =>
-          t.step !== undefined &&
-          !asked.has(t.ref) &&
-          !isPrevTurnLateFired(t, turnDraft),
+      const nextSteps = open().filter(
+        (t) => t.step !== undefined && !asked.has(t.ref),
       );
       if (nextSteps.length === 0) return { ok: true };
 

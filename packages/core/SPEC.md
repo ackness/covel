@@ -235,7 +235,8 @@ items:
 - `event`: what must have happened, in one sentence of at most 300 characters. The
   host reports it while it settles the turn; a judge looks for what the host missed
   once the story is told. With a `when` next to it, the event only counts while
-  that holds.
+  that holds. Both also know which events only wait for the player to be in a
+  certain place: the host records the move and then the event.
 
 | In `when`                                    | Holds when                                                                     |
 | -------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -289,7 +290,8 @@ and nobody has to repeat them:
 - When a trigger and an agent both change the same state for the same reason, it
   counts twice. Lock a state with `by: owner` when only your triggers should change it.
 - What comes after the story waits for the next turn when it would give something
-  away: `reveal`, `end`, and a secret thing for the player. Of an event, the host
+  away: `reveal`, `end`, and a secret thing for the player. So does an event in a
+  place that only the story has brought the player to. Of an event, the host
   first says whether it really happened, the way it was found. The rest takes effect as the next turn
   begins, also when its `when` no longer holds by then.
 - When it cannot take effect, because somebody lacks the thing, say, nothing of it

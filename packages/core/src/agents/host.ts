@@ -420,7 +420,10 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     const hasEvents = [...draft.library.triggers.values()].some(isEventTrigger);
     const showSettle = hasEvents || Boolean(minds?.needsSpeechSettle());
     const settleTool = showSettle
-      ? buildSettleTool(Boolean(hasMinds && minds && minds.items.length > 0))
+      ? buildSettleTool({
+          withSpeech: Boolean(hasMinds && minds && minds.items.length > 0),
+          withHeld: held.length > 0,
+        })
       : undefined;
     const giveTool = buildGiveTool(hasEvents || hasEffectFields(draft.library));
     const runtimeTools = [...activeRuntimes]
@@ -592,7 +595,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       events.length === 0 &&
       minds?.needsSpeechSettle()
       ? 'Before writing the story, call settle first to list in "speech" which numbered lines under "# Spoken lines" were actually spoken aloud (pass an empty list if none were spoken aloud).'
-      : "Before writing the story, call settle first to confirm any held events and report any events that happened (pass empty lists if none happened).";
+      : `Before writing the story, call settle first to ${held.length > 0 ? "confirm held events and " : ""}report any events that happened (pass empty lists if none happened).`;
   };
   const loopRes = await runAgentLoop({
     model: opts.model,

@@ -20,7 +20,7 @@ export function hostRules(
   const settleTail =
     "before writing the story. An event counts only when every part of its sentence is true now: what merely comes close, or what somebody only suspects, is not it. What it sets off cannot be taken back, while one you leave out is still found once the story is told, so leave it out when in doubt. Pick its case when it has cases.";
   const settleLine = opts.hasEvents
-    ? `   - settle: first confirm any held events from earlier turns, ${opts.hasMinds ? `report any events under "# Events" that the players' actions just caused, and (when "# Spoken lines" appears) ${settleSpeech},` : 'then report any events under "# Events" that the players\' actions just caused,'} ${settleTail}`
+    ? `   - settle: report any events under "# Events" that the players' actions just caused,${opts.hasMinds ? ` and (when "# Spoken lines" appears) ${settleSpeech},` : ""} ${settleTail}`
     : opts.hasMinds
       ? `   - settle: when "# Spoken lines" appears, call settle first to ${settleSpeech}, before writing the story.`
       : undefined;
@@ -217,8 +217,8 @@ export const TOOL_TEXT = {
   plan: "Ask to bring your private notes up to date. Call it together with other tools; you are asked for the text once the story is told.",
   writePlan:
     "Replace your private notes. Include everything you still want to remember; the earlier notes are gone afterwards.",
-  settle:
-    "Confirm any held events from earlier turns and report events that the players' actions just caused. Call this before writing the story.",
+  settle: (withHeld: boolean) =>
+    `${withHeld ? "Confirm held events from earlier turns first. " : ""}Report events that the players' actions just caused. Call this before writing the story.`,
   speak:
     'Let a public [acts] character speak in their own voice this turn (at most once per turn; returns their earlier reply if they already spoke). "words" lets them hear what a player said without quotation marks.',
   hear: 'Record that a public [acts] character overheard numbered spoken lines from "# Spoken lines" this turn (does not make them reply).',

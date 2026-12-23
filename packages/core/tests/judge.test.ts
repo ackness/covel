@@ -182,6 +182,86 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     judgeB.assertDone();
   });
 
+  it("holds an event of a place that only the story has reached, and lets the host confirm it", async () => {
+    const at = (place: string) => ({ at: { who: PLAYER, place } });
+    const world = makeTestPackages([
+      {
+        id: "w",
+        start: "pier",
+        items: [
+          makePlace("w", "pier"),
+          makePlace("w", "tower", { name: "Tower" }),
+          makeState("w", "rings", { kind: "number" }, 0),
+          makeState("w", "heard-at-pier", { kind: "flag" }, false),
+          makeTrigger("w", "bell", {
+            event: "The player rings the bell",
+            when: at("w#tower"),
+            do: [{ kind: "add", state: "w#rings", value: 1 }],
+          }),
+          makeTrigger("w", "echo", {
+            when: {
+              all: [at("w#pier"), { state: "w#rings", test: { min: 1 } }],
+            },
+            do: [{ kind: "set", state: "w#heard-at-pier", value: true }],
+          }),
+        ],
+      },
+    ]);
+    const store = memoryStore();
+    const judge = scriptedDecisionModel([
+      { answers: { e0: { kind: "boolean", probability: 1 } } },
+    ]);
+    const game = await openGame({
+      id: "arrival",
+      ...world,
+      store,
+      models: {
+        host: scriptedModel([
+          "You climb the tower and ring the bell.",
+          {
+            toolCalls: [
+              {
+                name: "settle",
+                input: {
+                  held: [{ event: "bell", happened: true }],
+                  events: [],
+                },
+              },
+            ],
+          },
+          "The last note fades.",
+        ]),
+        judge,
+        keeper: scriptedModel([
+          keep("Rang the bell.", { moves: [{ who: PLAYER, to: "tower" }] }),
+          keep("Listened."),
+        ]),
+      },
+    });
+    expect((await (await game.start()).settled).ok).toBe(true);
+    expect(judge.requests[0]!.questions.e0!.text).toBe(
+      "Did this happen in story_of_this_turn (must happen at Tower (w#tower))? The player rings the bell",
+    );
+    // The records still had the player at the pier, where nobody rang anything.
+    expect(game.view().values["w#rings"]).toBe(0);
+    expect(game.view().place?.ref).toBe("w#tower");
+
+    expect((await (await game.play([{ text: "I listen" }])).settled).ok).toBe(
+      true,
+    );
+    expect(game.view().values).toMatchObject({
+      "w#rings": 1,
+      "w#heard-at-pier": false,
+    });
+    const statuses = (await store.read("arrival")).entries.flatMap(
+      ({ event: e }) => (e.type === "trigger" ? [[e.trigger, e.status]] : []),
+    );
+    expect(statuses).toEqual([
+      ["w#bell", "held"],
+      ["w#bell", "fired"],
+    ]);
+  });
+
   it("never calls the judge when no event triggers are eligible or when catching up older stories", async () => {
     const library = buildTestLibrary([
       {
@@ -1569,7 +1649,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     const finalStateD = foldLog((await storeD.read("after-apart")).entries);
     expect(finalStateD.triggers.get("w#swap")?.held).toBeDefined();
 
-    // 2E: the move that makes the swap possible comes in the same record as the lamp.
+    // 2E: the judge is not sure, and the move that makes the swap possible comes in the same record as the lamp.
     const storeE = memoryStore();
     const gameE = await openGame({
       id: "keeper-move-first",
@@ -1583,7 +1663,9 @@ describe("post-story judge (LLM and DecisionModel)", () => {
             moves: [{ who: "player", to: "cabin", why: "walked in" }],
           }),
         ]),
-        judge: scriptedDecisionModel([]),
+        judge: scriptedDecisionModel([
+          { answers: { e0: { kind: "boolean", probability: 0.65 } } },
+        ]),
       },
     });
     expect((await (await gameE.start()).settled).ok).toBe(true);
@@ -1594,6 +1676,26 @@ describe("post-story judge (LLM and DecisionModel)", () => {
       (await storeE.read("keeper-move-first")).entries,
     );
     expect(finalStateE.triggers.get("w#swap")?.held).toBeDefined();
+
+    // 2F: the same lamp given where the swap cannot happen is an ordinary gift.
+    const gameF = await openGame({
+      id: "gift-elsewhere",
+      ...makeSwapLib({ at: { who: PLAYER, place: "w#cabin" } }),
+      store: memoryStore(),
+      models: {
+        host: scriptedModel(["On the pier you hand Mara a lamp."]),
+        keeper: scriptedModel([
+          keep("Gave a lamp away.", { gives: [{ ...lamp, why: "gift" }] }),
+        ]),
+        judge: scriptedDecisionModel([
+          { answers: { e0: { kind: "boolean", probability: 0 } } },
+        ]),
+      },
+    });
+    expect((await (await gameF.start()).settled).ok).toBe(true);
+    expect(gameF.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
+      ["w#lamp", 3],
+    ]);
   });
 
   it("refuses switching cases on a held event that already recorded an outcome, while allowing deny + re-report or picking a case for an undecided held event", async () => {

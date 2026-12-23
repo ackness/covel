@@ -1033,6 +1033,8 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     // Step 0 forced settle!
     expect(model.requests[0]!.toolChoice).toBe("required");
     const prompt = model.requests[0]!.messages.at(-1)!.text;
+    const settle = model.requests[0]!.tools.find((t) => t.name === "settle")!;
+    expect(settle.input.properties).not.toHaveProperty("held");
     expect(prompt).toContain("# Events");
     expect(prompt).toContain("w#a-first [secret]: First secret event.");
     expect(prompt).toContain("more events omitted");
@@ -1185,6 +1187,8 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     });
 
     const userPrompt = model.requests[0]!.messages.at(-1)!.text;
+    const settle = model.requests[0]!.tools.find((t) => t.name === "settle")!;
+    expect(settle.input.properties).toHaveProperty("held");
     expect(userPrompt).toContain("# Settle first");
     expect(userPrompt).toContain("in the turn noted");
     expect(userPrompt).not.toContain("in the previous turn");
@@ -2542,6 +2546,7 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
         items: [
           makePlace("w", "shop", { name: "Shop" }),
           makePlace("w", "yard", { name: "Yard" }),
+          makePlace("w", "pier", { name: "Pier" }),
           makeThing("w", "key", { name: "Key", stock: { player: 1 } }),
           makeThing("w", "sign", { name: "Sign", stock: { "w#yard": 1 } }),
           makeState("w", "open", { kind: "flag" }, false),
@@ -2564,6 +2569,22 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
               ],
             },
             do: [{ kind: "tell", text: "The sign hangs." }],
+          }),
+          makeTrigger("w", "whistle", {
+            event: "The player whistles",
+            when: {
+              any: [
+                { at: { who: PLAYER, place: "w#yard" } },
+                { at: { who: PLAYER, place: "w#pier" } },
+              ],
+            },
+            do: [{ kind: "tell", text: "An echo." }],
+          }),
+          // Leaving is enough for this one: there is no place to name.
+          makeTrigger("w", "hum", {
+            event: "The player hums",
+            when: { not: { at: { who: PLAYER, place: "w#shop" } } },
+            do: [{ kind: "tell", text: "A tune." }],
           }),
           makeTrigger("w", "greet", {
             event: "The player greets somebody",
@@ -2604,11 +2625,20 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
       codeMs: 5_000,
     });
 
+    const listed = model.requests[0]!.messages.at(-1)!.text;
+    expect(listed.split("\n\n").find((s) => s.startsWith("# Events"))).toBe(
+      [
+        "# Events",
+        "- w#greet: The player greets somebody",
+        "- w#open-box: The player opens the box with the key [only once the player is at Yard (w#yard): settle it after move]",
+        "- w#whistle: The player whistles [only once the player is at Yard (w#yard) or Pier (w#pier): settle it after move]",
+      ].join("\n"),
+    );
     const refused = model.requests[1]!.messages.find((m) => m.role === "tool");
     expect(refused?.text).toContain(
       "Refused w#open-box: its precondition does not hold right now: player is at Shop (w#shop), not at Yard (w#yard). If that changed this turn, record it with move, then settle this event again.",
     );
-    // Moving would not help an event that lacks something else as well.
+    // Moving would not help an event that lacks something else as well: it is not listed either.
     expect(refused?.text).toContain(
       "Refused w#hang-sign: its precondition does not hold right now.",
     );

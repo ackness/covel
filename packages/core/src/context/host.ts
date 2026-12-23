@@ -12,7 +12,7 @@ import {
 } from "../state/index.js";
 import {
   activeForbidTriggers,
-  eligibleEventTriggers,
+  eventsInReach,
   hasEffectFields,
   heldEventTriggers,
   isPrevTurnLateFired,
@@ -41,6 +41,7 @@ import {
   fitPackageBlocks,
   formatActionForContext,
   formatEventLine,
+  formatEventPlaces,
   formatHeldLine,
   formatSpecSummary,
   formatStateValues,
@@ -416,7 +417,7 @@ export function buildHostMessages(opts: {
     newlySecretToPlayer,
   );
   const held = heldEventTriggers(draft);
-  const events = eligibleEventTriggers(draft);
+  const events = eventsInReach(draft);
   const forbids = uniqueForbids(activeForbidTriggers(draft));
 
   const settleFirstBlock =
@@ -436,9 +437,14 @@ export function buildHostMessages(opts: {
 
   const eventsBlock = section(
     "# Events",
-    events.map((t) =>
-      formatEventLine(t, { prevLateFired: isPrevTurnLateFired(t, draft) }),
-    ),
+    events.map(({ trigger, places }) => {
+      const line = formatEventLine(trigger, {
+        prevLateFired: isPrevTurnLateFired(trigger, draft),
+      });
+      return places
+        ? `${line} [only once the player is ${formatEventPlaces(places, draft.library, true)}: settle it after move]`
+        : line;
+    }),
     EVENTS_BUDGET,
     (n) => `... (${n} more events omitted)`,
   );
@@ -509,6 +515,6 @@ export function buildHostMessages(opts: {
       { role: "user", text: sections.join("\n\n") },
     ],
     held,
-    events,
+    events: events.flatMap((e) => (e.places ? [] : [e.trigger])),
   };
 }

@@ -614,6 +614,14 @@ export function formatPlaceLabel(
   return `${oneLine(place.name)} (${place.ref})${secret}`;
 }
 
+/** Where the player has to be for an event that cannot happen where they are. */
+export const formatEventPlaces = (
+  places: readonly string[],
+  lib: Library,
+  showSecret: boolean,
+): string =>
+  `at ${places.map((p) => formatPlaceLabel(p, lib, showSecret)).join(" or ")}`;
+
 export function formatHolderLabel(
   holder: Holder,
   lib: Library,
