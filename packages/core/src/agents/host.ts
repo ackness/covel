@@ -43,19 +43,20 @@ import { isRecord, MAX_THING_COUNT, toJson } from "../values.js";
 import {
   runtimeToModelTool,
   selectInitialRuntimes,
+  type RuntimeEnv,
   type RuntimeRegistry,
 } from "./runtimes.js";
-import { invokeCallRuntime, type RuntimeEnv } from "./runtime.js";
+import { invokeCallRuntime } from "./runtime.js";
 import { abortError, callModel, type CallBudget } from "./budget.js";
 import { parseChoices } from "./choices.js";
 import { handleLook } from "./look.js";
 import { runAgentLoop } from "./loop.js";
 import {
+  applyChangeTool,
   buildGiveTool,
   HOST_TOOLS,
   MOVE_TOOL,
   SETTLE_TOOL,
-  withCharacter,
   withoutId,
 } from "./schemas.js";
 import { handleSettle } from "./settle.js";
@@ -78,29 +79,6 @@ export interface HostTurnOptions {
   readonly codeMs: number;
   readonly settleMs?: number;
   readonly opening?: { readonly startItem: Item; readonly playerLine?: string };
-}
-
-function handleChange(input: Json, draft: Draft): string {
-  if (!isRecord(input)) return "Error: change input must be an object.";
-  const list = Array.isArray(input.changes)
-    ? input.changes
-    : typeof input.state === "string"
-      ? [input]
-      : undefined;
-  if (!list?.length) return "Error: change requires a non-empty changes list.";
-
-  return list
-    .map((entry) => {
-      if (!isRecord(entry) || typeof entry.state !== "string")
-        return "Refused: each change needs a state name.";
-      const raw = withCharacter(entry, draft.library);
-      const res = draft.change({ kind: "host" }, raw);
-      if (typeof res === "string") return `Refused ${raw.state}: ${res}`;
-      const note = res.note ? ` (${res.note})` : "";
-      const key = res.change.key ? `[${res.change.key}]` : "";
-      return `Changed ${res.change.state}${key}: ${JSON.stringify(res.change.before)} -> ${JSON.stringify(res.change.after)}${note}`;
-    })
-    .join("\n");
 }
 
 function formatGiveRefusal(matches: readonly GiveEventMatch[]): string {
@@ -393,7 +371,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
         });
       case "change":
         return withFollowUp(draft, random, () =>
-          handleChange(clean.value, draft),
+          applyChangeTool(clean.value, draft, { kind: "host" }),
         );
       case "give":
         return withFollowUp(draft, random, () =>

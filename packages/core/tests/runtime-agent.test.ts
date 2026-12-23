@@ -237,7 +237,7 @@ describe("agent runtimes section 1: reading, validation, and actionable errors",
       ["tool-is-player", /at: player/],
       ["tool-is-check", /at: check/],
       ["tool-foreign", /another package "other"/],
-      ["tool-full-own", /bare runtime ID/],
+      ["tool-full-own", /full ref.*bare ID/],
       ["tool-missing", /unknown runtime "ok-call-f"/],
       ["tool-is-state", /is a state/],
       ["tool-broken-fn", /broken-fn.*failed to build/],
@@ -252,6 +252,7 @@ describe("agent runtimes section 1: reading, validation, and actionable errors",
         }),
       );
     }
+    expect(errFor("p", "tool-full-own")[0]?.hint).toContain("ok-call-fn");
     expect(errFor("p", "tool-missing")[0]?.hint).toContain("ok-call-fn");
 
     // Agent `writes` listing a type points the author to `tools` + `call` function.
@@ -1204,6 +1205,129 @@ describe("agent runtimes acceptance: ask quota survives failed agent in-turn and
     ).settled;
     expect(probeResults).toEqual([true, true, null]);
   });
+
+  it("keeps asked (answer: null) in the log and spends quota when a tool starts ctx.ask without awaiting it and its agent then fails", async () => {
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: ear",
+        "items:",
+        "  - type: runtime",
+        "    id: probe",
+        "    description: Ask the judge.",
+        "    function: probe",
+        "    asks: 1",
+        "    input:",
+        "      fire: { kind: flag }",
+        "  - type: runtime",
+        "    id: call-ag",
+        "    description: Calls probe then fails.",
+        "    agent: Call probe.",
+        "    tools: [probe]",
+        "    output:",
+        "      ok: { kind: flag }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+
+    let releaseJudge!: () => void;
+    const judgeGate = new Promise<void>((r) => {
+      releaseJudge = r;
+    });
+    let judgeCalls = 0;
+    const slowJudge = scriptedDecisionModel([
+      async () => {
+        judgeCalls++;
+        await judgeGate;
+        return { answers: { q: { kind: "boolean", probability: 0.95 } } };
+      },
+    ]);
+
+    const awaitedResults: (boolean | string | number | null)[] = [];
+    const code = new Map<string, PackageCode>([
+      [
+        "ear",
+        {
+          async probe(
+            input: Readonly<Record<string, Json>>,
+            ctx: RuntimeContext,
+          ) {
+            if (input.fire) {
+              // Start ctx.ask without awaiting its promise, then return immediately.
+              void ctx
+                .ask({
+                  question: "Did she flinch?",
+                  about: "She blinked quickly.",
+                })
+                .catch(() => {});
+              return { fired: true };
+            }
+            const ans = await ctx.ask({
+              question: "Second question?",
+              about: "Checking quota.",
+            });
+            awaitedResults.push(ans);
+            return { ans };
+          },
+        },
+      ],
+    ]);
+
+    const store = memoryStore();
+    const game = await openGame({
+      id: "ask-unawaited-fail",
+      packages: [MIN_WORLD, plugin],
+      code,
+      store,
+      models: {
+        host: scriptedModel([
+          "Opening.",
+          // Turn 2: host calls call-ag -> calls probe(fire: true) without awaiting ctx.ask -> fails
+          { toolCalls: [{ name: "call-ag", input: {} }] },
+          { toolCalls: [{ name: "probe", input: { fire: true } }] },
+          "no1",
+          "no2",
+          "no3",
+          "no4",
+          "no5",
+          // Host then calls probe(fire: false) directly in the same turn: quota (1) is already spent.
+          { toolCalls: [{ name: "probe", input: { fire: false } }] },
+          "Turn 2 story.",
+        ]),
+        keeper: scriptedModel([keep("T1"), keep("T2")]),
+        judge: slowJudge,
+      },
+    });
+
+    await (
+      await game.start()
+    ).settled;
+    await (
+      await game.play([{ text: "Watch her eyes" }])
+    ).settled;
+
+    // Release the pending judge call and let microtasks settle to verify no late duplicate entry.
+    releaseJudge();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(judgeCalls).toBe(1);
+    expect(awaitedResults).toEqual([null]);
+
+    const { entries } = await store.read("ask-unawaited-fail");
+    const askedOnTurn2 = entries
+      .filter((e) => e.turn === 2 && e.event.type === "asked")
+      .map((e) => e.event);
+    expect(askedOnTurn2).toEqual([
+      {
+        type: "asked",
+        runtime: "ear#probe",
+        question: "Did she flinch?",
+        answer: null,
+      },
+    ]);
+    expect(foldLog(entries).asksByTurn.get(2)?.get("ear#probe")).toBe(1);
+  });
 });
 
 describe("agent runtimes acceptance: host budget exhaustion still yields a story", () => {
@@ -1502,14 +1626,14 @@ describe("agent runtimes acceptance: materials truncation, writable states witho
     );
     expect(out).toEqual({ output: "ok" });
 
-    // 1. `# Notes` truncated on whole-entry boundaries (<= 8,000 chars), every JSON line valid, exact omitted count!
-    const notesMatch = /# Notes\n([\s\S]*?)(?:\n\n# |$)/.exec(capturedUser);
+    // 1. `# note` truncated on whole-entry boundaries (<= 8,000 chars), every JSON line valid, exact omitted count!
+    const notesMatch = /# note\n([\s\S]*?)(?:\n\n# |$)/.exec(capturedUser);
     expect(notesMatch).not.toBeNull();
     const notesBody = notesMatch![1]!;
     expect(notesBody.length).toBeLessThanOrEqual(AGENT_CATEGORY_BUDGET);
     const noteLines = notesBody.split("\n");
     const lastLine = noteLines.pop()!;
-    const omitMatch = /^\.\.\. \((\d+) more notes omitted\)$/.exec(lastLine);
+    const omitMatch = /^\.\.\. \((\d+) more omitted\)$/.exec(lastLine);
     expect(omitMatch).not.toBeNull();
     // 40 world notes + 1 named own secret = 41 visible notes total.
     expect(noteLines.length + Number(omitMatch![1])).toBe(41);
@@ -1522,18 +1646,20 @@ describe("agent runtimes acceptance: materials truncation, writable states witho
     expect(notesBody).toContain("own-secret");
     expect(capturedUser).not.toContain("unmentioned-secret");
 
-    // 2. `# Story` fits <= 8,000 chars, keeps latest turn + packs earlier summaries from MOST RECENT backwards!
-    const storyMatch = /# Story\n([\s\S]*?)(?:\n\n# |$)/.exec(capturedUser);
+    // 2. `# story` fits <= 8,000 chars, keeps latest turn + packs earlier summaries newest-first!
+    const storyMatch = /# story\n([\s\S]*?)(?:\n\n# |$)/.exec(capturedUser);
     expect(storyMatch).not.toBeNull();
     const storyBody = storyMatch![1]!;
     expect(storyBody.length).toBeLessThanOrEqual(AGENT_CATEGORY_BUDGET);
     expect(storyBody).toContain("Story body for turn 35.");
     expect(storyBody).toContain("Player action on turn 35");
+    expect(storyBody).toContain("## Earlier summaries (newest first)");
     expect(storyBody).toContain("Summary-34");
-    expect(storyBody).not.toContain("Summary-01");
-    const sumOmit = /\.\.\. \((\d+) earlier summaries omitted\)/.exec(
-      storyBody,
+    expect(storyBody.indexOf("Summary-34")).toBeLessThan(
+      storyBody.indexOf("Summary-33"),
     );
+    expect(storyBody).not.toContain("Summary-01");
+    const sumOmit = /\.\.\. \((\d+) more omitted\)/.exec(storyBody);
     expect(sumOmit).not.toBeNull();
     const keptSummaryLines = storyBody
       .split("\n")
@@ -1604,9 +1730,49 @@ describe("agent runtimes acceptance: materials truncation, writable states witho
     });
     const rewardJson = JSON.stringify(props.reward);
     expect(rewardJson).toContain("give");
-    expect(rewardJson).toContain("set");
-    expect(rewardJson).toContain("add");
+    expect(rewardJson).not.toContain('"set"');
+    expect(rewardJson).not.toContain('"add"');
+    expect(rewardJson).not.toContain("Not permitted");
     expect(rewardJson).toContain("by: owner");
     expect(rewardJson).toContain("<package>#<id>");
+
+    // Also verify state-only writes exposes set/add (not give) and colliding fields across types collapse to `{}` when differing.
+    const multi = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: multi",
+        "needs: [quests]",
+        "items:",
+        "  - type: state",
+        "    id: gold",
+        "    name: Gold",
+        "    kind: number",
+        "    initial: 0",
+        "  - type: type",
+        "    id: task",
+        "    fields:",
+        "      rank: { kind: text }",
+        "      reward: effect",
+        "  - type: runtime",
+        "    id: make",
+        "    description: Make either.",
+        "    agent: Create items.",
+        "    creates: ['quests#quest', task]",
+        "    writes: [gold]",
+      ].join("\n"),
+    });
+    const lib2 = buildLibrary([MIN_WORLD, quests, multi]);
+    const tool2 = buildAgentCreateTool(lib2.runtimes.get("multi#make")!, lib2);
+    const props2 = tool2.input.properties as Record<
+      string,
+      Record<string, Json>
+    >;
+    // `rank` differs between quest (number) and task (text) -> unconstrained `{}`.
+    expect(props2.rank).toEqual({});
+    // `reward` is identical across both types -> keeps effect schema with set/add only (no give).
+    const rewardJson2 = JSON.stringify(props2.reward);
+    expect(rewardJson2).toContain('"set"');
+    expect(rewardJson2).toContain('"add"');
+    expect(rewardJson2).not.toContain('"give"');
   });
 });

@@ -1,8 +1,17 @@
-/** Shared tool schemas and small tool-input helpers used by host and keeper. */
-import { locate } from "../items/index.js";
+/** Shared tool schemas and small tool-input helpers used by host, keeper, and agent runtimes. */
+import { fieldsToJsonSchema, locate, specToSchema } from "../items/index.js";
 import { formatRef, parseRef } from "../refs.js";
-import type { Json, Library, ModelTool } from "../types.js";
-import { MAX_THING_COUNT } from "../values.js";
+import { cmpRef, type Draft } from "../state/index.js";
+import type {
+  Actor,
+  CreateKind,
+  Json,
+  Library,
+  ModelTool,
+  Runtime,
+  TypeItem,
+} from "../types.js";
+import { isRecord, MAX_THING_COUNT, sameJson } from "../values.js";
 import { TOOL_TEXT } from "./prompts.js";
 
 const STR = { type: "string" } as const;
@@ -348,15 +357,218 @@ export function buildRecordTool(
 export function withCharacter(
   change: Readonly<Record<string, Json>>,
   library: Library,
+  from?: string,
 ): Readonly<Record<string, Json>> {
   const { state, character } = change;
   if (typeof state !== "string" || typeof character !== "string") return change;
   // Found without it: the state has one value, or its name says whose.
-  const ref = locate(library, state).ok ? undefined : parseRef(state);
-  return ref
+  const ref = locate(library, state, from, from !== undefined).ok
+    ? undefined
+    : parseRef(state);
+  return ref && ref.key === undefined
     ? { ...change, state: formatRef({ ...ref, key: character.trim() }) }
     : change;
 }
+
+/** Shared handler for `change` tool calls from both the host and agent runtimes. */
+export function applyChangeTool(
+  input: Json,
+  draft: Draft,
+  by: Actor,
+  opts?: { readonly from?: string; readonly onApplied?: () => void },
+): string {
+  if (!isRecord(input)) return "Error: change input must be an object.";
+  const list = Array.isArray(input.changes)
+    ? input.changes
+    : typeof input.state === "string"
+      ? [input]
+      : undefined;
+  if (!list?.length) return "Error: change requires a non-empty changes list.";
+
+  return list
+    .map((entry) => {
+      if (!isRecord(entry) || typeof entry.state !== "string")
+        return "Refused: each change needs a state name.";
+      const raw = withCharacter(entry, draft.library, opts?.from);
+      const before = draft.events.length;
+      const res = draft.change(by, raw);
+      if (typeof res === "string") return `Refused ${raw.state}: ${res}`;
+      if (draft.events.length > before) opts?.onApplied?.();
+      const note = res.note ? ` (${res.note})` : "";
+      const key = res.change.key ? `[${res.change.key}]` : "";
+      return `Changed ${res.change.state}${key}: ${JSON.stringify(res.change.before)} -> ${JSON.stringify(res.change.after)}${note}`;
+    })
+    .join("\n");
+}
+
+const DYNAMIC_GIVE_SCHEMA = {
+  ...objSchema(
+    { thing: STR, from: STR, to: STR, count: COUNT },
+    ["thing", "from", "to"],
+    true,
+  ),
+  description:
+    'Transfer a public unlocked thing (never by: owner, even from this package). thing: "<package>#<id>" (or own id); from/to: "player", "<package>#<id>", or "none" (from: "none" only for own unlocked things; not both "none"); count defaults to 1.',
+} as const;
+
+const CREATE_KIND_PROPS: Record<
+  CreateKind,
+  Readonly<Record<string, Readonly<Record<string, Json>>>>
+> = {
+  note: {
+    always: { type: "boolean", description: "Show to the host every turn." },
+  },
+  character: {
+    at: {
+      type: "string",
+      description: 'Starting place ref ("<package>#<id>") or "none".',
+    },
+    playable: { type: "boolean" },
+  },
+  place: {},
+  thing: {
+    stock: {
+      type: "object",
+      description:
+        'Initial counts by holder ("player" or "<package>#<id>"), checked by give checks.',
+      additionalProperties: COUNT,
+    },
+  },
+};
+
+const EVENT_STR = { type: "string", maxLength: 300 } as const;
+const EVENT_SCHEMA = { ...EVENT_STR, description: "One event sentence." };
+const EVENT_LIST_SCHEMA = {
+  type: "array",
+  items: EVENT_STR,
+  minItems: 1,
+  maxItems: 20,
+  description: "1-20 ordered event sentences.",
+};
+
+const writableStateIds = (rt: Runtime): string[] =>
+  rt.writes.states.map((r) => r.slice(rt.package.length + 1)).sort(cmpRef);
+
+function buildDynamicEffectSchema(rt: Runtime): Readonly<Record<string, Json>> {
+  const states = writableStateIds(rt);
+  const actions: Record<string, Json> = {};
+  if (rt.writes.thing) actions.give = DYNAMIC_GIVE_SCHEMA;
+  if (states.length > 0) {
+    const scope = `state of "${rt.package}" (${states.join(", ")}; or "<id>[<character>].<field>")`;
+    actions.set = {
+      type: "object",
+      description: `Map ${scope} to its new value.`,
+      additionalProperties: true,
+    };
+    actions.add = {
+      type: "object",
+      description: `Map numeric ${scope} to a number delta.`,
+      additionalProperties: NUM,
+    };
+  }
+  const names = Object.keys(actions);
+  const item = objSchema(actions, undefined, true);
+  return {
+    ...objSchema(
+      { do: { type: "array", minItems: 1, items: item } },
+      ["do"],
+      true,
+    ),
+    description: names.length
+      ? `Runs once. Write { "do": [...] } where each entry has one key from ${names.join(", ")}.`
+      : "No actions are permitted by this runtime's writes.",
+  };
+}
+
+/** Generates the agent `create` tool schema from `rt.creates` using YAML field names. */
+export function buildAgentCreateTool(rt: Runtime, library: Library): ModelTool {
+  const { kinds } = rt.creates;
+  const customTypes = rt.creates.types
+    .map((ref) => library.items.get(ref))
+    .filter((i): i is TypeItem => i?.type === "type");
+  const labelOf = (t: TypeItem) => (t.package === rt.package ? t.id : t.ref);
+
+  const properties: Record<string, Json> = {
+    type: { type: "string", enum: [...kinds, ...customTypes.map(labelOf)] },
+    id: {
+      type: "string",
+      description: 'Unique ID (omit to derive from "name").',
+    },
+    name: STR,
+    text: STR,
+    about: { type: "string", description: "Ref of a public existing item." },
+    keys: STR_LIST,
+  };
+  const addProp = (name: string, schema: Readonly<Record<string, Json>>) => {
+    if (!Object.hasOwn(properties, name)) properties[name] = schema;
+    else if (!sameJson(properties[name], schema)) properties[name] = {};
+  };
+
+  const lines = [
+    'Create one session item using YAML field names (never "acts", "secret", or "by").',
+  ];
+  for (const k of kinds) {
+    const kp = k === "thing" && !rt.writes.thing ? {} : CREATE_KIND_PROPS[k];
+    const opt = Object.keys(kp);
+    const extra =
+      k === "thing" ? "extra fields (e.g. weight in grams)" : "extra fields";
+    lines.push(
+      `- ${k}: common fields${opt.length ? `, optional ${opt.join(", ")}` : ""}, ${extra}.`,
+    );
+    for (const [name, schema] of Object.entries(kp)) addProp(name, schema);
+  }
+  for (const t of customTypes) {
+    const parts: string[] = [];
+    for (const [name, f] of Object.entries(t.fields)) {
+      const list = f.spec.kind === "list";
+      const kind =
+        f.means === "event"
+          ? list
+            ? "[event]"
+            : "event"
+          : (f.means ?? f.spec.kind);
+      parts.push(`${name}: ${kind}${f.optional ? " (optional)" : ""}`);
+      const schema =
+        f.means === "event"
+          ? list
+            ? EVENT_LIST_SCHEMA
+            : EVENT_SCHEMA
+          : f.means === "effect"
+            ? buildDynamicEffectSchema(rt)
+            : specToSchema(f.spec);
+      addProp(name, schema);
+    }
+    lines.push(`- ${labelOf(t)}: common fields; ${parts.join(", ")}.`);
+  }
+
+  const required = [
+    "type",
+    "name",
+    ...(kinds.length === 0 && customTypes.length === 1
+      ? Object.entries(customTypes[0]!.fields)
+          .filter(([, f]) => !f.optional)
+          .map(([k]) => k)
+      : []),
+  ];
+  return {
+    name: "create",
+    description: lines.join("\n"),
+    input: objSchema(properties, required, kinds.length === 0),
+  };
+}
+
+export const buildAgentChangeTool = (rt: Runtime): ModelTool => ({
+  name: "change",
+  description: `Update a writable state of this package (${writableStateIds(rt).join(", ")}). Give state, why (players may see why, so keep secrets out of it), and one of set, add, push, or remove.`,
+  input: CHANGE_ITEM_SCHEMA,
+});
+
+export const buildAgentAnswerTool = (rt: Runtime): ModelTool => ({
+  name: "answer",
+  description:
+    "Submit your final structured result; the run ends immediately when accepted.",
+  input: fieldsToJsonSchema(rt.output!),
+});
 
 /** An agent gives a name; the kernel makes the ID from it. */
 export const withoutId = (

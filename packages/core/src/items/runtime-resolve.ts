@@ -500,66 +500,55 @@ export function resolveRuntimes(params: {
         }
 
         if (isAgent) {
+          const describeInvalidTool = (
+            raw: string,
+          ): { readonly msg: string; readonly hint?: string } => {
+            const p = parseRef(raw);
+            if (p?.package !== undefined) {
+              return {
+                msg:
+                  p.package === id
+                    ? `"${raw}" is a full ref`
+                    : `"${raw}" is from another package "${p.package}"`,
+                hint: p.package === id ? `use "${p.id}"` : undefined,
+              };
+            }
+            const target = ownRuntimesById.get(raw);
+            if (target) {
+              return {
+                msg:
+                  target.agent !== undefined
+                    ? `"${raw}" is an agent runtime`
+                    : `"${raw}" has "at: ${target.at}"`,
+              };
+            }
+            const other = items.get(`${id}#${raw}`);
+            return {
+              msg: other
+                ? `"${raw}" is a ${other.type}`
+                : `unknown runtime "${raw}"`,
+              hint: other ? undefined : hintOf(nearest(raw, ownCallFnIds, 1)),
+            };
+          };
+
           for (const raw of rt.tools) {
-            if (!isItemId(raw)) {
-              const p = parseRef(raw);
-              if (p?.package !== undefined && p.package !== id) {
+            const target = isItemId(raw) ? ownRuntimesById.get(raw) : undefined;
+            if (target && target.agent === undefined && target.at === "call") {
+              if (!runtimes.has(target.ref)) {
                 rep.report(
-                  `tool "${raw}" cannot reference another package "${p.package}"; "tools" only accepts IDs of "call" function runtimes in "${id}"`,
+                  `agent runtime "${rt.id}" cannot use tool "${raw}" because function runtime "${target.ref}" failed to build`,
                   { field: "tools" },
                 );
-              } else if (p?.package === id) {
-                rep.report(
-                  `tool "${raw}" must be a bare runtime ID of "${id}", not a full ref`,
-                  { field: "tools", hint: `use "${p.id}"` },
-                );
-              } else {
-                rep.report(`invalid runtime id "${raw}" in "tools"`, {
-                  field: "tools",
-                });
+              } else if (!resolvedTools.includes(target.ref)) {
+                resolvedTools.push(target.ref);
               }
               continue;
             }
-            const targetRt = ownRuntimesById.get(raw);
-            if (!targetRt) {
-              const other = items.get(`${id}#${raw}`);
-              if (other) {
-                rep.report(
-                  `"${raw}" in "tools" is a ${other.type}, not a "call" function runtime`,
-                  { field: "tools" },
-                );
-              } else {
-                rep.report(`unknown runtime "${raw}" in "tools"`, {
-                  field: "tools",
-                  hint: hintOf(nearest(raw, ownCallFnIds, 1)),
-                });
-              }
-              continue;
-            }
-            if (targetRt.agent !== undefined) {
-              rep.report(
-                `tool "${raw}" is an agent runtime; "tools" only allows "call" function runtimes`,
-                { field: "tools" },
-              );
-              continue;
-            }
-            if (targetRt.at !== "call") {
-              rep.report(
-                `tool "${raw}" has "at: ${targetRt.at}"; "tools" only allows "at: call" function runtimes`,
-                { field: "tools" },
-              );
-              continue;
-            }
-            if (!runtimes.has(targetRt.ref)) {
-              rep.report(
-                `agent runtime "${rt.id}" cannot use tool "${raw}" because function runtime "${targetRt.ref}" failed to build`,
-                { field: "tools" },
-              );
-              continue;
-            }
-            if (!resolvedTools.includes(targetRt.ref)) {
-              resolvedTools.push(targetRt.ref);
-            }
+            const { msg, hint } = describeInvalidTool(raw);
+            rep.report(
+              `invalid tool ${msg}; "tools" takes the bare ID of an "at: call" function runtime in "${id}"`,
+              { field: "tools", hint },
+            );
           }
         } else {
           boundFn = bindRuntimeExport(

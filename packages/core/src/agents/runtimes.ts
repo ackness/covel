@@ -1,7 +1,23 @@
-/** Deterministic runtime tool naming, initial selection, and ModelTool conversion. */
+/** Shared runtime helpers: tool naming, selection, story/return messages, and scoped lookup. */
 import { fieldsToJsonSchema } from "../items/index.js";
-import { cmpRef } from "../state/index.js";
-import type { Library, ModelTool, Runtime } from "../types.js";
+import { cmpRef, type Draft } from "../state/index.js";
+import { hasStoryThisTurn } from "../triggers/index.js";
+import type {
+  AfterEvent,
+  DecisionModel,
+  Json,
+  Library,
+  Model,
+  ModelTool,
+  Resolution,
+  Runtime,
+  RuntimeStory,
+} from "../types.js";
+import { isRecord } from "../values.js";
+import type { CallBudget } from "./budget.js";
+
+const MAX_NOTICE = 300;
+const MAX_TELL = 1_000;
 
 export const DIRECT_RUNTIME_LIMIT = 12;
 export const HOST_KERNEL_TOOLS = new Set([
@@ -14,6 +30,34 @@ export const HOST_KERNEL_TOOLS = new Set([
   "settle",
 ]);
 const VALID_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
+
+export interface RuntimeEnv {
+  readonly random: () => number;
+  readonly signal?: AbortSignal;
+  readonly codeMs: number;
+  readonly settleMs?: number;
+  /** Host model shared by agent runtimes (`call` and `after`). */
+  readonly model?: Model;
+  /** Host turn call budget; decremented once per model call for `call` agents only. */
+  readonly hostBudget?: CallBudget;
+  readonly judge?: Model | DecisionModel;
+  /** Mutable per-turn counter keyed by runtime ref (survives sub-draft rollbacks). */
+  readonly askCounts?: Map<string, number>;
+  /** Outermost draft where `asked` events persist even if nested tool/agent drafts roll back. */
+  readonly askDraft?: Draft;
+  readonly language?: string;
+}
+
+export type RuntimeCallOutcome =
+  { readonly output: Json } | { readonly error: string };
+
+export type RuntimeOutcome =
+  | { readonly value: Json }
+  | { readonly failure: string; readonly timedOut: boolean };
+
+export type RuntimePayload =
+  | { readonly kind: "call"; readonly input: Readonly<Record<string, Json>> }
+  | { readonly kind: "after"; readonly events: readonly AfterEvent[] };
 
 export interface RuntimeRegistry {
   readonly byToolName: ReadonlyMap<string, Runtime>;
@@ -65,12 +109,8 @@ export function buildRuntimeToolRegistry(
 }
 
 /** Assigns tool names once per game from all active `at: call` runtimes in code-point ref order. */
-export function buildRuntimeRegistry(library: Library): RuntimeRegistry {
-  return buildRuntimeToolRegistry(
-    activeCallRuntimes(library),
-    HOST_KERNEL_TOOLS,
-  );
-}
+export const buildRuntimeRegistry = (library: Library): RuntimeRegistry =>
+  buildRuntimeToolRegistry(activeCallRuntimes(library), HOST_KERNEL_TOOLS);
 
 export function selectInitialRuntimes(
   library: Library,
@@ -96,3 +136,71 @@ export const runtimeToModelTool = (r: Runtime, name: string): ModelTool => ({
   description: r.description ?? r.id,
   input: fieldsToJsonSchema(r.input),
 });
+
+/** Matches a raw type name against a runtime's declared type refs: full ref, own package, or unique bare id. */
+export function matchDeclaredType(
+  rawType: string,
+  pkg: string,
+  declared: readonly string[],
+): string | undefined {
+  if (declared.includes(rawType)) return rawType;
+  if (rawType.includes("#")) return undefined;
+  const ownRef = `${pkg}#${rawType}`;
+  if (declared.includes(ownRef)) return ownRef;
+  const matches = declared.filter(
+    (ref) => ref.slice(ref.indexOf("#") + 1) === rawType,
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** Resolves a reference in `pkg` first, then across the whole library. */
+export function resolveOwnFirst(
+  lib: Library,
+  ref: string,
+  pkg: string,
+): Resolution {
+  const own = lib.resolve(ref, pkg);
+  return own.ok ? own : lib.resolve(ref);
+}
+
+/** Reads the latest written story and earlier summaries identically for functions and agents. */
+export function readRuntimeStory(sub: Draft): RuntimeStory | undefined {
+  const last = sub.state.stories.at(-1);
+  if (!last) return undefined;
+  const earlier = sub.state.stories.slice(0, -1).flatMap((s) => {
+    const summary = sub.state.summaries.get(s.turn);
+    return summary !== undefined ? [{ turn: s.turn, summary }] : [];
+  });
+  return {
+    turn: last.turn,
+    actions: last.actions.map((a) => ({
+      ...(a.character !== undefined ? { character: a.character } : {}),
+      text: a.text,
+    })),
+    text: last.text,
+    earlier,
+  };
+}
+
+/** Emits player-facing `notice` and next-turn `tell` from a runtime object result. */
+export function emitReturnMessages(sub: Draft, rt: Runtime, value: Json): void {
+  if (!isRecord(value)) return;
+  const notice = typeof value.notice === "string" ? value.notice.trim() : "";
+  if (notice) {
+    sub.push({
+      type: "notice",
+      from: rt.ref,
+      text: notice.slice(0, MAX_NOTICE),
+    });
+  }
+  const tell = typeof value.tell === "string" ? value.tell.trim() : "";
+  if (tell) {
+    sub.push({
+      type: "tell",
+      from: rt.ref,
+      text: tell.slice(0, MAX_TELL),
+      // Tells emitted before this turn's story (e.g. a `call` runtime) are delivered next turn.
+      ...(hasStoryThisTurn(sub) ? {} : { nextTurn: true as const }),
+    });
+  }
+}

@@ -39,32 +39,23 @@ import {
 import { isRecord, misfitFields, sameJson, toJson } from "../values.js";
 import { abortError, withSignal } from "./budget.js";
 import { askJudge, normalizeAskRequest } from "./judge.js";
+import { runAgentRuntime } from "./runtime-agent.js";
+import { createFromRuntime } from "./runtime-create.js";
 import {
   emitReturnMessages,
+  isRunnableRuntime,
+  matchDeclaredType,
   readRuntimeStory,
-  runAgentRuntime,
+  resolveOwnFirst,
   type RuntimeCallOutcome,
   type RuntimeEnv,
-} from "./runtime-agent.js";
-import { createFromRuntime } from "./runtime-create.js";
-import { isRunnableRuntime } from "./runtimes.js";
-
-export type { RuntimeCallOutcome, RuntimeEnv };
+  type RuntimeOutcome,
+  type RuntimePayload,
+} from "./runtimes.js";
 
 const ITEM_READ_KINDS = new Set<string>(
   READ_KINDS.filter((k) => k !== "story"),
 );
-
-function matchReadableType(rawType: string, rt: Runtime): string | undefined {
-  if (rt.reads.types.includes(rawType)) return rawType;
-  if (rawType.includes("#")) return undefined;
-  const ownRef = `${rt.package}#${rawType}`;
-  if (rt.reads.types.includes(ownRef)) return ownRef;
-  const matches = rt.reads.types.filter(
-    (ref) => ref.slice(ref.indexOf("#") + 1) === rawType,
-  );
-  return matches.length === 1 ? matches[0] : undefined;
-}
 
 function makeContext(
   outerDraft: Draft,
@@ -94,10 +85,6 @@ function makeContext(
     presentItemForCode(item, sees, sub.library, sub.state);
   const readToken = (item: Item): string =>
     (READ_KINDS as readonly string[]).includes(item.id) ? item.ref : item.id;
-  const resolveOwnFirst = (lib: Library, ref: string) => {
-    const own = lib.resolve(ref, pkg);
-    return own.ok ? own : lib.resolve(ref);
-  };
   /** Code may pass its answer on to the player: nothing secret goes into it. */
   const refusalText = (failure: EffectFailure): string => {
     const safe = publicEffectFailure(failure);
@@ -176,7 +163,7 @@ function makeContext(
     },
     item(ref) {
       alive();
-      const res = resolveOwnFirst(sub.viewFor(actor), ref);
+      const res = resolveOwnFirst(sub.viewFor(actor), ref, pkg);
       if (res.ok) {
         // Read from sub.library because restrictLibrary strips `about` targets outside authLib.
         return present(sub.library.items.get(res.ref)!);
@@ -185,7 +172,7 @@ function makeContext(
         sub.library,
         (i) => (!i.secret || i.package === pkg) && i.type !== "type",
       );
-      const pRes = resolveOwnFirst(pubOrOwn, ref);
+      const pRes = resolveOwnFirst(pubOrOwn, ref, pkg);
       if (pRes.ok) {
         const found = sub.library.items.get(pRes.ref)!;
         if (found.package === pkg && found.secret) {
@@ -234,7 +221,7 @@ function makeContext(
           `Runtime "${rt.ref}" is not allowed to read "${trimmed}" items`,
         );
       }
-      const typeRef = matchReadableType(trimmed, rt);
+      const typeRef = matchDeclaredType(trimmed, pkg, rt.reads.types);
       if (!typeRef) {
         throw new Error(
           `Runtime "${rt.ref}" is not allowed to read items of type "${trimmed}"; add "${trimmed}" to "read"`,
@@ -307,7 +294,7 @@ function makeContext(
         sub.library,
         (i) => (!i.secret || i.package === pkg) && i.type !== "type",
       );
-      const res = resolveOwnFirst(known, itemRef);
+      const res = resolveOwnFirst(known, itemRef, pkg);
       const item = res.ok ? sub.library.items.get(res.ref) : undefined;
       const type = item?.type === "other" ? item.definedBy : undefined;
       if (
@@ -406,10 +393,7 @@ async function runRuntimeFn(
   input: Readonly<Record<string, Json>>,
   env: RuntimeEnv,
   onSuccess?: (sub: Draft) => void,
-): Promise<
-  | { readonly value: Json }
-  | { readonly failure: string; readonly timedOut: boolean }
-> {
+): Promise<RuntimeOutcome> {
   if (env.signal?.aborted) return { failure: "timed out", timedOut: true };
   const fn = rt.fn as RuntimeFn;
   const sub = draft.fork();
@@ -476,17 +460,53 @@ export async function runPlayerRuntime(
   item: CodeItem,
   env: RuntimeEnv,
 ): Promise<{ readonly ok: boolean }> {
-  const res = await runRuntimeFn(draft, rt, { item }, env);
+  const res = await executeRuntime(
+    draft,
+    rt,
+    { kind: "call", input: { item } },
+    env,
+    "Player runtime",
+  );
+  return { ok: !("failure" in res) };
+}
+
+/** Single dispatch for function and agent runtimes, recording author errors uniformly. */
+async function executeRuntime(
+  draft: Draft,
+  rt: Runtime,
+  payload: RuntimePayload,
+  env: RuntimeEnv,
+  label: "Runtime" | "After runtime" | "Player runtime",
+  onSuccess?: (sub: Draft) => void,
+): Promise<RuntimeOutcome> {
+  const isAgent = rt.agent !== undefined;
+  const res = isAgent
+    ? await runAgentRuntime(
+        draft,
+        rt,
+        payload,
+        env,
+        invokeCallRuntime,
+        onSuccess,
+      )
+    : await runRuntimeFn(
+        draft,
+        rt,
+        payload.kind === "call"
+          ? payload.input
+          : { events: payload.events as unknown as Json },
+        env,
+        onSuccess,
+      );
   if ("failure" in res) {
     draft.problems.push({
       level: "error",
       package: rt.package,
       item: rt.id,
-      message: `Player runtime "${rt.ref}" ${res.timedOut ? res.failure : `threw: ${res.failure}`}`,
+      message: `${label} "${rt.ref}" ${res.timedOut ? res.failure : `${isAgent ? "failed" : "threw"}: ${res.failure}`}`,
     });
-    return { ok: false };
   }
-  return { ok: true };
+  return res;
 }
 
 export async function invokeCallRuntime(
@@ -514,23 +534,14 @@ export async function invokeCallRuntime(
     return { output: copyJson(prior.output) };
   }
 
-  const res =
-    runtime.agent !== undefined
-      ? await runAgentRuntime(
-          draft,
-          runtime,
-          { kind: "call", input },
-          env,
-          invokeCallRuntime,
-        )
-      : await runRuntimeFn(draft, runtime, input, env);
+  const res = await executeRuntime(
+    draft,
+    runtime,
+    { kind: "call", input },
+    env,
+    "Runtime",
+  );
   if ("failure" in res) {
-    draft.problems.push({
-      level: "error",
-      package: runtime.package,
-      item: runtime.id,
-      message: `Runtime "${runtime.ref}" ${res.timedOut ? res.failure : `${runtime.agent !== undefined ? "failed" : "threw"}: ${res.failure}`}`,
-    });
     return {
       error: res.timedOut ? "the runtime timed out" : "the runtime failed",
     };
@@ -634,40 +645,16 @@ export async function runAfterRuntimes(
   };
   for (const rt of orderAfterRuntimes(draft.library)) {
     const { events, stepRefs } = collectAfterEvents(draft, rt);
-    const onSuccess =
+    await executeRuntime(
+      draft,
+      rt,
+      { kind: "after", events },
+      afterEnv,
+      "After runtime",
       stepRefs.length > 0
-        ? (sub: Draft) => {
-            sub.push({
-              type: "delivered",
-              runtime: rt.ref,
-              steps: stepRefs,
-            });
-          }
-        : undefined;
-    const res =
-      rt.agent !== undefined
-        ? await runAgentRuntime(
-            draft,
-            rt,
-            { kind: "after", events },
-            afterEnv,
-            invokeCallRuntime,
-            onSuccess,
-          )
-        : await runRuntimeFn(
-            draft,
-            rt,
-            { events: events as unknown as Json },
-            afterEnv,
-            onSuccess,
-          );
-    if ("failure" in res) {
-      draft.problems.push({
-        level: "error",
-        package: rt.package,
-        item: rt.id,
-        message: `After runtime "${rt.ref}" ${res.timedOut ? res.failure : `${rt.agent !== undefined ? "failed" : "threw"}: ${res.failure}`}`,
-      });
-    }
+        ? (sub) =>
+            sub.push({ type: "delivered", runtime: rt.ref, steps: stepRefs })
+        : undefined,
+    );
   }
 }

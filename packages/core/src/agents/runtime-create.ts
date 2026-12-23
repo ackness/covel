@@ -46,22 +46,9 @@ import {
   type TypeItem,
 } from "../types.js";
 import { isRecord, MAX_THING_COUNT, toJson } from "../values.js";
+import { matchDeclaredType, resolveOwnFirst } from "./runtimes.js";
 
 const FORBIDDEN_CREATE_FIELDS = ["acts", "secret", "by"] as const;
-
-function matchDeclaredCreateType(
-  rawType: string,
-  rt: Runtime,
-): string | undefined {
-  if (rt.creates.types.includes(rawType)) return rawType;
-  if (rawType.includes("#")) return undefined;
-  const ownRef = `${rt.package}#${rawType}`;
-  if (rt.creates.types.includes(ownRef)) return ownRef;
-  const matches = rt.creates.types.filter(
-    (ref) => ref.slice(ref.indexOf("#") + 1) === rawType,
-  );
-  return matches.length === 1 ? matches[0] : undefined;
-}
 
 function suggestCreateTarget(
   rawType: string,
@@ -80,11 +67,6 @@ function suggestCreateTarget(
     (i): i is TypeItem => i.type === "type" && i.id === rawType,
   );
   return matches.length === 1 ? matches[0]!.ref : rawType;
-}
-
-function resolveOwnFirst(lib: Library, ref: string, pkg: string) {
-  const own = lib.resolve(ref, pkg);
-  return own.ok ? own : lib.resolve(ref);
 }
 
 /** Resolves and permission-checks one dynamic effect `{ do: [...] }` against `rt.writes`. */
@@ -229,7 +211,7 @@ export function createFromRuntime(params: {
       `Runtime "${rt.ref}" cannot create "${rawType}" items; only ${CREATE_KINDS.join(", ")} or custom types can be created`,
     );
   } else {
-    const typeRef = matchDeclaredCreateType(rawType, rt);
+    const typeRef = matchDeclaredType(rawType, pkg, rt.creates.types);
     if (!typeRef) {
       const suggest = suggestCreateTarget(rawType, rt, sub.library);
       throw new Error(
