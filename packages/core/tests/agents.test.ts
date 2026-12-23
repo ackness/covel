@@ -2534,6 +2534,87 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     expect(catchReplies).not.toContain("ev-missed");
   });
 
+  it("tells the host which place an event still needs, and settles it after the move", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "shop",
+        items: [
+          makePlace("w", "shop", { name: "Shop" }),
+          makePlace("w", "yard", { name: "Yard" }),
+          makeThing("w", "key", { name: "Key", stock: { player: 1 } }),
+          makeThing("w", "sign", { name: "Sign", stock: { "w#yard": 1 } }),
+          makeState("w", "open", { kind: "flag" }, false),
+          makeTrigger("w", "open-box", {
+            event: "The player opens the box with the key",
+            when: {
+              all: [
+                { at: { who: PLAYER, place: "w#yard" } },
+                { has: { who: PLAYER, thing: "w#key", min: 1 } },
+              ],
+            },
+            do: [{ kind: "set", state: "w#open", value: true }],
+          }),
+          makeTrigger("w", "hang-sign", {
+            event: "The player hangs the sign",
+            when: {
+              all: [
+                { at: { who: PLAYER, place: "w#yard" } },
+                { has: { who: PLAYER, thing: "w#sign", min: 1 } },
+              ],
+            },
+            do: [{ kind: "tell", text: "The sign hangs." }],
+          }),
+          makeTrigger("w", "greet", {
+            event: "The player greets somebody",
+            do: [{ kind: "tell", text: "A nod." }],
+          }),
+        ],
+      },
+    ]);
+    const draft = new Draft(library, foldLog([]), 2);
+    const model = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "settle",
+            input: { events: [{ event: "open-box" }, { event: "hang-sign" }] },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "move", input: { who: "player", to: "yard" } }] },
+      {
+        toolCalls: [
+          { name: "settle", input: { events: [{ event: "open-box" }] } },
+        ],
+      },
+      "The lid gives way.",
+    ]);
+    await runHostTurn({
+      baseLibrary: library,
+      state: foldLog([]),
+      draft,
+      language: "English",
+      actions: [{ text: "I go to the yard and open the box with the key" }],
+      model,
+      random: () => 0.5,
+      runtimeRegistry: buildRuntimeRegistry(library),
+      budget: createCallBudget(10),
+      signal: new AbortController().signal,
+      codeMs: 5_000,
+    });
+
+    const refused = model.requests[1]!.messages.find((m) => m.role === "tool");
+    expect(refused?.text).toContain(
+      "Refused w#open-box: its precondition does not hold right now: player is at Shop (w#shop), not at Yard (w#yard). If that changed this turn, record it with move, then settle this event again.",
+    );
+    // Moving would not help an event that lacks something else as well.
+    expect(refused?.text).toContain(
+      "Refused w#hang-sign: its precondition does not hold right now.",
+    );
+    expect(draft.value({ kind: "host" }, "w#open")).toBe(true);
+  });
+
   it("reminds once when forced settle is skipped on step 0, then either settles or finishes without failing", async () => {
     const library = buildTestLibrary([
       {

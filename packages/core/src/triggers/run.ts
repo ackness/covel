@@ -4,8 +4,14 @@
  * post-story spoiler deferral via `held`, every-turn triggers, and handover
  * protection.
  */
-import { cmpRef, type Draft, type HeldTrigger } from "../state/index.js";
 import {
+  cmpRef,
+  placeOf,
+  type Draft,
+  type HeldTrigger,
+} from "../state/index.js";
+import {
+  type Condition,
   type EventBasis,
   type Give,
   type Outcome,
@@ -83,6 +89,28 @@ export const isForbidTrigger = (t: TriggerItem): boolean =>
   t.forbid !== undefined;
 
 /**
+ * Says why `when` does not hold. Names the place when only a place is wrong:
+ * a story often gets there first, and the host can still record the move.
+ */
+function unmetReason(when: Condition, draft: Draft, pkg: string): string {
+  const reason = "its precondition does not hold right now";
+  const unmet = ("all" in when ? when.all : [when]).filter(
+    (c) => evaluateCondition(c, draft, pkg) !== true,
+  );
+  const places = unmet.flatMap((c) => ("at" in c ? [c.at] : []));
+  if (places.length < unmet.length) return reason;
+  const label = (ref: string | undefined): string => {
+    const item = ref === undefined ? undefined : draft.library.items.get(ref);
+    return item ? `${item.name} (${item.ref})` : (ref ?? "an unknown place");
+  };
+  const wrong = places.map(
+    ({ who, place }) =>
+      `${label(who)} is at ${label(placeOf(who, draft.library, draft.state))}, not at ${label(place)}`,
+  );
+  return `${reason}: ${wrong.join("; ")}. If that changed this turn, record it with move, then settle this event again`;
+}
+
+/**
  * Single authority for whether a trigger (or one of its outcomes) can execute
  * right now. Returns a reason when it cannot, or undefined when eligible.
  */
@@ -114,15 +142,9 @@ export function triggerIneligibleReason(
     ) {
       return "the previous step has not happened yet";
     }
-    if (
-      trigger.when &&
-      evaluateCondition(
-        trigger.when,
-        draft,
-        trigger.whenPackage ?? trigger.package,
-      ) !== true
-    ) {
-      return "its precondition does not hold right now";
+    const pkg = trigger.whenPackage ?? trigger.package;
+    if (trigger.when && evaluateCondition(trigger.when, draft, pkg) !== true) {
+      return unmetReason(trigger.when, draft, pkg);
     }
   }
   if (opts.outcomeIndex !== undefined) {
