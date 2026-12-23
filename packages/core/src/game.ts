@@ -170,7 +170,10 @@ export interface TurnResult {
 
 export interface PlayTurnOptions {
   readonly signal?: AbortSignal;
-  /** Called with what players may read already, before the turn is over. */
+  /**
+   * Read the log for what was said because this screen preview includes lines
+   * from characters revealed this turn only when the story streams.
+   */
   readonly onProgress?: (progress: TurnProgress) => void;
 }
 

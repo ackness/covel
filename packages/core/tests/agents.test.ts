@@ -1976,7 +1976,9 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     expect(step1Tools[0]).toContain(
       "Settled held event w#held-cases (harshly).",
     );
-    expect(step1Tools[1]).toContain("settle has just changed the game");
+    expect(step1Tools[1]).toContain(
+      "Read the answer of settle first, then call give again",
+    );
     expect(
       model.requests[3]!.messages.filter((m) => m.role === "tool").at(-1)!.text,
     ).toContain("belongs to event w#big-trade");

@@ -392,8 +392,8 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   // Whether the host had a chance to say who the spoken lines were for.
   let speechSettled = false;
   let settleReminded = false;
-  /** The step in which settle last changed the game: its other calls were made without knowing that. */
-  let settleTookEffect = -1;
+  // Other calls in this reply cannot account for changes or errors from settle.
+  let mustReadSettleStep = -1;
   let planAsked = false;
   const deniedFollowUps = new Set<string>();
   const activeRuntimes = new Set(
@@ -449,9 +449,9 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     const clean = toJson(call.input);
     if (!clean.ok) return `Error: ${clean.reason}`;
     if (!BEFORE_SETTLED.has(call.name)) {
+      if (mustReadSettleStep === step)
+        return `Error: not done. Read the answer of settle first, then call ${call.name} again if that is still needed.`;
       if (!settleDone) return `Error: call settle first, then ${call.name}.`;
-      if (settleTookEffect === step)
-        return `Error: not done, because settle has just changed the game. Read what it did, then call ${call.name} again if that is still needed.`;
     }
     if (hasMinds && minds && (call.name === "speak" || call.name === "hear")) {
       if (!settleSucceeded || (!speechSettled && minds.needsSpeechSettle()))
@@ -508,6 +508,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
                   }
                 : undefined,
             );
+            if (res.hasErrors) mustReadSettleStep = step;
             if (!hasMinds || !minds) {
               settleDone = true;
               return res.text;
@@ -542,7 +543,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
                 ),
             )
         )
-          settleTookEffect = step;
+          mustReadSettleStep = step;
         return answer;
       }
       default: {
@@ -573,8 +574,10 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     ? (raw: string) => {
         const text = storySoFar(raw);
         if (!text || signal.aborted) return;
-        for (const reply of pendingReplies) onProgress(reply);
-        pendingReplies.length = 0;
+        for (const reply of pendingReplies.splice(0)) {
+          onProgress(reply);
+          if (signal.aborted) return;
+        }
         onProgress({ type: "story", text });
       }
     : undefined;

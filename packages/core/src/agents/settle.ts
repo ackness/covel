@@ -119,11 +119,13 @@ export function handleSettle(
 ): {
   readonly text: string;
   readonly ok: boolean;
+  readonly hasErrors: boolean;
   readonly speechAssigned: ReadonlyMap<number, string>;
 } {
   const fail = (text: string) => ({
     text,
     ok: false,
+    hasErrors: true,
     speechAssigned: new Map<number, string>(),
   });
   if (!isRecord(input)) return fail("Error: settle input must be an object.");
@@ -421,6 +423,7 @@ export function handleSettle(
         ? "Settled: none."
         : lines.join("\n"),
     ok: true,
+    hasErrors: errors.length > 0,
     speechAssigned,
   };
 }
