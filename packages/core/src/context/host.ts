@@ -16,7 +16,9 @@ import {
   prevStepSentenceInTurn,
 } from "../triggers/index.js";
 import {
+  MINE,
   PLAYER,
+  type Addition,
   type CharacterItem,
   type Item,
   type Library,
@@ -155,6 +157,62 @@ export function buildHostSystemMessage(
     Math.max(0, SYSTEM_BUDGET - rules.length - 2),
   );
   return `${rules}\n\n${fitted.join("\n\n")}`;
+}
+
+function buildNewlyAddedBlock(
+  additions: readonly Addition[],
+  library: Library,
+  language: string,
+): string | undefined {
+  if (additions.length === 0) return undefined;
+  const lines: string[] = [];
+  for (const add of additions) {
+    let emitted = false;
+    for (const raw of add.items) {
+      if (raw.type === "rule") {
+        const sentence =
+          typeof raw.text === "string" ? oneLine(raw.text, 240) : "";
+        if (sentence) {
+          lines.push(`- [rule] ${neutralizeTags(sentence)}`);
+          emitted = true;
+        }
+        continue;
+      }
+      const id = typeof raw.id === "string" ? raw.id.trim() : "";
+      const ref = id ? `${MINE}#${id}` : "";
+      const item = ref ? library.items.get(ref) : undefined;
+      if (!item) continue;
+      const atPart =
+        item.type === "character" && item.at
+          ? ` (at ${library.items.get(item.at)?.name ?? item.at})`
+          : "";
+      const desc = item.text.trim()
+        ? ` — ${neutralizeTags(oneLine(item.text, 240))}`
+        : "";
+      lines.push(
+        `- ${item.ref} [${typeOf(item)}]: ${oneLine(item.name)}${atPart}${item.type === "thing" && item.byOwner ? " [locked]" : ""}${secretTag(item.secret)}${desc}`,
+      );
+      emitted = true;
+    }
+    if (!emitted && add.note.trim()) {
+      lines.push(`- ${neutralizeTags(oneLine(add.note, 240))}`);
+    }
+  }
+  if (lines.length === 0) return undefined;
+  const trimmedLang = language.trim().toLowerCase();
+  const zh =
+    trimmedLang.startsWith("zh") ||
+    (!trimmedLang && /\p{Script=Han}/u.test(lines.join("")));
+  return section(
+    zh ? "# 这一局刚加了" : "# Newly added in this game",
+    [
+      zh
+        ? "这一局刚加了：请在接下来的故事里自然带出来。"
+        : "Newly added in this game; weave these naturally into the story:",
+      ...lines,
+    ],
+    2_000,
+  );
 }
 
 function formatActions(actions: readonly PlayerAction[], lib: Library): string {
@@ -383,6 +441,11 @@ export function buildHostMessages(opts: {
     section("# Where everyone is", locationLines, PLACES_BUDGET),
     section("# Who has what", holdingLines, THINGS_BUDGET),
     section("# Created during play", createdLines, 1_500),
+    buildNewlyAddedBlock(
+      draft.state.pendingMineAdditions,
+      draft.library,
+      language,
+    ),
     pending.mustHappen.length > 0
       ? `# Must happen\n${pending.mustHappen.join("\n")}`
       : undefined,

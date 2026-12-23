@@ -8,6 +8,7 @@ import {
   assembleLibrary,
   effectSentenceInItem,
   formatRuleLock,
+  loadMinePackage,
   loadPackage,
   LOCK_FILE,
   readRawRuleLock,
@@ -149,8 +150,10 @@ const fail = (error: string): Failed => ({ ok: false, error });
 export function openRuleLock(
   files: PackageFiles,
   withPackages: readonly LoadedPackage[] = [],
+  opts?: { readonly allowMine?: boolean },
 ): OpenRuleLock | Failed {
-  const pkg = loadPackage(files);
+  const loadPkg = opts?.allowMine ? loadMinePackage : loadPackage;
+  const pkg = loadPkg(files);
   const { info } = pkg;
   if (!info) {
     const first = pkg.problems.find((p) => p.level === "error");
@@ -169,13 +172,13 @@ export function openRuleLock(
     const own = new Map(files);
     if (lockYaml === undefined) own.delete(LOCK_FILE);
     else own.set(LOCK_FILE, lockYaml);
-    const loaded = loadPackage(own);
+    const loaded = loadPkg(own);
     const assembled = assembleLibrary([loaded, ...withPackages], {
       code: "unchecked",
     });
-    const { library, originals } = assembled;
+    const { library, originals, replacements } = assembled;
     const errors = library.problems.filter((p) => p.level === "error");
-    return { loaded, library, originals, errors };
+    return { loaded, library, originals, replacements, errors };
   };
   const plain = read();
   const known = new Set(plain.errors.map(problemKey));
@@ -230,7 +233,7 @@ export function openRuleLock(
     const redact = opts?.redactForeign === true;
     if (sentence.kind === "rule") {
       const items = candidate.kind === "rule" ? (candidate.items ?? []) : [];
-      const { loaded, library, freshErrors } = readIsolated(
+      const { loaded, library, replacements, freshErrors } = readIsolated(
         formatRuleLock({
           rules: [{ sentence: sentence.sentence, confirmed: true, items }],
           effects: [],
@@ -255,8 +258,22 @@ export function openRuleLock(
       for (const raw of own) {
         if (raw.type !== "trigger") continue;
         const lookupRef = raw.replaces ?? raw.ref;
-        const item = library.items.get(lookupRef);
-        if (item?.type !== "trigger" || item.package !== info.id) {
+        const matchedCand =
+          raw.replaces !== undefined
+            ? replacements
+                .get(raw.replaces)
+                ?.find((c) => c.sourceRef === raw.ref)?.trigger
+            : undefined;
+        const item =
+          matchedCand ??
+          (() => {
+            const foundItem = library.items.get(lookupRef);
+            return foundItem?.type === "trigger" &&
+              foundItem.package === info.id
+              ? foundItem
+              : undefined;
+          })();
+        if (!item) {
           if (raw.replaces !== undefined) {
             found.push(
               redact
@@ -508,7 +525,24 @@ export function mergeRuleLock(options: {
   readonly withPackages?: readonly LoadedPackage[];
   readonly translations: ReadonlyMap<string, RuleTranslation>;
 }): MergeRuleLockResult {
-  const lock = openRuleLock(options.files, options.withPackages);
+  return mergeRuleLockInternal(options);
+}
+
+/** Internal entry allowing the reserved `MINE` package and extra taken IDs. */
+export function mergeRuleLockInternal(
+  options: {
+    readonly files: PackageFiles;
+    readonly withPackages?: readonly LoadedPackage[];
+    readonly translations: ReadonlyMap<string, RuleTranslation>;
+  },
+  internal?: {
+    readonly allowMine?: boolean;
+    readonly extraTakenNames?: ReadonlySet<string>;
+  },
+): MergeRuleLockResult {
+  const lock = openRuleLock(options.files, options.withPackages, {
+    allowMine: internal?.allowMine,
+  });
   if (!lock.ok) return lock;
   if (lock.loadErrors.length > 0) {
     return {
@@ -532,6 +566,7 @@ export function mergeRuleLock(options: {
   // Existing lock effects are already in `lock.authorNames`; only add newly translated effects.
   const taken = new Set([
     ...lock.authorNames,
+    ...(internal?.extraTakenNames ?? []),
     ...wordsIn(
       rulePlans
         .filter((p) => !p.fresh)
@@ -620,7 +655,13 @@ export function mergeRuleLock(options: {
     if (added) nextEffects.push(added);
   }
 
-  return updated(options.files, lock, nextRules, nextEffects);
+  return updated(
+    options.files,
+    lock,
+    nextRules,
+    nextEffects,
+    internal?.allowMine,
+  );
 }
 
 /** Puts pending rules and effects in force, all of the chosen ones or none. */
@@ -779,6 +820,7 @@ function updated(
   lock: OpenRuleLock,
   ruleEntries: readonly (LockRuleEntry | undefined)[],
   effectEntries: readonly (LockEffectEntry | undefined)[],
+  allowMine = false,
 ): RuleLockUpdate {
   const rules = ruleEntries.filter((e) => e !== undefined);
   const effects = effectEntries.filter((e) => e !== undefined);
@@ -788,12 +830,13 @@ function updated(
     before === undefined
       ? rules.length > 0 || effects.length > 0
       : before !== lockYaml;
+  const loadPkg = allowMine ? loadMinePackage : loadPackage;
   return {
     ok: true,
     changed,
     lockYaml,
     package: changed
-      ? loadPackage(new Map([...files, [LOCK_FILE, lockYaml]]))
+      ? loadPkg(new Map([...files, [LOCK_FILE, lockYaml]]))
       : lock.pkg,
   };
 }

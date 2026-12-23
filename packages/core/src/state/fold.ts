@@ -1,5 +1,6 @@
 /** Single log reducer (`apply`), `foldLog`, and small value/path helpers. */
 import {
+  MINE,
   NONE,
   PLAYER,
   type Actor,
@@ -136,6 +137,12 @@ export interface GameState {
   readonly packages?: PackagesSnapshot;
   /** `packages` snapshot in effect right before each turn's story event. */
   readonly storyPackages: ReadonlyMap<number, PackagesSnapshot>;
+  /** Highest `Addition.n` ever committed in this timeline (resets on undo). */
+  readonly maxMineN: number;
+  /** Every item/trigger ID ever used by `MINE` in this timeline (including removed additions; resets on undo). */
+  readonly usedMineIds: ReadonlySet<string>;
+  /** Active `MINE` additions committed since the last story, shown to the host on the next turn only. */
+  readonly pendingMineAdditions: readonly Addition[];
   readonly summaries: ReadonlyMap<number, string>;
   readonly unkeptTurns: readonly number[];
   /** Unkept turns whose `settled` skipped rules because rule-bearing packages were missing. */
@@ -166,6 +173,9 @@ export const EMPTY_STATE: GameState = {
   notices: [],
   stories: [],
   storyPackages: new Map(),
+  maxMineN: 0,
+  usedMineIds: new Set(),
+  pendingMineAdditions: [],
   summaries: new Map(),
   unkeptTurns: [],
   summaryOnlyTurns: new Map(),
@@ -634,6 +644,40 @@ export function apply(
         // First-seen wins: initial stock and starting place stay fixed for the game.
         if (!brought.has(item.ref)) brought.set(item.ref, item);
       }
+      let maxMineN = state.maxMineN;
+      let usedMineIds = state.usedMineIds;
+      const addUsedId = (id: string) => {
+        if (usedMineIds.has(id)) return;
+        if (usedMineIds === state.usedMineIds) {
+          usedMineIds = new Set(state.usedMineIds);
+        }
+        (usedMineIds as Set<string>).add(id);
+      };
+      for (const item of event.brought) {
+        if (item.package === MINE) addUsedId(item.id);
+      }
+      for (const addition of event.mine) {
+        if (addition.n > maxMineN) maxMineN = addition.n;
+        for (const rawItem of addition.items) {
+          if (typeof rawItem.id === "string" && rawItem.id.trim()) {
+            addUsedId(rawItem.id.trim());
+          }
+        }
+        for (const rule of addition.lock.rules) {
+          for (const rawItem of rule.items ?? []) {
+            if (typeof rawItem.id === "string" && rawItem.id.trim()) {
+              addUsedId(rawItem.id.trim());
+            }
+          }
+        }
+      }
+      const prevNs = new Set((state.packages?.mine ?? []).map((a) => a.n));
+      const curNs = new Set(event.mine.map((a) => a.n));
+      const newlyAdded = event.mine.filter((a) => !prevNs.has(a.n));
+      const pendingMineAdditions = [
+        ...state.pendingMineAdditions.filter((a) => curNs.has(a.n)),
+        ...newlyAdded,
+      ];
       return {
         ...base,
         packages: {
@@ -643,6 +687,9 @@ export function apply(
           brought,
           mine: event.mine,
         },
+        maxMineN,
+        usedMineIds,
+        pendingMineAdditions,
       };
     }
     case "story":
@@ -650,6 +697,7 @@ export function apply(
         ...base,
         pendingForHost: [],
         pendingFirstForPlayer: new Set(),
+        pendingMineAdditions: [],
         players: union(
           state.players,
           event.actions.flatMap((a) => a.character ?? []),

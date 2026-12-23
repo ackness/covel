@@ -33,9 +33,10 @@ import {
 } from "./rules/index.js";
 import { cmpRef } from "./state/index.js";
 import { eachTriggerRef, effectOf } from "./triggers/index.js";
-import type {
-  Condition,
-  Effect,
+import {
+  MINE,
+  type Condition,
+  type Effect,
   Item,
   Json,
   LoadedPackage,
@@ -445,6 +446,12 @@ function summarizeItemEffect(params: {
   const secretMatcher = scope.getSecretMatcher();
   const safe = (text: string, forceRedact = false) =>
     secretMatcher.safe(text, lang, forceRedact);
+  const playerIndex = scope.getPlayerIndex();
+  const ownSafe =
+    item.package === MINE
+      ? (text: string, forceRedact = false) =>
+          playerIndex.mineSecretMatcher.safe(text, lang, forceRedact)
+      : safe;
   const definedBy = assembled.library.items.get(item.definedBy!);
   const typeItem = definedBy?.type === "type" ? definedBy : undefined;
   const eventField = typeItem ? extractEventField(item, typeItem) : undefined;
@@ -455,8 +462,8 @@ function summarizeItemEffect(params: {
       : "";
   const safeName = item.secret
     ? secretLabel(lang)
-    : labelPlayerItem(item, scope.getPlayerIndex());
-  const safeSteps = rawEvents.map((s) => safe(s, item.secret));
+    : labelPlayerItem(item, playerIndex);
+  const safeSteps = rawEvents.map((s) => ownSafe(s, item.secret));
   const body = describeEffect(
     {
       itemId: item.id,

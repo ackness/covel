@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -10,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { StaleGameError, type LogEntry } from "@covel/core";
+import { StaleGameError, type LogEntry, type Model } from "@covel/core";
 import {
   scriptedDecisionModel,
   scriptedModel,
@@ -2261,6 +2262,7 @@ items:
     // Nobody to ask: the clashing ones wait, everything else is enabled.
     const quiet = await play(withDirs, [], ["b", "c", "e", "g"]);
     expect(quiet.err).toContain("非交互模式无法选择");
+    expect(quiet.err).toContain("为了避免");
     expect(quiet.err).toContain('"c" was not enabled');
     expect(quiet.err).not.toContain('"g" was not enabled');
     expect(quiet.out).toMatch(/名声\D*1\b/);
@@ -2272,6 +2274,10 @@ items:
     }
     const quietLater = await play(withDirs, [], ["d", "g"], "quiet.json");
     expect(quietLater.err).toContain("非交互模式无法选择");
+    expect(quietLater.err).toContain("为了避免");
+    expect(quietLater.err).toContain("包b");
+    expect(quietLater.err).toContain("包c");
+    expect(quietLater.err).toContain("暂不启用「包d」（d）");
     expect(quietLater.err).toContain('"d" was not enabled');
     expect(quietLater.err).not.toContain('"g" was not enabled');
     // Asked in the order d, e, g, then which of b and c to use.
@@ -2858,5 +2864,136 @@ items:
     const fileChk = await runCli(["check", worldDir, extFileDir]);
     expect(fileChk.exitCode).toBe(1);
     expect(`${fileChk.stdout}\n${fileChk.stderr}`).toContain("幕后凶手.md:5");
+  });
+
+  it("supports /add, /added, /remove, /export, cannot refusals, and --say with/without --agree mine", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "kiln");
+    mkdirSync(worldDir, { recursive: true });
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: kiln",
+        "name: 窑镇",
+        "language: zh-CN",
+        "start: yard",
+        "items:",
+        "  - { type: place, id: yard, name: 窑场 }",
+        "  - { type: character, id: han, name: 韩师傅, at: yard }",
+        "  - { type: thing, id: coin, name: 铜板, stock: { player: 3 }, by: owner }",
+      ].join("\n"),
+    );
+
+    let seq = 0;
+    const makeModel = (): Model => async (req) => {
+      const names = (req.tools ?? []).map((t) => t.name);
+      if (names.includes("draft")) {
+        const text = req.messages
+          .map((m) => ("text" in m ? m.text : ""))
+          .join("\n");
+        if (text.includes("限重")) {
+          return {
+            text: "",
+            toolCalls: [
+              {
+                id: `d-${++seq}`,
+                name: "draft",
+                input: { cannot: "背包限重需要代码，局内添加不支持写代码。" },
+              },
+            ],
+          };
+        }
+        return {
+          text: "",
+          toolCalls: [
+            {
+              id: `d-${++seq}`,
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    item: {
+                      type: "place",
+                      id: "cellar",
+                      name: "地窖",
+                      text: "阴凉的地窖。",
+                    },
+                  },
+                  {
+                    item: {
+                      type: "character",
+                      id: "ge",
+                      name: "老葛",
+                      at: "cellar",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        };
+      }
+      if (names.includes("record")) {
+        return {
+          text: "",
+          toolCalls: [
+            { id: `r-${++seq}`, name: "record", input: { summary: "记下了" } },
+          ],
+        };
+      }
+      return { text: "窑场安静。", toolCalls: [] };
+    };
+
+    // Non-interactive without --agree mine: refuses to add and hints --agree mine
+    const quietBuf = makeBufferIO();
+    const quietRes = await runPlay({
+      dir: worldDir,
+      say: ["/add 加个地窖和老葛", "/added"],
+      models: { host: makeModel(), keeper: makeModel(), judge: silentJudge },
+      io: quietBuf.io,
+    });
+    expect(quietRes.exitCode).toBe(0);
+    expect(quietBuf.out.join("\n")).toContain("--agree mine");
+    expect(quietBuf.out.join("\n")).toContain("还没有自己加过内容");
+
+    // Non-interactive with --agree mine: adds cleanly, handles cannot, exports 3 files, refuses overwrite
+    const exportDir = path.join(tmp, "kiln-extra");
+    const badDir = path.join(tmp, "mine");
+    const okBuf = makeBufferIO();
+    const okRes = await runPlay({
+      dir: worldDir,
+      agree: ["mine"],
+      say: [
+        "/add 加个背包限重",
+        "/add 加个地窖和老葛",
+        "/added",
+        `/export ${badDir}`,
+        `/export ${exportDir}`,
+        `/export ${exportDir}`,
+        "/remove 1",
+        "/added",
+      ],
+      models: { host: makeModel(), keeper: makeModel(), judge: silentJudge },
+      io: okBuf.io,
+    });
+    expect(okRes.exitCode).toBe(0);
+    expect(okBuf.err.join("\n")).toBe("");
+    const outText = okBuf.out.join("\n");
+    expect(outText).toContain("需要代码");
+    expect(outText).toContain("1. 地窖、老葛");
+    expect(outText).toContain("保留名");
+    expect(outText).toContain("目录已存在");
+    expect(existsSync(badDir)).toBe(false);
+    expect(
+      readFileSync(path.join(exportDir, "package.yaml"), "utf8"),
+    ).toContain("id: kiln-extra");
+    expect(readFileSync(path.join(exportDir, "items.yaml"), "utf8")).toContain(
+      "地窖",
+    );
+    expect(
+      readFileSync(path.join(exportDir, "covel.lock.yaml"), "utf8"),
+    ).toContain("rules:");
   });
 });

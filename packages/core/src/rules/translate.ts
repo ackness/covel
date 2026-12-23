@@ -131,8 +131,18 @@ function makeTranslateTool(kind: "rule" | "effect"): ModelTool {
 export async function translateRules(
   options: TranslateRulesOptions,
 ): Promise<TranslateRulesResult> {
+  return translateRulesInternal(options, false);
+}
+
+/** Internal entry allowing the reserved `MINE` package to share the exact same translator. */
+export async function translateRulesInternal(
+  options: TranslateRulesOptions,
+  allowMine: boolean,
+): Promise<TranslateRulesResult> {
   const signal = options.signal ?? new AbortController().signal;
-  const lock = openRuleLock(options.files, options.withPackages);
+  const lock = openRuleLock(options.files, options.withPackages, {
+    allowMine,
+  });
   if (!lock.ok) throw new Error(lock.error);
   const { pkg, info } = lock;
   // Unreadable source files in the package or any --with package would hide names or break types.

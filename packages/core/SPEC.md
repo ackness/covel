@@ -554,6 +554,38 @@ never recorded alone. In `covel play`, broken extra `--with` packages are
 disabled with a warning naming their directory and reason while the world plays
 on.
 
+### Adding during play
+
+During `covel play`, a player can extend the current game from a single sentence
+without editing the world files:
+
+- `/add <sentence>` runs the same authoring agent as `covel create` in extension
+  mode (using the host model), translates any new rules and plugin-table effects,
+  checks the combined additions without `brought` entities, and shows a
+  plain-language summary of what will be added and what world/plugin items will
+  change. Nothing is written to the log until the player agrees (`y`, or
+  `--agree mine` with `--say`); one agreement confirms both consent and rules.
+  Additions take effect from the next story, when the host is told what was just
+  added, and roll back completely with `/undo`.
+- Active additions combine into a game-local extension with reserved ID `mine`
+  and `needs: [<world>]`. The agent only sees public items (quests up to the
+  current step), public states, and earlier `mine` additions—never secrets or
+  host-improvised `session` items. It can add new items, rules, and rows for
+  active plugin tables, but cannot modify existing items, reuse an ID already
+  used in the game (including removed ones), or write `code/`, `type`, `view`,
+  or `each`. Names that happen to match a hidden world secret are accepted and
+  shown verbatim as coincidence, while references to secret items fail the same
+  way as unknown items.
+- `/added` lists active additions by their monotonic number; `/remove <n>`
+  removes one if no remaining addition depends on it (entities already brought
+  into play stay per the uninstall rules above).
+- `/export <dir>` writes the active additions as a normal extension package
+  (`package.yaml`, `items.yaml`, `covel.lock.yaml`) using the directory name as
+  the package ID and name and the world's language (without player notes,
+  numbers, or `mine`), after verifying in a blank game that all rules, effects,
+  starting places, stock holders, and `about` targets match. Existing
+  directories are never overwritten.
+
 ## Code
 
 Write code only for what must be computed exactly: dice, combat, trade.

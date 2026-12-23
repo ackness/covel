@@ -1,8 +1,9 @@
 /**
  * Terminal play runner (`covel play`): loads packages (asking before running
  * code/), locks `--save` while open, shows stories, numbered choices, and
- * public changes with reasons, and supports /state, /panels, /press, /undo, /log, /quit and --say.
+ * public changes with reasons, and supports /state, /panels, /press, /add, /added, /remove, /export, /undo, /log, /quit and --say.
  */
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
@@ -11,11 +12,13 @@ import {
   foldLog,
   libraryInPlay,
   loadPackage,
+  MINE,
   NONE,
   openGame,
   parseRef,
   pickPlainLanguage,
   PLAYER,
+  type Addition,
   type AgreeResult,
   type AppliedChange,
   type DecisionModel,
@@ -33,6 +36,7 @@ import {
   type Panel,
   type PanelButton,
   type PanelRow,
+  type PendingAddition,
   type PendingConsent,
   type PendingPackage,
   type PlainLanguage,
@@ -99,6 +103,8 @@ interface PlayUI {
   shownNotices: number;
   seenSeq: number;
   lastPanels?: readonly ShownPanelRow[];
+  readonly consent: ConsentParams;
+  readonly agreedFlagSet: ReadonlySet<string>;
 }
 
 function loadExtraPackage(
@@ -236,20 +242,24 @@ export async function runPlay(
       options.language ?? worldEntry.pkg.info?.language,
       worldEntry.pkg.info?.name ?? "",
     );
-    await handlePendingConsent({
+    const consentParams: ConsentParams = {
       game,
       loaded,
       agreeFlags: options.agree,
       interactive,
       lang: uiLang,
       io,
-    });
+    };
+    const agreedFlagSet = parseAgreeFlags(options.agree);
+    await handlePendingConsent(consentParams);
 
     const initialEntries = (await store.read(gameId)).entries;
     const initial = game.view();
     const ui: PlayUI = {
       shownNotices: initial.notices.length,
       seenSeq: initialEntries.at(-1)?.seq ?? 0,
+      consent: consentParams,
+      agreedFlagSet,
     };
     if (initial.stories.length === 0) {
       await showTurn(await game.start(), game, store, gameId, ui, io);
@@ -365,6 +375,15 @@ async function askReplacement(
   return pick?.package;
 }
 
+function parseAgreeFlags(agreeFlags?: readonly string[]): Set<string> {
+  return new Set(
+    (agreeFlags ?? [])
+      .flatMap((raw) => raw.split(","))
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+}
+
 /** Agrees to `chosen`, asking about clashing replacements; undefined when nothing is left to agree to. */
 async function submitChosen(
   pending: PendingConsent,
@@ -373,20 +392,45 @@ async function submitChosen(
   params: ConsentParams,
 ): Promise<AgreeResult | undefined> {
   const { game, loaded, lang, io } = params;
+  const zh = lang === "zh";
   const needsOf = new Map(
     loaded.flatMap(({ pkg }) =>
       pkg.info ? [[pkg.info.id, pkg.info.needs]] : [],
     ),
   );
+  const pkgNameOf = new Map<string, string>(
+    loaded.flatMap(({ pkg }) =>
+      pkg.info ? [[pkg.info.id, pkg.info.name]] : [],
+    ),
+  );
+  for (const p of pending.packages) {
+    if (!pkgNameOf.has(p.id)) pkgNameOf.set(p.id, p.name);
+  }
+  const formatPkgLabel = (id: string) => {
+    const name = pkgNameOf.get(id);
+    return name && name !== id
+      ? zh
+        ? `「${name}」（${id}）`
+        : `"${name}" (${id})`
+      : zh
+        ? `「${id}」`
+        : `"${id}"`;
+  };
   const packages = new Set(chosen);
   // An extension agreed to earlier is held back through what it still needs.
-  const holdBack = (id: string, seen = new Set<string>()): boolean => {
-    if (activeIds.has(id) || seen.has(id)) return false;
+  const holdBack = (
+    id: string,
+    seen = new Set<string>(),
+    heldIds: string[] = [],
+  ): string[] => {
+    if (activeIds.has(id) || seen.has(id)) return heldIds;
     seen.add(id);
-    if (packages.delete(id)) return true;
-    return (needsOf.get(id) ?? [])
-      .map((need) => holdBack(need, seen))
-      .includes(true);
+    if (packages.delete(id)) {
+      heldIds.push(id);
+      return heldIds;
+    }
+    for (const need of needsOf.get(id) ?? []) holdBack(need, seen, heldIds);
+    return heldIds;
   };
   const replacing: Record<string, string> = {};
   // Questions left open from earlier. Clashes among newly enabled extensions
@@ -402,9 +446,31 @@ async function submitChosen(
         continue;
       }
       const waiting = conflict.options.filter((o) => !activeIds.has(o.package));
-      const held = waiting.map((o) => holdBack(o.package));
-      // Never submit the same choice twice.
-      if (waiting.length > 0 && !held.includes(true)) packages.clear();
+      const heldIds = [...new Set(waiting.flatMap((o) => holdBack(o.package)))];
+      if (waiting.length > 0 && heldIds.length === 0 && packages.size > 0) {
+        // Never submit the same choice twice.
+        heldIds.push(...packages);
+        packages.clear();
+      }
+      if (heldIds.length > 0) {
+        const clashNames = conflict.options
+          .map((o) =>
+            o.packageName !== o.package
+              ? zh
+                ? `「${o.packageName}」（${o.package}）`
+                : `"${o.packageName}" (${o.package})`
+              : zh
+                ? `「${o.package}」`
+                : `"${o.package}"`,
+          )
+          .join(zh ? "和" : " and ");
+        const heldNames = heldIds.map(formatPkgLabel).join(zh ? "、" : ", ");
+        io.error(
+          zh
+            ? `为了避免${clashNames}在替换「${conflict.targetName}」时冲突，暂不启用${heldNames}。`
+            : `To avoid a conflict between ${clashNames} over replacing "${conflict.targetName}", holding back ${heldNames}.`,
+        );
+      }
     }
     if (packages.size === 0 && Object.keys(replacing).length === 0) return;
     const res = await game.agree(pending, {
@@ -421,7 +487,7 @@ async function submitChosen(
       for (const pkg of pending.packages) {
         if (!packages.has(pkg.id) || on.has(pkg.id)) continue;
         io.write(
-          lang === "zh"
+          zh
             ? `「${pkg.name}」要等它依赖的扩展启用以后才会启用。`
             : `"${pkg.name}" stays inactive until the extensions it needs are enabled.`,
         );
@@ -434,12 +500,7 @@ async function submitChosen(
 async function handlePendingConsent(params: ConsentParams): Promise<void> {
   const { game, agreeFlags, interactive, lang, io } = params;
   const zh = lang === "zh";
-  const agreedFlagSet = new Set(
-    (agreeFlags ?? [])
-      .flatMap((raw) => raw.split(","))
-      .map((s) => s.trim())
-      .filter(Boolean),
-  );
+  const agreedFlagSet = parseAgreeFlags(agreeFlags);
 
   let pending: PendingConsent = game.pending();
   const maxAttempts = Math.max(2, pending.packages.length + 1);
@@ -510,6 +571,9 @@ async function handlePendingConsent(params: ConsentParams): Promise<void> {
     const activeAfter = new Set(game.library.packages.map((p) => p.id));
     const pendingAfter = new Set(game.pending().packages.map((p) => p.id));
     for (const id of agreedFlagSet) {
+      // `--agree mine` is used by non-interactive `/add` later in the session.
+      if (id === MINE && !activeAfter.has(id) && !pendingAfter.has(id))
+        continue;
       if (activeAfter.has(id) && !pendingAfter.has(id)) continue;
       if (activeAfter.has(id)) {
         io.error(`Warning: --agree package "${id}" changes were not applied.`);
@@ -596,6 +660,22 @@ async function handleLine(
     );
     return true;
   }
+  if (input === "/add" || input.startsWith("/add ")) {
+    await handleAdd(input.slice("/add".length).trim(), game, ui, io);
+    return true;
+  }
+  if (input === "/added") {
+    showAdded(game.additions(), ui.consent.lang, io);
+    return true;
+  }
+  if (input === "/remove" || input.startsWith("/remove ")) {
+    await handleRemove(input.slice("/remove".length).trim(), game, ui, io);
+    return true;
+  }
+  if (input === "/export" || input.startsWith("/export ")) {
+    handleExport(input.slice("/export".length).trim(), game, ui, io);
+    return true;
+  }
   if (input === "/log") {
     await showLog(game.library, store, gameId, io);
     return true;
@@ -618,7 +698,9 @@ async function handleLine(
     return true;
   }
   if (input.startsWith("/")) {
-    io.write("Commands: /state, /panels, /press <n>, /undo <n>, /log, /quit");
+    io.write(
+      "Commands: /state, /panels, /press <n>, /add <text>, /added, /remove <n>, /export <dir>, /undo <n>, /log, /quit",
+    );
     return true;
   }
 
@@ -863,6 +945,287 @@ async function handlePress(
   const addedRec = recordsByStory(added).get(state.turn);
   if (addedRec) showPublicRecords(addedRec, full, state, io);
   showNewNotices(game, ui, io);
+}
+
+function formatAdditionManifest(
+  proposal: PendingAddition,
+  lang: PlainLanguage,
+): string {
+  const zh = lang === "zh";
+  const lines: string[] = [];
+  if (proposal.added.length > 0) {
+    lines.push(zh ? "将会新增：" : "Will add:");
+    for (const entry of proposal.added) {
+      const entryLines = entry.split("\n");
+      lines.push(`  - ${entryLines[0] ?? ""}`);
+      for (let j = 1; j < entryLines.length; j++) {
+        lines.push(`    ${entryLines[j]}`);
+      }
+    }
+  }
+  const minePkg = proposal.pending.packages.find((p) => p.id === MINE);
+  if (minePkg) {
+    const targetsText = minePkg.targetNames
+      .map((n) => (zh ? `「${n}」` : `"${n}"`))
+      .join(zh ? "、" : ", ");
+    lines.push(
+      zh
+        ? `${proposal.added.length > 0 ? "同时会" : "会"}改动${targetsText}：`
+        : `${proposal.added.length > 0 ? "Also modifies" : "Modifies"} ${targetsText}:`,
+    );
+    minePkg.items.forEach((item, i) => {
+      const itemLines = item.text.split("\n");
+      lines.push(`  ${i + 1}. ${itemLines[0] ?? ""}`);
+      for (let j = 1; j < itemLines.length; j++) {
+        lines.push(`     ${itemLines[j]}`);
+      }
+    });
+  }
+  lines.push(zh ? "  不含代码。" : "  No code.");
+  for (const otherPkg of proposal.pending.packages) {
+    if (otherPkg.id === MINE) continue;
+    lines.push(formatPendingPackage(otherPkg, lang));
+  }
+  return lines.join("\n");
+}
+
+async function handleAdd(
+  sentence: string,
+  game: Game,
+  ui: PlayUI,
+  io: PlayIO,
+): Promise<void> {
+  const { consent, agreedFlagSet } = ui;
+  const { lang, interactive } = consent;
+  const zh = lang === "zh";
+  if (!sentence) {
+    io.write(zh ? "用法：/add <一句话>" : "Usage: /add <what to add>");
+    return;
+  }
+
+  const proposed = await game.proposeAddition(sentence);
+  if (!proposed.ok) {
+    io.write(proposed.message);
+    return;
+  }
+
+  let proposal = proposed.proposal;
+  io.write(formatAdditionManifest(proposal, lang));
+
+  if (!interactive || !io.readLine) {
+    if (!agreedFlagSet.has(MINE)) {
+      io.write(
+        zh
+          ? "非交互模式未添加；如需自动同意，请加上 --agree mine。"
+          : "Not added in non-interactive mode; pass --agree mine to agree automatically.",
+      );
+      return;
+    }
+    if (proposal.pending.conflicts.length > 0) {
+      for (const conflict of proposal.pending.conflicts) {
+        await askReplacement(conflict, consent);
+      }
+      return;
+    }
+    const chosen = proposal.pending.packages
+      .filter((p) => p.id === MINE || agreedFlagSet.has(p.id))
+      .map((p) => p.id);
+    const res = await game.agreeAddition(proposal, { packages: chosen });
+    if (res.ok) {
+      io.write(
+        zh
+          ? `已添加（#${proposal.addition.n}），下一回合生效。`
+          : `Added (#${proposal.addition.n}); takes effect next turn.`,
+      );
+    } else {
+      io.error(res.message);
+    }
+    return;
+  }
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const ans = await io.readLine(
+      zh ? "是否添加？[y/N] " : "Add this to the game? [y/N] ",
+    );
+    if (ans === null || !/^(?:y|yes)$/i.test(ans.trim())) {
+      io.write(zh ? "未添加。" : "Not added.");
+      return;
+    }
+
+    const chosen: string[] = proposal.pending.packages.some(
+      (p) => p.id === MINE,
+    )
+      ? [MINE]
+      : [];
+    for (const otherPkg of proposal.pending.packages) {
+      if (otherPkg.id === MINE) continue;
+      const a = await io.readLine(
+        zh
+          ? `是否同意「${otherPkg.name}」自动执行上面这些？[y/N] `
+          : `Allow "${otherPkg.name}" to automatically run the above? [y/N] `,
+      );
+      if (a !== null && /^(?:y|yes)$/i.test(a.trim())) {
+        chosen.push(otherPkg.id);
+      } else {
+        io.write(
+          zh
+            ? `「${otherPkg.name}」照旧启用，上面这些先不执行。`
+            : `"${otherPkg.name}" stays active; the automatic runs above are skipped for now.`,
+        );
+      }
+    }
+
+    const replacing: Record<string, string> = {};
+    let conflicts = [...proposal.pending.conflicts];
+    let staleNext: PendingAddition | undefined;
+    for (;;) {
+      for (const conflict of conflicts) {
+        const pick = await askReplacement(conflict, consent);
+        if (pick === undefined) {
+          io.write(
+            zh
+              ? "未选择替换扩展，未添加。"
+              : "No replacement chosen; not added.",
+          );
+          return;
+        }
+        replacing[conflict.target] = pick;
+      }
+      const res = await game.agreeAddition(proposal, {
+        packages: chosen,
+        replacing,
+      });
+      if (res.ok) {
+        io.write(
+          zh
+            ? `已添加（#${proposal.addition.n}），下一回合生效。`
+            : `Added (#${proposal.addition.n}); takes effect next turn.`,
+        );
+        return;
+      }
+      if (
+        res.reason === "conflict" &&
+        res.proposal &&
+        res.proposal.pending.conflicts.length > 0
+      ) {
+        proposal = res.proposal;
+        conflicts = [...proposal.pending.conflicts];
+        continue;
+      }
+      if (res.reason === "stale" && res.proposal) {
+        io.write(res.message);
+        staleNext = res.proposal;
+        break;
+      }
+      io.write(res.message);
+      return;
+    }
+    if (!staleNext) return;
+    proposal = staleNext;
+    io.write(formatAdditionManifest(proposal, lang));
+  }
+}
+
+function showAdded(
+  additions: readonly Addition[],
+  lang: PlainLanguage,
+  io: PlayIO,
+): void {
+  const zh = lang === "zh";
+  if (additions.length === 0) {
+    io.write(zh ? "这一局还没有自己加过内容。" : "No mid-game additions.");
+    return;
+  }
+  for (const a of additions) {
+    const names = a.items
+      .filter((it) => it.type !== "rule")
+      .map((it) =>
+        typeof it.name === "string" && it.name.trim()
+          ? it.name.replace(/\s+/g, " ").trim()
+          : typeof it.id === "string"
+            ? it.id
+            : "",
+      )
+      .filter(Boolean);
+    const note = a.note.replace(/\s+/g, " ").trim();
+    const label = names.length > 0 ? names.join(zh ? "、" : ", ") : note;
+    io.write(
+      note && label !== note
+        ? `${a.n}. ${label} — ${note}`
+        : `${a.n}. ${label}`,
+    );
+  }
+}
+
+async function handleRemove(
+  arg: string,
+  game: Game,
+  ui: PlayUI,
+  io: PlayIO,
+): Promise<void> {
+  const zh = ui.consent.lang === "zh";
+  const n = /^\d+$/.test(arg) ? Number(arg) : NaN;
+  if (!Number.isInteger(n) || n < 1) {
+    io.write(zh ? "用法：/remove <编号>" : "Usage: /remove <n>");
+    return;
+  }
+  const res = await game.removeAddition(n);
+  if (res.ok) {
+    io.write(
+      zh
+        ? `已去掉 #${n}，下一回合生效。`
+        : `Removed #${n}; takes effect next turn.`,
+    );
+  } else {
+    io.write(res.message);
+  }
+}
+
+function handleExport(
+  rawDir: string,
+  game: Game,
+  ui: PlayUI,
+  io: PlayIO,
+): void {
+  const zh = ui.consent.lang === "zh";
+  if (!rawDir) {
+    io.write(zh ? "用法：/export <目录>" : "Usage: /export <dir>");
+    return;
+  }
+  const targetDir = path.resolve(rawDir);
+  if (existsSync(targetDir)) {
+    io.write(
+      zh
+        ? `目录已存在，未覆盖：${rawDir}`
+        : `Directory already exists (not overwritten): ${rawDir}`,
+    );
+    return;
+  }
+  const exportId = path.basename(targetDir);
+  const res = game.exportMine(exportId);
+  if (!res.ok) {
+    io.write(res.error);
+    return;
+  }
+  try {
+    mkdirSync(path.dirname(targetDir), { recursive: true });
+    mkdirSync(targetDir);
+    for (const [relPath, content] of res.files) {
+      writeFileSync(path.join(targetDir, relPath), content, "utf8");
+    }
+  } catch (err) {
+    io.error(
+      zh
+        ? `导出失败（${rawDir}）：${err instanceof Error ? err.message : String(err)}`
+        : `Export failed (${rawDir}): ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return;
+  }
+  io.write(
+    zh
+      ? `已导出扩展「${res.id}」到 ${rawDir}（package.yaml、items.yaml、covel.lock.yaml）。`
+      : `Exported extension "${res.id}" to ${rawDir} (package.yaml, items.yaml, covel.lock.yaml).`,
+  );
 }
 
 function showPublicRecords(

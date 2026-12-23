@@ -28,7 +28,7 @@ export {
   type ResolvedReplacement,
   type WorldPlayability,
 } from "./library.js";
-export { isValidLanguage, loadPackage } from "./load.js";
+export { isValidLanguage, loadMinePackage, loadPackage } from "./load.js";
 export {
   KERNEL_TYPES,
   parseCreated,

@@ -87,7 +87,7 @@ interface StepProgress {
 }
 
 /** Done sentences, the current sentence, and how many remain after it (never future text). */
-function stepProgress(
+export function stepProgress(
   itemRef: string,
   library: Library,
   state: GameState,
