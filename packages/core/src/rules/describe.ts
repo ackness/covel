@@ -124,7 +124,10 @@ export function formatEffectHeading(opts: {
 }
 
 /** Precompiles secret item name/id regexes once for a single manifest or lookup. */
-export function createSecretMatcher(items: Iterable<Item>): SecretMatcher {
+export function createSecretMatcher(
+  items: Iterable<Item>,
+  extraNames: Iterable<string> = [],
+): SecretMatcher {
   const seen = new Set<string>();
   const patterns: RegExp[] = [];
   const addName = (raw: string) => {
@@ -139,6 +142,7 @@ export function createSecretMatcher(items: Iterable<Item>): SecretMatcher {
     addName(item.name);
     addName(item.id);
   }
+  for (const name of extraNames) addName(name);
   const matches = (text: string): boolean => {
     if (patterns.length === 0 || !text) return false;
     for (const re of patterns) {

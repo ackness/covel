@@ -24,7 +24,13 @@ import { allMisfits, isRecord } from "../values.js";
 import { readFields } from "./fields.js";
 import { fieldHint, hintOf, nearest } from "./near.js";
 import { KERNEL_TYPES } from "./read-item.js";
-import { createReporter, reportAt, subReport, type Report } from "./report.js";
+import {
+  createReporter,
+  fileStem,
+  reportAt,
+  subReport,
+  type Report,
+} from "./report.js";
 import {
   extendLibrary,
   locate,
@@ -261,11 +267,12 @@ export function sanitizePluginProblem(
   ownSecrets?: readonly SecretItemInfo[],
 ): Problem {
   const secrets = ownSecrets ?? [];
-  // An item without an ID may be reported by its name.
+  // An item without an ID may be reported by its name, or go by that of its file.
   const isSecret = (word: string | undefined) =>
     word && secrets.some((s) => s.id === word || s.name === word);
   if (
     isSecret(p.item?.replace(`${pkgId}#`, "")) ||
+    isSecret(p.file && fileStem(p.file)) ||
     textMentionsOwnSecret(p.message, pkgId, secrets) ||
     textMentionsOwnSecret(p.field, pkgId, secrets)
   ) {

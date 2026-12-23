@@ -6302,19 +6302,19 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
         "states.json":
           '{"items":[{"type":"state","name":"\\u591c行客","secret" : true,"value":{}, "kind":"number"}]}',
       };
-      const open = (plugin: LoadedPackage) =>
+      const open = (...plugins: LoadedPackage[]) =>
         openGame({
           id: "broken-secret",
-          packages: [world, plugin],
+          packages: [world, ...plugins],
           store: memoryStore(),
           models: { host: scriptedModel([]), keeper: scriptedModel([]) },
         });
-      const extension = (extra: Record<string, string>) =>
+      const extension = (extra: Record<string, string>, id = "club") =>
         loadPackage(
           files({
             "package.yaml": [
               "kind: plugin",
-              "id: club",
+              `id: ${id}`,
               "name: 行会",
               "needs: [isle]",
               "items:",
@@ -6346,19 +6346,46 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
           author.some((p) => p.file === name && p.line),
           name,
         ).toBe(true);
+        // Another plugin that speaks of it stays active, and must not name it either.
+        const { packages } = (
+          await open(broken, extension({}, "gossip"))
+        ).pending();
+        expect(
+          packages.map((p) => p.id),
+          name,
+        ).toEqual(["gossip"]);
+        expect(packages[0]!.items[0]!.text, name).toContain("当：一项秘密内容");
+      }
+      // A colon that is not one, or none at all.
+      for (const typo of ["secret：true", "secret true"]) {
+        const game = await open(
+          extension({
+            "typo.yaml": `items:\n  - type: state\n    id: fox\n    name: 夜行客\n    ${typo}\n    value: 0\n`,
+          }),
+        );
+        expect(
+          game.library.packages.map((p) => p.id),
+          typo,
+        ).toEqual(["isle"]);
       }
 
-      // An error elsewhere only costs its own entry, and an ID may say "secret".
-      const apart = await open(
-        extension({
-          "good.yaml": `items:\n${secret} name: 夜行客, value: 1 }\n`,
-          "bad.yaml":
-            "items:\n  - { type: state, id: secret-door, kind: number, value: x }\n",
-        }),
-      );
-      const asked = apart.pending().packages[0]!.items[0]!.text;
-      expect(asked).toContain("一项秘密内容");
-      expect(asked).not.toContain("夜行客");
+      // An error elsewhere only costs its own entry, and an ID may say "secret". A file can be
+      // called after the secret.
+      for (const file of ["bad.yaml", "夜行客.yaml"]) {
+        const apart = await open(
+          extension({
+            "good.yaml": `items:\n${secret} name: 夜行客, value: 1 }\n`,
+            [file]:
+              "items:\n  - { type: state, id: secret-door, kind: number, value: x }\n",
+          }),
+        );
+        const asked = apart.pending().packages[0]!.items[0]!.text;
+        expect(asked).toContain("一项秘密内容");
+        expect(asked).not.toContain("夜行客");
+        const shown = JSON.stringify(apart.library.problems);
+        expect(shown).not.toContain("夜行客");
+        expect(shown.includes("bad.yaml")).toBe(file === "bad.yaml");
+      }
     });
 
     it("disambiguates same-name table rows in player consent by package name or ref ordinal without leaking internal ids", async () => {
