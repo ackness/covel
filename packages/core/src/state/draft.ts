@@ -86,6 +86,8 @@ export interface GiveApplied {
 export interface GiveShortfallRefusal {
   readonly lacking: readonly GiveShortfall[];
   readonly reason: string;
+  /** True only when everything and everybody in the whole exchange was public before it. */
+  readonly publicReason: boolean;
 }
 
 export interface GiveCheckRefusal {
@@ -641,9 +643,20 @@ export class Draft {
     if (deltas.size === 0) return { gives, note: "no change" };
     const lacking = findGiveShortfalls(deltas, this.library, this.state);
     if (lacking.length > 0) {
+      const isKnown = (ref: string) => {
+        const h = canonicalHolder(ref, this.state);
+        return (
+          h === PLAYER ||
+          h === NONE ||
+          libraryBefore.items.get(h)?.secret === false
+        );
+      };
       return {
         lacking,
         reason: formatGiveShortfalls(lacking, this.library)!,
+        publicReason: gives.every((g) =>
+          [g.thing, g.from, g.to].every(isKnown),
+        ),
       };
     }
 

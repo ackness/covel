@@ -1486,7 +1486,7 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     );
   });
 
-  it("takes every record call for a deal of its own: only a complete repeat is dropped, and a correction pays what was sent back", async () => {
+  it("takes every record call for a deal of its own: only a complete repeat is dropped, a correction pays what was sent back, and the host hears of what nobody asks about", async () => {
     const goods = ["bread", "tea", "cake"];
     const library = buildTestLibrary([
       {
@@ -1513,16 +1513,60 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
       },
     ]);
     const why = "bought";
-    const deal = (thing: string, price = 3) => [
-      { thing: "coin", from: "player", to: "mara", count: price, why },
-      { thing, from: "mara", to: "player", why },
-    ];
+    const pay = (count = 3, thing = "coin") => ({
+      thing,
+      from: "player",
+      to: "mara",
+      count,
+      why,
+    });
+    const get = (thing: string) => ({
+      thing,
+      from: "mara",
+      to: "player",
+      count: 1,
+      why,
+    });
+    const deal = (thing: string, price = 3) => [pay(price), get(thing)];
     const reply = (...exchanges: ReturnType<typeof deal>[]) => ({
       toolCalls: exchanges.map((gives) => ({
         name: "record",
-        input: { summary: "Bought.", gives },
+        input: { summary: "Bought.", gives } as Record<string, Json>,
       })),
     });
+    /** The same with a wrong change, so that the keeper is asked again. */
+    const withTypo = (exchange: ReturnType<typeof deal>) => {
+      const out = reply(exchange);
+      out.toolCalls[0]!.input.changes = [{ set: 1, why }];
+      return out;
+    };
+    const run = async (
+      state: ReturnType<typeof foldLog>,
+      replies: readonly ReturnType<typeof reply>[],
+    ) => {
+      const settleDraft = new Draft(library, state, 1);
+      const model = scriptedModel([...replies]);
+      await runKeeperForStory({
+        settleDraft,
+        story: { turn: 1, actions: [], text: "Bought.", choices: [] },
+        model,
+        budget: createCallBudget(6),
+        signal: new AbortController().signal,
+      });
+      model.assertDone();
+      return {
+        bag: ["coin", ...goods].map((id) =>
+          thingCount(
+            library.items.get(`w#${id}`) as ThingItem,
+            PLAYER,
+            settleDraft.state,
+          ),
+        ),
+        told: settleDraft.events.flatMap((e) =>
+          e.type === "tell" ? [e.text] : [],
+        ),
+      };
+    };
     const both = [10 - 3 - 3, 1, 1, 0];
     // `teapot` is a wrong name for the tea; the cake is left for the host to settle.
     for (const [replies, expected] of [
@@ -1552,26 +1596,58 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
         [reply(deal("cake"), deal("teapot")), reply(deal("cake", 1))],
         [10, 0, 0, 0],
       ],
+      // A payment beside a purchase at the same price, as often as it is reported.
+      [[reply(deal("bread"), [pay()])], [4, 1, 0, 0]],
+      [[reply([pay()], [pay(), pay()])], [1, 0, 0, 0]],
+      [[reply(deal("cake"), [pay()])], [7, 0, 0, 0]],
+      // The price was the wrong entry: the correction pays it, whatever was paid before.
+      ...[pay(3, "coins"), pay(30)].flatMap((wrong) => {
+        const first = reply(deal("bread"), [wrong, get("tea")]);
+        return [
+          [[first, reply(deal("tea"))], both],
+          [[first, reply([...deal("bread"), ...deal("tea")])], both],
+          [
+            [first, reply(deal("bread"))],
+            [7, 1, 0, 0],
+          ],
+        ] as const;
+      }),
+      [
+        [reply([pay()], [pay(3, "coins"), get("tea")]), reply(deal("tea"))],
+        [4, 0, 1, 0],
+      ],
+      [
+        [
+          reply(deal("bread"), [get("teapot"), get("tea")]),
+          reply([...deal("bread"), get("tea")]),
+        ],
+        [7, 1, 1, 0],
+      ],
+      // Nothing was asked again of this one: another number is no second payment.
+      [
+        [withTypo([pay()]), reply([pay(1)])],
+        [7, 0, 0, 0],
+      ],
+      // A wrong name does not open the way for a smaller part of what a rule carries out.
+      [[reply([...deal("cake"), get("teapot")])], [10, 0, 0, 0]],
+    ] as const)
+      expect((await run(foldLog([]), replies)).bag).toEqual(expected);
+
+    // The host is asked about an event that is still open, and hears of the rest.
+    const paid = "player gave Coin (w#coin) x3 to Mara (w#mara)";
+    const cake = "Mara (w#mara) gave cake (w#cake) x1 to player";
+    for (const [status, described] of [
+      [undefined, paid],
+      ["missed", `${paid}; ${cake}`],
+      ["refused", `${paid}; ${cake}`],
     ] as const) {
-      const settleDraft = new Draft(library, foldLog([]), 1);
-      const model = scriptedModel([...replies]);
-      await runKeeperForStory({
-        settleDraft,
-        story: { turn: 1, actions: [], text: "Bought.", choices: [] },
-        model,
-        budget: createCallBudget(6),
-        signal: new AbortController().signal,
-      });
-      model.assertDone();
-      expect(
-        ["coin", ...goods].map((id) =>
-          thingCount(
-            library.items.get(`w#${id}`) as ThingItem,
-            PLAYER,
-            settleDraft.state,
-          ),
-        ),
-      ).toEqual(expected);
+      const event = { type: "trigger", trigger: "w#treat" } as const;
+      const state = foldLog(
+        status ? [{ seq: 1, turn: 1, event: { ...event, status } }] : [],
+      );
+      expect((await run(state, [reply(deal("cake"))])).told).toEqual([
+        `The story described ${described}, but it was not recorded because: only a rule can carry out this exchange.`,
+      ]);
     }
   });
 

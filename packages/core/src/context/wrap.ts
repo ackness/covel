@@ -380,16 +380,18 @@ export function describeLogEventsForHost(
       isEffectBasis(ev.basis)
     ) {
       const parsed = parseEffectRef(ev.trigger, library);
-      if (parsed) {
-        const sentencePart = parsed.sentence
-          ? `: "${oneLine(parsed.sentence, 300)}"`
-          : "";
+      const sentencePart = parsed?.sentence
+        ? `: "${oneLine(parsed.sentence, 300)}"`
+        : "";
+      // The story has to tell of everything under `# Must happen`: nothing secret or gone goes there.
+      if (parsed && !parsed.item.secret)
         mustHappen.push(
           `- Effect took effect for ${parsed.item.ref} (${oneLine(parsed.item.name)})${sentencePart}.`,
         );
-      } else {
-        mustHappen.push(`- Effect ${ev.trigger} took effect.`);
-      }
+      else
+        effects.push(
+          `- Effect ${ev.trigger} took effect${sentencePart} [secret].`,
+        );
     } else if (ev.type === "trigger" && ev.status === "refused") {
       if (ev.basis?.by === "trigger") {
         if (firedEffects.has(ev.trigger)) continue;

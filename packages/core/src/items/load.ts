@@ -45,7 +45,14 @@ export function isValidLanguage(value: string): boolean {
   return value.trim().length > 0 && VALID_LANGUAGE.test(value);
 }
 
-const mentionsCheck = (text: string) => /\bcheck\b/.test(text);
+const mentionsCheck = (value: Json): boolean => {
+  if (typeof value === "string") return /\bcheck\b/.test(value);
+  if (Array.isArray(value)) return value.some(mentionsCheck);
+  return (
+    isRecord(value) &&
+    Object.entries(value).some(([k, v]) => mentionsCheck(k) || mentionsCheck(v))
+  );
+};
 
 export function loadPackage(files: PackageFiles): LoadedPackage {
   const paths = [...files.keys()].sort((a, b) => (a < b ? -1 : 1));
@@ -339,10 +346,7 @@ function readManifest(text: string, problems: Problem[]) {
   };
   r.raw("items");
   // Misspelt "items", or a check written at the top: a plugin must not run without it.
-  r.unknown(
-    "all",
-    (value) => kind === "plugin" && mentionsCheck(JSON.stringify(value)),
-  );
+  r.unknown("all", (value) => kind === "plugin" && mentionsCheck(value));
   return { info, inlineItems, doc };
 }
 

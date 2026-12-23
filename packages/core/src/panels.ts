@@ -175,27 +175,19 @@ const effectSentenceOf = (
 };
 
 /** Maps an internal effect failure to a secret-safe player refusal code. */
-function toPressFailure(
-  failure: EffectFailure,
-  pub: Library,
-): {
+function toPressFailure(failure: EffectFailure): {
   readonly refusal: PressRefusal;
   readonly lacking?: readonly GiveShortfall[];
   readonly reason?: string;
 } {
-  const safe = publicEffectFailure(failure, pub);
-  return {
-    refusal: safe.code,
-    ...(safe.lacking ? { lacking: safe.lacking } : {}),
-    ...(safe.reason ? { reason: safe.reason } : {}),
-  };
+  const { code: refusal, ...details } = publicEffectFailure(failure);
+  return { refusal, ...details };
 }
 
 /** Evaluates a panel button using the same unsettled + `checkEffect` + secret-filter rules as `runPanelPress`. */
 function evaluateButton(
   item: OtherItem,
   field: string,
-  pub: Library,
   draft: Draft,
 ): PressResult {
   if (draft.state.unsettledTurn !== undefined) {
@@ -203,7 +195,7 @@ function evaluateButton(
   }
   const checked = checkEffect(item, field, draft);
   if (checked.ok) return { ok: true };
-  return { ok: false, ...toPressFailure(checked, pub) };
+  return { ok: false, ...toPressFailure(checked) };
 }
 
 function buildRowCells(
@@ -289,7 +281,6 @@ function buildListStateRows(
 function buildButton(
   item: OtherItem,
   { text, apply, run }: ViewButton,
-  pub: Library,
   draft: Draft,
 ): PanelButton | undefined {
   if (apply === undefined) {
@@ -301,7 +292,7 @@ function buildButton(
       : { text, refusal: "refused" };
   }
   if (effectSentenceOf(item, apply) === undefined) return undefined;
-  const { ok: _ok, ...refused } = evaluateButton(item, apply, pub, draft);
+  const { ok: _ok, ...refused } = evaluateButton(item, apply, draft);
   return { text, ...refused };
 }
 
@@ -353,7 +344,7 @@ export function buildPanels(
       // Omit buttons before the game starts (`turn === 0`) so views never advertise unpressable buttons.
       const button =
         state.turn > 0 && view.button
-          ? buildButton(item, view.button, pub, draft)
+          ? buildButton(item, view.button, draft)
           : undefined;
       rows.push({
         item: item.ref,
@@ -417,7 +408,7 @@ export async function runPanelPress(params: {
   if (field !== undefined) {
     const ran = runEffect(fullItem, field, draft, { basis: { by: "player" } });
     if (!ran.ok) {
-      return { result: { ok: false, ...toPressFailure(ran, pub) }, draft };
+      return { result: { ok: false, ...toPressFailure(ran) }, draft };
     }
     // Chained condition triggers run immediately; spoiling ones are held because
     // `state.turn` already has a story.

@@ -111,7 +111,7 @@ Every item can have:
 | `rule`      | What happens, in plain sentences. They become triggers once you have confirmed them                                                                         |
 | `type`      | Defines a new type for others to fill in                                                                                                                    |
 | `view`      | A panel for the player that lists the items of a type, with a button if you like                                                                            |
-| `runtime`   | A plugin function wired to a named export in `code/index.js` (`call`, `after`, or `check`)                                                                  |
+| `runtime`   | A plugin function wired to a named export in `code/index.js` (`call`, `player`, `after`, or `check`)                                                        |
 
 **A type nobody defines is fine.** The item is material the host can find and
 read. When a package that defines the type is active, matching items are checked
@@ -406,6 +406,10 @@ items:
   separate one. So no reward is given twice. When the story hands such things over
   anyway, the keeper records nothing of that exchange, in no other amount either, and
   the host hears of it in the next turn.
+- What an effect on a `secret` item did is told to the host alone. The story is not
+  asked to bring it in.
+- When something is short, players and plugins learn who lacks what only if everything
+  and everybody in that exchange was public before it.
 - Other packages do not learn of a `secret` item before all of its events have
   happened, unless a trigger does `reveal` it earlier. Then it is no longer secret.
 - A type has at most one field with events, and every item of it fills it in. An effect
@@ -574,7 +578,7 @@ items:
   - type: runtime
     id: check
     description: Decide an uncertain action by dice. Call it before telling the outcome.
-    at: call # call (default) | after | check
+    at: call # call (default) | player | after | check
     function: check # named export in code/index.js
     input:
       action: text
@@ -781,7 +785,10 @@ author.
   one `record` call commit as one atomic exchange, except that what another actor
   already moved is left out as done; any `check`-refused change or transfer batch
   is dismissed without retry and reported to the host on the next turn. Several
-  `record` calls in one reply are separate exchanges, even at the same price.
+  `record` calls in one reply are separate exchanges, even at the same price; only
+  one that repeats another entry for entry is dropped. A keeper that is asked to
+  correct an entry may repeat the others: what is recorded or was stopped does not
+  count again, in no other amount either.
 
 Code is plain JavaScript that imports nothing but its own files in `code/`. Keep
 everything a game must remember in states: a module variable is shared by all

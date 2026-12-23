@@ -45,6 +45,7 @@ export type EffectFailure =
       readonly code: "lacking";
       readonly lacking: readonly GiveShortfall[];
       readonly reason: string;
+      readonly publicReason?: true;
     };
 
 export type EffectCheckResult =
@@ -56,32 +57,21 @@ export type EffectBasis =
   | { readonly by: "trigger"; readonly trigger: string }
   | { readonly by: "runtime"; readonly runtime: string };
 
-function isPublicShortfall(shortfall: GiveShortfall, pub: Library): boolean {
-  const thing = pub.items.get(shortfall.thing);
-  if (thing?.type !== "thing") return false;
-  if (shortfall.who === PLAYER) return true;
-  return pub.items.has(shortfall.who);
-}
-
 /** Secret-safe player/cross-package refusal view of an `EffectFailure`. */
-export function publicEffectFailure(
-  failure: EffectFailure,
-  pub: Library,
-): {
+export function publicEffectFailure(failure: EffectFailure): {
   readonly code: EffectFailureCode;
   readonly lacking?: readonly GiveShortfall[];
   /** Present with "refused" only for public `on: give` check refusals. */
   readonly reason?: string;
 } {
   if (failure.code === "lacking") {
-    // Hide the shortfall list whenever any holder or thing involved is still secret.
-    if (failure.lacking.every((s) => isPublicShortfall(s, pub))) {
-      return {
-        code: "lacking",
-        lacking: failure.lacking.map((s) => ({ ...s })),
-      };
-    }
-    return { code: "refused" };
+    // Even a public shortage would tell of the secret goods or people of the same exchange.
+    return failure.publicReason
+      ? {
+          code: "lacking",
+          lacking: failure.lacking.map((s) => ({ ...s })),
+        }
+      : { code: "refused" };
   }
   return {
     code: failure.code,
@@ -256,21 +246,8 @@ export function checkEffect(
     why: item.secret ? "" : item.name || item.id,
   });
   if (!res.ok) {
-    return res.kind === "lacking"
-      ? {
-          ok: false,
-          code: "lacking",
-          lacking: res.lacking,
-          reason: res.reason,
-          problems: sub.problems,
-        }
-      : {
-          ok: false,
-          code: "refused",
-          reason: res.reason,
-          ...(res.publicReason ? { publicReason: true } : {}),
-          problems: sub.problems,
-        };
+    const { kind: code, ...failure } = res;
+    return { ...failure, code, problems: sub.problems } as EffectCheckResult;
   }
   return { ok: true, sub, ref };
 }
@@ -322,19 +299,8 @@ export function runEffect(
   } else if (checked.problems?.length) {
     draft.problems.push(...checked.problems);
   }
-  return checked.code === "lacking"
-    ? {
-        ok: false,
-        code: "lacking",
-        lacking: checked.lacking,
-        reason: checked.reason,
-      }
-    : {
-        ok: false,
-        code: checked.code,
-        reason: checked.reason,
-        ...(checked.publicReason ? { publicReason: true } : {}),
-      };
+  const { problems: _problems, ...failure } = checked;
+  return failure;
 }
 
 /**

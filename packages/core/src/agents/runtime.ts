@@ -107,8 +107,7 @@ function makeContext(
   };
   /** Code may pass its answer on to the player: nothing secret goes into it. */
   const refusalText = (failure: EffectFailure): string => {
-    const pub = restrictLibrary(sub.library, (i) => !i.secret);
-    const safe = publicEffectFailure(failure, pub);
+    const safe = publicEffectFailure(failure);
     return safe.code === "refused"
       ? (safe.reason ?? "change was refused")
       : failure.reason;
@@ -290,7 +289,13 @@ function makeContext(
       if (typeof prepared === "string") return prepared;
       const res = sub.commitGive(actor, prepared);
       if ("lacking" in res)
-        return refusalText({ ok: false, code: "lacking", ...res });
+        return refusalText({
+          ok: false,
+          code: "lacking",
+          lacking: res.lacking,
+          reason: res.reason,
+          ...(res.publicReason ? { publicReason: true } : {}),
+        });
       if ("checkRefused" in res) return res.reason;
       if (sub.events.length > beforeLen) {
         runConditionTriggers(sub, env.random);

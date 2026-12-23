@@ -387,6 +387,9 @@ export function buildHostMessages(opts: {
     pending.mustHappen.length > 0
       ? `# Must happen\n${pending.mustHappen.join("\n")}`
       : undefined,
+    pending.effects.length > 0
+      ? `# Happened unseen\nAlready recorded. The players do not know of these; do not tell or hint at them:\n${pending.effects.join("\n")}`
+      : undefined,
     pending.refused.length > 0
       ? `# Did not take effect\nThese events could not take effect; weave the failure naturally into the story:\n${pending.refused.join("\n")}`
       : undefined,

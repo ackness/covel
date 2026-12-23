@@ -27,6 +27,8 @@ export type ActionBatchResult =
       readonly kind: "lacking";
       readonly lacking: readonly GiveShortfall[];
       readonly reason: string;
+      /** Present only when everything in the exchange is public. */
+      readonly publicReason?: true;
     }
   | {
       readonly ok: false;
@@ -181,6 +183,7 @@ export function executeActionBatch(
           kind: "lacking",
           lacking: res.lacking,
           reason: res.reason,
+          ...(res.publicReason ? { publicReason: true } : {}),
         };
       }
       if ("checkRefused" in res) {

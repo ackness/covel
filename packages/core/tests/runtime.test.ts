@@ -1101,6 +1101,14 @@ describe("runtime audit fixes (fix-2 & fix-3)", () => {
       },
     ],
     [
+      "check on a later line of an unknown field in package.yaml",
+      "package.yaml",
+      {
+        "package.yaml": `kind: plugin\nid: p\nplan: |\n  first a prep\n  check\nitems:\n${stateLine}\n`,
+        "code/index.js": "",
+      },
+    ],
+    [
       "unclosed markdown frontmatter",
       "limit.md",
       {
@@ -2440,6 +2448,18 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
                     ],
                     "too many",
                   ),
+                  mixedShort: ctx.give(
+                    [
+                      { thing: "w#ring", from: "w#mara", to: PLAYER, count: 9 },
+                      {
+                        thing: "hidden-sigil",
+                        from: "w#mara",
+                        to: PLAYER,
+                        count: 1,
+                      },
+                    ],
+                    "too many, with a secret",
+                  ),
                   publicShort: ctx.give(
                     [{ thing: "w#ring", from: "w#mara", to: PLAYER, count: 9 }],
                     "too many",
@@ -2558,6 +2578,7 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
     expect(rOut.ownFromNone).toBeUndefined();
     expect(rOut.ownLocked).toBeUndefined();
     expect(rOut.ownSecretShort).toBe("change was refused");
+    expect(rOut.mixedShort).toBe("change was refused");
     expect(rOut.publicShort).toBe("Mara (w#mara) is short 8 of Ring (w#ring)");
     expect(rOut.ownSecret).toBeUndefined();
     expect(String(rOut.checkRefused)).toContain("背带撑不住");
@@ -3040,6 +3061,91 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
       { actor: { kind: "trigger", ref: "guard#any" }, why: "test" },
     );
     expect(mood).toMatchObject({ ok: false, reason: "change was refused" });
+
+    // And for a shortage of what the effect itself reveals.
+    const short = executeActionBatch(
+      new Draft(game.library, foldLog([])),
+      [
+        { kind: "reveal", item: "w#relic" },
+        { kind: "reveal", item: "w#spy" },
+        { kind: "give", thing: "w#relic", from: "w#spy", to: PLAYER, count: 9 },
+      ],
+      { actor: { kind: "trigger", ref: "w#any" }, why: "test" },
+    );
+    expect(short).toMatchObject({ ok: false, kind: "lacking" });
+    expect(short).not.toHaveProperty("publicReason");
+  });
+
+  it("tells the host of an effect on a secret item without asking for it in the story", async () => {
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: type, id: offer, fields: { deal: effect } }",
+        "  - { type: offer, id: box, name: Hidden Traitor, secret: true, deal: Report to Lin }",
+        "  - { type: offer, id: stall, name: Stall, deal: Open }",
+        "  - { type: state, id: tally, secret: true, value: 0 }",
+        "  - { type: runtime, id: behind, at: after, function: behind, read: [box], writes: [offer] }",
+      ].join("\n"),
+      "code/index.js": "",
+      "covel.lock.yaml": [
+        "effects:",
+        ...[
+          ["box", "Report to Lin"],
+          ["stall", "Open"],
+        ].flatMap(([item, sentence]) => [
+          `  - item: ${item}`,
+          "    field: deal",
+          `    sentence: ${sentence}`,
+          "    confirmed: true",
+          "    effect: { repeat: once, do: [{ add: { tally: 1 } }] }",
+        ]),
+      ].join("\n"),
+    });
+    const host = scriptedModel(["Story.", "Turn 2 story."]);
+    const game = await openGame({
+      id: "secret-effect",
+      packages: [
+        pack({
+          "package.yaml":
+            "kind: world\nid: w\nstart: pier\nitems:\n  - { type: place, id: pier }",
+        }),
+        plugin,
+      ],
+      code: new Map([
+        [
+          "p",
+          {
+            behind(_: unknown, ctx: RuntimeContext) {
+              if (ctx.turn > 1) return;
+              expect(ctx.apply("box", "deal")).toBeUndefined();
+              expect(ctx.apply("stall", "deal")).toBeUndefined();
+            },
+          } as PackageCode,
+        ],
+      ]),
+      store: memoryStore(),
+      models: {
+        host,
+        keeper: scriptedModel([keep("Turn 1."), keep("Turn 2.")]),
+        judge: silentJudge,
+      },
+    });
+    await game.agree(game.pending());
+    await (
+      await game.start()
+    ).settled;
+    await (
+      await game.play([{ text: "next" }])
+    ).settled;
+    const sections = host.requests[1]!.messages.at(-1)!.text.split("\n\n");
+    const under = (title: string) =>
+      sections.find((s) => s.startsWith(`# ${title}\n`)) ?? "";
+    expect(under("Must happen")).toContain("Effect took effect for p#stall");
+    expect(under("Must happen")).not.toMatch(/box|Traitor|Report/);
+    expect(under("Happened unseen")).toContain("p#box.deal");
+    expect(under("Happened unseen")).not.toContain("p#stall");
   });
 
   it("acceptance #12: bad on: give check return/throw/Promise refuses writes, records author problems (including on panel press), and hides internal error text from players", async () => {

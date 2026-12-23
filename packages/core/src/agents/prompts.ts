@@ -88,7 +88,7 @@ export function keeperRules(opts: PromptFeatureFlags = {}): string {
     '- changes: states that this part of the story changed. Follow each state\'s rule. Record only what the story shows as having happened. A plan, a wish, a threat, a rumour or a lie changes nothing. When the rule gives a pace, such as "5 per hour", judge how much time passed and convert its units. Leave out states that stay as they are.',
     ...(opts.hasThings
       ? [
-          '- gives: things that changed hands or were used up in this part of the story (use "none" as to when used up). All entries in one record call count as one atomic exchange; call record separately for unrelated exchanges. Leave out things that did not move or were already recorded.',
+          '- gives: things that changed hands or were used up in this part of the story (use "none" as to when used up). All entries in one record call are one exchange: if one of them cannot be recorded, none is. Leave out things that did not move or were already recorded.',
         ]
       : []),
     ...(opts.hasPlaces
@@ -102,7 +102,7 @@ export function keeperRules(opts: PromptFeatureFlags = {}): string {
 
   return `You are the keeper of the records of a story game. The host has just told the players a part of the story. You compare it with the records and write down what the host did not.
 
-Call the record tool once, with everything:
+Call the record tool once, with everything${opts.hasThings ? ". Only a further exchange that has nothing to do with the first gets a call of its own, in the same reply" : ""}:
 
 ${bullets.join("\n")}
 
