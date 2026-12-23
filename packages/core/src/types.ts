@@ -120,8 +120,8 @@ export interface LoadedPackage {
    */
   readonly effects: readonly LockEffectEntry[];
   readonly hasCode: boolean;
-  /** True when any `at: check` runtime in this plugin failed to load (disables the package). */
-  readonly brokenCheck?: true;
+  /** Files in a plugin that had errors while mentioning "check" (disables the package). */
+  readonly brokenCheck?: readonly string[];
   readonly problems: readonly Problem[];
 }
 
@@ -435,6 +435,7 @@ export type CodeItem = Readonly<Record<string, Json>> & {
   readonly type: string;
   readonly name: string;
   readonly text: string;
+  readonly secret?: true;
 };
 
 export interface RuntimeStory {

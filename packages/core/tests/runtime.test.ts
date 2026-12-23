@@ -875,111 +875,172 @@ describe("runtime contract sections 4 & 5: multiple state checks, after ordering
   });
 });
 
-describe("runtime audit fixes (fix-2)", () => {
-  it("disables plugin and dependents when YAML/JSON/Markdown parsing drops an at: check runtime, without penalizing ordinary bad items", () => {
-    const world = pack({
-      "package.yaml":
-        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
-    });
-    const dep = pack({
-      "package.yaml":
-        "kind: plugin\nid: dep\nneeds: [p]\nitems:\n  - { type: note, id: d, text: Dep. }\n",
-    });
-    const stateLine = "  - { type: state, id: x, value: 0 }";
-    const cases: readonly [string, Readonly<Record<string, string>>][] = [
-      [
-        "dup on inline",
-        {
-          "package.yaml": [
-            "kind: plugin",
-            "id: p",
-            "items:",
-            stateLine,
-            "  - { type: runtime, id: c, at: check, on: x, on: x, function: deny }",
-          ].join("\n"),
-          "code/index.js": "",
-        },
-      ],
-      [
-        "dup function inline",
-        {
-          "package.yaml": [
-            "kind: plugin",
-            "id: p",
-            "items:",
-            stateLine,
-            "  - { type: runtime, id: c, at: check, on: x, function: deny, function: deny }",
-          ].join("\n"),
-          "code/index.js": "",
-        },
-      ],
-      [
-        "broken separate yaml",
-        {
-          "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
-          "limits.yaml":
-            "items:\n  - { type: runtime, id: c, at: check, on: x, function: deny\n",
-          "code/index.js": "",
-        },
-      ],
-      [
-        "header default at: check with dup entry key",
-        {
-          "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
-          "limits.yaml":
-            "type: runtime\nat: check\nitems:\n  - { id: c, on: x, on: x, function: deny }\n",
-          "code/index.js": "",
-        },
-      ],
-      [
-        "dup field in markdown frontmatter",
-        {
-          "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
-          "limit.md":
-            "---\ntype: runtime\nid: c\nat: check\non: x\non: x\nfunction: deny\n---\n",
-          "code/index.js": "",
-        },
-      ],
-      [
-        "unclosed markdown frontmatter with at: check",
-        {
-          "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
-          "limit.md": "---\ntype: runtime\nid: c\nat: check\non: x\n",
-          "code/index.js": "",
-        },
-      ],
-      [
-        "broken json file with at: check",
-        {
-          "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
-          "limits.json":
-            '{"items":[{"type":"runtime","id":"c","at":"check","on":"x","function":"deny",}]}',
-          "code/index.js": "",
-        },
-      ],
-    ];
+describe("runtime audit fixes (fix-2 & fix-3)", () => {
+  const world = pack({
+    "package.yaml":
+      "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+  });
+  const dep = pack({
+    "package.yaml":
+      "kind: plugin\nid: dep\nneeds: [p]\nitems:\n  - { type: note, id: d, text: Dep. }\n",
+  });
+  const stateLine = "  - { type: state, id: x, value: 0 }";
+  const validCheck =
+    "{ type: runtime, id: c, at: check, on: x, function: deny }";
 
-    for (const [label, files] of cases) {
+  it.each<[string, string, Readonly<Record<string, string>>]>([
+    [
+      "dash omitted in limits.yaml",
+      "limits.yaml",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
+        "limits.yaml":
+          "items:\n  type: runtime\n  id: c\n  at: check\n  on: x\n  function: deny\n",
+        "code/index.js": "",
+      },
+    ],
+    [
+      "dash omitted in package.yaml",
+      "package.yaml",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitems: ${validCheck}\n`,
+        "state.yaml": `items:\n${stateLine}\n`,
+        "code/index.js": "",
+      },
+    ],
+    [
+      "bare sequence in limits.yaml",
+      "limits.yaml",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
+        "limits.yaml": `- ${validCheck}\n`,
+        "code/index.js": "",
+      },
+    ],
+    [
+      "wrong list key item: in limits.yaml",
+      "limits.yaml",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
+        "limits.yaml": `item:\n  - ${validCheck}\n`,
+        "code/index.js": "",
+      },
+    ],
+    [
+      "second document in package.yaml",
+      "package.yaml",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n---\nitems:\n  - ${validCheck}\n`,
+        "code/index.js": "",
+      },
+    ],
+    [
+      "json items object",
+      "limits.json",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
+        "limits.json":
+          '{"items":{"type":"runtime","id":"c","at":"check","on":"x","function":"deny"}}',
+        "code/index.js": "",
+      },
+    ],
+    [
+      "json missing closing brace",
+      "limits.json",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
+        "limits.json":
+          '{"items":[{"type":"runtime","id":"c","function":"deny","on":"x","at":"check"]}',
+        "code/index.js": "",
+      },
+    ],
+    [
+      "at: newline with comment and dup key",
+      "limits.yaml",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
+        "limits.yaml":
+          "items:\n  - type: runtime\n    id: c\n    at: # timing\n      check\n    on: x\n    on: x\n    function: deny\n",
+        "code/index.js": "",
+      },
+    ],
+    [
+      "YAML anchor on at: check with dup key",
+      "package.yaml",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n  - { type: runtime, id: c, at: &timing check, on: x, on: x, function: deny }\n`,
+        "code/index.js": "",
+      },
+    ],
+    [
+      "dup on inline",
+      "package.yaml",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n  - { type: runtime, id: c, at: check, on: x, on: x, function: deny }\n`,
+        "code/index.js": "",
+      },
+    ],
+    [
+      "dup function inline",
+      "package.yaml",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n  - { type: runtime, id: c, at: check, on: x, function: deny, function: deny }\n`,
+        "code/index.js": "",
+      },
+    ],
+    [
+      "broken separate yaml",
+      "limits.yaml",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
+        "limits.yaml":
+          "items:\n  - { type: runtime, id: c, at: check, on: x, function: deny\n",
+        "code/index.js": "",
+      },
+    ],
+    [
+      "dup field in markdown frontmatter",
+      "limit.md",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
+        "limit.md":
+          "---\ntype: runtime\nid: c\nat: check\non: x\non: x\nfunction: deny\n---\n",
+        "code/index.js": "",
+      },
+    ],
+    [
+      "unclosed markdown frontmatter",
+      "limit.md",
+      {
+        "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n`,
+        "limit.md": "---\ntype: runtime\nid: c\nat: check\non: x\n",
+        "code/index.js": "",
+      },
+    ],
+  ])(
+    "disables plugin and dependents when an errored file mentions check (%s)",
+    (_, badFile, files) => {
       const p = pack(files);
       const lib = buildLibrary([world, p, dep], {
         code: new Map([["p", { deny: () => "denied" }]]),
       });
+      expect(lib.packages.map((x) => x.id)).toEqual(["w"]);
       expect(
-        lib.packages.map((x) => x.id),
-        label,
-      ).toEqual(["w"]);
-    }
+        lib.problems.some(
+          (pr) =>
+            pr.level === "error" &&
+            pr.message.includes(badFile) &&
+            pr.message.includes('"check"'),
+        ),
+      ).toBe(true);
+    },
+  );
 
-    // Ordinary bad item in the same package still drops only itself while a valid check stays active.
+  it("drops only an ordinary bad item in a separate file not mentioning check while keeping a valid check active", () => {
     const ordinaryBad = pack({
-      "package.yaml": [
-        "kind: plugin",
-        "id: p",
-        "items:",
-        stateLine,
-        "  - { type: note, id: bad-note, text: a, text: b }",
-        "  - { type: runtime, id: c, at: check, on: x, function: deny }",
-      ].join("\n"),
+      "package.yaml": `kind: plugin\nid: p\nitems:\n${stateLine}\n  - ${validCheck}\n`,
+      "notes.yaml":
+        "items:\n  - { type: note, id: bad-note, text: a, text: b }\n",
       "code/index.js": "",
     });
     const okLib = buildLibrary([world, ordinaryBad, dep], {
@@ -996,15 +1057,6 @@ describe("runtime audit fixes (fix-2)", () => {
   });
 
   it("preserves brought entities on reinstall ID collision, never runs skipped runtimes, and disables package on check/target collision", async () => {
-    const world = pack({
-      "package.yaml":
-        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
-    });
-    const dep = pack({
-      "package.yaml":
-        "kind: plugin\nid: dep\nneeds: [p]\nitems:\n  - { type: note, id: d, text: Dep. }\n",
-    });
-
     for (const kind of [
       "check",
       "state",
@@ -1133,56 +1185,165 @@ describe("runtime audit fixes (fix-2)", () => {
     }
   });
 
-  it("allows reading own secret states declared in writes without repeating them in read", async () => {
-    const world = pack({
-      "package.yaml":
-        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
-    });
+  it("redacts secret brought entity id, name, and type from player-facing reinstall collision errors while preserving public collision details", async () => {
+    for (const target of ["check-id", "on-state"] as const) {
+      const oldPkg = pack({
+        "package.yaml": [
+          "kind: plugin",
+          "id: p",
+          "items:",
+          "  - { type: character, id: last-heir, name: Secret Heir, secret: true }",
+        ].join("\n"),
+      });
+      const newPkg = pack({
+        "package.yaml":
+          target === "check-id"
+            ? [
+                "kind: plugin",
+                "id: p",
+                "items:",
+                "  - { type: state, id: score, value: 0 }",
+                "  - { type: runtime, id: last-heir, at: check, on: score, function: deny }",
+              ].join("\n")
+            : [
+                "kind: plugin",
+                "id: p",
+                "items:",
+                "  - { type: state, id: last-heir, value: 0 }",
+                "  - { type: runtime, id: gate, at: check, on: last-heir, function: deny }",
+              ].join("\n"),
+        "code/index.js": "",
+      });
+      const store = memoryStore();
+      const g1 = await openGame({
+        id: `secret-reinstall-${target}`,
+        packages: [world, oldPkg],
+        code: new Map(),
+        store,
+        models: {
+          host: scriptedModel(["Opening."]),
+          keeper: scriptedModel([keep("S1.")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g1.start()
+      ).settled;
+
+      const g2 = await openGame({
+        id: `secret-reinstall-${target}`,
+        packages: [world, newPkg, dep],
+        code: new Map([["p", { deny: () => "stop" }]]),
+        store,
+        models: {
+          host: scriptedModel([]),
+          keeper: scriptedModel([]),
+          judge: silentJudge,
+        },
+      });
+      expect(
+        g2.library.packages.map((x) => x.id),
+        target,
+      ).toEqual(["w"]);
+      const rendered = JSON.stringify(g2.library.problems);
+      expect(rendered, target).not.toContain("last-heir");
+      expect(rendered, target).not.toContain("Secret Heir");
+      expect(rendered, target).not.toContain("character");
+      expect(rendered, target).toContain("a secret item has a problem");
+    }
+  });
+
+  it("allows reading own secret states declared in writes without repeating them in read, and marks secret items with secret: true until revealed", async () => {
     const plugin = pack({
       "package.yaml": [
         "kind: plugin",
         "id: p",
         "items:",
-        "  - { type: state, id: x, value: 42, secret: true }",
-        "  - { type: runtime, id: f, description: Write secret, function: f, writes: [x] }",
+        "  - { type: state, id: score, value: 0 }",
+        "  - { type: state, id: ending, value: THE_TWIST, secret: true }",
+        "  - { type: trigger, id: reveal-ending, event: The curtain lifts., do: [{ reveal: ending }] }",
+        "  - { type: runtime, id: f, description: Write secret, function: f, writes: [ending] }",
+        "  - { type: runtime, id: summary, at: after, function: summary, read: [state], writes: [ending] }",
       ].join("\n"),
       "code/index.js": "",
     });
-    const lib = buildLibrary([world, plugin], {
+    const snapshots: { itemSecret?: unknown; publicIds: string[] }[] = [];
+    const game = await openGame({
+      id: "secret-flag",
+      packages: [world, plugin],
       code: new Map([
         [
           "p",
           {
             f(_input: unknown, ctx: RuntimeContext) {
               return {
-                got: ctx.get("x"),
-                itemVal: ctx.item("x")?.value,
-                unchanged: ctx.change({ state: "x", add: 0, why: "noop" }),
-                bumped: ctx.change({ state: "x", add: 1, why: "bump" }),
+                got: ctx.get("ending"),
+                item: ctx.item("ending"),
+                unchanged: ctx.change({
+                  state: "ending",
+                  set: "THE_TWIST",
+                  why: "noop",
+                }),
+                updated: ctx.change({
+                  state: "ending",
+                  set: "NEW_TWIST",
+                  why: "bump",
+                }),
+              };
+            },
+            summary(_input: unknown, ctx: RuntimeContext) {
+              const rows = ctx.items("state").filter((s) => !s.secret);
+              snapshots.push({
+                itemSecret: ctx.item("ending")?.secret,
+                publicIds: rows.map((s) => s.id),
+              });
+              return {
+                notice: rows
+                  .map((s) => `${s.id}=${String(s.value)}`)
+                  .join(", "),
               };
             },
           },
         ],
       ]),
+      store: memoryStore(),
+      models: {
+        host: scriptedModel([
+          { toolCalls: [{ name: "f", input: {} }] },
+          "Opening.",
+          {
+            toolCalls: [
+              {
+                name: "settle",
+                input: { events: [{ event: "p#reveal-ending" }] },
+              },
+            ],
+          },
+          "Revealed.",
+        ]),
+        keeper: scriptedModel([keep("S1."), keep("S2.")]),
+        judge: silentJudge,
+      },
     });
-    const draft = new Draft(lib, foldLog([]));
-    const res = await invokeCallRuntime(
-      draft,
-      lib.runtimes.get("p#f")!,
-      { kind: "host" },
-      {},
-      { random: () => 0.5, codeMs: 5_000 },
-    );
-    expect(res).toEqual({
-      output: { got: 42, itemVal: 42, unchanged: 42, bumped: 43 },
+    await (
+      await game.start()
+    ).settled;
+    // Before reveal: `ending` carries `secret: true`, so `summary` excludes it from player notice.
+    expect(snapshots[0]).toEqual({ itemSecret: true, publicIds: ["score"] });
+    expect(game.view().notices.map((n) => n.text)).toEqual(["score=0"]);
+
+    await (
+      await game.play([{ text: "Lift the curtain" }])
+    ).settled;
+    // After reveal: `secret` is removed from the projected item and `summary` includes `ending`.
+    expect(snapshots[1]).toEqual({
+      itemSecret: undefined,
+      publicIds: ["score", "ending"],
     });
+    expect(game.view().notices.at(-1)?.text).toBe("score=0, ending=NEW_TWIST");
   });
 
   it("redacts check refusal reasons for secret states and secret characters across host tools and settle triggers while preserving public reasons", async () => {
-    const world = pack({
-      "package.yaml":
-        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
-    });
     const plugin = pack({
       "package.yaml": [
         "kind: plugin",
@@ -1272,10 +1433,6 @@ describe("runtime audit fixes (fix-2)", () => {
   });
 
   it("closes ctx immediately on return and counts return-value conversion against codeMs", async () => {
-    const world = pack({
-      "package.yaml":
-        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
-    });
     const plugin = pack({
       "package.yaml": [
         "kind: plugin",
@@ -1394,12 +1551,8 @@ describe("runtime audit fixes (fix-2)", () => {
     expect(d4.value({ kind: "host" }, "p#x")).toBe(0);
   });
 
-  it("carries broken check author errors from panel press to the next turn without polluting preview or log", async () => {
+  it("carries broken check author errors from panel press (and not preview) to the next turn without writing to the log", async () => {
     const { formatRuleLock } = await import("../src/items/index.js");
-    const world = pack({
-      "package.yaml":
-        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
-    });
     const plugin = pack({
       "package.yaml": [
         "kind: plugin",
@@ -1425,6 +1578,7 @@ describe("runtime audit fixes (fix-2)", () => {
       }),
       "code/index.js": "",
     });
+    let calls = 0;
     const store = memoryStore();
     const game = await openGame({
       id: "panel-err",
@@ -1434,47 +1588,47 @@ describe("runtime audit fixes (fix-2)", () => {
           "p",
           {
             bad() {
-              throw new Error("CHECK_BOOM");
+              throw new Error(`CHECK_BOOM_${++calls}`);
             },
           },
         ],
       ]),
       store,
       models: {
-        host: scriptedModel(["S1.", "S2."]),
-        keeper: scriptedModel([keep("K1."), keep("K2.")]),
+        host: scriptedModel(["S1.", "S2.", "S3."]),
+        keeper: scriptedModel([keep("K1."), keep("K2."), keep("K3.")]),
         judge: silentJudge,
       },
     });
     const first = await (await game.start()).settled;
     expect(first.problems).toEqual([]);
 
-    // Previewing panels must not produce carried errors.
+    // Previewing panels twice invokes check twice (calls 1 and 2) but carries zero errors.
     expect(game.view().panels).toHaveLength(1);
+    expect(game.view().panels).toHaveLength(1);
+    expect(calls).toBe(2);
     const seqBefore = (await store.read("panel-err")).entries.length;
     const pressed = await game.press({ view: "p#shop", item: "p#gift" });
     expect(pressed).toEqual({ ok: false, refusal: "refused" });
+    expect(calls).toBe(3);
     expect((await store.read("panel-err")).entries.length).toBe(seqBefore);
 
-    // Next turn carries the author error from the real press.
+    // Next turn carries ONLY the real press's error (call 3), never preview errors (1 or 2).
     const second = await (await game.play([{ text: "next" }])).settled;
-    expect(second.problems).toContainEqual(
-      expect.objectContaining({
-        level: "error",
-        package: "p",
-        item: "ck",
-      }),
-    );
-    expect(second.problems.some((p) => p.message.includes("CHECK_BOOM"))).toBe(
-      true,
-    );
+    expect(second.problems).toHaveLength(1);
+    expect(second.problems[0]).toMatchObject({
+      level: "error",
+      package: "p",
+      item: "ck",
+    });
+    expect(second.problems[0]?.message).toContain("CHECK_BOOM_3");
+
+    // Subsequent turn without pressing carries no leftover problems.
+    const third = await (await game.play([{ text: "after" }])).settled;
+    expect(third.problems).toEqual([]);
   });
 
   it("projects state YAML constraints (min, max, options, fields) as isolated copies alongside live value, and hints full ref on kind collision", async () => {
-    const world = pack({
-      "package.yaml":
-        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
-    });
     const plugin = pack({
       "package.yaml": [
         "kind: plugin",

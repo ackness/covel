@@ -63,11 +63,8 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
     );
     return { items: [], rules: [], effects: [], hasCode, problems };
   }
-  let droppedCheck = false;
-  const onDrop = (raw: string) => {
-    if (hasRawCheckAt(raw)) droppedCheck = true;
-  };
-  const manifest = readManifest(manifestText, problems, onDrop);
+  const manifestStart = problems.length;
+  const manifest = readManifest(manifestText, problems);
   if (!manifest)
     return { items: [], rules: [], effects: [], hasCode, problems };
 
@@ -84,20 +81,19 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
   const items: Item[] = [];
   const ruleCollector = createRuleCollector(info.id, problems);
   const seen = new Map<string, Source | undefined>();
-  let brokenCheck = false;
-  const add: AddItem = (item, raw) => {
-    if (!item) {
-      if (info.kind !== "world" && raw && isRawCheckRuntime(raw))
-        brokenCheck = true;
-      return;
+  const brokenCheck: string[] = [];
+  const noteCheckErrors = (file: string, rawText: string, since: number) => {
+    // Simple conservative rule: any errored plugin file mentioning "check" holds the package back.
+    if (
+      info.kind !== "world" &&
+      /\bcheck\b/.test(rawText) &&
+      problems.slice(since).some((p) => p.level === "error")
+    ) {
+      brokenCheck.push(file);
     }
+  };
+  const add = (item: Item) => {
     if (seen.has(item.id)) {
-      if (
-        info.kind !== "world" &&
-        item.type === "runtime" &&
-        item.at === "check"
-      )
-        brokenCheck = true;
       const first = seen.get(item.id);
       const secondLine = lineAt(item.source, "id");
       const secondFile = item.source?.file ?? "";
@@ -127,11 +123,13 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
       ruleCollector,
       problems,
     );
+  noteCheckErrors("package.yaml", manifestText, manifestStart);
   for (const file of paths) {
     if (file === "package.yaml" || file === LOCK_FILE || isIgnoredPath(file))
       continue;
     const content = files.get(file) ?? "";
     const lower = file.toLowerCase();
+    const before = problems.length;
     if (lower.endsWith(".md"))
       readMarkdown(
         info.id,
@@ -141,7 +139,6 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         add,
         ruleCollector,
         problems,
-        onDrop,
       );
     else if (lower.endsWith(".yaml") || lower.endsWith(".yml"))
       readStructured(
@@ -153,7 +150,6 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         add,
         ruleCollector,
         problems,
-        onDrop,
       );
     else if (lower.endsWith(".json"))
       readStructured(
@@ -165,7 +161,6 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         add,
         ruleCollector,
         problems,
-        onDrop,
       );
     else
       reportAt(
@@ -177,6 +172,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
           hint: "items belong in .md, .yaml, .yml or .json files",
         },
       );
+    noteCheckErrors(file, content, before);
   }
   const { rules, effects } = applyRuleLock({
     pkg: info.id,
@@ -186,27 +182,22 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
     addItem: add,
     problems,
   });
-  const hasBrokenCheck = brokenCheck || (info.kind !== "world" && droppedCheck);
   return {
     info,
     items,
     rules,
     effects,
     hasCode,
-    ...(hasBrokenCheck ? { brokenCheck: true as const } : {}),
+    ...(brokenCheck.length > 0 ? { brokenCheck } : {}),
     problems,
   };
 }
 
-function readManifest(
-  text: string,
-  problems: Problem[],
-  onDrop?: (rawText: string) => void,
-) {
+function readManifest(text: string, problems: Problem[]) {
   const fileRep = createReporter(problems, {
     source: { file: "package.yaml" },
   });
-  const [doc, ...others] = parseDocs(text, "yaml", fileRep.report, 0, onDrop);
+  const [doc, ...others] = parseDocs(text, "yaml", fileRep.report);
   if (fileRep.failed() && !doc) return undefined;
   if (!doc || !isRecord(doc.value))
     return fileRep.report("package.yaml must be a mapping", {
@@ -219,10 +210,6 @@ function readManifest(
     fields: doc.fields,
   };
   const rep = createReporter(problems, { source });
-  if (others.length)
-    rep.report('package.yaml holds one document; put its items under "items"', {
-      line: others[0]?.line,
-    });
   const { items: rawItems, ...head } = doc.value;
   const rawId = head.id;
   let id: string | undefined;
@@ -239,6 +226,10 @@ function readManifest(
     id = rawId;
     rep.setPackage(id);
   }
+  if (others.length)
+    rep.report('package.yaml holds one document; put its items under "items"', {
+      line: others[0]?.line,
+    });
 
   const rawKind = head.kind;
   let kind: "world" | "plugin" | undefined;
@@ -318,7 +309,7 @@ function readManifest(
   const inlineItems = Array.isArray(rawItems)
     ? rawItems
     : rawItems !== undefined
-      ? rep.report('"items" must be a list', { field: "items", notice: true })
+      ? rep.report('"items" must be a list', { field: "items" })
       : undefined;
 
   const rawLang = r.text("language");
@@ -374,42 +365,18 @@ function readPkgIds(
   return wrong.length && !notice ? undefined : raw.filter(valid);
 }
 
-type AddItem = (
-  item: Item | undefined,
-  raw?: Readonly<Record<string, unknown>>,
-) => void;
-
-const RAW_CHECK_AT_RE =
-  /(?:^|[\s{,])["']?at["']?\s*:\s*["']?check["']?(?=$|[\s,}\r\n#])/m;
-
-/** Conservative check on dropped YAML/JSON/frontmatter text so a broken `check` never silently slips through. */
-const hasRawCheckAt = (text: string): boolean => RAW_CHECK_AT_RE.test(text);
-
-function isRawCheckRuntime(raw: Readonly<Record<string, unknown>>): boolean {
-  return (
-    typeof raw.type === "string" &&
-    raw.type.trim() === "runtime" &&
-    typeof raw.at === "string" &&
-    raw.at.trim() === "check"
-  );
-}
-
 function readMarkdown(
   pkg: string,
   pkgKind: PackageInfo["kind"],
   file: string,
   content: string,
-  add: AddItem,
+  add: (item: Item) => void,
   rules: RuleCollector,
   problems: Problem[],
-  onDrop?: (rawText: string) => void,
 ) {
   const rep = createReporter(problems, { package: pkg, source: { file } });
   const split = splitFrontmatter(content, rep.report);
-  if (!split) {
-    onDrop?.(content);
-    return;
-  }
+  if (!split) return;
   let data: Readonly<Record<string, Json>> = {};
   let fields: Readonly<Record<string, number>> | undefined;
   if (split.frontmatter?.trim()) {
@@ -418,22 +385,17 @@ function readMarkdown(
       "yaml",
       rep.report,
       split.lineOffset,
-      onDrop,
     );
     if (others.length)
       rep.report("frontmatter must be one YAML document", {
         line: others[0]?.line,
       });
-    if (rep.failed()) {
-      onDrop?.(split.frontmatter);
-      return;
-    }
+    if (rep.failed()) return;
     if (doc) {
-      if (!isRecord(doc.value)) {
-        rep.report("frontmatter must be a mapping", { line: doc.line });
-        onDrop?.(split.frontmatter);
-        return;
-      }
+      if (!isRecord(doc.value))
+        return void rep.report("frontmatter must be a mapping", {
+          line: doc.line,
+        });
       fields = doc.fields;
       const own = createReporter(problems, {
         package: pkg,
@@ -441,10 +403,7 @@ function readMarkdown(
         source: { file, fields },
       });
       data = plainFields(doc.value, own.report);
-      if (own.failed()) {
-        add(undefined, doc.value);
-        return;
-      }
+      if (own.failed()) return;
     }
   }
   if (typeof data.type === "string" && data.type.trim() === "rule") {
@@ -460,16 +419,14 @@ function readMarkdown(
     );
     return;
   }
-  add(
-    readItem(data, problems, {
-      pkg,
-      pkgKind,
-      source: { file, line: 1, fields },
-      fallbackId: file.slice(file.lastIndexOf("/") + 1, -3),
-      markdownBody: split.body,
-    }),
-    data,
-  );
+  const item = readItem(data, problems, {
+    pkg,
+    pkgKind,
+    source: { file, line: 1, fields },
+    fallbackId: file.slice(file.lastIndexOf("/") + 1, -3),
+    markdownBody: split.body,
+  });
+  if (item) add(item);
 }
 
 function readStructured(
@@ -478,13 +435,12 @@ function readStructured(
   file: string,
   content: string,
   format: "yaml" | "json",
-  add: AddItem,
+  add: (item: Item) => void,
   rules: RuleCollector,
   problems: Problem[],
-  onDrop?: (rawText: string) => void,
 ) {
   const rep = createReporter(problems, { package: pkg, source: { file } });
-  for (const doc of parseDocs(content, format, rep.report, 0, onDrop)) {
+  for (const doc of parseDocs(content, format, rep.report)) {
     if (!doc) continue;
     if (!isRecord(doc.value)) {
       rep.report('item file must be a mapping with an "items" list', {
@@ -501,7 +457,6 @@ function readStructured(
         line: doc.line,
         hint: near ? `did you mean "items" instead of "${near}"?` : undefined,
       });
-      add(undefined, doc.value);
       continue;
     }
     if (!Array.isArray(doc.value.items)) {
@@ -509,7 +464,6 @@ function readStructured(
         field: "items",
         line: doc.fields.items ?? doc.line,
       });
-      add(undefined, doc.value);
       continue;
     }
     const { items, ...head } = doc.value;
@@ -519,11 +473,7 @@ function readStructured(
     });
     const defaults = plainFields(head, own.report);
     // Without one of their defaults the items would mean something else.
-    if (own.failed()) {
-      add(undefined, head);
-      for (const e of items) if (isRecord(e)) add(undefined, { ...head, ...e });
-      continue;
-    }
+    if (own.failed()) continue;
     readItemList(
       items,
       { pkg, pkgKind, file, doc, defaults },
@@ -554,7 +504,7 @@ function readItemList(
     readonly doc: ParsedDoc;
     readonly defaults: Readonly<Record<string, Json>>;
   },
-  add: AddItem,
+  add: (item: Item) => void,
   rules: RuleCollector,
   problems: Problem[],
 ) {
@@ -582,16 +532,14 @@ function readItemList(
     if (!isRecord(entry))
       return void rep.report('each entry in "items" must be a mapping');
     const own = plainFields(entry, rep.report);
-    if (rep.failed()) {
-      add(undefined, { ...defaults, ...entry });
-      return;
-    }
+    if (rep.failed()) return;
     const merged = { ...defaults, ...own };
     if (typeof merged.type === "string" && merged.type.trim() === "rule") {
       readStructuredRuleEntry(pkg, merged, source, rules, problems);
       return;
     }
-    add(readItem(merged, problems, { pkg, pkgKind, source }), merged);
+    const item = readItem(merged, problems, { pkg, pkgKind, source });
+    if (item) add(item);
   });
 }
 

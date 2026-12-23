@@ -102,6 +102,8 @@ function presentItemForCode(
   out.type = item.type === "other" ? item.typeName : item.type;
   out.name = item.name;
   out.text = item.text;
+  if (item.secret) out.secret = true;
+  else delete out.secret;
   if (item.about !== undefined && isVisible(item.about)) {
     out.about = item.about;
   } else {

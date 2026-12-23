@@ -30,7 +30,6 @@ export function parseDocs(
   format: "yaml" | "json",
   report: Report,
   offset = 0,
-  onDrop?: (rawText: string) => void,
 ): readonly (ParsedDoc | undefined)[] {
   const clean = stripBom(text);
   const lc = new LineCounter();
@@ -47,7 +46,6 @@ export function parseDocs(
         probe.errors[0]?.linePos?.[0]?.line ??
         (pos ? clean.slice(0, Number(pos[1])).split("\n").length : 1);
       report(msg, { line });
-      onDrop?.(clean);
       return [];
     }
   }
@@ -59,7 +57,6 @@ export function parseDocs(
     uniqueKeys: false,
   })) {
     if (doc.contents === null && !doc.errors.length) continue;
-    const docText = clean.slice(doc.range[0], doc.range[2]);
     let bad = doc.errors.length > 0;
     for (const err of doc.errors)
       report(firstLine(err.message), {
@@ -94,22 +91,11 @@ export function parseDocs(
     };
     visit(doc, { Value: (_, node, path) => check(node, path) });
     if (bad) {
-      onDrop?.(docText);
       out.push(undefined);
       continue;
     }
-    if (isSeq(items)) {
-      // With the file's defaults around the list, which apply to every entry.
-      const [listStart = 0, , listEnd = 0] = items.range ?? [];
-      const around =
-        clean.slice(doc.range[0], listStart) +
-        clean.slice(listEnd, doc.range[2]);
-      for (const entry of badEntries) {
-        const [start = 0, , end = 0] = (entry as Node).range ?? [];
-        onDrop?.(`${around}\n${clean.slice(start, end)}`);
-      }
+    if (isSeq(items))
       items.items = items.items.filter((entry) => !badEntries.has(entry));
-    }
     const line = nodeLine(doc.contents, lc, offset);
     try {
       out.push({
@@ -123,7 +109,6 @@ export function parseDocs(
       report(err instanceof Error ? firstLine(err.message) : "invalid YAML", {
         line,
       });
-      onDrop?.(docText);
       out.push(undefined);
     }
   }

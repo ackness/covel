@@ -175,7 +175,7 @@ export function assembleLibrary(
     options?.keepWorldOnIdCollision === true,
   );
 
-  const secretItemsByPkg = collectSecretItemsByPkg(packages);
+  const secretItemsByPkg = collectSecretItemsByPkg(packages, options?.brought);
   const result = assemble(
     active,
     exported,
@@ -208,6 +208,7 @@ interface SecretItemInfo {
 
 function collectSecretItemsByPkg(
   packages: readonly LoadedPackage[],
+  brought?: ReadonlyMap<string, Item>,
 ): Map<string, readonly SecretItemInfo[]> {
   const byPkg = new Map<string, SecretItemInfo[]>();
   const add = (pkgId: string, id: string, name: string) => {
@@ -228,6 +229,11 @@ function collectSecretItemsByPkg(
       for (const item of rule.items) {
         if (item.secret) add(pkgId, item.id, item.name);
       }
+    }
+  }
+  if (brought) {
+    for (const item of brought.values()) {
+      if (item.secret) add(item.package, item.id, item.name);
     }
   }
   return byPkg;

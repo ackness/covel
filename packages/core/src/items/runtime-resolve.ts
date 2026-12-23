@@ -120,7 +120,8 @@ export function validatePackageChecks(
   const checks = pkg.items.filter(
     (i): i is RuntimeItem => i.type === "runtime" && i.at === "check",
   );
-  if (!pkg.brokenCheck && checks.length === 0) return true;
+  const brokenFiles = pkg.brokenCheck ?? [];
+  if (brokenFiles.length === 0 && checks.length === 0) return true;
 
   const ownItems = new Map(pkg.items.map((i) => [i.ref, i] as const));
   const ownStateIds = pkg.items
@@ -134,7 +135,7 @@ export function validatePackageChecks(
       : undefined;
   };
 
-  let ok = !pkg.brokenCheck;
+  let ok = brokenFiles.length === 0;
   for (const chk of checks) {
     const rep = createReporter(problems, itemWho(chk));
     const chkTaken = broughtCollision(chk.ref);
@@ -181,10 +182,14 @@ export function validatePackageChecks(
 
   if (!ok) {
     reportDefaultExport(id, exports, unchecked, problems);
+    const reason =
+      brokenFiles.length > 0
+        ? `${brokenFiles.join(", ")} had errors and mentions "check"; fix those errors first`
+        : 'a "check" runtime could not be built';
     reportAt(
       problems,
       { package: id, source: info.source },
-      `package "${id}" stays inactive because a "check" runtime could not be built`,
+      `package "${id}" stays inactive because ${reason}`,
     );
     return false;
   }
