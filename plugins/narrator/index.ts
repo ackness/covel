@@ -40,6 +40,6 @@ async function tell(ctx: Ctx<typeof uses, typeof state>, news: string): Promise<
   await ctx.show({ type: "text", text });
   // A story that was told and paid for is worth more than its bookkeeping.
   // They run side by side, so the player waits only for the slowest.
-  await Promise.all(ctx.use.reviewers.map((reviewer) => reviewer.review({ news, story: text }).catch(() => {})));
+  await Promise.all(ctx.use.reviewers.map((reviewer) => reviewer.review({ before, news, story: text }).catch(() => {})));
   return null;
 }
