@@ -3,5 +3,5 @@
   "changed": "{name} {by, number, ::sign-always}",
   "moved": "{name}: {to}",
   "now": "now",
-  "list": "Values, each with the rule for when it changes:"
+  "list": "Values, each with the rule for when it changes. A number is changed; what has stages in brackets is moved:"
 }

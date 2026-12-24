@@ -5,9 +5,9 @@ export const journal = defineContract("journal@1", {
   methods: {
     note: {
       description:
-        "Write down a clue, a promise or a contradiction that the player has just learned and that will matter later. Not for moods, places or things already in the notes. Most passages need none.",
+        "Write down the one thing in this passage that the player will need much later and could forget: who holds what, a promise, a number, a lie. Not what the goals or the notes already say, not what merely happened. Most passages have nothing like that.",
       input: z.object({
-        text: z.string().min(1).max(200).describe("One sentence, with who said it or where it was found, in the language of the passage"),
+        text: z.string().min(1).max(300).describe("One short sentence of at most 25 words, with who said it, in the language of the passage"),
       }),
       output: z.null(),
       effect: "write",

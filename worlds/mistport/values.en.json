@@ -6,7 +6,7 @@
     "min": 0,
     "max": 20,
     "health": true,
-    "rule": "Drops by 1 to 6 when the player is injured, chilled, exhausted, or hit by relic backlash (1 to 2 for minor strain, 4 to 6 for serious wounds); recovers by 2 to 5 when resting safely, treated, or eating warm food."
+    "rule": "Drops by 1 to 6 when the player is injured, chilled, exhausted, or hit by relic backlash (1 to 2 for minor strain, 4 to 6 for serious wounds); recovers by 2 to 5 when resting safely, treated, or eating warm food. A fight has already been counted."
   },
   {
     "id": "stress",
@@ -50,7 +50,7 @@
     ],
     "start": 0,
     "forward": true,
-    "rule": "Advances by one stage in order only when the passage explicitly shows the next tide signal (water below step ninety, ruins fully exposed, flood bell ringing, sudden flood surging in, or tide back to normal), never skipping or reversing."
+    "rule": "Only once the player is down on the Drawdown Steps or in the Undertow; the bells of the opening do not count. When the passage then shows a new sign of the tide (water below step ninety, ruins fully exposed, flood bell ringing, sudden flood surging in, tide back to normal), move to that stage, even past one in between."
   },
   {
     "id": "council-attitude",

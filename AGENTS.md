@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and also for games that need no model.
-**Steps 1 and 2 are done**: playable in the command line and on a web page, no lost saves after a crash, any language. Step 3 is under way, see `dev/design.md` section 9; ask the owner before each part.
+**Playable** in the command line and on a web page, with two worlds, lasting values, goals, secrets and fights, in any language. What comes next is in `dev/design.md` section 9; ask the owner before each part.
 
 ## Principles that matter most
 
@@ -19,19 +19,19 @@ When unsure, pick the simpler option and say what was given up.
 
 ## Commands
 
-Node 26 runs the TypeScript directly; there is no build. A real model needs `COVEL_MODEL_URL`, `COVEL_MODEL_KEY` and `COVEL_MODEL`; without them the answers are fixed. Only list commands here that were really run.
+Node 26 runs the TypeScript directly; there is no build. Models are set up in `~/.covel-v3/models.json`, see `README.md`; without it the answers are fixed. Only list commands here that were really run.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm check                      # types, size limits, plugin borders, texts, all tests; run before every commit
 node --test --test-name-pattern="survives a restart" tests/play.test.ts   # one test
-node web/serve.ts --port 3300 --dir <saves> --debug <record.jsonl>   # play on a web page; cli/play.ts takes --game and --language instead of --port
-node scripts/playtest.ts playtests/letter.json --language zh-CN --out <folder outside the repo>   # speed, tokens, cache, memory
+node web/serve.ts --port 3300 --games <games.db> --models <models.json> --debug <record.jsonl>   # play on a web page; cli/play.ts takes --game and --language instead of --port
+node scripts/playtest.ts playtests/letter.json --language zh-CN --models <models.json> --out <folder outside the repo>   # speed, tokens, cache, memory
 ```
 
 ## Architecture
 
-- **The kernel** does three things: load plugins, route contracts, run steps. It knows no story, model, platform or user. Hard limit 3000 lines.
+- **The kernel** does three things: load plugins, route contracts, run steps. It knows no story, model, platform or user. Hard limit 1500 lines.
 - **A step**: call a method that changes something → queue, open a draft → run, possibly calling other contracts → commit once; whatever failed leaves nothing.
 - **The baton**: whoever provides `main@1` right now answers the player. The narrator only tells the story; the bookkeeper then calls the methods it led to, which may hand the baton to combat. The kernel then takes the next step by itself.
 - **Saves**: the log is the only truth and state is computed from it. Undo, retry and branches all continue from an older step; nothing is deleted. The choice of plugins is state too.
