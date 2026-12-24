@@ -2,6 +2,8 @@
 
 代码写出来后，类型以代码为准，这里只留说明。
 
+第 1 步还没有：`events`/`on`、`emit`、`cache`、`files`、`t`、`signal`、请求编号、沙箱、server。
+
 ## 1. 合约
 
 ```ts
@@ -14,7 +16,7 @@ export const combat = defineContract("combat@1", {
 });
 ```
 
-- `callers`：`plugin`、`player`、`model`。给玩家的自动成为按钮和聊天命令，给模型的自动成为工具。
+- `callers`：`plugin`、`player`、`model`。给模型的自动成为工具；给玩家的由 `view@1` 或故事里的选项块列出来，客户端画成按钮或编号。
 - `scope`：默认玩法插件可用；`storage@1`、`auth@1` 这类标为 `host`，玩法插件看不到。
 - 每个合约自动导出一份 JSON Schema，这是对外的标准；TypeScript 类型只是方便写法。标准里不出现语言专有的东西（函数、类、日期对象）。
 - 命名：合约 `combat@1`，方法和事件 `combat@1/attack`。只有自己用的合约也这样写。
@@ -35,11 +37,12 @@ export const combat = defineContract("combat@1", {
 export default definePlugin({
   id: "official.combat",
   uses: { bag: inventory, skills: list(combatSkill), model: optional(model) },
-  provides: [combat.implement({ ... }), main.implement({ ... }), view.implement({ ... })],
   on: [[story.events.told, handler]],
   state: { hp: ..., foe: ..., talk: appendOnly() },   // 只有自己能写；可标 secret
   settings: { ... },                                   // 自动生成表单
-});
+})
+  .provide(combat, { ... })
+  .provide(view, { ... });
 ```
 
 - 所有方法和监听都是 `(input, ctx) => Promise<Output>`，输入输出是 JSON，失败用 `fail(code, message, { retryable })`。
@@ -70,7 +73,7 @@ type Step = {
 };
 ```
 
-- `ctx.show(block)` 就是发一个公开事件。插件只写 name 和 data，其余由内核填。
+- `ctx.show(block)` 把内容写进故事并存档；`ctx.preview(text)` 只是边写边看，不存档。
 - 错误码：invalid_input、not_found、not_allowed、conflict、expired、cancelled、timeout、unavailable、internal。
 - 插件之间的 call 只进调试记录；模型看过的内容必须都能从日志找到。
 - 不认识的内容：标了可忽略就跳过，否则拒绝打开并说明缺什么。

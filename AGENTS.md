@@ -19,7 +19,17 @@ Covel V3：一个极小的内核，加上可替换的插件，用来做叙事 RP
 
 ## 命令
 
-工具链：TypeScript、Node 26（直接运行 `.ts`）、pnpm，测试用 `node --test`。还没有构建、检查和测试命令。第一步建好工程时，在这里写明：安装、运行一局、全部检查、全部测试、**只跑一个测试**。只写实际跑通过的命令。
+TypeScript 由 Node 26 直接运行，没有构建步骤。只写实际跑通过的命令。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm check                      # 类型、行数上限、插件边界、全部测试；提交前必跑
+pnpm test                       # 只跑全部测试
+node --test --test-name-pattern="survives a restart" tests/play.test.ts   # 只跑一个
+node cli/play.ts --dir <存档目录> --world <设定.txt> --game <名字>          # 玩一局
+```
+
+真模型用环境变量 `COVEL_MODEL_URL`、`COVEL_MODEL_KEY`、`COVEL_MODEL`；不设就用固定回答。
 
 ## 架构
 
