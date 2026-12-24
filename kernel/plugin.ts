@@ -2,27 +2,7 @@ import type { z } from "zod";
 import type { Client, Contract, Json, Methods } from "./contract.ts";
 import type { Block } from "./contracts.ts";
 
-export type Use = { contract: Contract; mode: "one" | "optional" | "list" };
-
-type UseSpec = Contract<any> | { contract: Contract<any>; mode: "optional" | "list" };
-
-/** The plugin works without a provider; `ctx.use.x` is then undefined. */
-export function optional<M extends Methods>(contract: Contract<M>) {
-  return { contract, mode: "optional" as const };
-}
-
-/** Collects every provider. */
-export function list<M extends Methods>(contract: Contract<M>) {
-  return { contract, mode: "list" as const };
-}
-
-type ClientOf<U> = U extends Contract<infer M>
-  ? Client<M>
-  : U extends { contract: Contract<infer M>; mode: "optional" }
-    ? Client<M> | undefined
-    : U extends { contract: Contract<infer M>; mode: "list" }
-      ? Client<M>[]
-      : never;
+type ClientOf<U> = U extends Contract<infer M> ? Client<M> : never;
 
 /** Append-only state: the kernel stores one item per change, never the list again. */
 export type AppendOnly<T extends z.ZodType> = { appendOnly: true; item: T };
@@ -35,13 +15,14 @@ export type StateSpec = Record<string, z.ZodDefault<any> | AppendOnly<any>>;
 
 type ValueOf<S> = S extends AppendOnly<infer T> ? z.output<T>[] : S extends z.ZodType ? z.output<S> : never;
 type ItemOf<S> = S extends AppendOnly<infer T> ? z.input<T> : never;
+type ListKey<S> = { [K in keyof S]: S[K] extends AppendOnly<any> ? K : never }[keyof S] & string;
 
 export type Ctx<U = {}, S extends StateSpec = {}> = {
   use: { [K in keyof U]: ClientOf<U[K]> };
   state: {
     get<K extends keyof S & string>(key: K): Promise<ValueOf<S[K]>>;
-    set<K extends keyof S & string>(key: K, value: ValueOf<S[K]>): Promise<void>;
-    append<K extends keyof S & string>(key: K, item: ItemOf<S[K]>): Promise<void>;
+    set<K extends Exclude<keyof S & string, ListKey<S>>>(key: K, value: ValueOf<S[K]>): Promise<void>;
+    append<K extends ListKey<S>>(key: K, item: ItemOf<S[K]>): Promise<void>;
   };
   /** Add something to the story. */
   show(block: Block): Promise<void>;
@@ -60,7 +41,7 @@ type Implementation<M extends Methods, C> = {
 export type Plugin = {
   id: string;
   scope: "game" | "host";
-  uses: Record<string, Use>;
+  uses: Record<string, Contract>;
   state: StateSpec;
   provides: ReadonlyMap<
     string,
@@ -76,18 +57,15 @@ export type PluginBuilder<U, S extends StateSpec> = Plugin & {
 };
 
 export function definePlugin<
-  const U extends Record<string, UseSpec> = {},
+  const U extends Record<string, Contract<any>> = {},
   const S extends StateSpec = {},
 >(spec: { id: string; scope?: "game" | "host"; uses?: U; state?: S }): PluginBuilder<U, S> {
   if (!/^[a-z0-9-]+\.[a-z0-9-]+$/.test(spec.id)) throw new Error(`Bad plugin id: ${spec.id}`);
-  const uses: Record<string, Use> = {};
-  for (const [name, use] of Object.entries(spec.uses ?? {}))
-    uses[name] = "mode" in use ? use : { contract: use, mode: "one" };
   const provides = new Map();
   const plugin: PluginBuilder<U, S> = {
     id: spec.id,
     scope: spec.scope ?? "game",
-    uses,
+    uses: spec.uses ?? {},
     state: spec.state ?? {},
     provides,
     provide(contract, methods) {

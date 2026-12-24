@@ -53,6 +53,18 @@ test("tool names and provider data survive the round trip", async () => {
   assert.equal(second.messages[3].tool_call_id, "c1");
 });
 
+test("a call to an unknown tool gets one answer, not two", async () => {
+  const { ask, requests } = setup(
+    chunk({ tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "nope", arguments: "{bad" } }] }) +
+      chunk({}, "tool_calls") +
+      "data: [DONE]\n\n",
+  );
+  const { message } = await ask([{ role: "user", text: "hi" }]);
+  assert.equal(message.toolCalls.length, 1);
+  await ask([{ role: "user", text: "hi" }, message, { role: "tool", id: "c1", name: "nope", result: { error: "no such tool" } }]);
+  assert.equal(requests[1].messages.filter((m: { role: string }) => m.role === "tool").length, 1);
+});
+
 test("a provider error is reported, not swallowed", async () => {
   const { ask } = setup(JSON.stringify({ error: { message: "bad key" } }), 401);
   await assert.rejects(ask([{ role: "user", text: "hi" }]), /The model failed/);

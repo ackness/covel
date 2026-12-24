@@ -21,15 +21,17 @@ export class Draft {
     this.start = start;
   }
 
-  get(plugin: string, key: string): Json | undefined {
+  get(plugin: string, key: string, before = this.changes.length): Json | undefined {
     let value = this.base(plugin, key);
-    for (const change of this.changes)
+    for (const change of this.changes.slice(0, before))
       if (change.plugin === plugin && change.key === key) value = apply(value, change);
     return value;
   }
 
+  /** Sees the state as it is now, not what calls beside it change later. */
   child(): Draft {
-    return new Draft((plugin, key) => this.get(plugin, key), this.changes.length);
+    const start = this.changes.length;
+    return new Draft((plugin, key) => this.get(plugin, key, start), start);
   }
 
   absorb(child: Draft): void {
@@ -56,7 +58,8 @@ export class History {
 
   add(step: Step): void {
     const head = this.steps.length - 1;
-    if (step.seq !== head + 1) throw new Error(`Step ${step.seq} does not follow ${head}`);
+    const parentIsEarlier = step.parent === null ? step.seq === 0 : step.parent < step.seq;
+    if (step.seq !== head + 1 || !parentIsEarlier) throw fail("internal", `The save is damaged at step ${head + 1}`);
     this.steps.push(step);
     // Continuing from an older step means replaying the line that leads to it.
     if (step.parent !== null && step.parent !== head) {

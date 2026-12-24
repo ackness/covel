@@ -101,7 +101,11 @@ export function modelVercel(options: ModelOptions) {
               name: names.get(call.toolName) ?? call.toolName,
               input: call.input as Json,
             })),
-            raw: { model: options.model, messages: response.messages as unknown as Json },
+            raw: {
+              model: options.model,
+              // For a bad call the SDK adds its own tool answer; the caller gives the real one.
+              messages: response.messages.filter((m) => m.role === "assistant") as unknown as Json,
+            },
           },
           usage: {
             input: usage.inputTokens ?? 0,
