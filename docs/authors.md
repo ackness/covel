@@ -80,6 +80,8 @@ Extensions can enable additional plugins and append fresh ids to growing lists (
 
 Use the sheet if a model can judge when to change a value. Write a plugin for exact rules. In this example, each player passage advances the day, even with fixed answers. On day two the plot completes a goal in the same step.
 
+Do not leave a clock to the model alone. In a real game of 45 turns a method "time passes" was called four times and only a day and a half went by. Count the player's passages as below, and let a method only add to that.
+
 Make `~/.covel-v3/packs/watch/` and put these five files inside it. A world and plugin can share a folder.
 
 `world.json`
