@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
-import { createKernel, type Json } from "#kernel";
+import { createKernel, type Json, type Step } from "#kernel";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
@@ -42,7 +42,7 @@ async function setup(t: TestContext, password?: string, folder?: string) {
     let buffer = "";
     return async (): Promise<ScreenEvent[]> => {
       const events: ScreenEvent[] = [];
-      while (events.at(-1)?.type !== "views") {
+      while (events.at(-1)?.type !== "views" && events.at(-1)?.type !== "removed") {
         const end = buffer.indexOf("\n\n");
         if (end < 0) buffer += (await reader.read()).value ?? assert.fail("The stream ended");
         else {
@@ -97,6 +97,79 @@ test("two pages follow one game, each in its own language", async (t) => {
   assert.deepEqual([mistport?.theme, mistport?.style], ["stage", "style.css"]);
   const harbour = start.worlds.find((world) => world.id === "mist-harbour");
   assert.deepEqual([harbour?.theme, harbour?.style], [undefined, undefined]);
+});
+
+test("downloads include undone steps, restores are independent and deletion ends every open page", async (t) => {
+  const { base, post, watch, kernel } = await setup(t);
+  const { id } = await post("/games", { world: "mist-harbour", language: "en" });
+  const pages = await Promise.all(["en", "ja"].map((language) => watch(id, language)));
+  await Promise.all(pages.map((read) => read()));
+  await post(`/games/${id}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "one" });
+  await post(`/games/${id}/call`, { name: "kernel@1/undo", input: null, request: "undo" });
+  const download = await fetch(`${base}/games/${id}/save`);
+  assert.equal(download.status, 200);
+  assert.ok(download.headers.get("content-disposition")?.includes(`${id}.json`));
+  assert.equal(download.headers.get("cache-control"), "no-store");
+  const file: { covel: number; steps: Step[] } = await download.json();
+  assert.deepEqual(file, { covel: 1, steps: await kernel.save(id) });
+  assert.ok(file.steps.some((step) => step.call.request === "one"));
+  const copy = await post("/restore", file);
+  assert.notEqual(copy.id, id);
+  assert.deepEqual(await kernel.save(copy.id), file.steps);
+  const again = await post("/restore", file);
+  assert.ok(again.id);
+  assert.notEqual(again.id, copy.id);
+  await Promise.all(pages.map(async (read) => { await read(); await read(); }));
+  assert.equal(await post(`/games/${id}/remove`, null), null);
+  for (const read of pages) assert.deepEqual(await read(), [{ type: "removed" }]);
+  assert.equal((await post(`/games/${id}/events`, null)).error.code, "not_found");
+  assert.deepEqual(await kernel.save(copy.id), file.steps);
+});
+
+test("only restores accept long games and bad files or missing packs leave no game", async (t) => {
+  const { base, post, kernel } = await setup(t);
+  const { id } = await post("/games", { world: "mist-harbour", language: "en" });
+  const file = await (await fetch(`${base}/games/${id}/save`)).json();
+  const first = file.steps[0];
+  const extra = { ...first, seq: 1, parent: 0, changes: [], call: { ...first.call, name: "kernel@1/change", input: { extension: "missing" } } };
+  assert.equal((await post("/restore", { covel: 1, steps: [first, extra] })).error.code, "missing_pack");
+  for (const bad of [null, {}, { ...file, covel: 2 }, { ...file, script: "code" }, { covel: 1, steps: [] },
+    { covel: 1, steps: [{ ...first, seq: 1 }] }, { covel: 1, steps: [{ ...first, time: "never" }] },
+    { covel: 1, steps: [{ ...first, shows: [{ plugin: "official.sheet", block: { type: "choices", options: [] } }] }] }])
+    assert.equal((await post("/restore", bad)).error.code, "invalid_save");
+  first.call.input.world = "missing";
+  assert.equal((await post("/restore", file)).error.code, "missing_pack");
+  first.call.input.world = "mist-harbour";
+  first.call.input.extensions = ["missing"];
+  assert.equal((await post("/restore", file)).error.code, "missing_pack");
+  first.call.input.extensions = [];
+  const plugins = first.changes.find((item: Step["changes"][number]) => item.key === "plugins").value;
+  plugins.push("unknown.plugin");
+  assert.equal((await post("/restore", file)).error.code, "missing_pack");
+  plugins.pop();
+  assert.equal((await kernel.list()).length, 1);
+  first.call.request = "a".repeat(110_000);
+  assert.equal((await post("/games", { ...first.call.input, language: "en", padding: first.call.request })).error.code, "invalid_input");
+  assert.ok((await post("/restore", file)).id);
+  assert.equal((await post("/restore", "x".repeat(16_000_000))).error.code, "save_too_large");
+  assert.equal((await kernel.list()).length, 2);
+  const ja: Start = await (await fetch(base + "/start?language=ja")).json();
+  assert.match(ja.texts.invalid_save!, /セーブ/);
+  assert.match(ja.texts.missing_pack!, /プラグイン/);
+});
+
+test("save operations use the same origin and password checks as play", async (t) => {
+  const locked = await setup(t, "open sesame");
+  const local = await setup(t);
+  for (const path of ["/restore", "/games/g/remove", "/games/g/save"]) {
+    const method = path.endsWith("/save") ? "GET" : "POST";
+    assert.equal((await fetch(locked.base + path, { method })).status, 401);
+    assert.equal((await fetch(local.base + path, { method, headers: { "sec-fetch-site": "cross-site" } })).status, 403);
+    if (method === "POST") {
+      assert.equal((await fetch(local.base + path)).status, 404);
+      assert.equal((await local.post(path, null, "text/plain")).error.code, "invalid_input");
+    }
+  }
 });
 
 test("theme and world stylesheets are served safely and path tricks are refused", async (t) => {

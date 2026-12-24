@@ -51,9 +51,9 @@ async function applyTheme(world: Start["worlds"][number] | undefined): Promise<v
 }
 
 const json = { method: "POST", headers: { "content-type": "application/json" } };
-async function post<T>(path: string, body: Json): Promise<T | Extract<Result, { ok: false }>> {
+async function post<T>(path: string, body: Json | File): Promise<T | Extract<Result, { ok: false }>> {
   try {
-    const response = await fetch(path, { ...json, body: JSON.stringify(body) });
+    const response = await fetch(path, { ...json, body: body instanceof File ? body : JSON.stringify(body) });
     return await response.json();
   } catch (error) {
     return { ok: false, error: { code: "unavailable", message: String(error), retryable: true } };
@@ -130,6 +130,26 @@ function optionRow(item: Choice, control: HTMLElement) {
     el("span", {}, item.title, el("small", { textContent: item.summary }), item.problem && el("small", { className: "problem", textContent: item.problem })), control);
 }
 
+const download = (id: string) => el("a", { className: "action", href: `/games/${encodeURIComponent(id)}/save`, download: `${id}.json`, textContent: t("download") });
+function fileDialog(id: string, deleting = false) {
+  const problem = el("p", { className: "problem", role: "alert" });
+  const remove = el("button", { className: "problem", textContent: t("delete") });
+  remove.onclick = async () => {
+    remove.disabled = true;
+    const result = await post<null>(`/games/${encodeURIComponent(id)}/remove`, null);
+    if (!result) return open();
+    problem.textContent = t(result.error.code);
+    remove.disabled = false;
+  };
+  const title = deleting ? t("delete_game").replace("{names}", () => id) : id;
+  const dialog = el("dialog", { ariaLabel: title, onclose: () => dialog.remove() },
+    el("div", { className: "adjust" }, el("p", { textContent: title }), el("small", { textContent: t("save_warning") }),
+      el("div", { className: "hero-actions" }, download(id),
+        el("button", { textContent: t(deleting ? "cancel" : "close"), onclick: () => dialog.close() }), deleting && remove), problem));
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 /** The world on the first page; another language does not change it. */
 let lookingAt: string | undefined;
 async function openHome(world: Start["worlds"][number] | undefined, turn = ++opening): Promise<void> {
@@ -157,6 +177,19 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
     },
   });
   const problem = el("p", { className: "problem", role: "alert", textContent: world.problem ?? "" });
+  const file = el("input", { type: "file", accept: ".json,application/json", hidden: true });
+  const restore = el("button", { textContent: t("open_save"), onclick: () => file.click() });
+  file.onchange = async () => {
+    const chosen = file.files?.[0];
+    if (!chosen) return;
+    file.value = "";
+    restore.disabled = true;
+    const result = await post<{ id: string }>("/restore", chosen);
+    if (turn !== opening) return;
+    restore.disabled = false;
+    if ("id" in result) location.hash = `/${result.id}`;
+    else problem.textContent = t(result.error.code === "invalid_input" ? "invalid_save" : result.error.code);
+  };
   const when = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
   frame(
     world,
@@ -171,7 +204,7 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
         el("p", { textContent: world.summary }),
         !info.hasModel && el("p", { className: "problem", textContent: t("no_model") }),
         ...world.extensions.map((item, i) => optionRow(item, extensions[i]!)),
-        el("div", { className: "hero-actions" }, resume, enter),
+        el("div", { className: "hero-actions" }, resume, enter, restore, file),
         problem,
       ),
       games.length > 0 &&
@@ -179,8 +212,11 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
           "nav",
           { className: "games", ariaLabel: t("continue") },
           el("h2", { textContent: t("continue") }),
-          ...games.map((game) =>
-            el("a", { href: `#/${encodeURIComponent(game.id)}` }, el("time", { dateTime: game.time, textContent: when.format(new Date(game.time)) }), el("small", { textContent: game.id.replace(`${world.id}-`, "") })),
+          el("small", { textContent: t("save_warning") }),
+          ...games.map(({ id, time }) =>
+            el("div", {}, el("a", { href: `#/${encodeURIComponent(id)}` },
+              el("time", { dateTime: time, textContent: when.format(new Date(time)) }), el("small", { textContent: id })),
+              download(id), el("button", { textContent: t("delete"), onclick: () => fileDialog(id, true) })),
           ),
         ),
       info.worlds.length > 1 &&
@@ -519,6 +555,9 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
   let preview = "";
   function receive(event: ScreenEvent): void {
     switch (event.type) {
+      case "removed":
+        leave();
+        return frame(world, [], el("p", { className: "notice", role: "alert", textContent: t("removed") }));
       case "screen":
         details.close(); // What it shows may have been undone.
         drawer.close();
@@ -605,6 +644,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     const response = await fetch(address(`${path}/events`), { ...json, body: "null", signal: left.signal });
     if (!response.ok) {
       const { error } = (await response.json()) as Extract<Result, { ok: false }>; // Fails for the page of a broken proxy, which is worth another try.
+      if (error.code === "not_found") return receive({ type: "removed" });
       working = false;
       report(error, () => void open(input.value));
       return update();
@@ -628,7 +668,8 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     });
   connect();
 
-  frame(world, [el("h1", { textContent: world?.title ?? game?.id ?? "" }), panelButton, adjust, undo], main);
+  const save = game && el("button", { textContent: t("download"), onclick: () => fileDialog(game.id) });
+  frame(world, [el("h1", { textContent: world?.title ?? game?.id ?? "" }), save, panelButton, adjust, undo], main);
   update();
 }
 

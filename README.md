@@ -22,6 +22,8 @@ A provider is any OpenAI-compatible address, and `key` is the *name* of the envi
 
 All games are in `~/.covel-v3/games.db`; the web page and the command line share them.
 
+Download a game from the start page or while playing. The file includes the whole story and the world's secrets. **Open saved game** starts a separate copy and needs the same world, extensions and plugins. You can permanently delete a game from the start page.
+
 Choose extensions before you begin, or use **Adjust** to add one later or switch plugins on and off. With a model, describe a person, place or goal there, or type `/add` followed by your idea in the command line. Review the proposed details and confirm to add them to the story. Undo takes back a change just like any other action.
 
 ## Playing from elsewhere
@@ -39,6 +41,7 @@ The browser asks for a name and the password; any name will do. Everybody with t
 
 `node cli/play.ts` needs no browser. Type what you say or do. When numbered options appear, enter a number. `/undo` goes back, `/retry` tries again, `/quit` leaves.
 Use `--help` for options and `--demo` for fixed answers even with a model configured. Use the same `--game` name to go on later, or `--new` to start another one.
+Use `--game mygame --save mygame.json` to write a new file and exit, or `--restore mygame.json` to play a new copy.
 
 ## Languages
 

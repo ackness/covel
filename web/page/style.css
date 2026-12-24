@@ -248,15 +248,26 @@ header h1 {
   overflow: auto;
   padding: 1rem;
 }
-.games a {
+.games > div {
   display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.5rem 0.6rem;
-  border-radius: 0.5rem;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding-block: 0.6rem;
   font-size: 0.875rem;
+}
+.games > div + div { border-top: 1px solid var(--line); }
+.games a:not(.action) {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  column-gap: 0.5rem;
+  overflow-wrap: anywhere;
+  border-radius: 0.5rem;
   transition: background-color 160ms ease, color 160ms ease;
 }
+.games .action, .games button { padding: 0.25rem 0.7rem; }
 .games a:hover {
   background: var(--hover-bg);
 }
@@ -885,9 +896,6 @@ progress[data-trend] {
     opacity: 0.92;
     border-color: var(--line);
   }
-  .games a {
-    align-items: center;
-  }
 }
 @media (max-width: 44rem) {
   .home {
@@ -911,7 +919,7 @@ progress[data-trend] {
     margin-inline-end: 0;
   }
   header h1 {
-    flex: 1 1 55%;
+    flex: 1 1 44%;
     min-width: 0;
     margin-inline-end: 0;
   }
