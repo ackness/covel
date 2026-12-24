@@ -63,7 +63,7 @@ async function round(ctx: C, action: "attack" | "defend" | "flee"): Promise<null
   await ctx.state.set("fight", outcome ? null : fight);
   if (outcome)
     await ctx.use.kernel.handoff({
-      data: { reason: "combat", enemy: fight.enemy, outcome, playerHp: fight.hp, playerMaxHp: fight.maxHp },
+      data: { reason: "combat", enemy: fight.enemy, outcome, playerHp: Math.max(1, fight.hp), playerMaxHp: fight.maxHp },
     });
   return null;
 }
@@ -74,8 +74,7 @@ export const combatPlugin = definePlugin({ id: ID, uses, state })
     async start({ enemy, hp, attack }, ctx) {
       if (await ctx.state.get("fight")) throw fail("conflict", "A fight is already going on");
       await ctx.state.set("fight", { enemy, enemyHp: hp, enemyMaxHp: hp, enemyAttack: attack, hp: PLAYER_HP, maxHp: PLAYER_HP });
-      await ctx.use.kernel.handoff({ to: ID, data: null });
-      return { started: true as const };
+      return ctx.use.kernel.handoff({ to: ID, data: null });
     },
     attack: (_, ctx) => round(ctx, "attack"),
     defend: (_, ctx) => round(ctx, "defend"),

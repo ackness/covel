@@ -2,7 +2,7 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { shortId, toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
-import { createProgram, currentViews, loadWorld, programOptions, undoTarget, worldsFolder } from "./program.ts";
+import { createProgram, currentViews, loadWorld, programOptions, saidIn, undoTarget, worldsFolder } from "./program.ts";
 import { readTexts } from "./texts.ts";
 
 const { values: args } = parseArgs({
@@ -77,11 +77,14 @@ async function start(): Promise<Game> {
 
 const game = await start();
 if (!hasModel) out(`${t("no_model")}\n`);
-for (const step of game.steps()) {
-  const input = step.call.input as { text?: string } | null;
-  if (input?.text) out(`\n> ${input.text}\n`);
-  for (const shown of step.shows) print(game, shown);
+function printStory(): void {
+  for (const step of game.steps()) {
+    const said = saidIn(step);
+    if (said) out(`\n> ${said}\n`);
+    for (const shown of step.shows) print(game, shown);
+  }
 }
+printStory();
 game.subscribe((event) => {
   if (event.type === "preview") {
     if (!previewed) out("\n");
@@ -90,7 +93,7 @@ game.subscribe((event) => {
     return;
   }
   if (event.type === "failed") return report({ ok: false, error: event.error });
-  if (event.type === "reloaded") return;
+  if (event.type === "reloaded") return printStory(); // Somebody else played on, or went back.
   if (previewed) out("\n");
   for (const shown of event.shows) {
     const { block } = shown;
@@ -103,11 +106,11 @@ game.subscribe((event) => {
 report(await game.resume());
 await printViews(game);
 
-/** The player's last call if it failed, for /retry. */
-let failed: { name: string; input: Json } | undefined;
-async function call(name: string, input: Json): Promise<void> {
-  const result = await game.call(name, input);
-  failed = result.ok ? undefined : { name, input };
+/** The player's last call if it failed, for /retry. The same request never runs twice, should only the answer have been lost. */
+let failed: { name: string; input: Json; request: string } | undefined;
+async function call(name: string, input: Json, request: string = crypto.randomUUID()): Promise<void> {
+  const result = await game.call(name, input, request);
+  failed = result.ok ? undefined : { name, input, request };
   report(result);
 }
 
@@ -120,7 +123,7 @@ for await (const raw of createInterface({ input: process.stdin })) {
     failed = undefined;
     out(undone ? (undone.ok ? `\n${t("undone")}\n` : "") : `\n${t("nothing_to_undo")}\n`);
   } else if (line === "/retry") {
-    if (failed) await call(failed.name, failed.input);
+    if (failed) await call(failed.name, failed.input, failed.request);
     else report(await game.resume());
   } else if (line) {
     const option = /^\d+$/.test(line) ? options[Number(line) - 1] : undefined;

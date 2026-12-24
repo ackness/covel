@@ -3,7 +3,7 @@
   "item": "{name}{count, plural, =1 {} other { ×#}}",
   "gained": "Received: {name}{count, plural, =1 {} other { ×#}}",
   "lost": "No longer yours: {name}{count, plural, =1 {} other { ×#}}",
-  "carries": "Noted so far among what the player carries:",
+  "carries": "Noted so far among what the player carries: {list}",
   "list": "The player's belongings:",
   "nothing": "nothing"
 }

@@ -5,11 +5,13 @@ import { models } from "../plugins/models/index.ts";
 const chunk = (delta: object, finish: string | null = null) =>
   `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
 
+process.env.TEST_KEY = "sk-test";
+
 function setup(body: string, status = 200) {
   const requests: any[] = [];
   const plugin = models(
     {
-      providers: { one: { url: "http://one.test/v1" }, two: { url: "http://two.test/v1" } },
+      providers: { one: { url: "http://one.test/v1", key: "TEST_KEY" }, two: { url: "http://two.test/v1" } },
       text: { default: "one/maker/large", judge: "two/small" },
     },
     {
@@ -51,6 +53,13 @@ test("text streams, and tool names survive the round trip", async () => {
 test("a provider error is reported, not swallowed", async () => {
   const { ask } = setup(JSON.stringify({ error: { message: "bad key" } }), 401);
   await assert.rejects(ask([{ role: "user", text: "hi" }]), /one\/maker\/large failed/);
+});
+
+test("half an answer is none, and a key is never repeated", async () => {
+  const { ask } = setup(chunk({ content: "They reach for the" }, "length") + "data: [DONE]\n\n");
+  await assert.rejects(ask([{ role: "user", text: "hi" }]), /stopped in the middle/);
+  const { ask: refused } = setup(JSON.stringify({ error: { message: `wrong key sk-test` } }), 401);
+  await assert.rejects(refused([{ role: "user", text: "hi" }]), /wrong key \*\*\*/);
 });
 
 test("each purpose gets its own model", async () => {

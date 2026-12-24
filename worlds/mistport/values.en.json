@@ -35,7 +35,7 @@
       "Low tide"
     ],
     "start": 2,
-    "rule": "Advances by one stage in a loop when the player waits for the tide, rests, crosses districts, or spends long exploring; brief conversations stay put, and the deep ebb is tracked separately."
+    "rule": "Advances by one stage in a loop when the player waits for the tide, rests, crosses districts, or spends long exploring; brief conversations or searches on the spot stay put, and the deep ebb is tracked separately."
   },
   {
     "id": "deep-ebb",

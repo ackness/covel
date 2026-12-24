@@ -5,7 +5,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, shortId, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
-import { currentViews, describeWorld, loadWorld, undoTarget } from "../cli/program.ts";
+import { currentViews, describeWorld, loadWorld, saidIn, undoTarget } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import type { ScreenEvent, ShownStep, Start } from "./messages.ts";
 
@@ -128,7 +128,7 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: 
         const game = await kernel.create({ id: shortId(input.world, (id) => names.includes(id)), ...start });
         return sendJson(response, { id: game.id });
       }
-      const game = await kernel.open(id);
+      const game = await kernel.open(decode(id));
       if (action === "events") {
         await body(request, z.null());
         return follow(game, language, response);
@@ -160,7 +160,7 @@ function follow(game: Game, language: string, response: ServerResponse): void {
   const send = (event: ScreenEvent) => response.write(`data: ${JSON.stringify(event)}\n\n`);
   const show = (step: Step): ShownStep => ({
     request: step.call.request,
-    said: (step.call.input as { text?: string } | null)?.text,
+    said: saidIn(step),
     shows: step.shows.map((shown) => ({
       block: game.render(shown, language),
       story: shown.block.type === "text" && typeof shown.block.text === "string",
@@ -199,6 +199,14 @@ function follow(game: Game, language: string, response: ServerResponse): void {
     if (result && !result.ok) send({ type: "failed", error: result.error });
   });
   refresh();
+}
+
+function decode(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    throw fail("not_found", "Bad address");
+  }
 }
 
 async function body<T>(request: IncomingMessage, schema: z.ZodType<T>): Promise<T> {

@@ -48,7 +48,7 @@ export const itemsPlugin = definePlugin({ id: "official.items", state })
       const now = list.length === 0 ? "" : list.map(line).join("; ");
       if (now === (await ctx.state.get("told"))) return "";
       await ctx.state.set("told", now);
-      return `${ctx.t("carries")} ${now || ctx.t("nothing")}`;
+      return ctx.t("carries", { list: now || ctx.t("nothing") });
     },
     async check(_, ctx) {
       const list = await held(ctx);

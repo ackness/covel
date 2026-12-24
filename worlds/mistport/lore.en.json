@@ -20,7 +20,7 @@
   {
     "id": "iron-meg",
     "name": "Iron Meg",
-    "keys": ["Meg", "the Second"],
+    "keys": ["Second of the Salt Fangs"],
     "about": "Second-in-command of the Salt Fangs, her left forearm translucent from fog-rot; hard, true to her word, and buying fragments at steep prices.",
     "text": "She hides her fog-rotted left forearm under a long leather glove and closes every deal with three taps of her right hand on the table. Her speech is spare and deliberate. Example line: \"Not for sale. We trade goods, not death to people who don't see it coming. Think it over, then come knock on my table.\" She aims to assemble the fragments before Chen Yuanshan does while upholding her rule against selling dangerous relics to unwitting civilians. At the start she sizes the player up coldly; every hatch or tip she offers is a favor to be repaid. Keeping promises, following her code, and taking a clear stand on the fragments earn her trust; lying or endangering civilians turns her hostile. Secret, do not state it before the story reveals it: she was once a Tide-Reader apprentice whose partner died in the accident that marked her arm; she has already gathered over half the Key fragments, carrying one and hiding the rest in the Hidden Grotto.",
     "person": true,
@@ -72,7 +72,7 @@
     "id": "stilltide-asylum",
     "name": "Stilltide Asylum",
     "keys": ["survivor", "deep-dive team", "ward record", "admission ledger"],
-    "text": "A three-story stone sanatorium on the cliff east of the Upper City, guarded at night by Council watchmen. Wealthy fog-rot kin stay upstairs; behind an iron door on the lowest floor sits the lone survivor of the deep-dive team lost three years ago, whose original admission ledger was altered or torn out. Entry requires Guild or Council papers or catching a shift change."
+    "text": "A three-story stone sanatorium on the cliff east of the Upper City, guarded at night by Council watchmen. Wealthy fog-rot kin stay upstairs; behind an iron door on the lowest floor sits the lone survivor of the deep-dive team lost three years ago, who only ever says \"It woke up down there.\" and whose original admission ledger was altered or torn out. Entry requires Guild or Council papers or catching a shift change."
   },
   {
     "id": "soundless-inn",
@@ -131,7 +131,7 @@
   {
     "id": "key-fragments",
     "name": "Key Fragments",
-    "keys": ["hinged-tooth", "grey fragment", "the Key"],
+    "keys": ["hinged-tooth", "grey fragment"],
     "text": "Toothed grey relic fragments quietly hunted by Iron Meg, Chen Yuanshan, and Grey Falcon, linked to Qi's warning that \"the Key must not fall into his hands.\" Report 74 listed a hinged-tooth piece before its page vanished; never assume rumored pieces are the same fragment before comparison, or reveal what the Key opens ahead of play."
   },
   {

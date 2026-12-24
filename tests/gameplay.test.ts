@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createKernel, definePlugin, type Json } from "#kernel";
+import { createKernel, definePlugin, type Game, type Json } from "#kernel";
 import { model } from "#contracts/model";
 import { currentViews, gamePlugins, officialTexts } from "../cli/program.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
@@ -8,7 +8,7 @@ import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 type Call = { name: string; input: Json };
 
 /** A game whose narrator says what the test tells it to, and whose bookkeeper finds what the test wants. */
-async function setup(settings: Record<string, Record<string, Json>>, opening = "It begins.") {
+async function setup(settings: Record<string, Record<string, Json>>, opening = "It begins.", random = () => 0.5) {
   const asked: { purpose: string; last: string }[] = [];
   let next: { story: string; calls: Call[] } = { story: opening, calls: [] };
   const scripted = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
@@ -20,7 +20,7 @@ async function setup(settings: Record<string, Record<string, Json>>, opening = "
       return { model: "test", text: judge ? "none" : next.story, toolCalls: judge ? next.calls.splice(0) : [], usage: { input: 0, cached: 0, output: 0 } };
     },
   });
-  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), scripted, ...gamePlugins], texts: officialTexts, random: () => 0.5 });
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), scripted, ...gamePlugins], texts: officialTexts, random });
   const plugins = ["narrator", "bookkeeper", "sheet", "plot", "items", "journal", "lore", "guide", "checks", "combat"].map((name) => `official.${name}`);
   const all = { "official.sheet": { values: [] }, "official.plot": { points: [] }, "official.lore": { entries: [] }, ...settings };
   const game = await kernel.create({ id: "g", plugins, main: plugins[0]!, settings: all });
@@ -48,6 +48,9 @@ const values: Json = [
   { id: "trust", name: "Trust of Ann", start: 5, min: 0, max: 10, hidden: true, rule: "Kindness." },
   { id: "tide", name: "Tide", stages: ["low", "rising", "flood"], start: 0, forward: true, rule: "Time." },
 ];
+
+/** What the narrator was told so far; right after the setup, the opening. */
+const opening = (game: Game) => JSON.stringify(game.steps().flatMap((step) => step.changes).filter(({ plugin, value }) => plugin === "official.narrator" && JSON.stringify(value).includes('"user"')));
 
 test("a world's numbers and stages keep to their limits, and both models know them", async () => {
   const { turn, panel, messages } = await setup({ "official.sheet": { values } });
@@ -121,7 +124,7 @@ test("points wait for values, and what needs no judgement happens by itself", as
     { id: "secret", if: { trust: { min: 7 } }, when: "Ann is alone." },
   ];
   const { game, turn, panel, messages } = await setup({ "official.sheet": { values }, "official.plot": { points } });
-  assert.match(JSON.stringify(game.steps()), /Ann keeps away\./, "what is due from the start is in the opening");
+  assert.match(opening(game), /Ann keeps away\./, "what is due from the start is in the opening");
   const trust = { name: "sheet@1/change", input: { id: "trust", by: 2 } };
   const first = await turn("Hi", "Hi.", trust);
   assert.doesNotMatch(first.judge, /- (secret|flood|friend|early):/, "only words are left to the model");
@@ -169,7 +172,7 @@ test("suggestions know only what the player sees, and wait while there is a figh
 test("belongings pile up, run out and are told when they change", async () => {
   const start: Json = [{ name: "Coin", count: 5 }];
   const { game, turn, panel, messages } = await setup({ "official.items": { start } });
-  assert.match(JSON.stringify(game.steps()), /carries: Coin x5/, "the opening knows them");
+  assert.match(opening(game), /carries: Coin x5/, "the opening knows them");
   const gain = (name: string, count?: number) => ({ name: "items@1/gain", input: { name, about: "Dry", ...(count && { count }) } });
   const lose = (id: string, count?: number) => ({ name: "items@1/lose", input: { id, ...(count && { count }) } });
   assert.equal((await turn("I pay", "Here is rope.", lose("item-1", 3), gain("item-1"), gain("Rope"), gain(" rope ", 2), lose("sword"))).narrator, "[player] I pay");
@@ -186,10 +189,12 @@ test("belongings pile up, run out and are told when they change", async () => {
 });
 
 test("dice decide once what the player tries, and the narrator tells how it went", async () => {
-  const { game, turn } = await setup({});
-  assert.match(JSON.stringify(game.steps()), /Dice: when/, "the rules are told at the start");
+  const dice: number[] = [];
+  const { game, turn, focus } = await setup({}, undefined, () => (dice.shift() ?? 11) / 20 - 0.01);
+  assert.match(opening(game), /Dice: when/, "the rules are told at the start");
   const attempt = (input: Json) => ({ name: "check@1/attempt", input });
-  const roll = async (input: Json) => {
+  const roll = async (input: Json, ...next: number[]) => {
+    dice.push(...next);
     const before = game.steps().length;
     await turn("I try", "You reach for it.", attempt(input), attempt(input));
     const [told, after, ...more] = game.steps().slice(before);
@@ -198,14 +203,16 @@ test("dice decide once what the player tries, and the narrator tells how it went
     assert.ok(card.type === "card");
     return { title: card.title, rows: card.rows.map(({ name, value }) => `${name} ${value}`), told: after!.call.input };
   };
-  // Every die shows 11.
   assert.deepEqual(await roll({ what: "climb", difficulty: "normal" }), {
     title: "Check: climb",
     rows: ["Normal needs 11", "Rolled 11 Success"],
     told: { data: { reason: "check", tried: "climb", outcome: "success" } },
   });
-  assert.deepEqual((await roll({ what: "climb", difficulty: "hard", helps: "Rope" })).rows, ["Hard needs 15", "Helps: Rope the higher die counts", "Rolled 11 / 11 Failure"]);
+  assert.deepEqual((await roll({ what: "climb", difficulty: "hard", helps: "Rope" }, 2, 12)).rows, ["Hard needs 15", "Helps: Rope the higher die counts", "Rolled 2 / 12 Success at a cost"]);
+  assert.deepEqual((await roll({ what: "climb", difficulty: "normal", helps: " ", hinders: "Wound" }, 20, 7)).rows, ["Normal needs 11", "Hinders: Wound the lower die counts", "Rolled 20 / 7 Failure"]);
   assert.deepEqual((await roll({ what: "climb", difficulty: "easy", helps: "Rope", hinders: "Wound" })).rows, ["Easy needs 7", "Helps: Rope ", "Hinders: Wound ", "Rolled 11 Success"]);
+  await turn("I climb and hit it", "A wolf!", attempt({ what: "climb", difficulty: "easy" }), { name: "combat@1/start", input: { enemy: "Wolf", hp: 8, attack: 3 } });
+  assert.doesNotMatch(JSON.stringify(await focus()), /Wolf/, "what waits to be told is not lost to a fight");
 });
 
 test("notes are kept once", async () => {

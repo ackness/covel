@@ -7,7 +7,7 @@ export const facts = defineContract("facts@1", {
     tell: {
       description: "What the narrator needs for the next passage. It stays in the conversation, so say only what is new.",
       input: z.object({
-        /** What the player said or the game reported. */
+        /** Begins with "[player]" when the player said or did something, with "[event]" when the game reported it. */
         news: z.string(),
         /** The passage before that. */
         before: z.string(),

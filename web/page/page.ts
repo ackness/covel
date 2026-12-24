@@ -76,9 +76,11 @@ async function open(draft = ""): Promise<void> {
   leave();
   leave = () => {};
   document.documentElement.lang = language;
+  const locale = new Intl.Locale(language) as Intl.Locale & { getTextInfo?: () => { direction: string } };
+  document.documentElement.dir = locale.getTextInfo?.().direction ?? "ltr";
   const game = location.hash.slice(2);
   if (game) await openGame(game, draft, turn);
-  else await openHome(info.worlds[0], turn);
+  else await openHome(info.worlds.find((world) => world.id === lookingAt) ?? info.worlds[0], turn);
 }
 
 function frame(world: Start["worlds"][number] | undefined, actions: Child[], ...content: Node[]): void {
@@ -121,7 +123,10 @@ function frame(world: Start["worlds"][number] | undefined, actions: Child[], ...
   );
 }
 
+/** The world on the first page; another language does not change it. */
+let lookingAt: string | undefined;
 async function openHome(world: Start["worlds"][number] | undefined, turn = ++opening): Promise<void> {
+  lookingAt = world?.id;
   await applyTheme(world);
   if (turn !== opening) return;
   if (!world) return frame(undefined, []);
@@ -162,7 +167,7 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
           { className: "games", ariaLabel: t("continue") },
           el("h2", { textContent: t("continue") }),
           ...games.map((game) =>
-            el("a", { href: `#/${game.id}` }, el("time", { dateTime: game.time, textContent: when.format(new Date(game.time)) }), el("small", { textContent: game.id.replace(`${world.id}-`, "") })),
+            el("a", { href: `#/${encodeURIComponent(game.id)}` }, el("time", { dateTime: game.time, textContent: when.format(new Date(game.time)) }), el("small", { textContent: game.id.replace(`${world.id}-`, "") })),
           ),
         ),
       info.worlds.length > 1 &&
@@ -182,12 +187,14 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
   );
 }
 
-async function openGame(id: string, draft: string, turn: number): Promise<void> {
-  const world = info.worlds.find((world) => world.id === info.games.find((game) => game.id === id)?.world);
+/** `encoded` is the id as it stands in an address: the browser encodes it there. */
+async function openGame(encoded: string, draft: string, turn: number): Promise<void> {
+  const game = info.games.find((game) => encodeURIComponent(game.id) === encoded);
+  const world = info.worlds.find((world) => world.id === game?.world);
   await applyTheme(world);
   if (turn !== opening) return;
-  const path = `/games/${encodeURIComponent(id)}`;
-  const live = el("div", { className: "live" });
+  const path = `/games/${encoded}`;
+  const live = el("div", { className: "live", ariaLive: "off" }); // Read out once it is complete, not with every word.
   const story = el("div", { className: "story", ariaLive: "polite" }, live);
   const notice = el("div", { className: "notice", role: "alert" });
   const focus = el("div", { className: "focus" });
@@ -287,7 +294,8 @@ async function openGame(id: string, draft: string, turn: number): Promise<void> 
     if (block.type !== "card" || block.text === undefined || block.rows.length === 0) return draw(block, false, plugin);
     const open = () => {
       const close = el("button", { textContent: t("close"), onclick: () => details.close() });
-      details.replaceChildren(draw(block, false, plugin), close);
+      details.ariaLabel = block.title;
+      details.replaceChildren(el("div", {}, draw(block, false, plugin), close)); // So a click on the dialog itself is one beside it.
       details.showModal();
     };
     const button = el("button", { className: "card more", textContent: block.title, ariaHasPopup: "dialog", onclick: open });
@@ -345,11 +353,11 @@ async function openGame(id: string, draft: string, turn: number): Promise<void> 
         working = true;
         live.replaceChildren();
         story.replaceChildren(...event.steps.flatMap(drawStep), live);
-        story.scrollTop = story.scrollHeight;
         break;
       case "step":
         notice.replaceChildren();
         preview = "";
+        working = true; // Until the views come: the game may go on by itself.
         live.replaceChildren();
         live.before(...drawStep(event.step));
         break;
@@ -372,7 +380,9 @@ async function openGame(id: string, draft: string, turn: number): Promise<void> 
         // Who has to choose cannot type; who only gets suggestions can.
         composer.hidden = event.focus.some(({ block }) => block.type !== "choices" || block.options.some((option) => option.call !== "main@1/respond"));
         focus.classList.toggle("ideas", !composer.hidden);
-        if (!composer.hidden && matchMedia("(hover: hover)").matches) input.focus();
+        if (composer.hidden) {
+          if (document.activeElement === document.body) focus.querySelector("button")?.focus(); // The one just used is gone.
+        } else if (matchMedia("(hover: hover)").matches) input.focus();
     }
     update();
   }
@@ -382,9 +392,14 @@ async function openGame(id: string, draft: string, turn: number): Promise<void> 
   /** Like an EventSource, which can only GET, see the server. */
   async function listen(): Promise<void> {
     const response = await fetch(address(`${path}/events`), { ...json, body: "null", signal: left.signal });
-    if (response.status === 404) return void notice.replaceChildren(t("not_found"));
+    if (!response.ok) {
+      const { error } = (await response.json()) as Extract<Result, { ok: false }>; // Fails for the page of a broken proxy, which is worth another try.
+      working = false;
+      report(error, () => void open(input.value));
+      return update();
+    }
     let buffer = "";
-    for (const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader(); response.ok; ) {
+    for (const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader(); ; ) {
       const { value, done } = await reader.read();
       if (done) break;
       const events = (buffer + value).split("\n\n");
@@ -401,7 +416,7 @@ async function openGame(id: string, draft: string, turn: number): Promise<void> 
     });
   connect();
 
-  frame(world, [el("h1", { textContent: world?.title ?? id }), undo], main);
+  frame(world, [el("h1", { textContent: world?.title ?? game?.id ?? "" }), undo], main);
   update();
 }
 
