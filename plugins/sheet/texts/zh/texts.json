@@ -1,4 +1,9 @@
 {
+  "settings.values.name": "名称", "settings.values.rule": "变化规则",
+  "settings.values.start": "初始值", "settings.values.stages": "阶段",
+  "settings.values.min": "下限", "settings.values.max": "上限",
+  "settings.values.hidden": "对玩家隐藏", "settings.values.forward": "只能前进",
+  "settings.values.health": "战斗生命值",
   "title": "状态",
   "changed": "{name} {by, number, ::sign-always}",
   "moved": "{name}：{to}",

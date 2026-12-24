@@ -13,7 +13,7 @@ import { loadPlugins } from "../cli/plugins.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
-import { groupPanel, initialWorld, parseInline, parseProse } from "../web/page/format.ts";
+import { groupPanel, initialWorld, parseInline, parseProse, proposalCards } from "../web/page/format.ts";
 import { createWeb } from "../web/server.ts";
 
 async function setup(t: TestContext, password?: string, folder?: string) {
@@ -177,7 +177,7 @@ test("the web offers packs, applies matching extensions and reads the saved orig
   const world = { title, main: "official.narrator", plugins: ["official.narrator"], cover: "sea.png", theme: "port", style: "style.css" };
   for (const [id, data] of Object.entries({
     port: world, mistport: world, broken: { title },
-    journal: { title, extends: "port", plugins: ["official.journal"] },
+    journal: { title, extends: "port", plugins: ["official.journal", "official.lore"], settings: { "official.lore": { entries: [{ id: "fox", name: "Fox", text: "Secret." }] } } },
     fog: { title, extends: "port", plugins: ["ann.fog"] },
   })) {
     await mkdir(join(root, id));
@@ -196,7 +196,7 @@ test("the web offers packs, applies matching extensions and reads the saved orig
   await writeFile(join(root, "port/theme.json"), JSON.stringify({ title }));
   for (const name of ["theme.css", "style.css", "sea.png"]) await writeFile(join(root, "port", name), name);
   await symlink(join(root, "fog/index.ts"), join(root, "port/leak.css"));
-  const { base, post, kernel, packs } = await setup(t, undefined, root);
+  const { base, post, kernel, packs, watch } = await setup(t, undefined, root);
   assert.match(packs.errors.get(join(root, "broken"))!, /main/);
   assert.match(packs.errors.get(join(root, "mistport"))!, /Duplicate world/);
   assert.match(packs.errors.get(join(root, "stage"))!, /Duplicate theme/);
@@ -220,9 +220,38 @@ test("the web offers packs, applies matching extensions and reads the saved orig
   assert.deepEqual((await kernel.list())[0]?.origin, { world: "port", extensions: ["journal"] });
   await kernel.create({ id: "port-manual", main: world.main, plugins: world.plugins });
   await kernel.create({ id: "unrelated", main: world.main, plugins: world.plugins, origin: { world: "port", extensions: [] } });
+  const events = await watch("unrelated", "en");
+  const before = (await events()).at(-1)!;
+  assert.ok(before.type === "views" && !before.extensions.length);
+  const change = (request: string, input: Json) => post("/games/unrelated/call", { name: "kernel@1/change", request, input, seen: before.seen });
+  assert.ok((await change("extend", { extension: "journal" })).ok);
+  assert.ok((await change("extend", { extension: "journal" })).ok);
+  assert.equal((await change("other", { extension: "journal" })).error.code, "expired");
+  assert.equal((await change("late", { off: ["official.journal"] })).error.code, "expired");
+  const after = await events();
+  assert.match(JSON.stringify(after), /Port.*Undo/);
+  assert.doesNotMatch(JSON.stringify(after), /Secret|Fox/);
+  const views = after.at(-1)!;
+  assert.ok(views.type === "views" && views.extensions.includes("journal") && views.on.includes("official.journal"));
+  await post("/games/unrelated/call", { name: "kernel@1/undo", request: "back", input: null });
+  const undone = (await events()).at(-1)!;
+  assert.ok(undone.type === "views" && !undone.extensions.length);
   const { games } = await read();
   assert.equal(games.find((game) => game.id === "port-manual")?.world, null);
   assert.equal(games.find((game) => game.id === "unrelated")?.world, "port");
+});
+
+test("proposal cards use only settings labels in the reader's language and keep ids out of sight", async (t) => {
+  const { base } = await setup(t);
+  const { plugins }: Start = await (await fetch(base + "/start?language=zh-CN")).json();
+  assert.ok(plugins.every((p) => Object.keys(p.labels).every((key) => key.startsWith("settings."))));
+  const entry = { id: "p-1", name: "Ann", keys: ["A", "B"], person: true, always: false };
+  const [lore, plot] = proposalCards({ "official.lore": { entries: [entry] }, "official.plot": { points: [{ if: { tide: ["high"] } }] } }, plugins, "zh-CN");
+  assert.deepEqual(lore?.rows, [{ name: "名称", value: "Ann" }, { name: "别名", value: "A和B" }, { name: "人物", value: "✓" }]);
+  assert.deepEqual(plot?.rows, [{ name: "条件 / tide", value: "high" }]);
+  assert.equal(entry.id, "p-1");
+  const ja: Start = await (await fetch(base + "/start?language=ja")).json();
+  assert.equal(ja.plugins.find((p) => p.id === "official.sheet")?.labels["settings.values.start"], "Starting value");
 });
 
 test("story formatting handles blocks, inline marks, streaming and never produces HTML", async (t) => {

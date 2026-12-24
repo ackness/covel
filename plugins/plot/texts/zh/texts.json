@@ -1,4 +1,9 @@
 {
+  "settings.points.quest": "任务", "settings.points.goal": "目标",
+  "settings.points.when": "触发时机", "settings.points.if": "条件",
+  "settings.points.min": "下限", "settings.points.max": "上限",
+  "settings.points.about": "任务简介", "settings.points.tell": "触发后的情节",
+  "settings.points.after": "前置条件", "settings.points.cancels": "不再发生的情节",
   "reached": "目标达成：{goal}",
   "lost": "目标落空：{goal}",
   "begun": "新任务：{quest}",

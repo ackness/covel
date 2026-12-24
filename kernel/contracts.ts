@@ -97,6 +97,7 @@ export const view = defineContract("view@1", {
   },
 });
 
+const lists = z.record(z.string(), z.record(z.string(), z.array(json)));
 export const kernel = defineContract("kernel@1", {
   methods: {
     goto: {
@@ -119,11 +120,20 @@ export const kernel = defineContract("kernel@1", {
         on: z.array(z.string()).default([]),
         off: z.array(z.string()).default([]),
         /** By plugin and by the name of the list. */
-        add: z.record(z.string(), z.record(z.string(), z.array(json))).default({}),
+        add: lists.default({}),
       }),
       output: z.null(),
       effect: "write",
       callers: ["player"],
+    },
+    additions: {
+      description: "Lists that can grow. Optionally check proposed entries against the full settings without saving.",
+      input: lists.nullable(),
+      output: z.array(z.object({
+        plugin: z.string(), list: z.string(), description: z.string(), schema: json,
+        known: z.array(z.object({ id: z.string().optional(), name: z.string().optional() })),
+      })),
+      effect: "read",
     },
     handoff: {
       description: "Let another plugin answer the player; without `to`, give it back.",
@@ -156,7 +166,7 @@ export const stepSchema = z.object({
     name: z.string(),
     input: json,
     from: z.object({ type: z.enum(["player", "kernel"]), id: z.string() }),
-    /** Chosen by the client. The same id never runs twice. */
+    /** Chosen by the client. A stored request never runs twice. */
     request: z.string().optional(),
   }),
   result: json,

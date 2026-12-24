@@ -1,4 +1,26 @@
+import type { Json } from "#kernel";
+import type { Proposal } from "#contracts/propose";
 import type { Start, ViewBlock } from "../messages.ts";
+
+/** Draw the same entries both clients will send, including nested fields and lists. */
+export function proposalCards(add: Proposal["add"], plugins: Start["plugins"], language: string) {
+  const words = new Intl.ListFormat(language);
+  return Object.entries(add).flatMap(([id, lists]) => {
+    const plugin = plugins.find((p) => p.id === id);
+    return Object.entries(lists).flatMap(([list, entries]) => {
+      function rows(value: Json, name = ""): { name: string; value: string }[] {
+        if (value === false || (Array.isArray(value) && !value.length)) return [];
+        if (Array.isArray(value) && value.every((v) => typeof v === "string")) value = words.format(value);
+        if (!value || typeof value !== "object") return [{ name, value: value === true ? "\u2713" : String(value) }];
+        return Object.entries(value).flatMap(([key, item]) => {
+          const label = plugin?.labels[`settings.${list}.${key}`] ?? key;
+          return key === "id" ? [] : rows(item, name ? `${name} / ${label}` : label);
+        });
+      }
+      return entries.map((entry) => ({ type: "card" as const, title: plugin?.title ?? id, rows: rows(entry) }));
+    });
+  });
+}
 
 export type Inline = string | { type: "br" } | { type: "strong" | "em"; text: string };
 export type ProseBlock = { type: "p"; children: Inline[] } | { type: "quote"; paragraphs: Inline[][] } | { type: "hr" };

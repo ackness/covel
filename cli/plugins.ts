@@ -83,7 +83,7 @@ export async function loadPlugins(packs: Packs = findPacks(), games?: string) {
       if (plugin?.id !== id || plugin.scope !== "game") throw new Error(`Expected default export of game plugin ${id}`);
       createKernel({ plugins: [plugin] }); // Isolate installation errors before assembling the program.
       const path = join(folder, "texts");
-      if (existsSync(path)) texts[id] = readTexts(path);
+      if (existsSync(path)) texts[id] = entry.texts = readTexts(path);
       plugins.push(plugin);
     } catch (error) {
       entry.problem = problem(error);

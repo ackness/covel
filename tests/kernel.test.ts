@@ -743,3 +743,16 @@ test("settings are checked at creation, stored as given, and arrive parsed with 
   await bare.call("main@1/respond", { text: "hi" });
   assert.deepEqual(seen, [{}]);
 });
+
+test("a write with only a result leaves no step, request or undo behind", async () => {
+  let tries = 0;
+  const ask = definePlugin({ id: "test.ask" }).provide(door, { go: async () => ++tries });
+  const { game } = await newGame([echo, ask]);
+  const seen = game.steps().at(-1)!.seq;
+  const events: string[] = [];
+  game.subscribe((event) => events.push(event.type));
+  for (const value of [1, 2]) assert.deepEqual(await game.call("door@1/go", null, "ask", seen), { ok: true, value });
+  assert.deepEqual(events, []);
+  assert.equal(game.canUndo(), false);
+  assert.ok((await game.call("main@1/respond", { text: "go" }, "go", seen)).ok);
+});

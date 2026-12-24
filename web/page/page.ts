@@ -1,6 +1,7 @@
 import type { Failure, Json, ReadableBlock, Result } from "#kernel";
-import type { ScreenEvent, ShownStep, Start, ViewBlock } from "../messages.ts";
-import { groupPanel, initialWorld, parseProse, type Inline } from "./format.ts";
+import type { Proposal } from "#contracts/propose";
+import type { Choice, ScreenEvent, ShownStep, Start, ViewBlock } from "../messages.ts";
+import { groupPanel, initialWorld, parseProse, proposalCards, type Inline } from "./format.ts";
 
 type Child = Node | string | false | undefined;
 
@@ -124,6 +125,11 @@ function frame(world: Start["worlds"][number] | undefined, actions: Child[], ...
   );
 }
 
+function optionRow(item: Choice, control: HTMLElement) {
+  return el(control instanceof HTMLInputElement ? "label" : "div", { className: "option" },
+    el("span", {}, item.title, el("small", { textContent: item.summary }), item.problem && el("small", { className: "problem", textContent: item.problem })), control);
+}
+
 /** The world on the first page; another language does not change it. */
 let lookingAt: string | undefined;
 async function openHome(world: Start["worlds"][number] | undefined, turn = ++opening): Promise<void> {
@@ -135,12 +141,14 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
   const games = info.games.filter((game) => game.world === world.id || game.world === null);
   const latest = games[0];
   const resume = latest && el("a", { className: "action primary", href: `#/${encodeURIComponent(latest.id)}`, textContent: t("continue_latest") });
+  const extensions = world.extensions.map((item) => el("input", { type: "checkbox", value: item.id, disabled: !!item.problem }));
   const enter = el("button", {
+    disabled: !!world.problem,
     className: latest ? "action" : "action primary",
     textContent: latest ? t("new_game") : t("enter"),
     onclick: async () => {
       enter.disabled = true;
-      const made = await post<{ id: string }>("/games", { world: world.id, language });
+      const made = await post<{ id: string }>("/games", { world: world.id, language, extensions: extensions.filter((e) => e.checked).map((e) => e.value) });
       if ("id" in made) location.hash = `/${made.id}`;
       else {
         enter.disabled = false;
@@ -148,7 +156,7 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
       }
     },
   });
-  const problem = el("p", { className: "problem", role: "alert" });
+  const problem = el("p", { className: "problem", role: "alert", textContent: world.problem ?? "" });
   const when = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
   frame(
     world,
@@ -162,6 +170,7 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
         el("h1", { textContent: world.title }),
         el("p", { textContent: world.summary }),
         !info.hasModel && el("p", { className: "problem", textContent: t("no_model") }),
+        ...world.extensions.map((item, i) => optionRow(item, extensions[i]!)),
         el("div", { className: "hero-actions" }, resume, enter),
         problem,
       ),
@@ -254,7 +263,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     input,
     send,
   );
-  const details = el("dialog", { onclick: (event) => event.target === details && details.close() });
+  const details = el("dialog", { onclick: (event) => { if (event.target === details) details.close(); } });
   const drawerBody = el("div", { className: "drawer-body" });
   const drawer: HTMLDialogElement = el(
     "dialog",
@@ -288,6 +297,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
   let undoable = false;
   let editing: { seq: number; parent: number } | undefined;
   let afterViews: (() => void) | undefined;
+  const adjust = el("button", { textContent: t("adjust_short"), ariaLabel: t("adjust"), ariaHasPopup: "dialog" });
   const undo = el("button", { textContent: t("undo"), onclick: () => void call("kernel@1/undo", null) });
   const needsChoice = () => !focus.classList.contains("ideas") && focus.childElementCount > 0;
 
@@ -316,6 +326,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button, .said-edit")) button.disabled = busy();
     send.hidden = busy();
     stop.hidden = !busy();
+    adjust.disabled = busy() || !adjust.onclick;
     undo.disabled = busy() || !undoable;
     if (!busy()) live.replaceChildren();
     else if (!live.querySelector(".waiting, .prose")) live.append(el("p", { className: "waiting", textContent: t("waiting") }));
@@ -337,7 +348,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
 
   /** The last call. Until it is known to have arrived, perhaps only its answer got lost, so trying again must use the same request id. */
   let last: { what: string; request: string; text?: string; arrived: boolean } | undefined;
-  async function call(name: string, value: Json, retry?: () => void): Promise<boolean> {
+  async function call(name: string, value: Json, retry?: () => void, at = seen) {
     if (busy()) return false;
     const what = JSON.stringify([name, value]);
     const text = name === "main@1/respond" ? (value as { text: string }).text : undefined;
@@ -353,15 +364,16 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     notice.replaceChildren();
     sending = true;
     update();
-    const result = await post<Result>(`${path}/call`, { name, input: value, request: mine.request, seen });
+    const result = await post<Result>(`${path}/call`, { name, input: value, request: mine.request, seen: at });
     sending = false;
     if (result.ok) mine.arrived = true;
     else if (!mine.arrived) {
-      report(result.error, retry ?? (() => void call(name, value)));
+      report(result.error, retry ?? (() => void call(name, value, undefined, at)));
+      if (name === "kernel@1/change" && result.error.code === "unavailable") notice.append(result.error.message);
       if (text) input.value ||= text;
     }
     update();
-    return result.ok;
+    return result.ok && result;
   }
 
   /** Rewinds to before an earlier utterance, waits for the new head `seen`, then sends the replacement. */
@@ -447,6 +459,48 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     if (plugin) node.dataset.plugin = plugin;
     return node;
   };
+  function adjustGame({ on, main, extensions, seen, canPropose }: Extract<ScreenEvent, { type: "views" }>) {
+    const change = (input: Json) => {
+      details.close();
+      void call("kernel@1/change", input, undefined, seen);
+    };
+    const close = el("button", { textContent: t("close"), onclick: () => details.close() });
+    const head = el("div", { className: "drawer-head" }, el("h2", { textContent: t("adjust") }), close);
+    const wish = el("textarea", { placeholder: t("wish"), ariaLabel: t("wish"), required: true });
+    const form = el("form", {}, wish, el("button", { className: "primary", textContent: t("review") }));
+    const result = el("div", { ariaLive: "polite" });
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (!wish.value.trim()) return;
+      const wait = el("button", { textContent: t("stop"), onclick: stop.onclick });
+      body.replaceChildren(head, wait);
+      const answer = await call("propose@1/propose", { text: wish.value }, () => adjust.click(), seen);
+      if (!body.isConnected || !details.open) return;
+      if (!answer) return details.close();
+      const { add, note } = answer.value as Proposal;
+      const cards = proposalCards(add, info.plugins, language);
+      if (!cards.length) {
+        result.textContent = note ?? t("invalid_input");
+        body.replaceChildren(head, form, result, choices);
+      } else body.replaceChildren(head, ...cards.map((card) => draw(card)),
+        el("div", { className: "choices" }, el("button", { textContent: t("cancel"), onclick: () => details.close() }),
+          el("button", { className: "primary", textContent: t("confirm"), onclick: () => change({ add }) })));
+    };
+    const available = world?.extensions.filter((e) => !extensions.includes(e.id)) ?? [];
+    const choices = el("div", {},
+      available.length > 0 && el("h3", { textContent: t("extensions") }),
+      ...available.map((e) => optionRow(e, el("button", { textContent: t("add"), disabled: !!e.problem, onclick: () => change({ extension: e.id }) }))),
+      el("h3", { textContent: t("plugins") }),
+      ...info.plugins.filter((p) => p.id !== main).map((p) => {
+        const checked = on.includes(p.id);
+        return optionRow(p, el("input", { type: "checkbox", role: "switch", checked, onchange: () => change({ [checked ? "off" : "on"]: [p.id] }) }));
+      }));
+    const offer = info.hasModel ? canPropose && form : el("small", { textContent: t("no_model") });
+    const body = el("div", { className: "adjust" }, head, offer, result, choices);
+    details.ariaLabel = t("adjust");
+    details.replaceChildren(body);
+    details.showModal();
+  }
   function drawSaid(step: ShownStep): HTMLElement {
     const bubble = el("div", { className: "said" }, el("span", { className: "said-text", textContent: step.said }));
     bubble.dataset.seq = String(step.seq);
@@ -478,6 +532,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
         story.scrollTop = story.scrollHeight;
         break;
       case "step": {
+        if (details.querySelector(".adjust")) details.close();
         notice.replaceChildren();
         preview = "";
         working = true; // Until the views come: the game may go on by itself.
@@ -503,6 +558,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
         preview = "";
         working = false;
         seen = event.seen;
+        adjust.onclick = event.main ? () => adjustGame(event) : null;
         undoable = event.undo;
         const nextShares = new Map<string, number>();
         panel.replaceChildren(...groupPanel(event.panel).flatMap((group) => drawGroup(group, nextShares)));
@@ -572,7 +628,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     });
   connect();
 
-  frame(world, [el("h1", { textContent: world?.title ?? game?.id ?? "" }), panelButton, undo], main);
+  frame(world, [el("h1", { textContent: world?.title ?? game?.id ?? "" }), panelButton, adjust, undo], main);
   update();
 }
 

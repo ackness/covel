@@ -88,7 +88,7 @@ test("starting with additions follows the same rules as changing a game and comm
   await assert.rejects(kernel.create({ id: "g", ...start, with: [extra, extra] }), /already has fox/);
   await assert.rejects(kernel.create({ id: "g", ...start, with: [{ add: { "official.character": { questions: [] } } }] }), /cannot grow/);
   await assert.rejects(kernel.create({ id: "g", ...start, with: [{ add: { "official.lore": "all" } } as never] }), { code: "invalid_input" });
-  const words = { ...start, plugins: [...start.plugins, "official.lore"], settings: { ...start.settings, "official.lore": { entries: "abc" } } };
+  const words = { ...start, settings: { ...start.settings, "official.lore": { entries: "abc" } } };
   await assert.rejects(kernel.create({ id: "g", ...words, with: [{ add: extra.add }] }), /entries/);
   assert.deepEqual(await kernel.list(), []);
   const game = await kernel.create({ id: "g", ...start, with: [extra], origin: ["custom", true] });

@@ -5,8 +5,8 @@ import { stripTypeScriptTypes } from "node:module";
 import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, shortId, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
-import { describe, missing, packFile, required, type Packs } from "../cli/packs.ts";
-import { loadWorld, saidIn } from "../cli/program.ts";
+import { describe, describePlugins, missing, packFile, required, type Packs } from "../cli/packs.ts";
+import { loadExtension, loadWorld, saidIn } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import type { ScreenEvent, ShownStep, Start } from "./messages.ts";
 
@@ -36,7 +36,15 @@ const mime: Record<string, string> = {
 const statuses: Record<string, number> = { invalid_input: 400, not_allowed: 403, not_found: 404, conflict: 409 };
 const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf)$/;
 
-const originSchema = z.object({ world: z.string() });
+const originSchema = z.object({ world: z.string(), extensions: z.array(z.string()).default([]) });
+const extensionOf = ({ call }: Step) => call.name === "kernel@1/change" && (call.input as { extension?: string }).extension;
+const initial = (game: Game, key: string) => game.steps()[0]!.changes.find((c) => c.key === key)!.value as string;
+function installed(game: Game) {
+  const steps = game.steps();
+  const origin = originSchema.safeParse(steps[0]!.call.input).data;
+  const extensions = [...(origin?.extensions ?? []), ...steps.flatMap((step) => extensionOf(step) || [])];
+  return { world: origin?.world, extensions };
+}
 const newGame = z.object({ world: z.string(), language: z.string(), extensions: z.array(z.string()).default([]) });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
 
@@ -65,9 +73,10 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; packs: P
     }));
     const themes = [...packs.themes.values()].map(({ id, title }) => ({ id, title: pick(title, language) ?? id }));
     return {
-      texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key)!])),
+      texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key, { names: "{names}" })!])),
       languages: Object.keys(texts),
       themes,
+      plugins: describePlugins(packs, language),
       worlds,
       games: (await kernel.list()).map(({ game, time, origin }) => ({
         id: game, time, world: originSchema.safeParse(origin).data?.world ?? null,
@@ -116,10 +125,21 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; packs: P
       const game = await kernel.open(decode(id));
       if (action === "events") {
         await body(request, z.null());
-        return follow(game, language, response);
+        return follow(game, language, response, packs);
       }
       if (action === "call") {
         const { name, input, request: requestId, seen } = await body(request, playerCall);
+        if (name === "kernel@1/change" && input && typeof input === "object" && "extension" in input) {
+          const { extension } = input;
+          if (typeof extension !== "string") throw fail("invalid_input", "Expected an extension id");
+          const { world, extensions } = installed(game);
+          const pack = required(packs.worlds, extension);
+          if (!world || pack.extends !== world) throw fail("invalid_input", "Wrong world");
+          const head = game.steps().at(-1)!;
+          if (extensions.includes(extension) && (seen ?? head.seq) === head.seq && head.call.request !== requestId) throw fail("conflict", "Already installed");
+          const extra = await loadExtension(pack.folder, initial(game, "language"), world);
+          return sendJson(response, await game.call(name, { extension, ...extra }, requestId, seen ?? head.seq));
+        }
         return sendJson(response, await game.call(name, input as Json, requestId, seen));
       }
       if (action === "stop") {
@@ -145,15 +165,23 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; packs: P
  * Everything that happens in a game, until the reader leaves. A page that comes back gets the whole screen again.
  * It answers a POST because free Cloudflare tunnels hold back the answer to a GET until it is complete.
  */
-function follow(game: Game, language: string, response: ServerResponse): void {
+function follow(game: Game, language: string, response: ServerResponse, packs: Packs): void {
   if (response.destroyed) return; // The page left while the game was being opened.
   const send = (event: ScreenEvent) => response.write(`data: ${JSON.stringify(event)}\n\n`);
+  const change = (step: Step) => {
+    const { add = {}, on = [], off = [] } = step.call.input as { add?: object; on?: string[]; off?: string[] };
+    const extension = extensionOf(step);
+    const title = (id: string) => pick(packs.plugins.get(id)?.title ?? {}, language) ?? id;
+    if (extension) return translate(texts, language, "added", { names: pick(packs.worlds.get(extension)?.title ?? {}, language) ?? extension })!;
+    const describeChange = (key: string, ids: string[]) => ids.length && translate(texts, language, key, { names: new Intl.ListFormat(language).format(ids.map(title)) });
+    return [describeChange("added", Object.keys(add)), describeChange("enabled", on), describeChange("disabled", off)].filter(Boolean).join(" ");
+  };
   const show = (step: Step): ShownStep => ({
     seq: step.seq,
     parent: step.parent,
     request: step.call.request,
     said: saidIn(step),
-    shows: step.shows.map((shown) => ({
+    shows: step.call.name === "kernel@1/change" ? [{ block: { type: "text", text: change(step) }, story: false }] : step.shows.map((shown) => ({
       block: game.render(shown, language),
       story: shown.block.type === "text" && typeof shown.block.text === "string",
     })),
@@ -168,7 +196,11 @@ function follow(game: Game, language: string, response: ServerResponse): void {
     const views = await game.views().finally(() => (asked = false));
     const at = (place: string) =>
       views.filter((view) => view.place === place).map((view) => ({ plugin: view.plugin, block: game.render(view, language) }));
-    send({ type: "views", panel: at("panel"), focus: at("focus"), ideas: at("ideas"), undo: game.canUndo(), seen: game.steps().at(-1)!.seq });
+    const active = game.plugins().filter((p) => p.on);
+    const canPropose = active.some((p) => p.provides.includes("propose@1"));
+    const main = game.canChange() ? initial(game, "main") : null;
+    send({ type: "views", main, canPropose, on: active.map((p) => p.id), extensions: installed(game).extensions,
+      panel: at("panel"), focus: at("focus"), ideas: at("ideas"), undo: game.canUndo(), seen: game.steps().at(-1)!.seq });
   };
   const refresh = () => void sendViews().catch((error) => send({ type: "failed", error: toFailure(error) }));
 

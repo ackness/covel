@@ -1,4 +1,9 @@
 {
+  "settings.points.quest": "Quest", "settings.points.goal": "Goal",
+  "settings.points.when": "When", "settings.points.if": "Conditions",
+  "settings.points.min": "Minimum", "settings.points.max": "Maximum",
+  "settings.points.about": "Description", "settings.points.tell": "What happens next",
+  "settings.points.after": "Requires", "settings.points.cancels": "Rules out",
   "reached": "Goal reached: {goal}",
   "lost": "Goal missed: {goal}",
   "begun": "New quest: {quest}",
