@@ -55,7 +55,7 @@ Copy a folder in `worlds/`, give it a name of letters, digits, `-` and `_`, and 
 | `official.sheet` | `values`: numbers and stages, each with the rule for when it changes |
 | `official.plot` | `points`: goals of quests the player sees, and secrets the narrator learns when they are due |
 | `official.items` | `start`: what the player carries at the beginning, money included |
-| `official.bookkeeper`, `official.journal`, `official.guide`, `official.combat` | nothing; `guide` suggests what to do next and costs one more short request per passage |
+| `official.bookkeeper`, `official.journal`, `official.guide`, `official.checks`, `official.combat` | nothing; `guide` suggests what to do next and costs one more short request per passage; `checks` rolls dice when the player tries something that may fail, belongings and wounds count |
 
 A point of the plot happens when a model finds its `when` in the story, when its `if` fits the values, or when both do:
 

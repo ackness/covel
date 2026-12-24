@@ -16,6 +16,7 @@
     "official.plot",
     "official.items",
     "official.guide",
+    "official.checks",
     "official.combat"
   ],
   "settings": {

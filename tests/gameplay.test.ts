@@ -21,7 +21,7 @@ async function setup(settings: Record<string, Record<string, Json>>, opening = "
     },
   });
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), scripted, ...gamePlugins], texts: officialTexts, random: () => 0.5 });
-  const plugins = ["narrator", "bookkeeper", "sheet", "plot", "items", "journal", "lore", "guide", "combat"].map((name) => `official.${name}`);
+  const plugins = ["narrator", "bookkeeper", "sheet", "plot", "items", "journal", "lore", "guide", "checks", "combat"].map((name) => `official.${name}`);
   const all = { "official.sheet": { values: [] }, "official.plot": { points: [] }, "official.lore": { entries: [] }, ...settings };
   const game = await kernel.create({ id: "g", plugins, main: plugins[0]!, settings: all });
   await game.resume();
@@ -183,6 +183,29 @@ test("belongings pile up, run out and are told when they change", async () => {
   assert.deepEqual(await panel(), []);
   assert.match((await turn("And now?", "Quiet.")).narrator, /carries: nothing$/);
   assert.equal((await turn("Still?", "Quiet.")).narrator, "[player] Still?", "told once");
+});
+
+test("dice decide once what the player tries, and the narrator tells how it went", async () => {
+  const { game, turn } = await setup({});
+  assert.match(JSON.stringify(game.steps()), /Dice: when/, "the rules are told at the start");
+  const attempt = (input: Json) => ({ name: "check@1/attempt", input });
+  const roll = async (input: Json) => {
+    const before = game.steps().length;
+    await turn("I try", "You reach for it.", attempt(input), attempt(input));
+    const [told, after, ...more] = game.steps().slice(before);
+    assert.deepEqual([told!.shows.length, more], [2, []], "one roll for one try");
+    const card = game.render(told!.shows[1]!);
+    assert.ok(card.type === "card");
+    return { title: card.title, rows: card.rows.map(({ name, value }) => `${name} ${value}`), told: after!.call.input };
+  };
+  // Every die shows 11.
+  assert.deepEqual(await roll({ what: "climb", difficulty: "normal" }), {
+    title: "Check: climb",
+    rows: ["Normal needs 11", "Rolled 11 Success"],
+    told: { data: { reason: "check", tried: "climb", outcome: "success" } },
+  });
+  assert.deepEqual((await roll({ what: "climb", difficulty: "hard", helps: "Rope" })).rows, ["Hard needs 15", "Helps: Rope the higher die counts", "Rolled 11 / 11 Failure"]);
+  assert.deepEqual((await roll({ what: "climb", difficulty: "easy", helps: "Rope", hinders: "Wound" })).rows, ["Easy needs 7", "Helps: Rope ", "Hinders: Wound ", "Rolled 11 Success"]);
 });
 
 test("notes are kept once", async () => {
