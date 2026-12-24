@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and also for games that need no model.
-**Playable** in the command line and on a web page, with two worlds, characters of one's own, lasting values, belongings, quests, secrets, suggestions, dice and fights, in any language. What comes next is in `dev/design.md` section 9; ask the owner before each part.
+**Playable** in the command line and on a web page, with two worlds, characters of one's own, lasting values, belongings, quests, secrets, suggestions, dice and fights, in any language. What comes next is in `dev/design.md` section 10; the owner agreed to that order on 2026-12-24.
 
 ## Principles that matter most
 
@@ -35,7 +35,7 @@ node scripts/playtest.ts playtests/letter.json --language zh-CN --models <models
 - **A step**: call a method that changes something → queue, open a draft → run, possibly calling other contracts → commit once; whatever failed leaves nothing.
 - **The baton**: whoever provides `main@1` right now answers the player. The narrator only tells the story; the bookkeeper then calls the methods it led to, which may hand the baton to combat or report a roll of the dice. The kernel then takes the next step by itself.
 - **Saves**: the log is the only truth and state is computed from it. Undo, retry and branches all continue from an older step; nothing is deleted. The choice of plugins is state too.
-- **Plugins** never import each other, only call contracts; they write only their own state; each thing has one bookkeeper. Official plugins have no privileges and aim for under 500 lines; all code together stays under 6000 and shorter is better. Official means that most worlds use it; what only one world needs lives with that world.
+- **Plugins** never import each other, only call contracts; they write only their own state; each thing has one bookkeeper. Official plugins have no privileges and aim for under 500 lines; shorter is better; the check has a limit for all code, raised only for a finished step of the plan and named in the delivery. Official means that most worlds use it; what only one world needs lives with that world.
 - **Only JSON crosses a border and every call is async**, so the same plugin can run directly or in a sandbox.
 - **Display**: a plugin says what something is, the client decides how to draw it.
 - **Languages**: any language works; never write `if (chinese)`. Hand players a key and values, which become words when somebody reads them; use `ctx.t` for the model; pass only data between plugins. Texts, prompts included, live in `texts/<language>/`, never in code.
@@ -48,11 +48,11 @@ Four things must always hold: saves are not damaged, secrets do not leak, keys d
 
 | Task | Read |
 | --- | --- |
-| Where does a feature belong; how far are we; how is it accepted | `dev/design.md` sections 1, 2 and 9 |
+| Where does a feature belong; how far are we; how is it accepted | `dev/design.md` sections 1, 2 and 10 |
 | Kernel, saves, undo; writing a plugin, contract or translation | design section 3, `dev/spec.md` section 3; spec sections 1, 2 |
-| Models, prompts, cost | design sections 4, 5 |
-| Web page, bots, panels; sandbox | spec section 4; spec section 5 and design section 6 |
-| A new idea, or "did we try this before" | `dev/later.md`, design section 8 |
+| Models, prompts, cost; worlds, extensions, packs, changing a running game | design sections 4, 5; 6 |
+| Web page, bots, panels; sandbox | spec section 4; spec section 5 and design section 7 |
+| A new idea, or "did we try this before" | `dev/later.md`, design section 9 |
 
 The old system is in `ackness/covel`, the V2 experiment on its branch `feat/core-next`. They are references only: copy no large blocks and import nothing across repositories.
 
