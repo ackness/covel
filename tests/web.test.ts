@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
@@ -12,6 +13,7 @@ import { loadPlugins } from "../cli/plugins.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
+import { groupPanel, initialWorld, parseInline, parseProse } from "../web/page/format.ts";
 import { createWeb } from "../web/server.ts";
 
 async function setup(t: TestContext, password?: string, folder?: string) {
@@ -111,7 +113,19 @@ test("theme and world stylesheets are served safely and path tricks are refused"
     assert.equal(res.headers.get("content-security-policy"), "default-src 'self'");
     assert.ok((await res.text()).includes(fragment), path);
   }
+  for (const font of [
+    "/themes/nocturne/geist-latin-wght-normal.woff2",
+    "/themes/nocturne/fraunces-latin-opsz-normal.woff2",
+    "/themes/nocturne/fraunces-latin-opsz-italic.woff2",
+    "/themes/book/newsreader-latin-wght-normal.woff2",
+    "/themes/book/newsreader-latin-wght-italic.woff2",
+  ]) {
+    const res = await fetch(base + font);
+    assert.equal(res.status, 200, font);
+    assert.equal(res.headers.get("content-type"), "font/woff2");
+  }
   for (const bad of [
+    "/themes/nocturne/LICENSE-Geist.txt",
     "/themes/stage/theme.json",
     "/themes/stage/..%2F..%2Fpackage.json",
     "/themes/..%2Fworlds/mistport/style.css",
@@ -209,4 +223,111 @@ test("the web offers packs, applies matching extensions and reads the saved orig
   const { games } = await read();
   assert.equal(games.find((game) => game.id === "port-manual")?.world, null);
   assert.equal(games.find((game) => game.id === "unrelated")?.world, "port");
+});
+
+test("story formatting handles blocks, inline marks, streaming and never produces HTML", async (t) => {
+  const blocks = parseProse("First line\nsecond line with **bold** and *em*.\n\n> A quote with **strong**\n> second line\n---\nLiteral <img src=x onerror=1> and 2 * 3 * 4.");
+  assert.deepEqual(blocks, [
+    {
+      type: "p",
+      children: ["First line", { type: "br" }, "second line with ", { type: "strong", text: "bold" }, " and ", { type: "em", text: "em" }, "."],
+    },
+    { type: "quote", paragraphs: [["A quote with ", { type: "strong", text: "strong" }, { type: "br" }, "second line"]] },
+    { type: "hr" },
+    { type: "p", children: ["Literal <img src=x onerror=1> and 2 * 3 * 4."] },
+  ]);
+
+  // Unclosed marks stay literal once done, but render styled while streaming.
+  assert.deepEqual(parseInline("Wait **for it"), ["Wait **for it"]);
+  assert.deepEqual(parseInline("Wait **for it", true), ["Wait ", { type: "strong", text: "for it" }]);
+  assert.deepEqual(parseInline("Wait **for it*", true), ["Wait ", { type: "strong", text: "for it" }]);
+  assert.deepEqual(parseInline("Wait *soft", true), ["Wait ", { type: "em", text: "soft" }]);
+  assert.deepEqual(parseInline("Wait *", true), ["Wait "]);
+  assert.deepEqual(parseInline("Wait **", true), ["Wait "]);
+  assert.deepEqual(parseInline("Unclosed **with *em*"), ["Unclosed **with ", { type: "em", text: "em" }]);
+  assert.deepEqual(parseProse("Done *open\n\nNext *live", true), [
+    { type: "p", children: ["Done *open"] },
+    { type: "p", children: ["Next ", { type: "em", text: "live" }] },
+  ]);
+  assert.doesNotMatch(readFileSync("web/page/page.ts", "utf8"), /\b(innerHTML|outerHTML|insertAdjacentHTML)\b/);
+
+  const { base } = await setup(t);
+  const res = await fetch(`${base}/format.ts`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type") ?? "", /^text\/javascript\b/);
+});
+
+test("panel grouping pins live row cards on top and groups multi-card plugins", () => {
+  const groups = groupPanel([
+    { plugin: "custom.bio", block: { type: "card", title: "You", text: "A runner", rows: [{ name: "Origin", value: "Dock" }] } },
+    { plugin: "custom.people", block: { type: "card", title: "Su Yao", text: "Friend", rows: [] } },
+    { plugin: "custom.people", block: { type: "card", title: "Old Qi", text: "Missing", rows: [] } },
+    { plugin: "custom.bag", block: { type: "card", title: "Pack", rows: [{ name: "Lantern", value: "Brass" }] } },
+    { plugin: "custom.stats", block: { type: "card", title: "State", rows: [{ name: "HP", value: "8/10", share: 0.8 }] } },
+    { plugin: "custom.quests", block: { type: "card", title: "Main", text: "Find Qi", rows: [{ name: "Step", value: "open" }] } },
+  ]);
+  assert.deepEqual(
+    groups.map((items) => [items[0]!.plugin, items.length]),
+    [
+      ["custom.stats", 1],
+      ["custom.bag", 1],
+      ["custom.bio", 1],
+      ["custom.people", 2],
+      ["custom.quests", 1],
+    ],
+  );
+});
+
+test("start page chooses the world played last, falling back cleanly", () => {
+  const worlds = [
+    { id: "mist-harbour", title: "Harbour", summary: "", extensions: [] },
+    { id: "mistport", title: "Mistport", summary: "", extensions: [] },
+  ];
+  assert.equal(initialWorld({ worlds, games: [] })?.id, "mist-harbour");
+  assert.equal(
+    initialWorld({
+      worlds,
+      games: [
+        { id: "deleted-1", world: null, time: "2026-12-24T12:00:00Z" },
+        { id: "mistport-abcd", world: "mistport", time: "2026-12-24T11:00:00Z" },
+        { id: "mist-harbour-efgh", world: "mist-harbour", time: "2026-12-24T10:00:00Z" },
+      ],
+    })?.id,
+    "mistport",
+  );
+  assert.equal(initialWorld({ worlds, games: [{ id: "mistport-abcd", world: "mistport", time: "" }] }, "mist-harbour")?.id, "mist-harbour");
+});
+
+test("ShownStep exposes seq and parent so any player utterance can be rewritten via goto", async (t) => {
+  const { post, watch } = await setup(t);
+  const { id } = await post("/games", { world: "mist-harbour", language: "en" });
+  for (const option of ["climbing", "honest"]) await post(`/games/${id}/call`, { name: "character@1/choose", input: { option }, request: option });
+  await post(`/games/${id}/call`, { name: "main@1/respond", input: { text: "I am Ash" }, request: "r0" });
+  const page = await watch(id, "en");
+  await page();
+
+  await post(`/games/${id}/call`, { name: "main@1/respond", input: { text: "First path" }, request: "r1" });
+  const firstEvents = await page();
+  const firstStep = firstEvents.find((e) => e.type === "step");
+  assert.ok(firstStep && firstStep.type === "step" && firstStep.step.parent !== null);
+  const beforeFirst = firstStep.step.parent;
+
+  await post(`/games/${id}/call`, { name: "main@1/respond", input: { text: "Second path" }, request: "r2" });
+  const secondEvents = await page();
+  const secondViews = secondEvents.at(-1);
+  assert.ok(secondViews && secondViews.type === "views");
+
+  const moved = await post(`/games/${id}/call`, { name: "kernel@1/goto", input: { step: beforeFirst }, request: "g1", seen: secondViews.seen });
+  assert.equal(moved.ok, true);
+  const rewound = await page();
+  const screen = rewound.find((e) => e.type === "screen");
+  const viewsAfterGoto = rewound.at(-1);
+  assert.ok(screen && screen.type === "screen" && viewsAfterGoto && viewsAfterGoto.type === "views");
+  assert.ok(!screen.steps.some((step) => step.said === "First path" || step.said === "Second path"));
+  assert.ok(viewsAfterGoto.seen > secondViews.seen);
+
+  const resent = await post(`/games/${id}/call`, { name: "main@1/respond", input: { text: "Better path" }, request: "r3", seen: viewsAfterGoto.seen });
+  assert.equal(resent.ok, true);
+  const finalEvents = await page();
+  assert.ok(finalEvents.some((e) => e.type === "step" && e.step.said === "Better path" && e.step.parent === viewsAfterGoto.seen));
 });

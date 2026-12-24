@@ -13,7 +13,9 @@
   "retry_hint": "/retry でやり直せます。",
   "worlds": "世界",
   "enter": "始める",
+  "new_game": "新しく始める",
   "continue": "続きから",
+  "continue_latest": "最新の続きから",
   "send": "送信",
   "say": "どうする？",
   "undo": "元に戻す",
@@ -24,7 +26,12 @@
   "follow_world": "世界に合わせる",
   "offline": "接続が切れました。再接続しています……",
   "close": "閉じる",
+  "cancel": "キャンセル",
+  "edit": "言い直す",
+  "editing": "送信するとこの発言の前に戻ります",
+  "panel": "パネル",
   "stop": "止める",
+  "to_end": "末尾へ",
   "expired": "物語はもう先へ進んでいます",
   "cancelled": "止めました"
 }

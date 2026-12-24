@@ -1,5 +1,6 @@
 import type { Failure, Json, ReadableBlock, Result } from "#kernel";
 import type { ScreenEvent, ShownStep, Start, ViewBlock } from "../messages.ts";
+import { groupPanel, initialWorld, parseProse, type Inline } from "./format.ts";
 
 type Child = Node | string | false | undefined;
 
@@ -80,7 +81,7 @@ async function open(draft = ""): Promise<void> {
   document.documentElement.dir = locale.getTextInfo?.().direction ?? "ltr";
   const game = location.hash.slice(2);
   if (game) await openGame(game, draft, turn);
-  else await openHome(info.worlds.find((world) => world.id === lookingAt) ?? info.worlds[0], turn);
+  else await openHome(initialWorld(info, lookingAt), turn);
 }
 
 function frame(world: Start["worlds"][number] | undefined, actions: Child[], ...content: Node[]): void {
@@ -127,12 +128,16 @@ function frame(world: Start["worlds"][number] | undefined, actions: Child[], ...
 let lookingAt: string | undefined;
 async function openHome(world: Start["worlds"][number] | undefined, turn = ++opening): Promise<void> {
   lookingAt = world?.id;
+  delete document.documentElement.dataset.state;
   await applyTheme(world);
   if (turn !== opening) return;
   if (!world) return frame(undefined, []);
+  const games = info.games.filter((game) => game.world === world.id || game.world === null);
+  const latest = games[0];
+  const resume = latest && el("a", { className: "action primary", href: `#/${encodeURIComponent(latest.id)}`, textContent: t("continue_latest") });
   const enter = el("button", {
-    className: "primary",
-    textContent: t("enter"),
+    className: latest ? "action" : "action primary",
+    textContent: latest ? t("new_game") : t("enter"),
     onclick: async () => {
       enter.disabled = true;
       const made = await post<{ id: string }>("/games", { world: world.id, language });
@@ -145,7 +150,6 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
   });
   const problem = el("p", { className: "problem", role: "alert" });
   const when = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
-  const games = info.games.filter((game) => game.world === world.id || game.world === null);
   frame(
     world,
     [],
@@ -158,7 +162,7 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
         el("h1", { textContent: world.title }),
         el("p", { textContent: world.summary }),
         !info.hasModel && el("p", { className: "problem", textContent: t("no_model") }),
-        enter,
+        el("div", { className: "hero-actions" }, resume, enter),
         problem,
       ),
       games.length > 0 &&
@@ -189,6 +193,7 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
 
 /** `encoded` is the id as it stands in an address: the browser encodes it there. */
 async function openGame(encoded: string, draft: string, turn: number): Promise<void> {
+  lookingAt = undefined;
   const game = info.games.find((game) => encodeURIComponent(game.id) === encoded);
   const world = info.worlds.find((world) => world.id === game?.world);
   await applyTheme(world);
@@ -196,6 +201,21 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
   const path = `/games/${encoded}`;
   const live = el("div", { className: "live", ariaLive: "off" }); // Read out once it is complete, not with every word.
   const story = el("div", { className: "story", ariaLive: "polite" }, live);
+  /** First element of the newest answer, so a long reply pins at its first line instead of scrolling past it. */
+  let anchor: HTMLElement | undefined;
+  const distance = () => story.scrollHeight - story.scrollTop - story.clientHeight;
+  const toEnd = el("button", {
+    type: "button",
+    className: "to-end",
+    hidden: true,
+    textContent: t("to_end"),
+    onclick: () => {
+      anchor = undefined;
+      story.scrollTo({ top: story.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    },
+  });
+  story.onscroll = () => (toEnd.hidden = distance() < 80);
+  const storyWrap = el("div", { className: "story-wrap" }, story, toEnd);
   const notice = el("div", { className: "notice", role: "alert" });
   const focus = el("div", { className: "focus" });
   const panel = el("aside");
@@ -205,6 +225,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     placeholder: t("say"),
     ariaLabel: t("say"),
     onkeydown: (event: KeyboardEvent) => {
+      if (event.key === "Escape" && editing) return (event.preventDefault(), edit(undefined, true));
       // While an input method is open, Enter picks a word.
       if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
       event.preventDefault();
@@ -212,27 +233,77 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     },
   });
   const send = el("button", { className: "primary", textContent: t("send") });
-  const stop = el("button", { type: "button", textContent: t("stop"), onclick: () => void post(`${path}/stop`, null) });
+  const stop = el("button", { className: "stop", hidden: true, textContent: t("stop"), onclick: () => void post(`${path}/stop`, null) });
+  const editBanner = el(
+    "div",
+    { className: "editing", hidden: true },
+    el("span", { textContent: t("editing") }),
+    el("button", { textContent: t("cancel"), onclick: () => edit(undefined, true) }),
+  );
   const composer = el(
     "form",
     {
       onsubmit: (event: SubmitEvent) => {
         event.preventDefault();
         const text = input.value.trim();
-        if (text) void call("main@1/respond", { text });
+        if (!text) return;
+        if (editing) void rewrite(editing.parent, text);
+        else void call("main@1/respond", { text });
       },
     },
     input,
     send,
-    stop,
   );
-  const details = el("dialog");
-  details.onclick = ({ target }) => target === details && details.close();
-  const main = el("main", { className: "game" }, el("section", { className: "reading" }, story, notice, focus, composer), panel, details);
+  const details = el("dialog", { onclick: (event) => event.target === details && details.close() });
+  const drawerBody = el("div", { className: "drawer-body" });
+  const drawer: HTMLDialogElement = el(
+    "dialog",
+    {
+      className: "drawer",
+      ariaLabel: t("panel"),
+      onclick: (event) => event.target === drawer && drawer.close(),
+      onclose: () => {
+        main.append(panel);
+        panelButton.ariaExpanded = "false";
+      },
+    },
+    el("div", {}, el("div", { className: "drawer-head" }, el("h2", { textContent: t("panel") }), el("button", { textContent: t("close"), onclick: () => drawer.close() })), drawerBody),
+  );
+  const main = el("main", { className: "game" }, el("section", { className: "reading" }, storyWrap, notice, focus, editBanner, stop, composer), panel, details, drawer);
+  const panelButton = el("button", {
+    type: "button",
+    className: "panel-toggle",
+    hidden: true,
+    ariaHasPopup: "dialog",
+    ariaExpanded: "false",
+    textContent: t("panel"),
+    onclick: () => {
+      drawerBody.append(panel);
+      panelButton.ariaExpanded = "true";
+      drawer.showModal();
+    },
+  });
   /** The newest step this page has seen, and whether there is one to take back. */
   let seen = 0;
   let undoable = false;
+  let editing: { seq: number; parent: number } | undefined;
+  let afterViews: (() => void) | undefined;
   const undo = el("button", { textContent: t("undo"), onclick: () => void call("kernel@1/undo", null) });
+  const needsChoice = () => !focus.classList.contains("ideas") && focus.childElementCount > 0;
+
+  function edit(step?: ShownStep, clear = false): void {
+    story.querySelector(".editing-target")?.classList.remove("editing-target");
+    editing = step && step.parent !== null ? { seq: step.seq, parent: step.parent } : undefined;
+    editBanner.hidden = !editing;
+    composer.hidden = needsChoice() && !editing;
+    if (editing && step?.said) {
+      story.querySelector(`.said[data-seq="${editing.seq}"]`)?.classList.add("editing-target");
+      input.value = step.said;
+      input.focus();
+      input.setSelectionRange(step.said.length, step.said.length);
+    } else if (clear) input.value = "";
+    update();
+  }
 
   /** This page waits for the answer to its own request. */
   let sending = false;
@@ -241,7 +312,8 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
   const busy = () => sending || working;
   function update(): void {
     main.ariaBusy = String(busy());
-    for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button")) button.disabled = busy();
+    document.documentElement.dataset.state = busy() ? "working" : notice.childNodes.length ? "failed" : composer.hidden ? "choice" : "idle";
+    for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button, .said-edit")) button.disabled = busy();
     send.hidden = busy();
     stop.hidden = !busy();
     undo.disabled = busy() || !undoable;
@@ -249,25 +321,34 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     else if (!live.querySelector(".waiting, .prose")) live.append(el("p", { className: "waiting", textContent: t("waiting") }));
   }
 
-  /** Follows the end of the story unless the player has scrolled up to read. */
+  const anchorTop = (node: HTMLElement) =>
+    Math.max(0, story.scrollTop + node.getBoundingClientRect().top - story.getBoundingClientRect().top - 24);
+
+  /** Follows the newest text up to its first line unless the player has scrolled away to read. */
   function grow(change: () => void): void {
-    const following = story.scrollHeight - story.scrollTop - story.clientHeight < 120;
+    const following = distance() < 120 || (anchor?.isConnected === true && Math.abs(story.scrollTop - anchorTop(anchor)) < 40);
     change();
-    if (following) story.scrollTop = story.scrollHeight;
+    if (following) {
+      const bottom = Math.max(0, story.scrollHeight - story.clientHeight);
+      story.scrollTop = anchor?.isConnected ? Math.min(bottom, anchorTop(anchor)) : bottom;
+    }
+    toEnd.hidden = distance() < 80;
   }
 
   /** The last call. Until it is known to have arrived, perhaps only its answer got lost, so trying again must use the same request id. */
   let last: { what: string; request: string; text?: string; arrived: boolean } | undefined;
-  async function call(name: string, value: Json): Promise<void> {
-    if (busy()) return;
+  async function call(name: string, value: Json, retry?: () => void): Promise<boolean> {
+    if (busy()) return false;
     const what = JSON.stringify([name, value]);
     const text = name === "main@1/respond" ? (value as { text: string }).text : undefined;
     if (!last || last.arrived || last.what !== what) last = { what, request: `${Date.now()}-${Math.random()}`, text, arrived: false };
     const mine = last;
+    anchor = undefined;
     if (text) {
       if (input.value.trim() === text) input.value = ""; // When trying again they may be writing the next one already.
       live.replaceChildren(el("p", { className: "said", textContent: text }));
       story.scrollTop = story.scrollHeight;
+      toEnd.hidden = distance() < 80;
     }
     notice.replaceChildren();
     sending = true;
@@ -276,10 +357,21 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     sending = false;
     if (result.ok) mine.arrived = true;
     else if (!mine.arrived) {
-      report(result.error, () => void call(name, value));
+      report(result.error, retry ?? (() => void call(name, value)));
       if (text) input.value ||= text;
     }
     update();
+    return result.ok;
+  }
+
+  /** Rewinds to before an earlier utterance, waits for the new head `seen`, then sends the replacement. */
+  async function rewrite(parent: number, text: string): Promise<void> {
+    const before = seen;
+    if (!(await call("kernel@1/goto", { step: parent }, () => void rewrite(parent, text)))) return;
+    edit();
+    const sendNext = () => void call("main@1/respond", { text });
+    if (seen !== before) sendNext();
+    else afterViews = sendNext;
   }
 
   function report(error: Failure, again: () => void): void {
@@ -296,20 +388,35 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     input.focus();
   }
 
+  /** Last seen bar fractions, so a rise or fall can be highlighted briefly on the next update. */
+  let shares: Map<string, number> | undefined;
   /** In the panel, a card with a longer text shows only its title until somebody wants to know more. */
-  const drawPanel = ({ plugin, block }: ViewBlock): HTMLElement => {
-    if (block.type !== "card" || block.text === undefined || block.rows.length === 0) return draw(block, false, plugin);
+  const drawPanel = ({ plugin, block }: ViewBlock, nextShares?: Map<string, number>): HTMLElement => {
+    if (block.type !== "card" || block.text === undefined || block.rows.length === 0) return draw(block, false, plugin, nextShares);
     const open = () => {
-      const close = el("button", { textContent: t("close"), onclick: () => details.close() });
       details.ariaLabel = block.title;
-      details.replaceChildren(el("div", {}, draw(block, false, plugin), close)); // So a click on the dialog itself is one beside it.
+      details.replaceChildren(el("div", {}, draw(block, false, plugin), el("button", { textContent: t("close"), onclick: () => details.close() }))); // So a click on the dialog itself is one beside it.
       details.showModal();
     };
     const button = el("button", { className: "card more", textContent: block.title, ariaHasPopup: "dialog", onclick: open });
     button.dataset.plugin = plugin;
     return button;
   };
-  const draw = (block: ReadableBlock, isStory = false, plugin?: string): HTMLElement => {
+  const openGroups = new Set<string>();
+  const drawGroup = (items: ViewBlock[], nextShares: Map<string, number>): HTMLElement[] => {
+    const plugin = items[0]!.plugin;
+    if (items.length < 2 || items.some(({ block }) => block.type !== "card")) return items.map((item) => drawPanel(item, nextShares));
+    const titles = items.map(({ block }) => (block.type === "card" ? block.title : "")).filter(Boolean);
+    const group = el(
+      "details",
+      { className: "group", open: openGroups.has(plugin), ontoggle: () => (group.open ? openGroups.add(plugin) : openGroups.delete(plugin)) },
+      el("summary", {}, el("span", { className: "group-title", textContent: titles.slice(0, 2).join(", ") }), el("span", { className: "count", textContent: String(items.length) })),
+      el("div", { className: "group-body" }, ...items.map((item) => drawPanel(item, nextShares))),
+    );
+    group.dataset.plugin = plugin;
+    return [group];
+  };
+  const draw = (block: ReadableBlock, isStory = false, plugin?: string, nextShares?: Map<string, number>): HTMLElement => {
     let node: HTMLElement;
     if (block.type === "text")
       node = isStory ? prose(block.text) : el("p", { className: "message", textContent: block.text });
@@ -320,34 +427,39 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
         block.image !== undefined && el("img", { src: `/worlds/${block.image}`, alt: "" }),
         el("h2", { textContent: block.title }),
         block.text !== undefined && el("p", { textContent: block.text }),
-        ...block.rows.map(({ name, value, share }) =>
-          el(
-            "div",
-            { className: "row" },
-            el("span", { textContent: name }),
-            el("span", { textContent: value }),
-            share !== undefined && el("progress", { value: share, ariaLabel: name }),
-          ),
-        ),
+        ...block.rows.map(({ name, value, share }) => {
+          const bar = share !== undefined ? el("progress", { value: share, ariaLabel: name }) : undefined;
+          const row = el("div", { className: "row" }, el("span", { textContent: name }), el("span", { textContent: value }), bar);
+          if (plugin && bar && nextShares && share !== undefined) {
+            const key = `${plugin}\0${block.title}\0${name}`;
+            const prev = shares?.get(key);
+            nextShares.set(key, share);
+            if (prev !== undefined && Math.abs(share - prev) > 1e-6) {
+              row.dataset.trend = bar.dataset.trend = share > prev ? "up" : "down";
+              setTimeout(() => (delete row.dataset.trend, delete bar.dataset.trend), 1600);
+            }
+          }
+          return row;
+        }),
       );
     else
-      node = el(
-        "div",
-        { className: "choices" },
-        ...block.options.map((option) => el("button", { textContent: option.label, onclick: () => choose(option) })),
-      );
+      node = el("div", { className: "choices" }, ...block.options.map((option) => el("button", { textContent: option.label, onclick: () => choose(option) })));
     if (plugin) node.dataset.plugin = plugin;
     return node;
   };
+  function drawSaid(step: ShownStep): HTMLElement {
+    const bubble = el("div", { className: "said" }, el("span", { className: "said-text", textContent: step.said }));
+    bubble.dataset.seq = String(step.seq);
+    if (editing?.seq === step.seq) bubble.classList.add("editing-target");
+    if (step.parent !== null) bubble.append(el("button", { className: "said-edit", textContent: t("edit"), onclick: () => !busy() && edit(step) }));
+    return bubble;
+  }
   function drawStep(step: ShownStep): Node[] {
     if (last && !last.arrived && step.request === last.request) {
       last.arrived = true;
       if (!sending && input.value === last.text) input.value = "";
     }
-    return [
-      ...(step.said ? [el("p", { className: "said", textContent: step.said })] : []),
-      ...step.shows.map(({ block, story }) => draw(block, story)),
-    ];
+    return [...(step.said ? [drawSaid(step)] : []), ...step.shows.map(({ block, story }) => draw(block, story))];
   }
 
   let preview = "";
@@ -355,48 +467,83 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     switch (event.type) {
       case "screen":
         details.close(); // What it shows may have been undone.
+        drawer.close();
+        if (editing && !event.steps.some((step) => step.seq === editing!.seq)) edit();
         notice.replaceChildren();
         preview = "";
+        anchor = undefined;
         working = true;
         live.replaceChildren();
         story.replaceChildren(...event.steps.flatMap(drawStep), live);
+        story.scrollTop = story.scrollHeight;
         break;
-      case "step":
+      case "step": {
         notice.replaceChildren();
         preview = "";
         working = true; // Until the views come: the game may go on by itself.
         live.replaceChildren();
-        live.before(...drawStep(event.step));
+        const nodes = drawStep(event.step);
+        live.before(...nodes);
+        anchor =
+          nodes.find((n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains("prose")) ??
+          (anchor ?? nodes.find((n): n is HTMLElement => n instanceof HTMLElement));
         break;
+      }
       case "preview":
         working = true;
         preview += event.text;
         live.querySelector(".waiting, .prose")?.remove();
-        live.append(prose(preview));
+        live.append((anchor = prose(preview, true)));
         break;
       case "failed":
         working = false;
         report(event.error, () => void open(input.value)); // Whoever opens a game sets it going again.
         break;
-      case "views":
+      case "views": {
         preview = "";
         working = false;
         seen = event.seen;
         undoable = event.undo;
-        panel.replaceChildren(...event.panel.map(drawPanel));
-        focus.replaceChildren(...[...event.focus, ...event.ideas].map(({ plugin, block }) => draw(block, false, plugin)));
+        const nextShares = new Map<string, number>();
+        panel.replaceChildren(...groupPanel(event.panel).flatMap((group) => drawGroup(group, nextShares)));
+        panelButton.hidden = event.panel.length === 0;
+        if (panelButton.hidden && drawer.open) drawer.close();
+        focus.replaceChildren(...[...event.focus, ...event.ideas].map(({ plugin, block }) => draw(block, false, plugin, nextShares)));
+        shares = nextShares;
         // Who has to choose cannot type; who only gets ideas can.
-        composer.hidden = event.focus.length > 0;
-        focus.classList.toggle("ideas", !composer.hidden);
+        focus.classList.toggle("ideas", event.focus.length === 0);
+        composer.hidden = event.focus.length > 0 && !editing;
         if (composer.hidden) {
           if (document.activeElement === document.body) focus.querySelector("button")?.focus(); // The one just used is gone.
         } else if (matchMedia("(hover: hover)").matches) input.focus();
+        break;
+      }
     }
     update();
+    if (event.type === "views" && afterViews) {
+      const next = afterViews;
+      afterViews = undefined;
+      next();
+    }
   }
 
   const left = new AbortController();
-  leave = () => left.abort();
+  leave = () => {
+    left.abort();
+    delete document.documentElement.dataset.state;
+  };
+  matchMedia("(min-width: 64rem)").addEventListener("change", (event) => event.matches && drawer.open && drawer.close(), { signal: left.signal });
+  addEventListener(
+    "keydown",
+    (event) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+      if (!/^[1-9]$/.test(event.key) || busy() || document.querySelector("dialog[open]")) return;
+      if (document.activeElement?.matches("input, textarea, select, [contenteditable]")) return;
+      const button = focus.querySelectorAll<HTMLButtonElement>(".choices button")[Number(event.key) - 1];
+      if (button && !button.disabled) (event.preventDefault(), button.click());
+    },
+    { signal: left.signal },
+  );
   /** Like an EventSource, which can only GET, see the server. */
   async function listen(): Promise<void> {
     const response = await fetch(address(`${path}/events`), { ...json, body: "null", signal: left.signal });
@@ -420,16 +567,37 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     void listen().catch(() => {
       if (left.signal.aborted) return;
       notice.replaceChildren(t("offline"));
+      update();
       setTimeout(() => left.signal.aborted || connect(), 2000);
     });
   connect();
 
-  frame(world, [el("h1", { textContent: world?.title ?? game?.id ?? "" }), undo], main);
+  frame(world, [el("h1", { textContent: world?.title ?? game?.id ?? "" }), panelButton, undo], main);
   update();
 }
 
-/** A blank line starts a new paragraph. */
-const prose = (text: string) => el("div", { className: "prose" }, ...text.trim().split(/\n\s*\n/).map((part) => el("p", { textContent: part })));
+/** Safe DOM formatting of story text; streaming adds an unfinished caret at the end. */
+function prose(text: string, streaming = false): HTMLElement {
+  const inline = (nodes: Inline[]) =>
+    nodes.map((node) => (typeof node === "string" ? node : node.type === "br" ? el("br") : el(node.type, { textContent: node.text })));
+  const box = el(
+    "div",
+    { className: "prose" },
+    ...parseProse(text, streaming).map((block) =>
+      block.type === "hr"
+        ? el("hr")
+        : block.type === "quote"
+          ? el("blockquote", {}, ...block.paragraphs.map((parts) => el("p", {}, ...inline(parts))))
+          : el("p", {}, ...inline(block.children)),
+    ),
+  );
+  if (streaming) {
+    const last = box.lastElementChild;
+    const target = last?.tagName === "BLOCKQUOTE" ? last.lastElementChild : last?.tagName === "P" ? last : null;
+    (target ?? box).append(el("span", { className: "caret", ariaHidden: "true" }));
+  }
+  return box;
+}
 
 addEventListener("hashchange", () => void open());
 void open();

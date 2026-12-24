@@ -1,11 +1,13 @@
 /* Book: reading first. Cool rice paper, ink text, one teal-ink accent, hairlines and marginal notes. */
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   --ground: #f0f1ec;
   --text: #1b2126;
   --muted: #4a5459;
   --accent: #2a5b60;
   --accent-2: #2a5b60;
+  --em-color: #235a60;
+  --good: #256444;
   --danger: #a63224;
   --on-accent: #f7f8f4;
   --surface: transparent;
@@ -19,21 +21,49 @@
   --thumb-text: #f7f8f4;
   --line: #cfd3c9;
   --line-strong: #1b2126;
+  --hover-bg: rgb(42 91 96 / 0.08);
+  --focus-ring: none;
   --accent-bg: var(--accent);
   --said-bg: transparent;
   --said-line: var(--line);
   --track: rgb(27 33 38 / 0.14);
   --fill: var(--accent);
-  --page-bg: var(--ground);
+  --page-bg: radial-gradient(ellipse 85% 65% at 50% 0%, rgb(255 255 250 / 0.55), transparent 72%), var(--ground);
   --blur: none;
   --shadow: none;
+  --card-shadow: none;
   --hero-shadow: none;
   --radius: 0.125rem;
   --radius-sm: 0.125rem;
   --radius-lg: 0;
+  --gutter: clamp(1rem, 4vw, 2.25rem);
   --story-width: 41rem;
   --panel-width: 17.5rem;
-  --serif: "Iowan Old Style", Georgia, ui-serif, serif;
+  --serif: "Newsreader", "Iowan Old Style", Georgia, ui-serif, serif;
+}
+
+/* Night reading: the same page, lamp off. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #14181c;
+    --text: #e4e7e1;
+    --muted: #9ea8ad;
+    --accent: #86bcc1;
+    --accent-2: #86bcc1;
+    --em-color: #a8d4d8;
+    --good: #84c59e;
+    --danger: #e4897a;
+    --on-accent: #10161a;
+    --raised: #1b2126;
+    --header-bg: #14181c;
+    --dialog-bg: #1b2126;
+    --scrim: rgb(0 0 0 / 0.68);
+    --line: #2c333a;
+    --line-strong: #c9cec8;
+    --hover-bg: rgb(134 188 193 / 0.12);
+    --track: rgb(255 255 255 / 0.14);
+    --page-bg: radial-gradient(ellipse 75% 55% at 50% 0%, rgb(134 188 193 / 0.06), transparent 68%), var(--ground);
+  }
 }
 
 header { order: 0; }
@@ -53,29 +83,20 @@ body:has(.home) .backdrop {
   margin: 1.25rem auto 0;
   border: 1px solid var(--line);
 }
-.home {
-  width: min(56rem, 100%);
-  margin: 0 auto;
-  align-content: start;
-  align-items: start;
-  overflow: visible;
-  padding: 1.5rem 1.25rem 2.5rem;
-}
+.home { width: min(56rem, 100%); margin: 0 auto; align-content: start; align-items: start; overflow: visible; padding: 1.5rem 1.25rem 2.5rem; }
 .hero h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: 0.03em; }
 .games { padding: 0.75rem 0; border-inline: 0; border-radius: 0; }
-.games a:hover,
-.ideas .choices button:hover:enabled,
-aside .more:hover:enabled { background: rgb(42 91 96 / 0.08); }
+.ideas .choices button:hover:enabled, aside .more:hover:enabled { background: var(--hover-bg); }
 .worlds [aria-current="true"] { border: 2px solid var(--accent); }
 
 .game { gap: 0; padding: 0; }
 .reading { border: 0; }
-.prose p {
-  margin-bottom: 0.55em;
-  font-size: 1.0625rem;
-  line-height: 1.9;
-  text-indent: 2em;
-}
+.reading::before { inset: 0 var(--gutter) auto; border-radius: 0; }
+html[data-state="choice"] .reading::before { opacity: 0; }
+html[data-state="choice"] .focus .card { border-top-color: var(--accent); }
+.prose p { margin-bottom: 0.55em; font-size: 1.0625rem; line-height: 1.9; text-indent: 2em; }
+.prose blockquote p { text-indent: 0; }
+.prose hr { width: 28%; }
 .said {
   width: 100%;
   max-width: none;
@@ -91,50 +112,27 @@ aside .more:hover:enabled { background: rgb(42 91 96 / 0.08); }
   font-size: 0.95rem;
 }
 .message { padding-block: 0.25rem; padding-inline: 0.75rem 0; border-inline-start-width: 1px; font-size: 0.875rem; }
-.reading form {
-  margin: 0 clamp(1rem, 4vw, 2.25rem) 1.25rem;
-  padding: 0.45rem 0;
-  border: 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 1.5px solid var(--text);
-  border-radius: 0;
-}
+.editing { border-inline: 0; background: transparent; }
+.reading form { padding: 0.45rem 0; border: 0; border-top: 1px solid var(--line); border-bottom: 1.5px solid var(--text); border-radius: 0; }
 .reading form:focus-within { border-bottom-color: var(--accent); }
 textarea { font-family: var(--serif); }
-.focus:not(:empty) { padding: 0 clamp(1rem, 4vw, 2.25rem) 1rem; }
-.focus .card {
-  padding: 0.85rem 1rem;
-  border: 0;
-  border-top: 1.5px solid var(--text);
-  border-bottom: 1px solid var(--line);
-  background: var(--raised);
-}
+.focus:not(:empty) { padding-bottom: 1rem; }
+.focus .card { padding: 0.85rem 1rem; border: 0; border-top: 1.5px solid var(--text); border-bottom: 1px solid var(--line); background: var(--raised); }
 .ideas .choices { grid: auto / 1fr; gap: 0; }
-.ideas .choices button {
-  padding: 0.5rem 0.25rem;
-  border: 0;
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-}
+.ideas .choices button { padding: 0.5rem 0.25rem; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; }
 .ideas .choices button:hover:enabled { color: var(--text); }
+@media (hover: hover) and (pointer: fine) {
+  .focus .choices button:nth-child(-n + 9)::before { min-width: 1.35rem; border: 0; background: none; font: 700 0.95rem/1 var(--serif); }
+  :is(:lang(zh), :lang(ja)) .focus .choices button:nth-child(-n + 9)::before { content: counter(choice, cjk-ideographic); }
+}
 
-aside {
-  gap: 1.1rem;
-  padding: 0.6rem 0.75rem;
-  border-bottom: 1px solid var(--line);
-}
-aside .card {
-  padding-block: 0;
-  padding-inline: 0 0.9rem;
-  border: 0;
-  border-inline-end: 1px solid var(--line);
-  border-radius: 0;
-  font-size: 0.875rem;
-}
+aside .card, .group { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+aside .card { padding: 0 0 0.95rem; font-size: 0.875rem; }
 aside .more { padding: 0.45rem 0.25rem; }
-.card h2,
-.games h2 { font-family: var(--serif); font-weight: 700; letter-spacing: 0.08em; }
+.group > summary { padding: 0.55rem 0.1rem; font-family: var(--serif); font-weight: 700; }
+.group-body { padding: 0.35rem 0 0.75rem; }
+.group-body .card:last-child { border-bottom: 0; padding-bottom: 0; }
+.card h2, .games h2 { font-family: var(--serif); font-weight: 700; letter-spacing: 0.08em; }
 progress { height: 0.2rem; border-radius: 0; }
 
 /* Printed page with marginal notes on the right, separated by a single hairline. */
@@ -145,17 +143,7 @@ progress { height: 0.2rem; border-radius: 0; }
     padding: 0 1.25rem;
   }
   .prose p { text-align: justify; }
-  aside {
-    padding-block: 1.75rem;
-    padding-inline: 1.5rem 0;
-    border-bottom: 0;
-    border-inline-start: 1px solid var(--line);
-  }
-  aside .card {
-    padding: 0 0 0.95rem;
-    border-inline-end: 0;
-    border-bottom: 1px solid var(--line);
-  }
+  .game > aside { padding-block: 1.75rem; padding-inline: 1.5rem 0; border-inline-start: 1px solid var(--line); }
 }
 @media (max-width: 64rem) {
   body:has(.home) .backdrop { width: calc(100% - 1.5rem); height: 7.5rem; margin-top: 0.75rem; }
