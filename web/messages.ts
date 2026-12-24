@@ -2,12 +2,14 @@ import type { Failure, ReadableBlock } from "#kernel";
 
 /** What the server and the page say to each other. Everything is already in the reader's language. */
 
+type Choice = { id: string; title: string; summary: string; problem?: string };
+
 export type Start = {
   texts: Record<string, string>;
   /** The languages this page is translated into; stories can be told in any other as well. */
   languages: string[];
   themes: { id: string; title: string }[];
-  worlds: { id: string; title: string; summary: string; cover?: string; theme?: string; style?: string }[];
+  worlds: (Choice & { cover?: string; theme?: string; style?: string; extensions: Choice[] })[];
   /** Newest first. */
   games: { id: string; world: string | null; time: string }[];
   hasModel: boolean;

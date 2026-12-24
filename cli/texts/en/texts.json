@@ -1,4 +1,5 @@
 {
+  "trust_plugin": "This plugin runs with full rights on this computer. Type yes to trust this code.",
   "no_model": "No model is set up, so the answers are fixed. See README.md.",
   "undone": "Back to before your last action.",
   "nothing_to_undo": "Nothing to undo.",

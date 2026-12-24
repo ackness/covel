@@ -14,7 +14,7 @@ const state = {
 };
 
 /** Dice for what may fail. The difficulty is set before the roll, so no model decides how it goes. */
-export const checks = definePlugin({ id: "official.checks", uses, state })
+export default definePlugin({ id: "official.checks", uses, state })
   .provide(facts, {
     async tell({ news }, ctx) {
       await ctx.state.set("open", news.startsWith("[player]"));

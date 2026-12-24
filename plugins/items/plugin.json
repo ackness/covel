@@ -1,0 +1,5 @@
+{
+  "id": "official.items",
+  "title": { "en": "Items" },
+  "summary": { "en": "Keeps track of belongings and money." }
+}

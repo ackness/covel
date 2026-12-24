@@ -41,7 +41,7 @@ async function current(ctx: C) {
 }
 
 /** Asks what the world wants to know about the player's character and then lets the story begin. */
-export const characterPlugin = definePlugin({ id: "official.character", uses, state, settings })
+export default definePlugin({ id: "official.character", uses, state, settings })
   .provide(main, {
     async takeOver(_, ctx) {
       await ctx.state.set("chosen", []);

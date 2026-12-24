@@ -22,7 +22,7 @@ const AT_ONCE = 4;
 /**
  * Introduces lore as it comes up, since long prompts cost more and can make models overlook things.
  */
-export const lore = definePlugin({ id: "official.lore", state: { told: appendOnly(z.string()) }, settings })
+export default definePlugin({ id: "official.lore", state: { told: appendOnly(z.string()) }, settings })
   .provide(facts, {
     async tell({ news, before }, ctx) {
       const { entries } = ctx.settings;

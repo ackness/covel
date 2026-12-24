@@ -46,7 +46,7 @@ Adding a language to a plugin needs no code. Next to `en/` in its `texts/` folde
 
 ## Your own world
 
-Copy a folder in `worlds/`, give it a name of letters, digits, `-` and `_`, and the page offers it. `mist-harbour` is the smallest one, `mistport` uses everything. `world.json` says which plugins take part and what they need to know:
+Copy a folder from `worlds/` into `~/.covel-v3/packs/`, give it a new name using letters, digits, `-` and `_`, and restart the server. Use `--packs <folder>` to look elsewhere. `mist-harbour` is the smallest one, `mistport` uses everything. `world.json` says which plugins take part and what they need to know:
 
 | Plugin | What the world gives it |
 | --- | --- |
@@ -68,6 +68,26 @@ A point of the plot happens when a model finds its `when` in the story, when its
 A point with `quest` and `goal` is shown, one without is a secret. `tell` is what the narrator learns once it has happened, `after` names points that come first. Players also take on quests of their own in the story; nothing has to be prepared for that.
 
 `{ "file": { "en": "en.md", "zh": "zh.md" } }` stands for a file in the language of the game and `{ "image": "name.webp" }` for a picture. A game keeps the world as it was when it started.
+
+To extend Mistport, make a folder named `visitors` there and give it this `world.json`. An extension can switch on more plugins and append to lists that allow additions. Give new entries their own ids.
+
+```json
+{
+  "title": { "en": "Visitors" },
+  "extends": "mistport",
+  "settings": { "official.lore": { "entries": [
+    { "id": "piper", "name": "Piper", "text": "Piper repairs the tide bell." }
+  ] } }
+}
+```
+
+```sh
+node cli/pack.ts list
+node cli/pack.ts check ~/.covel-v3/packs/visitors
+node cli/play.ts --new --world worlds/mistport --with ~/.covel-v3/packs/visitors
+```
+
+`check` tries the opening in each language with fixed answers and prints only problems. The same folder can hold a theme or a plugin. **Plugins run with full rights on your computer.** Review the code before running `node cli/pack.ts trust ann.weather` with its id. Changes to the code require fresh consent. Restart the program to pick up changes.
 
 ## Themes
 

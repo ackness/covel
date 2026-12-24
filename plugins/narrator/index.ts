@@ -16,7 +16,7 @@ const settings = z.strictObject({ world: z.string().optional().describe("Backgro
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 /** Only tells the story. What it means for the game is somebody else's work, once it is told. */
-export const narrator = definePlugin({ id: "official.narrator", uses, state, settings }).provide(main, {
+export default definePlugin({ id: "official.narrator", uses, state, settings }).provide(main, {
   respond: ({ text }, ctx) => tell(ctx, `[player] ${text}`),
   takeOver: ({ data }, ctx) => tell(ctx, `[event] ${JSON.stringify(data)}`),
 });

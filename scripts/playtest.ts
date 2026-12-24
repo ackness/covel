@@ -28,7 +28,8 @@ mkdirSync(args.out, { recursive: true });
 const debug = join(args.out, "debug.jsonl");
 rmSync(debug, { force: true });
 
-const game = await createProgram({ games: ":memory:", models: args.models, debug }).kernel.create({
+const { kernel } = await createProgram({ games: ":memory:", models: args.models, debug });
+const game = await kernel.create({
   id: "game",
   ...(await loadWorld(playtest.world, args.language)).start,
 });

@@ -37,7 +37,12 @@ export type GameEvent =
   /** A step the kernel added by itself failed; resume() tries it again. */
   | { type: "failed"; error: Failure };
 
+type Update = z.output<typeof kernelContract.methods.change.input>;
+const additions = kernelContract.methods.change.input.omit({ off: true }).strict();
+
 export type NewGame = {
+  origin?: Json;
+  with?: z.input<typeof additions>[];
   id: string;
   plugins: string[];
   /** The plugin that normally answers the player. */
@@ -76,7 +81,7 @@ export type Kernel = {
   create(game: NewGame): Promise<Game>;
   open(id: string): Promise<Game>;
   /** Newest first. */
-  list(): Promise<{ game: string; time: string }[]>;
+  list(): Promise<{ game: string; time: string; origin: Json }[]>;
 };
 
 const KERNEL = "kernel";
@@ -401,23 +406,9 @@ export function createKernel(options: {
                 if (step === null) throw fail("not_found", "Nothing to undo");
                 return goBack(frame, step);
               },
-              change: async ({ on, off, add }: { on: string[]; off: string[]; add: Record<string, Record<string, Json[]>> }, frame: Frame) => {
+              change: async (input: Update, frame: Frame) => {
                 if (holder() !== history.get(KERNEL, "main")) throw fail("conflict", `${holder()} has to finish first`);
-                const before = history.get(KERNEL, "plugins") as string[];
-                const plugins = [...before.filter((id) => !off.includes(id)), ...on.filter((id) => !before.includes(id))];
-                const settings = copy(history.get(KERNEL, "settings")) as Settings;
-                for (const [id, lists] of Object.entries(add)) {
-                  if (!plugins.includes(id)) throw fail("invalid_input", `${id} does not take part in this game`);
-                  const { settings: schema = noSettings } = find(id);
-                  const own = Object.hasOwn(settings, id) ? settings[id]! : {};
-                  for (const [key, items] of Object.entries(lists)) {
-                    if (!Object.hasOwn(schema.shape, key) || !schema.shape[key].meta()?.grows) throw fail("not_allowed", `${id}/${key} cannot grow in a running game`);
-                    // What was off may have no settings yet, so its list begins with the default or empty.
-                    own[key] = extend((own[key] ?? schema.shape[key].safeParse(undefined).data ?? []) as Json[], items, `${id}/${key}`);
-                  }
-                  settings[id] = own;
-                }
-                const next: Record<string, Json> = { plugins, settings };
+                const next: Record<string, Json> = changed(lookup, input);
                 checkSetup((plugin, key) => next[key] ?? history.get(plugin, key));
                 for (const [key, value] of Object.entries(next)) frame.draft.changes.push({ plugin: KERNEL, key, op: "set", value });
                 return null;
@@ -512,6 +503,24 @@ export function createKernel(options: {
       if (result && !result.ok) publish({ type: "failed", error: result.error });
     }
 
+    function changed(get: Lookup, { on, off, add }: Update) {
+      const before = get(KERNEL, "plugins") as string[];
+      const plugins = [...before.filter((id) => !off.includes(id)), ...on.filter((id) => !before.includes(id))];
+      const settings = copy(get(KERNEL, "settings")) as Settings;
+      for (const [id, lists] of Object.entries(add)) {
+        if (!plugins.includes(id)) throw fail("invalid_input", `${id} does not take part in this game`);
+        const { settings: schema = noSettings } = find(id);
+        const own = Object.hasOwn(settings, id) ? settings[id]! : {};
+        for (const [key, items] of Object.entries(lists)) {
+          if (!Object.hasOwn(schema.shape, key) || !schema.shape[key].meta()?.grows) throw fail("not_allowed", `${id}/${key} cannot grow in a running game`);
+          // What was off may have no settings yet, so its list begins with the default or empty.
+          own[key] = extend((own[key] ?? schema.shape[key].safeParse(undefined).data ?? []) as Json[], items, `${id}/${key}`);
+        }
+        settings[id] = own;
+      }
+      return { plugins, settings };
+    }
+
     /** Whether a game in this state can be played at all. */
     function checkSetup(get: Lookup): void {
       const ids = get(KERNEL, "plugins") as string[];
@@ -535,6 +544,10 @@ export function createKernel(options: {
     if (initial) {
       const stranger = Object.keys(initial.settings!).find((id) => !create!.plugins.includes(id));
       if (stranger) throw fail("invalid_input", `Settings for ${stranger}, which is not in this game`);
+      for (const extra of create!.with ?? []) {
+        const { on, add } = additions.parse(extra);
+        Object.assign(initial, changed((_, key) => initial[key], { on, add, off: [] }));
+      }
     }
     checkSetup(initial ? (_, key) => initial[key] : lookup);
     let queue: Promise<unknown> = Promise.resolve();
@@ -550,7 +563,7 @@ export function createKernel(options: {
     if (initial)
       await commit({
         parent: null,
-        call: { name: "kernel@1/create", input: null, from: { type: "kernel", id: KERNEL } },
+        call: { name: "kernel@1/create", input: create!.origin ?? null, from: { type: "kernel", id: KERNEL } },
         result: null,
         changes: Object.entries(initial).map(([key, value]) => ({ plugin: KERNEL, key, op: "set", value })),
         shows: [],

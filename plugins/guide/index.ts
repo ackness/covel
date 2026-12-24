@@ -9,7 +9,7 @@ const COUNT = 3;
  * Ideas for what to do next, for players who do not know what is possible. They are asked for with nothing but what
  * the player has read and can see, so they cannot give a secret away.
  */
-export const guide = definePlugin({
+export default definePlugin({
   id: "official.guide",
   uses: { model, views: every(view) },
   state: { ideas: z.array(z.string()).default([]) },

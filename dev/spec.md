@@ -2,7 +2,7 @@
 
 Once code exists, the types in the code are what counts; this file only explains them.
 
-Not there yet: `cache`, `files`, `plugin.json`, sandbox, a login per user.
+Not there yet: `cache`, `files`, sandbox, a login per user.
 
 ## 1. Contracts
 
@@ -55,7 +55,9 @@ export default definePlugin({
 - A world gives its title and summary per language in `world.json`, and longer content in files: `{ "file": { "en": "en.md", "zh": "zh.md" } }`. `{ "image": "name.webp" }` stands for a picture, also inside a `.json` file.
 - **Ids** that a model or a person gets to see are a word and four characters, `quest-k3f9`, from `ctx.id("quest")`; never a UUID, which costs tokens in every request. The request ids of clients are the exception: they never reach a model and must not collide, so they should be long.
 - Later: a world replaces a plugin's texts, prompts and images with files of the same path, never its code.
-- Packaging generates a manifest, `plugin.json`. Installing and previewing only read manifests and run no code. All manifests together form the plugin index.
+- A pack is a folder under `worlds/`, `themes/`, `plugins/` or `~/.covel-v3/packs/` (`--packs`). A folder can contain any combination of `world.json`, `theme.json` with `theme.css`, and `plugin.json` with `index.ts`. A world or theme takes its id from the folder. Duplicate ids are refused, with built-ins taking precedence.
+- A game plugin has a manifest such as `{ "id": "ann.weather", "title": { "en": "Weather" }, "summary": { "en": "Forecast for the port." } }`. Its default export must be a game plugin with that id. It imports `#kernel`, `#contracts/<name>`, `zod` and relative modules in its folder. Keep private contracts there too. The program chooses its host plugins separately.
+- A `world.json` with `"extends": "mistport"` adds to that world. It supplies a title, an optional summary, additional `plugins` and lists in `settings`. Mark a list with `.meta({ grows: true })` to allow additions. `loadExtension(folder, language)` returns the input for `kernel@1/change`. `loadWorld(folder, language, extensionFolders)` puts the same additions in `NewGame.with` in order.
 
 ## 3. Messages
 
@@ -76,6 +78,7 @@ type Step = {
 ```
 
 - `ctx.show(block)` puts something into the story and the save; `ctx.preview(text)` is only for watching it being written.
+- `NewGame.origin` is optional JSON, stored as the input of `kernel@1/create` and returned by `storage@1/list` as `origin` (default `null`). The program records `{ world, extensions }` by id. The first step holds the combined settings and plugin list.
 - A client gives every request an id. Sending the same id again does not run it again but returns the first result, also after a restart.
 - Error codes: invalid_input, not_found, not_allowed, conflict, unavailable, internal, expired (the caller saw an older step), cancelled (the player stopped it). The message is for developers; clients translate the code.
 - Calls between plugins only go to the debug record. Everything the model has seen must be in the log.
@@ -87,6 +90,8 @@ Only two things; `web/server.ts` offers them to the page in `web/page`:
 
 - **Call**: `POST /games/:id/call` with name, input, a request id and `seen`, the newest step the page knows: a click on an old screen is refused. `POST /games/:id/stop` ends the step that is running, which leaves nothing.
 - **Receive**: `POST /games/:id/events?language=…`, a stream. It is a POST because free Cloudflare tunnels hold back the answer to a GET until it is complete. It starts with the whole screen, also when a page comes back or the player goes back; then come preview pieces, finished steps and failures. `views` comes when the game has nothing left to do: it is the player's turn.
+
+`/start` lists matching `extensions` under each world. A `problem` identifies a missing or untrusted plugin. `POST /games` accepts `{ world, language, extensions? }` with extension ids in application order. Games without a saved world have `world: null`.
 
 Besides these the page gets its texts and the list of worlds and games (`/start`), pictures, fonts and styles of themes and worlds (`/themes/:id/:file`, `/worlds/:id/:file`), and can start a game (`POST /games`). The server listens only on this computer. With a password everything needs it; without one it answers only under this computer's own names. A browser cannot be made to call it from another website. Later: login and a space per user in the address, a signed webhook with the same content.
 
@@ -108,6 +113,8 @@ Blocks: `text`, `choices`, and `card` with a picture, a text and rows that may s
 - An own page is only for special gameplay: an isolated iframe without network. It can do what a client can (call and receive), limited to its own contracts, and must come with a text description.
 
 ## 5. Sandbox
+
+The sandbox below is planned. Today external code needs explicit consent and runs with full rights in the same process. The import restrictions do not isolate it.
 
 Only contract calls and results cross the border. For each one the kernel checks whether it was declared, whether changes are allowed now and whether the input fits.
 Limits for now: 1 second of continuous computing, 64 MB of memory, 1 MB per transfer. Memory can disappear at any time; whatever must stay goes into state.

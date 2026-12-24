@@ -69,7 +69,7 @@ async function round(ctx: C, action: "attack" | "defend" | "flee"): Promise<null
 }
 
 /** A turn-based fight that never asks a model. */
-export const combatPlugin = definePlugin({ id: ID, uses, state })
+export default definePlugin({ id: ID, uses, state })
   .provide(combat, {
     async start({ enemy, hp, attack }, ctx) {
       if (await ctx.state.get("fight")) throw fail("conflict", "A fight is already going on");
