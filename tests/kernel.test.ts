@@ -227,7 +227,7 @@ function gate() {
 const book = defineContract("book@1", { methods: { names: { input: z.null(), output: z.array(z.string()), effect: "read", callers: ["plugin", "player"] } } });
 const bookPlugin = definePlugin({
   id: "test.book",
-  settings: z.strictObject({ entries: z.array(z.strictObject({ id: z.string(), name: z.string() })).default([]), open: z.boolean().default(true) }),
+  settings: z.strictObject({ entries: z.array(z.strictObject({ id: z.string(), name: z.string() })).default([{ id: "z", name: "Zoe" }]).meta({ grows: true }), start: z.array(z.string()).default([]) }),
 }).provide(book, { names: async (_, ctx) => ctx.settings.entries.map(({ name }) => name) });
 
 test("a running game gains content and plugins, never loses what is there, and can take it back", async () => {
@@ -248,14 +248,14 @@ test("a running game gains content and plugins, never loses what is there, and c
   await game.call("counter@1/add", { by: 3 });
   assert.equal(await code(add({ id: "a", name: "Ann" })), "invalid_input", "the plugin is not on");
   assert.ok((await game.call("kernel@1/change", { on: ["test.book"], off: ["test.counter"], ...add({ id: "a", name: "Ann" }) })).ok);
-  assert.deepEqual((await value("book@1/names")).value, ["Ann"]);
+  assert.deepEqual((await value("book@1/names")).value, ["Zoe", "Ann"]);
   assert.deepEqual(game.plugins().map(({ on }) => on), [true, false, true]);
   assert.ok((await game.call("kernel@1/change", add({ id: "b", name: "Bo" }))).ok);
-  assert.deepEqual((await value("book@1/names")).value, ["Ann", "Bo"]);
+  assert.deepEqual((await value("book@1/names")).value, ["Zoe", "Ann", "Bo"]);
 
   assert.equal(await code(add({ id: "a", name: "Another" })), "conflict");
   assert.equal(await code({ add: { "test.book": { entries: [{ id: "c" }] } } }), "invalid_input");
-  assert.equal(await code({ add: { "test.book": { open: [false] } } }), "invalid_input");
+  assert.equal(await code({ add: { "test.book": { start: ["late"] } } }), "not_allowed", "it counts only at the start");
   assert.equal(await code({ off: ["test.echo"] }), "invalid_input", "somebody has to answer");
   assert.equal(await code({ on: ["test.nobody"] }), "not_found");
 
@@ -307,6 +307,32 @@ test("a stopped step leaves nothing, whatever still runs in it", async () => {
   assert.equal(!result.ok && result.error.code, "cancelled");
   await assert.rejects(late!, /no longer running/);
   assert.equal(game.steps().length, steps);
+
+  let tries = 0;
+  begun = Promise.withResolvers();
+  const guest = definePlugin({ id: "test.guest" }).provide(main, {
+    respond: async () => null,
+    async takeOver(_, ctx) {
+      tries++;
+      begun.resolve(ctx.signal);
+      if (tries === 1) await new Promise(() => {});
+      await ctx.show({ type: "text", text: "told" });
+      return null;
+    },
+  });
+  const giver = definePlugin({ id: "test.giver", uses: { kernelContract } }).provide(main, { respond: (_, ctx) => ctx.use.kernelContract.handoff({ to: "test.guest", data: null }), ...idle });
+  const { game: other } = await newGame([giver, guest]);
+  const given = other.call("main@1/respond", { text: "go" });
+  await begun.promise;
+  const page = other.resume(); // Another page opens just now.
+  other.stop();
+  assert.ok((await given).ok, "the player's own step is stored");
+  assert.equal(await page, undefined);
+  assert.equal(tries, 1, "stopped is stopped");
+  const seen = other.steps().at(-1)!.seq;
+  const blind = await other.call("main@1/respond", { text: "next" }, "r", seen);
+  assert.equal(tries, 2);
+  assert.equal(!blind.ok && blind.error.code, "expired", "first the player reads what was missing");
 });
 
 test("a click on an old screen does nothing", async () => {

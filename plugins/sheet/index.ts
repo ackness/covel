@@ -6,7 +6,7 @@ import { health } from "#contracts/health";
 import { sheet } from "#contracts/sheet";
 
 const common = {
-  id: z.string(),
+  id: z.string().refine((id) => !(id in {}), "this word means something else in the program"),
   name: z.string(),
   rule: z.string().describe("When and how this value changes, for the bookkeeper"),
   hidden: z.boolean().default(false).describe("Keep out of the player's panel and notices"),
@@ -20,7 +20,7 @@ const valueSchema = z.union([
     .refine(({ start, stages }) => start in stages, "start must be the position of a stage"),
 ]);
 type Value = z.infer<typeof valueSchema>;
-const settings = z.strictObject({ values: z.array(valueSchema).describe("Numbers and staged values tracked for this world") });
+const settings = z.strictObject({ values: z.array(valueSchema).meta({ description: "Numbers and staged values tracked for this world", grows: true }) });
 
 const uses = { listeners: every(changes) };
 const state = {

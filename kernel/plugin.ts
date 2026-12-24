@@ -28,6 +28,7 @@ type ValueOf<S> = S extends AppendOnly<infer T> ? z.output<T>[] : S extends z.Zo
 type ItemOf<S> = S extends AppendOnly<infer T> ? z.input<T> : never;
 type ListKey<S> = { [K in keyof S]: S[K] extends AppendOnly<any> ? K : never }[keyof S] & string;
 
+/** What a world tells the plugin. A list marked with `.meta({ grows: true })` can also get more entries in a running game. */
 export type SettingsSpec = z.ZodObject<any, any>;
 
 export type Ctx<U = {}, S extends StateSpec = {}, G extends SettingsSpec | undefined = undefined> = {
