@@ -1,8 +1,9 @@
+import { readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
-import { parseArgs } from "node:util";
-import { shortId, toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
-import { createProgram, loadWorld, packHelp, programOptions, saidIn } from "./program.ts";
+import { parseArgs, stripVTControlCharacters } from "node:util";
+import { toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
+import { createProgram, freshId, loadWorld, packHelp, programOptions, restore, saidIn, save } from "./program.ts";
 import type { Proposal } from "#contracts/propose";
 import { proposalCards } from "../web/page/format.ts";
 import { describePlugins } from "./packs.ts";
@@ -12,6 +13,8 @@ const { values: args } = parseArgs({
   options: {
     ...programOptions,
     game: { type: "string", default: "default" },
+    save: { type: "string" },
+    restore: { type: "string" },
     help: { type: "boolean" },
     demo: { type: "boolean" },
     new: { type: "boolean", default: false },
@@ -25,6 +28,8 @@ if (args.help) {
   --world <id|folder>  Start in this world (default mist-harbour)
   --with <id|folder>   Add an extension at the start (repeatable)
   --game <name>        Open or create a named game (default "default")
+  --save <file>        Write this game to a new file and exit
+  --restore <file>     Play a new copy of a saved game
   --new                Start a fresh game with a generated name
   --language <tag>     Choose the reader's language and the language of a new game
   --demo               Use fixed answers and ignore model configuration
@@ -36,7 +41,7 @@ ${packHelp}`);
 const texts = readTexts(join(import.meta.dirname, "texts"));
 const t = (key: string) => translate(texts, args.language, key) ?? key;
 
-const out = (text: string) => process.stdout.write(text);
+const out = (text: string) => process.stdout.write(stripVTControlCharacters(text));
 let options: Extract<ReadableBlock, { type: "choices" }>["options"] = [];
 let previewed = "";
 
@@ -70,9 +75,32 @@ function report(result: Result | undefined): void {
   previewed = "";
 }
 
-const { kernel, hasModel, packs } = await createProgram({ ...args, models: args.demo ? undefined : args.models });
+const { kernel, hasModel, packs } = await createProgram({ ...args, models: args.demo || args.save ? undefined : args.models });
+
+if (args.save) {
+  try {
+    const data = await save(kernel, args.game);
+    await writeFile(args.save, JSON.stringify(data), { flag: "wx", mode: 0o600 });
+    console.log(t("save_warning"));
+  } catch (error) {
+    console.error(t(toFailure(error).code === "not_found" ? "not_found" : "save_failed"));
+    process.exit(1);
+  }
+  process.exit(0);
+}
 
 async function start(): Promise<Game> {
+  if (args.restore) {
+    try {
+      const game = await restore(kernel, packs, JSON.parse(await readFile(args.restore, "utf8")));
+      out(`--game ${game.id}\n`);
+      return game;
+    } catch (error) {
+      const { code } = toFailure(error);
+      console.error(t(code === "internal" ? "invalid_save" : code));
+      process.exit(1);
+    }
+  }
   if (!args.new) {
     try {
       return await kernel.open(args.game);
@@ -82,7 +110,7 @@ async function start(): Promise<Game> {
   }
   const folder = (name: string) => packs.worlds.get(name)?.folder ?? name;
   const { title, start } = await loadWorld(folder(args.world), args.language, args.with?.map(folder), packs);
-  const id = args.new ? shortId(basename(args.world)) : args.game;
+  const id = args.new ? await freshId(kernel, basename(args.world)) : args.game;
   out(`${title} (--game ${id})\n`);
   return kernel.create({ id, ...start });
 }

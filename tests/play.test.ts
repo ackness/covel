@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -38,7 +39,7 @@ async function setup(t: TestContext) {
     await game.resume();
     return game;
   };
-  return { requests, create, open: () => createProgram().open("g"), hook: (f: typeof onRequest) => (onRequest = f) };
+  return { games, directory, createProgram, requests, create, open: () => createProgram().open("g"), hook: (f: typeof onRequest) => (onRequest = f) };
 }
 
 async function play(game: Game, name: string, input: null | { text: string } | { step: number } = null) {
@@ -125,6 +126,41 @@ test("a fight survives a restart and can be undone", async (t) => {
   assert.deepEqual(await game.views(), views);
   await play(game, "combat@1/flee");
   assert.match(texts(game).at(-1)!, /"outcome":"fled"/);
+});
+
+test("the command line saves without playing and restores into a new playable game", async (t) => {
+  const { games, directory, create, open, createProgram } = await setup(t);
+  const game = await create();
+  await play(game, "main@1/respond", { text: "I start a fight" });
+  const file = join(directory, "g.json");
+  const run = (...args: string[]) => spawnSync(process.execPath,
+    ["cli/play.ts", "--demo", "--games", games, "--packs", directory, "--language", "zh", "--game", "g", ...args],
+    { input: "1\n/quit\n", encoding: "utf8" });
+  const saved = run("--save", file);
+  assert.equal(saved.status, 0, saved.stderr);
+  assert.match(saved.stdout, /秘密/);
+  const data = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(data, { covel: 1, steps: plain(game.steps()) });
+  assert.notEqual(run("--save", file).status, 0, "an existing file is never overwritten");
+  data.steps.at(-1).shows.push({ plugin: "official.combat", block: { type: "text", text: "\x1b[31mWolf\x1b[0m" } });
+  await writeFile(file, JSON.stringify(data));
+  const restored = run("--restore", file);
+  assert.equal(restored.status, 0, restored.stderr);
+  const id = /--game ([\w-]+)/.exec(restored.stdout)?.[1];
+  assert.ok(id && id !== "g");
+  assert.match(restored.stdout, /攻击/);
+  assert.doesNotMatch(restored.stdout, /\x1b/);
+  const kernel = createProgram();
+  assert.equal((await kernel.save(id)).at(-1)?.call.name, "combat@1/attack");
+  assert.deepEqual((await open()).steps(), game.steps());
+  data.steps[0].call.input.world = "missing";
+  await writeFile(file, JSON.stringify(data));
+  assert.match(run("--restore", file).stderr, /世界/);
+  await writeFile(file, "{");
+  const bad = run("--restore", file);
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /存档/);
+  assert.equal((await kernel.list()).length, 2);
 });
 
 test("two programs writing at the same moment cannot overwrite each other", async (t) => {

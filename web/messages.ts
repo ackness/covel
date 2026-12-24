@@ -30,6 +30,7 @@ export type ShownStep = {
 };
 
 export type ScreenEvent =
+  | { type: "removed" }
   /** The whole game: when a page connects, and after going back. */
   | { type: "screen"; steps: ShownStep[] }
   | { type: "step"; step: ShownStep }

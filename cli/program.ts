@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
-import { createKernel, fail, pick, type Json, type NewGame, type Step } from "#kernel";
+import { canonicalLanguage, createKernel, fail, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Json, type Kernel, type NewGame, type Step } from "#kernel";
 import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
 import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
@@ -47,6 +47,48 @@ export async function createProgram(options: { games: string; models?: string; d
 
 const fileSetting = z.strictObject({ file: z.record(z.string(), fileName) });
 const imageSetting = z.strictObject({ image: imageName });
+
+export const originSchema = z.object({ world: z.string(), extensions: z.array(z.string()).default([]) });
+export const extensionOf = ({ call }: Step) => call.name === "kernel@1/change" && (call.input as { extension?: string }).extension;
+export const save = async (kernel: Kernel, id: string) => ({ covel: 1, steps: await kernel.save(id) });
+export async function freshId(kernel: Kernel, world: string) {
+  const taken = new Set((await kernel.list()).map(({ game }) => game));
+  return shortId(world, (id) => taken.has(id));
+}
+
+const savedStep = stepSchema.extend({ time: z.iso.datetime() });
+const savedGame = z.strictObject({ covel: z.literal(1), steps: z.array(savedStep).min(1) });
+export async function restore(kernel: Kernel, packs: Packs, file: unknown) {
+  try {
+    const { steps } = savedGame.parse(file);
+    const { world, extensions } = originSchema.parse(steps[0]!.call.input);
+    const language = steps[0]!.changes.find((c) => c.plugin === "kernel" && c.key === "language");
+    canonicalLanguage(z.string().parse(language?.value));
+    // Also check branches the player could return to and the fields the clients display.
+    for (const step of steps) {
+      if (step.call.name === "main@1/respond") main.methods.respond.input.parse(step.call.input);
+      if (step.call.name === "kernel@1/change") contract.methods.change.input.parse(step.call.input);
+      const extension = extensionOf(step);
+      if (extension) extensions.push(extension);
+      const plugins = step.shows.map((shown) => shown.plugin);
+      for (const { plugin, key, value } of step.changes) {
+        if (plugin !== "kernel") plugins.push(plugin);
+        else if (key === "plugins") plugins.push(...z.array(z.string()).parse(value));
+      }
+      if (missing(packs, plugins)) throw fail("not_found", "Missing plugin");
+      if (step.shows.some(({ block }) => block.type === "choices")) throw fail("invalid_input", "Choices belong in views");
+    }
+    const pack = packs.worlds.get(world);
+    if (!pack || pack.extends || extensions.some((id) => packs.worlds.get(id)?.extends !== world))
+      throw fail("not_found", "Missing world or extension");
+    return await kernel.restore(await freshId(kernel, world), steps);
+  } catch (error) {
+    const { code } = toFailure(error);
+    if (code === "conflict") throw error;
+    if (code === "not_found" || code === "unavailable") throw fail("missing_pack", "Missing world, extension or plugin");
+    throw fail("invalid_save", "Invalid saved game");
+  }
+}
 
 /** What the player typed in this step, if they did. */
 export const saidIn = ({ call }: Step): string | undefined => (call.name === "main@1/respond" ? (call.input as { text: string }).text : undefined);

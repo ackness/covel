@@ -4,9 +4,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { stripTypeScriptTypes } from "node:module";
 import { extname, join } from "node:path";
 import { z } from "zod";
-import { canonicalLanguage, fail, pick, shortId, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
+import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
 import { describe, describePlugins, missing, packFile, required, type Packs } from "../cli/packs.ts";
-import { loadExtension, loadWorld, saidIn } from "../cli/program.ts";
+import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import type { ScreenEvent, ShownStep, Start } from "./messages.ts";
 
@@ -33,11 +33,9 @@ const mime: Record<string, string> = {
   ".ttf": "font/ttf",
   ".otf": "font/otf",
 };
-const statuses: Record<string, number> = { invalid_input: 400, not_allowed: 403, not_found: 404, conflict: 409 };
+const statuses: Record<string, number> = { invalid_input: 400, invalid_save: 400, missing_pack: 400, save_too_large: 413, not_allowed: 403, not_found: 404, conflict: 409 };
 const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf)$/;
 
-const originSchema = z.object({ world: z.string(), extensions: z.array(z.string()).default([]) });
-const extensionOf = ({ call }: Step) => call.name === "kernel@1/change" && (call.input as { extension?: string }).extension;
 const initial = (game: Game, key: string) => game.steps()[0]!.changes.find((c) => c.key === key)!.value as string;
 function installed(game: Game) {
   const steps = game.steps();
@@ -47,6 +45,7 @@ function installed(game: Game) {
 }
 const newGame = z.object({ world: z.string(), language: z.string(), extensions: z.array(z.string()).default([]) });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
+const streamEvent = (event: ScreenEvent) => `data: ${JSON.stringify(event)}\n\n`;
 
 /**
  * A client like the command line: it only calls contracts and passes on what the game reports.
@@ -54,6 +53,7 @@ const playerCall = z.object({ name: z.string(), input: z.json(), request: z.stri
  */
 export function createWeb(options: { kernel: Kernel; hasModel: boolean; packs: Packs; password?: string }) {
   const { kernel, password, packs } = options;
+  const readers = new Map<ServerResponse, string>();
 
   function admit({ headers }: IncomingMessage): boolean {
     // Without a password, another website could rename its own host to reach the games through this browser.
@@ -102,6 +102,13 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; packs: P
     if (rest.length > 0) throw fail("not_found", "No such address");
     if (request.method === "GET") {
       if (area === "start" && id === undefined) return sendJson(response, await start(language));
+      if (area === "games" && id && action === "save") {
+        const name = decode(id);
+        const file = await save(kernel, name);
+        const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16));
+        response.setHeader("content-disposition", `attachment; filename*=UTF-8''${encoded}.json`);
+        return sendJson(response, file);
+      }
       // Only pictures, styles and fonts, so a world or theme cannot serve a page or a script under this address.
       if ((area === "themes" || area === "worlds") && id && action && ASSET.test(action)) {
         const { folder } = required(area === "themes" ? packs.themes : packs.worlds, id);
@@ -112,21 +119,37 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; packs: P
         }
       }
     }
+    if (request.method === "POST" && url.pathname === "/restore") {
+      // Leave room for several MB of history while bounding the JSON we hold in memory.
+      const file = await body(request, z.unknown(), 16_000_000);
+      const game = await restore(kernel, packs, file);
+      return sendJson(response, { id: game.id });
+    }
     if (request.method === "POST" && area === "games") {
       if (id === undefined) {
         const input = await body(request, newGame);
         const world = required(packs.worlds, input.world);
         const extensions = input.extensions.map((id) => required(packs.worlds, id).folder);
         const { start } = await loadWorld(world.folder, input.language, extensions, packs);
-        const names = (await kernel.list()).map(({ game }) => game);
-        const game = await kernel.create({ id: shortId(input.world, (id) => names.includes(id)), ...start });
+        const game = await kernel.create({ id: await freshId(kernel, input.world), ...start });
         return sendJson(response, { id: game.id });
       }
-      const game = await kernel.open(decode(id));
+      const name = decode(id);
+      if (action === "remove") {
+        await body(request, z.null());
+        await kernel.remove(name);
+        for (const [reader, game] of readers) if (game === name) reader.end(streamEvent({ type: "removed" }));
+        return sendJson(response, null);
+      }
       if (action === "events") {
         await body(request, z.null());
+        const game = await kernel.open(name);
+        if (response.destroyed) return;
+        readers.set(response, name);
+        response.on("close", () => readers.delete(response));
         return follow(game, language, response, packs);
       }
+      const game = await kernel.open(name);
       if (action === "call") {
         const { name, input, request: requestId, seen } = await body(request, playerCall);
         if (name === "kernel@1/change" && input && typeof input === "object" && "extension" in input) {
@@ -166,8 +189,7 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; packs: P
  * It answers a POST because free Cloudflare tunnels hold back the answer to a GET until it is complete.
  */
 function follow(game: Game, language: string, response: ServerResponse, packs: Packs): void {
-  if (response.destroyed) return; // The page left while the game was being opened.
-  const send = (event: ScreenEvent) => response.write(`data: ${JSON.stringify(event)}\n\n`);
+  const send = (event: ScreenEvent) => !response.writableEnded && response.write(streamEvent(event));
   const change = (step: Step) => {
     const { add = {}, on = [], off = [] } = step.call.input as { add?: object; on?: string[]; off?: string[] };
     const extension = extensionOf(step);
@@ -233,13 +255,13 @@ function decode(part: string): string {
   }
 }
 
-async function body<T>(request: IncomingMessage, schema: z.ZodType<T>): Promise<T> {
+async function body<T>(request: IncomingMessage, schema: z.ZodType<T>, saveLimit?: number): Promise<T> {
   // Browsers ask before sending this type across sites, and nobody answers them.
   if (!request.headers["content-type"]?.startsWith("application/json")) throw fail("invalid_input", "Send JSON");
   let text = "";
   for await (const chunk of request.setEncoding("utf8")) {
     text += chunk;
-    if (text.length > 100_000) throw fail("invalid_input", "Too long");
+    if (text.length > (saveLimit ?? 100_000)) throw fail(saveLimit ? "save_too_large" : "invalid_input", "Too long");
   }
   try {
     return schema.parse(JSON.parse(text));
