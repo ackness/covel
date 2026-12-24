@@ -9,16 +9,18 @@ import { review } from "#contracts/review";
  * Every method that a model may call takes part by itself.
  */
 export const bookkeeper = definePlugin({ id: "official.bookkeeper", uses: { model, kernel, facts: every(facts) } }).provide(review, {
-  async review({ news, story }, ctx) {
+  async review({ before, news, story }, ctx) {
     const tools = await ctx.use.kernel.tools(null);
     if (tools.length === 0) return null;
     const known = await Promise.all(ctx.use.facts.map((keeper) => keeper.check(null)));
+    // A price is often named in one passage and paid in the next.
+    const earlier = before && `[before]\n${before}`;
     const passage = `[passage]\n${news}\n\n[narrator] ${story}`;
     const { toolCalls } = await ctx.use.model.text({
       purpose: "judge",
       messages: [
         { role: "system", text: ctx.t("rules") },
-        { role: "user", text: [...known.filter(Boolean), passage].join("\n\n") },
+        { role: "user", text: [...known, earlier, passage].filter(Boolean).join("\n\n") },
       ],
       tools,
     });

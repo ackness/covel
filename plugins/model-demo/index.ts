@@ -8,7 +8,7 @@ export function modelDemo(onRequest: (request: Request) => void = () => {}) {
   return definePlugin({ id: "official.model-demo", scope: "host" }).provide(model, {
     async text({ purpose, messages, tools, preview }, ctx) {
       onRequest({ purpose, messages, tools });
-      const said = messages.at(-1)?.text.split("\n\n[facts]")[0] ?? ""; // Facts are not for the player.
+      const said = messages.at(-1)?.text.split("[passage]\n").at(-1)!.split("\n\n[facts]")[0] ?? ""; // Only what is new.
       const usage = { input: 0, cached: 0, output: 0 };
       if (purpose === "suggest") return { model: "demo", text: "", toolCalls: [], usage };
       if (purpose === "judge") {

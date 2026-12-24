@@ -98,6 +98,12 @@ test("questions nobody can answer clearly are refused, and without its turn the 
 /** What the narrator was told so far; right after the setup, the opening. */
 const opening = (game: Game) => JSON.stringify(game.steps().flatMap((step) => step.changes).filter(({ plugin, value }) => plugin === "official.narrator" && JSON.stringify(value).includes('"user"')));
 
+test("the bookkeeper also reads the passage before, where a price may have been named", async () => {
+  const { turn } = await setup({}, "The way costs one coin.");
+  const { judge } = await turn("I pay", "He nods.");
+  assert.match(judge, /\[before\]\nThe way costs one coin\.\n\n\[passage\]\n\[player\] I pay\n\n\[narrator\] He nods\.$/);
+});
+
 test("a world's numbers and stages keep to their limits, and both models know them", async () => {
   const { turn, panel, messages } = await setup({ "official.sheet": { values } });
   await turn("I rest", "You fall.", { name: "sheet@1/change", input: { id: "hp", by: -50 } }, { name: "sheet@1/change", input: { id: "trust", by: 2 } }, { name: "sheet@1/move", input: { id: "tide", to: "flood" } });
