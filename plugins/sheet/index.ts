@@ -4,10 +4,10 @@ import { facts } from "#contracts/facts";
 import { health } from "#contracts/health";
 import { sheet } from "#contracts/sheet";
 
-const common = { id: z.string(), name: z.string(), rule: z.string(), hidden: z.boolean().default(false) };
+const common = { id: z.string(), name: z.string(), rule: z.string(), hidden: z.boolean().default(false), forward: z.boolean().default(false) };
 const valueSchema = z.union([
   z.strictObject({ ...common, start: z.int(), min: z.int(), max: z.int(), health: z.boolean().default(false) }),
-  z.strictObject({ ...common, start: z.int(), stages: z.array(z.string()).min(1), forward: z.boolean().default(false) }),
+  z.strictObject({ ...common, start: z.int(), stages: z.array(z.string()).min(1) }),
 ]);
 type Value = z.infer<typeof valueSchema>;
 const settings = z.object({ values: z.array(valueSchema) });
@@ -31,6 +31,7 @@ async function find(ctx: C, id: string): Promise<{ value: Value; now: number }> 
 
 async function put(ctx: C, value: Value, before: number, now: number): Promise<null> {
   if (now === before) return null;
+  if (value.forward && now < before) throw fail("not_allowed", `${value.id} never goes back`);
   await ctx.state.set("now", { ...(await ctx.state.get("now")), [value.id]: now });
   if (value.hidden) return null;
   const { name } = value;
@@ -53,7 +54,6 @@ export const sheetPlugin = definePlugin({ id: "official.sheet", state })
       const { value, now } = await find(ctx, id);
       const next = "stages" in value ? value.stages.indexOf(to) : -1;
       if (next < 0) throw fail("invalid_input", `${id} has no stage "${to}"`);
-      if ("stages" in value && value.forward && next < now) throw fail("not_allowed", `${id} never goes back`);
       return put(ctx, value, now, next);
     },
   })

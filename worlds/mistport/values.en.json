@@ -1,0 +1,123 @@
+[
+  {
+    "id": "vitality",
+    "name": "Vitality",
+    "start": 20,
+    "min": 0,
+    "max": 20,
+    "health": true,
+    "rule": "Drops by 1 to 6 when the player is injured, chilled, exhausted, or hit by relic backlash (1 to 2 for minor strain, 4 to 6 for serious wounds); recovers by 2 to 5 when resting safely, treated, or eating warm food."
+  },
+  {
+    "id": "stress",
+    "name": "Stress",
+    "start": 0,
+    "min": 0,
+    "max": 20,
+    "rule": "Rises by 1 to 4 after fog-beast dread, flood pressure, witnessing fog-rot horrors, or carrying heavy secrets (1 to 2 for mild tension, 3 to 4 for sharp shock); drops by 1 to 4 when resting safely or backed by a steady ally."
+  },
+  {
+    "id": "fog-rot",
+    "name": "Fog-Rot",
+    "start": 0,
+    "min": 0,
+    "max": 100,
+    "rule": "Rises by 5 to 15 when the player channels Tide-Force, activates volatile relics, or endures deep-fog anomalies (5 to 8 for mild exposure, 10 to 15 for heavy channeling or backlash); fog-rot is irreversible and never decreases, even with rest.",
+    "forward": true
+  },
+  {
+    "id": "tide",
+    "name": "Tide",
+    "stages": [
+      "Rising tide",
+      "High tide",
+      "Falling tide",
+      "Low tide"
+    ],
+    "start": 2,
+    "rule": "Advances by one stage in a loop when the player waits for the tide, rests, crosses districts, or spends long exploring; brief conversations stay put, and the deep ebb is tracked separately."
+  },
+  {
+    "id": "deep-ebb",
+    "name": "Deep Ebb",
+    "stages": [
+      "Triple warning",
+      "Past step ninety",
+      "Ruins fully exposed",
+      "Flood bell",
+      "Sudden flood",
+      "Tide back in"
+    ],
+    "start": 0,
+    "forward": true,
+    "rule": "Advances by one stage in order only when the passage explicitly shows the next tide signal (water below step ninety, ruins fully exposed, flood bell ringing, sudden flood surging in, or tide back to normal), never skipping or reversing."
+  },
+  {
+    "id": "council-attitude",
+    "name": "Council Attitude",
+    "start": 0,
+    "min": -3,
+    "max": 3,
+    "rule": "Rises by 1 (at most 2 for a major event) when the player openly helps the Council, upholds the Tide-Seal Decree, or betrays the Salt Fangs; drops by 1 (at most 2) for defying the decree, exposing Council secrets, or visibly siding with the Salt Fangs."
+  },
+  {
+    "id": "guild-attitude",
+    "name": "Guild Attitude",
+    "start": 0,
+    "min": -3,
+    "max": 3,
+    "rule": "Rises by 1 (at most 2 for a major event) when the player respects appraisal and archive rules, protects Guild records, or aids the search for Qi; drops by 1 (at most 2) for using unappraised relics, stealing or leaking files, or publicly accusing the Guild."
+  },
+  {
+    "id": "salt-fangs-attitude",
+    "name": "Salt Fangs Attitude",
+    "start": 0,
+    "min": -3,
+    "max": 3,
+    "rule": "Rises by 1 (at most 2 for a major event) when the player honors deals, respects the rule against harming unwitting civilians, or works for the Salt Fangs; drops by 1 (at most 2) for breaking promises, endangering civilians with relics, or visibly siding with the Council."
+  },
+  {
+    "id": "congregation-attitude",
+    "name": "Congregation Attitude",
+    "start": 0,
+    "min": -3,
+    "max": 3,
+    "rule": "Rises by 1 (at most 2 for a major event) when the player respects the Mist Lord's faith, helps the fog-rotted, or aids Frost and the faithful; drops by 1 (at most 2) for exposing their prophecies, reporting Sunken Bell Hall to the Council, or publicly denouncing them as a cult."
+  },
+  {
+    "id": "su-yao-trust",
+    "name": "Su Yao's Trust",
+    "start": 3,
+    "min": 0,
+    "max": 10,
+    "hidden": true,
+    "rule": "Rises by 1 to 2 when the player keeps the half-letter secret, respects her position in the Guild, or brings verifiable progress; drops by 1 to 2 for leaking secrets, forging evidence, or forcing her to choose sides on the spot."
+  },
+  {
+    "id": "lin-yuanzhou-trust",
+    "name": "Lin Yuanzhou's Trust",
+    "start": 2,
+    "min": 0,
+    "max": 10,
+    "hidden": true,
+    "rule": "Rises by 1 to 2 when the player guards his tide-sense secret, investigates alongside him, or shields him from danger; drops by 1 to 2 for pressing him to show Tide-Force in public, exposing his secret, or leaving him in peril."
+  },
+  {
+    "id": "iron-meg-trust",
+    "name": "Iron Meg's Trust",
+    "start": 1,
+    "min": 0,
+    "max": 10,
+    "hidden": true,
+    "rule": "Rises by 1 to 2 when the player keeps bargains, repays favors, or states an honest stance on the Key fragments; drops by 1 to 2 for lying to her, dodging a debt, selling dangerous relics to unwitting civilians, or informing to the Council."
+  },
+  {
+    "id": "xiao-shuang-trust",
+    "name": "Frost's Trust",
+    "start": 2,
+    "min": 0,
+    "max": 10,
+    "hidden": true,
+    "rule": "Rises by 1 to 2 when the player listens to her as an equal person, speaks honestly about the fog, or helps her see what the Congregation hides; drops by 1 to 2 for treating her as a tool, mocking her as mad, or leading Council enforcers after her."
+  }
+]

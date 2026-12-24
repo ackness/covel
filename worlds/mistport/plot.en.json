@@ -1,0 +1,140 @@
+[
+  {
+    "id": "examine-half-letter",
+    "quest": "Where Did Qi Go?",
+    "goal": "Examine the half-letter with Su Yao and note its words and the black tide-salt on its edge",
+    "when": "Su Yao shows or hands over Qi's half-letter, and the player reads that \"the Key must not fall into his hands\" and notes the black tide-salt crusted along its edge."
+  },
+  {
+    "id": "compare-independent-sources",
+    "quest": "Where Did Qi Go?",
+    "goal": "Check Qi's departure route and tide against independent testimony or tide-sigil records",
+    "when": "The player verifies Qi's departure tide or route into the Undertow using an independent source other than Su Yao, such as witness testimony, written records, or tide-sigils below."
+  },
+  {
+    "id": "secure-route-evidence",
+    "quest": "Where Did Qi Go?",
+    "goal": "Secure the evidence of Qi's route before deciding whether to go deeper or withdraw",
+    "when": "The player takes a concrete step—sealing it in the archive, packing it waterproof, or having a named witness record it—to preserve key evidence of where Qi went."
+  },
+  {
+    "id": "inspect-archive-records",
+    "quest": "The Missing Page of Report 74",
+    "goal": "Check the catalog of Appraisal Report 74 and the gap in the visitor ledger",
+    "when": "At the Sealed Archive or from a reliable copy, the player checks the catalog entry for Appraisal Report 74 listing a \"hinged-tooth grey fragment\" and confirms a page was cleanly removed from that day's visitor ledger."
+  },
+  {
+    "id": "trace-fragment-custody",
+    "quest": "The Missing Page of Report 74",
+    "goal": "Find independently verifiable testimony or records tracing where the fragment went, and secure them",
+    "when": "The player obtains independent testimony or records identifying who removed the page or where the hinged-tooth grey fragment went, and takes a concrete step to preserve that evidence."
+  },
+  {
+    "id": "compare-tide-lines",
+    "quest": "Three Times in the Echo Gallery",
+    "goal": "Compare the Echo Gallery's tide lines, Qi's tide-sigil, the private unit's rope marks, and the nursery-rhyme copper plate",
+    "when": "Inside the Echo Gallery, the player examines and compares the tide lines against Qi's tide-sigil, the private unit's fresh rope marks, and the nursery-rhyme copper plate to note their conflicting sequence."
+  },
+  {
+    "id": "preserve-gallery-record",
+    "quest": "Three Times in the Echo Gallery",
+    "goal": "Secure a record of the Echo Gallery's traces before the flood, noting the unexplained contradictions",
+    "when": "Before Deep Ebb reaches Sudden flood, the player secures a record of the Echo Gallery's traces and timing contradictions by rubbing, written notes, waterproof storage, or a named witness."
+  },
+  {
+    "id": "read-first-record",
+    "quest": "The Survivor's First Words",
+    "goal": "Read the survivor's earliest ward record and check how his words were altered",
+    "when": "At Stilltide Asylum, the player inspects the three-years-ago survivor's earliest ward record or clear signs of alteration or removal, verifying that his first words were not \"It woke up down there.\""
+  },
+  {
+    "id": "hear-survivor",
+    "quest": "The Survivor's First Words",
+    "goal": "Hear the survivor firsthand, compare his words with the record, and keep a verifiable copy",
+    "when": "The player hears the survivor on the lowest floor of Stilltide Asylum firsthand, compares his words with the ward record, and keeps a verifiable written copy."
+  },
+  {
+    "id": "echo-gallery-flooded",
+    "when": "Deep Ebb reaches Sudden flood, and surging seawater pours into the Undertow and the Echo Gallery.",
+    "cancels": [
+      "compare-tide-lines",
+      "preserve-gallery-record"
+    ],
+    "tell": "Surging floodwater drowns the Echo Gallery, washing away any uncopied tide-sigils and fresh rope marks so they can no longer be matched as they were; any record the player already secured elsewhere survives this surge."
+  },
+  {
+    "id": "frost-hears-it",
+    "when": "Deep Ebb is at Ruins fully exposed or Flood bell, Congregation Attitude is at least 2, and the player is in the Undertow or near the Echo Gallery.",
+    "tell": "Frost slips away from the Congregation to meet the player privately and leads them down deep-ebb steps beside the Echo Gallery; she says the fog pauses between words just as Qi does, shows her wrist tide-sigil, asks if the player hears it too, and admits she fears the Congregation using her as proof. Play this encounter without explaining the Mist Lord or confirming Qi's location."
+  },
+  {
+    "id": "meg-shows-the-fragment",
+    "after": [
+      "inspect-archive-records"
+    ],
+    "when": "Salt Fangs Attitude is at least 2, and the player is in Mid-Harbor, the Undertow, or in contact with the Salt Fangs.",
+    "tell": "Iron Meg invites the player to a hidden Salt Fangs storehouse and shows the hinged-tooth grey fragment from Report 74's missing page, admitting her people took it from the Sealed Archive because Chen Yuanshan's men were hunting it first; she refuses to say what the Key opens and asks whether the player stands with her or the Council. State her terms clearly and leave the choice to the player."
+  },
+  {
+    "id": "meg-calls-the-debt",
+    "after": [
+      "meg-shows-the-fragment"
+    ],
+    "when": "Salt Fangs Attitude is 0 or lower, and the player is moving through Mid-Harbor's alleys or docks.",
+    "tell": "Two Salt Fang enforcers stop the player at a wet alley mouth and politely demand payment for Meg's earlier information: news from the Council or one key investigative lead. Meg stays away. Let the player pay, stall, or turn on them without opening immediately with a fight to the death."
+  },
+  {
+    "id": "gallery-washed-clean",
+    "when": "After the Echo Gallery's traces are washed away when Deep Ebb reaches Sudden flood or tampered with before being secured, the player returns near the gallery or tries to salvage what was lost.",
+    "tell": "Show that the traces can no longer be checked as they were (salt lines worn smooth by water, or marks visibly altered). An Undertow local who passed through offers to describe from memory where the marks lay, though unsure of their timing; make clear this is only recollection and cannot replace physical proof."
+  },
+  {
+    "id": "survivor-retracts",
+    "when": "At Stilltide Asylum, the player hears testimony from the survivor differing from \"It woke up down there,\" or matches his account against the earliest ward record.",
+    "tell": "A Council guard appears at the ward door, and under pressure the survivor denies what he just said and avoids the player's eyes. Retract only words the player actually heard, make clear who is present, and let the player protect their notes, press him, or leave—without revealing what lies beneath the Undertow."
+  },
+  {
+    "id": "fragment-changes-hands",
+    "when": "The hinged-tooth grey fragment is seized, stolen, or confiscated by someone else in the passage, passing into a new holder's hands.",
+    "tell": "A witness reports spotting the carrier passing through Mid-Harbor with the wrapped parcel and names their direction, without seeing a handover. Keep the new holder already established, make clear that pursuit will cost precious time before the tide turns, and do not recover the fragment for the player."
+  },
+  {
+    "id": "secured-record-survives",
+    "after": [
+      "preserve-gallery-record"
+    ],
+    "when": "Deep Ebb reaches Sudden flood, and surging water swallows the Echo Gallery.",
+    "tell": "As the flood drowns the Echo Gallery, confirm that the record the player secured earlier remains intact wherever they stored it (unless separately forged or leaked), contrasting one concrete detail on paper with the traces vanishing underwater to leave material for the next comparison without solving the whole case."
+  },
+  {
+    "id": "letter-ready-to-compare",
+    "after": [
+      "examine-half-letter"
+    ],
+    "when": "In this passage the player concretely secures the half-letter or a copy, or meets Su Yao again while carrying the secured half-letter.",
+    "tell": "Su Yao examines the secured half-letter again, points out that the black tide-salt cannot match a high-tide departure, and suggests comparing those salt marks with the Echo Gallery's tide lines. Respect any damage or leaks already established without deciding when the salt reached the paper or naming the letter's unnamed man."
+  },
+  {
+    "id": "bone-arch-standoff",
+    "when": "Deep Ebb is at Ruins fully exposed or Flood bell, and the player arrives at the Bone Arch beyond step ninety of the Drawdown Steps carrying a Key fragment or leads to one.",
+    "tell": "Three sets of cold lamp-light meet at the Bone Arch: Grey Falcon's private unit holds the stair mouth, Iron Meg and her Salt Fangs watch from behind the side pillars, and Frost stands on the half-submerged stone threshold where fresh tide-sigils in the shallow water show a gloved elder recently passed through, while the returning tide echoes along the gallery behind. Build this standoff strictly from established fragment holders and faction attitudes, leaving the player free to choose a side, yield a fragment, step through, or pull back—without declaring Qi alive or dead."
+  },
+  {
+    "id": "su-yao-sealed-marginalia",
+    "after": [
+      "examine-half-letter"
+    ],
+    "when": "Su Yao's Trust is at least 5, and in this passage the player privately reviews the half-letter or the Sealed Archive gap with Su Yao and presses her on Guild record-keeping.",
+    "tell": "After checking the door, Su Yao slides half a salt-stained duplicate tide register Qi left in a hidden drawer and lets the player memorize two lines comparing dates and tide levels: three days before Report 74 was sealed, the deep-ebb level was manually entered two inches low, proving the Sealed Archive was opened from inside before locking. She refuses to let the book leave the room or name the culprit, but promises an unlogged lantern before the flood and access to the Guild's back stair."
+  },
+  {
+    "id": "flow-deep-ebb",
+    "when": "Deep Ebb advances to Ruins fully exposed or Flood bell.",
+    "tell": "Make preserving evidence compete with pushing deeper during the same escape window, letting the flood bell force hard priorities; every choice must leave a visible cost in vitality, fog-rot, faction attitudes, or fragment control."
+  },
+  {
+    "id": "flow-truth",
+    "when": "Deep Ebb advances to Sudden flood or Tide back in.",
+    "tell": "Bring the player's secured evidence and known Key fragments to the final reckoning so the emerging truth answers earlier contradictions, leaving the player to decide whether to expose, seal, or open what lies behind the door."
+  }
+]
