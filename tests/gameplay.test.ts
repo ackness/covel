@@ -17,11 +17,13 @@ type Call = { name: string; input: Json };
 /** A game whose narrator says what the test tells it to, and whose bookkeeper finds what the test wants. */
 async function setup(settings: Record<string, Record<string, Json>>, opening = "It begins.", random = () => 0.5, correct = (_last: string): Call[] => []) {
   const asked: { purpose: string; last: string }[] = [];
+  const proposals: Json[] = [];
   let next: { story: string; calls: Call[] } = { story: opening, calls: [] };
   const scripted = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
     async text({ purpose, messages }) {
       const last = messages.at(-1)!.text;
       asked.push({ purpose, last });
+      if (purpose === "author") return { model: "test", text: "", toolCalls: [{ name: "propose", input: proposals.shift()! }], usage: { input: 0, cached: 0, output: 0 } };
       if (purpose === "suggest") return { model: "test", text: "1. I run\n- I hide\n\n3 coins for you!\nI stay", toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
       const judge = purpose === "judge";
       // Each event is found once, or a fight that was won would start again right away.
@@ -31,13 +33,13 @@ async function setup(settings: Record<string, Record<string, Json>>, opening = "
   });
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), scripted, ...gamePlugins], texts: officialTexts, random });
   const first = settings["official.character"] && "official.character";
-  const plugins = [...(first ? ["character"] : []), "narrator", "bookkeeper", "sheet", "plot", "items", "journal", "lore", "guide", "checks", "combat"].map((name) => `official.${name}`);
+  const plugins = [...(first ? ["character"] : []), "narrator", "author", "bookkeeper", "sheet", "plot", "items", "journal", "lore", "guide", "checks", "combat"].map((name) => `official.${name}`);
   const all = { "official.sheet": { values: [] }, "official.plot": { points: [] }, "official.lore": { entries: [] }, ...settings };
   const game = await kernel.create({ id: "g", plugins, main: "official.narrator", first, settings: all });
   await game.resume();
   const shown = async (place: string) => (await game.views()).filter((view) => view.place === place).map((view) => game.render(view));
   return {
-    game,
+    game, proposals, asked,
     /** Plays one turn and returns what the narrator and the bookkeeper were asked. */
     async turn(text: string, story: string, ...calls: Call[]) {
       next = { story, calls };
@@ -167,6 +169,35 @@ test("people and places are explained once, when they come up", async () => {
   assert.equal((await turn("Hello Ann", "She nods.")).narrator, "[player] Hello Ann");
   assert.match((await turn("Where is the old mill?", "There.")).narrator, /Old Mill: It burned\.$/);
   assert.deepEqual(await panel(), [{ type: "card", title: "Ann", text: "Bakes bread.", image: "w/ann.webp", rows: [] }]);
+});
+
+test("only a confirmed proposal reaches the narrator, until undo", async () => {
+  const { game, proposals, asked, turn } = await setup({ "official.lore": { entries: [{ id: "ada", name: "Ada", text: "Private." }] } });
+  const seen = game.steps().at(-1)!.seq;
+  const propose = () => game.call("propose@1/propose", { text: "Ann is secretly a spy." }, undefined, seen);
+  for (const bad of [{ on: ["test.x"] }, { off: ["official.plot"] }, { add: { "official.items": { start: ["gold"] } } }] as Json[]) {
+    proposals.push(bad, bad);
+    assert.equal((await propose()).ok, false);
+    assert.equal(proposals.length, 0);
+  }
+  proposals.push({ add: { "official.plot": { points: [{ goal: "Spy" }] } } },
+    { add: { "official.lore": { entries: [{ id: "ada", name: "Ann", text: "A spy.", person: true }] } } });
+  const result = await propose();
+  assert.ok(result.ok, JSON.stringify(result));
+  const requests = asked.filter((r) => r.purpose === "author");
+  assert.equal(requests.length, 8);
+  proposals.push({ note: "No gold." });
+  assert.deepEqual(await propose(), { ok: true, value: { add: {}, on: [], off: [], note: "No gold." } });
+  assert.match(requests[0]!.last, /Ada/);
+  assert.doesNotMatch(requests[0]!.last, /Private/);
+  assert.match(requests.at(-1)!.last, /quest and goal/);
+  assert.equal(game.steps().at(-1)!.seq, seen);
+  assert.equal(game.canUndo(), false);
+  assert.match(JSON.stringify(result.value), /"id":"\w+-\w{4}"/);
+  assert.ok((await game.call("kernel@1/change", result.value, "confirm", seen)).ok);
+  assert.match((await turn("Ann?", "Here.")).narrator, /Ann: A spy/);
+  for (let i = 0; i < 2; i++) assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.doesNotMatch((await turn("Ann?", "Who?")).narrator, /spy/);
 });
 
 test("lore added during play can be known without being mentioned or met", async () => {

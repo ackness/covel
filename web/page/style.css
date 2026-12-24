@@ -532,7 +532,7 @@ html[data-state="failed"] .reading::before {
   padding: 0.5rem clamp(1rem, 4vw, 2.25rem);
   font-size: 0.9rem;
 }
-.reading form {
+form {
   display: flex;
   align-items: end;
   gap: 0.6rem;
@@ -543,7 +543,7 @@ html[data-state="failed"] .reading::before {
   background: var(--input-bg);
   transition: border-color 160ms ease, box-shadow 180ms ease;
 }
-.reading form:focus-within {
+form:focus-within {
   border-color: var(--accent);
   box-shadow: var(--focus-ring);
 }
@@ -651,6 +651,15 @@ dialog .card {
 dialog .row {
   padding-top: 0.6rem;
 }
+.adjust { display: grid; gap: 1rem; overflow-wrap: anywhere; }
+.adjust form { margin: 0; }
+.adjust > :empty { display: none; }
+.adjust h3 { font-size: 0.9rem; color: var(--accent-2); margin-block: 0.5rem; }
+.option { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; padding-block: 0.65rem; cursor: pointer; }
+.option + .option { border-top: 1px solid var(--line); }
+.option small { display: block; }
+.option small:not(.problem), .adjust > small { color: var(--muted); }
+.option input { flex: none; width: 1.15rem; height: 1.15rem; accent-color: var(--accent); }
 dialog.drawer {
   width: min(26rem, calc(100vw - 1.5rem));
   max-height: 86dvh;
@@ -910,6 +919,7 @@ progress[data-trend] {
   header select {
     padding: 0.35rem 0.6rem;
   }
+  header:has(h1) select { flex: 1 1 4rem; }
   header select {
     max-width: 8.5rem;
     min-width: 0;

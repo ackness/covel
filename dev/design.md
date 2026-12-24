@@ -169,10 +169,10 @@ Details and evidence stay in the old repository; look them up there, do not move
 | 4 Better play (done) | Quests, suggestions, themes, items, dice, making a character | both worlds are played through with all of them |
 | 5 Changing a running game (done) | Declared settings, `change`, stopping, a call that says which screen it answers | in a real game a person added in the middle appears when they are met; a plugin is switched off and is back after undo; a late click on an old screen does nothing |
 | 6 Packs | Finding and checking them, extensions, plugins from outside, one page for authors and their agents | an extension of Mistport and a plugin, both written outside the repository, work without changing a file in it; an agent makes a playable world out of a page of prose |
-| 7 Adding by talking | A plugin that turns a sentence into an addition and shows it for confirmation | one sentence changes a running game and nobody sees JSON |
+| 7 Adding by talking (done) | A plugin that turns a sentence into an addition and shows it for confirmation | one sentence changes a running game and nobody sees JSON |
 | 8 Long games | A ledger that stays right and short, goals that keep the story moving; compaction only for cost | after 60 turns no goal is stuck, no note is outdated and the story still moves |
 | 9 Strangers' code, then the outside | Sandbox; Telegram, images | one game is played on the page and in a chat |
 
-Step 8 runs beside 6: in three games of 60 turns over half of the turns led nowhere, while 15 of 16 contradictions happened with the right passage still in the conversation. So neither memory nor compaction is what is missing.
+Step 8 is mostly done. In three games of 60 turns over half of the turns led nowhere, while 15 of 16 contradictions happened with the right passage still in the conversation. So neither memory nor compaction was missing: since the narrator knows the open goals and the bookkeeper corrects itself, two of these games no longer stand still. In Mistport three of its four quests end within 60 turns, before it was two. Still open: a judge that takes 9 seconds there.
 
 Every step ends with a round of deleting. **How the design is tested**: step 1 used the two most different plugins on purpose, to see whether three concepts are enough. Step 3 needed one kernel change: several plugins may provide a contract and the caller reaches all of them, which replaced both the planned events and optional contracts.

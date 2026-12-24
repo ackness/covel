@@ -15,6 +15,7 @@
   "plugins": [
     "official.character",
     "official.narrator",
+    "official.author",
     "official.bookkeeper",
     "official.lore",
     "official.sheet",

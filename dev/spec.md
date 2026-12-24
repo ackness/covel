@@ -79,7 +79,7 @@ type Step = {
 
 - `ctx.show(block)` puts something into the story and the save; `ctx.preview(text)` is only for watching it being written.
 - `NewGame.origin` is optional JSON, stored as the input of `kernel@1/create` and returned by `storage@1/list` as `origin` (default `null`). The program records `{ world, extensions }` by id. The first step holds the combined settings and plugin list.
-- A client gives every request an id. Sending the same id again does not run it again but returns the first result, also after a restart.
+- A client gives every request an id. Sending the same id again does not run it again but returns the first result, also after a restart. A step that changed and showed nothing is not stored, so it may run again.
 - Error codes: invalid_input, not_found, not_allowed, conflict, unavailable, internal, expired (the caller saw an older step), cancelled (the player stopped it). The message is for developers; clients translate the code.
 - Calls between plugins only go to the debug record. Everything the model has seen must be in the log.
 - Unknown content is skipped if it is marked as ignorable; otherwise the game does not open and says what is missing.

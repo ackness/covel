@@ -1,0 +1,5 @@
+{
+  "settings.entries.name": "名称", "settings.entries.keys": "别名",
+  "settings.entries.person": "人物", "settings.entries.always": "始终告知叙述者",
+  "settings.entries.text": "给叙述者的设定", "settings.entries.about": "给玩家的介绍", "settings.entries.image": "图片"
+}

@@ -13,6 +13,8 @@
   "plugins": [
     "official.character",
     "official.narrator",
+    "official.author",
+    "official.lore",
     "official.bookkeeper",
     "official.sheet",
     "official.plot",
@@ -22,6 +24,7 @@
     "official.combat"
   ],
   "settings": {
+    "official.lore": { "entries": [] },
     "official.character": {
       "questions": {
         "file": {

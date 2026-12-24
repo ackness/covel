@@ -22,6 +22,8 @@ A provider is any OpenAI-compatible address, and `key` is the *name* of the envi
 
 All games are in `~/.covel-v3/games.db`; the web page and the command line share them.
 
+Choose extensions before you begin, or use **Adjust** to add one later or switch plugins on and off. With a model, describe a person, place or goal there, or type `/add` followed by your idea in the command line. Review the proposed details and confirm to add them to the story. Undo takes back a change just like any other action.
+
 ## Playing from elsewhere
 
 The page only answers on this computer. To reach it from your phone, set a password and put a tunnel in front:
@@ -56,7 +58,7 @@ Copy a folder from `worlds/` into `~/.covel-v3/packs/`, give it a new name using
 | `official.sheet` | `values`: numbers and stages, each with the rule for when it changes |
 | `official.plot` | `points`: goals of quests the player sees, and secrets the narrator learns when they are due |
 | `official.items` | `start`: what the player carries at the beginning, money included |
-| `official.bookkeeper`, `official.journal`, `official.guide`, `official.checks`, `official.combat` | nothing; `guide` suggests what to do next and costs one more short request per passage; `checks` rolls dice when the player tries something that may fail, belongings, strengths and wounds count |
+| `official.author`, `official.bookkeeper`, `official.journal`, `official.guide`, `official.checks`, `official.combat` | nothing; `guide` suggests what to do next and costs one more short request per passage; `checks` rolls dice when the player tries something that may fail, belongings, strengths and wounds count |
 
 A point of the plot happens when a model finds its `when` in the story, when its `if` fits the values, or when both do:
 

@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { z } from "zod";
-import { fail, pick } from "#kernel";
+import { fail, pick, translate, type Texts } from "#kernel";
 
 export const worldsFolder = join(import.meta.dirname, "../worlds");
 const themesFolder = join(import.meta.dirname, "../themes");
@@ -40,8 +40,17 @@ export const describe = ({ id, title, summary }: z.infer<typeof description> & {
   ({ id, title: pick(title, language) ?? id, summary: pick(summary, language) ?? "" });
 
 type Entry = { folder: string; id: string };
-type PluginEntry = Entry & z.infer<typeof plugin> & { external: boolean; problem?: string };
+type PluginEntry = Entry & z.infer<typeof plugin> & { external: boolean; problem?: string; texts?: Texts };
 export type Packs = ReturnType<typeof findPacks>;
+
+export function describePlugins(packs: Packs, language: string) {
+  return [...packs.plugins.values()].filter((p) => !p.problem).map((p) => {
+    const texts = p.texts ?? {};
+    const keys = Object.keys(texts.en ?? {}).filter((key) => key.startsWith("settings."));
+    const labels = Object.fromEntries(keys.map((key) => [key, translate(texts, language, key)!]));
+    return { ...describe(p, language), labels };
+  });
+}
 
 export function problem(error: unknown) {
   if (error instanceof z.ZodError) return error.issues.map((issue) => `${issue.path.join(".") || "value"}: ${issue.message}`).join("\n");

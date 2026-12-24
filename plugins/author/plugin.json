@@ -1,0 +1,5 @@
+{
+  "id": "official.author",
+  "title": { "en": "Author", "zh": "创作助手", "ja": "創作アシスタント" },
+  "summary": { "en": "Turns your words into additions you can review.", "zh": "把你的想法写成新设定，等你确认后加入故事。", "ja": "あなたの言葉から、物語に加える設定を提案します。" }
+}

@@ -58,7 +58,7 @@ export type Game = {
   id: string;
   /**
    * A player's call. Resolves after the steps that follow from it, but reports only on itself.
-   * Repeating a call with the same request id returns the first result instead of running again.
+   * Repeating a stored call with the same request id returns the first result instead of running again.
    * `seen` is the newest step the player knew of; if the game has gone on since, the call is refused.
    */
   call(name: string, input: Json, request?: string, seen?: number): Promise<Result>;
@@ -69,7 +69,8 @@ export type Game = {
   resume(): Promise<Result | undefined>;
   views(): Promise<(Shown & { place: Place })[]>;
   /** What could take part in this game, and what does. */
-  plugins(): { id: string; on: boolean }[];
+  plugins(): { id: string; on: boolean; provides: string[] }[];
+  canChange(): boolean;
   /** Puts a block into words, in the reader's language or else in the language of the game. */
   render(shown: Shown, language?: string): ReadableBlock;
   /** The current line of the story, without the steps that were left behind. */
@@ -377,6 +378,7 @@ export function createKernel(options: {
     }
 
     const holder = () => history.get(KERNEL, "holder") as string;
+    const canChange = () => holder() === history.get(KERNEL, "main") && !history.get(KERNEL, "waiting");
 
     /** Goes back in this step. A plugin of that time may be gone by now, and then nobody could open the game again. */
     function goBack(frame: Frame, step: number): null {
@@ -407,11 +409,23 @@ export function createKernel(options: {
                 return goBack(frame, step);
               },
               change: async (input: Update, frame: Frame) => {
-                if (holder() !== history.get(KERNEL, "main")) throw fail("conflict", `${holder()} has to finish first`);
-                const next: Record<string, Json> = changed(lookup, input);
-                checkSetup((plugin, key) => next[key] ?? history.get(plugin, key));
+                if (!canChange()) throw fail("conflict", `${holder()} has to finish first`);
+                const next = checkedChange(input);
                 for (const [key, value] of Object.entries(next)) frame.draft.changes.push({ plugin: KERNEL, key, op: "set", value });
                 return null;
+              },
+              additions: async (add: Update["add"] | null, frame: Frame) => {
+                if (add) checkedChange({ on: [], off: [], add });
+                return active().flatMap((p) => {
+                  if (p.scope !== "game" || !p.settings) return [];
+                  const settings = settingsOf(p, frame) as Record<string, Json[]>;
+                  return Object.entries<z.ZodType>(p.settings.shape).flatMap(([list, field]) => {
+                    if (!field.meta()?.grows) return [];
+                    const { description = "", items } = z.toJSONSchema(field, { io: "input" });
+                    const known = (settings[list] ?? []).filter((item) => item && typeof item === "object" && ("id" in item || "name" in item));
+                    return [{ plugin: p.id, list, description, schema: items, known }];
+                  });
+                });
               },
               handoff: async ({ to, data }: { to?: string; data: Json }, frame: Frame) => {
                 const current = frame.draft.get(KERNEL, "holder") as string;
@@ -471,6 +485,7 @@ export function createKernel(options: {
         const value = await Promise.race([run(target, input, frame), stopped]);
         running = undefined; // From here on it is stored or not, but no longer stopped.
         const jump = frame.step.continueFrom;
+        if (jump === undefined && !frame.draft.changes.length && !frame.draft.shows.length) return { ok: true, value };
         await commit({
           parent: jump ?? history.steps.length - 1,
           call: { name, input, from: { type: from, id: from === "kernel" ? KERNEL : "local" }, request },
@@ -501,6 +516,12 @@ export function createKernel(options: {
     async function followUp(): Promise<void> {
       const result = await runWaiting();
       if (result && !result.ok) publish({ type: "failed", error: result.error });
+    }
+
+    function checkedChange(input: Update) {
+      const next: Record<string, Json> = changed(lookup, input);
+      checkSetup((plugin, key) => next[key] ?? history.get(plugin, key));
+      return next;
     }
 
     function changed(get: Lookup, { on, off, add }: Update) {
@@ -606,6 +627,7 @@ export function createKernel(options: {
         running?.abort();
       },
       canUndo: () => beforeLast() !== null,
+      canChange,
       resume: () => {
         const before = stops; // Whoever asked before the player stopped it does not start it again.
         return enqueue(async () => (before === stops ? runWaiting() : undefined)).catch(refuse);
@@ -627,7 +649,7 @@ export function createKernel(options: {
         }),
       plugins: () => {
         const on = history.get(KERNEL, "plugins") as string[];
-        return [...installed.values()].filter(({ scope }) => scope === "game").map(({ id }) => ({ id, on: on.includes(id) }));
+        return [...installed.values()].filter(({ scope }) => scope === "game").map(({ id, provides }) => ({ id, on: on.includes(id), provides: [...provides.keys()] }));
       },
       render,
       steps: () => history.line(history.steps.length - 1),

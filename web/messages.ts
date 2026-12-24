@@ -2,7 +2,7 @@ import type { Failure, ReadableBlock } from "#kernel";
 
 /** What the server and the page say to each other. Everything is already in the reader's language. */
 
-type Choice = { id: string; title: string; summary: string; problem?: string };
+export type Choice = { id: string; title: string; summary: string; problem?: string };
 
 export type Start = {
   texts: Record<string, string>;
@@ -13,6 +13,7 @@ export type Start = {
   /** Newest first. */
   games: { id: string; world: string | null; time: string }[];
   hasModel: boolean;
+  plugins: (Choice & { labels: Record<string, string> })[];
 };
 
 export type ViewBlock = { plugin: string; block: ReadableBlock };
@@ -42,6 +43,10 @@ export type ScreenEvent =
       /** What they could say, never together with a focus. */
       ideas: ViewBlock[];
       undo: boolean;
+      main: string | null;
+      canPropose: boolean;
+      on: string[];
+      extensions: string[];
       /** The newest step; a call names it, so a click on an old screen does nothing. */
       seen: number;
     };

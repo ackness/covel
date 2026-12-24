@@ -1,4 +1,9 @@
 {
+  "settings.values.name": "Name", "settings.values.rule": "How it changes",
+  "settings.values.start": "Starting value", "settings.values.stages": "Stages",
+  "settings.values.min": "Minimum", "settings.values.max": "Maximum",
+  "settings.values.hidden": "Hidden from the player", "settings.values.forward": "Can only advance",
+  "settings.values.health": "Health in combat",
   "title": "State",
   "changed": "{name} {by, number, ::sign-always}",
   "moved": "{name}: {to}",

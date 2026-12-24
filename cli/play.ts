@@ -3,7 +3,9 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { shortId, toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
 import { createProgram, loadWorld, programOptions, saidIn } from "./program.ts";
-import { worldsFolder } from "./packs.ts";
+import type { Proposal } from "#contracts/propose";
+import { proposalCards } from "../web/page/format.ts";
+import { describePlugins, worldsFolder } from "./packs.ts";
 import { readTexts } from "./texts.ts";
 
 const { values: args } = parseArgs({
@@ -102,12 +104,22 @@ game.subscribe((event) => {
 report(await game.resume());
 await printViews(game);
 
-/** The player's last call if it failed, for /retry. The same request never runs twice, should only the answer have been lost. */
+let pending: Proposal["add"] | undefined;
+/** The last failed call for /retry. A stored request is safe to repeat if only the answer was lost. */
 let failed: { name: string; input: Json; request: string } | undefined;
 async function call(name: string, input: Json, request: string = crypto.randomUUID()): Promise<void> {
   const result = await game.call(name, input, request);
   failed = result.ok ? undefined : { name, input, request };
   report(result);
+  if (result.ok && name === "propose@1/propose") {
+    const { add, note } = result.value as Proposal;
+    const cards = proposalCards(add, describePlugins(packs, args.language), args.language);
+    if (cards.length) {
+      for (const block of cards) print(game, { plugin: "", block });
+      pending = add;
+      out(`1. ${t("confirm")}  2. ${t("cancel")}\n> `);
+    } else out(`${note}\n`);
+  }
 }
 
 /** Ctrl+C stops an answer that is being written; when there is none, it leaves. */
@@ -118,7 +130,15 @@ for await (const raw of createInterface({ input: process.stdin })) {
   busy = true;
   const line = raw.trim();
   if (line === "/quit") break;
-  if (line === "/undo") {
+  if (pending) {
+    const add = pending;
+    pending = undefined;
+    if (line === "1") await call("kernel@1/change", { add });
+  } else if (line.startsWith("/add ")) {
+    if (!game.canChange()) out(`${t("not_allowed")}\n`);
+    else if (hasModel) await call("propose@1/propose", { text: line.slice(5) });
+    else out(`${t("no_model")}\n`);
+  } else if (line === "/undo") {
     if (!game.canUndo()) out(`\n${t("nothing_to_undo")}\n`);
     else {
       await call("kernel@1/undo", null);
@@ -132,5 +152,5 @@ for await (const raw of createInterface({ input: process.stdin })) {
     await (option ? call(option.call, option.input) : call("main@1/respond", { text: line }));
   }
   busy = false;
-  await printViews(game);
+  if (!pending) await printViews(game);
 }
