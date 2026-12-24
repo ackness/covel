@@ -175,6 +175,8 @@ Details and evidence stay in the old repository; look them up there, do not move
 
 Step 6 was accepted with an agent that knew only the README: from a page of prose it made a world in two languages with a plugin of its own that counts days, cold and coal, in four runs of the check.
 
+In a real game of 45 turns that world kept its secrets, and its notes stayed at twelve. It also showed that a clock which waits for the bookkeeper hardly moves: a day and a half went by. Such a plugin has to count the passages itself.
+
 Step 8 is mostly done. In three games of 60 turns over half of the turns led nowhere, while 15 of 16 contradictions happened with the right passage still in the conversation. So neither memory nor compaction was missing: since the narrator knows the open goals and the bookkeeper corrects itself, two of these games no longer stand still. In Mistport three of its four quests end within 60 turns, before it was two. Still open: a judge that takes 9 seconds there.
 
 Every step ends with a round of deleting. **How the design is tested**: step 1 used the two most different plugins on purpose, to see whether three concepts are enough. Step 3 needed one kernel change: several plugins may provide a contract and the caller reaches all of them, which replaced both the planned events and optional contracts.
