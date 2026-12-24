@@ -23,14 +23,19 @@ const state = {
 };
 type C = Ctx<typeof uses, typeof state>;
 
-/** The world may keep the health of the player beyond this fight. */
-const kept = async (ctx: C) => ctx.use.health[0]?.get(null);
+/** The world may keep the health of the player beyond this fight; then only that number counts. */
+async function current(ctx: C) {
+  const fight = await ctx.state.get("fight");
+  const kept = await ctx.use.health[0]?.get(null);
+  if (!fight || !kept) return { fight, isKept: Boolean(kept) };
+  return { fight: { ...fight, hp: Math.max(1, kept.now), maxHp: kept.max }, isKept: true };
+}
 
 const roll = (ctx: C, highest: number) => 1 + Math.floor(ctx.random() * highest);
 
 /** One round: the player deals `damage`, then the enemy hits back if it still stands. */
 async function round(ctx: C, action: "attack" | "defend" | "flee"): Promise<null> {
-  const fight = await ctx.state.get("fight");
+  const { fight, isKept } = await current(ctx);
   if (!fight) throw fail("not_allowed", "There is no fight");
 
   const lines: Text[] = [];
@@ -54,7 +59,7 @@ async function round(ctx: C, action: "attack" | "defend" | "flee"): Promise<null
 
   for (const text of lines) await ctx.show({ type: "text", text });
   // Whoever loses a fight is beaten, not dead: what follows is up to the story.
-  if (await kept(ctx)) await ctx.use.health[0]!.set({ now: Math.max(1, fight.hp) });
+  if (isKept) await ctx.use.health[0]!.set({ now: Math.max(1, fight.hp) });
   await ctx.state.set("fight", outcome ? null : fight);
   if (outcome)
     await ctx.use.kernel.handoff({
@@ -68,8 +73,7 @@ export const combatPlugin = definePlugin({ id: ID, uses, state })
   .provide(combat, {
     async start({ enemy, hp, attack }, ctx) {
       if (await ctx.state.get("fight")) throw fail("conflict", "A fight is already going on");
-      const player = (await kept(ctx)) ?? { now: PLAYER_HP, max: PLAYER_HP };
-      await ctx.state.set("fight", { enemy, enemyHp: hp, enemyMaxHp: hp, enemyAttack: attack, hp: player.now, maxHp: player.max });
+      await ctx.state.set("fight", { enemy, enemyHp: hp, enemyMaxHp: hp, enemyAttack: attack, hp: PLAYER_HP, maxHp: PLAYER_HP });
       await ctx.use.kernel.handoff({ to: ID, data: null });
       return { started: true as const };
     },
@@ -90,7 +94,7 @@ export const combatPlugin = definePlugin({ id: ID, uses, state })
   })
   .provide(view, {
     async show(_, ctx) {
-      const fight = await ctx.state.get("fight");
+      const { fight } = await current(ctx);
       if (!fight) return [];
       const option = (method: "attack" | "defend" | "flee") => ({
         label: { key: method },
@@ -99,7 +103,7 @@ export const combatPlugin = definePlugin({ id: ID, uses, state })
       });
       return [
         {
-          place: "panel" as const,
+          place: "focus" as const,
           block: {
             type: "card" as const,
             title: { key: "fight" },
