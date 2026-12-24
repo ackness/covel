@@ -4,9 +4,13 @@ import { test } from "node:test";
 import { createKernel, definePlugin, every, kernel, main, type Game, type Json } from "#kernel";
 import { facts } from "#contracts/facts";
 import { model } from "#contracts/model";
-import { gamePlugins, loadWorld, officialTexts, worldsFolder } from "../cli/program.ts";
+import { loadWorld } from "../cli/program.ts";
+import { loadPlugins } from "../cli/plugins.ts";
+import { worldsFolder } from "../cli/packs.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+
+const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
 type Call = { name: string; input: Json };
 

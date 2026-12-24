@@ -77,7 +77,7 @@ async function find(ctx: C, id: string): Promise<Point> {
  * What can happen in a story, once each: goals the player sees and events they do not. The world brings some and the
  * player takes on others. The narrator hears about a secret only when it is due, so it cannot give it away.
  */
-export const plotPlugin = definePlugin({ id: "official.plot", uses, state, settings })
+export default definePlugin({ id: "official.plot", uses, state, settings })
   .provide(plot, {
     happened: async ({ id }, ctx) => settle(ctx, await find(ctx, id)),
     async lost({ id }, ctx) {

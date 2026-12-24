@@ -2,7 +2,8 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { shortId, toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
-import { createProgram, loadWorld, programOptions, saidIn, worldsFolder } from "./program.ts";
+import { createProgram, loadWorld, programOptions, saidIn } from "./program.ts";
+import { worldsFolder } from "./packs.ts";
 import { readTexts } from "./texts.ts";
 
 const { values: args } = parseArgs({
@@ -11,6 +12,7 @@ const { values: args } = parseArgs({
     game: { type: "string", default: "default" },
     /** Starts another game, with a name of its own. */
     new: { type: "boolean", default: false },
+    with: { type: "string", multiple: true },
     world: { type: "string", default: join(worldsFolder, "mist-harbour") },
     /** What you read; a new game is also told in it. */
     language: { type: "string", default: Intl.DateTimeFormat().resolvedOptions().locale },
@@ -53,7 +55,7 @@ function report(result: Result | undefined): void {
   previewed = "";
 }
 
-const { kernel, hasModel } = createProgram(args);
+const { kernel, hasModel, packs } = await createProgram(args);
 
 async function start(): Promise<Game> {
   if (!args.new) {
@@ -63,7 +65,7 @@ async function start(): Promise<Game> {
       if (toFailure(error).code !== "not_found") throw error;
     }
   }
-  const { title, start } = await loadWorld(args.world, args.language);
+  const { title, start } = await loadWorld(args.world, args.language, args.with, packs);
   const id = args.new ? shortId(basename(args.world)) : args.game;
   out(`${title} (--game ${id})\n`);
   return kernel.create({ id, ...start });

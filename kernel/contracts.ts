@@ -203,9 +203,9 @@ export const storage = defineContract("storage@1", {
       effect: "write",
     },
     list: {
-      description: "Every stored game and when it last changed, newest first.",
+      description: "Every stored game, its origin and when it last changed, newest first.",
       input: z.null(),
-      output: z.array(z.object({ game: z.string(), time: z.string() })),
+      output: z.array(z.object({ game: z.string(), time: z.string(), origin: json })),
       effect: "read",
     },
     read: {

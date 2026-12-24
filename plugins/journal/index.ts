@@ -7,7 +7,7 @@ import { journal } from "#contracts/journal";
 const RECENT = 15;
 
 /** What the player has found out, in their own notebook. */
-export const journalPlugin = definePlugin({ id: "official.journal", state: { notes: appendOnly(z.string()) } })
+export default definePlugin({ id: "official.journal", state: { notes: appendOnly(z.string()) } })
   .provide(journal, {
     async note({ text }, ctx) {
       if (!(await ctx.state.get("notes")).includes(text)) await ctx.state.append("notes", text);

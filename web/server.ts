@@ -1,17 +1,17 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { access, readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
 import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, shortId, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
-import { describeWorld, loadWorld, saidIn } from "../cli/program.ts";
+import { describe, missing, packFile, required, type Packs } from "../cli/packs.ts";
+import { loadWorld, saidIn } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import type { ScreenEvent, ShownStep, Start } from "./messages.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
 const texts = readTexts(join(import.meta.dirname, "../cli/texts"));
-export const themesFolder = join(import.meta.dirname, "../themes");
 
 const page = join(import.meta.dirname, "page");
 const files: Record<string, string> = {
@@ -35,17 +35,16 @@ const mime: Record<string, string> = {
 const statuses: Record<string, number> = { invalid_input: 400, not_allowed: 403, not_found: 404, conflict: 409 };
 const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf)$/;
 
-const themeSchema = z.object({ title: z.record(z.string(), z.string()) });
-const newGame = z.object({ world: z.string(), language: z.string() });
+const originSchema = z.object({ world: z.string() });
+const newGame = z.object({ world: z.string(), language: z.string(), extensions: z.array(z.string()).default([]) });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
 
 /**
  * A client like the command line: it only calls contracts and passes on what the game reports.
  * Everybody plays the same games: one password for all, or none and then only under this computer's own names.
  */
-export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: string; themes?: string; password?: string }) {
-  const { kernel, password } = options;
-  const themesRoot = options.themes ?? themesFolder;
+export function createWeb(options: { kernel: Kernel; hasModel: boolean; packs: Packs; password?: string }) {
+  const { kernel, password, packs } = options;
 
   function admit({ headers }: IncomingMessage): boolean {
     // Without a password, another website could rename its own host to reach the games through this browser.
@@ -56,43 +55,22 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: 
     return timingSafeEqual(hash(given), hash(password));
   }
 
-  const dirIds = async (root: string) =>
-    (await readdir(root, { withFileTypes: true }).catch(() => []))
-      .filter((entry) => entry.isDirectory() && /^[\w-]+$/.test(entry.name)) // It becomes part of game names and addresses.
-      .map((entry) => entry.name)
-      .sort();
-  const subfolder = async (root: string, id: string, label: string) => {
-    if (!(await dirIds(root)).includes(id)) throw fail("not_found", `No ${label} ${id}`);
-    return join(root, id);
-  };
-
   async function start(language: string): Promise<Start> {
-    const ids = await dirIds(options.worlds);
-    const worlds: Start["worlds"] = [];
-    for (const id of ids)
-      try {
-        const { title, summary, cover, theme, style } = await describeWorld(join(options.worlds, id), language);
-        worlds.push({ id, title, summary, cover: cover && `${id}/${cover}`, theme, style });
-      } catch (error) {
-        console.error(`World ${id} is left out`, error); // The others can still be played.
-      }
-    const themes: Start["themes"] = [];
-    for (const id of await dirIds(themesRoot))
-      try {
-        const folder = join(themesRoot, id);
-        await access(join(folder, "theme.css"));
-        const { title } = themeSchema.parse(JSON.parse(await readFile(join(folder, "theme.json"), "utf8")));
-        themes.push({ id, title: pick(title, language) ?? id });
-      } catch (error) {
-        console.error(`Theme ${id} is left out`, error);
-      }
+    const all = [...packs.worlds.values()];
+    const choice = (w: typeof all[number]) => ({ ...describe(w, language), problem: missing(packs, w.plugins) });
+    const worlds = all.filter((w) => !w.extends).map((w) => ({
+      ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
+      extensions: all.filter((extension) => extension.extends === w.id).map(choice),
+    }));
+    const themes = [...packs.themes.values()].map(({ id, title }) => ({ id, title: pick(title, language) ?? id }));
     return {
       texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key)!])),
       languages: Object.keys(texts),
       themes,
       worlds,
-      // A game is named after its world, see shortId below.
-      games: (await kernel.list()).map(({ game, time }) => ({ id: game, world: ids.find((id) => id === game.replace(/-[^-]+$/, "")) ?? null, time })),
+      games: (await kernel.list()).map(({ game, time, origin }) => ({
+        id: game, time, world: originSchema.safeParse(origin).data?.world ?? null,
+      })),
       hasModel: options.hasModel,
     };
   }
@@ -115,15 +93,21 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: 
     if (request.method === "GET") {
       if (area === "start" && id === undefined) return sendJson(response, await start(language));
       // Only pictures, styles and fonts, so a world or theme cannot serve a page or a script under this address.
-      if (area === "themes" && id && action && ASSET.test(action))
-        return sendFile(response, join(await subfolder(themesRoot, id, "theme"), action));
-      if (area === "worlds" && id && action && ASSET.test(action))
-        return sendFile(response, join(await subfolder(options.worlds, id, "world"), action));
+      if ((area === "themes" || area === "worlds") && id && action && ASSET.test(action)) {
+        const { folder } = required(area === "themes" ? packs.themes : packs.worlds, id);
+        try {
+          return sendFile(response, packFile(folder, action));
+        } catch {
+          throw fail("not_found", "No such file");
+        }
+      }
     }
     if (request.method === "POST" && area === "games") {
       if (id === undefined) {
         const input = await body(request, newGame);
-        const { start } = await loadWorld(await subfolder(options.worlds, input.world, "world"), input.language);
+        const world = required(packs.worlds, input.world);
+        const extensions = input.extensions.map((id) => required(packs.worlds, id).folder);
+        const { start } = await loadWorld(world.folder, input.language, extensions, packs);
         const names = (await kernel.list()).map(({ game }) => game);
         const game = await kernel.create({ id: shortId(input.world, (id) => names.includes(id)), ...start });
         return sendJson(response, { id: game.id });

@@ -1,22 +1,28 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { createKernel, type Json } from "#kernel";
-import { gamePlugins, officialTexts, worldsFolder } from "../cli/program.ts";
+import { findPacks } from "../cli/packs.ts";
+import { loadPlugins } from "../cli/plugins.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
 
-async function setup(t: TestContext, password?: string) {
+async function setup(t: TestContext, password?: string, folder?: string) {
+  const packs = findPacks({ packs: folder });
+  const { plugins, texts } = await loadPlugins(packs);
   const kernel = createKernel({
-    plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins],
-    texts: officialTexts,
+    plugins: [storageSqlite(":memory:"), modelDemo(), ...plugins],
+    texts,
     random: () => 0.5,
   });
-  const server = createWeb({ kernel, hasModel: false, worlds: worldsFolder, password }).listen(0, "127.0.0.1");
+  const server = createWeb({ kernel, hasModel: false, packs, password }).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => {
     server.closeAllConnections();
@@ -45,7 +51,7 @@ async function setup(t: TestContext, password?: string) {
       return events;
     };
   };
-  return { base, post, watch };
+  return { base, post, watch, kernel, packs };
 }
 
 test("two pages follow one game, each in its own language", async (t) => {
@@ -148,4 +154,59 @@ test("with a password nothing is given away without it", async (t) => {
     assert.equal((await get(path, "open sesame")).status, 200);
   }
   assert.equal((await get("/worlds/mist-harbour/world.json", "open sesame")).status, 404, "only pictures, fonts and styles are served");
+});
+
+test("the web offers packs, applies matching extensions and reads the saved origin", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const title = { en: "Port" };
+  const world = { title, main: "official.narrator", plugins: ["official.narrator"], cover: "sea.png", theme: "port", style: "style.css" };
+  for (const [id, data] of Object.entries({
+    port: world, mistport: world, broken: { title },
+    journal: { title, extends: "port", plugins: ["official.journal"] },
+    fog: { title, extends: "port", plugins: ["ann.fog"] },
+  })) {
+    await mkdir(join(root, id));
+    await writeFile(join(root, id, "world.json"), JSON.stringify(data));
+  }
+  for (const id of ["official.plot", "official.storage-sqlite"]) {
+    await mkdir(join(root, id));
+    await writeFile(join(root, id, "plugin.json"), JSON.stringify({ id, title, summary: title }));
+    await writeFile(join(root, id, "index.ts"), 'throw new Error("never");');
+  }
+  await mkdir(join(root, "stage"));
+  await writeFile(join(root, "stage/theme.json"), JSON.stringify({ title }));
+  await writeFile(join(root, "stage/theme.css"), "body {}");
+  await writeFile(join(root, "fog/plugin.json"), JSON.stringify({ id: "ann.fog", title, summary: title }));
+  await writeFile(join(root, "fog/index.ts"), 'throw new Error("never");');
+  await writeFile(join(root, "port/theme.json"), JSON.stringify({ title }));
+  for (const name of ["theme.css", "style.css", "sea.png"]) await writeFile(join(root, "port", name), name);
+  await symlink(join(root, "fog/index.ts"), join(root, "port/leak.css"));
+  const { base, post, kernel, packs } = await setup(t, undefined, root);
+  assert.match(packs.errors.get(join(root, "broken"))!, /main/);
+  assert.match(packs.errors.get(join(root, "mistport"))!, /Duplicate world/);
+  assert.match(packs.errors.get(join(root, "stage"))!, /Duplicate theme/);
+  for (const id of ["official.plot", "official.storage-sqlite"]) assert.match(packs.errors.get(join(root, id))!, /Duplicate plugin/);
+  const read = async () => (await (await fetch(base + "/start")).json()) as Start;
+  const { worlds, themes } = await read();
+  assert.ok(themes.some((theme) => theme.id === "port"));
+  assert.equal(worlds.find((w) => w.id === "mistport")?.theme, "stage");
+  assert.ok(!worlds.some((w) => ["broken", "journal", "fog"].includes(w.id)));
+  const port = worlds.find((w) => w.id === "port")!;
+  assert.deepEqual(port.extensions.map(({ id }) => id), ["fog", "journal"]);
+  assert.match(port.extensions[0]!.problem!, /ann.fog.*not trusted/);
+  for (const path of ["themes/port/theme.css", "worlds/port/style.css", "worlds/port/sea.png"])
+    assert.equal(await (await fetch(`${base}/${path}`)).text(), path.split("/")[2]);
+  assert.equal((await fetch(base + "/worlds/port/leak.css")).status, 404);
+  const start = (world: string, extension: string) => post("/games", { world, language: "en", extensions: [extension] });
+  assert.equal((await start("mistport", "journal")).error.code, "invalid_input");
+  assert.match((await start("port", "fog")).error.message, /not trusted/);
+  const { id } = await start("port", "journal");
+  assert.ok((await kernel.open(id)).plugins().find((p) => p.id === "official.journal")?.on);
+  assert.deepEqual((await kernel.list())[0]?.origin, { world: "port", extensions: ["journal"] });
+  await kernel.create({ id: "port-manual", main: world.main, plugins: world.plugins });
+  await kernel.create({ id: "unrelated", main: world.main, plugins: world.plugins, origin: { world: "port", extensions: [] } });
+  const { games } = await read();
+  assert.equal(games.find((game) => game.id === "port-manual")?.world, null);
+  assert.equal(games.find((game) => game.id === "unrelated")?.world, "port");
 });

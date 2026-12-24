@@ -34,7 +34,7 @@ The kernel only does these three things: load plugins, route contracts, run step
 | A map or another way to draw | Planned: the plugin always gives plain blocks that can be played in the command line and may name a renderer for the web page, which can only trigger the options in those blocks. Needs one more line in `handoff`: whoever calls it may ask the holder itself to go on |
 | Worlds | A prepared start: which plugins, which settings, the lore in each language. All of it is saved in the first step, so later changes to a world do not touch old games |
 | Extending a world, adding something in the middle, switching a plugin | One step, `kernel@1/change`: see section 6 |
-| Sharing any of this | A pack, a folder that the program around the kernel reads: a world, an extension of one, a theme, texts in a language, or a plugin. Only the last holds code. A theme is CSS, which also decides place and size; a world may bind one and add its own. Other clients ignore themes |
+| Sharing any of this | A pack, a folder that the program around the kernel reads: a world, an extension of one, a theme or a plugin with its texts. One folder can hold several of these. Only plugins hold code. A theme is CSS, which also decides place and size; a world may bind one and add its own. Other clients ignore themes |
 | Undo, retry, branches | A new step that continues from an older one |
 | The conversation with the model | Append-only state. The log is always complete; what the model gets is computed from it, and compaction only changes the latter |
 | Debugging | A host plugin that provides `debug@1` and gets the input, result and time of every call |
@@ -108,11 +108,12 @@ What a world, an extension, a switch or a sentence from the player does is the s
 
 - **A plugin declares its settings** as a schema, like its state. A mistake in a world is refused before the game starts, and an agent that writes a world reads the same schema.
 - **`kernel@1/change`** switches plugins on or off and adds entries to lists in the settings. It is a step like any other: checked as a whole and undone by going back.
+- **An extension at the start** gives the same additions as a change in a running game. The program checks which world it extends. The kernel applies all additions before storing anything and records the origin as opaque JSON in the first step.
 - **A running game only gains content.** Entries that exist are never changed or removed: plugins remember by id what was told, reached or counted, and would give an old memory a new meaning. A list that knows ids refuses one it has. So additions need no rules for merging, and two of them cannot overwrite each other.
 - **Settings are not state.** What a player owns or how healthy they are changes only through the plugin that keeps it.
 - **Only the player can call it**, by pressing a button that shows what will happen. A plugin or a model can propose such a button and nothing more.
 - Only while the main plugin holds the baton and nothing waits. A plugin that is switched off keeps its state and goes on from there; it does not make up for what it missed. Going back to a step whose plugins are no longer installed is refused.
-- **An agent writes worlds, not our code.** Authors write what they like in their own words; their agent turns it into a pack with one page of instructions and a command that checks it. The game itself only takes small additions.
+- **An agent writes worlds, not our code.** Authors write what they like in their own words; their agent turns it into a pack with the instructions in the README. `node cli/pack.ts check <folder>` checks the combined settings, references and pictures and plays the opening in every language with fixed answers. The game itself only takes small additions.
 - No merging by rules, no dependency solver, no order of loading, no hooks, no form made from a schema.
 
 ## 7. Safety
@@ -120,11 +121,12 @@ What a world, an extension, a switch or a sentence from the player does is the s
 | Level | Examples | Installing |
 | --- | --- | --- |
 | Content pack | lore, images, translations | no code, installs directly |
-| Sandboxed plugin (default for third parties) | combat, quests | shows what it wants to use, one confirmation |
-| Full rights | storage, models, chat platforms | a clear warning, trusted separately |
+| Sandboxed plugin (planned) | combat, quests | shows what it wants to use, one confirmation |
+| Full rights | external plugins today, storage, models, chat platforms | a clear warning, trusted separately |
 
 - Listing packs reads data only. Code of a pack that was not trusted is never imported, not even to read its settings.
-- The sandbox is QuickJS (WASM): no files, network or keys, only declared contracts. It has had no security audit; a public server should put all of Covel into a container.
+- `node cli/pack.ts trust <id>` records a SHA-256 digest of the names and bytes of all JavaScript and TypeScript modules in `trusted.json` beside the games file. At startup the program loads only the bytes it verified. An external plugin cannot declare host scope. The import rules help keep plugins portable and provide no isolation.
+- The planned sandbox is QuickJS (WASM): no files, network or keys, only declared contracts. It has had no security audit; a public server should put all of Covel into a container.
 - Only four things must always hold: saves are not damaged, secrets do not leak, keys do not leak, code runs only after consent.
 
 ## 8. How to change things

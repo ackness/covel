@@ -4,10 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createKernel, type Game } from "#kernel";
-import { bookkeeper } from "../plugins/bookkeeper/index.ts";
+import bookkeeper from "../plugins/bookkeeper/index.ts";
 import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
-import { gamePlugins, loadWorld, officialTexts } from "../cli/program.ts";
+import { loadWorld } from "../cli/program.ts";
+import { loadPlugins } from "../cli/plugins.ts";
+
+const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
 async function setup(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), "covel-"));

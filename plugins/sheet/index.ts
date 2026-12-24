@@ -63,7 +63,7 @@ async function put(ctx: C, value: Value, before: number, now: number): Promise<n
 }
 
 /** Numbers and stages that the world defines: health, trust, the tide. The world also says what changes them. */
-export const sheetPlugin = definePlugin({ id: "official.sheet", uses, state, settings })
+export default definePlugin({ id: "official.sheet", uses, state, settings })
   .provide(sheet, {
     async values(_, ctx) {
       const now = await ctx.state.get("now");

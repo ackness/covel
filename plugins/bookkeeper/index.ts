@@ -8,7 +8,7 @@ import { review } from "#contracts/review";
  * books while writing: asked separately about the same scenes, it was right every time.
  * Every method that a model may call takes part by itself.
  */
-export const bookkeeper = definePlugin({ id: "official.bookkeeper", uses: { model, kernel, facts: every(facts) } }).provide(review, {
+export default definePlugin({ id: "official.bookkeeper", uses: { model, kernel, facts: every(facts) } }).provide(review, {
   async review({ before, news, story }, ctx) {
     const tools = await ctx.use.kernel.tools(null);
     if (tools.length === 0) return null;

@@ -19,7 +19,7 @@ const line = ({ name, about, count }: Item) => `${name}${count > 1 ? ` x${count}
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** What the player carries, money included. Using something is part of the story, so there is no button for it. */
-export const itemsPlugin = definePlugin({ id: "official.items", state, settings })
+export default definePlugin({ id: "official.items", state, settings })
   .provide(items, {
     async gain({ name, about, count }, ctx) {
       const list = await held(ctx);

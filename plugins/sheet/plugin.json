@@ -1,0 +1,5 @@
+{
+  "id": "official.sheet",
+  "title": { "en": "Sheet" },
+  "summary": { "en": "Tracks values such as health and reputation." }
+}
