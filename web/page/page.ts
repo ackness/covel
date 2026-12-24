@@ -200,7 +200,7 @@ function openGame(id: string, draft: string): void {
     if (!last || last.arrived || last.what !== what) last = { what, request: `${Date.now()}-${Math.random()}`, text, arrived: false };
     const mine = last;
     if (text) {
-      input.value = "";
+      if (input.value.trim() === text) input.value = ""; // When trying again they may be writing the next one already.
       live.replaceChildren(el("p", { className: "said", textContent: text }));
       story.scrollTop = story.scrollHeight;
     }
@@ -211,8 +211,8 @@ function openGame(id: string, draft: string): void {
     sending = false;
     if (result.ok) mine.arrived = true;
     else if (!mine.arrived) {
-      report(result.error, () => (text ? composer.requestSubmit() : void call(name, value)));
-      if (text) input.value ||= text; // They may be writing the next one already.
+      report(result.error, () => void call(name, value));
+      if (text) input.value ||= text;
     }
     update();
   }
@@ -253,7 +253,7 @@ function openGame(id: string, draft: string): void {
   function drawStep(step: ShownStep): Node[] {
     if (last && !last.arrived && step.request === last.request) {
       last.arrived = true;
-      if (input.value === last.text) input.value = "";
+      if (!sending && input.value === last.text) input.value = "";
     }
     return [
       ...(step.said ? [el("p", { className: "said", textContent: step.said })] : []),
@@ -325,11 +325,7 @@ function openGame(id: string, draft: string): void {
   connect();
 
   const world = info.worlds.find((world) => world.id === info.games.find((game) => game.id === id)?.world);
-  frame(
-    world,
-    [el("h1", { textContent: world?.title ?? id }), undo],
-    main,
-  );
+  frame(world, [el("h1", { textContent: world?.title ?? id }), undo], main);
   update();
 }
 

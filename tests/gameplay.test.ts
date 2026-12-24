@@ -24,6 +24,7 @@ async function setup(settings: Record<string, Record<string, Json>>, opening = "
   const all = { "official.sheet": { values: [] }, "official.plot": { points: [] }, "official.lore": { entries: [] }, ...settings };
   const game = await kernel.create({ id: "g", plugins, main: plugins[0]!, settings: all });
   await game.resume();
+  const shown = async (place: string) => (await game.views()).filter((view) => view.place === place).map((view) => game.render(view));
   return {
     game,
     /** Plays one turn and returns what the narrator and the bookkeeper were asked. */
@@ -35,7 +36,8 @@ async function setup(settings: Record<string, Record<string, Json>>, opening = "
       const of = (purpose: string) => asked.find((request) => request.purpose === purpose)?.last ?? "";
       return { narrator: of("narrate"), judge: of("judge") };
     },
-    panel: async () => (await game.views()).filter((view) => view.place === "panel").map((view) => game.render(view)),
+    panel: () => shown("panel"),
+    focus: () => shown("focus"),
     messages: () => game.steps().at(-1)!.shows.slice(1).map((shown) => game.render(shown)).map((block) => (block.type === "text" ? block.text : "")),
   };
 }
@@ -61,14 +63,17 @@ test("a world's numbers and stages keep to their limits, and both models know th
 });
 
 test("wounds last beyond a fight", async () => {
-  const { game, turn, panel } = await setup({ "official.sheet": { values } });
+  const { game, turn, panel, focus } = await setup({ "official.sheet": { values } });
   const wolf = { name: "combat@1/start", input: { enemy: "Wolf", hp: 8, attack: 3 } };
   await turn("I hit it", "A wolf!", wolf);
   while ((await game.views()).some((view) => view.place === "focus")) assert.ok((await game.call("combat@1/attack", null)).ok);
   const after = JSON.stringify(await panel());
   assert.match(after, /"18\/20"/);
-  await turn("Another", "A second wolf!", wolf);
-  assert.match(JSON.stringify(await panel()), /"name":"You","value":"18\/20"/);
+  const hurt = { name: "sheet@1/change", input: { id: "hp", by: -4 } };
+  await turn("Another", "A second wolf bites!", wolf, hurt);
+  assert.match(JSON.stringify(await focus()), /"name":"You","value":"14\/20"/);
+  assert.ok((await game.call("combat@1/attack", null)).ok);
+  assert.match(JSON.stringify(await panel()), /"12\/20"/);
 });
 
 test("people and places are explained once, when they come up", async () => {

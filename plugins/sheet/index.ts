@@ -6,8 +6,10 @@ import { sheet } from "#contracts/sheet";
 
 const common = { id: z.string(), name: z.string(), rule: z.string(), hidden: z.boolean().default(false), forward: z.boolean().default(false) };
 const valueSchema = z.union([
-  z.strictObject({ ...common, start: z.int(), min: z.int(), max: z.int(), health: z.boolean().default(false) }),
-  z.strictObject({ ...common, start: z.int(), stages: z.array(z.string()).min(1) }),
+  z.strictObject({ ...common, start: z.int(), min: z.int(), max: z.int(), health: z.boolean().default(false) })
+    .refine(({ start, min, max }) => min < max && min <= start && start <= max, "start must lie between min and max"),
+  z.strictObject({ ...common, start: z.int(), stages: z.array(z.string()).min(1) })
+    .refine(({ start, stages }) => start in stages, "start must be the position of a stage"),
 ]);
 type Value = z.infer<typeof valueSchema>;
 const settings = z.object({ values: z.array(valueSchema) });
@@ -21,7 +23,10 @@ const state = {
 type C = Ctx<{}, typeof state>;
 
 const all = (ctx: C) => settings.parse(ctx.settings).values;
-const words = (value: Value, now: number) => ("stages" in value ? value.stages[now]! : `${now}/${value.max}`);
+const words = (value: Value, now: number) => {
+  if ("stages" in value) return value.stages[now]!;
+  return value.min < 0 ? `${now} (${value.min} - ${value.max})` : `${now}/${value.max}`;
+};
 
 async function find(ctx: C, id: string): Promise<{ value: Value; now: number }> {
   const value = all(ctx).find((value) => value.id === id);
@@ -65,8 +70,9 @@ export const sheetPlugin = definePlugin({ id: "official.sheet", state })
     },
     async set({ now }, ctx) {
       const value = all(ctx).find((value) => "health" in value && value.health);
-      if (!value) throw fail("not_found", "This world does not count health");
-      await ctx.state.set("now", { ...(await ctx.state.get("now")), [value.id]: now });
+      if (!value || "stages" in value) throw fail("not_found", "This world does not count health");
+      const kept = Math.min(value.max, Math.max(value.min, now));
+      await ctx.state.set("now", { ...(await ctx.state.get("now")), [value.id]: kept });
       return null;
     },
   })

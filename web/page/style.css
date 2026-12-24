@@ -59,6 +59,7 @@ select {
   border-radius: 0.625rem;
   background: var(--raised);
   cursor: pointer;
+  white-space: nowrap;
 }
 button:hover:enabled,
 select:hover {
@@ -159,9 +160,6 @@ header h1 {
   padding: 0.5rem 0.6rem;
   border-radius: 0.5rem;
   font-size: 0.875rem;
-}
-.games a:hover {
-  background: rgb(167 139 250 / 0.14);
 }
 small {
   color: var(--muted);
@@ -295,14 +293,19 @@ textarea {
 textarea:focus-visible {
   outline: 0; /* The whole form shows it. */
 }
+.focus:not(:empty) {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0 clamp(0.75rem, 3vw, 1.5rem) 1.25rem;
+}
 .choices {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
   gap: 0.75rem;
-  padding: 0 clamp(0.75rem, 3vw, 1.5rem) 1.25rem;
 }
 .choices button {
   padding: 0.8rem;
+  white-space: normal;
   border-color: rgb(167 139 250 / 0.45);
 }
 
@@ -312,12 +315,12 @@ aside {
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
+  max-width: 21rem;
   scrollbar-width: thin;
 }
 .card {
   flex: none;
   width: 100%;
-  max-width: 21rem;
   padding: 0.9rem 1.1rem;
   border: 1px solid var(--line);
   border-radius: 0.875rem;
@@ -388,10 +391,11 @@ progress::-moz-progress-bar {
   aside {
     grid-area: 1 / 1;
     flex-direction: row;
+    max-width: none;
     max-height: 9.5rem;
     overflow: auto hidden;
   }
-  .card {
+  aside .card {
     width: min(17rem, 80vw);
     padding: 0.6rem 1rem;
     overflow-y: auto;

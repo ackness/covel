@@ -66,7 +66,7 @@ const worldSchema = z.object({
   plugins: z.array(z.string()),
   /**
    * By plugin. `{ "file": { "en": "en.md" } }` stands for the content of the file in the game's language, and
-   * `{ "image": "name.webp" }` for a picture of this world. Both also work inside a .json file.
+   * `{ "image": "name.webp" }` for a picture of this world. A .json file may contain pictures, but no files.
    */
   settings: z.record(z.string(), z.record(z.string(), z.json())).default({}),
 });
@@ -90,17 +90,18 @@ export function undoTarget(game: Game): number | null {
 export async function loadWorld(folder: string, language: string): Promise<{ title: string; start: Omit<NewGame, "id"> }> {
   const { title, main, plugins, settings } = await readWorld(folder);
 
-  async function resolve(value: Json): Promise<Json> {
+  async function resolve(value: Json, inFile = false): Promise<Json> {
     if (typeof value !== "object" || value === null) return value;
-    if (Array.isArray(value)) return Promise.all(value.map(resolve));
+    if (Array.isArray(value)) return Promise.all(value.map((item) => resolve(item, inFile)));
     if ("image" in value && Object.keys(value).length === 1) return `${basename(folder)}/${imageSetting.parse(value).image}`;
     if ("file" in value) {
+      if (inFile) throw new Error(`${folder}: a file cannot stand for another file`); // They could go round in circles.
       const name = pick(fileSetting.parse(value).file, language);
       if (!name) throw new Error(`${folder}: no file for "${language}" or "en"`);
       const text = await readFile(join(folder, name), "utf8");
-      return name.endsWith(".json") ? resolve(JSON.parse(text)) : text;
+      return name.endsWith(".json") ? resolve(JSON.parse(text), true) : text;
     }
-    return Object.fromEntries(await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await resolve(item)] as const)));
+    return Object.fromEntries(await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await resolve(item, inFile)] as const)));
   }
 
   const loaded = (await resolve(settings)) as NewGame["settings"];

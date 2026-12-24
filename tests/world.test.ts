@@ -24,6 +24,15 @@ const shape = (value: unknown): unknown => {
   );
 };
 
+test("files of a world cannot point at each other in circles", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(folder, { recursive: true }));
+  const again = { file: { en: "again.json" } };
+  await writeFile(join(folder, "again.json"), JSON.stringify(again));
+  await writeFile(join(folder, "world.json"), JSON.stringify({ title: { en: "T" }, main: "a.b", plugins: ["a.b"], settings: { "a.b": { again } } }));
+  await assert.rejects(loadWorld(folder, "en"), /cannot stand for another file/);
+});
+
 test("every world can be played, and is the same in its languages", async () => {
   const { kernel } = createProgram({ games: ":memory:" });
   for (const world of await readdir(worldsFolder)) {
@@ -37,5 +46,6 @@ test("every world can be played, and is the same in its languages", async () => 
     const game = await kernel.create({ id: world, ...en!.start });
     assert.deepEqual(await game.resume(), { ok: true, value: null });
     await game.views();
+    assert.doesNotMatch(JSON.stringify(game.steps().map((step) => step.shows)), /\[facts\]/, "secrets are only for the narrator");
   }
 });
