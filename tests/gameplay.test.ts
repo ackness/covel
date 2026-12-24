@@ -117,11 +117,14 @@ test("points wait for values, and what needs no judgement happens by itself", as
     { id: "cross", quest: "Over the river", about: "The other side is safe.", goal: "Cross the bridge", when: "The bridge was crossed." },
     { id: "friend", quest: "Ann", goal: "Win her trust", if: { trust: { min: 7 } } },
     { id: "after", if: { trust: { min: 0 } }, after: ["friend"], tell: "Ann has a plan." },
+    { id: "early", if: { trust: { max: 5 } }, tell: "Ann keeps away." },
     { id: "secret", if: { trust: { min: 7 } }, when: "Ann is alone." },
   ];
-  const { turn, panel, messages } = await setup({ "official.sheet": { values }, "official.plot": { points } });
+  const { game, turn, panel, messages } = await setup({ "official.sheet": { values }, "official.plot": { points } });
+  assert.match(JSON.stringify(game.steps()), /Ann keeps away\./, "what is due from the start is in the opening");
   const trust = { name: "sheet@1/change", input: { id: "trust", by: 2 } };
-  assert.doesNotMatch((await turn("Hi", "Hi.", trust)).judge, /- (secret|flood|friend):/, "only words are left to the model");
+  const first = await turn("Hi", "Hi.", trust);
+  assert.doesNotMatch(first.judge, /- (secret|flood|friend|early):/, "only words are left to the model");
   assert.deepEqual(messages(), ["Goal reached: Win her trust"], "the change of a hidden value stays hidden");
   const { narrator, judge } = await turn("I wait", "The water!", { name: "sheet@1/move", input: { id: "tide", to: "flood" } });
   assert.match(narrator, /Ann has a plan\./);
@@ -158,7 +161,9 @@ test("suggestions know only what the player sees, and wait while there is a figh
   const option = (text: string) => ({ label: text, call: "main@1/respond", input: { text } });
   assert.deepEqual(await focus(), [{ type: "choices", options: ["I run", "I hide", "3 coins for you!"].map(option) }]);
   await turn("I open it", "A wolf!", { name: "combat@1/start", input: { enemy: "Wolf", hp: 8, attack: 3 } });
-  assert.doesNotMatch(JSON.stringify(await focus()), /I hide/);
+  const fight = JSON.stringify(await focus());
+  assert.match(fight, /combat@1\/attack/);
+  assert.doesNotMatch(fight, /I hide/);
 });
 
 test("notes are kept once", async () => {

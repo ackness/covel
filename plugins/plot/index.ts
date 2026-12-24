@@ -9,7 +9,7 @@ const pointSchema = z
   .strictObject({
     id: z.string(),
     /** What must have happened, in words; a model judges it. Without it the point happens as soon as `if` and `after` allow. */
-    when: z.string().optional(),
+    when: z.string().min(1).optional(),
     /** Values the point waits for, by id: one of these stages, or a number within these limits. No model is asked. */
     if: z.record(z.string(), z.union([z.array(z.string()).min(1), z.strictObject({ min: z.int().optional(), max: z.int().optional() })])).default({}),
     /** Shown to the player, under the name of its quest. Without a goal the point is a secret. */
@@ -98,8 +98,9 @@ export const plotPlugin = definePlugin({ id: "official.plot", uses, state })
       return null;
     },
     async begin({ quest, about, goals }, ctx) {
-      const ids = (await all(ctx)).map((point) => point.id);
-      if ((await all(ctx)).some((point) => point.quest === quest)) throw fail("conflict", `There is a quest "${quest}" already`);
+      const points = await all(ctx);
+      const ids = points.map((point) => point.id);
+      if (points.some((point) => point.quest === quest)) throw fail("conflict", `There is a quest "${quest}" already`);
       for (const goal of goals) {
         const id = ctx.id("goal", (id) => ids.includes(id));
         ids.push(id);
@@ -112,6 +113,7 @@ export const plotPlugin = definePlugin({ id: "official.plot", uses, state })
   .provide(changes, { changed: (_, ctx) => settle(ctx) })
   .provide(facts, {
     async tell(_, ctx) {
+      await settle(ctx); // Some points may be due from the start, before anything changes.
       const untold = await ctx.state.get("untold");
       if (untold.length === 0) return "";
       await ctx.state.set("untold", []);
@@ -130,7 +132,6 @@ export const plotPlugin = definePlugin({ id: "official.plot", uses, state })
     async show(_, ctx) {
       const known = await ctx.state.get("points");
       const quests = [...Map.groupBy(await goals(ctx), (point) => point.quest!)].map(([quest, points]) => ({
-        points,
         left: points.filter(({ id }) => !known[id]).length,
         card: {
           type: "card" as const,

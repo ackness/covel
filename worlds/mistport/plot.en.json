@@ -173,7 +173,7 @@
         "Flood bell"
       ]
     },
-    "when": "The player arrives at the Bone Arch beyond step ninety of the Drawdown Steps carrying a Key fragment or leads to one.",
+    "when": "The player is at the Bone Arch beyond step ninety of the Drawdown Steps, carrying a Key fragment or leads to one.",
     "tell": "Three sets of cold lamp-light meet at the Bone Arch: Grey Falcon's private unit holds the stair mouth, Iron Meg and her Salt Fangs watch from behind the side pillars, and Frost stands on the half-submerged stone threshold where fresh tide-sigils in the shallow water show a gloved elder recently passed through, while the returning tide echoes along the gallery behind. Build this standoff strictly from established fragment holders and faction attitudes, leaving the player free to choose a side, yield a fragment, step through, or pull back—without declaring Qi alive or dead."
   },
   {
