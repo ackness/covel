@@ -8,7 +8,7 @@ export const combat = defineContract("combat@1", {
   methods: {
     start: {
       description:
-        "Start a fight as soon as violence breaks out. The combat system then plays it with the player and reports the result. Never decide the outcome of a fight yourself.",
+        "Start a fight as soon as somebody or some creature and the player come to blows. Not for danger that cannot be hit, such as water, and not for a fight that [event] reports: that one is over and its wounds are counted. The combat system then plays it with the player and reports the result. Never decide the outcome of a fight yourself.",
       input: z.object({
         enemy: z.string().min(1).describe("Name of the enemy"),
         hp: z.int().min(1).max(60).describe("Health; a common enemy has about 12"),

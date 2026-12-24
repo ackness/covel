@@ -4,7 +4,7 @@ One line each. Work out how to express it with the three concepts before startin
 
 ## To do later
 - Several players in one game (the log already records who spoke)
-- Login and administration of servers with several users (addresses already contain the space)
+- Login and administration of servers with several users (one password for all is there)
 - Importing SillyTavern character cards and lorebooks
 - Slow work such as images and video: by the time it is done the game may have been undone or branched, so first decide which step gets the result
 - Changing the language of a story halfway (the reading language can change at any time; changing the story language loses the cache)
@@ -12,7 +12,7 @@ One line each. Work out how to express it with the three concepts before startin
 - Continuing automatically, characters who speak up by themselves (a host plugin calls on a timer)
 - Offline sync between devices
 - Switching storage while playing
-- SQLite and IndexedDB storage
+- Storage in the browser (IndexedDB)
 - Exporting a game as one file; cleaning up abandoned branches
 - Converting saves and plugin state between versions (around the first public release)
 - Plugins in other languages: a separate process that speaks the same message format; the contract tests must also run against it
@@ -20,7 +20,8 @@ One line each. Work out how to express it with the three concepts before startin
 ## To measure
 - Cache hit rates of the different providers and relays
 - How well the Vercel AI SDK supports decisions, speech and the like; write own provider plugins where it does not
-- After a won fight a narrator sometimes brings more enemies at once, and the next fight starts with full health again (seen in several games with swe-2-flash); health that lasts belongs to the characters plugin
+- After a won fight a narrator sometimes brings more enemies at once (seen in several games with swe-2-flash); since health lasts, this now costs something
+- Whether the notes of the journal help: a judge writes one in two of three passages, though told that most need none
 - The speed of QuickJS
 
 ## Not going to do

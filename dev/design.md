@@ -10,7 +10,7 @@ Interface details are in [spec.md](spec.md); things for later are in [later.md](
 | **Contract** | All communication is a contract call: between plugins, players, models, clients and the kernel itself |
 | **Step** | Every change is a step: queued, run, committed as a whole, and possible to return to |
 
-The kernel only does these three things: load plugins, route contracts, run steps. It knows no story, model, platform or user. Expected below 2500 lines, **hard limit 3000**.
+The kernel only does these three things: load plugins, route contracts, run steps. It knows no story, model, platform or user. **Hard limit 1500 lines.**
 
 **The kernel only holds what better models will not make obsolete.** Anything that exists because a model cannot do it well yet (bookkeeping afterwards, compaction, plot review, small models for judging) is a plugin and can be deleted whole one day.
 
@@ -24,7 +24,8 @@ The kernel only does these three things: load plugins, route contracts, run step
 | Player buttons, chat commands, model tools | The same contract method, marked with who may call it |
 | Speaking, undo, stop, settings, switching plugins | Calls to the kernel's own `kernel@1`, or to `main@1` |
 | Web page, desktop, Telegram, webhook | They only do two things: call contracts and receive public events |
-| Facts and filters for the narrator | Contracts the narrator collects (a list) |
+| Facts for the narrator and the bookkeeper | Contract `facts@1`, provided by any number of plugins: `tell` is what is new for the story, `check` what to compare a passage with |
+| Something happened that others care about | A contract that several plugins may provide, called with `every(contract)`; there are no separate events |
 | Consequences of the story: a fight, a quest, a memory | Methods a model may call; the bookkeeper finds the ones that apply after the story |
 | Compaction, memory, images, several models, storage, login | A contract each, plus a plugin that provides it |
 | Panels, status bar, stage | Contract `view@1`, read by the client after every step |
@@ -57,14 +58,13 @@ Future needs that were checked against this:
 somebody calls a method that changes something
   → queue, open a draft
   → run the method; it may call other contracts, all writing to the same draft
-  → plugins that care about its events run one by one, each seeing the newest state
   → commit once; whatever failed leaves nothing
 if the baton changed hands → the kernel takes the next step for the new holder
 ```
 
 - Read methods can change nothing and make no step. Stopping is only a signal and works at once.
 - Text that streams out before the commit is only a preview.
-- **In parallel**: every game has its own queue, so games run at the same time; steps of one game wait for each other. Inside a step a plugin may make several calls at once; if two change the same state, that is a conflict error, never a silent loss. Event listeners run one after another.
+- **In parallel**: every game has its own queue, so games run at the same time; steps of one game wait for each other. Inside a step a plugin may make several calls at once; if two change the same state, that is a conflict error, never a silent loss. A method that calls others and also writes its own state does so one after the other.
 - **Slow work** (images, video) does not hold a step open: one step only records "submitted", a host plugin does the work outside the queue, and calls again when done, which stores the result as a new step.
 - The request id and the result are in the same commit: a repeated request does not run twice, and after a crash it is known whether it was done.
 - The versions and choice of plugins are fixed per game. They are state too, so they can change between steps and be undone.
@@ -74,8 +74,8 @@ if the baton changed hands → the kernel takes the next step for the new holder
 Providers reuse a request's beginning if it is the same, therefore:
 - Tools, system prompt, world lore and reasoning effort are fixed when a game starts; changing facts go only into the newest part.
 - The conversation is kept as it is and only appended to; a plugin compacts it, a large part at a time.
-- One main text call per step by default. The narrator gets no tools and only tells the story. Afterwards the bookkeeper (`review@1`) shows that one passage to a model together with every method models may call, and runs what it picks: a fight starts this way, and characters, memory and plot join by offering such methods. If this fails, the story stays.
-- That second request is short and does not grow with the game. It was right 48 of 48 times with each of three models, where narrators that had the tools themselves started a fight in 27, 39 and 48 of 48.
+- One main text call per step by default. The narrator gets no tools and only tells the story. Afterwards the bookkeeper (`review@1`) shows that one passage to a model together with every method models may call, and runs what it picks: a fight, a changed value, a reached goal and a note all start this way. If this fails, the story stays.
+- That second request is short and does not grow with the game, apart from the lists it compares the passage with. It was right 48 of 48 times with each of three models, where narrators that had the tools themselves started a fight in 27, 39 and 48 of 48.
 - An automatic test: every request must begin with the content of the previous one.
 
 ## 5. Models: different abilities, one entrance
@@ -91,13 +91,11 @@ Gameplay plugins know a single contract, `model@1`. They say which ability they 
 | `listen` | audio → text | hide the record button |
 | `embed` | text → vector | memory searches by keyword |
 
-```text
-gameplay plugin → model@1 (official models plugin: lookup, limits, accounting) → provider plugins (Vercel AI by default)
-```
+Only `text` is there today. The official `models` plugin provides it for every OpenAI-compatible address.
 
-- The player maintains one table: purpose → model, for example "narration → A, judging → B, portraits → C". What is left empty uses the default for that ability.
-- Every call returns the same shape: result, usage, cost, actual model. Images and audio return only an asset id.
-- A new provider only adds a provider plugin; a new ability adds an optional method to the contract.
+- The player keeps one table: purpose → model, for example "narration → A, judging → B". What is left empty uses the default for that ability.
+- Every call returns the result, the usage and the actual model. Images and audio will return only an asset id.
+- A new address is a line in the table; another kind of provider is another plugin; a new ability is an optional method of the contract.
 - Prefer a decision model for simple judgements: in a small V2 test it and a text model both got 112 of 112 right, in about 0.8 s against 15 s.
 
 ## 6. Safety
@@ -147,8 +145,9 @@ Details and evidence stay in the old repository; look them up there, do not move
 | --- | --- | --- |
 | 1 The thinnest complete path (done) | Minimal kernel, JSONL, a simple narrator, combat without a model, played in the command line | story → fight → story works, with saving and undo |
 | 2 Standing firm (done) | Repeated requests, crash recovery, debugging, fixed playtests, world folders, any language | killing the process at any moment loses no confirmed step; every request in a long game begins with the previous one; one game can be read in different languages |
-| 3 The outside | Bookkeeper (done), web page (done), Telegram, characters, memory, plot | one game is played from two clients in turn; the world Mistport has moved over |
+| 3 Worlds (done) | Bookkeeper, web page, lore, sheet, plot, journal, table of models, SQLite | the world Mistport has moved over; one game is played from two clients in turn |
+| 4 The outside | Telegram, images | one game is played on the page and in a chat |
 
 The sandbox comes when a third-party plugin is really to be installed, compaction when playtests show that conversations get too long.
 
-Every step ends with a round of deleting. **How the design is tested**: step 1 used the two most different plugins on purpose, to see whether three concepts are enough. Nothing added in step 3 should need a kernel change; each one that does shows a mistake in this design.
+Every step ends with a round of deleting. **How the design is tested**: step 1 used the two most different plugins on purpose, to see whether three concepts are enough. Step 3 needed one kernel change: several plugins may provide a contract and the caller reaches all of them, which replaced both the planned events and optional contracts.

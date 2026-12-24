@@ -2,7 +2,7 @@
 
 Once code exists, the types in the code are what counts; this file only explains them.
 
-Not there yet: `events`/`on`, `emit`, `cache`, `files`, `signal`, lists of contracts in `uses`, sandbox, login.
+Not there yet: `cache`, `files`, `signal`, a form for settings, `plugin.json`, sandbox, a login per user.
 
 ## 1. Contracts
 
@@ -12,15 +12,14 @@ export const combat = defineContract("combat@1", {
     attack: { input: ..., output: ..., effect: "write", callers: ["plugin", "player"] },
     odds:   { input: ..., output: ..., effect: "read" },   // by default only plugins may call it
   },
-  events: { ended: ... },
 });
 ```
 
 - `callers`: `plugin`, `player`, `model`, and `kernel` for what only the kernel calls. Methods for the model become tools of the bookkeeper automatically. Methods for players are offered by `view@1` or by a choices block in the story; the client draws them as buttons or numbers.
 - `scope`: gameplay plugins can use a contract by default. `storage@1`, `auth@1` and the like are `host` and invisible to them.
 - The standard for the outside is a JSON Schema generated from the contract; the TypeScript types are only a convenience. The standard contains nothing that exists in one language only (functions, classes, date objects).
-- Names: the contract `combat@1`, its methods and events `combat@1/attack`. This also holds for a contract only one plugin uses.
-- **Before the first public release every contract is `@1`**: change it in place together with everything that uses it; there is no `@2`. Every contract comes with tests that all its providers must pass.
+- Names: the contract `combat@1`, its methods `combat@1/attack`. This also holds for a contract only one plugin uses.
+- **Before the first public release every contract is `@1`**: change it in place together with everything that uses it; there is no `@2`.
 
 The kernel only uses these contracts:
 
@@ -37,29 +36,28 @@ The kernel only uses these contracts:
 ```ts
 export default definePlugin({
   id: "official.combat",
-  uses: { bag: inventory, skills: list(combatSkill), model: optional(model) },   // optional: undefined without a provider
-  on: [[story.events.told, handler]],
+  uses: { model, health: every(health) },   // one provider, or all of them: a list that may be empty
   state: { hp: ..., foe: ..., talk: appendOnly(...) },   // only this plugin can write it
-  settings: { ... },                                    // becomes a form
 })
   .provide(combat, { ... })
   .provide(view, { ... });
 ```
 
-- Every method and listener is `(input, ctx) => Promise<Output>` with JSON on both sides. Failures use `fail(code, message, { retryable })`.
-- `ctx`: `state`, `use`, `emit`, `show`, `preview`, `cache` (data that can be rebuilt), `files`, `language`, `t`, `id`, `settings`, `random`, `signal`.
+- Every method is `(input, ctx) => Promise<Output>` with JSON on both sides. Failures use `fail(code, message, { retryable })`.
+- `ctx`: `state`, `use`, `show`, `preview`, `cache` (data that can be rebuilt), `files`, `language`, `t`, `id`, `settings`, `random`, `signal`.
+- `every(contract)` gives the providers in the order in which the game lists its plugins. Calls inside a step may run in parallel, but a plugin that reads, calls and then writes the same state must do it one after the other.
 - **Use** a plugin: switch it on. **Extend** it: use its contract, or provide a contract it collects. **Modify** it: copy it, give it a new id, provide the same contract.
 - **Texts** live in `texts/<language tag>/`; code contains no sentences for people. A `.json` file holds short texts, a `.md` file is one long text whose key is the file name, which suits prompts. English must be complete, other languages may have gaps and fall back: `zh-TW` → `zh-Hant` → `zh` → `en`. The format is ICU MessageFormat, so plurals and numbers follow each language's own rules.
 - Text for players is `{ key, values }`, never translated in advance; a plain string is only for the story itself and for names. Do not build sentences from pieces. Text for the model uses `ctx.t(key, values)`.
 - Prompts are written in English first and name the language to answer in; translations stand next to them like any other text. For a tool description the key is the method, `combat@1/start`, and for a parameter `combat@1/start.enemy`. Their English is in the contract.
-- A world gives its lore and title per language in the same way: `{ "file": { "en": "en.md", "zh": "zh.md" } }`.
+- A world gives its lore and title per language in the same way: `{ "file": { "en": "en.md", "zh": "zh.md" } }`. A `.json` file may again contain such files and `{ "image": "name.webp" }`.
 - **Ids** that a model or a person gets to see are a word and four characters, `quest-k3f9`, from `ctx.id("quest")`; never a UUID, which costs tokens in every request. The request ids of clients are the exception: they never reach a model and must not collide, so they should be long.
 - Later: a world replaces a plugin's texts, prompts and images with files of the same path, never its code.
 - Packaging generates a manifest, `plugin.json`. Installing and previewing only read manifests and run no code. All manifests together form the plugin index.
 
 ## 3. Messages
 
-There are only three kinds: a **call** asks for something, an **event** says something happened, a **change** says state is different.
+There are only two kinds: a **call** asks for something, a **change** says state is different. A finished step carries both.
 
 ```ts
 type Result = { ok: true; value: Json }
@@ -86,15 +84,15 @@ type Step = {
 Only two things; `web/server.ts` offers them to the page in `web/page`:
 
 - **Call**: `POST /games/:id/call` with name, input and a request id.
-- **Receive**: `GET /games/:id/events?language=…`, a stream. It starts with the whole screen, also when a page comes back or the player goes back; then come preview pieces, finished steps and failures. `views` comes when the game has nothing left to do: it is the player's turn.
+- **Receive**: `POST /games/:id/events?language=…`, a stream. It is a POST because free Cloudflare tunnels hold back the answer to a GET until it is complete. It starts with the whole screen, also when a page comes back or the player goes back; then come preview pieces, finished steps and failures. `views` comes when the game has nothing left to do: it is the player's turn.
 
-There is no login. The server listens only on this computer and answers only under host names it was given; a browser cannot be made to call it from another website. Later: login and a space per user in the address, buttons that say which screen they belong to, a signed webhook with the same content.
+Besides these the page gets its texts and the list of worlds and games (`/start`), pictures (`/images/:world/:name`), and can start a game (`POST /games`). The server listens only on this computer. With a password everything needs it; without one it answers only under this computer's own names. A browser cannot be made to call it from another website. Later: login and a space per user in the address, buttons that say which screen they belong to, a signed webhook with the same content.
 
 The page is plain TypeScript without a framework or a build: the server removes the types. A plain text block is story, a text with a key is a message of the game, and they look different.
 
 Both use the language of the reader, not of the game.
 
-Blocks: text, image, audio, choices, form, card, list, progress, own page. Unknown blocks show the text that comes with them.
+Blocks: `text`, `choices`, and `card` with a picture, a text and rows that may show how full they are. `view@1` has `panel` and `focus`. Later: audio, form, own page, and the places status and stage.
 
 | Purpose | Web page | Chat platform |
 | --- | --- | --- |

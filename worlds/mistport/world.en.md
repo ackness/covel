@@ -64,6 +64,8 @@ A young woman in a Tide-Reader's coat shoulders through the press, pale and tens
 
 She glances up toward the clocktower. "Unless the deep ebb really is—"
 
+The half-letter in Su Yao's hands reads: "I have gone down. The Key must not fall into his hands. If the bell strikes a fourth time, do not—". The rest is torn off, and black tide-salt has crusted along the edge. None of this is known until she shows the letter, and it does not say who "he" is.
+
 By custom, a deep-ebb warning ends on three. Today, a fourth stroke falls heavy through the echo, as if something beneath the seabed shoved the gears. The planks shiver underfoot. Along the pier's edge, grey water slides visibly outward, laying bare the pale-lit bones of drowned ruins no living eye has seen.
 
 And out in the fog, something opens its eyes.

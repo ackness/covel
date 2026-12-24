@@ -180,7 +180,6 @@ function openGame(id: string, draft: string): void {
     main.ariaBusy = String(busy());
     for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button, form button")) button.disabled = busy();
     undo.disabled = busy() || undoTo === null;
-    input.readOnly = sending;
     if (!busy()) live.replaceChildren();
     else if (!live.querySelector(".waiting, .prose")) live.append(el("p", { className: "waiting", textContent: t("waiting") }));
   }
@@ -213,7 +212,7 @@ function openGame(id: string, draft: string): void {
     if (result.ok) mine.arrived = true;
     else if (!mine.arrived) {
       report(result.error, () => (text ? composer.requestSubmit() : void call(name, value)));
-      if (text) input.value = text;
+      if (text) input.value ||= text; // They may be writing the next one already.
     }
     update();
   }

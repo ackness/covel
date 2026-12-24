@@ -3,7 +3,7 @@
     "id": "examine-half-letter",
     "quest": "Where Did Qi Go?",
     "goal": "Examine the half-letter with Su Yao and note its words and the black tide-salt on its edge",
-    "when": "Su Yao shows or hands over Qi's half-letter, and the player reads that \"the Key must not fall into his hands\" and notes the black tide-salt crusted along its edge."
+    "when": "The player has read Qi's half-letter or heard its words."
   },
   {
     "id": "compare-independent-sources",
