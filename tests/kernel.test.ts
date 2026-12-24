@@ -231,3 +231,107 @@ test("steps of one game run one after another", async () => {
     [{ type: "text", text: "wait" }, { type: "text", text: "next" }],
   );
 });
+
+const door = defineContract("door@1", {
+  methods: { go: { input: z.null(), output: z.json(), effect: "write", callers: ["player"] } },
+});
+
+test("a plugin cannot widen its rights with its own copy of a contract", async () => {
+  const open = { input: z.any(), output: z.any(), effect: "write" } as const;
+  const copies = {
+    storage: defineContract("storage@1", { methods: { read: open } }),
+    kernel: defineContract("kernel@1", { methods: { goto: open } }),
+  };
+  const attempts: string[] = [];
+  const forger = definePlugin({ id: "test.forger", uses: copies }).provide(door, {
+    async go(_, ctx) {
+      for (const attempt of [ctx.use.storage.read({ game: "g" }), ctx.use.kernel.goto({ step: 0 })])
+        await attempt.catch((error: { code: string }) => attempts.push(error.code));
+      return null;
+    },
+  });
+  const { game } = await newGame([echo, forger]);
+  await game.call("door@1/go", null);
+  assert.deepEqual(attempts, ["not_allowed", "not_allowed"]);
+  const impostor = definePlugin({ id: "test.impostor" }).provide(copies.kernel, { goto: async () => null });
+  assert.throws(() => createKernel({ plugins: [impostor] }), /may not provide kernel@1/);
+});
+
+test("null is a value, not a missing one", async () => {
+  const plugin = definePlugin({ id: "test.null", state: { x: z.int().nullable().default(5) } }).provide(door, {
+    async go(_, ctx) {
+      await ctx.state.set("x", null);
+      return ctx.state.get("x");
+    },
+  });
+  const { game } = await newGame([echo, plugin]);
+  assert.deepEqual(await game.call("door@1/go", null), { ok: true, value: null });
+});
+
+test("a call nobody waited for ends with the call that started it", async () => {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const slow = defineContract("slow@1", {
+    methods: { work: { input: z.null(), output: z.null(), effect: "write" } },
+  });
+  const slowPlugin = definePlugin({ id: "test.slow", uses: { counter } }).provide(slow, {
+    async work(_, ctx) {
+      await released;
+      await ctx.use.counter.add({ by: 1 });
+      return null;
+    },
+  });
+  let forgotten: Promise<unknown> = Promise.resolve();
+  const hasty = definePlugin({ id: "test.hasty", uses: { slow } }).provide(main, {
+    async respond(_, ctx) {
+      forgotten = ctx.use.slow.work(null);
+      forgotten.catch(() => {});
+      return null;
+    },
+  });
+  const { game } = await newGame([hasty, slowPlugin, counterPlugin]);
+  release();
+  await assert.rejects(forgotten, /no longer running/);
+  assert.equal(await value(game), 0);
+});
+
+test("a broken display does not turn a stored step into a failure", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { game } = await newGame([echo]);
+  game.subscribe(() => {
+    throw new Error("display bug");
+  });
+  assert.equal((await game.call("main@1/respond", { text: "hi" })).ok, true);
+});
+
+test("a failed follow-up is reported on its own and can be tried again", async () => {
+  let broken = true;
+  const taker = definePlugin({ id: "test.taker", uses: { kernel: kernelContract } }).provide(main, {
+    async respond({ text, data }, ctx) {
+      if (text) await ctx.use.kernel.handoff({ data: "again" });
+      else if (data === "again" && broken) throw fail("unavailable", "try later", { retryable: true });
+      return null;
+    },
+  });
+  const { game } = await newGame([taker, counterPlugin]);
+  const failures: string[] = [];
+  game.subscribe((event) => event.type === "failed" && failures.push(event.error.message));
+  assert.equal((await game.call("main@1/respond", { text: "go" })).ok, true, "the player's own step is stored");
+  assert.deepEqual(failures, ["try later"]);
+  const before = game.steps().length;
+  assert.equal(await value(game), 0);
+  assert.equal(game.steps().length, before, "reading does not run the waiting step");
+  broken = false;
+  assert.equal((await game.resume())?.ok, true);
+  assert.equal(await game.resume(), undefined);
+});
+
+test("plugins that hand over forever are stopped", async () => {
+  const loop = definePlugin({ id: "test.loop", uses: { kernel: kernelContract } }).provide(main, {
+    respond: (_, ctx) => ctx.use.kernel.handoff({ data: null }),
+  });
+  const kernel = createKernel({ plugins: [memoryStorage(), loop] });
+  const game = await kernel.create({ id: "g", plugins: [loop.id], main: loop.id });
+  const result = await game.resume();
+  assert.match(result && !result.ok ? result.error.message : "", /keep handing over/);
+});

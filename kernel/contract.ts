@@ -31,25 +31,10 @@ export function defineContract<const M extends Methods>(
   return { name, scope: spec.scope ?? "game", methods: spec.methods };
 }
 
-/** What a user of the contract sees. */
+/** What another plugin sees of a contract: only the methods meant for plugins. */
 export type Client<M extends Methods> = {
-  [K in keyof M]: (input: z.input<M[K]["input"]>) => Promise<z.output<M[K]["output"]>>;
+  [K in keyof M as M[K] extends { callers: readonly (infer C)[] } ? ("plugin" extends C ? K : never) : K]: (input: z.input<M[K]["input"]>) => Promise<z.output<M[K]["output"]>>;
 };
-
-/** The language-neutral form of a contract. */
-export function toJsonSchema(contract: Contract) {
-  return {
-    name: contract.name,
-    methods: Object.entries(contract.methods).map(([name, m]) => ({
-      name: `${contract.name}/${name}`,
-      description: m.description ?? "",
-      effect: m.effect,
-      callers: [...(m.callers ?? ["plugin"])],
-      input: z.toJSONSchema(m.input, { io: "input" }) as Json,
-      output: z.toJSONSchema(m.output) as Json,
-    })),
-  };
-}
 
 export type ErrorCode =
   | "invalid_input"

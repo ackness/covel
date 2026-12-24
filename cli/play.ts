@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { createKernel, toFailure, type Block, type Game, type Result } from "#kernel";
+import { createKernel, toFailure, type Block, type Game, type Json, type Result } from "#kernel";
 import { combatPlugin } from "../plugins/combat/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { modelVercel } from "../plugins/model-vercel/index.ts";
@@ -41,7 +41,7 @@ async function printViews(game: Game): Promise<void> {
 
 function report(result: Result | undefined): void {
   if (result && !result.ok)
-    out(`\n! ${result.error.message}\n  Nothing of this step was saved.${result.error.retryable ? " /retry tries again." : ""}\n`);
+    out(`\n! ${result.error.message}\n  This step was not saved.${result.error.retryable ? " /retry tries again." : ""}\n`);
   previewed = "";
 }
 
@@ -88,25 +88,39 @@ game.subscribe((event) => {
     out(event.text);
     return;
   }
+  if (event.type === "failed") return report({ ok: false, error: event.error });
   if (previewed) out("\n");
-  // The preview has already printed the narrator's text.
-  for (const block of event.shows) if (block.type !== "text" || !previewed.includes(block.text)) print(block);
+  for (const block of event.shows)
+    // The preview has already printed the narrator's text, in the same order.
+    if (block.type === "text" && previewed.startsWith(block.text)) previewed = previewed.slice(block.text.length);
+    else print(block);
   previewed = "";
 });
 report(await game.resume());
 await printViews(game);
 
+/** The player's last call if it failed, for /retry. */
+let failed: { name: string; input: Json } | undefined;
+async function call(name: string, input: Json): Promise<void> {
+  const result = await game.call(name, input);
+  failed = result.ok ? undefined : { name, input };
+  report(result);
+}
+
 for await (const raw of createInterface({ input: process.stdin })) {
   const line = raw.trim();
   if (line === "/quit") break;
   if (line === "/undo") {
-    const undone = undo(game);
-    if (undone) report(await undone);
-    out(undone ? "\nBack to before your last action.\n" : "\nNothing to undo.\n");
-  } else if (line === "/retry") report(await game.resume());
-  else if (line) {
+    const undone = await undo(game);
+    report(undone);
+    failed = undefined;
+    out(undone ? (undone.ok ? "\nBack to before your last action.\n" : "") : "\nNothing to undo.\n");
+  } else if (line === "/retry") {
+    if (failed) await call(failed.name, failed.input);
+    else report(await game.resume());
+  } else if (line) {
     const option = /^\d+$/.test(line) ? options[Number(line) - 1] : undefined;
-    report(await (option ? game.call(option.call, option.input) : game.call("main@1/respond", { text: line })));
+    await (option ? call(option.call, option.input) : call("main@1/respond", { text: line }));
   }
   await printViews(game);
 }

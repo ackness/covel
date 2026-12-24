@@ -76,6 +76,15 @@ test("a fight survives a restart and can be undone", async (t) => {
   assert.match(texts(game).at(-1)!, /"outcome":"fled"/);
 });
 
+test("two programs writing at the same moment cannot overwrite each other", async (t) => {
+  const { create, open, file } = await setup(t);
+  await create();
+  const programs = await Promise.all([open(), open()]);
+  const results = await Promise.all(programs.map((game) => game.call("main@1/respond", { text: "hello" })));
+  assert.deepEqual(results.map((r) => r.ok).sort(), [false, true]);
+  assert.equal((await readFile(file, "utf8")).trimEnd().split("\n").length, 3);
+});
+
 test("a line cut off by a crash is dropped, and two programs cannot both write", async (t) => {
   const { create, open, file } = await setup(t);
   const stale = await create();
