@@ -24,7 +24,8 @@ The kernel only does these three things: load plugins, route contracts, run step
 | Player buttons, chat commands, model tools | The same contract method, marked with who may call it |
 | Speaking, undo, stop, settings, switching plugins | Calls to the kernel's own `kernel@1`, or to `main@1` |
 | Web page, desktop, Telegram, webhook | They only do two things: call contracts and receive public events |
-| Facts, tools and filters for the narrator | Contracts the narrator collects (a list) |
+| Facts and filters for the narrator | Contracts the narrator collects (a list) |
+| Consequences of the story: a fight, a quest, a memory | Methods a model may call; the bookkeeper finds the ones that apply after the story |
 | Compaction, memory, images, several models, storage, login | A contract each, plus a plugin that provides it |
 | Panels, status bar, stage | Contract `view@1`, read by the client after every step |
 | Worlds | A prepared start: which plugins, which settings, the lore in each language. All of it is saved in the first step, so later changes to a world do not touch old games |
@@ -73,7 +74,8 @@ if the baton changed hands → the kernel takes the next step for the new holder
 Providers reuse a request's beginning if it is the same, therefore:
 - Tools, system prompt, world lore and reasoning effort are fixed when a game starts; changing facts go only into the newest part.
 - The conversation is kept as it is and only appended to; a plugin compacts it, a large part at a time.
-- One main text call per step by default. After the story is written, the world plugin analyses it once and other plugins register their questions with it, first of all whether a fight broke out: models do not start one reliably by themselves.
+- One main text call per step by default. The narrator gets no tools and only tells the story. Afterwards the bookkeeper (`review@1`) shows that one passage to a model together with every method models may call, and runs what it picks: a fight starts this way, and characters, memory and plot join by offering such methods. If this fails, the story stays.
+- That second request is short and does not grow with the game. It was right 48 of 48 times with each of three models, where narrators that had the tools themselves started a fight in 27, 39 and 48 of 48.
 - An automatic test: every request must begin with the content of the previous one.
 
 ## 5. Models: different abilities, one entrance

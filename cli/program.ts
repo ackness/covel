@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { z } from "zod";
 import { createKernel, pick, type Json, type NewGame } from "#kernel";
 import { combatPlugin } from "../plugins/combat/index.ts";
+import { bookkeeper } from "../plugins/bookkeeper/index.ts";
 import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { modelVercel } from "../plugins/model-vercel/index.ts";
@@ -13,6 +14,7 @@ import { readTexts } from "./texts.ts";
 const plugins = join(import.meta.dirname, "../plugins");
 export const officialTexts = {
   [narrator.id]: readTexts(join(plugins, "narrator/texts")),
+  [bookkeeper.id]: readTexts(join(plugins, "bookkeeper/texts")),
   [combatPlugin.id]: readTexts(join(plugins, "combat/texts")),
 };
 
@@ -28,6 +30,7 @@ export function createProgram(options: { games: string; debug?: string }) {
       ...(options.debug ? [debugJsonl(options.debug)] : []),
       baseURL && model ? modelVercel({ baseURL, apiKey, model }) : modelDemo(),
       narrator,
+      bookkeeper,
       combatPlugin,
     ],
   });

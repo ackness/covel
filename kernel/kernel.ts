@@ -100,7 +100,7 @@ export function createKernel(options: {
     if (installed.has(plugin.id)) throw new Error(`Plugin ${plugin.id} is installed twice`);
     if (plugin.provides.has(kernelContract.name)) throw new Error(`${plugin.id} may not provide ${kernelContract.name}`);
     installed.set(plugin.id, plugin);
-    for (const contract of Object.values(plugin.uses))
+    for (const { contract } of Object.values(plugin.uses))
       if (contract.scope === "host" && plugin.scope !== "host")
         throw new Error(`${plugin.id} may not use ${contract.name}`);
   }
@@ -242,7 +242,12 @@ export function createKernel(options: {
       return {
         language: language(),
         t: (key: string, values?: Values) => words(plugin.id, { key, values }, language()),
-        use: Object.fromEntries(Object.entries(plugin.uses).map(([key, contract]) => [key, client(contract)])),
+        use: Object.fromEntries(
+          Object.entries(plugin.uses).map(([key, { contract, optional }]) => [
+            key,
+            optional && !active().some((p) => p.provides.has(contract.name)) ? undefined : client(contract),
+          ]),
+        ),
         state: {
           get: async (key: string) => {
             assertRunning();
@@ -496,8 +501,8 @@ export function createKernel(options: {
   }
 
   function checkUses(plugin: Plugin, ids: readonly string[]): void {
-    for (const contract of Object.values(plugin.uses)) {
-      if (contract.name === kernelContract.name) continue;
+    for (const { contract, optional } of Object.values(plugin.uses)) {
+      if (optional || contract.name === kernelContract.name) continue;
       if (![...host, ...ids.map(find)].some((p) => p.provides.has(contract.name)))
         throw fail("unavailable", `${plugin.id} needs a plugin that provides ${contract.name}`);
     }

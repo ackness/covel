@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createKernel, type Game } from "#kernel";
+import { bookkeeper } from "../plugins/bookkeeper/index.ts";
 import { combatPlugin } from "../plugins/combat/index.ts";
 import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
 import { narrator } from "../plugins/narrator/index.ts";
@@ -14,19 +15,24 @@ async function setup(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), "covel-"));
   t.after(() => rm(directory, { recursive: true }));
   const requests: Request[] = [];
+  let onRequest: (request: Request) => void = () => {};
   const createProgram = () =>
     createKernel({
-      plugins: [storageJsonl(directory), modelDemo((r) => requests.push(structuredClone(r))), narrator, combatPlugin],
+      plugins: [storageJsonl(directory), modelDemo((r) => (requests.push(structuredClone(r)), onRequest(r))), narrator, bookkeeper, combatPlugin],
       texts: officialTexts,
       random: () => 0.5, // attack 5, enemy hits for 2, fleeing works
     });
-  const create = async (language = "en"): Promise<Game> => {
+  const create = async (language = "en", without?: string): Promise<Game> => {
     const { start } = await loadWorld(join(import.meta.dirname, "../worlds/mist-harbour"), language);
-    const game = await createProgram().create({ id: "g", ...start });
+    const game = await createProgram().create({
+      id: "g",
+      ...start,
+      plugins: start.plugins.filter((id) => id !== without),
+    });
     await game.resume();
     return game;
   };
-  return { file: join(directory, "g.jsonl"), requests, create, open: () => createProgram().open("g") };
+  return { file: join(directory, "g.jsonl"), requests, create, open: () => createProgram().open("g"), hook: (f: typeof onRequest) => (onRequest = f) };
 }
 
 async function play(game: Game, name: string, input: null | { text: string } | { step: number } = null) {
@@ -54,21 +60,39 @@ test("story, fight, story: the result comes back to the narrator", async (t) => 
   assert.match(texts(game).at(-1)!, /"outcome":"won"/);
 
   // Provider caches only work while every request starts with the previous one.
-  for (let i = 1; i < requests.length; i++) {
-    const earlier = requests[i - 1]!;
-    assert.deepEqual(requests[i]!.messages.slice(0, earlier.messages.length), earlier.messages);
-    assert.deepEqual(requests[i]!.tools, earlier.tools);
+  const told = requests.filter((request) => request.purpose === "narrate");
+  for (let i = 1; i < told.length; i++) {
+    const earlier = told[i - 1]!;
+    assert.deepEqual(told[i]!.messages.slice(0, earlier.messages.length), earlier.messages);
   }
+});
+
+test("the story goes on without a bookkeeper, and when it fails", async (t) => {
+  const alone = await setup(t);
+  const quiet = await alone.create("en", bookkeeper.id);
+  await play(quiet, "main@1/respond", { text: "I start a fight" });
+  assert.deepEqual(alone.requests.map((r) => r.purpose), ["narrate", "narrate"]);
+  assert.match(texts(quiet).at(-1)!, /A wolf steps out/);
+
+  const { create, hook, requests } = await setup(t);
+  const game = await create();
+  hook(({ purpose }) => {
+    if (purpose === "judge") throw new Error("down");
+  });
+  await play(game, "main@1/respond", { text: "I start a fight" });
+  assert.equal(requests.at(-1)!.purpose, "judge");
+  assert.match(texts(game).at(-1)!, /A wolf steps out/);
+  assert.deepEqual(await game.views(), []);
 });
 
 test("from the prompt to the buttons, a game follows its language", async (t) => {
   const { create, requests } = await setup(t);
   const game = await create("zh-CN");
   await play(game, "main@1/respond", { text: "fight" });
-  const [request] = requests;
+  const [request, judge] = requests;
   assert.match(JSON.stringify(request!.messages[0]), /你是一个互动故事的叙述者[\s\S]*Chinese \(China\)[\s\S]*沈渡/);
-  assert.match(request!.tools[0]!.description, /立刻开始战斗/);
-  assert.match(JSON.stringify(request!.tools), /敌人的名字/);
+  assert.match(judge!.tools[0]!.description, /立刻开始战斗/);
+  assert.match(JSON.stringify(judge!.tools), /敌人的名字/);
   assert.equal(texts(game, "zh-CN").at(-1), "Wolf攻了过来！");
   assert.equal(texts(game, "ja").at(-1), "Wolfが襲いかかってきた！", "another reader of the same game");
   const choices = (await game.views()).map((shown) => game.render(shown)).find((b) => b.type === "choices");

@@ -2,7 +2,7 @@
 
 Once code exists, the types in the code are what counts; this file only explains them.
 
-Not there yet: `events`/`on`, `emit`, `cache`, `files`, `signal`, lists and optional contracts in `uses`, sandbox, server.
+Not there yet: `events`/`on`, `emit`, `cache`, `files`, `signal`, lists of contracts in `uses`, sandbox, server.
 
 ## 1. Contracts
 
@@ -16,7 +16,7 @@ export const combat = defineContract("combat@1", {
 });
 ```
 
-- `callers`: `plugin`, `player`, `model`, and `kernel` for what only the kernel calls. Methods for the model become tools automatically. Methods for players are offered by `view@1` or by a choices block in the story; the client draws them as buttons or numbers.
+- `callers`: `plugin`, `player`, `model`, and `kernel` for what only the kernel calls. Methods for the model become tools of the bookkeeper automatically. Methods for players are offered by `view@1` or by a choices block in the story; the client draws them as buttons or numbers.
 - `scope`: gameplay plugins can use a contract by default. `storage@1`, `auth@1` and the like are `host` and invisible to them.
 - The standard for the outside is a JSON Schema generated from the contract; the TypeScript types are only a convenience. The standard contains nothing that exists in one language only (functions, classes, date objects).
 - Names: the contract `combat@1`, its methods and events `combat@1/attack`. This also holds for a contract only one plugin uses.
@@ -37,7 +37,7 @@ The kernel only uses these contracts:
 ```ts
 export default definePlugin({
   id: "official.combat",
-  uses: { bag: inventory, skills: list(combatSkill), model: optional(model) },
+  uses: { bag: inventory, skills: list(combatSkill), model: optional(model) },   // optional: undefined without a provider
   on: [[story.events.told, handler]],
   state: { hp: ..., foe: ..., talk: appendOnly(...) },   // only this plugin can write it
   settings: { ... },                                    // becomes a form

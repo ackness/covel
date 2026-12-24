@@ -3,7 +3,18 @@ import type { Client, Contract, Json, Methods } from "./contract.ts";
 import type { Block } from "./contracts.ts";
 import type { Values } from "./texts.ts";
 
-type ClientOf<U> = U extends Contract<infer M> ? Client<M> : never;
+/** The plugin also works without a provider; `ctx.use.x` is undefined then. */
+export function optional<M extends Methods>(contract: Contract<M>) {
+  return { optional: contract };
+}
+
+type Use = Contract<any> | { optional: Contract<any> };
+
+type ClientOf<U> = U extends Contract<infer M>
+  ? Client<M>
+  : U extends { optional: Contract<infer M> }
+    ? Client<M> | undefined
+    : never;
 
 /** Append-only state: the kernel stores one item per change, never the list again. */
 export type AppendOnly<T extends z.ZodType> = { appendOnly: true; item: T };
@@ -48,7 +59,7 @@ type Implementation<M extends Methods, C> = {
 export type Plugin = {
   id: string;
   scope: "game" | "host";
-  uses: Record<string, Contract>;
+  uses: Record<string, { contract: Contract; optional: boolean }>;
   state: StateSpec;
   provides: ReadonlyMap<
     string,
@@ -64,7 +75,7 @@ export type PluginBuilder<U, S extends StateSpec> = Plugin & {
 };
 
 export function definePlugin<
-  const U extends Record<string, Contract<any>> = {},
+  const U extends Record<string, Use> = {},
   const S extends StateSpec = {},
 >(spec: { id: string; scope?: "game" | "host"; uses?: U; state?: S }): PluginBuilder<U, S> {
   if (!/^[a-z0-9-]+\.[a-z0-9-]+$/.test(spec.id)) throw new Error(`Bad plugin id: ${spec.id}`);
@@ -72,7 +83,12 @@ export function definePlugin<
   const plugin: PluginBuilder<U, S> = {
     id: spec.id,
     scope: spec.scope ?? "game",
-    uses: spec.uses ?? {},
+    uses: Object.fromEntries(
+      Object.entries(spec.uses ?? {}).map(([name, use]: [string, Use]) => [
+        name,
+        "optional" in use ? { contract: use.optional, optional: true } : { contract: use, optional: false },
+      ]),
+    ),
     state: spec.state ?? {},
     provides,
     provide(contract, methods) {
