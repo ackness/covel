@@ -79,12 +79,19 @@ export const main = defineContract("main@1", {
   },
 });
 
+/**
+ * Panel: what stays beside the story. Focus: what the player has to deal with before anything else.
+ * Ideas: what they could say, for them to change or ignore; not shown while something has the focus.
+ */
+export const placeSchema = z.enum(["panel", "focus", "ideas"]);
+export type Place = z.infer<typeof placeSchema>;
+
 export const view = defineContract("view@1", {
   methods: {
     show: {
       description: "What the player sees between steps.",
       input: z.null(),
-      output: z.array(z.object({ place: z.enum(["panel", "focus"]), block: blockSchema })),
+      output: z.array(z.object({ place: placeSchema, block: blockSchema })),
       effect: "read",
     },
   },
@@ -95,6 +102,25 @@ export const kernel = defineContract("kernel@1", {
     goto: {
       description: "Continue from an earlier step. Nothing is deleted.",
       input: z.object({ step: z.int().min(0) }),
+      output: z.null(),
+      effect: "write",
+      callers: ["player"],
+    },
+    undo: {
+      description: "Go back to before the last thing the player did.",
+      input: z.null(),
+      output: z.null(),
+      effect: "write",
+      callers: ["player"],
+    },
+    change: {
+      description: "Switch plugins on or off and add entries to lists in the settings. What is there already is never changed: plugins remember it by id.",
+      input: z.object({
+        on: z.array(z.string()).default([]),
+        off: z.array(z.string()).default([]),
+        /** By plugin and by the name of the list. */
+        add: z.record(z.string(), z.record(z.string(), z.array(json))).default({}),
+      }),
       output: z.null(),
       effect: "write",
       callers: ["player"],

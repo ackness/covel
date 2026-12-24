@@ -18,12 +18,13 @@ import {
   storage,
   view,
   type Block,
+  type Place,
   type ReadableBlock,
   type Shown,
   type Step,
   type Text,
 } from "./contracts.ts";
-import { Draft, History } from "./draft.ts";
+import { Draft, History, type Lookup } from "./draft.ts";
 import type { Plugin } from "./plugin.ts";
 import { shortId } from "./id.ts";
 import { canonicalLanguage, translate, type Texts, type Values } from "./texts.ts";
@@ -53,11 +54,17 @@ export type Game = {
   /**
    * A player's call. Resolves after the steps that follow from it, but reports only on itself.
    * Repeating a call with the same request id returns the first result instead of running again.
+   * `seen` is the newest step the player knew of; if the game has gone on since, the call is refused.
    */
-  call(name: string, input: Json, request?: string): Promise<Result>;
+  call(name: string, input: Json, request?: string, seen?: number): Promise<Result>;
+  /** Ends the step that is running, which then leaves nothing behind. */
+  stop(): void;
+  canUndo(): boolean;
   /** Runs the step a handoff is still waiting for, if any. */
   resume(): Promise<Result | undefined>;
-  views(): Promise<(Shown & { place: "panel" | "focus" })[]>;
+  views(): Promise<(Shown & { place: Place })[]>;
+  /** What could take part in this game, and what does. */
+  plugins(): { id: string; on: boolean }[];
   /** Puts a block into words, in the reader's language or else in the language of the game. */
   render(shown: Shown, language?: string): ReadableBlock;
   /** The current line of the story, without the steps that were left behind. */
@@ -73,8 +80,11 @@ export type Kernel = {
 };
 
 const KERNEL = "kernel";
+/** Ways back; they may leave an unfinished handoff behind, and are no action that could itself be undone. */
+const BACK = new Set(["kernel@1/goto", "kernel@1/undo"]);
 const noSettings = z.strictObject({});
-const settingsMap = z.record(z.string(), z.json());
+const settingsSchema = z.record(z.string(), z.record(z.string(), z.json()));
+type Settings = Record<string, Record<string, Json>>;
 
 type Target = { plugin: Plugin; contract: Contract; method: string };
 
@@ -86,6 +96,7 @@ type Frame = {
   chain: readonly string[];
   /** Set by goto. */
   step: { continueFrom?: number };
+  signal: AbortSignal;
   parent?: Frame;
   /** Numbers the calls for debugging. */
   id: number | null;
@@ -216,6 +227,7 @@ export function createKernel(options: {
         writable: parent.writable && method.effect === "write",
         chain: [...parent.chain, plugin.id],
         step: parent.step,
+        signal: parent.signal,
         parent,
         id,
         open: true,
@@ -235,11 +247,11 @@ export function createKernel(options: {
     const parsedSettings = new Map<string, { raw: unknown; value: Json }>();
     function settingsOf(plugin: Plugin, frame: Frame): Json {
       if (!plugin.settings) return {};
-      const all = frame.draft.get(KERNEL, "settings") as Record<string, Json> | undefined;
-      const raw = all && Object.hasOwn(all, plugin.id) ? all[plugin.id] : undefined;
+      const all = frame.draft.get(KERNEL, "settings") as Settings;
+      const raw = Object.hasOwn(all, plugin.id) ? all[plugin.id] : undefined;
       const cached = parsedSettings.get(plugin.id);
       if (cached && cached.raw === raw) return copy(cached.value);
-      const value = parse(plugin.settings, raw === undefined ? {} : raw, `settings of ${plugin.id}`);
+      const value = parse(plugin.settings, raw ?? {}, `settings of ${plugin.id}`);
       parsedSettings.set(plugin.id, { raw, value });
       return copy(value);
     }
@@ -307,6 +319,7 @@ export function createKernel(options: {
           publish({ type: "preview", text });
         },
         settings: settingsOf(plugin, frame),
+        signal: frame.signal,
         random,
         id: (word: string, taken?: (id: string) => boolean) => shortId(word, taken, random),
       };
@@ -356,6 +369,16 @@ export function createKernel(options: {
 
     const holder = () => history.get(KERNEL, "holder") as string;
 
+    /** Goes back in this step. A plugin of that time may be gone by now, and then nobody could open the game again. */
+    function goBack(frame: Frame, step: number): null {
+      if (!history.steps[step]) throw fail("not_found", `No step ${step}`);
+      checkSetup(history.at(step));
+      frame.step.continueFrom = step;
+      return null;
+    }
+    /** The step before the last thing the player did. */
+    const beforeLast = () => history.line(history.steps.length - 1).findLast(({ call }) => call.from.type === "player" && !BACK.has(call.name))?.parent ?? null;
+
     /** The kernel's own contract. Its methods get the frame itself, which no plugin ever sees. */
     const builtin: Plugin = {
       id: KERNEL,
@@ -368,9 +391,25 @@ export function createKernel(options: {
           {
             contract: kernelContract,
             methods: {
-              goto: async ({ step }: { step: number }, frame: Frame) => {
-                if (!history.steps[step]) throw fail("not_found", `No step ${step}`);
-                frame.step.continueFrom = step;
+              goto: async ({ step }: { step: number }, frame: Frame) => goBack(frame, step),
+              undo: async (_: null, frame: Frame) => {
+                const step = beforeLast();
+                if (step === null) throw fail("not_found", "Nothing to undo");
+                return goBack(frame, step);
+              },
+              change: async ({ on, off, add }: { on: string[]; off: string[]; add: Record<string, Record<string, Json[]>> }, frame: Frame) => {
+                if (holder() !== history.get(KERNEL, "main")) throw fail("conflict", `${holder()} has to finish first`);
+                const before = history.get(KERNEL, "plugins") as string[];
+                const plugins = [...before.filter((id) => !off.includes(id)), ...on.filter((id) => !before.includes(id))];
+                const settings = copy(history.get(KERNEL, "settings")) as Settings;
+                for (const [id, lists] of Object.entries(add)) {
+                  if (!plugins.includes(id)) throw fail("invalid_input", `${id} does not take part in this game`);
+                  const own = Object.hasOwn(settings, id) ? settings[id]! : {};
+                  settings[id] = { ...own, ...Object.fromEntries(Object.entries(lists).map(([key, items]) => [key, extend(own[key], items, `${id}/${key}`)])) };
+                }
+                const next: Record<string, Json> = { plugins, settings };
+                checkSetup((plugin, key) => next[key] ?? history.get(plugin, key));
+                for (const [key, value] of Object.entries(next)) frame.draft.changes.push({ plugin: KERNEL, key, op: "set", value });
                 return null;
               },
               handoff: async ({ to, data }: { to?: string; data: Json }, frame: Frame) => {
@@ -407,18 +446,28 @@ export function createKernel(options: {
       ]),
     };
 
-    function rootFrame(writable: boolean): Frame {
-      return { draft: new Draft(lookup), writable, chain: [], step: {}, id: null, open: true };
+    function rootFrame(writable: boolean, signal = new AbortController().signal): Frame {
+      return { draft: new Draft(lookup), writable, chain: [], step: {}, signal, id: null, open: true };
     }
+
+    let running: AbortController | undefined;
 
     /** One step: everything the call did is stored together, or not at all. */
     async function runStep(name: string, input: Json, from: "player" | "kernel", request?: string): Promise<Result> {
       try {
         const target = resolve(name, from);
-        const frame = rootFrame(true);
+        running = new AbortController();
+        const frame = rootFrame(true, running.signal);
+        const stopped = new Promise<never>((_, reject) =>
+          frame.signal.addEventListener("abort", () => {
+            frame.open = false; // Whatever still runs can no longer do anything.
+            reject(fail("cancelled", "The player stopped it", { retryable: true }));
+          }),
+        );
         if (from === "kernel")
           frame.draft.changes.push({ plugin: KERNEL, key: "waiting", op: "set", value: null });
-        const value = await run(target, input, frame);
+        const value = await Promise.race([run(target, input, frame), stopped]);
+        running = undefined; // From here on it is stored or not, but no longer stopped.
         const jump = frame.step.continueFrom;
         await commit({
           parent: jump ?? history.steps.length - 1,
@@ -430,6 +479,8 @@ export function createKernel(options: {
         return { ok: true, value };
       } catch (error) {
         return refuse(error);
+      } finally {
+        running = undefined;
       }
     }
 
@@ -450,26 +501,31 @@ export function createKernel(options: {
       if (result && !result.ok) publish({ type: "failed", error: result.error });
     }
 
-    /** Whether this choice of plugins and settings can be played at all. */
-    function checkSetup(ids: readonly string[], mains: readonly string[], rawSettings: Record<string, Json>): void {
+    /** Whether a game in this state can be played at all. */
+    function checkSetup(get: Lookup): void {
+      const ids = get(KERNEL, "plugins") as string[];
       const wrong = ids.find((id, i) => find(id).scope === "host" || ids.indexOf(id) !== i);
       if (wrong) throw fail("invalid_input", `${wrong} is listed twice or runs with the program already`);
       for (const id of ids) checkUses(find(id), ids);
-      for (const id of mains)
+      for (const id of [get(KERNEL, "main"), get(KERNEL, "holder")] as string[])
         if (!ids.includes(id) || !find(id).provides.has(main.name)) throw fail("invalid_input", `${id} cannot be the main plugin`);
-      const given = parse(settingsMap, rawSettings, "settings") as Record<string, Json>;
-      for (const id of Object.keys(given))
-        if (!ids.includes(id)) throw fail("invalid_input", `Settings for ${id}, which is not in this game`);
-      for (const id of ids) {
-        const plugin = find(id);
-        const value = Object.hasOwn(given, id) ? given[id] : undefined;
-        if (plugin.settings || value !== undefined)
-          parse(plugin.settings ?? noSettings, value === undefined ? {} : value, `settings of ${id}`);
-      }
+      const settings = get(KERNEL, "settings") as Settings;
+      for (const id of ids) parse(find(id).settings ?? noSettings, Object.hasOwn(settings, id) ? settings[id] : {}, `settings of ${id}`);
     }
 
-    if (create) checkSetup(create.plugins, [create.main, create.first ?? create.main], create.settings ?? {});
-    else checkSetup(history.get(KERNEL, "plugins") as string[], [history.get(KERNEL, "main") as string, holder()], (history.get(KERNEL, "settings") as Record<string, Json> | undefined) ?? {});
+    const initial: Record<string, Json> | undefined = create && {
+      plugins: create.plugins,
+      main: create.main,
+      holder: create.first ?? create.main,
+      language: canonicalLanguage(create.language ?? "en"),
+      settings: parse(settingsSchema, create.settings ?? {}, "settings"),
+      waiting: { data: { reason: "start" } },
+    };
+    if (initial) {
+      const stranger = Object.keys(initial.settings!).find((id) => !create!.plugins.includes(id));
+      if (stranger) throw fail("invalid_input", `Settings for ${stranger}, which is not in this game`);
+    }
+    checkSetup(initial ? (_, key) => initial[key] : lookup);
     let queue: Promise<unknown> = Promise.resolve();
     function enqueue<T>(task: () => Promise<T>): Promise<T> {
       const next = queue.then(async () => {
@@ -480,15 +536,7 @@ export function createKernel(options: {
       return next;
     }
 
-    if (create) {
-      const initial: Record<string, Json> = {
-        plugins: create.plugins,
-        main: create.main,
-        holder: create.first ?? create.main,
-        language: canonicalLanguage(create.language ?? "en"),
-        settings: create.settings ?? {},
-        waiting: { data: { reason: "start" } },
-      };
+    if (initial)
       await commit({
         parent: null,
         call: { name: "kernel@1/create", input: null, from: { type: "kernel", id: KERNEL } },
@@ -496,11 +544,10 @@ export function createKernel(options: {
         changes: Object.entries(initial).map(([key, value]) => ({ plugin: KERNEL, key, op: "set", value })),
         shows: [],
       });
-    }
 
     return {
       id: gameId,
-      call: (name, given, request) => {
+      call: (name, given, request, seen) => {
         const input = plain(given); // The caller may change its object while this waits.
         return enqueue(async (): Promise<Result> => {
           const done = request === undefined ? undefined : history.steps.find((step) => step.call.request === request);
@@ -509,12 +556,14 @@ export function createKernel(options: {
               return { ok: false, error: toFailure(fail("conflict", `Request ${request} was another call`)) };
             return { ok: true, value: done.result };
           }
+          if (seen !== undefined && seen !== history.steps.length - 1)
+            return refuse(fail("expired", "The game has gone on since; look again"));
           try {
             const target = resolve(name, "player");
             if (target.contract.methods[target.method]!.effect === "read")
               return { ok: true, value: await run(target, input, rootFrame(false)) };
-            // An unfinished handoff goes first; only goto may leave it behind.
-            const unfinished = target.plugin === builtin ? undefined : await runWaiting();
+            // An unfinished handoff goes first.
+            const unfinished = BACK.has(name) ? undefined : await runWaiting();
             if (unfinished && !unfinished.ok) return unfinished;
           } catch (error) {
             return { ok: false, error: toFailure(error) };
@@ -524,19 +573,25 @@ export function createKernel(options: {
           return result;
         }).catch(refuse);
       },
+      stop: () => running?.abort(),
+      canUndo: () => beforeLast() !== null,
       resume: () => enqueue(runWaiting).catch(refuse),
       views: () =>
         enqueue(async () => {
           const all = [];
           for (const plugin of active().filter((p) => p.provides.has(view.name))) {
             const target = { plugin, contract: view, method: "show" };
-            const items = (await run(target, null, rootFrame(false))) as { place: "panel" | "focus"; block: Block }[];
+            const items = (await run(target, null, rootFrame(false))) as { place: Place; block: Block }[];
             const views = items.map((item) => ({ plugin: plugin.id, ...item }));
             for (const item of views) for (const reader of [language(), "en"]) render(item, reader);
             all.push(...views);
           }
-          return all;
+          return all.some(({ place }) => place === "focus") ? all.filter(({ place }) => place !== "ideas") : all;
         }),
+      plugins: () => {
+        const on = history.get(KERNEL, "plugins") as string[];
+        return [...installed.values()].filter(({ scope }) => scope === "game").map(({ id }) => ({ id, on: on.includes(id) }));
+      },
       render,
       steps: () => history.line(history.steps.length - 1),
       subscribe: (listener) => {
@@ -580,6 +635,16 @@ const copy = <T>(value: T): T => structuredClone(value);
 
 /** As it will be read from the store: JSON only, and no connection to the original. */
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value) ?? "null") as T;
+
+/** A list with more in it. An entry with the id of another one would take over what plugins remember of that. */
+function extend(list: Json = [], more: Json[], what: string): Json[] {
+  if (!Array.isArray(list)) throw fail("invalid_input", `${what} is not a list`);
+  const all = [...list, ...more];
+  const ids = all.flatMap((item) => (typeof item === "object" && item && "id" in item ? [item.id] : []));
+  const twice = ids.find((id, i) => ids.indexOf(id) !== i);
+  if (twice !== undefined) throw fail("conflict", `${what} already has ${twice}`);
+  return all;
+}
 
 const refuse = (error: unknown): Result => ({ ok: false, error: toFailure(error) });
 

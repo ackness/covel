@@ -1,14 +1,14 @@
 # AGENTS.md
 
 Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and also for games that need no model.
-**Playable** in the command line and on a web page, with two worlds, characters of one's own, lasting values, belongings, quests, secrets, suggestions, dice and fights, in any language. What comes next is in `dev/design.md` section 10; the owner agreed to that order on 2026-12-24.
+**Playable** in the command line and on a web page, with two worlds, characters of one's own, lasting values, belongings, quests, secrets, suggestions, dice and fights, in any language, and a running game can take in plugins and content. What comes next is in `dev/design.md` section 10; the owner agreed to that order on 2026-12-24.
 
 ## Principles that matter most
 
 The first two versions got out of control because features kept piling up. Therefore:
 
 1. **Only three concepts: plugin, contract, step.** Anything new must be explained with them. If it cannot be, stop and ask the owner; add no new concept, special case, compatibility layer or switch.
-2. **Interfaces are stable, implementations are free to change.** The kernel only holds what better models will not make obsolete. Whatever makes up for a weak model is a plugin that states its assumption, so it can be deleted whole one day.
+2. **A thing belongs where the whole becomes simplest**, the kernel included; line limits are an alarm to look again, never a reason for a detour. The kernel only holds what better models will not make obsolete. Whatever makes up for a weak model is a plugin that states its assumption, so it can be deleted whole one day.
 3. **Evidence first.** A failure in real play comes before the code. Do not write a new plugin when an existing one will do.
 4. **Before adding, see what can go.** One way to do each thing: when the new one comes in, the old one goes. Delete one thing at a time and check with the fixed playtest that nothing got worse.
 5. **Records are complete, what the model sees may change.** The log is only appended to; the beginning of what is sent to the model stays the same, which decides the cost.
@@ -31,7 +31,7 @@ node scripts/playtest.ts playtests/letter.json --language zh-CN --models <models
 
 ## Architecture
 
-- **The kernel** does three things: load plugins, route contracts, run steps. It knows no story, model, platform or user. Hard limit 1500 lines.
+- **The kernel** does three things: load plugins, route contracts, run steps. Its border is what it knows, not how long it is: no story, model, platform or user. When plugins or clients would each do the same work around it, it belongs inside.
 - **A step**: call a method that changes something → queue, open a draft → run, possibly calling other contracts → commit once; whatever failed leaves nothing.
 - **The baton**: whoever provides `main@1` right now answers the player. The narrator only tells the story; the bookkeeper then calls the methods it led to, which may hand the baton to combat or report a roll of the dice. The kernel then takes the next step by itself.
 - **Saves**: the log is the only truth and state is computed from it. Undo, retry and branches all continue from an older step; nothing is deleted. The choice of plugins is state too.

@@ -5,7 +5,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, shortId, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
-import { currentViews, describeWorld, loadWorld, saidIn, undoTarget } from "../cli/program.ts";
+import { describeWorld, loadWorld, saidIn } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import type { ScreenEvent, ShownStep, Start } from "./messages.ts";
 
@@ -37,7 +37,7 @@ const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf)$/;
 
 const themeSchema = z.object({ title: z.record(z.string(), z.string()) });
 const newGame = z.object({ world: z.string(), language: z.string() });
-const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1) });
+const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
 
 /**
  * A client like the command line: it only calls contracts and passes on what the game reports.
@@ -134,8 +134,13 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: 
         return follow(game, language, response);
       }
       if (action === "call") {
-        const { name, input, request: requestId } = await body(request, playerCall);
-        return sendJson(response, await game.call(name, input as Json, requestId));
+        const { name, input, request: requestId, seen } = await body(request, playerCall);
+        return sendJson(response, await game.call(name, input as Json, requestId, seen));
+      }
+      if (action === "stop") {
+        await body(request, z.null());
+        game.stop();
+        return sendJson(response, null);
       }
     }
     throw fail("not_found", "No such address");
@@ -173,10 +178,10 @@ function follow(game: Game, language: string, response: ServerResponse): void {
   const sendViews = async () => {
     if (asked) return;
     asked = true;
-    const views = await currentViews(game).finally(() => (asked = false));
+    const views = await game.views().finally(() => (asked = false));
     const at = (place: string) =>
       views.filter((view) => view.place === place).map((view) => ({ plugin: view.plugin, block: game.render(view, language) }));
-    send({ type: "views", panel: at("panel"), focus: at("focus"), undo: undoTarget(game) });
+    send({ type: "views", panel: at("panel"), focus: at("focus"), ideas: at("ideas"), undo: game.canUndo(), seen: game.steps().at(-1)!.seq });
   };
   const refresh = () => void sendViews().catch((error) => send({ type: "failed", error: toFailure(error) }));
 

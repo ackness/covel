@@ -43,6 +43,6 @@ export const guide = definePlugin({
       const ideas = await ctx.state.get("ideas");
       if (ideas.length === 0) return [];
       const options = ideas.map((text) => ({ label: text, call: "main@1/respond", input: { text } }));
-      return [{ place: "focus" as const, block: { type: "choices" as const, options } }];
+      return [{ place: "ideas" as const, block: { type: "choices" as const, options } }];
     },
   });

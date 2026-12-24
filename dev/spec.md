@@ -2,7 +2,7 @@
 
 Once code exists, the types in the code are what counts; this file only explains them.
 
-Not there yet: `cache`, `files`, `signal`, a form for settings, `plugin.json`, sandbox, a login per user.
+Not there yet: `cache`, `files`, `plugin.json`, sandbox, a login per user.
 
 ## 1. Contracts
 
@@ -25,7 +25,7 @@ The kernel only uses these contracts:
 
 | Contract | Provided by | Content |
 | --- | --- | --- |
-| `kernel@1` | the kernel | now: go to a step, hand over the baton, tools for a model. Later: copy a game, stop, switch plugins, choose providers, change settings, edit directly |
+| `kernel@1` | the kernel | for players: go to a step, undo, change plugins and settings. For plugins: hand over the baton, tools for a model. Later: copy a game |
 | `main@1` | narrator, combat, games | `respond` answers the player; `takeOver` accepts the baton and only the kernel calls it |
 | `view@1` | any plugin | state → what is always visible; read only |
 | `debug@1` | a debug plugin | `record` gets every call after it ended |
@@ -77,7 +77,7 @@ type Step = {
 
 - `ctx.show(block)` puts something into the story and the save; `ctx.preview(text)` is only for watching it being written.
 - A client gives every request an id. Sending the same id again does not run it again but returns the first result, also after a restart.
-- Error codes: invalid_input, not_found, not_allowed, conflict, unavailable, internal; later also expired, cancelled, timeout. The message is for developers; clients translate the code.
+- Error codes: invalid_input, not_found, not_allowed, conflict, unavailable, internal, expired (the caller saw an older step), cancelled (the player stopped it). The message is for developers; clients translate the code.
 - Calls between plugins only go to the debug record. Everything the model has seen must be in the log.
 - Unknown content is skipped if it is marked as ignorable; otherwise the game does not open and says what is missing.
 
@@ -85,16 +85,16 @@ type Step = {
 
 Only two things; `web/server.ts` offers them to the page in `web/page`:
 
-- **Call**: `POST /games/:id/call` with name, input and a request id.
+- **Call**: `POST /games/:id/call` with name, input, a request id and `seen`, the newest step the page knows: a click on an old screen is refused. `POST /games/:id/stop` ends the step that is running, which leaves nothing.
 - **Receive**: `POST /games/:id/events?language=…`, a stream. It is a POST because free Cloudflare tunnels hold back the answer to a GET until it is complete. It starts with the whole screen, also when a page comes back or the player goes back; then come preview pieces, finished steps and failures. `views` comes when the game has nothing left to do: it is the player's turn.
 
-Besides these the page gets its texts and the list of worlds and games (`/start`), pictures, fonts and styles of themes and worlds (`/themes/:id/:file`, `/worlds/:id/:file`), and can start a game (`POST /games`). The server listens only on this computer. With a password everything needs it; without one it answers only under this computer's own names. A browser cannot be made to call it from another website. Later: login and a space per user in the address, buttons that say which screen they belong to, a signed webhook with the same content.
+Besides these the page gets its texts and the list of worlds and games (`/start`), pictures, fonts and styles of themes and worlds (`/themes/:id/:file`, `/worlds/:id/:file`), and can start a game (`POST /games`). The server listens only on this computer. With a password everything needs it; without one it answers only under this computer's own names. A browser cannot be made to call it from another website. Later: login and a space per user in the address, a signed webhook with the same content.
 
 The page is plain TypeScript without a framework or a build: the server removes the types. A plain text block is story, a text with a key is a message of the game, and they look different. Themes live as pure data (`themes/<id>/theme.json` and `theme.css`) loaded after `web/page/style.css`; a world may bind one and add a `style.css` of its own, while the player can override the theme in the header. Every block in `panel` and `focus` carries `data-plugin` so themes and worlds can place or restyle plugin views while leaving unknown plugins visible and non-web clients untouched.
 
 Both use the language of the reader, not of the game.
 
-Blocks: `text`, `choices`, and `card` with a picture, a text and rows that may show how full they are. `view@1` has `panel` and `focus`. Options that call `main@1/respond` are only suggestions: the page puts them into the input box, and clients hide them while `focus` holds anything else to choose. Later: audio, form, own page, and the places status and stage.
+Blocks: `text`, `choices`, and `card` with a picture, a text and rows that may show how full they are. `view@1` has `panel`, `focus` and `ideas`: what stays, what the player must deal with first, and what they could say. The kernel leaves ideas out while something has the focus; the page puts one into the input box when it is picked. Later: audio, form, own page, and the places status and stage.
 
 | Purpose | Web page | Chat platform |
 | --- | --- | --- |

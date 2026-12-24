@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
-import { createKernel, pick, type Block, type Game, type Json, type NewGame, type Step } from "#kernel";
+import { createKernel, pick, type Json, type NewGame, type Step } from "#kernel";
 import { characterPlugin } from "../plugins/character/index.ts";
 import { checks } from "../plugins/checks/index.ts";
 import { combatPlugin } from "../plugins/combat/index.ts";
@@ -91,25 +91,8 @@ export async function describeWorld(folder: string, language: string) {
   return { title: pick(title, language) ?? basename(folder), summary: pick(summary, language) ?? "", cover, theme, style };
 }
 
-/** The step to continue from to be before the last thing the player did. */
-export function undoTarget(game: Game): number | null {
-  const last = game.steps().findLast((step) => step.call.from.type === "player" && step.call.name !== "kernel@1/goto");
-  return last?.parent ?? null;
-}
-
 /** What the player typed in this step, if they did. */
 export const saidIn = ({ call }: Step): string | undefined => (call.name === "main@1/respond" ? (call.input as { text: string }).text : undefined);
-
-/** Options that only propose what to say. Whoever would rather say something else can. */
-export const isSuggestion = (block: Block): boolean =>
-  block.type === "choices" && block.options.every((option) => option.call === "main@1/respond");
-
-/** What the player sees now. While something like a fight wants a decision, there is nothing to suggest. */
-export async function currentViews(game: Game) {
-  const views = await game.views();
-  const hasToChoose = views.some(({ place, block }) => place === "focus" && !isSuggestion(block));
-  return hasToChoose ? views.filter(({ block }) => !isSuggestion(block)) : views;
-}
 
 /** Reads a world folder. The result is saved with the game, so later changes to the folder do not touch it. */
 export async function loadWorld(folder: string, language: string): Promise<{ title: string; start: Omit<NewGame, "id"> }> {

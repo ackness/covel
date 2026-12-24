@@ -2,7 +2,7 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { shortId, toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
-import { createProgram, currentViews, loadWorld, programOptions, saidIn, undoTarget, worldsFolder } from "./program.ts";
+import { createProgram, loadWorld, programOptions, saidIn, worldsFolder } from "./program.ts";
 import { readTexts } from "./texts.ts";
 
 const { values: args } = parseArgs({
@@ -38,10 +38,10 @@ function print(game: Game, shown: Shown): void {
 let panel = "";
 async function printViews(game: Game): Promise<void> {
   options = [];
-  const views = await currentViews(game);
+  const views = await game.views();
   const before = panel;
   panel = JSON.stringify(views.filter((view) => view.place === "panel"));
-  for (const shown of views) if (shown.place === "focus" || shown.block.type === "choices" || panel !== before) print(game, shown);
+  for (const shown of views) if (shown.place !== "panel" || panel !== before) print(game, shown);
   out("\n> ");
 }
 
@@ -51,12 +51,6 @@ function report(result: Result | undefined): void {
     out(`\n! ${t(code)} (${message})\n  ${t("not_saved")}${retryable ? ` ${t("retry_hint")}` : ""}\n`);
   }
   previewed = "";
-}
-
-/** Goes back to before the last thing the player did. */
-function undo(game: Game): Promise<Result> | undefined {
-  const step = undoTarget(game);
-  return step === null ? undefined : game.call("kernel@1/goto", { step });
 }
 
 const { kernel, hasModel } = createProgram(args);
@@ -114,14 +108,20 @@ async function call(name: string, input: Json, request: string = crypto.randomUU
   report(result);
 }
 
+/** Ctrl+C stops an answer that is being written; when there is none, it leaves. */
+let busy = false;
+process.on("SIGINT", () => (busy ? game.stop() : process.exit()));
+
 for await (const raw of createInterface({ input: process.stdin })) {
+  busy = true;
   const line = raw.trim();
   if (line === "/quit") break;
   if (line === "/undo") {
-    const undone = await undo(game);
-    report(undone);
-    failed = undefined;
-    out(undone ? (undone.ok ? `\n${t("undone")}\n` : "") : `\n${t("nothing_to_undo")}\n`);
+    if (!game.canUndo()) out(`\n${t("nothing_to_undo")}\n`);
+    else {
+      await call("kernel@1/undo", null);
+      if (!failed) out(`\n${t("undone")}\n`);
+    }
   } else if (line === "/retry") {
     if (failed) await call(failed.name, failed.input, failed.request);
     else report(await game.resume());
@@ -129,5 +129,6 @@ for await (const raw of createInterface({ input: process.stdin })) {
     const option = /^\d+$/.test(line) ? options[Number(line) - 1] : undefined;
     await (option ? call(option.call, option.input) : call("main@1/respond", { text: line }));
   }
+  busy = false;
   await printViews(game);
 }

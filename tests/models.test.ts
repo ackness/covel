@@ -28,7 +28,7 @@ function setup(body: string, status = 200) {
   const ask = (messages: unknown[], purpose = "test") =>
     text(
       { purpose, preview: true, messages, tools: [{ name: "combat@1/start", description: "d", input: { type: "object" } }] },
-      { preview: async (part: string) => void previews.push(part) },
+      { preview: async (part: string) => void previews.push(part), signal: new AbortController().signal },
     ) as Promise<any>;
   return { ask, requests, previews };
 }

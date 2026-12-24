@@ -43,7 +43,7 @@ export function models(config: ModelsConfig, options: { fetch?: typeof fetch; ti
       let failure: unknown;
       const result = streamText({
         model,
-        abortSignal: AbortSignal.timeout(options.timeout ?? TIMEOUT),
+        abortSignal: AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT)]),
         messages: messages.map(({ role, text }) => ({ role, content: text })),
         allowSystemInMessages: true,
         tools: Object.fromEntries(

@@ -22,5 +22,8 @@
   "theme": "主题",
   "follow_world": "跟随世界",
   "offline": "连接断开，正在重连……",
-  "close": "关闭"
+  "close": "关闭",
+  "stop": "停止",
+  "expired": "故事已经往前走了，请看过再选",
+  "cancelled": "已停止"
 }
