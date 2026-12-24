@@ -24,7 +24,7 @@ export function models(config: ModelsConfig, options: { fetch?: typeof fetch; ti
     Object.entries(config.providers).map(([name, { url, key }]) => {
       const apiKey = key === undefined ? undefined : process.env[key];
       if (key !== undefined && !apiKey) throw new Error(`The provider "${name}" needs the environment variable ${key}`);
-      return [name, createOpenAICompatible({ name, baseURL: url, apiKey, fetch: options.fetch, includeUsage: true })];
+      return [name, { apiKey, open: createOpenAICompatible({ name, baseURL: url, apiKey, fetch: options.fetch, includeUsage: true }) }];
     }),
   );
   const chosen = new Map(
@@ -32,13 +32,13 @@ export function models(config: ModelsConfig, options: { fetch?: typeof fetch; ti
       const slash = name.indexOf("/"); // Model names may contain more of them.
       const provider = providers.get(name.slice(0, slash));
       if (!provider) throw new Error(`"${name}" for "${purpose}" does not start with a known provider`);
-      return [purpose, { name, model: provider(name.slice(slash + 1)) }];
+      return [purpose, { name, apiKey: provider.apiKey, model: provider.open(name.slice(slash + 1)) }];
     }),
   );
 
   return definePlugin({ id: "official.models", scope: "host" }).provide(model, {
     async text({ purpose, messages, tools, preview }, ctx) {
-      const { name, model } = (chosen.get(purpose) ?? chosen.get("default"))!;
+      const { name, apiKey, model } = (chosen.get(purpose) ?? chosen.get("default"))!;
       const names = new Map(tools.map((t) => [encode(t.name), t.name]));
       let failure: unknown;
       const result = streamText({
@@ -60,7 +60,8 @@ export function models(config: ModelsConfig, options: { fetch?: typeof fetch; ti
         for await (const part of result.stream)
           if (part.type === "text-delta" && preview) await ctx.preview(part.text);
         if (failure) throw failure;
-        const [text, toolCalls, usage] = await Promise.all([result.text, result.toolCalls, result.usage]);
+        const [text, toolCalls, usage, reason] = await Promise.all([result.text, result.toolCalls, result.usage, result.finishReason]);
+        if (reason === "length" || reason === "content-filter" || reason === "error") throw new Error(`stopped in the middle: ${reason}`);
         return {
           model: name,
           text,
@@ -75,9 +76,9 @@ export function models(config: ModelsConfig, options: { fetch?: typeof fetch; ti
           },
         };
       } catch (error) {
-        throw fail("unavailable", `${name} failed: ${error instanceof Error ? error.message : error}`, {
-          retryable: true,
-        });
+        const message = `${name} failed: ${error instanceof Error ? error.message : error}`;
+        // Some providers repeat the key they refuse.
+        throw fail("unavailable", apiKey ? message.replaceAll(apiKey, "***") : message, { retryable: true });
       }
     },
   });

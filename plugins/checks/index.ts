@@ -41,7 +41,7 @@ export const checks = definePlugin({ id: "official.checks", uses, state })
         row("rolled", { key: outcome }, { dice: dice.join(" / ") }),
       ];
       await ctx.show({ type: "card", title: { key: "title", values: { what } }, rows });
-      await ctx.use.kernel.handoff({ data: { reason: "check", tried: what, outcome: outcome === "cost" ? "success at a cost" : outcome } });
+      await ctx.use.kernel.handoff({ data: { reason: "check", tried: what, outcome } });
       return null;
     },
   });

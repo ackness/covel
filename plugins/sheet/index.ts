@@ -8,7 +8,8 @@ import { sheet } from "#contracts/sheet";
 const common = { id: z.string(), name: z.string(), rule: z.string(), hidden: z.boolean().default(false), forward: z.boolean().default(false) };
 const valueSchema = z.union([
   z.strictObject({ ...common, start: z.int(), min: z.int(), max: z.int(), health: z.boolean().default(false) })
-    .refine(({ start, min, max }) => min < max && min <= start && start <= max, "start must lie between min and max"),
+    .refine(({ start, min, max }) => min < max && min <= start && start <= max, "start must lie between min and max")
+    .refine(({ health, hidden, min }) => !health || (!hidden && min >= 0), "fights show the health, so it cannot be hidden or below 0"),
   z.strictObject({ ...common, start: z.int(), stages: z.array(z.string()).min(1) })
     .refine(({ start, stages }) => start in stages, "start must be the position of a stage"),
 ]);
@@ -28,7 +29,7 @@ const all = (ctx: C) => settings.parse(ctx.settings).values;
 const bare = (value: Value, now: number) => ("stages" in value ? value.stages[now]! : now);
 const words = (value: Value, now: number) => {
   if ("stages" in value) return value.stages[now]!;
-  return value.min < 0 ? `${now} (${value.min} - ${value.max})` : `${now}/${value.max}`;
+  return value.min < 0 ? `${now} (${value.min}..${value.max})` : `${now}/${value.max}`;
 };
 
 async function find(ctx: C, id: string): Promise<{ value: Value; now: number }> {
@@ -94,9 +95,9 @@ export const sheetPlugin = definePlugin({ id: "official.sheet", uses, state })
       const now = await ctx.state.get("now");
       const told = await ctx.state.get("told");
       const current = Object.fromEntries(all(ctx).map((value) => [value.id, now[value.id] ?? value.start]));
-      await ctx.state.set("told", current);
-      return all(ctx)
-        .filter(({ id }) => told[id] !== current[id])
+      const news = all(ctx).filter(({ id }) => told[id] !== current[id]);
+      if (news.length > 0) await ctx.state.set("told", current);
+      return news
         .map((value) => `${value.name}: ${words(value, current[value.id]!)}`)
         .join("\n");
     },
@@ -104,7 +105,7 @@ export const sheetPlugin = definePlugin({ id: "official.sheet", uses, state })
       const now = await ctx.state.get("now");
       const line = (value: Value) => {
         const stages = "stages" in value ? ` (${value.stages.join(" > ")})` : "";
-        return `- ${value.id}: ${value.name}, ${ctx.t("now")} ${words(value, now[value.id] ?? value.start)}${stages}. ${value.rule}`;
+        return `- ${value.id}: ${value.name}${value.hidden ? ` (${ctx.t("hidden")})` : ""}, ${ctx.t("now")} ${words(value, now[value.id] ?? value.start)}${stages}. ${value.rule}`;
       };
       return [ctx.t("list"), ...all(ctx).map(line)].join("\n");
     },

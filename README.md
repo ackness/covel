@@ -18,7 +18,7 @@ Without a model the answers are fixed, enough to try the program. To set one up,
 }
 ```
 
-A provider is any OpenAI-compatible address, and `key` is the *name* of the environment variable that holds the key, never the key itself. `default` tells the story. `judge` finds out what the story changed in the game and `suggest` proposes what to do next; what is left out uses the same model.
+A provider is any OpenAI-compatible address, and `key` is the *name* of the environment variable that holds the key, never the key itself. `narrate` tells the story, `judge` finds out what the story changed in the game and `suggest` proposes what to do next; what is left out uses `default`.
 
 All games are in `~/.covel-v3/games.db`; the web page and the command line share them.
 
@@ -77,6 +77,6 @@ The web page supports interchangeable theme packages in `themes/<id>/`. Each the
 
 A world can bind a theme and adapt it by adding `"theme": "stage"` and `"style": "style.css"` (file name only) to `world.json`. The world stylesheet loads after that theme and is skipped whenever the player picks a different theme from the header menu.
 
-Themes and world stylesheets style the page through its custom properties (`--ground`, `--text`, `--muted`, `--accent`, `--accent-2`, `--surface`, `--raised`, `--line`, `--radius`, `--story-width`, `--panel-width`, `--sans`, `--serif`, `--display`, and related surface/scrim tokens), its classes (`.backdrop`, `.home`, `.hero`, `.games`, `.worlds`, `.game`, `.reading`, `.story`, `.prose`, `.said`, `.message`, `.focus`, `.ideas`, `.choices`, `.card`, `.more`, `.row`), and `data-plugin="<id>"` on every block in the side panel and focus area (such as `official.sheet`, `official.plot`, `official.lore`, `official.journal`, `official.combat`, `official.guide`). Leave unknown plugins visible.
+Themes and world stylesheets style the page through its custom properties (`--ground`, `--text`, `--muted`, `--accent`, `--accent-2`, `--surface`, `--raised`, `--line`, `--radius`, `--story-width`, `--panel-width`, `--sans`, `--serif`, `--display`, and related surface/scrim tokens), its classes (`.backdrop`, `.home`, `.hero`, `.games`, `.worlds`, `.game`, `.reading`, `.story`, `.prose`, `.said`, `.message`, `.focus`, `.ideas`, `.choices`, `.card`, `.more`, `.row`), and `data-plugin="<id>"` on every block in the side panel and focus area (such as `official.sheet`, `official.plot`, `official.items`, `official.lore`, `official.journal`, `official.combat`, `official.guide`). Leave unknown plugins visible.
 
 The development design is in [dev/design.md](dev/design.md).

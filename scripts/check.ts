@@ -1,7 +1,7 @@
 import { globSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { IntlMessageFormat } from "intl-messageformat";
-import { canonicalLanguage } from "#kernel";
+import { canonicalLanguage, type Contract } from "#kernel";
 import { readTexts } from "../cli/texts.ts";
 
 /** Keeps the size limits and the borders between plugins that the design promises. */
@@ -55,6 +55,13 @@ function variables(text: string, language: string): string {
   return [...names].sort().join();
 }
 
+/** What a translation of the tools may name: "combat@1/start" and its "combat@1/start.enemy". */
+const tools = new Set<string>();
+for (const path of globSync("contracts/*.ts"))
+  for (const { name, methods } of Object.values(await import(resolve(path))) as Contract[])
+    for (const [method, { input }] of Object.entries(methods ?? {}))
+      for (const part of ["", ...Object.keys("shape" in input ? (input.shape as object) : {}).map((field) => `.${field}`)]) tools.add(`${name}/${method}${part}`);
+
 for (const folder of globSync("{plugins/*,cli}/texts")) {
   const { en = {}, ...others } = readTexts(folder);
   for (const [language, texts] of Object.entries({ en, ...others })) {
@@ -69,7 +76,10 @@ for (const folder of globSync("{plugins/*,cli}/texts")) {
         problems.push(`${folder}/${language}: "${key}" is not a valid message: ${error}`);
       }
       // Keys like "combat@1/start" translate a contract, whose English is in the contract itself.
-      if (key.includes("@")) continue;
+      if (key.includes("@")) {
+        if (!tools.has(key)) problems.push(`${folder}/${language}: no contract has "${key}"`);
+        continue;
+      }
       if (!(key in en)) problems.push(`${folder}/${language}: "${key}" does not exist in English`);
       else if (needs !== variables(en[key]!, "en")) problems.push(`${folder}/${language}: "${key}" uses other values than English`);
     }

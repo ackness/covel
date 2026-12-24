@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
-import { createKernel, pick, type Block, type Game, type Json, type NewGame } from "#kernel";
+import { createKernel, pick, type Block, type Game, type Json, type NewGame, type Step } from "#kernel";
 import { checks } from "../plugins/checks/index.ts";
 import { combatPlugin } from "../plugins/combat/index.ts";
 import { guide } from "../plugins/guide/index.ts";
@@ -94,6 +94,9 @@ export function undoTarget(game: Game): number | null {
   const last = game.steps().findLast((step) => step.call.from.type === "player" && step.call.name !== "kernel@1/goto");
   return last?.parent ?? null;
 }
+
+/** What the player typed in this step, if they did. */
+export const saidIn = ({ call }: Step): string | undefined => (call.name === "main@1/respond" ? (call.input as { text: string }).text : undefined);
 
 /** Options that only propose what to say. Whoever would rather say something else can. */
 export const isSuggestion = (block: Block): boolean =>

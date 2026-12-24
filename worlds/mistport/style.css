@@ -30,7 +30,7 @@
   border-color: rgb(149 215 216 / 0.24);
 }
 .message {
-  border-left-color: var(--accent-2);
+  border-inline-start-color: var(--accent-2);
 }
 
 /* Keep the status sheet first and make the Tide and Deep Ebb gauges stand out from numeric bars. */
@@ -41,7 +41,7 @@ aside [data-plugin="official.sheet"] {
 [data-plugin="official.sheet"] .row:not(:has(progress)) {
   margin: 0.3rem -0.35rem;
   padding: 0.35rem 0.55rem;
-  border-left: 2px solid var(--accent);
+  border-inline-start: 2px solid var(--accent);
   border-radius: 0.25rem;
   background: rgb(149 215 216 / 0.11);
 }
@@ -50,7 +50,7 @@ aside [data-plugin="official.sheet"] {
   font-weight: 600;
 }
 [data-plugin="official.sheet"] .row:not(:has(progress)) + .row:not(:has(progress)) {
-  border-left-color: var(--accent-2);
+  border-inline-start-color: var(--accent-2);
   background: rgb(226 184 120 / 0.11);
 }
 [data-plugin="official.sheet"] .row:not(:has(progress)) + .row:not(:has(progress)) span + span {
@@ -58,14 +58,13 @@ aside [data-plugin="official.sheet"] {
 }
 
 aside [data-plugin="official.plot"].more {
-  border-left-color: var(--accent-2);
-  color: var(--accent-2);
+  border-inline-start-color: var(--accent-2);
 }
 [data-plugin="official.lore"] img {
   border-color: rgb(149 215 216 / 0.32);
 }
 
-@media (max-width: 56rem) {
+@media (max-width: 64rem) {
   .home {
     background: linear-gradient(180deg, rgb(6 10 13 / 0.6), rgb(6 10 13 / 0.76) 55%, rgb(6 10 13 / 0.96));
   }

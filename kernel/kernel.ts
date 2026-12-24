@@ -363,6 +363,7 @@ export function createKernel(options: {
                 const current = frame.draft.get(KERNEL, "holder") as string;
                 if (!frame.chain.includes(current))
                   throw fail("not_allowed", `Only ${current} can hand over now`);
+                if (frame.draft.get(KERNEL, "waiting")) throw fail("conflict", "This step hands over already"); // Or what waits would be lost.
                 const next = to ?? (history.get(KERNEL, "main") as string);
                 if (!active().some((p) => p.id === next && p.provides.has(main.name)))
                   throw fail("unavailable", `${next} cannot answer the player in this game`);

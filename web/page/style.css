@@ -36,14 +36,19 @@
   --radius-lg: 1.125rem;
   --story-width: 44rem;
   --panel-width: 21rem;
-  --sans: "Geist", "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
-  --serif: "Fraunces", "ZCOOL XiaoWei", "Songti SC", "Noto Serif SC", "Noto Serif CJK SC", ui-serif, Georgia, serif;
+  /* No font of one script is named: the browser finds the right one for the language of the page. */
+  --sans: "Geist", "Inter", system-ui, sans-serif;
+  --serif: "Fraunces", ui-serif, Georgia, serif;
   --display: var(--serif);
 }
 
 * {
   box-sizing: border-box;
   margin: 0;
+}
+p,
+.row span {
+  unicode-bidi: plaintext; /* The story may run the other way than the page. */
 }
 [hidden] {
   display: none !important;
@@ -128,7 +133,7 @@ header {
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  margin-right: auto;
+  margin-inline-end: auto;
   font: italic 1.2rem var(--display);
 }
 .brand img {
@@ -138,7 +143,7 @@ header {
 header h1 {
   font: 1.05rem var(--display);
   letter-spacing: 0.06em;
-  margin-right: auto;
+  margin-inline-end: auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -152,7 +157,8 @@ header h1 {
   display: grid;
   grid-template-columns: minmax(0, 36rem) minmax(0, 18rem);
   justify-content: space-between;
-  align-content: end;
+  grid-auto-rows: max-content;
+  align-content: safe end;
   align-items: end;
   gap: 2rem;
   padding: clamp(1.25rem, 4vw, 3.5rem);
@@ -219,17 +225,17 @@ small {
   white-space: normal;
 }
 
-/* Playing */
+/* Playing: the panel lies above the story. A wide window puts it beside, see the end. */
 .game {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr minmax(0, var(--story-width)) 1fr;
-  gap: 1.25rem;
-  padding: 1rem 1.25rem;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  gap: 0.6rem;
+  padding: 0.6rem;
 }
 .reading {
-  grid-column: 2;
+  grid-area: 2 / 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -254,7 +260,8 @@ small {
 .said {
   width: fit-content;
   max-width: 85%;
-  margin: 1.5rem 0 1.5rem auto;
+  margin-block: 1.5rem;
+  margin-inline-start: auto;
   padding: 0.6rem 1rem;
   border: 1px solid var(--said-line);
   border-radius: var(--radius) var(--radius) 0.2rem;
@@ -264,13 +271,14 @@ small {
 }
 .message {
   margin: 0.3rem 0;
-  padding-left: 0.9rem;
-  border-left: 2px solid var(--accent);
+  padding-inline-start: 0.9rem;
+  border-inline-start: 2px solid var(--accent);
   color: var(--muted);
   font-size: 0.9375rem;
   overflow-wrap: break-word;
 }
-.message + .prose {
+.message + .prose,
+.card + .prose {
   margin-top: 1.5rem;
 }
 .waiting {
@@ -342,7 +350,8 @@ textarea:focus-visible {
   border-color: var(--line-strong);
 }
 .ideas .choices {
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  grid: auto / auto-flow minmax(12rem, 1fr);
+  overflow-x: auto;
 }
 .ideas .choices button {
   padding: 0.5rem 0.75rem;
@@ -361,11 +370,14 @@ dialog {
   width: min(32rem, calc(100vw - 2rem));
   max-height: 80dvh;
   margin: auto;
-  padding: 1.25rem;
+  padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--dialog-bg);
   color: var(--text);
+}
+dialog > div {
+  padding: 1.25rem;
 }
 dialog::backdrop {
   background: var(--scrim);
@@ -382,13 +394,16 @@ dialog .row {
 }
 
 aside {
+  grid-area: 1 / 1;
   min-height: 0;
-  overflow-y: auto;
+  max-height: 9.5rem;
+  overflow: auto hidden;
   display: flex;
-  flex-direction: column;
   gap: 0.9rem;
-  max-width: var(--panel-width);
   scrollbar-width: thin;
+}
+aside:empty {
+  display: none;
 }
 .card {
   flex: none;
@@ -400,6 +415,10 @@ aside {
   backdrop-filter: var(--blur);
   font-size: 0.9rem;
   overflow-wrap: break-word;
+}
+aside .card {
+  width: min(17rem, 80vw);
+  overflow-y: auto;
 }
 .card h2,
 .games h2 {
@@ -413,10 +432,10 @@ aside {
   white-space: pre-line;
 }
 .card img {
-  float: left;
+  float: inline-start;
   width: 3.5rem;
   height: 3.5rem;
-  margin-right: 0.8rem;
+  margin-inline-end: 0.8rem;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   object-fit: cover;
@@ -457,30 +476,27 @@ progress::-moz-progress-bar {
   background: var(--fill);
 }
 
-@media (max-width: 64rem) {
+@media (min-width: 64rem) {
   .game {
-    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
-    gap: 0.6rem;
-    padding: 0.6rem;
+    grid-template: minmax(0, 1fr) / 1fr minmax(0, var(--story-width)) 1fr;
+    gap: 1.25rem;
+    padding: 1rem 1.25rem;
   }
   .reading {
-    grid-area: 2 / 1;
+    grid-area: 1 / 2;
   }
   aside {
-    grid-area: 1 / 1;
-    flex-direction: row;
-    max-width: none;
-    max-height: 9.5rem;
-    overflow: auto hidden;
-  }
-  .ideas .choices {
-    grid: auto / auto-flow minmax(12rem, 1fr);
-    overflow-x: auto;
+    grid-area: 1 / 3;
+    flex-direction: column;
+    max-width: var(--panel-width);
+    max-height: none;
+    overflow: hidden auto;
   }
   aside .card {
-    width: min(17rem, 80vw);
-    padding: 0.6rem 1rem;
-    overflow-y: auto;
+    width: 100%;
+  }
+  .ideas .choices {
+    grid: auto / repeat(auto-fit, minmax(12rem, 1fr));
   }
 }
 @media (max-width: 44rem) {
@@ -497,20 +513,20 @@ progress::-moz-progress-bar {
     font-size: 1.05rem;
   }
   header:has(h1) .brand {
-    margin-right: 0;
+    margin-inline-end: 0;
   }
   header h1 {
     flex: 1 1 55%;
     min-width: 0;
-    margin-right: 0;
+    margin-inline-end: 0;
   }
   header button,
   header select {
     padding: 0.28rem 0.5rem;
-    font-size: 0.8125rem;
   }
   header select {
     max-width: 10rem;
     min-width: 0;
+    font-size: 1rem; /* With less, phones zoom in on it. */
   }
 }

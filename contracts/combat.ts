@@ -14,7 +14,7 @@ export const combat = defineContract("combat@1", {
         hp: z.int().min(1).max(60).describe("Health; a common enemy has about 12"),
         attack: z.int().min(1).max(12).describe("Highest damage of one hit; a common enemy has about 4"),
       }),
-      output: z.object({ started: z.literal(true) }),
+      output: z.null(),
       effect: "write",
       callers: ["plugin", "model"],
     },

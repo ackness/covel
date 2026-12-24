@@ -33,8 +33,7 @@
   --radius-lg: 0.5rem;
   --story-width: 37rem;
   --panel-width: 17.5rem;
-  --display: "Songti SC", "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, ui-serif, serif;
-  --serif: "Songti SC", "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, ui-serif, serif;
+  --serif: Georgia, ui-serif, serif;
 }
 
 header {
@@ -45,9 +44,6 @@ header {
   letter-spacing: 0.08em;
 }
 
-.home {
-  align-content: end;
-}
 .hero h1 {
   letter-spacing: 0.03em;
   text-shadow: 0 2px 28px rgb(0 0 0 / 0.8);
@@ -62,15 +58,10 @@ header {
   box-shadow: 0 0 0 1px var(--accent);
 }
 
-/* Open stage in the middle: light panels along the left edge, translucent story wing on the right. */
 .game {
-  grid-template: minmax(0, 1fr) / minmax(14rem, var(--panel-width)) 1fr minmax(0, var(--story-width));
-  gap: 1rem;
-  padding: 0.85rem 1.15rem;
-  background: linear-gradient(90deg, rgb(7 10 14 / 0.35), transparent 36%, transparent 56%, rgb(7 10 14 / 0.65));
+  background: linear-gradient(180deg, rgb(7 10 14 / 0.28), rgb(7 10 14 / 0.65));
 }
 .reading {
-  grid-area: 1 / 3;
   border-color: rgb(143 211 220 / 0.18);
 }
 .story {
@@ -97,27 +88,18 @@ header {
 .choices button:hover:enabled {
   background: rgb(143 211 220 / 0.14);
 }
-.ideas .choices {
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-}
 
 aside {
-  grid-area: 1 / 1;
-  flex-direction: column;
-  max-width: none;
-  max-height: 100%;
-  overflow-y: auto;
   gap: 0.65rem;
 }
 aside .card {
-  width: 100%;
   padding: 0.7rem 0.9rem;
   background: rgb(8 12 17 / 0.66);
   border-color: rgb(255 255 255 / 0.11);
   font-size: 0.85rem;
 }
 aside .more {
-  border-left: 2px solid var(--accent);
+  border-inline-start: 2px solid var(--accent);
 }
 .card h2,
 .games h2 {
@@ -128,37 +110,26 @@ aside .more {
   width: 3rem;
   height: 3rem;
 }
-.focus [data-plugin="official.combat"].card {
+.focus .card {
   background: rgb(10 15 21 / 0.88);
   border-color: var(--line-strong);
 }
 
-@media (max-width: 56rem) {
-  .home {
-    background: linear-gradient(180deg, rgb(7 10 14 / 0.58), rgb(7 10 14 / 0.74) 55%, rgb(7 10 14 / 0.95));
-  }
+/* Open stage in the middle: light panels along the left edge, translucent story wing on the right. */
+@media (min-width: 64rem) {
   .game {
-    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
-    gap: 0.5rem;
-    padding: 0.5rem;
-    background: linear-gradient(180deg, rgb(7 10 14 / 0.28), rgb(7 10 14 / 0.65));
+    grid-template: minmax(0, 1fr) / minmax(14rem, var(--panel-width)) 1fr minmax(0, var(--story-width));
+    background: linear-gradient(90deg, rgb(7 10 14 / 0.35), transparent 36%, transparent 56%, rgb(7 10 14 / 0.65));
   }
   .reading {
-    grid-area: 2 / 1;
+    grid-area: 1 / 3;
   }
   aside {
     grid-area: 1 / 1;
-    flex-direction: row;
-    max-height: 8.5rem;
-    overflow: auto hidden;
   }
-  aside .card {
-    width: min(16.5rem, 78vw);
-    padding: 0.55rem 0.85rem;
-    overflow-y: auto;
-  }
-  .ideas .choices {
-    grid: auto / auto-flow minmax(12rem, 1fr);
-    overflow-x: auto;
+}
+@media (max-width: 64rem) {
+  .home {
+    background: linear-gradient(180deg, rgb(7 10 14 / 0.58), rgb(7 10 14 / 0.74) 55%, rgb(7 10 14 / 0.95));
   }
 }

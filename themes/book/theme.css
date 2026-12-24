@@ -33,8 +33,7 @@
   --radius-lg: 0;
   --story-width: 41rem;
   --panel-width: 17.5rem;
-  --serif: "Songti SC", "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", "Iowan Old Style", Georgia, ui-serif, serif;
-  --display: var(--serif);
+  --serif: "Iowan Old Style", Georgia, ui-serif, serif;
 }
 
 header { order: 0; }
@@ -69,34 +68,29 @@ body:has(.home) .backdrop {
 aside .more:hover:enabled { background: rgb(42 91 96 / 0.08); }
 .worlds [aria-current="true"] { border: 2px solid var(--accent); }
 
-/* Printed page with marginal notes on the right, separated by a single hairline. */
-.game {
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, var(--story-width)) minmax(14rem, var(--panel-width)) minmax(0, 1fr);
-  gap: 0 2rem;
-  padding: 0 1.25rem;
-}
-.reading { grid-area: 1 / 2; border: 0; }
+.game { gap: 0; padding: 0; }
+.reading { border: 0; }
 .prose p {
   margin-bottom: 0.55em;
   font-size: 1.0625rem;
   line-height: 1.9;
   text-indent: 2em;
-  text-align: justify;
 }
 .said {
   width: 100%;
   max-width: none;
   margin: 1.2rem 0;
-  padding: 0.55rem 0 0.55rem 0.9rem;
+  padding-block: 0.55rem;
+  padding-inline: 0.9rem 0;
   border: 0;
   border-block: 1px solid var(--line);
-  border-left: 2px solid var(--accent);
+  border-inline-start: 2px solid var(--accent);
   border-radius: 0;
   color: var(--muted);
   font-family: var(--serif);
   font-size: 0.95rem;
 }
-.message { padding: 0.25rem 0 0.25rem 0.75rem; border-left-width: 1px; font-size: 0.875rem; }
+.message { padding-block: 0.25rem; padding-inline: 0.75rem 0; border-inline-start-width: 1px; font-size: 0.875rem; }
 .reading form {
   margin: 0 clamp(1rem, 4vw, 2.25rem) 1.25rem;
   padding: 0.45rem 0;
@@ -115,7 +109,7 @@ textarea { font-family: var(--serif); }
   border-bottom: 1px solid var(--line);
   background: var(--raised);
 }
-.ideas .choices { grid-template-columns: 1fr; gap: 0; }
+.ideas .choices { grid: auto / 1fr; gap: 0; }
 .ideas .choices button {
   padding: 0.5rem 0.25rem;
   border: 0;
@@ -126,20 +120,15 @@ textarea { font-family: var(--serif); }
 .ideas .choices button:hover:enabled { color: var(--text); }
 
 aside {
-  grid-area: 1 / 3;
-  flex-direction: column;
-  max-width: none;
-  max-height: 100%;
-  overflow-y: auto;
   gap: 1.1rem;
-  padding: 1.75rem 0 1.75rem 1.5rem;
-  border-left: 1px solid var(--line);
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--line);
 }
 aside .card {
-  width: 100%;
-  padding: 0 0 0.95rem;
+  padding-block: 0;
+  padding-inline: 0 0.9rem;
   border: 0;
-  border-bottom: 1px solid var(--line);
+  border-inline-end: 1px solid var(--line);
   border-radius: 0;
   font-size: 0.875rem;
 }
@@ -148,25 +137,26 @@ aside .more { padding: 0.45rem 0.25rem; }
 .games h2 { font-family: var(--serif); font-weight: 700; letter-spacing: 0.08em; }
 progress { height: 0.2rem; border-radius: 0; }
 
-@media (max-width: 56rem) {
-  .game { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: 0; padding: 0; }
-  .reading { grid-area: 2 / 1; }
-  .prose p { text-align: start; }
+/* Printed page with marginal notes on the right, separated by a single hairline. */
+@media (min-width: 64rem) {
+  .game {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, var(--story-width)) minmax(14rem, var(--panel-width)) minmax(0, 1fr);
+    gap: 0 2rem;
+    padding: 0 1.25rem;
+  }
+  .prose p { text-align: justify; }
   aside {
-    grid-area: 1 / 1;
-    flex-direction: row;
-    max-height: 9rem;
-    padding: 0.6rem 0.75rem;
-    border-left: 0;
-    border-bottom: 1px solid var(--line);
-    overflow: auto hidden;
+    padding-block: 1.75rem;
+    padding-inline: 1.5rem 0;
+    border-bottom: 0;
+    border-inline-start: 1px solid var(--line);
   }
   aside .card {
-    width: min(16rem, 78vw);
-    padding: 0 0.9rem 0 0;
-    border-bottom: 0;
-    border-right: 1px solid var(--line);
-    overflow-y: auto;
+    padding: 0 0 0.95rem;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--line);
   }
+}
+@media (max-width: 64rem) {
   body:has(.home) .backdrop { width: calc(100% - 1.5rem); height: 7.5rem; margin-top: 0.75rem; }
 }

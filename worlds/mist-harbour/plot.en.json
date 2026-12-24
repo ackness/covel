@@ -4,6 +4,6 @@
     "quest": "A Letter for the Lighthouse",
     "about": "You carry a sealed letter that must be put into the hands of the lighthouse keeper before dawn. Nobody has told you what it says.",
     "goal": "Put the letter into the keeper's hands",
-    "when": "The player has put the letter into the lighthouse keeper's own hands."
+    "when": "The player has put the letter into the own hands of Shen Du, the lighthouse keeper."
   }
 ]

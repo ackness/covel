@@ -12,5 +12,5 @@
   "success": "Success",
   "cost": "Success at a cost",
   "failure": "Failure",
-  "rules": "Dice: when the player's character tries something hard or risky that could really fail, write only up to the moment before it is decided and stop there; do not hint how it goes. The game rolls and reports the result as [event]. Then tell it: a success gives what was tried; at a cost, it also brings one real loss or trouble; a failure changes the situation for the worse but leaves a way on. Whatever simply works, is easy or cannot work at all needs no dice: tell it right away. Never mention dice."
+  "rules": "Dice: when the player's character tries something hard or risky that could really fail, write only up to the moment before it is decided and stop there; do not hint how it goes. The game rolls and reports the result as [event]. Then tell it: success gives what was tried; cost gives it too, but with one real loss or trouble; failure changes the situation for the worse but leaves a way on. Whatever simply works without a real risk, or cannot work at all, needs no dice: tell it right away. Never mention dice."
 }
