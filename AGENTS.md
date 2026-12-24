@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and also for games that need no model.
-**Playable** in the command line and on a web page, with two worlds, lasting values, goals, secrets and fights, in any language. What comes next is in `dev/design.md` section 9; ask the owner before each part.
+**Playable** in the command line and on a web page, with two worlds, lasting values, quests, secrets, suggestions and fights, in any language. What comes next is in `dev/design.md` section 9; ask the owner before each part.
 
 ## Principles that matter most
 
@@ -35,7 +35,7 @@ node scripts/playtest.ts playtests/letter.json --language zh-CN --models <models
 - **A step**: call a method that changes something → queue, open a draft → run, possibly calling other contracts → commit once; whatever failed leaves nothing.
 - **The baton**: whoever provides `main@1` right now answers the player. The narrator only tells the story; the bookkeeper then calls the methods it led to, which may hand the baton to combat. The kernel then takes the next step by itself.
 - **Saves**: the log is the only truth and state is computed from it. Undo, retry and branches all continue from an older step; nothing is deleted. The choice of plugins is state too.
-- **Plugins** never import each other, only call contracts; they write only their own state; each thing has one bookkeeper. Official plugins have no privileges and aim for under 500 lines.
+- **Plugins** never import each other, only call contracts; they write only their own state; each thing has one bookkeeper. Official plugins have no privileges and aim for under 500 lines; all code together stays under 6000 and shorter is better. Official means that most worlds use it; what only one world needs lives with that world.
 - **Only JSON crosses a border and every call is async**, so the same plugin can run directly or in a sandbox.
 - **Display**: a plugin says what something is, the client decides how to draw it.
 - **Languages**: any language works; never write `if (chinese)`. Hand players a key and values, which become words when somebody reads them; use `ctx.t` for the model; pass only data between plugins. Texts, prompts included, live in `texts/<language>/`, never in code.

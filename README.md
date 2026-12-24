@@ -18,7 +18,7 @@ Without a model the answers are fixed, enough to try the program. To set one up,
 }
 ```
 
-A provider is any OpenAI-compatible address, and `key` is the *name* of the environment variable that holds the key, never the key itself. `default` tells the story. `judge` finds out what the story changed in the game; leave it out to use the same model.
+A provider is any OpenAI-compatible address, and `key` is the *name* of the environment variable that holds the key, never the key itself. `default` tells the story. `judge` finds out what the story changed in the game and `suggest` proposes what to do next; what is left out uses the same model.
 
 All games are in `~/.covel-v3/games.db`; the web page and the command line share them.
 
@@ -53,8 +53,17 @@ Copy a folder in `worlds/`, give it a name of letters, digits, `-` and `_`, and 
 | `official.narrator` | `world`: what is always true, and the opening |
 | `official.lore` | `entries`: people, places and things, told to the narrator when they first come up |
 | `official.sheet` | `values`: numbers and stages, each with the rule for when it changes |
-| `official.plot` | `points`: goals the player sees, and secrets the narrator learns when they are due |
-| `official.bookkeeper`, `official.journal`, `official.combat` | nothing |
+| `official.plot` | `points`: goals of quests the player sees, and secrets the narrator learns when they are due |
+| `official.bookkeeper`, `official.journal`, `official.guide`, `official.combat` | nothing; `guide` suggests what to do next and costs one more short request per passage |
+
+A point of the plot happens when a model finds its `when` in the story, when its `if` fits the values, or when both do:
+
+```json
+{ "id": "cross", "quest": "Over the river", "about": "What the player knows about it.", "goal": "Cross the bridge", "when": "The player has crossed the bridge." },
+{ "id": "flood", "if": { "tide": ["flood"], "trust": { "min": 3 } }, "tell": "The bridge is gone.", "cancels": ["cross"] }
+```
+
+A point with `quest` and `goal` is shown, one without is a secret. `tell` is what the narrator learns once it has happened, `after` names points that come first. Players also take on quests of their own in the story; nothing has to be prepared for that.
 
 `{ "file": { "en": "en.md", "zh": "zh.md" } }` stands for a file in the language of the game and `{ "image": "name.webp" }` for a picture. A game keeps the world as it was when it started.
 
