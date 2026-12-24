@@ -43,8 +43,8 @@ async function run() {
   if (action === "list" && !target) {
     for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
     for (const p of packs.plugins.values()) {
-      if (p.external) p.problem = trusted[p.id] ? "consent recorded, digest checked at load" : "not trusted";
-      console.log("plugin", p.id, describe(p, language).title, p.problem ?? "");
+      if (p.external && !trusted[p.id]) p.problem = "not trusted";
+      console.log("plugin", p.id, describe(p, language).title, p.problem ?? (p.external ? "consent recorded, code checked at load" : ""));
     }
     for (const w of packs.worlds.values())
       console.log(w.extends ? `extension of ${w.extends}` : "world", w.id, describe(w, language).title, missing(packs, w.plugins) ?? "");

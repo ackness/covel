@@ -544,8 +544,9 @@ export function createKernel(options: {
     if (initial) {
       const stranger = Object.keys(initial.settings!).find((id) => !create!.plugins.includes(id));
       if (stranger) throw fail("invalid_input", `Settings for ${stranger}, which is not in this game`);
+      if (create!.with?.length) checkSetup((_, key) => initial[key]); // Additions count on lists that are lists.
       for (const extra of create!.with ?? []) {
-        const { on, add } = additions.parse(extra);
+        const { on, add } = parse(additions, extra, "additions") as Update;
         Object.assign(initial, changed((_, key) => initial[key], { on, add, off: [] }));
       }
     }
