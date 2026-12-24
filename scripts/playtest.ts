@@ -101,28 +101,35 @@ for (const [index, turn] of playtest.turns.entries()) {
 await playOut(game);
 writeFileSync(join(args.out, "story.md"), story.join("\n\n"));
 
-type Text = { name: string; ms: number; input: { messages: unknown[]; tools: unknown[] }; result: { ok: boolean; value?: { usage: Record<"input" | "cached" | "output", number> } } };
-const requests = readFileSync(debug, "utf8")
+type Text = { name: string; ms: number; input: { purpose: string; messages: unknown[]; tools: unknown[] }; result: { ok: boolean; value?: { usage: Record<"input" | "cached" | "output", number> } } };
+const records = readFileSync(debug, "utf8")
   .trimEnd()
   .split("\n")
-  .map((line) => JSON.parse(line) as Text)
-  .filter((record) => record.name === "model@1/text" && record.result.ok);
+  .map((line) => JSON.parse(line) as Text);
+const requests = records.filter((record) => record.name === "model@1/text" && record.result.ok);
 const sum = (key: "input" | "cached" | "output") => requests.reduce((n, r) => n + (r.result.value?.usage[key] ?? 0), 0);
+const median = (purpose: string) => {
+  const ms = requests.filter((r) => r.input.purpose === purpose).map((r) => r.ms).sort((a, b) => a - b);
+  return ms[Math.floor(ms.length / 2)];
+};
 const times = requests.map((r) => r.ms).sort((a, b) => a - b);
+const told = requests.filter((request) => request.input.purpose === "narrate");
 const extendsPrevious = (request: Text, i: number) => {
-  const { messages: before, tools } = requests[i - 1]?.input ?? { messages: [], tools: request.input.tools };
+  const { messages: before, tools } = told[i - 1]?.input ?? { messages: [], tools: request.input.tools };
   return JSON.stringify(request.input.tools) === JSON.stringify(tools) && JSON.stringify(request.input.messages.slice(0, before.length)) === JSON.stringify(before);
 };
 const summary = {
   language: args.language,
   requests: requests.length,
   failures,
+  /** Also those the player never saw, such as a bookkeeping call that went wrong. */
+  failedCalls: records.filter((record) => !record.result.ok).map((record) => record.name),
   forgotten,
-  brokenPrefixes: requests.filter((request, i) => !extendsPrevious(request, i)).length,
+  brokenPrefixes: told.filter((request, i) => !extendsPrevious(request, i)).length,
   fights: fights(),
   missedFights,
   tokens: { input: sum("input"), cached: sum("cached"), output: sum("output"), lastInput: requests.at(-1)?.result.value?.usage.input },
-  ms: { median: times[Math.floor(times.length / 2)], slowest: times.at(-1) },
+  ms: { story: median("narrate"), judge: median("judge"), slowest: times.at(-1) },
 };
 writeFileSync(join(args.out, "summary.json"), JSON.stringify(summary, null, 2));
 console.log(JSON.stringify(summary, null, 2));

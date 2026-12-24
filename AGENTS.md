@@ -33,7 +33,7 @@ node scripts/playtest.ts playtests/letter.json --language zh-CN --out <folder ou
 
 - **The kernel** does three things: load plugins, route contracts, run steps. It knows no story, model, platform or user. Hard limit 3000 lines.
 - **A step**: call a method that changes something → queue, open a draft → run, possibly calling other contracts → commit once; whatever failed leaves nothing.
-- **The baton**: whoever provides `main@1` right now answers the player. The narrator hands it to combat and gets it back; the kernel then takes the next step by itself.
+- **The baton**: whoever provides `main@1` right now answers the player. The narrator only tells the story; the bookkeeper then calls the methods it led to, which may hand the baton to combat. The kernel then takes the next step by itself.
 - **Saves**: the log is the only truth and state is computed from it. Undo, retry and branches all continue from an older step; nothing is deleted. The choice of plugins is state too.
 - **Plugins** never import each other, only call contracts; they write only their own state; each thing has one bookkeeper. Official plugins have no privileges and aim for under 500 lines.
 - **Only JSON crosses a border and every call is async**, so the same plugin can run directly or in a sandbox.

@@ -6,6 +6,7 @@
   "main": "official.narrator",
   "plugins": [
     "official.narrator",
+    "official.bookkeeper",
     "official.combat"
   ],
   "settings": {

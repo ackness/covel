@@ -19,8 +19,6 @@ One line each. Work out how to express it with the three concepts before startin
 
 ## To measure
 - Cache hit rates of the different providers and relays
-- Some models describe a fight instead of calling the tool. In one replayed scene swe-2-1 called it 27 of 48 times, swe-2-flash 39 of 48, deepseek-v4.1-flash 48 of 48. Stronger wording did not help (45 of 96, against 20 of 32 without it); keeping the model's own reasoning did. So do not tune the prompt further: step 3 should ask a separate question after the story, "did a fight break out?"
-- Keeping reasoning multiplies the input when a model reasons a lot (267k instead of 83k tokens in one playtest, over 90% of it from the cache)
 - How well the Vercel AI SDK supports decisions, speech and the like; write own provider plugins where it does not
 - The speed of QuickJS
 

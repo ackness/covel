@@ -1,16 +1,15 @@
-import { appendOnly, definePlugin, fail, kernel, main, toFailure, type Ctx, type Json } from "#kernel";
+import { appendOnly, definePlugin, fail, main, optional, type Ctx } from "#kernel";
 import { messageSchema, model } from "#contracts/model";
+import { review } from "#contracts/review";
 
-const ID = "official.narrator";
-const MAX_ROUNDS = 6;
-
-const uses = { model, kernel };
+const uses = { model, review: optional(review) };
 const state = {
   // Sent to the model as it is and only ever added to, so the provider can reuse what it has read.
   talk: appendOnly(messageSchema),
 };
 
-export const narrator = definePlugin({ id: ID, uses, state }).provide(main, {
+/** Only tells the story. What it means for the game is somebody else's work, once it is told. */
+export const narrator = definePlugin({ id: "official.narrator", uses, state }).provide(main, {
   respond: ({ text }, ctx) => tell(ctx, `[player] ${text}`),
   takeOver: ({ data }, ctx) => tell(ctx, `[event] ${JSON.stringify(data)}`),
 });
@@ -27,34 +26,15 @@ async function tell(ctx: Ctx<typeof uses, typeof state>, news: string): Promise<
     });
   }
   await ctx.state.append("talk", { role: "user", text: news });
-
-  const tools = await ctx.use.kernel.tools(null);
-  for (let round = 0; round < MAX_ROUNDS; round++) {
-    const { message } = await ctx.use.model.text({
-      purpose: "narrate",
-      messages: await ctx.state.get("talk"),
-      tools,
-      preview: true,
-    });
-    if (!message.text && message.toolCalls.length === 0)
-      throw fail("unavailable", "The model answered nothing", { retryable: true });
-    await ctx.state.append("talk", message);
-    if (message.text) await ctx.show({ type: "text", text: message.text });
-    if (message.toolCalls.length === 0) return null;
-
-    let handedOver = false;
-    for (const call of message.toolCalls) {
-      // Every call needs an answer, or the provider rejects the next request.
-      let result: Json = { error: ctx.t("taken_over") };
-      if (!handedOver) {
-        result = await ctx.use.kernel
-          .useTool({ name: call.name, input: call.input })
-          .catch((error: unknown) => ({ error: toFailure(error).message }));
-        handedOver = (await ctx.use.kernel.holder(null)) !== ID;
-      }
-      await ctx.state.append("talk", { role: "tool", id: call.id, name: call.name, result });
-    }
-    if (handedOver) return null;
-  }
-  throw fail("unavailable", "The model kept calling tools without answering", { retryable: true });
+  const { text } = await ctx.use.model.text({
+    purpose: "narrate",
+    messages: await ctx.state.get("talk"),
+    preview: true,
+  });
+  if (!text) throw fail("unavailable", "The model answered nothing", { retryable: true });
+  await ctx.state.append("talk", { role: "assistant", text });
+  await ctx.show({ type: "text", text });
+  // A story that was told and paid for is worth more than its bookkeeping.
+  await ctx.use.review?.review({ news, story: text }).catch(() => {});
+  return null;
 }
