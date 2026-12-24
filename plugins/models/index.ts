@@ -1,5 +1,6 @@
+import { setTimeout as wait } from "node:timers/promises";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { jsonSchema, streamText, tool, type JSONSchema7 } from "ai";
+import { APICallError, jsonSchema, streamText, tool, type JSONSchema7 } from "ai";
 import { z } from "zod";
 import { definePlugin, fail, type Json } from "#kernel";
 import { model } from "#contracts/model";
@@ -17,6 +18,14 @@ const TIMEOUT = 180_000;
 
 /** Providers only accept simple tool names. */
 const encode = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, "_");
+
+function temporary(error: unknown): boolean {
+  if (!APICallError.isInstance(error))
+    return error instanceof TypeError && /^(fetch failed|terminated)$/i.test(error.message);
+  if (error.responseHeaders?.["cf-mitigated"] === "challenge") return false;
+  const status = error.statusCode;
+  return status === undefined ? error.isRetryable : status === 408 || (status >= 500 && status < 600);
+}
 
 /** Finds the model for a purpose and asks it, through the Vercel AI SDK. */
 export function models(config: ModelsConfig, options: { fetch?: typeof fetch; timeout?: number } = {}) {
@@ -40,10 +49,11 @@ export function models(config: ModelsConfig, options: { fetch?: typeof fetch; ti
     async text({ purpose, messages, tools, preview }, ctx) {
       const { name, apiKey, model } = (chosen.get(purpose) ?? chosen.get("default"))!;
       const names = new Map(tools.map((t) => [encode(t.name), t.name]));
-      let failure: unknown;
-      const result = streamText({
+      const abortSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT)]);
+      const request = {
         model,
-        abortSignal: AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT)]),
+        abortSignal,
+        maxRetries: 0,
         messages: messages.map(({ role, text }) => ({ role, content: text })),
         allowSystemInMessages: true,
         tools: Object.fromEntries(
@@ -52,13 +62,15 @@ export function models(config: ModelsConfig, options: { fetch?: typeof fetch; ti
             tool({ description: t.description, inputSchema: jsonSchema(t.input as JSONSchema7) }),
           ]),
         ),
-        onError: ({ error }) => {
-          failure = error;
-        },
-      });
-      try {
-        for await (const part of result.stream)
+      };
+      let output = false;
+      const attempt = async () => {
+        let failure: unknown;
+        const result = streamText({ ...request, onError: ({ error }) => { failure = error; } });
+        for await (const part of result.stream) {
+          if (part.type === "text-delta" || part.type === "reasoning-delta" || part.type.startsWith("tool-")) output = true;
           if (part.type === "text-delta" && preview) await ctx.preview(part.text);
+        }
         if (failure) throw failure;
         const [text, toolCalls, usage, reason] = await Promise.all([result.text, result.toolCalls, result.usage, result.finishReason]);
         if (reason === "length" || reason === "content-filter" || reason === "error") throw new Error(`stopped in the middle: ${reason}`);
@@ -75,10 +87,21 @@ export function models(config: ModelsConfig, options: { fetch?: typeof fetch; ti
             output: usage.outputTokens ?? 0,
           },
         };
+      };
+      try {
+        for (const delay of [1000, 4000]) {
+          try {
+            return await attempt();
+          } catch (error) {
+            if (output || abortSignal.aborted || !temporary(error)) throw error;
+            await wait(delay, undefined, { signal: abortSignal });
+          }
+        }
+        return await attempt();
       } catch (error) {
         const message = `${name} failed: ${error instanceof Error ? error.message : error}`;
         // Some providers repeat the key they refuse.
-        throw fail("unavailable", apiKey ? message.replaceAll(apiKey, "***") : message, { retryable: true });
+        throw fail("unavailable", apiKey ? message.replaceAll(apiKey, "***") : message, { retryable: !output && temporary(error) });
       }
     },
   });

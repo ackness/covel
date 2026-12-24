@@ -5,9 +5,10 @@ export const journal = defineContract("journal@1", {
   methods: {
     note: {
       description:
-        "Write down the one thing in this passage that the player will need much later and could forget: who holds what, a promise, a number, a lie. Not what the lists already say or another tool records, not what merely happened. Most passages have nothing like that.",
+        "Keep the player's notes current. Update or drop a note when this passage changes what it says or makes it irrelevant. Add a note only for a new fact the player may forget and will need much later, such as a promise or a clue. Skip anything another list or tool already records. Most passages need no new note.",
       input: z.object({
-        text: z.string().min(1).max(300).describe("One short sentence of at most 25 words, naming who holds, did or said it, in the language of the passage"),
+        id: z.string().optional().describe("For an update or deletion, the existing note's id from the list. Omit to add a note"),
+        text: z.string().trim().min(1).max(300).nullable().describe("One short sentence of at most 25 words in the language of the passage. Use null to drop the note"),
       }),
       output: z.null(),
       effect: "write",

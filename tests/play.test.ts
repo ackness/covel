@@ -102,6 +102,7 @@ test("from the prompt to the buttons, a game follows its language", async (t) =>
   assert.match(JSON.stringify(request!.messages[0]), /你是一个互动故事的叙述者[\s\S]*Chinese \(China\)[\s\S]*沈渡/);
   assert.match(JSON.stringify(judge!.tools), /立刻开始战斗/);
   assert.match(JSON.stringify(judge!.tools), /敌人的名字/);
+  assert.match(JSON.stringify(judge!.tools.find(({ name }) => name === "plot@1/begin")), /包括在本段达成的。可能分几段完成的行动要分开写/);
   assert.equal(texts(game, "zh-CN").at(-1), "Wolf攻了过来！");
   assert.equal(texts(game, "ja").at(-1), "Wolfが襲いかかってきた！", "another reader of the same game");
   const choices = (await game.views()).map((shown) => game.render(shown)).find((b) => b.type === "choices");
