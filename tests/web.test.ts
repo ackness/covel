@@ -51,6 +51,8 @@ async function setup(t: TestContext, password?: string) {
 test("two pages follow one game, each in its own language", async (t) => {
   const { base, post, watch } = await setup(t);
   const { id } = await post("/games", { world: "mist-harbour", language: "en" });
+  for (const option of ["climbing", "honest"]) await post(`/games/${id}/call`, { name: "character@1/choose", input: { option }, request: option });
+  await post(`/games/${id}/call`, { name: "main@1/respond", input: { text: "I am Ash" }, request: "r0" });
   const english = await watch(id, "en");
   await english();
   const chinese = await watch(id, "zh-CN");

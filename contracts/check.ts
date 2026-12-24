@@ -9,8 +9,8 @@ export const check = defineContract("check@1", {
       input: z.object({
         what: z.string().trim().min(1).max(80).describe("What is tried, a few words in the language of the passage, such as: force the rusty lock"),
         difficulty: z.enum(["easy", "normal", "hard"]).describe("How hard the task and the scene make it for an ordinary person; normal unless the story shows otherwise"),
-        helps: z.string().trim().max(60).default("").describe("The one belonging or good value of the character that clearly makes it easier, by its name in the lists. Never one the player does not know. Not the scene, that is part of the difficulty; empty if there is none"),
-        hinders: z.string().trim().max(60).default("").describe("The one wound, bad value or burden of the character that clearly makes it harder. Never one the player does not know, and not the scene; empty if there is none"),
+        helps: z.string().trim().max(60).default("").describe("The one belonging, strength or good value of the character that clearly makes it easier, by its name in the lists. Never one the player does not know. Not the scene, that is part of the difficulty; empty if there is none"),
+        hinders: z.string().trim().max(60).default("").describe("The one wound, weakness, bad value or burden of the character that clearly makes it harder. Never one the player does not know, and not the scene; empty if there is none"),
       }),
       output: z.null(),
       effect: "write",

@@ -9,7 +9,9 @@
   },
   "cover": "cover.webp",
   "main": "official.narrator",
+  "first": "official.character",
   "plugins": [
+    "official.character",
     "official.narrator",
     "official.bookkeeper",
     "official.sheet",
@@ -20,6 +22,14 @@
     "official.combat"
   ],
   "settings": {
+    "official.character": {
+      "questions": {
+        "file": {
+          "en": "character.en.json",
+          "zh": "character.zh.json"
+        }
+      }
+    },
     "official.narrator": {
       "world": {
         "file": {

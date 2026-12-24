@@ -72,7 +72,12 @@ test("every world can be played, and is the same in its languages", async () => 
 
     const game = await kernel.create({ id: world, ...en!.start });
     assert.deepEqual(await game.resume(), { ok: true, value: null });
-    await game.views();
+    for (let turn = 0; turn < 10; turn++) {
+      const [option] = (await game.views()).flatMap(({ block }) => (block.type === "choices" ? block.options : []));
+      if (option) assert.ok((await game.call(option.call, option.input)).ok);
+    }
+    const told = game.steps().flatMap(({ changes }) => changes.filter(({ plugin, key }) => plugin === "official.narrator" && key === "talk"));
+    assert.match(JSON.stringify(told), /\[facts\].*"assistant"/, "the story has begun");
     assert.doesNotMatch(JSON.stringify(game.steps().map((step) => step.shows)), /\[facts\]/, "secrets are only for the narrator");
   }
 });

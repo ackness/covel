@@ -3,6 +3,12 @@
   "turns": [
     {
       "say": {
+        "en": "My name is Ash. I ask few questions and write everything down.",
+        "zh": "我叫阿禾，话不多，什么都记在本子上。"
+      }
+    },
+    {
+      "say": {
         "en": "I am a new apprentice of the guild. \"Su Yao, show me the letter.\"",
         "zh": "我是公会的新学徒。“苏窈，让我看看那封信。”"
       }

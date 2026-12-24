@@ -50,12 +50,13 @@ Copy a folder in `worlds/`, give it a name of letters, digits, `-` and `_`, and 
 
 | Plugin | What the world gives it |
 | --- | --- |
+| `official.character` | `questions`: what the player chooses before the story begins, each option with words for the player (`about`), for the narrator (`tell`) and `items`; it needs `"first": "official.character"` in `world.json` |
 | `official.narrator` | `world`: what is always true, and the opening |
 | `official.lore` | `entries`: people, places and things, told to the narrator when they first come up |
 | `official.sheet` | `values`: numbers and stages, each with the rule for when it changes |
 | `official.plot` | `points`: goals of quests the player sees, and secrets the narrator learns when they are due |
 | `official.items` | `start`: what the player carries at the beginning, money included |
-| `official.bookkeeper`, `official.journal`, `official.guide`, `official.checks`, `official.combat` | nothing; `guide` suggests what to do next and costs one more short request per passage; `checks` rolls dice when the player tries something that may fail, belongings and wounds count |
+| `official.bookkeeper`, `official.journal`, `official.guide`, `official.checks`, `official.combat` | nothing; `guide` suggests what to do next and costs one more short request per passage; `checks` rolls dice when the player tries something that may fail, belongings, strengths and wounds count |
 
 A point of the plot happens when a model finds its `when` in the story, when its `if` fits the values, or when both do:
 

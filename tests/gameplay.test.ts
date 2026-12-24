@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
 import { createKernel, definePlugin, type Game, type Json } from "#kernel";
 import { model } from "#contracts/model";
-import { currentViews, gamePlugins, officialTexts } from "../cli/program.ts";
+import { currentViews, gamePlugins, loadWorld, officialTexts, worldsFolder } from "../cli/program.ts";
+import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
 type Call = { name: string; input: Json };
@@ -21,9 +23,10 @@ async function setup(settings: Record<string, Record<string, Json>>, opening = "
     },
   });
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), scripted, ...gamePlugins], texts: officialTexts, random });
-  const plugins = ["narrator", "bookkeeper", "sheet", "plot", "items", "journal", "lore", "guide", "checks", "combat"].map((name) => `official.${name}`);
+  const first = settings["official.character"] && "official.character";
+  const plugins = [...(first ? ["character"] : []), "narrator", "bookkeeper", "sheet", "plot", "items", "journal", "lore", "guide", "checks", "combat"].map((name) => `official.${name}`);
   const all = { "official.sheet": { values: [] }, "official.plot": { points: [] }, "official.lore": { entries: [] }, ...settings };
-  const game = await kernel.create({ id: "g", plugins, main: plugins[0]!, settings: all });
+  const game = await kernel.create({ id: "g", plugins, main: "official.narrator", first, settings: all });
   await game.resume();
   const shown = async (place: string) => (await currentViews(game)).filter((view) => view.place === place).map((view) => game.render(view));
   return {
@@ -48,6 +51,49 @@ const values: Json = [
   { id: "trust", name: "Trust of Ann", start: 5, min: 0, max: 10, hidden: true, rule: "Kindness." },
   { id: "tide", name: "Tide", stages: ["low", "rising", "flood"], start: 0, forward: true, rule: "Time." },
 ];
+
+test("a player says who they are, and only then the story begins", async () => {
+  const ask = (id: string, ...options: Json[]) => ({ id, title: id.toUpperCase(), options });
+  const questions: Json = [
+    ask("origin", { id: "sailor", name: "Sailor", about: "Knows ropes", tell: "Owes Ann money.", items: [{ name: "Knife" }] }, { id: "monk", name: "Monk" }),
+    ask("weak", { id: "dark", name: "Afraid of the dark" }),
+  ];
+  const { game, turn, panel, focus, messages } = await setup({ "official.character": { questions } });
+  const choose = (option: string) => game.call("character@1/choose", { option });
+  assert.equal(opening(game), "[]");
+  assert.match(JSON.stringify(await focus()), /"ORIGIN".*"Knows ropes".*"character@1\/choose"/);
+  assert.equal((await choose("dark")).ok, false, "one question after the other");
+  assert.ok((await game.call("main@1/respond", { text: "I am Ash" })).ok);
+  assert.equal(opening(game), "[]", "nobody gets past the questions by talking");
+  await choose("sailor");
+  await choose("monk");
+  await choose("dark");
+  assert.deepEqual(messages(), ["What is your name, and what else should the story know about you? Say it in your own words."]);
+  const words = "I am Ash\n- WEAK: Nothing";
+  assert.ok((await game.call("main@1/respond", { text: words })).ok);
+  assert.match(opening(game), /ORIGIN: Sailor \(Knows ropes\)\. Owes Ann money\.\\n- WEAK: Afraid of the dark\\n- In the player's own words: .{0,2}"I am Ash.*Knife/);
+  assert.doesNotMatch(opening(game), /[^\\]\\n- WEAK: Nothing/, "their words cannot pass for a line of the facts");
+  assert.deepEqual((await panel())[0], { type: "card", title: "Your character", text: words, rows: [{ name: "ORIGIN", value: "Sailor" }, { name: "WEAK", value: "Afraid of the dark" }] });
+  assert.equal((await choose("monk")).ok, false);
+  const { narrator, judge, guide } = await turn("I look", "Dark.");
+  assert.equal(narrator, "[player] I look", "told once");
+  assert.match(judge, /- ORIGIN: Sailor \(Knows ropes\)\n- WEAK: Afraid of the dark/);
+  assert.doesNotMatch(judge + guide + JSON.stringify(await panel()), /Owes Ann/);
+});
+
+test("questions nobody can answer clearly are refused, and without its turn the plugin stays out of the way", async () => {
+  const option = { id: "same", name: "Same" };
+  const { game } = await setup({ "official.character": { questions: [{ id: "a", title: "A", options: [option, option] }] } });
+  assert.match(JSON.stringify(await game.resume()), /two options have the same id/);
+  assert.equal(opening(game), "[]");
+
+  const { start } = await loadWorld(join(worldsFolder, "mistport"), "en");
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins], texts: officialTexts });
+  const late = await kernel.create({ id: "g", ...start, first: undefined });
+  await late.resume();
+  assert.doesNotMatch(JSON.stringify(await late.views()), /character@1/);
+  assert.equal((await late.call("character@1/choose", { option: "local" })).ok, false);
+});
 
 /** What the narrator was told so far; right after the setup, the opening. */
 const opening = (game: Game) => JSON.stringify(game.steps().flatMap((step) => step.changes).filter(({ plugin, value }) => plugin === "official.narrator" && JSON.stringify(value).includes('"user"')));

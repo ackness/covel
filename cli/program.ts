@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
 import { createKernel, pick, type Block, type Game, type Json, type NewGame, type Step } from "#kernel";
+import { characterPlugin } from "../plugins/character/index.ts";
 import { checks } from "../plugins/checks/index.ts";
 import { combatPlugin } from "../plugins/combat/index.ts";
 import { guide } from "../plugins/guide/index.ts";
@@ -23,7 +24,7 @@ import { readTexts } from "./texts.ts";
 
 const plugins = join(import.meta.dirname, "../plugins");
 /** The plugins a world can choose from; each lives in the folder that its id names. */
-export const gamePlugins = [narrator, bookkeeper, lore, sheetPlugin, plotPlugin, itemsPlugin, journalPlugin, guide, checks, combatPlugin];
+export const gamePlugins = [characterPlugin, narrator, bookkeeper, lore, sheetPlugin, plotPlugin, itemsPlugin, journalPlugin, guide, checks, combatPlugin];
 export const officialTexts = Object.fromEntries(
   gamePlugins.map(({ id }) => [id, join(plugins, id.slice("official.".length), "texts")] as const)
     .filter(([, folder]) => existsSync(folder))
@@ -72,6 +73,7 @@ const worldSchema = z.object({
   /** Optional stylesheet in the world's folder, loaded after its theme. */
   style: fileName.regex(STYLE).optional(),
   main: z.string(),
+  first: z.string().optional(),
   plugins: z.array(z.string()),
   /**
    * By plugin. `{ "file": { "en": "en.md" } }` stands for the content of the file in the game's language, and
@@ -111,7 +113,7 @@ export async function currentViews(game: Game) {
 
 /** Reads a world folder. The result is saved with the game, so later changes to the folder do not touch it. */
 export async function loadWorld(folder: string, language: string): Promise<{ title: string; start: Omit<NewGame, "id"> }> {
-  const { title, main, plugins, settings } = await readWorld(folder);
+  const { title, main, first, plugins, settings } = await readWorld(folder);
 
   async function resolve(value: Json, inFile = false): Promise<Json> {
     if (typeof value !== "object" || value === null) return value;
@@ -128,5 +130,5 @@ export async function loadWorld(folder: string, language: string): Promise<{ tit
   }
 
   const loaded = (await resolve(settings)) as NewGame["settings"];
-  return { title: pick(title, language) ?? basename(folder), start: { main, plugins, language, settings: loaded } };
+  return { title: pick(title, language) ?? basename(folder), start: { main, first, plugins, language, settings: loaded } };
 }
