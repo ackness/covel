@@ -19,24 +19,16 @@ Covel V3：一个极小的内核，加上可替换的插件，用来做叙事 RP
 
 ## 命令
 
-TypeScript 由 Node 26 直接运行，没有构建步骤。只写实际跑通过的命令。
+TypeScript 由 Node 26 直接运行，没有构建步骤。真模型用环境变量 `COVEL_MODEL_URL`、`COVEL_MODEL_KEY`、`COVEL_MODEL`，不设就用固定回答。这里只写实际跑通过的命令。
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm check                      # 类型、行数上限、插件边界、全部测试；提交前必跑
-pnpm test                       # 只跑全部测试
 node --test --test-name-pattern="survives a restart" tests/play.test.ts   # 只跑一个
 node cli/play.ts --dir <存档目录> --world <设定.txt> --game <名字>          # 玩一局
 ```
 
-真模型用环境变量 `COVEL_MODEL_URL`、`COVEL_MODEL_KEY`、`COVEL_MODEL`；不设就用固定回答。
-
 ## 架构
-
-```text
-网页 / 桌面 / Telegram ──调用合约──▶ server ──▶ 内核 ──▶ 插件
-                       ◀─公开事件──        ◀──      ◀──
-```
 
 - **内核**只做三件事：装插件、转接合约、执行步。不认识故事、模型、平台和用户。硬上限 3000 行。
 - **一步**：调用一个会改动的方法 → 排队，打开草稿 → 执行，可继续调用别的合约 → 关心所发事件的插件依次执行 → 一次提交，失败的部分整个作废。
@@ -54,13 +46,11 @@ node cli/play.ts --dir <存档目录> --world <设定.txt> --game <名字>      
 
 | 要做什么 | 读哪里 |
 | --- | --- |
-| 判断一个需求放哪里 | `dev/design.md` 第 1、2 节 |
+| 判断需求放哪里；看做到哪一步、怎样验收 | `dev/design.md` 第 1、2 节；第 9 节 |
 | 改内核、存档、撤回 | design 第 3 节，`dev/spec.md` 第 3 节 |
 | 写插件或合约 | spec 第 1、2 节 |
 | 碰模型、提示词、费用 | design 第 4、5 节 |
-| 做网页、机器人、面板 | spec 第 4 节 |
-| 装第三方代码、沙箱 | design 第 6 节，spec 第 5 节 |
-| 看现在做到哪一步、怎样验收 | design 第 9 节 |
+| 做网页、机器人、面板；沙箱 | spec 第 4 节；第 5 节和 design 第 6 节 |
 | 有新点子，或怀疑以前做过 | `dev/later.md`，design 第 8 节 |
 
 旧系统在 `../covel`，V2 实验在它的 `feat/core-next` 分支。只作参考：不整块复制代码，也不跨仓库 import。
