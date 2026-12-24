@@ -12,6 +12,7 @@
   "plugins": [
     "official.narrator",
     "official.bookkeeper",
+    "official.sheet",
     "official.combat"
   ],
   "settings": {
@@ -20,6 +21,14 @@
         "file": {
           "en": "en.md",
           "zh": "zh.md"
+        }
+      }
+    },
+    "official.sheet": {
+      "values": {
+        "file": {
+          "en": "values.en.json",
+          "zh": "values.zh.json"
         }
       }
     }

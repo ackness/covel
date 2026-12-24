@@ -1,0 +1,7 @@
+{
+  "title": "State",
+  "changed": "{name} {by, number, ::sign-always}",
+  "moved": "{name}: {to}",
+  "now": "now",
+  "list": "Values, each with the rule for when it changes:"
+}

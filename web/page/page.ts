@@ -66,7 +66,7 @@ function frame(world: Start["worlds"][number] | undefined, actions: Child[], ...
     ),
   );
   document.body.replaceChildren(
-    world?.cover ? el("img", { className: "backdrop", src: `/covers/${world.id}`, alt: "" }) : "",
+    world?.cover ? el("img", { className: "backdrop", src: `/images/${world.cover}`, alt: "" }) : "",
     el("header", {}, el("a", { className: "brand", href: "#" }, el("img", { src: "/icon.png", alt: "" }), "Covel"), ...actions, languages),
     ...content,
   );
@@ -122,7 +122,7 @@ function openHome(world: Start["worlds"][number] | undefined): void {
             el(
               "button",
               { ariaCurrent: String(other === world), onclick: () => openHome(other) },
-              other.cover && el("img", { src: `/covers/${other.id}`, alt: "" }),
+              other.cover && el("img", { src: `/images/${other.cover}`, alt: "" }),
               el("span", { textContent: other.title }),
             ),
           ),
@@ -231,8 +231,18 @@ function openGame(id: string, draft: string): void {
       return el(
         "section",
         { className: "card" },
+        block.image !== undefined && el("img", { src: `/images/${block.image}`, alt: "" }),
         el("h2", { textContent: block.title }),
-        el("dl", {}, ...block.rows.flatMap(([name, value]) => [el("dt", { textContent: name }), el("dd", { textContent: value })])),
+        block.text !== undefined && el("p", { textContent: block.text }),
+        ...block.rows.map(({ name, value, share }) =>
+          el(
+            "div",
+            { className: "row" },
+            el("span", { textContent: name }),
+            el("span", { textContent: value }),
+            share !== undefined && el("progress", { value: share, ariaLabel: name }),
+          ),
+        ),
       );
     return el(
       "div",

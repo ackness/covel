@@ -21,7 +21,15 @@ const optionOf = <T extends z.ZodType>(text: T) => z.object({ label: text, call:
 const blockOf = <T extends z.ZodType>(text: T) =>
   z.discriminatedUnion("type", [
     z.object({ type: z.literal("text"), text }),
-    z.object({ type: z.literal("card"), title: text, rows: z.array(z.tuple([text, text])) }),
+    z.object({
+      type: z.literal("card"),
+      title: text,
+      /** A picture of the world, as "world/file". */
+      image: z.string().optional(),
+      text: text.optional(),
+      /** `share` is how full something is, from 0 to 1; a client may draw a bar. */
+      rows: z.array(z.object({ name: text, value: text, share: z.number().min(0).max(1).optional() })).default([]),
+    }),
     z.object({ type: z.literal("choices"), options: z.array(optionOf(text)) }),
   ]);
 export const blockSchema = blockOf(textSchema);
@@ -35,8 +43,15 @@ export function renderBlock(block: Block, words: (text: Text) => string): Readab
   switch (block.type) {
     case "text":
       return { type: "text", text: words(block.text) };
-    case "card":
-      return { ...block, title: words(block.title), rows: block.rows.map(([a, b]) => [words(a), words(b)]) };
+    case "card": {
+      const { text, ...card } = block;
+      return {
+        ...card,
+        title: words(card.title),
+        ...(text !== undefined && { text: words(text) }),
+        rows: card.rows.map((row) => ({ ...row, name: words(row.name), value: words(row.value) })),
+      };
+    }
     case "choices":
       return { ...block, options: block.options.map((option) => ({ ...option, label: words(option.label) })) };
   }

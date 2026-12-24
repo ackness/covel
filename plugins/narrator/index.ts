@@ -1,8 +1,9 @@
-import { appendOnly, definePlugin, fail, every, main, type Ctx } from "#kernel";
-import { messageSchema, model } from "#contracts/model";
+import { appendOnly, definePlugin, every, fail, main, type Ctx } from "#kernel";
+import { facts } from "#contracts/facts";
+import { messageSchema, model, type Message } from "#contracts/model";
 import { review } from "#contracts/review";
 
-const uses = { model, reviewers: every(review) };
+const uses = { model, facts: every(facts), reviewers: every(review) };
 const state = {
   // Sent to the model as it is and only ever added to, so the provider can reuse what it has read.
   talk: appendOnly(messageSchema),
@@ -15,24 +16,27 @@ export const narrator = definePlugin({ id: "official.narrator", uses, state }).p
 });
 
 async function tell(ctx: Ctx<typeof uses, typeof state>, news: string): Promise<null> {
-  if ((await ctx.state.get("talk")).length === 0) {
+  const talk = await ctx.state.get("talk");
+  const add = async (message: Message) => {
+    talk.push(message);
+    await ctx.state.append("talk", message);
+  };
+  const before = talk.at(-1)?.text ?? "";
+  if (talk.length === 0) {
     const world = ctx.settings.world;
     // A model follows a language's English name more reliably than its tag.
     const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
     const rules = ctx.t("rules", { language });
-    await ctx.state.append("talk", {
-      role: "system",
-      text: typeof world === "string" ? `${rules}\n\n${world}` : rules,
-    });
+    await add({ role: "system", text: typeof world === "string" ? `${rules}\n\n${world}` : rules });
   }
-  await ctx.state.append("talk", { role: "user", text: news });
-  const { text } = await ctx.use.model.text({
-    purpose: "narrate",
-    messages: await ctx.state.get("talk"),
-    preview: true,
-  });
+  const known: string[] = [];
+  for (const keeper of ctx.use.facts) known.push(await keeper.tell({ news, before }));
+  const told = known.filter(Boolean).join("\n\n");
+  await add({ role: "user", text: told ? `${news}\n\n[facts]\n${told}` : news });
+
+  const { text } = await ctx.use.model.text({ purpose: "narrate", messages: talk, preview: true });
   if (!text) throw fail("unavailable", "The model answered nothing", { retryable: true });
-  await ctx.state.append("talk", { role: "assistant", text });
+  await add({ role: "assistant", text });
   await ctx.show({ type: "text", text });
   // A story that was told and paid for is worth more than its bookkeeping.
   for (const reviewer of ctx.use.reviewers) await reviewer.review({ news, story: text }).catch(() => {});

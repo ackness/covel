@@ -47,7 +47,7 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: 
     for (const id of ids)
       try {
         const { title, summary, cover } = await describeWorld(join(options.worlds, id), language);
-        worlds.push({ id, title, summary, cover: cover !== undefined });
+        worlds.push({ id, title, summary, cover: cover && `${id}/${cover}` });
       } catch (error) {
         console.error(`World ${id} is left out`, error); // The others can still be played.
       }
@@ -76,11 +76,8 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: 
     if (rest.length > 0) throw fail("not_found", "No such address");
     if (request.method === "GET") {
       if (area === "start" && id === undefined) return sendJson(response, await start(language));
-      if (area === "covers" && id && !action) {
-        const folder = await worldFolder(id);
-        const { cover } = await describeWorld(folder, language);
-        if (cover) return sendFile(response, join(folder, cover));
-      }
+      // Only pictures, so a world cannot serve a page or a script under this address.
+      if (area === "images" && id && action && /^[\w-]+\.(webp|png|jpg)$/.test(action)) return sendFile(response, join(await worldFolder(id), action));
       if (area === "games" && id && action === "events") return follow(await kernel.open(id), language, response);
     }
     if (request.method === "POST" && area === "games") {
@@ -179,7 +176,9 @@ function sendJson(response: ServerResponse, value: unknown, status = 200): void 
 
 async function sendFile(response: ServerResponse, path: string): Promise<void> {
   const type = extname(path);
-  const content = await readFile(path);
+  const content = await readFile(path).catch(() => {
+    throw fail("not_found", "No such file");
+  });
   response
     .writeHead(200, {
       "content-type": mime[type] ?? "application/octet-stream",

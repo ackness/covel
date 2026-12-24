@@ -1,0 +1,8 @@
+{
+  "reached": "Goal reached: {goal}",
+  "done": "done",
+  "missed": "missed",
+  "open": "open",
+  "list": "Points of the plot that can happen now:",
+  "bring": "Bring this into the next passage, without naming it as an instruction:"
+}

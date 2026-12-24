@@ -6,7 +6,7 @@ export type Start = {
   texts: Record<string, string>;
   /** The languages this page is translated into; stories can be told in any other as well. */
   languages: string[];
-  worlds: { id: string; title: string; summary: string; cover: boolean }[];
+  worlds: { id: string; title: string; summary: string; cover?: string }[];
   /** Newest first. */
   games: { id: string; world: string | null; time: string }[];
   hasModel: boolean;

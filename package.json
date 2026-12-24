@@ -13,8 +13,8 @@
   "scripts": {
     "play": "node cli/play.ts",
     "web": "node web/serve.ts",
-    "check": "tsc && tsc -p web/page && node scripts/check.ts && node --test",
-    "test": "node --test"
+    "check": "tsc && tsc -p web/page && node scripts/check.ts && node --test --test-timeout=60000",
+    "test": "node --test --test-timeout=60000"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.0",

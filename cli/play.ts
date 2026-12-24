@@ -27,7 +27,7 @@ function print(game: Game, shown: Shown): void {
   const block = game.render(shown, args.language);
   if (block.type === "text") out(`\n${block.text}\n`);
   else if (block.type === "card")
-    out(`\n[${block.title}] ${block.rows.map(([name, value]) => `${name} ${value}`).join(" | ")}\n`);
+    out(`\n[${block.title}] ${[...(block.text ? [block.text] : []), ...block.rows.map(({ name, value }) => `${name} ${value}`)].join(" | ")}\n`);
   else {
     options = block.options;
     out(`${options.map((option, index) => `${index + 1}. ${option.label}`).join("  ")}\n`);

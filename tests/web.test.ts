@@ -4,18 +4,15 @@ import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { createKernel, type Json } from "#kernel";
-import { officialTexts, worldsFolder } from "../cli/program.ts";
-import { bookkeeper } from "../plugins/bookkeeper/index.ts";
-import { combatPlugin } from "../plugins/combat/index.ts";
+import { gamePlugins, officialTexts, worldsFolder } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
-import { narrator } from "../plugins/narrator/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
 
 async function setup(t: TestContext) {
   const kernel = createKernel({
-    plugins: [storageSqlite(":memory:"), modelDemo(), narrator, bookkeeper, combatPlugin],
+    plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins],
     texts: officialTexts,
     random: () => 0.5,
   });
