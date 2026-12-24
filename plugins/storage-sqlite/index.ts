@@ -26,6 +26,7 @@ export function storageSqlite(path: string) {
     WHERE :expected = (SELECT coalesce(max(seq) + 1, 0) FROM steps WHERE game = :game)
   `);
   const read = db.prepare("SELECT step FROM steps WHERE game = ? ORDER BY seq");
+  const remove = db.prepare("DELETE FROM steps WHERE game = ?");
   const list = db.prepare(`
     SELECT game, time, max(seq), (SELECT first.step -> '$.call.input' FROM steps first
       WHERE first.game = steps.game AND first.seq = 0) AS origin
@@ -39,6 +40,10 @@ export function storageSqlite(path: string) {
       return null;
     },
     read: async ({ game }) => read.all(game).map((row) => JSON.parse(row.step as string) as Step),
+    async remove({ game }) {
+      remove.run(game);
+      return null;
+    },
     list: async () => list.all().map((row) => ({ game: row.game as string, time: row.time as string, origin: JSON.parse(row.origin as string) })),
   });
 }

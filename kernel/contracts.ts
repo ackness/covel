@@ -224,5 +224,11 @@ export const storage = defineContract("storage@1", {
       output: z.array(stepSchema),
       effect: "read",
     },
+    remove: {
+      description: "Delete all steps of a game.",
+      input: z.object({ game: z.string() }),
+      output: z.null(),
+      effect: "write",
+    },
   },
 });
