@@ -18,6 +18,8 @@ export type Start = {
 export type ViewBlock = { plugin: string; block: ReadableBlock };
 
 export type ShownStep = {
+  seq: number;
+  parent: number | null;
   /** The id the page gave its request, so it knows that this one arrived even when the answer got lost. */
   request?: string;
   /** What the player typed, if they did. */

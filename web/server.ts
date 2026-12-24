@@ -17,6 +17,7 @@ const page = join(import.meta.dirname, "page");
 const files: Record<string, string> = {
   "/": "index.html",
   "/page.js": "page.ts",
+  "/format.ts": "format.ts",
   "/style.css": "style.css",
   "/icon.png": "icon.png",
 };
@@ -148,6 +149,8 @@ function follow(game: Game, language: string, response: ServerResponse): void {
   if (response.destroyed) return; // The page left while the game was being opened.
   const send = (event: ScreenEvent) => response.write(`data: ${JSON.stringify(event)}\n\n`);
   const show = (step: Step): ShownStep => ({
+    seq: step.seq,
+    parent: step.parent,
     request: step.call.request,
     said: saidIn(step),
     shows: step.shows.map((shown) => ({

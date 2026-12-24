@@ -13,7 +13,9 @@
   "retry_hint": "Use /retry to try again.",
   "worlds": "Worlds",
   "enter": "Begin",
+  "new_game": "New game",
   "continue": "Continue",
+  "continue_latest": "Continue latest",
   "send": "Send",
   "say": "What do you do?",
   "undo": "Undo",
@@ -24,7 +26,12 @@
   "follow_world": "Follow the world",
   "offline": "Connection lost. Trying to reconnect…",
   "close": "Close",
+  "cancel": "Cancel",
+  "edit": "Edit",
+  "editing": "Sending rewinds to before this",
+  "panel": "Panel",
   "stop": "Stop",
+  "to_end": "Jump to end",
   "expired": "The game has gone on since then",
   "cancelled": "Stopped"
 }

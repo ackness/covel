@@ -13,7 +13,9 @@
   "retry_hint": "输入 /retry 重试。",
   "worlds": "世界",
   "enter": "开始",
+  "new_game": "开始新局",
   "continue": "继续",
+  "continue_latest": "继续最近一局",
   "send": "发送",
   "say": "你要做什么？",
   "undo": "撤销",
@@ -24,7 +26,12 @@
   "follow_world": "跟随世界",
   "offline": "连接断开，正在重连……",
   "close": "关闭",
+  "cancel": "取消",
+  "edit": "重说",
+  "editing": "发送将回到这句话之前重来",
+  "panel": "面板",
   "stop": "停止",
+  "to_end": "回到底部",
   "expired": "故事已经往前走了，请看过再选",
   "cancelled": "已停止"
 }
