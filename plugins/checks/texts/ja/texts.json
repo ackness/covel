@@ -1,0 +1,15 @@
+{
+  "title": "判定：{what}",
+  "easy": "易しい",
+  "normal": "普通",
+  "hard": "難しい",
+  "needed": "目標 {needed}",
+  "helps": "有利：{helps}",
+  "hinders": "不利：{hinders}",
+  "higher": "高い方の出目を使う",
+  "lower": "低い方の出目を使う",
+  "rolled": "出目 {dice}",
+  "success": "成功",
+  "cost": "代償つきの成功",
+  "failure": "失敗"
+}

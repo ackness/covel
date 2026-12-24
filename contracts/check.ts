@@ -1,0 +1,20 @@
+import { z } from "zod";
+import { defineContract } from "#kernel";
+
+export const check = defineContract("check@1", {
+  methods: {
+    attempt: {
+      description:
+        "The passage stops while something the player's character just tried is still undecided, and it is hard or risky: force a lock, climb, sneak past somebody, convince somebody unwilling. The game then rolls and reports the result. What the try costs or brings comes with the result, so record none of it now. Not when the passage already tells how it went, not for looking, asking, walking or anything that simply works, not for what nobody can do, and not for a fight.",
+      input: z.object({
+        what: z.string().trim().min(1).max(80).describe("What is tried, a few words in the language of the passage, such as: force the rusty lock"),
+        difficulty: z.enum(["easy", "normal", "hard"]).describe("How hard the task and the scene make it for an ordinary person; normal unless the story shows otherwise"),
+        helps: z.string().max(60).default("").describe("The one belonging or good value of the character that clearly makes it easier, by its name in the lists. Not the scene, that is part of the difficulty; empty if there is none"),
+        hinders: z.string().max(60).default("").describe("The one wound, bad value or burden of the character that clearly makes it harder. Not the scene; empty if there is none"),
+      }),
+      output: z.null(),
+      effect: "write",
+      callers: ["plugin", "model"],
+    },
+  },
+});

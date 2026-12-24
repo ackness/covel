@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
 import { createKernel, pick, type Block, type Game, type Json, type NewGame } from "#kernel";
+import { checks } from "../plugins/checks/index.ts";
 import { combatPlugin } from "../plugins/combat/index.ts";
 import { guide } from "../plugins/guide/index.ts";
 import { itemsPlugin } from "../plugins/items/index.ts";
@@ -22,7 +23,7 @@ import { readTexts } from "./texts.ts";
 
 const plugins = join(import.meta.dirname, "../plugins");
 /** The plugins a world can choose from; each lives in the folder that its id names. */
-export const gamePlugins = [narrator, bookkeeper, lore, sheetPlugin, plotPlugin, itemsPlugin, journalPlugin, guide, combatPlugin];
+export const gamePlugins = [narrator, bookkeeper, lore, sheetPlugin, plotPlugin, itemsPlugin, journalPlugin, guide, checks, combatPlugin];
 export const officialTexts = Object.fromEntries(
   gamePlugins.map(({ id }) => [id, join(plugins, id.slice("official.".length), "texts")] as const)
     .filter(([, folder]) => existsSync(folder))
