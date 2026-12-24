@@ -64,6 +64,8 @@ export type Game = {
 export type Kernel = {
   create(game: NewGame): Promise<Game>;
   open(id: string): Promise<Game>;
+  /** Newest first. */
+  list(): Promise<{ game: string; time: string }[]>;
 };
 
 const KERNEL = "kernel";
@@ -517,7 +519,11 @@ export function createKernel(options: {
     return parse(method.output, await handler(parse(method.input, input, name), {}), `result of ${name}`);
   }
 
-  return { create: (game) => openGame(game.id, game), open: (id) => openGame(id) };
+  return {
+    create: (game) => openGame(game.id, game),
+    open: (id) => openGame(id),
+    list: () => hostCall(storage, "list", null) as ReturnType<Kernel["list"]>,
+  };
 }
 
 const copy = <T>(value: T): T => structuredClone(value);

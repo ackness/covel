@@ -1,0 +1,29 @@
+import type { Failure, ReadableBlock } from "#kernel";
+
+/** What the server and the page say to each other. Everything is already in the reader's language. */
+
+export type Start = {
+  texts: Record<string, string>;
+  /** The languages this page is translated into; stories can be told in any other as well. */
+  languages: string[];
+  worlds: { id: string; title: string; summary: string; cover: boolean }[];
+  /** Newest first. */
+  games: { id: string; world: string | null; time: string }[];
+  hasModel: boolean;
+};
+
+export type ShownStep = {
+  /** What the player typed, if they did. */
+  said?: string;
+  /** `story` is prose; everything else is a message of the game. */
+  shows: { block: ReadableBlock; story: boolean }[];
+};
+
+export type ScreenEvent =
+  /** The whole game: when a page connects, and after going back. */
+  | { type: "screen"; steps: ShownStep[] }
+  | { type: "step"; step: ShownStep }
+  | { type: "preview"; text: string }
+  | { type: "failed"; error: Failure }
+  /** Comes when the game has nothing left to do, so it is the player's turn. */
+  | { type: "views"; panel: ReadableBlock[]; focus: ReadableBlock[]; undo: number | null };

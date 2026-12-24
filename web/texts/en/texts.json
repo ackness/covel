@@ -1,0 +1,12 @@
+{
+  "worlds": "Worlds",
+  "enter": "Begin",
+  "continue": "Continue",
+  "send": "Send",
+  "say": "What do you do?",
+  "undo": "Undo",
+  "waiting": "The story goes on…",
+  "retry": "Try again",
+  "language": "Language",
+  "offline": "Connection lost. Trying to reconnect…"
+}

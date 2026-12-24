@@ -147,7 +147,7 @@ Details and evidence stay in the old repository; look them up there, do not move
 | --- | --- | --- |
 | 1 The thinnest complete path (done) | Minimal kernel, JSONL, a simple narrator, combat without a model, played in the command line | story → fight → story works, with saving and undo |
 | 2 Standing firm (done) | Repeated requests, crash recovery, debugging, fixed playtests, world folders, any language | killing the process at any moment loses no confirmed step; every request in a long game begins with the previous one; one game can be read in different languages |
-| 3 The outside | Web page, Telegram, characters, memory, plot | one game is played from two clients in turn; the world Mistport has moved over |
+| 3 The outside | Bookkeeper (done), web page (done), Telegram, characters, memory, plot | one game is played from two clients in turn; the world Mistport has moved over |
 
 The sandbox comes when a third-party plugin is really to be installed, compaction when playtests show that conversations get too long.
 

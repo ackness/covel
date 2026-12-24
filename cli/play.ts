@@ -1,9 +1,8 @@
-import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { shortId, toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
-import { createProgram, hasModel, loadWorld } from "./program.ts";
+import { createProgram, gamesFolder, hasModel, loadWorld, undoTarget, worldsFolder } from "./program.ts";
 import { readTexts } from "./texts.ts";
 
 const { values: args } = parseArgs({
@@ -11,8 +10,8 @@ const { values: args } = parseArgs({
     game: { type: "string", default: "default" },
     /** Starts another game, with a name of its own. */
     new: { type: "boolean", default: false },
-    dir: { type: "string", default: join(homedir(), ".covel-v3", "games") },
-    world: { type: "string", default: join(import.meta.dirname, "../worlds/mist-harbour") },
+    dir: { type: "string", default: gamesFolder },
+    world: { type: "string", default: join(worldsFolder, "mist-harbour") },
     /** What you read; a new game is also told in it. */
     language: { type: "string", default: Intl.DateTimeFormat().resolvedOptions().locale },
     debug: { type: "string" },
@@ -52,9 +51,8 @@ function report(result: Result | undefined): void {
 
 /** Goes back to before the last thing the player did. */
 function undo(game: Game): Promise<Result> | undefined {
-  const last = game.steps().findLast((step) => step.call.from.type === "player" && step.call.name !== "kernel@1/goto");
-  if (last?.parent == null) return undefined;
-  return game.call("kernel@1/goto", { step: last.parent });
+  const step = undoTarget(game);
+  return step === null ? undefined : game.call("kernel@1/goto", { step });
 }
 
 async function start(): Promise<Game> {

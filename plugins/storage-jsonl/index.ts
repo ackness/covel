@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { definePlugin, fail, shortId, storage, type Step } from "#kernel";
 
@@ -39,6 +39,14 @@ export function storageJsonl(directory: string) {
       await appendFile(path(game), `\n${JSON.stringify({ ...step, writer })}\n`, { flush: true });
       if ((await load(game))[expected]?.writer !== writer) throw conflict;
       return null;
+    },
+    async list() {
+      await mkdir(directory, { recursive: true });
+      const games = (await readdir(directory)).filter((name) => name.endsWith(".jsonl"));
+      const found = await Promise.all(
+        games.map(async (name) => ({ game: name.slice(0, -6), time: (await stat(join(directory, name))).mtime.toISOString() })),
+      );
+      return found.sort((a, b) => (a.time < b.time ? 1 : -1));
     },
     read: ({ game }) => load(game),
   });

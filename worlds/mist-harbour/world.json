@@ -3,6 +3,11 @@
     "en": "Mist Harbour",
     "zh": "雾港"
   },
+  "summary": {
+    "en": "A dock that never sees a clear day. You carry a sealed letter that must reach the lighthouse before dawn, and somebody has been paid to take it.",
+    "zh": "一座终年不见晴天的旧码头。你带着一封封好的信，天亮前必须送到灯塔；有人收了钱，要把它抢走。"
+  },
+  "cover": "cover.webp",
   "main": "official.narrator",
   "plugins": [
     "official.narrator",

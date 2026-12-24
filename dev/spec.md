@@ -2,7 +2,7 @@
 
 Once code exists, the types in the code are what counts; this file only explains them.
 
-Not there yet: `events`/`on`, `emit`, `cache`, `files`, `signal`, lists of contracts in `uses`, sandbox, server.
+Not there yet: `events`/`on`, `emit`, `cache`, `files`, `signal`, lists of contracts in `uses`, sandbox, login.
 
 ## 1. Contracts
 
@@ -30,7 +30,7 @@ The kernel only uses these contracts:
 | `main@1` | narrator, combat, games | `respond` answers the player; `takeOver` accepts the baton and only the kernel calls it |
 | `view@1` | any plugin | state → what is always visible; read only |
 | `debug@1` | a debug plugin | `record` gets every call after it ended |
-| `storage@1` | a storage plugin | now: append with the expected version, read. Later: assets, list, delete |
+| `storage@1` | a storage plugin | now: append with the expected version, read, list. Later: assets, delete |
 
 ## 2. Plugins
 
@@ -83,10 +83,14 @@ type Step = {
 
 ## 4. Clients
 
-Only two things, with the space in the address, `/v1/spaces/:space`:
+Only two things; `web/server.ts` offers them to the page in `web/page`:
 
-- **Call**: `POST /call` with method, input and `requestId`. Buttons also send `baseVersion`; an outdated one is refused and answered with the current screen. The server verifies who is speaking.
-- **Receive**: `GET /games/:id/events?after=version`: preview pieces, finished steps, failures. If there is a gap or an undo in between, it sends the whole screen. A webhook pushes the same content, signed.
+- **Call**: `POST /games/:id/call` with name, input and a request id.
+- **Receive**: `GET /games/:id/events?language=…`, a stream. It starts with the whole screen, also when a page comes back or the player goes back; then come preview pieces, finished steps and failures. `views` comes when the game has nothing left to do: it is the player's turn.
+
+There is no login. The server listens only on this computer and answers only under host names it was given; a browser cannot be made to call it from another website. Later: login and a space per user in the address, buttons that say which screen they belong to, a signed webhook with the same content.
+
+The page is plain TypeScript without a framework or a build: the server removes the types. A plain text block is story, a text with a key is a message of the game, and they look different.
 
 Both use the language of the reader, not of the game.
 

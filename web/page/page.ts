@@ -1,0 +1,305 @@
+import type { Failure, Json, ReadableBlock, Result } from "#kernel";
+import type { ScreenEvent, ShownStep, Start } from "../messages.ts";
+
+type Child = Node | string | false | undefined;
+
+/** Text only ever goes in as text, never as HTML: a model or a world wrote it. */
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<Omit<HTMLElementTagNameMap[K], "style">> = {},
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter((child) => child !== undefined && child !== false));
+  return node;
+}
+
+let language = localStorage.getItem("language") ?? navigator.language;
+let info: Start;
+const t = (key: string) => info.texts[key] ?? key;
+const address = (path: string) => `${path}?language=${encodeURIComponent(language)}`;
+
+async function post<T>(path: string, body: Json): Promise<T | Extract<Result, { ok: false }>> {
+  try {
+    const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return await response.json();
+  } catch (error) {
+    return { ok: false, error: { code: "unavailable", message: String(error), retryable: true } };
+  }
+}
+
+/** Ends whatever the last page was still listening to. */
+let leave = () => {};
+
+let opening = 0;
+
+async function open(draft = ""): Promise<void> {
+  const turn = ++opening;
+  const response = await fetch(address("/start")).catch(() => undefined);
+  if (turn !== opening) return; // Something else was opened in the meantime.
+  if (!response?.ok) return void setTimeout(() => turn === opening && open(draft), 2000);
+  info = await response.json();
+  leave();
+  leave = () => {};
+  document.documentElement.lang = language;
+  const game = location.hash.slice(2);
+  if (game) openGame(game, draft);
+  else openHome(info.worlds[0]);
+}
+
+function frame(world: Start["worlds"][number] | undefined, actions: Child[], ...content: Node[]): void {
+  document.title = world ? `${world.title} - Covel` : "Covel";
+  const base = (tag: string) => new Intl.Locale(tag).language;
+  const known = info.languages.some((tag) => base(tag) === base(language));
+  const languages = el(
+    "select",
+    {
+      ariaLabel: t("language"),
+      onchange: () => {
+        language = languages.value;
+        localStorage.setItem("language", language);
+        void open(document.querySelector("textarea")?.value);
+      },
+    },
+    ...(known ? info.languages : [language, ...info.languages]).map((tag) =>
+      el("option", { value: tag, selected: base(tag) === base(language) }, new Intl.DisplayNames(tag, { type: "language" }).of(tag) ?? tag),
+    ),
+  );
+  document.body.replaceChildren(
+    world?.cover ? el("img", { className: "backdrop", src: `/covers/${world.id}`, alt: "" }) : "",
+    el("header", {}, el("a", { className: "brand", href: "#" }, el("img", { src: "/icon.png", alt: "" }), "Covel"), ...actions, languages),
+    ...content,
+  );
+}
+
+function openHome(world: Start["worlds"][number] | undefined): void {
+  if (!world) return frame(undefined, []);
+  const enter = el("button", {
+    className: "primary",
+    textContent: t("enter"),
+    onclick: async () => {
+      enter.disabled = true;
+      const made = await post<{ id: string }>("/games", { world: world.id, language });
+      if ("id" in made) location.hash = `/${made.id}`;
+      else {
+        enter.disabled = false;
+        problem.replaceChildren(t(made.error.code));
+      }
+    },
+  });
+  const problem = el("p", { className: "problem", role: "alert" });
+  const when = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
+  const games = info.games.filter((game) => game.world === world.id || game.world === null);
+  frame(
+    world,
+    [],
+    el(
+      "main",
+      { className: "home" },
+      el(
+        "section",
+        { className: "hero" },
+        el("h1", { textContent: world.title }),
+        el("p", { textContent: world.summary }),
+        !info.hasModel && el("p", { className: "problem", textContent: t("no_model") }),
+        enter,
+        problem,
+      ),
+      games.length > 0 &&
+        el(
+          "nav",
+          { className: "games", ariaLabel: t("continue") },
+          el("h2", { textContent: t("continue") }),
+          ...games.map((game) =>
+            el("a", { href: `#/${game.id}` }, el("time", { dateTime: game.time, textContent: when.format(new Date(game.time)) }), el("small", { textContent: game.id.replace(`${world.id}-`, "") })),
+          ),
+        ),
+      info.worlds.length > 1 &&
+        el(
+          "nav",
+          { className: "worlds", ariaLabel: t("worlds") },
+          ...info.worlds.map((other) =>
+            el(
+              "button",
+              { ariaCurrent: String(other === world), onclick: () => openHome(other) },
+              other.cover && el("img", { src: `/covers/${other.id}`, alt: "" }),
+              el("span", { textContent: other.title }),
+            ),
+          ),
+        ),
+    ),
+  );
+}
+
+function openGame(id: string, draft: string): void {
+  const path = `/games/${encodeURIComponent(id)}`;
+  const live = el("div", { className: "live" });
+  const story = el("div", { className: "story", ariaLive: "polite" }, live);
+  const notice = el("div", { className: "notice", role: "alert" });
+  const focus = el("div", { className: "focus" });
+  const panel = el("aside");
+  const input = el("textarea", {
+    value: draft,
+    rows: 1,
+    placeholder: t("say"),
+    ariaLabel: t("say"),
+    onkeydown: (event: KeyboardEvent) => {
+      // While an input method is open, Enter picks a word.
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      composer.requestSubmit();
+    },
+  });
+  const composer = el(
+    "form",
+    {
+      onsubmit: (event: SubmitEvent) => {
+        event.preventDefault();
+        const text = input.value.trim();
+        if (text) void call("main@1/respond", { text });
+      },
+    },
+    input,
+    el("button", { className: "primary", textContent: t("send") }),
+  );
+  const main = el("main", { className: "game" }, el("section", { className: "reading" }, story, notice, focus, composer), panel);
+  let undoTo: number | null = null;
+  const undo = el("button", { textContent: t("undo"), onclick: () => void call("kernel@1/goto", { step: undoTo }) });
+
+  /** This page waits for the answer to its own request. */
+  let sending = false;
+  /** The game has not said yet that it is the player's turn; another page may have made it work. */
+  let working = true;
+  const busy = () => sending || working;
+  function update(): void {
+    main.ariaBusy = String(busy());
+    for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button, form button")) button.disabled = busy();
+    undo.disabled = busy() || undoTo === null;
+    input.readOnly = sending;
+    if (!busy()) live.replaceChildren();
+    else if (!live.querySelector(".waiting, .prose")) live.append(el("p", { className: "waiting", textContent: t("waiting") }));
+  }
+
+  /** Follows the end of the story unless the player has scrolled up to read. */
+  function grow(change: () => void): void {
+    const following = story.scrollHeight - story.scrollTop - story.clientHeight < 120;
+    change();
+    if (following) story.scrollTop = story.scrollHeight;
+  }
+
+  async function send(action: string, body: Json, again: () => void): Promise<boolean> {
+    notice.replaceChildren();
+    sending = true;
+    update();
+    const result = await post<Result>(`${path}/${action}`, body);
+    sending = false;
+    if (!result.ok) report(result.error, again);
+    update();
+    return result.ok;
+  }
+
+  const resume = () => void send("resume", null, resume);
+
+  /** The last call that failed. Perhaps only its answer got lost, so trying it again must use the same request id. */
+  let failed: { what: string; request: string } | undefined;
+  async function call(name: string, value: Json): Promise<void> {
+    if (busy()) return;
+    const what = JSON.stringify([name, value]);
+    const request = failed?.what === what ? failed.request : `${Date.now()}-${Math.random()}`;
+    const text = name === "main@1/respond" ? (value as { text: string }).text : undefined;
+    if (text) {
+      input.value = "";
+      live.replaceChildren(el("p", { className: "said", textContent: text }));
+      story.scrollTop = story.scrollHeight;
+    }
+    const ok = await send("call", { name, input: value, request }, () => (text ? composer.requestSubmit() : void call(name, value)));
+    failed = ok ? undefined : { what, request };
+    if (!ok && text) input.value = text;
+  }
+
+  function report(error: Failure, again: () => void): void {
+    notice.replaceChildren(
+      el("span", { textContent: t(error.code), title: error.message }),
+      error.retryable && el("button", { textContent: t("retry"), onclick: again }) || "",
+    );
+  }
+
+  const draw = (block: ReadableBlock, isStory = false): Node => {
+    if (block.type === "text")
+      return isStory ? prose(block.text) : el("p", { className: "message", textContent: block.text });
+    if (block.type === "card")
+      return el(
+        "section",
+        { className: "card" },
+        el("h2", { textContent: block.title }),
+        el("dl", {}, ...block.rows.flatMap(([name, value]) => [el("dt", { textContent: name }), el("dd", { textContent: value })])),
+      );
+    return el(
+      "div",
+      { className: "choices" },
+      ...block.options.map((option) => el("button", { textContent: option.label, onclick: () => void call(option.call, option.input) })),
+    );
+  };
+  const drawStep = (step: ShownStep): Node[] => [
+    ...(step.said ? [el("p", { className: "said", textContent: step.said })] : []),
+    ...step.shows.map(({ block, story }) => draw(block, story)),
+  ];
+
+  let preview = "";
+  function receive(event: ScreenEvent): void {
+    switch (event.type) {
+      case "screen":
+        notice.replaceChildren();
+        preview = "";
+        working = true;
+        live.replaceChildren();
+        story.replaceChildren(...event.steps.flatMap(drawStep), live);
+        story.scrollTop = story.scrollHeight;
+        break;
+      case "step":
+        notice.replaceChildren();
+        preview = "";
+        live.replaceChildren();
+        live.before(...drawStep(event.step));
+        break;
+      case "preview":
+        working = true;
+        preview += event.text;
+        live.querySelector(".waiting, .prose")?.remove();
+        live.append(prose(preview));
+        break;
+      case "failed":
+        working = false;
+        report(event.error, resume);
+        break;
+      case "views":
+        preview = "";
+        working = false;
+        undoTo = event.undo;
+        panel.replaceChildren(...event.panel.map((block) => draw(block)));
+        focus.replaceChildren(...event.focus.map((block) => draw(block)));
+        composer.hidden = event.focus.length > 0;
+        if (!composer.hidden && matchMedia("(hover: hover)").matches) input.focus();
+    }
+    update();
+  }
+
+  const events = new EventSource(address(`${path}/events`));
+  events.onmessage = (message) => grow(() => receive(JSON.parse(message.data)));
+  events.onerror = () => notice.replaceChildren(t(events.readyState === EventSource.CLOSED ? "not_found" : "offline"));
+  leave = () => events.close();
+
+  const world = info.worlds.find((world) => world.id === info.games.find((game) => game.id === id)?.world);
+  frame(
+    world,
+    [el("h1", { textContent: world?.title ?? id }), undo],
+    main,
+  );
+  update();
+}
+
+/** A blank line starts a new paragraph. */
+const prose = (text: string) => el("div", { className: "prose" }, ...text.trim().split(/\n\s*\n/).map((part) => el("p", { textContent: part })));
+
+addEventListener("hashchange", () => void open());
+void open();

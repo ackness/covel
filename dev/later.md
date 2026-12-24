@@ -20,6 +20,7 @@ One line each. Work out how to express it with the three concepts before startin
 ## To measure
 - Cache hit rates of the different providers and relays
 - How well the Vercel AI SDK supports decisions, speech and the like; write own provider plugins where it does not
+- After a won fight a narrator sometimes brings more enemies at once, and the next fight starts with full health again (seen in several games with swe-2-flash); health that lasts belongs to the characters plugin
 - The speed of QuickJS
 
 ## Not going to do
