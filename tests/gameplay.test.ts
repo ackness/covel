@@ -83,9 +83,10 @@ test("a player says who they are, and only then the story begins", async () => {
 
 test("questions nobody can answer clearly are refused, and without its turn the plugin stays out of the way", async () => {
   const option = { id: "same", name: "Same" };
-  const { game } = await setup({ "official.character": { questions: [{ id: "a", title: "A", options: [option, option] }] } });
-  assert.match(JSON.stringify(await game.resume()), /two options have the same id/);
-  assert.equal(opening(game), "[]");
+  await assert.rejects(
+    setup({ "official.character": { questions: [{ id: "a", title: "A", options: [option, option] }] } }),
+    { code: "invalid_input", message: /official\.character.*two options have the same id/ },
+  );
 
   const { start } = await loadWorld(join(worldsFolder, "mistport"), "en");
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins], texts: officialTexts });

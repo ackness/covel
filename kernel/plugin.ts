@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { Client, Contract, Json, Methods } from "./contract.ts";
+import type { Client, Contract, Methods } from "./contract.ts";
 import type { Block } from "./contracts.ts";
 import type { Values } from "./texts.ts";
 
@@ -28,7 +28,9 @@ type ValueOf<S> = S extends AppendOnly<infer T> ? z.output<T>[] : S extends z.Zo
 type ItemOf<S> = S extends AppendOnly<infer T> ? z.input<T> : never;
 type ListKey<S> = { [K in keyof S]: S[K] extends AppendOnly<any> ? K : never }[keyof S] & string;
 
-export type Ctx<U = {}, S extends StateSpec = {}> = {
+export type SettingsSpec = z.ZodObject<any, any>;
+
+export type Ctx<U = {}, S extends StateSpec = {}, G extends SettingsSpec | undefined = undefined> = {
   use: { [K in keyof U]: ClientOf<U[K]> };
   state: {
     get<K extends keyof S & string>(key: K): Promise<ValueOf<S[K]>>;
@@ -46,7 +48,7 @@ export type Ctx<U = {}, S extends StateSpec = {}> = {
   /** A short id such as "quest-k3f9". Say which ones are taken where a clash would matter. */
   id(word: string, taken?: (id: string) => boolean): string;
   /** This plugin's settings in this game. */
-  settings: Record<string, Json>;
+  settings: G extends SettingsSpec ? z.output<G> : {};
   /** A number from 0 up to 1. Store what it decided, so replaying needs no dice. */
   random(): number;
 };
@@ -60,26 +62,28 @@ export type Plugin = {
   scope: "game" | "host";
   uses: Record<string, { contract: Contract; every: boolean }>;
   state: StateSpec;
+  settings?: SettingsSpec;
   provides: ReadonlyMap<
     string,
     { contract: Contract; methods: Record<string, (input: any, ctx: any) => Promise<unknown>> }
   >;
 };
 
-export type PluginBuilder<U, S extends StateSpec> = Plugin & {
+export type PluginBuilder<U, S extends StateSpec, G extends SettingsSpec | undefined = undefined> = Plugin & {
   provide<M extends Methods>(
     contract: Contract<M>,
-    methods: Implementation<M, Ctx<U, S>>,
-  ): PluginBuilder<U, S>;
+    methods: Implementation<M, Ctx<U, S, G>>,
+  ): PluginBuilder<U, S, G>;
 };
 
 export function definePlugin<
   const U extends Record<string, Use> = {},
   const S extends StateSpec = {},
->(spec: { id: string; scope?: "game" | "host"; uses?: U; state?: S }): PluginBuilder<U, S> {
+  G extends SettingsSpec | undefined = undefined,
+>(spec: { id: string; scope?: "game" | "host"; uses?: U; state?: S; settings?: G }): PluginBuilder<U, S, G> {
   if (!/^[a-z0-9-]+\.[a-z0-9-]+$/.test(spec.id)) throw new Error(`Bad plugin id: ${spec.id}`);
   const provides = new Map();
-  const plugin: PluginBuilder<U, S> = {
+  const plugin: PluginBuilder<U, S, G> = {
     id: spec.id,
     scope: spec.scope ?? "game",
     uses: Object.fromEntries(
@@ -89,6 +93,7 @@ export function definePlugin<
       ]),
     ),
     state: spec.state ?? {},
+    settings: spec.settings,
     provides,
     provide(contract, methods) {
       if (provides.has(contract.name)) throw new Error(`${spec.id} provides ${contract.name} twice`);

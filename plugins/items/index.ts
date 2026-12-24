@@ -3,11 +3,10 @@ import { definePlugin, fail, view, type Ctx } from "#kernel";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
 
-const itemSchema = z.strictObject({ name: z.string().trim().min(1), about: z.string().default(""), count: z.int().min(1).default(1) });
+const itemSchema = z.strictObject({ name: z.string().trim().min(1), about: z.string().default("").describe("Short note shown next to the item"), count: z.int().min(1).default(1) });
 const heldSchema = itemSchema.extend({ id: z.string() });
 type Item = z.infer<typeof heldSchema>;
-/** What the player has when the game starts. */
-const settings = z.object({ start: z.array(itemSchema).default([]) });
+const settings = z.strictObject({ start: z.array(itemSchema).default([]).describe("What the player carries when the game starts") });
 
 const state = {
   /** Null until something changes. */
@@ -15,14 +14,14 @@ const state = {
   /** The list as the narrator knows it. */
   told: z.string().default(""),
 };
-type C = Ctx<{}, typeof state>;
+type C = Ctx<{}, typeof state, typeof settings>;
 
-const held = async (ctx: C): Promise<Item[]> => (await ctx.state.get("held")) ?? settings.parse(ctx.settings).start.map((item, i) => ({ id: `item-${i + 1}`, ...item }));
+const held = async (ctx: C): Promise<Item[]> => (await ctx.state.get("held")) ?? ctx.settings.start.map((item, i) => ({ id: `item-${i + 1}`, ...item }));
 const line = ({ name, about, count }: Item) => `${name}${count > 1 ? ` x${count}` : ""}${about ? ` (${about})` : ""}`;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** What the player carries, money included. Using something is part of the story, so there is no button for it. */
-export const itemsPlugin = definePlugin({ id: "official.items", state })
+export const itemsPlugin = definePlugin({ id: "official.items", state, settings })
   .provide(items, {
     async gain({ name, about, count }, ctx) {
       const list = await held(ctx);

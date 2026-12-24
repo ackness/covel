@@ -5,16 +5,22 @@ import { facts } from "#contracts/facts";
 import { health } from "#contracts/health";
 import { sheet } from "#contracts/sheet";
 
-const common = { id: z.string(), name: z.string(), rule: z.string(), hidden: z.boolean().default(false), forward: z.boolean().default(false) };
+const common = {
+  id: z.string(),
+  name: z.string(),
+  rule: z.string().describe("When and how this value changes, for the bookkeeper"),
+  hidden: z.boolean().default(false).describe("Keep out of the player's panel and notices"),
+  forward: z.boolean().default(false).describe("Never allow this value to go backwards"),
+};
 const valueSchema = z.union([
-  z.strictObject({ ...common, start: z.int(), min: z.int(), max: z.int(), health: z.boolean().default(false) })
+  z.strictObject({ ...common, start: z.int(), min: z.int(), max: z.int(), health: z.boolean().default(false).describe("Used as health in fights; cannot be hidden or below 0") })
     .refine(({ start, min, max }) => min < max && min <= start && start <= max, "start must lie between min and max")
     .refine(({ health, hidden, min }) => !health || (!hidden && min >= 0), "fights show the health, so it cannot be hidden or below 0"),
-  z.strictObject({ ...common, start: z.int(), stages: z.array(z.string()).min(1) })
+  z.strictObject({ ...common, start: z.int().describe("Position of the starting stage"), stages: z.array(z.string()).min(1).describe("Stage names in order") })
     .refine(({ start, stages }) => start in stages, "start must be the position of a stage"),
 ]);
 type Value = z.infer<typeof valueSchema>;
-const settings = z.object({ values: z.array(valueSchema) });
+const settings = z.strictObject({ values: z.array(valueSchema).describe("Numbers and staged values tracked for this world") });
 
 const uses = { listeners: every(changes) };
 const state = {
@@ -23,9 +29,9 @@ const state = {
   /** The values the narrator knows. */
   told: z.record(z.string(), z.int()).default({}),
 };
-type C = Ctx<typeof uses, typeof state>;
+type C = Ctx<typeof uses, typeof state, typeof settings>;
 
-const all = (ctx: C) => settings.parse(ctx.settings).values;
+const all = (ctx: C) => ctx.settings.values;
 const bare = (value: Value, now: number) => ("stages" in value ? value.stages[now]! : now);
 const words = (value: Value, now: number) => {
   if ("stages" in value) return value.stages[now]!;
@@ -59,7 +65,7 @@ async function put(ctx: C, value: Value, before: number, now: number): Promise<n
 }
 
 /** Numbers and stages that the world defines: health, trust, the tide. The world also says what changes them. */
-export const sheetPlugin = definePlugin({ id: "official.sheet", uses, state })
+export const sheetPlugin = definePlugin({ id: "official.sheet", uses, state, settings })
   .provide(sheet, {
     async values(_, ctx) {
       const now = await ctx.state.get("now");

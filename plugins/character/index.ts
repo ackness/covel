@@ -5,15 +5,14 @@ import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
 
 const optionSchema = z.strictObject({
-  id: z.string(),
+  id: z.string().describe("Unique across all questions"),
   name: z.string(),
-  /** For the player, and for whoever judges what the character can do. */
-  about: z.string().default(""),
-  /** More, only for the narrator. */
-  tell: z.string().default(""),
-  items: z.array(z.strictObject({ name: z.string(), about: z.string().default(""), count: z.int().min(1).default(1) })).default([]),
+  about: z.string().default("").describe("For the player, and for whoever judges what the character can do"),
+  tell: z.string().default("").describe("More, only for the narrator"),
+  items: z.array(z.strictObject({ name: z.string(), about: z.string().default(""), count: z.int().min(1).default(1) })).default([]).describe("Belongings gained when chosen"),
 });
-const settings = z.object({ questions: z.array(z.strictObject({ id: z.string(), title: z.string(), options: z.array(optionSchema).min(1) })).default([]) }).refine(
+const questionSchema = z.strictObject({ id: z.string(), title: z.string(), options: z.array(optionSchema).min(1) });
+const settings = z.strictObject({ questions: z.array(questionSchema).default([]).describe("Asked in order before the story begins") }).refine(
   ({ questions }) => {
     const ids = questions.flatMap(({ options }) => options.map(({ id }) => id));
     return new Set(ids).size === ids.length;
@@ -29,13 +28,13 @@ const state = {
   words: z.string().nullable().default(null),
   told: z.boolean().default(false),
 };
-type C = Ctx<typeof uses, typeof state>;
+type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 const line = (title: string, { name, about }: z.infer<typeof optionSchema>) => `- ${title}: ${name}${about && ` (${about})`}`;
 
 /** What was answered, and the question that is open. */
 async function current(ctx: C) {
-  const { questions } = settings.parse(ctx.settings);
+  const { questions } = ctx.settings;
   const asked = await ctx.state.get("chosen");
   const chosen = asked ?? [];
   const answers = chosen.map((id, i) => ({ title: questions[i]!.title, option: questions[i]!.options.find((option) => option.id === id)! }));
@@ -43,7 +42,7 @@ async function current(ctx: C) {
 }
 
 /** Asks what the world wants to know about the player's character and then lets the story begin. */
-export const characterPlugin = definePlugin({ id: "official.character", uses, state })
+export const characterPlugin = definePlugin({ id: "official.character", uses, state, settings })
   .provide(main, {
     async takeOver(_, ctx) {
       await ctx.state.set("chosen", []);
