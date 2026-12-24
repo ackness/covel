@@ -370,7 +370,7 @@ export function createKernel(options: {
     function describeTool(plugin: string, name: string, method: Method) {
       const localize = (path: string, english: string | undefined) =>
         translate(textsOf(plugin), language(), path) ?? english ?? "";
-      const input = z.toJSONSchema(method.input, { io: "input" });
+      const input = z.toJSONSchema(takesNothing(method) ? z.object({}) : method.input, { io: "input" });
       for (const [field, schema] of Object.entries(input.properties ?? {}))
         if (typeof schema === "object" && schema.description)
           schema.description = localize(`${name}.${field}`, schema.description);
@@ -453,7 +453,8 @@ export function createKernel(options: {
                   // A fixed order keeps the provider's cache valid.
                   .sort((a, b) => (a.name < b.name ? -1 : 1)),
               useTool: async ({ name, input }: { name: string; input: Json }, frame: Frame) => {
-                return run(resolve(name, "model"), input, frame);
+                const target = resolve(name, "model");
+                return run(target, takesNothing(target.contract.methods[target.method]!) ? null : input, frame);
               },
             },
           },
@@ -689,6 +690,9 @@ export function createKernel(options: {
     list: () => hostCall(storage, "list", null) as ReturnType<Kernel["list"]>,
   };
 }
+
+/** Models can only send objects, so for them "nothing" is an empty one. */
+const takesNothing = ({ input }: Method) => input instanceof z.ZodNull;
 
 const copy = <T>(value: T): T => structuredClone(value);
 

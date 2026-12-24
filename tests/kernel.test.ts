@@ -756,3 +756,27 @@ test("a write with only a result leaves no step, request or undo behind", async 
   assert.equal(game.canUndo(), false);
   assert.ok((await game.call("main@1/respond", { text: "go" }, "go", seen)).ok);
 });
+
+test("a model calls a method without input with an empty object", async () => {
+  const warm = defineContract("warm@1", { methods: { up: { input: z.null(), output: z.null(), effect: "write", callers: ["model"] } } });
+  let warmed = 0;
+  const stove = definePlugin({ id: "test.stove" }).provide(warm, {
+    async up(input) {
+      assert.equal(input, null);
+      warmed++;
+      return null;
+    },
+  });
+  const keeper = definePlugin({ id: "test.keeper", uses: { kernel: kernelContract } }).provide(main, {
+    ...idle,
+    async respond(_, ctx) {
+      const [tool] = await ctx.use.kernel.tools(null);
+      assert.equal((tool!.input as { type: string }).type, "object");
+      await ctx.use.kernel.useTool({ name: tool!.name, input: {} });
+      return null;
+    },
+  });
+  const { game } = await newGame([keeper, stove]);
+  assert.deepEqual(await game.call("main@1/respond", { text: "go" }), { ok: true, value: null });
+  assert.equal(warmed, 1);
+});
