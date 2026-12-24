@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { z } from "zod";
 import { createKernel, pick, type Json, type NewGame } from "#kernel";
 import { combatPlugin } from "../plugins/combat/index.ts";
@@ -40,20 +40,22 @@ const worldSchema = z.object({
   /** By plugin. `{ "file": { "en": "en.md" } }` stands for the content of the file in the game's language. */
   settings: z.record(z.string(), z.record(z.string(), z.json())).default({}),
 });
-const fileSetting = z.strictObject({ file: z.record(z.string(), z.string()) });
+// Only names, never paths: a world must not be able to read other files of this computer.
+const fileName = z.string().regex(/^[\w-]+(\.[\w-]+)*$/);
+const fileSetting = z.strictObject({ file: z.record(z.string(), fileName) });
 
 /** Reads a world folder. The result is saved with the game, so later changes to the folder do not touch it. */
-export async function loadWorld(folder: string, language: string): Promise<Omit<NewGame, "id">> {
-  const { main, plugins, settings } = worldSchema.parse(JSON.parse(await readFile(join(folder, "world.json"), "utf8")));
+export async function loadWorld(folder: string, language: string): Promise<{ title: string; start: Omit<NewGame, "id"> }> {
+  const { title, main, plugins, settings } = worldSchema.parse(JSON.parse(await readFile(join(folder, "world.json"), "utf8")));
   const loaded: Record<string, Record<string, Json>> = {};
   for (const [plugin, values] of Object.entries(settings)) {
     loaded[plugin] = {};
     for (const [key, value] of Object.entries(values)) {
-      const reference = fileSetting.safeParse(value);
-      const name = reference.success ? pick(reference.data.file, language) : undefined;
-      if (reference.success && !name) throw new Error(`${folder}: no text for "${language}" or "en" in ${plugin}/${key}`);
+      const isFile = value !== null && typeof value === "object" && "file" in value;
+      const name = isFile ? pick(fileSetting.parse(value).file, language) : undefined;
+      if (isFile && !name) throw new Error(`${folder}: no text for "${language}" or "en" in ${plugin}/${key}`);
       loaded[plugin][key] = name ? await readFile(join(folder, name), "utf8") : (value as Json);
     }
   }
-  return { main, plugins, language, settings: loaded };
+  return { title: pick(title, language) ?? basename(folder), start: { main, plugins, language, settings: loaded } };
 }

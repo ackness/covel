@@ -1,90 +1,90 @@
 # AGENTS.md
 
-Covel V3：一个极小的内核，加上可替换的插件，用来做叙事 RPG，也能做不用模型的游戏。
-**前两步已完成**：命令行里能玩，断电不丢档，原生多语言。下一步是 `dev/design.md` 第 9 节的第 3 步，动手前先问负责人。
+Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and also for games that need no model.
+**Steps 1 and 2 are done**: playable in the command line, no lost saves after a crash, any language. Next is step 3 in `dev/design.md` section 9; ask the owner before starting.
 
-## 最重要的原则
+## Principles that matter most
 
-前两版都因为不断叠加功能而失控，所以：
+The first two versions got out of control because features kept piling up. Therefore:
 
-1. **只有三个概念：插件、合约、步。** 新东西必须能用它们说清楚；说不清就停下来问负责人，不加新概念、特例、兼容层或开关。
-2. **接口稳定，实现随便换。** 内核只放模型再强也不会过时的东西；弥补模型不足的都放插件，写明假设，将来可以整个删掉。
-3. **有证据才加。** 先有真实试玩中的失败，再写代码。能用现有插件就不写新的。
-4. **加一样，先看能删什么。** 同一件事只留一种做法，新的进来，旧的同时删掉。一次只删一个，用固定试玩看效果有没有变差。
-5. **记录完整，给模型看的可以变。** 日志只追加；发给模型的开头保持不变，这决定成本。
-6. **先做最薄的、能运行的一条路**，再从真实使用中长大。
-7. **同一处修到第三次就停**，删掉或重新设计，不再补丁。
+1. **Only three concepts: plugin, contract, step.** Anything new must be explained with them. If it cannot be, stop and ask the owner; add no new concept, special case, compatibility layer or switch.
+2. **Interfaces are stable, implementations are free to change.** The kernel only holds what better models will not make obsolete. Whatever makes up for a weak model is a plugin that states its assumption, so it can be deleted whole one day.
+3. **Evidence first.** A failure in real play comes before the code. Do not write a new plugin when an existing one will do.
+4. **Before adding, see what can go.** One way to do each thing: when the new one comes in, the old one goes. Delete one thing at a time and check with the fixed playtest that nothing got worse.
+5. **Records are complete, what the model sees may change.** The log is only appended to; the beginning of what is sent to the model stays the same, which decides the cost.
+6. **Build the thinnest path that runs first**, then grow it from real use.
+7. **Stop at the third fix in the same place.** Delete or redesign it; no more patches.
 
-拿不准时选更简单的那个，并说明放弃了什么。
+When unsure, pick the simpler option and say what was given up.
 
-## 命令
+## Commands
 
-TypeScript 由 Node 26 直接运行，没有构建步骤。真模型用环境变量 `COVEL_MODEL_URL`、`COVEL_MODEL_KEY`、`COVEL_MODEL`，不设就用固定回答。这里只写实际跑通过的命令。
+Node 26 runs the TypeScript directly; there is no build. A real model needs `COVEL_MODEL_URL`, `COVEL_MODEL_KEY` and `COVEL_MODEL`; without them the answers are fixed. Only list commands here that were really run.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm check                      # 类型、行数上限、插件边界、全部测试；提交前必跑
-node --test --test-name-pattern="survives a restart" tests/play.test.ts   # 只跑一个
-node cli/play.ts --dir <存档目录> --game <名字> --language zh-CN --debug <记录.jsonl>   # 玩一局
-node scripts/playtest.ts playtests/letter.json --language zh-CN --out <仓库外目录>   # 固定试玩：速度、用量、缓存、记忆
+pnpm check                      # types, size limits, plugin borders, texts, all tests; run before every commit
+node --test --test-name-pattern="survives a restart" tests/play.test.ts   # one test
+node cli/play.ts --dir <saves> --game <name> --language zh-CN --debug <record.jsonl>   # play
+node scripts/playtest.ts playtests/letter.json --language zh-CN --out <folder outside the repo>   # speed, tokens, cache, memory
 ```
 
-## 架构
+## Architecture
 
-- **内核**只做三件事：装插件、转接合约、执行步。不认识故事、模型、平台和用户。硬上限 3000 行。
-- **一步**：调用一个会改动的方法 → 排队，打开草稿 → 执行，可继续调用别的合约 → 关心所发事件的插件依次执行 → 一次提交，失败的部分整个作废。
-- **接力棒**：`main@1` 现在由谁提供，谁就回应玩家。叙事把它交给战斗，打完交还；换人后内核自动走下一步。
-- **存档**：日志是唯一依据，状态由它算出。撤回、重新生成、分支都是接在旧的某一步后面，不删记录。插件版本和选择也是状态。
-- **插件之间**不 import，只调用合约；只能写自己的状态；每样东西只有一个记账人。官方插件没有特权，目标 500 行以内。
-- **边界上只传 JSON，调用都是异步**：同一份插件既能直接运行，也能放进沙箱。
-- **显示**：插件只说“是什么”，客户端决定“怎么画”。
-- **语言**：任何语言都行，不写 `if 中文`。给玩家的交出键和数值，看的时候才翻；给模型的用 `ctx.t`；插件之间只传数据。文字放 `texts/<语言>/`，不写进代码。
-- **模型**只通过 `model@1` 使用，插件不写具体模型名。工具、系统提示、世界资料开局固定，会变的资料只放最新一段，否则缓存失效。
-- **存储、模型、登录、聊天平台也是插件**，随程序启动，玩法插件看不到存储和登录。多用户和多 profile 靠启动多个内核，不进内核。
+- **The kernel** does three things: load plugins, route contracts, run steps. It knows no story, model, platform or user. Hard limit 3000 lines.
+- **A step**: call a method that changes something → queue, open a draft → run, possibly calling other contracts → commit once; whatever failed leaves nothing.
+- **The baton**: whoever provides `main@1` right now answers the player. The narrator hands it to combat and gets it back; the kernel then takes the next step by itself.
+- **Saves**: the log is the only truth and state is computed from it. Undo, retry and branches all continue from an older step; nothing is deleted. The choice of plugins is state too.
+- **Plugins** never import each other, only call contracts; they write only their own state; each thing has one bookkeeper. Official plugins have no privileges and aim for under 500 lines.
+- **Only JSON crosses a border and every call is async**, so the same plugin can run directly or in a sandbox.
+- **Display**: a plugin says what something is, the client decides how to draw it.
+- **Languages**: any language works; never write `if (chinese)`. Hand players a key and values, which become words when somebody reads them; use `ctx.t` for the model; pass only data between plugins. Texts, prompts included, live in `texts/<language>/`, never in code.
+- **Models** are only used through `model@1`; plugins name no concrete model. Tools, system prompt and world are fixed when a game starts and changing facts go into the newest message, or the cache is lost. Ids that a model sees are short, `quest-k3f9` from `ctx.id`, never UUIDs.
+- **Storage, models, login and chat platforms are plugins too**. They start with the program, and game plugins cannot see storage or login. Several users or profiles mean several kernels, not a kernel feature.
 
-四条底线：存档不坏、秘密不泄露、key 不泄露、运行代码前要同意。其余长尾情况明确报错即可。首次公开发布前不兼容旧格式，所有合约都是 `@1`，直接改，不出现 `@2`。
+Four things must always hold: saves are not damaged, secrets do not leak, keys do not leak, code runs only after consent. Other rare cases just fail with a clear error. Before the first public release old formats are not supported: every contract stays `@1` and is changed in place.
 
-## 需要细节时再读
+## Read more only when needed
 
-| 要做什么 | 读哪里 |
+| Task | Read |
 | --- | --- |
-| 判断需求放哪里；看做到哪一步、怎样验收 | `dev/design.md` 第 1、2 节；第 9 节 |
-| 改内核、存档、撤回；写插件或合约、翻译 | design 第 3 节，`dev/spec.md` 第 3 节；spec 第 1、2 节 |
-| 碰模型、提示词、费用 | design 第 4、5 节 |
-| 做网页、机器人、面板；沙箱 | spec 第 4 节；第 5 节和 design 第 6 节 |
-| 有新点子，或怀疑以前做过 | `dev/later.md`，design 第 8 节 |
+| Where does a feature belong; how far are we; how is it accepted | `dev/design.md` sections 1, 2 and 9 |
+| Kernel, saves, undo; writing a plugin, contract or translation | design section 3, `dev/spec.md` section 3; spec sections 1, 2 |
+| Models, prompts, cost | design sections 4, 5 |
+| Web page, bots, panels; sandbox | spec section 4; spec section 5 and design section 6 |
+| A new idea, or "did we try this before" | `dev/later.md`, design section 8 |
 
-旧系统在 `../covel`，V2 实验在它的 `feat/core-next` 分支。只作参考：不整块复制代码，也不跨仓库 import。
+The old system is in `../covel`, the V2 experiment on its branch `feat/core-next`. They are references only: copy no large blocks and import nothing across repositories.
 
-## 本仓库的规则
+## Rules of this repository
 
-- 一次只改一个插件，或只改内核。改三个概念、`kernel@1`、`main@1` 要负责人先同意。
-- 每次交付说明：加了什么、删了什么、跑了哪些检查、没查什么。
-- 设计文档用中文；代码、注释、提交和 PR 用英文。
-- 可以在自己的任务分支上本地提交，由整合者检查后合并到本地 `main`。推送、打 tag、发布、建远程仓库每次先问负责人。
+- Change one plugin at a time, or only the kernel. Changing the three concepts, `kernel@1` or `main@1` needs the owner's consent.
+- Every delivery says what was added, what was removed, which checks ran and what was not checked.
+- Docs, code, comments and commits are in English, and English is the default for prompts. Prompts, plugins and worlds may all be translated; translations are data in `texts/`, `worlds/` and `playtests/`.
+- Commit locally on your task branch; the integrator reviews and merges into local `main`. Ask the owner every time before a push, tag, release or remote repository.
 
-## 东西写在哪里
+## Where things are written
 
-| 位置 | 给谁看 | 写什么 | 留多久 |
+| Place | For whom | What | How long |
 | --- | --- | --- | --- |
-| `README.md`、`docs/` | 玩家、插件和世界作者 | 怎样安装、怎样玩、怎样写插件。有能用的功能时才写 | 长期 |
-| `AGENTS.md` | 所有 Agent | 常用结论 | 长期 |
-| `dev/` | Agent 和负责人 | design、spec、later，只有这三份，只写现在的结论 | 长期 |
-| 提交说明 | 查历史的人 | 为什么改、替换了什么、试玩结果（Conventional Commits） | 永久 |
-| 仓库外 `../work/v3/<任务名>/` | 正在做这件事的 Agent | `brief.md` 任务、`report.md` 交付，以及临时脚本、配置、存档、日志、草稿 | 合并后删除 |
+| `README.md`, `docs/` | players, plugin and world authors | installing, playing, writing plugins; only for features that work | permanent |
+| `AGENTS.md` | every agent | conclusions needed often | permanent |
+| `dev/` | agents and the owner | design, spec, later: only these three, only what holds now | permanent |
+| commit messages | whoever looks into the history | why, what it replaces, playtest results (Conventional Commits) | permanent |
+| outside the repo, `../work/v3/<task>/` | the agents on that task | `brief.md`, `report.md`, temporary scripts, configs, saves, logs, drafts | deleted after the merge |
 
-- **临时的东西一律不放进仓库或 worktree**，被忽略的也不行；用绝对路径访问。它不能当依据：有用的结论移进 `dev/` 或提交说明，反复要用的脚本改成正式测试，然后删掉。
-- 正式文件不引用临时目录。给人看的文档不写开发过程和内部规则。
+- **Nothing temporary goes into the repository or a worktree**, not even ignored; use absolute paths. It is no evidence either: move useful conclusions to `dev/` or the commit message, turn scripts used again into tests, then delete it.
+- Permanent files do not refer to temporary folders. Documents for people do not describe the development process or internal rules.
 
-## 多个 Agent 同时工作
+## Several agents at once
 
-- `covel-v3/` 主目录只停在 `main`，由一个**整合者**合并，不在里面写代码。
-- 一个任务 = 一个分支 = 一个 worktree = 一个写的人，放在 `../wt/v3-<任务名>`（用 `git worktree list` 看）。不用 `git stash`；端口和存档目录各用各的。
-- 按插件目录分工，互不重叠；内核同一时间只有一个人改。要改合约，先单独合并合约，其他人更新后再继续。
-- 本文件、`dev/`、根配置和 lockfile 只由整合者改；其他人在交付报告里提建议。
-- 一次合并一个：先更新到最新 `main`，全部检查通过再合。合并后删掉分支和 worktree。
+- The main folder `covel-v3/` stays on `main`; one **integrator** merges there and nobody writes code in it.
+- One task = one branch = one worktree = one writer, in `../wt/v3-<task>` (see `git worktree list`). No `git stash`; use separate ports and save folders.
+- Split work by plugin folder without overlap; one person at a time changes the kernel. Merge a contract change first, on its own, and continue after everybody has updated.
+- Only the integrator changes this file, `dev/`, root configuration and the lockfile; others make suggestions in their report.
+- Merge one at a time: update to the newest `main`, pass all checks, merge, then delete the branch and worktree.
 
-## 更新本文件
+## Updating this file
 
-- 只放长期有效、大多数任务都用得到的结论。负责人定了新结论、一步做完、或同一个错误出现第二次时更新。
-- 改原来那条，过时的直接删，不超过 90 行。改“最重要的原则”要负责人同意；其余由整合者改，交付时说明。
+- Only lasting conclusions that most tasks need. Update it when the owner decides something, a step is finished, or the same mistake happens twice.
+- Edit the existing line, delete what is outdated, stay within 90 lines. The principles need the owner's consent; the integrator changes the rest and mentions it in the delivery.

@@ -9,7 +9,9 @@ import {
   fail,
   kernel as kernelContract,
   main,
+  shortId,
   storage,
+  translate,
   view,
   type Plugin,
   type Step,
@@ -362,6 +364,8 @@ test("a repeated request runs once, also after a restart", async () => {
   assert.deepEqual(await Promise.all(twice), [{ ok: true, value: 1 }, { ok: true, value: 1 }]);
   const reopened = await createKernel(options).open("g");
   assert.deepEqual(await reopened.call("counter@1/add", { by: 1 }, "r1"), { ok: true, value: 1 });
+  const other = await reopened.call("counter@1/add", { by: 2 }, "r1");
+  assert.equal(!other.ok && other.error.code, "conflict");
   assert.equal(await value(reopened), 1);
 });
 
@@ -401,6 +405,24 @@ test("everybody reads the same step in their own language", async () => {
   assert.match(read("ar")[1]!, /ذئاب/);
   assert.equal(read("sw")[0], "1 wolf near Dover");
   assert.equal(changes.find((c) => c.key === "prompt")?.value, "Write in ru.");
+});
+
+test("languages find each other whatever way their tag is written", () => {
+  const texts = { en: { x: "en" }, "pt-BR": { x: "pt-BR" }, "zh-CN": { x: "zh-CN" }, sr: { x: "sr" } };
+  const found = (language: string) => translate(texts, language, "x");
+  assert.equal(found("pt-br"), "pt-BR");
+  assert.equal(found("pt"), "pt-BR");
+  assert.equal(found("zh-Hans-CN-u-ca-chinese"), "zh-CN");
+  assert.equal(found("sr-Latn-RS"), "sr");
+  assert.equal(found("qaa"), "en");
+  assert.throws(() => found("zh_CN"), /language tag/);
+});
+
+test("short ids stay unique", () => {
+  assert.match(shortId("quest"), /^quest-[2-9a-z]{4}$/);
+  const same = () => 0.5;
+  const first = shortId("npc", undefined, same);
+  assert.equal(shortId("npc", (id) => id === first, same).length, first.length + 1);
 });
 
 test("a missing text fails when it is shown, and a bad language when the game starts", async () => {

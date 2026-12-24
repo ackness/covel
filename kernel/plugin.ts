@@ -33,6 +33,8 @@ export type Ctx<U = {}, S extends StateSpec = {}> = {
   language: string;
   /** One of this plugin's texts in that language, for the model. For players, put the key in a block instead. */
   t(key: string, values?: Values): string;
+  /** A short id such as "quest-k3f9". Say which ones are taken where a clash would matter. */
+  id(word: string, taken?: (id: string) => boolean): string;
   /** This plugin's settings in this game. */
   settings: Record<string, Json>;
   /** A number from 0 up to 1. Store what it decided, so replaying needs no dice. */

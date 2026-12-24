@@ -25,7 +25,8 @@ import {
 } from "./contracts.ts";
 import { Draft, History } from "./draft.ts";
 import type { Plugin } from "./plugin.ts";
-import { translate, type Texts, type Values } from "./texts.ts";
+import { shortId } from "./id.ts";
+import { canonicalLanguage, translate, type Texts, type Values } from "./texts.ts";
 
 export type GameEvent =
   | { type: "preview"; text: string }
@@ -257,7 +258,8 @@ export function createKernel(options: {
           assertRunning();
           if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot add to the story while reading`);
           const shown = { plugin: plugin.id, block: parse(blockSchema, block, "block") as Block };
-          render(shown); // Finds a missing text now, not when somebody reads the save.
+          // Finds a missing text now, not when somebody reads the save.
+          for (const reader of [language(), "en"]) render(shown, reader);
           frame.draft.shows.push(shown);
         },
         preview: async (text: string) => {
@@ -269,6 +271,7 @@ export function createKernel(options: {
           (frame.draft.get(KERNEL, "settings") as Record<string, Record<string, Json>> | undefined)?.[plugin.id] ?? {},
         ),
         random,
+        id: (word: string, taken?: (id: string) => boolean) => shortId(word, taken, random),
       };
     }
 
@@ -443,8 +446,10 @@ export function createKernel(options: {
       id: gameId,
       call: (name, input, request) =>
         enqueue(async () => {
-          const done = request && history.steps.find((step) => step.call.request === request);
+          const done = request === undefined ? undefined : history.steps.find((step) => step.call.request === request);
           if (done) {
+            if (done.call.name !== name || JSON.stringify(done.call.input) !== JSON.stringify(input))
+              return { ok: false, error: toFailure(fail("conflict", `Request ${request} was another call`)) };
             await followUp();
             return { ok: true, value: done.result };
           }
@@ -470,7 +475,7 @@ export function createKernel(options: {
             const target = { plugin, contract: view, method: "show" };
             const items = (await run(target, null, rootFrame(false))) as { place: "panel" | "focus"; block: Block }[];
             const views = items.map((item) => ({ plugin: plugin.id, ...item }));
-            for (const item of views) render(item);
+            for (const item of views) for (const reader of [language(), "en"]) render(item, reader);
             all.push(...views);
           }
           return all;
@@ -508,14 +513,6 @@ export function createKernel(options: {
   }
 
   return { create: (game) => openGame(game.id, game), open: (id) => openGame(id) };
-}
-
-function canonicalLanguage(tag: string): string {
-  try {
-    return new Intl.Locale(tag).toString();
-  } catch {
-    throw fail("invalid_input", `"${tag}" is not a language tag`);
-  }
 }
 
 const copy = <T>(value: T): T => structuredClone(value);

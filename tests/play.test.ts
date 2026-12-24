@@ -21,8 +21,8 @@ async function setup(t: TestContext) {
       random: () => 0.5, // attack 5, enemy hits for 2, fleeing works
     });
   const create = async (language = "en"): Promise<Game> => {
-    const world = await loadWorld(join(import.meta.dirname, "../worlds/mist-harbour"), language);
-    const game = await createProgram().create({ id: "g", ...world });
+    const { start } = await loadWorld(join(import.meta.dirname, "../worlds/mist-harbour"), language);
+    const game = await createProgram().create({ id: "g", ...start });
     await game.resume();
     return game;
   };
@@ -33,6 +33,7 @@ async function play(game: Game, name: string, input: null | { text: string } | {
   const result = await game.call(name, input);
   assert.deepEqual(result.ok ? null : result.error, null);
 }
+const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 const texts = (game: Game, language = "en") =>
   game
     .steps()
@@ -98,7 +99,8 @@ test("two programs writing at the same moment cannot overwrite each other", asyn
   const programs = await Promise.all([open(), open()]);
   const results = await Promise.all(programs.map((game) => game.call("main@1/respond", { text: "hello" })));
   assert.deepEqual(results.map((r) => r.ok).sort(), [false, true]);
-  assert.equal((await readFile(file, "utf8")).trimEnd().split("\n").length, 3);
+  const winner = programs[results.findIndex((r) => r.ok)]!;
+  assert.deepEqual(plain((await open()).steps()), plain(winner.steps()));
 });
 
 test("a line cut off by a crash is dropped, and two programs cannot both write", async (t) => {
@@ -107,7 +109,7 @@ test("a line cut off by a crash is dropped, and two programs cannot both write",
   await appendFile(file, '{"v":1,"seq":2,"par');
   const game = await open();
   await play(game, "main@1/respond", { text: "hello" });
-  for (const line of (await readFile(file, "utf8")).trimEnd().split("\n")) JSON.parse(line);
+  assert.deepEqual(plain((await open()).steps()), plain(game.steps()));
 
   const result = await stale.call("main@1/respond", { text: "me too" });
   assert.equal(!result.ok && result.error.code, "conflict");
