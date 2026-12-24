@@ -141,7 +141,7 @@ export const debug = defineContract("debug@1", {
       input: z.object({
         time: z.string(),
         game: z.string(),
-        /** The step being built. A number that never gets stored belongs to a failed step or a read. */
+        /** The number the next stored step gets. Reads and failed steps store none, so numbers can repeat. */
         step: z.int(),
         id: z.int(),
         /** The call that made this one. */

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { pick, type Game, type ReadableBlock } from "#kernel";
+import { pick, type Game, type Json, type ReadableBlock } from "#kernel";
 import { createProgram, loadWorld } from "../cli/program.ts";
 
 /**
@@ -23,7 +23,6 @@ type Turn = {
   /** This line must start a fight. */
   fight?: boolean;
 };
-const base = new Intl.Locale(args.language).language;
 const playtest = JSON.parse(readFileSync(path, "utf8")) as { world: string; turns: Turn[] };
 mkdirSync(args.out, { recursive: true });
 const debug = join(args.out, "debug.jsonl");
@@ -32,7 +31,7 @@ rmSync(join(args.out, "game.jsonl"), { force: true });
 
 const game = await createProgram({ games: args.out, debug }).create({
   id: "game",
-  ...(await loadWorld(playtest.world, args.language)),
+  ...(await loadWorld(playtest.world, args.language)).start,
 });
 const story: string[] = [];
 let answer = "";
@@ -54,14 +53,23 @@ function readable(block: ReadableBlock): string {
 }
 
 /** A model that stumbles once is normal, so every call gets a second try; both count in the numbers. */
-async function call(name: string, input: null | { text: string }): Promise<void> {
+async function call(name: string, input: Json): Promise<void> {
   let result = await game.call(name, input);
   if (!result.ok && result.error.retryable) {
     failures.push(result.error.message);
     result = await game.call(name, input);
   }
   if (!result.ok) throw new Error(`${name}: ${result.error.message}`);
-  await game.resume();
+  await settle();
+}
+
+async function settle(): Promise<void> {
+  for (let tries = 0; tries < 3; tries++) {
+    const result = await game.resume();
+    if (!result || result.ok) return;
+    failures.push(result.error.message);
+  }
+  throw new Error("The game cannot go on");
 }
 
 /** Takes the first option until the story goes on. */
@@ -69,12 +77,12 @@ async function playOut(game: Game): Promise<void> {
   for (let i = 0; i < 40; i++) {
     const choices = (await game.views()).map(({ block }) => block).find((block) => block.type === "choices");
     if (!choices) return;
-    await call(choices.options[0]!.call, null);
+    await call(choices.options[0]!.call, choices.options[0]!.input);
   }
   throw new Error("The choices never end");
 }
 
-await game.resume();
+await settle();
 const forgotten: string[] = [];
 const missedFights: number[] = [];
 const fights = () => game.steps().filter((s) => s.changes.some((c) => c.key === "holder" && c.value === "official.combat")).length;
@@ -86,23 +94,24 @@ for (const [index, turn] of playtest.turns.entries()) {
   const before = fights();
   await call("main@1/respond", { text });
   if (turn.fight && fights() === before) missedFights.push(index + 1);
-  const expected = turn.expect?.[base];
-  if (expected && !answer.includes(expected)) forgotten.push(`turn ${index + 1}: no "${expected}"`);
+  const translated = text !== turn.say.en || new Intl.Locale(args.language).language === "en";
+  const expected = translated && turn.expect ? pick(turn.expect, args.language) : undefined;
+  if (expected && !answer.toLowerCase().includes(expected.toLowerCase())) forgotten.push(`turn ${index + 1}: no "${expected}"`);
 }
 await playOut(game);
 writeFileSync(join(args.out, "story.md"), story.join("\n\n"));
 
-type Text = { name: string; ms: number; input: { messages: unknown[] }; result: { ok: boolean; value?: { usage: Record<"input" | "cached" | "output", number> } } };
+type Text = { name: string; ms: number; input: { messages: unknown[]; tools: unknown[] }; result: { ok: boolean; value?: { usage: Record<"input" | "cached" | "output", number> } } };
 const requests = readFileSync(debug, "utf8")
   .trimEnd()
   .split("\n")
   .map((line) => JSON.parse(line) as Text)
-  .filter((record) => record.name === "model@1/text");
+  .filter((record) => record.name === "model@1/text" && record.result.ok);
 const sum = (key: "input" | "cached" | "output") => requests.reduce((n, r) => n + (r.result.value?.usage[key] ?? 0), 0);
 const times = requests.map((r) => r.ms).sort((a, b) => a - b);
 const extendsPrevious = (request: Text, i: number) => {
-  const before = requests[i - 1]?.input.messages ?? [];
-  return JSON.stringify(request.input.messages.slice(0, before.length)) === JSON.stringify(before);
+  const { messages: before, tools } = requests[i - 1]?.input ?? { messages: [], tools: request.input.tools };
+  return JSON.stringify(request.input.tools) === JSON.stringify(tools) && JSON.stringify(request.input.messages.slice(0, before.length)) === JSON.stringify(before);
 };
 const summary = {
   language: args.language,

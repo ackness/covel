@@ -1,152 +1,152 @@
-# Covel V3 设计
+# Covel V3 design
 
-接口细节在 [spec.md](spec.md)，以后再做的在 [later.md](later.md)。
+Interface details are in [spec.md](spec.md); things for later are in [later.md](later.md).
 
-## 1. 只有三个概念
+## 1. Only three concepts
 
-| 概念 | 一句话 |
+| Concept | In one sentence |
 | --- | --- |
-| **插件** | 所有东西都是插件：玩法、世界、模型、存储、聊天平台、内容包 |
-| **合约** | 所有沟通都是调用合约：插件之间、玩家、模型、客户端、内核自己 |
-| **步** | 所有改动都是一步：排队、执行、整体提交、可以回到 |
+| **Plugin** | Everything is a plugin: gameplay, models, storage, chat platforms |
+| **Contract** | All communication is a contract call: between plugins, players, models, clients and the kernel itself |
+| **Step** | Every change is a step: queued, run, committed as a whole, and possible to return to |
 
-内核只做这三件事：装插件、转接合约、执行步。它不认识故事、模型、平台和用户。估计 2500 行以内，**硬上限 3000**。
+The kernel only does these three things: load plugins, route contracts, run steps. It knows no story, model, platform or user. Expected below 2500 lines, **hard limit 3000**.
 
-**内核只放模型再强也不会过时的东西。** 凡是因为“模型现在还做不好”才加的（事后记账、压缩、剧情复查、判断用的小模型），都放在插件里，将来可以整个删掉。
+**The kernel only holds what better models will not make obsolete.** Anything that exists because a model cannot do it well yet (bookkeeping afterwards, compaction, plot review, small models for judging) is a plugin and can be deleted whole one day.
 
-**新东西必须能用这三个概念说清楚。** 说不清楚时，不加第四个概念，也不加例外；先怀疑这三个概念定错了，由负责人决定是否重做。
+**Anything new must be explained with these three concepts.** If that fails, add neither a fourth concept nor an exception. Suspect the three concepts first, and let the owner decide whether to redo them.
 
-## 2. 已有的需求怎样落进来
+## 2. How known needs fit in
 
-| 需求 | 表达方式 |
+| Need | How it is expressed |
 | --- | --- |
-| 叙事、战斗、普通游戏轮流回应玩家 | 都实现合约 `main@1`；**接力棒就是“现在选谁来提供它”** |
-| 玩家按钮、聊天命令、模型工具 | 同一个合约方法，标明允许谁调用 |
-| 发言、撤回、停止、改设置、开关插件 | 调用内核自己的合约 `kernel@1` 或 `main@1` |
-| 网页、桌面、Telegram、webhook | 都只会两件事：调用合约、接收公开事件 |
-| 给叙事提供资料、工具、过滤 | 叙事插件收集的合约（列表） |
-| 压缩、记忆、生图、多种模型、存储、登录 | 各自的合约，加上实现它的插件 |
-| 面板、状态条、舞台 | 合约 `view@1`，内核在每步后读取 |
-| 世界 | 一份“开局”：选哪些插件、什么设置、每种语言的资料。整份写进第一步，以后改世界不影响旧档 |
-| 内容包、语言包 | 只有数据，没有代码 |
-| 撤回、重新生成、分支 | 新的一步接在旧的某一步后面 |
-| 模型对话记录 | 一种只能追加的状态。日志永远完整，发给模型的内容由它算出来，压缩只改变后者 |
-| 调试 | 一个提供 `debug@1` 的程序级插件，收到每次调用的输入、结果和耗时 |
-| 多用户、多 profile | 启动多个内核，内核本身不变 |
-| 沙箱 | 插件的一种运行方式；边界上仍然是合约调用 |
+| Narration, combat and ordinary games take turns answering | All provide `main@1`; **the baton is the choice of who provides it now** |
+| Player buttons, chat commands, model tools | The same contract method, marked with who may call it |
+| Speaking, undo, stop, settings, switching plugins | Calls to the kernel's own `kernel@1`, or to `main@1` |
+| Web page, desktop, Telegram, webhook | They only do two things: call contracts and receive public events |
+| Facts, tools and filters for the narrator | Contracts the narrator collects (a list) |
+| Compaction, memory, images, several models, storage, login | A contract each, plus a plugin that provides it |
+| Panels, status bar, stage | Contract `view@1`, read by the client after every step |
+| Worlds | A prepared start: which plugins, which settings, the lore in each language. All of it is saved in the first step, so later changes to a world do not touch old games |
+| Content packs, language packs | Only data, no code |
+| Undo, retry, branches | A new step that continues from an older one |
+| The conversation with the model | Append-only state. The log is always complete; what the model gets is computed from it, and compaction only changes the latter |
+| Debugging | A host plugin that provides `debug@1` and gets the input, result and time of every call |
+| Several users or profiles | Several kernels; the kernel does not change |
+| Sandbox | A way to run a plugin; the border is still contract calls |
 
-**语言**从底层支持，不是双语。框架里没有语言名单，加一种语言只加数据文件。按“谁在读”决定用什么语言：
+**Languages** are supported from the ground up, any number of them. The framework has no list of languages; adding one only adds data files. Who reads decides the language:
 
-| 谁在读 | 语言 | 做法 |
+| Reader | Language | How |
 | --- | --- | --- |
-| 程序、插件之间 | 没有语言 | 只传代码和数据（`outcome: "won"`），不传句子 |
-| 模型 | 这一局的语言，开局固定 | 提示词、工具说明用 `ctx.t(键)` 取；缺译文就用英文说明，并告诉模型用哪种语言写 |
-| 玩家 | 看的人自己的语言 | 插件交出“键 + 数值”，存档也这样存，显示时才变成文字。同一局的两个人可以看不同语言 |
+| The program and other plugins | none | Pass codes and data (`outcome: "won"`), never sentences |
+| The model | that of the game, fixed at the start | Prompts and tool descriptions come from `ctx.t(key)`. English is the default and always complete; a translation is used when there is one. The prompt also names the language to write in, so a game works in a language nobody has translated yet |
+| Players | their own | A plugin hands over a key and values, saves keep them that way, and they become words when shown. Two people in one game can read different languages |
 
-模型写的故事、人物名字和世界资料是内容，就是这一局的语言。报错只给代码，由客户端翻译。
+This holds for everything a plugin, a game or a world brings along: prompts, tool descriptions, buttons, titles, lore. The story and names are content, in the language of the game. Errors carry a code; the client translates it.
 
-检验过的将来需求：
-- **多人同局**：调用里已有“谁发起”，加一个管座位的插件。
-- **NPC 主动发消息**：一个定时插件去调用合约。
-- **导入别家角色卡**：工具生成一个内容包。
+Future needs that were checked against this:
+- **Several players in one game**: calls already say who made them; add a plugin that manages seats.
+- **Characters who speak up by themselves**: a timer plugin calls a contract.
+- **Importing character cards from elsewhere**: a tool turns them into a content pack.
 
-## 3. 一步怎样执行
+## 3. How a step runs
 
 ```text
-有人调用一个会改动的方法
-  → 排队，打开草稿
-  → 执行方法；它可以继续调用别的合约，都写在同一份草稿里
-  → 关心所发事件的插件依次执行，每个都看到最新状态
-  → 一次提交；失败的部分整个作废
-如果接力棒换了人 → 内核自动为新的持棒者走下一步
+somebody calls a method that changes something
+  → queue, open a draft
+  → run the method; it may call other contracts, all writing to the same draft
+  → plugins that care about its events run one by one, each seeing the newest state
+  → commit once; whatever failed leaves nothing
+if the baton changed hands → the kernel takes the next step for the new holder
 ```
 
-- 只读的方法不能改动，也不产生新的一步。停止只是一个信号，立刻生效。
-- 提交前流出的文字只是预览。
-- **并行**：不同的局各有队列，同时运行；同一局的步排队。一步之内插件可以同时发起多个调用，改了同一个状态就报冲突，不会悄悄丢数据。监听者一个接一个执行。
-- **慢任务**（生图、视频）不占着一步等：一步只登记“已提交”，实际工作由程序级插件在队列外做，做完再发起一次调用，把结果写成新的一步。
-- 请求编号和结果写在同一次提交里：重复请求不会重复执行，断电后也能判断做没做过。
-- 每局固定插件版本和提供者；它们也是状态，所以可以在步与步之间更改，也能撤回。
+- Read methods can change nothing and make no step. Stopping is only a signal and works at once.
+- Text that streams out before the commit is only a preview.
+- **In parallel**: every game has its own queue, so games run at the same time; steps of one game wait for each other. Inside a step a plugin may make several calls at once; if two change the same state, that is a conflict error, never a silent loss. Event listeners run one after another.
+- **Slow work** (images, video) does not hold a step open: one step only records "submitted", a host plugin does the work outside the queue, and calls again when done, which stores the result as a new step.
+- The request id and the result are in the same commit: a repeated request does not run twice, and after a crash it is known whether it was done.
+- The versions and choice of plugins are fixed per game. They are state too, so they can change between steps and be undone.
 
-## 4. 缓存（成本第一目标）
+## 4. Cache (the first cost goal)
 
-模型按“开头相同”复用缓存，因此：
-- 工具、系统提示、世界资料和思考强度在开局固定；会变的资料只放最新一段。
-- 对话原样保存、只追加；压缩由插件做，一次压缩一大段。
-- 每步默认一次主要文本调用。故事写完后由 world 插件统一分析一次，其他插件向它登记问题。
-- 自动测试：每次请求必须以上一次请求的内容开头。
+Providers reuse a request's beginning if it is the same, therefore:
+- Tools, system prompt, world lore and reasoning effort are fixed when a game starts; changing facts go only into the newest part.
+- The conversation is kept as it is and only appended to; a plugin compacts it, a large part at a time.
+- One main text call per step by default. After the story is written, the world plugin analyses it once and other plugins register their questions with it, first of all whether a fight broke out: models do not start one reliably by themselves.
+- An automatic test: every request must begin with the content of the previous one.
 
-## 5. 模型：不同能力，一个入口
+## 5. Models: different abilities, one entrance
 
-玩法插件只认识一个合约 `model@1`，说明要什么能力和用途，不写具体模型：
+Gameplay plugins know a single contract, `model@1`. They say which ability they need and what for, never which model:
 
-| 能力 | 输入 → 输出 | 没有对应模型时 |
+| Ability | Input → output | Without such a model |
 | --- | --- | --- |
-| `text` 文本 | 对话、工具 → 文字流、工具调用 | 需要它的插件不启用 |
-| `decide` 决策 | 问题、选项 → 选项和把握 | 改用文本模型回答 |
-| `image` 生图 | 描述、参考图 → 图片素材 | 不显示图片 |
-| `speech` 语音合成 | 文字、声音 → 音频素材 | 不播放 |
-| `listen` 语音识别 | 音频 → 文字 | 不显示录音按钮 |
-| `embed` 向量 | 文字 → 向量 | 记忆改用关键词搜索 |
+| `text` | conversation, tools → text stream, tool calls | plugins that need it stay off |
+| `decide` | question, options → option and confidence | ask the text model instead |
+| `image` | description, reference images → image asset | show no images |
+| `speech` | text, voice → audio asset | play nothing |
+| `listen` | audio → text | hide the record button |
+| `embed` | text → vector | memory searches by keyword |
 
 ```text
-玩法插件 → model@1（官方 models 插件：查表、限额、记账）→ 各家接入插件（默认 Vercel AI）
+gameplay plugin → model@1 (official models plugin: lookup, limits, accounting) → provider plugins (Vercel AI by default)
 ```
 
-- 玩家只维护一张表：用途 → 模型，例如“叙事 → A，判断 → B，立绘 → C”。没填就用该能力的默认模型。
-- 每次调用的返回外形相同：结果、用量、费用、实际模型。图片和音频只返回素材编号。
-- 新增一家服务，只加接入插件；新增一种能力，给合约加一个可选方法。
-- 简单判断优先用决策模型：V2 小测试中它和文本模型都判对 112/112，约 0.8 秒对 15 秒。
+- The player maintains one table: purpose → model, for example "narration → A, judging → B, portraits → C". What is left empty uses the default for that ability.
+- Every call returns the same shape: result, usage, cost, actual model. Images and audio return only an asset id.
+- A new provider only adds a provider plugin; a new ability adds an optional method to the contract.
+- Prefer a decision model for simple judgements: in a small V2 test it and a text model both got 112 of 112 right, in about 0.8 s against 15 s.
 
-## 6. 安全
+## 6. Safety
 
-| 等级 | 例子 | 安装 |
+| Level | Examples | Installing |
 | --- | --- | --- |
-| 内容包 | 资料、图片、翻译 | 没有代码，直接装 |
-| 沙箱插件（第三方默认） | 战斗、任务 | 显示要用什么，确认一次 |
-| 完整权限 | 存储、模型、聊天平台 | 醒目警告，单独信任 |
+| Content pack | lore, images, translations | no code, installs directly |
+| Sandboxed plugin (default for third parties) | combat, quests | shows what it wants to use, one confirmation |
+| Full rights | storage, models, chat platforms | a clear warning, trusted separately |
 
-- 沙箱用 QuickJS（WASM）：没有文件、网络和 key，只能调用声明过的合约。它没有经过安全审计；公开服务器应把整个 Covel 放进容器。
-- 底线只有四条：存档不坏、秘密不泄露、key 不泄露、运行代码前要同意。
+- The sandbox is QuickJS (WASM): no files, network or keys, only declared contracts. It has had no security audit; a public server should put all of Covel into a container.
+- Only four things must always hold: saves are not damaged, secrets do not leak, keys do not leak, code runs only after consent.
 
-## 7. 怎样改
+## 7. How to change things
 
-原则在 [AGENTS.md](../AGENTS.md)，这里只写做法。
+The principles are in [AGENTS.md](../AGENTS.md); this is only the practice.
 
-- **新功能**依次试：现有插件 → 新插件 → 给合约加可选内容。
-- **长尾情况**：明确报错，或交给插件。
-- **每个官方插件写明它的假设**，例如“模型写故事时会漏记物品”。换新模型或每步结束时，逐个关掉再试玩；没变差就删除。
-- **同一组固定试玩**衡量四件事：好不好玩、记得准不准、多快、多少钱。
-- **改核心**：拿出现有规则做不到的真实例子，由负责人决定，然后内核、插件、测试一次改完。
-- 每样东西只有一个记账人。首次公开发布前不兼容旧格式。
+- **New features**, in this order: an existing plugin → a new plugin → an optional addition to a contract.
+- **Rare cases**: a clear error, or leave it to a plugin.
+- **Every official plugin states its assumption**, such as "the model forgets items while telling the story". With a new model or at the end of a step, switch them off one by one and play again; delete what makes no difference.
+- **One set of fixed playtests** measures four things: is it fun, is the memory right, how fast, how expensive.
+- **Changing the core**: bring a real example that the rules cannot handle and let the owner decide, then change kernel, plugins and tests in one go.
+- Each thing has one bookkeeper. Old formats are not supported before the first public release.
 
-**首次公开发布以后**才适用（之前所有合约都是 `@1`，直接改）：
-- 一个版本 = `main` 上的一个 tag。整个仓库用一个版本号，拆仓库后再分开。
-- 改动记录就是 Git 提交；发布说明由两个 tag 之间的提交生成，不手写另一份。
-- 已发布的合约冻结，只能加可选内容；检查会拿它和上一个 tag 对比。破坏性改动用新名字（如 `inventory@2`），所有官方插件一次换完并删掉旧的；第三方插件留在旧版本，直到作者更新。
-- 旧版本要修时，先在 `main` 修好，再把那次提交挑到 `release/x.y` 分支。没有真实用户需要时，不建这个分支。
-- 存档记着自己的格式版本和插件版本；跨大版本用一次性转换工具，运行代码里不兼容旧格式。
+**Only after the first public release** (until then every contract is `@1` and is changed in place):
+- A version is a tag on `main`. The whole repository has one version number until it is split.
+- The history is the Git commits; release notes are generated from the commits between two tags, not written twice.
+- Released contracts are frozen and may only gain optional parts; a check compares them with the last tag. A breaking change gets a new name (`inventory@2`), all official plugins move at once and the old one is deleted; third-party plugins stay on the old release until their authors update.
+- To fix an old release, fix `main` first and pick that commit into a `release/x.y` branch. Do not create the branch before real users need it.
+- A save records its format version and its plugin versions. Crossing a major version uses a one-time converter; running code does not support old formats.
 
-## 8. 已经付过代价的经验
+## 8. Lessons already paid for
 
-- V1：什么都做成声明和自动匹配，调度长成依赖图；18 种 hook 自带插件只用了 6 种。
-- V1、V2：测试比源码还多，仍挡不住臃肿。
-- V2：先让模型自由写故事，事后再记账，比边写边结算更快、更好玩。
-- V2：存档只记插件编号，结果改插件就改了旧档，撤回也不恢复插件选择。
-- V2：关闭模型思考的开关不可靠；首字时间主要取决于思考量。
-- V2：同一件事由两个插件记账，就会扣两次或发两次奖。
-- 模型表现不对时，先看它实际收到了什么，再怪模型。
+- V1: everything became a declaration with automatic matching, and scheduling grew into a dependency graph. Of 18 kinds of hooks the bundled plugins used 6.
+- V1, V2: more test code than source code, and it still did not stop the bloat.
+- V2: letting the model tell the story freely and doing the books afterwards is faster and more fun than settling everything while writing.
+- V2: saves only stored plugin ids, so changing a plugin changed old games, and undo did not restore the choice of plugins.
+- V2: switches that turn off a model's reasoning are unreliable; the time to the first word depends mostly on how much it reasons.
+- V2: when two plugins keep the same books, things get charged or rewarded twice.
+- When a model behaves badly, look at what it really received before blaming it.
 
-细节和证据留在旧仓库，需要时去查，不搬进来。
+Details and evidence stay in the old repository; look them up there, do not move them here.
 
-## 9. 分步做，每步都能运行
+## 9. Step by step, always runnable
 
-| 步骤 | 内容 | 验收 |
+| Step | Content | Accepted when |
 | --- | --- | --- |
-| 1 最薄的一条完整路径 | 最小内核、JSONL、一个简单叙事、一个不用模型的战斗，命令行里玩 | 叙事 → 战斗 → 叙事能走通，能存档和撤回。只写这条路用得到的代码，内核目标 1000 行以内 |
-| 2 站稳 | 重复请求、断电恢复、调试、固定试玩、世界包、多语言 | 随时强杀进程不丢已确认的步；连续多步的请求开头不变；同一局能用不同语言看 |
-| 3 换外面 | 网页、Telegram、角色、记忆、剧情 | 同一局两端交替操作；迁移《雾静之时》 |
+| 1 The thinnest complete path (done) | Minimal kernel, JSONL, a simple narrator, combat without a model, played in the command line | story → fight → story works, with saving and undo |
+| 2 Standing firm (done) | Repeated requests, crash recovery, debugging, fixed playtests, world folders, any language | killing the process at any moment loses no confirmed step; every request in a long game begins with the previous one; one game can be read in different languages |
+| 3 The outside | Web page, Telegram, characters, memory, plot | one game is played from two clients in turn; the world Mistport has moved over |
 
-沙箱等第一次真要装第三方插件时再做；压缩等试玩证明对话太长时再做。
+The sandbox comes when a third-party plugin is really to be installed, compaction when playtests show that conversations get too long.
 
-每步结束先删减一轮。**验证设计的办法**：第 1 步故意放两个差别最大的插件，看三个概念够不够。第 3 步加入的东西都不应该需要修改内核；需要改一次，就说明这里的设计有一处错了。
+Every step ends with a round of deleting. **How the design is tested**: step 1 used the two most different plugins on purpose, to see whether three concepts are enough. Nothing added in step 3 should need a kernel change; each one that does shows a mistake in this design.

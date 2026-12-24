@@ -1,14 +1,16 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
+import { shortId, toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
 import { createProgram, hasModel, loadWorld } from "./program.ts";
 import { readTexts } from "./texts.ts";
 
 const { values: args } = parseArgs({
   options: {
     game: { type: "string", default: "default" },
+    /** Starts another game, with a name of its own. */
+    new: { type: "boolean", default: false },
     dir: { type: "string", default: join(homedir(), ".covel-v3", "games") },
     world: { type: "string", default: join(import.meta.dirname, "../worlds/mist-harbour") },
     /** What you read; a new game is also told in it. */
@@ -57,12 +59,17 @@ function undo(game: Game): Promise<Result> | undefined {
 
 async function start(): Promise<Game> {
   const program = createProgram({ games: args.dir, debug: args.debug });
-  try {
-    return await program.open(args.game);
-  } catch (error) {
-    if (toFailure(error).code !== "not_found") throw error;
+  if (!args.new) {
+    try {
+      return await program.open(args.game);
+    } catch (error) {
+      if (toFailure(error).code !== "not_found") throw error;
+    }
   }
-  return program.create({ id: args.game, ...(await loadWorld(args.world, args.language)) });
+  const { title, start } = await loadWorld(args.world, args.language);
+  const id = args.new ? shortId(basename(args.world)) : args.game;
+  out(`${title} (--game ${id})\n`);
+  return program.create({ id, ...start });
 }
 
 const game = await start();

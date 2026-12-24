@@ -1,28 +1,28 @@
 # Covel V3
 
-一个极小的内核，加上可以随时替换的插件。现在能在命令行里玩：故事由模型讲，打斗由规则算。
+A very small kernel plus plugins that can be replaced at any time. For now it is played in the command line: a model tells the story, rules decide the fights.
 
-需要 Node 26 和 pnpm。
+You need Node 26 and pnpm.
 
 ```sh
 pnpm install
-export COVEL_MODEL_URL=...   # OpenAI 兼容接口的地址，以 /v1 结尾
+export COVEL_MODEL_URL=...   # an OpenAI-compatible address ending in /v1
 export COVEL_MODEL_KEY=...
 export COVEL_MODEL=...
 node cli/play.ts
 ```
 
-直接打字和故事互动，出现编号时输入数字。`/undo` 撤回，`/retry` 重试，`/quit` 退出。
-存档在 `~/.covel-v3/games`；下次用同一个 `--game` 名字接着玩。不设模型时用固定回答试运行。
+Type what you say or do. When numbered options appear, enter a number. `/undo` goes back, `/retry` tries again, `/quit` leaves.
+Saves are in `~/.covel-v3/games`; use the same `--game` name to go on later, or `--new` to start another one. Without a model you get fixed answers to try the program.
 
-## 语言
+## Languages
 
-默认跟随系统语言，也可以指定：`--language ja`。故事用开局时的语言写；按钮、战斗文字和提示用你现在选的语言显示，随时可以换。
+The program follows your system language; choose another with `--language ja`. A story is written in the language it was started in. Buttons, fight messages and hints use the language you choose now, and you can change that at any time.
 
-给插件加一种语言不用写代码：在它的 `texts/` 里照着 `en/` 建一个文件夹，名字是语言标签（如 `fr`、`pt-BR`），翻译里面的文字。没翻的部分显示英文。
+Adding a language to a plugin needs no code. Next to `en/` in its `texts/` folder, make a folder named after the language tag, such as `fr` or `pt-BR`, and translate the texts in it. Whatever is missing is shown in English.
 
-## 自己的世界
+## Your own world
 
-复制 `worlds/mist-harbour/`，改里面的设定，然后 `node cli/play.ts --world <文件夹> --game <新名字>`。
+Copy `worlds/mist-harbour/`, change it, then run `node cli/play.ts --world <folder> --game <new name>`.
 
-开发设计见 [dev/design.md](dev/design.md)。
+The development design is in [dev/design.md](dev/design.md).

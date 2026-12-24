@@ -8,7 +8,9 @@ import type { Texts } from "#kernel";
  */
 export function readTexts(folder: string): Texts {
   const texts: Texts = {};
-  for (const language of readdirSync(folder)) {
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const language = entry.name;
     const found: Record<string, string> = {};
     for (const file of readdirSync(join(folder, language))) {
       const content = readFileSync(join(folder, language, file), "utf8");

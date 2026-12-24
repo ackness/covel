@@ -23,7 +23,7 @@ const player = `
 test("killing the program at any moment loses nothing that was confirmed", async (t) => {
   const games = await mkdtemp(join(tmpdir(), "covel-"));
   t.after(() => rm(games, { recursive: true }));
-  await createProgram({ games }).create({ id: "g", ...(await loadWorld(world, "en")) });
+  await createProgram({ games }).create({ id: "g", ...(await loadWorld(world, "en")).start });
 
   const confirmed: string[] = [];
   for (let round = 0; round < 6; round++) {

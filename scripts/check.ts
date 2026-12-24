@@ -1,6 +1,7 @@
 import { globSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { IntlMessageFormat } from "intl-messageformat";
+import { canonicalLanguage } from "#kernel";
 import { readTexts } from "../cli/texts.ts";
 
 /** Keeps the size limits and the borders between plugins that the design promises. */
@@ -36,22 +37,38 @@ for (const entry of globSync("plugins/*/index.ts")) {
 for (const path of [...kernel, ...globSync("{plugins,contracts,cli}/**/*.ts")])
   if (/[^\x00-\x7F]/.test(read(path))) problems.push(`${path} has text that belongs in a texts folder`);
 
+const LITERAL = 0; // The parser package that names it is not a dependency of ours.
+type Element = { type: number; value?: string; options?: Record<string, { value: Element[] }> };
+/** The names a message needs, also inside its plural forms. */
+function variables(text: string, language: string): string {
+  const names = new Set<string>();
+  const visit = (elements: Element[]) => {
+    for (const { type, value, options } of elements) {
+      if (type !== LITERAL && value) names.add(value);
+      for (const option of Object.values(options ?? {})) visit(option.value);
+    }
+  };
+  visit(new IntlMessageFormat(text, language, undefined, { ignoreTag: true }).getAst() as Element[]);
+  return [...names].sort().join();
+}
+
 for (const folder of globSync("{plugins/*,cli}/texts")) {
   const { en = {}, ...others } = readTexts(folder);
-  const variables = (text: string) => [...new Set([...text.matchAll(/\{(\w+)/g)].map((match) => match[1]))].sort().join();
   for (const [language, texts] of Object.entries({ en, ...others })) {
+    if (canonicalLanguage(language) !== language) problems.push(`${folder}/${language} should be ${canonicalLanguage(language)}`);
     const missing = Object.keys(en).filter((key) => !(key in texts));
     if (missing.length > 0) console.log(`${folder}/${language} falls back for: ${missing.join(", ")}`);
     for (const [key, text] of Object.entries(texts)) {
+      let needs = "";
       try {
-        new IntlMessageFormat(text, language, undefined, { ignoreTag: true });
+        needs = variables(text, language);
       } catch (error) {
         problems.push(`${folder}/${language}: "${key}" is not a valid message: ${error}`);
       }
       // Keys like "combat@1/start" translate a contract, whose English is in the contract itself.
       if (key.includes("@")) continue;
       if (!(key in en)) problems.push(`${folder}/${language}: "${key}" does not exist in English`);
-      else if (variables(text) !== variables(en[key]!)) problems.push(`${folder}/${language}: "${key}" uses other values than English`);
+      else if (needs !== variables(en[key]!, "en")) problems.push(`${folder}/${language}: "${key}" uses other values than English`);
     }
   }
 }
