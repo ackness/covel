@@ -5,7 +5,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, shortId, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
-import { describeWorld, loadWorld, undoTarget } from "../cli/program.ts";
+import { currentViews, describeWorld, loadWorld, undoTarget } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import type { ScreenEvent, ShownStep, Start } from "./messages.ts";
 
@@ -145,7 +145,7 @@ function follow(game: Game, language: string, response: ServerResponse): void {
   const sendViews = async () => {
     if (asked) return;
     asked = true;
-    const views = await game.views().finally(() => (asked = false));
+    const views = await currentViews(game).finally(() => (asked = false));
     const at = (place: string) => views.filter((view) => view.place === place).map((view) => game.render(view, language));
     send({ type: "views", panel: at("panel"), focus: at("focus"), undo: undoTarget(game) });
   };

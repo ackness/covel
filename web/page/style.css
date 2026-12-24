@@ -308,6 +308,43 @@ textarea:focus-visible {
   white-space: normal;
   border-color: rgb(167 139 250 / 0.45);
 }
+.ideas .choices {
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+}
+.ideas .choices button {
+  padding: 0.5rem 0.75rem;
+  border-color: var(--line);
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-align: start;
+}
+
+.more {
+  color: var(--ember);
+  text-align: start;
+  white-space: normal;
+}
+dialog {
+  width: min(32rem, calc(100vw - 2rem));
+  max-height: 80dvh;
+  margin: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--ground);
+  color: var(--text);
+}
+dialog::backdrop {
+  background: rgb(4 3 14 / 0.7);
+}
+dialog .card {
+  margin-bottom: 1rem;
+  padding: 0;
+  border: 0;
+}
+dialog .row {
+  padding-top: 0.6rem;
+}
 
 aside {
   min-height: 0;
@@ -394,6 +431,10 @@ progress::-moz-progress-bar {
     max-width: none;
     max-height: 9.5rem;
     overflow: auto hidden;
+  }
+  .ideas .choices {
+    grid: auto / auto-flow minmax(12rem, 1fr);
+    overflow-x: auto;
   }
   aside .card {
     width: min(17rem, 80vw);

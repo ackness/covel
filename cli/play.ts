@@ -2,7 +2,7 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { shortId, toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
-import { createProgram, loadWorld, programOptions, undoTarget, worldsFolder } from "./program.ts";
+import { createProgram, currentViews, loadWorld, programOptions, undoTarget, worldsFolder } from "./program.ts";
 import { readTexts } from "./texts.ts";
 
 const { values: args } = parseArgs({
@@ -29,14 +29,19 @@ function print(game: Game, shown: Shown): void {
   else if (block.type === "card")
     out(`\n[${block.title}] ${[...(block.text ? [block.text] : []), ...block.rows.map(({ name, value }) => `${name} ${value}`)].join(" | ")}\n`);
   else {
-    options = block.options;
-    out(`${options.map((option, index) => `${index + 1}. ${option.label}`).join("  ")}\n`);
+    const taken = options.length; // Several lists can be open at once.
+    options.push(...block.options);
+    out(`${block.options.map((option, index) => `${taken + index + 1}. ${option.label}`).join("\n")}\n`);
   }
 }
 
+let panel = "";
 async function printViews(game: Game): Promise<void> {
   options = [];
-  for (const shown of await game.views()) print(game, shown);
+  const views = await currentViews(game);
+  const before = panel;
+  panel = JSON.stringify(views.filter((view) => view.place === "panel"));
+  for (const shown of views) if (shown.place === "focus" || panel !== before) print(game, shown);
   out("\n> ");
 }
 

@@ -16,6 +16,7 @@
     "official.sheet",
     "official.plot",
     "official.journal",
+    "official.guide",
     "official.combat"
   ],
   "settings": {

@@ -4,8 +4,9 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
-import { createKernel, pick, type Game, type Json, type NewGame } from "#kernel";
+import { createKernel, pick, type Block, type Game, type Json, type NewGame } from "#kernel";
 import { combatPlugin } from "../plugins/combat/index.ts";
+import { guide } from "../plugins/guide/index.ts";
 import { journalPlugin } from "../plugins/journal/index.ts";
 import { lore } from "../plugins/lore/index.ts";
 import { plotPlugin } from "../plugins/plot/index.ts";
@@ -20,7 +21,7 @@ import { readTexts } from "./texts.ts";
 
 const plugins = join(import.meta.dirname, "../plugins");
 /** The plugins a world can choose from; each lives in the folder that its id names. */
-export const gamePlugins = [narrator, bookkeeper, lore, sheetPlugin, plotPlugin, journalPlugin, combatPlugin];
+export const gamePlugins = [narrator, bookkeeper, lore, sheetPlugin, plotPlugin, journalPlugin, guide, combatPlugin];
 export const officialTexts = Object.fromEntries(
   gamePlugins.map(({ id }) => [id, join(plugins, id.slice("official.".length), "texts")] as const)
     .filter(([, folder]) => existsSync(folder))
@@ -84,6 +85,17 @@ export async function describeWorld(folder: string, language: string) {
 export function undoTarget(game: Game): number | null {
   const last = game.steps().findLast((step) => step.call.from.type === "player" && step.call.name !== "kernel@1/goto");
   return last?.parent ?? null;
+}
+
+/** Options that only propose what to say. Whoever would rather say something else can. */
+export const isSuggestion = (block: Block): boolean =>
+  block.type === "choices" && block.options.every((option) => option.call === "main@1/respond");
+
+/** What the player sees now. While something like a fight wants a decision, there is nothing to suggest. */
+export async function currentViews(game: Game) {
+  const views = await game.views();
+  const hasToChoose = views.some(({ place, block }) => place === "focus" && !isSuggestion(block));
+  return hasToChoose ? views.filter(({ block }) => !isSuggestion(block)) : views;
 }
 
 /** Reads a world folder. The result is saved with the game, so later changes to the folder do not touch it. */

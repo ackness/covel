@@ -1,8 +1,12 @@
 {
   "reached": "Goal reached: {goal}",
+  "lost": "Goal missed: {goal}",
+  "begun": "New quest: {quest}",
+  "quest": "{quest} ({done}/{all})",
   "done": "done",
   "missed": "missed",
   "open": "open",
+  "quests": "Quests the player has or had:",
   "list": "Points of the plot that can happen now:",
   "bring": "Bring this into the next passage, without naming it as an instruction:"
 }

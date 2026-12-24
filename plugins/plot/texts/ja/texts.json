@@ -1,5 +1,8 @@
 {
   "reached": "目標達成：{goal}",
+  "lost": "目標を逃した：{goal}",
+  "begun": "新しいクエスト：{quest}",
+  "quest": "{quest}（{done}/{all}）",
   "done": "完了",
   "missed": "逃した",
   "open": "進行中"
