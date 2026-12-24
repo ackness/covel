@@ -16,9 +16,9 @@ export const facts = defineContract("facts@1", {
       effect: "write",
     },
     check: {
-      description: "What the bookkeeper has to look out for in the passage just told.",
+      description: "What the bookkeeper has to look out for. Give fixed rules separately from current facts so they can be cached.",
       input: z.null(),
-      output: z.string(),
+      output: z.union([z.string(), z.object({ rules: z.string(), current: z.string() })]),
       effect: "read",
     },
   },

@@ -15,16 +15,18 @@ const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 type Call = { name: string; input: Json };
 
 /** A game whose narrator says what the test tells it to, and whose bookkeeper finds what the test wants. */
-async function setup(settings: Record<string, Record<string, Json>>, opening = "It begins.", random = () => 0.5) {
+async function setup(settings: Record<string, Record<string, Json>>, opening = "It begins.", random = () => 0.5, correct = (_last: string): Call[] => []) {
   const asked: { purpose: string; last: string }[] = [];
   let next: { story: string; calls: Call[] } = { story: opening, calls: [] };
   const scripted = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
     async text({ purpose, messages }) {
-      asked.push({ purpose, last: messages.at(-1)!.text });
+      const last = messages.at(-1)!.text;
+      asked.push({ purpose, last });
       if (purpose === "suggest") return { model: "test", text: "1. I run\n- I hide\n\n3 coins for you!\nI stay", toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
       const judge = purpose === "judge";
       // Each event is found once, or a fight that was won would start again right away.
-      return { model: "test", text: judge ? "none" : next.story, toolCalls: judge ? next.calls.splice(0) : [], usage: { input: 0, cached: 0, output: 0 } };
+      const toolCalls = judge ? (last.includes("\n\n[refused]\n") ? correct(last) : next.calls.splice(0)) : [];
+      return { model: "test", text: judge ? "none" : next.story, toolCalls, usage: { input: 0, cached: 0, output: 0 } };
     },
   });
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), scripted, ...gamePlugins], texts: officialTexts, random });
@@ -111,13 +113,28 @@ test("the bookkeeper also reads the passage before, where a price may have been 
   assert.match(judge, /\[before\]\nThe way costs one coin\.\n\n\[passage\]\n\[player\] I pay\n\n\[narrator\] He nods\.$/);
 });
 
+test("the bookkeeper corrects refused calls once and keeps accepted changes", async () => {
+  const gain = (name: string, about = "") => ({ name: "items@1/gain", input: { name, about } });
+  let corrections = 0;
+  const { turn, messages } = await setup({}, undefined, undefined, (last) => {
+    corrections++;
+    assert.match(last, /item-\w+: Coin[^]*\[refused\]\n[^]*expected string to have <=120 characters/);
+    assert.match(last, /The player has no item-missing/);
+    return [gain("Scrap", "A warning"), gain("Other", "x".repeat(121))];
+  });
+  await turn("I pick them up", "You pocket a coin and a scrap.", gain("Coin"), gain("Scrap", "x".repeat(121)),
+    { name: "items@1/lose", input: { id: "item-missing" } });
+  assert.equal(corrections, 1);
+  assert.deepEqual(messages(), ["Received: Coin", "Received: Scrap"]);
+});
+
 test("a world's numbers and stages keep to their limits, and both models know them", async () => {
   const { turn, panel, messages } = await setup({ "official.sheet": { values } });
   await turn("I rest", "You fall.", { name: "sheet@1/change", input: { id: "hp", by: -50 } }, { name: "sheet@1/change", input: { id: "trust", by: 2 } }, { name: "sheet@1/move", input: { id: "tide", to: "flood" } });
   assert.deepEqual(messages(), ["Health -20", "Tide: flood"], "hidden values change quietly");
   const { narrator, judge } = await turn("I look", "Nothing.", { name: "sheet@1/move", input: { id: "tide", to: "low" } });
   assert.match(narrator, /\[facts\]\nHealth: 0\/20\nTrust of Ann: 7\/10\nTide: flood$/);
-  assert.match(judge, /- tide: Tide, now flood \(low > rising > flood\)\. Time\./);
+  assert.match(judge, /- tide: Tide \(low > rising > flood\)\. Time\.\n\nCurrent values by id:[^]*- tide: flood/);
   assert.deepEqual(messages(), [], "a tide that only goes forward does not go back");
   assert.equal((await turn("I wait", "Nothing.")).narrator, "[player] I wait", "known facts are not repeated");
   assert.deepEqual(await panel(), [
@@ -325,10 +342,29 @@ test("a narrator that starts late hears facts already told elsewhere", async () 
   assert.match(opening(game), /Health: 20\/20.*The bridge is open\..*carries: Coin.*Ann: Secretly a spy\..*Dice: when/);
 });
 
-test("notes are kept once", async () => {
+test("a full notebook takes something new only in place of a note", async () => {
+  const note = (text: string, id?: string): Call => ({ name: "journal@1/note", input: { text, ...(id && { id }) } });
+  const { turn, panel } = await setup({}, undefined, undefined, (last) => [note("New", /(note-\w+): Note 3$/m.exec(last)![1]!)]);
+  await turn("I read", "Much.", ...Array.from({ length: 12 }, (_, i) => note(`Note ${i}`)));
+  assert.match((await turn("I read on", "More.", note("New"))).judge, /The notes are full/);
+  const [{ text }] = (await panel()) as unknown as [{ text: string }];
+  assert.equal(text.split("\n\n").length, 12);
+  assert.match(text, /^New\n/);
+  assert.doesNotMatch(text, /Note 3$/m);
+});
+
+test("notes are kept once and replaced or dropped by id", async () => {
   const { turn, panel } = await setup({});
   const note = { name: "journal@1/note", input: { text: "Ann lied." } };
   await turn("Why?", "She lies.", note);
-  assert.match((await turn("Why?", "She lies.", note)).judge, /Already in the notes:\n- Ann lied\./);
+  const { judge } = await turn("Why?", "She lies.", note);
+  const id = /Already in the notes:\n- (note-\w+): Ann lied\./.exec(judge)![1]!;
   assert.deepEqual(await panel(), [{ type: "card", title: "Notes", text: "Ann lied.", rows: [] }]);
+  const revise = (text: string | null) => ({ name: "journal@1/note", input: { id, text } });
+  await turn("I ask her", "Ann corrects herself.", revise("Ann admitted it."));
+  assert.deepEqual(await panel(), [{ type: "card", title: "Notes", text: "Ann admitted it.", rows: [] }]);
+  const recalled = await turn("I leave", "Her lie no longer matters.", revise(null));
+  assert.ok(recalled.judge.includes(`${id}: Ann admitted it.`));
+  assert.deepEqual(await panel(), []);
+  assert.doesNotMatch((await turn("I wait", "Nothing.")).judge, /note-|Ann (lied|admitted)/);
 });

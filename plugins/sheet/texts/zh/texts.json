@@ -2,7 +2,7 @@
   "title": "状态",
   "changed": "{name} {by, number, ::sign-always}",
   "moved": "{name}：{to}",
-  "now": "现在",
+  "now": "各项数值和阶段的现状（按 id）：",
   "list": "数值，每条都写明什么时候改变。数字用增减，括号里列出阶段的用换阶段：",
   "sheet@1/change": "列表中的某个数字，其规则描述的情况刚刚发生时，增加或减少它。",
   "sheet@1/change.id": "列表里的 id",

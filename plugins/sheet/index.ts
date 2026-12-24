@@ -101,11 +101,15 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
     },
     async check(_, ctx) {
       const now = await ctx.state.get("now");
-      const line = (value: Value) => {
+      const rule = (value: Value) => {
         const stages = "stages" in value ? ` (${value.stages.join(" > ")})` : "";
-        return `- ${value.id}: ${value.name}${value.hidden ? ` (${ctx.t("hidden")})` : ""}, ${ctx.t("now")} ${words(value, now[value.id] ?? value.start)}${stages}. ${value.rule}`;
+        return `- ${value.id}: ${value.name}${value.hidden ? ` (${ctx.t("hidden")})` : ""}${stages}. ${value.rule}`;
       };
-      return [ctx.t("list"), ...all(ctx).map(line)].join("\n");
+      const values = all(ctx);
+      return {
+        rules: values.length ? [ctx.t("list"), ...values.map(rule)].join("\n") : "",
+        current: values.length ? [ctx.t("now"), ...values.map((value) => `- ${value.id}: ${words(value, now[value.id] ?? value.start)}`)].join("\n") : "",
+      };
     },
   })
   .provide(view, {
