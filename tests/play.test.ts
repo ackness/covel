@@ -23,11 +23,14 @@ async function setup(t: TestContext) {
     });
   const create = async (language = "en", without?: string): Promise<Game> => {
     const { start } = await loadWorld(join(import.meta.dirname, "../worlds/mist-harbour"), language);
+    const plugins = start.plugins.filter((id) => id !== without && id !== "official.character");
+    const settings = Object.fromEntries(Object.entries(start.settings ?? {}).filter(([id]) => plugins.includes(id)));
     const game = await createProgram().create({
       id: "g",
       ...start,
       first: undefined, // Straight into the story.
-      plugins: start.plugins.filter((id) => id !== without && id !== "official.character"),
+      plugins,
+      settings,
     });
     await game.resume();
     return game;

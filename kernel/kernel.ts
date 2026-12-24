@@ -73,6 +73,8 @@ export type Kernel = {
 };
 
 const KERNEL = "kernel";
+const noSettings = z.strictObject({});
+const settingsMap = z.record(z.string(), z.json());
 
 type Target = { plugin: Plugin; contract: Contract; method: string };
 
@@ -230,6 +232,18 @@ export function createKernel(options: {
       }
     }
 
+    const parsedSettings = new Map<string, { raw: unknown; value: Json }>();
+    function settingsOf(plugin: Plugin, frame: Frame): Json {
+      if (!plugin.settings) return {};
+      const all = frame.draft.get(KERNEL, "settings") as Record<string, Json> | undefined;
+      const raw = all && Object.hasOwn(all, plugin.id) ? all[plugin.id] : undefined;
+      const cached = parsedSettings.get(plugin.id);
+      if (cached && cached.raw === raw) return copy(cached.value);
+      const value = parse(plugin.settings, raw === undefined ? {} : raw, `settings of ${plugin.id}`);
+      parsedSettings.set(plugin.id, { raw, value });
+      return copy(value);
+    }
+
     function makeContext(plugin: Plugin, frame: Frame) {
       const assertRunning = () => {
         for (let at: Frame | undefined = frame; at; at = at.parent)
@@ -292,9 +306,7 @@ export function createKernel(options: {
           if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot add to the story while reading`);
           publish({ type: "preview", text });
         },
-        settings: copy(
-          (frame.draft.get(KERNEL, "settings") as Record<string, Record<string, Json>> | undefined)?.[plugin.id] ?? {},
-        ),
+        settings: settingsOf(plugin, frame),
         random,
         id: (word: string, taken?: (id: string) => boolean) => shortId(word, taken, random),
       };
@@ -438,17 +450,26 @@ export function createKernel(options: {
       if (result && !result.ok) publish({ type: "failed", error: result.error });
     }
 
-    /** Whether this choice of plugins can be played at all. */
-    function checkSetup(ids: readonly string[], mains: readonly string[]): void {
+    /** Whether this choice of plugins and settings can be played at all. */
+    function checkSetup(ids: readonly string[], mains: readonly string[], rawSettings: Record<string, Json>): void {
       const wrong = ids.find((id, i) => find(id).scope === "host" || ids.indexOf(id) !== i);
       if (wrong) throw fail("invalid_input", `${wrong} is listed twice or runs with the program already`);
       for (const id of ids) checkUses(find(id), ids);
       for (const id of mains)
         if (!ids.includes(id) || !find(id).provides.has(main.name)) throw fail("invalid_input", `${id} cannot be the main plugin`);
+      const given = parse(settingsMap, rawSettings, "settings") as Record<string, Json>;
+      for (const id of Object.keys(given))
+        if (!ids.includes(id)) throw fail("invalid_input", `Settings for ${id}, which is not in this game`);
+      for (const id of ids) {
+        const plugin = find(id);
+        const value = Object.hasOwn(given, id) ? given[id] : undefined;
+        if (plugin.settings || value !== undefined)
+          parse(plugin.settings ?? noSettings, value === undefined ? {} : value, `settings of ${id}`);
+      }
     }
 
-    if (create) checkSetup(create.plugins, [create.main, create.first ?? create.main]);
-    else checkSetup(history.get(KERNEL, "plugins") as string[], [history.get(KERNEL, "main") as string, holder()]);
+    if (create) checkSetup(create.plugins, [create.main, create.first ?? create.main], create.settings ?? {});
+    else checkSetup(history.get(KERNEL, "plugins") as string[], [history.get(KERNEL, "main") as string, holder()], (history.get(KERNEL, "settings") as Record<string, Json> | undefined) ?? {});
     let queue: Promise<unknown> = Promise.resolve();
     function enqueue<T>(task: () => Promise<T>): Promise<T> {
       const next = queue.then(async () => {

@@ -8,26 +8,19 @@ import { sheet } from "#contracts/sheet";
 const pointSchema = z
   .strictObject({
     id: z.string(),
-    /** What must have happened, in words; a model judges it. Without it the point happens as soon as `if` and `after` allow. */
-    when: z.string().min(1).optional(),
-    /** Values the point waits for, by id: one of these stages, or a number within these limits. No model is asked. */
-    if: z.record(z.string(), z.union([z.array(z.string()).min(1), z.strictObject({ min: z.int().optional(), max: z.int().optional() })])).default({}),
-    /** Shown to the player, under the name of its quest. Without a goal the point is a secret. */
-    quest: z.string().optional(),
-    goal: z.string().optional(),
-    /** What the player knows about the quest. One of its points is enough. */
-    about: z.string().optional(),
-    /** What the narrator brings into the next passage once this has happened. */
-    tell: z.string().optional(),
-    /** Points that must have happened before. */
-    after: z.array(z.string()).default([]),
-    /** Points that can no longer happen afterwards. */
-    cancels: z.array(z.string()).default([]),
+    when: z.string().min(1).optional().describe("What must have happened, judged by a model; without it, happens as soon as if and after allow"),
+    if: z.record(z.string(), z.union([z.array(z.string()).min(1), z.strictObject({ min: z.int().optional(), max: z.int().optional() })])).default({}).describe("Values the point waits for, by id: allowed stage names, or a number within min/max limits"),
+    quest: z.string().optional().describe("Quest name shown to the player; must be paired with goal"),
+    goal: z.string().optional().describe("Goal shown under its quest; omit with quest to keep the point secret"),
+    about: z.string().optional().describe("What the player knows about the quest; one point is enough"),
+    tell: z.string().optional().describe("What the narrator brings into the next passage once this has happened"),
+    after: z.array(z.string()).default([]).describe("Points that must have happened before"),
+    cancels: z.array(z.string()).default([]).describe("Points that can no longer happen afterwards"),
   })
   .refine((point) => (point.quest === undefined) === (point.goal === undefined), "quest and goal belong together")
   .refine((point) => point.when !== undefined || Object.keys(point.if).length > 0, "a point needs when or if");
 type Point = z.infer<typeof pointSchema>;
-const settings = z.object({ points: z.array(pointSchema) });
+const settings = z.strictObject({ points: z.array(pointSchema).describe("Goals and secrets that can each happen once") });
 
 const uses = { sheets: every(sheet) };
 const state = {
@@ -37,9 +30,9 @@ const state = {
   /** Points the narrator has not been told about yet. */
   untold: z.array(z.string()).default([]),
 };
-type C = Ctx<typeof uses, typeof state>;
+type C = Ctx<typeof uses, typeof state, typeof settings>;
 
-const all = async (ctx: C): Promise<Point[]> => [...settings.parse(ctx.settings).points, ...(await ctx.state.get("taken"))];
+const all = async (ctx: C): Promise<Point[]> => [...ctx.settings.points, ...(await ctx.state.get("taken"))];
 
 /** The goals the player sees. */
 async function goals(ctx: C) {
@@ -87,7 +80,7 @@ async function find(ctx: C, id: string): Promise<Point> {
  * What can happen in a story, once each: goals the player sees and events they do not. The world brings some and the
  * player takes on others. The narrator hears about a secret only when it is due, so it cannot give it away.
  */
-export const plotPlugin = definePlugin({ id: "official.plot", uses, state })
+export const plotPlugin = definePlugin({ id: "official.plot", uses, state, settings })
   .provide(plot, {
     happened: async ({ id }, ctx) => settle(ctx, await find(ctx, id)),
     async lost({ id }, ctx) {

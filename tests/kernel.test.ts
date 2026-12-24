@@ -543,3 +543,80 @@ test("the debug plugin sees every call with its result, and may fail", async (t)
   );
   assert.equal(errors.mock.callCount(), 2);
 });
+
+test("settings are checked at creation, stored as given, and arrive parsed with defaults", async () => {
+  let parses = 0;
+  const schema = z
+    .strictObject({
+      title: z.string(),
+      limit: z.int().default(3),
+      tags: z.array(z.string()).default(["a"]),
+    })
+    .refine(({ limit }) => {
+      parses++;
+      return limit > 0;
+    }, "limit must be positive");
+  const seen: unknown[] = [];
+  const cfg = definePlugin({ id: "test.cfg", settings: schema }).provide(main, {
+    ...idle,
+    async respond(_, ctx) {
+      seen.push(structuredClone(ctx.settings));
+      ctx.settings.tags.push("mutated");
+      return null;
+    },
+  });
+  const opt = definePlugin({ id: "test.opt", settings: z.object({ n: z.int().default(7) }) }).provide(door, {
+    go: async (_, ctx) => ctx.settings.n,
+  });
+  const plain = definePlugin({ id: "test.plain" }).provide(main, {
+    ...idle,
+    async respond(_, ctx) {
+      seen.push(ctx.settings);
+      return null;
+    },
+  });
+  const games = new Map<string, string[]>();
+  const kernel = createKernel({ plugins: [memoryStorage(games), cfg, opt, plain] });
+
+  // Mistakes, refinements, missing required fields, absent plugins, and undeclared settings are all refused before anything is stored.
+  await assert.rejects(
+    kernel.create({ id: "bad", plugins: [cfg.id], main: cfg.id, settings: { [cfg.id]: { title: "T", tags: [1] as never } } }),
+    { code: "invalid_input", message: /test\.cfg.*tags\.0/ },
+  );
+  await assert.rejects(
+    kernel.create({ id: "bad", plugins: [cfg.id], main: cfg.id, settings: { [cfg.id]: { title: "T", limit: 0 } } }),
+    { code: "invalid_input", message: /test\.cfg.*limit must be positive/ },
+  );
+  await assert.rejects(
+    kernel.create({ id: "bad", plugins: [cfg.id], main: cfg.id }),
+    { code: "invalid_input", message: /test\.cfg.*title/ },
+  );
+  await assert.rejects(
+    kernel.create({ id: "bad", plugins: [plain.id], main: plain.id, settings: { [cfg.id]: { title: "T" } } }),
+    { code: "invalid_input", message: /test\.cfg/ },
+  );
+  await assert.rejects(
+    kernel.create({ id: "bad", plugins: [plain.id], main: plain.id, settings: { [plain.id]: { extra: 1 } } }),
+    { code: "invalid_input", message: /test\.plain.*extra/ },
+  );
+  assert.equal(games.size, 0, "failed creation stores nothing");
+  assert.deepEqual(await kernel.list(), []);
+
+  // Valid settings are stored as given, parsed once per plugin with defaults, and isolated across calls.
+  parses = 0;
+  const game = await kernel.create({ id: "ok", plugins: [cfg.id, opt.id], main: cfg.id, settings: { [cfg.id]: { title: "Fog" } } });
+  assert.deepEqual(game.steps()[0]!.changes.find((c) => c.key === "settings")?.value, { [cfg.id]: { title: "Fog" } });
+  await game.resume();
+  await game.call("main@1/respond", { text: "1" });
+  await game.call("main@1/respond", { text: "2" });
+  assert.deepEqual(seen, [{ title: "Fog", limit: 3, tags: ["a"] }, { title: "Fog", limit: 3, tags: ["a"] }]);
+  assert.equal(parses, 2, "checked at creation and parsed once for calls");
+  assert.deepEqual(await game.call("door@1/go", null), { ok: true, value: 7 }, "defaults arrive even when omitted");
+
+  // A plugin without declared settings receives an empty object.
+  seen.length = 0;
+  const bare = await kernel.create({ id: "bare", plugins: [plain.id], main: plain.id });
+  await bare.resume();
+  await bare.call("main@1/respond", { text: "hi" });
+  assert.deepEqual(seen, [{}]);
+});

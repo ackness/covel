@@ -3,7 +3,8 @@ import { access, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createProgram, describeWorld, loadWorld, worldsFolder } from "../cli/program.ts";
+import { z } from "zod";
+import { createProgram, describeWorld, gamePlugins, loadWorld, worldsFolder } from "../cli/program.ts";
 import { themesFolder } from "../web/server.ts";
 
 test("a world cannot read files outside its folder", async (t) => {
@@ -71,6 +72,7 @@ test("every world can be played, and is the same in its languages", async () => 
     if (style) await access(join(folder, style));
 
     const game = await kernel.create({ id: world, ...en!.start });
+    await kernel.create({ id: `${world}-zh`, ...zh!.start });
     assert.deepEqual(await game.resume(), { ok: true, value: null });
     for (let turn = 0; turn < 10; turn++) {
       const [option] = (await game.views()).flatMap(({ block }) => (block.type === "choices" ? block.options : []));
@@ -80,4 +82,29 @@ test("every world can be played, and is the same in its languages", async () => 
     assert.match(JSON.stringify(told), /\[facts\].*"assistant"/, "the story has begun");
     assert.doesNotMatch(JSON.stringify(game.steps().map((step) => step.shows)), /\[facts\]/, "secrets are only for the narrator");
   }
+});
+
+test("every game plugin's settings schema converts to JSON Schema", () => {
+  const declared: string[] = [];
+  for (const plugin of gamePlugins) {
+    if (!plugin.settings) continue;
+    const schema = z.toJSONSchema(plugin.settings, { io: "input" });
+    assert.equal(schema.type, "object", plugin.id);
+    declared.push(plugin.id);
+  }
+  assert.deepEqual(
+    declared.sort(),
+    ["official.character", "official.items", "official.lore", "official.narrator", "official.plot", "official.sheet"],
+  );
+});
+
+test("a world with bad settings is refused at creation and stores nothing", async () => {
+  const { kernel } = createProgram({ games: ":memory:" });
+  const { start } = await loadWorld(join(worldsFolder, "mist-harbour"), "en");
+  const badSheet = { ...start.settings, "official.sheet": { values: [{ id: "hp", name: "HP", rule: "r", start: 99, min: 0, max: 10 }] } };
+  await assert.rejects(
+    kernel.create({ id: "bad", ...start, settings: badSheet }),
+    { code: "invalid_input", message: /official\.sheet.*values\.0.*start must lie between min and max/ },
+  );
+  assert.deepEqual(await kernel.list(), []);
 });
