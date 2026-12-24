@@ -1,0 +1,172 @@
+/* Book: reading first. Cool rice paper, ink text, one teal-ink accent, hairlines and marginal notes. */
+:root {
+  color-scheme: light;
+  --ground: #f0f1ec;
+  --text: #1b2126;
+  --muted: #4a5459;
+  --accent: #2a5b60;
+  --accent-2: #2a5b60;
+  --danger: #a63224;
+  --on-accent: #f7f8f4;
+  --surface: transparent;
+  --raised: #fafaf7;
+  --header-bg: #f0f1ec;
+  --input-bg: transparent;
+  --dialog-bg: #fafaf7;
+  --scrim: rgb(27 33 38 / 0.42);
+  --home-scrim: none;
+  --thumb-scrim: linear-gradient(transparent, rgb(27 33 38 / 0.88));
+  --thumb-text: #f7f8f4;
+  --line: #cfd3c9;
+  --line-strong: #1b2126;
+  --accent-bg: var(--accent);
+  --said-bg: transparent;
+  --said-line: var(--line);
+  --track: rgb(27 33 38 / 0.14);
+  --fill: var(--accent);
+  --page-bg: var(--ground);
+  --blur: none;
+  --shadow: none;
+  --hero-shadow: none;
+  --radius: 0.125rem;
+  --radius-sm: 0.125rem;
+  --radius-lg: 0;
+  --story-width: 41rem;
+  --panel-width: 17.5rem;
+  --serif: "Songti SC", "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", "Iowan Old Style", Georgia, ui-serif, serif;
+  --display: var(--serif);
+}
+
+header { order: 0; }
+main { order: 2; }
+.brand { font-style: normal; font-weight: 700; letter-spacing: 0.04em; }
+
+/* Keep the world picture out from behind the text: a quiet frontispiece on Home, none while reading. */
+body:has(.game) .backdrop { display: none; }
+body:has(.home) { height: auto; min-height: 100dvh; }
+body:has(.home) .backdrop {
+  order: 1;
+  position: static;
+  flex: none;
+  z-index: auto;
+  width: min(56rem, calc(100% - 2.5rem));
+  height: clamp(8rem, 23vh, 14rem);
+  margin: 1.25rem auto 0;
+  border: 1px solid var(--line);
+}
+.home {
+  width: min(56rem, 100%);
+  margin: 0 auto;
+  align-content: start;
+  align-items: start;
+  overflow: visible;
+  padding: 1.5rem 1.25rem 2.5rem;
+}
+.hero h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: 0.03em; }
+.games { padding: 0.75rem 0; border-inline: 0; border-radius: 0; }
+.games a:hover,
+.ideas .choices button:hover:enabled,
+aside .more:hover:enabled { background: rgb(42 91 96 / 0.08); }
+.worlds [aria-current="true"] { border: 2px solid var(--accent); }
+
+/* Printed page with marginal notes on the right, separated by a single hairline. */
+.game {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, var(--story-width)) minmax(14rem, var(--panel-width)) minmax(0, 1fr);
+  gap: 0 2rem;
+  padding: 0 1.25rem;
+}
+.reading { grid-area: 1 / 2; border: 0; }
+.prose p {
+  margin-bottom: 0.55em;
+  font-size: 1.0625rem;
+  line-height: 1.9;
+  text-indent: 2em;
+  text-align: justify;
+}
+.said {
+  width: 100%;
+  max-width: none;
+  margin: 1.2rem 0;
+  padding: 0.55rem 0 0.55rem 0.9rem;
+  border: 0;
+  border-block: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  border-radius: 0;
+  color: var(--muted);
+  font-family: var(--serif);
+  font-size: 0.95rem;
+}
+.message { padding: 0.25rem 0 0.25rem 0.75rem; border-left-width: 1px; font-size: 0.875rem; }
+.reading form {
+  margin: 0 clamp(1rem, 4vw, 2.25rem) 1.25rem;
+  padding: 0.45rem 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1.5px solid var(--text);
+  border-radius: 0;
+}
+.reading form:focus-within { border-bottom-color: var(--accent); }
+textarea { font-family: var(--serif); }
+.focus:not(:empty) { padding: 0 clamp(1rem, 4vw, 2.25rem) 1rem; }
+.focus .card {
+  padding: 0.85rem 1rem;
+  border: 0;
+  border-top: 1.5px solid var(--text);
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+}
+.ideas .choices { grid-template-columns: 1fr; gap: 0; }
+.ideas .choices button {
+  padding: 0.5rem 0.25rem;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+.ideas .choices button:hover:enabled { color: var(--text); }
+
+aside {
+  grid-area: 1 / 3;
+  flex-direction: column;
+  max-width: none;
+  max-height: 100%;
+  overflow-y: auto;
+  gap: 1.1rem;
+  padding: 1.75rem 0 1.75rem 1.5rem;
+  border-left: 1px solid var(--line);
+}
+aside .card {
+  width: 100%;
+  padding: 0 0 0.95rem;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  font-size: 0.875rem;
+}
+aside .more { padding: 0.45rem 0.25rem; }
+.card h2,
+.games h2 { font-family: var(--serif); font-weight: 700; letter-spacing: 0.08em; }
+progress { height: 0.2rem; border-radius: 0; }
+
+@media (max-width: 56rem) {
+  .game { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); gap: 0; padding: 0; }
+  .reading { grid-area: 2 / 1; }
+  .prose p { text-align: start; }
+  aside {
+    grid-area: 1 / 1;
+    flex-direction: row;
+    max-height: 9rem;
+    padding: 0.6rem 0.75rem;
+    border-left: 0;
+    border-bottom: 1px solid var(--line);
+    overflow: auto hidden;
+  }
+  aside .card {
+    width: min(16rem, 78vw);
+    padding: 0 0.9rem 0 0;
+    border-bottom: 0;
+    border-right: 1px solid var(--line);
+    overflow-y: auto;
+  }
+  body:has(.home) .backdrop { width: calc(100% - 1.5rem); height: 7.5rem; margin-top: 0.75rem; }
+}

@@ -6,11 +6,14 @@ export type Start = {
   texts: Record<string, string>;
   /** The languages this page is translated into; stories can be told in any other as well. */
   languages: string[];
-  worlds: { id: string; title: string; summary: string; cover?: string }[];
+  themes: { id: string; title: string }[];
+  worlds: { id: string; title: string; summary: string; cover?: string; theme?: string; style?: string }[];
   /** Newest first. */
   games: { id: string; world: string | null; time: string }[];
   hasModel: boolean;
 };
+
+export type ViewBlock = { plugin: string; block: ReadableBlock };
 
 export type ShownStep = {
   /** The id the page gave its request, so it knows that this one arrived even when the answer got lost. */
@@ -28,4 +31,4 @@ export type ScreenEvent =
   | { type: "preview"; text: string }
   | { type: "failed"; error: Failure }
   /** Comes when the game has nothing left to do, so it is the player's turn. */
-  | { type: "views"; panel: ReadableBlock[]; focus: ReadableBlock[]; undo: number | null };
+  | { type: "views"; panel: ViewBlock[]; focus: ViewBlock[]; undo: number | null };

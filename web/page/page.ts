@@ -1,5 +1,5 @@
 import type { Failure, Json, ReadableBlock, Result } from "#kernel";
-import type { ScreenEvent, ShownStep, Start } from "../messages.ts";
+import type { ScreenEvent, ShownStep, Start, ViewBlock } from "../messages.ts";
 
 type Child = Node | string | false | undefined;
 
@@ -15,9 +15,38 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 let language = localStorage.getItem("language") ?? navigator.language;
+let theme = localStorage.getItem("theme") ?? "";
 let info: Start;
 const t = (key: string) => info.texts[key] ?? key;
 const address = (path: string) => `${path}?language=${encodeURIComponent(language)}`;
+
+/** The theme the player chose or the world asks for. What a world adds was made for its own theme only. */
+function styles(world: Start["worlds"][number] | undefined): string[] {
+  const own = world?.theme ?? "nocturne";
+  const active = [theme, own].find((id) => info.themes.some((known) => known.id === id));
+  return [...(active ? [`/themes/${active}/theme.css`] : []), ...(world?.style && active === own ? [`/worlds/${world.id}/${world.style}`] : [])];
+}
+
+let themeTurn = 0;
+/** Waits for the new styles before the old ones go, and pages are drawn after it, so nobody sees a wrong look. */
+async function applyTheme(world: Start["worlds"][number] | undefined): Promise<void> {
+  const turn = ++themeTurn;
+  const old = [...document.head.querySelectorAll<HTMLLinkElement>("link[data-theme]")];
+  const wanted = styles(world);
+  if (old.map((link) => link.getAttribute("href")).join() === wanted.join()) return;
+  const links = wanted.map((href) => el("link", { rel: "stylesheet", href }));
+  await Promise.all(
+    links.map(
+      (link) =>
+        new Promise<unknown>((done) => {
+          link.dataset.theme = "";
+          link.onload = link.onerror = done;
+          document.head.append(link);
+        }),
+    ),
+  );
+  for (const link of turn === themeTurn ? old : links) link.remove();
+}
 
 const json = { method: "POST", headers: { "content-type": "application/json" } };
 async function post<T>(path: string, body: Json): Promise<T | Extract<Result, { ok: false }>> {
@@ -48,14 +77,29 @@ async function open(draft = ""): Promise<void> {
   leave = () => {};
   document.documentElement.lang = language;
   const game = location.hash.slice(2);
-  if (game) openGame(game, draft);
-  else openHome(info.worlds[0]);
+  if (game) await openGame(game, draft, turn);
+  else await openHome(info.worlds[0], turn);
 }
 
 function frame(world: Start["worlds"][number] | undefined, actions: Child[], ...content: Node[]): void {
   document.title = world ? `${world.title} - Covel` : "Covel";
   const base = (tag: string) => new Intl.Locale(tag).language;
   const known = info.languages.find((tag) => tag === language) ?? info.languages.find((tag) => base(tag) === base(language));
+  const validTheme = info.themes.some((item) => item.id === theme) ? theme : "";
+  const themes = el(
+    "select",
+    {
+      ariaLabel: t("theme"),
+      onchange: () => {
+        theme = themes.value;
+        if (theme) localStorage.setItem("theme", theme);
+        else localStorage.removeItem("theme");
+        void applyTheme(world);
+      },
+    },
+    el("option", { value: "", selected: validTheme === "" }, t("follow_world")),
+    ...info.themes.map((item) => el("option", { value: item.id, selected: item.id === validTheme }, item.title)),
+  );
   const languages = el(
     "select",
     {
@@ -71,13 +115,15 @@ function frame(world: Start["worlds"][number] | undefined, actions: Child[], ...
     ),
   );
   document.body.replaceChildren(
-    world?.cover ? el("img", { className: "backdrop", src: `/images/${world.cover}`, alt: "" }) : "",
-    el("header", {}, el("a", { className: "brand", href: "#" }, el("img", { src: "/icon.png", alt: "" }), "Covel"), ...actions, languages),
+    world?.cover ? el("img", { className: "backdrop", src: `/worlds/${world.cover}`, alt: "" }) : "",
+    el("header", {}, el("a", { className: "brand", href: "#" }, el("img", { src: "/icon.png", alt: "" }), "Covel"), ...actions, themes, languages),
     ...content,
   );
 }
 
-function openHome(world: Start["worlds"][number] | undefined): void {
+async function openHome(world: Start["worlds"][number] | undefined, turn = ++opening): Promise<void> {
+  await applyTheme(world);
+  if (turn !== opening) return;
   if (!world) return frame(undefined, []);
   const enter = el("button", {
     className: "primary",
@@ -126,8 +172,8 @@ function openHome(world: Start["worlds"][number] | undefined): void {
           ...info.worlds.map((other) =>
             el(
               "button",
-              { ariaCurrent: String(other === world), onclick: () => openHome(other) },
-              other.cover && el("img", { src: `/images/${other.cover}`, alt: "" }),
+              { ariaCurrent: String(other === world), onclick: () => void openHome(other) },
+              other.cover && el("img", { src: `/worlds/${other.cover}`, alt: "" }),
               el("span", { textContent: other.title }),
             ),
           ),
@@ -136,7 +182,10 @@ function openHome(world: Start["worlds"][number] | undefined): void {
   );
 }
 
-function openGame(id: string, draft: string): void {
+async function openGame(id: string, draft: string, turn: number): Promise<void> {
+  const world = info.worlds.find((world) => world.id === info.games.find((game) => game.id === id)?.world);
+  await applyTheme(world);
+  if (turn !== opening) return;
   const path = `/games/${encodeURIComponent(id)}`;
   const live = el("div", { className: "live" });
   const story = el("div", { className: "story", ariaLive: "polite" }, live);
@@ -234,23 +283,26 @@ function openGame(id: string, draft: string): void {
   }
 
   /** In the panel, a card with a longer text shows only its title until somebody wants to know more. */
-  const drawPanel = (block: ReadableBlock): Node => {
-    if (block.type !== "card" || block.text === undefined || block.rows.length === 0) return draw(block);
+  const drawPanel = ({ plugin, block }: ViewBlock): HTMLElement => {
+    if (block.type !== "card" || block.text === undefined || block.rows.length === 0) return draw(block, false, plugin);
     const open = () => {
       const close = el("button", { textContent: t("close"), onclick: () => details.close() });
-      details.replaceChildren(draw(block), close);
+      details.replaceChildren(draw(block, false, plugin), close);
       details.showModal();
     };
-    return el("button", { className: "card more", textContent: block.title, ariaHasPopup: "dialog", onclick: open });
+    const button = el("button", { className: "card more", textContent: block.title, ariaHasPopup: "dialog", onclick: open });
+    button.dataset.plugin = plugin;
+    return button;
   };
-  const draw = (block: ReadableBlock, isStory = false): Node => {
+  const draw = (block: ReadableBlock, isStory = false, plugin?: string): HTMLElement => {
+    let node: HTMLElement;
     if (block.type === "text")
-      return isStory ? prose(block.text) : el("p", { className: "message", textContent: block.text });
-    if (block.type === "card")
-      return el(
+      node = isStory ? prose(block.text) : el("p", { className: "message", textContent: block.text });
+    else if (block.type === "card")
+      node = el(
         "section",
         { className: "card" },
-        block.image !== undefined && el("img", { src: `/images/${block.image}`, alt: "" }),
+        block.image !== undefined && el("img", { src: `/worlds/${block.image}`, alt: "" }),
         el("h2", { textContent: block.title }),
         block.text !== undefined && el("p", { textContent: block.text }),
         ...block.rows.map(({ name, value, share }) =>
@@ -263,11 +315,14 @@ function openGame(id: string, draft: string): void {
           ),
         ),
       );
-    return el(
-      "div",
-      { className: "choices" },
-      ...block.options.map((option) => el("button", { textContent: option.label, onclick: () => choose(option) })),
-    );
+    else
+      node = el(
+        "div",
+        { className: "choices" },
+        ...block.options.map((option) => el("button", { textContent: option.label, onclick: () => choose(option) })),
+      );
+    if (plugin) node.dataset.plugin = plugin;
+    return node;
   };
   function drawStep(step: ShownStep): Node[] {
     if (last && !last.arrived && step.request === last.request) {
@@ -313,9 +368,9 @@ function openGame(id: string, draft: string): void {
         working = false;
         undoTo = event.undo;
         panel.replaceChildren(...event.panel.map(drawPanel));
-        focus.replaceChildren(...event.focus.map((block) => draw(block)));
+        focus.replaceChildren(...event.focus.map(({ plugin, block }) => draw(block, false, plugin)));
         // Who has to choose cannot type; who only gets suggestions can.
-        composer.hidden = event.focus.some((block) => block.type !== "choices" || block.options.some((option) => option.call !== "main@1/respond"));
+        composer.hidden = event.focus.some(({ block }) => block.type !== "choices" || block.options.some((option) => option.call !== "main@1/respond"));
         focus.classList.toggle("ideas", !composer.hidden);
         if (!composer.hidden && matchMedia("(hover: hover)").matches) input.focus();
     }
@@ -346,7 +401,6 @@ function openGame(id: string, draft: string): void {
     });
   connect();
 
-  const world = info.worlds.find((world) => world.id === info.games.find((game) => game.id === id)?.world);
   frame(world, [el("h1", { textContent: world?.title ?? id }), undo], main);
   update();
 }

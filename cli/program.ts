@@ -55,14 +55,20 @@ export function createProgram(options: { games: string; models?: string; debug?:
 }
 
 // Only names, never paths: a world must not be able to read other files of this computer.
+const idName = z.string().regex(/^[\w-]+$/);
 const fileName = z.string().regex(/^[\w-]+(\.[\w-]+)*$/);
 const IMAGE = /\.(webp|png|jpg)$/;
+const STYLE = /\.css$/;
 const worldSchema = z.object({
   title: z.record(z.string(), z.string()),
   /** One or two sentences for somebody choosing a world. */
   summary: z.record(z.string(), z.string()).default({}),
   /** The file name of a picture. */
   cover: fileName.regex(IMAGE).optional(),
+  /** Optional theme id for the web page. */
+  theme: idName.optional(),
+  /** Optional stylesheet in the world's folder, loaded after its theme. */
+  style: fileName.regex(STYLE).optional(),
   main: z.string(),
   plugins: z.array(z.string()),
   /**
@@ -77,8 +83,8 @@ const imageSetting = z.strictObject({ image: fileName.regex(IMAGE) });
 const readWorld = async (folder: string) => worldSchema.parse(JSON.parse(await readFile(join(folder, "world.json"), "utf8")));
 
 export async function describeWorld(folder: string, language: string) {
-  const { title, summary, cover } = await readWorld(folder);
-  return { title: pick(title, language) ?? basename(folder), summary: pick(summary, language) ?? "", cover };
+  const { title, summary, cover, theme, style } = await readWorld(folder);
+  return { title: pick(title, language) ?? basename(folder), summary: pick(summary, language) ?? "", cover, theme, style };
 }
 
 /** The step to continue from to be before the last thing the player did. */

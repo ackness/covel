@@ -67,4 +67,15 @@ A point with `quest` and `goal` is shown, one without is a secret. `tell` is wha
 
 `{ "file": { "en": "en.md", "zh": "zh.md" } }` stands for a file in the language of the game and `{ "image": "name.webp" }` for a picture. A game keeps the world as it was when it started.
 
+## Themes
+
+The web page supports interchangeable theme packages in `themes/<id>/`. Each theme is data only — no scripts:
+
+- `theme.json`: `{ "title": { "en": "...", "zh": "...", "ja": "..." } }`
+- `theme.css`: loaded after `web/page/style.css` (the default Nocturne look), so it only overrides what differs. Optional pictures and fonts placed beside it are served at `/themes/<id>/<file>`.
+
+A world can bind a theme and adapt it by adding `"theme": "stage"` and `"style": "style.css"` (file name only) to `world.json`. The world stylesheet loads after that theme and is skipped whenever the player picks a different theme from the header menu.
+
+Themes and world stylesheets style the page through its custom properties (`--ground`, `--text`, `--muted`, `--accent`, `--accent-2`, `--surface`, `--raised`, `--line`, `--radius`, `--story-width`, `--panel-width`, `--sans`, `--serif`, `--display`, and related surface/scrim tokens), its classes (`.backdrop`, `.home`, `.hero`, `.games`, `.worlds`, `.game`, `.reading`, `.story`, `.prose`, `.said`, `.message`, `.focus`, `.ideas`, `.choices`, `.card`, `.more`, `.row`), and `data-plugin="<id>"` on every block in the side panel and focus area (such as `official.sheet`, `official.plot`, `official.lore`, `official.journal`, `official.combat`, `official.guide`). Leave unknown plugins visible.
+
 The development design is in [dev/design.md](dev/design.md).

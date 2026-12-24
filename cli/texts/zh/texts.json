@@ -19,6 +19,8 @@
   "waiting": "故事正在继续……",
   "retry": "再试一次",
   "language": "语言",
+  "theme": "主题",
+  "follow_world": "跟随世界",
   "offline": "连接断开，正在重连……",
   "close": "关闭"
 }

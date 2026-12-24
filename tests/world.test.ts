@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createProgram, describeWorld, loadWorld, worldsFolder } from "../cli/program.ts";
+import { themesFolder } from "../web/server.ts";
 
 test("a world cannot read files outside its folder", async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "covel-"));
@@ -12,6 +13,10 @@ test("a world cannot read files outside its folder", async (t) => {
     const world = { title: { en: "T" }, main: "a.b", plugins: ["a.b"], settings: { "a.b": { world: { file: { en: file } } } } };
     await writeFile(join(folder, "world.json"), JSON.stringify(world));
     await assert.rejects(loadWorld(folder, "en"), { name: "ZodError" });
+  }
+  for (const bad of [{ theme: "../stage" }, { theme: "a/b" }, { style: "../style.css" }, { style: "/etc/passwd" }, { style: "style.js" }]) {
+    await writeFile(join(folder, "world.json"), JSON.stringify({ title: { en: "T" }, main: "a.b", plugins: ["a.b"], ...bad }));
+    await assert.rejects(describeWorld(folder, "en"), { name: "ZodError" });
   }
 });
 
@@ -56,9 +61,14 @@ test("every world can be played, and is the same in its languages", async () => 
       return stages;
     });
     assert.deepEqual(waits[0], waits[1]);
-    const { cover } = await describeWorld(folder, "en");
+    const { cover, theme, style } = await describeWorld(folder, "en");
     const pictures = [...JSON.stringify(en!.start.settings).matchAll(/"image":"([^"]+)"/g)].map((match) => match[1]!);
     for (const picture of [`${world}/${cover}`, ...pictures]) await access(join(worldsFolder, picture));
+    if (theme) {
+      await access(join(themesFolder, theme, "theme.json"));
+      await access(join(themesFolder, theme, "theme.css"));
+    }
+    if (style) await access(join(folder, style));
 
     const game = await kernel.create({ id: world, ...en!.start });
     assert.deepEqual(await game.resume(), { ok: true, value: null });

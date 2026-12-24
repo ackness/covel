@@ -1,19 +1,25 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
 import { extname, join } from "node:path";
 import { z } from "zod";
-import { canonicalLanguage, fail, shortId, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
+import { canonicalLanguage, fail, pick, shortId, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
 import { currentViews, describeWorld, loadWorld, undoTarget } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import type { ScreenEvent, ShownStep, Start } from "./messages.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
 const texts = readTexts(join(import.meta.dirname, "../cli/texts"));
+export const themesFolder = join(import.meta.dirname, "../themes");
 
 const page = join(import.meta.dirname, "page");
-const files: Record<string, string> = { "/": "index.html", "/page.js": "page.ts", "/style.css": "style.css", "/icon.png": "icon.png" };
+const files: Record<string, string> = {
+  "/": "index.html",
+  "/page.js": "page.ts",
+  "/style.css": "style.css",
+  "/icon.png": "icon.png",
+};
 const mime: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".ts": "text/javascript; charset=utf-8",
@@ -21,9 +27,15 @@ const mime: Record<string, string> = {
   ".png": "image/png",
   ".webp": "image/webp",
   ".jpg": "image/jpeg",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
 };
 const statuses: Record<string, number> = { invalid_input: 400, not_allowed: 403, not_found: 404, conflict: 409 };
+const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf)$/;
 
+const themeSchema = z.object({ title: z.record(z.string(), z.string()) });
 const newGame = z.object({ world: z.string(), language: z.string() });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1) });
 
@@ -31,8 +43,9 @@ const playerCall = z.object({ name: z.string(), input: z.json(), request: z.stri
  * A client like the command line: it only calls contracts and passes on what the game reports.
  * Everybody plays the same games: one password for all, or none and then only under this computer's own names.
  */
-export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: string; password?: string }) {
+export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: string; themes?: string; password?: string }) {
   const { kernel, password } = options;
+  const themesRoot = options.themes ?? themesFolder;
 
   function admit({ headers }: IncomingMessage): boolean {
     // Without a password, another website could rename its own host to reach the games through this browser.
@@ -43,28 +56,40 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: 
     return timingSafeEqual(hash(given), hash(password));
   }
 
-  const worldIds = async () =>
-    (await readdir(options.worlds, { withFileTypes: true }))
+  const dirIds = async (root: string) =>
+    (await readdir(root, { withFileTypes: true }).catch(() => []))
       .filter((entry) => entry.isDirectory() && /^[\w-]+$/.test(entry.name)) // It becomes part of game names and addresses.
-      .map((entry) => entry.name);
-  const worldFolder = async (id: string) => {
-    if (!(await worldIds()).includes(id)) throw fail("not_found", `No world ${id}`);
-    return join(options.worlds, id);
+      .map((entry) => entry.name)
+      .sort();
+  const subfolder = async (root: string, id: string, label: string) => {
+    if (!(await dirIds(root)).includes(id)) throw fail("not_found", `No ${label} ${id}`);
+    return join(root, id);
   };
 
   async function start(language: string): Promise<Start> {
-    const ids = await worldIds();
+    const ids = await dirIds(options.worlds);
     const worlds: Start["worlds"] = [];
     for (const id of ids)
       try {
-        const { title, summary, cover } = await describeWorld(join(options.worlds, id), language);
-        worlds.push({ id, title, summary, cover: cover && `${id}/${cover}` });
+        const { title, summary, cover, theme, style } = await describeWorld(join(options.worlds, id), language);
+        worlds.push({ id, title, summary, cover: cover && `${id}/${cover}`, theme, style });
       } catch (error) {
         console.error(`World ${id} is left out`, error); // The others can still be played.
+      }
+    const themes: Start["themes"] = [];
+    for (const id of await dirIds(themesRoot))
+      try {
+        const folder = join(themesRoot, id);
+        await access(join(folder, "theme.css"));
+        const { title } = themeSchema.parse(JSON.parse(await readFile(join(folder, "theme.json"), "utf8")));
+        themes.push({ id, title: pick(title, language) ?? id });
+      } catch (error) {
+        console.error(`Theme ${id} is left out`, error);
       }
     return {
       texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key)!])),
       languages: Object.keys(texts),
+      themes,
       worlds,
       // A game is named after its world, see shortId below.
       games: (await kernel.list()).map(({ game, time }) => ({ id: game, world: ids.find((id) => id === game.replace(/-[^-]+$/, "")) ?? null, time })),
@@ -89,13 +114,16 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: 
     if (rest.length > 0) throw fail("not_found", "No such address");
     if (request.method === "GET") {
       if (area === "start" && id === undefined) return sendJson(response, await start(language));
-      // Only pictures, so a world cannot serve a page or a script under this address.
-      if (area === "images" && id && action && /^[\w-]+\.(webp|png|jpg)$/.test(action)) return sendFile(response, join(await worldFolder(id), action));
+      // Only pictures, styles and fonts, so a world or theme cannot serve a page or a script under this address.
+      if (area === "themes" && id && action && ASSET.test(action))
+        return sendFile(response, join(await subfolder(themesRoot, id, "theme"), action));
+      if (area === "worlds" && id && action && ASSET.test(action))
+        return sendFile(response, join(await subfolder(options.worlds, id, "world"), action));
     }
     if (request.method === "POST" && area === "games") {
       if (id === undefined) {
         const input = await body(request, newGame);
-        const { start } = await loadWorld(await worldFolder(input.world), input.language);
+        const { start } = await loadWorld(await subfolder(options.worlds, input.world, "world"), input.language);
         const names = (await kernel.list()).map(({ game }) => game);
         const game = await kernel.create({ id: shortId(input.world, (id) => names.includes(id)), ...start });
         return sendJson(response, { id: game.id });
@@ -146,7 +174,8 @@ function follow(game: Game, language: string, response: ServerResponse): void {
     if (asked) return;
     asked = true;
     const views = await currentViews(game).finally(() => (asked = false));
-    const at = (place: string) => views.filter((view) => view.place === place).map((view) => game.render(view, language));
+    const at = (place: string) =>
+      views.filter((view) => view.place === place).map((view) => ({ plugin: view.plugin, block: game.render(view, language) }));
     send({ type: "views", panel: at("panel"), focus: at("focus"), undo: undoTarget(game) });
   };
   const refresh = () => void sendViews().catch((error) => send({ type: "failed", error: toFailure(error) }));

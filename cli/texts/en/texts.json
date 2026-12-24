@@ -19,6 +19,8 @@
   "waiting": "The story goes on…",
   "retry": "Try again",
   "language": "Language",
+  "theme": "Theme",
+  "follow_world": "Follow the world",
   "offline": "Connection lost. Trying to reconnect…",
   "close": "Close"
 }
