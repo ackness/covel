@@ -35,7 +35,7 @@ async function tell(ctx: Ctx<typeof uses, typeof state>, news: string): Promise<
   await add({ role: "user", text: told ? `${news}\n\n[facts]\n${told}` : news });
 
   const { text } = await ctx.use.model.text({ purpose: "narrate", messages: talk, preview: true });
-  if (!text) throw fail("unavailable", "The model answered nothing", { retryable: true });
+  if (!text.trim()) throw fail("unavailable", "The model answered nothing", { retryable: true });
   await add({ role: "assistant", text });
   await ctx.show({ type: "text", text });
   // A story that was told and paid for is worth more than its bookkeeping.

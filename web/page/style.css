@@ -38,6 +38,9 @@ body {
   position: fixed;
   inset: 0;
   z-index: -1;
+}
+.backdrop,
+.worlds img {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -179,11 +182,6 @@ small {
 .worlds [aria-current="true"] {
   border-color: var(--ember);
 }
-.worlds img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
 .worlds span {
   position: absolute;
   inset: auto 0 0;
@@ -290,7 +288,6 @@ textarea {
   max-height: 9rem;
   padding: 0.35rem 0.6rem;
   border: 0;
-  outline: 0;
   background: none;
   resize: none;
   field-sizing: content;

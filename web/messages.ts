@@ -13,6 +13,8 @@ export type Start = {
 };
 
 export type ShownStep = {
+  /** The id the page gave its request, so it knows that this one arrived even when the answer got lost. */
+  request?: string;
   /** What the player typed, if they did. */
   said?: string;
   /** `story` is prose; everything else is a message of the game. */

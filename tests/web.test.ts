@@ -10,13 +10,13 @@ import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, password?: string) {
   const kernel = createKernel({
     plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins],
     texts: officialTexts,
     random: () => 0.5,
   });
-  const server = createWeb({ kernel, hasModel: false, worlds: worldsFolder, hosts: ["localhost"] }).listen(0, "127.0.0.1");
+  const server = createWeb({ kernel, hasModel: false, worlds: worldsFolder, password }).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => {
     server.closeAllConnections();
@@ -29,7 +29,7 @@ async function setup(t: TestContext) {
   };
   /** Collects what a page receives until its turn comes. */
   const watch = async (game: string, language: string) => {
-    const response = await fetch(`${base}/games/${game}/events?language=${language}`);
+    const response = await fetch(`${base}/games/${game}/events?language=${language}`, { method: "POST", headers: { "content-type": "application/json" }, body: "null" });
     const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";
     return async (): Promise<ScreenEvent[]> => {
@@ -58,7 +58,7 @@ test("two pages follow one game, each in its own language", async (t) => {
 
   await post(`/games/${id}/call`, { name: "main@1/respond", input: { text: "I start a fight" }, request: "r1" });
   const [en, zh] = await Promise.all([english(), chinese()]);
-  assert.ok(en.some((e) => e.type === "step" && e.step.said === "I start a fight" && e.step.shows[0]!.story));
+  assert.ok(en.some((e) => e.type === "step" && e.step.said === "I start a fight" && e.step.request === "r1" && e.step.shows[0]!.story));
   assert.match(JSON.stringify(en.at(-1)), /"Attack"/);
   assert.match(JSON.stringify(zh.at(-1)), /"攻击"/);
 
@@ -78,14 +78,26 @@ test("other websites and strange paths are turned away", async (t) => {
   const { base, post } = await setup(t);
   assert.equal((await post("/games", { world: "mist-harbour", language: "en" }, "text/plain")).error.code, "invalid_input");
   assert.equal((await post("/games", { world: "../worlds/mist-harbour", language: "en" })).error.code, "not_found");
-  assert.equal((await fetch(`${base}/games/..%2F..%2Fsecret/events`)).status, 404);
-  assert.equal((await fetch(`${base}/covers/..%2Fmist-harbour`)).status, 404);
+  assert.equal((await post("/games/..%2F..%2Fsecret/events", null)).ok, false);
+  assert.equal((await fetch(`${base}/images/mist-harbour/..%2Fworld.json`)).status, 404);
   const foreign = await fetch(`${base}/start`, { headers: { "sec-fetch-site": "cross-site" } });
   assert.equal(foreign.status, 403);
   assert.equal((await post("/games//call", { world: "mist-harbour", language: "en" })).ok, false);
-  assert.equal((await fetch(`${base}/covers/%ZZ`)).status, 404);
+  assert.equal((await fetch(`${base}/images/%ZZ/cover.webp`)).status, 404);
   const rebound = request(base, { headers: { host: "evil.example" } }).end();
   const [response] = await once(rebound, "response");
   assert.equal(response.statusCode, 403);
   response.resume();
+});
+
+test("with a password nothing is given away without it", async (t) => {
+  const { base } = await setup(t, "open sesame");
+  const get = (path: string, password?: string) =>
+    fetch(base + path, { headers: password === undefined ? {} : { authorization: `Basic ${btoa(`me:${password}`)}` } });
+  for (const path of ["/", "/start", "/images/mist-harbour/cover.webp"]) {
+    assert.equal((await get(path)).status, 401);
+    assert.equal((await get(path, "open")).status, 401);
+    assert.equal((await get(path, "open sesame")).status, 200);
+  }
+  assert.equal((await get("/images/mist-harbour/world.json", "open sesame")).status, 404, "only pictures are served");
 });

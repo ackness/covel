@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
@@ -8,9 +9,8 @@ import { describeWorld, loadWorld, undoTarget } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import type { ScreenEvent, ShownStep, Start } from "./messages.ts";
 
-const cliTexts = readTexts(join(import.meta.dirname, "../cli/texts"));
-const webTexts = readTexts(join(import.meta.dirname, "texts"));
-const texts = Object.fromEntries(Object.keys(webTexts).map((tag) => [tag, { ...cliTexts[tag], ...webTexts[tag] }]));
+/** The command line and the page say many of the same things, so they share their words. */
+const texts = readTexts(join(import.meta.dirname, "../cli/texts"));
 
 const page = join(import.meta.dirname, "page");
 const files: Record<string, string> = { "/": "index.html", "/page.js": "page.ts", "/style.css": "style.css", "/icon.png": "icon.png" };
@@ -29,13 +29,24 @@ const playerCall = z.object({ name: z.string(), input: z.json(), request: z.stri
 
 /**
  * A client like the command line: it only calls contracts and passes on what the game reports.
- * It has no login, so it answers only under the host names it is given.
+ * Everybody plays the same games: one password for all, or none and then only under this computer's own names.
  */
-export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: string; hosts: readonly string[] }) {
-  const { kernel } = options;
+export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: string; password?: string }) {
+  const { kernel, password } = options;
+
+  function admit({ headers }: IncomingMessage): boolean {
+    // Without a password, another website could rename its own host to reach the games through this browser.
+    if (!password) return ["localhost", "127.0.0.1"].includes((headers.host ?? "").replace(/:\d+$/, ""));
+    const [, sent = ""] = /^Basic (.+)$/i.exec(headers.authorization ?? "") ?? [];
+    const given = Buffer.from(sent, "base64").toString().replace(/^[^:]*:/, ""); // Any user name will do.
+    const hash = (text: string) => createHash("sha256").update(text).digest();
+    return timingSafeEqual(hash(given), hash(password));
+  }
 
   const worldIds = async () =>
-    (await readdir(options.worlds, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+    (await readdir(options.worlds, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && /^[\w-]+$/.test(entry.name)) // It becomes part of game names and addresses.
+      .map((entry) => entry.name);
   const worldFolder = async (id: string) => {
     if (!(await worldIds()).includes(id)) throw fail("not_found", `No world ${id}`);
     return join(options.worlds, id);
@@ -62,10 +73,12 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: 
   }
 
   async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (!admit(request)) {
+      response.writeHead(password ? 401 : 403, password ? { "www-authenticate": 'Basic realm="Covel", charset="UTF-8"' } : {}).end();
+      return;
+    }
     const url = URL.parse(request.url ?? "/", "http://localhost");
     if (!url) throw fail("invalid_input", "Bad address");
-    // Another website must not reach the games through this browser, not even by renaming its own host.
-    if (!options.hosts.includes((request.headers.host ?? "").replace(/:\d+$/, ""))) throw fail("not_allowed", "Unknown host name");
     const language = canonicalLanguage(url.searchParams.get("language") ?? "en");
     const file = files[url.pathname];
     if (request.method === "GET" && file) return sendFile(response, join(page, file));
@@ -78,19 +91,19 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: 
       if (area === "start" && id === undefined) return sendJson(response, await start(language));
       // Only pictures, so a world cannot serve a page or a script under this address.
       if (area === "images" && id && action && /^[\w-]+\.(webp|png|jpg)$/.test(action)) return sendFile(response, join(await worldFolder(id), action));
-      if (area === "games" && id && action === "events") return follow(await kernel.open(id), language, response);
     }
     if (request.method === "POST" && area === "games") {
       if (id === undefined) {
         const input = await body(request, newGame);
         const { start } = await loadWorld(await worldFolder(input.world), input.language);
-        const game = await kernel.create({ id: shortId(input.world), ...start });
+        const names = (await kernel.list()).map(({ game }) => game);
+        const game = await kernel.create({ id: shortId(input.world, (id) => names.includes(id)), ...start });
         return sendJson(response, { id: game.id });
       }
       const game = await kernel.open(id);
-      if (action === "resume") {
+      if (action === "events") {
         await body(request, z.null());
-        return sendJson(response, (await game.resume()) ?? { ok: true, value: null });
+        return follow(game, language, response);
       }
       if (action === "call") {
         const { name, input, request: requestId } = await body(request, playerCall);
@@ -110,11 +123,15 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: 
   });
 }
 
-/** Everything that happens in a game, until the reader leaves. A page that comes back gets the whole screen again. */
+/**
+ * Everything that happens in a game, until the reader leaves. A page that comes back gets the whole screen again.
+ * It answers a POST because free Cloudflare tunnels hold back the answer to a GET until it is complete.
+ */
 function follow(game: Game, language: string, response: ServerResponse): void {
   if (response.destroyed) return; // The page left while the game was being opened.
   const send = (event: ScreenEvent) => response.write(`data: ${JSON.stringify(event)}\n\n`);
   const show = (step: Step): ShownStep => ({
+    request: step.call.request,
     said: (step.call.input as { text?: string } | null)?.text,
     shows: step.shows.map((shown) => ({
       block: game.render(shown, language),

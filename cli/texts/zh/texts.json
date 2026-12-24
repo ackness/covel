@@ -1,13 +1,23 @@
 {
-  "no_model": "没有设置模型（COVEL_MODEL_URL、COVEL_MODEL），使用固定的演示回答。",
+  "no_model": "没有设置模型，回答是固定的。设置方法见 README.md。",
   "undone": "已回到上一个动作之前。",
   "nothing_to_undo": "没有可以撤回的动作。",
   "not_saved": "这一步没有保存。",
-  "retry": "输入 /retry 重试。",
   "invalid_input": "输入不符合要求",
   "not_found": "找不到",
   "not_allowed": "现在不能这样做",
   "conflict": "同时有别的改动，发生冲突",
   "unavailable": "暂时不可用",
-  "internal": "内部出错"
+  "internal": "内部出错",
+  "retry_hint": "输入 /retry 重试。",
+  "worlds": "世界",
+  "enter": "进入",
+  "continue": "继续",
+  "send": "发送",
+  "say": "你要做什么？",
+  "undo": "撤销",
+  "waiting": "故事正在继续……",
+  "retry": "再试一次",
+  "language": "语言",
+  "offline": "连接断开，正在重连……"
 }

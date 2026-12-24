@@ -1,13 +1,23 @@
 {
-  "no_model": "モデルが設定されていません（COVEL_MODEL_URL、COVEL_MODEL）。固定のデモ応答を使います。",
+  "no_model": "モデルが未設定のため、固定の応答を使います。README.md を参照してください。",
   "undone": "直前の行動の前に戻りました。",
   "nothing_to_undo": "取り消せる行動がありません。",
   "not_saved": "このステップは保存されていません。",
-  "retry": "/retry でやり直せます。",
   "invalid_input": "入力が正しくありません",
   "not_found": "見つかりません",
   "not_allowed": "今はできません",
   "conflict": "同時に別の変更がありました",
   "unavailable": "今は利用できません",
-  "internal": "内部エラーです"
+  "internal": "内部エラーです",
+  "retry_hint": "/retry でやり直せます。",
+  "worlds": "世界",
+  "enter": "始める",
+  "continue": "続きから",
+  "send": "送信",
+  "say": "どうする？",
+  "undo": "元に戻す",
+  "waiting": "物語は続く……",
+  "retry": "もう一度試す",
+  "language": "言語",
+  "offline": "接続が切れました。再接続しています……"
 }
