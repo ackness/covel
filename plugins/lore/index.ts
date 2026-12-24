@@ -13,7 +13,7 @@ const settings = z.strictObject({
       person: z.boolean().default(false).describe("Show as a character card in the panel once met"),
       image: z.string().optional().describe("Picture for the card"),
     }),
-  ).describe("People and places revealed to the narrator when first mentioned"),
+  ).meta({ description: "People and places revealed to the narrator when first mentioned", grows: true }),
 });
 /** More at once would drown what the player just said; the rest comes when it is mentioned again. */
 const AT_ONCE = 4;

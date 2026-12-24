@@ -179,7 +179,9 @@ export function createKernel(options: {
     let uncertain = false;
     async function reload(): Promise<void> {
       if (!uncertain) return;
-      history = new History(await store.read());
+      const next = new History(await store.read());
+      checkSetup(next.get); // Another program may know plugins that this one lacks.
+      history = next;
       uncertain = false;
       publish({ type: "reloaded" });
     }
@@ -308,6 +310,8 @@ export function createKernel(options: {
         show: async (block: Block) => {
           assertRunning();
           if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot add to the story while reading`);
+          // What can be chosen belongs in a view, where it goes when its time is over.
+          if (block.type === "choices") throw fail("invalid_input", `${plugin.id} may only offer choices in ${view.name}`);
           const shown = { plugin: plugin.id, block: parse(blockSchema, block, "block") as Block };
           // Finds a missing text now, not when somebody reads the save.
           for (const reader of [language(), "en"]) render(shown, reader);
@@ -404,8 +408,14 @@ export function createKernel(options: {
                 const settings = copy(history.get(KERNEL, "settings")) as Settings;
                 for (const [id, lists] of Object.entries(add)) {
                   if (!plugins.includes(id)) throw fail("invalid_input", `${id} does not take part in this game`);
+                  const { settings: schema = noSettings } = find(id);
                   const own = Object.hasOwn(settings, id) ? settings[id]! : {};
-                  settings[id] = { ...own, ...Object.fromEntries(Object.entries(lists).map(([key, items]) => [key, extend(own[key], items, `${id}/${key}`)])) };
+                  const now = parse(schema, own, `settings of ${id}`) as Settings[string]; // With the defaults.
+                  for (const [key, items] of Object.entries(lists)) {
+                    if (!Object.hasOwn(schema.shape, key) || !schema.shape[key].meta()?.grows) throw fail("not_allowed", `${id}/${key} cannot grow in a running game`);
+                    own[key] = extend((own[key] ?? now[key]) as Json[], items, `${id}/${key}`);
+                  }
+                  settings[id] = own;
                 }
                 const next: Record<string, Json> = { plugins, settings };
                 checkSetup((plugin, key) => next[key] ?? history.get(plugin, key));
@@ -451,6 +461,7 @@ export function createKernel(options: {
     }
 
     let running: AbortController | undefined;
+    let stops = 0;
 
     /** One step: everything the call did is stored together, or not at all. */
     async function runStep(name: string, input: Json, from: "player" | "kernel", request?: string): Promise<Result> {
@@ -556,15 +567,18 @@ export function createKernel(options: {
               return { ok: false, error: toFailure(fail("conflict", `Request ${request} was another call`)) };
             return { ok: true, value: done.result };
           }
-          if (seen !== undefined && seen !== history.steps.length - 1)
-            return refuse(fail("expired", "The game has gone on since; look again"));
+          const checkSeen = () => {
+            if (seen !== undefined && seen !== history.steps.length - 1) throw fail("expired", "The game has gone on since; look again");
+          };
           try {
+            checkSeen();
             const target = resolve(name, "player");
             if (target.contract.methods[target.method]!.effect === "read")
               return { ok: true, value: await run(target, input, rootFrame(false)) };
             // An unfinished handoff goes first.
             const unfinished = BACK.has(name) ? undefined : await runWaiting();
             if (unfinished && !unfinished.ok) return unfinished;
+            checkSeen(); // What was unfinished may have told something new.
           } catch (error) {
             return { ok: false, error: toFailure(error) };
           }
@@ -573,9 +587,15 @@ export function createKernel(options: {
           return result;
         }).catch(refuse);
       },
-      stop: () => running?.abort(),
+      stop: () => {
+        stops++;
+        running?.abort();
+      },
       canUndo: () => beforeLast() !== null,
-      resume: () => enqueue(runWaiting).catch(refuse),
+      resume: () => {
+        const before = stops; // Whoever asked before the player stopped it does not start it again.
+        return enqueue(async () => (before === stops ? runWaiting() : undefined)).catch(refuse);
+      },
       views: () =>
         enqueue(async () => {
           const all = [];
@@ -583,6 +603,9 @@ export function createKernel(options: {
             const target = { plugin, contract: view, method: "show" };
             const items = (await run(target, null, rootFrame(false))) as { place: Place; block: Block }[];
             const views = items.map((item) => ({ plugin: plugin.id, ...item }));
+            // A label can promise anything, so a plugin cannot offer to change the game itself.
+            if (items.some(({ block }) => block.type === "choices" && block.options.some(({ call }) => call.startsWith(`${kernelContract.name}/`))))
+              throw fail("not_allowed", `${plugin.id} may not offer calls to ${kernelContract.name}`);
             for (const item of views) for (const reader of [language(), "en"]) render(item, reader);
             all.push(...views);
           }
@@ -637,8 +660,7 @@ const copy = <T>(value: T): T => structuredClone(value);
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value) ?? "null") as T;
 
 /** A list with more in it. An entry with the id of another one would take over what plugins remember of that. */
-function extend(list: Json = [], more: Json[], what: string): Json[] {
-  if (!Array.isArray(list)) throw fail("invalid_input", `${what} is not a list`);
+function extend(list: Json[], more: Json[], what: string): Json[] {
   const all = [...list, ...more];
   const ids = all.flatMap((item) => (typeof item === "object" && item && "id" in item ? [item.id] : []));
   const twice = ids.find((id, i) => ids.indexOf(id) !== i);

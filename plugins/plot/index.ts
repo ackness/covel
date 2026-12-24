@@ -20,7 +20,7 @@ const pointSchema = z
   .refine((point) => (point.quest === undefined) === (point.goal === undefined), "quest and goal belong together")
   .refine((point) => point.when !== undefined || Object.keys(point.if).length > 0, "a point needs when or if");
 type Point = z.infer<typeof pointSchema>;
-const settings = z.strictObject({ points: z.array(pointSchema).describe("Goals and secrets that can each happen once") });
+const settings = z.strictObject({ points: z.array(pointSchema).meta({ description: "Goals and secrets that can each happen once", grows: true }) });
 
 const uses = { sheets: every(sheet) };
 const state = {
