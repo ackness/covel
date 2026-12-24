@@ -1,7 +1,7 @@
 {
   "no_model": "没有设置模型，回答是固定的。设置方法见 README.md。",
-  "undone": "已回到上一个动作之前。",
-  "nothing_to_undo": "没有可以撤回的动作。",
+  "undone": "已回到上一步行动之前。",
+  "nothing_to_undo": "没有可以撤销的行动。",
   "not_saved": "这一步没有保存。",
   "invalid_input": "输入不符合要求",
   "not_found": "找不到",
@@ -11,7 +11,7 @@
   "internal": "内部出错",
   "retry_hint": "输入 /retry 重试。",
   "worlds": "世界",
-  "enter": "进入",
+  "enter": "开始",
   "continue": "继续",
   "send": "发送",
   "say": "你要做什么？",
