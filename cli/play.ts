@@ -2,24 +2,37 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { shortId, toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
-import { createProgram, loadWorld, programOptions, saidIn } from "./program.ts";
+import { createProgram, loadWorld, packHelp, programOptions, saidIn } from "./program.ts";
 import type { Proposal } from "#contracts/propose";
 import { proposalCards } from "../web/page/format.ts";
-import { describePlugins, worldsFolder } from "./packs.ts";
+import { describePlugins } from "./packs.ts";
 import { readTexts } from "./texts.ts";
 
 const { values: args } = parseArgs({
   options: {
     ...programOptions,
     game: { type: "string", default: "default" },
-    /** Starts another game, with a name of its own. */
+    help: { type: "boolean" },
+    demo: { type: "boolean" },
     new: { type: "boolean", default: false },
     with: { type: "string", multiple: true },
-    world: { type: "string", default: join(worldsFolder, "mist-harbour") },
-    /** What you read; a new game is also told in it. */
+    world: { type: "string", default: "mist-harbour" },
     language: { type: "string", default: Intl.DateTimeFormat().resolvedOptions().locale },
   },
 });
+if (args.help) {
+  console.log(`Usage: node cli/play.ts [options]
+  --world <id|folder>  Start in this world (default mist-harbour)
+  --with <id|folder>   Add an extension at the start (repeatable)
+  --game <name>        Open or create a named game (default "default")
+  --new                Start a fresh game with a generated name
+  --language <tag>     Choose the reader's language and the language of a new game
+  --demo               Use fixed answers and ignore model configuration
+  --models <file>      Read model configuration from this file
+  --debug <file>       Append calls to this private JSONL log
+${packHelp}`);
+  process.exit(0);
+}
 const texts = readTexts(join(import.meta.dirname, "texts"));
 const t = (key: string) => translate(texts, args.language, key) ?? key;
 
@@ -57,7 +70,7 @@ function report(result: Result | undefined): void {
   previewed = "";
 }
 
-const { kernel, hasModel, packs } = await createProgram(args);
+const { kernel, hasModel, packs } = await createProgram({ ...args, models: args.demo ? undefined : args.models });
 
 async function start(): Promise<Game> {
   if (!args.new) {
@@ -67,7 +80,8 @@ async function start(): Promise<Game> {
       if (toFailure(error).code !== "not_found") throw error;
     }
   }
-  const { title, start } = await loadWorld(args.world, args.language, args.with, packs);
+  const folder = (name: string) => packs.worlds.get(name)?.folder ?? name;
+  const { title, start } = await loadWorld(folder(args.world), args.language, args.with?.map(folder), packs);
   const id = args.new ? shortId(basename(args.world)) : args.game;
   out(`${title} (--game ${id})\n`);
   return kernel.create({ id, ...start });

@@ -113,7 +113,7 @@ What a world, an extension, a switch or a sentence from the player does is the s
 - **Settings are not state.** What a player owns or how healthy they are changes only through the plugin that keeps it.
 - **Only the player can call it**, by pressing a button that shows what will happen. A plugin or a model can propose such a button and nothing more.
 - Only while the main plugin holds the baton and nothing waits. A plugin that is switched off keeps its state and goes on from there; it does not make up for what it missed. Going back to a step whose plugins are no longer installed is refused.
-- **An agent writes worlds, not our code.** Authors write what they like in their own words; their agent turns it into a pack with the instructions in the README. `node cli/pack.ts check <folder>` checks the combined settings, references and pictures and plays the opening in every language with fixed answers. The game itself only takes small additions.
+- **An agent writes worlds, not our code.** Authors write what they like in their own words; their agent turns it into a pack with `docs/authors.md`. `node cli/pack.ts check <folder>` checks the combined settings, references and pictures and plays the opening in every language with fixed answers. The game itself only takes small additions.
 - No merging by rules, no dependency solver, no order of loading, no hooks, no form made from a schema.
 
 ## 7. Safety
@@ -168,10 +168,12 @@ Details and evidence stay in the old repository; look them up there, do not move
 | 3 Worlds (done) | Bookkeeper, web page, lore, sheet, plot, journal, table of models, SQLite | the world Mistport has moved over; one game is played from two clients in turn |
 | 4 Better play (done) | Quests, suggestions, themes, items, dice, making a character | both worlds are played through with all of them |
 | 5 Changing a running game (done) | Declared settings, `change`, stopping, a call that says which screen it answers | in a real game a person added in the middle appears when they are met; a plugin is switched off and is back after undo; a late click on an old screen does nothing |
-| 6 Packs | Finding and checking them, extensions, plugins from outside, one page for authors and their agents | an extension of Mistport and a plugin, both written outside the repository, work without changing a file in it; an agent makes a playable world out of a page of prose |
+| 6 Packs (done) | Finding and checking them, extensions, plugins from outside, one page for authors and their agents | an extension of Mistport and a plugin, both written outside the repository, work without changing a file in it; an agent makes a playable world out of a page of prose |
 | 7 Adding by talking (done) | A plugin that turns a sentence into an addition and shows it for confirmation | one sentence changes a running game and nobody sees JSON |
 | 8 Long games | A ledger that stays right and short, goals that keep the story moving; compaction only for cost | after 60 turns no goal is stuck, no note is outdated and the story still moves |
 | 9 Strangers' code, then the outside | Sandbox; Telegram, images | one game is played on the page and in a chat |
+
+Step 6 was accepted with an agent that knew only the README: from a page of prose it made a world in two languages with a plugin of its own that counts days, cold and coal, in four runs of the check.
 
 Step 8 is mostly done. In three games of 60 turns over half of the turns led nowhere, while 15 of 16 contradictions happened with the right passage still in the conversation. So neither memory nor compaction was missing: since the narrator knows the open goals and the bookkeeper corrects itself, two of these games no longer stand still. In Mistport three of its four quests end within 60 turns, before it was two. Still open: a judge that takes 9 seconds there.
 

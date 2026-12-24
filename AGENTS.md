@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and also for games that need no model.
-**Playable** in the command line and on a web page, with two worlds, characters of one's own, lasting values, belongings, quests, secrets, suggestions, dice and fights, in any language, and a running game can take in plugins and content. What comes next is in `dev/design.md` section 10; the owner agreed to that order on 2026-12-24.
+**Playable** in the command line and on a web page, with two worlds, characters of one's own, lasting values, belongings, quests, secrets, suggestions, dice and fights, in any language, and a running game takes in plugins and content, also by talking; worlds and plugins may come from outside the repository, see `docs/authors.md`. What comes next is in `dev/design.md` section 10; the owner agreed to that order on 2026-12-24.
 
 ## Principles that matter most
 

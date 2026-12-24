@@ -38,7 +38,7 @@ The browser asks for a name and the password; any name will do. Everybody with t
 ## In the command line
 
 `node cli/play.ts` needs no browser. Type what you say or do. When numbered options appear, enter a number. `/undo` goes back, `/retry` tries again, `/quit` leaves.
-Use the same `--game` name to go on later, or `--new` to start another one.
+Use `--help` for options and `--demo` for fixed answers even with a model configured. Use the same `--game` name to go on later, or `--new` to start another one.
 
 ## Languages
 
@@ -48,48 +48,7 @@ Adding a language to a plugin needs no code. Next to `en/` in its `texts/` folde
 
 ## Your own world
 
-Copy a folder from `worlds/` into `~/.covel-v3/packs/`, give it a new name using letters, digits, `-` and `_`, and restart the server. Use `--packs <folder>` to look elsewhere. `mist-harbour` is the smallest one, `mistport` uses everything. `world.json` says which plugins take part and what they need to know:
-
-| Plugin | What the world gives it |
-| --- | --- |
-| `official.character` | `questions`: what the player chooses before the story begins, each option with words for the player (`about`), for the narrator (`tell`) and `items`; it needs `"first": "official.character"` in `world.json` |
-| `official.narrator` | `world`: what is always true, and the opening |
-| `official.lore` | `entries` for people, places and things. The narrator learns them when first mentioned or from the next passage if the entry has `always: true` |
-| `official.sheet` | `values`: numbers and stages, each with the rule for when it changes |
-| `official.plot` | `points`: goals of quests the player sees, and secrets the narrator learns when they are due |
-| `official.items` | `start`: what the player carries at the beginning, money included |
-| `official.author`, `official.bookkeeper`, `official.journal`, `official.guide`, `official.checks`, `official.combat` | nothing; `guide` suggests what to do next and costs one more short request per passage; `checks` rolls dice when the player tries something that may fail, belongings, strengths and wounds count |
-
-A point of the plot happens when a model finds its `when` in the story, when its `if` fits the values, or when both do:
-
-```json
-{ "id": "cross", "quest": "Over the river", "about": "What the player knows about it.", "goal": "Cross the bridge", "when": "The player has crossed the bridge." },
-{ "id": "flood", "if": { "tide": ["flood"], "trust": { "min": 3 } }, "tell": "The bridge is gone.", "cancels": ["cross"] }
-```
-
-A point with `quest` and `goal` is shown, one without is a secret. `tell` is what the narrator learns once it has happened, `after` names points that come first. Players also take on quests of their own in the story; nothing has to be prepared for that.
-
-`{ "file": { "en": "en.md", "zh": "zh.md" } }` stands for a file in the language of the game and `{ "image": "name.webp" }` for a picture. A game keeps the world as it was when it started.
-
-To extend Mistport, make a folder named `visitors` there and give it this `world.json`. An extension can switch on more plugins and append to lists that allow additions. Give new entries their own ids.
-
-```json
-{
-  "title": { "en": "Visitors" },
-  "extends": "mistport",
-  "settings": { "official.lore": { "entries": [
-    { "id": "piper", "name": "Piper", "text": "Piper repairs the tide bell." }
-  ] } }
-}
-```
-
-```sh
-node cli/pack.ts list
-node cli/pack.ts check ~/.covel-v3/packs/visitors
-node cli/play.ts --new --world worlds/mistport --with ~/.covel-v3/packs/visitors
-```
-
-`check` tries the opening in each language with fixed answers and prints only problems. The same folder can hold a theme or a plugin. **Plugins run with full rights on your computer.** Review the code before running `node cli/pack.ts trust ann.weather` with its id. Changes to the code require fresh consent. Restart the program to pick up changes.
+[Turn a story into a playable world](docs/authors.md). The guide covers world files, extensions, secrets, checking a pack and writing a plugin. **External plugins run with full rights on your computer.** Review their code before granting trust.
 
 ## Themes
 

@@ -3,7 +3,7 @@ import { appendOnly, definePlugin, every, fail, view, type Ctx } from "#kernel";
 import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { plot } from "#contracts/plot";
-import { sheet } from "#contracts/sheet";
+import { readValues, values } from "#contracts/values";
 
 const pointSchema = z
   .strictObject({
@@ -22,7 +22,7 @@ const pointSchema = z
 type Point = z.infer<typeof pointSchema>;
 const settings = z.strictObject({ points: z.array(pointSchema).meta({ description: "Goals and secrets that can each happen once", grows: true }) });
 
-const uses = { sheets: every(sheet) };
+const uses = { providers: every(values) };
 const state = {
   points: z.record(z.string(), z.enum(["done", "missed"])).default({}),
   /** What the player took on during the story. */
@@ -41,10 +41,10 @@ async function goals(ctx: C) {
 /** The points that can happen now. */
 async function open(ctx: C): Promise<Point[]> {
   const known = await ctx.state.get("points");
-  const values = Object.assign({}, ...(await Promise.all(ctx.use.sheets.map((sheet) => sheet.values(null)))));
+  const current = await readValues(ctx.use.providers);
   const holds = ([id, want]: [string, Point["if"][string]]) => {
-    const now = values[id];
-    if (Array.isArray(want)) return want.includes(now);
+    const now = current.get(id);
+    if (Array.isArray(want)) return typeof now === "string" && want.includes(now);
     return typeof now === "number" && now >= (want.min ?? -Infinity) && now <= (want.max ?? Infinity);
   };
   return (await all(ctx)).filter(
