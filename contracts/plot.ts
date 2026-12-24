@@ -26,7 +26,7 @@ export const plot = defineContract("plot@1", {
       input: z.object({
         quest: z.string().min(1).max(60).describe("A short title, in the language of the passage"),
         about: z.string().min(1).max(400).describe("One or two sentences: who wants what and why, and what was promised for it. Only what the player knows"),
-        goals: z.array(z.string().min(1).max(200)).min(1).max(3).describe("What has to be done, in order, each something that a later passage can show as done"),
+        goals: z.array(z.string().min(1).max(200)).min(1).max(3).describe("Short goals as the player will read them, in order, each something that a later passage can show as done"),
       }),
       output: z.null(),
       effect: "write",

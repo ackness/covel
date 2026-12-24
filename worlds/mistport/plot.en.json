@@ -3,7 +3,7 @@
     "id": "examine-half-letter",
     "quest": "Where Did Qi Go?",
     "about": "This morning Guildmaster Qi left half a letter saying he had gone into the Undertow, and vanished. But when he set out the sea was at high water and there was no way down. Su Yao wants to know where he really went.",
-    "goal": "Examine the half-letter with Su Yao and note its words and the black tide-salt on its edge",
+    "goal": "Examine the half-letter with Su Yao",
     "when": "The player has read Qi's half-letter or heard its words."
   },
   {
@@ -33,7 +33,7 @@
     "quest": "The Missing Page of Report 74",
     "goal": "Find independently verifiable testimony or records tracing where the fragment went, and secure them",
     "after": [
-      "examine-half-letter"
+      "inspect-archive-records"
     ],
     "when": "The player obtains independent testimony or records identifying who removed the page or where the hinged-tooth grey fragment went, and takes a concrete step to preserve that evidence."
   },
@@ -41,7 +41,7 @@
     "id": "compare-tide-lines",
     "quest": "Three Times in the Echo Gallery",
     "about": "The Echo Gallery is the first passage this deep ebb has laid bare. Qi may have come through it, but the traces there do not agree on when. Once the water returns, nothing will be left of them.",
-    "goal": "Compare the Echo Gallery's tide lines, Qi's tide-sigil, the private unit's rope marks, and the nursery-rhyme copper plate",
+    "goal": "Examine the Echo Gallery's tide lines and any other traces left there",
     "after": [
       "examine-half-letter"
     ],
@@ -60,9 +60,9 @@
     "id": "read-first-record",
     "quest": "The Survivor's First Words",
     "about": "Three years ago a diving party went down and one person came back. He is kept in Stilltide Asylum in the Upper City and says only one thing: \"It woke up down there.\" Is that what he said at first?",
-    "goal": "Read the survivor's earliest ward record and check how his words were altered",
+    "goal": "Read the survivor's earliest ward record and check whether it matches what he says now",
     "after": [
-      "examine-half-letter"
+      "inspect-archive-records"
     ],
     "when": "At Stilltide Asylum, the player inspects the three-years-ago survivor's earliest ward record or clear signs of alteration or removal, verifying that his first words were not \"It woke up down there.\""
   },
@@ -71,7 +71,7 @@
     "quest": "The Survivor's First Words",
     "goal": "Hear the survivor firsthand, compare his words with the record, and keep a verifiable copy",
     "after": [
-      "examine-half-letter"
+      "inspect-archive-records"
     ],
     "when": "The player hears the survivor on the lowest floor of Stilltide Asylum firsthand, compares his words with the ward record, and keeps a verifiable written copy."
   },

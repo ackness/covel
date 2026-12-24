@@ -23,7 +23,7 @@ export const sheet = defineContract("sheet@1", {
       callers: ["model", "plugin"],
     },
     move: {
-      description: "Move something from the list of values to another stage, when the passage has just shown that.",
+      description: "Move something from the list of values to another stage, when the passage has just shown the case described there.",
       input: z.object({
         id: z.string().describe("Its id from the list"),
         to: z.string().describe("The name of the new stage, exactly as listed"),
