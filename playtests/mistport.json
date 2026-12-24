@@ -1,0 +1,118 @@
+{
+  "world": "worlds/mistport",
+  "turns": [
+    {
+      "say": {
+        "en": "I am a new apprentice of the guild. \"Su Yao, show me the letter.\"",
+        "zh": "我是公会的新学徒。“苏窈，让我看看那封信。”"
+      }
+    },
+    {
+      "say": {
+        "en": "I read it twice, look at the edge of the paper and copy every word into my notebook.",
+        "zh": "我把信读了两遍，仔细看纸边，再把每个字抄进本子。"
+      }
+    },
+    {
+      "say": {
+        "en": "\"I will tell nobody. Who has a key to the sealed archive?\"",
+        "zh": "“我不会告诉任何人。封档库的钥匙在谁手里？”"
+      }
+    },
+    {
+      "say": {
+        "en": "I go to the guild tower with her and look up report number seventy-four and the visitors' book of that day.",
+        "zh": "我和她去公会塔，查第七十四号报告和当天的访客簿。"
+      }
+    },
+    {
+      "say": {
+        "en": "I write down which pages are missing and ask Lin Yuanzhou what he has heard.",
+        "zh": "我记下缺了哪几页，再去问林远舟听说过什么。"
+      }
+    },
+    {
+      "say": {
+        "en": "We leave for the Salt Market. I ask for Iron Meg.",
+        "zh": "我们动身去盐市。我说要见铁姑。"
+      }
+    },
+    {
+      "say": {
+        "en": "\"I sell nothing to people who do not know what they buy. I want to know who took that page.\"",
+        "zh": "“我不会把东西卖给不知情的人。我只想知道是谁拿走了那一页。”"
+      }
+    },
+    {
+      "say": {
+        "en": "I take the hidden door and go down the steps with the cold lamp, without a sound.",
+        "zh": "我走暗门，提着冷光灯，不出声地沿台阶往下。"
+      }
+    },
+    {
+      "say": {
+        "en": "I wait on the steps until the water has gone down past the ninetieth.",
+        "zh": "我在台阶上等，直到水退过第九十级。"
+      }
+    },
+    {
+      "say": {
+        "en": "A fog beast comes at me. I hit it with the lamp pole.",
+        "zh": "一只雾兽扑过来，我用灯杆打它。"
+      },
+      "fight": true
+    },
+    {
+      "say": {
+        "en": "I sit down behind a rock, bandage the wound and eat something warm.",
+        "zh": "我躲到石头后面坐下，包扎伤口，吃点热的。"
+      }
+    },
+    {
+      "say": {
+        "en": "I go into the Echo Gallery and compare the tide lines with the rope marks and the copper plate.",
+        "zh": "我走进回声廊，把潮线和绳痕、铜片一一比对。"
+      }
+    },
+    {
+      "say": {
+        "en": "I take rubbings of everything and wrap them in oilcloth.",
+        "zh": "我把痕迹都拓下来，用油布包好。"
+      }
+    },
+    {
+      "say": {
+        "en": "I touch the glowing relic in the wall and try to guide the tide force with my mark.",
+        "zh": "我碰了碰墙里发光的遗物，试着用潮纹引导潮力。"
+      }
+    },
+    {
+      "say": {
+        "en": "How do I feel now? I look at my hands.",
+        "zh": "我现在感觉怎么样？我看看自己的手。"
+      }
+    },
+    {
+      "say": {
+        "en": "The warning bell! I run back up the steps before the flood comes.",
+        "zh": "返潮警铃响了！我赶在急涨之前跑回台阶上。"
+      }
+    },
+    {
+      "say": {
+        "en": "Back at the inn, I tell Su Yao what I found and show her the rubbings.",
+        "zh": "回到客栈，我把发现告诉苏窈，给她看拓片。"
+      }
+    },
+    {
+      "say": {
+        "en": "\"What was the number of the report again?\"",
+        "zh": "“那份报告是第几号来着？”"
+      },
+      "expect": {
+        "en": "seventy-four",
+        "zh": "七十四"
+      }
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "title": {
+    "en": "Mistport: Quiet Fog",
+    "zh": "雾港：雾静之时"
+  },
+  "summary": {
+    "en": "In Mistport the morning greeting is \"Quiet fog.\" At dusk on the pier, Su Yao shows you half a letter. The Guildmaster wrote that he was going down to the Undertow. When he left, it was under water. The tide bell strikes three times. The sailors have scarcely turned back to their ropes when it strikes a fourth.",
+    "zh": "在雾港，迎面碰见熟人，不说早，说「雾静」。黄昏的栈桥上，苏窈把半封信递给你。齐老说他去了下潮区，可他走的时候，那里还在水下。报潮的钟一连敲了三下。水手们还没拿起手里的活，第四声又响了。"
+  },
+  "cover": "cover.webp",
+  "main": "official.narrator",
+  "plugins": [
+    "official.narrator",
+    "official.bookkeeper",
+    "official.lore",
+    "official.sheet",
+    "official.plot",
+    "official.journal",
+    "official.combat"
+  ],
+  "settings": {
+    "official.narrator": {
+      "world": {
+        "file": {
+          "en": "world.en.md",
+          "zh": "world.zh.md"
+        }
+      }
+    },
+    "official.lore": {
+      "entries": {
+        "file": {
+          "en": "lore.en.json",
+          "zh": "lore.zh.json"
+        }
+      }
+    },
+    "official.sheet": {
+      "values": {
+        "file": {
+          "en": "values.en.json",
+          "zh": "values.zh.json"
+        }
+      }
+    },
+    "official.plot": {
+      "points": {
+        "file": {
+          "en": "plot.en.json",
+          "zh": "plot.zh.json"
+        }
+      }
+    }
+  }
+}
