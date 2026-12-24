@@ -1,0 +1,72 @@
+/* Mistport over Stage: brine-wet slate, rolling lighthouse mist, pier-lamp amber, prominent tide gauges. */
+:root {
+  --ground: #060a0d;
+  --surface: rgb(7 13 18 / 0.82);
+  --raised: rgb(14 23 30 / 0.84);
+  --header-bg: rgb(6 11 15 / 0.86);
+  --accent: #95d7d8;
+  --accent-2: #e2b878;
+  --line: rgb(149 215 216 / 0.18);
+  --line-strong: rgb(149 215 216 / 0.48);
+  --fill: linear-gradient(90deg, #5da8b3, #95d7d8 72%, #e2b878);
+}
+
+.home {
+  background:
+    radial-gradient(ellipse 65% 42% at 24% 10%, rgb(164 203 210 / 0.16), transparent 64%),
+    linear-gradient(180deg, rgb(6 10 13 / 0.12), rgb(6 10 13 / 0.4) 48%, rgb(6 10 13 / 0.94));
+}
+.hero h1 {
+  text-shadow: 0 2px 30px rgb(6 10 13 / 0.92), 0 0 24px rgb(149 215 216 / 0.22);
+}
+
+.game {
+  background:
+    radial-gradient(ellipse 55% 40% at 22% 10%, rgb(164 203 210 / 0.14), transparent 65%),
+    radial-gradient(ellipse 36% 32% at 6% 86%, rgb(226 184 120 / 0.12), transparent 60%),
+    linear-gradient(90deg, rgb(6 10 13 / 0.36), transparent 36%, transparent 56%, rgb(6 10 13 / 0.72));
+}
+.reading {
+  border-color: rgb(149 215 216 / 0.24);
+}
+.message {
+  border-left-color: var(--accent-2);
+}
+
+/* Keep the status sheet first and make the Tide and Deep Ebb gauges stand out from numeric bars. */
+aside [data-plugin="official.sheet"] {
+  order: -1;
+  border-top: 2px solid var(--accent);
+}
+[data-plugin="official.sheet"] .row:not(:has(progress)) {
+  margin: 0.3rem -0.35rem;
+  padding: 0.35rem 0.55rem;
+  border-left: 2px solid var(--accent);
+  border-radius: 0.25rem;
+  background: rgb(149 215 216 / 0.11);
+}
+[data-plugin="official.sheet"] .row:not(:has(progress)) span + span {
+  color: var(--accent);
+  font-weight: 600;
+}
+[data-plugin="official.sheet"] .row:not(:has(progress)) + .row:not(:has(progress)) {
+  border-left-color: var(--accent-2);
+  background: rgb(226 184 120 / 0.11);
+}
+[data-plugin="official.sheet"] .row:not(:has(progress)) + .row:not(:has(progress)) span + span {
+  color: var(--accent-2);
+}
+
+aside [data-plugin="official.plot"].more {
+  border-left-color: var(--accent-2);
+  color: var(--accent-2);
+}
+[data-plugin="official.lore"] img {
+  border-color: rgb(149 215 216 / 0.32);
+}
+
+@media (max-width: 56rem) {
+  .home {
+    background: linear-gradient(180deg, rgb(6 10 13 / 0.6), rgb(6 10 13 / 0.76) 55%, rgb(6 10 13 / 0.96));
+  }
+}

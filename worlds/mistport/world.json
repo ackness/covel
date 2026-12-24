@@ -8,6 +8,8 @@
     "zh": "在雾港，迎面碰见熟人，不说早，说“雾静”。黄昏的栈桥上，苏窈拿出半封信给你看。公会长齐老在信里说他去了下潮区，可他走的时候，那里还在水下。钟塔的钟一连敲了三下。水手们还没拿起手里的活，第四声又响了。"
   },
   "cover": "cover.webp",
+  "theme": "stage",
+  "style": "style.css",
   "main": "official.narrator",
   "plugins": [
     "official.narrator",

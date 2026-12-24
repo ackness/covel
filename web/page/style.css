@@ -4,15 +4,41 @@
   --ground: #0b0a1c;
   --text: #ece9ff;
   --muted: #a9a3d6;
-  --violet: #a78bfa;
-  --ember: #ff8f6b;
+  --accent: #a78bfa;
+  --accent-2: #ff8f6b;
   --danger: #ff7a8a;
-  --glass: rgb(11 10 28 / 0.72);
+  --on-accent: #120d2a;
+  --surface: rgb(11 10 28 / 0.72);
   --raised: rgb(24 21 54 / 0.72);
+  --header-bg: rgb(14 12 34 / 0.86);
+  --input-bg: rgb(8 7 22 / 0.7);
+  --dialog-bg: var(--ground);
+  --scrim: rgb(4 3 14 / 0.7);
+  --home-scrim: linear-gradient(75deg, rgb(11 10 28 / 0.88), rgb(11 10 28 / 0.25) 60%, transparent);
+  --thumb-scrim: linear-gradient(transparent, rgb(11 10 28 / 0.9));
+  --thumb-text: #ece9ff;
   --line: rgb(196 181 253 / 0.18);
-  --glow: linear-gradient(100deg, #8b5cf6, #c084fc 55%, var(--ember));
-  --sans: "Geist", "Inter", system-ui, sans-serif;
+  --line-strong: rgb(167 139 250 / 0.45);
+  --accent-bg: linear-gradient(100deg, #8b5cf6, #c084fc 55%, var(--accent-2));
+  --said-bg: linear-gradient(100deg, rgb(91 63 181 / 0.6), rgb(120 53 110 / 0.6));
+  --said-line: rgb(167 139 250 / 0.4);
+  --track: rgb(255 255 255 / 0.08);
+  --fill: var(--accent-bg);
+  --page-bg:
+    radial-gradient(ellipse 70% 55% at 12% -10%, rgb(139 92 246 / 0.22), transparent 60%),
+    radial-gradient(ellipse 80% 55% at 50% 112%, rgb(255 143 107 / 0.12), transparent 60%),
+    var(--ground);
+  --blur: blur(14px);
+  --shadow: 0 32px 90px -36px rgb(4 3 14 / 0.9);
+  --hero-shadow: 0 12px 34px -14px var(--accent);
+  --radius: 0.875rem;
+  --radius-sm: 0.625rem;
+  --radius-lg: 1.125rem;
+  --story-width: 44rem;
+  --panel-width: 21rem;
+  --sans: "Geist", "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
   --serif: "Fraunces", "ZCOOL XiaoWei", "Songti SC", "Noto Serif SC", "Noto Serif CJK SC", ui-serif, Georgia, serif;
+  --display: var(--serif);
 }
 
 * {
@@ -29,10 +55,7 @@ body {
   flex-direction: column;
   color: var(--text);
   font: 1rem/1.6 var(--sans);
-  background:
-    radial-gradient(ellipse 70% 55% at 12% -10%, rgb(139 92 246 / 0.22), transparent 60%),
-    radial-gradient(ellipse 80% 55% at 50% 112%, rgb(255 143 107 / 0.12), transparent 60%),
-    var(--ground);
+  background: var(--page-bg);
 }
 .backdrop {
   position: fixed;
@@ -52,31 +75,35 @@ textarea {
   font: inherit;
   color: inherit;
 }
+option {
+  background: var(--dialog-bg);
+  color: var(--text);
+}
 button,
 select {
   padding: 0.4rem 0.9rem;
   border: 1px solid var(--line);
-  border-radius: 0.625rem;
+  border-radius: var(--radius-sm);
   background: var(--raised);
   cursor: pointer;
   white-space: nowrap;
 }
 button:hover:enabled,
 select:hover {
-  border-color: var(--violet);
+  border-color: var(--accent);
 }
 button:disabled {
   opacity: 0.45;
   cursor: default;
 }
 :focus-visible {
-  outline: 2px solid var(--violet);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .primary {
   border: 0;
-  background: var(--glow);
-  color: #120d2a;
+  background: var(--accent-bg);
+  color: var(--on-accent);
   font-weight: 600;
 }
 a {
@@ -94,7 +121,7 @@ header {
   gap: 0.75rem;
   padding: 0.6rem 1.25rem;
   border-bottom: 1px solid var(--line);
-  background: rgb(14 12 34 / 0.86);
+  background: var(--header-bg);
   font-size: 0.875rem;
 }
 .brand {
@@ -102,14 +129,14 @@ header {
   align-items: center;
   gap: 0.6rem;
   margin-right: auto;
-  font: italic 1.2rem var(--serif);
+  font: italic 1.2rem var(--display);
 }
 .brand img {
   width: 1.75rem;
   border-radius: 0.4rem;
 }
 header h1 {
-  font: 1.05rem var(--serif);
+  font: 1.05rem var(--display);
   letter-spacing: 0.06em;
   margin-right: auto;
   overflow: hidden;
@@ -129,7 +156,7 @@ header h1 {
   align-items: end;
   gap: 2rem;
   padding: clamp(1.25rem, 4vw, 3.5rem);
-  background: linear-gradient(75deg, rgb(11 10 28 / 0.88), rgb(11 10 28 / 0.25) 60%, transparent);
+  background: var(--home-scrim);
 }
 .hero {
   display: grid;
@@ -137,21 +164,21 @@ header h1 {
   gap: 1.1rem;
 }
 .hero h1 {
-  font: clamp(2.5rem, 7vw, 4.25rem) / 1.15 var(--serif);
+  font: clamp(2.5rem, 7vw, 4.25rem) / 1.15 var(--display);
   letter-spacing: 0.05em;
 }
 .hero .primary {
   padding: 0.75rem 2.25rem;
   font-size: 1.05rem;
-  box-shadow: 0 12px 34px -14px var(--violet);
+  box-shadow: var(--hero-shadow);
 }
 .games {
   max-height: 20rem;
   overflow: auto;
   padding: 1rem;
   border: 1px solid var(--line);
-  border-radius: 0.875rem;
-  background: var(--glass);
+  border-radius: var(--radius);
+  background: var(--surface);
 }
 .games a {
   display: flex;
@@ -178,15 +205,18 @@ small {
   overflow: hidden;
 }
 .worlds [aria-current="true"] {
-  border-color: var(--ember);
+  border-color: var(--accent-2);
 }
 .worlds span {
   position: absolute;
   inset: auto 0 0;
   padding: 1.5rem 0.75rem 0.5rem;
-  background: linear-gradient(transparent, rgb(11 10 28 / 0.9));
-  font-family: var(--serif);
+  background: var(--thumb-scrim);
+  color: var(--thumb-text);
+  font-family: var(--display);
+  line-height: 1.25;
   text-align: start;
+  white-space: normal;
 }
 
 /* Playing */
@@ -194,7 +224,7 @@ small {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr minmax(0, 44rem) 1fr;
+  grid-template-columns: 1fr minmax(0, var(--story-width)) 1fr;
   gap: 1.25rem;
   padding: 1rem 1.25rem;
 }
@@ -204,10 +234,10 @@ small {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line);
-  border-radius: 1.125rem;
-  background: var(--glass);
-  backdrop-filter: blur(14px);
-  box-shadow: 0 32px 90px -36px rgb(4 3 14 / 0.9);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  backdrop-filter: var(--blur);
+  box-shadow: var(--shadow);
 }
 .story {
   flex: 1;
@@ -219,23 +249,26 @@ small {
   margin-bottom: 1.1em;
   font: 1.0938rem/1.9 var(--serif);
   white-space: pre-line;
+  overflow-wrap: break-word;
 }
 .said {
   width: fit-content;
   max-width: 85%;
   margin: 1.5rem 0 1.5rem auto;
   padding: 0.6rem 1rem;
-  border: 1px solid rgb(167 139 250 / 0.4);
-  border-radius: 0.875rem 0.875rem 0.2rem;
-  background: linear-gradient(100deg, rgb(91 63 181 / 0.6), rgb(120 53 110 / 0.6));
+  border: 1px solid var(--said-line);
+  border-radius: var(--radius) var(--radius) 0.2rem;
+  background: var(--said-bg);
   white-space: pre-line;
+  overflow-wrap: break-word;
 }
 .message {
   margin: 0.3rem 0;
   padding-left: 0.9rem;
-  border-left: 2px solid var(--violet);
+  border-left: 2px solid var(--accent);
   color: var(--muted);
   font-size: 0.9375rem;
+  overflow-wrap: break-word;
 }
 .message + .prose {
   margin-top: 1.5rem;
@@ -274,11 +307,11 @@ small {
   margin: 0 clamp(0.75rem, 3vw, 1.5rem) 1.25rem;
   padding: 0.5rem;
   border: 1px solid var(--line);
-  border-radius: 0.875rem;
-  background: rgb(8 7 22 / 0.7);
+  border-radius: var(--radius);
+  background: var(--input-bg);
 }
 .reading form:focus-within {
-  border-color: var(--violet);
+  border-color: var(--accent);
 }
 textarea {
   flex: 1;
@@ -306,7 +339,7 @@ textarea:focus-visible {
 .choices button {
   padding: 0.8rem;
   white-space: normal;
-  border-color: rgb(167 139 250 / 0.45);
+  border-color: var(--line-strong);
 }
 .ideas .choices {
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
@@ -320,7 +353,7 @@ textarea:focus-visible {
 }
 
 .more {
-  color: var(--ember);
+  color: var(--accent-2);
   text-align: start;
   white-space: normal;
 }
@@ -330,17 +363,19 @@ dialog {
   margin: auto;
   padding: 1.25rem;
   border: 1px solid var(--line);
-  border-radius: 1rem;
-  background: var(--ground);
+  border-radius: var(--radius-lg);
+  background: var(--dialog-bg);
   color: var(--text);
 }
 dialog::backdrop {
-  background: rgb(4 3 14 / 0.7);
+  background: var(--scrim);
 }
 dialog .card {
   margin-bottom: 1rem;
   padding: 0;
   border: 0;
+  background: none;
+  backdrop-filter: none;
 }
 dialog .row {
   padding-top: 0.6rem;
@@ -352,7 +387,7 @@ aside {
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
-  max-width: 21rem;
+  max-width: var(--panel-width);
   scrollbar-width: thin;
 }
 .card {
@@ -360,15 +395,16 @@ aside {
   width: 100%;
   padding: 0.9rem 1.1rem;
   border: 1px solid var(--line);
-  border-radius: 0.875rem;
-  background: var(--glass);
-  backdrop-filter: blur(14px);
+  border-radius: var(--radius);
+  background: var(--surface);
+  backdrop-filter: var(--blur);
   font-size: 0.9rem;
+  overflow-wrap: break-word;
 }
 .card h2,
 .games h2 {
   margin-bottom: 0.4rem;
-  color: var(--ember);
+  color: var(--accent-2);
   font-size: 0.875rem;
   letter-spacing: 0.06em;
 }
@@ -382,7 +418,7 @@ aside {
   height: 3.5rem;
   margin-right: 0.8rem;
   border: 1px solid var(--line);
-  border-radius: 0.6rem;
+  border-radius: var(--radius-sm);
   object-fit: cover;
   object-position: top;
 }
@@ -404,16 +440,16 @@ progress {
   border: 0;
   border-radius: 1rem;
   overflow: hidden;
-  background: rgb(255 255 255 / 0.08);
+  background: var(--track);
 }
 progress::-webkit-progress-bar {
   background: none;
 }
 progress::-webkit-progress-value {
-  background: var(--glow);
+  background: var(--fill);
 }
 progress::-moz-progress-bar {
-  background: var(--glow);
+  background: var(--fill);
 }
 
 @media (max-width: 64rem) {
@@ -447,6 +483,29 @@ progress::-moz-progress-bar {
     grid-template-columns: minmax(0, 1fr);
   }
   header {
-    padding: 0.5rem 0.75rem;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.5rem;
+    padding: 0.45rem 0.75rem;
+  }
+  .brand {
+    gap: 0.4rem;
+    font-size: 1.05rem;
+  }
+  header:has(h1) .brand {
+    margin-right: 0;
+  }
+  header h1 {
+    flex: 1 1 55%;
+    min-width: 0;
+    margin-right: 0;
+  }
+  header button,
+  header select {
+    padding: 0.28rem 0.5rem;
+    font-size: 0.8125rem;
+  }
+  header select {
+    max-width: 10rem;
+    min-width: 0;
   }
 }

@@ -33,7 +33,7 @@ The kernel only does these three things: load plugins, route contracts, run step
 | Panels, status bar, stage | Contract `view@1`, read by the client after every step |
 | A map or another way to draw | Planned: the plugin always gives plain blocks that can be played in the command line and may name a renderer for the web page, which can only trigger the options in those blocks. Needs one more line in `handoff`: whoever calls it may ask the holder itself to go on |
 | Worlds | A prepared start: which plugins, which settings, the lore in each language. All of it is saved in the first step, so later changes to a world do not touch old games |
-| Content packs, language packs | Only data, no code |
+| Content packs, language packs, themes of the web page | Only data, no code. A theme is CSS, which also decides place and size; a world may bind one and add its own. Other clients ignore them |
 | Undo, retry, branches | A new step that continues from an older one |
 | The conversation with the model | Append-only state. The log is always complete; what the model gets is computed from it, and compaction only changes the latter |
 | Debugging | A host plugin that provides `debug@1` and gets the input, result and time of every call |
@@ -151,7 +151,7 @@ Details and evidence stay in the old repository; look them up there, do not move
 | 3 Worlds (done) | Bookkeeper, web page, lore, sheet, plot, journal, table of models, SQLite | the world Mistport has moved over; one game is played from two clients in turn |
 | 4 The outside | Telegram, images | one game is played on the page and in a chat |
 
-Until the owner says otherwise, step 4 waits and playing gets better first: quests and suggestions (done), themes (being made), then by need items, checks with dice, making a character and compaction.
+Until the owner says otherwise, step 4 waits and playing gets better first: quests and suggestions (done), themes (done), then by need items, checks with dice, making a character and compaction.
 
 The sandbox comes when a third-party plugin is really to be installed, compaction when playtests show that conversations get too long.
 

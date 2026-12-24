@@ -19,6 +19,8 @@
   "waiting": "物語は続く……",
   "retry": "もう一度試す",
   "language": "言語",
+  "theme": "テーマ",
+  "follow_world": "世界に合わせる",
   "offline": "接続が切れました。再接続しています……",
   "close": "閉じる"
 }

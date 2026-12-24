@@ -64,6 +64,9 @@ test("two pages follow one game, each in its own language", async (t) => {
 
   const views = en.at(-1)!;
   assert.ok(views.type === "views" && views.undo !== null);
+  assert.ok(views.panel.some((item) => item.plugin === "official.sheet"));
+  assert.ok(views.panel.some((item) => item.plugin === "official.plot"));
+  assert.ok(views.focus.some((item) => item.plugin === "official.combat"));
   await post(`/games/${id}/call`, { name: "kernel@1/goto", input: { step: views.undo }, request: "r2" });
   const undone = await english();
   const screen = undone.find((e) => e.type === "screen");
@@ -72,6 +75,47 @@ test("two pages follow one game, each in its own language", async (t) => {
   const start = (await (await fetch(`${base}/start?language=ja`)).json()) as Start;
   assert.deepEqual(start.games.map((game) => [game.id, game.world]), [[id, "mist-harbour"]]);
   assert.equal(start.texts.undo, "元に戻す");
+  assert.equal(start.texts.follow_world, "世界に合わせる");
+  assert.deepEqual(start.themes.map((theme) => [theme.id, theme.title]), [
+    ["book", "書物"],
+    ["nocturne", "夜想"],
+    ["stage", "舞台"],
+  ]);
+  const mistport = start.worlds.find((world) => world.id === "mistport");
+  assert.deepEqual([mistport?.theme, mistport?.style], ["stage", "style.css"]);
+  const harbour = start.worlds.find((world) => world.id === "mist-harbour");
+  assert.deepEqual([harbour?.theme, harbour?.style], [undefined, undefined]);
+});
+
+test("theme and world stylesheets are served safely and path tricks are refused", async (t) => {
+  const { base } = await setup(t);
+  for (const [path, fragment] of [
+    ["/themes/nocturne/theme.css", "Nocturne"],
+    ["/themes/stage/theme.css", "#8fd3dc"],
+    ["/themes/book/theme.css", "#f0f1ec"],
+    ["/worlds/mistport/style.css", "official.sheet"],
+  ] as const) {
+    const res = await fetch(base + path);
+    assert.equal(res.status, 200, path);
+    assert.match(res.headers.get("content-type") ?? "", /^text\/css\b/);
+    assert.equal(res.headers.get("content-security-policy"), "default-src 'self'");
+    assert.ok((await res.text()).includes(fragment), path);
+  }
+  for (const bad of [
+    "/themes/stage/theme.json",
+    "/themes/stage/..%2F..%2Fpackage.json",
+    "/themes/..%2Fworlds/mistport/style.css",
+    "/themes/%ZZ/theme.css",
+    "/themes/missing/theme.css",
+    "/themes/stage/sub/a.css",
+    "/worlds/mistport/world.json",
+    "/worlds/mistport/world.en.md",
+    "/worlds/mistport/..%2Fmist-harbour/en.md",
+  ]) {
+    assert.equal((await fetch(base + bad)).status, 404, bad);
+  }
+  const cross = await fetch(`${base}/themes/stage/theme.css`, { headers: { "sec-fetch-site": "cross-site" } });
+  assert.equal(cross.status, 403);
 });
 
 test("other websites and strange paths are turned away", async (t) => {
@@ -79,11 +123,11 @@ test("other websites and strange paths are turned away", async (t) => {
   assert.equal((await post("/games", { world: "mist-harbour", language: "en" }, "text/plain")).error.code, "invalid_input");
   assert.equal((await post("/games", { world: "../worlds/mist-harbour", language: "en" })).error.code, "not_found");
   assert.equal((await post("/games/..%2F..%2Fsecret/events", null)).ok, false);
-  assert.equal((await fetch(`${base}/images/mist-harbour/..%2Fworld.json`)).status, 404);
+  assert.equal((await fetch(`${base}/worlds/mist-harbour/..%2Fworld.json`)).status, 404);
   const foreign = await fetch(`${base}/start`, { headers: { "sec-fetch-site": "cross-site" } });
   assert.equal(foreign.status, 403);
   assert.equal((await post("/games//call", { world: "mist-harbour", language: "en" })).ok, false);
-  assert.equal((await fetch(`${base}/images/%ZZ/cover.webp`)).status, 404);
+  assert.equal((await fetch(`${base}/worlds/%ZZ/cover.webp`)).status, 404);
   const rebound = request(base, { headers: { host: "evil.example" } }).end();
   const [response] = await once(rebound, "response");
   assert.equal(response.statusCode, 403);
@@ -94,10 +138,10 @@ test("with a password nothing is given away without it", async (t) => {
   const { base } = await setup(t, "open sesame");
   const get = (path: string, password?: string) =>
     fetch(base + path, { headers: password === undefined ? {} : { authorization: `Basic ${btoa(`me:${password}`)}` } });
-  for (const path of ["/", "/start", "/images/mist-harbour/cover.webp"]) {
+  for (const path of ["/", "/start", "/worlds/mist-harbour/cover.webp", "/themes/stage/theme.css", "/worlds/mistport/style.css"]) {
     assert.equal((await get(path)).status, 401);
     assert.equal((await get(path, "open")).status, 401);
     assert.equal((await get(path, "open sesame")).status, 200);
   }
-  assert.equal((await get("/images/mist-harbour/world.json", "open sesame")).status, 404, "only pictures are served");
+  assert.equal((await get("/worlds/mist-harbour/world.json", "open sesame")).status, 404, "only pictures, fonts and styles are served");
 });
