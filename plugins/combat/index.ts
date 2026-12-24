@@ -1,11 +1,13 @@
 import { z } from "zod";
-import { definePlugin, fail, kernel, main, view, type Ctx, type Text } from "#kernel";
+import { definePlugin, every, fail, kernel, main, view, type Ctx, type Text } from "#kernel";
 import { combat } from "#contracts/combat";
+import { health } from "#contracts/health";
 
 const ID = "official.combat";
+/** For worlds that do not count health; every fight starts afresh then. */
 const PLAYER_HP = 20;
 
-const uses = { kernel };
+const uses = { kernel, health: every(health) };
 const state = {
   fight: z
     .object({
@@ -14,11 +16,15 @@ const state = {
       enemyMaxHp: z.int(),
       enemyAttack: z.int(),
       hp: z.int(),
+      maxHp: z.int(),
     })
     .nullable()
     .default(null),
 };
 type C = Ctx<typeof uses, typeof state>;
+
+/** The world may keep the health of the player beyond this fight. */
+const kept = async (ctx: C) => ctx.use.health[0]?.get(null);
 
 const roll = (ctx: C, highest: number) => 1 + Math.floor(ctx.random() * highest);
 
@@ -47,10 +53,12 @@ async function round(ctx: C, action: "attack" | "defend" | "flee"): Promise<null
   }
 
   for (const text of lines) await ctx.show({ type: "text", text });
+  // Whoever loses a fight is beaten, not dead: what follows is up to the story.
+  if (await kept(ctx)) await ctx.use.health[0]!.set({ now: Math.max(1, fight.hp) });
   await ctx.state.set("fight", outcome ? null : fight);
   if (outcome)
     await ctx.use.kernel.handoff({
-      data: { reason: "combat", enemy: fight.enemy, outcome, playerHp: fight.hp, playerMaxHp: PLAYER_HP },
+      data: { reason: "combat", enemy: fight.enemy, outcome, playerHp: fight.hp, playerMaxHp: fight.maxHp },
     });
   return null;
 }
@@ -60,7 +68,8 @@ export const combatPlugin = definePlugin({ id: ID, uses, state })
   .provide(combat, {
     async start({ enemy, hp, attack }, ctx) {
       if (await ctx.state.get("fight")) throw fail("conflict", "A fight is already going on");
-      await ctx.state.set("fight", { enemy, enemyHp: hp, enemyMaxHp: hp, enemyAttack: attack, hp: PLAYER_HP });
+      const player = (await kept(ctx)) ?? { now: PLAYER_HP, max: PLAYER_HP };
+      await ctx.state.set("fight", { enemy, enemyHp: hp, enemyMaxHp: hp, enemyAttack: attack, hp: player.now, maxHp: player.max });
       await ctx.use.kernel.handoff({ to: ID, data: null });
       return { started: true as const };
     },
@@ -95,9 +104,9 @@ export const combatPlugin = definePlugin({ id: ID, uses, state })
             type: "card" as const,
             title: { key: "fight" },
             rows: [
-              [{ key: "you" }, `${fight.hp}/${PLAYER_HP}`],
-              [fight.enemy, `${fight.enemyHp}/${fight.enemyMaxHp}`],
-            ] as [Text, Text][],
+              { name: { key: "you" }, value: `${fight.hp}/${fight.maxHp}`, share: fight.hp / fight.maxHp },
+              { name: fight.enemy, value: `${fight.enemyHp}/${fight.enemyMaxHp}`, share: fight.enemyHp / fight.enemyMaxHp },
+            ],
           },
         },
         {

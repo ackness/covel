@@ -6,6 +6,10 @@ import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
 import { createKernel, pick, type Game, type Json, type NewGame } from "#kernel";
 import { combatPlugin } from "../plugins/combat/index.ts";
+import { journalPlugin } from "../plugins/journal/index.ts";
+import { lore } from "../plugins/lore/index.ts";
+import { plotPlugin } from "../plugins/plot/index.ts";
+import { sheetPlugin } from "../plugins/sheet/index.ts";
 import { bookkeeper } from "../plugins/bookkeeper/index.ts";
 import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
@@ -15,11 +19,13 @@ import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { readTexts } from "./texts.ts";
 
 const plugins = join(import.meta.dirname, "../plugins");
-export const officialTexts = {
-  [narrator.id]: readTexts(join(plugins, "narrator/texts")),
-  [bookkeeper.id]: readTexts(join(plugins, "bookkeeper/texts")),
-  [combatPlugin.id]: readTexts(join(plugins, "combat/texts")),
-};
+/** The plugins a world can choose from; each lives in the folder that its id names. */
+export const gamePlugins = [narrator, bookkeeper, lore, sheetPlugin, plotPlugin, journalPlugin, combatPlugin];
+export const officialTexts = Object.fromEntries(
+  gamePlugins.map(({ id }) => [id, join(plugins, id.slice("official.".length), "texts")] as const)
+    .filter(([, folder]) => existsSync(folder))
+    .map(([id, folder]) => [id, readTexts(folder)]),
+);
 
 /** The options every program that opens games understands, for parseArgs. */
 export const programOptions = {
@@ -41,9 +47,7 @@ export function createProgram(options: { games: string; models?: string; debug?:
       storageSqlite(options.games),
       ...(options.debug ? [debugJsonl(options.debug)] : []),
       config ? models(config) : modelDemo(),
-      narrator,
-      bookkeeper,
-      combatPlugin,
+      ...gamePlugins,
     ],
   });
   return { kernel, hasModel: config !== undefined };
@@ -51,18 +55,23 @@ export function createProgram(options: { games: string; models?: string; debug?:
 
 // Only names, never paths: a world must not be able to read other files of this computer.
 const fileName = z.string().regex(/^[\w-]+(\.[\w-]+)*$/);
+const IMAGE = /\.(webp|png|jpg)$/;
 const worldSchema = z.object({
   title: z.record(z.string(), z.string()),
   /** One or two sentences for somebody choosing a world. */
   summary: z.record(z.string(), z.string()).default({}),
   /** The file name of a picture. */
-  cover: fileName.regex(/\.(webp|png|jpg)$/).optional(),
+  cover: fileName.regex(IMAGE).optional(),
   main: z.string(),
   plugins: z.array(z.string()),
-  /** By plugin. `{ "file": { "en": "en.md" } }` stands for the content of the file in the game's language. */
+  /**
+   * By plugin. `{ "file": { "en": "en.md" } }` stands for the content of the file in the game's language, and
+   * `{ "image": "name.webp" }` for a picture of this world. Both also work inside a .json file.
+   */
   settings: z.record(z.string(), z.record(z.string(), z.json())).default({}),
 });
 const fileSetting = z.strictObject({ file: z.record(z.string(), fileName) });
+const imageSetting = z.strictObject({ image: fileName.regex(IMAGE) });
 
 const readWorld = async (folder: string) => worldSchema.parse(JSON.parse(await readFile(join(folder, "world.json"), "utf8")));
 
@@ -80,15 +89,20 @@ export function undoTarget(game: Game): number | null {
 /** Reads a world folder. The result is saved with the game, so later changes to the folder do not touch it. */
 export async function loadWorld(folder: string, language: string): Promise<{ title: string; start: Omit<NewGame, "id"> }> {
   const { title, main, plugins, settings } = await readWorld(folder);
-  const loaded: Record<string, Record<string, Json>> = {};
-  for (const [plugin, values] of Object.entries(settings)) {
-    loaded[plugin] = {};
-    for (const [key, value] of Object.entries(values)) {
-      const isFile = value !== null && typeof value === "object" && "file" in value;
-      const name = isFile ? pick(fileSetting.parse(value).file, language) : undefined;
-      if (isFile && !name) throw new Error(`${folder}: no text for "${language}" or "en" in ${plugin}/${key}`);
-      loaded[plugin][key] = name ? await readFile(join(folder, name), "utf8") : (value as Json);
+
+  async function resolve(value: Json): Promise<Json> {
+    if (typeof value !== "object" || value === null) return value;
+    if (Array.isArray(value)) return Promise.all(value.map(resolve));
+    if ("image" in value && Object.keys(value).length === 1) return `${basename(folder)}/${imageSetting.parse(value).image}`;
+    if ("file" in value) {
+      const name = pick(fileSetting.parse(value).file, language);
+      if (!name) throw new Error(`${folder}: no file for "${language}" or "en"`);
+      const text = await readFile(join(folder, name), "utf8");
+      return name.endsWith(".json") ? resolve(JSON.parse(text)) : text;
     }
+    return Object.fromEntries(await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await resolve(item)] as const)));
   }
+
+  const loaded = (await resolve(settings)) as NewGame["settings"];
   return { title: pick(title, language) ?? basename(folder), start: { main, plugins, language, settings: loaded } };
 }

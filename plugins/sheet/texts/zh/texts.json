@@ -1,0 +1,13 @@
+{
+  "title": "状态",
+  "changed": "{name} {by, number, ::sign-always}",
+  "moved": "{name}：{to}",
+  "now": "现在",
+  "list": "数值，每条都写明什么时候改变：",
+  "sheet@1/change": "列表中的某个数字，其规则描述的情况刚刚发生时，增加或减少它。",
+  "sheet@1/change.id": "列表里的 id",
+  "sheet@1/change.by": "改变多少，减少用负数",
+  "sheet@1/move": "这段文字刚刚表明列表中的某项进入了另一个阶段时，改变它的阶段。",
+  "sheet@1/move.id": "列表里的 id",
+  "sheet@1/move.to": "新阶段的名字，与列表完全一致"
+}

@@ -1,4 +1,5 @@
-import { definePlugin, kernel } from "#kernel";
+import { definePlugin, every, kernel } from "#kernel";
+import { facts } from "#contracts/facts";
 import { model } from "#contracts/model";
 import { review } from "#contracts/review";
 
@@ -7,15 +8,17 @@ import { review } from "#contracts/review";
  * books while writing: asked separately about the same scenes, it was right every time.
  * Every method that a model may call takes part by itself.
  */
-export const bookkeeper = definePlugin({ id: "official.bookkeeper", uses: { model, kernel } }).provide(review, {
+export const bookkeeper = definePlugin({ id: "official.bookkeeper", uses: { model, kernel, facts: every(facts) } }).provide(review, {
   async review({ news, story }, ctx) {
     const tools = await ctx.use.kernel.tools(null);
     if (tools.length === 0) return null;
+    const known = await Promise.all(ctx.use.facts.map((keeper) => keeper.check(null)));
+    const passage = `[passage]\n${news}\n\n[narrator] ${story}`;
     const { toolCalls } = await ctx.use.model.text({
       purpose: "judge",
       messages: [
         { role: "system", text: ctx.t("rules") },
-        { role: "user", text: `${news}\n\n[narrator] ${story}` },
+        { role: "user", text: [...known.filter(Boolean), passage].join("\n\n") },
       ],
       tools,
     });

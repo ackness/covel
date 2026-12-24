@@ -5,11 +5,9 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createKernel, type Game } from "#kernel";
 import { bookkeeper } from "../plugins/bookkeeper/index.ts";
-import { combatPlugin } from "../plugins/combat/index.ts";
 import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
-import { narrator } from "../plugins/narrator/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
-import { loadWorld, officialTexts } from "../cli/program.ts";
+import { gamePlugins, loadWorld, officialTexts } from "../cli/program.ts";
 
 async function setup(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), "covel-"));
@@ -19,7 +17,7 @@ async function setup(t: TestContext) {
   let onRequest: (request: Request) => void = () => {};
   const createProgram = () =>
     createKernel({
-      plugins: [storageSqlite(games), modelDemo((r) => (requests.push(structuredClone(r)), onRequest(r))), narrator, bookkeeper, combatPlugin],
+      plugins: [storageSqlite(games), modelDemo((r) => (requests.push(structuredClone(r)), onRequest(r))), ...gamePlugins],
       texts: officialTexts,
       random: () => 0.5, // attack 5, enemy hits for 2, fleeing works
     });
@@ -40,6 +38,7 @@ async function play(game: Game, name: string, input: null | { text: string } | {
   const result = await game.call(name, input);
   assert.deepEqual(result.ok ? null : result.error, null);
 }
+const fighting = async (game: Game) => (await game.views()).some((shown) => shown.place === "focus");
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 const texts = (game: Game, language = "en") =>
   game
@@ -51,13 +50,13 @@ test("story, fight, story: the result comes back to the narrator", async (t) => 
   const { create, requests } = await setup(t);
   const game = await create();
   await play(game, "main@1/respond", { text: "I start a fight" });
-  assert.deepEqual((await game.views()).map((v) => v.place), ["panel", "focus"]);
+  assert.ok(await fighting(game));
 
   const before = requests.length;
   await play(game, "combat@1/attack");
   assert.equal(requests.length, before, "fighting needs no model");
   await play(game, "combat@1/attack");
-  assert.deepEqual(await game.views(), []);
+  assert.ok(!(await fighting(game)));
   assert.match(texts(game).at(-1)!, /"outcome":"won"/);
 
   // Provider caches only work while every request starts with the previous one.
@@ -83,7 +82,7 @@ test("the story goes on without a bookkeeper, and when it fails", async (t) => {
   await play(game, "main@1/respond", { text: "I start a fight" });
   assert.equal(requests.at(-1)!.purpose, "judge");
   assert.match(texts(game).at(-1)!, /A wolf steps out/);
-  assert.deepEqual(await game.views(), []);
+  assert.ok(!(await fighting(game)));
 });
 
 test("from the prompt to the buttons, a game follows its language", async (t) => {
@@ -111,7 +110,7 @@ test("a fight survives a restart and can be undone", async (t) => {
   const game = await open();
   assert.deepEqual(await game.views(), views);
   await play(game, "combat@1/attack");
-  assert.deepEqual(await game.views(), []);
+  assert.ok(!(await fighting(game)));
   await play(game, "kernel@1/goto", { step: middle });
   assert.deepEqual(await game.views(), views);
   await play(game, "combat@1/flee");

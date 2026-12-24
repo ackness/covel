@@ -47,7 +47,7 @@ game.subscribe((event) => {
 
 function readable(block: ReadableBlock): string {
   if (block.type === "text") return block.text;
-  if (block.type === "card") return `[${block.title}] ${block.rows.map((row) => row.join(" ")).join(" | ")}`;
+  if (block.type === "card") return `[${block.title}] ${block.rows.map(({ name, value }) => `${name} ${value}`).join(" | ")}`;
   return block.options.map((option) => option.label).join(" / ");
 }
 

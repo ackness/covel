@@ -1,0 +1,5 @@
+{
+  "title": "状態",
+  "changed": "{name} {by, number, ::sign-always}",
+  "moved": "{name}：{to}"
+}

@@ -310,32 +310,73 @@ textarea:focus-visible {
 }
 
 aside {
-  display: grid;
-  align-content: start;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   gap: 0.9rem;
+  scrollbar-width: thin;
 }
 .card {
-  max-width: 19rem;
-  padding: 1rem 1.1rem;
+  flex: none;
+  width: 100%;
+  max-width: 21rem;
+  padding: 0.9rem 1.1rem;
   border: 1px solid var(--line);
   border-radius: 0.875rem;
   background: var(--glass);
   backdrop-filter: blur(14px);
+  font-size: 0.9rem;
 }
 .card h2,
 .games h2 {
-  margin-bottom: 0.5rem;
+  margin-bottom: 0.4rem;
   color: var(--ember);
-  font-size: 0.8125rem;
-  letter-spacing: 0.1em;
+  font-size: 0.875rem;
+  letter-spacing: 0.06em;
 }
-.card dl {
+.card p {
+  color: var(--muted);
+  white-space: pre-line;
+}
+.card img {
+  float: left;
+  width: 3.5rem;
+  height: 3.5rem;
+  margin-right: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  object-fit: cover;
+  object-position: top;
+}
+.row {
   display: grid;
   grid-template-columns: 1fr auto;
-  gap: 0.3rem 1rem;
+  gap: 0.15rem 1rem;
+  padding: 0.2rem 0;
 }
-.card dd {
+.row span + span {
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+progress {
+  grid-column: 1 / -1;
+  appearance: none;
+  width: 100%;
+  height: 0.3rem;
+  border: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.08);
+}
+progress::-webkit-progress-bar {
+  background: none;
+}
+progress::-webkit-progress-value {
+  background: var(--glow);
+}
+progress::-moz-progress-bar {
+  background: var(--glow);
 }
 
 @media (max-width: 64rem) {
@@ -349,10 +390,14 @@ aside {
   }
   aside {
     grid-area: 1 / 1;
+    flex-direction: row;
+    max-height: 9.5rem;
+    overflow: auto hidden;
   }
   .card {
-    max-width: none;
+    width: min(17rem, 80vw);
     padding: 0.6rem 1rem;
+    overflow-y: auto;
   }
 }
 @media (max-width: 44rem) {
