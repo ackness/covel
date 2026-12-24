@@ -1,8 +1,8 @@
-import { appendOnly, definePlugin, fail, main, optional, type Ctx } from "#kernel";
+import { appendOnly, definePlugin, fail, every, main, type Ctx } from "#kernel";
 import { messageSchema, model } from "#contracts/model";
 import { review } from "#contracts/review";
 
-const uses = { model, review: optional(review) };
+const uses = { model, reviewers: every(review) };
 const state = {
   // Sent to the model as it is and only ever added to, so the provider can reuse what it has read.
   talk: appendOnly(messageSchema),
@@ -35,6 +35,6 @@ async function tell(ctx: Ctx<typeof uses, typeof state>, news: string): Promise<
   await ctx.state.append("talk", { role: "assistant", text });
   await ctx.show({ type: "text", text });
   // A story that was told and paid for is worth more than its bookkeeping.
-  await ctx.use.review?.review({ news, story: text }).catch(() => {});
+  for (const reviewer of ctx.use.reviewers) await reviewer.review({ news, story: text }).catch(() => {});
   return null;
 }

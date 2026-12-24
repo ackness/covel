@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { pick, type Game, type Json, type ReadableBlock } from "#kernel";
-import { createProgram, loadWorld } from "../cli/program.ts";
+import { createProgram, loadWorld, programOptions } from "../cli/program.ts";
 
 /**
  * Plays a fixed list of lines and measures speed, cost, cache and memory. Whether it is fun, a person
@@ -10,10 +10,10 @@ import { createProgram, loadWorld } from "../cli/program.ts";
  */
 const { values: args, positionals } = parseArgs({
   allowPositionals: true,
-  options: { language: { type: "string", default: "en" }, out: { type: "string" } },
+  options: { language: { type: "string", default: "en" }, out: { type: "string" }, models: programOptions.models },
 });
 const [path] = positionals;
-if (!path || !args.out) throw new Error("Usage: node scripts/playtest.ts <playtest.json> --out <folder> [--language en]");
+if (!path || !args.out) throw new Error("Usage: node scripts/playtest.ts <playtest.json> --out <folder> [--language en] [--models <models.json>]");
 
 type Turn = {
   /** By language; a playtest in another language uses the English lines. */
@@ -27,9 +27,8 @@ const playtest = JSON.parse(readFileSync(path, "utf8")) as { world: string; turn
 mkdirSync(args.out, { recursive: true });
 const debug = join(args.out, "debug.jsonl");
 rmSync(debug, { force: true });
-rmSync(join(args.out, "game.jsonl"), { force: true });
 
-const game = await createProgram({ games: args.out, debug }).create({
+const game = await createProgram({ games: ":memory:", models: args.models, debug }).kernel.create({
   id: "game",
   ...(await loadWorld(playtest.world, args.language)).start,
 });

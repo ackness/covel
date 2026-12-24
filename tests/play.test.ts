@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -8,17 +8,18 @@ import { bookkeeper } from "../plugins/bookkeeper/index.ts";
 import { combatPlugin } from "../plugins/combat/index.ts";
 import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
 import { narrator } from "../plugins/narrator/index.ts";
-import { storageJsonl } from "../plugins/storage-jsonl/index.ts";
+import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { loadWorld, officialTexts } from "../cli/program.ts";
 
 async function setup(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), "covel-"));
   t.after(() => rm(directory, { recursive: true }));
+  const games = join(directory, "games.db");
   const requests: Request[] = [];
   let onRequest: (request: Request) => void = () => {};
   const createProgram = () =>
     createKernel({
-      plugins: [storageJsonl(directory), modelDemo((r) => (requests.push(structuredClone(r)), onRequest(r))), narrator, bookkeeper, combatPlugin],
+      plugins: [storageSqlite(games), modelDemo((r) => (requests.push(structuredClone(r)), onRequest(r))), narrator, bookkeeper, combatPlugin],
       texts: officialTexts,
       random: () => 0.5, // attack 5, enemy hits for 2, fleeing works
     });
@@ -32,7 +33,7 @@ async function setup(t: TestContext) {
     await game.resume();
     return game;
   };
-  return { file: join(directory, "g.jsonl"), requests, create, open: () => createProgram().open("g"), hook: (f: typeof onRequest) => (onRequest = f) };
+  return { requests, create, open: () => createProgram().open("g"), hook: (f: typeof onRequest) => (onRequest = f) };
 }
 
 async function play(game: Game, name: string, input: null | { text: string } | { step: number } = null) {
@@ -118,7 +119,7 @@ test("a fight survives a restart and can be undone", async (t) => {
 });
 
 test("two programs writing at the same moment cannot overwrite each other", async (t) => {
-  const { create, open, file } = await setup(t);
+  const { create, open } = await setup(t);
   await create();
   const programs = await Promise.all([open(), open()]);
   const results = await Promise.all(programs.map((game) => game.call("main@1/respond", { text: "hello" })));
@@ -127,14 +128,12 @@ test("two programs writing at the same moment cannot overwrite each other", asyn
   assert.deepEqual(plain((await open()).steps()), plain(winner.steps()));
 });
 
-test("a line cut off by a crash is dropped, and two programs cannot both write", async (t) => {
-  const { create, open, file } = await setup(t);
+test("a program that missed a step is told so", async (t) => {
+  const { create, open } = await setup(t);
   const stale = await create();
-  await appendFile(file, '{"v":1,"seq":2,"par');
-  const game = await open();
-  await play(game, "main@1/respond", { text: "hello" });
-  assert.deepEqual(plain((await open()).steps()), plain(game.steps()));
-
+  await play(await open(), "main@1/respond", { text: "hello" });
   const result = await stale.call("main@1/respond", { text: "me too" });
   assert.equal(!result.ok && result.error.code, "conflict");
+  assert.equal((await stale.call("main@1/respond", { text: "me too" })).ok, true, "now it has read what happened");
+  assert.equal(stale.steps().filter((step) => step.call.from.type === "player").length, 2);
 });

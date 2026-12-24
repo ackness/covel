@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createKernel, type Json } from "#kernel";
 import { officialTexts, worldsFolder } from "../cli/program.ts";
@@ -12,23 +9,21 @@ import { bookkeeper } from "../plugins/bookkeeper/index.ts";
 import { combatPlugin } from "../plugins/combat/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { narrator } from "../plugins/narrator/index.ts";
-import { storageJsonl } from "../plugins/storage-jsonl/index.ts";
+import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
 
 async function setup(t: TestContext) {
-  const directory = await mkdtemp(join(tmpdir(), "covel-"));
   const kernel = createKernel({
-    plugins: [storageJsonl(directory), modelDemo(), narrator, bookkeeper, combatPlugin],
+    plugins: [storageSqlite(":memory:"), modelDemo(), narrator, bookkeeper, combatPlugin],
     texts: officialTexts,
     random: () => 0.5,
   });
-  const server = createWeb({ kernel, worlds: worldsFolder, hosts: ["localhost"] }).listen(0, "127.0.0.1");
+  const server = createWeb({ kernel, hasModel: false, worlds: worldsFolder, hosts: ["localhost"] }).listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(async () => {
+  t.after(() => {
     server.closeAllConnections();
     server.close();
-    await rm(directory, { recursive: true });
   });
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
   const post = async (path: string, body: Json, type = "application/json") => {
@@ -86,7 +81,7 @@ test("other websites and strange paths are turned away", async (t) => {
   const { base, post } = await setup(t);
   assert.equal((await post("/games", { world: "mist-harbour", language: "en" }, "text/plain")).error.code, "invalid_input");
   assert.equal((await post("/games", { world: "../worlds/mist-harbour", language: "en" })).error.code, "not_found");
-  assert.equal((await fetch(`${base}/games/..%2F..%2Fsecret/events`)).status, 400);
+  assert.equal((await fetch(`${base}/games/..%2F..%2Fsecret/events`)).status, 404);
   assert.equal((await fetch(`${base}/covers/..%2Fmist-harbour`)).status, 404);
   const foreign = await fetch(`${base}/start`, { headers: { "sec-fetch-site": "cross-site" } });
   assert.equal(foreign.status, 403);

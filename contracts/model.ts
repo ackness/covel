@@ -19,6 +19,8 @@ export const model = defineContract("model@1", {
         preview: z.boolean().default(false),
       }),
       output: z.object({
+        /** The model that answered. */
+        model: z.string(),
         text: z.string(),
         toolCalls: z.array(z.object({ name: z.string(), input: json })),
         usage: z.object({ input: z.number(), cached: z.number(), output: z.number() }),

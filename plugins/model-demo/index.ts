@@ -13,11 +13,11 @@ export function modelDemo(onRequest: (request: Request) => void = () => {}) {
       if (purpose === "judge") {
         const fight = said.includes("A wolf steps out") && tools.some((t) => t.name === "combat@1/start");
         const wolf = { name: "combat@1/start", input: { enemy: "Wolf", hp: 8, attack: 3 } };
-        return { text: "", toolCalls: fight ? [wolf] : [], usage };
+        return { model: "demo", text: "", toolCalls: fight ? [wolf] : [], usage };
       }
       const text = said.includes("fight") ? "A wolf steps out of the dark." : `(demo) You are heard: ${said}`;
       if (preview) await ctx.preview(text);
-      return { text, toolCalls: [], usage };
+      return { model: "demo", text, toolCalls: [], usage };
     },
   });
 }

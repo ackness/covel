@@ -19,7 +19,9 @@ export function canonicalLanguage(tag: string): string {
 function fallbacks(language: string): string[] {
   const exact = canonicalLanguage(language);
   const { language: base, script, region } = new Intl.Locale(exact).maximize();
-  return [...new Set([exact, `${base}-${region}`, `${base}-${script}`, base, "en"])];
+  const near = [`${base}-${region}`, `${base}-${script}`];
+  if (new Intl.Locale(exact).script) near.reverse(); // Somebody who names a script wants that script.
+  return [...new Set([exact, ...near, base, "en"])];
 }
 
 /** The best match for a language, for anything that is stored per language. */
