@@ -4,7 +4,7 @@
   "delete": "Delete",
   "delete_game": "Delete “{names}”? This cannot be undone.",
   "removed": "This game has been deleted.",
-  "save_warning": "The file contains the whole story, including the world’s secrets.",
+  "save_warning": "A downloaded game contains the whole story, including the world’s secrets.",
   "invalid_save": "This file is not a valid Covel saved game.",
   "missing_pack": "This game needs a world, extension or plugin that is unavailable here.",
   "save_too_large": "This file exceeds the limit of 16 million characters.",

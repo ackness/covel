@@ -267,7 +267,7 @@ header h1 {
   border-radius: 0.5rem;
   transition: background-color 160ms ease, color 160ms ease;
 }
-.games .action, .games button { padding: 0.25rem 0.7rem; }
+.games .action, .games button { padding: 0.25rem 0.7rem; align-content: center; }
 .games a:hover {
   background: var(--hover-bg);
 }
@@ -919,7 +919,7 @@ progress[data-trend] {
     margin-inline-end: 0;
   }
   header h1 {
-    flex: 1 1 44%;
+    flex: 1 1 55%;
     min-width: 0;
     margin-inline-end: 0;
   }

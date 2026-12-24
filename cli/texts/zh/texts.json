@@ -4,7 +4,7 @@
   "delete": "删除",
   "delete_game": "要删除“{names}”吗？删除后无法撤销。",
   "removed": "这一局已被删除。",
-  "save_warning": "存档包含完整故事和世界的秘密。",
+  "save_warning": "下载的存档里有完整故事，也包括世界的秘密。",
   "invalid_save": "这份文件不是有效的 Covel 存档。",
   "missing_pack": "这份存档需要的世界、扩展或插件在这里不可用。",
   "save_too_large": "存档超过了 1600 万字符的上限。",

@@ -22,7 +22,7 @@ A provider is any OpenAI-compatible address, and `key` is the *name* of the envi
 
 All games are in `~/.covel-v3/games.db`; the web page and the command line share them.
 
-Download a game from the start page or while playing. The file includes the whole story and the world's secrets. **Open saved game** starts a separate copy and needs the same world, extensions and plugins. You can permanently delete a game from the start page.
+Download a game from the start page. The file includes the whole story and the world's secrets. **Open saved game** starts a separate copy and needs the same world, extensions and plugins. You can permanently delete a game from the start page.
 
 Choose extensions before you begin, or use **Adjust** to add one later or switch plugins on and off. With a model, describe a person, place or goal there, or type `/add` followed by your idea in the command line. Review the proposed details and confirm to add them to the story. Undo takes back a change just like any other action.
 
