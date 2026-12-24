@@ -12,7 +12,8 @@
   },
   "scripts": {
     "play": "node cli/play.ts",
-    "check": "tsc && node scripts/check.ts && node --test",
+    "web": "node web/serve.ts",
+    "check": "tsc && tsc -p web/page && node scripts/check.ts && node --test",
     "test": "node --test"
   },
   "dependencies": {

@@ -1,0 +1,12 @@
+{
+  "worlds": "世界",
+  "enter": "进入",
+  "continue": "继续",
+  "send": "发送",
+  "say": "你要做什么？",
+  "undo": "撤销",
+  "waiting": "故事正在继续……",
+  "retry": "再试一次",
+  "language": "语言",
+  "offline": "连接断开，正在重连……"
+}

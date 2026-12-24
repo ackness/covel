@@ -33,8 +33,10 @@ for (const entry of globSync("plugins/*/index.ts")) {
         problems.push(`${path} may not import ${name}`);
 }
 
+limit("web", globSync("web/**/*.{ts,css}"), 1000);
+
 // Texts live in texts/<language>/, never in code, so that every language is only more data.
-for (const path of [...kernel, ...globSync("{plugins,contracts,cli}/**/*.ts")])
+for (const path of [...kernel, ...globSync("{plugins,contracts,cli,web}/**/*.ts")])
   if (/[^\x00-\x7F]/.test(read(path))) problems.push(`${path} has text that belongs in a texts folder`);
 
 const LITERAL = 0; // The parser package that names it is not a dependency of ours.
@@ -52,7 +54,7 @@ function variables(text: string, language: string): string {
   return [...names].sort().join();
 }
 
-for (const folder of globSync("{plugins/*,cli}/texts")) {
+for (const folder of globSync("{plugins/*,cli,web}/texts")) {
   const { en = {}, ...others } = readTexts(folder);
   for (const [language, texts] of Object.entries({ en, ...others })) {
     if (canonicalLanguage(language) !== language) problems.push(`${folder}/${language} should be ${canonicalLanguage(language)}`);

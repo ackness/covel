@@ -19,6 +19,7 @@
     "contracts",
     "plugins",
     "cli",
+    "web/*.ts",
     "scripts",
     "tests"
   ]

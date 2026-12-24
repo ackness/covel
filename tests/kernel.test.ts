@@ -29,6 +29,7 @@ function memoryStorage(games = new Map<string, string[]>()) {
       games.set(game, [...lines, JSON.stringify(step)]);
       return null;
     },
+    list: async () => [...games.keys()].map((game) => ({ game, time: "2026-01-01T00:00:00.000Z" })),
     async read({ game }) {
       return (games.get(game) ?? []).map((line) => JSON.parse(line) as Step);
     },

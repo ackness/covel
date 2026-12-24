@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and also for games that need no model.
-**Steps 1 and 2 are done**: playable in the command line, no lost saves after a crash, any language. Next is step 3 in `dev/design.md` section 9; ask the owner before starting.
+**Steps 1 and 2 are done**: playable in the command line and on a web page, no lost saves after a crash, any language. Step 3 is under way, see `dev/design.md` section 9; ask the owner before each part.
 
 ## Principles that matter most
 
@@ -25,7 +25,7 @@ Node 26 runs the TypeScript directly; there is no build. A real model needs `COV
 pnpm install --frozen-lockfile
 pnpm check                      # types, size limits, plugin borders, texts, all tests; run before every commit
 node --test --test-name-pattern="survives a restart" tests/play.test.ts   # one test
-node cli/play.ts --dir <saves> --game <name> --language zh-CN --debug <record.jsonl>   # play
+node web/serve.ts --port 3300 --dir <saves> --debug <record.jsonl>   # play on a web page; cli/play.ts takes --game and --language instead of --port
 node scripts/playtest.ts playtests/letter.json --language zh-CN --out <folder outside the repo>   # speed, tokens, cache, memory
 ```
 

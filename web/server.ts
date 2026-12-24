@@ -1,0 +1,190 @@
+import { readdir, readFile } from "node:fs/promises";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { stripTypeScriptTypes } from "node:module";
+import { extname, join } from "node:path";
+import { z } from "zod";
+import { canonicalLanguage, fail, shortId, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
+import { describeWorld, hasModel, loadWorld, undoTarget } from "../cli/program.ts";
+import { readTexts } from "../cli/texts.ts";
+import type { ScreenEvent, ShownStep, Start } from "./messages.ts";
+
+const cliTexts = readTexts(join(import.meta.dirname, "../cli/texts"));
+const webTexts = readTexts(join(import.meta.dirname, "texts"));
+const texts = Object.fromEntries(Object.keys(webTexts).map((tag) => [tag, { ...cliTexts[tag], ...webTexts[tag] }]));
+
+const page = join(import.meta.dirname, "page");
+const files: Record<string, string> = { "/": "index.html", "/page.js": "page.ts", "/style.css": "style.css", "/icon.png": "icon.png" };
+const mime: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".ts": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".jpg": "image/jpeg",
+};
+const statuses: Record<string, number> = { invalid_input: 400, not_allowed: 403, not_found: 404, conflict: 409 };
+
+const newGame = z.object({ world: z.string(), language: z.string() });
+const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1) });
+
+/**
+ * A client like the command line: it only calls contracts and passes on what the game reports.
+ * It has no login, so it answers only under the host names it is given.
+ */
+export function createWeb(options: { kernel: Kernel; worlds: string; hosts: readonly string[] }) {
+  const { kernel } = options;
+
+  const worldIds = async () =>
+    (await readdir(options.worlds, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  const worldFolder = async (id: string) => {
+    if (!(await worldIds()).includes(id)) throw fail("not_found", `No world ${id}`);
+    return join(options.worlds, id);
+  };
+
+  async function start(language: string): Promise<Start> {
+    const ids = await worldIds();
+    const worlds: Start["worlds"] = [];
+    for (const id of ids)
+      try {
+        const { title, summary, cover } = await describeWorld(join(options.worlds, id), language);
+        worlds.push({ id, title, summary, cover: cover !== undefined });
+      } catch (error) {
+        console.error(`World ${id} is left out`, error); // The others can still be played.
+      }
+    return {
+      texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key)!])),
+      languages: Object.keys(texts),
+      worlds,
+      // A game is named after its world, see shortId below.
+      games: (await kernel.list()).map(({ game, time }) => ({ id: game, world: ids.find((id) => id === game.replace(/-[^-]+$/, "")) ?? null, time })),
+      hasModel,
+    };
+  }
+
+  async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const url = URL.parse(request.url ?? "/", "http://localhost");
+    if (!url) throw fail("invalid_input", "Bad address");
+    // Another website must not reach the games through this browser, not even by renaming its own host.
+    if (!options.hosts.includes((request.headers.host ?? "").replace(/:\d+$/, ""))) throw fail("not_allowed", "Unknown host name");
+    const language = canonicalLanguage(url.searchParams.get("language") ?? "en");
+    const file = files[url.pathname];
+    if (request.method === "GET" && file) return sendFile(response, join(page, file));
+    if (!["same-origin", "none", undefined].includes(request.headers["sec-fetch-site"] as string | undefined))
+      throw fail("not_allowed", "Not from another website");
+
+    const [area, id, action, ...rest] = url.pathname.split("/").slice(1);
+    if (rest.length > 0) throw fail("not_found", "No such address");
+    if (request.method === "GET") {
+      if (area === "start" && id === undefined) return sendJson(response, await start(language));
+      if (area === "covers" && id && !action) {
+        const folder = await worldFolder(id);
+        const { cover } = await describeWorld(folder, language);
+        if (cover) return sendFile(response, join(folder, cover));
+      }
+      if (area === "games" && id && action === "events") return follow(await kernel.open(id), language, response);
+    }
+    if (request.method === "POST" && area === "games") {
+      if (id === undefined) {
+        const input = await body(request, newGame);
+        const { start } = await loadWorld(await worldFolder(input.world), input.language);
+        const game = await kernel.create({ id: shortId(input.world), ...start });
+        return sendJson(response, { id: game.id });
+      }
+      const game = await kernel.open(id);
+      if (action === "resume") {
+        await body(request, z.null());
+        return sendJson(response, (await game.resume()) ?? { ok: true, value: null });
+      }
+      if (action === "call") {
+        const { name, input, request: requestId } = await body(request, playerCall);
+        return sendJson(response, await game.call(name, input as Json, requestId));
+      }
+    }
+    throw fail("not_found", "No such address");
+  }
+
+  return createServer((request, response) => {
+    route(request, response).catch((error) => {
+      const failure = toFailure(error);
+      if (failure.code === "internal") console.error(error);
+      if (response.headersSent) response.end();
+      else sendJson(response, { ok: false, error: failure }, statuses[failure.code] ?? 500);
+    });
+  });
+}
+
+/** Everything that happens in a game, until the reader leaves. A page that comes back gets the whole screen again. */
+function follow(game: Game, language: string, response: ServerResponse): void {
+  if (response.destroyed) return; // The page left while the game was being opened.
+  const send = (event: ScreenEvent) => response.write(`data: ${JSON.stringify(event)}\n\n`);
+  const show = (step: Step): ShownStep => ({
+    said: (step.call.input as { text?: string } | null)?.text,
+    shows: step.shows.map((shown) => ({
+      block: game.render(shown, language),
+      story: shown.block.type === "text" && typeof shown.block.text === "string",
+    })),
+  });
+  const screen = (): ScreenEvent => ({ type: "screen", steps: game.steps().map(show) });
+
+  let asked = false;
+  /** Views wait in the queue of the game, so they come when everything before them is done, failed or not. */
+  const sendViews = async () => {
+    if (asked) return;
+    asked = true;
+    const views = await game.views().finally(() => (asked = false));
+    const at = (place: string) => views.filter((view) => view.place === place).map((view) => game.render(view, language));
+    send({ type: "views", panel: at("panel"), focus: at("focus"), undo: undoTarget(game) });
+  };
+  const refresh = () => void sendViews().catch((error) => send({ type: "failed", error: toFailure(error) }));
+
+  const first = screen(); // If this fails, the page gets an error instead of an empty stream.
+  response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+  send(first);
+  const leave = game.subscribe((event) => {
+    if (event.type !== "step") send(event);
+    else if (event.parent === event.seq - 1) send({ type: "step", step: show(game.steps().at(-1)!) });
+    else send(screen());
+    refresh();
+  });
+  const alive = setInterval(() => response.write(":\n\n"), 25_000); // Proxies close silent connections.
+  response.on("close", () => {
+    leave();
+    clearInterval(alive);
+  });
+
+  void game.resume().then((result) => {
+    if (result && !result.ok) send({ type: "failed", error: result.error });
+  });
+  refresh();
+}
+
+async function body<T>(request: IncomingMessage, schema: z.ZodType<T>): Promise<T> {
+  // Browsers ask before sending this type across sites, and nobody answers them.
+  if (!request.headers["content-type"]?.startsWith("application/json")) throw fail("invalid_input", "Send JSON");
+  let text = "";
+  for await (const chunk of request.setEncoding("utf8")) {
+    text += chunk;
+    if (text.length > 100_000) throw fail("invalid_input", "Too long");
+  }
+  try {
+    return schema.parse(JSON.parse(text));
+  } catch {
+    throw fail("invalid_input", "This request has the wrong shape");
+  }
+}
+
+function sendJson(response: ServerResponse, value: unknown, status = 200): void {
+  response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(value));
+}
+
+async function sendFile(response: ServerResponse, path: string): Promise<void> {
+  const type = extname(path);
+  const content = await readFile(path);
+  response
+    .writeHead(200, {
+      "content-type": mime[type] ?? "application/octet-stream",
+      "cache-control": "no-cache",
+      "content-security-policy": "default-src 'self'",
+    })
+    .end(type === ".ts" ? stripTypeScriptTypes(content.toString()) : content);
+}
