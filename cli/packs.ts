@@ -74,7 +74,7 @@ export function findPacks(options: { worlds?: string; themes?: string; packs?: s
       if (w && w.style) packFile(folder, w.style);
       if (t) packFile(folder, "theme.css");
       if (p) {
-        if (plugins.has(p.id) || hosts.has(p.id)) throw new Error(`Duplicate plugin ${p.id}`);
+        if (plugins.has(p.id) || hosts.has(p.id)) throw new Error(`Duplicate plugin ${p.id}, also in ${plugins.get(p.id)?.folder ?? pluginsFolder}`);
         packFile(folder, "index.ts");
         plugins.set(p.id, { folder, external, ...p });
       }

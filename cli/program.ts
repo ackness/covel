@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
-import { createKernel, fail, kernel, pick, type Json, type NewGame, type Step } from "#kernel";
+import { createKernel, fail, pick, type Json, type NewGame, type Step } from "#kernel";
 import { fileName, findPacks, imageName, missing, packFile, readWorld, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
 import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
@@ -69,7 +69,7 @@ async function content(folder: string, language: string) {
 export async function loadExtension(folder: string, language: string, world?: string) {
   const data = await content(folder, language);
   if (!data.extends || (world && data.extends !== world)) throw fail("invalid_input", `${folder} does not extend ${world ?? "a world"}`);
-  return { on: data.plugins, add: kernel.methods.change.input.shape.add.parse(data.settings) };
+  return { on: data.plugins, add: data.settings as Record<string, Record<string, Json[]>> }; // The kernel checks it.
 }
 
 /** The result is saved with the game, so later changes to the folder do not touch it. */
