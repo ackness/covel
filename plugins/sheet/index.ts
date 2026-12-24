@@ -4,6 +4,7 @@ import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { health } from "#contracts/health";
 import { sheet } from "#contracts/sheet";
+import { values } from "#contracts/values";
 
 const common = {
   id: z.string().refine((id) => !(id in {}), "this word means something else in the program"),
@@ -64,11 +65,13 @@ async function put(ctx: C, value: Value, before: number, now: number): Promise<n
 
 /** Numbers and stages that the world defines: health, trust, the tide. The world also says what changes them. */
 export default definePlugin({ id: "official.sheet", uses, state, settings })
-  .provide(sheet, {
+  .provide(values, {
     async values(_, ctx) {
       const now = await ctx.state.get("now");
       return Object.fromEntries(all(ctx).map((value) => [value.id, bare(value, now[value.id] ?? value.start)]));
     },
+  })
+  .provide(sheet, {
     async change({ id, by }, ctx) {
       const { value, now } = await find(ctx, id);
       if ("stages" in value) throw fail("invalid_input", `${id} has stages; move it`);

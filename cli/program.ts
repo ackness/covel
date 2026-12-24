@@ -5,12 +5,16 @@ import { basename, join } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
 import { createKernel, fail, pick, type Json, type NewGame, type Step } from "#kernel";
-import { fileName, findPacks, imageName, missing, packFile, readWorld, type Packs } from "./packs.ts";
+import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
 import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models, modelsSchema } from "../plugins/models/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+
+export const packHelp = `  --packs <folder>  Look here for additional packs
+  --games <file>    Use this games database and the trusted.json beside it
+  --help            Show this help`;
 
 /** The options every program that opens games understands, for parseArgs. */
 export const programOptions = {
@@ -58,7 +62,7 @@ async function content(folder: string, language: string) {
       const name = pick(fileSetting.parse(value).file, language);
       if (!name) throw new Error(`${folder}: no file for "${language}" or "en"`);
       const text = await readFile(packFile(folder, name), "utf8");
-      return name.endsWith(".json") ? resolve(JSON.parse(text), true) : text;
+      return name.endsWith(".json") ? resolve(parseJson(text, name), true) : text;
     }
     return Object.fromEntries(await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await resolve(item, inFile)] as const)));
   }

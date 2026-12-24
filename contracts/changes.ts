@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineContract } from "#kernel";
-import { now } from "./sheet.ts";
+import { now } from "./values.ts";
 
 /** For whoever wants to act when a value of the world changes. It runs inside the same step; if it fails, the value stays as it was. */
 export const changes = defineContract("changes@1", {

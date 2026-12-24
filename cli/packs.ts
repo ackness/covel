@@ -34,7 +34,14 @@ export function packFile(folder: string, name: string) {
   return path;
 }
 
-export const readJson = (folder: string, name: string) => JSON.parse(readFileSync(packFile(folder, name), "utf8"));
+export function parseJson(text: string, path: string) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${path}: ${problem(error)}`);
+  }
+}
+export const readJson = (folder: string, name: string) => parseJson(readFileSync(packFile(folder, name), "utf8"), name);
 export const readWorld = (folder: string) => world.parse(readJson(folder, "world.json"));
 export const describe = ({ id, title, summary }: z.infer<typeof description> & { id: string }, language: string) =>
   ({ id, title: pick(title, language) ?? id, summary: pick(summary, language) ?? "" });
@@ -54,7 +61,7 @@ export function describePlugins(packs: Packs, language: string) {
 
 export function problem(error: unknown) {
   if (error instanceof z.ZodError) return error.issues.map((issue) => `${issue.path.join(".") || "value"}: ${issue.message}`).join("\n");
-  return String(error).replace(/[\r\n]+/g, " ");
+  return (error instanceof Error ? error.message : String(error)).replace(/[\r\n]+/g, " ");
 }
 
 /** Discovery uses only manifests. In particular, even a trusted plugin stays asleep for 'list'. */

@@ -1,17 +1,8 @@
 import { z } from "zod";
 import { defineContract } from "#kernel";
 
-/** A number, or the name of a stage. */
-export const now = z.union([z.int(), z.string()]);
-
 export const sheet = defineContract("sheet@1", {
   methods: {
-    values: {
-      description: "Every value by its id, also those the player does not see.",
-      input: z.null(),
-      output: z.record(z.string(), now),
-      effect: "read",
-    },
     change: {
       description: "Raise or lower a number from the list of values, when the case described there has just happened.",
       input: z.object({

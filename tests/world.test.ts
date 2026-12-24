@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
 import { createProgram, loadExtension, loadWorld } from "../cli/program.ts";
 import { loadPlugins } from "../cli/plugins.ts";
-import { worldsFolder } from "../cli/packs.ts";
-import { checkWorld } from "../cli/check.ts";
+import { findPacks, worldsFolder } from "../cli/packs.ts";
+import { checkPack } from "../cli/check.ts";
 
 const { plugins: gamePlugins } = await loadPlugins();
 
@@ -41,11 +41,11 @@ test("files of a world cannot point at each other in circles", async (t) => {
 });
 
 test("every world can be played, and is the same in its languages", async () => {
-  const { kernel, packs } = await createProgram({ games: ":memory:" });
+  const packs = findPacks();
   assert.equal(packs.errors.size, 0);
   for (const world of await readdir(worldsFolder)) {
     assert.ok(packs.worlds.get(world)?.cover);
-    const { games, problems } = await checkWorld(packs, kernel, world);
+    const { games, problems } = await checkPack(packs, join(worldsFolder, world));
     assert.deepEqual(problems, []);
     assert.deepEqual(games.map((game) => game.id), [`${world}-en`, `${world}-zh`]);
     for (const game of games) {
@@ -143,6 +143,7 @@ test("an external extension brings a plugin only after consent to those exact fi
   const refused = command(["check", folder]);
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /not trusted/);
+  assert.ok(refused.stderr.includes(`node cli/pack.ts trust ${id} --packs '${packs}' --games '${games}'`), refused.stderr);
   const { start } = await loadWorld(join(worldsFolder, "mistport"), "en", [folder]);
   const before = await createProgram({ packs, games });
   await assert.rejects(before.kernel.create({ id: "g", ...start }), /ann.weather/);
@@ -205,11 +206,87 @@ test("pack check reports each broken reference and checks files in every languag
   await writeFile(join(folder, "en.json"), JSON.stringify([{ id: "end", after: ["gone"], cancels: ["absent"], if: { who: ["no"] } }]));
   await writeFile(join(folder, "fr.json"), JSON.stringify([{ id: "other", when: "now" }]));
   const errors = check();
-  for (const ref of ["end.after: unknown point gone", "end.cancels: unknown point absent", "end.if.who: unknown sheet value", "fr: ids"])
+  for (const ref of ["end.after: unknown point gone", "end.cancels: unknown point absent", "end.if.who: unknown value", "fr: ids"])
     assert.ok(errors.split("\n").some((line) => line.includes(ref)), errors);
   await writeFile(join(folder, "fr.json"), JSON.stringify([{ id: "bad" }]));
   assert.match(check(), /fr: .*official.plot.*points\.\d+.*when or if/);
+  await writeFile(join(folder, "fr.json"), "[");
+  assert.match(check(), /fr: fr.json:/);
   const entry = { id: "fox", name: "Fox", text: "Red", image: { image: "fox.png" } };
   await writeFile(join(folder, "world.json"), JSON.stringify({ ...world, settings: { "official.lore": { entries: [entry] } } }));
   assert.match(check(), /fox.png/);
+  for (const bad of [{ cover: "gone.jpg" }, { style: "gone.css" }]) {
+    await writeFile(join(folder, "world.json"), JSON.stringify({ ...world, ...bad }));
+    assert.match(check(), /gone\.(jpg|css)/);
+  }
+  const base = { title: world.title, main: "official.narrator", plugins: ["official.narrator", "official.lore"] };
+  await writeFile(join(folder, "world.json"), JSON.stringify({ ...base, settings: { "official.lore": { entries: [entry, entry] } } }));
+  assert.match(check(), /official.lore.entries: duplicate id fox/);
+});
+
+test("the author's example works in both languages and advances the plot on the first player turn", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const folder = join(root, "watch");
+  const games = join(root, "games.db");
+  const page = await readFile("docs/authors.md", "utf8");
+  for (const [, file, body] of page.matchAll(/^`([\w./]+)`\n```(?:ts|json)\n([\s\S]*?)```/gm)) {
+    const path = join(folder, file!);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, body!);
+  }
+  const run = (cli: string, args: string[], input = "") =>
+    spawnSync(process.execPath, [`cli/${cli}.ts`, "--packs", root, "--games", games, ...args], { input, encoding: "utf8" });
+  const trust = () => assert.equal(run("pack", ["trust", "ann.clock"], "yes\n").status, 0);
+  const check = () => checkPack(findPacks({ packs: root }), folder, games);
+  trust();
+  const { games: checked, problems } = await check();
+  assert.deepEqual(problems, []);
+  assert.equal(checked.length, 2);
+  for (const game of checked) {
+    const turn = game.steps().at(-1)!;
+    assert.equal(turn.call.name, "main@1/respond");
+    assert.ok(turn.shows.some(({ plugin }) => plugin === "official.plot"));
+    assert.ok((await game.call("kernel@1/undo", null)).ok);
+    assert.doesNotMatch(JSON.stringify(game.steps()), /"relief":"done"/);
+  }
+  for (const cli of ["pack", "play"]) assert.match(run(cli, ["--help"]).stdout, /--packs .*\n.*--games /);
+  const extra = join(root, "extra");
+  await mkdir(extra);
+  await writeFile(join(extra, "world.json"), JSON.stringify({ title: { en: "Extra" }, extends: "watch",
+    settings: { "official.plot": { points: [{ id: "more", quest: "Bonus", goal: "Stay", if: { day: { min: 2 } } }] } } }));
+  for (const [world, extension, language, expected] of [["watch", "extra", "zh", /第 2 天/], [folder, extra, "en", /Day 2/]] as const) {
+    const result = run("play", ["--new", "--world", world, "--with", extension, "--demo", "--models", join(folder, "index.ts"), "--language", language], "Wait\n/quit\n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, expected);
+    assert.match(result.stdout, /Bonus.*1\/1/);
+  }
+
+  const source = await readFile(join(folder, "index.ts"), "utf8");
+  const day = { id: "day", name: "Day", start: 1, min: 1, max: 6, rule: "Wait" };
+  await writeFile(join(extra, "world.json"), JSON.stringify({ title: { en: "Extra" }, extends: "watch",
+    plugins: ["official.sheet"], settings: { "official.sheet": { values: [day] } } }));
+  const clash = await checkPack(findPacks({ packs: root }), extra, games);
+  assert.match(clash.problems.join("\n"), /Several plugins provide value day/);
+  const change = async (code: string) => {
+    await writeFile(join(folder, "index.ts"), code);
+    trust();
+    return (await check()).problems.join("\n");
+  };
+  assert.match(await change(source.replace('"today"', '"absent"')), /ann.clock has no text "absent"/);
+  assert.match(await change(source.replace("before + 1", 'ctx.t("broken")')), /ann.clock review@1\/review: .*broken/);
+  const broken = 'import { facts } from "#contracts/facts";\n' + source.replace(".provide(view", `
+    .provide(facts, { tell: async () => ({}), check: async () => { throw Error("failed check"); } })
+    .provide(view`);
+  assert.match(await change(broken), /ann.clock facts@1\/check: failed check/);
+  // A string works in English, but fails when a reader switches to a date format.
+  await writeFile(join(folder, "texts/zh/texts.json"), '{"today":"{day, date}"}');
+  const cross = 'ctx.language === "en" ? "no date" : 1';
+  const invalid = /en: ann.clock\/texts\/zh: Invalid time value/;
+  assert.match(await change(source.replace('day: await ctx.state.get("day") } };', 'day: ' + cross + ' } };')), invalid);
+  assert.match(await change(source.replace("const before", `await ctx.show({ type: "text", text: { key: "today", values: { day: ${cross} } } }); const before`)), invalid);
+  await writeFile(join(folder, "texts/zh/texts.json"), '{"today":"{wrong}","unused":"{"}');
+  const errors = (await check()).problems.join("\n");
+  assert.match(errors, /zh.*today.*English/);
+  assert.match(errors, /zh.*unused/);
 });
