@@ -1,29 +1,30 @@
-import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { createKernel, toFailure, type Block, type Game, type Json, type Result } from "#kernel";
-import { combatPlugin } from "../plugins/combat/index.ts";
-import { modelDemo } from "../plugins/model-demo/index.ts";
-import { modelVercel } from "../plugins/model-vercel/index.ts";
-import { narrator } from "../plugins/narrator/index.ts";
-import { storageJsonl } from "../plugins/storage-jsonl/index.ts";
+import { toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
+import { createProgram, hasModel, loadWorld } from "./program.ts";
+import { readTexts } from "./texts.ts";
 
 const { values: args } = parseArgs({
   options: {
     game: { type: "string", default: "default" },
     dir: { type: "string", default: join(homedir(), ".covel-v3", "games") },
-    world: { type: "string" },
+    world: { type: "string", default: join(import.meta.dirname, "../worlds/mist-harbour") },
+    /** What you read; a new game is also told in it. */
+    language: { type: "string", default: Intl.DateTimeFormat().resolvedOptions().locale },
+    debug: { type: "string" },
   },
 });
-const { COVEL_MODEL_URL: baseURL, COVEL_MODEL_KEY: apiKey, COVEL_MODEL: modelName } = process.env;
+const texts = readTexts(join(import.meta.dirname, "texts"));
+const t = (key: string) => translate(texts, args.language, key) ?? key;
 
 const out = (text: string) => process.stdout.write(text);
-let options: Extract<Block, { type: "choices" }>["options"] = [];
+let options: Extract<ReadableBlock, { type: "choices" }>["options"] = [];
 let previewed = "";
 
-function print(block: Block): void {
+function print(game: Game, shown: Shown): void {
+  const block = game.render(shown, args.language);
   if (block.type === "text") out(`\n${block.text}\n`);
   else if (block.type === "card")
     out(`\n[${block.title}] ${block.rows.map(([name, value]) => `${name} ${value}`).join(" | ")}\n`);
@@ -35,13 +36,15 @@ function print(block: Block): void {
 
 async function printViews(game: Game): Promise<void> {
   options = [];
-  for (const { block } of await game.views()) print(block);
+  for (const shown of await game.views()) print(game, shown);
   out("\n> ");
 }
 
 function report(result: Result | undefined): void {
-  if (result && !result.ok)
-    out(`\n! ${result.error.message}\n  This step was not saved.${result.error.retryable ? " /retry tries again." : ""}\n`);
+  if (result && !result.ok) {
+    const { code, message, retryable } = result.error;
+    out(`\n! ${t(code)} (${message})\n  ${t("not_saved")}${retryable ? ` ${t("retry")}` : ""}\n`);
+  }
   previewed = "";
 }
 
@@ -53,33 +56,21 @@ function undo(game: Game): Promise<Result> | undefined {
 }
 
 async function start(): Promise<Game> {
-  const kernel = createKernel({
-    plugins: [
-      storageJsonl(args.dir),
-      baseURL && modelName ? modelVercel({ baseURL, apiKey, model: modelName }) : modelDemo(),
-      narrator,
-      combatPlugin,
-    ],
-  });
+  const program = createProgram({ games: args.dir, debug: args.debug });
   try {
-    return await kernel.open(args.game);
+    return await program.open(args.game);
   } catch (error) {
     if (toFailure(error).code !== "not_found") throw error;
   }
-  return kernel.create({
-    id: args.game,
-    plugins: [narrator.id, combatPlugin.id],
-    main: narrator.id,
-    settings: args.world ? { [narrator.id]: { world: await readFile(args.world, "utf8") } } : {},
-  });
+  return program.create({ id: args.game, ...(await loadWorld(args.world, args.language)) });
 }
 
 const game = await start();
-if (!baseURL || !modelName) out("No model is set (COVEL_MODEL_URL, COVEL_MODEL); using fixed demo answers.\n");
+if (!hasModel) out(`${t("no_model")}\n`);
 for (const step of game.steps()) {
   const input = step.call.input as { text?: string } | null;
   if (input?.text) out(`\n> ${input.text}\n`);
-  step.shows.forEach(print);
+  for (const shown of step.shows) print(game, shown);
 }
 game.subscribe((event) => {
   if (event.type === "preview") {
@@ -90,10 +81,12 @@ game.subscribe((event) => {
   }
   if (event.type === "failed") return report({ ok: false, error: event.error });
   if (previewed) out("\n");
-  for (const block of event.shows)
+  for (const shown of event.shows) {
+    const { block } = shown;
     // The preview has already printed the narrator's text, in the same order.
-    if (block.type === "text" && previewed.startsWith(block.text)) previewed = previewed.slice(block.text.length);
-    else print(block);
+    if (block.type === "text" && typeof block.text === "string" && previewed.startsWith(block.text)) previewed = previewed.slice(block.text.length);
+    else print(game, shown);
+  }
   previewed = "";
 });
 report(await game.resume());
@@ -114,7 +107,7 @@ for await (const raw of createInterface({ input: process.stdin })) {
     const undone = await undo(game);
     report(undone);
     failed = undefined;
-    out(undone ? (undone.ok ? "\nBack to before your last action.\n" : "") : "\nNothing to undo.\n");
+    out(undone ? (undone.ok ? `\n${t("undone")}\n` : "") : `\n${t("nothing_to_undo")}\n`);
   } else if (line === "/retry") {
     if (failed) await call(failed.name, failed.input);
     else report(await game.resume());

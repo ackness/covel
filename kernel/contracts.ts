@@ -5,24 +5,61 @@ import { defineContract, type Json } from "./contract.ts";
 
 const json = z.json() as z.ZodType<Json>;
 
-/** A call a player can make by picking an option. */
-export const optionSchema = z.object({ label: z.string(), call: z.string(), input: json });
-
-export const blockSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("text"), text: z.string() }),
-  z.object({ type: z.literal("card"), title: z.string(), rows: z.array(z.tuple([z.string(), z.string()])) }),
-  z.object({ type: z.literal("choices"), options: z.array(optionSchema) }),
+/**
+ * Text for players. A string is shown as it is: the story itself, or a name.
+ * A key stands for one of the plugin's own texts and becomes words only when somebody reads it,
+ * in the language of that reader.
+ */
+export const textSchema = z.union([
+  z.string(),
+  z.object({ key: z.string(), values: z.record(z.string(), z.union([z.string(), z.number()])).optional() }),
 ]);
+export type Text = z.infer<typeof textSchema>;
+
+/** A call a player can make by picking an option. */
+const optionOf = <T extends z.ZodType>(text: T) => z.object({ label: text, call: z.string(), input: json });
+const blockOf = <T extends z.ZodType>(text: T) =>
+  z.discriminatedUnion("type", [
+    z.object({ type: z.literal("text"), text }),
+    z.object({ type: z.literal("card"), title: text, rows: z.array(z.tuple([text, text])) }),
+    z.object({ type: z.literal("choices"), options: z.array(optionOf(text)) }),
+  ]);
+export const blockSchema = blockOf(textSchema);
 export type Block = z.infer<typeof blockSchema>;
+
+const readableSchema = blockOf(z.string());
+/** A block in the words of one language. */
+export type ReadableBlock = z.infer<typeof readableSchema>;
+
+export function renderBlock(block: Block, words: (text: Text) => string): ReadableBlock {
+  switch (block.type) {
+    case "text":
+      return { type: "text", text: words(block.text) };
+    case "card":
+      return { ...block, title: words(block.title), rows: block.rows.map(([a, b]) => [words(a), words(b)]) };
+    case "choices":
+      return { ...block, options: block.options.map((option) => ({ ...option, label: words(option.label) })) };
+  }
+}
+
+export const shownSchema = z.object({ plugin: z.string(), block: blockSchema });
+export type Shown = z.infer<typeof shownSchema>;
 
 export const main = defineContract("main@1", {
   methods: {
     respond: {
-      description: "Answer the player, or take over after a handoff (data).",
-      input: z.object({ text: z.string().min(1).optional(), data: json.optional() }),
+      description: "Answer what the player said.",
+      input: z.object({ text: z.string().min(1) }),
       output: z.null(),
       effect: "write",
       callers: ["player"],
+    },
+    takeOver: {
+      description: "Go on after a handoff; the first one starts the game.",
+      input: z.object({ data: json }),
+      output: z.null(),
+      effect: "write",
+      callers: ["kernel"],
     },
   },
 });
@@ -84,14 +121,42 @@ export const stepSchema = z.object({
     name: z.string(),
     input: json,
     from: z.object({ type: z.enum(["player", "kernel"]), id: z.string() }),
+    /** Chosen by the client. The same id never runs twice. */
+    request: z.string().optional(),
   }),
+  result: json,
   changes: z.array(
     z.object({ plugin: z.string(), key: z.string(), op: z.enum(["set", "append"]), value: json }),
   ),
-  shows: z.array(blockSchema),
+  shows: z.array(shownSchema),
 });
 export type Step = z.infer<typeof stepSchema>;
 export type Change = Step["changes"][number];
+
+export const debug = defineContract("debug@1", {
+  scope: "host",
+  methods: {
+    record: {
+      description: "Gets every call after it ends, including failed ones, with what went in and out.",
+      input: z.object({
+        time: z.string(),
+        game: z.string(),
+        /** The step being built. A number that never gets stored belongs to a failed step or a read. */
+        step: z.int(),
+        id: z.int(),
+        /** The call that made this one. */
+        parent: z.int().nullable(),
+        plugin: z.string(),
+        name: z.string(),
+        input: json,
+        result: json,
+        ms: z.number(),
+      }),
+      output: z.null(),
+      effect: "write",
+    },
+  },
+});
 
 export const storage = defineContract("storage@1", {
   scope: "host",

@@ -1,6 +1,17 @@
-import { appendFile, mkdir, open, readFile, rm, stat, truncate } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { definePlugin, fail, storage, type Step } from "#kernel";
+
+/** A write takes milliseconds, so an old lock is a leftover even if its process number is in use again. */
+async function isHeld(lock: string): Promise<boolean> {
+  try {
+    if (Date.now() - (await stat(lock)).mtimeMs > 10_000) return false;
+    process.kill(Number(await readFile(lock, "utf8")) || process.pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** One file per game, one line per step. */
 export function storageJsonl(directory: string) {
@@ -19,18 +30,18 @@ export function storageJsonl(directory: string) {
     return { lines: whole.split("\n").slice(0, -1), bytes: Buffer.byteLength(whole) };
   }
 
-  /** Keeps two programs from writing at the same moment. A lock left by a crash expires. */
+  /** Keeps two programs from writing at the same moment. The lock of a program that died does not count. */
   async function locked<T>(game: string, work: () => Promise<T>): Promise<T> {
     const lock = `${path(game)}.lock`;
-    const age = await stat(lock).then((s) => Date.now() - s.mtimeMs, () => 0);
-    if (age > 10_000) await rm(lock, { force: true });
-    const file = await open(lock, "wx").catch(() => {
-      throw fail("conflict", `Another program is writing game ${game}`, { retryable: true });
-    });
+    const take = () => writeFile(lock, String(process.pid), { flag: "wx" }).then(() => true, () => false);
+    if (!(await take())) {
+      if (await isHeld(lock)) throw fail("conflict", `Another program is writing game ${game}`, { retryable: true });
+      await rm(lock, { force: true });
+      if (!(await take())) throw fail("conflict", `Another program is writing game ${game}`, { retryable: true });
+    }
     try {
       return await work();
     } finally {
-      await file.close();
       await rm(lock, { force: true });
     }
   }

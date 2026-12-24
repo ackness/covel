@@ -2,7 +2,7 @@
 
 代码写出来后，类型以代码为准，这里只留说明。
 
-第 1 步还没有：`events`/`on`、`emit`、`cache`、`files`、`t`、`signal`、请求编号、沙箱、server。
+还没有：`events`/`on`、`emit`、`cache`、`files`、`signal`、沙箱、server。
 
 ## 1. 合约
 
@@ -27,8 +27,9 @@ export const combat = defineContract("combat@1", {
 | 合约 | 谁实现 | 内容 |
 | --- | --- | --- |
 | `kernel@1` | 内核 | 开局、回到某一步、复制一局、停止、开关插件、选提供者、改设置、直接编辑、读画面 |
-| `main@1` | 叙事、战斗、游戏 | `respond`：回应玩家，或接过接力棒 |
+| `main@1` | 叙事、战斗、游戏 | `respond`：回应玩家；`takeOver`：接过接力棒，只有内核能调用 |
 | `view@1` | 任何插件 | 状态 → 常驻内容，只读 |
+| `debug@1` | 调试插件 | `record`：每次调用结束后收到一条记录 |
 | `storage@1` | 存储插件 | 带期望版本的追加、读取、素材、列出、删除、加锁 |
 
 ## 2. 插件
@@ -48,6 +49,9 @@ export default definePlugin({
 - 所有方法和监听都是 `(input, ctx) => Promise<Output>`，输入输出是 JSON，失败用 `fail(code, message, { retryable })`。
 - `ctx`：`state`、`use`、`emit`、`show`、`cache`（可重建的数据）、`files`、`t`、`settings`、`random`、`signal`。
 - **直接用**：打开。**扩展**：使用它的合约，或提供它收集的合约。**修改**：复制一份、换 id，仍提供同一合约。
+- **文字**放在 `texts/<语言标签>/`，代码里不写给人看的句子：`.json` 放短句，`.md` 放一段长文（键是文件名，适合提示词）。英文必须齐全，其他语言可以有缺，依次退回：`zh-TW` → `zh-Hant` → `zh` → `en`。格式是 ICU MessageFormat，复数和数字按各语言自己的规则。
+- 给玩家的文字写成 `{ key, values }`，不要先翻好；直接写字符串只用于故事正文和名字。不拼接半句话。给模型的文字用 `ctx.t(key, values)`。
+- 工具说明的译文用方法名作键：`combat@1/start`，参数是 `combat@1/start.enemy`；英文写在合约里。
 - 世界可以用同路径文件覆盖插件的文字、提示词和图片，不能覆盖代码。
 - 打包时自动生成清单 `plugin.json`，安装和预览只读清单，不运行代码。所有清单汇成插件索引。
 
@@ -69,11 +73,16 @@ type Result = { ok: true; value: Json }
 
 type Step = {
   v: 1; seq: number; parent: number | null;     // seq 永远递增；parent 是接在哪一步后面
-  call: Message; result: Result; changes: Message[]; events: Message[];
+  time: string;
+  call: { name: string; input: Json; from: { type: "player" | "kernel"; id: string }; request?: string };
+  result: Json;
+  changes: { plugin: string; key: string; op: "set" | "append"; value: Json }[];
+  shows: { plugin: string; block: Block }[];
 };
 ```
 
 - `ctx.show(block)` 把内容写进故事并存档；`ctx.preview(text)` 只是边写边看，不存档。
+- 客户端给每次请求一个编号；同一编号重发时不再执行，直接返回第一次的结果，重启后也一样。
 - 错误码：invalid_input、not_found、not_allowed、conflict、expired、cancelled、timeout、unavailable、internal。
 - 插件之间的 call 只进调试记录；模型看过的内容必须都能从日志找到。
 - 不认识的内容：标了可忽略就跳过，否则拒绝打开并说明缺什么。

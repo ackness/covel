@@ -1,5 +1,5 @@
 import { fail, type Json } from "./contract.ts";
-import type { Block, Change, Step } from "./contracts.ts";
+import type { Shown, Change, Step } from "./contracts.ts";
 
 type Lookup = (plugin: string, key: string) => Json | undefined;
 
@@ -11,7 +11,7 @@ function apply(value: Json | undefined, change: Change): Json {
 /** Changes that are not committed yet. Every call gets its own child, so a failed call leaves nothing. */
 export class Draft {
   readonly changes: Change[] = [];
-  readonly shows: Block[] = [];
+  readonly shows: Shown[] = [];
   private readonly base: Lookup;
   /** How many changes the parent had when this draft began. */
   private readonly start: number;

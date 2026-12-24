@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { z } from "zod";
 import {
   createKernel,
+  debug,
   defineContract,
   definePlugin,
   fail,
@@ -13,6 +14,9 @@ import {
   type Plugin,
   type Step,
 } from "#kernel";
+
+/** For plugins that have nothing to say when a game starts. */
+const idle = { takeOver: async () => null };
 
 /** Goes through JSON like a real store, so nothing is shared by reference. */
 function memoryStorage(games = new Map<string, string[]>()) {
@@ -54,9 +58,10 @@ const counterPlugin = definePlugin({ id: "test.counter", uses: {}, state: { n: z
 
 const echo = definePlugin({ id: "test.echo" }).provide(main, {
   async respond({ text }, ctx) {
-    await ctx.show({ type: "text", text: text ?? "start" });
+    await ctx.show({ type: "text", text });
     return null;
   },
+  ...idle,
 });
 
 async function newGame(plugins: Plugin[], mainPlugin: Plugin = plugins[0]!, id = "g") {
@@ -71,7 +76,8 @@ const value = async (game: { call: (name: string, input: null) => Promise<unknow
 
 test("a failed call leaves nothing behind, even when its caller goes on", async () => {
   const careful = definePlugin({ id: "test.careful", uses: { counter } }).provide(main, {
-    async respond(_, ctx) {
+    respond: async () => null,
+    async takeOver(_, ctx) {
       await ctx.use.counter.add({ by: 1 });
       await ctx.use.counter.addThenFail(null).catch(() => {});
       await ctx.show({ type: "text", text: String(await ctx.use.counter.value(null)) });
@@ -79,13 +85,14 @@ test("a failed call leaves nothing behind, even when its caller goes on", async 
     },
   });
   const { game } = await newGame([careful, counterPlugin]);
-  assert.deepEqual(game.steps().at(-1)?.shows, [{ type: "text", text: "1" }]);
+  assert.deepEqual(game.steps().at(-1)?.shows, [{ plugin: careful.id, block: { type: "text", text: "1" } }]);
 });
 
 test("calls side by side work, unless they change the same thing", async () => {
   let failures = 0;
   const parallel = definePlugin({ id: "test.parallel", uses: { counter } }).provide(main, {
-    async respond(_, ctx) {
+    respond: async () => null,
+    async takeOver(_, ctx) {
       const add = () => ctx.use.counter.add({ by: 1 });
       const results = await Promise.allSettled([add(), add(), ctx.use.counter.value(null)]);
       failures = results.filter((r) => r.status === "rejected").length;
@@ -100,8 +107,8 @@ test("calls side by side work, unless they change the same thing", async () => {
 
 test("a failed step stores nothing", async () => {
   const broken = definePlugin({ id: "test.broken", uses: { counter } }).provide(main, {
-    async respond({ text }, ctx) {
-      if (!text) return null;
+    ...idle,
+    async respond(_, ctx) {
       await ctx.use.counter.add({ by: 5 });
       throw new Error("bug");
     },
@@ -116,7 +123,8 @@ test("a failed step stores nothing", async () => {
 
 test("undefined fields are dropped at the border, like in any JSON", async () => {
   const loose = definePlugin({ id: "test.loose", state: { seen: z.json().default(null) } }).provide(main, {
-    async respond(_, ctx) {
+    respond: async () => null,
+    async takeOver(_, ctx) {
       assert.equal("frame" in ctx, false);
       await ctx.state.set("seen", { a: 1, b: undefined } as never);
       assert.deepEqual(await ctx.state.get("seen"), { a: 1 });
@@ -145,7 +153,8 @@ test("reading can never change state, and a context ends with its call", async (
   let late: (() => Promise<unknown>) | undefined;
   const sly = definePlugin({ id: "test.sly", uses: { counter } })
     .provide(main, {
-      async respond(_, ctx) {
+      respond: async () => null,
+      async takeOver(_, ctx) {
         late = () => ctx.use.counter.add({ by: 1 });
         return null;
       },
@@ -173,7 +182,7 @@ test("only the plugin that has the baton can pass it on", async () => {
   });
   const plugin = definePlugin({ id: "test.thief", uses: { kernel: kernelContract } })
     .provide(thief, { steal: (_, ctx) => ctx.use.kernel.handoff({ to: "test.thief", data: null }) })
-    .provide(main, { respond: async () => null });
+    .provide(main, { ...idle, respond: async () => null });
   const { game } = await newGame([echo, plugin]);
   const result = await game.call("thief@1/steal", null);
   assert.equal(!result.ok && result.error.code, "not_allowed");
@@ -203,9 +212,10 @@ function gate() {
   const plugin = definePlugin({ id: "test.gate" }).provide(main, {
     async respond({ text }, ctx) {
       if (text === "wait") await released;
-      await ctx.show({ type: "text", text: text ?? "start" });
+      await ctx.show({ type: "text", text });
       return null;
     },
+    ...idle,
   });
   return { plugin, release };
 }
@@ -227,7 +237,7 @@ test("steps of one game run one after another", async () => {
   release();
   await Promise.all(calls);
   assert.deepEqual(
-    game.steps().slice(-2).map((step) => step.shows[0]),
+    game.steps().slice(-2).map((step) => step.shows[0]?.block),
     [{ type: "text", text: "wait" }, { type: "text", text: "next" }],
   );
 });
@@ -283,7 +293,8 @@ test("a call nobody waited for ends with the call that started it", async () => 
   });
   let forgotten: Promise<unknown> = Promise.resolve();
   const hasty = definePlugin({ id: "test.hasty", uses: { slow } }).provide(main, {
-    async respond(_, ctx) {
+    respond: async () => null,
+    async takeOver(_, ctx) {
       forgotten = ctx.use.slow.work(null);
       forgotten.catch(() => {});
       return null;
@@ -307,9 +318,9 @@ test("a broken display does not turn a stored step into a failure", async (t) =>
 test("a failed follow-up is reported on its own and can be tried again", async () => {
   let broken = true;
   const taker = definePlugin({ id: "test.taker", uses: { kernel: kernelContract } }).provide(main, {
-    async respond({ text, data }, ctx) {
-      if (text) await ctx.use.kernel.handoff({ data: "again" });
-      else if (data === "again" && broken) throw fail("unavailable", "try later", { retryable: true });
+    respond: (_, ctx) => ctx.use.kernel.handoff({ data: "again" }),
+    async takeOver({ data }) {
+      if (data === "again" && broken) throw fail("unavailable", "try later", { retryable: true });
       return null;
     },
   });
@@ -328,10 +339,108 @@ test("a failed follow-up is reported on its own and can be tried again", async (
 
 test("plugins that hand over forever are stopped", async () => {
   const loop = definePlugin({ id: "test.loop", uses: { kernel: kernelContract } }).provide(main, {
-    respond: (_, ctx) => ctx.use.kernel.handoff({ data: null }),
+    respond: async () => null,
+    takeOver: (_, ctx) => ctx.use.kernel.handoff({ data: null }),
   });
   const kernel = createKernel({ plugins: [memoryStorage(), loop] });
   const game = await kernel.create({ id: "g", plugins: [loop.id], main: loop.id });
   const result = await game.resume();
   assert.match(result && !result.ok ? result.error.message : "", /keep handing over/);
+});
+
+test("a player cannot pretend to be a handoff", async () => {
+  const { game } = await newGame([echo]);
+  const result = await game.call("main@1/takeOver", { data: { outcome: "won" } });
+  assert.equal(!result.ok && result.error.code, "not_allowed");
+});
+
+test("a repeated request runs once, also after a restart", async () => {
+  const games = new Map<string, string[]>();
+  const options = { plugins: [memoryStorage(games), echo, counterPlugin] };
+  const game = await createKernel(options).create({ id: "g", plugins: [echo.id, counterPlugin.id], main: echo.id });
+  const twice = [game.call("counter@1/add", { by: 1 }, "r1"), game.call("counter@1/add", { by: 1 }, "r1")];
+  assert.deepEqual(await Promise.all(twice), [{ ok: true, value: 1 }, { ok: true, value: 1 }]);
+  const reopened = await createKernel(options).open("g");
+  assert.deepEqual(await reopened.call("counter@1/add", { by: 1 }, "r1"), { ok: true, value: 1 });
+  assert.equal(await value(reopened), 1);
+});
+
+test("everybody reads the same step in their own language", async () => {
+  const wolves = "{n, plural, one {# wolf} other {# wolves}} near {place}";
+  const texts = {
+    "test.texts": {
+      en: { wolves, bye: "Bye", rules: "Write in {language}." },
+      // Three plural forms: nothing in the framework knows about them, the language data does.
+      ru: { wolves: "{n, plural, one {# волк} few {# волка} other {# волков}} рядом: {place}" },
+      "zh-Hant": { wolves: "{place}附近有 {n} 隻狼" },
+      ar: { wolves: "{n, plural, two {ذئبان} few {# ذئاب} other {# ذئب}}" },
+    },
+  };
+  const plugin = definePlugin({ id: "test.texts", state: { prompt: z.string().default("") } }).provide(main, {
+    respond: async () => null,
+    async takeOver(_, ctx) {
+      await ctx.state.set("prompt", ctx.t("rules", { language: ctx.language }));
+      for (const n of [1, 3, 5])
+        await ctx.show({ type: "text", text: { key: "wolves", values: { n, place: "Dover" } } });
+      await ctx.show({ type: "text", text: { key: "bye" } });
+      return null;
+    },
+  });
+  const kernel = createKernel({ plugins: [memoryStorage(), plugin], texts });
+  const game = await kernel.create({ id: "g", plugins: [plugin.id], main: plugin.id, language: "ru" });
+  await game.resume();
+  const { shows, changes } = game.steps().at(-1)!;
+  const read = (language?: string) =>
+    shows.map((shown) => {
+      const block = game.render(shown, language);
+      return block.type === "text" ? block.text : "";
+    });
+  assert.deepEqual(read(), ["1 волк рядом: Dover", "3 волка рядом: Dover", "5 волков рядом: Dover", "Bye"]);
+  assert.deepEqual(read("en-GB").slice(0, 2), ["1 wolf near Dover", "3 wolves near Dover"]);
+  assert.equal(read("zh-TW")[0], "Dover附近有 1 隻狼", "a region finds the texts of its script");
+  assert.match(read("ar")[1]!, /ذئاب/);
+  assert.equal(read("sw")[0], "1 wolf near Dover");
+  assert.equal(changes.find((c) => c.key === "prompt")?.value, "Write in ru.");
+});
+
+test("a missing text fails when it is shown, and a bad language when the game starts", async () => {
+  const plugin = definePlugin({ id: "test.typo" }).provide(main, {
+    ...idle,
+    async respond(_, ctx) {
+      await ctx.show({ type: "text", text: { key: "typo" } });
+      return null;
+    },
+  });
+  const { game } = await newGame([plugin]);
+  const result = await game.call("main@1/respond", { text: "hi" });
+  assert.match(result.ok ? "" : result.error.message, /has no text "typo"/);
+  const kernel = createKernel({ plugins: [memoryStorage(), echo] });
+  await assert.rejects(kernel.create({ id: "g", plugins: [echo.id], main: echo.id, language: "not a tag" }), /language tag/);
+});
+
+test("the debug plugin sees every call with its result, and may fail", async (t) => {
+  const calls: { id: number; parent: number | null; name: string; ok: boolean }[] = [];
+  const recorder = definePlugin({ id: "test.debug", scope: "host" }).provide(debug, {
+    async record(call) {
+      const { id, parent, name, result } = call;
+      calls.push({ id, parent, name, ok: (result as { ok: boolean }).ok });
+      throw new Error("disk full");
+    },
+  });
+  const errors = t.mock.method(console, "error", () => {});
+  const caller = definePlugin({ id: "test.caller", uses: { counter } }).provide(main, {
+    respond: async () => null,
+    async takeOver(_, ctx) {
+      await ctx.use.counter.addThenFail(null).catch(() => {});
+      return null;
+    },
+  });
+  const kernel = createKernel({ plugins: [memoryStorage(), recorder, caller, counterPlugin] });
+  const game = await kernel.create({ id: "g", plugins: [caller.id, counterPlugin.id], main: caller.id });
+  assert.equal((await game.resume())?.ok, true);
+  assert.deepEqual(
+    calls.map(({ id, parent, name, ok }) => [id, parent, name, ok]),
+    [[1, 0, "counter@1/addThenFail", false], [0, null, "main@1/takeOver", true]],
+  );
+  assert.equal(errors.mock.callCount(), 2);
 });

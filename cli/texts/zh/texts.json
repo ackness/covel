@@ -1,0 +1,13 @@
+{
+  "no_model": "没有设置模型（COVEL_MODEL_URL、COVEL_MODEL），使用固定的演示回答。",
+  "undone": "已回到上一个动作之前。",
+  "nothing_to_undo": "没有可以撤回的动作。",
+  "not_saved": "这一步没有保存。",
+  "retry": "输入 /retry 重试。",
+  "invalid_input": "输入不符合要求",
+  "not_found": "找不到",
+  "not_allowed": "现在不能这样做",
+  "conflict": "同时有别的改动，发生冲突",
+  "unavailable": "暂时不可用",
+  "internal": "内部出错"
+}

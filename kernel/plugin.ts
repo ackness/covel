@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { Client, Contract, Json, Methods } from "./contract.ts";
 import type { Block } from "./contracts.ts";
+import type { Values } from "./texts.ts";
 
 type ClientOf<U> = U extends Contract<infer M> ? Client<M> : never;
 
@@ -28,6 +29,10 @@ export type Ctx<U = {}, S extends StateSpec = {}> = {
   show(block: Block): Promise<void>;
   /** Text shown while the step is still running; it is not saved. */
   preview(text: string): Promise<void>;
+  /** The language of this game, such as "en" or "zh-CN". */
+  language: string;
+  /** One of this plugin's texts in that language, for the model. For players, put the key in a block instead. */
+  t(key: string, values?: Values): string;
   /** This plugin's settings in this game. */
   settings: Record<string, Json>;
   /** A number from 0 up to 1. Store what it decided, so replaying needs no dice. */

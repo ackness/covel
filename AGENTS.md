@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Covel V3：一个极小的内核，加上可替换的插件，用来做叙事 RPG，也能做不用模型的游戏。
-**第一步已完成**：命令行里叙事 → 战斗 → 叙事。下一步是 `dev/design.md` 第 9 节的第 2 步，动手前先问负责人。
+**前两步已完成**：命令行里能玩，断电不丢档，原生多语言。下一步是 `dev/design.md` 第 9 节的第 3 步，动手前先问负责人。
 
 ## 最重要的原则
 
@@ -25,7 +25,8 @@ TypeScript 由 Node 26 直接运行，没有构建步骤。真模型用环境变
 pnpm install --frozen-lockfile
 pnpm check                      # 类型、行数上限、插件边界、全部测试；提交前必跑
 node --test --test-name-pattern="survives a restart" tests/play.test.ts   # 只跑一个
-node cli/play.ts --dir <存档目录> --world <设定.txt> --game <名字>          # 玩一局
+node cli/play.ts --dir <存档目录> --game <名字> --language zh-CN --debug <记录.jsonl>   # 玩一局
+node scripts/playtest.ts playtests/letter.json --language zh-CN --out <仓库外目录>   # 固定试玩：速度、用量、缓存、记忆
 ```
 
 ## 架构
@@ -37,6 +38,7 @@ node cli/play.ts --dir <存档目录> --world <设定.txt> --game <名字>      
 - **插件之间**不 import，只调用合约；只能写自己的状态；每样东西只有一个记账人。官方插件没有特权，目标 500 行以内。
 - **边界上只传 JSON，调用都是异步**：同一份插件既能直接运行，也能放进沙箱。
 - **显示**：插件只说“是什么”，客户端决定“怎么画”。
+- **语言**：任何语言都行，不写 `if 中文`。给玩家的交出键和数值，看的时候才翻；给模型的用 `ctx.t`；插件之间只传数据。文字放 `texts/<语言>/`，不写进代码。
 - **模型**只通过 `model@1` 使用，插件不写具体模型名。工具、系统提示、世界资料开局固定，会变的资料只放最新一段，否则缓存失效。
 - **存储、模型、登录、聊天平台也是插件**，随程序启动，玩法插件看不到存储和登录。多用户和多 profile 靠启动多个内核，不进内核。
 
@@ -47,8 +49,7 @@ node cli/play.ts --dir <存档目录> --world <设定.txt> --game <名字>      
 | 要做什么 | 读哪里 |
 | --- | --- |
 | 判断需求放哪里；看做到哪一步、怎样验收 | `dev/design.md` 第 1、2 节；第 9 节 |
-| 改内核、存档、撤回 | design 第 3 节，`dev/spec.md` 第 3 节 |
-| 写插件或合约 | spec 第 1、2 节 |
+| 改内核、存档、撤回；写插件或合约、翻译 | design 第 3 节，`dev/spec.md` 第 3 节；spec 第 1、2 节 |
 | 碰模型、提示词、费用 | design 第 4、5 节 |
 | 做网页、机器人、面板；沙箱 | spec 第 4 节；第 5 节和 design 第 6 节 |
 | 有新点子，或怀疑以前做过 | `dev/later.md`，design 第 8 节 |
@@ -78,11 +79,10 @@ node cli/play.ts --dir <存档目录> --world <设定.txt> --game <名字>      
 ## 多个 Agent 同时工作
 
 - `covel-v3/` 主目录只停在 `main`，由一个**整合者**合并，不在里面写代码。
-- 一个任务 = 一个分支 = 一个 worktree = 一个写的人，放在 `../wt/v3-<任务名>`。谁在做什么，用 `git worktree list` 看。
+- 一个任务 = 一个分支 = 一个 worktree = 一个写的人，放在 `../wt/v3-<任务名>`（用 `git worktree list` 看）。不用 `git stash`；端口和存档目录各用各的。
 - 按插件目录分工，互不重叠；内核同一时间只有一个人改。要改合约，先单独合并合约，其他人更新后再继续。
 - 本文件、`dev/`、根配置和 lockfile 只由整合者改；其他人在交付报告里提建议。
 - 一次合并一个：先更新到最新 `main`，全部检查通过再合。合并后删掉分支和 worktree。
-- 不用 `git stash`（所有 worktree 共用）；端口和存档目录各用各的。
 
 ## 更新本文件
 

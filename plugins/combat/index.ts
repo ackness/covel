@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { definePlugin, fail, kernel, main, view, type Ctx } from "#kernel";
+import { definePlugin, fail, kernel, main, view, type Ctx, type Text } from "#kernel";
 import { combat } from "#contracts/combat";
 
 const ID = "official.combat";
@@ -27,26 +27,26 @@ async function round(ctx: C, action: "attack" | "defend" | "flee"): Promise<null
   const fight = await ctx.state.get("fight");
   if (!fight) throw fail("not_allowed", "There is no fight");
 
-  const lines: string[] = [];
+  const lines: Text[] = [];
   let outcome: "won" | "lost" | "fled" | undefined;
   if (action === "flee") {
     if (roll(ctx, 2) === 2) outcome = "fled";
-    lines.push(outcome ? "You get away." : "You cannot get away.");
+    lines.push({ key: outcome ? "escaped" : "stuck" });
   } else {
     const damage = action === "attack" ? 1 + roll(ctx, 6) : roll(ctx, 2);
     fight.enemyHp = Math.max(0, fight.enemyHp - damage);
-    lines.push(`You hit ${fight.enemy} for ${damage}.`);
+    lines.push({ key: "hit", values: { enemy: fight.enemy, damage } });
     if (fight.enemyHp === 0) outcome = "won";
   }
   if (!outcome) {
     const hit = roll(ctx, fight.enemyAttack);
     const taken = action === "defend" ? Math.floor(hit / 2) : hit;
     fight.hp = Math.max(0, fight.hp - taken);
-    lines.push(`${fight.enemy} hits you for ${taken}.`);
+    lines.push({ key: "taken", values: { enemy: fight.enemy, damage: taken } });
     if (fight.hp === 0) outcome = "lost";
   }
 
-  await ctx.show({ type: "text", text: lines.join(" ") });
+  for (const text of lines) await ctx.show({ type: "text", text });
   await ctx.state.set("fight", outcome ? null : fight);
   if (outcome)
     await ctx.use.kernel.handoff({
@@ -69,10 +69,13 @@ export const combatPlugin = definePlugin({ id: ID, uses, state })
     flee: (_, ctx) => round(ctx, "flee"),
   })
   .provide(main, {
-    async respond({ text }, ctx) {
+    async respond(_, ctx) {
+      await ctx.show({ type: "text", text: { key: "choose" } });
+      return null;
+    },
+    async takeOver(_, ctx) {
       const fight = await ctx.state.get("fight");
-      if (fight)
-        await ctx.show({ type: "text", text: text ? "Pick an action first." : `${fight.enemy} attacks!` });
+      if (fight) await ctx.show({ type: "text", text: { key: "begins", values: { enemy: fight.enemy } } });
       return null;
     },
   })
@@ -80,24 +83,28 @@ export const combatPlugin = definePlugin({ id: ID, uses, state })
     async show(_, ctx) {
       const fight = await ctx.state.get("fight");
       if (!fight) return [];
-      const option = (label: string, method: string) => ({ label, call: `combat@1/${method}`, input: null });
+      const option = (method: "attack" | "defend" | "flee") => ({
+        label: { key: method },
+        call: `combat@1/${method}`,
+        input: null,
+      });
       return [
         {
           place: "panel" as const,
           block: {
             type: "card" as const,
-            title: "Fight",
+            title: { key: "fight" },
             rows: [
-              ["You", `${fight.hp}/${PLAYER_HP}`],
+              [{ key: "you" }, `${fight.hp}/${PLAYER_HP}`],
               [fight.enemy, `${fight.enemyHp}/${fight.enemyMaxHp}`],
-            ] as [string, string][],
+            ] as [Text, Text][],
           },
         },
         {
           place: "focus" as const,
           block: {
             type: "choices" as const,
-            options: [option("Attack", "attack"), option("Defend", "defend"), option("Flee", "flee")],
+            options: [option("attack"), option("defend"), option("flee")],
           },
         },
       ];
