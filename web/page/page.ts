@@ -284,6 +284,7 @@ function openGame(id: string, draft: string): void {
   function receive(event: ScreenEvent): void {
     switch (event.type) {
       case "screen":
+        details.close(); // What it shows may have been undone.
         notice.replaceChildren();
         preview = "";
         working = true;

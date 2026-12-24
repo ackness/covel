@@ -18,6 +18,10 @@ export const guide = definePlugin({
     async review({ news, story }, ctx) {
       const seen = (await Promise.all(ctx.use.views.map((shown) => shown.show(null)))).flat().map(({ block }) => block);
       const cards = seen.filter((block) => block.type === "card");
+      // Long texts such as old notes would only make every request longer.
+      const known = JSON.stringify(cards, (_, value) => (typeof value === "string" ? value.slice(0, 500) : value));
+      // What the game reported may hold more than the narrator told of it.
+      const said = news.startsWith("[player]") ? `${news}\n\n` : "";
       const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
       // Without new ideas the old ones have to go, they belong to another moment.
       const text = await ctx.use.model
@@ -25,7 +29,7 @@ export const guide = definePlugin({
           purpose: "suggest",
           messages: [
             { role: "system", text: ctx.t("rules", { language, count: COUNT }) },
-            { role: "user", text: `[known]\n${JSON.stringify(cards)}\n\n[passage]\n${news}\n\n[narrator] ${story}` },
+            { role: "user", text: `[known]\n${known}\n\n[passage]\n${said}[narrator] ${story}` },
           ],
         })
         .then((answer) => answer.text, () => "");

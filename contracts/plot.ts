@@ -25,7 +25,7 @@ export const plot = defineContract("plot@1", {
         "The player has just agreed in this passage to do something for somebody, or has plainly set themselves a task, and it will take more than the next moment. Not for an offer without an answer, and not for anything that a quest or a goal in the list already covers.",
       input: z.object({
         quest: z.string().min(1).max(60).describe("A short title, in the language of the passage"),
-        about: z.string().min(1).max(400).describe("One or two sentences: who wants what and why, and what was promised for it. Only what the player knows"),
+        about: z.string().min(1).max(400).describe("One or two sentences: who wants what and why, and what was promised for it. Only what this passage says openly, nothing from the lists"),
         goals: z.array(z.string().min(1).max(200)).min(1).max(3).describe("Short goals as the player will read them, in order, each something that a later passage can show as done"),
       }),
       output: z.null(),

@@ -76,6 +76,7 @@ test("the story goes on without a bookkeeper, and when it fails", async (t) => {
 
   const { create, hook, requests } = await setup(t);
   const game = await create();
+  requests.length = 0;
   hook(({ purpose }) => {
     if (purpose === "judge") throw new Error("down");
   });
