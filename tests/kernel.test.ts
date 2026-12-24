@@ -34,6 +34,10 @@ function memoryStorage(games = new Map<string, string[]>()) {
     async read({ game }) {
       return (games.get(game) ?? []).map((line) => JSON.parse(line) as Step);
     },
+    async remove({ game }) {
+      games.delete(game);
+      return null;
+    },
   });
 }
 
@@ -512,6 +516,7 @@ test("a store that stores but answers with an error costs nothing twice", async 
       return (await inner.read!(input, ctx)) as Step[];
     },
     list: async () => [],
+    remove: async () => null,
   });
   const kernel = createKernel({ plugins: [flaky, echo, counterPlugin] });
   const game = await kernel.create({ id: "g", plugins: [echo.id, counterPlugin.id], main: echo.id });
@@ -779,4 +784,32 @@ test("a model calls a method without input with an empty object", async () => {
   const { game } = await newGame([keeper, stove]);
   assert.deepEqual(await game.call("main@1/respond", { text: "go" }), { ok: true, value: null });
   assert.equal(warmed, 1);
+});
+
+test("a game can be saved, restored under another name and deleted", async () => {
+  const { game, kernel } = await newGame([echo, counterPlugin]);
+  await game.call("counter@1/add", { by: 1 });
+  await game.call("counter@1/add", { by: 2 });
+  await game.call("kernel@1/undo", null);
+  const steps = await kernel.save("g");
+  assert.equal(steps.length, 5, "what was undone is saved too");
+  await assert.rejects(kernel.restore("g", steps), { code: "conflict" });
+
+  const twin = await kernel.restore("twin", steps);
+  assert.equal(await value(twin), 1);
+  await twin.call("counter@1/add", { by: 5 });
+  assert.equal(await value(game), 1, "the two go their own ways");
+
+  await assert.rejects(kernel.restore("bad", []), { code: "invalid_input" });
+  await assert.rejects(kernel.restore("bad", steps.slice(1)), { code: "invalid_input" });
+  const elsewhere = createKernel({ plugins: [memoryStorage(), echo] });
+  await assert.rejects(elsewhere.restore("g", steps), { code: "not_found" }, "a plugin is missing");
+  assert.deepEqual(await elsewhere.list(), [], "nothing is stored then");
+
+  await kernel.remove("g");
+  assert.deepEqual((await kernel.list()).map((g) => g.game), ["twin"]);
+  await assert.rejects(kernel.open("g"), { code: "not_found" });
+  const late = await game.call("counter@1/add", { by: 1 });
+  assert.equal(!late.ok && late.error.code, "not_found", "an open page cannot bring it back");
+  await kernel.restore("g", steps);
 });

@@ -15,6 +15,7 @@ import {
   renderBlock,
   kernel as kernelContract,
   main,
+  stepSchema,
   storage,
   view,
   type Block,
@@ -83,6 +84,12 @@ export type Kernel = {
   open(id: string): Promise<Game>;
   /** Newest first. */
   list(): Promise<{ game: string; time: string; origin: Json }[]>;
+  /** Every step of a game, also those that were left behind: all there is to a saved game. */
+  save(id: string): Promise<Step[]>;
+  /** Makes a new game out of a saved one, after checking that it can be played here. */
+  restore(id: string, steps: Step[]): Promise<Game>;
+  /** For good. Whoever still has the game open cannot go on. */
+  remove(id: string): Promise<void>;
 };
 
 const KERNEL = "kernel";
@@ -132,24 +139,26 @@ export function createKernel(options: {
     if (host.filter((p) => p.provides.has(name)).length > 1) throw new Error(`Several plugins provide ${name}`);
   const open = new Map<string, Promise<Game>>();
 
-  async function openGame(id: string, create?: NewGame): Promise<Game> {
+  async function openGame(id: string, create?: NewGame, saved?: Step[]): Promise<Game> {
     const existing = open.get(id);
     if (existing) {
-      if (create) throw fail("conflict", `Game ${id} already exists`);
+      if (create || saved) throw fail("conflict", `Game ${id} already exists`);
       return existing;
     }
-    const game = loadGame(id, create);
+    const game = loadGame(id, create, saved);
     open.set(id, game);
     game.catch(() => open.delete(id));
     return game;
   }
 
-  async function loadGame(gameId: string, create?: NewGame): Promise<Game> {
+  async function loadGame(gameId: string, create?: NewGame, saved?: Step[]): Promise<Game> {
     const store = {
       read: () => hostCall(storage, "read", { game: gameId }) as Promise<Step[]>,
       append: (step: Step) => hostCall(storage, "append", { game: gameId, expected: step.seq, step }),
     };
-    let history = new History(await store.read());
+    const stored = await store.read();
+    if (saved && stored.length > 0) throw fail("conflict", `Game ${gameId} already exists`);
+    let history = new History(saved ?? stored);
     const lookup = (plugin: string, key: string) => history.get(plugin, key);
     if (create && history.steps.length > 0) throw fail("conflict", `Game ${gameId} already exists`);
     if (!create && history.steps.length === 0) throw fail("not_found", `No game ${gameId}`);
@@ -186,6 +195,7 @@ export function createKernel(options: {
     async function reload(): Promise<void> {
       if (!uncertain) return;
       const next = new History(await store.read());
+      if (next.steps.length === 0) throw fail("not_found", `Game ${gameId} was deleted`);
       checkSetup(next.get); // Another program may know plugins that this one lacks.
       history = next;
       uncertain = false;
@@ -573,6 +583,7 @@ export function createKernel(options: {
       }
     }
     checkSetup(initial ? (_, key) => initial[key] : lookup);
+    for (const step of saved ?? []) await store.append(step);
     let queue: Promise<unknown> = Promise.resolve();
     function enqueue<T>(task: () => Promise<T>): Promise<T> {
       const next = queue.then(async () => {
@@ -688,6 +699,22 @@ export function createKernel(options: {
     create: (game) => openGame(game.id, game),
     open: (id) => openGame(id),
     list: () => hostCall(storage, "list", null) as ReturnType<Kernel["list"]>,
+    async save(id) {
+      const steps = (await hostCall(storage, "read", { game: id })) as Step[];
+      if (steps.length === 0) throw fail("not_found", `No game ${id}`);
+      return steps;
+    },
+    async restore(id, steps) {
+      const saved = parse(z.array(stepSchema).min(1), steps, "saved game") as Step[];
+      if (saved[0]!.call.name !== "kernel@1/create") throw fail("invalid_input", "This is not a saved game");
+      return openGame(id, undefined, saved);
+    },
+    async remove(id) {
+      const game = await open.get(id)?.catch(() => undefined);
+      await hostCall(storage, "remove", { game: id });
+      open.delete(id);
+      game?.stop();
+    },
   };
 }
 
