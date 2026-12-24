@@ -9,17 +9,16 @@ const COST = 3;
 
 const uses = { kernel };
 const state = {
-  /** Whether the newest passage answers the player; null before the first one. A result never leads to another roll. */
-  open: z.boolean().nullable().default(null),
+  /** A reported result never leads to another roll. */
+  open: z.boolean().default(false),
 };
 
 /** Dice for what may fail. The difficulty is set before the roll, so no model decides how it goes. */
 export const checks = definePlugin({ id: "official.checks", uses, state })
   .provide(facts, {
     async tell({ news }, ctx) {
-      const isNew = (await ctx.state.get("open")) === null;
       await ctx.state.set("open", news.startsWith("[player]"));
-      return isNew ? ctx.t("rules") : "";
+      return { dice: ctx.t("rules") };
     },
     check: async () => "",
   })

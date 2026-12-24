@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createKernel, definePlugin, type Game, type Json } from "#kernel";
+import { createKernel, definePlugin, every, kernel, main, type Game, type Json } from "#kernel";
+import { facts } from "#contracts/facts";
 import { model } from "#contracts/model";
 import { gamePlugins, loadWorld, officialTexts, worldsFolder } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
@@ -147,6 +148,16 @@ test("people and places are explained once, when they come up", async () => {
   assert.deepEqual(await panel(), [{ type: "card", title: "Ann", text: "Bakes bread.", image: "w/ann.webp", rows: [] }]);
 });
 
+test("lore added during play can be known without being mentioned or met", async () => {
+  const { game, turn, panel } = await setup({});
+  const entries = [{ id: "rain", name: "Rain", text: "It has rained for a week.", always: true, person: true }];
+  assert.ok((await game.call("kernel@1/change", { add: { "official.lore": { entries } } })).ok);
+  assert.match((await turn("I look", "You look.")).narrator, /Rain: It has rained for a week\.$/);
+  assert.deepEqual(await panel(), []);
+  assert.equal((await turn("Who is Rain?", "She nods.")).narrator, "[player] Who is Rain?");
+  assert.match(JSON.stringify(await panel()), /Rain/);
+});
+
 test("the plot opens, closes and reveals points in their time", async () => {
   const points: Json = [
     { id: "letter", quest: "The letter", goal: "Read it", when: "The letter was read." },
@@ -163,6 +174,7 @@ test("the plot opens, closes and reveals points in their time", async () => {
   assert.doesNotMatch(narrator, /thief/, "nobody knows before it is due");
   assert.match(judge, /- thief: Night has fallen\./);
   assert.match((await turn("I wake", "A shadow!", happened("reply"))).narrator, /A thief comes for the letter\./);
+  assert.equal((await turn("I wait", "Quiet.")).narrator, "[player] I wait");
   assert.deepEqual(await panel(), [
     { type: "card", title: "The letter (1/2)", rows: [{ name: "Read it", value: "done" }, { name: "Answer it", value: "missed" }] },
   ]);
@@ -266,6 +278,47 @@ test("dice decide once what the player tries, and the narrator tells how it went
   assert.deepEqual((await roll({ what: "climb", difficulty: "easy", helps: "Rope", hinders: "Wound" })).rows, ["Easy needs 7", "Helps: Rope ", "Hinders: Wound ", "Rolled 11 Success"]);
   await turn("I climb and hit it", "A wolf!", attempt({ what: "climb", difficulty: "easy" }), { name: "combat@1/start", input: { enemy: "Wolf", hp: 8, attack: 3 } });
   assert.doesNotMatch(JSON.stringify(await focus()), /Wolf/, "what waits to be told is not lost to a fight");
+});
+
+test("switching off facts withdraws them once, and undo restores what the narrator knew", async () => {
+  const { game, turn } = await setup({ "official.items": { start: [{ name: "Coin" }] } });
+  const before = opening(game);
+  assert.match(before, /Dice: when/);
+  assert.ok((await game.call("kernel@1/change", { off: ["official.checks", "official.items"] })).ok);
+  const { narrator } = await turn("I climb", "You climb.");
+  assert.match(narrator, /\[facts\]\nNo longer true: [^\n]*carries: Coin[^\n]*Dice: when[^\n]*\.\.\.[^\n]*$/);
+  assert.doesNotMatch(narrator, /Never mention dice/);
+  assert.equal((await turn("I climb higher", "You climb.")).narrator, "[player] I climb higher");
+  for (let i = 0; i < 3; i++) assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.equal(opening(game), before);
+  assert.ok(game.plugins().find(({ id }) => id === "official.checks")?.on);
+  assert.equal((await turn("I climb again", "You reach.")).narrator, "[player] I climb again");
+});
+
+test("a narrator that starts late hears facts already told elsewhere", async () => {
+  const early = definePlugin({ id: "test.early", uses: { kernel, facts: every(facts) } }).provide(main, {
+    async takeOver(_, ctx) {
+      for (const keeper of ctx.use.facts) await keeper.tell({ before: "", news: "[player] I see Ann." });
+      return null;
+    },
+    respond: (_, ctx) => ctx.use.kernel.handoff({ to: "official.narrator", data: { reason: "start" } }),
+  });
+  const app = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), early, ...gamePlugins], texts: officialTexts });
+  const game = await app.create({
+    id: "late",
+    main: "test.early",
+    plugins: ["test.early", "official.narrator", "official.sheet", "official.plot", "official.items", "official.lore", "official.checks"],
+    settings: {
+      "official.sheet": { values },
+      "official.plot": { points: [{ id: "early", if: { tide: ["low"] }, tell: "The bridge is open." }] },
+      "official.items": { start: [{ name: "Coin" }] },
+      "official.lore": { entries: [{ id: "ann", name: "Ann", text: "Secretly a spy." }] },
+    },
+  });
+  await game.resume();
+  assert.equal(opening(game), "[]");
+  assert.ok((await game.call("main@1/respond", { text: "Go on" })).ok);
+  assert.match(opening(game), /Health: 20\/20.*The bridge is open\..*carries: Coin.*Ann: Secretly a spy\..*Dice: when/);
 });
 
 test("notes are kept once", async () => {

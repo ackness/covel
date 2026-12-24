@@ -24,7 +24,7 @@ The kernel only does these three things: load plugins, route contracts, run step
 | Player buttons, chat commands, model tools | The same contract method, marked with who may call it |
 | Speaking, undo, stop, settings, switching plugins | Calls to the kernel's own `kernel@1`, or to `main@1` |
 | Web page, desktop, Telegram, webhook | They only do two things: call contracts and receive public events |
-| Facts for the narrator and the bookkeeper | Contract `facts@1`, provided by any number of plugins: `tell` is what is new for the story, `check` what to compare a passage with |
+| Facts for the narrator and the bookkeeper | Each `facts@1/tell` provider returns its current facts by id. The narrator reports additions, changes and withdrawals as the conversation grows. The bookkeeper uses `check` to compare each passage with the game state |
 | Something happened that others care about | Whoever keeps the thing calls a contract that others may provide, with `every(contract)`: `sheet` calls `changes@1`, `plot` listens. Same step, in the order of the game's plugins, errors go up and undo the change. There are no separate events and no plugin for them |
 | Before, during and after the story | Before: `facts@1/tell`, one after the other. During: the narrator. After: `review@1`, side by side, so a reviewer that needs what another one does listens to a contract instead |
 | Polishing the text | Better prompts first. If that is not enough, a plugin that provides `main@1` in place of the narrator; not a hook |

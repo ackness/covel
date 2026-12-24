@@ -26,8 +26,6 @@ const uses = { listeners: every(changes) };
 const state = {
   /** By id; a stage is stored as its position. Only what has changed since the start. */
   now: z.record(z.string(), z.int()).default({}),
-  /** The values the narrator knows. */
-  told: z.record(z.string(), z.int()).default({}),
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
@@ -99,13 +97,7 @@ export const sheetPlugin = definePlugin({ id: "official.sheet", uses, state, set
   .provide(facts, {
     async tell(_, ctx) {
       const now = await ctx.state.get("now");
-      const told = await ctx.state.get("told");
-      const current = Object.fromEntries(all(ctx).map((value) => [value.id, now[value.id] ?? value.start]));
-      const news = all(ctx).filter(({ id }) => told[id] !== current[id]);
-      if (news.length > 0) await ctx.state.set("told", current);
-      return news
-        .map((value) => `${value.name}: ${words(value, current[value.id]!)}`)
-        .join("\n");
+      return Object.fromEntries(all(ctx).map((value) => [`sheet/${value.id}`, `${value.name}: ${words(value, now[value.id] ?? value.start)}`]));
     },
     async check(_, ctx) {
       const now = await ctx.state.get("now");

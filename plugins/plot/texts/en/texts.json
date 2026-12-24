@@ -8,5 +8,6 @@
   "open": "open",
   "quests": "Quests the player has or had:",
   "list": "Points of the plot that can happen now:",
-  "bring": "Bring this into the next passage, without naming it as an instruction:"
+  "goals": "What the player is after now. Let what they do lead closer to it or cost something, and let nothing stand still: {list}",
+  "bring": "Bring this into the next passage, without naming it as an instruction: {tell}"
 }

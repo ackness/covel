@@ -15,7 +15,7 @@ export const journalPlugin = definePlugin({ id: "official.journal", state: { not
     },
   })
   .provide(facts, {
-    tell: async () => "",
+    tell: async () => ({}),
     async check(_, ctx) {
       const notes = (await ctx.state.get("notes")).slice(-RECENT);
       return notes.length === 0 ? "" : [ctx.t("list"), ...notes.map((note) => `- ${note}`)].join("\n");
