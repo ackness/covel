@@ -10,6 +10,7 @@ export function modelDemo(onRequest: (request: Request) => void = () => {}) {
       onRequest({ purpose, messages, tools });
       const said = messages.at(-1)?.text.split("\n\n[facts]")[0] ?? ""; // Facts are not for the player.
       const usage = { input: 0, cached: 0, output: 0 };
+      if (purpose === "suggest") return { model: "demo", text: "", toolCalls: [], usage };
       if (purpose === "judge") {
         const fight = said.includes("A wolf steps out") && tools.some((t) => t.name === "combat@1/start");
         const wolf = { name: "combat@1/start", input: { enemy: "Wolf", hp: 8, attack: 3 } };

@@ -71,7 +71,7 @@ test("the story goes on without a bookkeeper, and when it fails", async (t) => {
   const alone = await setup(t);
   const quiet = await alone.create("en", bookkeeper.id);
   await play(quiet, "main@1/respond", { text: "I start a fight" });
-  assert.deepEqual(alone.requests.map((r) => r.purpose), ["narrate", "narrate"]);
+  assert.deepEqual(alone.requests.map((r) => r.purpose), ["narrate", "suggest", "narrate", "suggest"]);
   assert.match(texts(quiet).at(-1)!, /A wolf steps out/);
 
   const { create, hook, requests } = await setup(t);
@@ -80,7 +80,7 @@ test("the story goes on without a bookkeeper, and when it fails", async (t) => {
     if (purpose === "judge") throw new Error("down");
   });
   await play(game, "main@1/respond", { text: "I start a fight" });
-  assert.equal(requests.at(-1)!.purpose, "judge");
+  assert.ok(requests.some(({ purpose }) => purpose === "judge"));
   assert.match(texts(game).at(-1)!, /A wolf steps out/);
   assert.ok(!(await fighting(game)));
 });
@@ -89,9 +89,10 @@ test("from the prompt to the buttons, a game follows its language", async (t) =>
   const { create, requests } = await setup(t);
   const game = await create("zh-CN");
   await play(game, "main@1/respond", { text: "fight" });
-  const [request, judge] = requests;
+  const request = requests.find(({ purpose }) => purpose === "narrate");
+  const judge = requests.find(({ purpose }) => purpose === "judge");
   assert.match(JSON.stringify(request!.messages[0]), /你是一个互动故事的叙述者[\s\S]*Chinese \(China\)[\s\S]*沈渡/);
-  assert.match(judge!.tools[0]!.description, /立刻开始战斗/);
+  assert.match(JSON.stringify(judge!.tools), /立刻开始战斗/);
   assert.match(JSON.stringify(judge!.tools), /敌人的名字/);
   assert.equal(texts(game, "zh-CN").at(-1), "Wolf攻了过来！");
   assert.equal(texts(game, "ja").at(-1), "Wolfが襲いかかってきた！", "another reader of the same game");

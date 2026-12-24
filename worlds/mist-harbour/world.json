@@ -13,6 +13,8 @@
     "official.narrator",
     "official.bookkeeper",
     "official.sheet",
+    "official.plot",
+    "official.guide",
     "official.combat"
   ],
   "settings": {
@@ -29,6 +31,14 @@
         "file": {
           "en": "values.en.json",
           "zh": "values.zh.json"
+        }
+      }
+    },
+    "official.plot": {
+      "points": {
+        "file": {
+          "en": "plot.en.json",
+          "zh": "plot.zh.json"
         }
       }
     }

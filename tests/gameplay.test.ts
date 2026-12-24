@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createKernel, definePlugin, type Json } from "#kernel";
 import { model } from "#contracts/model";
-import { gamePlugins, officialTexts } from "../cli/program.ts";
+import { currentViews, gamePlugins, officialTexts } from "../cli/program.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
 type Call = { name: string; input: Json };
@@ -14,17 +14,18 @@ async function setup(settings: Record<string, Record<string, Json>>, opening = "
   const scripted = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
     async text({ purpose, messages }) {
       asked.push({ purpose, last: messages.at(-1)!.text });
+      if (purpose === "suggest") return { model: "test", text: "1. I run\n- I hide\n\n3 coins for you!\nI stay", toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
       const judge = purpose === "judge";
       // Each event is found once, or a fight that was won would start again right away.
       return { model: "test", text: judge ? "none" : next.story, toolCalls: judge ? next.calls.splice(0) : [], usage: { input: 0, cached: 0, output: 0 } };
     },
   });
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), scripted, ...gamePlugins], texts: officialTexts, random: () => 0.5 });
-  const plugins = ["narrator", "bookkeeper", "sheet", "plot", "journal", "lore", "combat"].map((name) => `official.${name}`);
+  const plugins = ["narrator", "bookkeeper", "sheet", "plot", "journal", "lore", "guide", "combat"].map((name) => `official.${name}`);
   const all = { "official.sheet": { values: [] }, "official.plot": { points: [] }, "official.lore": { entries: [] }, ...settings };
   const game = await kernel.create({ id: "g", plugins, main: plugins[0]!, settings: all });
   await game.resume();
-  const shown = async (place: string) => (await game.views()).filter((view) => view.place === place).map((view) => game.render(view));
+  const shown = async (place: string) => (await currentViews(game)).filter((view) => view.place === place).map((view) => game.render(view));
   return {
     game,
     /** Plays one turn and returns what the narrator and the bookkeeper were asked. */
@@ -34,7 +35,7 @@ async function setup(settings: Record<string, Record<string, Json>>, opening = "
       const result = await game.call("main@1/respond", { text });
       assert.ok(result.ok, JSON.stringify(result));
       const of = (purpose: string) => asked.find((request) => request.purpose === purpose)?.last ?? "";
-      return { narrator: of("narrate"), judge: of("judge") };
+      return { narrator: of("narrate"), judge: of("judge"), guide: of("suggest") };
     },
     panel: () => shown("panel"),
     focus: () => shown("focus"),
@@ -66,7 +67,7 @@ test("wounds last beyond a fight", async () => {
   const { game, turn, panel, focus } = await setup({ "official.sheet": { values } });
   const wolf = { name: "combat@1/start", input: { enemy: "Wolf", hp: 8, attack: 3 } };
   await turn("I hit it", "A wolf!", wolf);
-  while ((await game.views()).some((view) => view.place === "focus")) assert.ok((await game.call("combat@1/attack", null)).ok);
+  while (JSON.stringify(await focus()).includes("combat@1")) assert.ok((await game.call("combat@1/attack", null)).ok);
   const after = JSON.stringify(await panel());
   assert.match(after, /"18\/20"/);
   const hurt = { name: "sheet@1/change", input: { id: "hp", by: -4 } };
@@ -106,8 +107,58 @@ test("the plot opens, closes and reveals points in their time", async () => {
   assert.match(judge, /- thief: Night has fallen\./);
   assert.match((await turn("I wake", "A shadow!", happened("reply"))).narrator, /A thief comes for the letter\./);
   assert.deepEqual(await panel(), [
-    { type: "card", title: "The letter", rows: [{ name: "Read it", value: "done" }, { name: "Answer it", value: "missed" }] },
+    { type: "card", title: "The letter (1/2)", rows: [{ name: "Read it", value: "done" }, { name: "Answer it", value: "missed" }] },
   ]);
+});
+
+test("points wait for values, and what needs no judgement happens by itself", async () => {
+  const points: Json = [
+    { id: "flood", if: { tide: ["flood"] }, tell: "The bridge is gone.", cancels: ["cross"] },
+    { id: "cross", quest: "Over the river", about: "The other side is safe.", goal: "Cross the bridge", when: "The bridge was crossed." },
+    { id: "friend", quest: "Ann", goal: "Win her trust", if: { trust: { min: 7 } } },
+    { id: "after", if: { trust: { min: 0 } }, after: ["friend"], tell: "Ann has a plan." },
+    { id: "secret", if: { trust: { min: 7 } }, when: "Ann is alone." },
+  ];
+  const { turn, panel, messages } = await setup({ "official.sheet": { values }, "official.plot": { points } });
+  const trust = { name: "sheet@1/change", input: { id: "trust", by: 2 } };
+  assert.doesNotMatch((await turn("Hi", "Hi.", trust)).judge, /- (secret|flood|friend):/, "only words are left to the model");
+  assert.deepEqual(messages(), ["Goal reached: Win her trust"], "the change of a hidden value stays hidden");
+  const { narrator, judge } = await turn("I wait", "The water!", { name: "sheet@1/move", input: { id: "tide", to: "flood" } });
+  assert.match(narrator, /Ann has a plan\./);
+  assert.match(judge, /- secret: Ann is alone\./);
+  assert.deepEqual(messages(), ["Tide: flood", "Goal missed: Cross the bridge"]);
+  assert.match((await turn("I look", "Water.")).narrator, /The bridge is gone\./);
+  assert.deepEqual((await panel()).slice(1), [
+    { type: "card", title: "Over the river (0/1)", text: "The other side is safe.", rows: [{ name: "Cross the bridge", value: "missed" }] },
+    { type: "card", title: "Ann (1/1)", rows: [{ name: "Win her trust", value: "done" }] },
+  ]);
+});
+
+test("the player takes on quests in the story, once, and can lose them", async () => {
+  const { turn, panel, messages } = await setup({});
+  const begin = { name: "plot@1/begin", input: { quest: "Medicine", about: "Ge is ill.", goals: ["Find herbs", "Bring them to Ge"] } };
+  await turn("I will help", "He thanks you.", begin, begin);
+  assert.deepEqual(messages(), ["New quest: Medicine"]);
+  const { judge } = await turn("Where?", "In the hills.");
+  const [herbs, bring] = [...judge.matchAll(/- (goal-\w+): /g)].map((match) => match[1]!);
+  assert.match(judge, /- Medicine\n[^]*: Find herbs/);
+  await turn("I pick them", "You have them.", { name: "plot@1/happened", input: { id: herbs! } });
+  await turn("I drop them", "Ge is dead.", { name: "plot@1/lost", input: { id: bring! } });
+  assert.deepEqual(messages(), ["Goal missed: Bring them to Ge"]);
+  assert.deepEqual(await panel(), [
+    { type: "card", title: "Medicine (1/2)", text: "Ge is ill.", rows: [{ name: "Find herbs", value: "done" }, { name: "Bring them to Ge", value: "missed" }] },
+  ]);
+});
+
+test("suggestions know only what the player sees, and wait while there is a fight", async () => {
+  const { turn, focus } = await setup({ "official.sheet": { values }, "official.plot": { points: [{ id: "x", when: "A secret." }] } });
+  const { guide } = await turn("I look", "A door.");
+  assert.match(guide, /Health.*\[passage\]\n\[player\] I look\n\n\[narrator\] A door\.$/s);
+  assert.doesNotMatch(guide, /Trust|secret/);
+  const option = (text: string) => ({ label: text, call: "main@1/respond", input: { text } });
+  assert.deepEqual(await focus(), [{ type: "choices", options: ["I run", "I hide", "3 coins for you!"].map(option) }]);
+  await turn("I open it", "A wolf!", { name: "combat@1/start", input: { enemy: "Wolf", hp: 8, attack: 3 } });
+  assert.doesNotMatch(JSON.stringify(await focus()), /I hide/);
 });
 
 test("notes are kept once", async () => {

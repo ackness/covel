@@ -33,7 +33,8 @@ for (const entry of globSync("plugins/*/index.ts")) {
   for (const path of files) for (const name of imports(path)) if (!allowed(name)) problems.push(`${path} may not import ${name}`);
 }
 
-limit("web", globSync("web/**/*.{ts,css}"), 1000);
+// Everything but tests, texts and worlds. When it is full, something has to go before anything new comes in.
+limit("all code", globSync("{kernel,contracts,plugins,cli,web,scripts}/**/*.{ts,css}"), 6000);
 
 // Texts live in texts/<language>/, never in code, so that every language is only more data.
 for (const path of [...kernel, ...globSync("{plugins,contracts,cli,web}/**/*.ts")])

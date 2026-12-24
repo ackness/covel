@@ -167,7 +167,9 @@ function openGame(id: string, draft: string): void {
     input,
     el("button", { className: "primary", textContent: t("send") }),
   );
-  const main = el("main", { className: "game" }, el("section", { className: "reading" }, story, notice, focus, composer), panel);
+  const details = el("dialog");
+  details.onclick = ({ target }) => target === details && details.close();
+  const main = el("main", { className: "game" }, el("section", { className: "reading" }, story, notice, focus, composer), panel, details);
   let undoTo: number | null = null;
   const undo = el("button", { textContent: t("undo"), onclick: () => void call("kernel@1/goto", { step: undoTo }) });
 
@@ -224,6 +226,23 @@ function openGame(id: string, draft: string): void {
     );
   }
 
+  /** What to say is only proposed: it goes into the box, where it can still be changed. */
+  function choose({ call: name, input: value }: { call: string; input: Json }): void {
+    if (name !== "main@1/respond") return void call(name, value);
+    input.value = (value as { text: string }).text;
+    input.focus();
+  }
+
+  /** In the panel, a card with a longer text shows only its title until somebody wants to know more. */
+  const drawPanel = (block: ReadableBlock): Node => {
+    if (block.type !== "card" || block.text === undefined || block.rows.length === 0) return draw(block);
+    const open = () => {
+      const close = el("button", { textContent: t("close"), onclick: () => details.close() });
+      details.replaceChildren(draw(block), close);
+      details.showModal();
+    };
+    return el("button", { className: "card more", textContent: block.title, ariaHasPopup: "dialog", onclick: open });
+  };
   const draw = (block: ReadableBlock, isStory = false): Node => {
     if (block.type === "text")
       return isStory ? prose(block.text) : el("p", { className: "message", textContent: block.text });
@@ -247,7 +266,7 @@ function openGame(id: string, draft: string): void {
     return el(
       "div",
       { className: "choices" },
-      ...block.options.map((option) => el("button", { textContent: option.label, onclick: () => void call(option.call, option.input) })),
+      ...block.options.map((option) => el("button", { textContent: option.label, onclick: () => choose(option) })),
     );
   };
   function drawStep(step: ShownStep): Node[] {
@@ -292,9 +311,11 @@ function openGame(id: string, draft: string): void {
         preview = "";
         working = false;
         undoTo = event.undo;
-        panel.replaceChildren(...event.panel.map((block) => draw(block)));
+        panel.replaceChildren(...event.panel.map(drawPanel));
         focus.replaceChildren(...event.focus.map((block) => draw(block)));
-        composer.hidden = event.focus.length > 0;
+        // Who has to choose cannot type; who only gets suggestions can.
+        composer.hidden = event.focus.some((block) => block.type !== "choices" || block.options.some((option) => option.call !== "main@1/respond"));
+        focus.classList.toggle("ideas", !composer.hidden);
         if (!composer.hidden && matchMedia("(hover: hover)").matches) input.focus();
     }
     update();

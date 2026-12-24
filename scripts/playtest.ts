@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { pick, type Game, type Json, type ReadableBlock } from "#kernel";
-import { createProgram, loadWorld, programOptions } from "../cli/program.ts";
+import { createProgram, currentViews, isSuggestion, loadWorld, programOptions } from "../cli/program.ts";
 
 /**
  * Plays a fixed list of lines and measures speed, cost, cache and memory. Whether it is fun, a person
@@ -74,8 +74,8 @@ async function settle(): Promise<void> {
 /** Takes the first option until the story goes on. */
 async function playOut(game: Game): Promise<void> {
   for (let i = 0; i < 40; i++) {
-    const choices = (await game.views()).map(({ block }) => block).find((block) => block.type === "choices");
-    if (!choices) return;
+    const choices = (await currentViews(game)).map(({ block }) => block).find((block) => block.type === "choices");
+    if (!choices || isSuggestion(choices)) return;
     await call(choices.options[0]!.call, choices.options[0]!.input);
   }
   throw new Error("The choices never end");
@@ -128,7 +128,7 @@ const summary = {
   fights: fights(),
   missedFights,
   tokens: { input: sum("input"), cached: sum("cached"), output: sum("output"), lastInput: told.at(-1)?.result.value?.usage.input },
-  ms: { story: median("narrate"), judge: median("judge"), slowest: times.at(-1) },
+  ms: { story: median("narrate"), judge: median("judge"), suggest: median("suggest"), slowest: times.at(-1) },
 };
 writeFileSync(join(args.out, "summary.json"), JSON.stringify(summary, null, 2));
 console.log(JSON.stringify(summary, null, 2));

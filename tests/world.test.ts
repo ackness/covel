@@ -39,6 +39,19 @@ test("every world can be played, and is the same in its languages", async () => 
     const folder = join(worldsFolder, world);
     const [en, zh] = await Promise.all(["en", "zh-CN"].map((language) => loadWorld(folder, language)));
     assert.deepEqual(shape(en!.start.settings), shape(zh!.start.settings));
+    for (const { start } of [en!, zh!]) {
+      const { points = [] } = (start.settings!["official.plot"] ?? {}) as { points?: { id: string; if?: object; after?: string[]; cancels?: string[] }[] };
+      const sheet = (start.settings!["official.sheet"] ?? {}) as { values?: { id: string; stages?: string[] }[] };
+      for (const point of points) {
+        for (const other of [...(point.after ?? []), ...(point.cancels ?? [])]) assert.ok(points.some(({ id }) => id === other), `${point.id} names ${other}`);
+        for (const [id, want] of Object.entries(point.if ?? {})) {
+          const value = sheet.values?.find((value) => value.id === id);
+          assert.ok(value, `${point.id} waits for ${id}`);
+          assert.equal(Array.isArray(want), value.stages !== undefined);
+          if (Array.isArray(want)) for (const stage of want) assert.ok(value.stages!.includes(stage), `${id} has no stage ${stage}`);
+        }
+      }
+    }
     const { cover } = await describeWorld(folder, "en");
     const pictures = [...JSON.stringify(en!.start.settings).matchAll(/"image":"([^"]+)"/g)].map((match) => match[1]!);
     for (const picture of [`${world}/${cover}`, ...pictures]) await access(join(worldsFolder, picture));

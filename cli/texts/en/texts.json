@@ -19,5 +19,6 @@
   "waiting": "The story goes on…",
   "retry": "Try again",
   "language": "Language",
-  "offline": "Connection lost. Trying to reconnect…"
+  "offline": "Connection lost. Trying to reconnect…",
+  "close": "Close"
 }

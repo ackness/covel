@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { definePlugin, fail, view, type Ctx } from "#kernel";
+import { definePlugin, every, fail, view, type Ctx } from "#kernel";
+import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { health } from "#contracts/health";
 import { sheet } from "#contracts/sheet";
@@ -14,15 +15,17 @@ const valueSchema = z.union([
 type Value = z.infer<typeof valueSchema>;
 const settings = z.object({ values: z.array(valueSchema) });
 
+const uses = { listeners: every(changes) };
 const state = {
   /** By id; a stage is stored as its position. Only what has changed since the start. */
   now: z.record(z.string(), z.int()).default({}),
   /** The values the narrator knows. */
   told: z.record(z.string(), z.int()).default({}),
 };
-type C = Ctx<{}, typeof state>;
+type C = Ctx<typeof uses, typeof state>;
 
 const all = (ctx: C) => settings.parse(ctx.settings).values;
+const bare = (value: Value, now: number) => ("stages" in value ? value.stages[now]! : now);
 const words = (value: Value, now: number) => {
   if ("stages" in value) return value.stages[now]!;
   return value.min < 0 ? `${now} (${value.min} - ${value.max})` : `${now}/${value.max}`;
@@ -34,22 +37,33 @@ async function find(ctx: C, id: string): Promise<{ value: Value; now: number }> 
   return { value, now: (await ctx.state.get("now"))[id] ?? value.start };
 }
 
-async function put(ctx: C, value: Value, before: number, now: number): Promise<null> {
+/** Every change goes through here, so nobody who listens misses one. */
+async function store(ctx: C, value: Value, before: number, now: number): Promise<null> {
   if (now === before) return null;
-  if (value.forward && now < before) throw fail("not_allowed", `${value.id} never goes back`);
   await ctx.state.set("now", { ...(await ctx.state.get("now")), [value.id]: now });
-  if (value.hidden) return null;
+  // One after the other, in the order of the game's plugins.
+  for (const listener of ctx.use.listeners) await listener.changed({ id: value.id, before: bare(value, before), now: bare(value, now) });
+  return null;
+}
+
+async function put(ctx: C, value: Value, before: number, now: number): Promise<null> {
+  if (value.forward && now < before) throw fail("not_allowed", `${value.id} never goes back`);
+  if (now === before || value.hidden) return store(ctx, value, before, now);
   const { name } = value;
   await ctx.show({
     type: "text",
     text: "stages" in value ? { key: "moved", values: { name, to: words(value, now) } } : { key: "changed", values: { name, by: now - before } },
   });
-  return null;
+  return store(ctx, value, before, now);
 }
 
 /** Numbers and stages that the world defines: health, trust, the tide. The world also says what changes them. */
-export const sheetPlugin = definePlugin({ id: "official.sheet", state })
+export const sheetPlugin = definePlugin({ id: "official.sheet", uses, state })
   .provide(sheet, {
+    async values(_, ctx) {
+      const now = await ctx.state.get("now");
+      return Object.fromEntries(all(ctx).map((value) => [value.id, bare(value, now[value.id] ?? value.start)]));
+    },
     async change({ id, by }, ctx) {
       const { value, now } = await find(ctx, id);
       if ("stages" in value) throw fail("invalid_input", `${id} has stages; move it`);
@@ -71,9 +85,8 @@ export const sheetPlugin = definePlugin({ id: "official.sheet", state })
     async set({ now }, ctx) {
       const value = all(ctx).find((value) => "health" in value && value.health);
       if (!value || "stages" in value) throw fail("not_found", "This world does not count health");
-      const kept = Math.min(value.max, Math.max(value.min, now));
-      await ctx.state.set("now", { ...(await ctx.state.get("now")), [value.id]: kept });
-      return null;
+      const { now: before } = await find(ctx, value.id);
+      return store(ctx, value, before, Math.min(value.max, Math.max(value.min, now)));
     },
   })
   .provide(facts, {
