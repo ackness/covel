@@ -8,8 +8,12 @@ const uses = { model, facts: every(facts), reviewers: every(review) };
 const state = {
   // Sent to the model as it is and only ever added to, so the provider can reuse what it has read.
   talk: appendOnly(messageSchema),
+  // What it was told, by id, as the conversation says it: only what changed, null for what is gone.
+  told: appendOnly(z.record(z.string(), z.string().nullable())),
 };
 const settings = z.strictObject({ world: z.string().optional().describe("Background and rules of the world, sent to the narrator at the start") });
+
+type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 /** Only tells the story. What it means for the game is somebody else's work, once it is told. */
 export const narrator = definePlugin({ id: "official.narrator", uses, state, settings }).provide(main, {
@@ -17,7 +21,7 @@ export const narrator = definePlugin({ id: "official.narrator", uses, state, set
   takeOver: ({ data }, ctx) => tell(ctx, `[event] ${JSON.stringify(data)}`),
 });
 
-async function tell(ctx: Ctx<typeof uses, typeof state, typeof settings>, news: string): Promise<null> {
+async function tell(ctx: C, news: string): Promise<null> {
   const talk = await ctx.state.get("talk");
   const add = async (message: Message) => {
     talk.push(message);
@@ -31,10 +35,8 @@ async function tell(ctx: Ctx<typeof uses, typeof state, typeof settings>, news: 
     const rules = ctx.t("rules", { language });
     await add({ role: "system", text: world ? `${rules}\n\n${world}` : rules });
   }
-  const known: string[] = [];
-  for (const keeper of ctx.use.facts) known.push(await keeper.tell({ news, before }));
-  const told = known.filter(Boolean).join("\n\n");
-  await add({ role: "user", text: told ? `${news}\n\n[facts]\n${told}` : news });
+  const updates = await learn(ctx, news, before);
+  await add({ role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news });
 
   const { text } = await ctx.use.model.text({ purpose: "narrate", messages: talk, preview: true });
   if (!text.trim()) throw fail("unavailable", "The model answered nothing", { retryable: true });
@@ -44,4 +46,24 @@ async function tell(ctx: Ctx<typeof uses, typeof state, typeof settings>, news: 
   // They run side by side, so the player waits only for the slowest.
   await Promise.all(ctx.use.reviewers.map((reviewer) => reviewer.review({ before, news, story: text }).catch(() => {})));
   return null;
+}
+
+/** What is new, different or gone since the narrator was last told, whoever keeps it. */
+async function learn(ctx: C, news: string, before: string): Promise<string> {
+  const told = new Map((await ctx.state.get("told")).flatMap(Object.entries<string | null>));
+  const changes: Record<string, string | null> = {};
+  const updates: string[] = [];
+  for (const keeper of ctx.use.facts) {
+    const facts = Object.entries(await keeper.tell({ news, before }));
+    const fresh = facts.filter(([id, text]) => told.get(id) !== text);
+    for (const [id] of facts) told.delete(id);
+    Object.assign(changes, Object.fromEntries(fresh));
+    if (fresh.length > 0) updates.push(fresh.map(([, text]) => text).join("\n"));
+  }
+  const gone = [...told].filter(([, text]) => text !== null) as [string, string][];
+  for (const [id] of gone) changes[id] = null;
+  const short = (text: string) => (text.length > 80 ? `${text.slice(0, 80)}...` : text);
+  if (gone.length > 0) updates.push(ctx.t("gone", { list: gone.map(([, text]) => short(text)).join(" / ") }));
+  if (updates.length > 0) await ctx.state.append("told", changes);
+  return updates.join("\n\n");
 }

@@ -27,8 +27,6 @@ const state = {
   points: z.record(z.string(), z.enum(["done", "missed"])).default({}),
   /** What the player took on during the story. */
   taken: appendOnly(pointSchema),
-  /** Points the narrator has not been told about yet. */
-  untold: z.array(z.string()).default([]),
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
@@ -57,13 +55,12 @@ async function open(ctx: C): Promise<Point[]> {
 /** Marks a point, then every one that needs no judgement and can happen now. */
 async function settle(ctx: C, first?: Point): Promise<null> {
   for (let point = first; (point ??= (await open(ctx)).find(({ when }) => !when)); point = undefined) {
-    const { id, goal, tell, cancels } = point;
+    const { id, goal, cancels } = point;
     const known = await ctx.state.get("points");
     const missed = cancels.filter((other) => !known[other]);
     if (goal) await ctx.show({ type: "text", text: { key: "reached", values: { goal } } });
     for (const other of await goals(ctx)) if (missed.includes(other.id)) await showLost(ctx, other);
     await ctx.state.set("points", { ...known, ...Object.fromEntries(missed.map((other) => [other, "missed" as const])), [id]: "done" });
-    if (tell) await ctx.state.set("untold", [...(await ctx.state.get("untold")), id]);
   }
   return null;
 }
@@ -107,10 +104,11 @@ export const plotPlugin = definePlugin({ id: "official.plot", uses, state, setti
   .provide(facts, {
     async tell(_, ctx) {
       await settle(ctx); // Some points may be due from the start, before anything changes.
-      const untold = await ctx.state.get("untold");
-      if (untold.length === 0) return "";
-      await ctx.state.set("untold", []);
-      return [ctx.t("bring"), ...(await all(ctx)).filter(({ id }) => untold.includes(id)).map(({ tell }) => `- ${tell}`)].join("\n");
+      const known = await ctx.state.get("points");
+      const due = (await all(ctx)).flatMap(({ id, tell }) => (tell && known[id] === "done" ? [[`plot/${id}`, ctx.t("bring", { tell })]] : []));
+      // Without its goals a long story drifts from one new stranger to the next.
+      const left = (await goals(ctx)).filter(({ id }) => !known[id]).map(({ quest, goal }) => `${quest}: ${goal}`);
+      return Object.fromEntries([...due, ...(left.length > 0 ? [["plot", ctx.t("goals", { list: left.join(" / ") })]] : [])]);
     },
     async check(_, ctx) {
       const quests = new Set((await goals(ctx)).map(({ quest }) => quest));

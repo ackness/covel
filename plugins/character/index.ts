@@ -26,7 +26,6 @@ const state = {
   chosen: z.array(z.string()).nullable().default(null),
   /** What the player says about their character; with it the story begins. */
   words: z.string().nullable().default(null),
-  told: z.boolean().default(false),
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
@@ -72,12 +71,11 @@ export const characterPlugin = definePlugin({ id: "official.character", uses, st
     },
   })
   .provide(facts, {
-    async tell(_, ctx) {
+    async tell(_, ctx): Promise<Record<string, string>> {
       const { answers, words } = await current(ctx);
-      if (words === null || (await ctx.state.get("told"))) return "";
-      await ctx.state.set("told", true);
+      if (words === null) return {};
       const list = answers.map(({ title, option }) => `${line(title, option)}${option.tell && `. ${option.tell}`}`).join("\n");
-      return ctx.t("tell", { list, words: JSON.stringify(words) });
+      return { character: ctx.t("tell", { list, words: JSON.stringify(words) }) };
     },
     async check(_, ctx) {
       const { answers } = await current(ctx);

@@ -11,8 +11,6 @@ const settings = z.strictObject({ start: z.array(itemSchema).default([]).describ
 const state = {
   /** Null until something changes. */
   held: z.array(heldSchema).nullable().default(null),
-  /** The list as the narrator knows it. */
-  told: z.string().default(""),
 };
 type C = Ctx<{}, typeof state, typeof settings>;
 
@@ -44,10 +42,7 @@ export const itemsPlugin = definePlugin({ id: "official.items", state, settings 
   .provide(facts, {
     async tell(_, ctx) {
       const list = await held(ctx);
-      const now = list.length === 0 ? "" : list.map(line).join("; ");
-      if (now === (await ctx.state.get("told"))) return "";
-      await ctx.state.set("told", now);
-      return ctx.t("carries", { list: now || ctx.t("nothing") });
+      return { items: ctx.t("carries", { list: list.map(line).join("; ") || ctx.t("nothing") }) };
     },
     async check(_, ctx) {
       const list = await held(ctx);
