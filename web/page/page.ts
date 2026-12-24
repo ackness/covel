@@ -211,6 +211,8 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
       composer.requestSubmit();
     },
   });
+  const send = el("button", { className: "primary", textContent: t("send") });
+  const stop = el("button", { type: "button", textContent: t("stop"), onclick: () => void post(`${path}/stop`, null) });
   const composer = el(
     "form",
     {
@@ -221,13 +223,16 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
       },
     },
     input,
-    el("button", { className: "primary", textContent: t("send") }),
+    send,
+    stop,
   );
   const details = el("dialog");
   details.onclick = ({ target }) => target === details && details.close();
   const main = el("main", { className: "game" }, el("section", { className: "reading" }, story, notice, focus, composer), panel, details);
-  let undoTo: number | null = null;
-  const undo = el("button", { textContent: t("undo"), onclick: () => void call("kernel@1/goto", { step: undoTo }) });
+  /** The newest step this page has seen, and whether there is one to take back. */
+  let seen = 0;
+  let undoable = false;
+  const undo = el("button", { textContent: t("undo"), onclick: () => void call("kernel@1/undo", null) });
 
   /** This page waits for the answer to its own request. */
   let sending = false;
@@ -236,8 +241,10 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
   const busy = () => sending || working;
   function update(): void {
     main.ariaBusy = String(busy());
-    for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button, form button")) button.disabled = busy();
-    undo.disabled = busy() || undoTo === null;
+    for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button")) button.disabled = busy();
+    send.hidden = busy();
+    stop.hidden = !busy();
+    undo.disabled = busy() || !undoable;
     if (!busy()) live.replaceChildren();
     else if (!live.querySelector(".waiting, .prose")) live.append(el("p", { className: "waiting", textContent: t("waiting") }));
   }
@@ -265,7 +272,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     notice.replaceChildren();
     sending = true;
     update();
-    const result = await post<Result>(`${path}/call`, { name, input: value, request: mine.request });
+    const result = await post<Result>(`${path}/call`, { name, input: value, request: mine.request, seen });
     sending = false;
     if (result.ok) mine.arrived = true;
     else if (!mine.arrived) {
@@ -374,11 +381,12 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
       case "views":
         preview = "";
         working = false;
-        undoTo = event.undo;
+        seen = event.seen;
+        undoable = event.undo;
         panel.replaceChildren(...event.panel.map(drawPanel));
-        focus.replaceChildren(...event.focus.map(({ plugin, block }) => draw(block, false, plugin)));
-        // Who has to choose cannot type; who only gets suggestions can.
-        composer.hidden = event.focus.some(({ block }) => block.type !== "choices" || block.options.some((option) => option.call !== "main@1/respond"));
+        focus.replaceChildren(...[...event.focus, ...event.ideas].map(({ plugin, block }) => draw(block, false, plugin)));
+        // Who has to choose cannot type; who only gets ideas can.
+        composer.hidden = event.focus.length > 0;
         focus.classList.toggle("ideas", !composer.hidden);
         if (composer.hidden) {
           if (document.activeElement === document.body) focus.querySelector("button")?.focus(); // The one just used is gone.

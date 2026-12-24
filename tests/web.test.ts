@@ -65,11 +65,13 @@ test("two pages follow one game, each in its own language", async (t) => {
   assert.match(JSON.stringify(zh.at(-1)), /"攻击"/);
 
   const views = en.at(-1)!;
-  assert.ok(views.type === "views" && views.undo !== null);
+  assert.ok(views.type === "views" && views.undo);
   assert.ok(views.panel.some((item) => item.plugin === "official.sheet"));
   assert.ok(views.panel.some((item) => item.plugin === "official.plot"));
   assert.ok(views.focus.some((item) => item.plugin === "official.combat"));
-  await post(`/games/${id}/call`, { name: "kernel@1/goto", input: { step: views.undo }, request: "r2" });
+  await post(`/games/${id}/call`, { name: "kernel@1/undo", input: null, request: "r2", seen: views.seen });
+  const late = await post(`/games/${id}/call`, { name: "kernel@1/undo", input: null, request: "r3", seen: views.seen });
+  assert.equal(late.error.code, "expired", "the other page did it already");
   const undone = await english();
   const screen = undone.find((e) => e.type === "screen");
   assert.ok(screen && !JSON.stringify(screen).includes("I start a fight"));

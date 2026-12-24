@@ -1,7 +1,7 @@
 import { fail, type Json } from "./contract.ts";
 import type { Shown, Change, Step } from "./contracts.ts";
 
-type Lookup = (plugin: string, key: string) => Json | undefined;
+export type Lookup = (plugin: string, key: string) => Json | undefined;
 
 function apply(value: Json | undefined, change: Change): Json {
   if (change.op === "set") return change.value;
@@ -52,7 +52,7 @@ export class History {
 
   constructor(steps: readonly Step[]) {
     for (const step of steps) this.keep(step);
-    if (steps.length > 0) this.replay(steps.length - 1);
+    if (steps.length > 0) this.state = this.stateAt(steps.length - 1);
   }
 
   readonly get: Lookup = (plugin, key) => this.state.get(`${plugin}/${key}`);
@@ -60,8 +60,8 @@ export class History {
   add(step: Step): void {
     const head = this.steps.length - 1;
     this.keep(step);
-    if (step.parent === head) this.applyStep(step);
-    else this.replay(step.seq); // It continues from an older step.
+    if (step.parent === head) applyStep(this.state, step);
+    else this.state = this.stateAt(step.seq); // It continues from an older step.
   }
 
   /** Keeps the step, for good: nobody who gets to see it can change it. */
@@ -72,9 +72,16 @@ export class History {
     this.steps.push(freeze(step));
   }
 
-  private replay(seq: number): void {
-    this.state = new Map();
-    for (const step of this.line(seq)) this.applyStep(step);
+  private stateAt(seq: number): Map<string, Json> {
+    const state = new Map<string, Json>();
+    for (const step of this.line(seq)) applyStep(state, step);
+    return state;
+  }
+
+  /** The state as it was after an older step. */
+  at(seq: number): Lookup {
+    const state = this.stateAt(seq);
+    return (plugin, key) => state.get(`${plugin}/${key}`);
   }
 
   /** The steps from the start up to `seq`, without the ones that were left behind. */
@@ -88,15 +95,15 @@ export class History {
     }
     return line.reverse();
   }
+}
 
-  private applyStep(step: Step): void {
-    for (const change of step.changes) {
-      const key = `${change.plugin}/${change.key}`;
-      const list = this.state.get(key) as Json[] | undefined;
-      // This list belongs to the history alone; copying it at every step would take ever longer.
-      if (change.op === "append" && list) list.push(change.value);
-      else this.state.set(key, apply(list, change));
-    }
+function applyStep(state: Map<string, Json>, step: Step): void {
+  for (const change of step.changes) {
+    const key = `${change.plugin}/${change.key}`;
+    const list = state.get(key) as Json[] | undefined;
+    // This list belongs to this state alone; copying it at every step would take ever longer.
+    if (change.op === "append" && list) list.push(change.value);
+    else state.set(key, apply(list, change));
   }
 }
 

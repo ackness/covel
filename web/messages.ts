@@ -31,4 +31,13 @@ export type ScreenEvent =
   | { type: "preview"; text: string }
   | { type: "failed"; error: Failure }
   /** Comes when the game has nothing left to do, so it is the player's turn. */
-  | { type: "views"; panel: ViewBlock[]; focus: ViewBlock[]; undo: number | null };
+  | {
+      type: "views";
+      panel: ViewBlock[];
+      focus: ViewBlock[];
+      /** What they could say, never together with a focus. */
+      ideas: ViewBlock[];
+      undo: boolean;
+      /** The newest step; a call names it, so a click on an old screen does nothing. */
+      seen: number;
+    };

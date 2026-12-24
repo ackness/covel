@@ -43,6 +43,8 @@ export type ErrorCode =
   | "not_allowed"
   | "conflict"
   | "unavailable"
+  | "expired"
+  | "cancelled"
   | "internal";
 
 export type Failure = { code: string; message: string; retryable: boolean };

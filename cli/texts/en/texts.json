@@ -22,5 +22,8 @@
   "theme": "Theme",
   "follow_world": "Follow the world",
   "offline": "Connection lost. Trying to reconnect…",
-  "close": "Close"
+  "close": "Close",
+  "stop": "Stop",
+  "expired": "The game has gone on since then",
+  "cancelled": "Stopped"
 }

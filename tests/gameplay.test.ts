@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createKernel, definePlugin, type Game, type Json } from "#kernel";
 import { model } from "#contracts/model";
-import { currentViews, gamePlugins, loadWorld, officialTexts, worldsFolder } from "../cli/program.ts";
+import { gamePlugins, loadWorld, officialTexts, worldsFolder } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
@@ -28,7 +28,7 @@ async function setup(settings: Record<string, Record<string, Json>>, opening = "
   const all = { "official.sheet": { values: [] }, "official.plot": { points: [] }, "official.lore": { entries: [] }, ...settings };
   const game = await kernel.create({ id: "g", plugins, main: "official.narrator", first, settings: all });
   await game.resume();
-  const shown = async (place: string) => (await currentViews(game)).filter((view) => view.place === place).map((view) => game.render(view));
+  const shown = async (place: string) => (await game.views()).filter((view) => view.place === place).map((view) => game.render(view));
   return {
     game,
     /** Plays one turn and returns what the narrator and the bookkeeper were asked. */
@@ -42,6 +42,7 @@ async function setup(settings: Record<string, Record<string, Json>>, opening = "
     },
     panel: () => shown("panel"),
     focus: () => shown("focus"),
+    ideas: () => shown("ideas"),
     messages: () => game.steps().at(-1)!.shows.slice(1).map((shown) => game.render(shown)).map((block) => (block.type === "text" ? block.text : "")),
   };
 }
@@ -210,16 +211,15 @@ test("the player takes on quests in the story, once, and can lose them", async (
 });
 
 test("suggestions know only what the player sees, and wait while there is a fight", async () => {
-  const { turn, focus } = await setup({ "official.sheet": { values }, "official.plot": { points: [{ id: "x", when: "A secret." }] } });
+  const { turn, focus, ideas } = await setup({ "official.sheet": { values }, "official.plot": { points: [{ id: "x", when: "A secret." }] } });
   const { guide } = await turn("I look", "A door.");
   assert.match(guide, /Health.*\[passage\]\n\[player\] I look\n\n\[narrator\] A door\.$/s);
   assert.doesNotMatch(guide, /Trust|secret/);
   const option = (text: string) => ({ label: text, call: "main@1/respond", input: { text } });
-  assert.deepEqual(await focus(), [{ type: "choices", options: ["I run", "I hide", "3 coins for you!"].map(option) }]);
+  assert.deepEqual(await ideas(), [{ type: "choices", options: ["I run", "I hide", "3 coins for you!"].map(option) }]);
   await turn("I open it", "A wolf!", { name: "combat@1/start", input: { enemy: "Wolf", hp: 8, attack: 3 } });
-  const fight = JSON.stringify(await focus());
-  assert.match(fight, /combat@1\/attack/);
-  assert.doesNotMatch(fight, /I hide/);
+  assert.match(JSON.stringify(await focus()), /combat@1\/attack/);
+  assert.deepEqual(await ideas(), []);
 });
 
 test("belongings pile up, run out and are told when they change", async () => {

@@ -10,7 +10,7 @@ Interface details are in [spec.md](spec.md); things for later are in [later.md](
 | **Contract** | All communication is a contract call: between plugins, players, models, clients and the kernel itself |
 | **Step** | Every change is a step: queued, run, committed as a whole, and possible to return to |
 
-The kernel only does these three things: load plugins, route contracts, run steps. It knows no story, model, platform or user. **Hard limit 1500 lines.**
+The kernel only does these three things: load plugins, route contracts, run steps. It knows no story, model, platform or user: that is its border. The limit in `scripts/check.ts` is an alarm; raise it, with the reason, when the whole is simpler for it.
 
 **The kernel only holds what better models will not make obsolete.** Anything that exists because a model cannot do it well yet (bookkeeping afterwards, compaction, plot review, small models for judging) is a plugin and can be deleted whole one day.
 

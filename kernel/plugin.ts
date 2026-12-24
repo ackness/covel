@@ -49,6 +49,8 @@ export type Ctx<U = {}, S extends StateSpec = {}, G extends SettingsSpec | undef
   id(word: string, taken?: (id: string) => boolean): string;
   /** This plugin's settings in this game. */
   settings: G extends SettingsSpec ? z.output<G> : {};
+  /** Aborted when the player stops the step; for work that takes long. */
+  signal: AbortSignal;
   /** A number from 0 up to 1. Store what it decided, so replaying needs no dice. */
   random(): number;
 };

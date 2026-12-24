@@ -88,13 +88,13 @@ export const characterPlugin = definePlugin({ id: "official.character", uses, st
     async show(_, ctx) {
       const { asked, answers, open, words } = await current(ctx);
       if (!asked) return [];
-      const focus = (block: Block) => ({ place: "focus" as const, block });
+      const at = (place: "focus" | "ideas", block: Block) => ({ place, block });
       if (open)
         return [
-          focus({ type: "card", title: open.title, rows: open.options.map(({ name, about }) => ({ name, value: about })) }),
-          focus({ type: "choices", options: open.options.map(({ id, name }) => ({ label: name, call: "character@1/choose", input: { option: id } })) }),
+          at("focus", { type: "card", title: open.title, rows: open.options.map(({ name, about }) => ({ name, value: about })) }),
+          at("focus", { type: "choices", options: open.options.map(({ id, name }) => ({ label: name, call: "character@1/choose", input: { option: id } })) }),
         ];
-      if (words === null) return [focus({ type: "choices", options: [{ label: { key: "nothing" }, call: "main@1/respond", input: { text: ctx.t("nothing") } }] })];
+      if (words === null) return [at("ideas", { type: "choices", options: [{ label: { key: "nothing" }, call: "main@1/respond", input: { text: ctx.t("nothing") } }] })];
       const rows = answers.map(({ title, option }) => ({ name: title, value: option.name }));
       return [{ place: "panel" as const, block: { type: "card" as const, title: { key: "title" }, text: words, rows } }];
     },
