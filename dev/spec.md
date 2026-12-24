@@ -92,7 +92,7 @@ The page is plain TypeScript without a framework or a build: the server removes 
 
 Both use the language of the reader, not of the game.
 
-Blocks: `text`, `choices`, and `card` with a picture, a text and rows that may show how full they are. `view@1` has `panel` and `focus`. Later: audio, form, own page, and the places status and stage.
+Blocks: `text`, `choices`, and `card` with a picture, a text and rows that may show how full they are. `view@1` has `panel` and `focus`. Options that call `main@1/respond` are only suggestions: the page puts them into the input box, and clients hide them while `focus` holds anything else to choose. Later: audio, form, own page, and the places status and stage.
 
 | Purpose | Web page | Chat platform |
 | --- | --- | --- |

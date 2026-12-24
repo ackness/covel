@@ -25,10 +25,13 @@ The kernel only does these three things: load plugins, route contracts, run step
 | Speaking, undo, stop, settings, switching plugins | Calls to the kernel's own `kernel@1`, or to `main@1` |
 | Web page, desktop, Telegram, webhook | They only do two things: call contracts and receive public events |
 | Facts for the narrator and the bookkeeper | Contract `facts@1`, provided by any number of plugins: `tell` is what is new for the story, `check` what to compare a passage with |
-| Something happened that others care about | A contract that several plugins may provide, called with `every(contract)`; there are no separate events |
+| Something happened that others care about | Whoever keeps the thing calls a contract that others may provide, with `every(contract)`: `sheet` calls `changes@1`, `plot` listens. Same step, in the order of the game's plugins, errors go up and undo the change. There are no separate events and no plugin for them |
+| Before, during and after the story | Before: `facts@1/tell`, one after the other. During: the narrator. After: `review@1`, side by side, so a reviewer that needs what another one does listens to a contract instead |
+| Polishing the text | Better prompts first. If that is not enough, a plugin that provides `main@1` in place of the narrator; not a hook |
 | Consequences of the story: a fight, a quest, a memory | Methods a model may call; the bookkeeper finds the ones that apply after the story |
 | Compaction, memory, images, several models, storage, login | A contract each, plus a plugin that provides it |
 | Panels, status bar, stage | Contract `view@1`, read by the client after every step |
+| A map or another way to draw | Planned: the plugin always gives plain blocks that can be played in the command line and may name a renderer for the web page, which can only trigger the options in those blocks. Needs one more line in `handoff`: whoever calls it may ask the holder itself to go on |
 | Worlds | A prepared start: which plugins, which settings, the lore in each language. All of it is saved in the first step, so later changes to a world do not touch old games |
 | Content packs, language packs | Only data, no code |
 | Undo, retry, branches | A new step that continues from an older one |
@@ -74,7 +77,7 @@ if the baton changed hands → the kernel takes the next step for the new holder
 Providers reuse a request's beginning if it is the same, therefore:
 - Tools, system prompt, world lore and reasoning effort are fixed when a game starts; changing facts go only into the newest part.
 - The conversation is kept as it is and only appended to; a plugin compacts it, a large part at a time.
-- One main text call per step by default. The narrator gets no tools and only tells the story. Afterwards the bookkeeper (`review@1`) shows that one passage to a model together with every method models may call, and runs what it picks: a fight, a changed value, a reached goal and a note all start this way. If this fails, the story stays.
+- One long text call per step by default. The narrator gets no tools and only tells the story. Afterwards the bookkeeper (`review@1`) shows that one passage to a model together with every method models may call, and runs what it picks: a fight, a changed value, a reached goal and a note all start this way. If this fails, the story stays.
 - That second request is short and does not grow with the game, apart from the lists it compares the passage with. It was right 48 of 48 times with each of three models, where narrators that had the tools themselves started a fight in 27, 39 and 48 of 48.
 - An automatic test: every request must begin with the content of the previous one.
 
@@ -147,6 +150,8 @@ Details and evidence stay in the old repository; look them up there, do not move
 | 2 Standing firm (done) | Repeated requests, crash recovery, debugging, fixed playtests, world folders, any language | killing the process at any moment loses no confirmed step; every request in a long game begins with the previous one; one game can be read in different languages |
 | 3 Worlds (done) | Bookkeeper, web page, lore, sheet, plot, journal, table of models, SQLite | the world Mistport has moved over; one game is played from two clients in turn |
 | 4 The outside | Telegram, images | one game is played on the page and in a chat |
+
+Until the owner says otherwise, step 4 waits and playing gets better first: quests and suggestions (done), themes (being made), then by need items, checks with dice, making a character and compaction.
 
 The sandbox comes when a third-party plugin is really to be installed, compaction when playtests show that conversations get too long.
 
