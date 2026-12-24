@@ -43,7 +43,7 @@ async function printViews(game: Game): Promise<void> {
 function report(result: Result | undefined): void {
   if (result && !result.ok) {
     const { code, message, retryable } = result.error;
-    out(`\n! ${t(code)} (${message})\n  ${t("not_saved")}${retryable ? ` ${t("retry")}` : ""}\n`);
+    out(`\n! ${t(code)} (${message})\n  ${t("not_saved")}${retryable ? ` ${t("retry_hint")}` : ""}\n`);
   }
   previewed = "";
 }

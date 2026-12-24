@@ -19,9 +19,10 @@ let info: Start;
 const t = (key: string) => info.texts[key] ?? key;
 const address = (path: string) => `${path}?language=${encodeURIComponent(language)}`;
 
+const json = { method: "POST", headers: { "content-type": "application/json" } };
 async function post<T>(path: string, body: Json): Promise<T | Extract<Result, { ok: false }>> {
   try {
-    const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const response = await fetch(path, { ...json, body: JSON.stringify(body) });
     return await response.json();
   } catch (error) {
     return { ok: false, error: { code: "unavailable", message: String(error), retryable: true } };
@@ -37,6 +38,10 @@ async function open(draft = ""): Promise<void> {
   const turn = ++opening;
   const response = await fetch(address("/start")).catch(() => undefined);
   if (turn !== opening) return; // Something else was opened in the meantime.
+  if (response?.status === 400) {
+    language = "en"; // What was stored is no language.
+    return open(draft);
+  }
   if (!response?.ok) return void setTimeout(() => turn === opening && open(draft), 2000);
   info = await response.json();
   leave();
@@ -50,7 +55,7 @@ async function open(draft = ""): Promise<void> {
 function frame(world: Start["worlds"][number] | undefined, actions: Child[], ...content: Node[]): void {
   document.title = world ? `${world.title} - Covel` : "Covel";
   const base = (tag: string) => new Intl.Locale(tag).language;
-  const known = info.languages.some((tag) => base(tag) === base(language));
+  const known = info.languages.find((tag) => tag === language) ?? info.languages.find((tag) => base(tag) === base(language));
   const languages = el(
     "select",
     {
@@ -62,7 +67,7 @@ function frame(world: Start["worlds"][number] | undefined, actions: Child[], ...
       },
     },
     ...(known ? info.languages : [language, ...info.languages]).map((tag) =>
-      el("option", { value: tag, selected: base(tag) === base(language) }, new Intl.DisplayNames(tag, { type: "language" }).of(tag) ?? tag),
+      el("option", { value: tag, selected: tag === (known ?? language) }, new Intl.DisplayNames(tag, { type: "language" }).of(tag) ?? tag),
     ),
   );
   document.body.replaceChildren(
@@ -187,34 +192,30 @@ function openGame(id: string, draft: string): void {
     if (following) story.scrollTop = story.scrollHeight;
   }
 
-  async function send(action: string, body: Json, again: () => void): Promise<boolean> {
-    notice.replaceChildren();
-    sending = true;
-    update();
-    const result = await post<Result>(`${path}/${action}`, body);
-    sending = false;
-    if (!result.ok) report(result.error, again);
-    update();
-    return result.ok;
-  }
-
-  const resume = () => void send("resume", null, resume);
-
-  /** The last call that failed. Perhaps only its answer got lost, so trying it again must use the same request id. */
-  let failed: { what: string; request: string } | undefined;
+  /** The last call. Until it is known to have arrived, perhaps only its answer got lost, so trying again must use the same request id. */
+  let last: { what: string; request: string; text?: string; arrived: boolean } | undefined;
   async function call(name: string, value: Json): Promise<void> {
     if (busy()) return;
     const what = JSON.stringify([name, value]);
-    const request = failed?.what === what ? failed.request : `${Date.now()}-${Math.random()}`;
     const text = name === "main@1/respond" ? (value as { text: string }).text : undefined;
+    if (!last || last.arrived || last.what !== what) last = { what, request: `${Date.now()}-${Math.random()}`, text, arrived: false };
+    const mine = last;
     if (text) {
       input.value = "";
       live.replaceChildren(el("p", { className: "said", textContent: text }));
       story.scrollTop = story.scrollHeight;
     }
-    const ok = await send("call", { name, input: value, request }, () => (text ? composer.requestSubmit() : void call(name, value)));
-    failed = ok ? undefined : { what, request };
-    if (!ok && text) input.value = text;
+    notice.replaceChildren();
+    sending = true;
+    update();
+    const result = await post<Result>(`${path}/call`, { name, input: value, request: mine.request });
+    sending = false;
+    if (result.ok) mine.arrived = true;
+    else if (!mine.arrived) {
+      report(result.error, () => (text ? composer.requestSubmit() : void call(name, value)));
+      if (text) input.value = text;
+    }
+    update();
   }
 
   function report(error: Failure, again: () => void): void {
@@ -250,10 +251,16 @@ function openGame(id: string, draft: string): void {
       ...block.options.map((option) => el("button", { textContent: option.label, onclick: () => void call(option.call, option.input) })),
     );
   };
-  const drawStep = (step: ShownStep): Node[] => [
-    ...(step.said ? [el("p", { className: "said", textContent: step.said })] : []),
-    ...step.shows.map(({ block, story }) => draw(block, story)),
-  ];
+  function drawStep(step: ShownStep): Node[] {
+    if (last && !last.arrived && step.request === last.request) {
+      last.arrived = true;
+      if (input.value === last.text) input.value = "";
+    }
+    return [
+      ...(step.said ? [el("p", { className: "said", textContent: step.said })] : []),
+      ...step.shows.map(({ block, story }) => draw(block, story)),
+    ];
+  }
 
   let preview = "";
   function receive(event: ScreenEvent): void {
@@ -280,7 +287,7 @@ function openGame(id: string, draft: string): void {
         break;
       case "failed":
         working = false;
-        report(event.error, resume);
+        report(event.error, () => void open(input.value)); // Whoever opens a game sets it going again.
         break;
       case "views":
         preview = "";
@@ -294,10 +301,29 @@ function openGame(id: string, draft: string): void {
     update();
   }
 
-  const events = new EventSource(address(`${path}/events`));
-  events.onmessage = (message) => grow(() => receive(JSON.parse(message.data)));
-  events.onerror = () => notice.replaceChildren(t(events.readyState === EventSource.CLOSED ? "not_found" : "offline"));
-  leave = () => events.close();
+  const left = new AbortController();
+  leave = () => left.abort();
+  /** Like an EventSource, which can only GET, see the server. */
+  async function listen(): Promise<void> {
+    const response = await fetch(address(`${path}/events`), { ...json, body: "null", signal: left.signal });
+    if (response.status === 404) return void notice.replaceChildren(t("not_found"));
+    let buffer = "";
+    for (const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader(); response.ok; ) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const events = (buffer + value).split("\n\n");
+      buffer = events.pop()!;
+      for (const event of events) if (event.startsWith("data: ")) grow(() => receive(JSON.parse(event.slice("data: ".length))));
+    }
+    throw new Error("The connection ended");
+  }
+  const connect = (): void =>
+    void listen().catch(() => {
+      if (left.signal.aborted) return;
+      notice.replaceChildren(t("offline"));
+      setTimeout(() => left.signal.aborted || connect(), 2000);
+    });
+  connect();
 
   const world = info.worlds.find((world) => world.id === info.games.find((game) => game.id === id)?.world);
   frame(

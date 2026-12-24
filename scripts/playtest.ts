@@ -127,7 +127,7 @@ const summary = {
   brokenPrefixes: told.filter((request, i) => !extendsPrevious(request, i)).length,
   fights: fights(),
   missedFights,
-  tokens: { input: sum("input"), cached: sum("cached"), output: sum("output"), lastInput: requests.at(-1)?.result.value?.usage.input },
+  tokens: { input: sum("input"), cached: sum("cached"), output: sum("output"), lastInput: told.at(-1)?.result.value?.usage.input },
   ms: { story: median("narrate"), judge: median("judge"), slowest: times.at(-1) },
 };
 writeFileSync(join(args.out, "summary.json"), JSON.stringify(summary, null, 2));

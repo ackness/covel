@@ -9,7 +9,7 @@ const problems: string[] = [];
 const read = (path: string) => readFileSync(path, "utf8");
 const lines = (paths: string[]) => paths.reduce((sum, path) => sum + read(path).split("\n").length - 1, 0);
 const imports = (path: string) =>
-  [...read(path).matchAll(/^(?:import|export|\}).*?from "([^"]+)"|\bimport\("([^"]+)"\)|^import "([^"]+)"/gm)].map((match) => (match[1] ?? match[2] ?? match[3])!);
+  [...read(path).matchAll(/\b(?:from|import)\s*\(?\s*["']([^"'\n]+)["']/g)].map((match) => match[1]!);
 
 function limit(name: string, paths: string[], max: number): void {
   const count = lines(paths);
@@ -27,10 +27,10 @@ for (const entry of globSync("plugins/*/index.ts")) {
   const directory = dirname(entry);
   const files = globSync(`${directory}/**/*.ts`);
   limit(directory, files, 500);
-  for (const path of files)
-    for (const name of imports(path))
-      if (name.includes("..") || (name.startsWith("#") && name !== "#kernel" && !name.startsWith("#contracts/")))
-        problems.push(`${path} may not import ${name}`);
+  // A game plugin must also run in a sandbox one day, so it gets nothing but JSON and contracts.
+  const host = read(entry).includes('scope: "host"');
+  const allowed = (name: string) => name === "#kernel" || name === "zod" || /^(#contracts|\.)\/[^.]/.test(name) || (host && !/^[.#]/.test(name));
+  for (const path of files) for (const name of imports(path)) if (!allowed(name)) problems.push(`${path} may not import ${name}`);
 }
 
 limit("web", globSync("web/**/*.{ts,css}"), 1000);
@@ -54,7 +54,7 @@ function variables(text: string, language: string): string {
   return [...names].sort().join();
 }
 
-for (const folder of globSync("{plugins/*,cli,web}/texts")) {
+for (const folder of globSync("{plugins/*,cli}/texts")) {
   const { en = {}, ...others } = readTexts(folder);
   for (const [language, texts] of Object.entries({ en, ...others })) {
     if (canonicalLanguage(language) !== language) problems.push(`${folder}/${language} should be ${canonicalLanguage(language)}`);

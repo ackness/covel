@@ -7,14 +7,9 @@ const { values: args } = parseArgs({
     ...programOptions,
     port: { type: "string", default: "3300" },
     worlds: { type: "string", default: worldsFolder },
-    /** Another host name it may be reached under, such as that of a tunnel. There is no login: whoever can open it can play. */
-    host: { type: "string", multiple: true, default: [] },
   },
 });
 
-const server = createWeb({
-  ...createProgram(args),
-  worlds: args.worlds,
-  hosts: ["localhost", "127.0.0.1", ...args.host],
-});
+// To play from elsewhere, put a tunnel in front and set a password; it is not an option, or every process list would show it.
+const server = createWeb({ ...createProgram(args), worlds: args.worlds, password: process.env.COVEL_PASSWORD });
 server.listen(Number(args.port), "127.0.0.1", () => console.log(`http://localhost:${args.port}`));

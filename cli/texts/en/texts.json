@@ -1,13 +1,23 @@
 {
-  "no_model": "No model is set (COVEL_MODEL_URL, COVEL_MODEL); using fixed demo answers.",
+  "no_model": "No model is set up, so the answers are fixed. See README.md.",
   "undone": "Back to before your last action.",
   "nothing_to_undo": "Nothing to undo.",
   "not_saved": "This step was not saved.",
-  "retry": "/retry tries again.",
   "invalid_input": "That input does not fit",
   "not_found": "Not found",
   "not_allowed": "Not possible now",
   "conflict": "Something else changed it at the same time",
   "unavailable": "Not available right now",
-  "internal": "Something went wrong inside"
+  "internal": "Something went wrong inside",
+  "retry_hint": "/retry tries again.",
+  "worlds": "Worlds",
+  "enter": "Begin",
+  "continue": "Continue",
+  "send": "Send",
+  "say": "What do you do?",
+  "undo": "Undo",
+  "waiting": "The story goes on…",
+  "retry": "Try again",
+  "language": "Language",
+  "offline": "Connection lost. Trying to reconnect…"
 }
