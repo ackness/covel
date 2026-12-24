@@ -2,19 +2,18 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { shortId, toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
-import { createProgram, gamesFolder, hasModel, loadWorld, undoTarget, worldsFolder } from "./program.ts";
+import { createProgram, loadWorld, programOptions, undoTarget, worldsFolder } from "./program.ts";
 import { readTexts } from "./texts.ts";
 
 const { values: args } = parseArgs({
   options: {
+    ...programOptions,
     game: { type: "string", default: "default" },
     /** Starts another game, with a name of its own. */
     new: { type: "boolean", default: false },
-    dir: { type: "string", default: gamesFolder },
     world: { type: "string", default: join(worldsFolder, "mist-harbour") },
     /** What you read; a new game is also told in it. */
     language: { type: "string", default: Intl.DateTimeFormat().resolvedOptions().locale },
-    debug: { type: "string" },
   },
 });
 const texts = readTexts(join(import.meta.dirname, "texts"));
@@ -55,11 +54,12 @@ function undo(game: Game): Promise<Result> | undefined {
   return step === null ? undefined : game.call("kernel@1/goto", { step });
 }
 
+const { kernel, hasModel } = createProgram(args);
+
 async function start(): Promise<Game> {
-  const program = createProgram({ games: args.dir, debug: args.debug });
   if (!args.new) {
     try {
-      return await program.open(args.game);
+      return await kernel.open(args.game);
     } catch (error) {
       if (toFailure(error).code !== "not_found") throw error;
     }
@@ -67,7 +67,7 @@ async function start(): Promise<Game> {
   const { title, start } = await loadWorld(args.world, args.language);
   const id = args.new ? shortId(basename(args.world)) : args.game;
   out(`${title} (--game ${id})\n`);
-  return program.create({ id, ...start });
+  return kernel.create({ id, ...start });
 }
 
 const game = await start();
@@ -85,6 +85,7 @@ game.subscribe((event) => {
     return;
   }
   if (event.type === "failed") return report({ ok: false, error: event.error });
+  if (event.type === "reloaded") return;
   if (previewed) out("\n");
   for (const shown of event.shows) {
     const { block } = shown;

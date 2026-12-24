@@ -1,15 +1,17 @@
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
 import { createKernel, pick, type Game, type Json, type NewGame } from "#kernel";
 import { combatPlugin } from "../plugins/combat/index.ts";
 import { bookkeeper } from "../plugins/bookkeeper/index.ts";
 import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
-import { modelVercel } from "../plugins/model-vercel/index.ts";
+import { models, modelsSchema } from "../plugins/models/index.ts";
 import { narrator } from "../plugins/narrator/index.ts";
-import { storageJsonl } from "../plugins/storage-jsonl/index.ts";
+import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { readTexts } from "./texts.ts";
 
 const plugins = join(import.meta.dirname, "../plugins");
@@ -19,24 +21,32 @@ export const officialTexts = {
   [combatPlugin.id]: readTexts(join(plugins, "combat/texts")),
 };
 
-const { COVEL_MODEL_URL: baseURL, COVEL_MODEL_KEY: apiKey, COVEL_MODEL: model } = process.env;
-export const hasModel = Boolean(baseURL && model);
-export const gamesFolder = join(homedir(), ".covel-v3", "games");
+/** The options every program that opens games understands, for parseArgs. */
+export const programOptions = {
+  /** The file with all games. */
+  games: { type: "string", default: join(homedir(), ".covel-v3", "games.db") },
+  /** Which models to use, see README.md. Without this file the answers are fixed. */
+  models: { type: "string", default: join(homedir(), ".covel-v3", "models.json") },
+  /** Writes every call to this file, to look for problems. */
+  debug: { type: "string" },
+} as const satisfies ParseArgsOptionsConfig;
 export const worldsFolder = join(import.meta.dirname, "../worlds");
 
 /** The kernel with the official plugins. */
-export function createProgram(options: { games: string; debug?: string }) {
-  return createKernel({
+export function createProgram(options: { games: string; models?: string; debug?: string }) {
+  const config = options.models && existsSync(options.models) ? modelsSchema.parse(JSON.parse(readFileSync(options.models, "utf8"))) : undefined;
+  const kernel = createKernel({
     texts: officialTexts,
     plugins: [
-      storageJsonl(options.games),
+      storageSqlite(options.games),
       ...(options.debug ? [debugJsonl(options.debug)] : []),
-      baseURL && model ? modelVercel({ baseURL, apiKey, model }) : modelDemo(),
+      config ? models(config) : modelDemo(),
       narrator,
       bookkeeper,
       combatPlugin,
     ],
   });
+  return { kernel, hasModel: config !== undefined };
 }
 
 // Only names, never paths: a world must not be able to read other files of this computer.

@@ -90,12 +90,6 @@ export const kernel = defineContract("kernel@1", {
       output: z.null(),
       effect: "write",
     },
-    holder: {
-      description: "The plugin that answers the player now.",
-      input: z.null(),
-      output: z.string(),
-      effect: "read",
-    },
     tools: {
       description: "Methods a model may call in this game.",
       input: z.null(),

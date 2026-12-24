@@ -1,0 +1,84 @@
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { jsonSchema, streamText, tool, type JSONSchema7 } from "ai";
+import { z } from "zod";
+import { definePlugin, fail, type Json } from "#kernel";
+import { model } from "#contracts/model";
+
+export const modelsSchema = z.strictObject({
+  /** Servers with an OpenAI-compatible API. `key` names an environment variable; a key itself never goes into a file. */
+  providers: z.record(z.string(), z.strictObject({ url: z.url(), key: z.string().optional() })),
+  /** Which model does what, as "provider/model". Purposes that are not listed use the default. */
+  text: z.object({ default: z.string() }).catchall(z.string()),
+});
+export type ModelsConfig = z.infer<typeof modelsSchema>;
+
+/** A silent provider must not hold up a game for ever. */
+const TIMEOUT = 180_000;
+
+/** Providers only accept simple tool names. */
+const encode = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, "_");
+
+/** Finds the model for a purpose and asks it, through the Vercel AI SDK. */
+export function models(config: ModelsConfig, options: { fetch?: typeof fetch; timeout?: number } = {}) {
+  const providers = new Map(
+    Object.entries(config.providers).map(([name, { url, key }]) => {
+      const apiKey = key === undefined ? undefined : process.env[key];
+      if (key !== undefined && !apiKey) throw new Error(`The provider "${name}" needs the environment variable ${key}`);
+      return [name, createOpenAICompatible({ name, baseURL: url, apiKey, fetch: options.fetch, includeUsage: true })];
+    }),
+  );
+  const chosen = new Map(
+    Object.entries(config.text).map(([purpose, name]) => {
+      const slash = name.indexOf("/"); // Model names may contain more of them.
+      const provider = providers.get(name.slice(0, slash));
+      if (!provider) throw new Error(`"${name}" for "${purpose}" does not start with a known provider`);
+      return [purpose, { name, model: provider(name.slice(slash + 1)) }];
+    }),
+  );
+
+  return definePlugin({ id: "official.models", scope: "host" }).provide(model, {
+    async text({ purpose, messages, tools, preview }, ctx) {
+      const { name, model } = (chosen.get(purpose) ?? chosen.get("default"))!;
+      const names = new Map(tools.map((t) => [encode(t.name), t.name]));
+      let failure: unknown;
+      const result = streamText({
+        model,
+        abortSignal: AbortSignal.timeout(options.timeout ?? TIMEOUT),
+        messages: messages.map(({ role, text }) => ({ role, content: text })),
+        allowSystemInMessages: true,
+        tools: Object.fromEntries(
+          tools.map((t) => [
+            encode(t.name),
+            tool({ description: t.description, inputSchema: jsonSchema(t.input as JSONSchema7) }),
+          ]),
+        ),
+        onError: ({ error }) => {
+          failure = error;
+        },
+      });
+      try {
+        for await (const part of result.stream)
+          if (part.type === "text-delta" && preview) await ctx.preview(part.text);
+        if (failure) throw failure;
+        const [text, toolCalls, usage] = await Promise.all([result.text, result.toolCalls, result.usage]);
+        return {
+          model: name,
+          text,
+          toolCalls: toolCalls.map((call) => ({
+            name: names.get(call.toolName) ?? call.toolName,
+            input: call.input as Json,
+          })),
+          usage: {
+            input: usage.inputTokens ?? 0,
+            cached: usage.inputTokenDetails.cacheReadTokens ?? 0,
+            output: usage.outputTokens ?? 0,
+          },
+        };
+      } catch (error) {
+        throw fail("unavailable", `${name} failed: ${error instanceof Error ? error.message : error}`, {
+          retryable: true,
+        });
+      }
+    },
+  });
+}

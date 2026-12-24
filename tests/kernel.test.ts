@@ -6,6 +6,7 @@ import {
   debug,
   defineContract,
   definePlugin,
+  every,
   fail,
   kernel as kernelContract,
   main,
@@ -315,6 +316,9 @@ test("a broken display does not turn a stored step into a failure", async (t) =>
   game.subscribe(() => {
     throw new Error("display bug");
   });
+  game.subscribe(async () => {
+    throw new Error("a chat platform is down");
+  });
   assert.equal((await game.call("main@1/respond", { text: "hi" })).ok, true);
 });
 
@@ -370,6 +374,77 @@ test("a repeated request runs once, also after a restart", async () => {
   assert.equal(await value(reopened), 1);
 });
 
+test("a store that stores but answers with an error costs nothing twice", async () => {
+  const games = new Map<string, string[]>();
+  const inner = memoryStorage(games).provides.get(storage.name)!.methods;
+  let trouble: "none" | "answer lost" | "down" = "none";
+  const flaky = definePlugin({ id: "test.flaky", scope: "host" }).provide(storage, {
+    append: async (input, ctx) => {
+      await inner.append!(input, ctx);
+      if (trouble !== "none") throw fail("unavailable", "no answer", { retryable: true });
+      return null;
+    },
+    read: async (input, ctx) => {
+      if (trouble === "down") throw fail("unavailable", "no answer", { retryable: true });
+      return (await inner.read!(input, ctx)) as Step[];
+    },
+    list: async () => [],
+  });
+  const kernel = createKernel({ plugins: [flaky, echo, counterPlugin] });
+  const game = await kernel.create({ id: "g", plugins: [echo.id, counterPlugin.id], main: echo.id });
+  await game.resume();
+
+  trouble = "answer lost";
+  assert.deepEqual(await game.call("counter@1/add", { by: 1 }, "r1"), { ok: true, value: 1 });
+  trouble = "down";
+  assert.equal((await game.call("counter@1/add", { by: 1 }, "r2")).ok, false, "nobody can tell yet");
+  assert.equal((await game.call("counter@1/add", { by: 1 }, "r3")).ok, false, "so nothing else runs either");
+  trouble = "none";
+  assert.deepEqual(await game.call("counter@1/add", { by: 1 }, "r2"), { ok: true, value: 2 });
+  assert.equal(await value(game), 2);
+  assert.equal(games.get("g")!.length, game.steps().length);
+});
+
+test("nobody outside can change what happened", async () => {
+  const input = { by: 1 };
+  const { game } = await newGame([echo, counterPlugin]);
+  const running = game.call("counter@1/add", input, "r1");
+  input.by = 100;
+  assert.deepEqual(await running, { ok: true, value: 1 });
+  const change = game.steps().at(-1)!.changes[0]!;
+  assert.throws(() => (change.value = 999), TypeError);
+  await game.call("main@1/respond", { text: "hi" });
+  await game.call("kernel@1/goto", { step: 2 });
+  assert.equal(await value(game), 1);
+});
+
+test("a plugin can call everybody who provides a contract", async () => {
+  const listener = (id: string) =>
+    definePlugin({ id, state: { n: z.int().default(0) } }).provide(counter, {
+      ...(counterPlugin.provides.get(counter.name)!.methods as any),
+    });
+  const teller = definePlugin({ id: "test.teller", uses: { counters: every(counter) } }).provide(main, {
+    respond: async () => null,
+    async takeOver(_, ctx) {
+      const values = [];
+      for (const [i, one] of ctx.use.counters.entries()) values.push(await one.add({ by: i + 1 }));
+      await ctx.show({ type: "text", text: values.join() || "nobody" });
+      return null;
+    },
+  });
+  const said = async (plugins: Plugin[]) => (await newGame([teller, ...plugins])).game.steps().at(-1)!.shows[0]!.block;
+  assert.deepEqual(await said([]), { type: "text", text: "nobody" });
+  assert.deepEqual(await said([listener("test.a"), listener("test.b")]), { type: "text", text: "1,2" });
+});
+
+test("a game whose plugins are gone does not open", async () => {
+  const games = new Map<string, string[]>();
+  const needy = definePlugin({ id: "test.needy", uses: { counter } }).provide(main, { respond: async () => null, ...idle });
+  const plugins = [memoryStorage(games), needy, counterPlugin];
+  await createKernel({ plugins }).create({ id: "g", plugins: [needy.id, counterPlugin.id], main: needy.id });
+  await assert.rejects(createKernel({ plugins: [memoryStorage(games), needy] }).open("g"), /test.counter is not installed/);
+});
+
 test("everybody reads the same step in their own language", async () => {
   const wolves = "{n, plural, one {# wolf} other {# wolves}} near {place}";
   const texts = {
@@ -415,6 +490,7 @@ test("languages find each other whatever way their tag is written", () => {
   assert.equal(found("pt"), "pt-BR");
   assert.equal(found("zh-Hans-CN-u-ca-chinese"), "zh-CN");
   assert.equal(found("sr-Latn-RS"), "sr");
+  assert.equal(translate({ ...texts, "zh-Hant": { x: "zh-Hant" } }, "zh-Hant-CN", "x"), "zh-Hant", "the script that was asked for");
   assert.equal(found("qaa"), "en");
   assert.throws(() => found("zh_CN"), /language tag/);
 });

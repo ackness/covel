@@ -31,6 +31,8 @@ import { canonicalLanguage, translate, type Texts, type Values } from "./texts.t
 export type GameEvent =
   | { type: "preview"; text: string }
   | { type: "step"; seq: number; parent: number | null; shows: Shown[] }
+  /** The stored game turned out to be different, so steps() has to be read again. */
+  | { type: "reloaded" }
   /** A step the kernel added by itself failed; resume() tries it again. */
   | { type: "failed"; error: Failure };
 
@@ -92,11 +94,9 @@ export function createKernel(options: {
   /** By plugin id. A new language is only more data here; no code names the languages. */
   texts?: Record<string, Texts>;
   random?: () => number;
-  now?: () => Date;
 }): Kernel {
   const random = options.random ?? Math.random;
   const textsOf = (plugin: string) => options.texts?.[plugin] ?? {};
-  const now = options.now ?? (() => new Date());
   const installed = new Map<string, Plugin>();
   for (const plugin of options.plugins) {
     if (installed.has(plugin.id)) throw new Error(`Plugin ${plugin.id} is installed twice`);
@@ -107,6 +107,8 @@ export function createKernel(options: {
         throw new Error(`${plugin.id} may not use ${contract.name}`);
   }
   const host = options.plugins.filter((p) => p.scope === "host");
+  for (const { name } of [storage, debug])
+    if (host.filter((p) => p.provides.has(name)).length > 1) throw new Error(`Several plugins provide ${name}`);
   const open = new Map<string, Promise<Game>>();
 
   async function openGame(id: string, create?: NewGame): Promise<Game> {
@@ -126,18 +128,16 @@ export function createKernel(options: {
       read: () => hostCall(storage, "read", { game: gameId }) as Promise<Step[]>,
       append: (step: Step) => hostCall(storage, "append", { game: gameId, expected: step.seq, step }),
     };
-    const history = new History(await store.read());
+    let history = new History(await store.read());
+    const lookup = (plugin: string, key: string) => history.get(plugin, key);
     if (create && history.steps.length > 0) throw fail("conflict", `Game ${gameId} already exists`);
     if (!create && history.steps.length === 0) throw fail("not_found", `No game ${gameId}`);
 
-    const listeners = new Set<(event: GameEvent) => void>();
+    const listeners = new Set<(event: GameEvent) => unknown>();
     const publish = (event: GameEvent) => {
+      // The step is stored; a bad display cannot undo that, whether it fails now or later.
       for (const listener of listeners)
-        try {
-          listener(event);
-        } catch (error) {
-          console.error("A listener failed", error); // The step is stored; a bad display cannot undo that.
-        }
+        (async () => listener(event))().catch((error) => console.error("A listener failed", error));
     };
 
     const active = (): Plugin[] => {
@@ -146,10 +146,27 @@ export function createKernel(options: {
     };
 
     async function commit(step: Omit<Step, "v" | "seq" | "time">): Promise<void> {
-      const full: Step = { v: 1, seq: history.steps.length, time: now().toISOString(), ...step };
-      await store.append(full);
+      const call = { request: crypto.randomUUID() as string, ...plain(step.call) }; // Tells equal steps of two programs apart.
+      const full = plain<Step>({ v: 1, seq: history.steps.length, time: new Date().toISOString(), ...step, call });
+      try {
+        await store.append(full);
+      } catch (error) {
+        // It may be stored although the answer was an error, or another program was faster: the store decides.
+        uncertain = true;
+        await reload();
+        if (same(history.steps[full.seq], full)) return;
+        throw error;
+      }
       history.add(full);
       publish({ type: "step", seq: full.seq, parent: full.parent, shows: full.shows });
+    }
+
+    let uncertain = false;
+    async function reload(): Promise<void> {
+      if (!uncertain) return;
+      history = new History(await store.read());
+      uncertain = false;
+      publish({ type: "reloaded" });
     }
 
     const debugging = host.some((p) => p.provides.has(debug.name));
@@ -158,7 +175,7 @@ export function createKernel(options: {
     async function run(target: Target, input: unknown, parent: Frame): Promise<Json> {
       const id = calls++;
       if (!debugging) return execute(target, input, parent, id);
-      const time = now().toISOString();
+      const time = new Date().toISOString();
       const step = history.steps.length;
       const started = performance.now();
       const record = (result: Result) =>
@@ -200,11 +217,10 @@ export function createKernel(options: {
         open: true,
       };
       if (parent.chain.length > 30) throw fail("internal", `Calls go in a circle: ${frame.chain.join(" > ")}`);
-      const ctx = makeContext(plugin, frame);
       try {
         const handler = plugin.provides.get(contract.name)?.methods[methodName];
         if (!handler) throw fail("unavailable", `${plugin.id} does not implement ${contract.name}/${methodName}`);
-        const output = parse(method.output, await handler(input, plugin === builtin ? frame : ctx), `result of ${contract.name}/${methodName}`);
+        const output = parse(method.output, await handler(input, plugin === builtin ? frame : makeContext(plugin, frame)), `result of ${contract.name}/${methodName}`);
         parent.draft.absorb(frame.draft);
         return output;
       } finally {
@@ -227,13 +243,13 @@ export function createKernel(options: {
         const checked = parse(list ? spec.item : spec, value, `state ${plugin.id}/${key}`);
         frame.draft.changes.push({ plugin: plugin.id, key, op, value: checked });
       };
-      const client = ({ name, methods }: Contract) =>
+      const client = ({ name, methods }: Contract, provider?: Plugin) =>
         Object.fromEntries(
           Object.keys(methods).map((method) => [
             method,
             async (input: unknown) => {
               assertRunning();
-              const target = resolve(`${name}/${method}`, "plugin");
+              const target = resolve(`${name}/${method}`, "plugin", provider);
               // The provider's contract counts, not the copy this plugin brought along.
               if (target.contract.scope === "host" && plugin.scope !== "host")
                 throw fail("not_allowed", `${plugin.id} may not use ${name}`);
@@ -245,9 +261,9 @@ export function createKernel(options: {
         language: language(),
         t: (key: string, values?: Values) => words(plugin.id, { key, values }, language()),
         use: Object.fromEntries(
-          Object.entries(plugin.uses).map(([key, { contract, optional }]) => [
+          Object.entries(plugin.uses).map(([key, { contract, every }]) => [
             key,
-            optional && !active().some((p) => p.provides.has(contract.name)) ? undefined : client(contract),
+            every ? providers(contract.name).map((provider) => client(contract, provider)) : client(contract),
           ]),
         ),
         state: {
@@ -282,12 +298,14 @@ export function createKernel(options: {
       };
     }
 
-    /** Finds "contract@1/method" and checks who is calling. */
-    function resolve(name: string, caller: Caller): Target {
+    const providers = (contract: string) => [builtin, ...active()].filter((p) => p.provides.has(contract));
+
+    /** Finds "contract@1/method" and checks who is calling. A contract with several providers needs to be told which one. */
+    function resolve(name: string, caller: Caller, provider?: Plugin): Target {
       const slash = name.indexOf("/");
       const contractName = name.slice(0, slash);
       const method = name.slice(slash + 1);
-      const found = [builtin, ...active()].filter((p) => p.provides.has(contractName));
+      const found = provider ? [provider] : providers(contractName);
       const plugin = contractName === main.name ? find(holder()) : found[0];
       if (!plugin) throw fail("unavailable", `Nothing provides ${name}`);
       if (contractName !== main.name && found.length > 1)
@@ -354,7 +372,6 @@ export function createKernel(options: {
                 );
                 return null;
               },
-              holder: async (_: null, frame: Frame) => frame.draft.get(KERNEL, "holder"),
               tools: async () =>
                 active()
                   .flatMap((p) =>
@@ -376,7 +393,7 @@ export function createKernel(options: {
     };
 
     function rootFrame(writable: boolean): Frame {
-      return { draft: new Draft(history.get), writable, chain: [], step: {}, id: null, open: true };
+      return { draft: new Draft(lookup), writable, chain: [], step: {}, id: null, open: true };
     }
 
     /** One step: everything the call did is stored together, or not at all. */
@@ -397,7 +414,7 @@ export function createKernel(options: {
         });
         return { ok: true, value };
       } catch (error) {
-        return { ok: false, error: toFailure(error) };
+        return refuse(error);
       }
     }
 
@@ -418,20 +435,28 @@ export function createKernel(options: {
       if (result && !result.ok) publish({ type: "failed", error: result.error });
     }
 
-    active(); // Refuse to open a game whose plugins are missing.
+    /** Whether this choice of plugins can be played at all. */
+    function checkSetup(ids: readonly string[], mains: readonly string[]): void {
+      const wrong = ids.find((id, i) => find(id).scope === "host" || ids.indexOf(id) !== i);
+      if (wrong) throw fail("invalid_input", `${wrong} is listed twice or runs with the program already`);
+      for (const id of ids) checkUses(find(id), ids);
+      for (const id of mains)
+        if (!ids.includes(id) || !find(id).provides.has(main.name)) throw fail("invalid_input", `${id} cannot be the main plugin`);
+    }
+
+    if (create) checkSetup(create.plugins, [create.main]);
+    else checkSetup(history.get(KERNEL, "plugins") as string[], [history.get(KERNEL, "main") as string, holder()]);
     let queue: Promise<unknown> = Promise.resolve();
     function enqueue<T>(task: () => Promise<T>): Promise<T> {
-      const next = queue.then(task);
+      const next = queue.then(async () => {
+        await reload(); // Only after a step that may or may not be stored.
+        return task();
+      });
       queue = next.catch(() => undefined);
       return next;
     }
 
     if (create) {
-      const wrong = create.plugins.find((p, i) => find(p).scope === "host" || create.plugins.indexOf(p) !== i);
-      if (wrong) throw fail("invalid_input", `${wrong} is listed twice or runs with the program already`);
-      for (const pluginId of create.plugins) checkUses(find(pluginId), create.plugins);
-      if (!create.plugins.includes(create.main) || !find(create.main).provides.has(main.name))
-        throw fail("invalid_input", `${create.main} cannot be the main plugin`);
       const initial: Record<string, Json> = {
         plugins: create.plugins,
         main: create.main,
@@ -451,13 +476,13 @@ export function createKernel(options: {
 
     return {
       id: gameId,
-      call: (name, input, request) =>
-        enqueue(async () => {
+      call: (name, given, request) => {
+        const input = plain(given); // The caller may change its object while this waits.
+        return enqueue(async (): Promise<Result> => {
           const done = request === undefined ? undefined : history.steps.find((step) => step.call.request === request);
           if (done) {
-            if (done.call.name !== name || JSON.stringify(done.call.input) !== JSON.stringify(input))
+            if (done.call.name !== name || !same(done.call.input, input))
               return { ok: false, error: toFailure(fail("conflict", `Request ${request} was another call`)) };
-            await followUp();
             return { ok: true, value: done.result };
           }
           try {
@@ -473,8 +498,9 @@ export function createKernel(options: {
           const result = await runStep(name, input, "player", request);
           if (result.ok) await followUp();
           return result;
-        }),
-      resume: () => enqueue(runWaiting),
+        }).catch(refuse);
+      },
+      resume: () => enqueue(runWaiting).catch(refuse),
       views: () =>
         enqueue(async () => {
           const all = [];
@@ -503,8 +529,8 @@ export function createKernel(options: {
   }
 
   function checkUses(plugin: Plugin, ids: readonly string[]): void {
-    for (const { contract, optional } of Object.values(plugin.uses)) {
-      if (optional || contract.name === kernelContract.name) continue;
+    for (const { contract, every } of Object.values(plugin.uses)) {
+      if (every || contract.name === kernelContract.name) continue;
       if (![...host, ...ids.map(find)].some((p) => p.provides.has(contract.name)))
         throw fail("unavailable", `${plugin.id} needs a plugin that provides ${contract.name}`);
     }
@@ -528,10 +554,22 @@ export function createKernel(options: {
 
 const copy = <T>(value: T): T => structuredClone(value);
 
+/** As it will be read from the store: JSON only, and no connection to the original. */
+const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value) ?? "null") as T;
+
+const refuse = (error: unknown): Result => ({ ok: false, error: toFailure(error) });
+
+/** Equal JSON, whatever the order of the keys. */
+function same(a: unknown, b: unknown): boolean {
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return a === b;
+  const [left, right] = [Object.entries(a), Object.entries(b)];
+  return Array.isArray(a) === Array.isArray(b) && left.length === right.length && left.every(([key, value]) => same(value, (b as Record<string, unknown>)[key]));
+}
+
 /** Only plain, checked JSON crosses a boundary. */
 function parse(schema: Method["input"], value: unknown, what: string): Json {
   // Through JSON first: it drops undefined fields, and nothing is shared between plugins.
-  const result = schema.safeParse(JSON.parse(JSON.stringify(value) ?? "null"));
+  const result = schema.safeParse(plain(value));
   if (result.success) return result.data as Json;
   const issue = result.error.issues[0];
   throw fail("invalid_input", `Bad ${what}: ${issue?.path.join(".") || "value"} ${issue?.message}`);

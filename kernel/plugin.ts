@@ -3,18 +3,17 @@ import type { Client, Contract, Json, Methods } from "./contract.ts";
 import type { Block } from "./contracts.ts";
 import type { Values } from "./texts.ts";
 
-/** The plugin also works without a provider; `ctx.use.x` is undefined then. */
-export function optional<M extends Methods>(contract: Contract<M>) {
-  return { optional: contract };
+/**
+ * Everybody who provides this contract, in the order of the game's plugins: nobody, one or many.
+ * This is also how a plugin tells others that something happened, inside the same step.
+ */
+export function every<M extends Methods>(contract: Contract<M>) {
+  return { every: contract };
 }
 
-type Use = Contract<any> | { optional: Contract<any> };
+type Use = Contract<any> | { every: Contract<any> };
 
-type ClientOf<U> = U extends Contract<infer M>
-  ? Client<M>
-  : U extends { optional: Contract<infer M> }
-    ? Client<M> | undefined
-    : never;
+type ClientOf<U> = U extends Contract<infer M> ? Client<M> : U extends { every: Contract<infer M> } ? Client<M>[] : never;
 
 /** Append-only state: the kernel stores one item per change, never the list again. */
 export type AppendOnly<T extends z.ZodType> = { appendOnly: true; item: T };
@@ -59,7 +58,7 @@ type Implementation<M extends Methods, C> = {
 export type Plugin = {
   id: string;
   scope: "game" | "host";
-  uses: Record<string, { contract: Contract; optional: boolean }>;
+  uses: Record<string, { contract: Contract; every: boolean }>;
   state: StateSpec;
   provides: ReadonlyMap<
     string,
@@ -86,12 +85,13 @@ export function definePlugin<
     uses: Object.fromEntries(
       Object.entries(spec.uses ?? {}).map(([name, use]: [string, Use]) => [
         name,
-        "optional" in use ? { contract: use.optional, optional: true } : { contract: use, optional: false },
+        "every" in use ? { contract: use.every, every: true } : { contract: use, every: false },
       ]),
     ),
     state: spec.state ?? {},
     provides,
     provide(contract, methods) {
+      if (provides.has(contract.name)) throw new Error(`${spec.id} provides ${contract.name} twice`);
       provides.set(contract.name, { contract, methods });
       return plugin;
     },

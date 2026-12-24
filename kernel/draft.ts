@@ -51,22 +51,30 @@ export class History {
   private state = new Map<string, Json>();
 
   constructor(steps: readonly Step[]) {
-    for (const step of steps) this.add(step);
+    for (const step of steps) this.keep(step);
+    if (steps.length > 0) this.replay(steps.length - 1);
   }
 
   readonly get: Lookup = (plugin, key) => this.state.get(`${plugin}/${key}`);
 
   add(step: Step): void {
     const head = this.steps.length - 1;
+    this.keep(step);
+    if (step.parent === head) this.applyStep(step);
+    else this.replay(step.seq); // It continues from an older step.
+  }
+
+  /** Keeps the step, for good: nobody who gets to see it can change it. */
+  private keep(step: Step): void {
+    const head = this.steps.length - 1;
     const parentIsEarlier = step.parent === null ? step.seq === 0 : step.parent < step.seq;
     if (step.seq !== head + 1 || !parentIsEarlier) throw fail("internal", `The save is damaged at step ${head + 1}`);
-    this.steps.push(step);
-    // Continuing from an older step means replaying the line that leads to it.
-    if (step.parent !== null && step.parent !== head) {
-      this.state = new Map();
-      for (const earlier of this.line(step.parent)) this.applyStep(earlier);
-    }
-    this.applyStep(step);
+    this.steps.push(freeze(step));
+  }
+
+  private replay(seq: number): void {
+    this.state = new Map();
+    for (const step of this.line(seq)) this.applyStep(step);
   }
 
   /** The steps from the start up to `seq`, without the ones that were left behind. */
@@ -84,7 +92,18 @@ export class History {
   private applyStep(step: Step): void {
     for (const change of step.changes) {
       const key = `${change.plugin}/${change.key}`;
-      this.state.set(key, apply(this.state.get(key), change));
+      const list = this.state.get(key) as Json[] | undefined;
+      // This list belongs to the history alone; copying it at every step would take ever longer.
+      if (change.op === "append" && list) list.push(change.value);
+      else this.state.set(key, apply(list, change));
     }
   }
+}
+
+function freeze<T>(value: T): T {
+  if (typeof value === "object" && value) {
+    Object.freeze(value);
+    Object.values(value).forEach(freeze);
+  }
+  return value;
 }

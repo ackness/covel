@@ -4,7 +4,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, shortId, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
-import { describeWorld, hasModel, loadWorld, undoTarget } from "../cli/program.ts";
+import { describeWorld, loadWorld, undoTarget } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import type { ScreenEvent, ShownStep, Start } from "./messages.ts";
 
@@ -31,7 +31,7 @@ const playerCall = z.object({ name: z.string(), input: z.json(), request: z.stri
  * A client like the command line: it only calls contracts and passes on what the game reports.
  * It has no login, so it answers only under the host names it is given.
  */
-export function createWeb(options: { kernel: Kernel; worlds: string; hosts: readonly string[] }) {
+export function createWeb(options: { kernel: Kernel; hasModel: boolean; worlds: string; hosts: readonly string[] }) {
   const { kernel } = options;
 
   const worldIds = async () =>
@@ -57,7 +57,7 @@ export function createWeb(options: { kernel: Kernel; worlds: string; hosts: read
       worlds,
       // A game is named after its world, see shortId below.
       games: (await kernel.list()).map(({ game, time }) => ({ id: game, world: ids.find((id) => id === game.replace(/-[^-]+$/, "")) ?? null, time })),
-      hasModel,
+      hasModel: options.hasModel,
     };
   }
 
@@ -141,8 +141,8 @@ function follow(game: Game, language: string, response: ServerResponse): void {
   response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
   send(first);
   const leave = game.subscribe((event) => {
-    if (event.type !== "step") send(event);
-    else if (event.parent === event.seq - 1) send({ type: "step", step: show(game.steps().at(-1)!) });
+    if (event.type === "preview" || event.type === "failed") send(event);
+    else if (event.type === "step" && event.parent === event.seq - 1) send({ type: "step", step: show(game.steps().at(-1)!) });
     else send(screen());
     refresh();
   });
