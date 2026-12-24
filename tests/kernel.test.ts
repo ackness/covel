@@ -232,7 +232,8 @@ const bookPlugin = definePlugin({
 
 test("a running game gains content and plugins, never loses what is there, and can take it back", async () => {
   const stored = new Map<string, string[]>();
-  const installed = [echo, counterPlugin, bookPlugin];
+  const list = definePlugin({ id: "test.list", settings: z.strictObject({ needed: z.array(z.string()).meta({ grows: true }) }) });
+  const installed = [echo, counterPlugin, bookPlugin, list];
   const start = (plugins: Plugin[]) => createKernel({ plugins: [memoryStorage(stored), ...plugins] });
   const game = await start(installed).create({ id: "g", plugins: ["test.echo", "test.counter"], main: "test.echo" });
   await game.resume();
@@ -249,7 +250,9 @@ test("a running game gains content and plugins, never loses what is there, and c
   assert.equal(await code(add({ id: "a", name: "Ann" })), "invalid_input", "the plugin is not on");
   assert.ok((await game.call("kernel@1/change", { on: ["test.book"], off: ["test.counter"], ...add({ id: "a", name: "Ann" }) })).ok);
   assert.deepEqual((await value("book@1/names")).value, ["Zoe", "Ann"]);
-  assert.deepEqual(game.plugins().map(({ on }) => on), [true, false, true]);
+  assert.deepEqual(game.plugins().map(({ on }) => on), [true, false, true, false]);
+  assert.ok((await game.call("kernel@1/change", { on: ["test.list"], add: { "test.list": { needed: ["first"] } } })).ok, "a list that needs a value may start here");
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
   assert.ok((await game.call("kernel@1/change", add({ id: "b", name: "Bo" }))).ok);
   assert.deepEqual((await value("book@1/names")).value, ["Zoe", "Ann", "Bo"]);
 
@@ -264,7 +267,7 @@ test("a running game gains content and plugins, never loses what is there, and c
   const later = game.steps().length;
   for (let i = 0; i < 3; i++) assert.ok((await game.call("kernel@1/undo", null)).ok);
   assert.ok(game.steps().length < later);
-  assert.deepEqual(game.plugins().map(({ on }) => on), [true, true, false]);
+  assert.deepEqual(game.plugins().map(({ on }) => on), [true, true, false, false]);
 
   await game.call("kernel@1/change", { off: ["test.counter"] });
   const without = await start([echo, bookPlugin]).open("g");

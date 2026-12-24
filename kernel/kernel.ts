@@ -410,10 +410,10 @@ export function createKernel(options: {
                   if (!plugins.includes(id)) throw fail("invalid_input", `${id} does not take part in this game`);
                   const { settings: schema = noSettings } = find(id);
                   const own = Object.hasOwn(settings, id) ? settings[id]! : {};
-                  const now = parse(schema, own, `settings of ${id}`) as Settings[string]; // With the defaults.
                   for (const [key, items] of Object.entries(lists)) {
                     if (!Object.hasOwn(schema.shape, key) || !schema.shape[key].meta()?.grows) throw fail("not_allowed", `${id}/${key} cannot grow in a running game`);
-                    own[key] = extend((own[key] ?? now[key]) as Json[], items, `${id}/${key}`);
+                    // What was off may have no settings yet, so its list begins with the default or empty.
+                    own[key] = extend((own[key] ?? schema.shape[key].safeParse(undefined).data ?? []) as Json[], items, `${id}/${key}`);
                   }
                   settings[id] = own;
                 }
