@@ -17,6 +17,7 @@
     "official.lore",
     "official.sheet",
     "official.plot",
+    "official.items",
     "official.journal",
     "official.guide",
     "official.combat"
@@ -51,6 +52,14 @@
         "file": {
           "en": "plot.en.json",
           "zh": "plot.zh.json"
+        }
+      }
+    },
+    "official.items": {
+      "start": {
+        "file": {
+          "en": "items.en.json",
+          "zh": "items.zh.json"
         }
       }
     }

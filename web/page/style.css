@@ -423,17 +423,22 @@ aside {
   object-position: top;
 }
 .row {
-  display: grid;
-  grid-template-columns: 1fr auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: 0.15rem 1rem;
   padding: 0.2rem 0;
 }
+.row span {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
 .row span + span {
+  flex: none; /* A long value goes below the name. */
+  max-width: 100%;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 progress {
-  grid-column: 1 / -1;
   appearance: none;
   width: 100%;
   height: 0.3rem;

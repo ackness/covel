@@ -1,0 +1,6 @@
+{
+  "title": "持ち物",
+  "item": "{name}{count, plural, =1 {} other { ×#}}",
+  "gained": "入手：{name}{count, plural, =1 {} other { ×#}}",
+  "lost": "手放した：{name}{count, plural, =1 {} other { ×#}}"
+}
