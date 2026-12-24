@@ -5,26 +5,24 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createKernel, type Game } from "#kernel";
 import { combatPlugin } from "../plugins/combat/index.ts";
-import { modelDemo } from "../plugins/model-demo/index.ts";
+import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
 import { narrator } from "../plugins/narrator/index.ts";
 import { storageJsonl } from "../plugins/storage-jsonl/index.ts";
+import { loadWorld, officialTexts } from "../cli/program.ts";
 
 async function setup(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), "covel-"));
   t.after(() => rm(directory, { recursive: true }));
-  const requests: { messages: unknown[]; tools: unknown[] }[] = [];
+  const requests: Request[] = [];
   const createProgram = () =>
     createKernel({
       plugins: [storageJsonl(directory), modelDemo((r) => requests.push(structuredClone(r))), narrator, combatPlugin],
+      texts: officialTexts,
       random: () => 0.5, // attack 5, enemy hits for 2, fleeing works
     });
-  const create = async (): Promise<Game> => {
-    const game = await createProgram().create({
-      id: "g",
-      plugins: [narrator.id, combatPlugin.id],
-      main: narrator.id,
-      settings: { [narrator.id]: { world: "A dark wood." } },
-    });
+  const create = async (language = "en"): Promise<Game> => {
+    const world = await loadWorld(join(import.meta.dirname, "../worlds/mist-harbour"), language);
+    const game = await createProgram().create({ id: "g", ...world });
     await game.resume();
     return game;
   };
@@ -35,7 +33,11 @@ async function play(game: Game, name: string, input: null | { text: string } | {
   const result = await game.call(name, input);
   assert.deepEqual(result.ok ? null : result.error, null);
 }
-const texts = (game: Game) => game.steps().flatMap((s) => s.shows).map((b) => (b.type === "text" ? b.text : b.type));
+const texts = (game: Game, language = "en") =>
+  game
+    .steps()
+    .flatMap((s) => s.shows.map((shown) => game.render(shown, language)))
+    .map((b) => (b.type === "text" ? b.text : b.type));
 
 test("story, fight, story: the result comes back to the narrator", async (t) => {
   const { create, requests } = await setup(t);
@@ -56,6 +58,20 @@ test("story, fight, story: the result comes back to the narrator", async (t) => 
     assert.deepEqual(requests[i]!.messages.slice(0, earlier.messages.length), earlier.messages);
     assert.deepEqual(requests[i]!.tools, earlier.tools);
   }
+});
+
+test("from the prompt to the buttons, a game follows its language", async (t) => {
+  const { create, requests } = await setup(t);
+  const game = await create("zh-CN");
+  await play(game, "main@1/respond", { text: "fight" });
+  const [request] = requests;
+  assert.match(JSON.stringify(request!.messages[0]), /你是一个互动故事的叙述者[\s\S]*Chinese \(China\)[\s\S]*沈渡/);
+  assert.match(request!.tools[0]!.description, /立刻开始战斗/);
+  assert.match(JSON.stringify(request!.tools), /敌人的名字/);
+  assert.equal(texts(game, "zh-CN").at(-1), "Wolf攻了过来！");
+  assert.equal(texts(game, "ja").at(-1), "Wolfが襲いかかってきた！", "another reader of the same game");
+  const choices = (await game.views()).map((shown) => game.render(shown)).find((b) => b.type === "choices");
+  assert.deepEqual(choices?.options.map((o) => o.label), ["攻击", "防御", "逃跑"]);
 });
 
 test("a fight survives a restart and can be undone", async (t) => {

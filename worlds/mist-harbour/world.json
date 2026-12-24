@@ -1,0 +1,21 @@
+{
+  "title": {
+    "en": "Mist Harbour",
+    "zh": "雾港"
+  },
+  "main": "official.narrator",
+  "plugins": [
+    "official.narrator",
+    "official.combat"
+  ],
+  "settings": {
+    "official.narrator": {
+      "world": {
+        "file": {
+          "en": "en.md",
+          "zh": "zh.md"
+        }
+      }
+    }
+  }
+}

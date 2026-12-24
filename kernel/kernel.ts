@@ -11,19 +11,25 @@ import {
 } from "./contract.ts";
 import {
   blockSchema,
+  debug,
+  renderBlock,
   kernel as kernelContract,
   main,
   storage,
   view,
   type Block,
+  type ReadableBlock,
+  type Shown,
   type Step,
+  type Text,
 } from "./contracts.ts";
 import { Draft, History } from "./draft.ts";
 import type { Plugin } from "./plugin.ts";
+import { translate, type Texts, type Values } from "./texts.ts";
 
 export type GameEvent =
   | { type: "preview"; text: string }
-  | { type: "step"; seq: number; parent: number | null; shows: Block[] }
+  | { type: "step"; seq: number; parent: number | null; shows: Shown[] }
   /** A step the kernel added by itself failed; resume() tries it again. */
   | { type: "failed"; error: Failure };
 
@@ -32,16 +38,23 @@ export type NewGame = {
   plugins: string[];
   /** The plugin that normally answers the player. */
   main: string;
+  /** The language of the story and of everything the model reads, as a BCP 47 tag; "en" when left out. */
+  language?: string;
   settings?: Record<string, Record<string, Json>>;
 };
 
 export type Game = {
   id: string;
-  /** A player's call. Resolves after the steps that follow from it, but reports only on itself. */
-  call(name: string, input: Json): Promise<Result>;
+  /**
+   * A player's call. Resolves after the steps that follow from it, but reports only on itself.
+   * Repeating a call with the same request id returns the first result instead of running again.
+   */
+  call(name: string, input: Json, request?: string): Promise<Result>;
   /** Runs the step a handoff is still waiting for, if any. */
   resume(): Promise<Result | undefined>;
-  views(): Promise<{ plugin: string; place: "panel" | "focus"; block: Block }[]>;
+  views(): Promise<(Shown & { place: "panel" | "focus" })[]>;
+  /** Puts a block into words, in the reader's language or else in the language of the game. */
+  render(shown: Shown, language?: string): ReadableBlock;
   /** The current line of the story, without the steps that were left behind. */
   steps(): readonly Step[];
   subscribe(listener: (event: GameEvent) => void): () => void;
@@ -65,16 +78,21 @@ type Frame = {
   /** Set by goto. */
   step: { continueFrom?: number };
   parent?: Frame;
+  /** Numbers the calls for debugging. */
+  id: number | null;
   /** False once the call has ended. */
   open: boolean;
 };
 
 export function createKernel(options: {
   plugins: readonly Plugin[];
+  /** By plugin id. A new language is only more data here; no code names the languages. */
+  texts?: Record<string, Texts>;
   random?: () => number;
   now?: () => Date;
 }): Kernel {
   const random = options.random ?? Math.random;
+  const textsOf = (plugin: string) => options.texts?.[plugin] ?? {};
   const now = options.now ?? (() => new Date());
   const installed = new Map<string, Plugin>();
   for (const plugin of options.plugins) {
@@ -100,14 +118,14 @@ export function createKernel(options: {
     return game;
   }
 
-  async function loadGame(id: string, create?: NewGame): Promise<Game> {
+  async function loadGame(gameId: string, create?: NewGame): Promise<Game> {
     const store = {
-      read: () => hostCall(storage, "read", { game: id }) as Promise<Step[]>,
-      append: (step: Step) => hostCall(storage, "append", { game: id, expected: step.seq, step }),
+      read: () => hostCall(storage, "read", { game: gameId }) as Promise<Step[]>,
+      append: (step: Step) => hostCall(storage, "append", { game: gameId, expected: step.seq, step }),
     };
     const history = new History(await store.read());
-    if (create && history.steps.length > 0) throw fail("conflict", `Game ${id} already exists`);
-    if (!create && history.steps.length === 0) throw fail("not_found", `No game ${id}`);
+    if (create && history.steps.length > 0) throw fail("conflict", `Game ${gameId} already exists`);
+    if (!create && history.steps.length === 0) throw fail("not_found", `No game ${gameId}`);
 
     const listeners = new Set<(event: GameEvent) => void>();
     const publish = (event: GameEvent) => {
@@ -131,8 +149,40 @@ export function createKernel(options: {
       publish({ type: "step", seq: full.seq, parent: full.parent, shows: full.shows });
     }
 
+    const debugging = host.some((p) => p.provides.has(debug.name));
+    let calls = 0;
+
+    async function run(target: Target, input: unknown, parent: Frame): Promise<Json> {
+      const id = calls++;
+      if (!debugging) return execute(target, input, parent, id);
+      const time = now().toISOString();
+      const step = history.steps.length;
+      const started = performance.now();
+      const record = (result: Result) =>
+        hostCall(debug, "record", {
+          time,
+          game: gameId,
+          step,
+          id,
+          parent: parent.id,
+          plugin: target.plugin.id,
+          name: `${target.contract.name}/${target.method}`,
+          input,
+          result,
+          ms: Math.round(performance.now() - started),
+        }).catch((error) => console.error("The debug plugin failed", error));
+      try {
+        const value = await execute(target, input, parent, id);
+        await record({ ok: true, value });
+        return value;
+      } catch (error) {
+        await record({ ok: false, error: toFailure(error) });
+        throw error;
+      }
+    }
+
     /** Runs one method of one plugin on its own draft and hands the result up when it succeeds. */
-    async function run({ plugin, contract, method: methodName }: Target, rawInput: unknown, parent: Frame): Promise<Json> {
+    async function execute({ plugin, contract, method: methodName }: Target, rawInput: unknown, parent: Frame, id: number): Promise<Json> {
       const method = contract.methods[methodName]!;
       if (method.effect === "write" && !parent.writable)
         throw fail("not_allowed", `${contract.name}/${methodName} cannot be called while reading`);
@@ -143,6 +193,7 @@ export function createKernel(options: {
         chain: [...parent.chain, plugin.id],
         step: parent.step,
         parent,
+        id,
         open: true,
       };
       if (parent.chain.length > 30) throw fail("internal", `Calls go in a circle: ${frame.chain.join(" > ")}`);
@@ -188,6 +239,8 @@ export function createKernel(options: {
           ]),
         );
       return {
+        language: language(),
+        t: (key: string, values?: Values) => words(plugin.id, { key, values }, language()),
         use: Object.fromEntries(Object.entries(plugin.uses).map(([key, contract]) => [key, client(contract)])),
         state: {
           get: async (key: string) => {
@@ -203,7 +256,9 @@ export function createKernel(options: {
         show: async (block: Block) => {
           assertRunning();
           if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot add to the story while reading`);
-          frame.draft.shows.push(parse(blockSchema, block, "block") as Block);
+          const shown = { plugin: plugin.id, block: parse(blockSchema, block, "block") as Block };
+          render(shown); // Finds a missing text now, not when somebody reads the save.
+          frame.draft.shows.push(shown);
         },
         preview: async (text: string) => {
           assertRunning();
@@ -232,6 +287,29 @@ export function createKernel(options: {
       if (!(contract.methods[method]!.callers ?? ["plugin"]).includes(caller))
         throw fail("not_allowed", `A ${caller} cannot call ${name}`);
       return { plugin, contract, method };
+    }
+
+    const language = () => history.get(KERNEL, "language") as string;
+
+    function words(plugin: string, text: Text, reader: string): string {
+      if (typeof text === "string") return text;
+      const found = translate(textsOf(plugin), reader, text.key, text.values);
+      if (found === undefined) throw fail("not_found", `${plugin} has no text "${text.key}"`);
+      return found;
+    }
+
+    const render = ({ plugin, block }: Shown, reader = language()): ReadableBlock =>
+      renderBlock(block, (text) => words(plugin, text, reader));
+
+    /** A tool as the model reads it. The provider may translate the contract's descriptions. */
+    function describeTool(plugin: string, name: string, method: Method) {
+      const localize = (path: string, english: string | undefined) =>
+        translate(textsOf(plugin), language(), path) ?? english ?? "";
+      const input = z.toJSONSchema(method.input, { io: "input" });
+      for (const [field, schema] of Object.entries(input.properties ?? {}))
+        if (typeof schema === "object" && schema.description)
+          schema.description = localize(`${name}.${field}`, schema.description);
+      return { name, description: localize(name, method.description), input };
     }
 
     const holder = () => history.get(KERNEL, "holder") as string;
@@ -269,15 +347,12 @@ export function createKernel(options: {
               holder: async (_: null, frame: Frame) => frame.draft.get(KERNEL, "holder"),
               tools: async () =>
                 active()
-                  .flatMap((p) => [...p.provides.values()])
-                  .flatMap(({ contract }) =>
-                    Object.entries(contract.methods)
-                      .filter(([, method]) => method.callers?.includes("model"))
-                      .map(([name, method]) => ({
-                        name: `${contract.name}/${name}`,
-                        description: method.description ?? "",
-                        input: z.toJSONSchema(method.input, { io: "input" }),
-                      })),
+                  .flatMap((p) =>
+                    [...p.provides.values()].flatMap(({ contract }) =>
+                      Object.entries(contract.methods)
+                        .filter(([, method]) => method.callers?.includes("model"))
+                        .map(([name, method]) => describeTool(p.id, `${contract.name}/${name}`, method)),
+                    ),
                   )
                   // A fixed order keeps the provider's cache valid.
                   .sort((a, b) => (a.name < b.name ? -1 : 1)),
@@ -291,21 +366,22 @@ export function createKernel(options: {
     };
 
     function rootFrame(writable: boolean): Frame {
-      return { draft: new Draft(history.get), writable, chain: [], step: {}, open: true };
+      return { draft: new Draft(history.get), writable, chain: [], step: {}, id: null, open: true };
     }
 
     /** One step: everything the call did is stored together, or not at all. */
-    async function runStep(name: string, input: Json, from: Step["call"]["from"]): Promise<Result> {
+    async function runStep(name: string, input: Json, from: "player" | "kernel", request?: string): Promise<Result> {
       try {
-        const target = resolve(name, "player");
+        const target = resolve(name, from);
         const frame = rootFrame(true);
-        if (from.type === "kernel")
+        if (from === "kernel")
           frame.draft.changes.push({ plugin: KERNEL, key: "waiting", op: "set", value: null });
         const value = await run(target, input, frame);
         const jump = frame.step.continueFrom;
         await commit({
           parent: jump ?? history.steps.length - 1,
-          call: { name, input, from },
+          call: { name, input, from: { type: from, id: from === "kernel" ? KERNEL : "local" }, request },
+          result: value,
           changes: jump === undefined ? frame.draft.changes : [],
           shows: jump === undefined ? frame.draft.shows : [],
         });
@@ -322,9 +398,14 @@ export function createKernel(options: {
         const waiting = history.get(KERNEL, "waiting") as { data: Json } | null | undefined;
         if (!waiting) return last;
         if (count === 10) return { ok: false, error: toFailure(fail("internal", "Plugins keep handing over to each other")) };
-        last = await runStep(`${main.name}/respond`, { data: waiting.data }, { type: "kernel", id: KERNEL });
+        last = await runStep(`${main.name}/takeOver`, { data: waiting.data }, "kernel");
         if (!last.ok) return last;
       }
+    }
+
+    async function followUp(): Promise<void> {
+      const result = await runWaiting();
+      if (result && !result.ok) publish({ type: "failed", error: result.error });
     }
 
     active(); // Refuse to open a game whose plugins are missing.
@@ -345,21 +426,28 @@ export function createKernel(options: {
         plugins: create.plugins,
         main: create.main,
         holder: create.main,
+        language: canonicalLanguage(create.language ?? "en"),
         settings: create.settings ?? {},
         waiting: { data: { reason: "start" } },
       };
       await commit({
         parent: null,
         call: { name: "kernel@1/create", input: null, from: { type: "kernel", id: KERNEL } },
+        result: null,
         changes: Object.entries(initial).map(([key, value]) => ({ plugin: KERNEL, key, op: "set", value })),
         shows: [],
       });
     }
 
     return {
-      id,
-      call: (name, input) =>
+      id: gameId,
+      call: (name, input, request) =>
         enqueue(async () => {
+          const done = request && history.steps.find((step) => step.call.request === request);
+          if (done) {
+            await followUp();
+            return { ok: true, value: done.result };
+          }
           try {
             const target = resolve(name, "player");
             if (target.contract.methods[target.method]!.effect === "read")
@@ -370,9 +458,8 @@ export function createKernel(options: {
           } catch (error) {
             return { ok: false, error: toFailure(error) };
           }
-          const result = await runStep(name, input, { type: "player", id: "local" });
-          const next = result.ok ? await runWaiting() : undefined;
-          if (next && !next.ok) publish({ type: "failed", error: next.error });
+          const result = await runStep(name, input, "player", request);
+          if (result.ok) await followUp();
           return result;
         }),
       resume: () => enqueue(runWaiting),
@@ -381,14 +468,14 @@ export function createKernel(options: {
           const all = [];
           for (const plugin of active().filter((p) => p.provides.has(view.name))) {
             const target = { plugin, contract: view, method: "show" };
-            const items = (await run(target, null, rootFrame(false))) as {
-              place: "panel" | "focus";
-              block: Block;
-            }[];
-            all.push(...items.map((item) => ({ plugin: plugin.id, ...item })));
+            const items = (await run(target, null, rootFrame(false))) as { place: "panel" | "focus"; block: Block }[];
+            const views = items.map((item) => ({ plugin: plugin.id, ...item }));
+            for (const item of views) render(item);
+            all.push(...views);
           }
           return all;
         }),
+      render,
       steps: () => history.line(history.steps.length - 1),
       subscribe: (listener) => {
         listeners.add(listener);
@@ -421,6 +508,14 @@ export function createKernel(options: {
   }
 
   return { create: (game) => openGame(game.id, game), open: (id) => openGame(id) };
+}
+
+function canonicalLanguage(tag: string): string {
+  try {
+    return new Intl.Locale(tag).toString();
+  } catch {
+    throw fail("invalid_input", `"${tag}" is not a language tag`);
+  }
 }
 
 const copy = <T>(value: T): T => structuredClone(value);

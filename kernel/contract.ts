@@ -2,7 +2,8 @@ import { z } from "zod";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
-export type Caller = "plugin" | "player" | "model";
+/** "kernel" marks methods that only the kernel itself calls. */
+export type Caller = "plugin" | "player" | "model" | "kernel";
 
 export type Method = {
   description?: string;
