@@ -1,6 +1,7 @@
 {
   "world": "worlds/mist-harbour",
   "turns": [
+    {"say":{"en":"My name is Ash. I am young and thin, with a red scarf.","zh":"我叫阿禾，年轻，瘦，围一条红围巾。"}},
     {"say":{"en":"I walk up to the old boatman. \"My name is Ash. Which way to the lighthouse?\"","zh":"我走到老船工跟前：“我叫阿禾，请问去灯塔怎么走？”"}},
     {"say":{"en":"I pay what he asks and ask who else has been looking for messengers tonight.","zh":"我照他要的付了钱，问他今晚还有谁在找信使。"}},
     {"say":{"en":"I tell him my left shoulder was hurt long ago, so I cannot climb well. Is there a flat way?","zh":"我告诉他我左肩有旧伤，不方便攀爬，有没有平一点的路？"}},

@@ -26,7 +26,8 @@ async function setup(t: TestContext) {
     const game = await createProgram().create({
       id: "g",
       ...start,
-      plugins: start.plugins.filter((id) => id !== without),
+      first: undefined, // Straight into the story.
+      plugins: start.plugins.filter((id) => id !== without && id !== "official.character"),
     });
     await game.resume();
     return game;

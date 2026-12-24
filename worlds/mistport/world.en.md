@@ -37,10 +37,7 @@ Over the past year, the fog has grown thicker and the spans between ebbs have st
 
 ## Your Way In
 
-You are no chosen savior—only a new variable nudging seven lives off their grooves. In the opening, the player chooses between two origins:
-
-- **New Tide-Reader apprentice**: The exam left a faint tide-sigil on your wrist, and you carry a Guild tide-stone fog-lamp and an apprentice archive slip; Su Yao examined you and Lin Yuanzhou sat beside you. You may enter the Guild Tower lawfully, at the price of answering to its archive and appraisal rules.
-- **Undertow local**: You know the lower paths, hidden hatches, and fog-lamp hand signals, carrying an old cold-light lamp and waterproof oilcloth; Old Qi once appraised a relic for your household free of charge and left Su Yao a note seeking *"someone who remembers the way and doesn't trust maps."* You lack a permit, but doors to the Salt Fangs and Congregation open more easily.
+You are no chosen savior—only a new variable nudging seven lives off their grooves. The player chose their origin before the story began; the first [facts] tell it. Both kinds of people carry a tide-stone fog-lamp.
 
 ## Tone and Narration
 

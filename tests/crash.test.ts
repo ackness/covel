@@ -24,7 +24,7 @@ test("killing the program at any moment loses nothing that was confirmed", async
   const folder = await mkdtemp(join(tmpdir(), "covel-"));
   t.after(() => rm(folder, { recursive: true }));
   const games = join(folder, "games.db");
-  await createProgram({ games }).kernel.create({ id: "g", ...(await loadWorld(world, "en")).start });
+  await createProgram({ games }).kernel.create({ id: "g", ...(await loadWorld(world, "en")).start, first: undefined });
 
   const confirmed: string[] = [];
   for (let round = 0; round < 6; round++) {

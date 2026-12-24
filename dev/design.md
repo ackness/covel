@@ -151,7 +151,7 @@ Details and evidence stay in the old repository; look them up there, do not move
 | 3 Worlds (done) | Bookkeeper, web page, lore, sheet, plot, journal, table of models, SQLite | the world Mistport has moved over; one game is played from two clients in turn |
 | 4 The outside | Telegram, images | one game is played on the page and in a chat |
 
-Until the owner says otherwise, step 4 waits and playing gets better first: quests and suggestions (done), themes (done), items (done), checks with dice (done), then by need making a character and compaction.
+Until the owner says otherwise, step 4 waits and playing gets better first: quests and suggestions (done), themes (done), items (done), checks with dice (done), making a character (done), then by need compaction.
 
 The sandbox comes when a third-party plugin is really to be installed, compaction when playtests show that conversations get too long.
 

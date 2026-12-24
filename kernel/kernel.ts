@@ -41,6 +41,8 @@ export type NewGame = {
   plugins: string[];
   /** The plugin that normally answers the player. */
   main: string;
+  /** The plugin that begins, such as one that asks who the player is; `main` when left out. */
+  first?: string;
   /** The language of the story and of everything the model reads, as a BCP 47 tag; "en" when left out. */
   language?: string;
   settings?: Record<string, Record<string, Json>>;
@@ -445,7 +447,7 @@ export function createKernel(options: {
         if (!ids.includes(id) || !find(id).provides.has(main.name)) throw fail("invalid_input", `${id} cannot be the main plugin`);
     }
 
-    if (create) checkSetup(create.plugins, [create.main]);
+    if (create) checkSetup(create.plugins, [create.main, create.first ?? create.main]);
     else checkSetup(history.get(KERNEL, "plugins") as string[], [history.get(KERNEL, "main") as string, holder()]);
     let queue: Promise<unknown> = Promise.resolve();
     function enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -461,7 +463,7 @@ export function createKernel(options: {
       const initial: Record<string, Json> = {
         plugins: create.plugins,
         main: create.main,
-        holder: create.main,
+        holder: create.first ?? create.main,
         language: canonicalLanguage(create.language ?? "en"),
         settings: create.settings ?? {},
         waiting: { data: { reason: "start" } },
