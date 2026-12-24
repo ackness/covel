@@ -21,7 +21,7 @@ async function setup(settings: Record<string, Record<string, Json>>, opening = "
     },
   });
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), scripted, ...gamePlugins], texts: officialTexts, random: () => 0.5 });
-  const plugins = ["narrator", "bookkeeper", "sheet", "plot", "journal", "lore", "guide", "combat"].map((name) => `official.${name}`);
+  const plugins = ["narrator", "bookkeeper", "sheet", "plot", "items", "journal", "lore", "guide", "combat"].map((name) => `official.${name}`);
   const all = { "official.sheet": { values: [] }, "official.plot": { points: [] }, "official.lore": { entries: [] }, ...settings };
   const game = await kernel.create({ id: "g", plugins, main: plugins[0]!, settings: all });
   await game.resume();
@@ -164,6 +164,25 @@ test("suggestions know only what the player sees, and wait while there is a figh
   const fight = JSON.stringify(await focus());
   assert.match(fight, /combat@1\/attack/);
   assert.doesNotMatch(fight, /I hide/);
+});
+
+test("belongings pile up, run out and are told when they change", async () => {
+  const start: Json = [{ name: "Coin", count: 5 }];
+  const { game, turn, panel, messages } = await setup({ "official.items": { start } });
+  assert.match(JSON.stringify(game.steps()), /carries: Coin x5/, "the opening knows them");
+  const gain = (name: string, count?: number) => ({ name: "items@1/gain", input: { name, about: "Dry", ...(count && { count }) } });
+  const lose = (id: string, count?: number) => ({ name: "items@1/lose", input: { id, ...(count && { count }) } });
+  assert.equal((await turn("I pay", "Here is rope.", lose("item-1", 3), gain("item-1"), gain("Rope"), gain(" rope ", 2), lose("sword"))).narrator, "[player] I pay");
+  assert.deepEqual(messages(), ["No longer yours: Coin ×3", "Received: Coin", "Received: Rope", "Received: Rope ×2"]);
+  const { narrator, judge } = await turn("I pay again", "Gone.", lose("item-1", 9));
+  assert.match(narrator, /carries: Coin x3 \(Dry\); Rope x3 \(Dry\)$/);
+  const rope = /item-1: Coin x3 \(Dry\)\n- (item-\w+): Rope x3 \(Dry\)/.exec(judge)![1]!;
+  assert.deepEqual(messages(), ["No longer yours: Coin ×3"], "nobody loses more than they have");
+  assert.deepEqual(await panel(), [{ type: "card", title: "Belongings", rows: [{ name: "Rope ×3", value: "Dry" }] }]);
+  await turn("I drop the rope", "Splash.", lose(rope, 3));
+  assert.deepEqual(await panel(), []);
+  assert.match((await turn("And now?", "Quiet.")).narrator, /carries: nothing$/);
+  assert.equal((await turn("Still?", "Quiet.")).narrator, "[player] Still?", "told once");
 });
 
 test("notes are kept once", async () => {
