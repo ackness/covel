@@ -131,7 +131,7 @@ function optionRow(item: Choice, control: HTMLElement) {
 }
 
 const download = (id: string) => el("a", { className: "action", href: `/games/${encodeURIComponent(id)}/save`, download: `${id}.json`, textContent: t("download") });
-function fileDialog(id: string, deleting = false) {
+function askRemoval(id: string) {
   const problem = el("p", { className: "problem", role: "alert" });
   const remove = el("button", { className: "problem", textContent: t("delete") });
   remove.onclick = async () => {
@@ -141,11 +141,11 @@ function fileDialog(id: string, deleting = false) {
     problem.textContent = t(result.error.code);
     remove.disabled = false;
   };
-  const title = deleting ? t("delete_game").replace("{names}", () => id) : id;
+  const title = t("delete_game").replace("{names}", () => id);
   const dialog = el("dialog", { ariaLabel: title, onclose: () => dialog.remove() },
     el("div", { className: "adjust" }, el("p", { textContent: title }), el("small", { textContent: t("save_warning") }),
       el("div", { className: "hero-actions" }, download(id),
-        el("button", { textContent: t(deleting ? "cancel" : "close"), onclick: () => dialog.close() }), deleting && remove), problem));
+        el("button", { textContent: t("cancel"), onclick: () => dialog.close() }), remove), problem));
   document.body.append(dialog);
   dialog.showModal();
 }
@@ -216,7 +216,7 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
           ...games.map(({ id, time }) =>
             el("div", {}, el("a", { href: `#/${encodeURIComponent(id)}` },
               el("time", { dateTime: time, textContent: when.format(new Date(time)) }), el("small", { textContent: id })),
-              download(id), el("button", { textContent: t("delete"), onclick: () => fileDialog(id, true) })),
+              download(id), el("button", { textContent: t("delete"), onclick: () => askRemoval(id) })),
           ),
         ),
       info.worlds.length > 1 &&
@@ -668,8 +668,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     });
   connect();
 
-  const save = game && el("button", { textContent: t("download"), onclick: () => fileDialog(game.id) });
-  frame(world, [el("h1", { textContent: world?.title ?? game?.id ?? "" }), save, panelButton, adjust, undo], main);
+  frame(world, [el("h1", { textContent: world?.title ?? game?.id ?? "" }), panelButton, adjust, undo], main);
   update();
 }
 
