@@ -207,5 +207,19 @@
   "sound_music": "Music & sound",
   "sound_volume": "Volume",
   "sound_on": "On",
-  "sound_off": "Off"
+  "sound_off": "Off",
+  "developer_mode": "Developer mode",
+  "developer": "Developer",
+  "debug_game": "Game",
+  "debug_all_games": "All games",
+  "debug_refresh": "Refresh",
+  "debug_retention": "Keep records",
+  "debug_days": "{count} days",
+  "debug_calls_count": "{count} calls",
+  "debug_failed_count": "{count} failed",
+  "debug_clear": "Clear",
+  "debug_cleared": "Cleared",
+  "debug_empty": "No model calls recorded yet.",
+  "debug_cache": "cache",
+  "debug_unpriced": "unpriced"
 }

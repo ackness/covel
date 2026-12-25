@@ -207,5 +207,19 @@
   "sound_music": "音楽と効果音",
   "sound_volume": "音量",
   "sound_on": "オン",
-  "sound_off": "オフ"
+  "sound_off": "オフ",
+  "developer_mode": "開発者モード",
+  "developer": "開発者",
+  "debug_game": "ゲーム",
+  "debug_all_games": "すべてのゲーム",
+  "debug_refresh": "更新",
+  "debug_retention": "保持期間",
+  "debug_days": "{count} 日",
+  "debug_calls_count": "{count} 件",
+  "debug_failed_count": "{count} 件失敗",
+  "debug_clear": "消去",
+  "debug_cleared": "消去しました",
+  "debug_empty": "モデルの呼び出し記録はまだありません。",
+  "debug_cache": "キャッシュ",
+  "debug_unpriced": "価格未設定"
 }

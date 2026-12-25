@@ -1,0 +1,249 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createKernel, definePlugin, fail } from "#kernel";
+import { model } from "#contracts/model";
+import { createProgram, loadWorld } from "../cli/program.ts";
+import { readTexts } from "../cli/texts.ts";
+import { createDebugStore, debugPlugin } from "../plugins/debug-jsonl/index.ts";
+import { estimateCost } from "../plugins/models/index.ts";
+import narrator from "../plugins/narrator/index.ts";
+import { storageMemory } from "../plugins/storage-memory/index.ts";
+import { createWeb } from "../web/server.ts";
+import { createPublicVisitors } from "../web/visitors.ts";
+
+test("debug store records model calls with cache share, cost, retention pruning, JSONL persistence, and zero secret leakage", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "covel-a9-store-"));
+  try {
+    let clock = Date.parse("2026-12-25T12:00:00.000Z");
+    const jsonl = join(dir, "debug.jsonl");
+    const store = createDebugStore({ path: jsonl, now: () => clock });
+    const fakeSecret = "test-secret-never-appear-1234567890";
+
+    const fakeModel = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
+      async text({ purpose }) {
+        if (purpose === "fail-me") throw fail("unavailable", `upstream failed ${fakeSecret}`);
+        return {
+          model: "main/story-pro",
+          text: `secret prose ${fakeSecret}`,
+          toolCalls: [],
+          usage: { input: 1000, cached: 625, output: 200 },
+        };
+      },
+    });
+    const kernel = createKernel({
+      plugins: [storageMemory(), debugPlugin(store), fakeModel, narrator],
+      texts: { "official.narrator": readTexts(join(import.meta.dirname, "../plugins/narrator/texts")) },
+    });
+    const game = await kernel.create({
+      id: "g1",
+      language: "en",
+      main: "official.narrator",
+      plugins: ["official.narrator"],
+      settings: { "official.narrator": { world: `hidden world ${fakeSecret}` } },
+    });
+    assert.ok((await game.call("main@1/respond", { text: "Open the door" })).ok);
+
+    // Non-model calls are written to JSONL, while report() returns only compact key-free model-call summaries.
+    const prices = { prices: { "main/story-pro": { input: 2, cached: 0.5, output: 8 } } };
+    const rep = store.report({ game: "g1", costOf: (m, u) => estimateCost(prices, m, u) });
+    assert.equal(rep.file, true);
+    assert.equal(rep.calls.length, 2);
+    assert.equal(rep.totals.calls, 2);
+    assert.equal(rep.totals.failed, 0);
+    assert.equal(rep.totals.input, 2000);
+    assert.equal(rep.totals.cached, 1250);
+    assert.equal(rep.totals.output, 400);
+    assert.equal(rep.totals.cacheShare, 62.5);
+    // Each call: (375 * 2 + 625 * 0.5 + 200 * 8) / 1e6 = (750 + 312.5 + 1600) / 1e6 = 0.0026625
+    assert.ok(Math.abs((rep.calls[0]!.cost ?? 0) - 0.0026625) < 1e-9);
+    assert.ok(Math.abs((rep.totals.cost ?? 0) - 0.005325) < 1e-9);
+    assert.equal(JSON.stringify(rep).includes(fakeSecret), false, "report must never contain prompts, prose, or secrets");
+    assert.equal(JSON.stringify(rep).includes(dir), false, "report must never leak host file paths");
+
+    // Failed calls record only error code, never raw message/secret.
+    store.record({
+      time: new Date(clock).toISOString(),
+      game: "g2",
+      step: 1,
+      id: 99,
+      parent: null,
+      plugin: "official.models",
+      name: "model@1/text",
+      input: { purpose: "judge", messages: [{ role: "user", text: fakeSecret }], tools: [], preview: false },
+      result: { ok: false, error: { code: "unavailable", message: `bad key ${fakeSecret}`, retryable: true } },
+      ms: 42,
+    });
+    const g2Rep = store.report({ game: "g2" });
+    assert.equal(g2Rep.calls.length, 1);
+    assert.equal(g2Rep.calls[0]!.ok, false);
+    assert.equal(g2Rep.calls[0]!.error, "unavailable");
+    assert.equal(g2Rep.totals.failed, 1);
+    assert.equal(JSON.stringify(g2Rep).includes(fakeSecret), false);
+
+    // Retention pruning drops expired entries by days and excess entries by maxRecords, and persists to JSONL.
+    store.record({
+      time: new Date(clock - 10 * 86_400_000).toISOString(),
+      game: "old-game",
+      step: 0,
+      id: 100,
+      parent: null,
+      plugin: "official.models",
+      name: "model@1/text",
+      input: { purpose: "narrate" },
+      result: { ok: true, value: { model: "main/old", text: "", toolCalls: [], usage: { input: 10, cached: 0, output: 5 } } },
+      ms: 5,
+    });
+    assert.equal(store.report({ game: "old-game" }).calls.length, 0, "record older than default 7 days is pruned");
+    store.setRetention({ days: 1, maxRecords: 10 });
+    assert.deepEqual(store.getRetention(), { days: 1, maxRecords: 10 });
+
+    // Reopening from JSONL preserves retained calls and excludes pruned ones.
+    const reopened = createDebugStore({ path: jsonl, retention: { days: 1, maxRecords: 10 }, now: () => clock });
+    assert.equal(reopened.report({ game: "g1" }).calls.length, 2);
+    assert.equal(reopened.report({ game: "old-game" }).calls.length, 0);
+
+    // Clearing one game leaves other games intact; clearing all empties file cleanly.
+    reopened.clear("g2");
+    assert.equal(reopened.report({ game: "g2" }).calls.length, 0);
+    assert.equal(reopened.report({ game: "g1" }).calls.length, 2);
+    reopened.clear();
+    assert.equal(reopened.report().calls.length, 0);
+    assert.equal(readFileSync(jsonl, "utf8"), "");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("in-memory debug store works without --debug file and leaves undo/restart unaffected", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "covel-a9-prog-"));
+  try {
+    const db = join(dir, "games.db");
+    const prog1 = await createProgram({ games: db, models: join(dir, "missing.json") });
+    const world = await loadWorld(prog1.packs.worlds.get("mistport")!.folder, "en");
+    const game = await prog1.kernel.create({ id: "mp1", ...world.start, first: undefined });
+    assert.ok((await game.call("main@1/respond", { text: "Walk to the harbour" })).ok);
+
+    const rep1 = prog1.debug.report({ game: "mp1" });
+    assert.equal(rep1.file, false);
+    assert.ok(rep1.calls.length >= 1, "in-memory debug store captures demo model calls without --debug");
+    assert.equal(rep1.calls[0]!.model, "demo");
+    assert.equal(existsSync(join(dir, "debug.jsonl")), false);
+
+    // Undo works normally without breaking debug records.
+    assert.ok((await game.call("kernel@1/undo", null)).ok);
+    assert.equal(game.steps().at(-1)!.call.name, "kernel@1/undo");
+    assert.equal(prog1.debug.report({ game: "mp1" }).calls.length, rep1.calls.length);
+
+    // Restarting opens the saved game cleanly.
+    const prog2 = await createProgram({ games: db, models: join(dir, "missing.json") });
+    const reopened = await prog2.kernel.open("mp1");
+    assert.equal(reopened.steps().at(-1)!.call.name, "kernel@1/undo");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("web /debug endpoints enforce auth, CSRF, publicMode 403, live pricing, retention, clear, and zero leaks", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "covel-a9-web-"));
+  const modelsPath = join(dir, "models.json");
+  const keysPath = join(dir, "keys.json");
+  const fakeKey = "test-live-secret-token-9876543210";
+  writeFileSync(modelsPath, JSON.stringify({
+    providers: { main: { url: "https://api.example.test/v1" } },
+    text: { default: "main/story" },
+    prices: { "main/story": { input: 3, cached: 0.75, output: 12 } },
+  }));
+  writeFileSync(keysPath, JSON.stringify({ main: { url: "https://api.example.test/v1", key: fakeKey } }));
+
+  const prog = await createProgram({ games: join(dir, "games.db"), models: modelsPath });
+  prog.debug.record({
+    time: new Date().toISOString(),
+    game: "g-priced",
+    step: 1,
+    id: 1,
+    parent: null,
+    plugin: "official.models",
+    name: "model@1/text",
+    input: { purpose: "narrate", messages: [{ role: "user", text: fakeKey }] },
+    result: { ok: true, value: { model: "main/story", text: fakeKey, toolCalls: [], usage: { input: 1000, cached: 500, output: 100 } } },
+    ms: 123,
+  });
+
+  const privServer = createWeb({ ...prog, password: "secret" });
+  const pubServer = createWeb({ public: await createPublicVisitors({}) });
+  await new Promise<void>((r) => privServer.listen(0, "127.0.0.1", () => r()));
+  await new Promise<void>((r) => pubServer.listen(0, "127.0.0.1", () => r()));
+  try {
+    const privUrl = `http://127.0.0.1:${(privServer.address() as AddressInfo).port}`;
+    const pubUrl = `http://127.0.0.1:${(pubServer.address() as AddressInfo).port}`;
+    const auth = { authorization: `Basic ${Buffer.from(":secret").toString("base64")}` };
+
+    // Auth & CSRF protection on /debug endpoints.
+    assert.equal((await fetch(`${privUrl}/debug`)).status, 401);
+    assert.equal((await fetch(`${privUrl}/debug`, { headers: { ...auth, "sec-fetch-site": "cross-site" } })).status, 403);
+    assert.equal((await fetch(`${privUrl}/debug/clear`, { method: "POST", headers: { ...auth, "sec-fetch-site": "cross-site", "content-type": "application/json" }, body: "{}" })).status, 403);
+
+    // /start advertises canDebug in private mode and computes live cost with zero key/path leaks.
+    const startRes = await (await fetch(`${privUrl}/start`, { headers: auth })).json() as { canDebug?: boolean };
+    assert.equal(startRes.canDebug, true);
+    const rep = await (await fetch(`${privUrl}/debug?game=g-priced`, { headers: auth })).json() as {
+      calls: { cost?: number; cacheShare: number; ms: number }[];
+      totals: { cost?: number; cacheShare: number };
+      retention: { days: number; maxRecords: number };
+    };
+    assert.equal(rep.calls.length, 1);
+    assert.equal(rep.calls[0]!.cacheShare, 50);
+    assert.equal(rep.calls[0]!.ms, 123);
+    // (500 * 3 + 500 * 0.75 + 100 * 12) / 1e6 = (1500 + 375 + 1200) / 1e6 = 0.003075
+    assert.ok(Math.abs((rep.calls[0]!.cost ?? 0) - 0.003075) < 1e-9);
+    assert.ok(Math.abs((rep.totals.cost ?? 0) - 0.003075) < 1e-9);
+    assert.equal(JSON.stringify(rep).includes(fakeKey), false);
+    assert.equal(JSON.stringify(rep).includes(dir), false);
+
+    // Retention validation & update, plus clear.
+    const badRet = await fetch(`${privUrl}/debug/retention`, {
+      method: "POST",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ days: 0, maxRecords: 50 }),
+    });
+    assert.equal(badRet.status, 400);
+    const okRet = await fetch(`${privUrl}/debug/retention`, {
+      method: "POST",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ days: 30, maxRecords: 200 }),
+    });
+    assert.equal(okRet.status, 200);
+    assert.deepEqual((await okRet.json() as { retention: { days: number; maxRecords: number } }).retention, { days: 30, maxRecords: 200 });
+
+    // Corrupt models.json does not crash GET /debug (gracefully falls back to unpriced).
+    writeFileSync(modelsPath, "{not valid json");
+    const unpriced = await (await fetch(`${privUrl}/debug?game=g-priced`, { headers: auth })).json() as { calls: { cost?: number }[] };
+    assert.equal(unpriced.calls.length, 1);
+    assert.equal(unpriced.calls[0]!.cost, undefined);
+
+    const cleared = await fetch(`${privUrl}/debug/clear`, {
+      method: "POST",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ game: "g-priced" }),
+    });
+    assert.equal(cleared.status, 200);
+    const afterClear = await (await fetch(`${privUrl}/debug?game=g-priced`, { headers: auth })).json() as { calls: unknown[] };
+    assert.equal(afterClear.calls.length, 0);
+
+    // Public mode hides canDebug and blocks all /debug* endpoints with 403.
+    const pubStart = await (await fetch(`${pubUrl}/start`)).json() as { canDebug?: boolean; publicMode?: boolean };
+    assert.equal(pubStart.publicMode, true);
+    assert.equal(pubStart.canDebug, undefined);
+    assert.equal((await fetch(`${pubUrl}/debug`)).status, 403);
+    assert.equal((await fetch(`${pubUrl}/debug/retention`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ days: 7, maxRecords: 100 }) })).status, 403);
+    assert.equal((await fetch(`${pubUrl}/debug/clear`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 403);
+  } finally {
+    privServer.close();
+    pubServer.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -207,5 +207,19 @@
   "sound_music": "音乐与音效",
   "sound_volume": "音量",
   "sound_on": "已开启",
-  "sound_off": "已关闭"
+  "sound_off": "已关闭",
+  "developer_mode": "开发者模式",
+  "developer": "开发者",
+  "debug_game": "对局",
+  "debug_all_games": "全部对局",
+  "debug_refresh": "刷新",
+  "debug_retention": "保留记录",
+  "debug_days": "{count} 天",
+  "debug_calls_count": "{count} 次调用",
+  "debug_failed_count": "{count} 次失败",
+  "debug_clear": "清空",
+  "debug_cleared": "已清空",
+  "debug_empty": "还没有记录到模型调用。",
+  "debug_cache": "缓存",
+  "debug_unpriced": "未定价"
 }

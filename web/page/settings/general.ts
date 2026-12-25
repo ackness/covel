@@ -1,7 +1,8 @@
 import { el } from "../dom.ts";
 import { activeMode, applyTheme, open, resolvedTheme, state, t, type WorldInfo } from "../start.ts";
+import { isDeveloperMode, setDeveloperMode } from "./developer.ts";
 
-export function createGeneralSection(world: WorldInfo | undefined, onModeChange: () => void, onClose: () => void): HTMLElement {
+export function createGeneralSection(world: WorldInfo | undefined, onModeChange: () => void, onClose: () => void, onDeveloperChange?: (on: boolean) => void): HTMLElement {
   const base = (tag: string) => new Intl.Locale(tag).language;
   const known = state.info.languages.find((tag) => tag === state.language) ?? state.info.languages.find((tag) => base(tag) === base(state.language));
   const validTheme = state.theme === "follow" || state.info.themes.some((item) => item.id === state.theme) ? state.theme : "panel";
@@ -68,6 +69,20 @@ export function createGeneralSection(world: WorldInfo | undefined, onModeChange:
     el("option", { value: "normal", selected: state.readingWidth === "normal" }, t("width_normal")),
     el("option", { value: "wide", selected: state.readingWidth === "wide" }, t("width_wide")),
   );
+  const devButton = state.info.canDebug
+    ? el("button", {
+        type: "button",
+        ariaPressed: String(isDeveloperMode()),
+        textContent: isDeveloperMode() ? t("sound_on") : t("sound_off"),
+        onclick: () => {
+          const next = !isDeveloperMode();
+          setDeveloperMode(next);
+          devButton!.ariaPressed = String(next);
+          devButton!.textContent = next ? t("sound_on") : t("sound_off");
+          onDeveloperChange?.(next);
+        },
+      })
+    : undefined;
   return el(
     "div",
     { className: "settings-grid" },
@@ -75,5 +90,6 @@ export function createGeneralSection(world: WorldInfo | undefined, onModeChange:
     el("div", { className: "settings-row" }, el("span", { textContent: t("theme") }), themes),
     modeRow,
     el("div", { className: "settings-row" }, el("span", { textContent: t("reading_width") }), widths),
+    devButton && el("div", { className: "settings-row" }, el("span", { textContent: t("developer_mode") }), devButton),
   );
 }

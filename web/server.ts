@@ -6,13 +6,15 @@ import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
 import { applyGameplaySelection, describeGameplayPacks, pluginSlot } from "../cli/gameplay.ts";
-import { describeModels, saveModels, saveModelsSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
+import { describeModels, readModelsConfig, saveModels, saveModelsSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { describeNetwork, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
+import { debugRetentionSchema, type DebugStore } from "../plugins/debug-jsonl/index.ts";
+import { estimateCost } from "../plugins/models/index.ts";
 import type { Branch, ScreenEvent, ShownStep, Start } from "./messages.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
@@ -110,6 +112,7 @@ function activePlayerSettings(game: Game, activeIds: readonly string[], packs: P
   return Object.keys(out).length > 0 ? out : undefined;
 }
 const renameGame = z.object({ title: z.string().max(120) });
+const debugClearSchema = z.strictObject({ game: z.string().trim().min(1).max(120).optional() });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
 const streamEvent = (event: ScreenEvent) => `data: ${JSON.stringify(event)}\n\n`;
 const BACK: Record<string, true> = { "kernel@1/goto": true, "kernel@1/undo": true };
@@ -154,6 +157,7 @@ export type WebOptions =
   | {
       kernel: Kernel;
       assets?: AssetStore;
+      debug?: DebugStore;
       hasModel: boolean;
       models?: Record<string, string>;
       modelsPath?: string;
@@ -170,6 +174,7 @@ export type WebOptions =
       testFetch?: typeof fetch;
       kernel?: undefined;
       assets?: undefined;
+      debug?: undefined;
       packs?: undefined;
       hasModel?: undefined;
       models?: undefined;
@@ -185,6 +190,7 @@ export type WebOptions =
 export function createWeb(options: WebOptions) {
   const visitors = options.public;
   const assets = visitors ? undefined : options.assets;
+  const debugStore = visitors ? undefined : options.debug;
   const { password, modelsPath, gamesPath, reload } = options;
   let kernel = options.kernel;
   let packs = visitors ? visitors.packs : options.packs;
@@ -282,6 +288,7 @@ export function createWeb(options: WebOptions) {
       network: !visitors && modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}),
       canEditModels: !visitors && Boolean(modelsPath),
       sharedModels: !visitors && Boolean(password),
+      ...(debugStore ? { canDebug: true } : {}),
       ...(visitors ? { publicMode: true } : {}),
     };
   }
@@ -326,6 +333,14 @@ export function createWeb(options: WebOptions) {
         if (area === "permissions" && id === undefined) {
           if (visitors) throw fail("not_allowed", "Disabled on a public server");
           return sendJson(response, { permissions: inspectPermissions(packs, gamesPath, language), canEditPermissions });
+        }
+        if (area === "debug" && id === undefined) {
+          if (visitors) throw fail("not_allowed", "Disabled on a public server");
+          if (!debugStore) throw fail("unavailable", "Debug log is not enabled");
+          let cfg;
+          try { cfg = readModelsConfig(modelsPath); } catch {}
+          const game = url.searchParams.get("game")?.trim() || undefined;
+          return sendJson(response, debugStore.report({ game, costOf: cfg ? (m, u) => estimateCost(cfg, m, u) : undefined }));
         }
         if (area === "games" && id && action === "save") {
           const name = decode(id);
@@ -398,6 +413,14 @@ export function createWeb(options: WebOptions) {
         if (!modelsPath) throw fail("not_allowed", "Network settings cannot be saved here");
         const input = await body(request, saveNetworkSchema);
         return sendJson(response, { ok: true, network: saveNetwork(modelsPath, input) });
+      }
+      if (request.method === "POST" && area === "debug" && (id === "retention" || id === "clear") && action === undefined) {
+        if (visitors) throw fail("not_allowed", "Disabled on a public server");
+        if (!debugStore) throw fail("unavailable", "Debug log is not enabled");
+        if (id === "retention") return sendJson(response, { ok: true, retention: debugStore.setRetention(await body(request, debugRetentionSchema)) });
+        const input = await body(request, debugClearSchema);
+        debugStore.clear(input.game);
+        return sendJson(response, { ok: true });
       }
       if (request.method === "POST" && url.pathname === "/permissions/grant") {
         if (visitors || !canEditPermissions) throw fail("not_allowed", visitors ? "Disabled on a public server" : "Permissions cannot be changed here");

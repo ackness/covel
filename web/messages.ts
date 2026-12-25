@@ -89,6 +89,16 @@ export type NetworkView = {
   envWarning?: string;
 };
 
+export type DebugRetentionView = { days: number; maxRecords: number };
+export type DebugCallView = {
+  id: number; time: string; game: string; step: number; purpose: string; model: string;
+  ok: boolean; error?: string; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number;
+};
+export type DebugReportView = {
+  calls: DebugCallView[]; games: string[]; retention: DebugRetentionView; file: boolean;
+  totals: { calls: number; failed: number; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number };
+};
+
 export type Start = {
   texts: Record<string, string>;
   /** The languages this page is translated into; stories can be told in any other as well. */
@@ -104,6 +114,7 @@ export type Start = {
   network: NetworkView;
   canEditModels: boolean;
   sharedModels: boolean;
+  canDebug?: boolean;
   publicMode?: boolean;
   plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode; slot?: "main" | "combat" })[];
   permissions: ExternalPluginPermission[];
