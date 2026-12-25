@@ -144,7 +144,7 @@
   "add_to_cast": "Add to cast",
   "portrait_invalid": "Choose a PNG, JPEG or WebP image (up to 5 MB).",
   "network": "Network",
-  "network_hint": "Route model requests and pack installs through an HTTP or HTTPS proxy.",
+  "network_hint": "Configure an HTTP or HTTPS proxy for outbound model requests.",
   "proxy_url": "Proxy URL",
   "proxy_url_hint": "http://127.0.0.1:7890",
   "proxy_no_proxy": "Bypass list",

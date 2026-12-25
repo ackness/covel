@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { fail } from "#kernel";
@@ -16,7 +16,7 @@ import {
   type ProviderType,
   type SavedKey,
 } from "../plugins/models/index.ts";
-import { resolveProxyFetch, writeAtomicFile } from "./proxy.ts";
+import { commitFilePair, createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 
 const savedKeysSchema = z.record(z.string(), z.strictObject({ url: z.url(), key: z.string().min(1), type: z.enum(providerTypes).optional() }));
 const safeKey = (schema: z.ZodString) => schema.refine((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype");
@@ -80,7 +80,11 @@ export function readSavedKeys(modelsPath: string): Record<string, SavedKey> {
 
 export function readModelsConfig(modelsPath?: string): ModelsConfig | undefined {
   if (!modelsPath || !existsSync(modelsPath)) return undefined;
-  return modelsSchema.parse(JSON.parse(readFileSync(modelsPath, "utf8")));
+  try {
+    return modelsSchema.parse(JSON.parse(readFileSync(modelsPath, "utf8")));
+  } catch {
+    throw fail("internal", "Models config file is invalid");
+  }
 }
 
 export function resolveProviderKey(
@@ -127,8 +131,10 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
   const oldKeys = readSavedKeys(modelsPath);
 
   if (input.providers.length === 0 && Object.values(input.text).every((v) => !v)) {
-    rmSync(modelsPath, { force: true });
-    rmSync(keysPathOf(modelsPath), { force: true });
+    commitFilePair([
+      { path: modelsPath, content: undefined },
+      { path: keysPathOf(modelsPath), content: undefined },
+    ]);
     return { providers: [], text: {} };
   }
 
@@ -194,8 +200,10 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
   }
 
   const config = modelsSchema.parse({ providers, text, ...(params ? { params } : {}), ...(prices ? { prices } : {}) });
-  writeAtomicFile(modelsPath, `${JSON.stringify(config, null, 2)}\n`);
-  writeAtomicFile(keysPathOf(modelsPath), `${JSON.stringify(nextKeys, null, 2)}\n`, 0o600);
+  commitFilePair([
+    { path: modelsPath, content: `${JSON.stringify(config, null, 2)}\n` },
+    { path: keysPathOf(modelsPath), content: `${JSON.stringify(nextKeys, null, 2)}\n`, mode: 0o600 },
+  ]);
   return describeModels(modelsPath);
 }
 
@@ -221,13 +229,23 @@ export async function testModelConnection(
   const sameTarget = Boolean(existingSameType && effectiveProviderUrl(existingSameType) === url);
   const resolved = sameTarget && existingSameType ? resolveProviderKey(input.provider, existingSameType, saved) : { apiKey: undefined, source: "none" as const };
   const apiKey = resolved.source === "env" ? resolved.apiKey : input.apiKey?.trim() || resolved.apiKey;
+  const scrub = createProxyScrubber(modelsPath);
+  let proxyFetch: typeof fetch | undefined;
+  if (!options.fetch) {
+    try {
+      proxyFetch = resolveProxyFetch(modelsPath);
+    } catch (error) {
+      return { ok: false, error: scrub(error instanceof Error ? error.message : String(error)) };
+    }
+  }
   return testConnection({
     provider: input.provider,
     model: input.model,
     type,
     url,
     apiKey,
-    fetch: options.fetch ?? resolveProxyFetch(modelsPath),
+    fetch: options.fetch ?? proxyFetch,
+    scrub,
     timeout: options.timeout,
   });
 }

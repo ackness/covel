@@ -7,7 +7,7 @@ import { canonicalLanguage, createKernel, fail, kernel as contract, main, pick, 
 import { readModelsConfig, readSavedKeys } from "./models.ts";
 import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
-import { resolveProxyFetch } from "./proxy.ts";
+import { createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 import { assetsPlugin, createAssetStore } from "../plugins/assets/index.ts";
 import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
@@ -75,6 +75,7 @@ export async function createProgram(options: { games: string; models?: string; d
           config: readModelsConfig(options.models),
           keys: options.models ? readSavedKeys(options.models) : {},
           fetch: resolveProxyFetch(options.models),
+          scrub: createProxyScrubber(options.models),
         }),
         { fallback: modelDemo() },
       ),

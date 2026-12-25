@@ -144,7 +144,7 @@
   "add_to_cast": "加入登场人物",
   "portrait_invalid": "请选择 PNG、JPEG 或 WebP 格式的图片（不超过 5 MB）。",
   "network": "网络",
-  "network_hint": "让模型调用与扩展包安装通过 HTTP 或 HTTPS 代理访问网络。",
+  "network_hint": "为对外模型请求配置 HTTP 或 HTTPS 代理。",
   "proxy_url": "代理地址",
   "proxy_url_hint": "http://127.0.0.1:7890",
   "proxy_no_proxy": "直连列表（不走代理）",

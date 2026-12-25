@@ -35,6 +35,7 @@ export function createNetworkSection(): HTMLElement {
   const clearAuthWrap = el("label", { className: "option param-wide" }, el("small", { textContent: t("proxy_clear_auth") }), clearAuthCheck);
   const authNote = el("small", { className: "models-status" });
   const envNote = el("small", { className: "models-status" });
+  const warnNote = el("small", { className: "models-status problem" });
   const statusMsg = el("small", { className: "models-status", ariaLive: "polite" });
 
   const saveBtn = el("button", { type: "button", className: "primary", textContent: t("save_proxy") });
@@ -53,7 +54,9 @@ export function createNetworkSection(): HTMLElement {
     clearAuthWrap.hidden = !net.hasAuth;
     envNote.textContent = net.effectiveSource === "env" && net.envProxy ? `${t("proxy_env_active")}: ${net.envProxy}` : "";
     envNote.hidden = !envNote.textContent;
-    clearBtn.hidden = !net.proxyUrl && net.noProxy.length === 0 && net.useEnv && !net.hasAuth;
+    warnNote.textContent = net.envWarning ?? "";
+    warnNote.hidden = !net.envWarning;
+    clearBtn.hidden = !net.proxyUrl && net.noProxy.length === 0 && net.useEnv && !net.hasAuth && !net.envWarning;
   };
 
   async function submit(payload: {
@@ -112,6 +115,7 @@ export function createNetworkSection(): HTMLElement {
   section.append(
     el("small", { className: "models-status", textContent: t("network_hint") }),
     envNote,
+    warnNote,
     el(
       "div",
       { className: "provider-card" },

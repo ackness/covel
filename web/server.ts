@@ -178,7 +178,7 @@ export function createWeb(options: { kernel: Kernel; assets?: AssetStore; hasMod
       hasModel,
       models: modelConfig.text,
       modelConfig,
-      network: describeNetwork(modelsPath),
+      network: modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}),
       canEditModels: Boolean(modelsPath),
       sharedModels: Boolean(password),
     };
@@ -201,7 +201,7 @@ export function createWeb(options: { kernel: Kernel; assets?: AssetStore; hasMod
     if (rest.length > 0) throw fail("not_found", "No such address");
     if (request.method === "GET") {
       if (area === "start" && id === undefined) return sendJson(response, await start(language));
-      if (area === "network" && id === undefined) return sendJson(response, describeNetwork(modelsPath));
+      if (area === "network" && id === undefined) return sendJson(response, modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}));
       if (area === "games" && id && action === "save") {
         const name = decode(id);
         const file = await save(kernel, name);

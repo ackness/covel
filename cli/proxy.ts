@@ -9,9 +9,11 @@ import { basename, dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import tls from "node:tls";
 import { z } from "zod";
-import { fail } from "#kernel";
+import { CovelError, fail } from "#kernel";
 
 const CTRL = /[\x00-\x1f\x7f]/;
+const MAX_NO_PROXY = 64;
+const MAX_BODY_BYTES = 32 * 1024 * 1024;
 const HOP_BY_HOP = new Set([
   "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
   "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade",
@@ -28,7 +30,12 @@ export type ParsedProxy = {
   username?: string;
   password?: string;
 };
-export type EffectiveProxy = { httpProxy?: ParsedProxy; httpsProxy?: ParsedProxy; noProxy: string[] };
+export type EffectiveProxy = {
+  httpProxy?: ParsedProxy;
+  httpsProxy?: ParsedProxy;
+  noProxy: string[];
+  directOnly?: boolean;
+};
 export type NetworkView = {
   proxyUrl: string;
   noProxy: string[];
@@ -36,11 +43,12 @@ export type NetworkView = {
   hasAuth: boolean;
   effectiveSource: "config" | "env" | "none";
   envProxy?: string;
+  envWarning?: string;
 };
 
 const networkConfigSchema = z.strictObject({
   proxyUrl: z.string().max(512).optional(),
-  noProxy: z.array(z.string().max(255)).max(64).default([]),
+  noProxy: z.array(z.string().max(255)).max(MAX_NO_PROXY).default([]),
   useEnv: z.boolean().default(true),
 });
 const networkAuthSchema = z.strictObject({
@@ -50,7 +58,7 @@ const networkAuthSchema = z.strictObject({
 });
 export const saveNetworkSchema = z.strictObject({
   proxyUrl: z.string().max(512).default(""),
-  noProxy: z.array(z.string().max(255)).max(64).default([]),
+  noProxy: z.array(z.string().max(255)).max(MAX_NO_PROXY).default([]),
   useEnv: z.boolean().default(true),
   username: z.string().max(256).optional(),
   password: z.string().max(512).optional(),
@@ -59,8 +67,69 @@ export const saveNetworkSchema = z.strictObject({
 
 type NetworkConfig = z.infer<typeof networkConfigSchema>;
 type NetworkAuth = z.infer<typeof networkAuthSchema>;
+type NoProxyRule =
+  | { kind: "wildcard" }
+  | { kind: "ip"; ip: string; port?: string }
+  | { kind: "cidr4"; net: number; mask: number; port?: string }
+  | { kind: "domain"; host: string; port?: string };
 
 const unbracket = (host: string) => (host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host);
+const ipv4ToInt = (ip: string) => ip.split(".").reduce((acc, part) => ((acc << 8) | Number(part)) >>> 0, 0);
+
+function canonicalIp(raw: string): string | undefined {
+  const family = isIP(raw);
+  if (family === 4) return new URL(`http://${raw}`).hostname;
+  if (family === 6) return unbracket(new URL(`http://[${raw}]`).hostname).toLowerCase();
+  return undefined;
+}
+
+function parsePort(raw: string): string | undefined {
+  if (!/^\d{1,5}$/.test(raw)) return undefined;
+  const num = Number(raw);
+  return num >= 1 && num <= 65535 ? String(num) : undefined;
+}
+
+function parseNoProxyRule(raw: string): NoProxyRule | undefined {
+  const entry = raw.trim().toLowerCase();
+  if (!entry || entry.length > 255 || CTRL.test(entry) || /[\s@?#]/.test(entry)) return undefined;
+  if (entry === "*") return { kind: "wildcard" };
+  if (entry.includes("/")) {
+    const parts = entry.split("/");
+    if (parts.length !== 2) return undefined;
+    const ip = canonicalIp(parts[0]!);
+    if (!ip || isIP(ip) !== 4 || !/^\d{1,2}$/.test(parts[1]!)) return undefined;
+    const bits = Number(parts[1]!);
+    if (bits < 0 || bits > 32) return undefined;
+    const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
+    return { kind: "cidr4", net: (ipv4ToInt(ip) & mask) >>> 0, mask };
+  }
+  if (entry.startsWith("[")) {
+    const m = /^\[([^\]]+)\](?::(.+))?$/.exec(entry);
+    if (!m) return undefined;
+    const ip = canonicalIp(m[1]!);
+    if (!ip || isIP(ip) !== 6) return undefined;
+    const port = m[2] !== undefined ? parsePort(m[2]) : undefined;
+    if (m[2] !== undefined && !port) return undefined;
+    return { kind: "ip", ip, ...(port ? { port } : {}) };
+  }
+  if (entry.indexOf(":") !== entry.lastIndexOf(":")) {
+    const ip = canonicalIp(entry);
+    return ip && isIP(ip) === 6 ? { kind: "ip", ip } : undefined;
+  }
+  let hostPart = entry;
+  let port: string | undefined;
+  const colon = entry.indexOf(":");
+  if (colon >= 0) {
+    hostPart = entry.slice(0, colon);
+    port = parsePort(entry.slice(colon + 1));
+    if (!port) return undefined;
+  }
+  const bare = hostPart.replace(/^\.+/, "").replace(/\.$/, "");
+  if (!bare || bare.includes("..") || bare.includes("[") || bare.includes("]")) return undefined;
+  const ip = canonicalIp(bare);
+  if (ip) return { kind: "ip", ip, ...(port ? { port } : {}) };
+  return { kind: "domain", host: bare, ...(port ? { port } : {}) };
+}
 
 /** Redacts URL userinfo, password params, Proxy-Authorization headers, and literal secrets. */
 export function scrubProxySecrets(text: string, secrets: readonly string[] = []): string {
@@ -90,55 +159,63 @@ export function parseProxyUrl(raw: string): ParsedProxy {
   const hasCreds = parsed.username !== "" || parsed.password !== "";
   const username = hasCreds ? safeDecode(parsed.username) : undefined;
   const password = hasCreds ? safeDecode(parsed.password) : undefined;
-  if (username !== undefined && (CTRL.test(username) || username.includes(":"))) throw fail("invalid_input", "Proxy username is invalid");
-  if (password !== undefined && CTRL.test(password)) throw fail("invalid_input", "Proxy password is invalid");
+  if (username !== undefined && (CTRL.test(username) || username.includes(":") || username.length > 256))
+    throw fail("invalid_input", "Proxy username is invalid");
+  if (password !== undefined && (CTRL.test(password) || password.length > 512))
+    throw fail("invalid_input", "Proxy password is invalid");
   return {
     origin: parsed.origin, protocol: parsed.protocol, hostname: unbracket(parsed.hostname), port,
     ...(username !== undefined ? { username } : {}), ...(password !== undefined ? { password } : {}),
   };
 }
 
-/** Validates and normalizes NO_PROXY host entries. */
+/** Validates and normalizes NO_PROXY host entries strictly. */
 export function parseNoProxy(entries: readonly string[]): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const raw of entries) {
     const entry = raw.trim();
     if (!entry) continue;
-    if (entry.length > 255 || CTRL.test(entry) || /[\s/@?#]/.test(entry)) throw fail("invalid_input", "Invalid bypass list entry");
+    if (!parseNoProxyRule(entry)) throw fail("invalid_input", "Invalid bypass list entry");
     const key = entry.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(entry);
-    if (out.length > 64) throw fail("invalid_input", "Too many bypass list entries");
+    if (out.length > MAX_NO_PROXY) throw fail("invalid_input", "Too many bypass list entries");
   }
   return out;
 }
 
-/** Matches a target URL against NO_PROXY entries without domain-suffix spoofing. */
+function mergeNoProxy(primary: readonly string[], secondary: readonly string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const list of [primary, secondary]) {
+    for (const entry of list) {
+      const key = entry.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(entry);
+      if (out.length >= MAX_NO_PROXY) return out;
+    }
+  }
+  return out;
+}
+
+/** Matches a target URL against NO_PROXY entries with canonical IPs, strict ports, and IPv4 CIDR. */
 export function shouldBypassProxy(target: URL, noProxy: readonly string[]): boolean {
   if (noProxy.length === 0) return false;
   const host = unbracket(target.hostname.toLowerCase()).replace(/\.$/, "");
+  const hostIp = canonicalIp(host);
+  const hostV4 = hostIp && isIP(hostIp) === 4 ? ipv4ToInt(hostIp) : undefined;
   const port = target.port || (target.protocol === "https:" ? "443" : "80");
   for (const item of noProxy) {
-    const rule = item.trim().toLowerCase();
+    const rule = parseNoProxyRule(item);
     if (!rule) continue;
-    if (rule === "*") return true;
-    let ruleHost = rule;
-    let rulePort = "";
-    if (rule.startsWith("[")) {
-      const end = rule.indexOf("]");
-      if (end < 0) continue;
-      ruleHost = rule.slice(1, end);
-      if (rule[end + 1] === ":") rulePort = rule.slice(end + 2);
-    } else {
-      const idx = rule.indexOf(":");
-      if (idx > 0 && idx === rule.lastIndexOf(":")) { ruleHost = rule.slice(0, idx); rulePort = rule.slice(idx + 1); }
-    }
-    if (rulePort && rulePort !== port) continue;
-    const bare = ruleHost.replace(/^\.+/, "").replace(/\.$/, "");
-    if (!bare) continue;
-    if (isIP(bare) !== 0 ? host === bare : host === bare || host.endsWith(`.${bare}`)) return true;
+    if (rule.kind === "wildcard") return true;
+    if (rule.port && rule.port !== port) continue;
+    if (rule.kind === "ip" && hostIp === rule.ip) return true;
+    if (rule.kind === "cidr4" && hostV4 !== undefined && ((hostV4 & rule.mask) >>> 0) === rule.net) return true;
+    if (rule.kind === "domain" && (host === rule.host || host.endsWith(`.${rule.host}`))) return true;
   }
   return false;
 }
@@ -150,12 +227,16 @@ const siblingFile = (modelsPath: string, suffix: string) => {
 export const networkPathOf = (modelsPath: string) => siblingFile(modelsPath, "network.json");
 export const networkKeysPathOf = (modelsPath: string) => siblingFile(modelsPath, "network.keys.json");
 
-function statNoFollow(path: string) {
-  try { return lstatSync(path); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw e; }
+function statNoFollow(path: string, label: string) {
+  try { return lstatSync(path); } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return undefined;
+    throw fail("internal", `${label} cannot be accessed`);
+  }
 }
 
 function readRegularJson<T>(path: string, schema: z.ZodType<T>, label: string): T | undefined {
-  const stat = statNoFollow(path);
+  const stat = statNoFollow(path, label);
   if (!stat) return undefined;
   if (!stat.isFile()) throw fail("internal", `${label} must be a regular file`);
   try { return schema.parse(JSON.parse(readFileSync(path, "utf8"))); } catch { throw fail("internal", `${label} is invalid`); }
@@ -172,33 +253,72 @@ function restrictOwnerOnly(path: string, mode: number): void {
   } else chmodSync(path, mode);
 }
 
-/** Atomically writes a regular file (refusing symlinks), locking down owner-only permissions before secret writes. */
-export function writeAtomicFile(path: string, content: string, mode?: number): void {
-  const folder = dirname(path);
-  const folderStat = statNoFollow(folder);
-  if (folderStat && !folderStat.isDirectory()) throw fail("internal", "Settings folder must be a directory");
-  if (!folderStat) mkdirSync(folder, { recursive: true });
-  const existing = statNoFollow(path);
-  if (existing && !existing.isFile()) throw fail("internal", "Settings file must be a regular file");
-  const tmp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-  try {
-    if (mode !== undefined) {
-      writeFileSync(tmp, "", { encoding: "utf8", mode, flag: "wx" });
-      restrictOwnerOnly(tmp, mode);
-      writeFileSync(tmp, content, "utf8");
-    } else writeFileSync(tmp, content, { encoding: "utf8", flag: "wx" });
-    renameSync(tmp, path);
-  } catch (error) {
-    rmSync(tmp, { force: true });
-    throw error;
-  }
-}
+export type FileCommitOp = { path: string; content?: string; mode?: number };
 
-function removeRegular(path: string): void {
-  const stat = statNoFollow(path);
-  if (!stat) return;
-  if (!stat.isFile()) throw fail("internal", "Settings file must be a regular file");
-  rmSync(path, { force: true });
+/** Stages all file writes first, commits them, and rolls back on partial failure with path-free errors. */
+export function commitFilePair(ops: readonly FileCommitOp[]): void {
+  const backups: { path: string; existed: boolean; content?: Buffer; mode?: number }[] = [];
+  const staged: { path: string; tmp?: string; mode?: number }[] = [];
+
+  try {
+    for (const op of ops) {
+      const folder = dirname(op.path);
+      const folderStat = statNoFollow(folder, "Settings folder");
+      if (folderStat && !folderStat.isDirectory()) throw fail("internal", "Settings folder must be a directory");
+      if (!folderStat) mkdirSync(folder, { recursive: true });
+      const existing = statNoFollow(op.path, "Settings file");
+      if (existing && !existing.isFile()) throw fail("internal", "Settings file must be a regular file");
+      backups.push({
+        path: op.path,
+        existed: Boolean(existing),
+        ...(existing ? { content: readFileSync(op.path), mode: existing.mode & 0o777 } : {}),
+      });
+    }
+    for (const op of ops) {
+      if (op.content === undefined) {
+        staged.push({ path: op.path });
+        continue;
+      }
+      const tmp = `${op.path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+      staged.push({ path: op.path, tmp, mode: op.mode });
+      if (op.mode !== undefined) {
+        writeFileSync(tmp, "", { encoding: "utf8", mode: op.mode, flag: "wx" });
+        restrictOwnerOnly(tmp, op.mode);
+        writeFileSync(tmp, op.content, "utf8");
+      } else {
+        writeFileSync(tmp, op.content, { encoding: "utf8", flag: "wx" });
+      }
+    }
+  } catch (error) {
+    for (const s of staged) if (s.tmp) try { rmSync(s.tmp, { force: true }); } catch {}
+    if (error instanceof CovelError) throw error;
+    throw fail("internal", "Could not save settings");
+  }
+
+  let applied = 0;
+  try {
+    for (let i = 0; i < staged.length; i++) {
+      const s = staged[i]!;
+      if (s.tmp) { renameSync(s.tmp, s.path); s.tmp = undefined; }
+      else if (backups[i]!.existed) rmSync(s.path, { force: true });
+      applied = i + 1;
+    }
+  } catch {
+    for (const s of staged) if (s.tmp) try { rmSync(s.tmp, { force: true }); } catch {}
+    for (let i = applied - 1; i >= 0; i--) {
+      const b = backups[i]!;
+      try {
+        if (!b.existed) rmSync(b.path, { force: true });
+        else if (b.content !== undefined) {
+          const restoreTmp = `${b.path}.${process.pid}.${randomBytes(4).toString("hex")}.bak`;
+          writeFileSync(restoreTmp, b.content, { flag: "wx", ...(b.mode !== undefined ? { mode: b.mode } : {}) });
+          if (b.mode === 0o600) restrictOwnerOnly(restoreTmp, 0o600);
+          renameSync(restoreTmp, b.path);
+        }
+      } catch {}
+    }
+    throw fail("internal", "Could not save settings");
+  }
 }
 
 export function readNetworkConfig(modelsPath?: string): NetworkConfig | undefined {
@@ -218,24 +338,45 @@ export function readNetworkConfig(modelsPath?: string): NetworkConfig | undefine
 const readNetworkAuth = (modelsPath?: string) =>
   modelsPath ? readRegularJson(networkKeysPathOf(modelsPath), networkAuthSchema, "Network credentials file") : undefined;
 
-const tryParseEnv = (raw?: string) => {
-  const value = raw?.trim();
-  if (!value) return undefined;
-  try { return parseProxyUrl(value); } catch { return undefined; }
+type EnvProxyReport = {
+  effective?: EffectiveProxy;
+  invalidProxy?: string;
+  ignoredNoProxy: number;
 };
 
-/** Reads HTTP(S)_PROXY and NO_PROXY from environment variables. */
-export function readEnvProxy(env: NodeJS.ProcessEnv = process.env): EffectiveProxy | undefined {
-  const all = tryParseEnv(env.all_proxy || env.ALL_PROXY);
-  const httpProxy = tryParseEnv(env.http_proxy || env.HTTP_PROXY) ?? all;
-  const httpsProxy = tryParseEnv(env.https_proxy || env.HTTPS_PROXY) ?? all;
-  if (!httpProxy && !httpsProxy) return undefined;
-  let noProxy: string[] = [];
-  try { noProxy = parseNoProxy((env.no_proxy || env.NO_PROXY || "").split(",")); } catch {}
-  return { ...(httpProxy ? { httpProxy } : {}), ...(httpsProxy ? { httpsProxy } : {}), noProxy };
+function inspectEnvProxy(env: NodeJS.ProcessEnv = process.env): EnvProxyReport {
+  const warnings: string[] = [];
+  const parseOne = (name: string, raw?: string): ParsedProxy | undefined => {
+    const val = raw?.trim();
+    if (!val) return undefined;
+    try { return parseProxyUrl(val); } catch { warnings.push(name); return undefined; }
+  };
+  const all = parseOne("ALL_PROXY", env.all_proxy || env.ALL_PROXY);
+  const httpProxy = parseOne("HTTP_PROXY", env.http_proxy || env.HTTP_PROXY) ?? all;
+  const httpsProxy = parseOne("HTTPS_PROXY", env.https_proxy || env.HTTPS_PROXY) ?? all;
+  const noProxy: string[] = [];
+  const seen = new Set<string>();
+  let ignoredNoProxy = 0;
+  for (const raw of (env.no_proxy || env.NO_PROXY || "").split(",")) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    if (!parseNoProxyRule(entry)) { ignoredNoProxy++; continue; }
+    const key = entry.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (noProxy.length < MAX_NO_PROXY) noProxy.push(entry);
+  }
+  const invalidProxy = warnings.length > 0 ? `Invalid environment proxy URL (${warnings.join(", ")})` : undefined;
+  const effective = httpProxy || httpsProxy ? { ...(httpProxy ? { httpProxy } : {}), ...(httpsProxy ? { httpsProxy } : {}), noProxy } : undefined;
+  return { effective, invalidProxy, ignoredNoProxy };
 }
 
-/** Resolves active proxy settings from saved files (falling back to env when useEnv is enabled). */
+/** Reads HTTP(S)_PROXY and NO_PROXY from environment variables, parsing entries individually. */
+export function readEnvProxy(env: NodeJS.ProcessEnv = process.env): EffectiveProxy | undefined {
+  return inspectEnvProxy(env).effective;
+}
+
+/** Resolves active proxy settings from saved files (failing closed on invalid env proxy when useEnv is enabled). */
 export function readEffectiveProxy(modelsPath?: string, env: NodeJS.ProcessEnv = process.env): EffectiveProxy | undefined {
   const config = readNetworkConfig(modelsPath);
   if (config?.proxyUrl) {
@@ -245,38 +386,54 @@ export function readEffectiveProxy(modelsPath?: string, env: NodeJS.ProcessEnv =
     const proxy: ParsedProxy = { ...parsed, ...(auth ? { username: auth.username, password: auth.password } : {}) };
     return { httpProxy: proxy, httpsProxy: proxy, noProxy: config.noProxy };
   }
-  if (config?.useEnv === false) return undefined;
-  const fromEnv = readEnvProxy(env);
-  if (!fromEnv) return undefined;
-  return { ...fromEnv, noProxy: parseNoProxy([...fromEnv.noProxy, ...(config?.noProxy ?? [])]) };
+  if (config?.useEnv === false) return { noProxy: config.noProxy, directOnly: true };
+  const report = inspectEnvProxy(env);
+  if (report.invalidProxy) throw fail("invalid_input", report.invalidProxy);
+  if (!report.effective) return undefined;
+  return { ...report.effective, noProxy: mergeNoProxy(config?.noProxy ?? [], report.effective.noProxy) };
 }
 
 /** Credential-free view of network settings safe to send to web clients. */
 export function describeNetwork(modelsPath?: string, env: NodeJS.ProcessEnv = process.env): NetworkView {
   const config = readNetworkConfig(modelsPath);
-  const auth = readNetworkAuth(modelsPath);
+  let auth: NetworkAuth | undefined;
+  let authInvalid = false;
+  try { auth = readNetworkAuth(modelsPath); } catch { authInvalid = true; }
   const proxyUrl = config?.proxyUrl ?? "";
   const useEnv = config?.useEnv ?? true;
   const noProxy = config?.noProxy ?? [];
   const hasAuth = Boolean(proxyUrl && auth && auth.url === proxyUrl && (auth.username || auth.password));
-  const fromEnv = readEnvProxy(env);
-  const envProxy = fromEnv?.httpsProxy?.origin ?? fromEnv?.httpProxy?.origin;
+  const envReport = inspectEnvProxy(env);
+  const envProxy = envReport.effective?.httpsProxy?.origin ?? envReport.effective?.httpProxy?.origin;
   const effectiveSource = proxyUrl ? "config" : useEnv && envProxy ? "env" : "none";
-  return { proxyUrl, noProxy, useEnv, hasAuth, effectiveSource, ...(envProxy ? { envProxy } : {}) };
+  const warnings: string[] = [];
+  if (authInvalid) warnings.push("Saved proxy credentials are invalid; clear or re-enter them");
+  if (!proxyUrl && useEnv && envReport.invalidProxy) warnings.push(envReport.invalidProxy);
+  if (useEnv && envReport.ignoredNoProxy > 0) warnings.push(`Ignored ${envReport.ignoredNoProxy} unsupported NO_PROXY entries`);
+  return {
+    proxyUrl, noProxy, useEnv, hasAuth, effectiveSource,
+    ...(envProxy ? { envProxy } : {}),
+    ...(warnings.length > 0 ? { envWarning: warnings.join("; ") } : {}),
+  };
 }
 
-/** Saves non-secret proxy config in network.json and credentials (0o600) in network.keys.json. */
+/** Validates both files against read-back schemas, then commits network.json and 0o600 network.keys.json atomically. */
 export function saveNetwork(modelsPath: string, raw: z.input<typeof saveNetworkSchema>, env: NodeJS.ProcessEnv = process.env): NetworkView {
   const input = saveNetworkSchema.parse(raw);
   const noProxy = parseNoProxy(input.noProxy);
-  const oldAuth = readNetworkAuth(modelsPath);
   const trimmedUrl = input.proxyUrl.trim();
+  const netPath = networkPathOf(modelsPath);
+  const keysPath = networkKeysPathOf(modelsPath);
+
   if (!trimmedUrl) {
-    removeRegular(networkKeysPathOf(modelsPath));
-    if (input.useEnv && noProxy.length === 0) removeRegular(networkPathOf(modelsPath));
-    else writeAtomicFile(networkPathOf(modelsPath), `${JSON.stringify({ noProxy, useEnv: input.useEnv }, null, 2)}\n`);
+    const config = input.useEnv && noProxy.length === 0 ? undefined : networkConfigSchema.parse({ noProxy, useEnv: input.useEnv });
+    commitFilePair([
+      { path: netPath, content: config ? `${JSON.stringify(config, null, 2)}\n` : undefined },
+      { path: keysPath, content: undefined },
+    ]);
     return describeNetwork(modelsPath, env);
   }
+
   const parsed = parseProxyUrl(trimmedUrl);
   const fieldUser = input.username?.trim();
   const fieldPass = input.password;
@@ -289,13 +446,25 @@ export function saveNetwork(modelsPath: string, raw: z.input<typeof saveNetworkS
       if (parsed.username || parsed.password) nextAuth = { url: parsed.origin, username: parsed.username ?? "", password: parsed.password ?? "" };
     } else if (fieldUser || fieldPass) {
       nextAuth = { url: parsed.origin, username: fieldUser ?? "", password: fieldPass ?? "" };
-    } else if (oldAuth && oldAuth.url === parsed.origin && (oldAuth.username || oldAuth.password)) {
-      nextAuth = oldAuth;
+    } else {
+      const oldAuth = readNetworkAuth(modelsPath);
+      if (oldAuth && oldAuth.url === parsed.origin && (oldAuth.username || oldAuth.password)) nextAuth = oldAuth;
     }
   }
-  writeAtomicFile(networkPathOf(modelsPath), `${JSON.stringify({ proxyUrl: parsed.origin, noProxy, useEnv: input.useEnv }, null, 2)}\n`);
-  if (nextAuth) writeAtomicFile(networkKeysPathOf(modelsPath), `${JSON.stringify(nextAuth, null, 2)}\n`, 0o600);
-  else removeRegular(networkKeysPathOf(modelsPath));
+
+  let validatedConfig: NetworkConfig;
+  let validatedAuth: NetworkAuth | undefined;
+  try {
+    validatedConfig = networkConfigSchema.parse({ proxyUrl: parsed.origin, noProxy, useEnv: input.useEnv });
+    validatedAuth = nextAuth ? networkAuthSchema.parse(nextAuth) : undefined;
+  } catch {
+    throw fail("invalid_input", "Invalid network proxy settings");
+  }
+
+  commitFilePair([
+    { path: netPath, content: `${JSON.stringify(validatedConfig, null, 2)}\n` },
+    { path: keysPath, content: validatedAuth ? `${JSON.stringify(validatedAuth, null, 2)}\n` : undefined, mode: 0o600 },
+  ]);
   return describeNetwork(modelsPath, env);
 }
 
@@ -309,6 +478,29 @@ function collectSecrets(p: ParsedProxy): string[] {
     ...(p.username ? [p.username, encodeURIComponent(p.username)] : []),
     ...(p.password ? [p.password, encodeURIComponent(p.password)] : []),
   ];
+}
+
+/** Returns a scrubber covering all configured and environment proxy credentials. */
+export function createProxyScrubber(modelsPath?: string, env: NodeJS.ProcessEnv = process.env): (text: string) => string {
+  const secrets: string[] = [];
+  try {
+    const eff = readEffectiveProxy(modelsPath, env);
+    if (eff?.httpProxy) secrets.push(...collectSecrets(eff.httpProxy));
+    if (eff?.httpsProxy) secrets.push(...collectSecrets(eff.httpsProxy));
+  } catch {}
+  try {
+    const auth = readNetworkAuth(modelsPath);
+    if (auth?.username) secrets.push(auth.username, encodeURIComponent(auth.username));
+    if (auth?.password) secrets.push(auth.password, encodeURIComponent(auth.password));
+    if (auth && (auth.username || auth.password)) {
+      const tok = Buffer.from(`${auth.username}:${auth.password}`).toString("base64");
+      secrets.push(`Basic ${tok}`, tok);
+    }
+  } catch {}
+  const envReport = inspectEnvProxy(env);
+  if (envReport.effective?.httpProxy) secrets.push(...collectSecrets(envReport.effective.httpProxy));
+  if (envReport.effective?.httpsProxy) secrets.push(...collectSecrets(envReport.effective.httpsProxy));
+  return (text: string) => scrubProxySecrets(text, secrets);
 }
 
 function cleanHeaders(headers: Headers): Record<string, string> {
@@ -330,18 +522,62 @@ function toResponse(res: http.IncomingMessage): Response {
   return new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, { status, statusText: res.statusMessage ?? "", headers });
 }
 
-async function readBody(input: RequestInfo | URL, init?: RequestInit): Promise<Buffer | undefined> {
+async function readBody(input: RequestInfo | URL, init: RequestInit | undefined, signal?: AbortSignal): Promise<Buffer | undefined> {
   const raw = init?.body !== undefined ? init.body : input instanceof Request ? input.body : undefined;
   if (raw === null || raw === undefined) return undefined;
+  signal?.throwIfAborted();
   if (typeof raw === "string") return Buffer.from(raw);
   if (raw instanceof URLSearchParams) return Buffer.from(raw.toString());
   if (raw instanceof ArrayBuffer) return Buffer.from(raw);
   if (ArrayBuffer.isView(raw)) return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
   if (raw instanceof Blob) return Buffer.from(await raw.arrayBuffer());
   const chunks: Uint8Array[] = [];
-  for await (const chunk of raw as AsyncIterable<Uint8Array>) chunks.push(chunk);
-  return Buffer.concat(chunks);
+  let total = 0;
+  if (typeof (raw as ReadableStream<Uint8Array>).getReader === "function") {
+    const reader = (raw as ReadableStream<Uint8Array>).getReader();
+    let onAbort: (() => void) | undefined;
+    const aborted = signal
+      ? new Promise<never>((_, reject) => {
+          onAbort = () => { void reader.cancel(signal.reason); reject(signal.reason ?? new Error("Aborted")); };
+          if (signal.aborted) onAbort();
+          else signal.addEventListener("abort", onAbort, { once: true });
+        })
+      : undefined;
+    try {
+      while (true) {
+        const step = aborted ? await Promise.race([reader.read(), aborted]) : await reader.read();
+        if (step.done) break;
+        total += step.value.byteLength;
+        if (total > MAX_BODY_BYTES) { await reader.cancel(); throw new TypeError("Request body exceeds buffer limit"); }
+        chunks.push(step.value);
+      }
+      return Buffer.concat(chunks, total);
+    } finally {
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
+      reader.releaseLock();
+    }
+  }
+  const iter = (raw as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]();
+  while (true) {
+    signal?.throwIfAborted();
+    const step = await iter.next();
+    if (step.done) break;
+    total += step.value.byteLength;
+    if (total > MAX_BODY_BYTES) { await iter.return?.(); throw new TypeError("Request body exceeds buffer limit"); }
+    chunks.push(step.value);
+  }
+  return Buffer.concat(chunks, total);
 }
+
+const outerProxyTls = (proxy: ParsedProxy, tlsOptions?: tls.ConnectionOptions) =>
+  proxy.protocol === "https:"
+    ? {
+        ...(tlsOptions?.ca ? { ca: tlsOptions.ca } : {}),
+        servername: isIP(proxy.hostname) === 0 ? proxy.hostname : "",
+        checkServerIdentity: (_host: string, cert: tls.PeerCertificate) => tls.checkServerIdentity(proxy.hostname, cert),
+        rejectUnauthorized: true,
+      }
+    : {};
 
 function openTunnel(proxy: ParsedProxy, authority: string, targetHost: string, signal?: AbortSignal, tlsOptions?: tls.ConnectionOptions) {
   return new Promise<tls.TLSSocket>((resolve, reject) => {
@@ -349,12 +585,16 @@ function openTunnel(proxy: ParsedProxy, authority: string, targetHost: string, s
     const req = (proxy.protocol === "https:" ? https : http).request({
       host: proxy.hostname, port: proxy.port, method: "CONNECT", path: authority,
       headers: { host: authority, ...(auth ? { "proxy-authorization": auth } : {}) },
-      ...(proxy.protocol === "https:" && tlsOptions?.ca ? { ca: tlsOptions.ca } : {}),
+      agent: false,
+      ...outerProxyTls(proxy, tlsOptions),
       signal,
     });
     req.once("error", reject);
     req.once("connect", (res, socket, head) => {
-      if (res.statusCode !== 200) { socket.destroy(); return reject(new Error(`Proxy CONNECT rejected with status ${res.statusCode ?? 0}`)); }
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        return reject(new Error(res.statusCode === 407 ? "Proxy authentication failed (407)" : `Proxy CONNECT rejected with status ${res.statusCode ?? 0}`));
+      }
       if (head.length > 0) socket.unshift(head);
       const tlsSock = tls.connect({
         ...tlsOptions,
@@ -363,14 +603,57 @@ function openTunnel(proxy: ParsedProxy, authority: string, targetHost: string, s
         checkServerIdentity: (_host, cert) => tls.checkServerIdentity(targetHost, cert),
         rejectUnauthorized: true,
       });
-      const onAbort = () => { tlsSock.destroy(); reject(signal?.reason ?? new Error("Aborted")); };
+      let done = false;
+      const onAbort = () => finish(signal?.reason ?? new Error("Aborted"), true);
+      const onClose = () => finish(new Error("Proxy closed connection during TLS handshake"));
+      const finish = (err?: unknown, destroy = false) => {
+        if (done) return;
+        done = true;
+        signal?.removeEventListener("abort", onAbort);
+        tlsSock.off("close", onClose);
+        if (destroy) tlsSock.destroy();
+        if (err) reject(err);
+        else resolve(tlsSock);
+      };
       if (signal?.aborted) return onAbort();
       signal?.addEventListener("abort", onAbort, { once: true });
-      const clear = () => signal?.removeEventListener("abort", onAbort);
-      tlsSock.once("error", (err) => { clear(); reject(err); });
-      tlsSock.once("secureConnect", () => { clear(); resolve(tlsSock); });
+      tlsSock.once("close", onClose);
+      tlsSock.once("error", (err) => finish(err));
+      tlsSock.once("secureConnect", () => finish());
     });
     req.end();
+  });
+}
+
+function sendDirect(
+  target: URL, method: string, headers: Record<string, string>,
+  body: Buffer | undefined, signal?: AbortSignal, tlsOptions?: tls.ConnectionOptions,
+): Promise<Response> {
+  const sendHeaders: Record<string, string> = { ...headers, host: target.host };
+  if (body !== undefined && !("content-length" in sendHeaders)) sendHeaders["content-length"] = String(body.byteLength);
+  const host = unbracket(target.hostname);
+  const port = target.port ? Number(target.port) : target.protocol === "https:" ? 443 : 80;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const req = (target.protocol === "https:" ? https : http).request(
+      {
+        host, port, method, path: `${target.pathname}${target.search}`, headers: sendHeaders,
+        // agent: false ensures Node 26 never inherits NODE_USE_ENV_PROXY for direct or bypassed calls.
+        agent: false,
+        ...(target.protocol === "https:"
+          ? {
+              ...(tlsOptions?.ca ? { ca: tlsOptions.ca } : {}),
+              servername: isIP(host) === 0 ? host : "",
+              checkServerIdentity: (_h: string, cert: tls.PeerCertificate) => tls.checkServerIdentity(host, cert),
+              rejectUnauthorized: true,
+            }
+          : {}),
+        signal,
+      },
+      (res) => { settled = true; resolve(toResponse(res)); },
+    );
+    req.on("error", (err) => { if (!settled) { settled = true; reject(err); } });
+    req.end(body && body.byteLength > 0 ? body : undefined);
   });
 }
 
@@ -389,9 +672,16 @@ async function sendProxied(
         {
           host: proxy.hostname, port: proxy.port, method,
           path: `${target.origin}${target.pathname}${target.search}`,
-          headers: sendHeaders, ...(proxy.protocol === "https:" && tlsOptions?.ca ? { ca: tlsOptions.ca } : {}), signal,
+          headers: sendHeaders, agent: false, ...outerProxyTls(proxy, tlsOptions), signal,
         },
-        (res) => { settled = true; resolve(toResponse(res)); },
+        (res) => {
+          settled = true;
+          if (res.statusCode === 407) {
+            res.resume();
+            return reject(new Error("Proxy authentication failed (407)"));
+          }
+          resolve(toResponse(res));
+        },
       );
       req.on("error", (err) => { if (!settled) { settled = true; reject(err); } });
       req.end(body && body.byteLength > 0 ? body : undefined);
@@ -420,10 +710,9 @@ async function sendProxied(
 
 export type ProxyFetchOptions = { baseFetch?: typeof fetch; maxRedirects?: number; tlsOptions?: tls.ConnectionOptions };
 
-/** Creates a fetch implementation that routes HTTP/HTTPS calls through the configured proxy. */
+/** Creates a fetch implementation routing every hop cleanly through proxy or direct transport. */
 export function createProxyFetch(config: EffectiveProxy | undefined, options: ProxyFetchOptions = {}): typeof fetch {
-  const baseFetch = options.baseFetch ?? globalThis.fetch;
-  if (!config || (!config.httpProxy && !config.httpsProxy)) return baseFetch;
+  if (!config || (!config.httpProxy && !config.httpsProxy && !config.directOnly)) return options.baseFetch ?? globalThis.fetch;
   const maxRedirects = options.maxRedirects ?? 5;
   return (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -436,20 +725,24 @@ export function createProxyFetch(config: EffectiveProxy | undefined, options: Pr
     const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined) ?? undefined;
     signal?.throwIfAborted();
     const redirectMode = init?.redirect ?? (input instanceof Request ? input.redirect : "follow");
-    const firstProxy = currentUrl.protocol === "https:" ? config.httpsProxy : config.httpProxy;
-    if (!firstProxy || shouldBypassProxy(currentUrl, config.noProxy)) return baseFetch(input, init);
-    let body = method === "GET" || method === "HEAD" ? undefined : await readBody(input, init);
+    let body = method === "GET" || method === "HEAD" ? undefined : await readBody(input, init, signal);
 
     for (let hop = 0; hop <= maxRedirects; hop++) {
       const proxy = currentUrl.protocol === "https:" ? config.httpsProxy : config.httpProxy;
-      if (!proxy || shouldBypassProxy(currentUrl, config.noProxy))
-        return baseFetch(currentUrl, { method, headers, body: body ? new Uint8Array(body) : undefined, signal, redirect: redirectMode });
+      const useProxy = Boolean(proxy && !shouldBypassProxy(currentUrl, config.noProxy));
       let res: Response;
-      try {
-        res = await sendProxied(currentUrl, proxy, method, cleanHeaders(headers), body, signal, options.tlsOptions);
-      } catch (error) {
-        throw new TypeError(`Proxy request failed: ${scrubProxySecrets(error instanceof Error ? error.message : String(error), collectSecrets(proxy))}`);
+      if (useProxy && proxy) {
+        try {
+          res = await sendProxied(currentUrl, proxy, method, cleanHeaders(headers), body, signal, options.tlsOptions);
+        } catch (error) {
+          throw new TypeError(`Proxy request failed: ${scrubProxySecrets(error instanceof Error ? error.message : String(error), collectSecrets(proxy))}`);
+        }
+      } else if (options.baseFetch) {
+        res = await options.baseFetch(currentUrl, { method, headers, body: body ? new Uint8Array(body) : undefined, signal, redirect: "manual" });
+      } else {
+        res = await sendDirect(currentUrl, method, cleanHeaders(headers), body, signal, options.tlsOptions);
       }
+
       const location = REDIRECTS.has(res.status) ? res.headers.get("location") : null;
       if (!location || redirectMode === "manual") return res;
       await res.body?.cancel();
@@ -468,7 +761,7 @@ export function createProxyFetch(config: EffectiveProxy | undefined, options: Pr
   }) as typeof fetch;
 }
 
-/** Returns a proxy-aware fetch only when a proxy is active; undefined keeps native fetch untouched. */
+/** Returns a proxy-aware fetch when a proxy is active or env-proxy opt-out requires direct transport. */
 export function resolveProxyFetch(modelsPath?: string, options: ProxyFetchOptions & { env?: NodeJS.ProcessEnv } = {}): typeof fetch | undefined {
   const effective = readEffectiveProxy(modelsPath, options.env);
   return effective ? createProxyFetch(effective, options) : undefined;

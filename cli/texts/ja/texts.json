@@ -144,7 +144,7 @@
   "add_to_cast": "登場人物に追加",
   "portrait_invalid": "PNG・JPEG・WebP 形式の画像（5 MB 以下）を選んでください。",
   "network": "ネットワーク",
-  "network_hint": "モデル呼び出しやパックの取得に HTTP / HTTPS プロキシを使用します。",
+  "network_hint": "外部モデル呼び出しに使用する HTTP / HTTPS プロキシを設定します。",
   "proxy_url": "プロキシ URL",
   "proxy_url_hint": "http://127.0.0.1:7890",
   "proxy_no_proxy": "プロキシ除外ホスト",

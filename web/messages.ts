@@ -71,6 +71,7 @@ export type NetworkView = {
   hasAuth: boolean;
   effectiveSource: "config" | "env" | "none";
   envProxy?: string;
+  envWarning?: string;
 };
 
 export type Start = {

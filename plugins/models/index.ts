@@ -64,7 +64,7 @@ export const modelsSchema = z.strictObject({
 });
 export type ModelsConfig = z.infer<typeof modelsSchema>;
 export type SavedKey = { url: string; key: string; type?: ProviderType };
-export type ModelsSource = ModelsConfig | (() => { config?: ModelsConfig; keys?: Record<string, SavedKey>; fetch?: typeof fetch });
+export type ModelsSource = ModelsConfig | (() => { config?: ModelsConfig; keys?: Record<string, SavedKey>; fetch?: typeof fetch; scrub?: (text: string) => string });
 type TextOutput = z.output<typeof model.methods.text.output>;
 
 /** Drops unset fields and empty stop lists from a parameter block. */
@@ -201,6 +201,7 @@ export async function testConnection(options: {
   url?: string;
   apiKey?: string;
   fetch?: typeof fetch;
+  scrub?: (text: string) => string;
   timeout?: number;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
@@ -214,7 +215,8 @@ export async function testConnection(options: {
     return { ok: true };
   } catch (error) {
     const rawMessage = error instanceof Error ? error.message : String(error);
-    return { ok: false, error: scrubKey(rawMessage, options.apiKey) };
+    const cleaned = scrubKey(rawMessage, options.apiKey);
+    return { ok: false, error: options.scrub ? options.scrub(cleaned) : cleaned };
   }
 }
 
@@ -227,7 +229,7 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
 
   return definePlugin({ id: "official.models", scope: "host" }).provide(model, {
     async text(input, ctx) {
-      const { config, keys = {}, fetch: sourceFetch } = typeof source === "function" ? source() : { config: source, keys: {} };
+      const { config, keys = {}, fetch: sourceFetch, scrub } = typeof source === "function" ? source() : { config: source, keys: {} };
       if (!config) {
         if (!demo) throw fail("unavailable", "No model is configured");
         return (await demo(input, ctx)) as TextOutput;
@@ -304,8 +306,9 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
         return await attempt();
       } catch (error) {
         const message = `${name} failed: ${error instanceof Error ? error.message : error}`;
-        // Some providers repeat the key they refuse.
-        throw fail("unavailable", scrubKey(message, apiKey), { retryable: !output && temporary(error) });
+        // Some providers or middleboxes repeat keys or proxy credentials they refuse.
+        const cleaned = scrubKey(message, apiKey);
+        throw fail("unavailable", scrub ? scrub(cleaned) : cleaned, { retryable: !output && temporary(error) });
       }
     },
   });
