@@ -109,6 +109,11 @@ async function tell(ctx: C, news: string): Promise<null> {
   return null;
 }
 
+const stripFacts = (text: string) => {
+  const cut = text.indexOf("\n\n[facts]\n");
+  return cut < 0 ? text : text.slice(0, cut);
+};
+
 /** Compacts ~60% of older uncompacted turn pairs at once so prompt prefixes stay cache-stable between compactions. */
 async function maybeCompact(ctx: C, talk: Message[], latest: Summary | undefined): Promise<Summary | undefined> {
   const upTo = latest?.upTo ?? 1;
@@ -119,9 +124,10 @@ async function maybeCompact(ctx: C, talk: Message[], latest: Summary | undefined
   if (chars < ctx.settings.compactAt) return undefined;
   const takePairs = Math.max(1, Math.min(pairs - KEEP_RECENT_PAIRS, Math.ceil(pairs * 0.6)));
   const nextUpTo = upTo + takePairs * 2;
+  // Strip narrator-only [facts] blocks so hidden values/secrets never enter the player-visible summary.
   const excerpt = talk
     .slice(upTo, nextUpTo)
-    .map((m) => `${m.role === "user" ? "Player" : "Story"}: ${m.text}`)
+    .map((m) => `${m.role === "user" ? "Player" : "Story"}: ${m.role === "user" ? stripFacts(m.text) : m.text}`)
     .join("\n\n");
   const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
   const prompt = latest ? ctx.t("compact_update", { previous: latest.text, excerpt }) : ctx.t("compact_first", { excerpt });
@@ -164,18 +170,21 @@ async function learn(ctx: C, news: string, before: string, reset = false): Promi
   for (const field of STYLE_FIELDS) {
     const id = `official.narrator/${field}`;
     const value = ctx.settings[field];
-    if (value !== STYLE_DEFAULTS[field] || told.has(id)) style.push([id, ctx.t(`style_${field}_${value}`)]);
+    const def = STYLE_DEFAULTS[field];
+    const prior = prev.get(id);
+    const hadNonDefault = prior !== undefined && prior !== null && prior !== ctx.t(`style_${field}_${def}`);
+    if (value !== def || (reset ? hadNonDefault : prev.has(id))) style.push([id, ctx.t(`style_${field}_${value}`)]);
   }
   apply(style);
   for (const keeper of ctx.use.facts) apply(Object.entries(await keeper.tell({ news, before })));
-  if (reset) {
-    for (const [id, text] of prev) if (text !== null) changes[id] = null;
-  } else {
-    const gone = [...told].filter(([, text]) => text !== null) as [string, string][];
-    for (const [id] of gone) changes[id] = null;
-    const short = (text: string) => (text.length > 80 ? `${text.slice(0, 80)}...` : text);
-    if (gone.length > 0) updates.push(ctx.t("gone", { list: gone.map(([, text]) => short(text)).join(" / ") }));
+  const gone: [string, string][] = [];
+  for (const [id, text] of reset ? prev : told) {
+    if (text === null) continue;
+    changes[id] = null;
+    if (!id.startsWith("official.narrator/")) gone.push([id, text]);
   }
+  const short = (text: string) => (text.length > 80 ? `${text.slice(0, 80)}...` : text);
+  if (gone.length > 0) updates.push(ctx.t("gone", { list: gone.map(([, text]) => short(text)).join(" / ") }));
   if (Object.keys(changes).length > 0) await ctx.state.append("told", changes);
   return updates.join("\n\n");
 }

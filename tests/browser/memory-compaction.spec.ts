@@ -87,10 +87,11 @@ test("desktop & phone: readable core memory topics and story summary panel after
   await sendAnswer(page, `Turn 5: ${longLine}`);
   await sendAnswer(page, `Turn 6: ${longLine}`);
 
-  // Narrator tab now appears with Story summary card and Condensed row.
+  // Narrator tab now appears with clean demo Story summary card and Condensed row.
   await page.getByRole("tab", { name: "Narrator" }).click();
   await page.locator(".side-body").getByRole("heading", { name: "Story summary" }).waitFor({ state: "visible" });
-  await page.locator(".side-body").getByText("Condensed").waitFor({ state: "visible" });
+  await page.locator(".side-body").getByText(/^\(demo\) Condensed \d+ earlier passages\.$/).waitFor({ state: "visible" });
+  await page.locator(".side-body").getByText("Condensed", { exact: true }).waitFor({ state: "visible" });
   await assertNoOverflow(page, "desktop story summary dark");
 
   // Light mode renders cleanly without overflow.

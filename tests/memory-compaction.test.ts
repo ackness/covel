@@ -16,7 +16,7 @@ type Call = { name: string; input: Json };
 
 async function setup(
   narratorSettings: Record<string, Json> = { world: "Mist hangs over the harbour." },
-  options: { games?: string; language?: string; plugins?: string[] } = {},
+  options: { games?: string; language?: string; plugins?: string[]; extraSettings?: Record<string, Record<string, Json>> } = {},
 ) {
   const requests: { purpose: string; messages: Message[] }[] = [];
   let nextStory = "A quiet turn unfolds along the quay.";
@@ -60,7 +60,7 @@ async function setup(
     main: "official.narrator",
     language: options.language ?? "en",
     origin: { world: "mist-harbour", extensions: [] },
-    settings: { "official.narrator": narratorSettings },
+    settings: { "official.narrator": narratorSettings, ...options.extraSettings },
   });
   await game.resume();
 
@@ -139,6 +139,19 @@ test("core memories group by optional topic, reach narrator via facts@1, and sta
   });
   const afterUpdate = await panel("en");
   assert.ok(afterUpdate.some((c) => c.block.type === "card" && c.block.title === "Promises" && c.block.text === "Paid Old Ge the two coppers owed."));
+
+  // Re-tagging an existing note by duplicate text without id updates its topic in place with the same id.
+  await turn("Old Ge remembers", "The debt is noted.", {
+    name: "journal@1/note",
+    input: { text: "Paid Old Ge the two coppers owed.", topic: "people" },
+  });
+  const afterRetag = game
+    .steps()
+    .flatMap((s) => s.changes)
+    .findLast((c) => c.plugin === "official.journal" && c.key === "kept")!
+    .value as { id: string; text: string; topic?: string }[];
+  assert.equal(afterRetag.find((n) => n.text === "Paid Old Ge the two coppers owed.")?.id, promiseId);
+  assert.equal(afterRetag.find((n) => n.text === "Paid Old Ge the two coppers owed.")?.topic, "people");
 });
 
 test("long talks compact a large chunk at once while keeping talk complete, shrinking prompts, preserving prefixes, and refreshing core memories", async (t) => {
@@ -286,5 +299,55 @@ test("scripts/playtest.ts reports prompt size and remembered facts before and af
   assert.ok(first.before.messages > first.after.messages, JSON.stringify(first));
   assert.ok(first.after.liveFacts > 0, JSON.stringify(first));
   assert.ok(summary.compaction.remembered.condensedTurns >= 4);
-  assert.ok(typeof summary.compaction.remembered.summary === "string" && summary.compaction.remembered.summary.length > 0);
+  assert.match(summary.compaction.remembered.summary, /^\(demo\) Condensed \d+ earlier passages\.$/);
+});
+
+test("compaction strips hidden [facts] from summary prompts and preserves facts/style transitions on the compaction turn", async () => {
+  const { game, requests, turn } = await setup(
+    { world: "Mist hangs over the harbour.", compactAt: 1300, perspective: "first" },
+    {
+      plugins: ["official.narrator", "official.bookkeeper", "official.journal", "official.sheet"],
+      extraSettings: {
+        "official.sheet": {
+          values: [{ id: "secret_debt", name: "Secret Debt", hidden: true, start: 42, min: 0, max: 100, rule: "Hidden guild debt." }],
+        },
+      },
+    },
+  );
+  const longProse = (n: number) => `Turn ${n}: `.concat("Rain drums across the iron lanterns while gulls cry above the foggy dockside. ".repeat(4));
+
+  await turn("I examine the pier.", longProse(1), {
+    name: "journal@1/note",
+    input: { text: "Ephemeral rumor about the ferry.", topic: "world" },
+  });
+  const rumorId = (
+    game
+      .steps()
+      .flatMap((s) => s.changes)
+      .findLast((c) => c.plugin === "official.journal" && c.key === "kept")!
+      .value as { id: string }[]
+  )[0]!.id;
+  await turn("I check the ropewalk.", longProse(2));
+  await turn("I watch the fog.", longProse(3));
+  await turn("I avoid a fight on the quay.", longProse(4));
+  // Turn 5 deletes the ephemeral rumor right before Turn 6 compacts, and player resets perspective to default right before Turn 6.
+  await turn("The rumor proves false.", longProse(5), { name: "journal@1/note", input: { id: rumorId, text: null } });
+  assert.ok((await game.call("kernel@1/change", { set: { "official.narrator": { perspective: "default" } } })).ok);
+
+  const compactTurn = await turn("I knock at the lighthouse door.", longProse(6));
+  const compactReq = requests.find((r) => r.purpose === "compact");
+  assert.ok(compactReq, "expected compaction to fire on turn 6");
+  const compactPrompt = compactReq.messages.map((m) => m.text).join("\n");
+  assert.doesNotMatch(compactPrompt, /\[facts\]|Secret Debt|42/);
+
+  // Hidden sheet fact still reaches narrator in newest [facts], while dropped rumor emits gone and perspective emits default reset.
+  const latestUser = compactTurn.at(-1)!.text;
+  assert.match(latestUser, /Secret Debt/);
+  assert.match(latestUser, /No longer true:.*Ephemeral rumor about the ferry/);
+  assert.match(latestUser, /default style/i);
+
+  // Next turn repeats none of those transitions and stays prefix-stable.
+  const nextTurn = await turn("I wait inside the doorway.", "The lamp steadies.");
+  assert.deepEqual(nextTurn.slice(0, compactTurn.length), compactTurn);
+  assert.equal(nextTurn.at(-1)!.text, "[player] I wait inside the doorway.");
 });

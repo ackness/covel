@@ -186,21 +186,27 @@ const events: {
 let lastNarrate: Text | undefined;
 let awaitingAfter: Text | undefined;
 let snapIdx = 0;
-for (const request of requests) {
-  if (request.input.purpose === "compact" && request.result.value?.text?.trim()) {
+for (const record of records) {
+  if (record.name !== "model@1/text") continue;
+  if (!record.result.ok) {
+    // Clear armed compaction when its paired narrate fails and rolls back the step.
+    if (record.input.purpose === "narrate") awaitingAfter = undefined;
+    continue;
+  }
+  if (record.input.purpose === "compact" && record.result.value?.text?.trim()) {
     awaitingAfter = lastNarrate;
-  } else if (request.input.purpose === "narrate") {
+  } else if (record.input.purpose === "narrate") {
     if (awaitingAfter) {
       const snap = stepSnapshots[snapIdx++];
       const beforeM = measure(awaitingAfter);
-      const afterM = measure(request);
+      const afterM = measure(record);
       events.push({
         before: beforeM ? { ...beforeM, liveFacts: snap?.before.liveFacts ?? 0, notes: snap?.before.notes ?? [] } : null,
         after: afterM ? { ...afterM, liveFacts: snap?.after.liveFacts ?? 0, notes: snap?.after.notes ?? [] } : null,
       });
       awaitingAfter = undefined;
     }
-    lastNarrate = request;
+    lastNarrate = record;
   }
 }
 

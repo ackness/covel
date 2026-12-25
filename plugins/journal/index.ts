@@ -19,13 +19,14 @@ export default definePlugin({
       const existing = id !== undefined ? notes.find((note) => note.id === id) : undefined;
       if (id !== undefined && !existing) throw fail("not_found", `No note ${id}`);
       if (text === null && id === undefined) throw fail("invalid_input", "Deleting a note requires its id");
+      const sameText = id === undefined && text !== null ? notes.find((note) => note.text === text) : undefined;
       const nextTopic = topic ?? existing?.topic;
       if (notes.some((note) => note.text === text && note.topic === nextTopic && (id === undefined || note.id === id))) return null;
       const left = notes.filter((note) => note.id !== id && note.text !== text);
       if (text !== null && left.length >= ROOM) throw fail("conflict", ctx.t("full"));
       if (text !== null) {
         const entry = {
-          id: id ?? ctx.id("note", (candidate) => notes.some((note) => note.id === candidate)),
+          id: id ?? sameText?.id ?? ctx.id("note", (candidate) => notes.some((note) => note.id === candidate)),
           text,
           ...(nextTopic ? { topic: nextTopic } : {}),
         };
