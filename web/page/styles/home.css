@@ -23,6 +23,10 @@
 .model-guide p {
   color: var(--muted);
 }
+.hero .model-guide .primary {
+  padding: 0.3rem 0.7rem;
+  box-shadow: none;
+}
 .home {
   flex: 1;
   min-height: 0;
