@@ -1,104 +1,644 @@
-import { ArrowLeft, SlidersHorizontal } from "lucide-react";
-import { useEffect, useState } from "react";
-import { streamGameEvents, type Screen, type ScreenEvent } from "@/api/client.ts";
-import { StatusBadge, SurfaceCard } from "@/components/patterns.tsx";
+import type { Json } from "#kernel";
+import {
+  ArrowLeft, BookOpen, Download, MoreVertical, PanelRight, Play, RotateCcw,
+  Send, SlidersHorizontal, Sparkles, Square, Trash2, X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { OpenHandoff } from "@/api/client.ts";
+import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
+import { StatusBadge } from "@/components/patterns.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
-import { Button } from "@/components/ui/button.tsx";
-import { ScrollArea } from "@/components/ui/scroll-area.tsx";
+import { Button, IconButton } from "@/components/ui/button.tsx";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu.tsx";
+import { Input } from "@/components/ui/input.tsx";
+import { Textarea } from "@/components/ui/textarea.tsx";
+import { SidePanel } from "@/features/side/index.ts";
+import { StageView } from "@/features/stage/index.ts";
+import { BlockView, StoryView } from "@/features/story/index.ts";
+import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
+import { downloadBrowserSave, isLiveOnServer, saveIssueKey } from "@/lib/headless.ts";
+import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
-
-type StreamState = { key: string; screen: Screen | null; error: string };
+import { useGameSession } from "./session.ts";
 
 /**
- * Slice 1 Game workspace mount.
- * Slice 3 owns `src/features/game/*` and builds the full Story feed, Composer, Stage VN mode,
- * Side panel, Branching/Versions, Auto-advance, and Audio/Illustration controls here.
+ * Complete Covel V3 Game Workspace:
+ * - Authoritative POST fetch SSE session (`useGameSession`)
+ * - Read (StoryView) & Stage (StageView) toggle with scoped `<ErrorBoundary>`s
+ * - Collapsible desktop Side Panel + mobile Sheet (`SidePanel`) + Relations SVG Graph
+ * - Focus cards / choices, Idea quick-chips, Spectator auto-advance, Edit-rewrite banner,
+ *   auto-growing Composer, Public-mode E2/E3 recovery banners, and keyboard shortcuts gated by `openOverlays`.
  */
 export default function GameView({ encodedId }: { encodedId: string }) {
-  const { language, activeWorld, navigateHome, setGameSettingsOpen, t } = useApp();
-  const streamKey = `${encodedId}:${language}`;
-  const [state, setState] = useState<StreamState>({ key: streamKey, screen: null, error: "" });
+  const {
+    info, language, activeWorld, modelLost, openOverlays,
+    navigateHome, navigateGame, consumeHandoff, clearModelLost,
+    openSettings, setGameSettingsOpen, refreshStart, t,
+  } = useApp();
+  const deleteGame = useDeleteGame();
 
-  const gameId = (() => {
+  const gameId = useMemo(() => {
     try { return decodeURIComponent(encodedId); } catch { return encodedId; }
-  })();
+  }, [encodedId]);
+
+  const gameMeta = useMemo(() => info?.games.find((g) => g.id === gameId), [info?.games, gameId]);
+  const [draft, setDraft] = useState("");
+  const draftRef = useRef("");
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const focusRef = useRef<HTMLDivElement | null>(null);
+  const infoRef = useRef(info);
+  const removingRef = useRef(false);
+  const preserveDraftForRef = useRef<string | null>(null);
+
+  const updateDraft = useCallback((next: string) => {
+    draftRef.current = next;
+    setDraft(next);
+  }, []);
 
   useEffect(() => {
-    const ac = new AbortController();
-    void streamGameEvents(
-      encodedId,
-      language,
-      {
-        onEvent(event: ScreenEvent) {
-          if (event.type === "screen") {
-            setState({ key: streamKey, screen: event, error: "" });
-          } else if (event.type === "step") {
-            setState((prev) =>
-              prev.key === streamKey && prev.screen
-                ? { ...prev, screen: { ...prev.screen, steps: [...prev.screen.steps, event.step] } }
-                : prev,
-            );
-          } else if (event.type === "failed") {
-            setState((prev) => ({ key: streamKey, screen: prev.key === streamKey ? prev.screen : null, error: event.error.message }));
-          }
-        },
-        onHttpError(err) {
-          setState({ key: streamKey, screen: null, error: t(err.failure.code) });
-        },
-      },
-      ac.signal,
-    );
-    return () => ac.abort();
-  }, [encodedId, language, streamKey, t]);
+    infoRef.current = info;
+  }, [info]);
 
-  const screen = state.key === streamKey ? state.screen : null;
-  const error = state.key === streamKey ? state.error : "";
+  /* Reset draft when navigating to a different game unless carried over by a public-mode save remap. */
+  const prevEncodedRef = useRef(encodedId);
+  useEffect(() => {
+    if (prevEncodedRef.current === encodedId) return;
+    prevEncodedRef.current = encodedId;
+    if (preserveDraftForRef.current === encodedId) {
+      preserveDraftForRef.current = null;
+      return;
+    }
+    updateDraft("");
+  }, [encodedId, updateDraft]);
 
-  return (
-    <div className="game anim-view-swap flex min-h-0 flex-1 flex-col">
-      <header className="sticky top-0 z-[var(--z-sticky)] flex items-center justify-between gap-3 border-b border-border bg-[var(--header-bg)]/95 px-4 py-2.5 backdrop-blur-sm">
-        <div className="flex min-w-0 items-center gap-2.5">
+  const remapNavigate = useCallback(
+    (nextGameId: string, handoff?: OpenHandoff) => {
+      preserveDraftForRef.current = encodeURIComponent(nextGameId);
+      navigateGame(nextGameId, handoff);
+    },
+    [navigateGame],
+  );
+
+  const [viewPref, setViewPref] = useState<"read" | "stage">(() =>
+    localStorage.getItem("viewMode") === "stage" ? "stage" : "read",
+  );
+  const [desktopSideOpen, setDesktopSideOpen] = useState(() => localStorage.getItem("panelClosed") !== "1");
+  const [mobileSideOpen, setMobileSideOpen] = useState(false);
+  const [autoTurns, setAutoTurns] = useState(3);
+
+  /* React to external settings imports/resets cleanly. */
+  useEffect(() => {
+    const onSettings = () => {
+      setDesktopSideOpen(localStorage.getItem("panelClosed") !== "1");
+      setViewPref(localStorage.getItem("viewMode") === "stage" ? "stage" : "read");
+    };
+    window.addEventListener("covel:settings", onSettings);
+    return () => window.removeEventListener("covel:settings", onSettings);
+  }, []);
+
+  const { session, snap } = useGameSession({
+    encodedId,
+    gameId,
+    language,
+    worldId: activeWorld?.id ?? gameMeta?.world ?? null,
+    gameTitle: gameMeta?.title,
+    getInfo: () => infoRef.current,
+    refreshStart,
+    consumeHandoff,
+    navigateGame: remapNavigate,
+    clearModelLost,
+    modelLostInitial: modelLost,
+    isRemoving: () => removingRef.current,
+    getDraft: () => draftRef.current,
+    setDraft: updateDraft,
+    t,
+  });
+
+  const busy = snap.sending || snap.working;
+  const focusBlocks = useMemo(
+    () => (snap.views?.focus ?? []).filter((item) => item.block.type !== "sound"),
+    [snap.views?.focus],
+  );
+  const ideaBlocks = snap.views?.ideas ?? [];
+  const needsChoice = focusBlocks.length > 0;
+  const composerHidden = needsChoice && !snap.editing;
+  const showAutoBar = snap.isSpectator && !needsChoice;
+  const inStage = snap.hasScene && viewPref === "stage";
+
+  /* Close mobile side drawer on screen reset (undo / branch switch). */
+  const prevScreenGen = useRef(snap.screenGen);
+  useEffect(() => {
+    if (prevScreenGen.current !== snap.screenGen) {
+      prevScreenGen.current = snap.screenGen;
+      setMobileSideOpen(false);
+    }
+  }, [snap.screenGen]);
+
+  const setViewMode = useCallback((mode: "read" | "stage") => {
+    localStorage.setItem("viewMode", mode);
+    setViewPref(mode);
+  }, []);
+
+  const toggleSidePanel = useCallback(() => {
+    if (window.matchMedia("(min-width: 64rem)").matches) {
+      setDesktopSideOpen((prev) => {
+        const next = !prev;
+        localStorage.setItem("panelClosed", next ? "0" : "1");
+        return next;
+      });
+    } else {
+      setMobileSideOpen((prev) => !prev);
+    }
+  }, []);
+
+  const handleChoose = useCallback(
+    ({ call: method, input: value }: { call: string; input: Json }) => {
+      if (method !== "main@1/respond") {
+        void session.call(method, value);
+        return;
+      }
+      const next = (value as { text: string }).text;
+      updateDraft(next);
+      inputRef.current?.focus();
+    },
+    [session, updateDraft],
+  );
+
+  const handleSubmit = useCallback(
+    (e?: React.FormEvent) => {
+      e?.preventDefault();
+      const text = draftRef.current.trim();
+      if (!text || busy) return;
+      session.stopAuto(false);
+      if (snap.editing) {
+        void session.rewrite(snap.editing.parent, text);
+      } else {
+        void session.call("main@1/respond", { text });
+      }
+    },
+    [busy, session, snap.editing],
+  );
+
+  /* Number shortcuts 1-9 for Focus / Idea choices, strictly gated by `openOverlays === 0`. */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+      if (!/^[1-9]$/.test(event.key) || busy || openOverlays > 0) return;
+      if (document.activeElement?.matches("input, textarea, select, [contenteditable]")) return;
+      const buttons = focusRef.current?.querySelectorAll<HTMLButtonElement>(".choices button");
+      const target = buttons?.[Number(event.key) - 1];
+      if (target && !target.disabled) {
+        event.preventDefault();
+        target.click();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [busy, openOverlays]);
+
+  const loadingLabel = t("asset_loading");
+  const failedLabel = t("asset_failed");
+  const titleText = activeWorld?.title || gameMeta?.title || gameId;
+
+  if (snap.removed) {
+    return (
+      <div className="game anim-view-swap flex min-h-0 flex-1 flex-col">
+        <header className="topbar sticky top-0 z-[var(--z-sticky)] flex items-center justify-between gap-3 border-b border-border bg-[var(--header-bg)]/95 px-4 py-2.5 backdrop-blur-sm">
           <Button variant="ghost" size="sm" onClick={navigateHome}>
             <ArrowLeft aria-hidden="true" />
             {t("worlds")}
           </Button>
-          <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">
-            {activeWorld?.title || gameId}
-          </h1>
+          <h1 className="truncate text-sm font-semibold text-foreground">{titleText}</h1>
+          <span />
+        </header>
+        <div className="mx-auto flex w-full max-w-lg flex-1 items-center justify-center p-6">
+          <Alert
+            variant="destructive"
+            action={
+              <Button variant="secondary" size="sm" onClick={navigateHome}>
+                {t("worlds")}
+              </Button>
+            }
+          >
+            {t("removed")}
+          </Alert>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {screen ? <StatusBadge tone="active">{t("turn", { count: screen.steps.length })}</StatusBadge> : null}
-          <Button variant="secondary" size="sm" onClick={() => setGameSettingsOpen(true)}>
-            <SlidersHorizontal aria-hidden="true" />
-            {t("adjust_short")}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      aria-busy={busy}
+      className={cn(
+        "game anim-view-swap flex min-h-0 flex-1 flex-col",
+        inStage && "in-stage",
+        !desktopSideOpen && "panel-closed",
+      )}
+    >
+      {/* Top Bar */}
+      <header className="topbar sticky top-0 z-[var(--z-sticky)] flex items-center justify-between gap-2 border-b border-border bg-[var(--header-bg)]/95 px-3 py-2 backdrop-blur-sm sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={navigateHome} className="back-link shrink-0 px-2">
+            <ArrowLeft aria-hidden="true" />
+            <span className="hidden sm:inline">{t("worlds")}</span>
           </Button>
+          {activeWorld?.cover ? (
+            <img
+              src={`/worlds/${activeWorld.cover}`}
+              alt=""
+              className="session-thumb hidden size-6 shrink-0 rounded-sm border border-border object-cover sm:block"
+            />
+          ) : null}
+          <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">{titleText}</h1>
+          {snap.turnCount > 0 ? (
+            <StatusBadge tone={busy ? "active" : "idle"} className="turn-badge covel-tabular hidden sm:inline-flex">
+              {t("turn", { count: snap.turnCount })}
+            </StatusBadge>
+          ) : null}
+        </div>
+
+        <div className="topbar-actions flex shrink-0 items-center gap-1.5">
+          {snap.hasScene ? (
+            <div
+              role="group"
+              aria-label={t("view_stage")}
+              className="view-toggle inline-flex items-center rounded-md border border-border bg-secondary p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={!inStage}
+                onClick={() => setViewMode("read")}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium transition-colors",
+                  !inStage ? "bg-popover text-foreground shadow-[var(--shadow-sm)]" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <BookOpen className="size-3.5" aria-hidden="true" />
+                <span>{t("view_read")}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={inStage}
+                onClick={() => setViewMode("stage")}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium transition-colors",
+                  inStage ? "bg-popover text-foreground shadow-[var(--shadow-sm)]" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Sparkles className="size-3.5" aria-hidden="true" />
+                <span>{t("view_stage")}</span>
+              </button>
+            </div>
+          ) : null}
+
+          <IconButton
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("adjust")}
+            disabled={busy || !snap.views?.main}
+            onClick={() => setGameSettingsOpen(true)}
+          >
+            <SlidersHorizontal aria-hidden="true" />
+          </IconButton>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton variant="ghost" size="icon-sm" aria-label={t("more")}>
+                <MoreVertical aria-hidden="true" />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                disabled={busy || !snap.undoable}
+                onSelect={() => {
+                  session.stopAuto(false);
+                  void session.call("kernel@1/undo", null);
+                }}
+              >
+                <RotateCcw aria-hidden="true" />
+                {t("undo")}
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <a
+                  href={`/games/${encodedId}/save`}
+                  download={`${gameId}.json`}
+                  onClick={(e) => {
+                    if (info?.publicMode && !isLiveOnServer(gameId)) {
+                      e.preventDefault();
+                      void downloadBrowserSave(gameId);
+                    }
+                  }}
+                >
+                  <Download aria-hidden="true" />
+                  {t("download")}
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                destructive
+                onSelect={() => {
+                  removingRef.current = true;
+                  void deleteGame(gameId).finally(() => {
+                    removingRef.current = false;
+                  });
+                }}
+              >
+                <Trash2 aria-hidden="true" />
+                {t("delete")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <IconButton
+            variant={desktopSideOpen ? "secondary" : "ghost"}
+            size="icon-sm"
+            aria-label={t("toggle_panel")}
+            aria-expanded={mobileSideOpen || desktopSideOpen}
+            onClick={toggleSidePanel}
+            className="panel-toggle"
+          >
+            <PanelRight aria-hidden="true" />
+          </IconButton>
         </div>
       </header>
 
-      <ScrollArea className="flex-1">
-        <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-4 px-4 py-6 sm:px-6">
-          {error ? <Alert variant="destructive">{error}</Alert> : null}
-          {!screen && !error ? (
-            <p className="text-sm text-muted-foreground">{t("loading")}</p>
-          ) : null}
-          {screen?.steps.map((step) => (
-            <SurfaceCard key={step.seq} className="anim-prose-in space-y-2">
-              {step.said ? (
-                <p className="said-text rounded-sm border border-[var(--said-line)] bg-[var(--said-bg)] px-3 py-2 text-sm text-foreground">
-                  {step.said}
-                </p>
+      {/* Main Split Workspace: Reading/Stage Column + Collapsible Side Panel */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <section className="reading flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {inStage ? (
+            <div className="mx-auto flex min-h-0 w-full max-w-[var(--story-width)] flex-1 flex-col px-3 pt-3 sm:px-6 sm:pt-4">
+              <ErrorBoundary
+                resetKey={`stage:${encodedId}`}
+                title={t("error_boundary_title")}
+                resetLabel={t("error_boundary_reset")}
+              >
+                <StageView
+                  key={gameId}
+                  world={activeWorld}
+                  scene={snap.views?.scene ?? []}
+                  steps={snap.steps}
+                  preview={snap.preview}
+                  screenGen={snap.screenGen}
+                />
+              </ErrorBoundary>
+            </div>
+          ) : (
+            <ErrorBoundary
+              resetKey={`story:${encodedId}`}
+              title={t("error_boundary_title")}
+              resetLabel={t("error_boundary_reset")}
+            >
+              <StoryView
+                key={gameId}
+                gameId={gameId}
+                steps={snap.steps}
+                pendingSaid={snap.pendingSaid}
+                preview={snap.preview}
+                busy={busy}
+                editingSeq={snap.editing?.seq}
+                cast={snap.cast}
+                onEdit={(step) => {
+                  session.setEditing(step);
+                  requestAnimationFrame(() => {
+                    inputRef.current?.focus();
+                    const len = draftRef.current.length;
+                    inputRef.current?.setSelectionRange(len, len);
+                  });
+                }}
+                onChoose={handleChoose}
+                onSwitchVersion={(target) => {
+                  session.stopAuto(false);
+                  void session.call("kernel@1/goto", { step: target });
+                }}
+              />
+            </ErrorBoundary>
+          )}
+
+          {/* Persistent Dock: Alerts + Focus/Ideas + Edit Banner + Spectator Auto + Composer */}
+          <div className="shrink-0 border-t border-border/80 bg-[var(--header-bg)]/92 backdrop-blur-sm">
+            <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-2.5 px-4 py-3 sm:px-6">
+              {snap.notice ? (
+                <Alert
+                  variant={snap.notice.kind === "error" || snap.notice.kind === "offline" ? "destructive" : "warning"}
+                  action={
+                    snap.notice.kind === "error" && snap.notice.failure.retryable && snap.notice.retry ? (
+                      <Button variant="secondary" size="xs" onClick={snap.notice.retry}>
+                        {t("retry")}
+                      </Button>
+                    ) : snap.notice.kind === "idle" ? (
+                      <Button variant="secondary" size="xs" onClick={session.reconnect}>
+                        {t("continue")}
+                      </Button>
+                    ) : snap.notice.kind === "model_lost" ? (
+                      <div className="flex items-center gap-1.5">
+                        {(info?.publicModels?.allowed.length ?? 0) > 0 ? (
+                          <Button variant="secondary" size="xs" onClick={() => openSettings(true)}>
+                            {t("settings")}
+                          </Button>
+                        ) : null}
+                        {snap.notice.withContinue ? (
+                          <Button variant="outline" size="xs" onClick={session.reconnect}>
+                            {t("continue")}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : undefined
+                  }
+                >
+                  {snap.notice.kind === "offline"
+                    ? t("offline")
+                    : snap.notice.kind === "idle"
+                      ? t("session_idle")
+                      : snap.notice.kind === "model_lost"
+                        ? t("session_model_lost")
+                        : (
+                          <span title={snap.notice.failure.message}>
+                            {t(snap.notice.failure.code)}
+                            {snap.notice.extra ? ` \u00b7 ${snap.notice.extra}` : ""}
+                          </span>
+                        )}
+                </Alert>
               ) : null}
-              <div className="covel-prose space-y-2">
-                {step.shows.map((item, idx) =>
-                  item.block.type === "text" ? (
-                    <p key={idx}>{item.block.text}</p>
-                  ) : null,
-                )}
-              </div>
-            </SurfaceCard>
-          ))}
-        </div>
-      </ScrollArea>
+
+              {snap.saveIssue ? (
+                <Alert
+                  variant="warning"
+                  action={
+                    snap.saveIssue === "conflict" ? (
+                      <Button variant="secondary" size="xs" onClick={session.reconnect}>
+                        {t("retry")}
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => void downloadBrowserSave(gameId)}
+                      >
+                        <Download aria-hidden="true" />
+                        {t("download")}
+                      </Button>
+                    )
+                  }
+                >
+                  {t(saveIssueKey(snap.saveIssue))}
+                </Alert>
+              ) : null}
+
+              {focusBlocks.length > 0 || ideaBlocks.length > 0 ? (
+                <div
+                  ref={focusRef}
+                  className={cn("focus space-y-2.5", focusBlocks.length === 0 && "ideas")}
+                >
+                  {[...focusBlocks, ...ideaBlocks].map((item, i) => (
+                    <BlockView
+                      key={`${item.plugin}-${i}`}
+                      block={item.block}
+                      plugin={item.plugin}
+                      trends={snap.trends}
+                      disabled={busy}
+                      onChoose={handleChoose}
+                      loadingLabel={loadingLabel}
+                      failedLabel={failedLabel}
+                    />
+                  ))}
+                </div>
+              ) : null}
+
+              {snap.editing ? (
+                <div className="editing flex items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs text-foreground">
+                  <span>{t("editing")}</span>
+                  <Button variant="ghost" size="xs" onClick={() => session.setEditing(undefined, true)}>
+                    <X aria-hidden="true" />
+                    {t("cancel")}
+                  </Button>
+                </div>
+              ) : null}
+
+              {showAutoBar ? (
+                <div className="auto-bar flex flex-wrap items-center gap-2 rounded-md border border-border bg-secondary/50 px-3 py-2">
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={busy || snap.autoRunning}
+                    onClick={() => void session.call("main@1/respond", { text: t("auto_prompt") })}
+                  >
+                    <Play aria-hidden="true" />
+                    {t("continue")}
+                  </Button>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={autoTurns}
+                    disabled={busy || snap.autoRunning}
+                    aria-label={t("auto_limit")}
+                    onChange={(e) => setAutoTurns(Math.min(20, Math.max(1, Math.trunc(Number(e.target.value) || 1))))}
+                    className="covel-tabular h-7 w-16 px-2 text-center text-xs"
+                  />
+                  {!snap.autoRunning ? (
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      disabled={busy}
+                      onClick={() => session.startAuto(autoTurns)}
+                    >
+                      {t("auto_start")}
+                    </Button>
+                  ) : (
+                    <StatusBadge tone="active" className="auto-status covel-tabular">
+                      {t("auto_progress", { count: snap.autoLeft })}
+                    </StatusBadge>
+                  )}
+                  {snap.autoRunning || busy ? (
+                    <Button variant="destructive" size="xs" onClick={() => session.stopAuto(true)}>
+                      <Square aria-hidden="true" />
+                      {t("stop")}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {!composerHidden ? (
+                <form onSubmit={handleSubmit} className="flex items-end gap-2">
+                  <Textarea
+                    ref={inputRef}
+                    autoGrow
+                    rows={1}
+                    value={draft}
+                    placeholder={t("say")}
+                    aria-label={t("say")}
+                    onChange={(e) => updateDraft(e.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape" && snap.editing) {
+                        event.preventDefault();
+                        session.setEditing(undefined, true);
+                        return;
+                      }
+                      if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                        event.preventDefault();
+                        handleSubmit();
+                      }
+                    }}
+                    className="flex-1"
+                  />
+                  {busy && !showAutoBar ? (
+                    <Button
+                      variant="destructive"
+                      size="md"
+                      onClick={() => session.stopAuto(true)}
+                      className="stop shrink-0"
+                    >
+                      <Square aria-hidden="true" />
+                      {t("stop")}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      size="md"
+                      disabled={busy || !draft.trim()}
+                      className="shrink-0"
+                    >
+                      <Send aria-hidden="true" />
+                      {t("send")}
+                    </Button>
+                  )}
+                </form>
+              ) : busy && !showAutoBar ? (
+                <div className="flex justify-end">
+                  <Button variant="destructive" size="sm" onClick={() => session.stopAuto(true)} className="stop">
+                    <Square aria-hidden="true" />
+                    {t("stop")}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </section>
+
+        <ErrorBoundary
+          resetKey={`side:${encodedId}`}
+          title={t("error_boundary_title")}
+          resetLabel={t("error_boundary_reset")}
+        >
+          <SidePanel
+            key={gameId}
+            world={activeWorld}
+            encodedId={encodedId}
+            status={snap.views?.status ?? []}
+            panel={snap.views?.panel ?? []}
+            trends={snap.trends}
+            busy={busy}
+            desktopOpen={desktopSideOpen}
+            mobileOpen={mobileSideOpen}
+            onMobileOpenChange={setMobileSideOpen}
+            onChoose={handleChoose}
+          />
+        </ErrorBoundary>
+      </div>
     </div>
   );
 }
