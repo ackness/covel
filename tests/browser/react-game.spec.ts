@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { after, before, test, type TestContext } from "node:test";
 import type { Browser, BrowserContext, Page } from "playwright";
+import { createWeb } from "../../web/server.ts";
+import { createPublicVisitors } from "../../web/visitors.ts";
 import {
   VIEWPORTS,
   assertInViewport,
@@ -28,7 +34,7 @@ type ReactSession = {
   server: DemoServer;
   errors: string[];
   httpErrors: string[];
-  assertClean: (options?: { allowHttp404?: boolean }) => Promise<void>;
+  assertClean: (options?: { allowHttp404?: boolean; allowHttpStatuses?: number[] }) => Promise<void>;
 };
 
 async function openReactApp(
@@ -80,15 +86,16 @@ async function openReactApp(
     errors,
     httpErrors,
     assertClean: async (opts = {}) => {
+      const allowed = new Set<number>([...(opts.allowHttpStatuses ?? []), ...(opts.allowHttp404 ? [404] : [])]);
       const csp = await page.evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []);
       assert.deepEqual(csp, [], `unexpected CSP violations:\n${csp.join("\n")}`);
-      const unexpectedErrors = opts.allowHttp404
-        ? errors.filter((entry) => !entry.includes("status of 404 (Not Found)"))
-        : errors;
+      const unexpectedErrors = errors.filter(
+        (entry) => ![...allowed].some((code) => entry.includes(`status of ${code} `)),
+      );
       assert.deepEqual(unexpectedErrors, [], `unexpected browser errors:\n${unexpectedErrors.join("\n")}`);
-      const unexpectedHttp = opts.allowHttp404
-        ? httpErrors.filter((entry) => !entry.startsWith("HTTP 404 "))
-        : httpErrors;
+      const unexpectedHttp = httpErrors.filter(
+        (entry) => ![...allowed].some((code) => entry.startsWith(`HTTP ${code} `)),
+      );
       assert.deepEqual(unexpectedHttp, [], `unexpected HTTP errors:\n${unexpectedHttp.join("\n")}`);
     },
   };
@@ -409,13 +416,20 @@ test("phone 390px zh-CN: mobile Side Sheet, 0px overflow, and public-mode Indexe
   await assertInViewport(page, page.locator(".game form textarea"), "phone composer");
   assert.equal(await page.evaluate(() => document.documentElement.lang.startsWith("zh")), true);
 
+  // Mobile Back button keeps a localized accessible name and Side Panel toggle reports accurate mobile aria-expanded.
+  await page.locator(".game header.topbar").getByRole("button", { name: "\u4e16\u754c" }).waitFor({ state: "visible" });
+  const panelToggle = page.locator(".panel-toggle");
+  assert.equal(await panelToggle.getAttribute("aria-expanded"), "false", "closed mobile sheet must report aria-expanded=false");
+
   // Open mobile Side Sheet, verify tabs and native <progress>, then close it.
-  await page.locator(".panel-toggle").click();
+  await panelToggle.click();
   const sheet = page.locator("[role='dialog']");
   await sheet.waitFor({ state: "visible" });
+  assert.equal(await panelToggle.getAttribute("aria-expanded"), "true", "open mobile sheet must report aria-expanded=true");
   assert.ok((await sheet.locator("progress.covel-progress").count()) >= 1);
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "hidden" });
+  assert.equal(await panelToggle.getAttribute("aria-expanded"), "false", "re-closed mobile sheet must report aria-expanded=false");
 
   // Send a Chinese turn and wait for public-mode IndexedDB save persistence.
   await sendTurn(page, "\u67e5\u770b\u6808\u6865\u4e0a\u7684\u98ce\u706f");
@@ -430,4 +444,379 @@ test("phone 390px zh-CN: mobile Side Sheet, 0px overflow, and public-mode Indexe
   await assertNoOverflow(page, "phone zh-CN after eviction recovery");
 
   await assertClean({ allowHttp404: true });
+});
+
+async function startPublicModelReactFixture(t: TestContext) {
+  const mock = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(Buffer.from(c));
+    const parsed = chunks.length ? (JSON.parse(Buffer.concat(chunks).toString("utf8")) as { model?: string; stream?: boolean }) : {};
+    if (parsed.stream) {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: parsed.model, choices: [{ index: 0, delta: { role: "assistant", content: `Mock prose from ${parsed.model}.` }, finish_reason: null }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: parsed.model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 8, completion_tokens: 5, total_tokens: 13 } })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" }).end(
+      JSON.stringify({ id: "c0", object: "chat.completion", created: 1, model: parsed.model ?? "m", choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 } }),
+    );
+  });
+  mock.listen(0, "127.0.0.1");
+  await once(mock, "listening");
+  t.after(() => { mock.closeAllConnections(); mock.close(); });
+  const mockUrl = `http://127.0.0.1:${(mock.address() as AddressInfo).port}/v1`;
+
+  let clock = 1_000_000;
+  const visitors = await createPublicVisitors({
+    allowedModels: [mockUrl],
+    allowLoopback: true,
+    idleTtlMs: 30 * 60_000,
+    now: () => clock,
+    random: () => 0.5,
+  });
+  const web = createWeb({ public: visitors, ui: "react" }).listen(0, "127.0.0.1");
+  await once(web, "listening");
+  t.after(() => { web.closeAllConnections(); web.close(); });
+  const port = (web.address() as AddressInfo).port;
+  const server: DemoServer = { url: `http://127.0.0.1:${port}`, port, dir: "", gamesPath: "", modelsPath: "", packsDir: "", stop: async () => {} };
+  const advanceAndSweep = (ms: number) => {
+    clock += ms;
+    return visitors.sweep();
+  };
+  return { server, mockUrl, advanceAndSweep };
+}
+
+test("public mode with visitor model: 31m idle sweep preserves rewrite draft/target, Continue restores from IDB, cookie clear warns, and re-apply clears warning", async (t) => {
+  const { server, mockUrl, advanceAndSweep } = await startPublicModelReactFixture(t);
+  const { page, context, assertClean } = await openReactApp(t, { server, viewport: VIEWPORTS.desktop });
+
+  // Apply a visitor model in server memory, then play Turn 1 on Mistport.
+  const applyModel = async () => {
+    const status = await page.evaluate(async (url: string) => {
+      const r = await fetch("/models", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "openai-compatible", url, model: "demo-live", apiKey: "visitor-secret-123" }),
+      });
+      return r.status;
+    }, mockUrl);
+    assert.equal(status, 200);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("covel:models")));
+  };
+
+  await applyModel();
+  await page.reload();
+  await page.locator("main#main-content").waitFor({ state: "visible" });
+
+  await createAndOpenGame(page, "mistport", "en");
+  await finishSetupChoices(page);
+  await sendTurn(page, "I am Ash");
+  await sendTurn(page, "Inspect the foggy pier");
+  await page.locator(".story").getByText("Mock prose from demo-live.").first().waitFor({ state: "visible" });
+  await waitForIdbSave(page, 6);
+
+  // Part 1: Enter edit mode on Turn 1, sweep after 31 minutes, wait for idle refresh, then press Enter.
+  // First recovery must NOT submit a demo rewrite: it must restore, preserve draft & edit target, and show model_lost.
+  await page.locator(".story .said-edit").last().click();
+  await page.locator(".game .editing").waitFor({ state: "visible" });
+  const textarea = page.locator(".game form textarea");
+  await textarea.fill("Rewritten after idle sweep");
+  const urlBeforeSweep = page.url();
+
+  assert.equal(advanceAndSweep(31 * 60_000), 1);
+  const lostAlert = page.locator("[data-slot='alert']", { hasText: /session model key was cleared/i });
+  await lostAlert.waitFor({ state: "visible" });
+  // Wait for background /start refresh triggered by idle event to finish clearing info.hasModel.
+  await page.waitForTimeout(150);
+
+  await textarea.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction((oldUrl: string) => location.href !== oldUrl && document.documentElement.dataset.state === "idle", urlBeforeSweep);
+
+  await page.locator(".game .editing").waitFor({ state: "visible" });
+  assert.equal(await textarea.inputValue(), "Rewritten after idle sweep", "draft must survive first post-model-loss recovery");
+  assert.equal(await page.locator(".story .said-text", { hasText: "Inspect the foggy pier" }).count(), 1, "original turn must not be replaced by demo");
+  assert.equal(await page.locator(".story .said-text", { hasText: "Rewritten after idle sweep" }).count(), 0);
+  await lostAlert.waitFor({ state: "visible" });
+
+  // Part 2: Re-apply visitor model (even without reloading first); warning clears and rewrite submits with real model.
+  await applyModel();
+  await lostAlert.waitFor({ state: "hidden" });
+  await textarea.focus();
+  await page.keyboard.press("Enter");
+  await page.locator(".story .said-text", { hasText: "Rewritten after idle sweep" }).waitFor({ state: "visible" });
+  await waitForState(page, "idle");
+  assert.equal(await page.locator(".reply-versions .version-count").textContent(), "2 / 2");
+  await waitForIdbSave(page, 8);
+
+  // Part 3: Real idle sweep keeping cookie -> clicking Continue explicitly restores from IndexedDB without idle loop.
+  const urlBeforeContinue = page.url();
+  assert.equal(advanceAndSweep(31 * 60_000), 1);
+  await lostAlert.waitFor({ state: "visible" });
+  await lostAlert.getByRole("button", { name: "Continue" }).click();
+  await page.waitForFunction((oldUrl: string) => location.href !== oldUrl && document.documentElement.dataset.state === "idle", urlBeforeContinue);
+  assert.equal(await page.locator(".story .said-text", { hasText: "Rewritten after idle sweep" }).count(), 1);
+  await lostAlert.waitFor({ state: "visible" });
+  assert.equal(await lostAlert.getByRole("button", { name: "Continue" }).count(), 0, "restored live session must not loop back to idle Continue");
+
+  // Part 4: Re-apply model, play a turn, then clear cookies (stale info.hasModel=true) -> submit warns and preserves draft.
+  await applyModel();
+  await lostAlert.waitFor({ state: "hidden" });
+  await sendTurn(page, "Walk down to the jetty");
+  await waitForIdbSave(page, 9);
+
+  const urlBeforeCookieClear = page.url();
+  await context.clearCookies();
+  await textarea.fill("After cookie clear");
+  await page.locator(".game form button[type='submit']").click();
+  await page.waitForFunction((oldUrl: string) => location.href !== oldUrl && document.documentElement.dataset.state === "idle", urlBeforeCookieClear);
+  await lostAlert.waitFor({ state: "visible" });
+  assert.equal(await textarea.inputValue(), "After cookie clear");
+  assert.equal(await page.locator(".story .said-text", { hasText: "After cookie clear" }).count(), 0);
+
+  await assertClean({ allowHttp404: true });
+});
+
+test("public mode quota failure: Download fetches live server /save with latest turn, then falls back with timestamp toast when offline", async (t) => {
+  const { page, assertClean } = await openReactApp(t, { serverArgs: ["--public"], viewport: VIEWPORTS.desktop });
+
+  await createAndOpenGame(page, "mistport", "en");
+  await finishSetupChoices(page);
+  await sendTurn(page, "I am Ash");
+  await sendTurn(page, "Turn saved in IDB");
+  await waitForIdbSave(page, 6);
+
+  // Force subsequent IndexedDB writes to throw QuotaExceededError.
+  await page.evaluate(() => {
+    IDBObjectStore.prototype.put = function () {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    };
+  });
+
+  await sendTurn(page, "Latest turn after quota");
+  const quotaAlert = page.locator("[data-slot='alert']", { hasText: /Browser storage is full/i });
+  await quotaAlert.waitFor({ state: "visible" });
+
+  // Download from the quota alert must fetch live server /save containing the newest turn.
+  const [liveDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    quotaAlert.getByRole("button", { name: "Download" }).click(),
+  ]);
+  const livePath = await liveDownload.path();
+  assert.ok(livePath, "live download should produce a file");
+  const liveJson = await readFile(livePath, "utf8");
+  assert.ok(liveJson.includes("Latest turn after quota"), "downloaded save must contain the latest turn from live /save");
+
+  // When server /save is unreachable, fallback downloads the older IDB snapshot and shows a timestamp warning toast.
+  await page.route("**/games/*/save", (route) => route.fulfill({ status: 503, body: "offline" }));
+  const [fallbackDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    quotaAlert.getByRole("button", { name: "Download" }).click(),
+  ]);
+  const fallbackPath = await fallbackDownload.path();
+  assert.ok(fallbackPath, "fallback download should produce a file");
+  const fallbackJson = await readFile(fallbackPath, "utf8");
+  assert.ok(fallbackJson.includes("Turn saved in IDB"), "fallback save should come from IndexedDB");
+  assert.equal(fallbackJson.includes("Latest turn after quota"), false);
+  await page.getByText("Last backup", { exact: true }).waitFor({ state: "visible" });
+
+  // When both live /save and IndexedDB are unavailable (e.g. first-save quota failure), show failure toast instead of no-op.
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((res, rej) => {
+      const req = indexedDB.open("covel-browser-saves", 1);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+    await new Promise<void>((res, rej) => {
+      const tx = db.transaction("saves", "readwrite");
+      tx.objectStore("saves").clear();
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+    db.close();
+  });
+  await quotaAlert.getByRole("button", { name: "Download" }).click();
+  await page.getByText(/Could not write the file/i).waitFor({ state: "visible" });
+
+  await page.unroute("**/games/*/save");
+  await assertClean({ allowHttpStatuses: [503] });
+});
+
+test("desktop: concurrent ordinary rewrite detects stale head after another client's turn, preserves draft, and shows conflict", async (t) => {
+  const { page, assertClean } = await openReactApp(t, { viewport: VIEWPORTS.desktop });
+
+  const gameId = await createAndOpenGame(page, "mistport", "en");
+  await finishSetupChoices(page);
+  await sendTurn(page, "I am Ash");
+  await sendTurn(page, "Original harbor turn");
+
+  await page.locator(".story .said-edit").last().click();
+  await page.locator(".game .editing").waitFor({ state: "visible" });
+  const textarea = page.locator(".game form textarea");
+  await textarea.fill("Concurrent rewrite draft");
+
+  // Hold the HTTP response for our goto call while a concurrent client commits another turn after goto.
+  let intercepted = false;
+  await page.route(`**/games/${encodeURIComponent(gameId)}/call`, async (route) => {
+    const body = route.request().postDataJSON() as { name?: string };
+    if (body?.name !== "kernel@1/goto" || intercepted) {
+      await route.continue();
+      return;
+    }
+    intercepted = true;
+    const gotoResp = await route.fetch();
+    const gotoBody = await gotoResp.text();
+
+    // Concurrent client submits a turn right after goto succeeded on the server.
+    const otherRes = await page.request.post(`${page.url().split("#")[0]}games/${encodeURIComponent(gameId)}/call`, {
+      data: { name: "main@1/respond", input: { text: "Concurrent client turn" }, request: "other-client-1" },
+    });
+    assert.equal(otherRes.status(), 200);
+    await page.locator(".story .said-text", { hasText: "Concurrent client turn" }).waitFor({ state: "visible" });
+
+    await route.fulfill({ response: gotoResp, body: gotoBody });
+  });
+
+  await page.locator(".game form button[type='submit']").click();
+  const conflictAlert = page.locator("[role='alert']", { hasText: /Something else changed it at the same time/i });
+  await conflictAlert.waitFor({ state: "visible" });
+  // No raw English hover title attribute on localized alert text.
+  assert.equal(await conflictAlert.locator("span[title]").count(), 0);
+  assert.equal(await textarea.inputValue(), "Concurrent rewrite draft", "conflict must preserve user draft");
+  assert.equal(
+    await page.locator(".story .said-text", { hasText: "Concurrent rewrite draft" }).count(),
+    0,
+    "rewrite must never append after a concurrent client's turn",
+  );
+
+  await page.unroute(`**/games/${encodeURIComponent(gameId)}/call`);
+  await assertClean();
+});
+
+test("public mode save conflict: Retry cancels prior SSE, preserves diverged IDB record, and never doubles subsequent turns", async (t) => {
+  const { page, assertClean } = await openReactApp(t, { serverArgs: ["--public"], viewport: VIEWPORTS.desktop });
+
+  await createAndOpenGame(page, "mistport", "en");
+  await finishSetupChoices(page);
+  await sendTurn(page, "I am Ash");
+  await sendTurn(page, "Base turn");
+  await waitForIdbSave(page, 6);
+
+  // Diverge IndexedDB history prefix (simulating another tab writing a conflicting timeline).
+  const divergedMarker = "1999-01-01T00:00:00.000Z";
+  await page.evaluate(async (marker: string) => {
+    const db = await new Promise<IDBDatabase>((res, rej) => {
+      const req = indexedDB.open("covel-browser-saves", 1);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+    await new Promise<void>((res, rej) => {
+      const tx = db.transaction("saves", "readwrite");
+      const store = tx.objectStore("saves");
+      const getAll = store.getAll();
+      getAll.onsuccess = () => {
+        const rec = (getAll.result as { save: { steps: { time: string }[] } }[])[0]!;
+        rec.save.steps[0]!.time = marker;
+        store.put(rec);
+      };
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+    db.close();
+  }, divergedMarker);
+
+  await sendTurn(page, "Trigger save conflict");
+  const conflictAlert = page.locator("[data-slot='alert']", { hasText: /Another tab saved a newer or different version/i });
+  await conflictAlert.waitFor({ state: "visible" });
+
+  // Click Retry -> must abort prior SSE stream, re-check conflict without overwriting diverged IDB record.
+  await conflictAlert.getByRole("button", { name: "Try again" }).click();
+  await waitForState(page, "idle");
+  await conflictAlert.waitFor({ state: "visible" });
+
+  const idbStep0Time = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((res, rej) => {
+      const req = indexedDB.open("covel-browser-saves", 1);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+    const time = await new Promise<string>((res, rej) => {
+      const q = db.transaction("saves", "readonly").objectStore("saves").getAll();
+      q.onsuccess = () => res(((q.result as { save: { steps: { time: string }[] } }[])[0]!).save.steps[0]!.time);
+      q.onerror = () => rej(q.error);
+    });
+    db.close();
+    return time;
+  });
+  assert.equal(idbStep0Time, divergedMarker, "conflict retry must never overwrite a diverged IndexedDB save");
+
+  // Sending a follow-up turn must appear EXACTLY ONCE (proving no stacked duplicate SSE subscriptions).
+  await sendTurn(page, "Single SSE turn check");
+  assert.equal(await page.locator(".story .said-text", { hasText: "Single SSE turn check" }).count(), 1);
+
+  await assertClean();
+});
+
+test("desktop: edit target and draft survive both same-game language switch and Adjust callDirect 404 recovery", async (t) => {
+  // Part A: Same-game language switch (en -> ja) while editing preserves edit target and rewrites cleanly.
+  const s1 = await openReactApp(t, { viewport: VIEWPORTS.desktop });
+  await createAndOpenGame(s1.page, "mistport", "en");
+  await finishSetupChoices(s1.page);
+  await sendTurn(s1.page, "I am Ash");
+  await sendTurn(s1.page, "English harbor line");
+
+  await s1.page.locator(".story .said-edit").last().click();
+  await s1.page.locator(".game .editing").waitFor({ state: "visible" });
+  const ta1 = s1.page.locator(".game form textarea");
+  await ta1.fill("Rewritten after Japanese switch");
+
+  await s1.page.locator("[data-slot='desktop-rail']").getByRole("button", { name: "Settings" }).click();
+  const settingsDialog = s1.page.getByRole("dialog");
+  await settingsDialog.waitFor({ state: "visible" });
+  await settingsDialog.getByRole("combobox", { name: "Language" }).click();
+  await s1.page.getByRole("option", { name: "\u65e5\u672c\u8a9e" }).click();
+  await s1.page.waitForFunction(() => document.documentElement.lang === "ja");
+  await settingsDialog.locator("button").first().focus();
+  await s1.page.keyboard.press("Escape");
+  await settingsDialog.waitFor({ state: "hidden" });
+  await waitForState(s1.page, "idle");
+
+  await s1.page.locator(".game .editing").waitFor({ state: "visible" });
+  assert.equal(await ta1.inputValue(), "Rewritten after Japanese switch");
+  await s1.page.locator(".game form button[type='submit']").click();
+  await s1.page.locator(".reply-versions .version-count").waitFor({ state: "visible" });
+  assert.equal(await s1.page.locator(".reply-versions .version-count").textContent(), "2 / 2");
+  await s1.assertClean();
+
+  // Part B: Public-mode Adjust Sheet callDirect 404 restore preserves active edit target & draft.
+  const s2 = await openReactApp(t, { serverArgs: ["--public"], viewport: VIEWPORTS.desktop });
+  await createAndOpenGame(s2.page, "mistport", "en");
+  await finishSetupChoices(s2.page);
+  await sendTurn(s2.page, "I am Ash");
+  await sendTurn(s2.page, "Before adjust recovery");
+  await waitForIdbSave(s2.page, 6);
+
+  await s2.page.locator(".story .said-edit").last().click();
+  await s2.page.locator(".game .editing").waitFor({ state: "visible" });
+  const ta2 = s2.page.locator(".game form textarea");
+  await ta2.fill("Edit preserved across adjust");
+  const urlBeforeAdjust = s2.page.url();
+
+  // Open Adjust Sheet, clear cookies to force 404 inside callDirect, and save a plugin setting change.
+  await s2.page.getByRole("button", { name: "Adjust this game" }).click();
+  const adjustSheet = s2.page.getByRole("dialog", { name: "Adjust this game" });
+  await adjustSheet.waitFor({ state: "visible" });
+  await s2.context.clearCookies();
+  const firstSwitch = adjustSheet.getByRole("switch").first();
+  await firstSwitch.click();
+
+  await s2.page.waitForFunction((oldUrl: string) => location.href !== oldUrl && document.documentElement.dataset.state === "idle", urlBeforeAdjust);
+  await s2.page.locator(".game .editing").waitFor({ state: "visible" });
+  assert.equal(await ta2.inputValue(), "Edit preserved across adjust");
+  await s2.page.locator(".game form button[type='submit']").click();
+  await s2.page.locator(".reply-versions .version-count").waitFor({ state: "visible" });
+  assert.equal(await s2.page.locator(".reply-versions .version-count").textContent(), "2 / 2");
+  await s2.assertClean({ allowHttp404: true });
 });
