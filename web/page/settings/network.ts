@@ -32,12 +32,12 @@ export function createNetworkSection(): HTMLElement {
   const userInput = el("input", { type: "text", autocomplete: "off", ariaLabel: t("proxy_username") });
   const passInput = el("input", { type: "password", autocomplete: "new-password", ariaLabel: t("proxy_password") });
   const clearAuthCheck = el("input", { type: "checkbox", checked: false, ariaLabel: t("proxy_clear_auth") });
-  const clearAuthWrap = el("label", { className: "save-title-row param-wide" }, clearAuthCheck, el("small", { textContent: t("proxy_clear_auth") }));
+  const clearAuthWrap = el("label", { className: "option param-wide" }, el("small", { textContent: t("proxy_clear_auth") }), clearAuthCheck);
   const authNote = el("small", { className: "models-status" });
   const envNote = el("small", { className: "models-status" });
   const statusMsg = el("small", { className: "models-status", ariaLive: "polite" });
 
-  const saveBtn = el("button", { type: "button", className: "action", textContent: t("save_proxy") });
+  const saveBtn = el("button", { type: "button", className: "primary", textContent: t("save_proxy") });
   const clearBtn = el("button", { type: "button", textContent: t("clear_proxy") });
 
   const syncView = () => {
@@ -121,7 +121,7 @@ export function createNetworkSection(): HTMLElement {
         field(t("proxy_url"), urlInput, "param-wide"),
         field(t("proxy_no_proxy"), noProxyInput, "param-wide"),
       ),
-      el("label", { className: "save-title-row" }, useEnvCheck, el("small", { textContent: t("proxy_use_env") })),
+      el("label", { className: "option" }, el("small", { textContent: t("proxy_use_env") }), useEnvCheck),
       authDetails,
     ),
     el("div", { className: "save-actions" }, clearBtn, saveBtn),
