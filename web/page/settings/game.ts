@@ -115,10 +115,10 @@ export function openGameSettings(options: {
               return;
             }
             const issue = state.info.publicMode ? await renameBrowserSave(g.id, nextTitle) : undefined;
-            if (res && !res.ok && issue) { err.textContent = t(saveIssueKey(issue)); return; }
+            if (issue) { err.textContent = t(saveIssueKey(issue)); if (res && !res.ok) return; }
             if (nextTitle) g.title = nextTitle;
             else delete g.title;
-            showNormal();
+            if (!issue) showNormal();
           };
           row.replaceChildren(renameForm);
           nameInput.focus();

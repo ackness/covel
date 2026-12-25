@@ -1,4 +1,4 @@
-import type { Json, Result } from "#kernel";
+import type { Failure, Json, Result } from "#kernel";
 import type { Start } from "../messages.ts";
 import { downloadBrowserSave, isLiveOnServer, removeBrowserSave, syncBrowserGames } from "./browser-saves.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
@@ -137,20 +137,20 @@ export function askRemoval(id: string) {
 
 type Routes = {
   openHome: (world: WorldInfo | undefined, turn?: number) => Promise<void>;
-  openGame: (encoded: string, draft: string, turn: number) => Promise<void>;
+  openGame: (encoded: string, draft: string, turn: number, initError?: Failure) => Promise<void>;
   openSettings: (world: WorldInfo | undefined, onModeChange: () => void, focusModels?: boolean) => void;
 };
 let routes: Routes;
 
-export async function open(draft = ""): Promise<void> {
+export async function open(draft = "", initError?: Failure): Promise<void> {
   const turn = ++state.opening;
   const response = await fetch(address("/start")).catch(() => undefined);
   if (turn !== state.opening) return; // Something else was opened in the meantime.
   if (response?.status === 400) {
     state.language = "en"; // What was stored is no language.
-    return open(draft);
+    return open(draft, initError);
   }
-  if (!response?.ok) return void setTimeout(() => turn === state.opening && open(draft), 2000);
+  if (!response?.ok) return void setTimeout(() => turn === state.opening && open(draft, initError), 2000);
   state.info = await response.json();
   if (state.info.publicMode && (await syncBrowserGames(state.info), turn !== state.opening)) return;
   state.leave();
@@ -160,7 +160,7 @@ export async function open(draft = ""): Promise<void> {
   const locale = new Intl.Locale(state.language) as Intl.Locale & { getTextInfo?: () => { direction: string } };
   document.documentElement.dir = locale.getTextInfo?.().direction ?? "ltr";
   const game = location.hash.slice(2);
-  if (game) await routes.openGame(game, draft, turn);
+  if (game) await routes.openGame(game, draft, turn, initError);
   else await routes.openHome(initialWorld(state.info, state.lookingAt), turn);
 }
 

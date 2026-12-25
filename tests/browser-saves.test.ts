@@ -48,7 +48,7 @@ test("decideSaveWrite refuses stale step counts and divergent forks from sibling
   // Stale fetch from Tab A with fewer steps never overwrites Tab B's newer save.
   const stale = decideSaveWrite(base.record, { id: "g1", world: "mist-harbour", time: s1.time, save: makeFile([s0, s1]) }, 110);
   assert.equal(stale.status, "stale");
-  assert.equal(stale.existing.stepCount, 3);
+  assert.equal(stale.existing?.stepCount, 3);
 
   // Divergent step at same length is refused as conflict.
   const divergedSame = decideSaveWrite(base.record, { id: "g1", world: "mist-harbour", time: s2a.time, save: makeFile([s0, s1, s2a]) }, 120);
@@ -73,4 +73,13 @@ test("decideSaveWrite refuses stale step counts and divergent forks from sibling
   assert.equal(okTitle.status, "write");
   assert.equal(okTitle.record.title, "Fresh");
   assert.equal(okTitle.record.rev, 6);
+
+  // Tombstone record blocks resurrection from racing tabs.
+  const tombstone: BrowserSaveRecord = { ...bumped, save: { covel: 1, steps: [] }, stepCount: 0, deleted: true };
+  const afterTombstone = decideSaveWrite(tombstone, { id: "g1", world: "mist-harbour", time: s2b.time, save: makeFile([s0, s1, s2b]) }, 160);
+  assert.equal(afterTombstone.status, "stale");
+
+  // Missing record with expectedRev set (previously known save) is refused as stale instead of resurrecting.
+  const missingKnown = decideSaveWrite(undefined, { id: "g1", world: "mist-harbour", time: s2b.time, save: makeFile([s0, s1, s2b]), expectedRev: 2 }, 170);
+  assert.equal(missingKnown.status, "stale");
 });

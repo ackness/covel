@@ -10,14 +10,14 @@ import { activeMode, address, applyTheme, askRemoval, frame, json, open, post, r
 import { createStory, drawBlock } from "./story.ts";
 
 /** `encoded` is the id as it stands in an address: the browser encodes it there. */
-export async function openGame(encoded: string, draft: string, turn: number): Promise<void> {
+export async function openGame(encoded: string, draft: string, turn: number, initError?: Failure): Promise<void> {
   state.lookingAt = undefined;
   let decodedId = encoded, initRestoreError: string | undefined;
   try { decodedId = decodeURIComponent(encoded); } catch {}
   if (state.info.publicMode && !isLiveOnServer(decodedId)) {
     const restored = await restoreBrowserSave(decodedId);
     if (turn !== state.opening) return;
-    if (restored.ok) return (history.replaceState(null, "", `#/${encodeURIComponent(restored.id)}`), void open(draft));
+    if (restored.ok) return (history.replaceState(null, "", `#/${encodeURIComponent(restored.id)}`), void open(draft, initError));
     if (restored.code !== "not_found") initRestoreError = restored.code;
   }
   const game = state.info.games.find((game) => encodeURIComponent(game.id) === encoded);
@@ -67,7 +67,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   const details = el("dialog", { onclick: (event) => { if (event.target === details) details.close(); }, onclose: () => details.classList.remove("side-drawer") });
 
   /** The newest step this page has seen, and whether there is one to take back. */
-  let seen = 0, savedMark = "", restoring = false;
+  let seen = 0, savedMark = "", savingMark = "", restoring = false, pendingError = initError;
   let undoable = false;
   let turnCount = 0;
   let editing: { seq: number; parent: number } | undefined;
@@ -202,7 +202,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         const again = await post<Result>(`/games/${encodeURIComponent(restored.id)}/call`, { name, input: value, request: mine.request, seen: at });
         sending = false;
         if (again.ok) { mine.arrived = true; await persistLiveSave(restored.id, world?.id ?? game?.world ?? null, game?.title); }
-        return (goToRestored(restored.id, !again.ok && text ? text : ""), again.ok && again);
+        return (goToRestored(restored.id, !again.ok && text ? text : "", again.ok ? undefined : again.error), again.ok && again);
       }
       if (restored.code !== "not_found") { sending = false; reportRestoreError(restored.code, retry ?? (() => void call(name, value, undefined, at))); if (text) input.value ||= text; return (update(), false); }
     }
@@ -234,7 +234,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
       error.retryable && el("button", { textContent: t("retry"), onclick: again }) || "",
     );
   }
-  const goToRestored = (nextId: string, nextDraft: string) => { history.replaceState(null, "", `#/${encodeURIComponent(nextId)}`); void open(nextDraft); };
+  const goToRestored = (nextId: string, nextDraft: string, err?: Failure) => { history.replaceState(null, "", `#/${encodeURIComponent(nextId)}`); void open(nextDraft, err); };
   const reportRestoreError = (code: string, again: () => void) => report({ code, message: code, retryable: code === "unavailable" || code === "rate_limited" }, again);
   const reportSaveIssue = (issue: SaveIssue) => { notice.dataset.soft = "1"; notice.replaceChildren(el("span", { textContent: t(saveIssueKey(issue)) }), issue === "conflict" ? el("button", { textContent: t("retry"), onclick: () => void open(input.value) }) : ""); update(); };
 
@@ -308,8 +308,16 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         if (composer.hidden) {
           if (document.activeElement === document.body) focus.querySelector("button")?.focus(); // The one just used is gone.
         } else if (matchMedia("(hover: hover)").matches) input.focus();
+        if (pendingError) { report(pendingError, () => void open(input.value)); pendingError = undefined; }
         const saveMark = `${event.seen}:${event.branches.map((b) => `${b.seq}@${b.time}`).join(",")}`;
-        if (state.info.publicMode && saveMark !== savedMark) { savedMark = saveMark; void persistLiveSave(gameId, world?.id ?? game?.world ?? null, game?.title).then((i) => i && !left.signal.aborted && reportSaveIssue(i)); }
+        if (state.info.publicMode && saveMark !== savedMark && saveMark !== savingMark) {
+          savingMark = saveMark;
+          void persistLiveSave(gameId, world?.id ?? game?.world ?? null, game?.title).then((r) => {
+            if (savingMark === saveMark) savingMark = "";
+            if (r.saved) savedMark = saveMark;
+            else if (r.issue && !left.signal.aborted) reportSaveIssue(r.issue);
+          });
+        }
         break;
       }
     }
@@ -338,7 +346,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   );
   if (state.info.publicMode) subscribeBrowserSaves((msg) => {
     if (left.signal.aborted) return;
-    if (msg.type === "deleted" && msg.id === gameId) receive({ type: "removed" });
+    if (msg.type === "deleted" && msg.ids.includes(gameId)) receive({ type: "removed" });
     else if (msg.type === "remapped" && msg.oldId === gameId) goToRestored(msg.newId, input.value);
     else if (msg.type === "renamed" && msg.id === gameId && game) { if (msg.title) game.title = msg.title; else delete game.title; }
   }, left.signal);
