@@ -605,7 +605,7 @@ test("phone 390x844 & zh-CN: localized tabbed Settings modal and Game Settings S
     body: JSON.stringify({ world: "mistport", language: "zh-CN", gameplay: "story", extensions: [] }),
   })).json()) as { id: string };
   await page.goto(`${server.url}/#/${encodeURIComponent(created.id)}`);
-  await page.locator("header").getByRole("button", { name: "\u8c03\u6574" }).click();
+  await page.locator('[data-slot="mobile-nav"]').getByRole("button", { name: "\u63d2\u4ef6" }).click();
   const sheet = page.locator('[data-slot="sheet-content"]');
   await sheet.waitFor({ state: "visible" });
   await sheet.getByRole("combobox", { name: "\u7bc7\u5e45\u957f\u5ea6" }).waitFor({ state: "visible" });
