@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { CovelError, fail, pick } from "#kernel";
 import { isPostgresUrl } from "../plugins/storage-postgres/index.ts";
-import { commitFilePair, safeDecode, type FileCommitOp } from "./host-io.ts";
+import { commitFilePair, readBodyBuffer, safeDecode, statNoFollow, type FileCommitOp } from "./host-io.ts";
 import { findPacks, packFile, parseJson, problem, readJson, readPluginManifest, readWorld, themeManifest } from "./packs.ts";
 import { snapshot } from "./plugins.ts";
 import { planRevocations, sanitizePathError } from "./trust.ts";
@@ -76,16 +76,10 @@ function assertConfigDir(gamesPath: string): string {
 }
 
 function statKind(path: string, kind: "file" | "dir", label: string, msg = `${label} must be a regular ${kind === "file" ? "file" : "directory"}`): boolean {
-  return wrapFs(() => {
-    try {
-      const st = lstatSync(path);
-      if (kind === "file" ? !st.isFile() : !st.isDirectory()) throw fail("not_allowed", msg);
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-      throw error;
-    }
-  }, label);
+  const st = statNoFollow(path, label, "unavailable");
+  if (!st) return false;
+  if (kind === "file" ? !st.isFile() : !st.isDirectory()) throw fail("not_allowed", msg);
+  return true;
 }
 
 function readSafeJson<T>(path: string, schema: z.ZodType<T>, fallback: T, label: string): T {
@@ -121,6 +115,17 @@ export function withPackLock<T>(packsDir: string, gamesPath: string | undefined,
   return dirs.length === 2 ? withInstallLock(dirs[0]!, () => withInstallLock(dirs[1]!, fn)) : withInstallLock(dirs[0]!, fn);
 }
 
+function isDeadLockHolder(lockPath: string): boolean {
+  let raw = "";
+  try { raw = readFileSync(lockPath, "utf8").trim(); } catch { return false; }
+  const match = /^(\d+)$/.exec(raw);
+  if (!match) return false;
+  const pid = Number(match[1]);
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  try { process.kill(pid, 0); return false; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+}
+
 function withInstallLock<T>(dir: string, fn: () => T): T {
   const lockPath = join(dir, ".covel-install.lock");
   let fd: number | undefined, lockId: string | undefined;
@@ -137,7 +142,10 @@ function withInstallLock<T>(dir: string, fn: () => T): T {
     } catch (error) {
       if (fd !== undefined) { try { closeSync(fd); } catch {} fd = undefined; }
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw fail("unavailable", "Could not access pack lock");
-      try { if (Date.now() - lstatSync(lockPath).mtimeMs > 30_000) { rmSync(lockPath, { force: true }); continue; } } catch {}
+      const st = statNoFollow(lockPath, "Pack lock", "unavailable");
+      if (!st) continue;
+      if (!st.isFile()) throw fail("not_allowed", "Pack lock must be a regular file");
+      if (isDeadLockHolder(lockPath)) { try { rmSync(lockPath, { force: true }); } catch {} continue; }
       if (Date.now() >= deadline) throw fail("conflict", "Another pack operation is in progress; try again");
       Atomics.wait(LOCK_WAIT, 0, 0, 20);
     }
@@ -283,15 +291,7 @@ async function safeFetchBytes(startUrl: string, options: { fetch?: typeof fetch;
     if (!res.ok) { await res.body?.cancel().catch(() => {}); throw fail("unavailable", `Download failed with HTTP ${res.status}`); }
     if (Number(res.headers.get("content-length") ?? "0") > options.maxBytes) { await res.body?.cancel().catch(() => {}); throw fail("pack_too_large", "Download exceeds maximum allowed size"); }
     if (!res.body) return Buffer.alloc(0);
-    const reader = res.body.getReader(), chunks: Buffer[] = [];
-    let total = 0;
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if ((total += value.byteLength) > options.maxBytes) { await reader.cancel().catch(() => {}); throw fail("pack_too_large", "Download exceeds maximum allowed size"); }
-      chunks.push(Buffer.from(value));
-    }
-    return Buffer.concat(chunks, total);
+    return (await readBodyBuffer(res.body, options.maxBytes, { onLimit: () => fail("pack_too_large", "Download exceeds maximum allowed size") }))!;
   }
   throw fail("unavailable", "Too many redirects");
 }
@@ -420,6 +420,37 @@ function linkedPlugins(packsDir: string, slug: string, store: Record<string, Ins
   return [...ids];
 }
 
+function commitPackDirAndJson(opts: {
+  slug: string; packsDir: string; targetDir: string; backupExisting: boolean;
+  stage?: { dir: string; dirId: string }; fileOps: readonly FileCommitOp[]; hooks?: CommitHooks;
+}): void {
+  const { stage } = opts;
+  let backupDir: string | undefined, movedNewIn = false;
+  try {
+    if (opts.backupExisting) {
+      backupDir = join(dirname(opts.packsDir), `.covel-backup-${process.pid}-${randomBytes(4).toString("hex")}`);
+      wrapFs(() => renameSync(opts.targetDir, backupDir!), "pack folder");
+    }
+    if (stage) { wrapFs(() => renameSync(stage.dir, opts.targetDir), "pack folder"); movedNewIn = true; }
+    opts.hooks?.beforeJsonCommit?.();
+    commitJsonFiles(opts.fileOps, opts.hooks);
+  } catch (error) {
+    if (movedNewIn && stage) {
+      const liveId = dirIdentity(opts.targetDir);
+      if ((liveId && liveId !== stage.dirId) || (!liveId && existsSync(opts.targetDir)))
+        throw fail("conflict", `Pack "${opts.slug}" changed on disk during rollback; preserved live directory and backup`);
+      if (liveId === stage.dirId) try { rmSync(opts.targetDir, { recursive: true, force: true }); } catch {}
+    }
+    if (backupDir && existsSync(backupDir)) {
+      if (existsSync(opts.targetDir))
+        throw fail("conflict", `Pack "${opts.slug}" changed on disk during rollback; preserved live directory and backup`);
+      try { renameSync(backupDir, opts.targetDir); } catch {}
+    }
+    throw error;
+  }
+  if (backupDir) try { rmSync(backupDir, { recursive: true, force: true }); } catch {}
+}
+
 export function commitPreparedPack(prepared: PreparedPack, opts: { packsDir: string; gamesPath: string; hooks?: CommitHooks }): { record: InstalledPackRecord; affectedPluginIds: string[] } {
   const slug = requireSlug(prepared.slug), packsDir = resolve(opts.packsDir), cfgDir = assertConfigDir(opts.gamesPath);
   return withPackLock(packsDir, opts.gamesPath, () => {
@@ -446,7 +477,6 @@ export function commitPreparedPack(prepared: PreparedPack, opts: { packsDir: str
     const effectiveSource: PackSource = prepared.source.kind === "zip" && effectiveSubpath ? { ...prepared.source, subpath: effectiveSubpath } : prepared.source;
 
     const stageDir = wrapFs(() => mkdtempSync(join(dirname(packsDir), ".covel-stage-")), "staging folder");
-    let backupDir: string | undefined, movedNewIn = false;
     try {
       extractZipToDir(prepared.zipBytes, stageDir, { subpath: effectiveSubpath });
       const meta = validateStagePack(stageDir, packsDir, slug, Boolean(prepared.replace));
@@ -466,25 +496,7 @@ export function commitPreparedPack(prepared: PreparedPack, opts: { packsDir: str
         { path: storePath, content: `${JSON.stringify({ ...store, [slug]: record }, null, 2)}\n`, label: "installed.json" },
         ...(trustPlan?.next ? [{ path: trustPlan.path, content: `${JSON.stringify(trustPlan.next, null, 2)}\n`, label: "trusted.json" }] : []),
       ];
-      try {
-        if (exists) { backupDir = join(dirname(packsDir), `.covel-backup-${process.pid}-${randomBytes(4).toString("hex")}`); wrapFs(() => renameSync(targetDir, backupDir!), "pack folder"); }
-        wrapFs(() => renameSync(stageDir, targetDir), "pack folder");
-        movedNewIn = true;
-        opts.hooks?.beforeJsonCommit?.();
-        commitJsonFiles(fileOps, opts.hooks);
-      } catch (error) {
-        if (movedNewIn) {
-          const liveId = dirIdentity(targetDir);
-          if ((liveId && liveId !== movedDirId) || (!liveId && existsSync(targetDir))) throw fail("conflict", `Pack "${slug}" changed on disk during rollback; preserved live directory and backup`);
-          if (liveId === movedDirId) try { rmSync(targetDir, { recursive: true, force: true }); } catch {}
-        }
-        if (backupDir && existsSync(backupDir)) {
-          if (existsSync(targetDir)) throw fail("conflict", `Pack "${slug}" changed on disk during rollback; preserved live directory and backup`);
-          try { renameSync(backupDir, targetDir); } catch {}
-        }
-        throw error;
-      }
-      if (backupDir) try { rmSync(backupDir, { recursive: true, force: true }); } catch {}
+      commitPackDirAndJson({ slug, packsDir, targetDir, backupExisting: exists, stage: { dir: stageDir, dirId: movedDirId }, fileOps, hooks: opts.hooks });
       return { record, affectedPluginIds: [...new Set([...prevPluginIds, ...(meta.pluginId ? [meta.pluginId] : [])])] };
     } finally { if (existsSync(stageDir)) try { rmSync(stageDir, { recursive: true, force: true }); } catch {} }
   });
@@ -586,19 +598,7 @@ export function removeInstalledPack(opts: { slug: string; packsDir: string; game
       { path: storePath, content: `${JSON.stringify(nextStore, null, 2)}\n`, label: "installed.json" },
       ...(trustPlan?.next ? [{ path: trustPlan.path, content: `${JSON.stringify(trustPlan.next, null, 2)}\n`, label: "trusted.json" }] : []),
     ];
-    let backupDir: string | undefined;
-    try {
-      if (isDir) { backupDir = join(dirname(packsDir), `.covel-backup-${process.pid}-${randomBytes(4).toString("hex")}`); wrapFs(() => renameSync(targetDir, backupDir!), "pack folder"); }
-      opts.hooks?.beforeJsonCommit?.();
-      commitJsonFiles(fileOps, opts.hooks);
-    } catch (error) {
-      if (backupDir && existsSync(backupDir)) {
-        if (existsSync(targetDir)) throw fail("conflict", `Pack "${slug}" changed on disk during rollback; preserved live directory and backup`);
-        try { renameSync(backupDir, targetDir); } catch {}
-      }
-      throw error;
-    }
-    if (backupDir) try { rmSync(backupDir, { recursive: true, force: true }); } catch {}
+    commitPackDirAndJson({ slug, packsDir, targetDir, backupExisting: isDir, fileOps, hooks: opts.hooks });
     return { removedPluginIds };
   });
 }
