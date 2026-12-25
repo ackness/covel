@@ -11,6 +11,7 @@ import {
   MAX_SETTINGS_CHARS, applySettings, backupSettings, exportSettingsJson, formatBytes,
   parseSettingsJson, pluginSchemasOf, readSettingsBackup, resetSettings, restoreSettingsBackup,
 } from "@/lib/headless.ts";
+import { downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 
@@ -53,12 +54,7 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) 
   const snap = readSettingsBackup(undefined, schemas);
 
   const handleExport = () => {
-    const url = URL.createObjectURL(new Blob([exportSettingsJson(undefined, schemas)], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "covel-settings.json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadBlob(new Blob([exportSettingsJson(undefined, schemas)], { type: "application/json" }), "covel-settings.json");
     toast({ title: t("data_exported"), variant: "success" });
   };
 

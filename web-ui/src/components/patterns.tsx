@@ -170,39 +170,3 @@ export function MeterBar({
     </div>
   );
 }
-
-/** Consistent header for modals and sheets. */
-export function ModalHeader({
-  title,
-  description,
-  className,
-}: {
-  title: ReactNode;
-  description?: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={cn("space-y-0.5 border-b border-border px-5 py-3.5 pe-12", className)}>
-      <h2 className="text-base font-semibold tracking-tight text-foreground">{title}</h2>
-      {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
-    </div>
-  );
-}
-
-/** Consistent footer bar for dialog/sheet/form actions. */
-export function ActionFooter({
-  children,
-  status,
-  className,
-}: {
-  children: ReactNode;
-  status?: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={cn("flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3", className)}>
-      <div className="min-w-0 text-xs text-muted-foreground">{status}</div>
-      <div className="flex flex-wrap items-center gap-2">{children}</div>
-    </div>
-  );
-}

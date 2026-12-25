@@ -24,7 +24,7 @@ import { SavesPanel } from "./SavesPanel.tsx";
  * saved games (download/rename/delete via Tier 3 ConfirmDialog), portraits, proposals, and extensions/plugins.
  */
 export default function GameSettingsSheet() {
-  const { info, language, activeWorld, encodedGameId, gameSettingsOpen, activeGame, setGameSettingsOpen, refreshStart, t } = useApp();
+  const { info, language, activeWorld, encodedGameId, gameId: routeGameId, gameSettingsOpen, activeGame, setGameSettingsOpen, refreshStart, t } = useApp();
   const { toast } = useToast();
 
   const shared = activeGame && activeGame.encodedId === encodedGameId ? activeGame : null;
@@ -49,10 +49,7 @@ export default function GameSettingsSheet() {
     return ref;
   };
 
-  const gameId = useMemo(() => {
-    if (!encodedGameId) return "";
-    try { return decodeURIComponent(encodedGameId); } catch { return encodedGameId; }
-  }, [encodedGameId]);
+  const gameId = routeGameId ?? "";
 
   const when = useMemo(
     () => new Intl.DateTimeFormat(language, { dateStyle: "short", timeStyle: "short" }),

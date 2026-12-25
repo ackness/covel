@@ -3,7 +3,7 @@ import { Fragment, type ReactNode } from "react";
 import { AssetImage } from "@/components/AssetImage.tsx";
 import { MeterBar } from "@/components/patterns.tsx";
 import { Button } from "@/components/ui/button.tsx";
-import { parseInline, parseProse, splitDialogueParagraph, type CastMember, type Inline } from "@/lib/headless.ts";
+import { parseInline, parseProse, splitDialogueParagraph, splitProseBlocks, type CastMember, type Inline } from "@/lib/headless.ts";
 import { cn } from "@/lib/utils";
 
 export type ChooseHandler = (option: { call: string; input: Json }) => void;
@@ -67,21 +67,7 @@ export function Prose({
     );
   }
 
-  const clean = text.replace(/\r\n?/g, "\n");
-  const raw: ({ type: "hr" } | { type: "p" | "quote"; lines: string[] })[] = [];
-  for (const line of clean.split("\n")) {
-    if (/^\s*$/.test(line)) raw.push({ type: "p", lines: [] });
-    else if (/^\s*-{3,}\s*$/.test(line)) raw.push({ type: "hr" });
-    else {
-      const q = /^\s*> ?(.*)$/.exec(line);
-      const type = q ? "quote" : "p";
-      const last = raw.at(-1);
-      if (last?.type === type) last.lines.push(q ? q[1]! : line);
-      else raw.push({ type, lines: [q ? q[1]! : line] });
-    }
-  }
-  const kept = raw.filter((b) => b.type === "hr" || b.lines.length > 0);
-  const tailLive = streaming && !/\n\s*\n\s*$/.test(clean);
+  const { blocks: kept, tailLive } = splitProseBlocks(text, streaming);
 
   return (
     <div className={cn("prose covel-prose space-y-3", className)}>

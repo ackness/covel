@@ -3,7 +3,7 @@ import type { ShownStep } from "../messages.ts";
 import { attachAssetImage, drawImage } from "./assets.ts";
 import { splitDialogueParagraph, type CastMember } from "./dialogue.ts";
 import { el } from "./dom.ts";
-import { parseInline, parseProse, type Inline } from "./format.ts";
+import { parseInline, parseProse, splitProseBlocks, type Inline } from "./format.ts";
 import { readReadingPrefs, visibleWindow, type VisibleMessages } from "./reading.ts";
 import { getSoundVolume } from "./sound.ts";
 import { address, state, t } from "./start.ts";
@@ -52,21 +52,7 @@ export function prose(text: string, streaming = false, cast: readonly CastMember
   if (cast.length === 0) {
     children = parseProse(text, streaming).map(renderProseBlock);
   } else {
-    const clean = text.replace(/\r\n?/g, "\n");
-    const raw: ({ type: "hr" } | { type: "p" | "quote"; lines: string[] })[] = [];
-    for (const line of clean.split("\n")) {
-      if (/^\s*$/.test(line)) raw.push({ type: "p", lines: [] });
-      else if (/^\s*-{3,}\s*$/.test(line)) raw.push({ type: "hr" });
-      else {
-        const q = /^\s*> ?(.*)$/.exec(line);
-        const type = q ? "quote" : "p";
-        const last = raw.at(-1);
-        if (last?.type === type) last.lines.push(q ? q[1]! : line);
-        else raw.push({ type, lines: [q ? q[1]! : line] });
-      }
-    }
-    const kept = raw.filter((b) => b.type === "hr" || b.lines.length > 0);
-    const tailLive = streaming && !/\n\s*\n\s*$/.test(clean);
+    const { blocks: kept, tailLive } = splitProseBlocks(text, streaming);
     children = kept.flatMap((b, i) => {
       const live = tailLive && i === kept.length - 1;
       if (b.type === "hr") return [el("hr")];

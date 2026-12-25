@@ -6,7 +6,6 @@
 let cachedNonce: string | undefined;
 
 export function initCspNonce(): string | undefined {
-  if (typeof document === "undefined") return undefined;
   const meta = document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]');
   const value = meta?.content?.trim();
   if (value) {

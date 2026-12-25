@@ -12,11 +12,9 @@ import { useApp } from "@/state/app.tsx";
  * - Semantic `<main id="main-content">` landmark hosting the active feature view
  */
 export function Shell({ children }: { children: ReactNode }) {
-  const { info, activeWorld, encodedGameId, activeMode, dualMode, openOverlays, toggleMode, openSettings, setGameSettingsOpen, t } = useApp();
+  const { info, activeWorld, encodedGameId, gameId, activeMode, dualMode, openOverlays, toggleMode, openSettings, setGameSettingsOpen, t } = useApp();
   const inGame = encodedGameId !== null;
-  const sessionId = encodedGameId
-    ? (() => { try { return decodeURIComponent(encodedGameId); } catch { return encodedGameId; } })()
-    : info?.games[0]?.id;
+  const sessionId = gameId ?? info?.games[0]?.id;
   const isDark = activeMode === "dark";
   const modeLabel = isDark ? t("light_mode") : t("dark_mode");
 

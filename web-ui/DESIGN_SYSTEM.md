@@ -32,7 +32,7 @@ Never use native `alert()`, `confirm()`, or `prompt()`. Every `Dialog`, `Sheet`,
 
 - **Radix UI Only**: `components.json` is pinned to `style: "new-york"` with `radix-ui` (`@/lib/utils` for `cn()`). Never mix Base UI into `web-ui/`.
 - **Strict Nonce CSP (Zero `'unsafe-inline'`)**: `web/server.ts` injects a per-request random nonce (`<meta name="csp-nonce">`) paired with `style-src 'self' 'nonce-...'`, `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-ancestors 'none'`. `initCspNonce()` feeds `get-nonce` (`react-style-singleton`) and Radix `SelectPrimitive.Viewport`; `ScrollArea` uses native `.covel-scroll` (zero runtime `<style>` injection); Vite sets `assetsInlineLimit: 0` and handles `vite:preloadError` without force-reloading mid-draft.
-- **Primitives & Composites**: `Button` + `IconButton` (enforces `aria-label`), `data-slot` on every primitive, required localized `closeLabel={t("close")}`, `patterns.tsx` (`SettingRow`, `PanelSection`, `SurfaceCard`, `EmptyState`, `StatusBadge`, `MeterBar`, `ModalHeader`, `ActionFooter`), `ErrorBoundary`, `AssetImage`, `SchemaForm` contract, and `src/hooks/*`.
+- **Primitives & Composites**: `Button` + `IconButton` (enforces `aria-label`), `data-slot` on every primitive, required localized `closeLabel={t("close")}`, `patterns.tsx` (`SettingRow`, `PanelSection`, `SurfaceCard`, `EmptyState`, `StatusBadge`, `MeterBar`), `ErrorBoundary`, `AssetImage`, `SchemaForm` contract, and `src/hooks/*`.
 
 ## 5. React 19 Architecture Do / Don't & Migration Policy
 

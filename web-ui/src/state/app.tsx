@@ -52,6 +52,7 @@ export type AppContextValue = {
   lookingAt: string | undefined;
   activeWorld: WorldInfo | undefined;
   encodedGameId: string | null;
+  gameId: string | null;
   modelLost: boolean;
   settingsOpen: boolean;
   settingsFocusModels: boolean;
@@ -80,7 +81,7 @@ export type AppContextValue = {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const { encodedGameId } = useRouteHash();
+  const { encodedGameId, gameId } = useRouteHash();
   const openOverlays = useOverlayCount();
   const openOverlaysRef = useRef(openOverlays);
   const staleHomeRef = useRef(false);
@@ -175,14 +176,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const activeWorld = useMemo<WorldInfo | undefined>(() => {
     if (!info) return undefined;
-    if (encodedGameId) {
-      let decoded = encodedGameId;
-      try { decoded = decodeURIComponent(encodedGameId); } catch {}
-      const game = info.games.find((g) => g.id === decoded);
+    if (gameId) {
+      const game = info.games.find((g) => g.id === gameId);
       return game?.world ? info.worlds.find((w) => w.id === game.world) : undefined;
     }
     return initialWorld(info, lookingAt);
-  }, [info, encodedGameId, lookingAt]);
+  }, [info, gameId, lookingAt]);
 
   const themeResolution = useMemo(() => {
     if (!info) return { active: undefined, own: "panel", meta: undefined, custom: undefined };
@@ -294,6 +293,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     lookingAt,
     activeWorld,
     encodedGameId,
+    gameId,
     modelLost,
     settingsOpen,
     settingsFocusModels,
@@ -319,7 +319,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     clearModelLost,
   }), [
     info, offline, language, theme, mode, activeMode, dualMode, readingWidth, lookingAt, activeWorld,
-    encodedGameId, modelLost, settingsOpen, settingsFocusModels, gameSettingsOpen, openOverlays, activeGame, t, setLanguage,
+    encodedGameId, gameId, modelLost, settingsOpen, settingsFocusModels, gameSettingsOpen, openOverlays, activeGame, t, setLanguage,
     setTheme, setMode, toggleMode, setReadingWidth, setLookingAt, reapplyAppearance, refreshStart,
     openSettings, closeSettings, setGameSettingsOpen, navigateHome, navigateGame, consumeHandoff, clearModelLost,
   ]);

@@ -8,7 +8,7 @@ import { useToast } from "@/state/toast.tsx";
 
 /** Shared destructive save-deletion flow using Tier 3 ConfirmDialog + Tier 1 Toast feedback. */
 export function useDeleteGame() {
-  const { info, t, encodedGameId, refreshStart, navigateHome } = useApp();
+  const { info, t, gameId, refreshStart, navigateHome } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
 
@@ -51,15 +51,11 @@ export function useDeleteGame() {
     });
     if (!confirmed) return false;
     toast({ title: t("removed"), variant: "success" });
-    if (encodedGameId) {
-      let current = encodedGameId;
-      try { current = decodeURIComponent(encodedGameId); } catch {}
-      if (current === id) {
-        navigateHome();
-        return true;
-      }
+    if (gameId === id) {
+      navigateHome();
+      return true;
     }
     await refreshStart();
     return true;
-  }, [info, t, encodedGameId, confirm, toast, navigateHome, refreshStart]);
+  }, [info, t, gameId, confirm, toast, navigateHome, refreshStart]);
 }

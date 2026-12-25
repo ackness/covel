@@ -10,11 +10,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator.tsx";
 import { Slider } from "@/components/ui/slider.tsx";
 import {
-  APPEARANCE_LIMITS, CUSTOM_PREFIX, FONT_PRESETS, applyAppearanceToElement, colorToHex,
+  APPEARANCE_LIMITS, CUSTOM_PREFIX, FONT_PRESETS, applyAppearanceToElement, colorToHex, contrastRatio,
   exportCustomThemeJson, hasDangerousCss, importCustomThemeJson, loadAppearance, loadCustomThemes,
   saveAppearance, saveCustomThemes, slugThemeId, type AppearanceOverrides, type CustomTheme, type FontPreset,
 } from "@/lib/headless.ts";
-import { cn } from "@/lib/utils";
+import { cn, downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 
@@ -27,25 +27,11 @@ const COLOR_FIELDS = [
 
 type ColorKey = (typeof COLOR_FIELDS)[number]["key"];
 
-function hexLuminance(hex: string): number {
-  const [r, g, b] = [1, 3, 5].map((i) => {
-    const v = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
-    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  }) as [number, number, number];
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function contrastRatio(a: string, b: string): number {
-  const l1 = hexLuminance(a);
-  const l2 = hexLuminance(b);
-  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-}
-
 function readComputedColors(overrides: AppearanceOverrides): Record<ColorKey, string> {
-  const computed = typeof getComputedStyle === "function" ? getComputedStyle(document.documentElement) : null;
+  const computed = getComputedStyle(document.documentElement);
   const out = {} as Record<ColorKey, string>;
   for (const c of COLOR_FIELDS) {
-    out[c.key] = colorToHex(overrides[c.key] ?? computed?.getPropertyValue(c.css), c.fallback);
+    out[c.key] = colorToHex(overrides[c.key] ?? computed.getPropertyValue(c.css), c.fallback);
   }
   return out;
 }
@@ -449,14 +435,7 @@ export function AppearanceTab({
                     <Button
                       variant="outline"
                       size="xs"
-                      onClick={() => {
-                        const url = URL.createObjectURL(new Blob([exportCustomThemeJson(item)], { type: "application/json" }));
-                        const a = document.createElement("a");
-                        a.href = url;
-                        a.download = `${item.id}.json`;
-                        a.click();
-                        setTimeout(() => URL.revokeObjectURL(url), 1000);
-                      }}
+                      onClick={() => downloadBlob(new Blob([exportCustomThemeJson(item)], { type: "application/json" }), `${item.id}.json`)}
                     >
                       <Download aria-hidden="true" />
                       {t("export_theme")}

@@ -112,12 +112,24 @@ function parseColorRgb(color: string): [number, number, number] | undefined {
   return undefined;
 }
 
-function contrastOnColor(color: string): string | undefined {
+function relativeLuminance(color: string): number | undefined {
   const rgb = parseColorRgb(color);
   if (!rgb) return undefined;
   const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-  const lum = 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
-  return lum > 0.179 ? "#111318" : "#ffffff";
+  return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+}
+
+function contrastOnColor(color: string): string | undefined {
+  const lum = relativeLuminance(color);
+  return lum === undefined ? undefined : lum > 0.179 ? "#111318" : "#ffffff";
+}
+
+/** Computes the WCAG 2.2 contrast ratio between two safe hex/rgb/hsl colors (returns 1 if unparseable). */
+export function contrastRatio(a: string, b: string): number {
+  const l1 = relativeLuminance(sanitizeColor(a) ?? a);
+  const l2 = relativeLuminance(sanitizeColor(b) ?? b);
+  if (l1 === undefined || l2 === undefined) return 1;
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
 function checkRange(raw: unknown, [min, max]: readonly [number, number], step: number): number | undefined {

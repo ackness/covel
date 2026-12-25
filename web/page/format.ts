@@ -50,10 +50,12 @@ export function parseInline(text: string, streaming = false): Inline[] {
   return nodes;
 }
 
-/** Splits story text into paragraphs, blockquotes and rules, with safe inline emphasis. */
-export function parseProse(text: string, streaming = false): ProseBlock[] {
+export type RawProseBlock = { type: "hr" } | { type: "p" | "quote"; lines: string[] };
+
+/** Splits raw story markdown into non-empty paragraphs, blockquotes and rules, preserving live streaming tail state. */
+export function splitProseBlocks(text: string, streaming = false): { blocks: RawProseBlock[]; tailLive: boolean } {
   const clean = text.replace(/\r\n?/g, "\n");
-  const raw: ({ type: "hr" } | { type: "p" | "quote"; lines: string[] })[] = [];
+  const raw: RawProseBlock[] = [];
   for (const line of clean.split("\n")) {
     if (/^\s*$/.test(line)) raw.push({ type: "p", lines: [] });
     else if (/^\s*-{3,}\s*$/.test(line)) raw.push({ type: "hr" });
@@ -65,8 +67,15 @@ export function parseProse(text: string, streaming = false): ProseBlock[] {
       else raw.push({ type, lines: [q ? q[1]! : line] });
     }
   }
-  const kept = raw.filter((b) => b.type === "hr" || b.lines.length > 0);
-  const tailLive = streaming && !/\n\s*\n\s*$/.test(clean);
+  return {
+    blocks: raw.filter((b) => b.type === "hr" || b.lines.length > 0),
+    tailLive: streaming && !/\n\s*\n\s*$/.test(clean),
+  };
+}
+
+/** Splits story text into paragraphs, blockquotes and rules, with safe inline emphasis. */
+export function parseProse(text: string, streaming = false): ProseBlock[] {
+  const { blocks: kept, tailLive } = splitProseBlocks(text, streaming);
   return kept.map((b, i): ProseBlock => {
     const live = tailLive && i === kept.length - 1;
     if (b.type === "hr") return { type: "hr" };

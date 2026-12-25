@@ -7,6 +7,7 @@ import {
   appearanceCssVars,
   applyAppearanceToElement,
   colorToHex,
+  contrastRatio,
   exportCustomThemeJson,
   importCustomThemeJson,
   loadAppearance,
@@ -127,6 +128,9 @@ test("exportCustomThemeJson round-trips cleanly, deduplicates IDs, computes cont
   assert.equal(appearanceCssVars({ accent: "hsl(220, 25%, 12%)" })["--on-accent"], "#ffffff");
   assert.equal(appearanceCssVars({ accent: "hsl(50 90% 75%)" })["--on-accent"], "#111318");
   assert.equal(appearanceCssVars({ accent: "#808080" })["--on-accent"], "#111318");
+  assert.ok(contrastRatio("#000000", "#ffffff") > 20.9);
+  assert.ok(contrastRatio("rgb(13, 14, 18)", "#ffffff") > 18);
+  assert.equal(contrastRatio("not-a-color", "#ffffff"), 1);
 
   // applyAppearanceToElement sets active vars and removes cleared vars.
   const map = new Map<string, string>();

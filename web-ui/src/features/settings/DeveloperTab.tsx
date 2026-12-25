@@ -21,15 +21,11 @@ const fmtTime = (iso: string) => {
 };
 
 export function DeveloperTab() {
-  const { info, encodedGameId, t } = useApp();
+  const { info, gameId, t } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
 
-  const initialGame = encodedGameId
-    ? (() => { try { return decodeURIComponent(encodedGameId); } catch { return encodedGameId; } })()
-    : "";
-
-  const [activeGame, setActiveGame] = useState(initialGame);
+  const [activeGame, setActiveGame] = useState(gameId ?? "");
   const [report, setReport] = useState<DebugReportView | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
   const [loading, setLoading] = useState(false);

@@ -52,18 +52,13 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
   const tabsId = useId();
   const panelId = `${tabsId}-panel`;
   const tabRefs = useRef(new Map<TabId, HTMLButtonElement>());
-  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(min-width: 768px)").matches
-      : true,
-  );
+  const [isDesktop, setIsDesktop] = useState<boolean>(() => window.matchMedia("(min-width: 768px)").matches);
   const [tab, setTab] = useState<TabId>((initialTab as TabId) || "general");
   const [developerMode, setDeveloperMode] = useState<boolean>(() => readDevMode(info?.canDebug));
   const [syncRev, setSyncRev] = useState(0);
   const [customThemesRev, setCustomThemesRev] = useState(0);
 
   useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
     const mq = window.matchMedia("(min-width: 768px)");
     const onChange = () => setIsDesktop(mq.matches);
     setIsDesktop(mq.matches);

@@ -298,9 +298,14 @@ export const removeBrowserSave = (id: string, removeServer?: (targetId: string) 
     }
     return "conflict";
   });
-export async function downloadBrowserSave(id: string): Promise<void> {
+/** Reads a non-deleted browser save snapshot (including remapped aliases) through the shared IDB handle. */
+export async function readBrowserSave(id: string): Promise<BrowserSaveRecord | null> {
   const res = await idbTx("readonly", (s) => findRecord(s, id));
-  if (!res.ok || !res.value || res.value.record.deleted) return;
-  const url = URL.createObjectURL(new Blob([JSON.stringify(res.value.record.save)], { type: "application/json" }));
+  return res.ok && res.value && !res.value.record.deleted ? res.value.record : null;
+}
+export async function downloadBrowserSave(id: string): Promise<void> {
+  const record = await readBrowserSave(id);
+  if (!record) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(record.save)], { type: "application/json" }));
   Object.assign(document.createElement("a"), { href: url, download: `${id}.json` }).click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

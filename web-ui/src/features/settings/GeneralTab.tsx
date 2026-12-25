@@ -1,7 +1,6 @@
 import { Moon, Sun } from "lucide-react";
 import { PanelSection, SettingRow } from "@/components/patterns.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
-import { Separator } from "@/components/ui/separator.tsx";
 import { Switch } from "@/components/ui/switch.tsx";
 import { CUSTOM_PREFIX, loadCustomThemes, saveAppearance } from "@/lib/headless.ts";
 import { useApp, type ReadingWidth } from "@/state/app.tsx";
@@ -162,25 +161,22 @@ export function GeneralTab({
         />
 
         {info.canDebug ? (
-          <>
-            <Separator className="hidden" />
-            <SettingRow
-              label={t("developer_mode")}
-              htmlFor="settings-developer-mode"
-              control={
-                <Switch
-                  id="settings-developer-mode"
-                  checked={developerMode}
-                  aria-label={t("developer_mode")}
-                  onCheckedChange={(checked) => {
-                    localStorage.setItem("developerMode", checked ? "1" : "0");
-                    onDeveloperChange(checked);
-                    notifySaved();
-                  }}
-                />
-              }
-            />
-          </>
+          <SettingRow
+            label={t("developer_mode")}
+            htmlFor="settings-developer-mode"
+            control={
+              <Switch
+                id="settings-developer-mode"
+                checked={developerMode}
+                aria-label={t("developer_mode")}
+                onCheckedChange={(checked) => {
+                  localStorage.setItem("developerMode", checked ? "1" : "0");
+                  onDeveloperChange(checked);
+                  notifySaved();
+                }}
+              />
+            }
+          />
         ) : null}
       </div>
     </PanelSection>
