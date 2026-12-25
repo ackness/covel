@@ -8,7 +8,7 @@ import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Js
 import { describe, describePlugins, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
-import type { ScreenEvent, ShownStep, Start } from "./messages.ts";
+import type { Branch, ScreenEvent, ShownStep, Start } from "./messages.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
 const texts = readTexts(join(import.meta.dirname, "../cli/texts"));
@@ -44,14 +44,52 @@ function installed(game: Game) {
   return { world: origin?.world, extensions };
 }
 const newGame = z.object({ world: z.string(), language: z.string(), extensions: z.array(z.string()).default([]) });
+const renameGame = z.object({ title: z.string().max(120) });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
 const streamEvent = (event: ScreenEvent) => `data: ${JSON.stringify(event)}\n\n`;
+const BACK: Record<string, true> = { "kernel@1/goto": true, "kernel@1/undo": true };
+
+/** Distinct story routes (branch tips plus the current position when rewound), active first. */
+export function branchesOf(steps: readonly Step[]): Branch[] {
+  if (steps.length === 0) return [];
+  const real = (seq: number | null): number | null => {
+    let at = seq;
+    while (at !== null && BACK[steps[at]!.call.name]) at = steps[at]!.parent;
+    return at;
+  };
+  const current = real(steps.length - 1);
+  const hasChild = new Set<number>();
+  for (const step of steps) {
+    if (BACK[step.call.name]) continue;
+    const parent = real(step.parent);
+    if (parent !== null) hasChild.add(parent);
+  }
+  const tips = steps.filter((s) => !BACK[s.call.name] && !hasChild.has(s.seq)).map((s) => s.seq);
+  if (current !== null && !tips.includes(current)) tips.push(current);
+  return tips
+    .map((seq) => {
+      let turn = 0;
+      let preview = "";
+      for (let at: number | null = seq; at !== null; at = steps[at]!.parent) {
+        const step = steps[at]!;
+        const said = saidIn(step);
+        const story = step.shows.find((s): s is typeof s & { block: { type: "text"; text: string } } => s.block.type === "text" && typeof s.block.text === "string");
+        if (said || story) turn++;
+        if (!preview) {
+          const text = said ?? story?.block.text ?? "";
+          if (text) preview = text.replace(/\s+/g, " ").trim().slice(0, 60);
+        }
+      }
+      return { seq, turn, time: steps[seq]!.time, preview, active: seq === current };
+    })
+    .sort((a, b) => (a.active === b.active ? b.time.localeCompare(a.time) : a.active ? -1 : 1));
+}
 
 /**
  * A client like the command line: it only calls contracts and passes on what the game reports.
  * Everybody plays the same games: one password for all, or none and then only under this computer's own names.
  */
-export function createWeb(options: { kernel: Kernel; hasModel: boolean; packs: Packs; password?: string }) {
+export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?: Record<string, string>; packs: Packs; password?: string }) {
   const { kernel, password, packs } = options;
   const readers = new Map<ServerResponse, string>();
 
@@ -78,10 +116,11 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; packs: P
       themes,
       plugins: describePlugins(packs, language),
       worlds,
-      games: (await kernel.list()).map(({ game, time, origin }) => ({
-        id: game, time, world: originSchema.safeParse(origin).data?.world ?? null,
+      games: (await kernel.list()).map(({ game, time, origin, title }) => ({
+        id: game, time, world: originSchema.safeParse(origin).data?.world ?? null, ...(title ? { title } : {}),
       })),
       hasModel: options.hasModel,
+      models: options.models ?? {},
     };
   }
 
@@ -135,6 +174,11 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; packs: P
         return sendJson(response, { id: game.id });
       }
       const name = decode(id);
+      if (action === "rename") {
+        const { title } = await body(request, renameGame);
+        await kernel.rename(name, title);
+        return sendJson(response, null);
+      }
       if (action === "remove") {
         await body(request, z.null());
         await kernel.remove(name);
@@ -222,7 +266,8 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
     const canPropose = active.some((p) => p.provides.includes("propose@1"));
     const main = game.canChange() ? initial(game, "main") : null;
     send({ type: "views", main, canPropose, on: active.map((p) => p.id), extensions: installed(game).extensions,
-      status: at("status"), panel: at("panel"), focus: at("focus"), ideas: at("ideas"), undo: game.canUndo(), seen: game.steps().at(-1)!.seq });
+      status: at("status"), panel: at("panel"), focus: at("focus"), ideas: at("ideas"), undo: game.canUndo(),
+      branches: branchesOf(game.allSteps()), seen: game.steps().at(-1)!.seq });
   };
   const refresh = () => void sendViews().catch((error) => send({ type: "failed", error: toFailure(error) }));
 

@@ -216,7 +216,7 @@ export const storage = defineContract("storage@1", {
     list: {
       description: "Every stored game, its origin and when it last changed, newest first.",
       input: z.null(),
-      output: z.array(z.object({ game: z.string(), time: z.string(), origin: json })),
+      output: z.array(z.object({ game: z.string(), time: z.string(), origin: json, title: z.string().optional() })),
       effect: "read",
     },
     read: {
@@ -224,6 +224,12 @@ export const storage = defineContract("storage@1", {
       input: z.object({ game: z.string() }),
       output: z.array(stepSchema),
       effect: "read",
+    },
+    rename: {
+      description: "Set or clear the display title of a game.",
+      input: z.object({ game: z.string(), title: z.string() }),
+      output: z.null(),
+      effect: "write",
     },
     remove: {
       description: "Delete all steps of a game.",

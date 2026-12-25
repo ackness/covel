@@ -64,5 +64,18 @@
   "light_mode": "Light mode",
   "dark_mode": "Dark mode",
   "turn": "Turn {count}",
-  "turn_updates": "This turn’s updates · {count}"
+  "turn_updates": "This turn’s updates · {count}",
+  "reading_width": "Reading width",
+  "width_narrow": "Narrow",
+  "width_normal": "Standard",
+  "width_wide": "Wide",
+  "models": "Models",
+  "saves": "Saves",
+  "rename": "Rename",
+  "save_name": "Save name",
+  "save": "Save",
+  "current": "Current",
+  "branches": "Story routes",
+  "switch": "Switch",
+  "no_branches": "Only one route so far."
 }

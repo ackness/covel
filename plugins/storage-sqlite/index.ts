@@ -19,6 +19,10 @@ export function storageSqlite(path: string) {
       step TEXT NOT NULL,
       PRIMARY KEY (game, seq)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS titles (
+      game TEXT PRIMARY KEY,
+      title TEXT NOT NULL
+    ) STRICT;
   `);
   // One statement, so two programs can never both add the same step.
   const append = db.prepare(`
@@ -26,11 +30,15 @@ export function storageSqlite(path: string) {
     WHERE :expected = (SELECT coalesce(max(seq) + 1, 0) FROM steps WHERE game = :game)
   `);
   const read = db.prepare("SELECT step FROM steps WHERE game = ? ORDER BY seq");
+  const exists = db.prepare("SELECT 1 FROM steps WHERE game = ? LIMIT 1");
+  const setTitle = db.prepare("INSERT INTO titles (game, title) VALUES (?, ?) ON CONFLICT(game) DO UPDATE SET title = excluded.title");
+  const clearTitle = db.prepare("DELETE FROM titles WHERE game = ?");
   const remove = db.prepare("DELETE FROM steps WHERE game = ?");
   const list = db.prepare(`
-    SELECT game, time, max(seq), (SELECT first.step -> '$.call.input' FROM steps first
-      WHERE first.game = steps.game AND first.seq = 0) AS origin
-    FROM steps GROUP BY game ORDER BY time DESC
+    SELECT steps.game, steps.time, max(steps.seq), titles.title,
+      (SELECT first.step -> '$.call.input' FROM steps first WHERE first.game = steps.game AND first.seq = 0) AS origin
+    FROM steps LEFT JOIN titles ON titles.game = steps.game
+    GROUP BY steps.game ORDER BY steps.time DESC
   `);
 
   return definePlugin({ id: "official.storage-sqlite", scope: "host" }).provide(storage, {
@@ -40,10 +48,24 @@ export function storageSqlite(path: string) {
       return null;
     },
     read: async ({ game }) => read.all(game).map((row) => JSON.parse(row.step as string) as Step),
-    async remove({ game }) {
-      remove.run(game);
+    async rename({ game, title }) {
+      if (!exists.get(game)) throw fail("not_found", `No game ${game}`);
+      const trimmed = title.trim();
+      if (trimmed) setTitle.run(game, trimmed);
+      else clearTitle.run(game);
       return null;
     },
-    list: async () => list.all().map((row) => ({ game: row.game as string, time: row.time as string, origin: JSON.parse(row.origin as string) })),
+    async remove({ game }) {
+      remove.run(game);
+      clearTitle.run(game);
+      return null;
+    },
+    list: async () =>
+      list.all().map((row) => ({
+        game: row.game as string,
+        time: row.time as string,
+        origin: JSON.parse(row.origin as string),
+        ...(typeof row.title === "string" ? { title: row.title } : {}),
+      })),
   });
 }
