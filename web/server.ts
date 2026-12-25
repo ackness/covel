@@ -382,8 +382,13 @@ export function createWeb(options: WebOptions) {
   async function start(language: string, activeKernel?: Kernel): Promise<Start> {
     const worlds = describeWorlds(language);
     const themes = describeThemes(language);
-    const modelConfig = !visitors && modelsPath ? describeModels(modelsPath) : { providers: [], text: visitors ? {} : (options.models ?? {}) };
-    const hasModel = visitors ? false : modelsPath ? Boolean(modelConfig.text.default) : Boolean(options.hasModel);
+    let modelConfig: Start["modelConfig"] = { providers: [], text: visitors ? {} : (options.models ?? {}) };
+    let modelConfigError: string | undefined;
+    if (!visitors && modelsPath) {
+      try { modelConfig = describeModels(modelsPath); }
+      catch (error) { modelConfigError = error instanceof Error ? error.message : "Models config file is invalid"; }
+    }
+    const hasModel = visitors || modelConfigError ? false : modelsPath ? Boolean(modelConfig.text.default) : Boolean(options.hasModel);
     const games = activeKernel
       ? (await activeKernel.list()).map(({ game, time, origin, title }) => ({
           id: game, time, world: originSchema.safeParse(origin).data?.world ?? null, ...(title ? { title } : {}),
@@ -405,10 +410,11 @@ export function createWeb(options: WebOptions) {
       worlds,
       games,
       hasModel,
-      hasSpeech: !visitors && Boolean(modelConfig.text.speech) && Boolean(assets) && Boolean(modelsPath),
-      hasImage: !visitors && Boolean(modelConfig.text.image) && Boolean(assets) && Boolean(modelsPath),
+      hasSpeech: !visitors && !modelConfigError && Boolean(modelConfig.text.speech) && Boolean(assets) && Boolean(modelsPath),
+      hasImage: !visitors && !modelConfigError && Boolean(modelConfig.text.image) && Boolean(assets) && Boolean(modelsPath),
       models: modelConfig.text,
       modelConfig,
+      ...(modelConfigError ? { modelConfigError } : {}),
       network: !visitors && modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}),
       canEditModels: !visitors && Boolean(modelsPath),
       sharedModels: !visitors && Boolean(password),

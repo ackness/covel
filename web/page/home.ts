@@ -189,8 +189,11 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
     if ("id" in result) location.hash = `/${result.id}`;
     else problem.textContent = t(result.error.code === "invalid_input" ? "invalid_save" : result.error.code);
   };
-  const showGuide = !state.info.hasModel && state.info.canEditModels && localStorage.getItem("modelGuideDismissed") !== "1";
-  const noModelBar = !state.info.hasModel
+  const cfgError = state.info.modelConfigError;
+  const showGuide = !cfgError && !state.info.hasModel && state.info.canEditModels && localStorage.getItem("modelGuideDismissed") !== "1";
+  const noModelBar = cfgError
+    ? el("p", { className: "problem no-model-bar", role: "alert" }, el("span", { textContent: cfgError }), el("button", { type: "button", textContent: t("settings"), onclick: () => openSettings(world, () => {}, true) }))
+    : !state.info.hasModel
     ? el(
         "p",
         { className: "problem no-model-bar", hidden: showGuide },

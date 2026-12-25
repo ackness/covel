@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
 import { canonicalLanguage, createKernel, fail, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Json, type Kernel, type NewGame, type Step } from "#kernel";
-import { readModelsConfig, readSavedKeys } from "./models.ts";
+import { inspectModelsConfig, readModelsConfig, readSavedKeys } from "./models.ts";
 import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
 import { createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
@@ -88,7 +88,8 @@ export async function createProgram(options: { games: string; models?: string; d
     return { kernel, packs };
   };
   const { kernel, packs } = await assemble();
-  const config = readModelsConfig(options.models);
+  const { config, error: modelError } = inspectModelsConfig(options.models);
+  if (modelError) console.error(modelError);
   return {
     kernel,
     packs,
