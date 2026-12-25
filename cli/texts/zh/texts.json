@@ -291,5 +291,6 @@
   "debug_cleared": "已清空",
   "debug_empty": "还没有记录到模型调用。",
   "debug_cache": "缓存",
-  "debug_unpriced": "未定价"
+  "debug_unpriced": "未定价",
+  "v1_save": "这是 Covel V1 的存档，无法自动转换。请在 Covel V1 中继续游玩，或在 V3 中开始新局。"
 }

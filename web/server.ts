@@ -51,7 +51,7 @@ const mime: Record<string, string> = {
   ".webm": "audio/webm",
 };
 const statuses: Record<string, number> = {
-  invalid_input: 400, invalid_save: 400, missing_pack: 400, v1_pack: 400,
+  invalid_input: 400, invalid_save: 400, v1_save: 400, missing_pack: 400, v1_pack: 400,
   save_too_large: 413, pack_too_large: 413, not_allowed: 403, untrusted_source: 403, not_found: 404, conflict: 409,
 };
 const publicStatuses: Record<string, number> = { ...statuses, rate_limited: 429, unavailable: 503 };

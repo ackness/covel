@@ -291,5 +291,6 @@
   "debug_cleared": "Cleared",
   "debug_empty": "No model calls recorded yet.",
   "debug_cache": "cache",
-  "debug_unpriced": "unpriced"
+  "debug_unpriced": "unpriced",
+  "v1_save": "This is a Covel V1 save and cannot be converted. Play it in Covel V1, or start a new game in V3."
 }

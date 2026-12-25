@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { toFailure, translate } from "#kernel";
+import { createProgram, isV1Save, loadWorld, restore, save } from "../cli/program.ts";
+import { readTexts } from "../cli/texts.ts";
+import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { createWeb } from "../web/server.ts";
+import { createPublicVisitors } from "../web/visitors.ts";
+
+const V1_PLAYER_ARCHIVE = {
+  format: "covel-player-archive",
+  schemaVersion: 1,
+  exportedAt: "2026-01-01T00:00:00.000Z",
+  session: { id: "sess-1", worldId: "mistport", status: "active", phase: "playing", locale: "en", activePlugins: [], completedPlayerTurns: 2, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", metadata: {} },
+  world: null,
+  characters: [],
+  messages: [{ id: "m1", role: "assistant", content: "Fog rolls in.", createdAt: "2026-01-01T00:00:00.000Z" }],
+  playerInputs: [],
+  turns: [{ id: "t1", firstAt: "2026-01-01T00:00:00.000Z", lastAt: "2026-01-01T00:00:00.000Z" }],
+  completedPlayerTurns: [],
+  pluginState: [],
+};
+
+const V1_CHECKPOINT = {
+  schemaVersion: 3,
+  sessionId: "sess-2",
+  profile: "browser-private",
+  session: { id: "sess-2", worldId: "lantern-barrow" },
+  messages: [],
+  turnResults: [],
+  pluginData: [],
+};
+
+const V1_SESSION_TURNS = {
+  worldId: "haruka-academy",
+  turns: [{ id: "turn-1", text: "Morning bell rings." }],
+};
+
+test("isV1Save and program.restore return v1_save for V1 shapes, invalid_save for non-V1 junk, and restore valid V3 saves", async () => {
+  assert.equal(isV1Save(V1_PLAYER_ARCHIVE), true);
+  assert.equal(isV1Save(V1_CHECKPOINT), true);
+  assert.equal(isV1Save(V1_SESSION_TURNS), true);
+  assert.equal(isV1Save({ session: { id: "s1", worldId: "w1" }, messages: [] }), true);
+
+  assert.equal(isV1Save(null), false);
+  assert.equal(isV1Save([]), false);
+  assert.equal(isV1Save({}), false);
+  assert.equal(isV1Save({ covel: 1, steps: [] }), false);
+  assert.equal(isV1Save({ covel: 2, session: {}, messages: [] }), false);
+  assert.equal(isV1Save({ hello: "world" }), false);
+
+  const texts = readTexts(join(import.meta.dirname, "../cli/texts"));
+  for (const lang of ["en", "zh", "ja"]) {
+    const msg = translate(texts, lang, "v1_save");
+    assert.ok(msg && msg.includes("V1"), `localized v1_save missing for ${lang}`);
+  }
+
+  const prog = await createProgram({ games: ":memory:", models: join(tmpdir(), "covel-no-models.json") });
+  for (const sample of [V1_PLAYER_ARCHIVE, V1_CHECKPOINT, V1_SESSION_TURNS]) {
+    await assert.rejects(
+      () => restore(prog.kernel, prog.packs, sample),
+      (err) => toFailure(err).code === "v1_save",
+    );
+  }
+  await assert.rejects(
+    () => restore(prog.kernel, prog.packs, { not: "a save" }),
+    (err) => toFailure(err).code === "invalid_save",
+  );
+
+  // Valid V3 save still restores cleanly.
+  const world = await loadWorld(prog.packs.worlds.get("mist-harbour")!.folder, "en");
+  const g = await prog.kernel.create({ id: "v3-orig", ...world.start });
+  const exported = await save(prog.kernel, g.id);
+  const restored = await restore(prog.kernel, prog.packs, exported);
+  assert.equal(restored.steps().length, g.steps().length);
+});
+
+test("Web POST /restore returns HTTP 400 v1_save in both private and public modes without leaking sessions", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "covel-h6-web-"));
+  const prog = await createProgram({ games: join(dir, "games.db"), models: join(dir, "none.json") });
+  const privServer = createWeb({ ...prog });
+  const pubServer = createWeb({ public: await createPublicVisitors({}) });
+  await new Promise<void>((r) => privServer.listen(0, "127.0.0.1", () => r()));
+  await new Promise<void>((r) => pubServer.listen(0, "127.0.0.1", () => r()));
+  try {
+    for (const srv of [privServer, pubServer]) {
+      const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+      const res = await fetch(`${base}/restore`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(V1_PLAYER_ARCHIVE),
+      });
+      assert.equal(res.status, 400);
+      const body = (await res.json()) as { ok: false; error: { code: string; message: string } };
+      assert.equal(body.ok, false);
+      assert.equal(body.error.code, "v1_save");
+
+      const junk = await fetch(`${base}/restore`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ random: true }),
+      });
+      assert.equal(junk.status, 400);
+      assert.equal(((await junk.json()) as { error: { code: string } }).error.code, "invalid_save");
+    }
+  } finally {
+    privServer.close();
+    pubServer.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("storage-sqlite refuses V1 SQLite databases read-only with v1_save without mutating bytes or mtime, and CLI prints localized notice", () => {
+  const dir = mkdtempSync(join(tmpdir(), "covel-h6-sqlite-"));
+  try {
+    const v1Db = join(dir, "covel-v1.db");
+    const db = new DatabaseSync(v1Db);
+    db.exec(`
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, world_id TEXT NOT NULL);
+      CREATE TABLE turn_results (id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
+      INSERT INTO sessions (id, world_id) VALUES ('s1', 'mistport');
+    `);
+    db.close();
+
+    const beforeBytes = readFileSync(v1Db);
+    const beforeMtime = statSync(v1Db).mtimeMs;
+
+    assert.throws(
+      () => storageSqlite(v1Db),
+      (err) => toFailure(err).code === "v1_save",
+    );
+
+    const afterBytes = readFileSync(v1Db);
+    const afterMtime = statSync(v1Db).mtimeMs;
+    assert.equal(Buffer.compare(beforeBytes, afterBytes), 0, "V1 SQLite file bytes must be untouched");
+    assert.equal(afterMtime, beforeMtime, "V1 SQLite file mtime must be untouched");
+
+    // CLI --games v1.db and --restore v1.json both exit 1 with localized Chinese V1 notice.
+    const v1Json = join(dir, "v1-save.json");
+    writeFileSync(v1Json, JSON.stringify(V1_PLAYER_ARCHIVE));
+    for (const cliArgs of [
+      ["cli/play.ts", "--games", v1Db, "--language", "zh"],
+      ["cli/play.ts", "--games", ":memory:", "--restore", v1Json, "--language", "zh"],
+    ]) {
+      let stderr = "";
+      let status = 0;
+      try {
+        execFileSync(process.execPath, cliArgs, { cwd: join(import.meta.dirname, ".."), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      } catch (err) {
+        const e = err as { status?: number; stderr?: string };
+        status = e.status ?? 1;
+        stderr = e.stderr ?? "";
+      }
+      assert.equal(status, 1);
+      assert.match(stderr, /Covel V1/);
+    }
+    assert.equal(Buffer.compare(beforeBytes, readFileSync(v1Db)), 0, "CLI open attempt must leave V1 DB untouched");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
