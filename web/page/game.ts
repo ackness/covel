@@ -6,18 +6,18 @@ import { el, ICONS, svgIcon } from "./dom.ts";
 import { openGameSettings } from "./settings/game.ts";
 import { createSide } from "./side.ts";
 import { createStage } from "./stage.ts";
-import { activeMode, address, applyTheme, askRemoval, frame, json, open, post, resolvedTheme, state, t } from "./start.ts";
+import { activeMode, address, applyTheme, askRemoval, frame, json, open, post, resolvedTheme, state, statusOf, t, type OpenHandoff } from "./start.ts";
 import { createStory, drawBlock } from "./story.ts";
 
 /** `encoded` is the id as it stands in an address: the browser encodes it there. */
-export async function openGame(encoded: string, draft: string, turn: number, initError?: Failure): Promise<void> {
+export async function openGame(encoded: string, draft: string, turn: number, handoff?: OpenHandoff): Promise<void> {
   state.lookingAt = undefined;
   let decodedId = encoded, initRestoreError: string | undefined;
   try { decodedId = decodeURIComponent(encoded); } catch {}
   if (state.info.publicMode && !isLiveOnServer(decodedId)) {
     const restored = await restoreBrowserSave(decodedId);
     if (turn !== state.opening) return;
-    if (restored.ok) return (history.replaceState(null, "", `#/${encodeURIComponent(restored.id)}`), void open(draft, initError));
+    if (restored.ok) return (history.replaceState(null, "", `#/${encodeURIComponent(restored.id)}`), void open(draft, handoff));
     if (restored.code !== "not_found") initRestoreError = restored.code;
   }
   const game = state.info.games.find((game) => encodeURIComponent(game.id) === encoded);
@@ -27,6 +27,7 @@ export async function openGame(encoded: string, draft: string, turn: number, ini
   const path = `/games/${encoded}`;
   const left = new AbortController();
   const notice = el("div", { className: "notice", role: "alert" });
+  const saveNotice = el("div", { className: "notice", role: "status", hidden: true });
   const focus = el("div", { className: "focus" });
   const input = el("textarea", {
     value: draft,
@@ -67,7 +68,9 @@ export async function openGame(encoded: string, draft: string, turn: number, ini
   const details = el("dialog", { onclick: (event) => { if (event.target === details) details.close(); }, onclose: () => details.classList.remove("side-drawer") });
 
   /** The newest step this page has seen, and whether there is one to take back. */
-  let seen = 0, savedMark = "", savingMark = "", restoring = false, pendingError = initError;
+  let seen = 0, savedMark = "", savingMark = "", latestMark = "", saveAttempts = 0, restoring = false;
+  let saveTimer: ReturnType<typeof setTimeout> | undefined, pendingRemap: string | undefined;
+  let pendingError = handoff?.error, pendingRewrite = handoff?.rewriteText;
   let undoable = false;
   let turnCount = 0;
   let editing: { seq: number; parent: number } | undefined;
@@ -109,7 +112,7 @@ export async function openGame(encoded: string, draft: string, turn: number, ini
   const readBtn = el("button", { type: "button", ariaPressed: "true", textContent: t("view_read"), onclick: () => setViewMode("read", true) });
   const stageBtn = el("button", { type: "button", ariaPressed: "false", textContent: t("view_stage"), onclick: () => setViewMode("stage", true) });
   const viewToggle = el("div", { className: "view-toggle", role: "group", hidden: true }, readBtn, stageBtn);
-  const main = el("main", { className: "game" }, el("section", { className: "reading" }, storyView.wrap, stageView.root, notice, focus, editBanner, stop, composer), side.panel, details, side.drawer, stageView.historyDialog);
+  const main = el("main", { className: "game" }, el("section", { className: "reading" }, storyView.wrap, stageView.root, notice, saveNotice, focus, editBanner, stop, composer), side.panel, details, side.drawer, stageView.historyDialog);
   side.bindMain(main);
 
   function setViewMode(mode: "read" | "stage", savePref = false): void {
@@ -171,7 +174,7 @@ export async function openGame(encoded: string, draft: string, turn: number, ini
 
   function update(): void {
     main.ariaBusy = String(busy());
-    document.documentElement.dataset.state = busy() ? "working" : notice.childNodes.length && !notice.dataset.soft ? "failed" : composer.hidden ? "choice" : "idle";
+    document.documentElement.dataset.state = busy() ? "working" : notice.childNodes.length ? "failed" : composer.hidden ? "choice" : "idle";
     for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button, .said-edit")) button.disabled = busy();
     send.hidden = busy();
     stop.hidden = !busy();
@@ -180,7 +183,7 @@ export async function openGame(encoded: string, draft: string, turn: number, ini
     storyView.syncBusy(busy());
   }
 
-  async function call(name: string, value: Json, retry?: () => void, at = seen) {
+  async function call(name: string, value: Json, retry?: () => void, at = seen, rewriteText?: string) {
     if (busy()) return false;
     const what = JSON.stringify([name, value]);
     const text = name === "main@1/respond" ? (value as { text: string }).text : undefined;
@@ -195,24 +198,34 @@ export async function openGame(encoded: string, draft: string, turn: number, ini
     sending = true;
     update();
     const result = await post<Result>(`${path}/call`, { name, input: value, request: mine.request, seen: at });
-    if (!result.ok && state.info.publicMode && result.error.code === "not_found") {
-      const restored = await restoreBrowserSave(gameId);
+    if (!result.ok && state.info.publicMode && result.error.code === "not_found" && statusOf(result) === 404) {
+      const targetId = pendingRemap ?? (await restoreBrowserSave(gameId));
+      const restored = typeof targetId === "string" ? { ok: true as const, id: targetId } : targetId;
+      pendingRemap = undefined;
       if (left.signal.aborted) return false;
       if (restored.ok) {
         const again = await post<Result>(`/games/${encodeURIComponent(restored.id)}/call`, { name, input: value, request: mine.request, seen: at });
         sending = false;
         if (again.ok) { mine.arrived = true; await persistLiveSave(restored.id, world?.id ?? game?.world ?? null, game?.title); }
-        return (goToRestored(restored.id, !again.ok && text ? text : "", again.ok ? undefined : again.error), again.ok && again);
+        const nextDraft = again.ok ? (rewriteText && input.value.trim() === rewriteText ? "" : input.value) : (input.value || text || rewriteText || "");
+        const nextHandoff: OpenHandoff | undefined = again.ok ? (rewriteText ? { rewriteText } : undefined) : { error: again.error };
+        return (goToRestored(restored.id, nextDraft, nextHandoff), again.ok && again);
       }
-      if (restored.code !== "not_found") { sending = false; reportRestoreError(restored.code, retry ?? (() => void call(name, value, undefined, at))); if (text) input.value ||= text; return (update(), false); }
+      if (restored.code !== "not_found") {
+        sending = false;
+        reportRestoreError(restored.code, retry ?? (() => void call(name, value, undefined, at, rewriteText)));
+        if (text || rewriteText) input.value ||= text ?? rewriteText!;
+        return (update(), false);
+      }
     }
     sending = false;
     if (result.ok) mine.arrived = true;
     else if (!mine.arrived) {
-      report(result.error, retry ?? (() => void call(name, value, undefined, at)));
+      report(result.error, retry ?? (() => void call(name, value, undefined, at, rewriteText)));
       if (name === "kernel@1/change" && result.error.code === "unavailable") notice.append(result.error.message);
-      if (text) input.value ||= text;
+      if (text || rewriteText) input.value ||= text ?? rewriteText!;
     }
+    if (pendingRemap && !left.signal.aborted) { const nextId = pendingRemap; pendingRemap = undefined; return (goToRestored(nextId, input.value), result.ok && result); }
     update();
     return result.ok && result;
   }
@@ -220,7 +233,8 @@ export async function openGame(encoded: string, draft: string, turn: number, ini
   /** Rewinds to before an earlier utterance, waits for the new head `seen`, then sends the replacement. */
   async function rewrite(parent: number, text: string): Promise<void> {
     const before = seen;
-    if (!(await call("kernel@1/goto", { step: parent }, () => void rewrite(parent, text)))) return;
+    if (!(await call("kernel@1/goto", { step: parent }, () => void rewrite(parent, text), seen, text))) return;
+    if (left.signal.aborted) return;
     edit();
     const sendNext = () => void call("main@1/respond", { text });
     if (seen !== before) sendNext();
@@ -228,15 +242,29 @@ export async function openGame(encoded: string, draft: string, turn: number, ini
   }
 
   function report(error: Failure, again: () => void): void {
-    delete notice.dataset.soft;
     notice.replaceChildren(
       el("span", { textContent: t(error.code), title: error.message }),
       error.retryable && el("button", { textContent: t("retry"), onclick: again }) || "",
     );
   }
-  const goToRestored = (nextId: string, nextDraft: string, err?: Failure) => { history.replaceState(null, "", `#/${encodeURIComponent(nextId)}`); void open(nextDraft, err); };
-  const reportRestoreError = (code: string, again: () => void) => report({ code, message: code, retryable: code === "unavailable" || code === "rate_limited" }, again);
-  const reportSaveIssue = (issue: SaveIssue) => { notice.dataset.soft = "1"; notice.replaceChildren(el("span", { textContent: t(saveIssueKey(issue)) }), issue === "conflict" ? el("button", { textContent: t("retry"), onclick: () => void open(input.value) }) : ""); update(); };
+  const goToRestored = (nextId: string, nextDraft: string, nextHandoff?: OpenHandoff) => { history.replaceState(null, "", `#/${encodeURIComponent(nextId)}`); void open(nextDraft, nextHandoff); };
+  const reportRestoreError = (code: string, again: () => void) => report({ code, message: code, retryable: code === "unavailable" || code === "rate_limited" || code === "conflict" }, again);
+  const reportSaveIssue = (issue: SaveIssue) => { saveNotice.hidden = false; saveNotice.replaceChildren(el("span", { textContent: t(saveIssueKey(issue)) }), issue === "conflict" ? el("button", { textContent: t("retry"), onclick: () => void open(input.value) }) : ""); };
+  const scheduleSave = (mark: string) => {
+    if (!state.info.publicMode || left.signal.aborted || mark === savedMark || mark === savingMark) return;
+    clearTimeout(saveTimer);
+    savingMark = mark;
+    void persistLiveSave(gameId, world?.id ?? game?.world ?? null, game?.title).then((r) => {
+      if (savingMark === mark) savingMark = "";
+      if (left.signal.aborted) return;
+      if (r.saved) { savedMark = mark; saveAttempts = 0; saveNotice.hidden = true; saveNotice.replaceChildren(); return; }
+      if (r.issue) { saveAttempts = 0; return reportSaveIssue(r.issue); }
+      if (mark !== latestMark) return;
+      const delay = [400, 1000, 2000][saveAttempts++];
+      if (delay !== undefined) saveTimer = setTimeout(() => { if (!left.signal.aborted && latestMark === mark) scheduleSave(mark); }, delay);
+      else { saveAttempts = 0; reportSaveIssue("unavailable"); }
+    });
+  };
 
   function receive(event: ScreenEvent): void {
     switch (event.type) {
@@ -310,19 +338,13 @@ export async function openGame(encoded: string, draft: string, turn: number, ini
         } else if (matchMedia("(hover: hover)").matches) input.focus();
         if (pendingError) { report(pendingError, () => void open(input.value)); pendingError = undefined; }
         const saveMark = `${event.seen}:${event.branches.map((b) => `${b.seq}@${b.time}`).join(",")}`;
-        if (state.info.publicMode && saveMark !== savedMark && saveMark !== savingMark) {
-          savingMark = saveMark;
-          void persistLiveSave(gameId, world?.id ?? game?.world ?? null, game?.title).then((r) => {
-            if (savingMark === saveMark) savingMark = "";
-            if (r.saved) savedMark = saveMark;
-            else if (r.issue && !left.signal.aborted) reportSaveIssue(r.issue);
-          });
-        }
+        if (state.info.publicMode && saveMark !== latestMark) { latestMark = saveMark; saveAttempts = 0; scheduleSave(saveMark); }
         break;
       }
     }
     update();
-    if (event.type === "views" && afterViews) {
+    if (event.type === "views" && pendingRewrite) { const nextText = pendingRewrite; pendingRewrite = undefined; void call("main@1/respond", { text: nextText }); }
+    else if (event.type === "views" && afterViews) {
       const next = afterViews;
       afterViews = undefined;
       next();
@@ -330,6 +352,7 @@ export async function openGame(encoded: string, draft: string, turn: number, ini
   }
 
   state.leave = () => {
+    clearTimeout(saveTimer);
     left.abort();
     delete document.documentElement.dataset.state;
   };
@@ -347,8 +370,11 @@ export async function openGame(encoded: string, draft: string, turn: number, ini
   if (state.info.publicMode) subscribeBrowserSaves((msg) => {
     if (left.signal.aborted) return;
     if (msg.type === "deleted" && msg.ids.includes(gameId)) receive({ type: "removed" });
-    else if (msg.type === "remapped" && msg.oldId === gameId) goToRestored(msg.newId, input.value);
-    else if (msg.type === "renamed" && msg.id === gameId && game) { if (msg.title) game.title = msg.title; else delete game.title; }
+    else if (msg.type === "remapped" && (msg.oldId === gameId || msg.oldId === pendingRemap)) { if (sending) pendingRemap = msg.newId; else goToRestored(msg.newId, input.value); }
+    else if (msg.type === "renamed") {
+      const entry = state.info.games.find((g) => g.id === msg.id);
+      if (entry) { if (msg.title) entry.title = msg.title; else delete entry.title; }
+    }
   }, left.signal);
   /** Like an EventSource, which can only GET, see the server. */
   async function listen(): Promise<void> {
@@ -361,7 +387,7 @@ export async function openGame(encoded: string, draft: string, turn: number, ini
           const restored = await restoreBrowserSave(gameId);
           restoring = false;
           if (left.signal.aborted) return;
-          if (restored.ok) return goToRestored(restored.id, input.value);
+          if (restored.ok) { if (sending) { pendingRemap = restored.id; return; } return goToRestored(restored.id, input.value); }
           if (restored.code !== "not_found") return (working = false, reportRestoreError(restored.code, () => void open(input.value)), update());
         }
         return receive({ type: "removed" });
@@ -383,7 +409,6 @@ export async function openGame(encoded: string, draft: string, turn: number, ini
   const connect = (): void =>
     void listen().catch(() => {
       if (left.signal.aborted) return;
-      delete notice.dataset.soft;
       notice.replaceChildren(t("offline"));
       update();
       setTimeout(() => left.signal.aborted || connect(), 2000);

@@ -7,13 +7,17 @@ export type SaveCandidate = { id: string; world: string | null; title?: string; 
 export type SaveDecision = { status: "write" | "unchanged"; record: BrowserSaveRecord } | { status: "stale"; existing?: BrowserSaveRecord } | { status: "conflict"; existing: BrowserSaveRecord };
 export type SaveBroadcast = ({ type: "saved"; id: string; rev: number; stepCount: number } | { type: "renamed"; id: string; title: string; rev: number } | { type: "deleted"; ids: string[] } | { type: "remapped"; oldId: string; newId: string; rev: number }) & { tabId: string };
 export type SaveIssue = "conflict" | "quota" | "unavailable";
+export type ServerOpResult = { ok: true } | { ok: false; code: string; status?: number };
 
 const DB = "covel-browser-saves", CHANNEL = "covel-saves", STORE = "saves", LOCK = "covel-browser-saves", TAB = Math.random().toString(36).slice(2);
 const revs = new Map<string, number>(), titles = new Map<string, string>(), live = new Set<string>(), deleted = new Set<string>(), listeners = new Set<(msg: SaveBroadcast) => void>();
 let localQueue: Promise<unknown> = Promise.resolve(), dbPromise: Promise<IDBDatabase | null> | undefined, channel: BroadcastChannel | undefined;
 const sig = (s: SavedStep) => JSON.stringify([s.seq, s.parent, s.time, s.call?.name ?? "", s.call?.request ?? ""]);
+const matchId = (r: BrowserSaveRecord, id: string) => r.id === id || Boolean(r.aliases?.includes(id));
 const postJson = (url: string, body: unknown) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined);
 const idbReq = <T>(req: IDBRequest<T>) => new Promise<T>((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
+const getIdb = (): IDBFactory | undefined => { try { return globalThis.indexedDB; } catch { return undefined; } };
+const getLocks = (): LockManager | undefined => { try { return globalThis.navigator?.locks; } catch { return undefined; } };
 export const isLiveOnServer = (id: string) => live.has(id);
 export const saveIssueKey = (issue: SaveIssue) => `browser_save_${issue}`;
 
@@ -34,19 +38,27 @@ export function decideSaveWrite(existing: BrowserSaveRecord | undefined, incomin
 }
 
 function withSaveLock<T>(fn: () => Promise<T>): Promise<T> {
-  const run = () => (typeof navigator !== "undefined" && navigator.locks ? navigator.locks.request(LOCK, fn) : fn());
+  const run = async () => {
+    const lm = getLocks();
+    if (!lm) return fn();
+    let entered = false;
+    try { return await lm.request(LOCK, () => { entered = true; return fn(); }); }
+    catch (error) { if (!entered) return fn(); throw error; }
+  };
   const next = localQueue.then(run, run);
   localQueue = next.catch(() => {});
   return next;
 }
 function ensureChannel(): BroadcastChannel | undefined {
-  if (channel || typeof BroadcastChannel === "undefined") return channel;
+  if (channel) return channel;
   try {
+    if (typeof globalThis.BroadcastChannel === "undefined") return undefined;
     channel = new BroadcastChannel(CHANNEL);
     channel.onmessage = ({ data: m }: MessageEvent<SaveBroadcast>) => {
       if (!m || m.tabId === TAB) return;
       if ("rev" in m) revs.set(m.type === "remapped" ? m.newId : m.id, m.rev);
-      if (m.type === "deleted") for (const k of m.ids) { deleted.add(k); revs.delete(k); titles.delete(k); live.delete(k); }
+      if (m.type === "saved") live.add(m.id);
+      else if (m.type === "deleted") for (const k of m.ids) { deleted.add(k); revs.delete(k); titles.delete(k); live.delete(k); }
       else if (m.type === "renamed") titles.set(m.id, m.title);
       else if (m.type === "remapped") { revs.delete(m.oldId); titles.delete(m.oldId); live.delete(m.oldId); live.add(m.newId); }
       for (const fn of listeners) fn(m);
@@ -57,10 +69,12 @@ function ensureChannel(): BroadcastChannel | undefined {
 const broadcast = (msg: SaveBroadcast) => { try { ensureChannel()?.postMessage(msg); } catch {} };
 export const subscribeBrowserSaves = (fn: (msg: SaveBroadcast) => void, signal?: AbortSignal) => { ensureChannel(); listeners.add(fn); signal?.addEventListener("abort", () => listeners.delete(fn), { once: true }); };
 function openDb(): Promise<IDBDatabase | null> {
-  if (dbPromise || typeof indexedDB === "undefined") return dbPromise ?? Promise.resolve(null);
+  if (dbPromise) return dbPromise;
+  const idb = getIdb();
+  if (!idb) return Promise.resolve(null);
   return (dbPromise = new Promise<IDBDatabase | null>((resolve) => {
     try {
-      const req = indexedDB.open(DB, 1);
+      const req = idb.open(DB, 1);
       req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE, { keyPath: "id" }); };
       req.onsuccess = () => { const db = req.result; db.onversionchange = () => { db.close(); dbPromise = undefined; }; db.onclose = () => { dbPromise = undefined; }; resolve(db); };
       req.onerror = req.onblocked = () => { dbPromise = undefined; resolve(null); };
@@ -91,12 +105,15 @@ async function findRecord(store: IDBObjectStore, id: string): Promise<{ record: 
 export async function syncBrowserGames(info: Start): Promise<SaveIssue | undefined> {
   if (!info.publicMode) return undefined;
   ensureChannel(); live.clear();
-  for (const g of info.games) live.add(g.id);
   const res = await idbTx("readonly", (s) => idbReq<BrowserSaveRecord[]>(s.getAll()));
-  if (!res.ok) return res.issue;
-  const byId = new Map(info.games.map((g) => [g.id, g]));
+  const dead = new Set<string>(deleted);
+  if (res.ok) for (const r of res.value) if (r.deleted) for (const k of [r.id, ...(r.aliases ?? [])]) { deleted.add(k); dead.add(k); }
+  const visibleServer = info.games.filter((g) => !dead.has(g.id));
+  for (const g of visibleServer) live.add(g.id);
+  if (!res.ok) return (info.games = visibleServer, res.issue);
+  const byId = new Map(visibleServer.map((g) => [g.id, g]));
   for (const r of res.value) {
-    if (r.deleted) { for (const k of [r.id, ...(r.aliases ?? [])]) deleted.add(k); continue; }
+    if (r.deleted) continue;
     revs.set(r.id, r.rev);
     if (!byId.has(r.id)) byId.set(r.id, { id: r.id, world: r.world, time: r.time, ...(r.title ? { title: r.title } : {}) });
   }
@@ -132,46 +149,100 @@ export const restoreBrowserSave = (id: string): Promise<{ ok: true; id: string }
   if (!read.ok) return { ok: false, code: saveIssueKey(read.issue) };
   if (!read.value || read.value.record.deleted) return { ok: false, code: "not_found" };
   if (read.value.remapped) return { ok: true, id: read.value.record.id };
-  const rec = read.value.record, res = await postJson("/restore", rec.save);
+  const rec = read.value.record, origId = rec.id, origRev = rec.rev;
+  const res = await postJson("/restore", rec.save);
   const data = res ? ((await res.json().catch(() => undefined)) as { id: string } | { ok: false; error: { code: string } } | undefined) : undefined;
   if (!data || !("id" in data)) return { ok: false, code: data ? data.error.code : "unavailable" };
-  const newId = data.id, nextRev = rec.rev + 1;
-  if (rec.title) await postJson(`/games/${encodeURIComponent(newId)}/rename`, { title: rec.title });
-  const aliases = [...new Set([...(rec.aliases ?? []), id])].filter((a) => a !== newId).slice(-8);
-  const remap = await idbTx("readwrite", async (store) => { await idbReq(store.put({ ...rec, id: newId, aliases, rev: nextRev, updatedAt: Date.now() })); if (newId !== id) await idbReq(store.delete(id)); });
-  if (!remap.ok) { void postJson(`/games/${encodeURIComponent(newId)}/remove`, null); return { ok: false, code: saveIssueKey(remap.issue) }; }
-  revs.delete(id); revs.set(newId, nextRev); titles.delete(id); live.delete(id); live.add(newId);
-  broadcast({ type: "remapped", oldId: id, newId, rev: nextRev, tabId: TAB });
+  const newId = data.id;
+  const cleanupServer = () => postJson(`/games/${encodeURIComponent(newId)}/remove`, null);
+  if (rec.title) {
+    const ren = await postJson(`/games/${encodeURIComponent(newId)}/rename`, { title: rec.title });
+    if (!ren?.ok) {
+      const err = ren ? ((await ren.json().catch(() => undefined)) as { ok?: false; error?: { code: string } } | undefined) : undefined;
+      await cleanupServer();
+      return { ok: false, code: err?.error?.code ?? "unavailable" };
+    }
+  }
+  const remap = await idbTx("readwrite", async (store) => {
+    const all = await idbReq<BrowserSaveRecord[]>(store.getAll());
+    const cur = all.find((r) => matchId(r, origId) || matchId(r, id));
+    if (!cur || cur.deleted) return { kind: "deleted" as const };
+    if (cur.id !== origId) return { kind: "winner" as const, id: cur.id, rev: cur.rev };
+    if (cur.rev !== origRev) return { kind: "changed" as const };
+    if (all.some((r) => r.id !== cur.id && matchId(r, newId))) return { kind: "collision" as const };
+    const aliases = [...new Set([...(cur.aliases ?? []), cur.id, id])].filter((a) => a !== newId);
+    const next: BrowserSaveRecord = { ...cur, id: newId, ...(aliases.length ? { aliases } : {}), rev: cur.rev + 1, updatedAt: Date.now() };
+    await idbReq(store.put(next));
+    if (newId !== cur.id) await idbReq(store.delete(cur.id));
+    return { kind: "ok" as const, record: next };
+  });
+  if (!remap.ok) { await cleanupServer(); return { ok: false, code: saveIssueKey(remap.issue) }; }
+  if (remap.value.kind === "winner") { await cleanupServer(); revs.set(remap.value.id, remap.value.rev); live.add(remap.value.id); return { ok: true, id: remap.value.id }; }
+  if (remap.value.kind === "deleted") { await cleanupServer(); deleted.add(origId); deleted.add(id); return { ok: false, code: "not_found" }; }
+  if (remap.value.kind !== "ok") { await cleanupServer(); return { ok: false, code: "conflict" }; }
+  revs.delete(origId); revs.set(newId, remap.value.record.rev); titles.delete(origId); live.delete(origId); live.add(newId);
+  broadcast({ type: "remapped", oldId: origId, newId, rev: remap.value.record.rev, tabId: TAB });
   return { ok: true, id: newId };
 });
-export const renameBrowserSave = (id: string, title: string): Promise<SaveIssue | undefined> => {
-  if (deleted.has(id)) return Promise.resolve(undefined);
-  titles.set(id, title);
-  return withSaveLock(async () => {
-    if (deleted.has(id)) return undefined;
+export const renameBrowserSave = (id: string, title: string, renameServer?: (targetId: string, nextTitle: string) => Promise<ServerOpResult>): Promise<{ ok: true; id: string } | { ok: false; code: string }> =>
+  withSaveLock(async () => {
+    if (deleted.has(id)) return { ok: false, code: "removed" };
+    const read = await idbTx("readonly", (s) => findRecord(s, id));
+    if (!read.ok) {
+      if (renameServer) {
+        const srv = await renameServer(id, title);
+        if (!srv.ok && !(srv.status === 404 && srv.code === "not_found")) return { ok: false, code: srv.code };
+      }
+      return { ok: false, code: saveIssueKey(read.issue) };
+    }
+    const cur = read.value?.record;
+    if (cur?.deleted) { for (const k of [id, cur.id, ...(cur.aliases ?? [])]) deleted.add(k); return { ok: false, code: "removed" }; }
+    const targetId = cur?.id ?? id;
+    if (renameServer && (live.has(targetId) || read.value?.remapped || !cur || Boolean(cur.aliases?.length))) {
+      const srv = await renameServer(targetId, title);
+      if (!srv.ok && !(srv.status === 404 && srv.code === "not_found")) return { ok: false, code: srv.code };
+    }
+    titles.set(targetId, title);
     const tx = await idbTx("readwrite", async (store) => {
-      const hit = await findRecord(store, id);
-      if (!hit || hit.record.deleted) return undefined;
+      const hit = (await findRecord(store, targetId)) ?? (await findRecord(store, id));
+      if (!hit) return { kind: "pending" as const, id: targetId };
+      if (hit.record.deleted) return { kind: "deleted" as const };
       const next: BrowserSaveRecord = { ...hit.record, rev: hit.record.rev + 1, updatedAt: Date.now() };
       if (title) next.title = title; else delete next.title;
-      return (await idbReq(store.put(next)), { id: next.id, rev: next.rev });
+      return (await idbReq(store.put(next)), { kind: "ok" as const, id: next.id, rev: next.rev });
     });
-    if (!tx.ok) return tx.issue;
-    if (tx.value) { revs.set(tx.value.id, tx.value.rev); broadcast({ type: "renamed", id: tx.value.id, title, rev: tx.value.rev, tabId: TAB }); }
+    if (!tx.ok) return { ok: false, code: saveIssueKey(tx.issue) };
+    if (tx.value.kind === "deleted") return { ok: false, code: "removed" };
+    if (tx.value.kind === "ok") { revs.set(tx.value.id, tx.value.rev); broadcast({ type: "renamed", id: tx.value.id, title, rev: tx.value.rev, tabId: TAB }); }
+    return { ok: true, id: tx.value.id };
+  });
+export const removeBrowserSave = (id: string, removeServer?: (targetId: string) => Promise<ServerOpResult>): Promise<string | undefined> =>
+  withSaveLock(async () => {
+    const read = await idbTx("readonly", (s) => findRecord(s, id));
+    if (!read.ok) {
+      if (removeServer) {
+        const srv = await removeServer(id);
+        if (!srv.ok && !(srv.status === 404 && srv.code === "not_found")) return srv.code;
+      }
+      return saveIssueKey(read.issue);
+    }
+    const cur = read.value?.record, targetId = cur?.id ?? id;
+    if (removeServer && (live.has(targetId) || read.value?.remapped || !cur || Boolean(cur.aliases?.length))) {
+      const srv = await removeServer(targetId);
+      if (!srv.ok && !(srv.status === 404 && srv.code === "not_found")) return srv.code;
+    }
+    const tx = await idbTx("readwrite", async (store) => {
+      const hit = (await findRecord(store, targetId)) ?? (await findRecord(store, id));
+      const rec = hit?.record, keepId = rec?.id ?? targetId;
+      const aliases = [...new Set([...(rec?.aliases ?? []), id, targetId])].filter((a) => a !== keepId);
+      await idbReq(store.put({ id: keepId, ...(aliases.length ? { aliases } : {}), world: null, time: "", save: { covel: 1, steps: [] }, stepCount: 0, rev: (rec?.rev ?? 0) + 1, updatedAt: Date.now(), deleted: true } satisfies BrowserSaveRecord));
+      return [...new Set([id, targetId, keepId, ...aliases])];
+    });
+    if (!tx.ok) return saveIssueKey(tx.issue);
+    for (const k of tx.value) { deleted.add(k); revs.delete(k); titles.delete(k); live.delete(k); }
+    broadcast({ type: "deleted", ids: tx.value, tabId: TAB });
     return undefined;
   });
-};
-export const removeBrowserSave = (id: string): Promise<void> => withSaveLock(async () => {
-  const tx = await idbTx("readwrite", async (store) => {
-    const hit = await findRecord(store, id);
-    const cur = hit?.record, keepId = cur?.id ?? id, aliases = [...new Set([...(cur?.aliases ?? []), id])].filter((a) => a !== keepId).slice(-8);
-    await idbReq(store.put({ id: keepId, ...(aliases.length ? { aliases } : {}), world: null, time: "", save: { covel: 1, steps: [] }, stepCount: 0, rev: (cur?.rev ?? 0) + 1, updatedAt: Date.now(), deleted: true } satisfies BrowserSaveRecord));
-    return [...new Set([id, keepId, ...aliases])];
-  });
-  const ids = tx.ok ? tx.value : [id];
-  for (const k of ids) { deleted.add(k); revs.delete(k); titles.delete(k); live.delete(k); }
-  broadcast({ type: "deleted", ids, tabId: TAB });
-});
 export async function downloadBrowserSave(id: string): Promise<void> {
   const res = await idbTx("readonly", (s) => findRecord(s, id));
   if (!res.ok || !res.value || res.value.record.deleted) return;

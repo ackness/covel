@@ -1,6 +1,6 @@
 import type { Failure, Json, Result } from "#kernel";
 import type { Start } from "../messages.ts";
-import { downloadBrowserSave, isLiveOnServer, removeBrowserSave, syncBrowserGames } from "./browser-saves.ts";
+import { downloadBrowserSave, isLiveOnServer, removeBrowserSave, subscribeBrowserSaves, syncBrowserGames } from "./browser-saves.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
 import { initialWorld } from "./format.ts";
 
@@ -67,10 +67,14 @@ export async function applyTheme(world: WorldInfo | undefined): Promise<void> {
 }
 
 export const json = { method: "POST", headers: { "content-type": "application/json" } };
+const httpStatus = new WeakMap<object, number>();
+export const statusOf = (value: unknown): number | undefined => (value && typeof value === "object" ? httpStatus.get(value) : undefined);
 export async function post<T>(path: string, body: Json | File): Promise<T | Extract<Result, { ok: false }>> {
   try {
     const response = await fetch(path, { ...json, body: body instanceof File ? body : JSON.stringify(body) });
-    return await response.json();
+    const data = await response.json();
+    if (data && typeof data === "object") httpStatus.set(data, response.status);
+    return data;
   } catch (error) {
     return { ok: false, error: { code: "unavailable", message: String(error), retryable: true } };
   }
@@ -118,11 +122,18 @@ export function askRemoval(id: string) {
   const remove = el("button", { className: "problem", textContent: t("delete") });
   remove.onclick = async () => {
     remove.disabled = true;
-    const result = state.info.publicMode && !isLiveOnServer(id) ? null : await post<null>(`/games/${encodeURIComponent(id)}/remove`, null);
-    if (!result || (state.info.publicMode && result.error.code === "not_found")) {
-      if (state.info.publicMode) await removeBrowserSave(id);
-      return (dialog.close(), open());
+    if (state.info.publicMode) {
+      const err = await removeBrowserSave(id, async (targetId) => {
+        const res = await post<null>(`/games/${encodeURIComponent(targetId)}/remove`, null);
+        return res && !res.ok ? { ok: false, code: res.error.code, status: statusOf(res) } : { ok: true };
+      });
+      if (!err) return (dialog.close(), open());
+      problem.textContent = t(err);
+      remove.disabled = false;
+      return;
     }
+    const result = await post<null>(`/games/${encodeURIComponent(id)}/remove`, null);
+    if (!result) return (dialog.close(), open());
     problem.textContent = t(result.error.code);
     remove.disabled = false;
   };
@@ -135,22 +146,23 @@ export function askRemoval(id: string) {
   dialog.showModal();
 }
 
+export type OpenHandoff = { error?: Failure; rewriteText?: string };
 type Routes = {
   openHome: (world: WorldInfo | undefined, turn?: number) => Promise<void>;
-  openGame: (encoded: string, draft: string, turn: number, initError?: Failure) => Promise<void>;
+  openGame: (encoded: string, draft: string, turn: number, handoff?: OpenHandoff) => Promise<void>;
   openSettings: (world: WorldInfo | undefined, onModeChange: () => void, focusModels?: boolean) => void;
 };
 let routes: Routes;
 
-export async function open(draft = "", initError?: Failure): Promise<void> {
+export async function open(draft = "", handoff?: OpenHandoff): Promise<void> {
   const turn = ++state.opening;
   const response = await fetch(address("/start")).catch(() => undefined);
   if (turn !== state.opening) return; // Something else was opened in the meantime.
   if (response?.status === 400) {
     state.language = "en"; // What was stored is no language.
-    return open(draft, initError);
+    return open(draft, handoff);
   }
-  if (!response?.ok) return void setTimeout(() => turn === state.opening && open(draft, initError), 2000);
+  if (!response?.ok) return void setTimeout(() => turn === state.opening && open(draft, handoff), 2000);
   state.info = await response.json();
   if (state.info.publicMode && (await syncBrowserGames(state.info), turn !== state.opening)) return;
   state.leave();
@@ -160,8 +172,15 @@ export async function open(draft = "", initError?: Failure): Promise<void> {
   const locale = new Intl.Locale(state.language) as Intl.Locale & { getTextInfo?: () => { direction: string } };
   document.documentElement.dir = locale.getTextInfo?.().direction ?? "ltr";
   const game = location.hash.slice(2);
-  if (game) await routes.openGame(game, draft, turn, initError);
-  else await routes.openHome(initialWorld(state.info, state.lookingAt), turn);
+  if (game) await routes.openGame(game, draft, turn, handoff);
+  else {
+    if (state.info.publicMode) {
+      const homeAbort = new AbortController();
+      state.leave = () => homeAbort.abort();
+      subscribeBrowserSaves((msg) => { if ((msg.type !== "saved" || msg.rev === 1) && !document.querySelector("dialog[open]")) void open(); }, homeAbort.signal);
+    }
+    await routes.openHome(initialWorld(state.info, state.lookingAt), turn);
+  }
 }
 
 export function frame(

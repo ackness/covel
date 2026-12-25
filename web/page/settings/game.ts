@@ -2,10 +2,10 @@ import type { Json, Result } from "#kernel";
 import type { Proposal } from "#contracts/propose";
 import type { ScreenEvent } from "../../messages.ts";
 import { portraitsSection } from "../assets.ts";
-import { renameBrowserSave, saveIssueKey } from "../browser-saves.ts";
+import { renameBrowserSave, subscribeBrowserSaves } from "../browser-saves.ts";
 import { el, optionRow } from "../dom.ts";
 import { proposalCards } from "../format.ts";
-import { askRemoval, post, state, t, type WorldInfo } from "../start.ts";
+import { askRemoval, post, state, statusOf, t, type WorldInfo } from "../start.ts";
 import { drawBlock, type ChooseHandler } from "../story.ts";
 import { createSchemaForm } from "./schema-form.ts";
 
@@ -108,17 +108,22 @@ export function openGameSettings(options: {
             event.preventDefault();
             saveBtn.disabled = true;
             const nextTitle = nameInput.value.trim();
-            const res = await post<null>(`/games/${encodeURIComponent(g.id)}/rename`, { title: nextTitle });
-            saveBtn.disabled = false;
-            if (res && !res.ok && !(state.info.publicMode && res.error.code === "not_found")) {
-              err.textContent = t(res.error.code);
-              return;
+            if (state.info.publicMode) {
+              const out = await renameBrowserSave(g.id, nextTitle, async (targetId, title) => {
+                const r = await post<null>(`/games/${encodeURIComponent(targetId)}/rename`, { title });
+                return r && !r.ok ? { ok: false, code: r.error.code, status: statusOf(r) } : { ok: true };
+              });
+              saveBtn.disabled = false;
+              if (!out.ok) { err.textContent = t(out.code); return; }
+              g.id = out.id;
+            } else {
+              const res = await post<null>(`/games/${encodeURIComponent(g.id)}/rename`, { title: nextTitle });
+              saveBtn.disabled = false;
+              if (res && !res.ok) { err.textContent = t(res.error.code); return; }
             }
-            const issue = state.info.publicMode ? await renameBrowserSave(g.id, nextTitle) : undefined;
-            if (issue) { err.textContent = t(saveIssueKey(issue)); if (res && !res.ok) return; }
             if (nextTitle) g.title = nextTitle;
             else delete g.title;
-            if (!issue) showNormal();
+            showNormal();
           };
           row.replaceChildren(renameForm);
           nameInput.focus();
@@ -130,6 +135,15 @@ export function openGameSettings(options: {
     );
   };
   renderSaves();
+  if (state.info.publicMode) {
+    const drawerAbort = new AbortController();
+    details.addEventListener("close", () => drawerAbort.abort(), { once: true });
+    subscribeBrowserSaves((msg) => {
+      if (msg.type === "deleted") { for (let i = worldGames.length - 1; i >= 0; i--) if (msg.ids.includes(worldGames[i]!.id)) worldGames.splice(i, 1); renderSaves(); }
+      else if (msg.type === "renamed") { const hit = worldGames.find((x) => x.id === msg.id); if (hit) { if (msg.title) hit.title = msg.title; else delete hit.title; renderSaves(); } }
+      else if (msg.type === "remapped") { const hit = worldGames.find((x) => x.id === msg.oldId); if (hit) { hit.id = msg.newId; renderSaves(); } }
+    }, drawerAbort.signal);
+  }
   const savesSection = el("section", { className: "drawer-section" }, el("h3", { textContent: t("saves") }), savesList);
 
   // Per-game player settings (quiet when no active plugin declares player: true fields)
