@@ -67,7 +67,7 @@ test("every game plugin's settings schema converts to JSON Schema", () => {
   }
   assert.deepEqual(
     declared.sort(),
-    ["official.character", "official.checks", "official.combat-dnd", "official.items", "official.lore", "official.narrator", "official.narrator-dialogue", "official.plot", "official.relations", "official.scene", "official.sheet", "official.time"],
+    ["official.character", "official.checks", "official.combat-dnd", "official.items", "official.lore", "official.narrator", "official.narrator-cast", "official.narrator-dialogue", "official.plot", "official.relations", "official.scene", "official.sheet", "official.time"],
   );
 });
 
