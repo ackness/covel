@@ -163,3 +163,30 @@ test("clock defaults cleanly without settings, ignores non-player events, and re
   await assert.rejects(setup({ "official.time": { clock: { parts: ["Day", "day"] } } }), { code: "invalid_input" });
   await assert.rejects(setup({ "official.time": { clock: { day: 0 } } }), { code: "invalid_input" });
 });
+
+test("narrator hears time in the newest message with stable prefix, and bookkeeper gets fixed rules separately", async () => {
+  const { game, asked, turn } = await setup({
+    "official.time": { clock: { parts: ["Morning", "Evening"], start: 0, day: 1 } },
+  });
+  const firstNarrate = asked.find((r) => r.purpose === "narrate")!.messages;
+  assert.doesNotMatch(firstNarrate[0]!.text, /Current time/, "time never enters the system prompt");
+  assert.match(firstNarrate.at(-1)!.text, /\[facts\]\nCurrent time: Day 1, Morning$/);
+
+  const turn1 = await turn("I look around");
+  // Prompt prefix must stay identical to the earlier request.
+  assert.deepEqual(turn1.narrator.slice(0, firstNarrate.length), firstNarrate);
+  assert.equal(turn1.narrator.at(-1)!.text, "[player] I look around", "unchanged time is not repeated");
+  const judge1 = turn1.judge.at(-1)!.text;
+  assert.match(judge1, /Morning > Evening[^]*Current time: Day 1, Morning/);
+
+  const turn2 = await turn("I wait");
+  assert.deepEqual(turn2.narrator.slice(0, turn1.narrator.length), turn1.narrator);
+  assert.match(turn2.narrator.at(-1)!.text, /\[facts\]\nCurrent time: Day 1, Evening$/);
+  assert.match(turn2.judge.at(-1)!.text, /Morning > Evening[^]*Current time: Day 1, Evening/);
+
+  // Switching official.time off withdraws the fact cleanly and the story continues.
+  assert.ok((await game.call("kernel@1/change", { off: ["official.time"] })).ok);
+  const turn3 = await turn("I walk on");
+  assert.match(turn3.narrator.at(-1)!.text, /No longer true:.*Current time: Day 1, Evening/);
+  assert.equal((await turn("Still walking")).narrator.at(-1)!.text, "[player] Still walking");
+});

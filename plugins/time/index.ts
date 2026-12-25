@@ -2,6 +2,7 @@ import { z } from "zod";
 import { definePlugin, every, type Ctx } from "#kernel";
 import { after } from "#contracts/after";
 import { changes } from "#contracts/changes";
+import { facts } from "#contracts/facts";
 import { values } from "#contracts/values";
 
 const DEFAULT_PARTS = ["part_0", "part_1", "part_2", "part_3"] as const;
@@ -44,6 +45,11 @@ function snapshot(ctx: C, elapsed: number): Record<string, number | string> {
   return { day, part, days, elapsed };
 }
 
+function describeTime(ctx: C, elapsed: number): string {
+  const { day, part } = at(ctx, elapsed);
+  return ctx.t("day_part", { day, part });
+}
+
 /** Moves the clock forward by `delta` parts and notifies every changes@1 listener. */
 async function move(ctx: C, delta: number): Promise<void> {
   if (delta <= 0) return;
@@ -62,6 +68,17 @@ async function move(ctx: C, delta: number): Promise<void> {
 export default definePlugin({ id: "official.time", uses, state, settings })
   .provide(values, {
     values: async (_, ctx) => snapshot(ctx, await ctx.state.get("elapsed")),
+  })
+  .provide(facts, {
+    async tell(_, ctx) {
+      return { time: ctx.t("fact", { time: describeTime(ctx, await ctx.state.get("elapsed")) }) };
+    },
+    async check(_, ctx) {
+      return {
+        rules: ctx.t("rules", { parts: partsOf(ctx).join(" > ") }),
+        current: ctx.t("fact", { time: describeTime(ctx, await ctx.state.get("elapsed")) }),
+      };
+    },
   })
   .provide(after, {
     async after({ news }, ctx) {
