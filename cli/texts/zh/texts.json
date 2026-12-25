@@ -123,5 +123,8 @@
   "test_connection": "测试连接",
   "testing": "测试中…",
   "test_ok": "连接成功",
-  "saved": "已保存"
+  "saved": "已保存",
+  "imported_pack": "已导入 {names}（共 {count} 条设定）。",
+  "import_unsupported": "未迁入的内容（Covel 不支持）：",
+  "import_none_unsupported": "该文件中的所有字段均已迁入。"
 }

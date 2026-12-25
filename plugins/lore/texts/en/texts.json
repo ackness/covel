@@ -1,5 +1,23 @@
 {
-  "settings.entries.name": "Name", "settings.entries.keys": "Also known as",
-  "settings.entries.person": "Character", "settings.entries.always": "Known from the start",
-  "settings.entries.text": "For the narrator", "settings.entries.about": "For the player", "settings.entries.image": "Picture"
+  "settings.entries.name": "Name",
+  "settings.entries.keys": "Also known as",
+  "settings.entries.person": "Character",
+  "settings.entries.category": "Category",
+  "settings.entries.hidden": "Hidden until learned",
+  "settings.entries.always": "Known from the start",
+  "settings.entries.text": "For the narrator",
+  "settings.entries.about": "For the player",
+  "settings.entries.image": "Picture",
+  "title": "Almanac",
+  "filter_all": "All ({count})",
+  "search_title": "Search: {query}",
+  "no_matches": "No matching entries.",
+  "group_person": "People ({count})",
+  "group_place": "Places ({count})",
+  "group_item": "Items ({count})",
+  "group_legend": "Legends ({count})",
+  "discovered": "Almanac: {name}",
+  "updated": "Almanac updated: {name}",
+  "known_list": "Almanac entries already known to the player:",
+  "locked_list": "Hidden or unlearned almanac entries that may be unlocked by id when clearly revealed:"
 }
