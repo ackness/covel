@@ -1,5 +1,7 @@
 {
   "entered": "メインライン：{stage}",
+  "choice": "【隠し】{label}",
+  "chose": "隠し行動：{label}",
   "reached": "目標達成：{goal}",
   "lost": "目標を逃した：{goal}",
   "begun": "新しいクエスト：{quest}",
