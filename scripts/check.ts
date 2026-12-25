@@ -1,4 +1,5 @@
-import { globSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { Contract } from "#kernel";
 import { checkTexts, readTexts } from "../cli/texts.ts";
@@ -54,6 +55,18 @@ for (const folder of globSync("{plugins/*,cli}/texts")) {
     if (missing.length > 0) console.log(`${folder}/${language} falls back for: ${missing.join(", ")}`);
   }
 }
+
+// What was pushed once stays public, so also look through commits that are not pushed yet. Never print what was found.
+const secret = /\/(?:home|Users)\/[\w.-]+\/|[A-Z]:\\Users\\|\bsk-[\w-]{20,}|\bgh[opsu]_\w{30,}|\bgithub_pat_\w{30,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY/;
+const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 2 ** 28, stdio: ["ignore", "pipe", "ignore"] });
+for (const path of git("ls-files", "-z").split("\0"))
+  if (path && existsSync(path) && secret.test(read(path))) problems.push(`${path} contains a private path or a key`);
+let unpushed: string[] = [];
+try {
+  unpushed = git("rev-list", "origin/next..HEAD").split("\n").filter(Boolean);
+} catch {} // A copy without that branch has nothing to compare with.
+for (const commit of unpushed)
+  if (secret.test(git("show", "--format=%B", commit).replace(/^-.*$/gm, ""))) problems.push(`commit ${commit.slice(0, 7)} contains a private path or a key; rewrite it before pushing`);
 
 for (const problem of problems) console.error(problem);
 if (problems.length > 0) process.exitCode = 1;

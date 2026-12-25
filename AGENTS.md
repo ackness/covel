@@ -42,7 +42,7 @@ node scripts/playtest.ts playtests/letter.json --language zh-CN --models <models
 - **Models** are only used through `model@1`; plugins name no concrete model. Tools, system prompt and world are fixed when a game starts and changing facts go into the newest message, or the cache is lost. Ids that a model sees are short, `quest-k3f9` from `ctx.id`, never UUIDs.
 - **Storage, models, login and chat platforms are plugins too**. They start with the program, and game plugins cannot see storage or login. Several users or profiles mean several kernels, not a kernel feature.
 
-Four things must always hold: saves are not damaged, secrets do not leak, keys do not leak, code runs only after consent. Other rare cases just fail with a clear error. Before the first public release old formats are not supported: every contract stays `@1` and is changed in place.
+Four things must always hold: saves are not damaged, secrets do not leak, keys do not leak, code runs only after consent. Other rare cases just fail with a clear error. **Git never holds anything private**: no path of somebody's computer, key, password, private address or player's game, neither in files nor in commit messages; write `<folder>` or name the environment variable. `pnpm check` looks for paths and common keys, also in unpushed commits; fix the commit itself, a later one does not help. A key that was pushed is revoked first. Before the first public release old formats are not supported: every contract stays `@1` and is changed in place.
 
 ## Read more only when needed
 
