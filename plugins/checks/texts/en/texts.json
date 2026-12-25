@@ -1,4 +1,14 @@
 {
+  "settings.kinds.about": "When it applies",
+  "settings.costs.text": "Price",
+  "settings.costs.kind": "Check kind",
+  "settings.costs.difficulty": "Difficulty",
+  "settings.costs.outcome": "Outcome",
+  "settings.costs.value": "Value",
+  "settings.costs.by": "Change",
+  "settings.costs.to": "Stage",
+  "settings.costs.item": "Item",
+  "settings.costs.count": "Count",
   "title": "Check: {what}",
   "easy": "Easy",
   "normal": "Normal",
@@ -12,5 +22,8 @@
   "success": "Success",
   "cost": "Success at a cost",
   "failure": "Failure",
+  "price": "Cost",
+  "kinds": "Check kinds for check@1/attempt.kind:",
+  "cost_rules": "When a check [event] includes a cost, weave that exact loss or setback into the aftermath.",
   "rules": "Dice: when the player's character tries something hard or risky that could really fail, write only up to the moment before it is decided and stop there; do not hint how it goes. The game rolls and reports the result as [event]. Then tell it: success gives what was tried; cost gives it too, but with one real loss or trouble; failure changes the situation for the worse but leaves a way on. Whatever simply works without a real risk, or cannot work at all, needs no dice: tell it right away. Never mention dice."
 }

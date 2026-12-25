@@ -1,4 +1,14 @@
 {
+  "settings.kinds.about": "適用する場面",
+  "settings.costs.text": "代償",
+  "settings.costs.kind": "判定種別",
+  "settings.costs.difficulty": "難易度",
+  "settings.costs.outcome": "結果",
+  "settings.costs.value": "数値",
+  "settings.costs.by": "変化量",
+  "settings.costs.to": "段階",
+  "settings.costs.item": "所持品",
+  "settings.costs.count": "個数",
   "title": "判定：{what}",
   "easy": "易しい",
   "normal": "普通",
@@ -12,5 +22,8 @@
   "success": "成功",
   "cost": "代償つきの成功",
   "failure": "失敗",
+  "price": "代償",
+  "kinds": "check@1/attempt.kind に使う判定種別：",
+  "cost_rules": "判定の [event] に cost があるときは、その損失や不利益をそのまま結果に織り込む。",
   "check@1/attempt.kind": "世界の一覧に合う判定種別の id。一覧がないか該当しなければ空にする"
 }
