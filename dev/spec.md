@@ -99,14 +99,14 @@ The page is plain TypeScript without a framework or a build: the server removes 
 
 Both use the language of the reader, not of the game.
 
-Blocks: `text`, `choices`, and `card` with a picture, a text and rows that may show how full they are. `view@1` has `panel`, `focus` and `ideas`: what stays, what the player must deal with first, and what they could say. The kernel leaves ideas out while something has the focus; the page puts one into the input box when it is picked. Later: audio, form, own page, and the places status and stage.
+Blocks: `text`, `choices`, and `card` with a picture, a text and rows that may show how full they are. `view@1` has `status`, `panel`, `focus`, `ideas` and `scene`: live state, what stays, what the player must deal with first, what they could say, and the stage (the first card is where we are with its image as the backdrop; further cards are the people present with their images as portraits). The kernel leaves ideas out while something has the focus; clients without a stage ignore `scene`. Later: audio, form and own page.
 
 | Purpose | Web page | Chat platform |
 | --- | --- | --- |
 | story | main column | ordinary message |
 | panel | side panel | from a menu |
 | status | status bar | end of the message |
-| stage | background and portraits | image, or not shown |
+| scene | background and portraits | image, or ignored |
 | focus | takes over the main area | current message with buttons |
 
 - Platforms without buttons list numbers with a menu version (such as 8-1), so that an answer to an old menu does not hit the wrong target.

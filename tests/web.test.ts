@@ -510,3 +510,53 @@ test("the web handles kernel@1/change set notices, undo and restore cleanly", as
   const undoneViews = (await readUntilViews()).at(-1)!;
   assert.ok(undoneViews.type === "views" && undoneViews.panel.some((v) => v.block.type === "text" && v.block.text === "calm"));
 });
+
+test("the web server ignores scene views cleanly when the client has no stage", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const packsDir = join(root, "packs");
+  const folder = join(packsDir, "staged");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.stage", title: { en: "Stage" }, summary: { en: "Scene" } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Staged" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "ann.stage"],
+    settings: { "official.narrator": { world: "Misty." } },
+  }));
+  await writeFile(join(folder, "index.ts"), `
+    import { definePlugin, view } from "#kernel";
+    export default definePlugin({ id: "ann.stage" }).provide(view, {
+      show: async () => [
+        { place: "scene", block: { type: "card", title: "Harbour", image: "w/bg.webp" } },
+        { place: "panel", block: { type: "text", text: "Visible" } },
+      ],
+    });
+  `);
+  const { digest } = snapshot(folder);
+  const gamesDb = join(root, "games.db");
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.stage": consent(digest, []) }));
+  const packs = findPacks({ packs: packsDir });
+  const { plugins, texts } = await loadPlugins(packs, gamesDb);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...plugins], texts, random: () => 0.5 });
+  const server = createWeb({ kernel, hasModel: false, packs }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://localhost:${(server.address() as AddressInfo).port}`;
+  const { id } = (await (await fetch(`${base}/games`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ world: "staged", language: "en" }),
+  })).json()) as { id: string };
+  const stream = await fetch(`${base}/games/${id}/events?language=en`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: "null",
+  });
+  const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  let views: ScreenEvent | undefined;
+  while (views?.type !== "views") {
+    const end = buf.indexOf("\n\n");
+    if (end < 0) buf += (await reader.read()).value ?? assert.fail("stream ended");
+    else { views = JSON.parse(buf.slice("data: ".length, end)); buf = buf.slice(end + 2); }
+  }
+  assert.ok(views.panel.some((v) => v.block.type === "text" && v.block.text === "Visible"));
+  assert.doesNotMatch(JSON.stringify(views), /Harbour/);
+});

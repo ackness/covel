@@ -232,3 +232,39 @@ test("the command line updates player settings via /set, undoes, and restores th
   assert.equal(restored.status, 0, restored.stderr);
   assert.match(restored.stdout, /tone=tense/);
 });
+
+test("the command line ignores scene views without hiding normal panels", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const packs = join(root, "packs");
+  const folder = join(packs, "staged");
+  const games = join(root, "games.db");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.stage", title: { en: "Stage" }, summary: { en: "Scene" } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Staged World" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "ann.stage"],
+    settings: { "official.narrator": { world: "A misty dock." } },
+  }));
+  await writeFile(join(folder, "index.ts"), `
+    import { definePlugin, view } from "#kernel";
+    export default definePlugin({ id: "ann.stage" }).provide(view, {
+      show: async () => [
+        { place: "scene", block: { type: "card", title: "BACKDROP-ONLY", image: "w/bg.webp" } },
+        { place: "scene", block: { type: "card", title: "PORTRAIT-ONLY", image: "w/ada.webp" } },
+        { place: "panel", block: { type: "text", text: "PANEL-VISIBLE" } },
+      ],
+    });
+  `);
+  const { digest } = snapshot(folder);
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.stage": consent(digest, []) }));
+  const res = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--games", games, "--packs", packs, "--language", "en", "--world", "staged", "--game", "g"],
+    { input: "Look around\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /PANEL-VISIBLE/);
+  assert.doesNotMatch(res.stdout, /BACKDROP-ONLY|PORTRAIT-ONLY/);
+});

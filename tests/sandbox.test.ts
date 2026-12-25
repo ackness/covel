@@ -387,3 +387,41 @@ test("sandboxed plugins support player settings through kernel@1/change and undo
   assert.ok((await game.call("kernel@1/undo", null)).ok);
   assert.deepEqual(await current(), { ok: true, value: { tone: "calm", level: 2, locked: "fixed" } });
 });
+
+test("sandboxed plugins can return scene views", async () => {
+  const plugin = await load(`
+    export default definePlugin({
+      id: "test.first",
+      state: { where: z.string().default("Harbour") },
+    })
+      .provide(main, {
+        takeOver: async () => null,
+        async respond({ text }, ctx) { await ctx.state.set("where", text); return null; },
+      })
+      .provide(view, {
+        async show(_, ctx) {
+          const where = await ctx.state.get("where");
+          return [
+            { place: "scene", block: { type: "card", title: where, image: "w/bg.webp" } },
+            { place: "scene", block: { type: "card", title: "Ada", image: "w/ada.webp" } },
+          ];
+        },
+      });
+  `);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), plugin] });
+  const game = await kernel.create({ id: "sc", plugins: [plugin.id], main: plugin.id });
+  await game.resume();
+  assert.deepEqual(
+    (await game.views()).map((v) => [v.place, v.block]),
+    [
+      ["scene", { type: "card", title: "Harbour", image: "w/bg.webp", rows: [] }],
+      ["scene", { type: "card", title: "Ada", image: "w/ada.webp", rows: [] }],
+    ],
+  );
+  assert.ok((await game.call("main@1/respond", { text: "Tavern" })).ok);
+  const moved = (await game.views())[0]?.block;
+  assert.equal(moved?.type === "card" && moved.title, "Tavern");
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  const back = (await game.views())[0]?.block;
+  assert.equal(back?.type === "card" && back.title, "Harbour");
+});

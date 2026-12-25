@@ -912,3 +912,78 @@ test("kernel@1/change updates only player settings, with undo, branches, restart
   assert.ok((await copy.call("kernel@1/goto", { step: boldSeq })).ok);
   assert.deepEqual(await read(copy), { tone: "bold", pacing: 5, fixed: "locked" });
 });
+
+test("view@1 supports scene for backdrop and cast, surviving focus, undo, branches and restore", async () => {
+  const stored = new Map<string, string[]>();
+  const stage = definePlugin({
+    id: "test.stage",
+    state: {
+      place: z.string().default("dock"),
+      cast: z.array(z.string()).default(["ada"]),
+      focused: z.boolean().default(false),
+    },
+  })
+    .provide(main, {
+      ...idle,
+      async respond({ text }, ctx) {
+        if (text === "focus") await ctx.state.set("focused", true);
+        else {
+          await ctx.state.set("place", text);
+          await ctx.state.set("cast", ["ada", "bo"]);
+        }
+        return null;
+      },
+    })
+    .provide(view, {
+      async show(_, ctx) {
+        const place = await ctx.state.get("place");
+        const cast = await ctx.state.get("cast");
+        const focused = await ctx.state.get("focused");
+        return [
+          { place: "scene" as const, block: { type: "card" as const, title: { key: place }, image: `w/${place}.webp` } },
+          ...cast.map((person) => ({
+            place: "scene" as const,
+            block: { type: "card" as const, title: person, image: `w/${person}.webp` },
+          })),
+          ...(focused ? [{ place: "focus" as const, block: { type: "text" as const, text: "Choose" } }] : []),
+          { place: "ideas" as const, block: { type: "choices" as const, options: [{ label: "Look", call: "main@1/respond", input: { text: "look" } }] } },
+        ];
+      },
+    });
+  const texts = { [stage.id]: { en: { dock: "Harbour", tavern: "Tavern", tower: "Tower" }, zh: { dock: "码头", tavern: "酒馆" } } };
+  const makeKernel = () => createKernel({ plugins: [memoryStorage(stored), stage], texts });
+  const kernel = makeKernel();
+  const game = await kernel.create({ id: "g", plugins: [stage.id], main: stage.id });
+  await game.resume();
+
+  const scenes = async (target = game, lang = "en") =>
+    (await target.views()).filter((v) => v.place === "scene").map((v) => target.render(v, lang));
+  assert.deepEqual(await scenes(game, "en"), [
+    { type: "card", title: "Harbour", image: "w/dock.webp", rows: [] },
+    { type: "card", title: "ada", image: "w/ada.webp", rows: [] },
+  ]);
+  const zhFirst = (await scenes(game, "zh"))[0];
+  assert.equal(zhFirst?.type === "card" && zhFirst.title, "码头");
+
+  // Scene stays visible while focus hides ideas.
+  assert.ok((await game.call("main@1/respond", { text: "focus" })).ok);
+  const focusedViews = await game.views();
+  assert.equal(focusedViews.filter((v) => v.place === "scene").length, 2);
+  assert.equal(focusedViews.filter((v) => v.place === "ideas").length, 0);
+
+  // Move to a new scene, undo, branch, restart and restore.
+  const baseSeq = game.steps().at(-1)!.seq;
+  assert.ok((await game.call("main@1/respond", { text: "tavern" })).ok);
+  const tavernSeq = game.steps().at(-1)!.seq;
+  assert.deepEqual((await scenes()).map((b) => b.type === "card" && b.title), ["Tavern", "ada", "bo"]);
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual((await scenes()).map((b) => b.type === "card" && b.title), ["Harbour", "ada"]);
+  assert.ok((await game.call("kernel@1/goto", { step: baseSeq })).ok);
+  assert.ok((await game.call("main@1/respond", { text: "tower" })).ok);
+  assert.deepEqual((await scenes()).map((b) => b.type === "card" && b.title), ["Tower", "ada", "bo"]);
+  assert.ok((await game.call("kernel@1/goto", { step: tavernSeq })).ok);
+  const reopened = await makeKernel().open("g");
+  assert.deepEqual((await scenes(reopened)).map((b) => b.type === "card" && b.title), ["Tavern", "ada", "bo"]);
+  const restored = await makeKernel().restore("copy", await kernel.save("g"));
+  assert.deepEqual((await scenes(restored)).map((b) => b.type === "card" && b.title), ["Tavern", "ada", "bo"]);
+});
