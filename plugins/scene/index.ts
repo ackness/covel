@@ -60,7 +60,10 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 const matchEntry = <T extends { id: string; name: string; aliases: string[] }>(list: T[], query: string) => {
   const lower = query.toLowerCase();
-  return list.find((e) => e.id.toLowerCase() === lower || e.name.toLowerCase() === lower || e.aliases.some((a) => a.toLowerCase() === lower));
+  return (
+    list.find((e) => e.id.toLowerCase() === lower) ??
+    list.find((e) => e.name.toLowerCase() === lower || e.aliases.some((a) => a.toLowerCase() === lower))
+  );
 };
 const exprLabel = (ctx: C, personId: string, expr?: string) =>
   expr ? ctx.settings.cast.find((p) => p.id === personId)?.expressions.find((e) => e.id === expr)?.name ?? expr : undefined;
@@ -199,7 +202,8 @@ export default definePlugin({ id: "official.scene", uses, state, settings })
         if (!expr) { delete nextExpressions[id]; continue; }
         const def = ctx.settings.cast.find((p) => p.id === id);
         if (def?.expressions.length) {
-          const found = def.expressions.find((e) => e.id.toLowerCase() === expr.toLowerCase() || e.name?.toLowerCase() === expr.toLowerCase());
+          const low = expr.toLowerCase();
+          const found = def.expressions.find((e) => e.id.toLowerCase() === low) ?? def.expressions.find((e) => e.name?.toLowerCase() === low);
           if (!found) throw fail("invalid_input", `Unknown expression "${expr}" for ${id}; expected one of: ${def.expressions.map((e) => e.id).join(", ")}`);
           nextExpressions[id] = found.id;
         } else nextExpressions[id] = expr;
