@@ -441,3 +441,57 @@ test("checks settings grow at runtime and pass bilingual pack validation", async
   const { problems } = await checkPack(findPacks({ packs: root }), folder);
   assert.deepEqual(problems, []);
 });
+
+test("hidden values, stages, and .level never drive public check harder rules or failure costs; item costs require full count; long kind.about stays callable", async () => {
+  const longAbout = "A".repeat(81);
+  const { game, attempt, views } = await setup({
+    "official.sheet": {
+      values: [
+        { id: "secret_num", name: "Secret", start: 9, min: 0, max: 10, hidden: true, rule: "Hidden." },
+        { id: "secret_stage", name: "Secret Stage", stages: ["calm", "alert"], start: 1, hidden: true, rule: "Hidden stage." },
+        { id: "spy", name: "Spy", person: true, start: -80, min: -100, max: 100, hidden: true, rule: "Hidden person." },
+        { id: "panic", name: "Panic", start: 0, min: 0, max: 3, rule: "Visible fallback." },
+      ],
+    },
+    "official.items": {
+      start: [{ id: "chalk", name: "Chalk", count: 1 }],
+    },
+    "official.checks": {
+      kinds: [{ id: "stealth", about: longAbout }],
+      harder: [
+        { id: "h-num", if: { secret_num: { min: 9 } }, reason: "Hidden number" },
+        { id: "h-stage", if: { secret_stage: ["alert"] }, reason: "Hidden stage" },
+        { id: "h-level", if: { "spy.level": ["Hostile"] }, reason: "Hidden person level" },
+      ],
+      costs: [
+        { id: "c-hidden", kind: "stealth", text: "Secret price.", value: "secret_num", by: -1 },
+        { id: "c-chalk", kind: "stealth", text: "Two chalks lost.", item: "chalk", count: 2 },
+        { id: "c-visible", text: "Visible panic.", value: "panic", by: 1 },
+      ],
+    },
+  });
+
+  // Hidden harder rules never fire (normal still needs 11 -> rolling 11 succeeds with no Harder row!).
+  const pass = await attempt({ what: "slip past", difficulty: "normal", kind: "stealth" }, 11);
+  assert.ok(pass.card?.type === "card");
+  assert.deepEqual(pass.card.rows, [
+    { name: "Normal", value: "needs 11" },
+    { name: "Rolled 11", value: "Success" },
+  ]);
+
+  // On failure: hidden cost c-hidden is skipped (secret_num untouched), insufficient stock c-chalk (needs 2, has 1) is skipped (chalk untouched!), falls through to visible c-visible!
+  const failRoll = await attempt({ what: "slip past", difficulty: "normal", kind: "stealth" }, 2);
+  assert.ok(failRoll.card?.type === "card");
+  assert.equal(failRoll.card.rows.at(-1)?.value, "Visible panic.");
+  assert.doesNotMatch(failRoll.narrations[1]!, /Secret:/);
+  assert.match(failRoll.judge, /- secret_num: 9\/10/);
+  const held = await game.call("items@1/list", null);
+  assert.ok(held.ok && Array.isArray(held.value) && (held.value[0] as { count: number }).count === 1);
+
+  // Quick-check choice for 81-char kind.about falls back to kind id and succeeds when called.
+  const choices = (await views()).flatMap((b) => (b.type === "choices" ? b.options : []));
+  const quick = choices.find((o) => o.call === "check@1/start");
+  assert.ok(quick);
+  assert.equal((quick.input as { what: string }).what, "stealth");
+  assert.ok((await game.call(quick.call, quick.input)).ok);
+});
