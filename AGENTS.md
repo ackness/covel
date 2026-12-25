@@ -58,9 +58,10 @@ On GitHub (`ackness/covel`) this version is the branch `next`; V1 lives on `main
 
 ## Rules of this repository
 
+- **Keep what works and its plain style**: the page with its three columns and one input box, starting, undo, saves, the command line. New things are added beside them and stay invisible where a world does not use them; ask the owner before reworking any of it.
+- **Small steps**: one commit does one thing, about 200 changed lines of code at most, passes `pnpm check` and has a test that fails without it; tidying up is a commit of its own. After every branch the game can be played. V1 shows what players liked, not how to build it.
 - Change one plugin at a time, or only the kernel. Changing the three concepts, `kernel@1` or `main@1` needs the owner's consent.
-- Every delivery says what was added, what was removed, which checks ran and what was not checked.
-- Docs, code, comments and commits are in English, and English is the default for prompts. Prompts, plugins and worlds may all be translated; translations are data in `texts/`, `worlds/` and `playtests/`.
+- Every delivery says what was added, what was removed, which checks ran and what was not checked. Docs, code, comments and commits are in English, and English is the default for prompts. Prompts, plugins and worlds may all be translated; translations are data in `texts/`, `worlds/` and `playtests/`.
 - Commit locally on your task branch; the integrator reviews and merges into local `main`. Ask the owner every time before a push, tag, release or remote repository. Local `main` is pushed to `next`; after every push, update its draft pull request from `progress/pr.md` (done, missing, checks, gaps), keep `[skip preview]` in its title and leave it a draft.
 
 ## Where things are written
@@ -86,5 +87,4 @@ On GitHub (`ackness/covel`) this version is the branch `next`; V1 lives on `main
 
 ## Updating this file
 
-- Only lasting conclusions that most tasks need. Update it when the owner decides something, a step is finished, or the same mistake happens twice.
-- Edit the existing line, delete what is outdated, stay within 90 lines. The principles need the owner's consent; the integrator changes the rest and mentions it in the delivery.
+- Only lasting conclusions that most tasks need: when the owner decides something, a step is finished, or the same mistake happens twice. Edit the existing line, delete what is outdated, stay within 90 lines. The principles need the owner's consent; the integrator changes the rest and mentions it in the delivery.
