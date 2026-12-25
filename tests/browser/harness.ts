@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { copyFile, cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { TestContext } from "node:test";
+import { crc32, deflateSync } from "node:zlib";
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright";
 import { mistHarbourFolder } from "../fixtures.ts";
 
@@ -35,22 +37,32 @@ export type DemoServer = {
   stop: () => Promise<void>;
 };
 
-export type AppOptions = {
+export type PageOptions = {
   browser?: Browser;
-  server?: DemoServer;
-  serverOptions?: ServerOptions;
+  url: string;
   viewport?: Viewport;
   locale?: string;
   path?: string;
   allowHttpErrors?: boolean;
+  acceptDownloads?: boolean;
 };
 
-export type AppSession = {
+export type AppOptions = Omit<PageOptions, "url"> & {
+  server?: DemoServer;
+  serverOptions?: ServerOptions;
+};
+
+export type PageSession = {
   page: Page;
   context: BrowserContext;
-  server: DemoServer;
   errors: string[];
+  getCsp: () => Promise<string[]>;
   assertNoErrors: () => void;
+  assertClean: () => Promise<void>;
+};
+
+export type AppSession = PageSession & {
+  server: DemoServer;
 };
 
 async function freePort(): Promise<number> {
@@ -189,9 +201,8 @@ export function launchBrowser(): Promise<Browser> {
   return chromium.launch({ headless: process.env.HEADED !== "1" });
 }
 
-/** Opens the web page in a fresh BrowserContext, collecting console, page and HTTP errors. */
-export async function openApp(t: TestContext, options: AppOptions = {}): Promise<AppSession> {
-  const server = options.server ?? (await startServer(t, options.serverOptions));
+/** Opens any Covel URL in a fresh BrowserContext, collecting CSP, console, page, and HTTP errors. */
+export async function openPage(t: TestContext, options: PageOptions): Promise<PageSession> {
   const ownBrowser = !options.browser;
   const browser = options.browser ?? (await launchBrowser());
   if (ownBrowser) t.after(() => browser.close());
@@ -199,6 +210,7 @@ export async function openApp(t: TestContext, options: AppOptions = {}): Promise
   const context = await browser.newContext({
     viewport: options.viewport ?? VIEWPORTS.desktop,
     locale: options.locale ?? "en-US",
+    acceptDownloads: options.acceptDownloads ?? true,
   });
   t.after(() => context.close());
 
@@ -226,17 +238,23 @@ export async function openApp(t: TestContext, options: AppOptions = {}): Promise
     });
   }
 
-  await page.goto(`${server.url}${options.path ?? "/"}`, { waitUntil: "domcontentloaded" });
-  await page.locator('[data-slot="home-view"], .game').waitFor({ state: "visible" });
-  return {
-    page,
-    context,
-    server,
-    errors,
-    assertNoErrors: () => {
-      assert.deepEqual(errors, [], `unexpected browser errors:\n${errors.join("\n")}`);
-    },
+  await page.goto(`${options.url}${options.path ?? ""}`, { waitUntil: "domcontentloaded" });
+  await page.locator("#main-content").waitFor({ state: "visible" });
+  const getCsp = () => page.evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []);
+  const assertNoErrors = () => assert.deepEqual(errors, [], `unexpected browser errors:\n${errors.join("\n")}`);
+  const assertClean = async () => {
+    await assertNoCspViolations(page);
+    assertNoErrors();
   };
+  return { page, context, errors, getCsp, assertNoErrors, assertClean };
+}
+
+/** Opens the web page against a managed or supplied DemoServer and waits for Home or Game view. */
+export async function openApp(t: TestContext, options: AppOptions = {}): Promise<AppSession> {
+  const server = options.server ?? (await startServer(t, options.serverOptions));
+  const session = await openPage(t, { ...options, url: server.url, path: options.path ?? "/" });
+  await session.page.locator('[data-slot="home-view"], .game').waitFor({ state: "visible" });
+  return { ...session, server };
 }
 
 /** Asserts zero Content-Security-Policy violations occurred on the page. */
@@ -327,7 +345,7 @@ export async function startDemoGame(page: Page, options: { world?: string; intro
 /** Submits a player response and waits for both the bubble and the narrator's reply to settle. */
 export async function sendAnswer(page: Page, text: string): Promise<void> {
   const beforeProse = await page.locator(".story .prose").count();
-  const form = page.locator(".game form");
+  const form = page.locator('form[data-slot="composer"]');
   await form.getByRole("textbox").fill(text);
   await form.locator('button[type="submit"]').click();
   await page.waitForFunction(
@@ -384,4 +402,169 @@ export async function assertInViewport(page: Page, locator: Locator, label: stri
     box.x >= -1 && box.x + box.width <= viewport.width + 1,
     `${label}: clipped horizontally (x=${box.x}, width=${box.width}, viewport=${viewport.width})`,
   );
+}
+
+/** Waits for visible images to finish loading and asserts none are broken. */
+export async function assertAllImagesLoaded(page: Page, label: string): Promise<void> {
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("img")].filter((img) => img.offsetParent !== null).every((img) => img.complete),
+  );
+  const broken = await page.evaluate(() =>
+    [...document.querySelectorAll("img")]
+      .filter((img) => img.offsetParent !== null && (!img.complete || img.naturalWidth === 0))
+      .map((img) => img.src),
+  );
+  assert.deepEqual(broken, [], `${label}: broken images ${broken.join(", ")}`);
+}
+
+/** Creates a game via POST /games, navigates directly to it, and waits for `.game`. */
+export async function createAndOpenGame(
+  page: Page,
+  world: string,
+  options: { language?: string; gameplay?: string } = {},
+): Promise<string> {
+  const id = await page.evaluate(
+    async ({ w, language, gameplay }) => {
+      const res = await fetch("/games", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ world: w, language, extensions: [], ...(gameplay ? { gameplay } : {}) }),
+      });
+      if (!res.ok) throw new Error(`POST /games failed: ${res.status}`);
+      return ((await res.json()) as { id: string }).id;
+    },
+    { w: world, language: options.language ?? "en", gameplay: options.gameplay },
+  );
+  await page.evaluate((gameId: string) => { location.hash = `#/${encodeURIComponent(gameId)}`; }, id);
+  await page.locator(".game").waitFor({ state: "visible" });
+  return id;
+}
+
+/** Completes any opening setup choices or point-buy allocator until the game reaches `idle`. */
+export async function finishSetupChoices(page: Page, options: { useKeyboardFirst?: boolean } = {}): Promise<void> {
+  let state = await waitForState(page, ["choice", "idle"]);
+  let usedKey = false;
+  for (let i = 0; i < 8 && state === "choice"; i++) {
+    if ((await page.locator('[data-slot="point-buy"]').count()) > 0) {
+      const alloc = page.locator('[data-slot="point-buy"]');
+      await alloc.locator('[data-slot="form-auto-fill"]').click();
+      await alloc.locator('[data-slot="form-submit"]').click();
+      state = await waitForState(page, "idle");
+      break;
+    }
+    const prevFocus = (await page.locator(".focus").textContent()) ?? "";
+    if (options.useKeyboardFirst && !usedKey) {
+      usedKey = true;
+      await page.keyboard.press("1");
+    } else {
+      await page.locator(".focus .choices button").first().click();
+    }
+    const handle = await page.waitForFunction((before: string) => {
+      const next = document.documentElement.dataset.state ?? "";
+      if (next === "idle") return next;
+      if (next === "choice") {
+        const text = document.querySelector(".focus")?.textContent ?? "";
+        if (text && text !== before) return next;
+      }
+      return false;
+    }, prevFocus);
+    state = (await handle.jsonValue()) as string;
+  }
+}
+
+/** Builds a minimal valid RGB PNG buffer (default 1x1, or larger solid color for media tests). */
+export function makeTestPng(width = 1, height = 1): Buffer<ArrayBuffer> {
+  const chunk = (type: string, data: Buffer) => {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    out.write(type, 4, "ascii");
+    data.copy(out, 8);
+    out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)) >>> 0, 8 + data.length);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const rows = Buffer.alloc((1 + width * 3) * height);
+  for (let y = 0; y < height; y++) {
+    const off = y * (1 + width * 3);
+    for (let x = 0; x < width; x++) (rows[off + 1 + x * 3] = 56, rows[off + 2 + x * 3] = 92, rows[off + 3 + x * 3] = 148);
+  }
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(rows)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+/** Builds a minimal valid 8kHz 16-bit mono PCM WAV buffer. */
+export function makeTestWav(seconds = 0.25): Buffer<ArrayBuffer> {
+  const samples = Math.max(800, Math.round(8000 * seconds));
+  const dataSize = samples * 2;
+  const buf = Buffer.alloc(44 + dataSize);
+  buf.write("RIFF", 0); buf.writeUInt32LE(36 + dataSize, 4); buf.write("WAVEfmt ", 8);
+  buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(8000, 24); buf.writeUInt32LE(16000, 28); buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34);
+  buf.write("data", 36); buf.writeUInt32LE(dataSize, 40);
+  return buf;
+}
+
+/** Starts a lightweight OpenAI-compatible mock server (chat JSON/SSE, speech WAV, image PNG) with optional override. */
+export async function startMockAiServer(
+  t: TestContext,
+  options: {
+    reply?: string;
+    onRequest?: (req: IncomingMessage, body: Record<string, unknown>, res: ServerResponse) => boolean | Promise<boolean>;
+  } = {},
+) {
+  let requests = 0;
+  let speechCalls = 0;
+  let imageCalls = 0;
+  const auths: string[] = [];
+  const reply = options.reply ?? "OK";
+  const server = createHttpServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    requests++;
+    if (typeof req.headers.authorization === "string") auths.push(req.headers.authorization);
+    let body: Record<string, unknown> = {};
+    try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>; } catch {}
+    if (options.onRequest && (await options.onRequest(req, body, res))) return;
+    const url = req.url ?? "";
+    if (url.endsWith("/audio/speech")) {
+      speechCalls++;
+      res.writeHead(200, { "content-type": "audio/wav" }).end(makeTestWav());
+      return;
+    }
+    if (url.endsWith("/images/generations")) {
+      imageCalls++;
+      res.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({ created: 0, data: [{ b64_json: makeTestPng(16, 16).toString("base64") }] }),
+      );
+      return;
+    }
+    if (body.stream) {
+      const chunk = JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta: { content: reply }, finish_reason: "stop" }] });
+      res.writeHead(200, { "content-type": "text/event-stream" }).end(`data: ${chunk}\n\ndata: [DONE]\n\n`);
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" }).end(
+      JSON.stringify({
+        id: "chatcmpl-1", object: "chat.completion", created: 0, model: "demo-chat",
+        choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+      }),
+    );
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>((done) => { server.closeAllConnections(); server.close(() => done()); }));
+  const { port } = server.address() as AddressInfo;
+  return {
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    auths,
+    get requests() { return requests; },
+    get speechCalls() { return speechCalls; },
+    get imageCalls() { return imageCalls; },
+  };
 }
