@@ -1,0 +1,67 @@
+import { z } from "zod";
+import { appendOnly, definePlugin, every, fail, main, type Ctx } from "#kernel";
+import { after } from "#contracts/after";
+import { facts } from "#contracts/facts";
+import { messageSchema, model, type Message } from "#contracts/model";
+import { review } from "#contracts/review";
+
+const uses = { model, facts: every(facts), reviewers: every(review), after: every(after) };
+const state = {
+  talk: appendOnly(messageSchema),
+  told: appendOnly(z.record(z.string(), z.string().nullable())),
+};
+const settings = z.strictObject({
+  world: z.string().optional().describe("Background and setting of the campaign"),
+  party: z.string().optional().describe("Protagonist or party members played by the model"),
+});
+
+type C = Ctx<typeof uses, typeof state, typeof settings>;
+
+/** Reverses roles behind `main@1`: the human acts as Game Master while the model plays the party. */
+export default definePlugin({ id: "official.narrator-gm", uses, state, settings }).provide(main, {
+  respond: ({ text }, ctx) => tell(ctx, `[gm] ${text}`),
+  takeOver: ({ data }, ctx) => tell(ctx, `[event] ${JSON.stringify(data)}`),
+});
+
+async function tell(ctx: C, news: string): Promise<null> {
+  const talk = await ctx.state.get("talk");
+  const add = async (message: Message) => {
+    talk.push(message);
+    await ctx.state.append("talk", message);
+  };
+  const before = talk.at(-1)?.text ?? "";
+  if (talk.length === 0) {
+    const { world, party } = ctx.settings;
+    const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
+    const parts = [ctx.t("rules", { language }), party && ctx.t("party", { party }), world].filter(Boolean);
+    await add({ role: "system", text: parts.join("\n\n") });
+  }
+  const updates = await learn(ctx, news, before);
+  await add({ role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news });
+
+  const { text } = await ctx.use.model.text({ purpose: "narrate", messages: talk, preview: true });
+  if (!text.trim()) throw fail("unavailable", "The model answered nothing", { retryable: true });
+  await add({ role: "assistant", text });
+  await ctx.show({ type: "text", text });
+  await Promise.all(ctx.use.reviewers.map((reviewer) => reviewer.review({ before, news, story: text }).catch(() => {})));
+  for (const hook of ctx.use.after) await hook.after({ before, news, story: text }).catch(() => {});
+  return null;
+}
+
+async function learn(ctx: C, news: string, before: string): Promise<string> {
+  const told = new Map((await ctx.state.get("told")).flatMap(Object.entries<string | null>));
+  const changes: Record<string, string | null> = {};
+  const updates: string[] = [];
+  for (const keeper of ctx.use.facts) {
+    const entries = Object.entries(await keeper.tell({ news, before }));
+    const fresh = entries.filter(([id, text]) => told.get(id) !== text);
+    for (const [id] of entries) told.delete(id);
+    Object.assign(changes, Object.fromEntries(fresh));
+    if (fresh.length > 0) updates.push(fresh.map(([, text]) => text).join("\n"));
+  }
+  const gone = [...told].filter(([, text]) => text !== null) as [string, string][];
+  for (const [id] of gone) changes[id] = null;
+  if (gone.length > 0) updates.push(ctx.t("gone", { list: gone.map(([, t]) => (t.length > 80 ? `${t.slice(0, 80)}...` : t)).join(" / ") }));
+  if (updates.length > 0) await ctx.state.append("told", changes);
+  return updates.join("\n\n");
+}

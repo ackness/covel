@@ -108,3 +108,53 @@ test("official.narrator-cast voices addressed and rotating characters with per-a
   assert.ok((await game.call("kernel@1/undo", null)).ok);
   assert.equal(game.steps().filter((s) => s.call.name === "main@1/respond").length, respondsBeforeUndo - 1);
 });
+
+test("official.narrator-gm and official.narrator-spectator run cleanly behind main@1 with append-only prefixes, time hooks, and undo", async () => {
+  const seen: { mode: string; messages: Message[] }[] = [];
+  const makeModel = (mode: string) =>
+    definePlugin({ id: `test.${mode}`, scope: "host" }).provide(model, {
+      async text({ purpose, messages }) {
+        if (purpose === "judge") return { model: "test", text: "none", toolCalls: [], usage };
+        seen.push({ mode, messages: structuredClone(messages) });
+        return { model: "test", text: mode === "gm" ? "Mira checks the lock and raises her lantern." : 'Su Yao: "The tide turns soon."', toolCalls: [], usage };
+      },
+    });
+
+  // GM mode: human narrates as GM ([gm]), model plays the party; prompt prefix stays strictly append-only.
+  const gmKernel = createKernel({ plugins: [storageSqlite(":memory:"), makeModel("gm"), ...gamePlugins], texts: officialTexts });
+  const gmGame = await gmKernel.create({
+    id: "gm1",
+    main: "official.narrator-gm",
+    plugins: ["official.narrator-gm", "official.time"],
+    language: "en",
+    settings: { "official.narrator-gm": { world: "Salt crypts.", party: "Mira the scout." } },
+  });
+  await gmGame.resume();
+  const gm0 = structuredClone(seen.at(-1)!.messages);
+  assert.match(gm0[0]!.text, /Game Master/);
+  assert.match(gm0[0]!.text, /Mira the scout/);
+  assert.ok((await gmGame.call("main@1/respond", { text: "A cold draft whistles from the iron grate." })).ok);
+  const gm1 = seen.at(-1)!.messages;
+  assert.deepEqual(gm1.slice(0, gm0.length), gm0);
+  assert.match(gm1.at(-1)!.text, /^\[gm\] A cold draft whistles/);
+
+  // Spectator mode: autonomous beats ([spectator]), Continue idea chip, time advances via after@1, undo works.
+  const spKernel = createKernel({ plugins: [storageSqlite(":memory:"), makeModel("spectator"), ...gamePlugins], texts: officialTexts });
+  const spGame = await spKernel.create({
+    id: "sp1",
+    main: "official.narrator-spectator",
+    plugins: ["official.narrator-spectator", "official.time"],
+    language: "en",
+    settings: { "official.narrator-spectator": { world: "Quiet harbor." } },
+  });
+  await spGame.resume();
+  const ideas = (await spGame.views()).filter((v) => v.place === "ideas").map((v) => spGame.render(v, "en"));
+  assert.ok(ideas.some((b) => b.type === "choices" && b.options.some((o) => o.label === "Continue story")));
+  const sp0 = structuredClone(seen.at(-1)!.messages);
+  assert.match(sp0[0]!.text, /spectator/i);
+  assert.ok((await spGame.call("main@1/respond", { text: "Continue the story." })).ok);
+  const sp1 = seen.at(-1)!.messages;
+  assert.deepEqual(sp1.slice(0, sp0.length), sp0);
+  assert.match(sp1.at(-1)!.text, /^\[spectator\] Continue the story\./);
+  assert.ok((await spGame.call("kernel@1/undo", null)).ok);
+});
