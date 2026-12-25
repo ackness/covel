@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
-import { canonicalLanguage, createKernel, definePlugin, fail, main as mainContract, pick, type Json, type Plugin } from "#kernel";
+import { canonicalLanguage, createKernel, definePlugin, fail, main as mainContract, pick, toFailure, type Json, type Plugin } from "#kernel";
 import type { SchemaNode, WorldEditorState } from "../web/messages.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
@@ -346,6 +346,7 @@ export const editorSubmitSchema = z.strictObject({
   plugins: z.array(z.string().trim().min(1)).min(1).max(64),
   settings: z.record(z.string(), z.record(z.string(), z.json())).default({}),
 });
+export const editorSaveSchema = editorSubmitSchema.extend({ version: z.string().trim().min(1) });
 export type WorldEditorSubmit = z.output<typeof editorSubmitSchema>;
 
 const fileRefOf = (raw: Json): string | Record<string, string> | undefined =>
@@ -396,25 +397,28 @@ function resolveSettingsForLang(pack: WorldPackData, lang: string): Record<strin
   return out;
 }
 
-function collectFileRefUsage(value: Json, usage: Map<string, Set<string>>): void {
+function collectFileRefCounts(value: Json, counts: Map<string, number>): void {
   if (!value || typeof value !== "object") return;
-  if (Array.isArray(value)) { value.forEach((item) => collectFileRefUsage(item, usage)); return; }
+  if (Array.isArray(value)) { value.forEach((item) => collectFileRefCounts(item, counts)); return; }
   const ref = fileRefOf(value);
   if (ref !== undefined) {
-    if (typeof ref === "string") {
-      const set = usage.get(ref.toLowerCase()) ?? new Set<string>();
-      set.add("*");
-      usage.set(ref.toLowerCase(), set);
-    } else {
-      for (const [k, f] of Object.entries(ref)) {
-        const set = usage.get(f.toLowerCase()) ?? new Set<string>();
-        set.add(k.toLowerCase());
-        usage.set(f.toLowerCase(), set);
-      }
-    }
+    const bump = (f: string) => counts.set(f.toLowerCase(), (counts.get(f.toLowerCase()) ?? 0) + 1);
+    if (typeof ref === "string") bump(ref);
+    else for (const f of Object.values(ref)) bump(f);
     return;
   }
-  for (const child of Object.values(value)) collectFileRefUsage(child, usage);
+  for (const child of Object.values(value)) collectFileRefCounts(child, counts);
+}
+
+function hasOtherLangFileRef(v: Json, lang: string, packLangs: readonly string[]): boolean {
+  if (!v || typeof v !== "object") return false;
+  if (Array.isArray(v)) return v.some((item) => hasOtherLangFileRef(item, lang, packLangs));
+  const ref = fileRefOf(v);
+  if (ref !== undefined) {
+    if (typeof ref === "string") return packLangs.length > 1;
+    return Object.keys(ref).some((k) => k.toLowerCase() !== lang.toLowerCase());
+  }
+  return Object.values(v).some((child) => hasOtherLangFileRef(child, lang, packLangs));
 }
 
 function allocateDistinctFile(sample: string, langTag: string, knownLangs: readonly string[], reserved: Set<string>): string {
@@ -442,9 +446,10 @@ function allocateDistinctFile(sample: string, langTag: string, knownLangs: reado
 }
 
 type PatchCtx = {
+  origFiles: Readonly<Record<string, string>>;
   files: Record<string, string>;
   reserved: Set<string>;
-  usage: Map<string, Set<string>>;
+  refCounts: Map<string, number>;
   packLangs: string[];
 };
 
@@ -452,29 +457,32 @@ function writeFileRef(ref: string | Record<string, string>, value: Json, lang: s
   if (typeof ref === "string") {
     if (!DATA_FILE.test(ref) || ref === "world.json") return value;
     const serialized = serializeDataFile(ref, value);
-    if (ctx.packLangs.length <= 1 || ctx.files[ref] === serialized) {
+    // Compare against the original snapshot so unchanged sibling references never overwrite or fork unnecessarily.
+    if (ctx.origFiles[ref] === serialized) return { file: ref };
+    const shared = ctx.packLangs.length > 1 || (ctx.refCounts.get(ref.toLowerCase()) ?? 0) > 1;
+    if (!shared) {
       ctx.files[ref] = serialized;
       return { file: ref };
     }
-    const map = Object.fromEntries(ctx.packLangs.map((k) => [k, ref]));
     const dedicated = allocateDistinctFile(ref, lang, ctx.packLangs, ctx.reserved);
-    map[lang] = dedicated;
     ctx.files[dedicated] = serializeDataFile(dedicated, value);
-    return { file: map };
+    if (ctx.packLangs.length > 1) {
+      const map = Object.fromEntries(ctx.packLangs.map((k) => [k, ref]));
+      map[lang] = dedicated;
+      return { file: map };
+    }
+    return { file: dedicated };
   }
   const map: Record<string, string> = { ...ref };
   const exactKey = Object.keys(map).find((k) => k.toLowerCase() === lang.toLowerCase());
   const key = exactKey ?? lang;
   const existing = map[key];
-  const sharedInMap = Boolean(
-    existing && Object.entries(map).some(([k, v]) => k.toLowerCase() !== key.toLowerCase() && v.toLowerCase() === existing.toLowerCase()),
-  );
-  const users = existing ? ctx.usage.get(existing.toLowerCase()) : undefined;
-  const sharedElsewhere = Boolean(users && [...users].some((u) => u === "*" || u !== key.toLowerCase()));
+  const shared = Boolean(existing && (ctx.refCounts.get(existing.toLowerCase()) ?? 0) > 1);
 
   if (existing && DATA_FILE.test(existing) && existing !== "world.json") {
     const serialized = serializeDataFile(existing, value);
-    if ((sharedInMap || sharedElsewhere) && ctx.files[existing] !== serialized) {
+    if (ctx.origFiles[existing] === serialized) return { file: map };
+    if (shared) {
       const dedicated = allocateDistinctFile(existing, key, [...ctx.packLangs, ...Object.keys(map)], ctx.reserved);
       map[key] = dedicated;
       ctx.files[dedicated] = serializeDataFile(dedicated, value);
@@ -493,26 +501,56 @@ function writeFileRef(ref: string | Record<string, string>, value: Json, lang: s
   return value;
 }
 
+const isIdObj = (v: Json | undefined): v is Record<string, Json> & { id: string } =>
+  Boolean(v && typeof v === "object" && !Array.isArray(v) && typeof v.id === "string");
+
 function patchValueWithRefs(prevRaw: Json | undefined, nextValue: Json, lang: string, ctx: PatchCtx, fieldHint: string): Json {
   if (prevRaw !== undefined) {
     const ref = fileRefOf(prevRaw);
     if (ref !== undefined) return writeFileRef(ref, nextValue, lang, ctx, fieldHint);
   }
   if (Array.isArray(nextValue) && Array.isArray(prevRaw)) {
-    const prevById = new Map<string, Json>();
-    for (const item of prevRaw) {
-      if (item && typeof item === "object" && !Array.isArray(item) && typeof item.id === "string") prevById.set(item.id, item);
+    const prevById = new Map<string, { item: Json; idx: number }>();
+    const dupPrevIds = new Set<string>();
+    for (let i = 0; i < prevRaw.length; i++) {
+      const item = prevRaw[i]!;
+      if (!isIdObj(item)) continue;
+      if (prevById.has(item.id)) dupPrevIds.add(item.id);
+      else prevById.set(item.id, { item, idx: i });
     }
-    return nextValue.map((item, i) => {
-      let matched: Json | undefined;
-      if (item && typeof item === "object" && !Array.isArray(item) && typeof item.id === "string") {
-        matched = prevById.get(item.id);
-      } else {
-        const at = prevRaw[i];
-        if (!(at && typeof at === "object" && !Array.isArray(at) && typeof at.id === "string")) matched = at;
+    const usedPrev = new Set<number>();
+    let unmatchedNext = 0;
+    const pairs = nextValue.map((item, i) => {
+      if (isIdObj(item)) {
+        const hit = !dupPrevIds.has(item.id) ? prevById.get(item.id) : undefined;
+        if (hit && !usedPrev.has(hit.idx)) {
+          usedPrev.add(hit.idx);
+          return { matched: hit.item, item };
+        }
+        unmatchedNext++;
+        return { matched: undefined, item };
       }
-      return patchValueWithRefs(matched, item, lang, ctx, `${fieldHint}-${i}`);
+      const at = prevRaw[i];
+      if (at !== undefined && !isIdObj(at) && !usedPrev.has(i)) {
+        usedPrev.add(i);
+        return { matched: at, item };
+      }
+      unmatchedNext++;
+      return { matched: undefined, item };
     });
+    for (let i = 0; i < prevRaw.length; i++) {
+      if (usedPrev.has(i)) continue;
+      const lost = prevRaw[i]!;
+      if (!hasOtherLangFileRef(lost, lang, ctx.packLangs)) continue;
+      if (isIdObj(lost)) {
+        if (unmatchedNext > 0) {
+          throw fail("conflict", `Cannot rename or replace entry "${lost.id}" because it has linked files in other languages`);
+        }
+      } else if (nextValue.length !== prevRaw.length) {
+        throw fail("conflict", `Cannot reliably match modified entries in "${fieldHint}" that have linked files in other languages`);
+      }
+    }
+    return pairs.map(({ matched, item }, i) => patchValueWithRefs(matched, item, lang, ctx, `${fieldHint}-${i}`));
   }
   if (nextValue && typeof nextValue === "object" && !Array.isArray(nextValue) && prevRaw && typeof prevRaw === "object" && !Array.isArray(prevRaw)) {
     return Object.fromEntries(Object.entries(nextValue).map(([k, v]) => [k, patchValueWithRefs(prevRaw[k], v, lang, ctx, k)]));
@@ -531,10 +569,10 @@ function applyEditorPatch(existing: WorldPackData, input: WorldEditorSubmit): Wo
   if (input.first && manifest.plugins.includes(input.first)) manifest.first = input.first; else delete manifest.first;
   if (input.theme) manifest.theme = input.theme; else delete manifest.theme;
 
-  const usage = new Map<string, Set<string>>();
-  collectFileRefUsage(existing.manifest.settings as Json, usage);
-  const reserved = new Set<string>(["world.json", ...Object.keys(files).map((n) => n.toLowerCase()), ...usage.keys()]);
-  const ctx: PatchCtx = { files, reserved, usage, packLangs: Object.keys(manifest.title) };
+  const refCounts = new Map<string, number>();
+  collectFileRefCounts(existing.manifest.settings as Json, refCounts);
+  const reserved = new Set<string>(["world.json", ...Object.keys(files).map((n) => n.toLowerCase()), ...refCounts.keys()]);
+  const ctx: PatchCtx = { origFiles: existing.files, files, reserved, refCounts, packLangs: Object.keys(manifest.title) };
 
   const nextSettings: Record<string, Record<string, Json>> = {};
   for (const pluginId of manifest.plugins) {
@@ -579,23 +617,35 @@ export async function readWorldEditorState(packsDir: string, slug: string, langu
 
 /** Validates proposed world editor changes via checkPack without modifying disk. */
 export async function checkWorldEditorData(packsDir: string, slug: string, rawInput: unknown, gamesFile?: string) {
-  const staged = await stageAndValidate(packsDir, slug, applyEditorPatch(readWorldPackData(packsDir, slug), editorSubmitSchema.parse(rawInput)), { mode: "update", gamesFile });
+  let patched: WorldPackData;
+  try {
+    patched = applyEditorPatch(readWorldPackData(packsDir, slug), editorSubmitSchema.parse(rawInput));
+  } catch (err) {
+    const failure = toFailure(err);
+    if (failure.code === "conflict") return { ok: false, problems: [failure.message] };
+    throw err;
+  }
+  const staged = await stageAndValidate(packsDir, slug, patched, { mode: "update", gamesFile });
   staged.cleanup();
   return { ok: staged.problems.length === 0, problems: staged.problems };
 }
 
 /** Validates via checkPack and saves world editor changes atomically (serialized inside commitWrap and pack lock). */
 export async function saveWorldEditorData(packsDir: string, slug: string, rawInput: unknown, opts: { gamesFile?: string; commitWrap?: CommitWrap; hooks?: CommitHooks } = {}) {
-  const input = editorSubmitSchema.parse(rawInput);
+  const parsed = editorSaveSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw fail("invalid_input", issue?.path.join(".") === "version" ? "World editor save requires a version token; reload and try again" : (issue?.message ?? "Invalid world editor input"));
+  }
+  const input = parsed.data;
   const root = assertRealPacksDir(packsDir);
-  const expectedVersion = input.version ?? worldPackVersion(root, slug);
-  if (input.version && worldPackVersion(root, slug) !== input.version) {
+  if (worldPackVersion(root, slug) !== input.version) {
     throw fail("conflict", `World pack "${slug}" changed while editing; reload and try again`);
   }
   const staged = await stageAndValidate(packsDir, slug, applyEditorPatch(readWorldPackData(packsDir, slug), input), {
     mode: "update",
     gamesFile: opts.gamesFile,
-    expectedVersion,
+    expectedVersion: input.version,
     hooks: opts.hooks,
   });
   if (staged.problems.length > 0 || !staged.commit) {

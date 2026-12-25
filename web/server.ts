@@ -19,7 +19,7 @@ import {
 import { ZIP_LIMITS } from "../cli/zip.ts";
 import {
   authorCreateWorld, authorReviseWorld, authorTranslateWorld,
-  checkWorldEditorData, editorSubmitSchema, isEditableWorldPack, readWorldEditorState, saveWorldEditorData,
+  checkWorldEditorData, editorSaveSchema, editorSubmitSchema, isEditableWorldPack, readWorldEditorState, saveWorldEditorData,
 } from "../cli/world-author.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
 import { debugRetentionSchema, type DebugStore } from "../plugins/debug-jsonl/index.ts";
@@ -633,8 +633,11 @@ export function createWeb(options: WebOptions) {
       if (request.method === "POST" && area === "worlds" && id === "editor" && action && (rest[0] === "check" || rest[0] === "save")) {
         if (visitors || !canAuthorWorlds) throw fail("not_allowed", visitors ? "Disabled on a public server" : "World editor is not enabled here");
         const slug = decode(action);
-        const input = await body(request, editorSubmitSchema);
-        if (rest[0] === "check") return sendJson(response, await checkWorldEditorData(packsDir!, slug, input, gamesPath));
+        if (rest[0] === "check") {
+          const input = await body(request, editorSubmitSchema);
+          return sendJson(response, await checkWorldEditorData(packsDir!, slug, input, gamesPath));
+        }
+        const input = await body(request, editorSaveSchema);
         const commitWrap = <R>(fn: () => Promise<R> | R) => serializeTrust(async () => { const res = await fn(); await refreshAfterTrust(); return res; });
         const saved = await saveWorldEditorData(packsDir!, slug, input, { gamesFile: gamesPath, commitWrap });
         return sendJson(response, { ok: true, id: saved.id, files: saved.files, worlds: describeWorlds(language) });
