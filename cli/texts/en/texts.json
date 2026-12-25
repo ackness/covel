@@ -20,6 +20,7 @@
   "added": "Added {names}. Undo removes the addition.",
   "enabled": "Enabled {names}. Undo turns it off again.",
   "disabled": "Disabled {names}. Undo turns it back on.",
+  "updated": "Updated {names}. Undo restores the previous settings.",
   "trust_plugin": "Sandbox contract access: {names}. model@1 costs money, and so does kernel@1, which can take over the conversation. facts@1 and values@1 can reveal story secrets. Type yes to allow this version.",
   "no_model": "No model is set up, so the answers are fixed. See README.md.",
   "undone": "Back to before your last action.",

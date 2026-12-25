@@ -829,3 +829,301 @@ test("a game can be saved, restored under another name and deleted", async () =>
   assert.equal(!late.ok && late.error.code, "not_found", "an open page cannot bring it back");
   await kernel.restore("g", steps);
 });
+
+test("kernel@1/change updates only player settings, with undo, branches, restart and restore", async () => {
+  const stored = new Map<string, string[]>();
+  const prefs = defineContract("prefs@1", {
+    methods: { read: { input: z.null(), output: z.json(), effect: "read", callers: ["player"] } },
+  });
+  const tuned = definePlugin({
+    id: "test.tuned",
+    settings: z
+      .strictObject({
+        tone: z.enum(["calm", "tense", "bold"]).default("calm").meta({ player: true }),
+        pacing: z.int().min(1).max(5).meta({ player: true }).default(3),
+        fixed: z.string().default("locked"),
+      })
+      .refine((s) => !(s.tone === "bold" && s.pacing === 1), "bold needs faster pacing"),
+  }).provide(prefs, { read: async (_, ctx) => ctx.settings });
+  const plain = definePlugin({ id: "test.plain" });
+  const makeKernel = () => createKernel({ plugins: [memoryStorage(stored), echo, tuned, plain] });
+  const kernel = makeKernel();
+
+  // NewGame.with accepts player settings at creation and refuses non-player fields before storing anything.
+  await assert.rejects(
+    kernel.create({ id: "bad", plugins: [echo.id, tuned.id], main: echo.id, with: [{ set: { [tuned.id]: { fixed: "no" } } }] }),
+    { code: "not_allowed" },
+  );
+  assert.equal(stored.size, 0);
+
+  const game = await kernel.create({
+    id: "g",
+    plugins: [echo.id, tuned.id],
+    main: echo.id,
+    with: [{ set: { [tuned.id]: { tone: "tense" } } }],
+  });
+  await game.resume();
+  const read = async (target = game) => ((await target.call("prefs@1/read", null)) as { value: unknown }).value;
+  assert.deepEqual(await read(), { tone: "tense", pacing: 3, fixed: "locked" });
+
+  // Reject non-player fields, unknown fields, inactive/unknown plugins, undeclared settings and invalid values without partial state.
+  const expectFail = async (input: object, code: string) => {
+    const before = game.steps().length;
+    const result = await game.call("kernel@1/change", input as never);
+    assert.equal(!result.ok && result.error.code, code, JSON.stringify(result));
+    assert.equal(game.steps().length, before, "nothing is stored on rejection");
+    assert.deepEqual(await read(), { tone: "tense", pacing: 3, fixed: "locked" }, "no partial mutation");
+  };
+  await expectFail({ set: { [tuned.id]: { pacing: 4, fixed: "hack" } } }, "not_allowed");
+  await expectFail({ set: { [tuned.id]: { unknown: 1 } } }, "not_allowed");
+  await expectFail({ set: { [tuned.id]: { tone: "loud" } } }, "invalid_input");
+  await expectFail({ set: { [tuned.id]: { pacing: 99 } } }, "invalid_input");
+  await expectFail({ set: { [tuned.id]: { tone: "bold", pacing: 1 } } }, "invalid_input");
+  await expectFail({ set: { [plain.id]: { tone: "calm" } } }, "invalid_input");
+  await expectFail({ set: { "test.missing": { tone: "calm" } } }, "invalid_input");
+  await expectFail({ on: [plain.id], set: { [plain.id]: { any: true } } }, "not_allowed");
+  await expectFail({ off: [tuned.id], set: { [tuned.id]: { tone: "calm" } } }, "invalid_input");
+
+  // Valid update, undo, branch and switch back.
+  const beforeSet = game.steps().at(-1)!.seq;
+  assert.ok((await game.call("kernel@1/change", { set: { [tuned.id]: { tone: "bold", pacing: 5 } } })).ok);
+  const boldSeq = game.steps().at(-1)!.seq;
+  assert.deepEqual(await read(), { tone: "bold", pacing: 5, fixed: "locked" });
+
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual(await read(), { tone: "tense", pacing: 3, fixed: "locked" });
+
+  // Branch from beforeSet with a different setting, then jump back to boldSeq.
+  assert.ok((await game.call("kernel@1/goto", { step: beforeSet })).ok);
+  assert.ok((await game.call("kernel@1/change", { set: { [tuned.id]: { tone: "calm", pacing: 2 } } })).ok);
+  const calmSeq = game.steps().at(-1)!.seq;
+  assert.deepEqual(await read(), { tone: "calm", pacing: 2, fixed: "locked" });
+
+  assert.ok((await game.call("kernel@1/goto", { step: boldSeq })).ok);
+  assert.deepEqual(await read(), { tone: "bold", pacing: 5, fixed: "locked" });
+  assert.ok((await game.call("kernel@1/goto", { step: calmSeq })).ok);
+  assert.deepEqual(await read(), { tone: "calm", pacing: 2, fixed: "locked" });
+
+  // Survives restart and save/restore cleanly.
+  const reopened = await makeKernel().open("g");
+  assert.deepEqual(await read(reopened), { tone: "calm", pacing: 2, fixed: "locked" });
+  const copy = await makeKernel().restore("copy", await kernel.save("g"));
+  assert.deepEqual(await read(copy), { tone: "calm", pacing: 2, fixed: "locked" });
+  assert.ok((await copy.call("kernel@1/goto", { step: boldSeq })).ok);
+  assert.deepEqual(await read(copy), { tone: "bold", pacing: 5, fixed: "locked" });
+});
+
+test("view@1 supports scene for backdrop and cast, surviving focus, undo, branches and restore", async () => {
+  const stored = new Map<string, string[]>();
+  const stage = definePlugin({
+    id: "test.stage",
+    state: {
+      place: z.string().default("dock"),
+      cast: z.array(z.string()).default(["ada"]),
+      focused: z.boolean().default(false),
+    },
+  })
+    .provide(main, {
+      ...idle,
+      async respond({ text }, ctx) {
+        if (text === "focus") await ctx.state.set("focused", true);
+        else {
+          await ctx.state.set("place", text);
+          await ctx.state.set("cast", ["ada", "bo"]);
+        }
+        return null;
+      },
+    })
+    .provide(view, {
+      async show(_, ctx) {
+        const place = await ctx.state.get("place");
+        const cast = await ctx.state.get("cast");
+        const focused = await ctx.state.get("focused");
+        return [
+          { place: "scene" as const, block: { type: "card" as const, title: { key: place }, image: `w/${place}.webp` } },
+          ...cast.map((person) => ({
+            place: "scene" as const,
+            block: { type: "card" as const, title: person, image: `w/${person}.webp` },
+          })),
+          ...(focused ? [{ place: "focus" as const, block: { type: "text" as const, text: "Choose" } }] : []),
+          { place: "ideas" as const, block: { type: "choices" as const, options: [{ label: "Look", call: "main@1/respond", input: { text: "look" } }] } },
+        ];
+      },
+    });
+  const texts = { [stage.id]: { en: { dock: "Harbour", tavern: "Tavern", tower: "Tower" }, zh: { dock: "码头", tavern: "酒馆" } } };
+  const makeKernel = () => createKernel({ plugins: [memoryStorage(stored), stage], texts });
+  const kernel = makeKernel();
+  const game = await kernel.create({ id: "g", plugins: [stage.id], main: stage.id });
+  await game.resume();
+
+  const scenes = async (target = game, lang = "en") =>
+    (await target.views()).filter((v) => v.place === "scene").map((v) => target.render(v, lang));
+  assert.deepEqual(await scenes(game, "en"), [
+    { type: "card", title: "Harbour", image: "w/dock.webp", rows: [] },
+    { type: "card", title: "ada", image: "w/ada.webp", rows: [] },
+  ]);
+  const zhFirst = (await scenes(game, "zh"))[0];
+  assert.equal(zhFirst?.type === "card" && zhFirst.title, "码头");
+
+  // Scene stays visible while focus hides ideas.
+  assert.ok((await game.call("main@1/respond", { text: "focus" })).ok);
+  const focusedViews = await game.views();
+  assert.equal(focusedViews.filter((v) => v.place === "scene").length, 2);
+  assert.equal(focusedViews.filter((v) => v.place === "ideas").length, 0);
+
+  // Move to a new scene, undo, branch, restart and restore.
+  const baseSeq = game.steps().at(-1)!.seq;
+  assert.ok((await game.call("main@1/respond", { text: "tavern" })).ok);
+  const tavernSeq = game.steps().at(-1)!.seq;
+  assert.deepEqual((await scenes()).map((b) => b.type === "card" && b.title), ["Tavern", "ada", "bo"]);
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual((await scenes()).map((b) => b.type === "card" && b.title), ["Harbour", "ada"]);
+  assert.ok((await game.call("kernel@1/goto", { step: baseSeq })).ok);
+  assert.ok((await game.call("main@1/respond", { text: "tower" })).ok);
+  assert.deepEqual((await scenes()).map((b) => b.type === "card" && b.title), ["Tower", "ada", "bo"]);
+  assert.ok((await game.call("kernel@1/goto", { step: tavernSeq })).ok);
+  const reopened = await makeKernel().open("g");
+  assert.deepEqual((await scenes(reopened)).map((b) => b.type === "card" && b.title), ["Tavern", "ada", "bo"]);
+  const restored = await makeKernel().restore("copy", await kernel.save("g"));
+  assert.deepEqual((await scenes(restored)).map((b) => b.type === "card" && b.title), ["Tavern", "ada", "bo"]);
+});
+
+test("sound blocks validate asset and loop, render unchanged, and survive undo, branches and restore", async () => {
+  const stored = new Map<string, string[]>();
+  const audio = definePlugin({
+    id: "test.audio",
+    state: { track: z.string().default("w/rain.ogg") },
+  })
+    .provide(main, {
+      ...idle,
+      async respond({ text }, ctx) {
+        if (text === "bad") {
+          await ctx.show({ type: "sound", asset: "" });
+          return null;
+        }
+        await ctx.state.set("track", `w/${text}.ogg`);
+        await ctx.show({ type: "sound", asset: `w/${text}-sfx.ogg` });
+        await ctx.show({ type: "sound", asset: `w/${text}.ogg`, loop: true });
+        return null;
+      },
+    })
+    .provide(view, {
+      async show(_, ctx) {
+        return [{ place: "scene" as const, block: { type: "sound" as const, asset: await ctx.state.get("track"), loop: true } }];
+      },
+    });
+  const makeKernel = () => createKernel({ plugins: [memoryStorage(stored), audio] });
+  const kernel = makeKernel();
+  const game = await kernel.create({ id: "g", plugins: [audio.id], main: audio.id });
+  await game.resume();
+
+  // Empty asset is rejected and leaves no step.
+  const beforeBad = game.steps().length;
+  const bad = await game.call("main@1/respond", { text: "bad" });
+  assert.equal(!bad.ok && bad.error.code, "invalid_input");
+  assert.equal(game.steps().length, beforeBad);
+
+  // Default loop is false; explicit loop is preserved in steps, views and render().
+  const startSeq = game.steps().at(-1)!.seq;
+  assert.ok((await game.call("main@1/respond", { text: "storm" })).ok);
+  const stormSeq = game.steps().at(-1)!.seq;
+  const shown = game.steps().at(-1)!.shows.map((s) => game.render(s, "zh"));
+  assert.deepEqual(shown, [
+    { type: "sound", asset: "w/storm-sfx.ogg", loop: false },
+    { type: "sound", asset: "w/storm.ogg", loop: true },
+  ]);
+  assert.deepEqual((await game.views()).map((v) => game.render(v)), [{ type: "sound", asset: "w/storm.ogg", loop: true }]);
+
+  // Undo, branch, restart and restore all keep sound blocks intact.
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual((await game.views()).map((v) => v.block), [{ type: "sound", asset: "w/rain.ogg", loop: true }]);
+  assert.ok((await game.call("kernel@1/goto", { step: startSeq })).ok);
+  assert.ok((await game.call("main@1/respond", { text: "harbour" })).ok);
+  assert.deepEqual((await game.views()).map((v) => v.block), [{ type: "sound", asset: "w/harbour.ogg", loop: true }]);
+  assert.ok((await game.call("kernel@1/goto", { step: stormSeq })).ok);
+  const reopened = await makeKernel().open("g");
+  assert.deepEqual(reopened.steps().find((s) => s.seq === stormSeq)!.shows.map((s) => s.block), shown);
+  const restored = await makeKernel().restore("copy", await kernel.save("g"));
+  assert.deepEqual(restored.steps().find((s) => s.seq === stormSeq)!.shows.map((s) => s.block), shown);
+  assert.deepEqual((await restored.views()).map((v) => v.block), [{ type: "sound", asset: "w/storm.ogg", loop: true }]);
+});
+
+test("outer false metadata overrides inner true for both player settings and growing lists", async () => {
+  const inspect = defineContract("inspect@1", {
+    methods: {
+      lists: { input: z.null(), output: z.array(z.string()), effect: "read", callers: ["player"] },
+      settings: { input: z.null(), output: z.json(), effect: "read", callers: ["player"] },
+    },
+  });
+  const plugin = definePlugin({
+    id: "test.meta",
+    uses: { kernel: kernelContract },
+    settings: z.strictObject({
+      lockedDefault: z.string().meta({ player: true }).default("fixed").meta({ player: false }),
+      lockedOpt: z.string().meta({ player: true }).optional().meta({ player: false }),
+      inherited: z.string().meta({ player: true }).default("ok").describe("Label"),
+      closedList: z.array(z.string()).meta({ grows: true }).default([]).meta({ grows: false }),
+      openList: z.array(z.string()).meta({ grows: true }).default([]),
+    }),
+  }).provide(inspect, {
+    lists: async (_, ctx) => (await ctx.use.kernel.additions(null)).map((item) => item.list),
+    settings: async (_, ctx) => ctx.settings,
+  });
+  const { game } = await newGame([echo, plugin]);
+  assert.deepEqual(await game.call("inspect@1/lists", null), { ok: true, value: ["openList"] });
+
+  for (const input of [
+    { set: { [plugin.id]: { lockedDefault: "changed" } } },
+    { set: { [plugin.id]: { lockedOpt: "changed" } } },
+    { add: { [plugin.id]: { closedList: ["x"] } } },
+  ] as const) {
+    const before = game.steps().length;
+    const res = await game.call("kernel@1/change", input as never);
+    assert.equal(!res.ok && res.error.code, "not_allowed", JSON.stringify(res));
+    assert.equal(game.steps().length, before, "rejected override leaves no step");
+  }
+
+  assert.ok((await game.call("kernel@1/change", {
+    set: { [plugin.id]: { inherited: "yes" } },
+    add: { [plugin.id]: { openList: ["ok"] } },
+  })).ok);
+  assert.deepEqual(await game.call("inspect@1/settings", null), {
+    ok: true,
+    value: { lockedDefault: "fixed", inherited: "yes", closedList: [], openList: ["ok"] },
+  });
+});
+
+test("sound-only focus does not hide ideas, while real focus choices still do", async () => {
+  const plugin = definePlugin({
+    id: "test.soundfocus",
+    state: { choosing: z.boolean().default(false) },
+  })
+    .provide(main, {
+      ...idle,
+      async respond({ text }, ctx) {
+        await ctx.state.set("choosing", text === "choose");
+        return null;
+      },
+    })
+    .provide(view, {
+      async show(_, ctx) {
+        const choosing = await ctx.state.get("choosing");
+        return [
+          { place: "focus" as const, block: { type: "sound" as const, asset: "w/bgm.ogg", loop: true } },
+          ...(choosing
+            ? [{ place: "focus" as const, block: { type: "choices" as const, options: [{ label: "Act", call: "main@1/respond", input: { text: "done" } }] } }]
+            : []),
+          { place: "ideas" as const, block: { type: "choices" as const, options: [{ label: "Look", call: "main@1/respond", input: { text: "look" } }] } },
+        ];
+      },
+    });
+  const { game } = await newGame([plugin]);
+  const initialViews = await game.views();
+  assert.equal(initialViews.filter((v) => v.place === "focus").length, 1);
+  assert.equal(initialViews.filter((v) => v.place === "ideas").length, 1);
+
+  assert.ok((await game.call("main@1/respond", { text: "choose" })).ok);
+  const choiceViews = await game.views();
+  assert.equal(choiceViews.filter((v) => v.place === "focus").length, 2);
+  assert.equal(choiceViews.filter((v) => v.place === "ideas").length, 0);
+});

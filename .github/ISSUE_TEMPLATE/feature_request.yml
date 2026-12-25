@@ -1,0 +1,26 @@
+name: Feature request · 功能建议
+description: Suggest a new feature or improvement / 建议新功能或改进
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Either language is welcome. Share new plugins and worlds in their directories. / 中英文均可；分享新插件或世界请到对应目录。
+  - type: textarea
+    id: context
+    attributes:
+      label: What are you trying to do? / 你想做什么？
+      description: Who runs into this limitation, and when? / 谁会在什么场景下遇到限制？
+    validations:
+      required: true
+  - type: textarea
+    id: desired
+    attributes:
+      label: What should change? / 希望怎样改进？
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Alternatives or examples (optional) / 备选方案或示例（选填）
+      description: Workarounds, screenshots or links are welcome. / 可附现有做法、截图或参考链接。

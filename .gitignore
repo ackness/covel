@@ -1,3 +1,5 @@
 node_modules/
 # Local progress for the owner and the agents, see AGENTS.md
 /progress/
+# Built documentation site output
+/site/dist/
