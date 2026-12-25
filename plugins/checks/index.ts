@@ -7,11 +7,12 @@ import { sheet } from "#contracts/sheet";
 import { readValues, values } from "#contracts/values";
 
 /** What a die of twenty sides has to reach; up to COST less is a success with a price. */
-const NEEDED = { easy: 7, normal: 11, hard: 15 };
+const NEEDED = { easy: 7, normal: 11, hard: 15, extreme: 19 };
 const COST = 3;
 const STEP = 4;
 const MAX_NEEDED = 19;
 const SKIP = new Set(["not_found", "not_allowed", "invalid_input"]);
+type Difficulty = keyof typeof NEEDED;
 
 const condSchema = z.union([
   z.array(z.string()).min(1),
@@ -28,7 +29,7 @@ const costCommon = {
   id: z.string().trim().min(1),
   text: z.string().trim().min(1).describe("What happens when this price is paid, shown with the roll and told to the narrator"),
   kind: z.string().trim().min(1).max(40).optional().describe("Limit this cost to one check kind"),
-  difficulty: z.enum(["easy", "normal", "hard"]).optional().describe("Limit this cost to one check difficulty"),
+  difficulty: z.enum(["easy", "normal", "hard", "extreme"]).optional().describe("Limit this cost to one check difficulty"),
   outcome: z.enum(["failure", "cost"]).optional().describe("Limit this cost to one outcome; defaults to failure"),
 };
 const costSchema = z.union([
@@ -126,7 +127,7 @@ async function applyCost(cost: Cost, ctx: C): Promise<boolean> {
 }
 
 /** Settles at most one failure cost, choosing the most specific payable match first. */
-async function settleCost(ctx: C, kind: string, difficulty: "easy" | "normal" | "hard", outcome: "success" | "cost" | "failure"): Promise<Cost | undefined> {
+async function settleCost(ctx: C, kind: string, difficulty: Difficulty, outcome: "success" | "cost" | "failure"): Promise<Cost | undefined> {
   if (outcome === "success" || ctx.settings.costs.length === 0) return undefined;
   const candidates = ctx.settings.costs
     .filter(
@@ -163,16 +164,19 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
     },
   })
   .provide(check, {
-    async attempt({ what, difficulty, kind, helps, hinders }, ctx) {
+    async attempt({ what, difficulty, kind, edge, helps, hinders }, ctx) {
       if (!(await ctx.state.get("open"))) throw fail("not_allowed", "Only what the player tries is rolled for, once");
       await ctx.state.set("open", false);
       const baseNeeded = NEEDED[difficulty];
       const raised = await activeHarder(ctx, kind);
       const needed = Math.min(MAX_NEEDED, baseNeeded + raised.reduce((sum, rule) => sum + rule.steps, 0) * STEP);
       const reasons = raised.map((rule) => rule.reason);
+      const adv = Boolean(helps) || edge === "advantage";
+      const dis = Boolean(hinders) || edge === "disadvantage";
+      const netEdge = adv === dis ? "none" : adv ? "advantage" : "disadvantage";
       const roll = () => 1 + Math.floor(ctx.random() * 20);
-      const dice = Boolean(helps) === Boolean(hinders) ? [roll()] : [roll(), roll()];
-      const rolled = helps ? Math.max(...dice) : Math.min(...dice);
+      const dice = netEdge === "none" ? [roll()] : [roll(), roll()];
+      const rolled = netEdge === "advantage" ? Math.max(...dice) : Math.min(...dice);
       const outcome = rolled >= needed ? "success" : rolled >= needed - COST ? "cost" : "failure";
       const settled = await settleCost(ctx, kind, difficulty, outcome);
       const row = (key: string, value: Text, values?: Record<string, string>) => ({ name: { key, values }, value });
@@ -182,6 +186,8 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
         ...(needed > baseNeeded ? [row("harder", { key: "needed", values: { needed } }, { reason: reasons.join(", ") })] : []),
         ...(helps ? [row("helps", uneven("higher"), { helps })] : []),
         ...(hinders ? [row("hinders", uneven("lower"), { hinders })] : []),
+        ...(!helps && edge === "advantage" ? [row("advantage", uneven("higher"))] : []),
+        ...(!hinders && edge === "disadvantage" ? [row("disadvantage", uneven("lower"))] : []),
         row("rolled", { key: outcome }, { dice: dice.join(" / ") }),
         ...(settled ? [row("price", settled.text)] : []),
       ];

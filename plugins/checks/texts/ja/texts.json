@@ -19,8 +19,11 @@
   "easy": "易しい",
   "normal": "普通",
   "hard": "難しい",
+  "extreme": "極めて難しい",
   "needed": "目標 {needed}",
   "harder": "難化：{reason}",
+  "advantage": "有利",
+  "disadvantage": "不利",
   "helps": "有利：{helps}",
   "hinders": "不利：{hinders}",
   "higher": "高い方の出目を使う",
@@ -34,5 +37,6 @@
   "cost_rules": "判定の [event] に cost があるときは、その損失や不利益をそのまま結果に織り込む。harder があるときは、何が行動を難しくしたかを表す。",
   "harder_kinds": "判定が難化（{reason}）：{kinds}。",
   "harder_all": "すべての判定が難化（{reason}）。",
-  "check@1/attempt.kind": "世界の一覧に合う判定種別の id。一覧がないか該当しなければ空にする"
+  "check@1/attempt.kind": "世界の一覧に合う判定種別の id。一覧がないか該当しなければ空にする",
+  "check@1/attempt.edge": "状況自体に明確な有利・不利があるか。特に偏りがなければ none"
 }
