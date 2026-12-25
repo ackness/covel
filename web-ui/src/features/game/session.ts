@@ -1,5 +1,5 @@
 import type { Failure, Json, Result } from "#kernel";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   fetchStart, hasPublicModelFlag, postApi, statusOf, streamGameEvents, syncPublicModelFlag, withLanguage,
   type OpenHandoff, type PendingEdit, type ScreenEvent, type ShownStep, type Start, type ViewBlock, type ViewsEvent,
@@ -101,6 +101,10 @@ const matchesEdit = (target: EditState, step: ShownStep) =>
 export class GameSession {
   private host: SessionHost;
   private ac = new AbortController();
+  private streamAc: AbortController | null = null;
+  private streamGen = 0;
+  private navigating = false;
+  private lastInfoHasModel = false;
   private listeners = new Set<() => void>();
   private snap: GameSessionSnapshot;
 
@@ -108,7 +112,6 @@ export class GameSession {
   private previewRaf: number | null = null;
   private screenHead: ShownStep | undefined;
   private lastCall: { what: string; request: string; text?: string; arrived: boolean } | undefined;
-  private afterViews: (() => void) | undefined;
   private afterAuto: (() => void) | undefined;
   private pendingError: Failure | undefined;
   private pendingRewrite: OpenHandoff["rewrite"] | undefined;
@@ -136,25 +139,61 @@ export class GameSession {
     this.snap = { ...INITIAL };
   }
 
+  private clearModelLostState(): void {
+    this.host.clearModelLost();
+    const nextNotice =
+      this.snap.notice?.kind === "model_lost"
+        ? (this.snap.idlePaused ? { kind: "idle" as const } : null)
+        : this.snap.notice;
+    if (this.snap.needsModelConfirm || nextNotice !== this.snap.notice) {
+      this.emit({ needsModelConfirm: false, notice: nextNotice });
+    }
+  }
+
   updateHost(host: SessionHost): void {
     this.host = host;
+    const hasModel = Boolean(host.getInfo()?.hasModel);
+    if (hasModel && !this.lastInfoHasModel) {
+      this.clearModelLostState();
+    }
+    this.lastInfoHasModel = hasModel;
+  }
+
+  getHandoffForReload(): OpenHandoff | undefined {
+    return this.preserveHandoff();
   }
 
   /** Starts SSE streaming, listeners, and SoundPlayer inside an effect (StrictMode-safe). */
-  start(): void {
+  start(carry?: OpenHandoff): void {
     this.ac = new AbortController();
+    this.navigating = false;
     this.sound = createSoundPlayer(this.ac.signal);
+    const info = this.host.getInfo();
+    this.lastInfoHasModel = Boolean(info?.hasModel);
     if (!this.handoffConsumed) {
       this.handoffConsumed = true;
-      const handoff = this.host.consumeHandoff();
-      const info = this.host.getInfo();
-      const needsModelConfirm = Boolean(info?.publicMode && !info.hasModel && (handoff?.modelLost || this.host.modelLostInitial));
+      const external = this.host.consumeHandoff();
+      const handoff: OpenHandoff | undefined =
+        external || carry
+          ? {
+              ...carry,
+              ...external,
+              ...(external?.edit ?? carry?.edit ? { edit: external?.edit ?? carry?.edit } : {}),
+              ...(external?.modelLost || carry?.modelLost ? { modelLost: true } : {}),
+            }
+          : undefined;
+      const needsModelConfirm = Boolean(
+        info?.publicMode && (handoff?.modelLost || (!info.hasModel && this.host.modelLostInitial)),
+      );
       if (this.host.modelLostInitial) this.host.clearModelLost();
       this.pendingError = handoff?.error;
       this.pendingRewrite = handoff?.rewrite;
       this.pendingEdit = handoff?.edit;
       if (needsModelConfirm !== this.snap.needsModelConfirm) {
         this.emit({ needsModelConfirm });
+      }
+      if (handoff?.modelLost && info?.publicMode && info.hasModel) {
+        void this.host.refreshStart();
       }
     }
     this.bindListeners();
@@ -171,10 +210,33 @@ export class GameSession {
   getSnapshot = (): GameSessionSnapshot => this.snap;
 
   private emit(patch: Partial<GameSessionSnapshot>): void {
-    if (this.ac.signal.aborted) return;
+    if (this.ac.signal.aborted || this.navigating) return;
     this.snap = { ...this.snap, ...patch };
     this.syncDocumentState();
     for (const fn of this.listeners) fn();
+  }
+
+  private stopStream(): void {
+    this.streamGen += 1;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
+    this.streamAc?.abort();
+    this.streamAc = null;
+  }
+
+  private navigateTo(nextId: string, handoff?: OpenHandoff): void {
+    this.navigating = true;
+    this.stopStream();
+    this.host.navigateGame(nextId, handoff);
+  }
+
+  private async fetchFreshStart(): Promise<Start | null> {
+    const refreshed = await this.host.refreshStart();
+    if (refreshed || this.ac.signal.aborted || this.navigating) return refreshed;
+    const direct = await fetchStart(this.host.language, this.ac.signal);
+    return direct.ok ? direct.data : null;
   }
 
   private busy(): boolean {
@@ -238,22 +300,30 @@ export class GameSession {
       "covel:models",
       () => {
         const info = this.host.getInfo();
-        if (!info?.hasModel) return;
-        const nextNotice = this.snap.notice?.kind === "model_lost" ? (this.snap.idlePaused ? { kind: "idle" as const } : null) : this.snap.notice;
-        this.emit({ needsModelConfirm: false, notice: nextNotice });
+        if (!info?.publicMode) {
+          if (info?.hasModel) this.clearModelLostState();
+          return;
+        }
+        if (this.snap.needsModelConfirm || this.snap.notice?.kind === "model_lost") {
+          void this.fetchFreshStart().then((fresh) => {
+            if (fresh?.hasModel && !sig.aborted && !this.navigating) {
+              this.clearModelLostState();
+            }
+          });
+        }
       },
       { signal: sig },
     );
     const info = this.host.getInfo();
     if (info?.publicMode) {
       subscribeBrowserSaves((msg) => {
-        if (sig.aborted) return;
+        if (sig.aborted || this.navigating) return;
         if (msg.type === "deleted") {
           if (msg.ids.includes(this.host.gameId)) this.receive({ type: "removed" });
         } else if (msg.type === "remapped") {
           if (msg.oldId === this.host.gameId || msg.oldId === this.pendingRemap) {
             if (this.snap.sending) this.pendingRemap = msg.newId;
-            else this.host.navigateGame(msg.newId, this.preserveHandoff());
+            else this.navigateTo(msg.newId, this.preserveHandoff());
           }
         }
       }, sig);
@@ -265,9 +335,9 @@ export class GameSession {
     const info = this.host.getInfo();
     if (info?.publicMode && !isLiveOnServer(this.host.gameId)) {
       const restored = await restoreBrowserSave(this.host.gameId);
-      if (this.ac.signal.aborted) return;
+      if (this.ac.signal.aborted || this.navigating) return;
       if (restored.ok) {
-        this.host.navigateGame(restored.id, this.preserveHandoff());
+        this.navigateTo(restored.id, this.preserveHandoff());
         return;
       }
       if (restored.code !== "not_found") {
@@ -277,7 +347,7 @@ export class GameSession {
             kind: "error",
             failure: {
               code: restored.code,
-              message: restored.code,
+              message: this.host.t(restored.code),
               retryable: restored.code === "unavailable" || restored.code === "rate_limited" || restored.code === "conflict",
             },
             retry: () => this.reconnect(),
@@ -290,31 +360,36 @@ export class GameSession {
   }
 
   private connect(): void {
-    if (this.ac.signal.aborted || this.snap.idlePaused || this.snap.removed) return;
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = undefined;
-    }
+    if (this.ac.signal.aborted || this.navigating || this.snap.idlePaused || this.snap.removed) return;
+    this.stopStream();
+    const gen = this.streamGen;
+    const streamAc = new AbortController();
+    this.streamAc = streamAc;
+    const signal = AbortSignal.any([this.ac.signal, streamAc.signal]);
+
     void streamGameEvents(
       this.host.encodedId,
       this.host.language,
       {
-        onEvent: (ev) => this.receive(ev),
+        onEvent: (ev) => {
+          if (this.ac.signal.aborted || this.navigating || gen !== this.streamGen) return;
+          this.receive(ev);
+        },
         onHttpError: ({ status, failure }) => {
-          if (this.ac.signal.aborted) return;
+          if (this.ac.signal.aborted || this.navigating || gen !== this.streamGen) return;
           if (status === 404 && failure.code === "not_found") {
             const info = this.host.getInfo();
             if (info?.publicMode && !this.restoring) {
               this.restoring = true;
               void restoreBrowserSave(this.host.gameId).then((restored) => {
                 this.restoring = false;
-                if (this.ac.signal.aborted) return;
+                if (this.ac.signal.aborted || this.navigating || gen !== this.streamGen) return;
                 if (restored.ok) {
                   if (this.snap.sending) {
                     this.pendingRemap = restored.id;
                     return;
                   }
-                  this.host.navigateGame(restored.id, this.preserveHandoff());
+                  this.navigateTo(restored.id, this.preserveHandoff());
                   return;
                 }
                 if (restored.code !== "not_found") {
@@ -324,7 +399,7 @@ export class GameSession {
                       kind: "error",
                       failure: {
                         code: restored.code,
-                        message: restored.code,
+                        message: this.host.t(restored.code),
                         retryable: restored.code === "unavailable" || restored.code === "rate_limited" || restored.code === "conflict",
                       },
                       retry: () => this.reconnect(),
@@ -345,20 +420,82 @@ export class GameSession {
           });
         },
         onDisconnect: () => {
-          if (this.ac.signal.aborted || this.snap.idlePaused || this.snap.removed) return;
+          if (this.ac.signal.aborted || this.navigating || gen !== this.streamGen || this.snap.idlePaused || this.snap.removed) return;
           this.emit({ notice: { kind: "offline" } });
           this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = undefined;
-            if (!this.ac.signal.aborted && !this.snap.idlePaused && !this.snap.removed) this.connect();
+            if (!this.ac.signal.aborted && !this.navigating && gen === this.streamGen && !this.snap.idlePaused && !this.snap.removed) {
+              this.connect();
+            }
           }, 2000);
         },
       },
-      this.ac.signal,
+      signal,
     );
   }
 
   reconnect = (): void => {
+    if (this.ac.signal.aborted || this.navigating) return;
+    this.stopStream();
     this.emit({ idlePaused: false, notice: null, working: true });
+    this.connect();
+  };
+
+  /** Resumes after idle eviction by explicitly restoring from IndexedDB in public mode (preserving edit & model-lost state). */
+  resumeIdle = async (): Promise<void> => {
+    const info = this.host.getInfo();
+    if (!info?.publicMode) {
+      this.reconnect();
+      return;
+    }
+    if (this.restoring || this.ac.signal.aborted || this.navigating) return;
+    this.restoring = true;
+    this.stopStream();
+    this.emit({ working: true, notice: null });
+    const restored = await restoreBrowserSave(this.host.gameId);
+    this.restoring = false;
+    if (this.ac.signal.aborted || this.navigating) return;
+    if (restored.ok) {
+      let modelLost = this.snap.needsModelConfirm;
+      if (modelLost) {
+        const fresh = await this.fetchFreshStart();
+        if (this.ac.signal.aborted || this.navigating) return;
+        if (fresh?.hasModel) {
+          modelLost = false;
+          this.host.clearModelLost();
+        }
+      }
+      this.navigateTo(restored.id, this.preserveHandoff(modelLost ? { modelLost: true } : undefined));
+      return;
+    }
+    if (restored.code === "not_found") {
+      this.reconnect();
+      return;
+    }
+    this.emit({
+      working: false,
+      notice: {
+        kind: "error",
+        failure: {
+          code: restored.code,
+          message: this.host.t(restored.code),
+          retryable: restored.code === "unavailable" || restored.code === "rate_limited" || restored.code === "conflict",
+        },
+        retry: () => void this.resumeIdle(),
+      },
+    });
+  };
+
+  /** Cancels the active SSE stream, refreshes IndexedDB save revs, and re-checks version compatibility without overwriting diverged saves. */
+  retrySaveConflict = async (): Promise<void> => {
+    if (this.ac.signal.aborted || this.navigating) return;
+    this.stopStream();
+    this.latestMark = "";
+    this.savedMark = "";
+    this.saveAttempts = 0;
+    this.emit({ working: true, saveIssue: null });
+    await this.host.refreshStart();
+    if (this.ac.signal.aborted || this.navigating) return;
     this.connect();
   };
 
@@ -456,41 +593,42 @@ export class GameSession {
     });
 
     const info = this.host.getInfo();
-    const hadModel = Boolean(info?.publicMode && (info.hasModel || hasPublicModelFlag()));
+    const hadModel = Boolean(info?.publicMode && (info.hasModel || hasPublicModelFlag() || this.snap.needsModelConfirm));
     const result = await postApi<Result>(`/games/${this.host.encodedId}/call`, { name, input: value, request: mine.request, seen: at });
-    if (this.ac.signal.aborted) return false;
+    if (this.ac.signal.aborted || this.navigating) return false;
 
     if (!result.ok && info?.publicMode && result.error.code === "not_found" && statusOf(result) === 404) {
       const targetId = this.pendingRemap ?? (await restoreBrowserSave(this.host.gameId));
       const restored = typeof targetId === "string" ? { ok: true as const, id: targetId } : targetId;
       this.pendingRemap = undefined;
-      if (this.ac.signal.aborted) return false;
+      if (this.ac.signal.aborted || this.navigating) return false;
 
       if (restored.ok) {
         if (hadModel) {
-          const fresh = await fetchStart(this.host.language, this.ac.signal);
-          if (this.ac.signal.aborted) return false;
-          if (!fresh.ok || !fresh.data.hasModel) {
-            if (fresh.ok) syncPublicModelFlag(false);
+          const fresh = await this.fetchFreshStart();
+          if (this.ac.signal.aborted || this.navigating) return false;
+          if (!fresh || !fresh.hasModel) {
+            if (fresh) syncPublicModelFlag(false);
             const editHandoff = this.currentEdit(rewriteText);
             const nextDraft = this.host.getDraft() || text || rewriteText || "";
             if (nextDraft) this.host.setDraft(nextDraft);
-            this.host.navigateGame(restored.id, {
-              ...(fresh.ok ? { modelLost: true } : {}),
+            this.navigateTo(restored.id, {
+              ...(fresh || this.snap.needsModelConfirm ? { modelLost: true } : {}),
               ...(editHandoff ? { edit: editHandoff } : {}),
             });
             return false;
           }
+          this.host.clearModelLost();
         }
         const again = await postApi<Result>(`/games/${encodeURIComponent(restored.id)}/call`, {
           name, input: value, request: mine.request, seen: at,
         });
-        if (this.ac.signal.aborted) return false;
+        if (this.ac.signal.aborted || this.navigating) return false;
         if (again.ok) {
           mine.arrived = true;
           await persistLiveSave(restored.id, this.host.worldId, this.host.gameTitle);
         }
-        if (this.ac.signal.aborted) return false;
+        if (this.ac.signal.aborted || this.navigating) return false;
         const nextDraft = again.ok
           ? (rewriteText && this.host.getDraft().trim() === rewriteText ? "" : this.host.getDraft())
           : (this.host.getDraft() || text || rewriteText || "");
@@ -504,7 +642,7 @@ export class GameSession {
             ? { rewrite: { text: rewriteText, request: mine.request, parent: rewriteParent } }
             : undefined
           : this.preserveHandoff({ error: again.error }, rewriteText);
-        this.host.navigateGame(restored.id, nextHandoff);
+        this.navigateTo(restored.id, nextHandoff);
         return again.ok;
       }
 
@@ -517,7 +655,7 @@ export class GameSession {
             kind: "error",
             failure: {
               code: restored.code,
-              message: restored.code,
+              message: this.host.t(restored.code),
               retryable: restored.code === "unavailable" || restored.code === "rate_limited" || restored.code === "conflict",
             },
             retry: retry ?? (() => void this.call(name, value, undefined, at, rewriteText)),
@@ -527,15 +665,16 @@ export class GameSession {
       }
     }
 
-    if (this.pendingRemap && !this.ac.signal.aborted) {
+    if (this.pendingRemap && !this.ac.signal.aborted && !this.navigating) {
       const nextId = this.pendingRemap;
       this.pendingRemap = undefined;
-      this.host.navigateGame(nextId, this.preserveHandoff(undefined, rewriteText));
+      this.navigateTo(nextId, this.preserveHandoff(undefined, rewriteText));
       return result.ok;
     }
 
     if (result.ok) {
       mine.arrived = true;
+      this.host.clearModelLost();
       this.emit({ sending: false, needsModelConfirm: false });
       return true;
     }
@@ -575,30 +714,62 @@ export class GameSession {
         ...(at !== undefined ? { seen: at } : {}),
       });
     let res = await send(this.host.encodedId);
-    if (this.ac.signal.aborted) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
+    if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
     if (!res.ok && info?.publicMode && res.error.code === "not_found" && statusOf(res) === 404) {
       const targetId = this.pendingRemap ?? (await restoreBrowserSave(this.host.gameId));
       const restored = typeof targetId === "string" ? { ok: true as const, id: targetId } : targetId;
       this.pendingRemap = undefined;
-      if (this.ac.signal.aborted) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
+      if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
       if (!restored.ok) return { ok: false, code: restored.code, message: this.host.t(restored.code) };
       res = await send(encodeURIComponent(restored.id));
-      if (res.ok) await persistLiveSave(restored.id, this.host.worldId, this.host.gameTitle);
-      this.host.navigateGame(restored.id);
+      if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
+      if (res.ok) {
+        await persistLiveSave(restored.id, this.host.worldId, this.host.gameTitle);
+        if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
+      }
+      this.navigateTo(restored.id, this.preserveHandoff());
     }
     if ("ok" in res && res.ok) return { ok: true, value: res.value };
     const err = "error" in res ? res.error : { code: "unavailable", message: this.host.t("unavailable") };
     return { ok: false, code: err.code, message: err.message || this.host.t(err.code) };
   };
 
+  private finishRewrite(rw: { text: string; request: string; parent: number }): void {
+    if (
+      this.screenHead &&
+      this.screenHead.request === rw.request &&
+      this.screenHead.parent === rw.parent &&
+      this.snap.seen === this.screenHead.seq
+    ) {
+      this.setEditing(undefined, false);
+      void this.call("main@1/respond", { text: rw.text }, undefined, this.screenHead.seq);
+    } else {
+      if (!this.host.getDraft()) this.host.setDraft(rw.text);
+      this.emit({
+        notice: {
+          kind: "error",
+          failure: { code: "conflict", message: this.host.t("conflict"), retryable: false },
+          retry: () => this.reconnect(),
+        },
+      });
+    }
+  }
+
   rewrite = async (parent: number, text: string): Promise<void> => {
     const before = this.snap.seen;
     const ok = await this.call("kernel@1/goto", { step: parent }, () => void this.rewrite(parent, text), this.snap.seen, text);
-    if (!ok || this.ac.signal.aborted) return;
-    this.setEditing(undefined, false);
-    const sendNext = () => void this.call("main@1/respond", { text });
-    if (this.snap.seen !== before) sendNext();
-    else this.afterViews = sendNext;
+    if (!ok || this.ac.signal.aborted || this.navigating) return;
+    const request = this.lastCall?.request;
+    if (!request) return;
+    const rw = { text, request, parent };
+    const viewsPending =
+      this.snap.seen === before ||
+      (this.screenHead?.request === request && this.snap.seen !== this.screenHead.seq);
+    if (viewsPending) {
+      this.pendingRewrite = rw;
+      return;
+    }
+    this.finishRewrite(rw);
   };
 
   private scheduleSave(mark: string): void {
@@ -681,7 +852,7 @@ export class GameSession {
         this.clearPreviewNow();
         this.liveStepPending = false;
         const info = this.host.getInfo();
-        const lostModel = Boolean(info?.publicMode && (info.hasModel || this.snap.needsModelConfirm));
+        const lostModel = Boolean(info?.publicMode && (info.hasModel || hasPublicModelFlag() || this.snap.needsModelConfirm));
         if (lostModel) {
           void this.host.refreshStart();
           this.emit({
@@ -720,7 +891,7 @@ export class GameSession {
             if (!this.host.getDraft()) this.host.setDraft(target.text);
           } else {
             if (!this.host.getDraft()) this.host.setDraft(target.text);
-            this.pendingError ??= { code: "conflict", message: "The edited message is no longer on the current route", retryable: false };
+            this.pendingError ??= { code: "conflict", message: this.host.t("conflict"), retryable: false };
           }
         } else if (nextEditing && !event.steps.some((s) => matchesEdit(nextEditing!, s))) {
           nextEditing = null;
@@ -794,7 +965,7 @@ export class GameSession {
         if (this.pendingError) {
           nextNotice = { kind: "error", failure: this.pendingError, retry: () => this.reconnect() };
           this.pendingError = undefined;
-        } else if (this.snap.needsModelConfirm && info?.publicMode && !info.hasModel) {
+        } else if (this.snap.needsModelConfirm && info?.publicMode) {
           nextNotice = { kind: "model_lost", withContinue: false };
         }
 
@@ -822,39 +993,21 @@ export class GameSession {
         if (this.pendingRewrite) {
           const rw = this.pendingRewrite;
           this.pendingRewrite = undefined;
-          if (this.screenHead && this.screenHead.request === rw.request && this.screenHead.parent === rw.parent && event.seen === this.screenHead.seq) {
-            void this.call("main@1/respond", { text: rw.text });
-          } else {
-            if (!this.host.getDraft()) this.host.setDraft(rw.text);
-            this.emit({
-              notice: {
-                kind: "error",
-                failure: { code: "conflict", message: "The game moved to another step before the edit was sent", retryable: false },
-                retry: () => this.reconnect(),
-              },
-            });
-          }
-        } else {
-          if (this.afterViews) {
-            const next = this.afterViews;
-            this.afterViews = undefined;
-            next();
-          }
-          if (this.afterAuto) {
-            const next = this.afterAuto;
-            this.afterAuto = undefined;
-            next();
-          }
+          this.finishRewrite(rw);
+        } else if (this.afterAuto) {
+          const next = this.afterAuto;
+          this.afterAuto = undefined;
+          next();
         }
       }
     }
   }
 
   dispose(): void {
+    this.stopStream();
     this.cancelPreviewRaf();
     this.stopAuto(false);
     if (this.saveTimer) clearTimeout(this.saveTimer);
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     if (this.trendTimer) clearTimeout(this.trendTimer);
     this.sound = null;
     this.ac.abort();
@@ -867,15 +1020,22 @@ export function useGameSession(host: SessionHost): { session: GameSession; snap:
   // Constructor is pure (zero side effects); start/dispose live in useEffect for React 19 StrictMode safety.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const session = useMemo(() => new GameSession(host), [host.encodedId, host.language]);
+  const prevRef = useRef<{ encodedId: string; session: GameSession } | null>(null);
 
   useEffect(() => {
     session.updateHost(host);
   });
 
   useEffect(() => {
-    session.start();
+    const prev = prevRef.current;
+    const carry =
+      prev && prev.encodedId === host.encodedId && prev.session !== session
+        ? prev.session.getHandoffForReload()
+        : undefined;
+    prevRef.current = { encodedId: host.encodedId, session };
+    session.start(carry);
     return () => session.dispose();
-  }, [session]);
+  }, [session, host.encodedId]);
 
   const snap = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   return { session, snap };

@@ -18,10 +18,45 @@ import { SidePanel } from "@/features/side/index.ts";
 import { StageView } from "@/features/stage/index.ts";
 import { BlockView, StoryView } from "@/features/story/index.ts";
 import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
-import { downloadBrowserSave, isLiveOnServer, saveIssueKey } from "@/lib/headless.ts";
+import { saveIssueKey, type BrowserSaveRecord } from "@/lib/headless.ts";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
+import { useToast } from "@/state/toast.tsx";
 import { useGameSession } from "./session.ts";
+
+/** Reads a non-deleted local IndexedDB browser save snapshot (including remapped aliases) without modifying storage. */
+async function readLocalBrowserSave(id: string): Promise<BrowserSaveRecord | null> {
+  try {
+    if (typeof indexedDB === "undefined") return null;
+    const db = await new Promise<IDBDatabase | null>((resolve) => {
+      const req = indexedDB.open("covel-browser-saves", 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("saves")) req.result.createObjectStore("saves", { keyPath: "id" });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = req.onblocked = () => resolve(null);
+    });
+    if (!db) return null;
+    try {
+      const all = await new Promise<BrowserSaveRecord[]>((resolve, reject) => {
+        const req = db.transaction("saves", "readonly").objectStore("saves").getAll();
+        req.onsuccess = () => resolve(req.result as BrowserSaveRecord[]);
+        req.onerror = () => reject(req.error);
+      });
+      return all.find((rec) => !rec.deleted && (rec.id === id || Boolean(rec.aliases?.includes(id)))) ?? null;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  Object.assign(document.createElement("a"), { href: url, download: filename }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 /**
  * Complete Covel V3 Game Workspace:
@@ -38,6 +73,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
     openSettings, setGameSettingsOpen, setActiveGame, refreshStart, t,
   } = useApp();
   const deleteGame = useDeleteGame();
+  const { toast } = useToast();
 
   const gameId = useMemo(() => {
     try { return decodeURIComponent(encodedId); } catch { return encodedId; }
@@ -94,7 +130,15 @@ export default function GameView({ encodedId }: { encodedId: string }) {
   );
   const [desktopSideOpen, setDesktopSideOpen] = useState(() => localStorage.getItem("panelClosed") !== "1");
   const [mobileSideOpen, setMobileSideOpen] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(() => window.matchMedia("(min-width: 64rem)").matches);
   const [autoTurns, setAutoTurns] = useState(3);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 64rem)");
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   /* React to external settings imports/resets cleanly. */
   useEffect(() => {
@@ -125,11 +169,42 @@ export default function GameView({ encodedId }: { encodedId: string }) {
   });
 
   /* Share live views & direct call bridge with GameSettingsSheet (zero redundant SSE stream; never runs on preview frames). */
-  const sessionError = snap.notice?.kind === "error" ? (snap.notice.failure.message || t(snap.notice.failure.code)) : "";
+  const sessionError = snap.notice?.kind === "error" ? t(snap.notice.failure.code) : "";
   useEffect(() => {
     setActiveGame({ encodedId, views: snap.views, error: sessionError, call: session.callDirect });
   }, [encodedId, snap.views, sessionError, session, setActiveGame]);
   useEffect(() => () => setActiveGame(null), [setActiveGame]);
+
+  /* Always attempt live `/games/:id/save` first so quota/storage failures never lose the latest turn; fall back with timestamp or error toast. */
+  const handleDownloadSave = useCallback(async () => {
+    try {
+      const res = await fetch(`/games/${encodedId}/save`);
+      if (res.ok) {
+        triggerBlobDownload(await res.blob(), `${gameId}.json`);
+        return;
+      }
+    } catch {
+      // Offline or evicted on server: fall back to browser IndexedDB snapshot below.
+    }
+    const local = await readLocalBrowserSave(gameId);
+    if (local) {
+      triggerBlobDownload(new Blob([JSON.stringify(local.save)], { type: "application/json" }), `${gameId}.json`);
+      const stamp = local.time ? new Date(local.time).toLocaleString(language) : "";
+      toast({
+        title: t("data_backup_at"),
+        description: stamp || t("browser_save_unavailable"),
+        variant: "warning",
+        durationMs: 6500,
+      });
+      return;
+    }
+    toast({
+      title: t("save_failed"),
+      description: t("unavailable"),
+      variant: "destructive",
+      durationMs: 6500,
+    });
+  }, [encodedId, gameId, language, t, toast]);
 
   const busy = snap.sending || snap.working;
   const focusBlocks = useMemo(
@@ -258,7 +333,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
         <div className="flex min-w-0 items-center gap-2">
           <Button variant="ghost" size="sm" onClick={navigateHome} className="back-link shrink-0 px-2">
             <ArrowLeft aria-hidden="true" />
-            <span className="hidden sm:inline">{t("worlds")}</span>
+            <span className="sr-only sm:not-sr-only">{t("worlds")}</span>
           </Button>
           {activeWorld?.cover ? (
             <img
@@ -336,20 +411,13 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                 <RotateCcw aria-hidden="true" />
                 {t("undo")}
               </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <a
-                  href={`/games/${encodedId}/save`}
-                  download={`${gameId}.json`}
-                  onClick={(e) => {
-                    if (info?.publicMode && !isLiveOnServer(gameId)) {
-                      e.preventDefault();
-                      void downloadBrowserSave(gameId);
-                    }
-                  }}
-                >
-                  <Download aria-hidden="true" />
-                  {t("download")}
-                </a>
+              <DropdownMenuItem
+                onSelect={() => {
+                  void handleDownloadSave();
+                }}
+              >
+                <Download aria-hidden="true" />
+                {t("download")}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -368,10 +436,10 @@ export default function GameView({ encodedId }: { encodedId: string }) {
           </DropdownMenu>
 
           <IconButton
-            variant={desktopSideOpen ? "secondary" : "ghost"}
+            variant={(isDesktop ? desktopSideOpen : mobileSideOpen) ? "secondary" : "ghost"}
             size="icon-sm"
             aria-label={t("toggle_panel")}
-            aria-expanded={mobileSideOpen || desktopSideOpen}
+            aria-expanded={isDesktop ? desktopSideOpen : mobileSideOpen}
             onClick={toggleSidePanel}
             className="panel-toggle"
           >
@@ -445,7 +513,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                         {t("retry")}
                       </Button>
                     ) : snap.notice.kind === "idle" ? (
-                      <Button variant="secondary" size="xs" onClick={session.reconnect}>
+                      <Button variant="secondary" size="xs" onClick={() => void session.resumeIdle()}>
                         {t("continue")}
                       </Button>
                     ) : snap.notice.kind === "model_lost" ? (
@@ -456,7 +524,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                           </Button>
                         ) : null}
                         {snap.notice.withContinue ? (
-                          <Button variant="outline" size="xs" onClick={session.reconnect}>
+                          <Button variant="outline" size="xs" onClick={() => void session.resumeIdle()}>
                             {t("continue")}
                           </Button>
                         ) : null}
@@ -471,9 +539,11 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                       : snap.notice.kind === "model_lost"
                         ? t("session_model_lost")
                         : (
-                          <span title={snap.notice.failure.message}>
+                          <span>
                             {t(snap.notice.failure.code)}
-                            {snap.notice.extra ? ` \u00b7 ${snap.notice.extra}` : ""}
+                            {snap.notice.extra && snap.notice.extra !== t(snap.notice.failure.code)
+                              ? ` \u00b7 ${snap.notice.extra}`
+                              : ""}
                           </span>
                         )}
                 </Alert>
@@ -484,14 +554,14 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                   variant="warning"
                   action={
                     snap.saveIssue === "conflict" ? (
-                      <Button variant="secondary" size="xs" onClick={session.reconnect}>
+                      <Button variant="secondary" size="xs" onClick={() => void session.retrySaveConflict()}>
                         {t("retry")}
                       </Button>
                     ) : (
                       <Button
                         variant="secondary"
                         size="xs"
-                        onClick={() => void downloadBrowserSave(gameId)}
+                        onClick={() => void handleDownloadSave()}
                       >
                         <Download aria-hidden="true" />
                         {t("download")}
