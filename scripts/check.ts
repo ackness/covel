@@ -36,7 +36,7 @@ for (const entry of globSync("plugins/*/index.ts")) {
 
 // Only plugins/models may talk to providers, and always through the Vercel AI SDK.
 for (const path of globSync("{kernel,contracts,plugins,cli,web,scripts,tests}/**/*.ts"))
-  if (!path.startsWith("plugins/models/"))
+  if (!path.replaceAll("\\", "/").startsWith("plugins/models/"))
     for (const name of imports(path))
       if (name === "ai" || name.startsWith("ai/") || name.startsWith("@ai-sdk/"))
         problems.push(`${path} may not import ${name}; only plugins/models may use the AI SDK`);

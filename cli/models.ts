@@ -120,7 +120,7 @@ function windowsPrincipal(): string {
 
 function restrictOwnerOnly(path: string, mode: number): void {
   if (process.platform === "win32") {
-    execFileSync("icacls", [path, "/inheritance:r", "/grant:r", `${windowsPrincipal()}:(R,W)`], { stdio: "ignore" });
+    execFileSync("icacls", [path, "/inheritance:r", "/grant:r", `${windowsPrincipal()}:(F)`], { stdio: "ignore" });
   } else {
     chmodSync(path, mode);
   }
@@ -130,8 +130,14 @@ function writeAtomic(path: string, content: string, mode?: number): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   try {
-    writeFileSync(tmp, content, mode === undefined ? "utf8" : { encoding: "utf8", mode });
-    if (mode !== undefined) restrictOwnerOnly(tmp, mode);
+    if (mode !== undefined) {
+      // Lock down permissions on an empty file before writing secret bytes.
+      writeFileSync(tmp, "", { encoding: "utf8", mode });
+      restrictOwnerOnly(tmp, mode);
+      writeFileSync(tmp, content, "utf8");
+    } else {
+      writeFileSync(tmp, content, "utf8");
+    }
     renameSync(tmp, path);
   } catch (error) {
     rmSync(tmp, { force: true });
