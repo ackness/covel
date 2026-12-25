@@ -7,21 +7,21 @@ import { checkTexts, readTexts } from "../cli/texts.ts";
 
 const REGEX_PREV = new Set(["", "(", "[", "{", ",", ";", ":", "=", "!", "?", "&", "|", "^", "~", "+", "-", "*", "%", "<", ">", "return", "throw", "case", "of", "in", "typeof", "void", "delete", "await", "yield"]);
 
-/** Lexes TS/JS skipping comments, regexes and string contents, returning import/export-from/dynamic-import/require specifiers. */
+/** Parses TS/JS module specifiers (static imports/exports, dynamic import/require, parenthesized & concatenated literals) without external AST deps (TS 7 tsgo has no JS AST API). */
 export function findModuleSpecifiers(source: string): string[] {
   const tokens: { k: "id" | "str" | "tpl" | "p"; v: string }[] = [];
   const tplStack: number[] = [];
   let i = 0, prev = "", braces = 0;
-  const readQuoted = (q: string, tpl = false) => {
-    let val = "";
+  const readQuoted = (q: string, tpl = false): { v: string; interp: boolean } => {
+    let v = "";
     for (i++; i < source.length; i++) {
       const ch = source[i]!;
-      if (ch === "\\") { if (++i < source.length) val += source[i]!; continue; }
-      if (tpl && ch === "$" && source[i + 1] === "{") { i += 2; tplStack.push(++braces); return val; }
-      if (ch === q) { i++; return val; }
-      val += ch;
+      if (ch === "\\") { if (++i < source.length) v += source[i]!; continue; }
+      if (tpl && ch === "$" && source[i + 1] === "{") { i += 2; tplStack.push(++braces); return { v, interp: true }; }
+      if (ch === q) { i++; return { v, interp: false }; }
+      v += ch;
     }
-    return val;
+    return { v, interp: false };
   };
   while (i < source.length) {
     const ch = source[i]!, next = source[i + 1] ?? "";
@@ -37,8 +37,8 @@ export function findModuleSpecifiers(source: string): string[] {
       prev = ")"; continue;
     }
     if (ch === "}" && tplStack.at(-1) === braces) { tplStack.pop(); braces--; readQuoted("`", true); prev = ")"; continue; }
-    if (ch === '"' || ch === "'") { tokens.push({ k: "str", v: readQuoted(ch) }); prev = ")"; continue; }
-    if (ch === "`") { tokens.push({ k: "tpl", v: readQuoted("`", true) }); prev = ")"; continue; }
+    if (ch === '"' || ch === "'") { tokens.push({ k: "str", v: readQuoted(ch).v }); prev = ")"; continue; }
+    if (ch === "`") { const t = readQuoted("`", true); tokens.push({ k: t.interp ? "tpl" : "str", v: t.v }); prev = ")"; continue; }
     if (/[A-Za-z_$]/.test(ch)) {
       let end = i + 1;
       while (end < source.length && /[\w$]/.test(source[end]!)) end++;
@@ -47,12 +47,57 @@ export function findModuleSpecifiers(source: string): string[] {
     if (ch === "{") braces++; else if (ch === "}") braces = Math.max(0, braces - 1);
     tokens.push({ k: "p", v: ch }); prev = ch; i++;
   }
+  const readArgString = (start: number): string | undefined => {
+    let k = start;
+    while (tokens[k]?.k === "p" && tokens[k]?.v === "(") k++;
+    if (tokens[k]?.k === "tpl") return tokens[k]!.v;
+    k = start;
+    const atom = (): string | undefined => {
+      if (tokens[k]?.k === "p" && tokens[k]?.v === "(") {
+        k++;
+        const inner = expr();
+        return inner !== undefined && tokens[k]?.k === "p" && tokens[k]?.v === ")" ? (k++, inner) : undefined;
+      }
+      return tokens[k]?.k === "str" ? tokens[k++]!.v : undefined;
+    };
+    const expr = (): string | undefined => {
+      let left = atom();
+      if (left === undefined) return undefined;
+      while (tokens[k]?.k === "p" && tokens[k]?.v === "+") {
+        k++;
+        const right = atom();
+        if (right === undefined) return undefined;
+        left += right;
+      }
+      if (tokens[k]?.k === "id" && tokens[k]?.v === "as" && tokens[k + 1]?.k === "id") k += 2;
+      return left;
+    };
+    const val = expr();
+    return val !== undefined && tokens[k]?.k === "p" && (tokens[k]?.v === ")" || tokens[k]?.v === ",") ? val : undefined;
+  };
+  const skipParens = (openIdx: number): number => {
+    let depth = 0;
+    for (let k = openIdx; k < tokens.length; k++) {
+      if (tokens[k]?.k === "p" && tokens[k]?.v === "(") depth++;
+      else if (tokens[k]?.k === "p" && tokens[k]?.v === ")") if (--depth === 0) return k + 1;
+    }
+    return -1;
+  };
   const out: string[] = [];
   for (let j = 0; j < tokens.length; j++) {
-    const cur = tokens[j]!, t1 = tokens[j + 1], t2 = tokens[j + 2];
+    const cur = tokens[j]!, t1 = tokens[j + 1];
     if (cur.k !== "id") continue;
     if ((cur.v === "import" || cur.v === "from") && t1?.k === "str") out.push(t1.v);
-    else if ((cur.v === "import" || cur.v === "require") && t1?.k === "p" && t1.v === "(" && (t2?.k === "str" || t2?.k === "tpl")) out.push(t2.v);
+    else if ((cur.v === "import" || cur.v === "require") && t1?.k === "p" && t1.v === "(") {
+      const spec = readArgString(j + 2);
+      if (spec !== undefined) out.push(spec);
+    } else if (cur.v === "createRequire" && t1?.k === "p" && t1.v === "(") {
+      const after = skipParens(j + 1);
+      if (after > 0 && tokens[after]?.k === "p" && tokens[after]?.v === "(") {
+        const spec = readArgString(after + 1);
+        if (spec !== undefined) out.push(spec);
+      }
+    }
   }
   return out;
 }
