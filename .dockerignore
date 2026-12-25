@@ -8,6 +8,8 @@
 
 # Dependencies and caches (installed fresh inside image)
 node_modules
+**/node_modules
+web-ui/dist
 .pnpm-store
 node-compile-cache
 

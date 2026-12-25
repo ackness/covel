@@ -146,8 +146,16 @@ test("desktop server bridge boots V3 on loopback with per-run auth and isolated 
   const unauth = await fetch(`${server.url}/start`);
   assert.equal(unauth.status, 401);
 
-  // Authenticated access succeeds and writes saves only into dataDir.
+  // Authenticated access succeeds, serves built React UI with nonce CSP, and writes saves only into dataDir.
   const authHeaders = { authorization: basicAuthHeader(server.token) };
+  const rootRes = await fetch(`${server.url}/`, { headers: authHeaders });
+  assert.equal(rootRes.status, 200);
+  assert.match(rootRes.headers.get("content-security-policy") ?? "", /style-src 'self' 'nonce-/);
+  const rootHtml = await rootRes.text();
+  const uiAsset = rootHtml.match(/\/ui\/[\w-]+(?:\.[\w-]+)*\.js/)?.[0];
+  assert.ok(uiAsset, "desktop server root HTML must reference built /ui/* bundle");
+  assert.equal((await fetch(`${server.url}${uiAsset}`, { headers: authHeaders })).status, 200);
+
   const startRes = await fetch(`${server.url}/start?language=en`, { headers: authHeaders });
   assert.equal(startRes.status, 200);
   const start = (await startRes.json()) as { worlds: { id: string }[] };
@@ -175,6 +183,9 @@ test("desktop packaging config keeps publishing disabled and configures win/mac 
 
   const rootWorkspace = readFileSync(resolve(REPO_ROOT, "pnpm-workspace.yaml"), "utf8");
   assert.equal(rootWorkspace.includes("desktop"), false, "root pnpm-workspace must not auto-install desktop");
+
+  const stageScript = readFileSync(resolve(REPO_ROOT, "desktop/scripts/stage.ts"), "utf8");
+  assert.match(stageScript, /"web-ui",\s*"dist"/, "desktop stage script must copy web-ui/dist");
 });
 
 test("desktop server bounds startup logs, drains post-ready stdio, reports unexpected exit, and gracefully cancels pending image jobs on stop", async (t) => {
