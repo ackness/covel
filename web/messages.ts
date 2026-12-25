@@ -43,6 +43,28 @@ export type ExternalPluginPermission = {
   problem?: string;
 };
 
+export type InstalledPackView = {
+  slug: string;
+  title: string;
+  kinds: ("world" | "extension" | "theme" | "plugin")[];
+  pluginId?: string;
+  source: { kind: "zip" | "github" | "catalog"; name?: string; owner?: string; repo?: string; ref?: string; catalogUrl?: string; entryId?: string };
+  installedAt: string;
+  updatedAt: string;
+  archiveSha256: string;
+  pluginDigest?: string;
+};
+
+export type CatalogPackView = {
+  id: string;
+  title: string;
+  summary: string;
+  version?: string;
+  kind?: string;
+};
+
+export type TrustedSourcesView = { defaults: string[]; custom: string[]; all: string[] };
+
 export type ModelProviderView = {
   name: string;
   type: ProviderType;
@@ -94,6 +116,9 @@ export type Start = {
   plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode })[];
   permissions: ExternalPluginPermission[];
   canEditPermissions: boolean;
+  installedPacks: InstalledPackView[];
+  trustedSources: TrustedSourcesView;
+  canInstallPacks: boolean;
 };
 
 export type Branch = { seq: number; turn: number; time: string; preview: string; active: boolean };

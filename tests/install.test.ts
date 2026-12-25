@@ -21,10 +21,13 @@ import {
   removeTrustedSource,
   updateInstalledPack,
 } from "../cli/install.ts";
+import { createProgram } from "../cli/program.ts";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { grantPermission, inspectPermissions } from "../cli/trust.ts";
 import { extractZipToDir, parseZip } from "../cli/zip.ts";
+import type { ExternalPluginPermission, InstalledPackView, Start } from "../web/messages.ts";
+import { createWeb } from "../web/server.ts";
 
 /** Minimal ZIP writer for tests supporting custom names, compression, Unix modes, flags, and spoofed sizes. */
 export function makeTestZip(
@@ -369,5 +372,100 @@ test("GitHub and catalog install/update honor trusted sources, checksums, redire
   assert.throws(
     () => addTrustedSource(gamesPath, "github:other/*"),
     (err: { code?: string }) => err.code === "not_allowed",
+  );
+});
+
+test("web /packs API installs ZIP & GitHub packs, refuses V1 & untrusted sources, updates/removes live, and never leaks paths", async (t: TestContext) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-h1-web-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsDir = join(root, "packs");
+  const games = join(root, "games.db");
+  const marker = join(root, "web-never-ran.txt");
+
+  let ghV = makeV3PluginPackZip({ root: "gh-pack", id: "ann.ghpack", versionTag: "v1", marker });
+  const mockFetch: typeof fetch = async (input) => {
+    if (String(input).startsWith("https://codeload.github.com/covel-ai/ghpack/zip/")) {
+      return new Response(new Uint8Array(ghV), { status: 200, headers: { "content-type": "application/zip" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const program = await createProgram({ packs: packsDir, games });
+  const server = createWeb({ ...program, password: "secret", packFetch: mockFetch });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const auth = { authorization: "Basic " + Buffer.from(":secret").toString("base64") };
+  const postJson = (path: string, body: unknown, extra: Record<string, string> = {}) =>
+    fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...auth, ...extra }, body: JSON.stringify(body) });
+
+  // Auth & CSRF guards.
+  assert.equal((await fetch(base + "/packs")).status, 401);
+  assert.equal((await postJson("/packs/remove", { slug: "x" }, { "sec-fetch-site": "cross-site" })).status, 403);
+
+  const start0 = (await (await fetch(base + "/start", { headers: auth })).json()) as Start;
+  assert.equal(start0.canInstallPacks, true);
+  assert.deepEqual(start0.installedPacks, []);
+
+  // V1 ZIP upload rejected with 400 v1_pack.
+  const v1Zip = makeTestZip([{ name: "v1/world.yaml", data: "name: Old\n" }]);
+  const v1Res = await fetch(base + "/packs/install/zip?slug=old-v1", {
+    method: "POST",
+    headers: { "content-type": "application/zip", ...auth },
+    body: new Uint8Array(v1Zip),
+  });
+  assert.equal(v1Res.status, 400);
+  assert.equal(((await v1Res.json()) as { error: { code: string } }).error.code, "v1_pack");
+
+  // Untrusted GitHub repo refused with 403 untrusted_source.
+  const untrusted = await postJson("/packs/install", { kind: "github", spec: "stranger/evil" });
+  assert.equal(untrusted.status, 403);
+  assert.equal(((await untrusted.json()) as { error: { code: string } }).error.code, "untrusted_source");
+
+  // Install trusted covel-ai/ghpack -> untrusted plugin waits for A7 consent; code NEVER ran!
+  const ghRes = await postJson("/packs/install", { kind: "github", spec: "covel-ai/ghpack" });
+  assert.equal(ghRes.status, 200);
+  const ghBody = (await ghRes.json()) as { ok: boolean; installed: InstalledPackView[]; permissions: ExternalPluginPermission[] };
+  assert.equal(ghBody.installed.length, 1);
+  assert.equal(ghBody.permissions[0]!.id, "ann.ghpack");
+  assert.equal(ghBody.permissions[0]!.status, "untrusted");
+  assert.equal(existsSync(marker), false);
+  assert.equal((await postJson("/games", { world: "ghpack", language: "en" })).status, 403);
+
+  // Grant A7 consent -> world becomes playable!
+  const perm = ghBody.permissions[0]!;
+  assert.equal((await postJson("/permissions/grant", { id: perm.id, digest: perm.digest, uses: perm.uses })).status, 200);
+  const gameRes = await postJson("/games", { world: "ghpack", language: "en" });
+  assert.equal(gameRes.status, 200);
+  const { id: gameId } = (await gameRes.json()) as { id: string };
+
+  // Update pack with new code -> A7 flips to 'changed' and existing game call is immediately blocked!
+  ghV = makeV3PluginPackZip({ root: "gh-pack", id: "ann.ghpack", versionTag: "v2", marker });
+  const updRes = await postJson("/packs/update", { slug: "ghpack" });
+  assert.equal(updRes.status, 200);
+  const updBody = (await updRes.json()) as { permissions: ExternalPluginPermission[] };
+  assert.equal(updBody.permissions[0]!.status, "changed");
+  assert.equal((await postJson(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "hi" }, request: "r1" })).status, 400);
+
+  // Trusted source add/remove + pack remove cleans up files, trust, and reload.
+  assert.equal((await postJson("/packs/sources", { action: "add", source: "github:my-org/*" })).status, 200);
+  assert.equal((await postJson("/packs/sources", { action: "remove", source: "github:my-org/*" })).status, 200);
+  const remRes = await postJson("/packs/remove", { slug: "ghpack" });
+  assert.equal(remRes.status, 200);
+  const remText = await remRes.text();
+  assert.ok(!remText.includes(root), "HTTP response must not leak host path");
+  assert.equal(existsSync(join(packsDir, "ghpack")), false);
+  assert.equal(existsSync(marker), false);
+
+  // Memory-only server disables pack installation cleanly.
+  const mem = await createProgram({ packs: packsDir, games: ":memory:" });
+  const memSrv = createWeb(mem);
+  await new Promise<void>((resolve) => memSrv.listen(0, "127.0.0.1", resolve));
+  t.after(() => memSrv.close());
+  const memBase = `http://127.0.0.1:${(memSrv.address() as AddressInfo).port}`;
+  assert.equal(((await (await fetch(memBase + "/start")).json()) as Start).canInstallPacks, false);
+  assert.equal(
+    (await fetch(memBase + "/packs/remove", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slug: "x" }) })).status,
+    403,
   );
 });

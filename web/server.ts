@@ -10,6 +10,11 @@ import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, 
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
+import {
+  addTrustedSource, fetchCatalog, installFromCatalog, installFromGitHub, installFromZip,
+  listInstalledPacks, packSlugSchema, readTrustedSources, removeInstalledPack, removeTrustedSource, updateInstalledPack,
+} from "../cli/install.ts";
+import { ZIP_LIMITS } from "../cli/zip.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
 import type { Branch, ScreenEvent, ShownStep, Start } from "./messages.ts";
 
@@ -35,7 +40,10 @@ const mime: Record<string, string> = {
   ".ttf": "font/ttf",
   ".otf": "font/otf",
 };
-const statuses: Record<string, number> = { invalid_input: 400, invalid_save: 400, missing_pack: 400, save_too_large: 413, not_allowed: 403, not_found: 404, conflict: 409 };
+const statuses: Record<string, number> = {
+  invalid_input: 400, invalid_save: 400, missing_pack: 400, v1_pack: 400,
+  save_too_large: 413, pack_too_large: 413, not_allowed: 403, untrusted_source: 403, not_found: 404, conflict: 409,
+};
 const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf)$/;
 
 const initial = (game: Game, key: string) => game.steps()[0]!.changes.find((c) => c.key === key)!.value as string;
@@ -98,6 +106,14 @@ function activePlayerSettings(game: Game, activeIds: readonly string[], packs: P
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
+const packInstallSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("github"), spec: z.string().min(1), slug: z.string().optional(), subpath: z.string().optional(), replace: z.boolean().optional() }),
+  z.object({ kind: z.literal("catalog"), catalogUrl: z.string().min(1), entryId: z.string().min(1), slug: z.string().optional(), replace: z.boolean().optional() }),
+]);
+const packUpdateSchema = z.object({ slug: packSlugSchema, ref: z.string().optional() });
+const packRemoveSchema = z.object({ slug: packSlugSchema });
+const packSourceSchema = z.object({ action: z.enum(["add", "remove"]), source: z.string().min(1) });
+const packCatalogSchema = z.object({ url: z.string().min(1) });
 const renameGame = z.object({ title: z.string().max(120) });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
 const streamEvent = (event: ScreenEvent) => `data: ${JSON.stringify(event)}\n\n`;
@@ -150,16 +166,19 @@ export function createWeb(options: {
   models?: Record<string, string>;
   modelsPath?: string;
   gamesPath?: string;
+  packsDir?: string;
   reload?: () => Promise<{ kernel: Kernel; packs: Packs }>;
   packs: Packs;
   password?: string;
   testFetch?: typeof fetch;
+  packFetch?: typeof fetch;
 }) {
-  const { assets, password, modelsPath, gamesPath, reload } = options;
+  const { assets, password, modelsPath, gamesPath, packsDir, reload, packFetch } = options;
   let { kernel, packs } = options;
   const readers = new Map<ServerResponse, { id: string; game: Game }>();
   const openGames = new Map<string, Game>();
   const canEditPermissions = Boolean(gamesPath && gamesPath !== ":memory:" && reload);
+  const canInstallPacks = Boolean(canEditPermissions && packsDir);
   let trustQueue: Promise<unknown> = Promise.resolve();
   let kernelGen = 0;
   const serializeTrust = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -207,6 +226,14 @@ export function createWeb(options: {
       extensions: all.filter((extension) => extension.extends === w.id).map(choice),
     }));
   };
+  const packState = (language: string) => ({
+    ok: true as const,
+    installed: listInstalledPacks(packsDir, gamesPath),
+    sources: readTrustedSources(gamesPath),
+    permissions: inspectPermissions(packs, gamesPath, language),
+    plugins: describePlugins(packs, language),
+    worlds: describeWorlds(language),
+  });
 
   function admit({ headers }: IncomingMessage): boolean {
     // Without a password, another website could rename its own host to reach the games through this browser.
@@ -229,6 +256,9 @@ export function createWeb(options: {
       plugins: describePlugins(packs, language),
       permissions: inspectPermissions(packs, gamesPath, language),
       canEditPermissions,
+      installedPacks: listInstalledPacks(packsDir, gamesPath),
+      trustedSources: readTrustedSources(gamesPath),
+      canInstallPacks,
       worlds,
       games: (await kernel.list()).map(({ game, time, origin, title }) => ({
         id: game, time, world: originSchema.safeParse(origin).data?.world ?? null, ...(title ? { title } : {}),
@@ -260,6 +290,9 @@ export function createWeb(options: {
       if (area === "start" && id === undefined) return sendJson(response, await start(language));
       if (area === "permissions" && id === undefined) {
         return sendJson(response, { permissions: inspectPermissions(packs, gamesPath, language), canEditPermissions });
+      }
+      if (area === "packs" && id === undefined) {
+        return sendJson(response, { installed: listInstalledPacks(packsDir, gamesPath), sources: readTrustedSources(gamesPath), canInstallPacks });
       }
       if (area === "games" && id && action === "save") {
         const name = decode(id);
@@ -367,6 +400,63 @@ export function createWeb(options: {
           };
         }),
       );
+    }
+    if (request.method === "POST" && area === "packs") {
+      if (!canInstallPacks) throw fail("not_allowed", "Pack installation is not available here");
+      if (id === "catalog" && action === undefined) {
+        const { url: catalogUrl } = await body(request, packCatalogSchema);
+        return sendJson(response, { entries: await fetchCatalog(catalogUrl, gamesPath, { fetch: packFetch }) });
+      }
+      if (id === "sources" && action === undefined) {
+        const { action: op, source } = await body(request, packSourceSchema);
+        return sendJson(response, await serializeTrust(async () => ({
+          ok: true,
+          sources: op === "add" ? addTrustedSource(gamesPath!, source) : removeTrustedSource(gamesPath!, source),
+        })));
+      }
+      if (id === "install" && action === "zip") {
+        const rawType = (request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+        if (!["application/zip", "application/octet-stream", "application/x-zip-compressed"].includes(rawType)) {
+          throw fail("invalid_input", "Send a ZIP file");
+        }
+        const zipBytes = await rawBody(request, ZIP_LIMITS.maxArchiveBytes);
+        const slug = url.searchParams.get("slug") || undefined;
+        const name = url.searchParams.get("name") || undefined;
+        const replace = url.searchParams.get("replace") === "1";
+        return sendJson(response, await serializeTrust(async () => {
+          const prev = slug ? listInstalledPacks(packsDir, gamesPath).find((p) => p.slug === slug)?.pluginId : undefined;
+          const pack = installFromZip({ zipBytes, packsDir: packsDir!, gamesPath: gamesPath!, slug, name, replace });
+          await refreshAfterTrust(replace ? (prev ?? pack.pluginId) : undefined);
+          return { ...packState(language), pack };
+        }));
+      }
+      if (id === "install" && action === undefined) {
+        const input = await body(request, packInstallSchema);
+        return sendJson(response, await serializeTrust(async () => {
+          const pack = input.kind === "github"
+            ? await installFromGitHub({ ...input, packsDir: packsDir!, gamesPath: gamesPath!, fetch: packFetch })
+            : await installFromCatalog({ ...input, packsDir: packsDir!, gamesPath: gamesPath!, fetch: packFetch });
+          await refreshAfterTrust(input.replace ? pack.pluginId : undefined);
+          return { ...packState(language), pack };
+        }));
+      }
+      if (id === "update" && action === undefined) {
+        const input = await body(request, packUpdateSchema);
+        return sendJson(response, await serializeTrust(async () => {
+          const prev = listInstalledPacks(packsDir, gamesPath).find((p) => p.slug === input.slug)?.pluginId;
+          const pack = await updateInstalledPack({ ...input, packsDir: packsDir!, gamesPath: gamesPath!, fetch: packFetch });
+          await refreshAfterTrust(prev ?? pack.pluginId);
+          return { ...packState(language), pack };
+        }));
+      }
+      if (id === "remove" && action === undefined) {
+        const { slug } = await body(request, packRemoveSchema);
+        return sendJson(response, await serializeTrust(async () => {
+          const { removedPluginId } = removeInstalledPack({ slug, packsDir: packsDir!, gamesPath: gamesPath! });
+          await refreshAfterTrust(removedPluginId);
+          return packState(language);
+        }));
+      }
     }
     if (request.method === "POST" && url.pathname === "/restore") {
       // Leave room for several MB of history while bounding the JSON we hold in memory.
