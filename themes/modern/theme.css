@@ -26,5 +26,9 @@
   --radius-sm: 0.1875rem;
   --radius-lg: 0.375rem;
   --display: var(--sans);
+  --stage-hud-bg: light-dark(rgb(255 255 255 / 0.9), rgb(18 23 29 / 0.88));
+  --stage-box-bg: light-dark(rgb(255 255 255 / 0.93), rgb(18 23 29 / 0.91));
+  --stage-box-border: var(--line-strong);
+  --stage-box-radius: var(--radius);
 }
 body:has(.game) .backdrop { display: none; }

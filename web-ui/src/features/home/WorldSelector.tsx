@@ -19,7 +19,7 @@ export function WorldSelector({
 
   return (
     <PanelSection title={t("worlds")}>
-      <nav aria-label={t("worlds")} data-slot="world-selector" className="@container/worlds">
+      <nav aria-label={t("worlds")} data-slot="world-selector" className="worlds @container/worlds">
         <div className="grid grid-cols-1 gap-3 @sm/worlds:grid-cols-2 @3xl/worlds:grid-cols-4">
           {worlds.map((item) => {
             const selected = item.id === selectedId;
@@ -28,10 +28,12 @@ export function WorldSelector({
                 key={item.id}
                 type="button"
                 aria-pressed={selected}
+                aria-current={selected ? "true" : undefined}
+                data-slot="world-card"
                 data-world-id={item.id}
                 onClick={() => onSelect(item.id)}
                 className={cn(
-                  "group/card flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-card text-start shadow-[var(--shadow-sm)] transition-[border-color,box-shadow,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)] active:scale-[0.985]",
+                  "group/card flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-card text-start shadow-[var(--card-shadow)] transition-[border-color,box-shadow,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)] active:scale-[0.985]",
                   selected
                     ? "border-primary ring-2 ring-primary/25 shadow-[var(--shadow-md)]"
                     : "border-border hover:border-input hover:shadow-[var(--shadow-md)]",

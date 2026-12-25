@@ -29,7 +29,10 @@ export type StageViewProps = {
   screenGen: number;
 };
 
-/** Atmospheric visual-novel stage: crossfading backdrop, spotlighted cast portraits, line-by-line reader, auto-play, and history dialog. */
+/**
+ * Full-canvas visual-novel stage driven 100% by theme `--stage-*` CSS tokens and stable `data-slot` hooks:
+ * widescreen backdrop, tall cast portraits anchored to the dialogue frame, line-by-line reader, auto-play, and history dialog.
+ */
 export function StageView({ world, scene, steps, preview, screenGen }: StageViewProps) {
   const { openOverlays, t } = useApp();
   const { prefs } = useReadingPrefs();
@@ -175,27 +178,41 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
     return out;
   }, [historyOpen, steps, cast]);
 
+  const hudBtnClass =
+    "stage-btn border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-[var(--stage-hud-text)] [backdrop-filter:var(--stage-hud-blur)] hover:border-[var(--line-strong)] hover:opacity-95";
+
   return (
-    <div className="stage-view @container/stage relative flex min-h-[24rem] flex-1 flex-col justify-between overflow-hidden rounded-lg border border-border bg-card shadow-[var(--shadow-md)]">
-      {/* Crossfading Stage Backdrop */}
-      <div className="stage-backdrop pointer-events-none absolute inset-0 z-0 overflow-hidden" aria-hidden="true">
+    <div
+      data-slot="stage"
+      className="stage-view @container/stage relative flex min-h-[24rem] w-full flex-1 flex-col justify-between overflow-hidden rounded-[var(--stage-radius)] border border-[var(--stage-border)] bg-[var(--ground)] shadow-[var(--card-shadow)]"
+    >
+      {/* Full-Canvas Crossfading Stage Viewport & Backdrop */}
+      <div
+        data-slot="stage-viewport"
+        className="stage-backdrop pointer-events-none absolute inset-0 z-0 overflow-hidden"
+        aria-hidden="true"
+      >
         {bgRef ? (
           <AssetImage
             key={bgRef}
             assetRef={bgRef}
             alt=""
+            data-slot="stage-backdrop"
             loadingLabel={loadingLabel}
             failedLabel={failedLabel}
             className="stage-bg anim-backdrop size-full object-cover"
           />
         ) : null}
-        <div className="stage-scrim absolute inset-0 bg-gradient-to-b from-black/55 via-black/25 to-black/82" />
+        <div className="stage-scrim absolute inset-0 [background:var(--stage-scrim)]" />
       </div>
 
-      {/* Stage Header */}
-      <div className="stage-head relative z-10 flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+      {/* Stage Topbar HUD */}
+      <div
+        data-slot="stage-topbar"
+        className="stage-head relative z-10 flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 sm:px-5"
+      >
         {meta ? (
-          <span className="stage-meta max-w-full truncate rounded-full border border-white/15 bg-black/45 px-3 py-1 text-xs font-medium text-white backdrop-blur-sm">
+          <span className="stage-meta max-w-full truncate rounded-[var(--radius-sm)] border border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] px-3 py-1 text-xs font-medium text-[var(--stage-hud-text)] [backdrop-filter:var(--stage-hud-blur)]">
             {meta}
           </span>
         ) : (
@@ -209,8 +226,8 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
             aria-pressed={auto}
             onClick={toggleAuto}
             className={cn(
-              "stage-btn border-white/20 bg-black/50 text-white backdrop-blur-sm hover:bg-black/70",
-              auto && "border-primary bg-primary text-primary-foreground hover:bg-primary/90",
+              hudBtnClass,
+              auto && "border-transparent [background:var(--stage-speaker-bg)] text-[var(--stage-speaker-text)]",
             )}
           >
             {auto ? <Square aria-hidden="true" /> : <Play aria-hidden="true" />}
@@ -224,7 +241,7 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
               setAuto(false);
               setHistoryOpen(true);
             }}
-            className="stage-btn border-white/20 bg-black/50 text-white backdrop-blur-sm hover:bg-black/70"
+            className={hudBtnClass}
           >
             <History aria-hidden="true" />
             {t("stage_history")}
@@ -232,15 +249,18 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
         </div>
       </div>
 
-      {/* Cast Portraits Lineup */}
-      <div className="stage-cast relative z-10 flex flex-1 flex-wrap items-end justify-center gap-4 px-4 pt-2 @md/stage:gap-8">
+      {/* Tall Visual-Novel Cast Lineup Anchored Cleanly Along the Dialogue Frame */}
+      <div
+        data-slot="stage-cast"
+        className="stage-cast relative z-10 -mb-2 flex min-h-0 flex-1 flex-wrap items-end justify-center gap-4 px-4 pt-2 @md/stage:gap-10"
+      >
         {castCards.map((card) => {
           const expr = card.rows[0]?.value;
           const speakerState = hasMatch ? (norm(card.title) === activeSpeaker ? "active" : "dim") : "idle";
           const monogram = (
             <div
               aria-hidden="true"
-              className="stage-monogram flex aspect-[3/4] w-28 items-center justify-center rounded-md border border-white/15 bg-black/45 text-2xl font-semibold text-white/85 backdrop-blur-sm @md/stage:w-36"
+              className="stage-monogram flex aspect-[3/4] h-[clamp(11rem,32vh,20rem)] items-center justify-center rounded-[var(--radius)] border border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-3xl font-semibold text-[var(--stage-hud-text)] [backdrop-filter:var(--stage-hud-blur)]"
             >
               {card.title.slice(0, 1).toUpperCase()}
             </div>
@@ -249,11 +269,12 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
           return (
             <figure
               key={card.title}
+              data-slot="stage-actor"
               data-speaker={speakerState}
               className={cn(
-                "stage-actor anim-portrait flex flex-col items-center gap-1.5",
-                speakerState === "active" && "scale-[1.05] opacity-100",
-                speakerState === "dim" && "scale-95 opacity-55 brightness-75",
+                "stage-actor anim-portrait relative flex flex-col items-center",
+                speakerState === "active" && "z-10 scale-[1.04] opacity-100",
+                speakerState === "dim" && "scale-[0.95] opacity-60 brightness-75",
                 speakerState === "idle" && "opacity-95",
               )}
             >
@@ -261,91 +282,108 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
                 <AssetImage
                   assetRef={card.image}
                   alt={card.title}
+                  data-slot="stage-portrait"
                   loadingLabel={loadingLabel}
                   failedLabel={failedLabel}
-                  className="stage-portrait h-44 w-32 object-contain object-bottom drop-shadow-[0_12px_24px_rgba(0,0,0,0.48)] @md/stage:h-60 @md/stage:w-44"
+                  className="stage-portrait h-[clamp(13rem,42vh,26rem)] w-auto max-w-[42vw] object-contain object-bottom drop-shadow-[0_14px_28px_rgba(0,0,0,0.42)] @md/stage:max-w-[22rem]"
                   fallback={monogram}
                 />
               ) : (
                 monogram
               )}
-              <figcaption className="stage-actor-tag flex items-center gap-1.5 rounded-full border border-white/15 bg-black/65 px-2.5 py-0.5 text-[11px] text-white backdrop-blur-sm">
+              <figcaption
+                data-slot="stage-nameplate"
+                className={cn(
+                  "stage-actor-tag relative z-10 -mt-5 mb-2 flex items-center gap-1.5 rounded-[var(--radius-sm)] border px-2.5 py-0.5 text-[11px] [backdrop-filter:var(--stage-hud-blur)]",
+                  speakerState === "active"
+                    ? "border-transparent [background:var(--stage-speaker-bg)] text-[var(--stage-speaker-text)] shadow-[var(--shadow-sm)]"
+                    : "border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-[var(--stage-hud-text)]",
+                )}
+              >
                 <span className="stage-actor-name font-medium">{card.title}</span>
-                {expr ? <span className="stage-actor-expr text-white/75">{expr}</span> : null}
+                {expr ? <span className="stage-actor-expr opacity-80">{expr}</span> : null}
               </figcaption>
             </figure>
           );
         })}
       </div>
 
-      {/* Stage Reader Box */}
-      <div className="stage-reader relative z-10 space-y-2.5 bg-gradient-to-t from-black/88 via-black/78 to-transparent px-4 pb-4 pt-5">
+      {/* Theme-Driven Visual-Novel Dialogue Box & Controls */}
+      <div className="stage-reader relative z-20 px-3 pb-3 pt-2 sm:px-5 sm:pb-4">
         <div
-          role={atEnd ? undefined : "button"}
-          tabIndex={atEnd ? undefined : 0}
-          onClick={() => !atEnd && stepBy(1)}
-          onKeyDown={(e) => {
-            if (!atEnd && (e.key === "Enter" || e.key === " ")) {
-              e.preventDefault();
-              stepBy(1);
-            }
-          }}
-          className={cn(
-            "stage-box rounded-lg border border-white/20 bg-black/78 px-4 py-3.5 text-white shadow-[var(--shadow-md)] backdrop-blur-md transition-colors",
-            !atEnd && "cursor-pointer hover:border-white/35",
-          )}
+          data-slot="stage-dialogue"
+          className="stage-box mx-auto w-full max-w-4xl rounded-[var(--stage-box-radius)] border border-[var(--stage-box-border)] [background:var(--stage-box-bg)] px-4 py-3.5 text-[var(--stage-box-text)] shadow-[var(--stage-box-shadow)] [backdrop-filter:var(--stage-box-blur)] sm:px-5 sm:py-4"
         >
-          {current?.speaker ? (
-            <div className="stage-speaker mb-1.5 inline-block rounded-sm bg-primary px-2 py-0.5 text-xs font-semibold tracking-tight text-primary-foreground shadow-[var(--shadow-sm)]">
-              {current.speaker}
-            </div>
-          ) : null}
-          <p className="stage-line-text min-h-[3.2rem] font-[family-name:var(--story-font,var(--serif))] text-[length:var(--story-size,1.0625rem)] leading-[var(--story-leading,1.72)] text-white [&_em]:text-amber-200">
-            {current ? renderInline(parseInline(current.text, showPreview && atEnd)) : t("stage_empty")}
-            {showPreview && atEnd ? <span className="covel-caret" aria-hidden="true" /> : null}
-          </p>
-        </div>
+          <div
+            role={atEnd ? undefined : "button"}
+            tabIndex={atEnd ? undefined : 0}
+            onClick={() => !atEnd && stepBy(1)}
+            onKeyDown={(e) => {
+              if (!atEnd && (e.key === "Enter" || e.key === " ")) {
+                e.preventDefault();
+                stepBy(1);
+              }
+            }}
+            className={cn("min-w-0", !atEnd && "cursor-pointer")}
+          >
+            {current?.speaker ? (
+              <div
+                data-slot="stage-speaker"
+                className="stage-speaker mb-2 inline-block rounded-[var(--radius-sm)] [background:var(--stage-speaker-bg)] px-2.5 py-0.5 text-xs font-semibold tracking-tight text-[var(--stage-speaker-text)] shadow-[var(--shadow-sm)]"
+              >
+                {current.speaker}
+              </div>
+            ) : null}
+            <p className="stage-line-text min-h-[3.5rem] font-[family-name:var(--story-font,var(--serif))] text-[length:var(--story-size,1.0625rem)] leading-[var(--story-leading,1.76)] text-[var(--stage-box-text)] [&_em]:text-[var(--em-color)]">
+              {current ? renderInline(parseInline(current.text, showPreview && atEnd)) : t("stage_empty")}
+              {showPreview && atEnd ? <span className="covel-caret" aria-hidden="true" /> : null}
+            </p>
+          </div>
 
-        <div className="stage-controls flex flex-wrap items-center justify-end gap-2">
-          {lines.length > 1 ? (
-            <span className="stage-progress covel-tabular me-auto text-xs text-white/80">
-              {lineIndex + 1} / {lines.length}
-            </span>
-          ) : null}
-          <Button
-            variant="secondary"
-            size="xs"
-            data-action="prev"
-            disabled={atStart}
-            onClick={() => stepBy(-1)}
-            className="stage-btn border-white/20 bg-black/55 text-white hover:bg-black/75"
+          <div
+            data-slot="stage-controls"
+            className="stage-controls mt-2.5 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--stage-hud-border)]/70 pt-2.5"
           >
-            <ChevronLeft aria-hidden="true" />
-            {t("stage_prev")}
-          </Button>
-          <Button
-            variant="secondary"
-            size="xs"
-            data-action="next"
-            disabled={atEnd}
-            onClick={() => stepBy(1)}
-            className="stage-btn border-white/20 bg-black/55 text-white hover:bg-black/75"
-          >
-            {t("stage_next")}
-            <ChevronRight aria-hidden="true" />
-          </Button>
-          {!atEnd ? (
+            {lines.length > 1 ? (
+              <span className="stage-progress covel-tabular me-auto text-xs text-[var(--muted)]">
+                {lineIndex + 1} / {lines.length}
+              </span>
+            ) : null}
             <Button
               variant="secondary"
               size="xs"
-              data-action="skip"
-              onClick={skipAll}
-              className="stage-btn border-white/20 bg-black/55 text-white hover:bg-black/75"
+              data-action="prev"
+              disabled={atStart}
+              onClick={() => stepBy(-1)}
+              className={hudBtnClass}
             >
-              <FastForward aria-hidden="true" />
-              {t("stage_skip")}
+              <ChevronLeft aria-hidden="true" />
+              {t("stage_prev")}
             </Button>
-          ) : null}
+            <Button
+              variant="secondary"
+              size="xs"
+              data-action="next"
+              disabled={atEnd}
+              onClick={() => stepBy(1)}
+              className={hudBtnClass}
+            >
+              {t("stage_next")}
+              <ChevronRight aria-hidden="true" />
+            </Button>
+            {!atEnd ? (
+              <Button
+                variant="secondary"
+                size="xs"
+                data-action="skip"
+                onClick={skipAll}
+                className={hudBtnClass}
+              >
+                <FastForward aria-hidden="true" />
+                {t("stage_skip")}
+              </Button>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -363,7 +401,7 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
                 historyEntries.map((item, idx) => {
                   if (item.kind === "said") {
                     return (
-                      <div key={idx} className="stage-history-said rounded-md border border-[var(--said-line)] bg-[var(--said-bg)] px-3 py-2 text-sm text-foreground">
+                      <div key={idx} className="stage-history-said rounded-md border border-[var(--said-line)] [background:var(--said-bg)] px-3 py-2 text-sm text-foreground">
                         {item.text}
                       </div>
                     );

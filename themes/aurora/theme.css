@@ -32,5 +32,9 @@
   --radius: 0.75rem;
   --radius-sm: 0.5rem;
   --radius-lg: 0.9rem;
+  --stage-hud-bg: light-dark(rgb(245 251 252 / 0.86), rgb(14 23 40 / 0.8));
+  --stage-box-bg: light-dark(rgb(245 251 252 / 0.9), rgb(14 23 40 / 0.84));
+  --stage-box-border: var(--line-strong);
+  --stage-box-blur: var(--blur);
 }
 .reading { background: var(--surface); backdrop-filter: var(--blur); }

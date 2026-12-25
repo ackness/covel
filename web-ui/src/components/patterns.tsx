@@ -49,7 +49,7 @@ export function PanelSection({
   className?: string;
 }) {
   return (
-    <section className={cn("space-y-3", className)}>
+    <section className={cn("w-full min-w-0 space-y-3", className)}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-0.5">
           <h3 className="text-sm font-semibold tracking-tight text-foreground">{title}</h3>
@@ -73,7 +73,7 @@ export function SurfaceCard({
     <div
       data-slot="surface-card"
       className={cn(
-        "rounded-md border border-border p-3.5 shadow-[var(--shadow-sm)]",
+        "rounded-md border border-border p-3.5 shadow-[var(--card-shadow)]",
         level === "raised" ? "bg-secondary" : "bg-card",
         interactive &&
           "cursor-pointer transition-[border-color,background-color,box-shadow,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)] hover:border-input hover:bg-secondary/70 active:scale-[0.985]",

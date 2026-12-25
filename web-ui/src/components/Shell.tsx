@@ -19,7 +19,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const modeLabel = isDark ? t("light_mode") : t("dark_mode");
 
   return (
-    <div data-open-overlays={openOverlays} className="relative flex h-dvh w-full overflow-hidden bg-background text-foreground">
+    <div data-slot="shell" data-open-overlays={openOverlays} className="covel-shell relative flex h-dvh w-full overflow-hidden text-foreground">
       <a
         href="#main-content"
         onClick={(e) => {
@@ -34,7 +34,8 @@ export function Shell({ children }: { children: ReactNode }) {
       {activeWorld?.cover ? (
         <div
           aria-hidden="true"
-          className="covel-backdrop-layer pointer-events-none fixed inset-0 z-[var(--z-base)] overflow-hidden"
+          data-slot="backdrop"
+          className="backdrop covel-viewport-backdrop pointer-events-none fixed inset-0 z-[var(--z-base)] overflow-hidden"
         >
           <img
             key={activeWorld.cover}

@@ -41,6 +41,17 @@
   --panel-width: 17.5rem;
   --serif: "Newsreader", Georgia, ui-serif, serif;
   --display: "Fraunces", ui-serif, Georgia, serif;
+  --stage-scrim: linear-gradient(180deg, rgb(7 10 14 / 0.36) 0%, transparent 28%, transparent 56%, rgb(7 10 14 / 0.72) 100%);
+  --stage-hud-bg: rgb(8 12 17 / 0.72);
+  --stage-hud-border: rgb(143 211 220 / 0.28);
+  --stage-hud-text: var(--text);
+  --stage-hud-blur: blur(14px) saturate(1.2);
+  --stage-box-bg: rgb(8 12 17 / 0.84);
+  --stage-box-border: rgb(143 211 220 / 0.34);
+  --stage-box-blur: var(--blur);
+  --stage-box-text: var(--text);
+  --stage-box-radius: var(--radius);
+  --stage-box-shadow: var(--shadow);
 }
 
 .brand { font-style: normal; letter-spacing: 0.08em; }

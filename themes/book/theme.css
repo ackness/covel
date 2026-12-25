@@ -40,6 +40,24 @@
   --story-width: 41rem;
   --panel-width: 17.5rem;
   --serif: "Newsreader", "Iowan Old Style", Georgia, ui-serif, serif;
+  --stage-radius: 0;
+  --stage-scrim: linear-gradient(
+    180deg,
+    light-dark(rgb(240 241 236 / 0.24), rgb(20 24 28 / 0.42)) 0%,
+    transparent 30%,
+    transparent 62%,
+    light-dark(rgb(240 241 236 / 0.64), rgb(20 24 28 / 0.72)) 100%
+  );
+  --stage-hud-bg: light-dark(rgb(250 250 247 / 0.92), rgb(27 33 38 / 0.9));
+  --stage-hud-border: var(--line);
+  --stage-hud-text: var(--text);
+  --stage-hud-blur: blur(8px);
+  --stage-box-bg: light-dark(rgb(250 250 247 / 0.95), rgb(20 24 28 / 0.93));
+  --stage-box-border: var(--line-strong);
+  --stage-box-blur: blur(8px);
+  --stage-box-text: var(--text);
+  --stage-box-radius: 0;
+  --stage-box-shadow: none;
 }
 
 .brand { font-style: normal; font-weight: 700; letter-spacing: 0.04em; }
@@ -108,6 +126,7 @@ aside .more { padding: 0.45rem 0.25rem; }
 .group-body .card:last-child { border-bottom: 0; padding-bottom: 0; }
 .card h2, .games h2 { font-family: var(--serif); font-weight: 700; letter-spacing: 0.08em; }
 progress { height: 0.2rem; border-radius: 0; }
+[data-slot="stage-dialogue"] { border-top: 2px solid var(--accent); }
 
 @media (min-width: 64rem) {
   .prose p { text-align: justify; }

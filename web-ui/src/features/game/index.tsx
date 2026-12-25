@@ -310,7 +310,10 @@ export default function GameView({ encodedId }: { encodedId: string }) {
       )}
     >
       {/* Top Bar */}
-      <header className="topbar sticky top-0 z-[var(--z-sticky)] flex items-center justify-between gap-2 border-b border-border bg-[var(--header-bg)]/95 px-3 py-2 backdrop-blur-sm sm:px-4">
+      <header
+        data-slot="topbar"
+        className="topbar sticky top-0 z-[var(--z-sticky)] flex items-center justify-between gap-2 border-b border-border bg-[var(--header-bg)]/88 px-3 py-2 backdrop-blur-md sm:px-4"
+      >
         <div className="flex min-w-0 items-center gap-2">
           <Button variant="ghost" size="sm" onClick={navigateHome} className="back-link shrink-0 px-2">
             <ArrowLeft aria-hidden="true" />
@@ -371,6 +374,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
             aria-label={t("adjust")}
             disabled={busy || !snap.views?.main}
             onClick={() => setGameSettingsOpen(true)}
+            className="sm:hidden"
           >
             <SlidersHorizontal aria-hidden="true" />
           </IconButton>
@@ -429,59 +433,63 @@ export default function GameView({ encodedId }: { encodedId: string }) {
         </div>
       </header>
 
-      {/* Main Split Workspace: Reading/Stage Column + Collapsible Side Panel */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <section className="reading flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {inStage ? (
-            <div className="mx-auto flex min-h-0 w-full max-w-[var(--story-width)] flex-1 flex-col px-3 pt-3 sm:px-6 sm:pt-4">
+      {/* Main Split Workspace: Reading/Stage Column + Resizable Collapsible Side Panel */}
+      <div data-slot="game-layout" className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="game-reading-stage flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <section
+            data-slot="reading-column"
+            className="reading flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            {inStage ? (
+              <div className="flex min-h-0 w-full flex-1 flex-col p-2 sm:p-3.5">
+                <ErrorBoundary
+                  resetKey={`stage:${encodedId}`}
+                  title={t("error_boundary_title")}
+                  description={t("unavailable")}
+                  detailsLabel={t("developer")}
+                  resetLabel={t("error_boundary_reset")}
+                >
+                  <StageView
+                    key={gameId}
+                    world={activeWorld}
+                    scene={snap.views?.scene ?? []}
+                    steps={snap.steps}
+                    preview={snap.preview}
+                    screenGen={snap.screenGen}
+                  />
+                </ErrorBoundary>
+              </div>
+            ) : (
               <ErrorBoundary
-                resetKey={`stage:${encodedId}`}
+                resetKey={`story:${encodedId}`}
                 title={t("error_boundary_title")}
                 description={t("unavailable")}
                 detailsLabel={t("developer")}
                 resetLabel={t("error_boundary_reset")}
               >
-                <StageView
+                <StoryView
                   key={gameId}
-                  world={activeWorld}
-                  scene={snap.views?.scene ?? []}
+                  gameId={gameId}
                   steps={snap.steps}
-                  preview={snap.preview}
                   screenGen={snap.screenGen}
+                  pendingSaid={snap.pendingSaid}
+                  preview={snap.preview}
+                  busy={busy}
+                  editingSeq={snap.editing?.seq}
+                  cast={snap.cast}
+                  onEdit={(step) => session.setEditing(step)}
+                  onChoose={handleChoose}
+                  onSwitchVersion={(target) => {
+                    session.stopAuto(false);
+                    void session.call("kernel@1/goto", { step: target });
+                  }}
                 />
               </ErrorBoundary>
-            </div>
-          ) : (
-            <ErrorBoundary
-              resetKey={`story:${encodedId}`}
-              title={t("error_boundary_title")}
-              description={t("unavailable")}
-              detailsLabel={t("developer")}
-              resetLabel={t("error_boundary_reset")}
-            >
-              <StoryView
-                key={gameId}
-                gameId={gameId}
-                steps={snap.steps}
-                screenGen={snap.screenGen}
-                pendingSaid={snap.pendingSaid}
-                preview={snap.preview}
-                busy={busy}
-                editingSeq={snap.editing?.seq}
-                cast={snap.cast}
-                onEdit={(step) => session.setEditing(step)}
-                onChoose={handleChoose}
-                onSwitchVersion={(target) => {
-                  session.stopAuto(false);
-                  void session.call("kernel@1/goto", { step: target });
-                }}
-              />
-            </ErrorBoundary>
-          )}
+            )}
 
-          {/* Persistent Dock: Alerts + Focus/Ideas + Edit Banner + Spectator Auto + Composer */}
-          <div className="shrink-0 border-t border-border/80 bg-[var(--header-bg)]/92 backdrop-blur-sm">
-            <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-2 px-3.5 py-2 sm:gap-2.5 sm:px-6 sm:py-3">
+            {/* Persistent Dock: Alerts + Focus/Ideas + Edit Banner + Spectator Auto + Composer */}
+            <div className="composer-dock shrink-0 border-t border-border/80 bg-[var(--header-bg)]/88 backdrop-blur-md">
+              <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-2 px-3.5 py-2 sm:gap-2.5 sm:px-6 sm:py-3">
               {snap.notice ? (
                 <Alert
                   variant={snap.notice.kind === "error" || snap.notice.kind === "offline" ? "destructive" : "warning"}
@@ -554,6 +562,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
               {focusBlocks.length > 0 || ideaBlocks.length > 0 ? (
                 <div
                   ref={focusRef}
+                  data-slot={focusBlocks.length === 0 ? "ideas-bar" : "focus-area"}
                   className={cn("focus space-y-2.5", focusBlocks.length === 0 && "ideas")}
                 >
                   {[...focusBlocks, ...ideaBlocks].map((item, i) => (
@@ -626,9 +635,14 @@ export default function GameView({ encodedId }: { encodedId: string }) {
               ) : null}
 
               {!composerHidden ? (
-                <form onSubmit={handleSubmit} className="flex items-end gap-2">
+                <form
+                  data-slot="composer"
+                  onSubmit={handleSubmit}
+                  className="composer-form flex items-end gap-2 rounded-[var(--radius)] border border-input bg-[var(--input-bg)] px-2.5 py-1.5 shadow-[var(--shadow-sm)] transition-[border-color,box-shadow] duration-[var(--dur-fast)] focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/25"
+                >
                   <Textarea
                     ref={inputRef}
+                    data-slot="composer-input"
                     autoGrow
                     rows={1}
                     value={draft}
@@ -646,14 +660,14 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                         handleSubmit();
                       }
                     }}
-                    className="flex-1"
+                    className="min-h-8 flex-1 resize-none border-0 bg-transparent px-1 py-1.5 shadow-none focus-visible:outline-none focus-visible:ring-0"
                   />
                   {busy && !showAutoBar ? (
                     <Button
                       variant="destructive"
-                      size="md"
+                      size="sm"
                       onClick={() => session.stopAuto(true)}
-                      className="stop shrink-0"
+                      className="stop mb-0.5 shrink-0"
                     >
                       <Square aria-hidden="true" />
                       {t("stop")}
@@ -661,10 +675,11 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                   ) : (
                     <Button
                       type="submit"
+                      data-slot="composer-send"
                       variant="primary"
-                      size="md"
+                      size="sm"
                       disabled={busy || !draft.trim()}
-                      className="shrink-0"
+                      className="mb-0.5 shrink-0 px-3.5"
                     >
                       <Send aria-hidden="true" />
                       {t("send")}
@@ -679,13 +694,16 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                   </Button>
                 </div>
               ) : null}
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        </div>
 
         <ErrorBoundary
           resetKey={`side:${encodedId}`}
           title={t("error_boundary_title")}
+          description={t("unavailable")}
+          detailsLabel={t("developer")}
           resetLabel={t("error_boundary_reset")}
         >
           <SidePanel

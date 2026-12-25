@@ -45,6 +45,7 @@ export type AppContextValue = {
   offline: boolean;
   language: string;
   theme: string;
+  activeTheme: string;
   mode: Mode | null;
   activeMode: Mode;
   dualMode: boolean;
@@ -188,6 +189,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return resolveTheme(info.themes, theme, activeWorld);
   }, [info, theme, activeWorld]);
 
+  const activeTheme = themeResolution.active ?? "panel";
   const activeMode = useMemo<Mode>(
     () => resolveMode(themeResolution.meta, mode, themeResolution.custom?.mode),
     [themeResolution.meta, mode, themeResolution.custom?.mode],
@@ -286,6 +288,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     offline,
     language,
     theme,
+    activeTheme,
     mode,
     activeMode,
     dualMode,
@@ -318,7 +321,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     consumeHandoff,
     clearModelLost,
   }), [
-    info, offline, language, theme, mode, activeMode, dualMode, readingWidth, lookingAt, activeWorld,
+    info, offline, language, theme, activeTheme, mode, activeMode, dualMode, readingWidth, lookingAt, activeWorld,
     encodedGameId, gameId, modelLost, settingsOpen, settingsFocusModels, gameSettingsOpen, openOverlays, activeGame, t, setLanguage,
     setTheme, setMode, toggleMode, setReadingWidth, setLookingAt, reapplyAppearance, refreshStart,
     openSettings, closeSettings, setGameSettingsOpen, navigateHome, navigateGame, consumeHandoff, clearModelLost,

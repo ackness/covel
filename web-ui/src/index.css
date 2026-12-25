@@ -79,9 +79,11 @@
   --line: light-dark(#dfe2e8, #23262e);
   --line-strong: light-dark(#8992a2, #3a3f4b);
   --scrim: light-dark(rgb(22 24 29 / 0.42), rgb(0 0 0 / 0.72));
-  --home-scrim: light-dark(
-    linear-gradient(75deg, rgb(245 246 248 / 0.94), rgb(245 246 248 / 0.64) 58%, rgb(245 246 248 / 0.22)),
-    linear-gradient(75deg, rgb(13 14 18 / 0.94), rgb(13 14 18 / 0.58) 58%, rgb(13 14 18 / 0.2))
+  --home-scrim: linear-gradient(
+    75deg,
+    color-mix(in srgb, var(--ground) 92%, transparent),
+    color-mix(in srgb, var(--ground) 56%, transparent) 58%,
+    color-mix(in srgb, var(--ground) 18%, transparent)
   );
   --thumb-scrim: linear-gradient(transparent, rgb(13 14 18 / 0.88));
   --thumb-text: #eceef2;
@@ -98,9 +100,33 @@
   --radius-sm: 0.5rem;
   --radius: 0.75rem;
   --radius-lg: 0.875rem;
-  --measure: 46rem;
+  --gutter: clamp(0.75rem, 2.5vw, 1.5rem);
+  --measure: var(--story-width);
   --story-width: 47.5rem;
   --panel-width: 22rem;
+
+  /* Themeable Visual-Novel Stage tokens (overridable by any theme pack) */
+  --stage-radius: var(--radius-lg);
+  --stage-border: var(--line);
+  --stage-scrim: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ground) 34%, transparent) 0%,
+    transparent 28%,
+    transparent 58%,
+    color-mix(in srgb, var(--ground) 72%, transparent) 100%
+  );
+  --stage-hud-bg: color-mix(in srgb, var(--dialog-bg) 82%, transparent);
+  --stage-hud-border: var(--line);
+  --stage-hud-text: var(--text);
+  --stage-hud-blur: blur(12px);
+  --stage-box-bg: color-mix(in srgb, var(--dialog-bg) 90%, transparent);
+  --stage-box-border: var(--line-strong);
+  --stage-box-blur: blur(18px) saturate(1.2);
+  --stage-box-text: var(--text);
+  --stage-box-radius: var(--radius);
+  --stage-box-shadow: var(--shadow-md);
+  --stage-speaker-bg: var(--accent-bg);
+  --stage-speaker-text: var(--on-accent);
 
   /* 3 Typography roles */
   --sans: "Geist", "Inter", system-ui, sans-serif;
@@ -164,20 +190,138 @@
 
 html[data-mode="light"] { color-scheme: light; }
 html[data-mode="dark"] { color-scheme: dark; }
-html[data-width="narrow"] { --measure: 38rem; }
-html[data-width="normal"] { --measure: 46rem; }
-html[data-width="wide"] { --measure: 58rem; }
-html[data-theme="panel"] body:has(.game) .covel-backdrop-layer,
-html[data-theme="book"] .covel-backdrop-layer { display: none; }
+html[data-width="narrow"] { --measure: min(36rem, var(--story-width)); }
+html[data-width="normal"] { --measure: var(--story-width); }
+html[data-width="wide"] { --measure: max(56rem, var(--story-width)); }
 
-.covel-backdrop-scrim {
+.covel-shell {
+  background: var(--page-bg);
+}
+
+/* Authentic theme backdrop semantics:
+ * - Stage / Nocturne / Aurora: rich full-clarity world artwork behind theme scrim / glass wing.
+ * - Book: framed frontispiece inside HomeView only; hidden completely in .game (pure rice paper).
+ * - Panel / Modern / Paper / Abyss: soft wash on Home; hidden completely in .game. */
+html[data-theme="book"] .covel-viewport-backdrop,
+html[data-theme="panel"] body:has(.game) .backdrop,
+html[data-theme="modern"] body:has(.game) .backdrop,
+html[data-theme="paper"] body:has(.game) .backdrop,
+html[data-theme="abyss"] body:has(.game) .backdrop {
+  display: none;
+}
+
+.covel-backdrop-img {
+  opacity: 1;
+}
+body:not(:has(.game)) .covel-backdrop-scrim {
   background: var(--home-scrim);
 }
-html[data-mode="light"] .covel-backdrop-img {
-  opacity: 0.16;
+body:has(.game) .covel-backdrop-scrim {
+  background: none;
 }
-html[data-mode="dark"] .covel-backdrop-img {
-  opacity: 0.28;
+html[data-theme="nocturne"] body:has(.game) .covel-backdrop-img,
+html[data-theme="aurora"] body:has(.game) .covel-backdrop-img {
+  opacity: 0.48;
+}
+html[data-theme="panel"] body:not(:has(.game)) .covel-backdrop-img,
+html[data-theme="modern"] body:not(:has(.game)) .covel-backdrop-img,
+html[data-theme="paper"] body:not(:has(.game)) .covel-backdrop-img,
+html[data-theme="abyss"] body:not(:has(.game)) .covel-backdrop-img {
+  opacity: 0.34;
+}
+
+/* Resizable desktop Side Panel width (falls back cleanly to each theme's --panel-width). */
+.covel-side-panel {
+  width: var(--user-panel-width, var(--panel-width));
+}
+
+/* Glass-wing reading layouts for Stage, Nocturne, and Aurora. */
+html:is([data-theme="stage"], [data-theme="nocturne"], [data-theme="aurora"]) .game:not(.in-stage) .reading {
+  background: var(--surface);
+  backdrop-filter: var(--blur);
+  box-shadow: var(--shadow);
+}
+html:is([data-theme="stage"], [data-theme="nocturne"], [data-theme="aurora"]) .game:not(.in-stage) .composer-dock {
+  background: transparent;
+}
+html:is([data-theme="stage"], [data-theme="nocturne"], [data-theme="aurora"]) .game aside.covel-side-panel {
+  background: color-mix(in srgb, var(--header-bg) 78%, transparent);
+  backdrop-filter: var(--blur);
+}
+@media (min-width: 64rem) {
+  html:is([data-theme="stage"], [data-theme="nocturne"], [data-theme="aurora"]) .game:not(.in-stage) .game-reading-stage {
+    padding: var(--gutter);
+    justify-content: center;
+  }
+  html:is([data-theme="stage"], [data-theme="nocturne"], [data-theme="aurora"]) .game:not(.in-stage) .reading {
+    flex: 0 1 calc(var(--measure) + 4.5rem);
+    max-width: 100%;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+  }
+}
+
+/* Book theme: literary paper-and-ink structure without breaking React/shadcn controls. */
+html[data-theme="book"] .home {
+  align-items: stretch;
+}
+html[data-theme="book"] .home .hero {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  padding-inline: 0;
+}
+html[data-theme="book"] .home .hero > div {
+  padding-inline: 0;
+}
+html[data-theme="book"] .game .composer-dock {
+  background: transparent;
+  border-top: 0;
+  backdrop-filter: none;
+}
+html[data-theme="book"] .reading form.composer-form {
+  background: transparent;
+  box-shadow: none;
+  padding-inline: 0;
+}
+html[data-theme="book"] .said {
+  width: 100%;
+  max-width: none;
+  justify-content: space-between;
+  box-shadow: none;
+}
+html[data-theme="book"] .dialogue-text {
+  text-indent: 0;
+}
+html[data-theme="book"] .ideas .choices {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+html[data-theme="book"] .ideas .choices button {
+  width: 100%;
+  justify-content: flex-start;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+html[data-theme="book"] .game aside.covel-side-panel {
+  background: transparent;
+  backdrop-filter: none;
+}
+html[data-theme="book"] aside .card {
+  background: transparent;
+  box-shadow: none;
+}
+html[data-theme="book"] progress.covel-progress,
+html[data-theme="book"] progress.covel-progress::-webkit-progress-bar,
+html[data-theme="book"] progress.covel-progress::-webkit-progress-value,
+html[data-theme="book"] progress.covel-progress::-moz-progress-bar {
+  height: 0.2rem;
+  border-radius: 0;
 }
 
 @layer base {
@@ -236,7 +380,21 @@ html[data-mode="dark"] .covel-backdrop-img {
   overflow: auto;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
+  scrollbar-color: color-mix(in srgb, var(--line-strong) 65%, transparent) transparent;
+}
+.covel-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.covel-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.covel-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--line-strong) 55%, transparent);
+  border-radius: 999px;
+}
+.covel-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--line-strong);
 }
 .covel-autogrow {
   field-sizing: content;

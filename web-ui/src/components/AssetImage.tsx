@@ -13,6 +13,7 @@ export function AssetImage({
   loadingLabel,
   failedLabel,
   fallback,
+  "data-slot": dataSlot,
 }: {
   assetRef: string;
   alt?: string;
@@ -20,6 +21,7 @@ export function AssetImage({
   loadingLabel: string;
   failedLabel: string;
   fallback?: ReactNode;
+  "data-slot"?: string;
 }) {
   const isAsset = isAssetId(assetRef);
   const readyNow = !isAsset || isAssetReady(assetRef);
@@ -39,7 +41,7 @@ export function AssetImage({
   }, [assetRef, readyNow]);
 
   if (!isAsset) {
-    return <img src={imageSrc(assetRef)} alt={alt} className={className} />;
+    return <img src={imageSrc(assetRef)} alt={alt} data-slot={dataSlot} className={className} />;
   }
 
   const meta: AssetMeta = readyNow
@@ -53,6 +55,7 @@ export function AssetImage({
       <img
         src={imageSrc(assetRef)}
         alt={alt || meta.label || ""}
+        data-slot={dataSlot}
         data-asset-id={assetRef}
         data-state="ready"
         className={cn("anim-backdrop", className)}
@@ -65,6 +68,7 @@ export function AssetImage({
   const failed = meta.status === "failed";
   return (
     <div
+      data-slot={dataSlot}
       data-asset-id={assetRef}
       data-state={meta.status}
       aria-busy={!failed}

@@ -315,6 +315,7 @@ export function StoryView({
         ref={scrollRef}
         onScroll={handleScroll}
         aria-live="polite"
+        data-slot="story-feed"
         className="story covel-scroll min-h-0 flex-1"
       >
         <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-5 px-4 py-6 sm:px-6">
@@ -351,12 +352,13 @@ export function StoryView({
                 {step.said ? (
                   <div className="flex justify-end">
                     <div
+                      data-slot="said-block"
                       data-seq={step.seq}
                       className={cn(
-                        "said group/said relative flex max-w-[85%] items-start gap-2 rounded-lg border px-3.5 py-2.5 text-sm leading-relaxed shadow-[var(--shadow-sm)]",
+                        "said group/said relative flex max-w-[85%] items-start justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm leading-relaxed shadow-[var(--card-shadow)] [background:var(--said-bg)]",
                         editingSeq === step.seq
-                          ? "editing-target border-primary bg-[var(--said-bg)] ring-2 ring-primary/25"
-                          : "border-[var(--said-line)] bg-[var(--said-bg)] text-foreground",
+                          ? "editing-target border-primary ring-2 ring-primary/25"
+                          : "border-[var(--said-line)] text-foreground",
                       )}
                     >
                       <span className="said-text whitespace-pre-wrap break-words">{step.said}</span>
@@ -621,7 +623,7 @@ export function StoryView({
           <div className="live space-y-3" aria-live="off">
             {pendingSaid ? (
               <div className="flex justify-end">
-                <p className="said said-text max-w-[85%] rounded-lg border border-[var(--said-line)] bg-[var(--said-bg)] px-3.5 py-2.5 text-sm leading-relaxed text-foreground opacity-85">
+                <p data-slot="said-block" className="said said-text max-w-[85%] rounded-lg border border-[var(--said-line)] [background:var(--said-bg)] px-3.5 py-2.5 text-sm leading-relaxed text-foreground opacity-85">
                   {pendingSaid}
                 </p>
               </div>

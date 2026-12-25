@@ -27,5 +27,9 @@
   --radius-lg: 0.5rem;
   --serif: "Fraunces", "Newsreader", Georgia, ui-serif, serif;
   --display: var(--serif);
+  --stage-hud-bg: light-dark(rgb(250 249 253 / 0.9), rgb(15 17 34 / 0.84));
+  --stage-box-bg: light-dark(rgb(250 249 253 / 0.93), rgb(15 17 34 / 0.88));
+  --stage-box-border: var(--line-strong);
+  --stage-box-blur: blur(14px);
 }
 body:has(.game) .backdrop { display: none; }

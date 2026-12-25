@@ -25,7 +25,7 @@ function readGuideDismissed(): boolean {
 }
 
 export default function HomeView() {
-  const { info, language, activeWorld, modelLost, setLookingAt, openSettings, navigateGame, refreshStart, t } = useApp();
+  const { info, language, activeTheme, activeWorld, modelLost, setLookingAt, openSettings, navigateGame, refreshStart, t } = useApp();
   const { toast } = useToast();
 
   const [starting, setStarting] = useState(false);
@@ -77,6 +77,7 @@ export default function HomeView() {
   const showNoModelBar = !info.modelConfigError && !info.hasModel && !showModelGuide;
   const canAuthor = Boolean(info.canAuthorWorlds && !info.publicMode);
   const canEditWorld = Boolean(canAuthor && world?.editable);
+  const isBook = activeTheme === "book";
 
   const handleSelectWorld = (nextId: string) => {
     if (nextId === worldId) return;
@@ -139,11 +140,11 @@ export default function HomeView() {
   };
 
   return (
-    <ScrollArea className="anim-view-swap flex-1">
+    <ScrollArea data-slot="home" className="anim-view-swap flex-1">
       <div
         data-slot="home-view"
         data-ui="react"
-        className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-5 sm:px-8 sm:py-7"
+        className="home mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-5 sm:px-8 sm:py-7"
       >
         <input
           ref={fileInputRef}
@@ -205,12 +206,27 @@ export default function HomeView() {
           </Alert>
         ) : null}
 
+        {/* Book Theme Framed Frontispiece Plate (replaces full-bleed backdrop on Home) */}
+        {isBook && world?.cover ? (
+          <figure
+            data-slot="book-frontispiece"
+            className="book-frontispiece m-0 w-full overflow-hidden border border-border bg-secondary"
+          >
+            <img
+              key={`frontispiece-${world.cover}`}
+              src={`/worlds/${world.cover}`}
+              alt=""
+              className="anim-backdrop h-[clamp(8rem,23vh,14rem)] w-full object-cover"
+            />
+          </figure>
+        ) : null}
+
         {/* Editorial Hero Showcase */}
         {world ? (
           <section
             aria-labelledby="home-world-heading"
             data-slot="home-hero"
-            className="relative overflow-hidden rounded-lg border border-border bg-card/90 shadow-[var(--shadow-md)] backdrop-blur-md"
+            className="hero relative overflow-hidden rounded-lg border border-border bg-card/85 shadow-[var(--card-shadow)] backdrop-blur-md"
           >
             <div className="relative flex flex-col gap-4 p-5 sm:p-6">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between lg:gap-7">
@@ -228,8 +244,8 @@ export default function HomeView() {
                   ) : null}
                 </div>
 
-                {world.cover ? (
-                  <div className="hidden aspect-[16/10] w-64 shrink-0 overflow-hidden rounded-md border border-border bg-secondary shadow-[var(--shadow-md)] lg:block">
+                {world.cover && !isBook ? (
+                  <div className="hidden aspect-[16/10] w-64 shrink-0 overflow-hidden rounded-md border border-border bg-secondary shadow-[var(--card-shadow)] lg:block">
                     <img
                       key={`card-${world.cover}`}
                       src={`/worlds/${world.cover}`}
