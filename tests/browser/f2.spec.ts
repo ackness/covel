@@ -97,21 +97,21 @@ test("web page ignores scene views and sound blocks cleanly without empty tabs, 
     if (/\.(ogg|mp3|wav)$|\/f2probe\/(bg|cast)\.webp/.test(req.url())) mediaRequests.push(req.url());
   });
 
-  await page.locator("nav.worlds button", { hasText: "F2 Browser World" }).click();
-  await page.locator(".hero-actions button.action").first().click();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-selector"] button', { hasText: "F2 Browser World" }).click();
+  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
   assert.equal(await waitForState(page, "idle"), "idle");
 
   // Sound-only panel plugin produces no tab; scene cards and sound assets never appear in DOM.
-  const tabLabels = await page.locator(".side-tabs [role=tab]").allTextContents();
+  const tabLabels = await page.locator('[data-slot="side-panel"] [role="tab"]').allTextContents();
   assert.ok(tabLabels.includes("F2 Probe"), `tabs=${tabLabels.join(",")}`);
   assert.equal(tabLabels.includes("BGM Only"), false, "sound-only plugin must not create an empty tab");
   assert.equal(await page.locator(".turn-updates").count(), 0, "sound-only turn update must not create a fold");
-  assert.equal(await page.locator("main.game form").isVisible(), true, "sound-only focus must not hide composer");
+  assert.equal(await page.locator(".game form").isVisible(), true, "sound-only focus must not hide composer");
   assert.equal(await page.locator(".focus.ideas button", { hasText: "Listen closely" }).isVisible(), true, "sound-only focus must not hide ideas");
   const bodyText = await page.locator("body").innerText();
   assert.doesNotMatch(bodyText, /STAGE-BG|STAGE-CAST|chime\.ogg|bgm\.ogg|panel\.ogg|focus\.ogg/);
-  assert.match((await page.locator(".side-body").textContent()) ?? "", /tone=calm/);
+  assert.match((await page.locator('[data-slot="side-panel"] .side-body').textContent()) ?? "", /tone=calm/);
 
   // Playing a turn with a sound show still creates no empty fold or media requests.
   await sendAnswer(page, "Listen closely");
@@ -129,15 +129,15 @@ test("web page ignores scene views and sound blocks cleanly without empty tabs, 
     return res.json();
   }, gameId);
   assert.equal(changed.ok, true);
-  await page.waitForFunction(() => (document.querySelector(".side-body")?.textContent ?? "").includes("tone=tense"));
+  await page.waitForFunction(() => (document.querySelector('[data-slot="side-panel"] .side-body')?.textContent ?? "").includes("tone=tense"));
   assert.match((await page.locator(".story").textContent()) ?? "", /Updated F2 Probe/);
 
-  await page.locator("details.menu > summary").click();
-  await page.getByRole("button", { name: "Undo" }).click();
+  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await page.getByRole("menuitem", { name: "Undo" }).click();
   await page.waitForFunction(
     () =>
       document.documentElement.dataset.state === "idle" &&
-      (document.querySelector(".side-body")?.textContent ?? "").includes("tone=calm") &&
+      (document.querySelector('[data-slot="side-panel"] .side-body')?.textContent ?? "").includes("tone=calm") &&
       !(document.querySelector(".story")?.textContent ?? "").includes("Updated F2 Probe"),
   );
 

@@ -11,6 +11,7 @@ import {
   assertNoOverflow,
   launchBrowser,
   openApp,
+  openGlobalSettings,
   sendAnswer,
   startServer,
   waitForState,
@@ -144,33 +145,33 @@ test("desktop & phone: audio MIME serving, Sound settings persistence, live trac
   });
 
   // Start Soundstage Bay: sound defaults to OFF with zero audio fetches and no Music panel tab.
-  await page.locator("nav.worlds button", { hasText: "Soundstage Bay" }).click();
-  await page.locator(".hero-actions button.action").first().click();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-selector"] button', { hasText: "Soundstage Bay" }).click();
+  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
   assert.equal(await waitForState(page, "idle"), "idle");
 
   assert.equal(await page.evaluate(() => document.documentElement.dataset.sound), "off");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.musicTrack), undefined);
   assert.equal(wavRequests.length, 0);
-  const tabs = await page.locator(".side-tabs [role=tab]").allTextContents();
+  const tabs = await page.locator('[data-slot="side-panel"] [role="tab"]').allTextContents();
   assert.equal(tabs.includes("Music"), false, `unexpected Music tab in ${tabs.join(",")}`);
   assert.doesNotMatch(await page.locator("body").innerText(), /calm\.wav|tense\.wav|chime\.wav/);
 
   // Open Global Settings -> Sound: set volume to 35% and toggle Music & sound ON.
-  await page.locator("button[aria-label='Settings']").click();
-  const soundSection = page.locator("dialog.settings-dialog .sound-section");
-  await soundSection.waitFor({ state: "visible" });
-  const volumeSlider = soundSection.locator("input[type='range']");
-  await volumeSlider.fill("35");
-  await volumeSlider.dispatchEvent("input");
-  assert.match((await soundSection.textContent()) ?? "", /35%/);
+  const soundDialog = await openGlobalSettings(page, "Sound");
+  const volumeSlider = soundDialog.getByRole("slider");
+  await volumeSlider.focus();
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowRight");
+  assert.equal(await volumeSlider.getAttribute("aria-valuenow"), "35");
+  assert.match((await soundDialog.textContent()) ?? "", /35%/);
 
-  const musicToggle = soundSection.locator("button");
-  assert.equal(await musicToggle.getAttribute("aria-pressed"), "false");
+  const musicToggle = soundDialog.getByRole("switch", { name: "Music & sound" });
+  assert.equal(await musicToggle.isChecked(), false);
   await musicToggle.click();
-  assert.equal(await musicToggle.getAttribute("aria-pressed"), "true");
-  assert.equal(await musicToggle.textContent(), "On");
-  await page.locator("dialog.settings-dialog .drawer-head button").click();
+  assert.equal(await musicToggle.isChecked(), true);
+  await soundDialog.getByRole("button", { name: "Close" }).click();
+  await soundDialog.waitFor({ state: "hidden" });
 
   await page.waitForFunction(() => document.documentElement.dataset.musicTrack === "/worlds/musicdemo/calm.wav");
   assert.ok(wavRequests.includes("/worlds/musicdemo/calm.wav"), `wavRequests=${wavRequests.join(",")}`);
@@ -190,8 +191,8 @@ test("desktop & phone: audio MIME serving, Sound settings persistence, live trac
   await sendAnswer(page, "Pause inside the shrine");
   await page.waitForTimeout(150);
   assert.equal(wavRequests.filter((p) => p.endsWith("/stinger.wav")).length, 1, "same matched one-shot track does not replay");
-  await page.reload();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator(".game").waitFor({ state: "visible" });
   assert.equal(await waitForState(page, "idle"), "idle");
   await page.waitForTimeout(150);
   assert.equal(wavRequests.filter((p) => p.endsWith("/stinger.wav")).length, 1, "reload does not replay one-shot scene track");
@@ -212,43 +213,41 @@ test("desktop & phone: audio MIME serving, Sound settings persistence, live trac
 
   // Reloading preserves Sound preferences & looping track without replaying historical one-shot chime.
   const chimeCountBeforeReload = wavRequests.filter((p) => p.endsWith("/chime.wav")).length;
-  await page.reload();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator(".game").waitFor({ state: "visible" });
   assert.equal(await waitForState(page, "idle"), "idle");
   await page.waitForFunction(() => document.documentElement.dataset.musicTrack === "/worlds/musicdemo/tense.wav");
   assert.equal(wavRequests.filter((p) => p.endsWith("/chime.wav")).length, chimeCountBeforeReload);
 
-  // Light mode Settings check + toggling Sound OFF clears musicTrack.
-  await page.locator("button[aria-label='Settings']").click();
-  await soundSection.waitFor({ state: "visible" });
-  assert.equal(await soundSection.locator("button").getAttribute("aria-pressed"), "true");
-  assert.equal(await soundSection.locator("input[type='range']").inputValue(), "35");
+  // Settings check + toggling Sound OFF clears musicTrack.
+  const soundAgain = await openGlobalSettings(page, "Sound");
+  assert.equal(await soundAgain.getByRole("switch", { name: "Music & sound" }).isChecked(), true);
+  assert.equal(await soundAgain.getByRole("slider").getAttribute("aria-valuenow"), "35");
   await assertNoOverflow(page, "desktop settings dark");
-  await soundSection.locator("button").click();
-  assert.equal(await soundSection.locator("button").getAttribute("aria-pressed"), "false");
-  await page.locator("dialog.settings-dialog .drawer-head button").click();
+  await soundAgain.getByRole("switch", { name: "Music & sound" }).click();
+  assert.equal(await soundAgain.getByRole("switch", { name: "Music & sound" }).isChecked(), false);
+  await soundAgain.getByRole("button", { name: "Close" }).click();
+  await soundAgain.waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => document.documentElement.dataset.sound), "off");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.musicTrack), undefined);
 
   // Leaving game cleans up document sound attributes; mist-harbour stays quiet even if sound is enabled.
-  await page.locator("a.back-link").click();
-  await page.locator("nav.worlds").waitFor({ state: "visible" });
+  await page.locator(".game header .back-link").click();
+  await page.locator('[data-slot="world-selector"]').waitFor({ state: "visible" });
   assert.equal(await page.evaluate(() => document.documentElement.dataset.sound), undefined);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.musicTrack), undefined);
 
   await page.evaluate(() => localStorage.setItem("soundEnabled", "1"));
-  await page.locator("nav.worlds button", { hasText: "A Letter for the Lighthouse" }).click();
-  await page.locator(".hero-actions button.action").first().click();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-selector"] button', { hasText: "A Letter for the Lighthouse" }).click();
+  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
   assert.equal(await waitForState(page, "choice"), "choice");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.musicTrack), undefined);
   assertNoErrors();
 
   // Phone 390x844 zh-CN: Sound settings localize cleanly with zero overflow.
   const mobile = await openApp(t, { browser, server, viewport: VIEWPORTS.phone, locale: "zh-CN" });
-  await mobile.page.locator("button[aria-label='\u8bbe\u7f6e']").click();
-  const mobileSound = mobile.page.locator("dialog.settings-dialog .sound-section");
-  await mobileSound.waitFor({ state: "visible" });
+  const mobileSound = await openGlobalSettings(mobile.page, "\u58f0\u97f3");
   assert.match((await mobileSound.textContent()) ?? "", /\u58f0\u97f3/);
   assert.match((await mobileSound.textContent()) ?? "", /\u97f3\u4e50\u4e0e\u97f3\u6548/);
   assert.match((await mobileSound.textContent()) ?? "", /\u97f3\u91cf/);
@@ -321,9 +320,9 @@ test("pending asset-... looping music auto-starts when bytes arrive without a ne
   });
 
   await page.evaluate(() => localStorage.setItem("soundEnabled", "1"));
-  await page.locator("nav.worlds button", { hasText: "Pending Score" }).click();
-  await page.locator(".hero-actions button.action").first().click();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-selector"] button', { hasText: "Pending Score" }).click();
+  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
   assert.equal(await waitForState(page, "idle"), "idle");
 
   // While pending, /info is polled and the raw /assets/:id media URL is not prematurely loaded.
