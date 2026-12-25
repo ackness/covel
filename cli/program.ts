@@ -64,7 +64,7 @@ export async function createProgram(options: { games: string; models?: string; d
   const store = target.kind === "postgres" ? storagePostgres(target.url) : storageSqlite(target.path);
   const assets = createAssetStore(trustGames === ":memory:" ? ":memory:" : join(dirname(trustGames), "assets"));
   const assetsHost = assetsPlugin(assets);
-  const debug = createDebugStore({ path: options.debug });
+  const debug = createDebugStore(options.debug ? { tracePath: options.debug, path: `${options.debug}.summary.json` } : {});
   const debugHost = debugPlugin(debug);
   const modelPlugin = models(
     () => {
