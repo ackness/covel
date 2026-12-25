@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType, type LazyExoticComponent } from "react";
 import { ConfirmProvider } from "@/components/ConfirmDialog.tsx";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
 import { Shell } from "@/components/Shell.tsx";
@@ -9,10 +9,26 @@ import { AppProvider, useApp } from "@/state/app.tsx";
 import { OverlayProvider } from "@/state/overlays.tsx";
 import { ToastProvider, useToast } from "@/state/toast.tsx";
 
-const HomeView = lazy(() => import("@/features/home/index.tsx"));
-const GameView = lazy(() => import("@/features/game/index.tsx"));
-const SettingsDialog = lazy(() => import("@/features/settings/index.tsx"));
-const GameSettingsSheet = lazy(() => import("@/features/game-settings/index.tsx"));
+const loadHome = () => import("@/features/home/index.tsx");
+const loadGame = () => import("@/features/game/index.tsx");
+const loadSettings = () => import("@/features/settings/index.tsx");
+const loadGameSettings = () => import("@/features/game-settings/index.tsx");
+
+/** Creates a fresh `React.lazy` instance whenever `retryKey` increments so failed chunks can re-fetch cleanly. */
+function useRetryableLazy<P extends object>(
+  loader: () => Promise<{ default: ComponentType<P> }>,
+  retryKey: number,
+): LazyExoticComponent<ComponentType<P>> {
+  return useMemo(
+    () =>
+      lazy(async () => {
+        const mod = await loader();
+        if (!mod?.default) throw new Error("View module failed to load");
+        return mod;
+      }),
+    [loader, retryKey],
+  );
+}
 
 type BootstrapLocale = keyof typeof bootstrapTexts;
 function bootstrapCopy(language: string): { offline: string; retry: string } {
@@ -45,6 +61,16 @@ function PreloadErrorListener() {
 
 function AppWorkspace() {
   const { info, offline, language, encodedGameId, settingsOpen, settingsFocusModels, gameSettingsOpen, refreshStart, t } = useApp();
+  const [homeRetry, setHomeRetry] = useState(0);
+  const [gameRetry, setGameRetry] = useState(0);
+  const [settingsRetry, setSettingsRetry] = useState(0);
+  const [gameSettingsRetry, setGameSettingsRetry] = useState(0);
+
+  const HomeView = useRetryableLazy(loadHome, homeRetry);
+  const GameView = useRetryableLazy(loadGame, gameRetry);
+  const SettingsDialog = useRetryableLazy(loadSettings, settingsRetry);
+  const GameSettingsSheet = useRetryableLazy(loadGameSettings, gameSettingsRetry);
+  const reloadPage = () => window.location.reload();
 
   if (!info) {
     const boot = bootstrapCopy(language);
@@ -78,6 +104,9 @@ function AppWorkspace() {
               resetKey={encodedGameId ?? "home"}
               title={t("error_boundary_title")}
               resetLabel={t("error_boundary_reset")}
+              refreshLabel={t("debug_refresh")}
+              onReset={() => (encodedGameId ? setGameRetry((n) => n + 1) : setHomeRetry((n) => n + 1))}
+              onRefresh={reloadPage}
             >
               <Suspense fallback={<ViewFallback label={t("loading")} />}>
                 {encodedGameId ? <GameView encodedId={encodedGameId} /> : <HomeView />}
@@ -90,6 +119,9 @@ function AppWorkspace() {
               resetKey="settings"
               title={t("error_boundary_title")}
               resetLabel={t("error_boundary_reset")}
+              refreshLabel={t("debug_refresh")}
+              onReset={() => setSettingsRetry((n) => n + 1)}
+              onRefresh={reloadPage}
             >
               <Suspense fallback={null}>
                 <SettingsDialog key={settingsFocusModels ? "models" : "general"} initialTab={settingsFocusModels ? "models" : "general"} />
@@ -102,6 +134,9 @@ function AppWorkspace() {
               resetKey={`game-settings:${encodedGameId}`}
               title={t("error_boundary_title")}
               resetLabel={t("error_boundary_reset")}
+              refreshLabel={t("debug_refresh")}
+              onReset={() => setGameSettingsRetry((n) => n + 1)}
+              onRefresh={reloadPage}
             >
               <Suspense fallback={null}>
                 <GameSettingsSheet />

@@ -24,6 +24,10 @@ export function Shell({ children }: { children: ReactNode }) {
     <div data-open-overlays={openOverlays} className="relative flex h-dvh w-full overflow-hidden bg-background text-foreground">
       <a
         href="#main-content"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById("main-content")?.focus();
+        }}
         className="sr-only focus:not-sr-only focus:fixed focus:start-3 focus:top-3 focus:z-[var(--z-toast)] focus:rounded-md focus:border focus:border-primary focus:bg-popover focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-[var(--shadow-md)]"
       >
         {t("skip_to_content")}

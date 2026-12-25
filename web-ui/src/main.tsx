@@ -6,9 +6,8 @@ import "./index.css";
 
 initCspNonce();
 
-/* Prevent Vite from force-reloading mid-draft on stale lazy chunk preload errors. */
-window.addEventListener("vite:preloadError", (event) => {
-  event.preventDefault();
+/* Notify UI on lazy-chunk preload errors without swallowing the rejection or force-reloading mid-draft. */
+window.addEventListener("vite:preloadError", () => {
   window.dispatchEvent(new CustomEvent("covel:preload-error"));
 });
 

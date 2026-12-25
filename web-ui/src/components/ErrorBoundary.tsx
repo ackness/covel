@@ -1,17 +1,20 @@
-import { AlertTriangle, RotateCcw } from "lucide-react";
+import { AlertTriangle, RefreshCw, RotateCcw } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { Button } from "@/components/ui/button.tsx";
 
 type Props = {
   title: string;
   resetLabel: string;
+  refreshLabel?: string;
+  onReset?: () => void;
+  onRefresh?: () => void;
   children: ReactNode;
   resetKey?: string | number;
 };
 
 type State = { error: Error | null };
 
-/** Isolates unexpected render failures per feature view with a localized recovery control. */
+/** Isolates unexpected render or lazy-chunk failures per feature view with localized retry & explicit refresh controls. */
 export class ErrorBoundary extends Component<Props, State> {
   override state: State = { error: null };
 
@@ -29,6 +32,11 @@ export class ErrorBoundary extends Component<Props, State> {
     // Error is rendered in localized fallback UI below.
   }
 
+  private handleReset = (): void => {
+    this.props.onReset?.();
+    this.setState({ error: null });
+  };
+
   override render() {
     if (!this.state.error) return this.props.children;
     return (
@@ -40,10 +48,18 @@ export class ErrorBoundary extends Component<Props, State> {
         <AlertTriangle className="size-6 text-destructive" aria-hidden="true" />
         <p className="text-sm font-semibold text-foreground">{this.props.title}</p>
         <p className="max-w-md text-xs text-muted-foreground">{this.state.error.message}</p>
-        <Button variant="secondary" size="sm" onClick={() => this.setState({ error: null })}>
-          <RotateCcw aria-hidden="true" />
-          {this.props.resetLabel}
-        </Button>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button variant="secondary" size="sm" onClick={this.handleReset}>
+            <RotateCcw aria-hidden="true" />
+            {this.props.resetLabel}
+          </Button>
+          {this.props.onRefresh && this.props.refreshLabel ? (
+            <Button variant="ghost" size="sm" onClick={this.props.onRefresh}>
+              <RefreshCw aria-hidden="true" />
+              {this.props.refreshLabel}
+            </Button>
+          ) : null}
+        </div>
       </div>
     );
   }
