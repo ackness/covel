@@ -192,4 +192,20 @@ test("Web /start exposes gameplayPacks and plugin slots, and POST /games validat
   assert.equal((await postJson({ world: "mist-harbour", language: "en", plugins: ["official.narrator", "official.narrator-dialogue"] })).status, 400);
   assert.equal((await postJson({ world: "mist-harbour", language: "en", plugins: ["official.narrator", "official.combat", "official.combat-dnd"] })).status, 400);
   assert.equal((await postJson({ world: "mist-harbour", language: "en", plugins: ["official.narrator", "ann.rogue"] })).status, 403);
+
+  // R2 #6: Default uncustomized start preserves non-slot invalid extension `add` entries so kernel rejects with invalid_input!
+  const defaultBadExt = applyGameplaySelection(
+    {
+      main: "official.narrator",
+      plugins: ["official.narrator"],
+      language: "en",
+      settings: { "official.narrator": { world: "Pier." } },
+      with: [{ on: [], add: { "official.lore": { entries: [{ id: "x", name: "X", text: "X." }] } } }],
+      origin: { world: "plain", extensions: ["bad-ext"] },
+    },
+    prog.packs,
+    {},
+  );
+  assert.ok("official.lore" in defaultBadExt.with[0]!.add, "non-slot invalid extension add must not be silently stripped on default start");
+  await assert.rejects(prog.kernel.create({ id: "bad-ext-game", ...defaultBadExt }), { code: "invalid_input" });
 });

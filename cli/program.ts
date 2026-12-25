@@ -204,5 +204,5 @@ export async function loadWorld(folder: string, language: string, extensions: st
     if (problem) throw fail("not_allowed", problem);
   }
   const origin = { world, extensions: extensions.map((path) => basename(path)) };
-  return { title: pick(title, language) ?? world, start: { main, first, plugins, language, settings, with: additions, origin } };
+  return { title: pick(title, language) ?? Object.values(title)[0] ?? world, start: { main, first, plugins, language, settings, with: additions, origin } };
 }

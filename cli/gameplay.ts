@@ -106,19 +106,21 @@ export function applyGameplaySelection<T extends WorldStart>(start: T, packs: Pa
 
   const active = new Set(nextPlugins);
   const occupiedSlots = new Set(nextPlugins.map(pluginSlot).filter((s): s is PluginSlot => Boolean(s)));
+  const excluded = new Set<string>();
   let withChanged = false;
   const nextWith = start.with.map((extra) => {
     const origOn = extra.on ?? [];
     const on = origOn.filter((id) => {
-      if (dropped.has(id)) return false;
+      if (dropped.has(id)) { excluded.add(id); return false; }
       const slot = pluginSlot(id);
-      if (slot && occupiedSlots.has(slot) && !active.has(id)) return false;
+      if (slot && occupiedSlots.has(slot) && !active.has(id)) { excluded.add(id); return false; }
       active.add(id);
       if (slot) occupiedSlots.add(slot);
       return true;
     });
     const origAdd = extra.add ?? {};
-    const addEntries = Object.entries(origAdd).filter(([id]) => active.has(id));
+    // On uncustomized starts, drop only slot-excluded plugin additions so other invalid extension additions still reach the kernel.
+    const addEntries = Object.entries(origAdd).filter(([id]) => (customized ? active.has(id) : !excluded.has(id)));
     if (on.length !== origOn.length || addEntries.length !== Object.keys(origAdd).length) withChanged = true;
     return { ...extra, on, add: Object.fromEntries(addEntries) };
   });

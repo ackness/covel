@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
@@ -9,7 +10,7 @@ import { crc32 } from "node:zlib";
 import { checkPack } from "../cli/check.ts";
 import { installFromZip, listInstalledPacks, removeInstalledPack } from "../cli/install.ts";
 import { findPacks, worldsFolder } from "../cli/packs.ts";
-import { createProgram, loadWorld } from "../cli/program.ts";
+import { createProgram, loadWorld, resolveTrustGames } from "../cli/program.ts";
 import { authorCreateWorld, authorTranslateWorld, checkWorldEditorData, readWorldEditorState, readWorldPackData, saveWorldEditorData } from "../cli/world-author.ts";
 import type { WorldEditorState } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
@@ -467,4 +468,26 @@ test("editor splits shared file refs, preserves nested file refs and JSON string
   const zhEntries = zhStillIntact.start.settings["official.lore"]?.entries as { id: string; text: string }[];
   assert.equal(zhEntries[0]?.id, "keeper");
   assert.equal(zhEntries[0]?.text, "\u770b\u5b88\u76d0\u6676\u900f\u955c\u3002");
+
+  // R2 #5: Under PostgreSQL URL, CLI install -> revise -> listInstalledPacks -> remove keeps dirId synced via stateGames!
+  const pgPacks = join(dir, "pg-packs");
+  const pgModelsDir = join(dir, "pg-models");
+  await mkdir(pgModelsDir, { recursive: true });
+  const pgModels = join(pgModelsDir, "none.json");
+  const pgUrl = "postgres://user:pass@127.0.0.1:5432/covel_test";
+  const zipPath = join(dir, "pg-world.zip");
+  await writeFile(zipPath, zipBytes);
+  const runPack = (...args: string[]) =>
+    spawnSync(process.execPath, ["cli/pack.ts", "--packs", pgPacks, "--games", pgUrl, "--models", pgModels, ...args], { encoding: "utf8" });
+  const pgInst = runPack("install", zipPath, "--id", "pg-world");
+  assert.equal(pgInst.status, 0, pgInst.stderr || pgInst.stdout);
+  const pgRev = runPack("revise", "pg-world", "Add foghorn tower");
+  assert.equal(pgRev.status, 0, pgRev.stderr || pgRev.stdout);
+  const pgStateGames = resolveTrustGames({ games: pgUrl, models: pgModels, packs: pgPacks });
+  const pgListed = listInstalledPacks(pgPacks, pgStateGames);
+  assert.equal(pgListed.length, 1);
+  assert.equal(pgListed[0]!.slug, "pg-world");
+  const pgRm = runPack("remove", "pg-world");
+  assert.equal(pgRm.status, 0, pgRm.stderr || pgRm.stdout);
+  assert.equal(listInstalledPacks(pgPacks, pgStateGames).length, 0);
 });

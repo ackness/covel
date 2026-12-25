@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { crc32 } from "node:zlib";
+import { crc32, deflateSync } from "node:zlib";
 import { MAX_IMPORT_BYTES, importSillyTavern } from "../cli/import-st.ts";
 import { findPacks } from "../cli/packs.ts";
 import { loadWorld } from "../cli/program.ts";
@@ -376,6 +376,70 @@ test("rejects corrupted PNG structure/CRC/base64 and invalid UTF-8 bytes", async
   badCrc[badCrc.length - 13]! ^= 0xff;
   assert.throws(() => extractPngCard(badCrc), /CRC/);
 
+  // R2 #7a: High-bit chunk type (0xC9 0x48 0x44 0x52 with valid CRC) must NOT decode as "IHDR".
+  const ihdrData = TINY_PNG.subarray(16, 29);
+  const badTypeRaw = Buffer.from([0xc9, 0x48, 0x44, 0x52]);
+  const badTypeLen = Buffer.alloc(4);
+  badTypeLen.writeUInt32BE(ihdrData.length, 0);
+  const badTypeCrc = Buffer.alloc(4);
+  badTypeCrc.writeUInt32BE(crc32(Buffer.concat([badTypeRaw, ihdrData])), 0);
+  const highBitPng = Buffer.concat([
+    PNG_SIG,
+    badTypeLen,
+    badTypeRaw,
+    ihdrData,
+    badTypeCrc,
+    TINY_PNG.subarray(33, TINY_PNG.length - 12),
+    textChunk("chara", validPayload),
+    makeChunk("IEND", Buffer.alloc(0)),
+  ]);
+  assert.throws(() => extractPngCard(highBitPng), /Invalid PNG chunk type/);
+
+  // R2 #7b: Empty IDAT followed by tEXt then another IDAT is rejected as non-consecutive IDAT.
+  const idatChunk = TINY_PNG.subarray(33, TINY_PNG.length - 12);
+  const splitEmptyIdat = Buffer.concat([
+    PNG_SIG,
+    TINY_PNG.subarray(8, 33),
+    makeChunk("IDAT", Buffer.alloc(0)),
+    textChunk("chara", validPayload),
+    idatChunk,
+    makeChunk("IEND", Buffer.alloc(0)),
+  ]);
+  assert.throws(() => extractPngCard(splitEmptyIdat), /Non-consecutive PNG IDAT/);
+
+  // R2 #7c: Invalid compressed IDAT stream (single byte 0x01) is rejected despite valid CRC.
+  const corruptIdat = Buffer.concat([
+    PNG_SIG,
+    TINY_PNG.subarray(8, 33),
+    makeChunk("IDAT", Buffer.from([0x01])),
+    textChunk("chara", validPayload),
+    makeChunk("IEND", Buffer.alloc(0)),
+  ]);
+  assert.throws(() => extractPngCard(corruptIdat), /Invalid PNG image data stream/);
+
+  // R2 #7d: Valid zlib stream whose decoded bytes mismatch IHDR or exceed size limit is rejected.
+  const truncatedZlib = Buffer.concat([
+    PNG_SIG,
+    TINY_PNG.subarray(8, 33),
+    makeChunk("IDAT", deflateSync(Buffer.from([0]))),
+    textChunk("chara", validPayload),
+    makeChunk("IEND", Buffer.alloc(0)),
+  ]);
+  assert.throws(() => extractPngCard(truncatedZlib), /Invalid PNG image data stream/);
+
+  // R2 #7e: Oversized IHDR dimensions exceeding decompressed limit are rejected before inflating.
+  const hugeIhdr = Buffer.from(ihdrData);
+  hugeIhdr.writeUInt32BE(10000, 0);
+  hugeIhdr.writeUInt32BE(10000, 4);
+  const bombPng = Buffer.concat([
+    PNG_SIG,
+    makeChunk("IHDR", hugeIhdr),
+    makeChunk("IDAT", deflateSync(Buffer.from([0, 0, 0, 0]))),
+    textChunk("chara", validPayload),
+    makeChunk("IEND", Buffer.alloc(0)),
+  ]);
+  assert.throws(() => extractPngCard(bombPng), /decompressed size limit/);
+
   // Trailing bytes after IEND.
   assert.throws(() => extractPngCard(Buffer.concat([validPng, Buffer.from([1, 2, 3])])), /Trailing bytes/);
 
@@ -457,7 +521,17 @@ test("refuses non-empty targets without partial writes, resolves built-in collis
   assert.deepEqual(manifest.settings["official.lore"].entries.file, { "zh-CN": "lore.zh-CN.json" });
   assert.ok(zhRes.files.includes("world.zh-CN.md"));
   const loadedInEn = await loadWorld(zhDir, "en");
+  assert.equal(loadedInEn.title, "\u96fe\u57ce\u4f7f\u8005");
   assert.ok(String(loadedInEn.start.settings?.["official.narrator"]?.world ?? "").includes("\u63d0\u706f\u7a7f\u884c"));
+
+  // R2 #8: CLI start under --language en displays the actual Chinese title (not slug) alongside playable prose.
+  const zhCli = runCli(
+    "cli/play.ts",
+    ["--packs", join(root, "packs-zh"), "--games", join(root, "zh-cli.db"), "--models", join(root, "none.json"), "--demo", "--new", "--world", "mist-zh", "--language", "en"],
+    "/quit\n",
+  );
+  assert.equal(zhCli.status, 0, zhCli.stderr);
+  assert.match(zhCli.stdout, /\u96fe\u57ce\u4f7f\u8005 \(--game mist-zh/);
 
   // Empty pre-existing directory can be published atomically.
   const emptyDir = join(root, "empty-target");
