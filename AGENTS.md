@@ -1,7 +1,6 @@
 # AGENTS.md
 
-Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and also for games that need no model.
-**Playable** in the command line and on a web page, with two worlds, characters of one's own, lasting values, belongings, quests, secrets, suggestions, dice and fights, in any language, and a running game takes in plugins and content, also by talking; worlds and plugins may come from outside the repository, see `docs/authors.md`. Players of V1 must feel at home here: the three-column page, game settings, renaming saves and story routes are done; basic settings come next, then stage mode, world time, affinity, almanac and clocks. **Read `progress/README.md` in the main checkout before starting** (the first path of `git worktree list`; it is local and not on GitHub): what is done, who does what, the next tasks.
+Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and games that need no model. **Playable** in CLI, web (private or `--public` browser-save mode), Docker, and thin Electron shell, with 5 bundled worlds, 29 official plugins, 8 themes, 4 languages (`en`/`zh`/`ja`/`ru`), pack installer, world editor, and SillyTavern importer; external plugins run in QuickJS after consent (see `docs/authors.md`). **Read `progress/README.md` in the main checkout before starting** (the first path of `git worktree list`; local only).
 
 ## Principles that matter most
 
@@ -23,9 +22,10 @@ Node 26 runs the TypeScript directly; there is no build. Models are set up in `~
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm check                      # types, size limits, plugin borders, texts, all tests; run before every commit
+pnpm check                      # types, size limits, plugin borders, texts, all unit tests; run before every commit
+pnpm test:browser && pnpm --dir site run check   # Playwright desktop/phone/locale suite + docs site check
 node --test --test-name-pattern="survives a restart" tests/play.test.ts   # one test
-node web/serve.ts --port 3300 --games <games.db> --models <models.json> --debug <record.jsonl>   # play on a web page; cli/play.ts takes --game and --language instead of --port
+node web/serve.ts --port 3300 --games <games.db> --models <models.json> --debug <record.jsonl>   # play on a web page (add --public for isolated visitors); cli/play.ts takes --game and --language instead of --port
 node scripts/playtest.ts playtests/letter.json --language zh-CN --models <models.json> --out <folder outside the repo>   # speed, tokens, cache, memory
 ```
 
