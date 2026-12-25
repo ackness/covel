@@ -88,6 +88,28 @@
   border: 0;
   border-top: 1px solid var(--line);
 }
+.prose-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin: -0.45rem 0 0.9rem;
+}
+.prose-listen {
+  padding: 0.2rem 0.6rem;
+  border-color: var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.prose-listen:hover,
+.prose-listen[aria-pressed="true"] {
+  border-color: var(--accent-2);
+  color: var(--text);
+}
+.speech-error {
+  font-size: 0.78rem;
+}
 .dialogue-line {
   display: flex;
   align-items: flex-start;

@@ -198,5 +198,12 @@
   "proxy_clear_auth": "Clear saved credentials",
   "proxy_env_active": "Using system proxy",
   "save_proxy": "Apply proxy",
-  "clear_proxy": "Clear proxy"
+  "clear_proxy": "Clear proxy",
+  "provider_openai": "OpenAI",
+  "role_speech": "Read aloud (speech)",
+  "role_speech_optional": "Optional · off when blank",
+  "listen": "Listen",
+  "listen_loading": "Generating…",
+  "listen_stop": "Stop listening",
+  "speech_failed": "Could not play audio"
 }

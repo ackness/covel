@@ -82,7 +82,10 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
     input.focus();
   }
 
+  const gameId = game?.id ?? decodeURIComponent(encoded);
   const storyView = createStory({
+    gameId,
+    signal: left.signal,
     isBusy: busy,
     editingSeq: () => editing?.seq,
     onEdit: (step) => edit(step),
@@ -120,7 +123,6 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   };
   const adjust = el("button", { type: "button", className: "icon-btn", ariaLabel: t("adjust"), title: t("adjust"), ariaHasPopup: "dialog" }, svgIcon(ICONS.settings));
   const undo = el("button", { type: "button", textContent: t("undo"), onclick: () => { moreMenu.open = false; void call("kernel@1/undo", null); } });
-  const gameId = game?.id ?? decodeURIComponent(encoded);
   const mobilePlugins = el("button", { type: "button", className: "menu-mobile-only", textContent: t("plugins"), onclick: () => { moreMenu.open = false; adjust.click(); } });
   const mobileMode = el("button", { type: "button", className: "menu-mobile-only", onclick: () => { moreMenu.open = false; shellControls.toggleMode(); syncMobileMode(); } });
   const mobileSettings = el("button", { type: "button", className: "menu-mobile-only", textContent: t("settings"), onclick: () => { moreMenu.open = false; shellControls.openSettings(); } });

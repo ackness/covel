@@ -198,5 +198,12 @@
   "proxy_clear_auth": "保存済み認証をクリア",
   "proxy_env_active": "システムプロキシを使用中",
   "save_proxy": "プロキシを適用",
-  "clear_proxy": "プロキシをクリア"
+  "clear_proxy": "プロキシをクリア",
+  "provider_openai": "OpenAI",
+  "role_speech": "音声読み上げ（speech）",
+  "role_speech_optional": "任意 · 空欄でオフ",
+  "listen": "聴く",
+  "listen_loading": "音声を生成中…",
+  "listen_stop": "読み上げを停止",
+  "speech_failed": "音声を再生できません"
 }

@@ -198,5 +198,12 @@
   "proxy_clear_auth": "清除已保存认证",
   "proxy_env_active": "当前使用系统代理",
   "save_proxy": "应用代理",
-  "clear_proxy": "清除代理"
+  "clear_proxy": "清除代理",
+  "provider_openai": "OpenAI",
+  "role_speech": "语音朗读（speech）",
+  "role_speech_optional": "可选 · 留空关闭朗读",
+  "listen": "朗读",
+  "listen_loading": "生成语音中…",
+  "listen_stop": "停止朗读",
+  "speech_failed": "无法播放语音"
 }

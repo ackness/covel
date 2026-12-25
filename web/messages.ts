@@ -99,6 +99,7 @@ export type Start = {
   /** Newest first. */
   games: { id: string; world: string | null; time: string; title?: string }[];
   hasModel: boolean;
+  hasSpeech: boolean;
   models: Record<string, string>;
   modelConfig: ModelsView;
   network: NetworkView;

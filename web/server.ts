@@ -6,7 +6,7 @@ import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
 import { applyGameplaySelection, describeGameplayPacks, pluginSlot } from "../cli/gameplay.ts";
-import { describeModels, saveModels, saveModelsSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
+import { describeModels, generateSpeechAsset, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { describeNetwork, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
@@ -273,6 +273,7 @@ export function createWeb(options: WebOptions) {
       worlds,
       games,
       hasModel,
+      hasSpeech: !visitors && Boolean(modelConfig.text.speech) && Boolean(assets) && Boolean(modelsPath),
       models: modelConfig.text,
       modelConfig,
       network: !visitors && modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}),
@@ -394,6 +395,21 @@ export function createWeb(options: WebOptions) {
         if (!modelsPath) throw fail("not_allowed", "Network settings cannot be saved here");
         const input = await body(request, saveNetworkSchema);
         return sendJson(response, { ok: true, network: saveNetwork(modelsPath, input) });
+      }
+      if (request.method === "POST" && url.pathname === "/speech") {
+        if (visitors) throw fail("not_allowed", "Disabled on a public server");
+        if (!assets) throw fail("unavailable", "Assets are not enabled");
+        if (!modelsPath) throw fail("unavailable", "Models file is not configured");
+        const input = await body(request, speakSchema);
+        const abort = new AbortController();
+        const onClose = () => { if (!response.writableEnded) abort.abort(); };
+        response.on("close", onClose);
+        try {
+          const res = await generateSpeechAsset(modelsPath, input, { assets, fetch: options.testFetch, signal: abort.signal });
+          return sendJson(response, { ok: true, asset: res.asset, mime: res.mime, model: res.model });
+        } finally {
+          response.off("close", onClose);
+        }
       }
       if (request.method === "POST" && url.pathname === "/permissions/grant") {
         if (visitors || !canEditPermissions) throw fail("not_allowed", visitors ? "Disabled on a public server" : "Permissions cannot be changed here");

@@ -8,9 +8,11 @@ const BUILTIN_TASKS: [string, string, boolean][] = [
   ["judge", "role_judge", false],
   ["suggest", "role_suggest", false],
   ["author", "role_author", false],
+  ["speech", "role_speech", false],
 ];
 const PROVIDER_TYPES: [ProviderType, string, string][] = [
   ["openai-compatible", "provider_openai_compatible", "https://api.example.com/v1"],
+  ["openai", "provider_openai", "https://api.openai.com/v1"],
   ["anthropic", "provider_anthropic", "https://api.anthropic.com/v1"],
   ["google", "provider_google", "https://generativelanguage.googleapis.com/v1beta"],
 ];
@@ -176,11 +178,16 @@ export function createModelsSection(): HTMLElement {
     tasksBox.replaceChildren(
       ...draftTasks.map((task, idx) => {
         const modelInput = el("input", {
-          type: "text", value: task.model, placeholder: task.required ? t("role_placeholder") : t("role_optional"),
+          type: "text", value: task.model,
+          placeholder: task.key === "speech" ? t("role_speech_optional") : task.required ? t("role_placeholder") : t("role_optional"),
           ariaLabel: task.labelKey ? t(task.labelKey) : t("price_model"), oninput: () => { task.model = modelInput.value; },
         });
         if (task.builtin) {
-          return el("div", { className: "provider-card task-card" }, el("div", { className: "settings-row" }, el("span", { textContent: t(task.labelKey!) }), modelInput), renderParamsDetails(task));
+          return el(
+            "div", { className: "provider-card task-card" },
+            el("div", { className: "settings-row" }, el("span", { textContent: t(task.labelKey!) }), modelInput),
+            task.key !== "speech" && renderParamsDetails(task),
+          );
         }
         const keyInput = el("input", { type: "text", value: task.key, placeholder: t("task_name"), ariaLabel: t("task_name"), oninput: () => { task.key = keyInput.value; } });
         const remove = delBtn(() => { if (task.origKey) removedTasks.add(task.origKey); draftTasks.splice(idx, 1); renderTasks(); });
@@ -289,6 +296,8 @@ export function createModelsSection(): HTMLElement {
         state.info.modelConfig = res.modelConfig;
         state.info.models = res.modelConfig.text;
         state.info.hasModel = Boolean(res.modelConfig.text.default);
+        state.info.hasSpeech = Boolean(res.modelConfig.text.speech);
+        dispatchEvent(new Event("covel:models"));
         document.querySelector(".no-model-bar")?.toggleAttribute("hidden", state.info.hasModel);
         document.querySelector(".model-guide")?.toggleAttribute("hidden", state.info.hasModel);
         removedTasks.clear();
