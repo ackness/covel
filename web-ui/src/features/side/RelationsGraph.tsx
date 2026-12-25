@@ -1,5 +1,5 @@
-import { Maximize2 } from "lucide-react";
-import { useDeferredValue, useId, useMemo, useState } from "react";
+import { Maximize, Maximize2, ZoomIn, ZoomOut } from "lucide-react";
+import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge.tsx";
 import { IconButton } from "@/components/ui/button.tsx";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog.tsx";
@@ -79,10 +79,17 @@ function computeLayout(
   return { w, h, personR, pos };
 }
 
+type GraphViewport = { zoom: number; tx: number; ty: number };
+const DEFAULT_VIEWPORT: GraphViewport = { zoom: 1, tx: 0, ty: 0 };
+const clampZoom = (z: number) => Math.round(Math.min(3, Math.max(0.5, z)) * 100) / 100;
+
 function GraphSvg({
   data,
   title,
   expanded,
+  viewport,
+  onPan,
+  onWheelZoom,
   focused,
   connected,
   byId,
@@ -92,6 +99,9 @@ function GraphSvg({
   data: RelationsGraphData;
   title: string;
   expanded: boolean;
+  viewport?: GraphViewport;
+  onPan?: (dx: number, dy: number) => void;
+  onWheelZoom?: (delta: number) => void;
   focused: string | undefined;
   connected: ReadonlySet<string>;
   byId: ReadonlyMap<string, RelationNode>;
@@ -103,14 +113,49 @@ function GraphSvg({
   const showAllEdgePills = expanded || focused !== undefined || data.nodes.length <= 7;
   const labelFontSize = expanded ? 12 : data.nodes.length > 8 ? 10 : 10.5;
   const maxNodeChars = expanded ? 18 : data.nodes.length > 8 ? 8 : 12;
+  const dragRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const [panning, setPanning] = useState(false);
+
+  const zoom = expanded && viewport ? viewport.zoom : 1;
+  const vw = w / zoom;
+  const vh = h / zoom;
+  const vx = (w - vw) / 2 - (expanded && viewport ? viewport.tx : 0);
+  const vy = (h - vh) / 2 - (expanded && viewport ? viewport.ty : 0);
 
   return (
     <svg
       role="group"
       aria-label={title}
-      className="rel-graph block h-auto w-full select-none overflow-visible"
-      viewBox={`0 0 ${w} ${h}`}
-      onClick={onClearFocus}
+      className={cn("rel-graph block h-auto w-full select-none overflow-visible", expanded && "touch-none", expanded && (panning ? "cursor-grabbing" : "cursor-grab"))}
+      viewBox={`${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`}
+      onWheel={expanded && onWheelZoom ? (e) => (e.preventDefault(), onWheelZoom(e.deltaY < 0 ? 0.25 : -0.25)) : undefined}
+      onPointerDown={expanded && onPan ? (e) => {
+        if (e.button !== 0 || (e.target as Element | null)?.closest(".rel-node")) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragRef.current = { x: e.clientX, y: e.clientY, moved: false };
+        setPanning(true);
+      } : undefined}
+      onPointerMove={expanded && onPan ? (e) => {
+        const drag = dragRef.current;
+        if (!drag) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const dx = e.clientX - drag.x;
+        const dy = e.clientY - drag.y;
+        if (!drag.moved && Math.hypot(dx, dy) > 4) drag.moved = true;
+        drag.x = e.clientX;
+        drag.y = e.clientY;
+        if (rect.width > 0 && rect.height > 0) onPan((dx * vw) / rect.width, (dy * vh) / rect.height);
+      } : undefined}
+      onPointerUp={expanded && onPan ? (e) => {
+        const moved = dragRef.current?.moved;
+        if (!dragRef.current) return;
+        dragRef.current = null;
+        setPanning(false);
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+        if (!moved) onClearFocus();
+      } : undefined}
+      onPointerCancel={() => (dragRef.current = null, setPanning(false))}
+      onClick={!expanded ? onClearFocus : undefined}
     >
       <defs>
         {ATTITUDES.map((attitude) => (
@@ -348,7 +393,26 @@ export function RelationsGraph({ data, title }: { data: RelationsGraphData; titl
   const { t } = useApp();
   const [focused, setFocused] = useState<string | undefined>(undefined);
   const [expanded, setExpanded] = useState(false);
+  const [viewport, setViewport] = useState<GraphViewport>(DEFAULT_VIEWPORT);
   const deferredData = useDeferredValue(data);
+
+  const zoomBy = useCallback((d: number) => setViewport((p) => ({ ...p, zoom: clampZoom(p.zoom + d) })), []);
+  const panBy = useCallback((dx: number, dy: number) => {
+    setViewport((p) => ({ ...p, tx: Math.max(-420, Math.min(420, p.tx + dx)), ty: Math.max(-320, Math.min(320, p.ty + dy)) }));
+  }, []);
+  const fitGraph = useCallback(() => setViewport(DEFAULT_VIEWPORT), []);
+
+  useEffect(() => {
+    if (!expanded) return setViewport(DEFAULT_VIEWPORT);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || document.activeElement?.matches("input, textarea, select, [contenteditable]")) return;
+      if (e.key === "+" || e.key === "=") (e.preventDefault(), zoomBy(0.25));
+      else if (e.key === "-" || e.key === "_") (e.preventDefault(), zoomBy(-0.25));
+      else if (e.key === "0") (e.preventDefault(), fitGraph());
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expanded, fitGraph, zoomBy]);
 
   const byId = useMemo(() => new Map(deferredData.nodes.map((node) => [node.id, node])), [deferredData.nodes]);
 
@@ -449,21 +513,38 @@ export function RelationsGraph({ data, title }: { data: RelationsGraphData; titl
           data-slot="relations-dialog"
           className="h-[min(86dvh,46rem)] w-[min(95vw,56rem)]"
         >
-          <DialogHeader>
+          <DialogHeader className="flex-row items-center justify-between gap-2 pe-10">
             <DialogTitle>{title}</DialogTitle>
+            <div data-slot="relations-zoom-controls" className="flex shrink-0 items-center gap-1">
+              <IconButton variant="ghost" size="icon-sm" data-slot="graph-zoom-out" aria-label={t("graph_zoom_out")} disabled={viewport.zoom <= 0.5} onClick={() => zoomBy(-0.25)}>
+                <ZoomOut aria-hidden="true" />
+              </IconButton>
+              <span data-slot="graph-zoom-level" className="covel-tabular min-w-11 text-center text-xs text-muted-foreground">{Math.round(viewport.zoom * 100)}%</span>
+              <IconButton variant="ghost" size="icon-sm" data-slot="graph-zoom-in" aria-label={t("graph_zoom_in")} disabled={viewport.zoom >= 3} onClick={() => zoomBy(0.25)}>
+                <ZoomIn aria-hidden="true" />
+              </IconButton>
+              <IconButton variant="ghost" size="icon-sm" data-slot="graph-fit" aria-label={t("graph_fit")} disabled={viewport.zoom === 1 && viewport.tx === 0 && viewport.ty === 0} onClick={fitGraph}>
+                <Maximize aria-hidden="true" />
+              </IconButton>
+            </div>
           </DialogHeader>
           <ScrollArea className="flex-1 px-5 py-4">
             <div className="space-y-4">
-              <GraphSvg
-                data={deferredData}
-                title={title}
-                expanded
-                focused={focused}
-                connected={connected}
-                byId={byId}
-                onToggleFocus={toggleFocus}
-                onClearFocus={() => setFocused(undefined)}
-              />
+              <div className="overflow-hidden rounded-md border border-border/60 bg-background/40 p-2">
+                <GraphSvg
+                  data={deferredData}
+                  title={title}
+                  expanded
+                  viewport={viewport}
+                  onPan={panBy}
+                  onWheelZoom={zoomBy}
+                  focused={focused}
+                  connected={connected}
+                  byId={byId}
+                  onToggleFocus={toggleFocus}
+                  onClearFocus={() => setFocused(undefined)}
+                />
+              </div>
               {edgeList}
             </div>
           </ScrollArea>

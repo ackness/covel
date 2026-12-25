@@ -23,6 +23,10 @@ export type GameSessionSnapshot = {
   screenGen: number;
   pendingSaid: string | null;
   preview: string;
+  reasoning: string;
+  turnReasoning: Readonly<Record<number, string>>;
+  generatingAlts: boolean;
+  autoCompareSeq: number | null;
   views: ViewsEvent | null;
   cast: readonly CastMember[];
   hasScene: boolean;
@@ -66,6 +70,10 @@ const INITIAL: GameSessionSnapshot = {
   screenGen: 0,
   pendingSaid: null,
   preview: "",
+  reasoning: "",
+  turnReasoning: {},
+  generatingAlts: false,
+  autoCompareSeq: null,
   views: null,
   cast: [],
   hasScene: false,
@@ -110,7 +118,10 @@ export class GameSession {
   private snap: GameSessionSnapshot;
 
   private rawPreview = "";
+  private rawReasoning = "";
   private previewRaf: number | null = null;
+  private altState: { parent: number; text: string; remaining: number } | null = null;
+  private altNextPending = false;
   private screenHead: ShownStep | undefined;
   private lastCall: { what: string; request: string; text?: string; arrived: boolean } | undefined;
   private afterAuto: (() => void) | undefined;
@@ -280,7 +291,10 @@ export class GameSession {
   private clearPreviewNow(): void {
     this.cancelPreviewRaf();
     this.rawPreview = "";
-    if (this.snap.preview !== "") this.emit({ preview: "" });
+    this.rawReasoning = "";
+    if (this.snap.preview !== "" || this.snap.reasoning !== "") {
+      this.emit({ preview: "", reasoning: "" });
+    }
   }
 
   private schedulePreviewFlush(): void {
@@ -288,11 +302,30 @@ export class GameSession {
     this.previewRaf = requestAnimationFrame(() => {
       this.previewRaf = null;
       if (this.ac.signal.aborted) return;
-      if (this.snap.preview !== this.rawPreview) {
-        this.emit({ preview: this.rawPreview, working: true });
+      if (this.snap.preview !== this.rawPreview || this.snap.reasoning !== this.rawReasoning) {
+        this.emit({ preview: this.rawPreview, reasoning: this.rawReasoning, working: true });
       }
     });
   }
+
+  private cancelAlts(emit = true): void {
+    this.altState = null;
+    this.altNextPending = false;
+    if (emit && this.snap.generatingAlts) this.emit({ generatingAlts: false });
+  }
+
+  setSpeechActive = (active: boolean): void => {
+    this.sound?.setSpeechActive(active);
+  };
+
+  generateAlternatives = (step: ShownStep): void => {
+    if (this.busy() || this.altState || step.parent === null || !step.said) return;
+    this.stopAuto(false);
+    this.altState = { parent: step.parent, text: step.said, remaining: 2 };
+    this.altNextPending = false;
+    this.emit({ generatingAlts: true, autoCompareSeq: null });
+    void this.rewrite(step.parent, step.said);
+  };
 
   private currentEdit(fallbackText?: string): PendingEdit | undefined {
     const ed = this.snap.editing ?? this.pendingEdit;
@@ -529,6 +562,7 @@ export class GameSession {
   };
 
   stopAuto = (abort = false): Promise<void> => {
+    if (abort) this.cancelAlts();
     this.autoGen += 1;
     this.afterAuto = undefined;
     if (this.autoTimer) {
@@ -588,6 +622,7 @@ export class GameSession {
   }
 
   setEditing = (step?: ShownStep, clearDraft = false): void => {
+    if (step) this.cancelAlts();
     this.stopAuto(false);
     const editing: EditState | null =
       step && step.parent !== null ? { seq: step.seq, parent: step.parent, said: step.said, request: step.request } : null;
@@ -693,10 +728,15 @@ export class GameSession {
       const navOnly = name === "kernel@1/undo" || name === "kernel@1/goto";
       if (!navOnly) this.host.clearModelLost();
       this.emit({ sending: false, ...(navOnly ? {} : { needsModelConfirm: false }) });
+      if (this.altNextPending && this.altState) {
+        this.altNextPending = false;
+        void this.rewrite(this.altState.parent, this.altState.text);
+      }
       return true;
     }
 
     if (!mine.arrived) {
+      this.cancelAlts();
       this.stopAuto(false);
       if (text || rewriteText) this.host.setDraft(this.host.getDraft() || text || rewriteText!);
       this.emit({
@@ -767,9 +807,10 @@ export class GameSession {
       this.screenHead.parent === rw.parent &&
       this.snap.seen === this.screenHead.seq
     ) {
-      this.setEditing(undefined, false);
+      if (this.snap.editing) this.setEditing(undefined, false);
       void this.call("main@1/respond", { text: rw.text }, undefined, this.screenHead.seq);
     } else {
+      this.cancelAlts();
       if (!this.host.getDraft()) this.host.setDraft(rw.text);
       this.emit({
         notice: {
@@ -784,7 +825,10 @@ export class GameSession {
   rewrite = async (parent: number, text: string): Promise<void> => {
     const before = this.snap.seen;
     const ok = await this.call("kernel@1/goto", { step: parent }, () => void this.rewrite(parent, text), this.snap.seen, text);
-    if (!ok || this.ac.signal.aborted || this.navigating) return;
+    if (!ok || this.ac.signal.aborted || this.navigating) {
+      this.cancelAlts();
+      return;
+    }
     const request = this.lastCall?.request;
     if (!request) return;
     const rw = { text, request, parent };
@@ -864,16 +908,25 @@ export class GameSession {
 
   private receive(event: ScreenEvent): void {
     if (this.ac.signal.aborted) return;
+    const maybeReasoning = event as ScreenEvent | { type: "reasoning"; text: string };
+    if (maybeReasoning.type === "reasoning") {
+      this.rawReasoning += maybeReasoning.text;
+      if (!this.snap.working) this.emit({ working: true });
+      this.schedulePreviewFlush();
+      return;
+    }
     switch (event.type) {
       case "removed": {
         const info = this.host.getInfo();
         if (info?.publicMode && this.host.isRemoving()) return;
+        this.cancelAlts(false);
         this.stopAuto(false);
         this.clearPreviewNow();
-        this.emit({ removed: true, working: false, sending: false, pendingSaid: null, notice: null });
+        this.emit({ removed: true, working: false, sending: false, generatingAlts: false, pendingSaid: null, notice: null });
         return;
       }
       case "idle": {
+        this.cancelAlts(false);
         this.stopAuto(false);
         this.clearPreviewNow();
         this.liveStepPending = false;
@@ -882,6 +935,7 @@ export class GameSession {
           this.emit({
             idlePaused: true,
             working: false,
+            generatingAlts: false,
             pendingSaid: null,
             needsModelConfirm: true,
             notice: { kind: "model_lost", withContinue: true },
@@ -890,6 +944,7 @@ export class GameSession {
           this.emit({
             idlePaused: true,
             working: false,
+            generatingAlts: false,
             pendingSaid: null,
             notice: { kind: "idle" },
           });
@@ -900,6 +955,7 @@ export class GameSession {
         this.stopAuto(false);
         this.cancelPreviewRaf();
         this.rawPreview = "";
+        this.rawReasoning = "";
         this.liveStepPending = false;
         this.sound?.resetScreen();
         this.screenHead = event.steps.at(-1);
@@ -921,11 +977,20 @@ export class GameSession {
           nextEditing = null;
         }
 
+        const turnReasoning: Record<number, string> = {};
+        for (const s of event.steps) {
+          const fromStep = (s as ShownStep & { reasoning?: string }).reasoning?.trim();
+          const saved = fromStep || this.snap.turnReasoning[s.seq];
+          if (saved) turnReasoning[s.seq] = saved;
+        }
         const turnCount = event.steps.filter((s) => s.said || s.shows.some((x) => x.story)).length;
         this.emit({
           steps: event.steps,
           screenGen: this.snap.screenGen + 1,
           preview: "",
+          reasoning: "",
+          turnReasoning,
+          autoCompareSeq: null,
           pendingSaid: null,
           working: true,
           notice: null,
@@ -938,7 +1003,9 @@ export class GameSession {
         this.screenHead = event.step;
         this.markStepArrived(event.step);
         this.cancelPreviewRaf();
+        const stepReasoning = ((event.step as ShownStep & { reasoning?: string }).reasoning ?? this.rawReasoning).trim();
         this.rawPreview = "";
+        this.rawReasoning = "";
         this.liveStepPending = true;
         for (const s of event.step.shows) {
           if (s.block.type === "sound" && !s.block.loop) this.sound?.playOnce(s.block.asset);
@@ -947,6 +1014,9 @@ export class GameSession {
         this.emit({
           steps: [...this.snap.steps, event.step],
           preview: "",
+          reasoning: "",
+          ...(stepReasoning ? { turnReasoning: { ...this.snap.turnReasoning, [event.step.seq]: stepReasoning } } : {}),
+          autoCompareSeq: null,
           pendingSaid: null,
           working: true,
           notice: null,
@@ -961,11 +1031,13 @@ export class GameSession {
         return;
       }
       case "failed": {
+        this.cancelAlts(false);
         this.stopAuto(false);
         this.clearPreviewNow();
         this.liveStepPending = false;
         this.emit({
           working: false,
+          generatingAlts: false,
           pendingSaid: null,
           notice: { kind: "error", failure: event.error, retry: () => this.reconnect() },
         });
@@ -974,6 +1046,7 @@ export class GameSession {
       case "views": {
         this.cancelPreviewRaf();
         this.rawPreview = "";
+        this.rawReasoning = "";
         const fromLiveStep = this.liveStepPending;
         this.liveStepPending = false;
         const cast = castFromScene(event.scene);
@@ -1002,6 +1075,7 @@ export class GameSession {
           isSpectator,
           working: false,
           preview: "",
+          reasoning: "",
           pendingSaid: null,
           trends,
           notice: nextNotice,
@@ -1018,6 +1092,16 @@ export class GameSession {
           const rw = this.pendingRewrite;
           this.pendingRewrite = undefined;
           this.finishRewrite(rw);
+        } else if (this.altState && fromLiveStep) {
+          this.altState.remaining -= 1;
+          if (this.altState.remaining > 0) {
+            if (this.snap.sending) this.altNextPending = true;
+            else void this.rewrite(this.altState.parent, this.altState.text);
+          } else {
+            this.altState = null;
+            this.altNextPending = false;
+            this.emit({ generatingAlts: false, autoCompareSeq: this.screenHead?.seq ?? null });
+          }
         } else if (this.afterAuto) {
           const next = this.afterAuto;
           this.afterAuto = undefined;
@@ -1028,6 +1112,7 @@ export class GameSession {
   }
 
   dispose(): void {
+    this.cancelAlts(false);
     this.stopStream();
     this.cancelPreviewRaf();
     this.stopAuto(false);

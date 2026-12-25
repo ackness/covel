@@ -1,10 +1,11 @@
 import {
-  ArrowDown, ChevronDown, ChevronLeft, ChevronRight, Columns2, GitBranch, ImagePlus, Loader2, Pencil, Square, Volume2,
+  ArrowDown, Brain, ChevronDown, ChevronLeft, ChevronRight, Columns2, GitBranch, ImagePlus, Loader2, Pencil, Sparkles, Square, Volume2,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ShownStep } from "@/api/client.ts";
 import { withLanguage } from "@/api/client.ts";
 import { AssetImage } from "@/components/AssetImage.tsx";
+import { openLightboxFromElement } from "@/components/MediaLightbox.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
@@ -17,6 +18,27 @@ import { BlockView, Prose, type ChooseHandler } from "./Prose.tsx";
 
 const hasVisibleContent = (step: ShownStep) => Boolean(step.said) || step.shows.some((s) => s.block.type !== "sound");
 
+function ReasoningDisclosure({ text, title, streaming = false }: { text: string; title: string; streaming?: boolean }) {
+  const [open, setOpen] = useState(streaming);
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} data-slot="reasoning-disclosure" data-streaming={streaming ? "true" : undefined} className="rounded-md border border-border/75 bg-secondary/35 text-xs">
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 font-medium text-muted-foreground transition-colors hover:text-foreground">
+        <span className="flex items-center gap-1.5">
+          <Brain className={cn("size-3.5", streaming && "animate-pulse text-primary")} aria-hidden="true" />
+          <span>{title}</span>
+        </span>
+        <ChevronDown className={cn("size-3.5 transition-transform duration-[var(--dur-fast)]", open && "rotate-180")} aria-hidden="true" />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="border-t border-border/60 px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
+          {text}
+          {streaming ? <span className="covel-caret" aria-hidden="true" /> : null}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 export type StoryViewProps = {
   gameId: string;
   active?: boolean;
@@ -24,12 +46,18 @@ export type StoryViewProps = {
   screenGen: number;
   pendingSaid: string | null;
   preview: string;
+  reasoning?: string;
+  turnReasoning?: Readonly<Record<number, string>>;
+  generatingAlts?: boolean;
+  autoCompareSeq?: number | null;
   busy: boolean;
   editingSeq?: number;
   forkingSeq?: number | null;
   cast: readonly CastMember[];
   onEdit: (step: ShownStep) => void;
   onFork?: (step: number) => void;
+  onGenerateAlternatives?: (step: ShownStep) => void;
+  onSpeechActive?: (active: boolean) => void;
   onChoose: ChooseHandler;
   onSwitchVersion: (target: number) => void;
 };
@@ -43,12 +71,18 @@ export function StoryView({
   screenGen,
   pendingSaid,
   preview,
+  reasoning = "",
+  turnReasoning,
+  generatingAlts = false,
+  autoCompareSeq = null,
   busy,
   editingSeq,
   forkingSeq = null,
   cast,
   onEdit,
   onFork,
+  onGenerateAlternatives,
+  onSpeechActive,
   onChoose,
   onSwitchVersion,
 }: StoryViewProps) {
@@ -80,6 +114,8 @@ export function StoryView({
   const drawingRef = useRef(new Set<string>());
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const lastAnnouncedSeqRef = useRef<number>(-1);
+  const onSpeechActiveRef = useRef(onSpeechActive);
+  onSpeechActiveRef.current = onSpeechActive;
 
   const stopSpeech = useCallback(() => {
     speechKeyRef.current = null;
@@ -93,6 +129,7 @@ export function StoryView({
       audioRef.current.load();
       audioRef.current = null;
     }
+    onSpeechActiveRef.current?.(false);
     setSpeech(null);
   }, []);
 
@@ -119,6 +156,13 @@ export function StoryView({
       setComparingSeqs(new Set());
     }
   }, [screenGen]);
+
+  /* Auto-open Version Compare when multi-draft alternative generation completes. */
+  useEffect(() => {
+    if (autoCompareSeq !== null) {
+      setComparingSeqs((prev) => (prev.has(autoCompareSeq) ? prev : new Set(prev).add(autoCompareSeq)));
+    }
+  }, [autoCompareSeq]);
 
   /* Reset extraShown when user changes visibleMessages limit in Reading settings. */
   const visibleSteps = useMemo(() => steps.filter(hasVisibleContent), [steps]);
@@ -277,6 +321,7 @@ export function StoryView({
         setEntryErrors((prev) => ({ ...prev, [entryKey]: t("speech_failed") }));
       };
       try {
+        onSpeechActiveRef.current?.(true);
         await audio.play();
       } catch {
         if (audioRef.current === audio) {
@@ -413,6 +458,9 @@ export function StoryView({
 
                 {hasStory ? (
                   <>
+                    {turnReasoning?.[step.seq] ? (
+                      <ReasoningDisclosure text={turnReasoning[step.seq]!} title={t("reasoning_title")} />
+                    ) : null}
                     {!comparing
                       ? storyShows.map((item, sIdx) => {
                           const entryKey = `${gameId}:${step.seq}:${sIdx}:${item.block.type === "text" ? item.block.text : ""}`;
@@ -423,6 +471,10 @@ export function StoryView({
                           const err = entryErrors[entryKey];
                           const showProseActions = (hasSpeech || hasImage) && Boolean(text.trim());
                           const showForkAction = Boolean(onFork && sIdx === storyShows.length - 1);
+                          const showAltAction = Boolean(
+                            onGenerateAlternatives && isLatestStory && sIdx === storyShows.length - 1 && step.parent !== null && step.said,
+                          );
+                          const showTurnActions = showForkAction || showAltAction;
 
                           return (
                             <div key={sIdx} className="space-y-2.5">
@@ -436,7 +488,7 @@ export function StoryView({
                                 failedLabel={failedLabel}
                               />
 
-                              {showProseActions || showForkAction ? (
+                              {showProseActions || showTurnActions ? (
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   {showProseActions ? (
                                     <div className="prose-actions flex flex-wrap items-center gap-1.5">
@@ -482,20 +534,28 @@ export function StoryView({
                                       ) : null}
                                     </div>
                                   ) : null}
-                                  {showForkAction ? (
+                                  {showTurnActions ? (
                                     <div data-slot="turn-actions" className="flex flex-wrap items-center gap-1.5">
-                                      <Button
-                                        variant="ghost"
-                                        size="xs"
-                                        data-slot="fork-step-btn"
-                                        loading={forkingSeq === step.seq}
-                                        disabled={busy || forkingSeq !== null}
-                                        onClick={() => onFork?.(step.seq)}
-                                        className="text-muted-foreground hover:text-foreground"
-                                      >
-                                        {forkingSeq !== step.seq ? <GitBranch aria-hidden="true" /> : null}
-                                        {t("fork_from_step")}
-                                      </Button>
+                                      {showForkAction ? (
+                                        <Button
+                                          variant="ghost"
+                                          size="xs"
+                                          data-slot="fork-step-btn"
+                                          loading={forkingSeq === step.seq}
+                                          disabled={busy || forkingSeq !== null}
+                                          onClick={() => onFork?.(step.seq)}
+                                          className="text-muted-foreground hover:text-foreground"
+                                        >
+                                          {forkingSeq !== step.seq ? <GitBranch aria-hidden="true" /> : null}
+                                          {t("fork_from_step")}
+                                        </Button>
+                                      ) : null}
+                                      {showAltAction ? (
+                                        <Button variant="ghost" size="xs" data-slot="alt-replies-btn" loading={generatingAlts} disabled={busy || generatingAlts || forkingSeq !== null} onClick={() => onGenerateAlternatives?.(step)} className="text-muted-foreground hover:text-foreground">
+                                          {!generatingAlts ? <Sparkles aria-hidden="true" /> : null}
+                                          {generatingAlts ? t("generating_alternatives") : t("generate_alternatives")}
+                                        </Button>
+                                      ) : null}
                                     </div>
                                   ) : null}
                                 </div>
@@ -503,13 +563,9 @@ export function StoryView({
 
                               {picAsset ? (
                                 <div className="prose-picture overflow-hidden rounded-md border border-border bg-secondary/40 shadow-[var(--shadow-sm)]">
-                                  <AssetImage
-                                    assetRef={picAsset}
-                                    alt=""
-                                    loadingLabel={loadingLabel}
-                                    failedLabel={failedLabel}
-                                    className="aspect-[16/10] w-full object-cover"
-                                  />
+                                  <button type="button" data-slot="lightbox-trigger" aria-label={t("illustrate")} onClick={(e) => openLightboxFromElement(e.currentTarget, t("illustrate"))} className="block w-full cursor-zoom-in p-0 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                                    <AssetImage assetRef={picAsset} alt="" loadingLabel={loadingLabel} failedLabel={failedLabel} className="aspect-[16/10] w-full object-cover" />
+                                  </button>
                                 </div>
                               ) : null}
                             </div>
@@ -680,20 +736,25 @@ export function StoryView({
               </div>
             ) : null}
             {busy ? (
-              preview && prefs.streamText ? (
-                <Prose
-                  text={preview}
-                  streaming
-                  cast={cast}
-                  loadingLabel={loadingLabel}
-                  failedLabel={failedLabel}
-                />
-              ) : (
-                <div className="waiting flex items-center gap-2.5 py-1 text-xs text-muted-foreground">
-                  <div className="covel-working-bar h-0.5 w-16 rounded-full" aria-hidden="true" />
-                  <span>{t("waiting")}</span>
-                </div>
-              )
+              <>
+                {reasoning ? (
+                  <ReasoningDisclosure text={reasoning} title={t("reasoning_streaming")} streaming />
+                ) : null}
+                {preview && prefs.streamText ? (
+                  <Prose
+                    text={preview}
+                    streaming
+                    cast={cast}
+                    loadingLabel={loadingLabel}
+                    failedLabel={failedLabel}
+                  />
+                ) : (
+                  <div className="waiting flex items-center gap-2.5 py-1 text-xs text-muted-foreground">
+                    <div className="covel-working-bar h-0.5 w-16 rounded-full" aria-hidden="true" />
+                    <span>{t("waiting")}</span>
+                  </div>
+                )}
+              </>
             ) : null}
           </div>
         </div>
