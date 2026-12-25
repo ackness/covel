@@ -10,22 +10,27 @@ import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { loadWorld, solveForm, trySolveForm, type ReadableForm } from "../cli/program.ts";
 import { fixtureWorlds, mistHarbourFolder } from "./fixtures.ts";
+import { cleanup } from "./cleanup.ts";
 import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
 async function setup(t: TestContext) {
+  const clean = cleanup(t);
   const directory = await mkdtemp(join(tmpdir(), "covel-"));
-  t.after(() => rm(directory, { recursive: true }));
+  clean.dir(directory);
   const games = join(directory, "games.db");
   const requests: Request[] = [];
   let onRequest: (request: Request) => void = () => {};
-  const createProgram = () =>
-    createKernel({
-      plugins: [storageSqlite(games), modelDemo((r) => (requests.push(structuredClone(r)), onRequest(r))), ...gamePlugins],
+  const createProgram = () => {
+    const sq = storageSqlite(games);
+    clean.add(() => sq.close());
+    return createKernel({
+      plugins: [sq, modelDemo((r) => (requests.push(structuredClone(r)), onRequest(r))), ...gamePlugins],
       texts: officialTexts,
       random: () => 0.5, // attack 5, enemy hits for 2, fleeing works
     });
+  };
   const create = async (language = "en", without?: string): Promise<Game> => {
     const { start } = await loadWorld(mistHarbourFolder, language);
     const plugins = start.plugins.filter((id) => id !== without && id !== "official.character");

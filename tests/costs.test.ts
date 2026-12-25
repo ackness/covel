@@ -9,6 +9,7 @@ import { checkPack } from "../cli/check.ts";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { cleanup } from "./cleanup.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -48,7 +49,7 @@ const checkSettings: Record<string, Json> = {
 
 async function setup(
   settings: Record<string, Record<string, Json>>,
-  options: { db?: string; dice?: number[]; plugins?: string[] } = {},
+  options: { db?: string; dice?: number[]; plugins?: string[]; onStore?: (close: () => void) => void } = {},
 ) {
   const dice = [...(options.dice ?? [])];
   const asked: { purpose: string; last: string }[] = [];
@@ -62,8 +63,10 @@ async function setup(
         return { model: "test", text: next.story, toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
       },
     });
+    const sq = storageSqlite(options.db ?? ":memory:");
+    options.onStore?.(() => sq.close());
     return createKernel({
-      plugins: [storageSqlite(options.db ?? ":memory:"), scripted, ...gamePlugins],
+      plugins: [sq, scripted, ...gamePlugins],
       texts: officialTexts,
       random: () => (dice.shift() ?? 4) / 20 - 0.01,
     });
@@ -215,8 +218,9 @@ test("staged forward values advance across failure costs and skip earlier stages
 });
 
 test("undo, second route, restart, download and restore preserve failure costs cleanly", async (t: TestContext) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-costs-"));
-  t.after(() => rm(dir, { recursive: true }));
+  clean.dir(dir);
   const db = join(dir, "games.db");
   const { kernel, makeKernel, game, attempt, views } = await setup(
     {
@@ -225,7 +229,7 @@ test("undo, second route, restart, download and restore preserve failure costs c
       "official.items": { start: startItems },
       "official.checks": checkSettings,
     },
-    { db },
+    { db, onStore: clean.add },
   );
 
   const beforeStep = game.steps().at(-1)!.seq;

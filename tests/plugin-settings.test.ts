@@ -12,10 +12,12 @@ import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
 
 async function makePrefsPack(t: TestContext) {
+  const clean = cleanup(t);
   const root = await mkdtemp(join(tmpdir(), "covel-a1-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  clean.dir(root);
   const packsDir = join(root, "packs");
   const packDir = join(packsDir, "prefs-world");
   await mkdir(join(packDir, "texts", "en"), { recursive: true });
@@ -98,13 +100,12 @@ export default definePlugin({
 
   const packs = findPacks({ packs: packsDir });
   const { plugins, texts } = await loadPlugins(packs, gamesDb);
-  const kernel = createKernel({ plugins: [storageSqlite(gamesDb), modelDemo(), ...plugins], texts, random: () => 0.5 });
+  const store = storageSqlite(gamesDb);
+  clean.add(() => store.close());
+  const kernel = createKernel({ plugins: [store, modelDemo(), ...plugins], texts, random: () => 0.5 });
   const server = createWeb({ kernel, hasModel: false, packs }).listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
+  clean.add(() => closeHttp(server));
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
   const post = async (path: string, body: Json) => {
     const res = await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

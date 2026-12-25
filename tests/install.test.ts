@@ -27,6 +27,7 @@ import {
   withPackLock,
 } from "../cli/install.ts";
 import { createProgram, resolveTrustGames } from "../cli/program.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins, trustFile } from "../cli/plugins.ts";
 import { grantPermission, inspectPermissions } from "../cli/trust.ts";
@@ -294,8 +295,9 @@ test("install, update, remove, V1 refusal, built-in protection, and A7 consent g
 });
 
 test("GitHub and catalog install/update honor trusted sources, checksums, redirects, and CLI subcommands", async (t: TestContext) => {
+  const clean = cleanup(t);
   const root = await mkdtemp(join(tmpdir(), "covel-h1-net-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  clean.dir(root);
   const packsDir = join(root, "packs");
   const gamesPath = join(root, "games.db");
 
@@ -326,7 +328,7 @@ test("GitHub and catalog install/update honor trusted sources, checksums, redire
     res.writeHead(404).end();
   });
   await new Promise<void>((resolve) => catalogServer.listen(0, "127.0.0.1", resolve));
-  t.after(() => catalogServer.close());
+  clean.add(() => closeHttp(catalogServer));
   const catBase = `http://127.0.0.1:${(catalogServer.address() as AddressInfo).port}`;
 
   // Untrusted GitHub owner and untrusted catalog URL are refused by default.
@@ -398,8 +400,9 @@ test("GitHub and catalog install/update honor trusted sources, checksums, redire
 });
 
 test("web /packs API installs ZIP & GitHub packs, refuses V1 & untrusted sources, updates/removes live, and never leaks paths", async (t: TestContext) => {
+  const clean = cleanup(t);
   const root = await mkdtemp(join(tmpdir(), "covel-h1-web-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  clean.dir(root);
   const packsDir = join(root, "packs");
   const games = join(root, "games.db");
   const marker = join(root, "web-never-ran.txt");
@@ -413,9 +416,10 @@ test("web /packs API installs ZIP & GitHub packs, refuses V1 & untrusted sources
   };
 
   const program = await createProgram({ packs: packsDir, games });
+  clean.add(() => program.close());
   const server = createWeb({ ...program, password: "secret", packFetch: mockFetch });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => server.close());
+  clean.add(() => closeHttp(server));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const auth = { authorization: "Basic " + Buffer.from(":secret").toString("base64") };
   const postJson = (path: string, body: unknown, extra: Record<string, string> = {}) =>
@@ -487,9 +491,10 @@ test("web /packs API installs ZIP & GitHub packs, refuses V1 & untrusted sources
 
   // Memory-only server disables pack installation cleanly.
   const mem = await createProgram({ packs: packsDir, games: ":memory:" });
+  clean.add(() => mem.close());
   const memSrv = createWeb(mem);
   await new Promise<void>((resolve) => memSrv.listen(0, "127.0.0.1", resolve));
-  t.after(() => memSrv.close());
+  clean.add(() => closeHttp(memSrv));
   const memBase = `http://127.0.0.1:${(memSrv.address() as AddressInfo).port}`;
   assert.equal(((await (await fetch(memBase + "/start")).json()) as Start).canInstallPacks, false);
   assert.equal(
@@ -499,8 +504,9 @@ test("web /packs API installs ZIP & GitHub packs, refuses V1 & untrusted sources
 });
 
 test("H1 security regressions: redirect repo check, %2e%2e catalog URL, malformed sha256, ZIP boundaries, non-blocking downloads, orphan revoke, symlinks, and resilient /start", async (t: TestContext) => {
+  const clean = cleanup(t);
   const root = await mkdtemp(join(tmpdir(), "covel-h1-sec-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  clean.dir(root);
   const packsDir = join(root, "packs");
   const gamesPath = join(root, "games.db");
 
@@ -564,7 +570,7 @@ test("H1 security regressions: redirect repo check, %2e%2e catalog URL, malforme
     res.writeHead(404).end();
   });
   await new Promise<void>((resolve) => catServer.listen(0, "127.0.0.1", resolve));
-  t.after(() => catServer.close());
+  clean.add(() => closeHttp(catServer));
   const catBase = `http://127.0.0.1:${(catServer.address() as AddressInfo).port}`;
   addTrustedSource(gamesPath, catBase);
 
@@ -611,9 +617,10 @@ test("H1 security regressions: redirect repo check, %2e%2e catalog URL, malforme
     return new Response(new Uint8Array(makeV3PluginPackZip({ id: "ann.slow" })), { status: 200 });
   };
   const program = await createProgram({ packs: packsDir, games: gamesPath });
+  clean.add(() => program.close());
   const server = createWeb({ ...program, packFetch: slowFetch });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => server.close());
+  clean.add(() => closeHttp(server));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   const slowInstall = fetch(base + "/packs/install", {
@@ -655,8 +662,9 @@ test("H1 security regressions: redirect repo check, %2e%2e catalog URL, malforme
 });
 
 test("H1 Codex R1 regressions: unmanaged dir protection, transactional replace/remove, slow-update concurrency, postgres CLI state, subpaths, ZIP strictness, V1 catalog, localized titles, and public mode", async (t: TestContext) => {
+  const clean = cleanup(t);
   const root = await mkdtemp(join(tmpdir(), "covel-h1-codex-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  clean.dir(root);
   const packsDir = join(root, "packs");
   const gamesPath = join(root, "games.db");
   const worldZip = (titleEn: string, titleZh = titleEn, prefix = "w") =>
@@ -736,9 +744,10 @@ test("H1 Codex R1 regressions: unmanaged dir protection, transactional replace/r
     return new Response(new Uint8Array(ghPayload), { status: 200 });
   };
   const prog = await createProgram({ packs: packsDir, games: gamesPath });
+  clean.add(() => prog.close());
   const webSrv = createWeb({ ...prog, packFetch: racingFetch });
   await new Promise<void>((resolve) => webSrv.listen(0, "127.0.0.1", resolve));
-  t.after(() => webSrv.close());
+  clean.add(() => closeHttp(webSrv));
   const base = `http://127.0.0.1:${(webSrv.address() as AddressInfo).port}`;
   const postJson = (path: string, payload: unknown) =>
     fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
@@ -780,8 +789,8 @@ test("H1 Codex R1 regressions: unmanaged dir protection, transactional replace/r
   // #5. CLI --games postgres://... resolves local state beside --packs (never creating postgres:/... in cwd) and matches createProgram.
   const pgCwd = await mkdtemp(join(tmpdir(), "covel-h1-pgcwd-"));
   const pgData = await mkdtemp(join(tmpdir(), "covel-h1-pgdata-"));
-  t.after(() => rm(pgCwd, { recursive: true, force: true }));
-  t.after(() => rm(pgData, { recursive: true, force: true }));
+  clean.dir(pgCwd);
+  clean.dir(pgData);
   const pgUrl = "postgres://u:SuperSecretPg@db.example/sample";
   const pgPacks = join(pgData, "packs");
   const pgCli = spawnSync(
@@ -794,7 +803,7 @@ test("H1 Codex R1 regressions: unmanaged dir protection, transactional replace/r
   assert.equal(existsSync(join(pgData, "sources.json")), true);
   assert.equal(resolveTrustGames({ games: pgUrl, packs: pgPacks }), join(pgData, "games.db"));
   const pgProg = await createProgram({ games: pgUrl, packs: pgPacks });
-  t.after(() => pgProg.close());
+  clean.add(() => pgProg.close());
   assert.equal(pgProg.gamesPath, join(pgData, "games.db"));
   assert.ok(readTrustedSources(pgProg.gamesPath).custom.includes("github:pg-org/*"));
 
@@ -820,7 +829,7 @@ test("H1 Codex R1 regressions: unmanaged dir protection, transactional replace/r
     res.writeHead(404).end();
   });
   await new Promise<void>((resolve) => subCatSrv.listen(0, "127.0.0.1", resolve));
-  t.after(() => subCatSrv.close());
+  clean.add(() => closeHttp(subCatSrv));
   const subCatBase = `http://127.0.0.1:${(subCatSrv.address() as AddressInfo).port}`;
   addTrustedSource(gamesPath, subCatBase);
   const subEntries = await fetchCatalog(`${subCatBase}/catalog.json`, gamesPath);
@@ -896,10 +905,10 @@ test("H1 Codex R1 regressions: unmanaged dir protection, transactional replace/r
 
   // E1 public mode: GET /start hides pack installer and GET/POST /packs* return 403.
   const visitors = await createPublicVisitors();
-  t.after(() => visitors.disposeAll());
+  clean.add(() => visitors.disposeAll());
   const pubSrv = createWeb({ public: visitors });
   await new Promise<void>((resolve) => pubSrv.listen(0, "127.0.0.1", resolve));
-  t.after(() => pubSrv.close());
+  clean.add(() => closeHttp(pubSrv));
   const pubBase = `http://127.0.0.1:${(pubSrv.address() as AddressInfo).port}`;
   const pubStart = (await (await fetch(pubBase + "/start")).json()) as Start;
   assert.equal(pubStart.canInstallPacks, false);
@@ -912,8 +921,9 @@ test("H1 Codex R1 regressions: unmanaged dir protection, transactional replace/r
 });
 
 test("H1 Codex R2 regressions: dual packsDir binding, vanished dir update, 2nd-JSON & rollback-race guards, cross-source subpath, short ref @, ENOSPC cleanup, and PG models precedence", async (t: TestContext) => {
+  const clean = cleanup(t);
   const root = await mkdtemp(join(tmpdir(), "covel-h1-r2-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  clean.dir(root);
   const packsA = join(root, "packs-a");
   const packsB = join(root, "packs-b");
   const gamesPath = join(root, "games.db");
@@ -1008,7 +1018,7 @@ test("H1 Codex R2 regressions: dual packsDir binding, vanished dir update, 2nd-J
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entries: [{ id: "cshelf", title: "Shelf", github: "covel-ai/demo#shelf" }] }));
   });
   await new Promise<void>((resolve) => catSrv.listen(0, "127.0.0.1", resolve));
-  t.after(() => catSrv.close());
+  clean.add(() => closeHttp(catSrv));
   const catBase = `http://127.0.0.1:${(catSrv.address() as AddressInfo).port}`;
   addTrustedSource(gamesPath, catBase);
   const catFetch: typeof fetch = async (input, init) => (String(input).startsWith("https://codeload.github.com/") ? repoFetch(input, init) : fetch(input, init));

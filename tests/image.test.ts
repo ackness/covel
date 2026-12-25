@@ -21,6 +21,7 @@ import { generatePicture, models } from "../plugins/models/index.ts";
 import narrator from "../plugins/narrator/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { createWeb } from "../web/server.ts";
+import { cleanup } from "./cleanup.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
 
 /** Builds a valid RGB PNG image using Node zlib so magic bytes and browser decoding both succeed. */
@@ -603,8 +604,9 @@ test("createProgram wires assets into models for true in-kernel async image gene
     return { body: JSON.stringify({ data: [{ b64_json: png.toString("base64") }] }) };
   });
 
+  const clean = cleanup(t);
   const dir = mkdtempSync(join(tmpdir(), "covel-prog-img-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const modelsPath = join(dir, "models.json");
   saveModels(modelsPath, {
     providers: [{ name: "oai", type: "openai-compatible", url: mock.baseUrl }],
@@ -612,7 +614,7 @@ test("createProgram wires assets into models for true in-kernel async image gene
   });
 
   const prog = await createProgram({ games: join(dir, "games.db"), models: modelsPath, packs: join(dir, "packs") });
-  t.after(() => prog.close());
+  clean.add(() => prog.close());
   const world = await loadWorld(mistHarbourFolder, "en");
   const game = await prog.kernel.create({ id: "prog-img", ...world.start });
   assert.equal((await game.call("main@1/respond", { text: "Look out over the docks." })).ok, true);

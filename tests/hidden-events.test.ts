@@ -19,6 +19,7 @@ import { loadWorld } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { createWeb } from "../web/server.ts";
+import { cleanup } from "./cleanup.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -30,8 +31,9 @@ async function setup(
   settings: Record<string, Record<string, Json>>,
   options: { plugins?: string[]; language?: string; planReplies?: PlanReply[] } = {},
 ) {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-b6-"));
-  t.after(() => rm(dir, { recursive: true }));
+  clean.dir(dir);
   const db = join(dir, "games.db");
   const asked: { purpose: string; last: string; messages: Message[]; tools: string[] }[] = [];
   const planQueue = [...(options.planReplies ?? [])];
@@ -64,7 +66,11 @@ async function setup(
         };
       },
     });
-  const makeKernel = () => createKernel({ plugins: [storageSqlite(db), makeModel(), ...gamePlugins], texts: officialTexts, random: () => 0.5 });
+  const makeKernel = () => {
+    const sq = storageSqlite(db);
+    clean.add(() => sq.close());
+    return createKernel({ plugins: [sq, makeModel(), ...gamePlugins], texts: officialTexts, random: () => 0.5 });
+  };
   const kernel = makeKernel();
   const plugins = options.plugins ?? ["official.narrator", "official.bookkeeper", "official.sheet", "official.items", "official.plot"];
   const game = await kernel.create({ id: "g", plugins, main: "official.narrator", language: options.language ?? "en", settings });

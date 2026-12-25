@@ -213,6 +213,24 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
 
   // #9: Mid-session replay 409 conflict + concurrent quota storage warning stay separate (data-state stays "failed", both visible!).
   const conflictId = mid.page.url().split("#/")[1]!;
+  await mid.page.waitForFunction(async (gid: string) => {
+    const db = await new Promise<IDBDatabase>((res, rej) => {
+      const r = indexedDB.open("covel-browser-saves", 1);
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    try {
+      const list = await new Promise<any[]>((res, rej) => {
+        const q = db.transaction("saves", "readonly").objectStore("saves").getAll();
+        q.onsuccess = () => res(q.result);
+        q.onerror = () => rej(q.error);
+      });
+      const active = list.filter((r) => !r.deleted);
+      return active.length === 1 && active[0]!.id === gid && active[0]!.stepCount >= 5;
+    } finally {
+      db.close();
+    }
+  }, conflictId);
   let blockedReplay = false;
   await mid.page.route("**/games/*/call", (route) => {
     if (!route.request().url().includes(conflictId) && !blockedReplay) {
@@ -223,17 +241,18 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
   });
   await mid.page.evaluate(() => {
     const orig = IDBObjectStore.prototype.put;
-    let firstDone = false;
     IDBObjectStore.prototype.put = function (...args: unknown[]) {
-      if (this.name === "saves" && firstDone) throw new DOMException("full", "QuotaExceededError");
-      if (this.name === "saves") firstDone = true;
+      const rec = args[0] as { save?: { steps?: { call?: { request?: string } }[] } } | undefined;
+      if (this.name === "saves" && rec?.save?.steps?.at(-1)?.call?.request === "extra-step") {
+        throw new DOMException("full", "QuotaExceededError");
+      }
       return orig.apply(this, args as [unknown, IDBValidKey?]);
     };
   });
   let extraOnce = true;
   await mid.page.route("**/games/*/save", async (route) => {
     const resp = await route.fetch();
-    if (!extraOnce) return route.fulfill({ response: resp });
+    if (!extraOnce || route.request().url().includes(conflictId)) return route.fulfill({ response: resp });
     extraOnce = false;
     const body = (await resp.json()) as { covel: 1; steps: any[] };
     const tail = body.steps.at(-1)!;
@@ -243,6 +262,7 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
   await mid.context.clearCookies();
   await mid.page.locator(".game form").getByRole("textbox").fill("Draft preserved on conflict");
   await mid.page.locator('.game form button[type="submit"]').click();
+  await mid.page.waitForFunction((oldId: string) => location.hash.startsWith("#/") && location.hash.slice(2) !== oldId, conflictId);
   await mid.page.getByText("Something else changed it at the same time").waitFor({ state: "visible" });
   await mid.page.getByText("Browser storage is full, so this step could not be saved locally. Download a copy to keep it.").waitFor({ state: "visible" });
   assert.equal(await mid.page.evaluate(() => document.documentElement.dataset.state), "failed");

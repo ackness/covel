@@ -349,6 +349,7 @@ test("short and long rests heal via hit dice, clear conditions, advance time, an
 
 test("combat-dnd survives undo, second route, restart, download/restore, localization, simple worlds, and bilingual checkPack", async () => {
   const dir = mkdtempSync(join(tmpdir(), "covel-dnd-"));
+  const stores: { close(): void }[] = [];
   try {
     const dbPath = join(dir, "games.db");
     const makeKernel = (queue: number[], calls: { name: string; input: Json }[]) => {
@@ -357,7 +358,9 @@ test("combat-dnd survives undo, second route, restart, download/restore, localiz
           return { model: "test", text: purpose === "judge" ? "none" : "Torchlight flickers.", toolCalls: purpose === "judge" ? calls.splice(0) : [], usage: { input: 0, cached: 0, output: 0 } };
         },
       });
-      return createKernel({ plugins: [storageSqlite(dbPath), scripted, ...gamePlugins], texts: officialTexts, random: () => queue.shift() ?? 0.5 });
+      const sq = storageSqlite(dbPath);
+      stores.push(sq);
+      return createKernel({ plugins: [sq, scripted, ...gamePlugins], texts: officialTexts, random: () => queue.shift() ?? 0.5 });
     };
 
     const queue: number[] = [];
@@ -437,6 +440,7 @@ test("combat-dnd survives undo, second route, restart, download/restore, localiz
     const report = await checkPack(findPacks({ packs: packsRoot }), packDir);
     assert.deepEqual(report.problems, []);
   } finally {
+    for (const s of stores) s.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

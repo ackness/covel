@@ -11,13 +11,14 @@ import { mistHarbourFolder } from "./fixtures.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld, restore, save } from "../cli/program.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { cleanup } from "./cleanup.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 type Call = { name: string; input: Json };
 
 async function setup(
   narratorSettings: Record<string, Json> = { world: "Mist hangs over the harbour." },
-  options: { games?: string; language?: string; plugins?: string[]; extraSettings?: Record<string, Record<string, Json>> } = {},
+  options: { games?: string; language?: string; plugins?: string[]; extraSettings?: Record<string, Record<string, Json>>; onStore?: (close: () => void) => void } = {},
 ) {
   const requests: { purpose: string; messages: Message[] }[] = [];
   let nextStory = "A quiet turn unfolds along the quay.";
@@ -48,12 +49,15 @@ async function setup(
     },
   });
 
-  const makeKernel = () =>
-    createKernel({
-      plugins: [storageSqlite(options.games ?? ":memory:"), fakeModel, ...gamePlugins],
+  const makeKernel = () => {
+    const sq = storageSqlite(options.games ?? ":memory:");
+    options.onStore?.(() => sq.close());
+    return createKernel({
+      plugins: [sq, fakeModel, ...gamePlugins],
       texts: officialTexts,
       random: () => 0.5,
     });
+  };
   const kernel = makeKernel();
   const game = await kernel.create({
     id: "g",
@@ -165,12 +169,13 @@ test("core memories group by optional topic, reach narrator via facts@1, and sta
 });
 
 test("long talks compact a large chunk at once while keeping talk complete, shrinking prompts, preserving prefixes, and refreshing core memories", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-b9-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const games = join(dir, "games.db");
   const { kernel, makeKernel, game, requests, panel, turn, setCompactMode } = await setup(
     { world: "Mist hangs over the harbour.", compactAt: 1300, perspective: "first" },
-    { games },
+    { games, onStore: clean.add },
   );
 
   const longProse = (n: number) => `Turn ${n}: `.concat("Rain hammers the iron lanterns along the timber pier as figures move through the fog. ".repeat(4));

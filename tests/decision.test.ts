@@ -13,6 +13,7 @@ import { modelDemo } from "../plugins/model-demo/index.ts";
 import { defaultProviderUrls, models, testConnection } from "../plugins/models/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { createWeb } from "../web/server.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
 
 const SAMPLE_QUESTIONS = {
   route: { type: "choice" as const, instructions: "Pick the next branch", criteria: { harbor: "Go to harbor", roof: "Climb roof" } },
@@ -212,8 +213,9 @@ test("modelDemo provides deterministic offline decision@1 answers and fallback w
 });
 
 test("testConnection(kind: decision), saveModels with vercel + decision, and POST /models/test work cleanly", async (t) => {
+  const clean = cleanup(t);
   const dir = mkdtempSync(join(tmpdir(), "covel-dec-web-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const modelsPath = join(dir, "models.json");
 
   // Direct testConnection with kind: "decision" rejects openai-compatible and succeeds on vercel.
@@ -248,9 +250,10 @@ test("testConnection(kind: decision), saveModels with vercel + decision, and POS
 
   // HTTP POST /models/test accepts vercel + kind: "decision" and scrubs key on error.
   const prog = await createProgram({ games: join(dir, "games.db"), models: modelsPath });
+  clean.add(() => prog.close());
   const server = createWeb({ ...prog, testFetch: mockFetch }).listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => { server.closeAllConnections(); server.close(); });
+  clean.add(() => closeHttp(server));
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
 
   const okRes = await (await fetch(`${base}/models/test`, {

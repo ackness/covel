@@ -11,13 +11,14 @@ import { mistHarbourFolder } from "./fixtures.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld, restore, save } from "../cli/program.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { cleanup } from "./cleanup.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 const usage = { input: 0, cached: 0, output: 0 };
 
 function setup(
   narratorSettings: Record<string, Json> = { world: "Mist hangs over the harbour." },
-  options: { games?: string; language?: string } = {},
+  options: { games?: string; language?: string; onStore?: (close: () => void) => void } = {},
 ) {
   const calls: Message[][] = [];
   const fakeModel = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
@@ -26,12 +27,15 @@ function setup(
       return { model: "fake", text: `Passage ${calls.length}.`, toolCalls: [], usage };
     },
   });
-  const makeKernel = () =>
-    createKernel({
-      plugins: [storageSqlite(options.games ?? ":memory:"), fakeModel, ...gamePlugins],
+  const makeKernel = () => {
+    const sq = storageSqlite(options.games ?? ":memory:");
+    options.onStore?.(() => sq.close());
+    return createKernel({
+      plugins: [sq, fakeModel, ...gamePlugins],
       texts: officialTexts,
       random: () => 0.5,
     });
+  };
   const kernel = makeKernel();
   return kernel
     .create({
@@ -149,10 +153,11 @@ test("style instructions localize in zh-CN and ja, and non-player or invalid fie
 });
 
 test("narrator style survives undo, second route, restart, download/restore, CLI /set, and leaves simple worlds unchanged", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-a2-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const games = join(dir, "games.db");
-  const { kernel, makeKernel, game, calls, say, set } = await setup({ world: "A quiet pier." }, { games });
+  const { kernel, makeKernel, game, calls, say, set } = await setup({ world: "A quiet pier." }, { games, onStore: clean.add });
   const beforeChange = game.steps().at(-1)!.seq;
 
   assert.ok((await set({ perspective: "first", length: "short" })).ok);
@@ -222,8 +227,10 @@ test("narrator style survives undo, second route, restart, download/restore, CLI
     },
   );
   assert.equal(cli.status, 0, cli.stderr);
+  const cliStore = storageSqlite(cliDb);
+  clean.add(() => cliStore.close());
   const cliKernel = createKernel({
-    plugins: [storageSqlite(cliDb), definePlugin({ id: "test.m2", scope: "host" }).provide(model, { async text() { return { model: "fake", text: "ok", toolCalls: [], usage }; } }), ...gamePlugins],
+    plugins: [cliStore, definePlugin({ id: "test.m2", scope: "host" }).provide(model, { async text() { return { model: "fake", text: "ok", toolCalls: [], usage }; } }), ...gamePlugins],
     texts: officialTexts,
   });
   const cliGame = await cliKernel.open("default");

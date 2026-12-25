@@ -10,6 +10,7 @@ import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { cleanup } from "./cleanup.ts";
 import {
   attributeMod,
   attributeModifier,
@@ -75,8 +76,9 @@ test("validateAllocation enforces exact budget, bounds, and cost table, and attr
 });
 
 test("character point buy validates adjustments and allocation, exposes values@1 & character@1/attributes, and survives undo/restart/restore", async (t: TestContext) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-attrs-"));
-  t.after(() => rm(dir, { recursive: true }));
+  clean.dir(dir);
   const db = join(dir, "games.db");
   const asked: { purpose: string; last: string }[] = [];
   const makeKernel = () => {
@@ -86,7 +88,9 @@ test("character point buy validates adjustments and allocation, exposes values@1
         return { model: "test", text: purpose === "judge" ? "none" : "The gate opens.", toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
       },
     });
-    return createKernel({ plugins: [storageSqlite(db), scripted, ...gamePlugins], texts: officialTexts, random: () => 0.5 });
+    const sq = storageSqlite(db);
+    clean.add(() => sq.close());
+    return createKernel({ plugins: [sq, scripted, ...gamePlugins], texts: officialTexts, random: () => 0.5 });
   };
   const kernel = makeKernel();
   const game = await kernel.create({

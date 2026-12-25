@@ -1,19 +1,22 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { createProgram, loadWorld } from "../cli/program.ts";
+import { cleanup } from "./cleanup.ts";
 import { mistHarbourFolder } from "./fixtures.ts";
 
 const world = mistHarbourFolder;
+const programUrl = pathToFileURL(join(import.meta.dirname, "../cli/program.ts")).href;
 
 /** Plays as fast as it can and prints the request id of every step it was told is stored. */
 const player = `
-  import { createProgram } from "${join(import.meta.dirname, "../cli/program.ts")}";
+  import { createProgram } from ${JSON.stringify(programUrl)};
   const { kernel } = await createProgram({ games: process.argv[1] });
   const game = await kernel.open("g");
   for (let i = 0; ; i++) {
@@ -23,11 +26,14 @@ const player = `
   }`;
 
 test("killing the program at any moment loses nothing that was confirmed", async (t) => {
+  const clean = cleanup(t);
   const folder = await mkdtemp(join(tmpdir(), "covel-"));
-  t.after(() => rm(folder, { recursive: true }));
+  clean.dir(folder);
   const games = join(folder, "games.db");
-  const { kernel } = await createProgram({ games });
-  await kernel.create({ id: "g", ...(await loadWorld(world, "en")).start, first: undefined });
+  const initial = await createProgram({ games });
+  clean.add(() => initial.close());
+  await initial.kernel.create({ id: "g", ...(await loadWorld(world, "en")).start, first: undefined });
+  await initial.close();
 
   const confirmed: string[] = [];
   for (let round = 0; round < 6; round++) {
@@ -41,6 +47,7 @@ test("killing the program at any moment loses nothing that was confirmed", async
     await exited;
   }
   const restarted = await createProgram({ games });
+  clean.add(() => restarted.close());
   const game = await restarted.kernel.open("g");
   const stored = new Set(game.steps().map((step) => step.call.request));
   assert.ok(confirmed.length >= 18);

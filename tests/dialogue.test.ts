@@ -18,6 +18,7 @@ import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent } from "../web/messages.ts";
 import { castFromScene, matchDialogueLine, parseDialogue, splitDialogueParagraph, type CastMember } from "../web/shared/dialogue.ts";
 import { createWeb } from "../web/server.ts";
+import { cleanup } from "./cleanup.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -28,8 +29,9 @@ async function setup(
   settings: Record<string, Record<string, Json>>,
   options: { plugins?: string[]; main?: string; language?: string; opening?: string } = {},
 ) {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-d3-"));
-  t.after(() => rm(dir, { recursive: true }));
+  clean.dir(dir);
   const db = join(dir, "games.db");
   const asked: { purpose: string; messages: Message[] }[] = [];
   let next: { story: string; calls: Call[] } = {
@@ -49,7 +51,11 @@ async function setup(
         };
       },
     });
-  const makeKernel = () => createKernel({ plugins: [storageSqlite(db), makeModel(), ...gamePlugins], texts: officialTexts, random: () => 0.5 });
+  const makeKernel = () => {
+    const sq = storageSqlite(db);
+    clean.add(() => sq.close());
+    return createKernel({ plugins: [sq, makeModel(), ...gamePlugins], texts: officialTexts, random: () => 0.5 });
+  };
   const kernel = makeKernel();
   const mainPlugin = options.main ?? "official.narrator-dialogue";
   const plugins = options.plugins ?? [mainPlugin, "official.bookkeeper", "official.scene", "official.time", "official.plot"];

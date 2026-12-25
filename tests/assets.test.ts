@@ -17,6 +17,7 @@ import { MAX_PENDING_ASSETS, assetsPlugin, createAssetStore, detectAssetMime } f
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { createWeb } from "../web/server.ts";
+import { cleanup } from "./cleanup.ts";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
@@ -319,8 +320,9 @@ test("AssetStore guards live locks, keeps rename as commit point, and rolls back
 });
 
 test("late-arriving assets stay bound to their original step across turns, undo, branches, restart and restore", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-assets-flow-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const db = join(dir, "games.db");
   const assetsDir = join(dir, "assets");
   const store = createAssetStore(assetsDir);
@@ -337,8 +339,11 @@ test("late-arriving assets stay bound to their original step across turns, undo,
   });
 
   const { plugins: official, texts } = await loadPlugins();
-  const makeKernel = (s = store) =>
-    createKernel({ plugins: [storageSqlite(db), assetsPlugin(s), modelDemo(), illustrator, ...official], texts });
+  const makeKernel = (s = store) => {
+    const sq = storageSqlite(db);
+    clean.add(() => sq.close());
+    return createKernel({ plugins: [sq, assetsPlugin(s), modelDemo(), illustrator, ...official], texts });
+  };
 
   const kernel = makeKernel();
   const game = await kernel.create({
@@ -386,8 +391,9 @@ test("late-arriving assets stay bound to their original step across turns, undo,
 });
 
 test("sandboxed external plugin can reserve, put, and inspect assets@1 while player-only delete and unsafe files stay blocked", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-assets-sandbox-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const packsDir = join(dir, "packs");
   const packDir = join(packsDir, "painter");
   const gamesPath = join(dir, "games.db");
@@ -446,7 +452,9 @@ test("sandboxed external plugin can reserve, put, and inspect assets@1 while pla
     "ann.painter": consent(snapshot(packDir).digest, ["assets@1"]),
   }));
 
-  const { kernel, assets: store } = await createProgram({ games: gamesPath, packs: packsDir, models: join(dir, "none.json") });
+  const prog = await createProgram({ games: gamesPath, packs: packsDir, models: join(dir, "none.json") });
+  clean.add(() => prog.close());
+  const { kernel, assets: store } = prog;
   const game = await kernel.create({ id: "g", main: "ann.painter", plugins: ["ann.painter"] });
   await game.resume();
 

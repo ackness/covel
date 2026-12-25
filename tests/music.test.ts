@@ -14,8 +14,11 @@ async function setup(
   settings: Record<string, Record<string, Json>>,
   plugins = ["official.narrator", "official.scene", "official.time", "official.music"],
   db = ":memory:",
+  stores?: { close(): void }[],
 ) {
-  const kernel = createKernel({ plugins: [storageSqlite(db), modelDemo(), ...gamePlugins], texts: officialTexts });
+  const sq = storageSqlite(db);
+  stores?.push(sq);
+  const kernel = createKernel({ plugins: [sq, modelDemo(), ...gamePlugins], texts: officialTexts });
   const game = await kernel.create({ id: "bgm", main: "official.narrator", plugins, settings });
   await game.resume();
   const soundOf = async (g = game) => (await g.views()).find((v) => v.plugin === "official.music" && v.block.type === "sound")?.block;
@@ -91,6 +94,7 @@ test("music falls back to values@1 without official.scene, stays quiet when unma
 
 test("music survives undo, branches, restart, download/restore, and plugin off", async () => {
   const dir = mkdtempSync(join(tmpdir(), "covel-music-"));
+  const stores: { close(): void }[] = [];
   try {
     const db = join(dir, "games.db");
     const { kernel, game, soundOf } = await setup(
@@ -105,6 +109,7 @@ test("music survives undo, branches, restart, download/restore, and plugin off",
       },
       ["official.narrator", "official.scene", "official.music"],
       db,
+      stores,
     );
     assert.deepEqual(await soundOf(), { type: "sound", asset: "w/dock.ogg", loop: true });
 
@@ -120,7 +125,9 @@ test("music survives undo, branches, restart, download/restore, and plugin off",
 
     // Restart & download/restore preserve vault track.
     const saved = await kernel.save("bgm");
-    const k2 = createKernel({ plugins: [storageSqlite(db), modelDemo(), ...gamePlugins], texts: officialTexts });
+    const sq2 = storageSqlite(db);
+    stores.push(sq2);
+    const k2 = createKernel({ plugins: [sq2, modelDemo(), ...gamePlugins], texts: officialTexts });
     assert.deepEqual(await soundOf(await k2.open("bgm")), { type: "sound", asset: "w/vault.ogg", loop: true });
     assert.deepEqual(await soundOf(await k2.restore("bgm-copy", saved)), { type: "sound", asset: "w/vault.ogg", loop: true });
 
@@ -136,6 +143,7 @@ test("music survives undo, branches, restart, download/restore, and plugin off",
     assert.ok((await game.call("kernel@1/change", { off: ["official.music"] })).ok);
     assert.equal(await soundOf(), undefined);
   } finally {
+    for (const s of stores) s.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

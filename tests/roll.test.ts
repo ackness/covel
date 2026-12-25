@@ -9,6 +9,7 @@ import { loadPlugins } from "../cli/plugins.ts";
 import { mistHarbourFolder } from "./fixtures.ts";
 import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { cleanup } from "./cleanup.ts";
 
 const loaded = await loadPlugins();
 
@@ -19,12 +20,15 @@ async function setup(options: {
   characterSettings?: Record<string, Json>;
   plugins?: string[];
   dbPath?: string;
+  onStore?: (close: () => Promise<void>) => void;
   onRequest?: (req: Request) => void;
 } = {}) {
   let idx = 0;
   const rolls = options.rolls ?? [0.5];
+  const store = storageSqlite(options.dbPath ?? ":memory:");
+  options.onStore?.(() => store.close());
   const kernel = createKernel({
-    plugins: [storageSqlite(options.dbPath ?? ":memory:"), modelDemo(options.onRequest), ...loaded.plugins],
+    plugins: [store, modelDemo(options.onRequest), ...loaded.plugins],
     texts: loaded.texts,
     random: () => rolls[Math.min(idx++, rolls.length - 1)]!,
   });
@@ -102,8 +106,9 @@ test("check@1/roll rolls valid dice, rejects bad expressions, updates log, and r
 });
 
 test("check@1/start runs world system, modifiers, failure costs, and check log with undo/restart/restore", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-c3-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const dbPath = join(dir, "games.db");
 
   const checksSettings: Record<string, Json> = {
@@ -116,7 +121,7 @@ test("check@1/start runs world system, modifiers, failure costs, and check log w
   };
 
   // Roll 0.9 -> 91 > 50 -> failure on percentile, triggering alert +1 cost!
-  const { kernel, game } = await setup({ rolls: [0.9, 0.1], checksSettings, sheetSettings, dbPath });
+  const { kernel, game } = await setup({ rolls: [0.9, 0.1], checksSettings, sheetSettings, dbPath, onStore: (c) => clean.add(c) });
 
   // Configured world shows quick roll & check actions plus custom roll & check forms in panel even before first roll.
   const startViews = (await game.views()).filter((v) => v.plugin === "official.checks");
@@ -149,8 +154,10 @@ test("check@1/start runs world system, modifiers, failure costs, and check log w
 
   // Restart & restore preserve check log and settled cost.
   const savedSteps = await kernel.save("g1");
+  const restartedStore = storageSqlite(dbPath);
+  clean.add(() => restartedStore.close());
   const restarted = createKernel({
-    plugins: [storageSqlite(dbPath), modelDemo(), ...loaded.plugins],
+    plugins: [restartedStore, modelDemo(), ...loaded.plugins],
     texts: loaded.texts,
     random: () => 0.1,
   });

@@ -13,10 +13,12 @@ import { createProgram } from "../cli/program.ts";
 import { grantPermission, inspectPermissions, revokePermission } from "../cli/trust.ts";
 import type { ExternalPluginPermission, Start } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
 
 async function makeExternalPack(t: TestContext, options: { id?: string; uses?: string[]; marker?: string } = {}) {
+  const clean = cleanup(t);
   const root = await mkdtemp(join(tmpdir(), "covel-a7-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  clean.dir(root);
   const packsDir = join(root, "packs");
   const packDir = join(packsDir, "custom-pack");
   const textsDir = join(packDir, "texts", "en");
@@ -59,7 +61,7 @@ export default definePlugin({
       settings: { "official.narrator": { world: "An island of mist." } },
     }),
   );
-  return { root, packsDir, packDir, textsDir, id, marker, games: join(root, "games.db") };
+  return { clean, root, packsDir, packDir, textsDir, id, marker, games: join(root, "games.db") };
 }
 
 test("static permissions inspection, CLI interop, TOCTOU guards, changed detection, and revoke", async (t) => {
@@ -200,11 +202,12 @@ test("permissions reject built-in, unknown, traversal IDs, and symlinked trust o
 });
 
 test("web permissions API enforces CSRF, auth, TOCTOU, and live reload on grant and revoke", async (t) => {
-  const { packsDir, packDir, id, marker, games } = await makeExternalPack(t);
+  const { clean, packsDir, packDir, id, marker, games } = await makeExternalPack(t);
   const program = await createProgram({ packs: packsDir, games });
+  clean.add(() => program.close());
   const server = createWeb({ ...program, password: "secret" });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => server.close());
+  clean.add(() => closeHttp(server));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const auth = { authorization: "Basic " + Buffer.from(":secret").toString("base64") };
   const post = (path: string, body: unknown, extra: Record<string, string> = {}) =>
@@ -301,9 +304,10 @@ test("web permissions API enforces CSRF, auth, TOCTOU, and live reload on grant 
 
   // Memory-only program disables permission mutations cleanly.
   const memProgram = await createProgram({ packs: packsDir, games: ":memory:" });
+  clean.add(() => memProgram.close());
   const memServer = createWeb(memProgram);
   await new Promise<void>((resolve) => memServer.listen(0, "127.0.0.1", resolve));
-  t.after(() => memServer.close());
+  clean.add(() => closeHttp(memServer));
   const memBase = `http://127.0.0.1:${(memServer.address() as AddressInfo).port}`;
   const memStart = (await (await fetch(memBase + "/start")).json()) as Start;
   assert.equal(memStart.canEditPermissions, false);
@@ -316,11 +320,12 @@ test("web permissions API enforces CSRF, auth, TOCTOU, and live reload on grant 
 });
 
 test("stalled call body cannot execute revoked plugin and HTTP responses never leak host paths", async (t) => {
-  const { root, packsDir, packDir, id, games } = await makeExternalPack(t);
+  const { clean, root, packsDir, packDir, id, games } = await makeExternalPack(t);
   const program = await createProgram({ packs: packsDir, games });
+  clean.add(() => program.close());
   const server = createWeb(program);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => server.close());
+  clean.add(() => closeHttp(server));
   const port = (server.address() as AddressInfo).port;
   const base = `http://127.0.0.1:${port}`;
   const post = (path: string, body: unknown) =>

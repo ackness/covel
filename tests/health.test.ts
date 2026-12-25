@@ -16,6 +16,7 @@ import { storagePostgres, type PgClient, type PgPool, type PgQueryResult } from 
 import { claimHealthFile, parseListenHost, probeHealth, probeHostFor, resolveHealthTarget } from "../web/healthcheck.ts";
 import { createWeb } from "../web/server.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
@@ -25,7 +26,7 @@ async function listen(server: ReturnType<typeof createWeb>): Promise<{ url: stri
   const { port } = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${port}`,
-    close: () => new Promise<void>((res, rej) => server.close((err) => (err ? rej(err) : res()))),
+    close: () => closeHttp(server),
   };
 }
 
@@ -39,13 +40,14 @@ async function freePort(): Promise<number> {
 }
 
 test("GET and HEAD /healthz succeed without auth or host checks in private mode while keeping other routes protected", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-health-priv-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const program = await createProgram({ games: join(dir, "games.db"), models: join(dir, "models.json"), packs: join(dir, "packs") });
-  t.after(() => program.close());
+  clean.add(() => program.close());
   const server = createWeb({ ...program, password: "secret-password" });
   const { url, close } = await listen(server);
-  t.after(close);
+  clean.add(close);
 
   // Unauthenticated GET /healthz returns 200 with minimal safe payload (zero secrets or paths).
   const res = await fetch(`${url}/healthz`);
@@ -67,7 +69,7 @@ test("GET and HEAD /healthz succeed without auth or host checks in private mode 
   // Without a password, localhost/127.0.0.1/[::1] Host headers work on /start while non-local Host returns 403 (and /healthz still returns 200).
   const noPwServer = createWeb({ ...program });
   const noPw = await listen(noPwServer);
-  t.after(noPw.close);
+  clean.add(noPw.close);
   const rawGet = (path: string, host: string) =>
     new Promise<{ status: number; body: string }>((res, rej) => {
       const { port } = new URL(noPw.url);
@@ -119,10 +121,11 @@ test("public mode /healthz allocates no visitor session, sets no cookie, and con
 
 test("web/serve.ts honors PORT env var, --host, --public, and exits cleanly on SIGTERM", async (t) => {
   const port = await freePort();
+  const useStdinEof = process.platform === "win32";
   const proc = spawn(process.execPath, [resolve(REPO_ROOT, "web/serve.ts"), "--public", "--host", "127.0.0.1"], {
     cwd: REPO_ROOT,
-    env: { ...process.env, PORT: String(port) },
-    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, PORT: String(port), ...(useStdinEof ? { COVEL_EXIT_ON_STDIN_EOF: "1" } : {}) },
+    stdio: ["pipe", "pipe", "pipe"],
   });
   t.after(() => { if (proc.exitCode === null) proc.kill("SIGKILL"); });
 
@@ -146,9 +149,10 @@ test("web/serve.ts honors PORT env var, --host, --public, and exits cleanly on S
   assert.deepEqual(await health.json(), { ok: true, mode: "public" });
 
   const exited = once(proc, "exit");
-  proc.kill("SIGTERM");
+  if (useStdinEof) proc.stdin?.end();
+  else proc.kill("SIGTERM");
   const [code] = await exited;
-  assert.equal(code, 0, "SIGTERM should shut down cleanly with exit code 0");
+  assert.equal(code, 0, "graceful shutdown should exit cleanly with code 0");
 });
 
 test("Dockerfile and .dockerignore pin --public in ENTRYPOINT, use healthcheck.ts, and exclude nested runtime data in isolated BuildKit context", async (t) => {
@@ -235,7 +239,8 @@ async function spawnServer(
   args: string[],
   env: Record<string, string | undefined> = {},
 ): Promise<{ proc: ReturnType<typeof spawn>; url: string; stop: () => Promise<number | null> }> {
-  const merged = { ...process.env };
+  const useStdinEof = process.platform === "win32";
+  const merged: NodeJS.ProcessEnv = { ...process.env, ...(useStdinEof ? { COVEL_EXIT_ON_STDIN_EOF: "1" } : {}) };
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) delete merged[k];
     else merged[k] = v;
@@ -243,7 +248,7 @@ async function spawnServer(
   const proc = spawn(process.execPath, [resolve(REPO_ROOT, "web/serve.ts"), ...args], {
     cwd: REPO_ROOT,
     env: merged,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", "pipe"],
   });
   t.after(() => { if (proc.exitCode === null) proc.kill("SIGKILL"); });
   let stdout = "";
@@ -264,7 +269,8 @@ async function spawnServer(
   const stop = async () => {
     if (proc.exitCode !== null) return proc.exitCode;
     const exited = once(proc, "exit");
-    proc.kill("SIGTERM");
+    if (useStdinEof) proc.stdin?.end();
+    else proc.kill("SIGTERM");
     const [code] = await exited;
     return code as number | null;
   };
@@ -469,10 +475,11 @@ test("graceful shutdown during multi-step PostgreSQL POST /restore completes one
 
   // Build a real 2-step saved game in a throwaway memory kernel.
   const seedSteps: Step[] = [];
+  const clean = cleanup(t);
   const seedDir = await mkdtemp(join(tmpdir(), "covel-pg-seed-"));
-  t.after(() => rm(seedDir, { recursive: true, force: true }));
+  clean.dir(seedDir);
   const seedProg = await createProgram({ games: join(seedDir, "seed.db"), models: join(seedDir, "models.json"), packs: join(seedDir, "packs") });
-  t.after(() => seedProg.close());
+  clean.add(() => seedProg.close());
   const world = packs.worlds.get("mistport")!;
   const loaded = await loadWorld(world.folder, "en", [], packs);
   const seedGame = await seedProg.kernel.create({ id: "seed-pg", ...loaded.start });
