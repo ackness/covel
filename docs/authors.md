@@ -102,7 +102,7 @@ Make `~/.covel-v3/packs/watch/` and put these five files inside it. A world and 
 
 `plugin.json`
 ```json
-{ "id": "ann.clock", "title": { "en": "Clock", "zh": "时钟" },
+{ "id": "ann.clock", "uses": ["changes@1"], "title": { "en": "Clock", "zh": "时钟" },
   "summary": { "en": "One day per turn.", "zh": "每回合过一天。" } }
 ```
 
@@ -155,7 +155,9 @@ Import only `#kernel`, `#contracts/*`, `zod` and relative modules inside your fo
 
 ## Check, then play
 
-Run from the repository. Skip trust for data-only packs. **Read every module before trusting a plugin. It runs with full rights on your computer.** Type `yes` only after review. Changes to code require fresh consent.
+Run from the repository. Skip trust for data-only packs. List each contract you call once in `plugin.json` under `uses`, including those called through `every`. Review the code and requested access before typing `yes`. Changes to code or requested contracts require fresh consent. Calls to `model@1` may cost money. `facts@1` and `values@1` may reveal story secrets.
+
+External plugins run in a fresh QuickJS sandbox per method, without Node APIs, files or network. Keep all lasting data in state. Use JSON-compatible schemas without recursion. Custom checks run inside the sandbox when the method is called.
 
 ```sh
 node cli/pack.ts list

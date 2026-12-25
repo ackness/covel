@@ -20,7 +20,7 @@
   "added": "已添加{names}，可撤销。",
   "enabled": "已启用{names}，可撤销。",
   "disabled": "已停用{names}，可撤销。",
-  "trust_plugin": "此插件在这台电脑上运行时拥有你的全部权限。确认信任这份代码，请输入 yes。",
+  "trust_plugin": "此版本在沙箱中请求使用 {names}。model@1 会产生费用，facts@1 和 values@1 可能透露剧情秘密。输入 yes 允许此版本运行。",
   "no_model": "没有设置模型，回答是固定的。设置方法见 README.md。",
   "undone": "已回到上一步行动之前。",
   "nothing_to_undo": "没有可以撤销的行动。",

@@ -121,12 +121,12 @@ What a world, an extension, a switch or a sentence from the player does is the s
 | Level | Examples | Installing |
 | --- | --- | --- |
 | Content pack | lore, images, translations | no code, installs directly |
-| Sandboxed plugin (planned) | combat, quests | shows what it wants to use, one confirmation |
-| Full rights | external plugins today, storage, models, chat platforms | a clear warning, trusted separately |
+| Sandboxed plugin | game plugins from packs | shows what it wants to use, one confirmation |
+| Full rights | built-in plugins, including storage and models | shipped with the program |
 
 - Listing packs reads data only. Code of a pack that was not trusted is never imported, not even to read its settings.
-- `node cli/pack.ts trust <id>` records a SHA-256 digest of the names and bytes of all JavaScript and TypeScript modules in `trusted.json` beside the games file. At startup the program loads only the bytes it verified. An external plugin cannot declare host scope. The import rules help keep plugins portable and provide no isolation.
-- The planned sandbox is QuickJS (WASM): no files, network or keys, only declared contracts. It has had no security audit; a public server should put all of Covel into a container.
+- `node cli/pack.ts trust <id>` records the SHA-256 digest of module names and bytes and the requested contracts in `trusted.json` beside the games file. Only verified bytes run. Earlier approvals by digest remain valid.
+- External game plugins run in QuickJS (WASM) inside a restricted child. Each call restores a fresh VM so that games and undo share no mutable module state. Approved contracts can cost money or disclose secrets. The sandbox is unaudited. Isolate public deployments at the OS level too.
 - Only four things must always hold: saves are not damaged, secrets do not leak, keys do not leak, code runs only after consent.
 
 ## 8. How to change things

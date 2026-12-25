@@ -2,7 +2,7 @@
 
 Once code exists, the types in the code are what counts; this file only explains them.
 
-Not there yet: `cache`, `files`, sandbox, a login per user.
+Not there yet: `cache`, `files`, a login per user.
 
 ## 1. Contracts
 
@@ -114,8 +114,7 @@ Blocks: `text`, `choices`, and `card` with a picture, a text and rows that may s
 
 ## 5. Sandbox
 
-The sandbox below is planned. Today external code needs explicit consent and runs with full rights in the same process. The import restrictions do not isolate it.
+External game plugins list the contract names they call in `plugin.json` under `uses`. The loader checks this list against the sandbox description after consent. Built-in contracts always use the program's definitions. The host checks a bounded JSON Schema subset. The VM applies full Zod checks, including settings refinements, at method call time.
 
-Only contract calls and results cross the border. For each one the kernel checks whether it was declared, whether changes are allowed now and whether the input fits.
-Limits for now: 1 second of continuous computing, 64 MB of memory, 1 MB per transfer. Memory can disappear at any time; whatever must stay goes into state.
-Network access uses `fetch@1`, only to the domains in the manifest and never to internal addresses.
+Each call starts from a clean QuickJS snapshot. Only JSON and declared operations cross the boundary. The guest has no Node APIs, files or network. Stopping cancels the call. A lost child fails its calls with retryable `unavailable`.
+Limits are 1 s of continuous computation, 60 s total, 64 MB per VM, 1 MB per message, 24 levels of JSON, 256 requests (32 outstanding) and 8 concurrent VMs. These limits do not cap total process memory or the cost of approved contracts.
