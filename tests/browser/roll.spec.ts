@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
-import type { Browser } from "playwright";
+import type { Browser, Page } from "playwright";
 import {
   VIEWPORTS,
   assertNoOverflow,
@@ -11,8 +11,32 @@ import {
   openApp,
   startDemoGame,
   startServer,
+  toggleColorMode,
   waitForState,
 } from "./harness.ts";
+
+async function startWorldWithComposer(page: Page, world: string, intro?: string): Promise<void> {
+  await page.locator('[data-slot="world-selector"] button', { hasText: world }).click();
+  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
+  await waitForState(page, "idle");
+  if (intro !== undefined || (await page.locator(".story .prose").count()) === 0) {
+    const text = intro ?? "I am Ash";
+    const beforeProse = await page.locator(".story .prose").count();
+    const form = page.locator('form[data-slot="composer"]');
+    await form.getByRole("textbox").fill(text);
+    await form.locator('button[type="submit"]').click();
+    await page.waitForFunction(
+      ({ expectedProse, expectedText }: { expectedProse: number; expectedText: string }) => {
+        if (document.documentElement.dataset.state !== "idle") return false;
+        if (document.querySelectorAll(".story .prose").length <= expectedProse) return false;
+        const said = [...document.querySelectorAll(".story .said-text")].map((node) => node.textContent ?? "");
+        return said.at(-1) === expectedText;
+      },
+      { expectedProse: beforeProse, expectedText: text },
+    );
+  }
+}
 
 let browser: Browser;
 
@@ -57,7 +81,7 @@ test("desktop & phone: Checks tab rolls dice, starts checks, logs results, undoe
 
   // Desktop: Checks tab quick roll, quick check, log update, light mode, and undo.
   const desktop = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
-  await startDemoGame(desktop.page, { world: "Dice Hall" });
+  await startWorldWithComposer(desktop.page, "Dice Hall");
   const checksTab = desktop.page.getByRole("tab", { name: "Checks" });
   await checksTab.waitFor({ state: "visible" });
   await checksTab.click();
@@ -71,16 +95,21 @@ test("desktop & phone: Checks tab rolls dice, starts checks, logs results, undoe
   await waitForState(desktop.page, "idle");
   await desktop.page.getByRole("heading", { name: "Check log (2)" }).waitFor({ state: "visible" });
   assert.equal(await desktop.page.locator(".story .card").count(), 2);
+  assert.ok(
+    (await desktop.page.locator('.side-body [data-slot="form-block"][data-plugin="official.checks"]').count()) >= 2,
+    "Checks tab should render custom roll & custom check FormBlocks",
+  );
   await assertNoOverflow(desktop.page, "desktop checks tab dark");
 
   // Light mode parity check.
-  await desktop.page.locator(".rail-foot button").first().click();
+  await toggleColorMode(desktop.page);
   assert.equal(await desktop.page.evaluate(() => document.documentElement.dataset.mode), "light");
   await assertNoOverflow(desktop.page, "desktop checks tab light");
 
   // Undo reverts the latest check and brings the log back to 1.
-  await desktop.page.locator("details.menu > summary").click();
-  await desktop.page.getByRole("button", { name: "Undo" }).click();
+  await desktop.page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await desktop.page.getByRole("menuitem", { name: "Undo" }).click();
+  await desktop.page.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
   await waitForState(desktop.page, "idle");
   await desktop.page.getByRole("heading", { name: "Check log (1)" }).waitFor({ state: "visible" });
   assert.equal(await desktop.page.locator(".story .card").count(), 1);
@@ -88,9 +117,9 @@ test("desktop & phone: Checks tab rolls dice, starts checks, logs results, undoe
 
   // Phone + zh-CN: mobile side drawer displays localized Checks tab without overflow.
   const phone = await openApp(t, { browser, server, viewport: VIEWPORTS.phone, locale: "zh-CN" });
-  await startDemoGame(phone.page, { world: "\u9ab0\u5b50\u5927\u5385", intro: "\u6211\u8d70\u8fdb\u5927\u5385\u3002" });
+  await startWorldWithComposer(phone.page, "\u9ab0\u5b50\u5927\u5385", "\u6211\u8d70\u8fdb\u5927\u5385\u3002");
   await phone.page.locator("header.topbar button.panel-toggle").click();
-  const drawer = phone.page.locator("dialog.drawer[open]");
+  const drawer = phone.page.locator('[data-slot="sheet-content"]');
   await drawer.waitFor({ state: "visible" });
   await drawer.getByRole("tab", { name: "\u68c0\u5b9a" }).click();
   await drawer.getByRole("button", { name: "\u63b7 1d20" }).click();

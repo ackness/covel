@@ -3,8 +3,28 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
-import type { Browser } from "playwright";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, startDemoGame, waitForState } from "./harness.ts";
+import type { Browser, Page } from "playwright";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, waitForState } from "./harness.ts";
+
+async function startWorldWithComposer(page: Page, world: string, intro: string): Promise<void> {
+  await page.locator('[data-slot="world-selector"] button', { hasText: world }).click();
+  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
+  await waitForState(page, "idle");
+  const beforeProse = await page.locator(".story .prose").count();
+  const form = page.locator('form[data-slot="composer"]');
+  await form.getByRole("textbox").fill(intro);
+  await form.locator('button[type="submit"]').click();
+  await page.waitForFunction(
+    ({ expectedProse, expectedText }: { expectedProse: number; expectedText: string }) => {
+      if (document.documentElement.dataset.state !== "idle") return false;
+      if (document.querySelectorAll(".story .prose").length <= expectedProse) return false;
+      const said = [...document.querySelectorAll(".story .said-text")].map((node) => node.textContent ?? "");
+      return said.at(-1) === expectedText;
+    },
+    { expectedProse: beforeProse, expectedText: intro },
+  );
+}
 
 let browser: Browser;
 
@@ -82,16 +102,19 @@ test("desktop & phone: hidden event stays secret until unlocked, hidden choice g
     serverOptions: { args: ["--packs", packsDir] },
   });
 
-  await startDemoGame(page, { world: "Secretport", intro: "I inspect the pier." });
+  await startWorldWithComposer(page, "Secretport", "I inspect the pier.");
   await assertNoOverflow(page, "desktop secretport before unlock");
 
   // Hidden choice and rewards are completely invisible before trust reaches 1.
   assert.equal(await page.locator(".focus").getByText("Slip into the cellar").count(), 0);
   assert.equal(await page.getByRole("tab", { name: "Bag" }).count(), 0);
 
-  // Raise Trust to 1 via State tab -> unlocks hidden-door, grants Rusty Token, reveals hidden choice in ideas bar.
+  // Raise Trust to 1 via State tab FormBlock -> unlocks hidden-door, grants Rusty Token, reveals hidden choice in ideas bar.
   await page.getByRole("tab", { name: "State" }).click();
-  await page.locator(".side-body").getByRole("button", { name: "Trust +1 (1)" }).click();
+  const trustForm = page.locator('.side-body [data-slot="form-block"][data-plugin="official.sheet"]').first();
+  await trustForm.waitFor({ state: "visible" });
+  await trustForm.locator('[data-slot="number-stepper"] button').last().click();
+  await trustForm.locator('[data-slot="form-submit"]').click();
   await waitForState(page, "idle");
 
   await page.locator(".story").getByText("Received: Rusty Token").waitFor({ state: "visible" });
@@ -111,6 +134,7 @@ test("desktop & phone: hidden event stays secret until unlocked, hidden choice g
   // Undo reverts the hidden choice and its item reward, restoring the hidden choice button.
   await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
   await page.getByRole("menuitem", { name: "Undo" }).click();
+  await page.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
   await waitForState(page, "idle");
   await hiddenBtn.waitFor({ state: "visible" });
   assert.equal(await page.locator(".side-body").getByText("Cellar Note").count(), 0);
@@ -123,14 +147,18 @@ test("desktop & phone: hidden event stays secret until unlocked, hidden choice g
     locale: "zh-CN",
     serverOptions: { args: ["--packs", packsDir] },
   });
-  await startDemoGame(phone.page, { world: "\u79d8\u6e2f", intro: "\u6211\u8d70\u5411\u7801\u5934\u3002" });
+  await startWorldWithComposer(phone.page, "\u79d8\u6e2f", "\u6211\u8d70\u5411\u7801\u5934\u3002");
   await phone.page.locator("button.panel-toggle").click();
   const drawer = phone.page.locator('[data-slot="sheet-content"]');
   await drawer.waitFor({ state: "visible" });
   await drawer.getByRole("tab", { name: "\u72b6\u6001" }).click();
-  await drawer.getByRole("button", { name: "\u4fe1\u4efb +1\uff081\uff09" }).click();
+  const zhTrustForm = drawer.locator('[data-slot="form-block"][data-plugin="official.sheet"]').first();
+  await zhTrustForm.waitFor({ state: "visible" });
+  await zhTrustForm.locator('[data-slot="number-stepper"] button').last().click();
+  await zhTrustForm.locator('[data-slot="form-submit"]').click();
   await waitForState(phone.page, "idle");
   await drawer.getByRole("button", { name: "\u5173\u95ed" }).click();
+  await drawer.waitFor({ state: "hidden" });
   await phone.page.locator(".focus.ideas").getByRole("button", { name: "\u3010\u9690\u85cf\u3011\u6084\u6084\u6e9c\u8fdb\u5730\u7a96" }).waitFor({ state: "visible" });
   await assertNoOverflow(phone.page, "phone zh-CN secretport");
   phone.assertNoErrors();
