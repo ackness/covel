@@ -51,7 +51,7 @@ function readDevMode(canDebug: boolean | undefined): boolean {
 export default function SettingsDialog({ initialTab = "general" }: { initialTab?: string }) {
   const {
     info, language, settingsOpen, setLanguage, setTheme, setMode,
-    setReadingWidth, reapplyAppearance, closeSettings, t,
+    setReadingWidth, reapplyAppearance, cancelThemeTrial, closeSettings, t,
   } = useApp();
   const { confirm } = useConfirm();
 
@@ -175,13 +175,14 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
     if (!hadSound) localStorage.removeItem("soundEnabled");
     if (!hadVol) localStorage.removeItem("soundVolume");
 
+    cancelThemeTrial();
     setDeveloperMode(readDevMode(info?.canDebug));
     setSyncRev((n) => n + 1);
     setCustomThemesRev((n) => n + 1);
     reapplyAppearance();
     dispatchEvent(new Event("covel:reading"));
     dispatchEvent(new Event("covel:settings"));
-  }, [info?.canDebug, info?.themes, language, setLanguage, setTheme, setMode, setReadingWidth, reapplyAppearance]);
+  }, [info?.canDebug, info?.themes, language, setLanguage, setTheme, setMode, setReadingWidth, reapplyAppearance, cancelThemeTrial]);
 
   const handleTabKeyDown = (e: React.KeyboardEvent, orientation: "horizontal" | "vertical") => {
     const idx = navItems.findIndex((item) => item.id === activeTab);

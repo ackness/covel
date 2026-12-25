@@ -1,4 +1,5 @@
 import type { ForkedFrom, Start } from "../messages.ts";
+import { migrateScopedAppearance } from "./appearance.ts";
 
 export type SavedStep = { seq: number; parent: number | null; time: string; call: { name?: string; request?: string; input?: unknown } };
 export type SavedFile = { covel: 1; steps: SavedStep[] };
@@ -232,11 +233,14 @@ export const restoreBrowserSave = (id: string): Promise<{ ok: true; id: string }
   if (!remap.ok) return finishErr(saveIssueKey(remap.issue), newId);
   if (remap.value.kind === "winner") {
     if (!(await removeServerCopy(newId))) return { ok: false, code: "unavailable" };
+    if (origId !== remap.value.id) migrateScopedAppearance("game", origId, remap.value.id);
     revs.set(remap.value.id, remap.value.rev); live.add(remap.value.id);
     return { ok: true, id: remap.value.id };
   }
   if (remap.value.kind === "deleted") { deleted.add(origId); deleted.add(id); return finishErr("not_found", newId); }
   if (remap.value.kind !== "ok") return finishErr("conflict", newId);
+  if (origId !== newId) migrateScopedAppearance("game", origId, newId);
+  if (id !== origId && id !== newId) migrateScopedAppearance("game", id, newId);
   revs.delete(origId); revs.set(newId, remap.value.record.rev); titles.delete(origId); live.delete(origId); live.add(newId);
   broadcast({ type: "remapped", oldId: origId, newId, rev: remap.value.record.rev, tabId: TAB });
   return { ok: true, id: newId };

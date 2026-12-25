@@ -21,7 +21,7 @@ import {
   type AppearanceOverrides, type AppearanceScope, type CustomTheme, type FontPreset, type ScopedAppearance,
 } from "@/lib/headless.ts";
 import {
-  clearScopedThemeSettings, isBuiltinTheme, resolveParentThemeSettings,
+  applyTrialOverlay, clearScopedThemeSettings, isBuiltinTheme, resolveParentThemeSettings,
   themeSettingsToSchema, updateScopedThemeSettings,
 } from "@/lib/theme-rescue.ts";
 import { cn, downloadBlob } from "@/lib/utils";
@@ -68,8 +68,8 @@ export function AppearanceTab({
   onThemesChanged: () => void;
 }) {
   const {
-    info, theme, mode, activeMode, activeWorld, gameId,
-    setTheme, reapplyAppearance, startThemeTrial, keepThemeTrial, t,
+    info, theme, mode, activeMode, activeWorld, gameId, themeTrial,
+    setTheme, setMode, reapplyAppearance, startThemeTrial, updateThemeTrialOverrides, cancelThemeTrial, t,
   } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
@@ -104,30 +104,58 @@ export function AppearanceTab({
     return { globalOverrides, globalThemeSettings, worldScope, gameScope };
   }, [syncRev, localRev, activeWorld, gameId]);
 
+  const trialDraft = themeTrial?.draft ?? null;
+  const trialMatchesScope = Boolean(
+    trialDraft && trialDraft.scope === effectiveScope && trialDraft.scopeId === scopeId,
+  );
+
   const effective = useMemo(() => {
     if (!info) return undefined;
+    const overlayed = applyTrialOverlay(
+      {
+        globalTheme: theme,
+        globalOverrides: scopeData.globalOverrides,
+        worldId: effectiveScope === "global" ? undefined : activeWorld?.id,
+        worldScope: effectiveScope === "global" ? undefined : scopeData.worldScope,
+        gameId: effectiveScope === "game" ? gameId : undefined,
+        gameScope: effectiveScope === "game" ? scopeData.gameScope : undefined,
+      },
+      trialDraft,
+    );
     return resolveEffectiveAppearance({
       themes: info.themes,
-      globalTheme: theme,
+      globalTheme: overlayed.globalTheme,
       globalMode: mode,
-      globalOverrides: scopeData.globalOverrides,
+      globalOverrides: overlayed.globalOverrides,
       globalThemeSettings: scopeData.globalThemeSettings,
       worldTheme: activeWorld?.theme,
       worldThemeSettings: activeWorld?.themeSettings,
-      worldScope: effectiveScope === "global" ? undefined : scopeData.worldScope,
-      gameScope: effectiveScope === "game" ? scopeData.gameScope : undefined,
+      worldScope: overlayed.worldScope,
+      gameScope: overlayed.gameScope,
       customThemes,
     });
-  }, [info, theme, mode, scopeData, activeWorld, effectiveScope, customThemes]);
+  }, [info, theme, mode, scopeData, activeWorld, gameId, effectiveScope, customThemes, trialDraft]);
 
   const activeOverrides = effective?.overrides ?? {};
   const resolution = effective?.resolution ?? { active: DEFAULT_THEME_ID, own: DEFAULT_THEME_ID, meta: undefined, custom: undefined };
+  const overlayedGlobalTheme = trialDraft?.scope === "global" ? trialDraft.theme : theme;
+  const overlayedWorldTheme =
+    trialDraft?.scope === "world" && activeWorld && trialDraft.scopeId === activeWorld.id
+      ? trialDraft.theme
+      : scopeData.worldScope?.theme;
+  const overlayedGameTheme =
+    trialDraft?.scope === "game" && gameId && trialDraft.scopeId === gameId
+      ? trialDraft.theme
+      : scopeData.gameScope?.theme;
   const selectedThemeInScope =
     effectiveScope === "game"
-      ? (scopeData.gameScope?.theme ?? scopeData.worldScope?.theme ?? theme)
+      ? (overlayedGameTheme ?? overlayedWorldTheme ?? overlayedGlobalTheme)
       : effectiveScope === "world"
-        ? (scopeData.worldScope?.theme ?? theme)
-        : theme;
+        ? (overlayedWorldTheme ?? overlayedGlobalTheme)
+        : overlayedGlobalTheme;
+  const scopeMode = effective?.mode ?? activeMode;
+  const ownScopedMode = effectiveScope === "game" ? scopeData.gameScope?.mode : effectiveScope === "world" ? scopeData.worldScope?.mode : undefined;
+  const scopeDualMode = (resolution.meta?.modes.length ?? 1) > 1;
 
   const activeThemeId = resolution.active ?? DEFAULT_THEME_ID;
   const activeSettingsSpecs = resolution.meta?.settings;
@@ -138,9 +166,9 @@ export function AppearanceTab({
 
   useEffect(() => {
     if (previewRef.current) applyAppearanceToElement(previewRef.current, activeOverrides);
-    const frame = requestAnimationFrame(() => setComputedColors(readComputedColors(activeOverrides, activeMode)));
+    const frame = requestAnimationFrame(() => setComputedColors(readComputedColors(activeOverrides, scopeMode)));
     return () => cancelAnimationFrame(frame);
-  }, [activeOverrides, selectedThemeInScope, activeMode]);
+  }, [activeOverrides, selectedThemeInScope, scopeMode]);
 
   if (!info) return null;
 
@@ -157,28 +185,12 @@ export function AppearanceTab({
     saveScopedAppearance(effectiveScope, scopeId, Object.keys(next).length > 0 ? next : undefined);
   };
 
-  const captureTrialSnapshot = () => {
-    if (effectiveScope === "global") {
-      return {
-        scope: "global" as const,
-        prevTheme: theme,
-        prevMode: mode,
-        prevOverrides: loadAppearance(),
-        prevThemeSettings: loadThemeSettings(),
-      };
-    }
-    const cur = scopeId ? loadScopedAppearance(effectiveScope, scopeId) : undefined;
-    return {
-      scope: effectiveScope,
-      scopeId,
-      prevTheme: cur?.theme,
-      prevMode: cur?.mode,
-      prevOverrides: cur?.overrides,
-      prevThemeSettings: cur?.themeSettings,
-    };
-  };
-
   const commitOverrides = (patch: Partial<AppearanceOverrides>) => {
+    if (trialMatchesScope) {
+      updateThemeTrialOverrides(patch);
+      setLocalRev((n) => n + 1);
+      return;
+    }
     if (effectiveScope === "global") {
       const next: AppearanceOverrides = { ...loadAppearance(), ...patch };
       for (const k of Object.keys(next) as (keyof AppearanceOverrides)[]) {
@@ -188,7 +200,7 @@ export function AppearanceTab({
       const merged: AppearanceOverrides = { ...resolution.custom?.overrides, ...next };
       applyAppearanceToElement(document.documentElement, merged);
       if (previewRef.current) applyAppearanceToElement(previewRef.current, merged);
-      setComputedColors(readComputedColors(merged, activeMode));
+      setComputedColors(readComputedColors(merged, scopeMode));
     } else {
       writeScoped((cur) => {
         const nextOv: AppearanceOverrides = { ...cur.overrides, ...patch };
@@ -207,9 +219,21 @@ export function AppearanceTab({
 
   const selectTheme = (nextTheme: string, opts?: { clearAllOverrides?: boolean }) => {
     setErrorMsg("");
-    const snapshot = captureTrialSnapshot();
     const resolved = resolveTheme(info.themes, nextTheme, activeWorld);
     const shouldTrial = Boolean(nextTheme.startsWith(CUSTOM_PREFIX) || (resolved.active && !isBuiltinTheme(resolved.active)));
+
+    if (shouldTrial) {
+      startThemeTrial({
+        scope: effectiveScope,
+        scopeId,
+        theme: nextTheme,
+        ...(opts?.clearAllOverrides ? { clearAllOverrides: true } : {}),
+      });
+      setLocalRev((n) => n + 1);
+      setSettingsResetRev((n) => n + 1);
+      onThemesChanged();
+      return;
+    }
 
     if (effectiveScope === "global") {
       saveAppearance(opts?.clearAllOverrides ? {} : stripColorOverrides(loadAppearance()));
@@ -224,9 +248,7 @@ export function AppearanceTab({
       });
     }
 
-    if (shouldTrial) startThemeTrial(snapshot);
-    else keepThemeTrial({ scope: effectiveScope, scopeId });
-
+    cancelThemeTrial({ scope: effectiveScope, scopeId });
     setLocalRev((n) => n + 1);
     setSettingsResetRev((n) => n + 1);
     reapplyAppearance();
@@ -235,11 +257,18 @@ export function AppearanceTab({
 
   const handleReset = () => {
     if (effectiveScope === "global") {
-      const base = theme.startsWith(CUSTOM_PREFIX) ? (resolution.active ?? DEFAULT_THEME_ID) : theme;
-      selectTheme(base, { clearAllOverrides: true });
+      cancelThemeTrial({ scope: "global" });
+      const committed = resolveTheme(info.themes, theme, activeWorld);
+      const base = theme.startsWith(CUSTOM_PREFIX) ? (committed.active ?? DEFAULT_THEME_ID) : theme;
+      saveAppearance({});
+      setTheme(base);
+      setLocalRev((n) => n + 1);
+      setSettingsResetRev((n) => n + 1);
+      reapplyAppearance();
+      onThemesChanged();
     } else if (scopeId) {
       saveScopedAppearance(effectiveScope, scopeId, undefined);
-      keepThemeTrial({ scope: effectiveScope, scopeId });
+      cancelThemeTrial({ scope: effectiveScope, scopeId });
       setLocalRev((n) => n + 1);
       setSettingsResetRev((n) => n + 1);
       reapplyAppearance();
@@ -335,7 +364,15 @@ export function AppearanceTab({
     });
     if (!ok) return;
     saveCustomThemes(loadCustomThemes().filter((entry) => entry.id !== item.id));
-    if (selectedThemeInScope === `${CUSTOM_PREFIX}${item.id}`) {
+    const customRef = `${CUSTOM_PREFIX}${item.id}`;
+    if (trialDraft?.theme === customRef) cancelThemeTrial();
+    const persistedSelected =
+      effectiveScope === "game"
+        ? (scopeData.gameScope?.theme ?? scopeData.worldScope?.theme ?? theme)
+        : effectiveScope === "world"
+          ? (scopeData.worldScope?.theme ?? theme)
+          : theme;
+    if (persistedSelected === customRef) {
       selectTheme(item.base || DEFAULT_THEME_ID);
     } else {
       setLocalRev((n) => n + 1);
@@ -425,6 +462,48 @@ export function AppearanceTab({
             );
           })}
         </div>
+
+        {scopeDualMode ? (
+          <SettingRow
+            label={scopeMode === "dark" ? t("dark_mode") : t("light_mode")}
+            className="pt-2"
+            control={
+              <div data-slot="appearance-mode">
+                <SegmentedControl
+                  size="sm"
+                  aria-label={scopeMode === "dark" ? t("dark_mode") : t("light_mode")}
+                  value={effectiveScope === "global" ? scopeMode : (ownScopedMode ?? "inherit")}
+                  options={
+                    effectiveScope === "global"
+                      ? [
+                          { value: "dark", label: t("dark_mode") },
+                          { value: "light", label: t("light_mode") },
+                        ]
+                      : [
+                          { value: "inherit", label: t("font_default") },
+                          { value: "dark", label: t("dark_mode") },
+                          { value: "light", label: t("light_mode") },
+                        ]
+                  }
+                  onValueChange={(next) => {
+                    if (effectiveScope === "global") {
+                      setMode(next as "dark" | "light");
+                    } else {
+                      writeScoped((cur) => {
+                        const rest = { ...cur };
+                        if (next === "inherit") delete rest.mode;
+                        else rest.mode = next as "dark" | "light";
+                        return rest;
+                      });
+                    }
+                    setLocalRev((n) => n + 1);
+                    reapplyAppearance();
+                  }}
+                />
+              </div>
+            }
+          />
+        ) : null}
       </PanelSection>
 
       {themeSchema ? (
