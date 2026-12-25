@@ -19,8 +19,8 @@ export function openWorldAuthor(
   const textArea = el("textarea", { rows: 4, required: mode !== "translate", placeholder: t(mode === "revise" ? "author_request" : "author_prompt") });
   const slugInput = el("input", { type: "text", placeholder: "my-world" });
   const packSelect = el("select", {}, ...state.info.gameplayPacks.map((p) => el("option", { value: p.id, textContent: p.title })));
-  const currentLang = state.language.split("-")[0]!.toLowerCase();
   const langs = [...new Set([...state.info.languages, "en", "zh", "ja"])];
+  const currentLang = langs.includes(state.language) ? state.language : state.language.split("-")[0]!.toLowerCase();
   const defaultTarget = langs.find((l) => l !== currentLang) ?? "zh";
   const langSelect = el("select", {}, ...langs.map((code) => el("option", { value: code, selected: code === (mode === "translate" ? defaultTarget : currentLang), textContent: `${langLabel(code)} (${code})` })));
   const status = el("p", { className: "problem", role: "alert" });

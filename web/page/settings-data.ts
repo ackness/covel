@@ -3,21 +3,23 @@ import {
   APPEARANCE_LIMITS, CUSTOM_PREFIX, validateCustomTheme, validateOverrides,
   type AppearanceOverrides, type CustomTheme,
 } from "./appearance.ts";
+import { parseVisibleMessages, type VisibleMessages } from "./reading.ts";
 
 export type StoreLike = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
 export type SettingsBundle = {
   language?: string; theme?: string; mode?: "dark" | "light"; readingWidth?: "narrow" | "normal" | "wide";
   appearance?: AppearanceOverrides; customThemes?: CustomTheme[]; pluginDefaults?: Record<string, Record<string, Json>>;
   soundEnabled?: boolean; soundVolume?: number; viewMode?: "read" | "stage"; panelClosed?: boolean; developerMode?: boolean;
+  streamText?: boolean; updatesOpen?: boolean; visibleMessages?: VisibleMessages;
 };
 export type SettingsBackup = { savedAt: string; settings: SettingsBundle };
 
 export const BACKUP_KEY = "settingsBackup";
 export const MAX_SETTINGS_CHARS = 65_536;
 const STR_KEYS = ["language", "theme", "mode", "readingWidth", "viewMode"] as const;
-const BOOL_KEYS = ["soundEnabled", "panelClosed", "developerMode"] as const;
+const BOOL_KEYS = ["soundEnabled", "panelClosed", "developerMode", "streamText", "updatesOpen"] as const;
 const JSON_KEYS = ["appearance", "customThemes", "pluginDefaults"] as const;
-const PREF_KEYS = [...STR_KEYS, ...BOOL_KEYS, ...JSON_KEYS, "soundVolume"] as const;
+const PREF_KEYS = [...STR_KEYS, ...BOOL_KEYS, ...JSON_KEYS, "soundVolume", "visibleMessages"] as const;
 
 const LANG_RE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i;
 const THEME_RE = /^(?:follow|(?:custom:)?[a-z0-9][a-z0-9-]{0,31})$/;
@@ -73,6 +75,11 @@ export function validateSettingsBundle(raw: unknown, strict = false): { ok: true
     if (typeof raw.soundVolume === "number" && Number.isFinite(raw.soundVolume) && raw.soundVolume >= 0 && raw.soundVolume <= 1) out.soundVolume = Math.round(raw.soundVolume * 100) / 100;
     else if (strict) return { ok: false, reason: "invalid_volume" };
   }
+  if (raw.visibleMessages !== undefined) {
+    const limit = raw.visibleMessages === "all" || typeof raw.visibleMessages === "number" ? parseVisibleMessages(raw.visibleMessages) : undefined;
+    if (limit !== undefined) out.visibleMessages = limit;
+    else if (strict) return { ok: false, reason: "invalid_visible_messages" };
+  }
   if (raw.appearance !== undefined) {
     if (strict && REMOTE_RE.test(JSON.stringify(raw.appearance))) return { ok: false, reason: "unsafe_appearance" };
     const checked = validateOverrides(raw.appearance, strict);
@@ -118,6 +125,8 @@ export function collectSettings(store: StoreLike | undefined = defStore()): Sett
   for (const k of JSON_KEYS) { const v = readJson(store, k); if (v !== undefined) raw[k] = v; }
   const vol = Number(store.getItem("soundVolume")?.trim() || NaN);
   if (Number.isFinite(vol)) raw.soundVolume = vol;
+  const vis = parseVisibleMessages(store.getItem("visibleMessages"));
+  if (vis !== undefined) raw.visibleMessages = vis;
   const checked = validateSettingsBundle(raw, false);
   return checked.ok ? checked.settings : {};
 }
@@ -139,6 +148,7 @@ export function applySettings(s: SettingsBundle, store: StoreLike | undefined = 
   for (const k of STR_KEYS) put(k, s[k]);
   for (const k of BOOL_KEYS) put(k, s[k] !== undefined ? (s[k] ? "1" : "0") : undefined);
   put("soundVolume", s.soundVolume !== undefined ? String(s.soundVolume) : undefined);
+  put("visibleMessages", s.visibleMessages !== undefined ? String(s.visibleMessages) : undefined);
   put("appearance", s.appearance && Object.keys(s.appearance).length ? JSON.stringify(s.appearance) : undefined);
   put("customThemes", s.customThemes?.length ? JSON.stringify(s.customThemes) : undefined);
   put("pluginDefaults", s.pluginDefaults && Object.keys(s.pluginDefaults).length ? JSON.stringify(s.pluginDefaults) : undefined);

@@ -206,3 +206,105 @@ test("phone width + zh-CN: localized schema plugin settings render cleanly witho
   await drawer.locator(".drawer-head button").click();
   assertNoErrors();
 });
+
+test("nullable booleans and first nested-object input persist cleanly across global defaults and per-game saves", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-a1-r1-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const packsDir = join(dir, "packs");
+  const packDir = join(packsDir, "nested-prefs");
+  await mkdir(join(packDir, "texts", "en"), { recursive: true });
+  await writeFile(
+    join(packDir, "plugin.json"),
+    JSON.stringify({ id: "ann.nested", title: { en: "Nested prefs" }, summary: { en: "Nested and nullable." }, uses: [] }),
+  );
+  await writeFile(
+    join(packDir, "texts", "en", "texts.json"),
+    JSON.stringify({
+      "settings.hints": "Nullable hints",
+      "settings.preferences": "Preferences",
+      "settings.preferences.volume": "Volume",
+      title: "Nested",
+      hints: "Hints",
+      volume: "Volume",
+    }),
+  );
+  await writeFile(
+    join(packDir, "index.ts"),
+    `import { z } from "zod";
+import { definePlugin, view } from "#kernel";
+
+export default definePlugin({
+  id: "ann.nested",
+  settings: z.object({
+    hints: z.boolean().nullable().default(null).meta({ player: true }),
+    preferences: z.object({ volume: z.number().int().min(0).max(10) }).optional().meta({ player: true }),
+  }),
+}).provide(view, {
+  async show(_, ctx) {
+    return [{
+      place: "panel",
+      block: {
+        type: "card",
+        title: { key: "title" },
+        rows: [
+          { name: { key: "hints" }, value: ctx.settings.hints === null ? "unset" : ctx.settings.hints ? "on" : "off" },
+          { name: { key: "volume" }, value: ctx.settings.preferences ? String(ctx.settings.preferences.volume) : "none" },
+        ],
+      },
+    }];
+  },
+});
+`,
+  );
+  await writeFile(
+    join(packDir, "world.json"),
+    JSON.stringify({
+      title: { en: "Nested Isle" },
+      summary: { en: "Tests nullable and optional nested settings." },
+      main: "official.narrator",
+      plugins: ["official.narrator", "ann.nested"],
+      settings: { "official.narrator": { world: "Quiet hills." } },
+    }),
+  );
+  const gamesDb = join(dir, "games.db");
+  const { digest } = snapshot(packDir);
+  await writeFile(join(dir, "trusted.json"), JSON.stringify({ "ann.nested": consent(digest, []) }));
+
+  const { page, assertNoErrors } = await openApp(t, {
+    browser,
+    viewport: VIEWPORTS.desktop,
+    serverOptions: { args: ["--games", gamesDb, "--packs", packsDir] },
+  });
+
+  // Global Settings: first single input into optional preferences.volume saves immediately via onChange.
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+  await settingsDialog.waitFor({ state: "visible" });
+  const card = settingsDialog.locator(".schema-card", { hasText: "Nested prefs" });
+  await card.getByRole("spinbutton", { name: "Volume" }).fill("3");
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}"));
+  assert.deepEqual(stored["ann.nested"], { preferences: { volume: 3 } });
+  await settingsDialog.getByRole("button", { name: "Close" }).click();
+
+  // Start game -> panel shows hints=unset (null preserved!) and volume=3 (inherited from global default!).
+  await startDemoGame(page, { world: "Nested Isle", intro: "Look around" });
+  const sideText = (await page.locator(".side-body").textContent()) ?? "";
+  assert.ok(sideText.includes("unset") && sideText.includes("3"), `unexpected panel: ${sideText}`);
+
+  // Per-game Save with no changes does NOT turn null hints into false (shows "No changes").
+  await page.getByRole("button", { name: "Adjust this game" }).click();
+  const drawer = page.getByRole("dialog", { name: "Adjust this game" });
+  await drawer.waitFor({ state: "visible" });
+  const section = drawer.locator(".drawer-section", { hasText: "Plugin settings" });
+  await section.getByRole("button", { name: "Save" }).click();
+  await section.locator(".models-status", { hasText: "No changes" }).waitFor({ state: "visible" });
+
+  // Changing only volume to 7 updates volume while still preserving hints = null ("unset").
+  await drawer.locator(".schema-card", { hasText: "Nested prefs" }).getByRole("spinbutton", { name: "Volume" }).fill("7");
+  await section.getByRole("button", { name: "Save" }).click();
+  await drawer.waitFor({ state: "hidden" });
+  await waitForState(page, "idle");
+  const sideText2 = (await page.locator(".side-body").textContent()) ?? "";
+  assert.ok(sideText2.includes("unset") && sideText2.includes("7"), `expected hints=unset and volume=7, got: ${sideText2}`);
+  assertNoErrors();
+});

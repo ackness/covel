@@ -44,9 +44,18 @@ test("schema-driven world editor checks valid/invalid edits, saves atomically, p
   await ed.locator('input[type="checkbox"][value="official.plot"]').check();
   const plotCard = ed.locator('details.getting-ready[data-plugin="official.plot"]');
   await plotCard.locator("> summary").click();
-  await plotCard.locator("fieldset.schema-group", { hasText: "points" }).getByRole("button", { name: "Add" }).first().click();
+  const pointsGroup = plotCard.locator("fieldset.schema-group", { hasText: "points" });
+  await pointsGroup.getByRole("button", { name: "Add" }).first().click();
   await plotCard.getByRole("textbox", { name: "id" }).fill("p1");
   await plotCard.getByRole("textbox", { name: "When" }).fill("The bell rings.");
+  // Regression #13: clearing required id temporarily and clicking Add must NOT discard edited When field!
+  await plotCard.getByRole("textbox", { name: "id" }).fill("");
+  await pointsGroup.getByRole("button", { name: "Add" }).last().click();
+  assert.equal(await plotCard.getByRole("textbox", { name: "When" }).first().inputValue(), "The bell rings.");
+  assert.equal(await plotCard.getByRole("textbox", { name: "id" }).first().inputValue(), "");
+  await pointsGroup.locator("> .schema-fields > .provider-row").last().getByRole("button", { name: "Delete" }).last().click();
+  assert.equal(await plotCard.getByRole("textbox", { name: "When" }).first().inputValue(), "The bell rings.");
+  await plotCard.getByRole("textbox", { name: "id" }).fill("p1");
   const requiresGroup = plotCard.getByRole("group", { name: "Requires", exact: true });
   await requiresGroup.getByRole("button", { name: "Add" }).click();
   await requiresGroup.locator('input[type="text"]').fill("missing-point");

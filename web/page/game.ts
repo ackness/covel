@@ -3,6 +3,7 @@ import type { ScreenEvent, ShownStep } from "../messages.ts";
 import { isLiveOnServer, persistLiveSave, restoreBrowserSave, saveIssueKey, subscribeBrowserSaves, type SaveIssue } from "./browser-saves.ts";
 import { castFromScene } from "./dialogue.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
+import { readReadingPrefs } from "./reading.ts";
 import { openGameSettings } from "./settings/game.ts";
 import { createSide } from "./side.ts";
 import { createSoundPlayer } from "./sound.ts";
@@ -378,7 +379,7 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
       case "preview":
         working = true;
         storyView.appendPreview(event.text);
-        stageView.setPreview(event.text);
+        if (readReadingPrefs().streamText) stageView.setPreview(event.text);
         break;
       case "failed":
         working = false;

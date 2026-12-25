@@ -5,7 +5,10 @@ import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { crc32 } from "node:zlib";
 import { MAX_IMPORT_BYTES, importSillyTavern } from "../cli/import-st.ts";
+import { findPacks } from "../cli/packs.ts";
+import { loadWorld } from "../cli/program.ts";
 import { extractPngCard } from "../cli/st-png.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -15,12 +18,14 @@ const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
   "base64",
 );
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function makeChunk(type: string, data: Buffer): Buffer {
   const header = Buffer.alloc(8);
   header.writeUInt32BE(data.length, 0);
   header.write(type, 4, 4, "ascii");
   const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([header.subarray(4, 8), data])), 0);
   return Buffer.concat([header, data, crc]);
 }
 
@@ -346,4 +351,118 @@ test("rejects malformed inputs, compressed-only PNGs, symlinks, path traversal, 
   const existing = join(root, "existing-pack");
   importSillyTavern({ input: validCard, out: existing });
   assert.throws(() => importSillyTavern({ input: validCard, out: existing }), /already contains world\.json/);
+});
+
+test("rejects corrupted PNG structure/CRC/base64 and invalid UTF-8 bytes", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-st-corrupt-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const validPayload = Buffer.from(JSON.stringify({ name: "Aria", description: "Scout." }), "utf8").toString("base64");
+  const validPng = pngWithChunks([textChunk("chara", validPayload)]);
+  assert.equal((extractPngCard(validPng).cardJson as { name: string }).name, "Aria");
+
+  // Empty IDAT before empty IHDR (corrupt chunk order and headers).
+  const badOrder = Buffer.concat([
+    PNG_SIG,
+    makeChunk("IDAT", Buffer.alloc(0)),
+    makeChunk("IHDR", Buffer.alloc(0)),
+    textChunk("chara", validPayload),
+    makeChunk("IEND", Buffer.alloc(0)),
+  ]);
+  assert.throws(() => extractPngCard(badOrder), /IHDR/);
+
+  // Bad CRC on tEXt chunk.
+  const badCrc = Buffer.from(validPng);
+  badCrc[badCrc.length - 13]! ^= 0xff;
+  assert.throws(() => extractPngCard(badCrc), /CRC/);
+
+  // Trailing bytes after IEND.
+  assert.throws(() => extractPngCard(Buffer.concat([validPng, Buffer.from([1, 2, 3])])), /Trailing bytes/);
+
+  // Invalid base64 characters in character chunk.
+  const badB64 = pngWithChunks([textChunk("chara", "not!valid@base64")]);
+  assert.throws(() => extractPngCard(badB64), /Invalid base64/);
+
+  // Invalid UTF-8 inside valid base64 in PNG chunk.
+  const badUtf8B64 = Buffer.concat([Buffer.from('{"name":"'), Buffer.from([0xff, 0xfe]), Buffer.from('","description":"x"}')]).toString("base64");
+  assert.throws(() => extractPngCard(pngWithChunks([textChunk("chara", badUtf8B64)])), /Invalid UTF-8/);
+
+  // Invalid UTF-8 bytes in JSON card and lorebook files.
+  const badCardPath = join(root, "bad-utf8.json");
+  await writeFile(badCardPath, Buffer.concat([Buffer.from('{"name":"'), Buffer.from([0xc3, 0x28]), Buffer.from('","description":"ok"}')]));
+  assert.throws(() => importSillyTavern({ input: badCardPath, out: join(root, "out-utf8") }), /Invalid UTF-8/);
+
+  const goodCard = join(root, "good.json");
+  await writeFile(goodCard, JSON.stringify({ name: "Nora", description: "Keeper." }));
+  const badLorePath = join(root, "bad-lore.json");
+  await writeFile(badLorePath, Buffer.concat([Buffer.from('{"entries":[{"key":["a"],"content":"'), Buffer.from([0xff]), Buffer.from('"}]}')]));
+  assert.throws(() => importSillyTavern({ input: goodCard, lorebook: badLorePath, out: join(root, "out-utf8-lore") }), /Invalid UTF-8/);
+});
+
+test("refuses non-empty targets without partial writes, resolves built-in collisions, isolates non-English files, and reports use_regex/priority", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-st-safe-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const cardPath = join(root, "card.json");
+  await writeFile(cardPath, JSON.stringify({
+    name: "Last Train",
+    description: "A midnight locomotive across salt flats.",
+    character_book: {
+      entries: [
+        { keys: ["ticket"], content: "Stamped in brass.", enabled: true, use_regex: true, priority: 40 },
+      ],
+    },
+  }));
+
+  // Non-empty directory with existing world.md and a lore.json directory stays completely untouched.
+  const dirtyDir = join(root, "dirty-target");
+  await mkdir(join(dirtyDir, "lore.json"), { recursive: true });
+  await writeFile(join(dirtyDir, "world.md"), "KEEP_EXISTING_WORLD\n");
+  assert.throws(() => importSillyTavern({ input: cardPath, out: dirtyDir }), /not empty/);
+  assert.equal(readFileSync(join(dirtyDir, "world.md"), "utf8"), "KEEP_EXISTING_WORLD\n");
+  assert.equal(existsSync(join(dirtyDir, "world.json")), false);
+  assert.equal(readdirSync(root).some((f) => f.startsWith(".covel-import-")), false);
+
+  // Existing plugin directory is refused.
+  const pluginDir = join(root, "plugin-target");
+  await mkdir(pluginDir, { recursive: true });
+  await writeFile(join(pluginDir, "plugin.json"), "{}");
+  assert.throws(() => importSillyTavern({ input: cardPath, out: pluginDir }), /not empty/);
+
+  // Explicit built-in world id collision is refused.
+  assert.throws(() => importSillyTavern({ input: cardPath, packsDir: join(root, "packs"), id: "last-train" }), /built-in world/);
+  assert.throws(() => importSillyTavern({ input: cardPath, out: join(root, "packs", "last-train") }), /built-in world/);
+
+  // Auto-generated id into --packs suffixes past built-in "last-train" and discovers cleanly, and reports use_regex + priority.
+  const packsDir = join(root, "packs");
+  const auto = importSillyTavern({ input: cardPath, packsDir });
+  assert.equal(auto.id, "last-train-2");
+  assert.ok(auto.unsupported.includes("lorebook use_regex"), `missing use_regex in ${auto.unsupported}`);
+  assert.ok(auto.unsupported.includes("lorebook priority"), `missing priority in ${auto.unsupported}`);
+  const discovered = findPacks({ packs: packsDir });
+  assert.equal(discovered.errors.size, 0, JSON.stringify([...discovered.errors]));
+  assert.ok(discovered.worlds.has("last-train-2"));
+
+  // Non-English import writes dedicated language files (no shared en mapping) and still loads under en UI language.
+  const zhCard = join(root, "zh.json");
+  await writeFile(zhCard, JSON.stringify({ name: "\u96fe\u57ce\u4f7f\u8005", description: "\u63d0\u706f\u7a7f\u884c\u3002" }));
+  const zhDir = join(root, "packs-zh", "mist-zh");
+  const zhRes = importSillyTavern({ input: zhCard, out: zhDir, language: "zh-CN" });
+  const manifest = JSON.parse(readFileSync(join(zhDir, "world.json"), "utf8")) as {
+    title: Record<string, string>;
+    settings: { "official.narrator": { world: { file: Record<string, string> } }; "official.lore": { entries: { file: Record<string, string> } } };
+  };
+  assert.deepEqual(Object.keys(manifest.title), ["zh-CN"]);
+  assert.deepEqual(manifest.settings["official.narrator"].world.file, { "zh-CN": "world.zh-CN.md" });
+  assert.deepEqual(manifest.settings["official.lore"].entries.file, { "zh-CN": "lore.zh-CN.json" });
+  assert.ok(zhRes.files.includes("world.zh-CN.md"));
+  const loadedInEn = await loadWorld(zhDir, "en");
+  assert.ok(String(loadedInEn.start.settings?.["official.narrator"]?.world ?? "").includes("\u63d0\u706f\u7a7f\u884c"));
+
+  // Empty pre-existing directory can be published atomically.
+  const emptyDir = join(root, "empty-target");
+  await mkdir(emptyDir, { recursive: true });
+  const emptyRes = importSillyTavern({ input: zhCard, out: emptyDir, language: "en" });
+  assert.equal(emptyRes.id, "empty-target");
+  assert.ok(existsSync(join(emptyDir, "world.json")));
 });

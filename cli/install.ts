@@ -113,11 +113,21 @@ function canonicalPath(target: string): string {
   return parent === abs ? abs : join(canonicalPath(parent), basename(abs));
 }
 
-function dirIdentity(target: string): string | undefined {
+export function dirIdentity(target: string): string | undefined {
   try {
     const st = lstatSync(target, { bigint: true });
     return st.isDirectory() ? `${st.dev}:${st.ino}` : undefined;
   } catch { return undefined; }
+}
+
+export function withPackLock<T>(packsDir: string, gamesPath: string | undefined, fn: () => T): T {
+  const hasCfg = Boolean(gamesPath && gamesPath !== ":memory:" && !isPostgresUrl(gamesPath));
+  const lockDir = hasCfg ? assertConfigDir(gamesPath!) : dirname(resolve(packsDir));
+  if (!hasCfg) {
+    wrapFs(() => mkdirSync(lockDir, { recursive: true }), "packs parent folder");
+    statKind(lockDir, "dir", "Packs parent folder");
+  }
+  return withInstallLock(lockDir, fn);
 }
 
 function withInstallLock<T>(dir: string, fn: () => T): T {
@@ -465,6 +475,36 @@ export const listInstalledPacks = (packsDir?: string, gamesPath?: string, strict
     .filter(([k, r]) => r.slug === k && (!packsDir || matchesPacksDir(r, packsDir, join(resolve(packsDir), r.slug), true)))
     .map(([, r]) => r)
     .sort((a, b) => a.slug.localeCompare(b.slug));
+
+/** Updates a managed pack's dirId (and optional title) inside installed.json. Caller must hold withPackLock. */
+export function updateManagedPackDirId(opts: {
+  packsDir: string;
+  slug: string;
+  gamesPath?: string;
+  prevDirId?: string;
+  nextDirId: string;
+  title?: string;
+  hooks?: CommitHooks;
+}): void {
+  if (!opts.gamesPath || opts.gamesPath === ":memory:" || isPostgresUrl(opts.gamesPath)) return;
+  const cfgDir = assertConfigDir(opts.gamesPath);
+  const storePath = join(cfgDir, "installed.json");
+  if (!statKind(storePath, "file", "installed.json")) return;
+  const store = readInstalledStore(opts.gamesPath);
+  const rawRec = Object.hasOwn(store, opts.slug) && store[opts.slug]!.slug === opts.slug ? store[opts.slug]! : undefined;
+  if (!rawRec || !rawRec.packsDir || canonicalPath(rawRec.packsDir) !== canonicalPath(opts.packsDir)) return;
+  if (rawRec.dirId && opts.prevDirId && rawRec.dirId !== opts.prevDirId) return;
+  const nextRec: InstalledPackRecord = {
+    ...rawRec,
+    ...(opts.title ? { title: opts.title } : {}),
+    dirId: opts.nextDirId,
+    updatedAt: new Date().toISOString(),
+  };
+  commitJsonFiles(
+    [{ path: storePath, content: JSON.stringify({ ...store, [opts.slug]: nextRec }, null, 2) + "\n", label: "installed.json" }],
+    opts.hooks,
+  );
+}
 
 function linkedPlugins(packsDir: string, slug: string, store: Record<string, InstalledPackRecord>): string[] {
   const ids = new Set<string>();

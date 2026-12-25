@@ -277,6 +277,10 @@
   "listen_loading": "生成语音中…",
   "listen_stop": "停止朗读",
   "speech_failed": "无法播放语音",
+  "role_image": "插图生成（image）",
+  "role_image_optional": "可选 · 留空关闭插图",
+  "illustrate": "生成插图",
+  "illustrate_loading": "生成插图中…",
   "version_label": "版本 {count}",
   "version_prev": "上一版本",
   "version_next": "下一版本",
@@ -324,5 +328,11 @@
   "editor_checking": "校验中……",
   "editor_ok": "校验通过，没有发现问题。",
   "editor_saving": "保存中……",
-  "v1_save": "这是 Covel V1 的存档，无法自动转换。请在 Covel V1 中继续游玩，或在 V3 中开始新局。"
+  "v1_save": "这是 Covel V1 的存档，无法自动转换。请在 Covel V1 中继续游玩，或在 V3 中开始新局。",
+  "reading_settings": "阅读",
+  "reading_stream": "边写边显示正文",
+  "reading_updates_open": "保持所有回合更新展开",
+  "reading_visible": "显示消息数量",
+  "reading_visible_all": "全部",
+  "show_earlier": "显示更早的消息（{count}）"
 }
