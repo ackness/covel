@@ -1,0 +1,191 @@
+[
+  {
+    "id": "kamishiro-mio",
+    "name": "神代澪",
+    "keys": ["澪", "神代", "文学部部长"],
+    "category": "person",
+    "person": true,
+    "always": true,
+    "image": "haruka-academy/kamishiro-mio.webp",
+    "about": "二年 B 组，文学部部长，手工校刊《春风薄荷》的主编。",
+    "text": "神代澪心思细腻、说话轻柔，格外珍视能望见海面的文学部旧部室，正独自顶着并部审查压力赶制文化祭特刊《春风薄荷》。"
+  },
+  {
+    "id": "asakura-rin",
+    "name": "朝仓凛",
+    "keys": ["凛", "朝仓", "新闻部"],
+    "category": "person",
+    "person": true,
+    "always": true,
+    "image": "haruka-academy/asakura-rin.webp",
+    "about": "二年 B 组，干练的新闻部记者，专攻校园流言核查。",
+    "text": "朝仓凛的活页采访本里记满日期、原话与线索。她最反感道听途说，最欣赏愿意一起当面查证的搭档。"
+  },
+  {
+    "id": "shiina-kaho",
+    "name": "椎名果穗",
+    "keys": ["果穗", "椎名", "轻音部"],
+    "category": "person",
+    "person": true,
+    "image": "haruka-academy/shiina-kaho.webp",
+    "about": "二年 A 组，轻音部主唱兼吉他手，正赶写文化祭压轴曲。",
+    "text": "椎名果穗擅长明快清亮的海滨摇滚。排练时她总爱笑，却悄悄为压轴新歌卡住的桥段感到焦灼。"
+  },
+  {
+    "id": "shiraishi-yuma",
+    "name": "白石悠真",
+    "keys": ["悠真", "白石", "海风来信"],
+    "category": "person",
+    "person": true,
+    "image": "haruka-academy/shiraishi-yuma.webp",
+    "about": "二年 C 组，广播委员，负责黄昏点播栏目并收集海风录音。",
+    "text": "白石悠真语速不疾不徐，敏锐地察觉着校园里细微的情绪波动。放学后他主持“海风来信”，常带着便携录音机去樱坂海堤。"
+  },
+  {
+    "id": "toujou-akane",
+    "name": "东条茜",
+    "keys": ["茜", "东条", "图书委员会"],
+    "category": "person",
+    "person": true,
+    "image": "haruka-academy/toujou-akane.webp",
+    "about": "三年 A 组，沉静的图书委员前辈，掌管闭架档案柜钥匙。",
+    "text": "东条茜带着冷幽默与工整的索引卡片守着闭架校刊柜。在真正信任对方之前，她不会主动提起自己与《春风薄荷》创刊号的渊源。"
+  },
+  {
+    "id": "mikoeda-haruka",
+    "name": "神子枝遥",
+    "keys": ["遥", "神子枝", "学生会长"],
+    "category": "person",
+    "person": true,
+    "image": "haruka-academy/mikoeda-haruka.webp",
+    "about": "三年 B 组，学生会长，统筹文化祭预算与社团部室审查。",
+    "text": "神子枝遥在预算文件夹后显得一丝不苟，其实正费尽心思把有限的旧楼维修经费分摊到位，并不愿轻易关掉真正有活力的社团。"
+  },
+  {
+    "id": "onodera-chihiro",
+    "name": "小野寺千寻",
+    "keys": ["千寻", "小野寺", "小野寺老师"],
+    "category": "person",
+    "person": true,
+    "image": "haruka-academy/onodera-chihiro.webp",
+    "about": "二年 B 组班主任兼文学部顾问，温和随性的指导老师。",
+    "text": "小野寺千寻很少长篇说教，更习惯用务实建议替学生化解僵局，并在教职员冰箱里常备咖啡牛奶留给晚归校稿的部员。"
+  },
+  {
+    "id": "morikawa-souta",
+    "name": "森川奏太",
+    "keys": ["奏太", "森川", "贝斯手"],
+    "category": "person",
+    "person": true,
+    "image": "haruka-academy/morikawa-souta.webp",
+    "about": "二年 A 组，沉稳的轻音部贝斯手，稳住排练节拍的支柱。",
+    "text": "森川奏太包揽了接线、调拍与恰到好处的吐槽，好让果穗在体育馆试演前不至于把自己逼到极限。"
+  },
+  {
+    "id": "place-classroom-2b",
+    "name": "二年 B 组",
+    "keys": ["2-B", "教室"],
+    "category": "place",
+    "about": "面向青砾湾的二楼教室，清晨海风总把窗帘吹得微微鼓起。",
+    "text": "二年 B 组位于主教学楼靠海一侧；神代澪坐在窗边，朝仓凛在过道旁，每天的晨会通知为校园日常定下节奏。"
+  },
+  {
+    "id": "place-literature-clubroom",
+    "name": "文学部部室",
+    "keys": ["部室", "文学部旧部室"],
+    "category": "place",
+    "about": "能望见樱花坡与青砾湾的明亮木屋，眼下面临学生会并部审查。",
+    "text": "一张斑驳长木桌占了房间中央，上面叠着原稿纸、油印墨与七年来的《春风薄荷》合订本。"
+  },
+  {
+    "id": "place-club-building",
+    "name": "旧社团楼",
+    "keys": ["社团楼", "排练室"],
+    "category": "place",
+    "about": "回荡着吉他试音、鼓点与文化祭布景涂装味的两层附楼。",
+    "text": "旧社团楼里挤着轻音部排练室、新闻部排版桌与贴满通知的走廊公告栏。"
+  },
+  {
+    "id": "place-library",
+    "name": "校图书馆",
+    "keys": ["图书馆", "闭架档案柜"],
+    "category": "place",
+    "about": "高大杉木书架间的静谧空间，南窗旁锁着存放旧刊的玻璃柜。",
+    "text": "东条茜细心维护着闭架学生刊物柜，里面按年份归档了历届《春风薄荷》与学生会会议录。"
+  },
+  {
+    "id": "place-seawall",
+    "name": "樱坂海堤",
+    "keys": ["海堤", "樱坂", "防波堤"],
+    "category": "place",
+    "about": "樱花坡下的港湾防波堤，放学后学生常来此看黄昏渡轮。",
+    "text": "社团活动结束后，海堤被落日染成暖橘色；渡轮驶过灯塔时，白石悠真会在这里录下傍晚海风。"
+  },
+  {
+    "id": "place-shopping-street",
+    "name": "青砾町商店街",
+    "keys": ["商店街", "印刷店", "青砾町"],
+    "category": "place",
+    "about": "海滨拱廊老街，汇集了家庭印刷店、文具铺与可乐饼小摊。",
+    "text": "各社团常来采购海报纸、琴弦与批量印制校刊；老印刷店老板至今还记得七年前印制《春风薄荷》创刊号的日子。"
+  },
+  {
+    "id": "item-spring-mint",
+    "name": "《春风薄荷》（校刊）",
+    "keys": ["春风薄荷", "手稿", "特刊"],
+    "category": "item",
+    "about": "文学部手工编校的季节刊，收录短篇小说、港湾随笔与边注。",
+    "text": "米白内页配淡薄荷绿封面，《春风薄荷》已延续七年。完成本届文化祭特刊既是神代澪的心愿，也是保住部室的关键。"
+  },
+  {
+    "id": "item-rumor-wall",
+    "name": "流言与真相板",
+    "keys": ["流言墙", "公告板", "并部通知"],
+    "category": "item",
+    "about": "贴满匿名小纸条与核查回应的走廊公告板，风向起伏极快。",
+    "text": "学生们把卡片分贴在“听说”与“已核实”两栏。眼下三条互相冲突的纸条都在传学生会已内定收回文学部部室。"
+  },
+  {
+    "id": "item-sea-breeze-post",
+    "name": "海风来信投递箱",
+    "keys": ["海风来信", "广播", "匿名信"],
+    "category": "item",
+    "about": "广播室外的木质信箱，收集黄昏点歌与不便当面说出的心声。",
+    "text": "白石悠真会在黄昏校内广播选读来信。最近一封无署名投递引用了只有七年前《春风薄荷》创刊号才印过的开篇句。"
+  },
+  {
+    "id": "item-closing-score",
+    "name": "未完成的压轴曲总谱",
+    "keys": ["压轴新歌", "桥段歌词", "曲谱"],
+    "category": "item",
+    "about": "果穗用铅笔反复涂改的文化祭闭幕曲词谱，第 42 小节桥段仍留着空白。",
+    "text": "乐谱空白处写满划掉的词句；果穗想写一段像并肩离开海堤一样明亮的桥段，而不是重复去年的副歌。"
+  },
+  {
+    "id": "legend-festival",
+    "name": "海风文化祭",
+    "keys": ["文化祭", "四月二十八日", "开祭"],
+    "category": "legend",
+    "always": true,
+    "about": "遥风学园每年四月末面向小镇开放的海滨文化祭，汇聚社团展位与体育馆压轴演出。",
+    "text": "每逢四月最后一个周日、樱瓣吹向青砾湾之际举办，也是每个小社团向全校留下印记的舞台。"
+  },
+  {
+    "id": "legend-founding-issue",
+    "name": "七年前的创刊号",
+    "keys": ["创刊号", "七年前", "扉页"],
+    "category": "legend",
+    "hidden": true,
+    "about": "由东条茜的姐姐于七年前参与创办，封底附带的备案单据可证明文学部部室沿革。",
+    "text": "锁在图书馆闭架玻璃柜中的《春风薄荷》创刊号扉页留有东条茜姐姐的署名，并夹着盖有校方备案印章的旧印刷收据。"
+  },
+  {
+    "id": "legend-wing-budget",
+    "name": "旧社团楼整修台账",
+    "keys": ["整修", "维修预算", "台账"],
+    "category": "legend",
+    "hidden": true,
+    "about": "神子枝遥发起部室审查是因海风盐蚀导致屋顶维修预算紧张，并非刻意针对小社团。",
+    "text": "海风盐雾腐蚀了旧社团楼东侧楼梯间屋顶。神子枝遥要求核验各室使用实绩，是为了向校方争取整栋附楼的保留与维修拨款。"
+  }
+]

@@ -3,8 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createKernel, definePlugin, type Json } from "#kernel";
+import { createKernel, definePlugin, fail, type Json } from "#kernel";
+import { items } from "#contracts/items";
 import { model } from "#contracts/model";
+import { time } from "#contracts/time";
 import { checkPack } from "../cli/check.ts";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
@@ -437,4 +439,83 @@ test("combat-dnd survives undo, second route, restart, download/restore, localiz
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("combat-dnd handles 0-HP downed before acting, preserves consecutive stuns from slower foes, and propagates provider failures atomically", async () => {
+  // 1. 0 HP with higher initiative against a 1-HP foe hands off "downed" (never "won" with 0 HP).
+  const zeroHp = await setup({
+    "official.sheet": { values: [{ id: "hp", name: "HP", start: 0, min: 0, max: 20, health: true, rule: "HP." }] },
+    "official.combat-dnd": { foes: [{ id: "rat", name: "Rat", hp: 1, ac: 5, attack: 1, damage: "1d4", initiative: -5 }] },
+  });
+  await zeroHp.startFight({ enemy: "rat", hp: 1, attack: 1 }, face(20, 19), face(20, 1));
+  assert.ok((await zeroHp.game.call("combat@1/attack", null)).ok);
+  const handoff = zeroHp.asked.findLast((r) => r.purpose === "narrate")!.last;
+  assert.match(handoff, /"outcome":"downed"/);
+  assert.doesNotMatch(handoff, /"outcome":"won"/);
+
+  // 2. Slower foe inflicts stunned in Round 1 AND again in Round 2 -> fresh Round 2 stun is preserved for Round 3!
+  const stunGame = await setup({
+    "official.sheet": { values: [{ id: "hp", name: "HP", start: 40, min: 0, max: 40, health: true, rule: "HP." }] },
+    "official.combat-dnd": {
+      foes: [{ id: "golem", name: "Golem", hp: 40, ac: 10, attack: 10, damage: "1d4", initiative: -5, onHit: { condition: "stunned", save: "endurance", dc: 15 } }],
+    },
+  });
+  await stunGame.startFight({ enemy: "golem", hp: 40, attack: 10 }, face(20, 18), face(20, 2));
+  // Round 1: player attacks (misses with 2), slower golem hits (15, dmg 1) and stuns (save 3 < 15).
+  stunGame.queue.push(face(20, 2), face(20, 15), face(4, 1), face(20, 3));
+  assert.ok((await stunGame.game.call("combat@1/attack", null)).ok);
+  // Round 2: player turn skipped (consumes Round 1 stun), slower golem strikes with advantage (14, 16 -> 16, dmg 1) and stuns AGAIN (save 4 < 15)!
+  stunGame.queue.push(face(20, 14), face(20, 16), face(4, 1), face(20, 4));
+  assert.ok((await stunGame.game.call("combat@1/attack", null)).ok);
+  assert.ok(stunGame.lastLines().some((l) => l.includes("stunned")));
+  const focusAfterR2 = stunGame.game.render((await stunGame.game.views()).find((v) => v.place === "focus" && v.block.type === "card")!);
+  assert.ok(focusAfterR2.type === "card");
+  assert.ok(focusAfterR2.rows.some((r) => r.value === "stunned"), "fresh stunned from slower foe must survive into Round 3");
+  // Round 3: player turn skipped again; golem strikes (14, 15, dmg 1) and player PASSES save (18 >= 15) -> stun cleared!
+  stunGame.queue.push(face(20, 14), face(20, 15), face(4, 1), face(20, 18));
+  assert.ok((await stunGame.game.call("combat@1/attack", null)).ok);
+  const focusAfterR3 = stunGame.game.render((await stunGame.game.views()).find((v) => v.place === "focus" && v.block.type === "card")!);
+  assert.ok(focusAfterR3.type === "card");
+  assert.equal(focusAfterR3.rows.some((r) => r.value === "stunned"), false);
+
+  // 3. Present items@1/list failure propagates instead of silently falling back to unarmed.
+  const brokenItems = definePlugin({ id: "test.broken-items" }).provide(items, {
+    list: async () => { throw fail("unavailable", "bag jammed"); },
+    gain: async () => null, lose: async () => null, equip: async () => null, unequip: async () => null,
+    use: async () => ({ name: "" }), drop: async () => null, buy: async () => null, sell: async () => null,
+  });
+  let nextCalls: { name: string; input: Json }[] = [];
+  const scripted = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
+    async text({ purpose }) { return { model: "test", text: purpose === "judge" ? "none" : "Clash.", toolCalls: purpose === "judge" ? nextCalls.splice(0) : [], usage: { input: 0, cached: 0, output: 0 } }; },
+  });
+  const kItems = createKernel({ plugins: [storageSqlite(":memory:"), scripted, brokenItems, ...gamePlugins], texts: officialTexts, random: () => 0.5 });
+  const gItems = await kItems.create({
+    id: "g-items", main: "official.narrator",
+    plugins: ["official.narrator", "official.bookkeeper", "test.broken-items", "official.combat-dnd"],
+  });
+  await gItems.resume();
+  nextCalls = [{ name: "combat@1/start", input: { enemy: "Wolf", hp: 5, attack: 2 } }];
+  assert.ok((await gItems.call("main@1/respond", { text: "Fight" })).ok);
+  const attackErr = await gItems.call("combat@1/attack", null);
+  assert.ok(!attackErr.ok && attackErr.error.code === "unavailable");
+
+  // 4. Present time@1/skip failure during long rest rolls back HP, hit dice, and conditions atomically!
+  const brokenTime = definePlugin({ id: "test.broken-time" }).provide(time, {
+    skip: async () => { throw fail("unavailable", "clock frozen"); },
+  });
+  const kTime = createKernel({ plugins: [storageSqlite(":memory:"), scripted, brokenTime, ...gamePlugins], texts: officialTexts, random: () => 0.5 });
+  const gTime = await kTime.create({
+    id: "g-time", main: "official.narrator",
+    plugins: ["official.narrator", "official.sheet", "test.broken-time", "official.combat-dnd"],
+    settings: {
+      "official.sheet": { values: [{ id: "hp", name: "HP", start: 10, min: 0, max: 20, health: true, rule: "HP." }] },
+      "official.combat-dnd": { hitDice: 2 },
+    },
+  });
+  await gTime.resume();
+  const restErr = await gTime.call("encounter@1/rest", { kind: "long" });
+  assert.ok(!restErr.ok && restErr.error.code === "unavailable");
+  // HP stays 10/20 (rolled back atomically!)
+  const statusCard = (await gTime.views()).map((v) => gTime.render(v)).find((b) => b.type === "card" && b.title === "State");
+  assert.ok(statusCard?.type === "card" && statusCard.rows[0]?.value === "10/20");
 });

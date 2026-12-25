@@ -1,0 +1,43 @@
+/* Last Train Under Calder over Stage: tunnel iron dark, emergency-lamp yellow, wet river steel. */
+:root {
+  --ground: #080a0c;
+  --surface: rgb(14 17 21 / 0.86);
+  --raised: rgb(22 27 33 / 0.88);
+  --header-bg: rgb(10 13 17 / 0.9);
+  --accent: #e5c454;
+  --accent-2: #76a6b8;
+  --line: rgb(229 196 84 / 0.2);
+  --line-strong: rgb(229 196 84 / 0.48);
+  --fill: linear-gradient(90deg, #b89432, #e5c454 70%, #f2de8a);
+}
+
+.home {
+  background:
+    radial-gradient(ellipse 62% 40% at 24% 12%, rgb(229 196 84 / 0.14), transparent 64%),
+    linear-gradient(180deg, rgb(8 10 12 / 0.15), rgb(8 10 12 / 0.48) 48%, rgb(8 10 12 / 0.96));
+}
+.hero h1 {
+  text-shadow: 0 2px 28px rgb(8 10 12 / 0.92), 0 0 22px rgb(229 196 84 / 0.2);
+}
+
+.game {
+  background:
+    radial-gradient(ellipse 50% 36% at 20% 10%, rgb(229 196 84 / 0.1), transparent 64%),
+    radial-gradient(ellipse 38% 32% at 8% 88%, rgb(118 166 184 / 0.1), transparent 60%),
+    linear-gradient(90deg, rgb(8 10 12 / 0.38), transparent 36%, transparent 56%, rgb(8 10 12 / 0.74));
+}
+.reading {
+  border-color: rgb(229 196 84 / 0.24);
+}
+.message {
+  border-inline-start-color: var(--accent);
+}
+[data-plugin="official.lore"] img {
+  border-color: rgb(229 196 84 / 0.32);
+}
+
+@media (max-width: 64rem) {
+  .home {
+    background: linear-gradient(180deg, rgb(8 10 12 / 0.62), rgb(8 10 12 / 0.78) 55%, rgb(8 10 12 / 0.96));
+  }
+}

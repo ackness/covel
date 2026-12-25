@@ -1,0 +1,70 @@
+[
+  {
+    "id": "classroom-2b",
+    "name": "Class 2-B",
+    "aliases": ["2-B", "Homeroom", "Classroom"],
+    "about": "Second-floor homeroom facing the harbor; chalk dust floats across the window desks in the morning sea breeze.",
+    "image": "haruka-academy/classroom-2b-day.webp",
+    "images": [
+      { "id": "day", "image": "haruka-academy/classroom-2b-day.webp" },
+      { "id": "night", "image": "haruka-academy/classroom-2b-night.webp" }
+    ],
+    "mood": "Sea-breeze morning"
+  },
+  {
+    "id": "literature-clubroom",
+    "name": "Literature Clubroom",
+    "aliases": ["Clubroom", "Lit Club"],
+    "about": "A sunlit corner room with worn wooden desks, stacks of Spring Mint back issues, and open windows over the sakura slope and harbor.",
+    "image": "haruka-academy/literature-clubroom.webp",
+    "mood": "Quiet and sunlit"
+  },
+  {
+    "id": "club-building",
+    "name": "Club Building",
+    "aliases": ["Old Club Wing", "Music Room"],
+    "about": "The weathered two-story annex where guitar amps, rehearsal snare drums, and festival posters spill into the hall.",
+    "image": "haruka-academy/club-building-day.webp",
+    "images": [
+      { "id": "day", "image": "haruka-academy/club-building-day.webp" },
+      { "id": "night", "image": "haruka-academy/club-building-night.webp" }
+    ],
+    "mood": "Lively after-school hum"
+  },
+  {
+    "id": "library",
+    "name": "School Library",
+    "aliases": ["Library", "Archive"],
+    "about": "Tall cedar shelves and calm reading tables, with a locked glass cabinet holding decades of student zines and festival logs.",
+    "image": "haruka-academy/library-day.webp",
+    "images": [
+      { "id": "day", "image": "haruka-academy/library-day.webp" },
+      { "id": "night", "image": "haruka-academy/library-night.webp" }
+    ],
+    "mood": "Hushed paper and cedar"
+  },
+  {
+    "id": "sakurazaka-seawall",
+    "name": "Sakurazaka Seawall",
+    "aliases": ["Seawall", "Sakurazaka", "Harbor Wall"],
+    "about": "The concrete breakwater below the cherry-lined slope where students sit after club hours to watch ferries cross Seireki Bay.",
+    "image": "haruka-academy/sakurazaka-seawall-day.webp",
+    "images": [
+      { "id": "day", "image": "haruka-academy/sakurazaka-seawall-day.webp" },
+      { "id": "night", "image": "haruka-academy/sakurazaka-seawall-night.webp" }
+    ],
+    "mood": "Salt wind and waves"
+  },
+  {
+    "id": "shopping-street",
+    "name": "Seireki Shopping Street",
+    "aliases": ["Shopping Street", "Seireki Town", "Town"],
+    "about": "Covered coastal arcade of print shops, stationery counters, and croquette stalls supplying every club's festival run.",
+    "image": "haruka-academy/shopping-street-day.webp",
+    "images": [
+      { "id": "day", "image": "haruka-academy/shopping-street-day.webp" },
+      { "id": "night", "image": "haruka-academy/shopping-street-night.webp" }
+    ],
+    "mood": "Warm neighborhood bustle"
+  }
+]

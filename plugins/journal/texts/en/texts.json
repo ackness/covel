@@ -1,5 +1,11 @@
 {
   "title": "Notes",
+  "topic_plot": "Plot so far",
+  "topic_people": "People & ties",
+  "topic_world": "World & clues",
+  "topic_promise": "Promises",
+  "fact": "Core memory: {text}",
+  "fact_topic": "Core memory ({topic}): {text}",
   "full": "The notes are full. Something new only fits by giving the id of the note that matters least, which it then replaces.",
   "list": "Already in the notes:"
 }

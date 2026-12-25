@@ -1,0 +1,8 @@
+[
+  { "id": "staff-jacket", "name": "员工外套", "about": "考尔德交通反光外套，穿着它时半车人都会看你的动静", "count": 1, "slot": "外套", "equipped": true, "effects": { "check": { "attribute": "rapport", "modifier": 1 } } },
+  { "id": "staff-key", "name": "员工钥匙", "about": "挂绳三角车厢钥匙，可开车厢端门、紧急舱口与座位下配电板", "count": 1, "equippable": true, "equipped": true, "effects": { "check": { "attribute": "mechanics", "modifier": 2 } } },
+  { "id": "pocket-torch", "name": "袖珍手电", "about": "剩半格电的小 LED 手电，隧道里辨认标记全靠它", "count": 1, "slot": "照明", "equipped": true, "effects": { "check": { "attribute": "wayfinding", "modifier": 2 } } },
+  { "id": "phone", "name": "手机", "about": "仅剩 12% 电量，举到车门边能蹭到一格信号，群聊不断震动", "count": 1 },
+  { "id": "water-bottle", "name": "半瓶水", "about": "干净的纯净水，不多却管用", "count": 1, "usable": true },
+  { "id": "track-chalk", "name": "轨道标记笔", "about": "两根黄色工务标记蜡笔，用来在隧道壁标明走过的岔口", "count": 2, "equippable": true, "effects": { "check": { "attribute": "wayfinding", "modifier": 1 } } }
+]

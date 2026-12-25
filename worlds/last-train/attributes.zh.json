@@ -1,0 +1,7 @@
+[
+  { "id": "stamina", "name": "体力", "about": "凌晨两点在湿冷黑暗里蹚水、攀爬与搀扶他人", "base": 1, "min": 0, "max": 5, "formula": "value", "kinds": ["stamina"] },
+  { "id": "mechanics", "name": "动手", "about": "车门、断路器、电台与手摇水泵等机件操作", "base": 1, "min": 0, "max": 5, "formula": "value", "kinds": ["mechanics"] },
+  { "id": "wayfinding", "name": "认路", "about": "辨认隧道标记、数准联络通道门，摸黑不转向", "base": 1, "min": 0, "max": 5, "formula": "value", "kinds": ["wayfinding"] },
+  { "id": "insight", "name": "洞察", "about": "辨别实情与传言，听出旁人话里没说出口的那一半", "base": 1, "min": 0, "max": 5, "formula": "value", "kinds": ["insight"] },
+  { "id": "rapport", "name": "人缘", "about": "稳住受惊车厢，让素昧平生的乘客齐心搭把手", "base": 1, "min": 0, "max": 5, "formula": "value", "kinds": ["rapport"] }
+]
