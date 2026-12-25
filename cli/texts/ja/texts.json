@@ -60,6 +60,7 @@
   "settings": "設定",
   "more": "その他",
   "toggle_panel": "サイドパネルを切り替え",
+  "appearance": "外観",
   "light_mode": "ライトモード",
   "dark_mode": "ダークモード",
   "turn": "第 {count} ターン",

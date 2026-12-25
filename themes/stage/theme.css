@@ -63,6 +63,8 @@
   background: linear-gradient(180deg, rgb(7 10 14 / 0.28), rgb(7 10 14 / 0.65));
 }
 .reading {
+  background: var(--surface);
+  backdrop-filter: var(--blur);
   border-color: rgb(143 211 220 / 0.18);
 }
 .story {

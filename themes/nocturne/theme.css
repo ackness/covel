@@ -42,3 +42,7 @@
   --serif: "Fraunces", ui-serif, Georgia, serif;
   --display: var(--serif);
 }
+.reading {
+  background: var(--surface);
+  backdrop-filter: var(--blur);
+}
