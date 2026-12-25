@@ -275,3 +275,74 @@ test("simple person-only worlds keep their exact portrait panel with no extra cl
   await turn("Hello Ann", "She waves.");
   assert.deepEqual(await panel(), [{ type: "card", title: "Ann", text: "Bakes bread.", image: "w/ann.webp", rows: [] }]);
 });
+
+test("hidden lore requires exact id and category, alias matching is category-scoped and refuses ambiguity, and >100 entries chunk cleanly", async () => {
+  const { game, panel, search, turn } = await setup({
+    "official.lore": {
+      entries: [
+        { id: "vault", name: "The Vault", category: "place", hidden: true, keys: ["Bank"], about: "Hidden bank vault.", text: "VAULT_SECRET" },
+        { id: "dock-a", name: "North Pier", category: "place", keys: ["Old Dock"], about: "North berth.", text: "North pier text." },
+        { id: "dock-b", name: "South Pier", category: "place", keys: ["Old Dock"], about: "South berth.", text: "South pier text." },
+      ],
+    },
+  });
+
+  // 1. Learning person "Bank" must NOT unlock hidden place "The Vault" (nor mix descriptions or leak narrator text).
+  const t1 = await turn("I meet Bank", "A teller waves.", {
+    name: "lore@1/learn",
+    input: { name: "Bank", category: "person", about: "Harbor teller." },
+  });
+  assert.ok(t1.shows.some((b) => b.type === "text" && b.text === "Almanac: Bank"));
+  assert.equal((await search({ category: "place" })).entries.length, 0);
+  const bankPerson = (await search({ category: "person" })).entries;
+  assert.equal(bankPerson.length, 1);
+  assert.equal(bankPerson[0]?.about, "Harbor teller.");
+  assert.doesNotMatch(JSON.stringify(await search({})) + JSON.stringify(await panel()), /The Vault|Hidden bank vault/);
+
+  // 2. Learning place "Bank" without explicit id, wrong id, or wrong category still refuses to unlock hidden "The Vault".
+  const t2 = await turn(
+    "I check a bank",
+    "Ordinary counting house.",
+    { name: "lore@1/learn", input: { id: "wrong-id", name: "The Vault", category: "place", about: "Guess." } },
+    { name: "lore@1/learn", input: { id: "vault", name: "The Vault", category: "person" } },
+    { name: "lore@1/learn", input: { name: "Bank", category: "place", about: "Counting house." } },
+    { name: "lore@1/learn", input: { name: "Old Dock", category: "place", about: "Ambiguous update." } },
+  );
+  assert.doesNotMatch(t2.narrator, /VAULT_SECRET/);
+  assert.equal((await search({ query: "Vault" })).entries.length, 0);
+  // Ambiguous alias "Old Dock" matched neither North Pier nor South Pier.
+  assert.equal((await search({ query: "Ambiguous" })).entries.length, 0);
+
+  // 3. Exact id + matching category unlocks hidden "The Vault".
+  await turn("We crack the vault", "The iron door swings wide.", {
+    name: "lore@1/learn",
+    input: { id: "vault", name: "The Vault", category: "place" },
+  });
+  assert.equal((await search({ query: "Vault" })).entries.length, 1);
+
+  // 4. Learning 101 places chunks both category cards and search result cards cleanly at 100 rows.
+  const calls100 = Array.from({ length: 98 }, (_, i) => ({
+    name: "lore@1/learn",
+    input: { name: `Berth ${i + 1}`, category: "place", about: `Harbor berth ${i + 1}.` },
+  }));
+  await turn("I map the berths", "You sketch 98 berths.", ...calls100);
+  // Existing 2 places (Bank + The Vault) + 98 = 100 places -> single Places card of 100 rows.
+  const placeCards100 = (await panel("en")).filter((b) => b.type === "card" && b.title.startsWith("Places"));
+  assert.equal(placeCards100.length, 1);
+  assert.equal(placeCards100[0]!.type === "card" ? placeCards100[0]!.rows.length : 0, 100);
+
+  // Adding the 101st place splits into [100, 1] without throwing in game.views().
+  await turn("One more berth", "You mark berth 99.", {
+    name: "lore@1/learn",
+    input: { name: "Berth 99", category: "place", about: "Harbor berth 99." },
+  });
+  const placeCards101 = (await panel("en")).filter((b) => b.type === "card" && b.title.startsWith("Places"));
+  assert.deepEqual(
+    placeCards101.map((b) => (b.type === "card" ? b.rows.length : 0)),
+    [100, 1],
+  );
+  // Search filter with 101 matches also chunks cleanly into [100, 1].
+  assert.ok((await game.call("lore@1/filter", { category: null, query: "e" })).ok);
+  const searchCards = (await panel("en")).filter((b) => b.type === "card");
+  assert.ok(searchCards.length >= 2 && searchCards.every((b) => b.type === "card" && b.rows.length <= 100));
+});

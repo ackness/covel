@@ -54,7 +54,7 @@ const mime: Record<string, string> = {
   ".webm": "audio/webm",
 };
 const statuses: Record<string, number> = {
-  invalid_input: 400, invalid_save: 400, missing_pack: 400, v1_pack: 400,
+  invalid_input: 400, invalid_save: 400, v1_save: 400, missing_pack: 400, v1_pack: 400,
   save_too_large: 413, pack_too_large: 413, not_allowed: 403, untrusted_source: 403, not_found: 404, conflict: 409,
 };
 const publicStatuses: Record<string, number> = { ...statuses, rate_limited: 429, unavailable: 503 };
@@ -177,34 +177,70 @@ export function branchesOf(steps: readonly Step[]): Branch[] {
     .sort((a, b) => (a.active === b.active ? b.time.localeCompare(a.time) : a.active ? -1 : 1));
 }
 
+/** Precomputes real parents, sibling groups, and latest descendants in O(N) for a full screen replay. */
+export function indexVersions(
+  steps: readonly Step[],
+  render: (shown: Step["shows"][number]) => { type: string; text?: string },
+): (seq: number) => ReplyVersion[] | undefined {
+  const n = steps.length;
+  const resolved = new Array<number | null>(n);
+  const realParent = new Array<number | null>(n);
+  const prose = new Map<number, string[]>();
+  const byParent = new Map<number, number[]>();
+  let hasBranches = false;
+  for (let i = 0; i < n; i++) {
+    const step = steps[i]!;
+    const isBack = Boolean(BACK[step.call.name]);
+    const p = step.parent === null ? null : resolved[step.parent]!;
+    resolved[i] = isBack ? p : i;
+    realParent[i] = isBack ? null : p;
+    if (isBack || p === null) continue;
+    let texts: string[] | undefined;
+    for (const shown of step.shows) {
+      if (shown.block.type !== "text" || typeof shown.block.text !== "string") continue;
+      const block = render(shown);
+      if (block.type === "text" && block.text) (texts ??= []).push(block.text);
+    }
+    if (!texts) continue;
+    prose.set(i, texts);
+    let list = byParent.get(p);
+    if (!list) byParent.set(p, (list = []));
+    list.push(i);
+    if (list.length === 2) hasBranches = true;
+  }
+  if (!hasBranches) return () => undefined;
+  // Reverse topological sweep propagates each non-BACK step's newest descendant up to its real parent in O(N).
+  const newest = new Int32Array(n);
+  for (let i = 0; i < n; i++) newest[i] = i;
+  for (let i = n - 1; i >= 0; i--) {
+    const p = realParent[i]!;
+    if (p !== null && newest[i]! > newest[p]!) newest[p] = newest[i]!;
+  }
+  const cache = new Map<number, ReplyVersion[]>();
+  return (seq: number) => {
+    const p = seq >= 0 && seq < n ? realParent[seq]! : null;
+    if (p === null || !prose.has(seq)) return undefined;
+    const siblings = byParent.get(p);
+    if (!siblings || siblings.length < 2) return undefined;
+    let list = cache.get(p);
+    if (!list) {
+      list = siblings.map((s) => {
+        const said = saidIn(steps[s]!);
+        return { seq: s, target: newest[s]!, ...(said !== undefined ? { said } : {}), texts: prose.get(s)! };
+      });
+      cache.set(p, list);
+    }
+    return list;
+  };
+}
+
 /** Sibling reply versions sharing the same real parent as `seq`, oldest first; undefined unless >= 2 exist. */
 export function versionsOf(
   steps: readonly Step[],
   seq: number,
   render: (shown: Step["shows"][number]) => { type: string; text?: string },
 ): ReplyVersion[] | undefined {
-  const proseOf = (step: Step) =>
-    step.shows.flatMap((shown) => {
-      if (shown.block.type !== "text" || typeof shown.block.text !== "string") return [];
-      const block = render(shown);
-      return block.type === "text" && block.text ? [block.text] : [];
-    });
-  const current = steps[seq];
-  const parent = current && !BACK[current.call.name] && proseOf(current).length > 0 ? realStep(steps, current.parent) : null;
-  if (parent === null) return undefined;
-  const siblings = steps.filter((s) => !BACK[s.call.name] && realStep(steps, s.parent) === parent && proseOf(s).length > 0);
-  if (siblings.length < 2) return undefined;
-  return siblings.map((s) => {
-    const desc = new Set<number>([s.seq]);
-    let target = s.seq;
-    for (let i = s.seq + 1; i < steps.length; i++) {
-      const next = steps[i]!;
-      const p = BACK[next.call.name] ? null : realStep(steps, next.parent);
-      if (p !== null && desc.has(p)) (desc.add(next.seq), (target = next.seq));
-    }
-    const said = saidIn(s);
-    return { seq: s.seq, target, ...(said !== undefined ? { said } : {}), texts: proseOf(s) };
-  });
+  return indexVersions(steps, render)(seq);
 }
 
 export type WebOptions =
@@ -850,9 +886,10 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
     const describeChange = (key: string, ids: string[]) => ids.length && translate(texts, language, key, { names: new Intl.ListFormat(language).format(ids.map(title)) });
     return [describeChange("added", Object.keys(add)), describeChange("enabled", on), describeChange("disabled", off), describeChange("updated", Object.keys(set))].filter(Boolean).join(" ");
   };
-  const show = (step: Step, all = game.allSteps()): ShownStep => {
+  const renderText = (shown: Step["shows"][number]) => game.render(shown, language);
+  const show = (step: Step, versionsAt?: (seq: number) => ReplyVersion[] | undefined): ShownStep => {
     const note = step.call.name === "kernel@1/change" ? change(step) : undefined;
-    const versions = note === undefined ? versionsOf(all, step.seq, (shown) => game.render(shown, language)) : undefined;
+    const versions = note === undefined ? (versionsAt ? versionsAt(step.seq) : versionsOf(game.allSteps(), step.seq, renderText)) : undefined;
     return {
       seq: step.seq,
       parent: step.parent,
@@ -869,7 +906,8 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
   };
   const screen = (): ScreenEvent => {
     const all = game.allSteps();
-    return { type: "screen", steps: game.steps().map((step) => show(step, all)) };
+    const versionsAt = indexVersions(all, renderText);
+    return { type: "screen", steps: game.steps().map((step) => show(step, versionsAt)) };
   };
 
   let asked = false;

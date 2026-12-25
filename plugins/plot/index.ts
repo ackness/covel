@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, every, fail, view, type Ctx } from "#kernel";
+import { appendOnly, definePlugin, every, fail, toFailure, view, type Ctx } from "#kernel";
 import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
@@ -8,21 +8,24 @@ import { plot, questQuery } from "#contracts/plot";
 import { review } from "#contracts/review";
 import { sheet } from "#contracts/sheet";
 import { readValues, values } from "#contracts/values";
-import { planPoints, plannerSchema, pointSchema, type Point, type Reward } from "./planner.ts";
+import { planPoints, plannerSchema, pointSchema, type Point, type Reward, type WritableTarget } from "./planner.ts";
 
 const settings = z
   .strictObject({
     points: z.array(pointSchema).default([]).meta({ description: "Goals and secrets that can each happen once", grows: true }),
     planner: plannerSchema,
   })
+  .refine(({ points }) => new Set(points.map((point) => point.id)).size === points.length, "two points have the same id")
   .refine(({ points }) => {
     const ids = points.flatMap((point) => point.choices.map((choice) => choice.id));
     return new Set(ids).size === ids.length;
   }, "two choices have the same id");
 
 const uses = { providers: every(values), items: every(items), sheet: every(sheet), models: every(model) };
+const pointStatusSchema = z.enum(["done", "missed", "expired"]);
+type PointStatus = z.infer<typeof pointStatusSchema>;
 const state = {
-  points: z.record(z.string(), z.enum(["done", "missed"])).default({}),
+  points: z.record(z.string(), pointStatusSchema).default({}),
   /** What the player took on during the story. */
   taken: appendOnly(pointSchema),
   /** Planned hidden events and turn count live in separate keys so review@1 never conflicts with bookkeeper writes. */
@@ -34,14 +37,16 @@ const state = {
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 type QuestFilter = z.infer<typeof questQuery>;
 type QuestStatus = "open" | "done" | "missed";
+const chunk = <T>(xs: T[], n = 100): T[][] => (xs.length <= n ? [xs] : Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n)));
+const toQuestStatus = (s?: PointStatus): QuestStatus => (s === "done" ? "done" : s ? "missed" : "open");
 
 const all = async (ctx: C): Promise<Point[]> => [...ctx.settings.points, ...(await ctx.state.get("taken")), ...(await ctx.state.get("planned"))];
 
 /** Reached main-line stages in declared order, and the current one. */
-async function stageState(ctx: C, known: Record<string, "done" | "missed">) {
+async function stageState(ctx: C, known: Record<string, PointStatus>) {
   const stages = (await all(ctx)).filter((point) => point.stage);
   const reached = stages.filter(({ id }) => known[id] === "done");
-  const total = stages.filter(({ id }) => known[id] !== "missed").length;
+  const total = stages.filter(({ id }) => !known[id] || known[id] === "done").length;
   return { reached, current: reached.at(-1), total };
 }
 
@@ -52,26 +57,19 @@ async function goals(ctx: C) {
 }
 
 /** Visible quests grouped and sorted with open quests first. */
-function collectQuests(points: Point[], known: Record<string, "done" | "missed">) {
+function collectQuests(points: Point[], known: Record<string, PointStatus>) {
   return [...Map.groupBy(points, (point) => point.quest!)]
     .map(([quest, list]) => {
       const items = list.map(({ id, goal, deadline }) => ({
-        goal: goal!,
-        status: (known[id] ?? "open") as QuestStatus,
-        ...(deadline?.label ? { deadline: deadline.label } : {}),
+        goal: goal!, status: toQuestStatus(known[id]), ...(deadline?.label ? { deadline: deadline.label } : {}),
       }));
       const status: QuestStatus = items.some((g) => g.status === "open") ? "open" : items.some((g) => g.status === "missed") ? "missed" : "done";
       const about = list.find((p) => p.about)?.about;
       const giver = list.find((p) => p.giver)?.giver;
       const reward = list.find((p) => p.reward)?.reward;
       return {
-        quest,
-        status,
-        done: items.filter((g) => g.status === "done").length,
-        all: items.length,
-        ...(about ? { about } : {}),
-        ...(giver ? { giver } : {}),
-        ...(reward ? { reward } : {}),
+        quest, status, done: items.filter((g) => g.status === "done").length, all: items.length,
+        ...(about ? { about } : {}), ...(giver ? { giver } : {}), ...(reward ? { reward } : {}),
         deadlines: items.flatMap((g) => (g.status === "open" && g.deadline ? [g.deadline] : [])),
         goals: items,
       };
@@ -121,8 +119,10 @@ async function grantRewards(ctx: C, rewards: Reward[]): Promise<void> {
       try {
         if ("by" in reward) await keeper.change({ id: reward.value, by: reward.by });
         else await keeper.move({ id: reward.value, to: reward.to });
-      } catch {
-        // Skip rewards for absent or forward-locked values so the event still unlocks cleanly.
+      } catch (error) {
+        // Skip only absent or forward-locked values; surface unexpected write failures.
+        const { code } = toFailure(error);
+        if (code !== "not_found" && code !== "not_allowed") throw error;
       }
     }
   }
@@ -154,12 +154,14 @@ async function settle(ctx: C, first?: Point): Promise<null> {
         (p) => !known[p.id] && p.goal && p.deadline && p.after.every((id) => known[id] === "done") && holds(current, p.deadline.if),
       );
       if (expired) {
-        const label = expired.deadline!.label;
-        await ctx.state.set("points", { ...known, [expired.id]: "missed" });
-        await ctx.show({
-          type: "text",
-          text: label ? { key: "expired_labeled", values: { goal: expired.goal!, label } } : { key: "expired", values: { goal: expired.goal! } },
-        });
+        await ctx.state.set("points", { ...known, [expired.id]: "expired" });
+        if (!expired.hidden) {
+          const label = expired.deadline!.label;
+          await ctx.show({
+            type: "text",
+            text: label ? { key: "expired_labeled", values: { goal: expired.goal!, label } } : { key: "expired", values: { goal: expired.goal! } },
+          });
+        }
         continue;
       }
       point = (await open(ctx)).find(({ when }) => !when);
@@ -197,7 +199,7 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       const point = await find(ctx, id);
       if (!point.goal) throw fail("not_allowed", `${id} is no goal`);
       await ctx.state.set("points", { ...(await ctx.state.get("points")), [id]: "missed" });
-      await showLost(ctx, point);
+      if (!point.hidden) await showLost(ctx, point);
       return null;
     },
     async begin({ quest, about, giver, reward, goals }, ctx) {
@@ -232,6 +234,7 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       await ctx.state.set("filter", next);
       return null;
     },
+    settle: (_, ctx) => settle(ctx),
   })
   .provide(changes, { changed: (_, ctx) => settle(ctx) })
   .provide(review, {
@@ -243,7 +246,9 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       const llm = ctx.use.models[0];
       const room = maxPlanned - (await ctx.state.get("planned")).length;
       if (turns % interval !== 0 || !llm || room <= 0) return null;
-      const fresh = await planPoints(llm, ctx, { before, news, story }, await readValues(ctx.use.providers), await all(ctx), room);
+      const writable = new Map<string, WritableTarget>();
+      for (const keeper of ctx.use.sheet) for (const [k, v] of Object.entries(await keeper.writable(null))) writable.set(k, v);
+      const fresh = await planPoints(llm, ctx, { before, news, story }, await readValues(ctx.use.providers), writable, ctx.use.items.length > 0, await all(ctx), room);
       for (const point of fresh) await ctx.state.append("planned", point);
       return null;
     },
@@ -259,8 +264,8 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
         ? [["plot/stage", current.about ? ctx.t("stage_about", { stage: current.stage!, about: current.about }) : ctx.t("stage_fact", { stage: current.stage! })]]
         : [];
       const due = points.flatMap(({ id, tell }) => (tell && known[id] === "done" ? [[`plot/${id}`, ctx.t("bring", { tell })]] : []));
-      const expired = points.flatMap(({ id, deadline }) =>
-        deadline?.missed && known[id] === "missed" ? [[`plot/missed/${id}`, ctx.t("bring", { tell: deadline.missed })]] : [],
+      const expired = points.flatMap(({ id, hidden, deadline }) =>
+        !hidden && deadline?.missed && known[id] === "expired" ? [[`plot/missed/${id}`, ctx.t("bring", { tell: deadline.missed })]] : [],
       );
       const picked = points
         .filter((point) => known[point.id] === "done")
@@ -286,19 +291,16 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       const known = await ctx.state.get("points");
       const { reached, current, total } = await stageState(ctx, known);
       const mainline = current
-        ? [{
+        ? chunk(
+            reached.map((point, index) => ({
+              name: point.stage!,
+              value: { key: index === reached.length - 1 ? "current" : "done" },
+              ...(index === reached.length - 1 ? { share: reached.length / total } : {}),
+            })),
+          ).map((rows, i) => ({
             place: "panel" as const,
-            block: {
-              type: "card" as const,
-              title: { key: "mainline", values: { done: reached.length, all: total } },
-              text: current.about,
-              rows: reached.map((point, index) => ({
-                name: point.stage!,
-                value: { key: index === reached.length - 1 ? "current" : "done" },
-                ...(index === reached.length - 1 ? { share: reached.length / total } : {}),
-              })),
-            },
-          }]
+            block: { type: "card" as const, title: { key: "mainline", values: { done: reached.length, all: total } }, ...(i === 0 && current.about ? { text: current.about } : {}), rows },
+          }))
         : [];
       const visibleGoals = await goals(ctx);
       const allQuests = collectQuests(visibleGoals, known);
@@ -307,22 +309,19 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       const filtered = allQuests.filter((q) => matches(q, active));
       const showFilter = allQuests.length > 0 && (hasFilter || allQuests.length >= 3 || visibleGoals.some((p) => p.giver || p.reward || p.deadline));
       const filterBar = showFilter ? filterChoices(allQuests, active, hasFilter) : [];
-      const questCards = filtered.map((q) => ({
-        place: "panel" as const,
-        block: {
-          type: "card" as const,
-          title: { key: "quest", values: { quest: q.quest, done: q.done, all: q.all } },
-          text: q.about,
-          rows: [
-            ...(q.giver ? [{ name: { key: "giver" }, value: q.giver }] : []),
-            ...(q.reward ? [{ name: { key: "reward" }, value: q.reward }] : []),
-            ...q.goals.map(({ goal, status, deadline }) => ({
-              name: goal,
-              value: status === "open" && deadline ? { key: "open_deadline", values: { label: deadline } } : { key: status },
-            })),
-          ],
-        },
-      }));
+      const questCards = filtered.flatMap((q) =>
+        chunk([
+          ...(q.giver ? [{ name: { key: "giver" }, value: q.giver }] : []),
+          ...(q.reward ? [{ name: { key: "reward" }, value: q.reward }] : []),
+          ...q.goals.map(({ goal, status, deadline }) => ({
+            name: goal,
+            value: status === "open" && deadline ? { key: "open_deadline", values: { label: deadline } } : { key: status },
+          })),
+        ]).map((rows, i) => ({
+          place: "panel" as const,
+          block: { type: "card" as const, title: { key: "quest", values: { quest: q.quest, done: q.done, all: q.all } }, ...(i === 0 && q.about ? { text: q.about } : {}), rows },
+        })),
+      );
       const emptyQuest =
         showFilter && filtered.length === 0
           ? [{ place: "panel" as const, block: { type: "card" as const, title: { key: "no_quests" }, text: { key: "no_quests_hint" }, rows: [] } }]

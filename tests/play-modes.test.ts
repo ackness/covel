@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,7 +13,9 @@ import { checkPack } from "../cli/check.ts";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { restore, save } from "../cli/program.ts";
+import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { createWeb } from "../web/server.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 const usage = { input: 20, cached: 0, output: 15 };
@@ -322,4 +327,257 @@ test("CLI /auto enforces 1..20 limit, stops on focus choices, and bilingual spec
   );
   assert.equal(stopped.status, 0, stopped.stderr);
   assert.doesNotMatch(stopped.stdout, /Continue the story/);
+
+  // CLI /auto also stops during free-text character creation step (no focus choices, holder is still official.character).
+  const charDb = join(dir, "char-spec.db");
+  const charSpec = spawnSync(
+    process.execPath,
+    [
+      join(root, "cli/play.ts"),
+      "--demo",
+      "--world",
+      "mist-harbour",
+      "--plugins",
+      "official.character,official.narrator-spectator",
+      "--language",
+      "en",
+      "--games",
+      charDb,
+    ],
+    { cwd: root, input: "1\n1\n/auto 1\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(charSpec.status, 0, charSpec.stderr);
+  assert.doesNotMatch(charSpec.stdout, /Continue the story/);
+  const checkKernel = createKernel({ plugins: [storageSqlite(charDb), modelDemo(), ...gamePlugins], texts: officialTexts });
+  const charGame = await checkKernel.open("default");
+  assert.equal(charGame.canChange(), false, "character still holds baton; /auto did not submit description");
+  assert.doesNotMatch(JSON.stringify(charGame.steps()), /Continue the story/);
+
+  // Web SSE views.main is null while official.character holds baton, and stays official.narrator if spectator is enabled mid-game.
+  const webKernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins], texts: officialTexts });
+  const webServer = createWeb({ kernel: webKernel, hasModel: false, packs: findPacks() }).listen(0, "127.0.0.1");
+  await once(webServer, "listening");
+  t.after(() => {
+    webServer.closeAllConnections();
+    webServer.close();
+  });
+  const base = `http://127.0.0.1:${(webServer.address() as AddressInfo).port}`;
+  const readFirstViews = async (gameId: string) => {
+    const ac = new AbortController();
+    const res = await fetch(`${base}/games/${gameId}/events`, { method: "POST", headers: { "content-type": "application/json" }, body: "null", signal: ac.signal });
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = "";
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("stream closed before views");
+        buf += value;
+        const parts = buf.split("\n\n");
+        buf = parts.pop()!;
+        for (const p of parts) {
+          if (!p.startsWith("data: ")) continue;
+          const ev = JSON.parse(p.slice(6));
+          if (ev.type === "views") return ev as { main: string | null; on: string[] };
+        }
+      }
+    } finally {
+      ac.abort();
+    }
+  };
+  const midGame = await webKernel.create({
+    id: "mid-spec",
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    language: "en",
+    settings: { "official.narrator": { world: "Pier." } },
+  });
+  await midGame.resume();
+  assert.ok((await midGame.call("kernel@1/change", { on: ["official.narrator-spectator"] })).ok);
+  const midViews = await readFirstViews("mid-spec");
+  assert.equal(midViews.main, "official.narrator");
+  assert.ok(midViews.on.includes("official.narrator-spectator"));
+});
+
+test("official.narrator-cast handles explicit empty scenes, exact-id priority and deduplication, and full multi-speaker before", async () => {
+  const actorCalls: { speaker: string; sys: string; messages: Message[] }[] = [];
+  const judgeInputs: string[] = [];
+  let narratorCalls = 0;
+
+  const scripted = definePlugin({ id: "test.cast-fixes", scope: "host" }).provide(model, {
+    async text({ purpose, messages }) {
+      if (purpose === "judge") {
+        judgeInputs.push(messages.at(-1)!.text);
+        return { model: "test", text: "none", toolCalls: [], usage };
+      }
+      if (purpose === "actor") {
+        const sys = messages[0]!.text;
+        const speaker = /ONLY as (.+?) in/.exec(sys)?.[1] ?? "unknown";
+        actorCalls.push({ speaker, sys, messages: structuredClone(messages) });
+        if (speaker === "Adam") return { model: "test", text: '"Zinnia left a lantern by the gate."', toolCalls: [], usage };
+        if (speaker === "Ben") return { model: "test", text: '"Hi."', toolCalls: [], usage };
+        return { model: "test", text: `"${speaker} speaks."`, toolCalls: [], usage };
+      }
+      narratorCalls += 1;
+      return { model: "test", text: "Empty courtyard, silent wind.", toolCalls: [], usage };
+    },
+  });
+
+  const makeKernel = () => createKernel({ plugins: [storageSqlite(":memory:"), scripted, ...gamePlugins], texts: officialTexts });
+
+  // 1. Explicit empty scene (present: []) falls back to _narrator without invoking absent configured cast.
+  const emptyGame = await makeKernel().create({
+    id: "empty-scene",
+    main: "official.narrator-cast",
+    plugins: ["official.narrator-cast", "official.scene"],
+    settings: {
+      "official.narrator-cast": { world: "Courtyard.", cast: [{ id: "ann", name: "Ann", voice: "Quiet." }] },
+      "official.scene": { places: [{ id: "yard", name: "Yard" }], cast: [{ id: "ann", name: "Ann" }], start: { place: "yard", present: [] } },
+    },
+  });
+  await emptyGame.resume();
+  assert.equal(actorCalls.length, 0);
+  assert.equal(narratorCalls, 1);
+
+  // 2. Exact id wins over alias collision (Ann has alias Bob while Bob has id "bob"); duplicate mapped actor id speaks only once.
+  actorCalls.length = 0;
+  const aliasGame = await makeKernel().create({
+    id: "alias-scene",
+    main: "official.narrator-cast",
+    plugins: ["official.narrator-cast", "official.scene"],
+    settings: {
+      "official.narrator-cast": {
+        world: "Dock.",
+        maxSpeakers: 3,
+        strategy: "mention",
+        cast: [
+          { id: "ann", name: "Ann", aliases: ["Bob"], voice: "ANN_VOICE" },
+          { id: "bob", name: "Bob", voice: "BOB_VOICE" },
+        ],
+      },
+      "official.scene": {
+        places: [{ id: "dock", name: "Dock" }],
+        cast: [
+          { id: "ann", name: "Ann" },
+          { id: "bob", name: "Bob" },
+          { id: "dup", name: "Ann" },
+        ],
+        start: { place: "dock", present: ["ann", "bob", "dup"] },
+      },
+    },
+  });
+  await aliasGame.resume();
+  assert.deepEqual(actorCalls.map((c) => c.speaker), ["Ann", "Bob"]);
+  assert.match(actorCalls[0]!.sys, /ANN_VOICE/);
+  assert.match(actorCalls[1]!.sys, /BOB_VOICE/);
+
+  // 3. Full multi-speaker before reaches lore (facts@1) and bookkeeper (review@1) on the next turn.
+  actorCalls.length = 0;
+  judgeInputs.length = 0;
+  const multiGame = await makeKernel().create({
+    id: "multi-before",
+    main: "official.narrator-cast",
+    plugins: ["official.narrator-cast", "official.lore", "official.bookkeeper"],
+    settings: {
+      "official.narrator-cast": {
+        world: "Gate.",
+        maxSpeakers: 2,
+        cast: [
+          { id: "adam", name: "Adam", voice: "Talkative." },
+          { id: "ben", name: "Ben", voice: "Terse." },
+        ],
+      },
+      "official.lore": {
+        entries: [{ id: "zinnia", name: "Zinnia", category: "person", about: "Keeper of the gate.", text: "ZINNIA_LORE_FACT" }],
+      },
+    },
+  });
+  await multiGame.resume();
+  actorCalls.length = 0;
+  judgeInputs.length = 0;
+  assert.ok((await multiGame.call("main@1/respond", { text: "What next?" })).ok);
+  // Lore recognized Zinnia from Adam's opening line (even though Ben spoke last!) and injected ZINNIA_LORE_FACT.
+  assert.match(actorCalls[0]!.messages.at(-1)!.text, /ZINNIA_LORE_FACT/);
+  // Bookkeeper judge received BOTH Adam's and Ben's lines in before.
+  assert.ok(judgeInputs.length >= 1);
+  assert.match(judgeInputs[0]!, /Zinnia left a lantern/);
+  assert.match(judgeInputs[0]!, /Ben: "Hi\."/);
+});
+
+test("CLI /auto stops after a failed follow-up step without retrying or making extra paid calls", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-b13-auto-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const root = resolve(import.meta.dirname, "..");
+  const packsDir = join(dir, "packs");
+  const worldDir = join(packsDir, "check-spec");
+  await mkdir(worldDir, { recursive: true });
+  await writeFile(
+    join(worldDir, "world.json"),
+    JSON.stringify({
+      title: { en: "Check Watch", zh: "\u68c0\u5b9a\u65c1\u89c2" },
+      main: "official.narrator-spectator",
+      plugins: ["official.narrator-spectator", "official.bookkeeper", "official.checks"],
+      settings: { "official.narrator-spectator": { world: "Rusted gate." } },
+    }),
+  );
+
+  const sse = (delta: object, finish: string | null = null) =>
+    `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+
+  let reqCount = 0;
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      reqCount += 1;
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { tools?: unknown[] };
+      const isJudge = Array.isArray(body.tools) && body.tools.length > 0;
+      if (isJudge) {
+        // Trigger check@1/attempt once on Turn 1 so followUp() runs a follow-up narrate call.
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(
+          sse({ tool_calls: [{ index: 0, id: "t1", type: "function", function: { name: "check_1_attempt", arguments: '{"what":"Pick lock","difficulty":"normal"}' } }] }) +
+            sse({}, "tool_calls") +
+            "data: [DONE]\n\n",
+        );
+        return;
+      }
+      if (reqCount <= 2) {
+        // Call 1 = opening narrate; Call 2 = Turn 1 narrate (before judge).
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(sse({ content: "Mira tests the rusted lock." }) + sse({}, "stop") + "data: [DONE]\n\n");
+        return;
+      }
+      // Call 3 = follow-up narrate after check -> return 401 so it fails immediately as event.type="failed".
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "follow-up down" } }));
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const port = (server.address() as AddressInfo).port;
+  const modelsPath = join(dir, "models.json");
+  await writeFile(
+    modelsPath,
+    JSON.stringify({ providers: { mock: { url: `http://127.0.0.1:${port}/v1`, key: "MOCK_AUTO_KEY" } }, text: { default: "mock/m" } }),
+  );
+
+  const child = spawn(
+    process.execPath,
+    [join(root, "cli/play.ts"), "--packs", packsDir, "--world", "check-spec", "--language", "en", "--games", join(dir, "auto.db"), "--models", modelsPath],
+    { cwd: root, env: { ...process.env, MOCK_AUTO_KEY: "sk-test" }, stdio: ["pipe", "pipe", "pipe"] },
+  );
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (d) => (stdout += String(d)));
+  child.stderr.on("data", (d) => (stderr += String(d)));
+  child.stdin.end("/auto 3\n/quit\n");
+  const [code] = (await once(child, "close")) as [number];
+  assert.equal(code, 0, stderr);
+  // Expect exactly 4 requests total: opening narrate (1), Turn 1 narrate (2), Turn 1 judge (3), failed follow-up narrate (4).
+  // No retry and no Turn 2 or Turn 3 requests!
+  assert.equal(reqCount, 4, `expected /auto to stop immediately after failed follow-up, got ${reqCount} requests:\n${stdout}`);
 });
