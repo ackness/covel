@@ -26,12 +26,14 @@ type LoreEntry = {
 const isRec = (value: unknown): value is Rec => typeof value === "object" && value !== null && !Array.isArray(value);
 const str = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 const strList = (value: unknown): string[] => (Array.isArray(value) ? value.map(str).filter(Boolean) : []);
-const dedupeText = (items: readonly string[], charName: string | undefined, unsupported: Set<string>, skipRegex?: () => void) => {
-  const out: string[] = [];
+const keyNorm = (value: string, caseSensitive: boolean) => (caseSensitive ? value : value.toLowerCase());
+const dedupeText = (items: readonly string[], charName: string | undefined, unsupported: Set<string>, skipRegex?: () => void, caseSensitive = false) => {
+  const out: string[] = [], seen = new Set<string>();
   for (const raw of items) {
     if (skipRegex && REGEX_KEY.test(raw)) { skipRegex(); continue; }
     const val = applyMacros(raw, charName, unsupported);
-    if (val && !out.some((k) => k.toLowerCase() === val.toLowerCase())) out.push(val);
+    const norm = keyNorm(val, caseSensitive);
+    if (val && !seen.has(norm)) { seen.add(norm); out.push(val); }
   }
   return out;
 };
@@ -123,9 +125,9 @@ function collectLore(source: { book?: Rec; entries: Rec[] }, charName: string | 
     if (entry.enabled === false || entry.disable === true) { disabledCount++; continue; }
     const content = applyMacros(str(entry.content), charName, unsupported);
     if (!content) { emptyCount++; continue; }
-    const literalKeys = dedupeText([...strList(entry.keys), ...strList(entry.key)], charName, unsupported, () => { regexCount++; });
-    const secondaryKeys = dedupeText([...strList(entry.secondary_keys), ...strList(entry.keysecondary)], charName, unsupported, () => { regexCount++; });
     const caseSensitive = entry.case_sensitive === true || entry.caseSensitive === true;
+    const literalKeys = dedupeText([...strList(entry.keys), ...strList(entry.key)], charName, unsupported, () => { regexCount++; }, caseSensitive);
+    const secondaryKeys = dedupeText([...strList(entry.secondary_keys), ...strList(entry.keysecondary)], charName, unsupported, () => { regexCount++; }, caseSensitive);
     const priority = typeof entry.priority === "number" && Number.isFinite(entry.priority) ? Math.trunc(entry.priority) : undefined;
     const tags = dedupeText(strList(entry.tags), charName, unsupported);
     const always = entry.constant === true;
@@ -150,8 +152,9 @@ function collectLore(source: { book?: Rec; entries: Rec[] }, charName: string | 
     let id = baseId;
     for (let n = 2; usedIds.has(id); n++) id = `${baseId}-${n}`;
     usedIds.add(id);
+    const nameNorm = keyNorm(rawName, caseSensitive);
     result.push({
-      id, name: rawName, keys: literalKeys.filter((k) => k.toLowerCase() !== rawName.toLowerCase()),
+      id, name: rawName, keys: literalKeys.filter((k) => keyNorm(k, caseSensitive) !== nameNorm),
       ...(secondaryKeys.length > 0 ? { secondaryKeys } : {}),
       ...(caseSensitive ? { caseSensitive: true } : {}),
       ...(priority !== undefined && priority !== 0 ? { priority } : {}),

@@ -7,10 +7,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
+import { createKernel, definePlugin, every, main } from "#kernel";
+import { facts } from "#contracts/facts";
 import { MAX_IMPORT_BYTES, importSillyTavern } from "../cli/import-st.ts";
 import { findPacks } from "../cli/packs.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
 import { extractPngCard } from "../cli/st-png.ts";
+import lorePlugin from "../plugins/lore/index.ts";
+import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { createWeb } from "../web/server.ts";
 import { cleanup, closeHttp } from "./cleanup.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
@@ -679,4 +683,62 @@ test("POST /packs/import-sillytavern imports PNG card + lorebook in private mode
   const importedWorld = start.worlds.find((w) => w.id === "mariner-lin");
   assert.ok(importedWorld);
   assert.equal(importedWorld.cover, "mariner-lin/cover.png");
+});
+
+test("preserves case-sensitive primary and secondary lore keys and matches them in official.lore facts", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-st-case-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const lorePath = join(root, "case-lore.json");
+  await writeFile(
+    lorePath,
+    JSON.stringify({
+      name: "Case Book",
+      entries: [
+        { name: "US", keys: ["us", "US", "us"], case_sensitive: true, secondary_keys: ["c", "C", "c"], content: "Exact-case trigger entry." },
+        { name: "Vault", keys: ["vault", "VAULT"], secondary_keys: ["key", "KEY"], content: "Case-insensitive trigger entry." },
+      ],
+    }),
+  );
+
+  const outDir = join(root, "packs", "case-book");
+  const res = importSillyTavern({ input: lorePath, out: outDir });
+  assert.equal(res.loreCount, 2);
+
+  const entries = JSON.parse(readFileSync(join(outDir, "lore.json"), "utf8")) as {
+    id: string; name: string; keys: string[]; secondaryKeys?: string[]; caseSensitive?: boolean;
+  }[];
+  assert.equal(entries[0]!.name, "US");
+  assert.equal(entries[0]!.caseSensitive, true);
+  assert.deepEqual(entries[0]!.keys, ["us"]);
+  assert.deepEqual(entries[0]!.secondaryKeys, ["c", "C"]);
+  assert.equal(entries[1]!.name, "Vault");
+  assert.equal(entries[1]!.caseSensitive, undefined);
+  assert.deepEqual(entries[1]!.keys, []);
+  assert.deepEqual(entries[1]!.secondaryKeys, ["key"]);
+
+  // Verify real official.lore facts@1/tell matching against imported settings.
+  const loaded = await loadWorld(outDir, "en");
+  const loreSettings = loaded.start.settings!["official.lore"]!;
+  let told: Record<string, string> = {};
+  const probe = definePlugin({ id: "test.probe", uses: { facts: every(facts) } }).provide(main, {
+    takeOver: async () => null,
+    async respond({ text }, ctx) {
+      told = Object.assign({}, ...(await Promise.all(ctx.use.facts.map((f) => f.tell({ news: text, before: "" })))));
+      return null;
+    },
+  });
+  const checkMatch = async (passage: string) => {
+    const kernel = createKernel({ plugins: [storageMemory(), lorePlugin, probe] });
+    const game = await kernel.create({ id: "case-g", main: "test.probe", plugins: ["test.probe", "official.lore"], settings: { "official.lore": loreSettings } });
+    assert.equal((await game.call("main@1/respond", { text: passage })).ok, true);
+    return told;
+  };
+
+  assert.ok("lore/us" in (await checkMatch("us C")), "us + C must hit case-sensitive entry");
+  assert.ok("lore/us" in (await checkMatch("US c")), "US + c must hit case-sensitive entry");
+  assert.equal("lore/us" in (await checkMatch("Us C")), false, "wrong-case Us must miss case-sensitive entry");
+  assert.equal("lore/us" in (await checkMatch("us x")), false, "missing secondary key must miss");
+  assert.equal("lore/us" in (await checkMatch("US x")), false, "name without secondary key must miss");
+  assert.ok("lore/vault" in (await checkMatch("vAuLt KeY")), "case-insensitive entry must still match any case");
 });
