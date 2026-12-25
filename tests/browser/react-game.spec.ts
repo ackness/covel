@@ -119,7 +119,7 @@ async function finishSetupChoices(page: Page, useKeyboardFirst = false): Promise
   let state = await waitForState(page, ["choice", "idle"]);
   let usedKey = false;
   while (state === "choice") {
-    const prevSnapshot = await page.locator(".focus").innerText();
+    const prevSnapshot = (await page.locator(".focus").textContent()) ?? "";
     if (useKeyboardFirst && !usedKey) {
       usedKey = true;
       await page.locator(".game header.topbar").click();
@@ -293,6 +293,13 @@ test("desktop: haruka-academy Stage view, cast speaker spotlight, keyboard contr
   const progressText = (await page.locator(".stage-progress").textContent()) ?? "";
   assert.match(progressText, /^1 \/ \d+/);
 
+  // Verify keyboard stepping works when no overlay is open (ArrowRight 1/N -> 2/N, ArrowLeft 2/N -> 1/N).
+  await page.locator(".game header.topbar").click();
+  await page.keyboard.press("ArrowRight");
+  assert.match((await page.locator(".stage-progress").textContent()) ?? "", /^2 \/ \d+/);
+  await page.keyboard.press("ArrowLeft");
+  assert.match((await page.locator(".stage-progress").textContent()) ?? "", /^1 \/ \d+/);
+
   // Step until a cast member is actively spotlighted.
   for (let i = 0; i < 4; i++) {
     if ((await page.locator(".stage-actor[data-speaker='active']").count()) > 0) break;
@@ -327,8 +334,11 @@ test("desktop: haruka-academy Stage view, cast speaker spotlight, keyboard contr
   await dialog.waitFor({ state: "hidden" });
   assert.equal(await page.locator(".stage-progress").textContent(), progressBeforeDialog);
 
-  // Now that overlay is closed, Skip advances cleanly to the final line.
-  await page.locator(".stage-controls [data-action='skip']").click();
+  // After closing the overlay, ArrowRight and Escape resume working cleanly.
+  await page.locator(".game header.topbar").click();
+  await page.keyboard.press("ArrowRight");
+  assert.match((await page.locator(".stage-progress").textContent()) ?? "", /^2 \/ \d+/);
+  await page.keyboard.press("Escape");
   assert.equal(await page.locator(".stage-controls [data-action='next']").isDisabled(), true);
   await assertNoOverflow(page, "desktop haruka stage");
 
@@ -368,14 +378,17 @@ test("desktop: last-train Relations SVG graph accessibility & focus + lantern-ba
   await createAndOpenGame(page, "lantern-barrow", "en");
   const state = await waitForState(page, ["choice", "idle"]);
   assert.equal(state, "choice", "lantern-barrow starts with character setup focus choices");
-  const beforeFocus = await page.locator(".focus").innerText();
+  const beforeFocus = (await page.locator(".focus").textContent()) ?? "";
+  assert.ok(beforeFocus.length > 0, "lantern-barrow focus card should have content");
   await page.locator(".game header.topbar").click();
   await page.keyboard.press("1");
   await page.waitForFunction((before: string) => {
     const next = document.documentElement.dataset.state ?? "";
     if (next === "idle") return true;
-    return next === "choice" && (document.querySelector(".focus")?.textContent ?? "") !== before;
+    const cur = document.querySelector(".focus")?.textContent ?? "";
+    return next === "choice" && cur.length > 0 && cur !== before;
   }, beforeFocus);
+  assert.notEqual((await page.locator(".focus").textContent()) ?? "", beforeFocus, "pressing 1 must advance the focus choice");
 
   await assertNoOverflow(page, "desktop last-train and lantern-barrow");
   await assertClean();

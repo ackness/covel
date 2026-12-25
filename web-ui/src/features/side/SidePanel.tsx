@@ -183,12 +183,14 @@ export function SidePanel(props: SidePanelProps) {
       ) : null}
 
       <Sheet open={mobileOpen} onOpenChange={onMobileOpenChange}>
-        <SheetContent side="right" closeLabel={t("close")} className="p-0 lg:hidden">
-          <SheetHeader>
-            <SheetTitle>{t("panel")}</SheetTitle>
-          </SheetHeader>
-          <SideBody {...bodyProps} />
-        </SheetContent>
+        {mobileOpen ? (
+          <SheetContent side="right" closeLabel={t("close")} className="p-0 lg:hidden">
+            <SheetHeader>
+              <SheetTitle>{t("panel")}</SheetTitle>
+            </SheetHeader>
+            <SideBody {...bodyProps} />
+          </SheetContent>
+        ) : null}
       </Sheet>
     </>
   );

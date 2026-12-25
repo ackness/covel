@@ -351,46 +351,48 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
 
       {/* Stage History Dialog (automatically tracked by useTrackOverlay inside DialogContent) */}
       <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
-        <DialogContent closeLabel={t("close")} className="stage-history max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{t("stage_history")}</DialogTitle>
-          </DialogHeader>
-          <ScrollArea className="stage-history-body max-h-[65dvh] px-5 py-4">
-            <div className="space-y-3">
-              {historyEntries.length === 0 ? (
-                <p className="stage-history-note text-xs text-muted-foreground">{t("stage_empty")}</p>
-              ) : (
-                historyEntries.map((item, idx) => {
-                  if (item.kind === "said") {
+        {historyOpen ? (
+          <DialogContent closeLabel={t("close")} className="stage-history max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>{t("stage_history")}</DialogTitle>
+            </DialogHeader>
+            <ScrollArea className="stage-history-body max-h-[65dvh] px-5 py-4">
+              <div className="space-y-3">
+                {historyEntries.length === 0 ? (
+                  <p className="stage-history-note text-xs text-muted-foreground">{t("stage_empty")}</p>
+                ) : (
+                  historyEntries.map((item, idx) => {
+                    if (item.kind === "said") {
+                      return (
+                        <div key={idx} className="stage-history-said rounded-md border border-[var(--said-line)] bg-[var(--said-bg)] px-3 py-2 text-sm text-foreground">
+                          {item.text}
+                        </div>
+                      );
+                    }
+                    if (item.kind === "note") {
+                      return (
+                        <p key={idx} className="stage-history-note text-xs text-muted-foreground">
+                          {item.text}
+                        </p>
+                      );
+                    }
                     return (
-                      <div key={idx} className="stage-history-said rounded-md border border-[var(--said-line)] bg-[var(--said-bg)] px-3 py-2 text-sm text-foreground">
-                        {item.text}
+                      <div key={idx} className="stage-history-line space-y-0.5">
+                        {item.speaker ? (
+                          <span className="stage-history-speaker text-xs font-semibold text-primary">
+                            {item.speaker}
+                          </span>
+                        ) : null}
+                        <p className="covel-prose text-sm">{renderInline(parseInline(item.text))}</p>
                       </div>
                     );
-                  }
-                  if (item.kind === "note") {
-                    return (
-                      <p key={idx} className="stage-history-note text-xs text-muted-foreground">
-                        {item.text}
-                      </p>
-                    );
-                  }
-                  return (
-                    <div key={idx} className="stage-history-line space-y-0.5">
-                      {item.speaker ? (
-                        <span className="stage-history-speaker text-xs font-semibold text-primary">
-                          {item.speaker}
-                        </span>
-                      ) : null}
-                      <p className="covel-prose text-sm">{renderInline(parseInline(item.text))}</p>
-                    </div>
-                  );
-                })
-              )}
-              <div ref={historyEndRef} />
-            </div>
-          </ScrollArea>
-        </DialogContent>
+                  })
+                )}
+                <div ref={historyEndRef} />
+              </div>
+            </ScrollArea>
+          </DialogContent>
+        ) : null}
       </Dialog>
     </div>
   );
