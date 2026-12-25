@@ -166,5 +166,22 @@
   "stage_prev": "Previous",
   "stage_next": "Next",
   "stage_skip": "Show all",
-  "stage_empty": "Waiting for the story…"
+  "stage_empty": "Waiting for the story…",
+  "gameplay_story": "Plain Story",
+  "gameplay_story_summary": "Pure prose storytelling with notes and suggestions, no dice or stats.",
+  "gameplay_tabletop-rpg": "Tabletop RPG",
+  "gameplay_tabletop-rpg_summary": "Attributes, checks, equipment, D&D combat, quests, lore and world time.",
+  "gameplay_visual-novel": "Stage & Romance",
+  "gameplay_visual-novel_summary": "Dialogue narrator, stage scenes, portraits, affinity, relations and time.",
+  "gameplay_chronicle": "World Chronicle",
+  "gameplay_chronicle_summary": "World time, almanac, faction relations, quests and enduring state.",
+  "customize_gameplay": "Customize gameplay & plugins",
+  "gameplay_pack": "Gameplay pack",
+  "gameplay_default": "Default for this world",
+  "narrator_slot": "Narrator",
+  "combat_slot": "Combat",
+  "combat_none": "No combat",
+  "extra_plugins": "Additional plugins",
+  "reset_world_default": "Reset to world default",
+  "customized_badge": "Customized"
 }

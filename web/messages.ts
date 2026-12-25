@@ -26,6 +26,7 @@ export type SchemaNode = {
 /** What the server and the page say to each other. Everything is already in the reader's language. */
 
 export type Choice = { id: string; title: string; summary: string; problem?: string };
+export type GameplayPackView = { id: string; title: string; summary: string; main: string; plugins: string[] };
 
 export type ProviderType = "openai-compatible" | "anthropic" | "google";
 
@@ -83,7 +84,8 @@ export type Start = {
   /** The languages this page is translated into; stories can be told in any other as well. */
   languages: string[];
   themes: { id: string; title: string; modes: ("dark" | "light")[] }[];
-  worlds: (Choice & { cover?: string; theme?: string; style?: string; extensions: Choice[] })[];
+  worlds: (Choice & { cover?: string; theme?: string; style?: string; main?: string; plugins?: string[]; extensions: Choice[] })[];
+  gameplayPacks: GameplayPackView[];
   /** Newest first. */
   games: { id: string; world: string | null; time: string; title?: string }[];
   hasModel: boolean;
@@ -91,7 +93,8 @@ export type Start = {
   modelConfig: ModelsView;
   canEditModels: boolean;
   sharedModels: boolean;
-  plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode })[];
+  publicMode?: boolean;
+  plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode; slot?: "main" | "combat" })[];
   permissions: ExternalPluginPermission[];
   canEditPermissions: boolean;
 };
