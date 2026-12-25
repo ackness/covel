@@ -146,6 +146,7 @@ export function createSoundPlayer(signal: AbortSignal) {
       applyLoop();
       if (playNow) playSceneOnce(nextOnce);
     },
+    resetScreen: abortOnceWaits,
     playOnce,
   };
 }

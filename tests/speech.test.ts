@@ -237,12 +237,24 @@ test("speech rejects missing speech role, unsupported providers, bogus audio byt
   assert.equal(hits, 0);
   assert.equal(store.list().items.length, 0);
 
-  // Non-audio bytes AND fake all-0xFF MP3 bytes are rejected and mark the reserved asset failed (never ready).
+  // Non-audio bytes, fake all-0xFF MP3, bare ID3, ID3+0xFF, ID3+truncated, and reserved emphasis are all rejected (with & without AssetStore).
+  const mp3Fixtures: Record<string, Buffer | string> = {
+    html: "<html>not audio</html>",
+    "fake-ff": Buffer.alloc(64, 0xff),
+    "empty-id3": Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+    "id3-ff": Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), Buffer.alloc(16, 0xff)]),
+    "id3-eof": Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00]), Buffer.from([0xff, 0xfb, 0x90, 0x00])]),
+    "reserved-emph": Buffer.from([0xff, 0xfb, 0x90, 0x02]),
+    "id3-reserved-emph": Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), Buffer.from([0xff, 0xfb, 0x90, 0x02])]),
+    "valid-id3": Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), Buffer.from([0xff, 0xfb, 0x90, 0x00])]),
+    "valid-id3-v24": Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00]), Buffer.alloc(10), Buffer.from([0xff, 0xfb, 0x90, 0x00])]),
+  };
   const badMock = await startMockOpenAI(t, ({ body }) => ({
     contentType: "audio/mpeg",
-    body: body.input === "fake-ff" ? Buffer.alloc(64, 0xff) : "<html>not audio</html>",
+    body: mp3Fixtures[String(body.input)] ?? "<html>not audio</html>",
   }));
-  for (const text of ["Check magic bytes", "fake-ff"]) {
+  const badKeys = ["html", "fake-ff", "empty-id3", "id3-ff", "id3-eof", "reserved-emph", "id3-reserved-emph"];
+  for (const text of badKeys) {
     await assert.rejects(
       synthesizeSpeech(
         { providers: { oai: { type: "openai", url: badMock.baseUrl } }, text: { default: "oai/m", speech: "oai/tts-1" } },
@@ -251,9 +263,24 @@ test("speech rejects missing speech role, unsupported providers, bogus audio byt
       ),
       /unsupported audio/,
     );
+    await assert.rejects(
+      synthesizeSpeech(
+        { providers: { oai: { type: "openai", url: badMock.baseUrl } }, text: { default: "oai/m", speech: "oai/tts-1" } },
+        { text },
+      ),
+      /unsupported audio/,
+    );
   }
-  assert.equal(store.list().items.length, 2);
+  assert.equal(store.list().items.length, badKeys.length);
   assert.equal(store.list().items.every((i) => i.status === "failed"), true);
+  // Valid ID3v2.3 and ID3v2.4+footer followed by a valid MPEG frame ARE accepted.
+  for (const validKey of ["valid-id3", "valid-id3-v24"]) {
+    const ok = await synthesizeSpeech(
+      { providers: { oai: { type: "openai", url: badMock.baseUrl } }, text: { default: "oai/m", speech: "oai/tts-1" } },
+      { text: validKey },
+    );
+    assert.equal(ok.mime, "audio/mpeg");
+  }
 
   // Provider 401 echoing API key + proxy secret is scrubbed in both error and failed asset reason (located by exact label).
   const secretKey = "tts-secret-key-9876543210";

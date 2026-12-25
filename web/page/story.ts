@@ -161,6 +161,7 @@ export function createStory(options: {
   };
   type ProseEntry = { node: HTMLElement; text: string; bar?: HTMLElement; asset?: string; picture?: HTMLElement };
   const proseBlocks: ProseEntry[] = [];
+  const openCompares = new Set<() => void>();
   let playing: { btn: HTMLButtonElement; audio?: HTMLAudioElement; abort?: AbortController } | undefined;
 
   function stopSpeech(): void {
@@ -331,6 +332,28 @@ export function createStory(options: {
     };
     const compareBox = el("div", { className: "version-compare", hidden: true });
     let comparing = false;
+    const showSaid = new Set(versions.map((v) => v.said ?? "")).size > 1;
+    const renderCompare = () => {
+      compareBox.replaceChildren(
+        ...versions.map((v, i) => {
+          const active = v.seq === step.seq;
+          return el(
+            "article",
+            { className: active ? "version-card active" : "version-card" },
+            el(
+              "div",
+              { className: "version-card-head" },
+              el("strong", { textContent: t("version_label").replace("{count}", String(i + 1)) }),
+              active
+                ? el("span", { className: "badge", textContent: t("current") })
+                : el("button", { type: "button", disabled: options.isBusy(), textContent: t("version_use"), onclick: () => switchTo(v.target) }),
+            ),
+            showSaid && v.said && el("p", { className: "version-said", textContent: v.said }),
+            el("div", { className: "version-card-body" }, ...v.texts.map((text) => prose(text, false, currentCast, renderAbort.signal))),
+          );
+        }),
+      );
+    };
     const compareBtn = el("button", {
       type: "button",
       className: "version-compare-toggle",
@@ -341,27 +364,9 @@ export function createStory(options: {
         compareBtn.ariaPressed = String(comparing);
         for (const node of proseNodes) node.hidden = comparing;
         compareBox.hidden = !comparing;
-        if (!comparing) return void compareBox.replaceChildren();
-        const showSaid = new Set(versions.map((v) => v.said ?? "")).size > 1;
-        compareBox.replaceChildren(
-          ...versions.map((v, i) => {
-            const active = v.seq === step.seq;
-            return el(
-              "article",
-              { className: active ? "version-card active" : "version-card" },
-              el(
-                "div",
-                { className: "version-card-head" },
-                el("strong", { textContent: t("version_label").replace("{count}", String(i + 1)) }),
-                active
-                  ? el("span", { className: "badge", textContent: t("current") })
-                  : el("button", { type: "button", disabled: options.isBusy(), textContent: t("version_use"), onclick: () => switchTo(v.target) }),
-              ),
-              showSaid && v.said && el("p", { className: "version-said", textContent: v.said }),
-              el("div", { className: "version-card-body" }, ...v.texts.map((text) => prose(text, false, currentCast, renderAbort.signal))),
-            );
-          }),
-        );
+        if (!comparing) return (openCompares.delete(renderCompare), void compareBox.replaceChildren());
+        openCompares.add(renderCompare);
+        renderCompare();
       },
     });
     return [
@@ -405,6 +410,7 @@ export function createStory(options: {
     stopSpeech();
     resetRenderAbort();
     proseBlocks.length = 0;
+    openCompares.clear();
     const earlier = hidden > 0 ? [el("button", { type: "button", className: "show-earlier", textContent: t("show_earlier").replace("{count}", String(hidden)), onclick: () => { extraShown += typeof lastLimit === "number" ? lastLimit : hidden; renderWindow("preserve"); } })] : [];
     const shown = allSteps.slice(start);
     let lastStory = -1;
@@ -435,6 +441,7 @@ export function createStory(options: {
       currentCast = [];
       lastCastSig = "[]";
       proseBlocks.length = 0;
+      openCompares.clear();
       live.replaceChildren();
       for (const step of steps) options.onStepArrived(step);
       allSteps = steps.filter(hasVisible);
@@ -448,6 +455,7 @@ export function createStory(options: {
       currentCast = nextCast;
       resetRenderAbort();
       for (const { node, text } of proseBlocks) node.replaceChildren(...prose(text, false, nextCast, renderAbort.signal).childNodes);
+      for (const refresh of openCompares) refresh();
     },
     appendStep(step: ShownStep): boolean {
       options.onStepArrived(step);

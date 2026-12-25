@@ -267,11 +267,32 @@ test("pending asset-... looping music auto-starts when bytes arrive without a ne
   const store = createAssetStore(join(root, "assets"));
   const pendingTrack = store.reserve({ kind: "audio", label: "Harbour theme" });
   const pendingStinger = store.reserve({ kind: "audio", label: "Shrine stinger" });
+  const pendingStepSfx = store.reserve({ kind: "audio", label: "Undone step sfx" });
+  const stepSfxDir = join(packsDir, "stepsfx");
+  await mkdir(stepSfxDir, { recursive: true });
+  await writeFile(join(stepSfxDir, "plugin.json"), JSON.stringify({
+    id: "ann.stepsfx",
+    title: { en: "Pending Step SFX" },
+    summary: { en: "Emits a pending sound asset on live steps." },
+  }));
+  await writeFile(join(stepSfxDir, "index.ts"), `
+    import { definePlugin } from "#kernel";
+    import { review } from "#contracts/review";
+    export default definePlugin({ id: "ann.stepsfx" }).provide(review, {
+      async review({ news }, ctx) {
+        if (news.includes("bell")) await ctx.show({ type: "sound", asset: "${pendingStepSfx.id}" });
+        return null;
+      },
+    });
+  `);
+  await writeFile(join(root, "trusted.json"), JSON.stringify({
+    "ann.stepsfx": consent(snapshot(stepSfxDir).digest, []),
+  }));
   await writeFile(join(worldDir, "world.json"), JSON.stringify({
     title: { en: "Pending Score", zh: "\u5f85\u5c31\u7eea\u914d\u4e50" },
     summary: { en: "Waits for pending audio asset.", zh: "\u7b49\u5f85\u5ef6\u8fdf\u97f3\u9891\u3002" },
     main: "official.narrator",
-    plugins: ["official.narrator", "official.scene", "official.music"],
+    plugins: ["official.narrator", "official.scene", "official.music", "ann.stepsfx"],
     settings: {
       "official.narrator": { world: "Waves lap against the dock." },
       "official.scene": {
@@ -296,7 +317,7 @@ test("pending asset-... looping music auto-starts when bytes arrive without a ne
   const assetFetches: string[] = [];
   page.on("request", (req) => {
     const p = new URL(req.url()).pathname;
-    if (p === `/assets/${pendingTrack.id}` || p === `/assets/${pendingStinger.id}`) assetFetches.push(p);
+    if (p === `/assets/${pendingTrack.id}` || p === `/assets/${pendingStinger.id}` || p === `/assets/${pendingStepSfx.id}`) assetFetches.push(p);
   });
 
   await page.evaluate(() => localStorage.setItem("soundEnabled", "1"));
@@ -316,6 +337,14 @@ test("pending asset-... looping music auto-starts when bytes arrive without a ne
     `/assets/${pendingTrack.id}`,
   );
   assert.ok(assetFetches.includes(`/assets/${pendingTrack.id}`), "pending audio asset should be fetched once ready");
+
+  // Live step emits a pending step-level sound, then player undoes BEFORE bytes arrive -> screen cancels onceWaits so 0 playback occurs!
+  await sendAnswer(page, "Ring the bell");
+  await callGameMethod(page, "kernel@1/undo", null);
+  await waitForState(page, "idle");
+  store.put({ id: pendingStepSfx.id, data: silentWav() });
+  await page.waitForTimeout(450);
+  assert.equal(assetFetches.includes(`/assets/${pendingStepSfx.id}`), false, "undoing a step cancels its pending step sound");
 
   // Move to Shrine (pending loop: false stinger) then leave for Vault BEFORE bytes arrive -> pending wait cancels cleanly.
   await callGameMethod(page, "scene@1/move", { place: "shrine" });

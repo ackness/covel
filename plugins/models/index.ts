@@ -141,16 +141,21 @@ function detectImageMime(bytes: Uint8Array): string | null {
   return null;
 }
 
+function isMpegFrameAt(b: Buffer, off: number): boolean {
+  return off + 4 <= b.length && b[off] === 0xff && (b[off + 1]! & 0xe0) === 0xe0 && (b[off + 1]! & 0x18) !== 0x08 && (b[off + 1]! & 0x06) !== 0x00 && (b[off + 2]! & 0xf0) !== 0x00 && (b[off + 2]! & 0xf0) !== 0xf0 && (b[off + 2]! & 0x0c) !== 0x0c && (b[off + 3]! & 0x03) !== 0x02;
+}
+
 function detectAudioMime(bytes: Uint8Array): string | null {
   const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (b.length >= 12 && b.subarray(0, 4).toString("ascii") === "RIFF" && b.subarray(8, 12).toString("ascii") === "WAVE") return "audio/wav";
   if (b.length >= 4 && b.subarray(0, 4).toString("ascii") === "OggS") return "audio/ogg";
   if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3 && b.subarray(0, Math.min(b.length, 64)).includes("webm"))
     return "audio/webm";
-  if (b.length >= 10 && b.subarray(0, 3).toString("ascii") === "ID3" && b[3]! < 0xff && b[4]! < 0xff && (b[6]! | b[7]! | b[8]! | b[9]!) < 0x80)
-    return "audio/mpeg";
-  if (b.length >= 4 && b[0] === 0xff && (b[1]! & 0xe0) === 0xe0 && (b[1]! & 0x18) !== 0x08 && (b[1]! & 0x06) !== 0x00 && (b[2]! & 0xf0) !== 0x00 && (b[2]! & 0xf0) !== 0xf0 && (b[2]! & 0x0c) !== 0x0c)
-    return "audio/mpeg";
+  if (isMpegFrameAt(b, 0)) return "audio/mpeg";
+  if (b.length >= 14 && b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33 && b[3]! < 0xff && b[4]! < 0xff && (b[6]! | b[7]! | b[8]! | b[9]!) < 0x80) {
+    const tagSize = ((b[6]! & 0x7f) << 21) | ((b[7]! & 0x7f) << 14) | ((b[8]! & 0x7f) << 7) | (b[9]! & 0x7f);
+    if (isMpegFrameAt(b, 10 + tagSize + (b[3]! >= 4 && (b[5]! & 0x10) !== 0 ? 10 : 0))) return "audio/mpeg";
+  }
   return null;
 }
 
