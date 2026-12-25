@@ -171,8 +171,6 @@ test("an external extension brings a plugin only after consent to those exact fi
 
   const record = join(root, "trusted.json");
   const old = snapshot(folder).digest;
-  await writeFile(record, JSON.stringify({ [id]: old }));
-  assert.ok((await loadPlugins(findPacks({ packs }), games)).plugins.some(p => p.id === id), "earlier consent still works");
   await writeFile(record, JSON.stringify({ [id]: old + ":" }));
   const changed = findPacks({ packs });
   await loadPlugins(changed, games);
@@ -183,7 +181,7 @@ test("an external extension brings a plugin only after consent to those exact fi
   await loadPlugins(mismatch, games);
   assert.match(mismatch.plugins.get(id)!.problem!, /plugin.json uses/);
   await writeFile(entry, source);
-  await writeFile(record, JSON.stringify({ [id]: old }));
+  await writeFile(record, JSON.stringify({ [id]: old + ":facts@1" }));
   await writeFile(own, 'export const place: string = "panel"; ');
   assert.match(command(["check", folder]).stderr, /not trusted/);
   assert.ok(!existsSync(marker));

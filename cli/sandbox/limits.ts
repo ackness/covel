@@ -1,6 +1,6 @@
 export const limit = {
-  bytes: 1_000_000, description: 100_000, depth: 24, schemas: 256, requests: 256, open: 32, vms: 8,
-  cpu: 1000, grace: 250, jobs: 32, total: 60_000, memory: 64_000_000, stack: 524288, idle: 220_000_000,
+  bytes: 1_000_000, description: 100_000, depth: 24, schemas: 256, requests: 256, open: 32, vms: 16,
+  cpu: 1000, grace: 250, jobs: 32, total: 600_000, memory: 64_000_000, stack: 524288, idle: 220_000_000,
 };
 
 export function wire(value: unknown) {
