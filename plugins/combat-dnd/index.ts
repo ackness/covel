@@ -4,7 +4,7 @@ import { character } from "#contracts/character";
 import { combat, conditionSchema, encounter, onHitSchema } from "#contracts/combat";
 import { facts } from "#contracts/facts";
 import { health } from "#contracts/health";
-import { diceSchema, items } from "#contracts/items";
+import { diceSchema, items, parseDice } from "#contracts/items";
 import { time } from "#contracts/time";
 
 const ID = "official.combat-dnd";
@@ -23,7 +23,6 @@ const foeSettingSchema = z.strictObject({
   parley: z.boolean().default(true),
   onHit: onHitSchema.optional(),
 });
-
 const settings = z.strictObject({
   foes: z.array(foeSettingSchema).default([]).meta({ description: "Preset enemies for D&D-style encounters", grows: true }),
   attackAttr: z.string().trim().min(1).default("might"),
@@ -37,24 +36,13 @@ const settings = z.strictObject({
 });
 
 const activeFoeSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  hp: z.int(),
-  maxHp: z.int(),
-  ac: z.int(),
-  attack: z.int(),
-  damage: z.string(),
-  morale: z.int().optional(),
-  initiative: z.int(),
-  parley: z.boolean(),
-  onHit: onHitSchema.optional(),
+  id: z.string(), name: z.string(), hp: z.int(), maxHp: z.int(), ac: z.int(),
+  attack: z.int(), damage: z.string(), morale: z.int().optional(),
+  initiative: z.int(), parley: z.boolean(), onHit: onHitSchema.optional(),
   status: z.enum(["up", "down", "fled"]),
 });
 const fightSchema = z.object({
-  round: z.int().min(1),
-  playerInit: z.int(),
-  hp: z.int(),
-  maxHp: z.int(),
+  round: z.int().min(1), playerInit: z.int(), hp: z.int(), maxHp: z.int(),
   foes: z.array(activeFoeSchema).min(1),
 });
 
@@ -68,10 +56,39 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const d = (ctx: C, sides: number) => 1 + Math.floor(ctx.random() * sides);
+const fmtMod = (n: number) => (n >= 0 ? `+ ${n}` : `- ${-n}`);
+const meanDice = (spec: string) => { const p = parseDice(spec); return p ? p.count * (p.sides + 1) / 2 + p.mod : 0; };
+
+function rollDiceExpr(ctx: C, spec: string, crit = false, extra = 0): number {
+  const p = parseDice(spec) ?? { count: 1, sides: 4, mod: 0 };
+  let sum = p.mod + extra;
+  for (let i = 0; i < p.count * (crit ? 2 : 1); i++) sum += d(ctx, p.sides);
+  return Math.max(1, sum);
+}
+
+function rollAttack(ctx: C, bonus: number, ac: number, mode: "normal" | "adv" | "dis" = "normal") {
+  const [a, b] = mode === "normal" ? [d(ctx, 20), 0] : [d(ctx, 20), d(ctx, 20)];
+  const nat = mode === "adv" ? Math.max(a, b) : mode === "dis" ? Math.min(a, b) : a;
+  const total = nat + bonus;
+  const crit = nat === 20;
+  return { nat, total, crit, hit: crit || (nat !== 1 && total >= ac) };
+}
 
 async function attrMod(ctx: C, id: string): Promise<number> {
   const attrs = await ctx.use.character[0]?.attributes(null);
   return attrs?.find((a) => same(a.id, id))?.mod ?? 0;
+}
+
+async function playerStats(ctx: C) {
+  const [atkMod, armMod, carried] = await Promise.all([
+    attrMod(ctx, ctx.settings.attackAttr),
+    attrMod(ctx, ctx.settings.armorAttr),
+    ctx.use.items[0]?.list(null).catch(() => []) ?? Promise.resolve([]),
+  ]);
+  const equipped = carried.filter((i) => i.equipped);
+  const armor = Math.max(0, ...equipped.map((i) => i.effects?.armor ?? 0));
+  const weapon = equipped.map((i) => i.effects?.damage).filter((s): s is string => Boolean(s)).sort((a, b) => meanDice(b) - meanDice(a))[0] ?? "1d4";
+  return { atkMod, atkBonus: atkMod + ctx.settings.proficiency, ac: 10 + armMod + armor, weapon };
 }
 
 async function liveFight(ctx: C) {
@@ -86,11 +103,9 @@ async function finish(ctx: C, fight: z.infer<typeof fightSchema>, isKept: boolea
   await ctx.state.set("fight", null);
   await ctx.use.kernel.handoff({
     data: {
-      reason: "combat",
-      outcome,
+      reason: "combat", outcome,
       foes: fight.foes.map(({ name, status }) => ({ name, status })),
-      playerHp: Math.max(0, fight.hp),
-      playerMaxHp: fight.maxHp,
+      playerHp: Math.max(0, fight.hp), playerMaxHp: fight.maxHp,
       ...(outcome === "downed" && ctx.settings.downed ? { downed: ctx.settings.downed } : {}),
     },
   });
@@ -102,49 +117,51 @@ async function round(ctx: C, action: "attack" | "defend" | "flee", targetId?: st
   const standing = () => fight.foes.filter((f) => f.status === "up");
   const target = targetId ? standing().find((f) => f.id === targetId) : standing()[0];
   if (action === "attack" && !target) throw fail("not_found", `No standing enemy ${targetId ?? ""}`);
+  const stats = await playerStats(ctx);
 
   const lines: Text[] = [];
   let outcome: "won" | "downed" | "fled" | undefined;
   const foeStrike = (foe: z.infer<typeof activeFoeSchema>) => {
-    const raw = d(ctx, Math.max(2, foe.attack));
-    const dmg = action === "defend" ? Math.max(1, Math.floor(raw / 2)) : raw;
+    const roll = rollAttack(ctx, foe.attack, stats.ac, action === "defend" ? "dis" : "normal");
+    const vals = { enemy: foe.name, nat: roll.nat, mod: fmtMod(foe.attack), total: roll.total, ac: stats.ac };
+    if (!roll.hit) { lines.push({ key: "foe_miss", values: vals }); return; }
+    const dmg = rollDiceExpr(ctx, foe.damage, roll.crit);
     fight.hp = Math.max(0, fight.hp - dmg);
-    lines.push({ key: "foe_hit", values: { enemy: foe.name, damage: dmg } });
+    lines.push({ key: roll.crit ? "foe_crit" : "foe_hit", values: { ...vals, damage: dmg } });
     if (fight.hp === 0) outcome = "downed";
   };
 
-  // Faster foes act before the player; ties go to the player.
   const faster = standing().filter((f) => f.initiative > fight.playerInit);
   const slower = standing().filter((f) => f.initiative <= fight.playerInit);
   for (const foe of faster) if (!outcome) foeStrike(foe);
 
   if (!outcome) {
     if (action === "flee") {
-      if (d(ctx, 2) === 2) {
-        outcome = "fled";
-        lines.push({ key: "escaped" });
+      if (d(ctx, 2) === 2) { outcome = "fled"; lines.push({ key: "escaped" }); }
+      else lines.push({ key: "stuck" });
+    } else if (action === "defend") {
+      lines.push({ key: "defended" });
+    } else if (target) {
+      const roll = rollAttack(ctx, stats.atkBonus, target.ac);
+      const vals = { enemy: target.name, nat: roll.nat, mod: fmtMod(stats.atkBonus), total: roll.total, ac: target.ac };
+      if (!roll.hit) {
+        lines.push({ key: "player_miss", values: vals });
       } else {
-        lines.push({ key: "stuck" });
-      }
-    } else {
-      const dmg = action === "attack" ? 1 + d(ctx, 6) : d(ctx, 2);
-      const hitTarget = target ?? standing()[0]!;
-      hitTarget.hp = Math.max(0, hitTarget.hp - dmg);
-      lines.push({ key: "player_hit", values: { enemy: hitTarget.name, damage: dmg } });
-      if (hitTarget.hp === 0) {
-        hitTarget.status = "down";
-        lines.push({ key: "foe_down", values: { enemy: hitTarget.name } });
-        if (standing().length === 0) outcome = "won";
+        const dmg = rollDiceExpr(ctx, stats.weapon, roll.crit, stats.atkMod);
+        target.hp = Math.max(0, target.hp - dmg);
+        lines.push({ key: roll.crit ? "player_crit" : "player_hit", values: { ...vals, damage: dmg } });
+        if (target.hp === 0) {
+          target.status = "down";
+          lines.push({ key: "foe_down", values: { enemy: target.name } });
+          if (standing().length === 0) outcome = "won";
+        }
       }
     }
   }
 
   for (const foe of slower) if (!outcome && foe.status === "up") foeStrike(foe);
   for (const text of lines) await ctx.show({ type: "text", text });
-  if (outcome) {
-    await finish(ctx, fight, isKept, outcome);
-    return null;
-  }
+  if (outcome) { await finish(ctx, fight, isKept, outcome); return null; }
   fight.round += 1;
   if (isKept) await ctx.use.health[0]!.set({ now: Math.max(0, fight.hp) });
   await ctx.state.set("fight", fight);
@@ -157,28 +174,20 @@ export default definePlugin({ id: ID, uses, state, settings })
     async start(input, ctx) {
       if (await ctx.state.get("fight")) throw fail("conflict", "A fight is already going on");
       const rawFoes = input.enemies ?? [{
-        name: input.enemy, hp: input.hp, attack: input.attack, ac: input.ac,
-        damage: input.damage, morale: input.morale, initiative: input.initiative, parley: input.parley, onHit: input.onHit,
+        name: input.enemy, ac: input.ac, damage: input.damage, morale: input.morale,
+        initiative: input.initiative, parley: input.parley, onHit: input.onHit,
       }];
       const playerInit = d(ctx, 20) + (await attrMod(ctx, ctx.settings.armorAttr));
       const kept = await ctx.use.health[0]?.get(null);
       const foes = rawFoes.map((entry, idx) => {
         const preset = ctx.settings.foes.find((f) => same(f.id, entry.name) || same(f.name, entry.name));
         const hp = entry.hp ?? preset?.hp ?? input.hp;
-        const initBonus = entry.initiative ?? preset?.initiative ?? 0;
         return {
-          id: `foe-${idx + 1}`,
-          name: preset?.name ?? entry.name,
-          hp,
-          maxHp: hp,
-          ac: entry.ac ?? preset?.ac ?? 12,
-          attack: entry.attack ?? preset?.attack ?? input.attack,
-          damage: entry.damage ?? preset?.damage ?? "1d6",
-          morale: entry.morale ?? preset?.morale,
-          initiative: d(ctx, 20) + initBonus,
-          parley: entry.parley ?? preset?.parley ?? true,
-          onHit: entry.onHit ?? preset?.onHit,
-          status: "up" as const,
+          id: `foe-${idx + 1}`, name: preset?.name ?? entry.name, hp, maxHp: hp,
+          ac: entry.ac ?? preset?.ac ?? 12, attack: entry.attack ?? preset?.attack ?? input.attack,
+          damage: entry.damage ?? preset?.damage ?? "1d6", morale: entry.morale ?? preset?.morale,
+          initiative: d(ctx, 20) + (entry.initiative ?? preset?.initiative ?? 0),
+          parley: entry.parley ?? preset?.parley ?? true, onHit: entry.onHit ?? preset?.onHit, status: "up" as const,
         };
       }).sort((a, b) => b.initiative - a.initiative);
       await ctx.state.set("fight", { round: 1, playerInit, hp: kept?.now ?? PLAYER_HP, maxHp: kept?.max ?? PLAYER_HP, foes });
@@ -189,12 +198,8 @@ export default definePlugin({ id: ID, uses, state, settings })
     flee: (_, ctx) => round(ctx, "flee"),
   })
   .provide(encounter, {
-    async parley(_, ctx) {
-      throw fail("unavailable", "Parley not enabled yet");
-    },
-    async rest(_, ctx) {
-      throw fail("unavailable", "Rest not enabled yet");
-    },
+    parley: async () => { throw fail("unavailable", "Parley not enabled yet"); },
+    rest: async () => { throw fail("unavailable", "Rest not enabled yet"); },
   })
   .provide(facts, {
     tell: async () => ({}),
@@ -204,17 +209,12 @@ export default definePlugin({ id: ID, uses, state, settings })
     },
   })
   .provide(main, {
-    async respond(_, ctx) {
-      await ctx.show({ type: "text", text: { key: "choose" } });
-      return null;
-    },
+    respond: async (_, ctx) => { await ctx.show({ type: "text", text: { key: "choose" } }); return null; },
     async takeOver(_, ctx) {
       const fight = await ctx.state.get("fight");
       if (fight) {
-        const order = [
-          { name: ctx.t("you"), init: fight.playerInit },
-          ...fight.foes.map((f) => ({ name: f.name, init: f.initiative })),
-        ].sort((a, b) => b.init - a.init).map((e) => `${e.name} (${e.init})`).join(", ");
+        const order = [{ name: ctx.t("you"), init: fight.playerInit }, ...fight.foes.map((f) => ({ name: f.name, init: f.initiative }))]
+          .sort((a, b) => b.init - a.init).map((e) => `${e.name} (${e.init})`).join(", ");
         await ctx.show({ type: "text", text: { key: "begins", values: { foes: fight.foes.map((f) => f.name).join(", "), order } } });
       }
       return null;
@@ -224,11 +224,11 @@ export default definePlugin({ id: ID, uses, state, settings })
     async show(_, ctx) {
       const { fight } = await liveFight(ctx);
       if (!fight) return [];
+      const { ac } = await playerStats(ctx);
       const standing = fight.foes.filter((f) => f.status === "up");
       const attacks = standing.map((f) => ({
         label: standing.length > 1 ? { key: "attack_target", values: { enemy: f.name } } : { key: "attack" },
-        call: "combat@1/attack",
-        input: { target: f.id },
+        call: "combat@1/attack", input: { target: f.id },
       }));
       return [
         {
@@ -237,7 +237,7 @@ export default definePlugin({ id: ID, uses, state, settings })
             type: "card" as const,
             title: { key: "fight", values: { round: fight.round } },
             rows: [
-              { name: { key: "you" }, value: `${fight.hp}/${fight.maxHp}`, share: fight.maxHp > 0 ? fight.hp / fight.maxHp : 0 },
+              { name: { key: "you" }, value: `${fight.hp}/${fight.maxHp} (AC ${ac})`, share: fight.maxHp > 0 ? fight.hp / fight.maxHp : 0 },
               ...fight.foes.map((f) => ({
                 name: f.name,
                 value: f.status === "up" ? `${f.hp}/${f.maxHp} (AC ${f.ac})` : { key: `status_${f.status}` },
@@ -248,10 +248,7 @@ export default definePlugin({ id: ID, uses, state, settings })
         },
         {
           place: "focus" as const,
-          block: {
-            type: "choices" as const,
-            options: [...attacks, { label: { key: "defend" }, call: "combat@1/defend", input: null }, { label: { key: "flee" }, call: "combat@1/flee", input: null }],
-          },
+          block: { type: "choices" as const, options: [...attacks, { label: { key: "defend" }, call: "combat@1/defend", input: null }, { label: { key: "flee" }, call: "combat@1/flee", input: null }] },
         },
       ];
     },
