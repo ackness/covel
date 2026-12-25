@@ -19,5 +19,9 @@
   "discovered": "Almanac: {name}",
   "updated": "Almanac updated: {name}",
   "known_list": "Almanac entries already known to the player:",
-  "locked_list": "Hidden or unlearned almanac entries that may be unlocked by id when clearly revealed:"
+  "locked_list": "Hidden or unlearned almanac entries that may be unlocked by id when clearly revealed:",
+  "filter_category": "Category",
+  "filter_query": "Search",
+  "filter_query_hint": "Filter entries...",
+  "filter_apply": "Filter"
 }

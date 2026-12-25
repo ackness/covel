@@ -300,18 +300,18 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
       const statusRows = visible.filter((v) => !v.world && !v.person).map(row);
       const worldValues = visible.filter((v) => v.world && !v.person), people = visible.filter((v) => v.person);
       const ruleRows = ctx.settings.rules.map((r) => ({ name: r.category ? { key: "rule_titled", values: { category: r.category, name: r.name } } : r.name, value: r.text }));
-      const option = (key: string, v: Value, to: number | string) => ({ label: { key, values: { name: v.name, to } }, call: "sheet@1/set", input: { id: v.id, value: to } });
-      const options = worldValues.flatMap((v) => {
+      const forms = worldValues.map((v) => {
         const at = now[v.id] ?? v.start;
-        if ("stages" in v) return [at - 1, at + 1].filter((i) => i in v.stages).map((i) => option("adjust_stage", v, v.stages[i]!));
-        return [...(at > v.min ? [option("adjust_down", v, at - 1)] : []), ...(at < v.max ? [option("adjust_up", v, at + 1)] : [])];
-      }).slice(0, 100);
+        const field = "stages" in v
+          ? { kind: "select" as const, name: "value", label: v.name, value: v.stages[at]!, options: v.stages.map((s) => ({ value: s, label: s })) }
+          : { kind: "number" as const, name: "value", label: v.name, value: at, min: v.min, max: v.max };
+        return { place: "panel" as const, block: { type: "form" as const, inline: true, call: "sheet@1/set", input: { id: v.id }, fields: [field], submit: { key: "apply" } } };
+      });
       const cards = <R extends { name: Text; value: Text; share?: number }>(place: "status" | "panel", key: string, rows: R[]) =>
         rows.length ? chunk(rows).map((part) => ({ place, block: { type: "card" as const, title: { key }, rows: part } })) : [];
       return [
         ...cards("status", "title", statusRows), ...cards("panel", "affinity", people.map(personRow)),
-        ...cards("panel", "world_rules", ruleRows), ...cards("panel", "world_values", worldValues.map(row)),
-        ...(options.length ? [{ place: "panel" as const, block: { type: "choices" as const, options } }] : []),
+        ...cards("panel", "world_rules", ruleRows), ...cards("panel", "world_values", worldValues.map(row)), ...forms,
       ];
     },
   });

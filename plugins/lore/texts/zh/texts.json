@@ -25,5 +25,9 @@
   "lore@1/learn.name": "简短规范的名称，使用这段文字的语言",
   "lore@1/learn.category": "条目分类：person（人物）、place（地点）、item（物品）或 legend（传说）",
   "lore@1/learn.about": "玩家刚刚了解到的简短公开说明，绝不剧透未揭示的秘密；仅在解锁自带说明的列表条目时可留空",
-  "lore@1/learn.keys": "该条目的其他称呼或别名"
+  "lore@1/learn.keys": "该条目的其他称呼或别名",
+  "filter_category": "分类",
+  "filter_query": "搜索",
+  "filter_query_hint": "按关键词筛选……",
+  "filter_apply": "筛选"
 }

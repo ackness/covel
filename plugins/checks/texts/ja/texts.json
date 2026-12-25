@@ -59,5 +59,17 @@
   "player_check_cost_fact": "プレイヤーが判定「{what}」（{dice}）を行った：{outcome}、代償：{cost}。",
   "check@1/attempt.kind": "世界の一覧に合う判定種別の id。一覧がないか該当しなければ空にする",
   "check@1/attempt.person": "この行動で協力や同意が必要な人物の名前。いなければ空にする",
-  "check@1/attempt.edge": "状況自体に明確な有利・不利があるか。特に偏りがなければ none"
+  "check@1/attempt.edge": "状況自体に明確な有利・不利があるか。特に偏りがなければ none",
+  "custom_roll_title": "カスタムロール",
+  "custom_check_title": "カスタム判定",
+  "field_dice": "ダイス",
+  "field_label": "ラベル",
+  "field_label_hint": "任意のメモ",
+  "field_what": "行動内容",
+  "field_what_hint": "例：錆びた鍵をこじ開ける",
+  "field_kind": "種類",
+  "kind_any": "一般",
+  "field_difficulty": "難易度",
+  "roll_submit": "振る",
+  "check_submit": "判定"
 }

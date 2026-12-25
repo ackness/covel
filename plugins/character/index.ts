@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { definePlugin, every, fail, kernel, main, view, type Block, type Ctx } from "#kernel";
+import { definePlugin, every, fail, kernel, main, view, type BlockInput, type Ctx } from "#kernel";
 import { changes } from "#contracts/changes";
 import { character } from "#contracts/character";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
 import { modifiers } from "#contracts/modifiers";
 import { values } from "#contracts/values";
-import { attributeMod, attributeModifier, attributeSchema, checkPointBuySetup, pointBuySchema, scoreCost, signed, totalSpent, validateAllocation, type Attribute } from "./points.ts";
+import { attributeMod, attributeModifier, attributeSchema, checkPointBuySetup, pointBuySchema, signed, totalSpent, validateAllocation, type Attribute } from "./points.ts";
 
 const optionSchema = z.strictObject({
   id: z.string().describe("Unique across all questions"),
@@ -146,26 +146,19 @@ export default definePlugin({ id: "official.character", uses, state, settings })
     async show(_, ctx) {
       const { asked, answers, open, buying, pointBuy, attributes, scores, words } = await current(ctx);
       if (!asked) return [];
-      const at = (place: "focus" | "ideas", block: Block) => ({ place, block });
+      const at = (place: "focus" | "ideas", block: BlockInput) => ({ place, block });
       if (open) return [
         at("focus", { type: "card", title: open.title, rows: open.options.map(({ name, about }) => ({ name, value: about })) }),
         at("focus", { type: "choices", options: open.options.map(({ id, name }) => ({ label: name, call: "character@1/choose", input: { option: id } })) }),
       ];
       if (buying && pointBuy) {
         const left = pointBuy.budget - totalSpent(attributes, scores, pointBuy);
-        const rows = attributes.map((a) => ({ name: a.name, value: attrValue(a, scores[a.id]!), share: (scores[a.id]! - a.min) / (a.max - a.min) }));
-        const up = attributes.flatMap((a) => {
-          const val = scores[a.id]!;
-          if (val >= a.max) return [];
-          const cost = scoreCost(a, val + 1, pointBuy) - scoreCost(a, val, pointBuy);
-          return cost <= left ? [{ label: { key: "raise", values: { name: a.name, next: val + 1, cost } }, call: "character@1/adjust", input: { id: a.id, by: 1 } }] : [];
-        });
-        const down = attributes.flatMap((a) => {
-          const val = scores[a.id]!, lo = pointBuy.costs ? a.base : a.min;
-          return val > lo ? [{ label: { key: "lower", values: { name: a.name, next: val - 1 } }, call: "character@1/adjust", input: { id: a.id, by: -1 } }] : [];
-        });
-        const done = left === 0 || !pointBuy.exact ? [{ label: { key: "finish_allocate" }, call: "character@1/allocate", input: { scores } }] : [];
-        return [at("focus", { type: "card", title: { key: "allocate_title", values: { left, budget: pointBuy.budget } }, rows }), at("focus", { type: "choices", options: [...done, ...up, ...down] })];
+        return [at("focus", {
+          type: "form", title: { key: "allocate_title", values: { left, budget: pointBuy.budget } }, call: "character@1/allocate", nest: "scores",
+          budget: { total: pointBuy.budget, exact: pointBuy.exact, ...(pointBuy.costs ? { costs: pointBuy.costs } : {}) },
+          fields: attributes.map((a) => ({ kind: "number" as const, name: a.id, label: a.name, value: scores[a.id]!, min: pointBuy.costs ? a.base : a.min, max: a.max, base: a.base, display: a.formula, ...(a.about ? { note: a.about } : {}) })),
+          submit: { key: "finish_allocate" },
+        })];
       }
       if (words === null) return [at("ideas", { type: "choices", options: [{ label: { key: "nothing" }, call: "main@1/respond", input: { text: ctx.t("nothing") } }] })];
       const rows = [...answers.map(({ title, option }) => ({ name: title, value: option.name })), ...attributes.map((a) => ({ name: a.name, value: attrValue(a, scores[a.id]!), share: (scores[a.id]! - a.min) / (a.max - a.min) }))];

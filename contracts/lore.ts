@@ -57,7 +57,7 @@ export const lore = defineContract("lore@1", {
     filter: {
       description: "Filter the almanac panel by category and/or search query; pass null to clear.",
       input: z.object({
-        category: loreCategorySchema.nullable().optional(),
+        category: z.union([loreCategorySchema, z.literal("")]).nullable().optional(),
         query: z.string().trim().max(100).nullable().optional(),
       }),
       output: z.null(),
