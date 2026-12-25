@@ -359,11 +359,15 @@ test("story formatting handles blocks, inline marks, streaming and never produce
   for (const [path, type] of [
     ["/page.js", /^text\/javascript\b/],
     ["/format.ts", /^text\/javascript\b/],
+    ["/start.ts", /^text\/javascript\b/],
+    ["/settings/models.ts", /^text\/javascript\b/],
     ["/style.css", /^text\/css\b/],
+    ["/styles/start.css", /^text\/css\b/],
   ] as const) {
     const res = await fetch(base + path);
     assert.equal(res.status, 200, path);
     assert.match(res.headers.get("content-type") ?? "", type, path);
+    assert.equal(res.headers.get("content-security-policy"), "default-src 'self'", path);
   }
   for (const bad of ["/tsconfig.json", "/../server.ts", "/%2e%2e/server.ts", "/missing.ts", "/settings/missing.ts", "/a/b/c.ts"]) {
     assert.equal((await fetch(base + bad)).status, 404, bad);

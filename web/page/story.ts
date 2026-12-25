@@ -6,7 +6,7 @@ import { t } from "./start.ts";
 
 export type ChooseHandler = (option: { call: string; input: Json }) => void;
 
-export type DrawOptions = {
+type DrawOptions = {
   story?: boolean;
   plugin?: string;
   shares?: Map<string, number>;

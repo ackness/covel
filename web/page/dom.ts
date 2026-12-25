@@ -1,6 +1,6 @@
 import type { Choice } from "../messages.ts";
 
-export type Child = Node | string | false | undefined;
+type Child = Node | string | false | undefined;
 
 /** Text only ever goes in as text, never as HTML: a model or a world wrote it. */
 export function el<K extends keyof HTMLElementTagNameMap>(

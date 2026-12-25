@@ -4,7 +4,7 @@ import { el, ICONS, svgIcon } from "./dom.ts";
 import { initialWorld } from "./format.ts";
 
 export type WorldInfo = Start["worlds"][number];
-export type ShellControls = { syncMode: () => void; openSettings: (focusModels?: boolean) => void; toggleMode: () => void };
+type ShellControls = { syncMode: () => void; openSettings: (focusModels?: boolean) => void; toggleMode: () => void };
 
 export const state = {
   language: localStorage.getItem("language") ?? navigator.language,
@@ -36,7 +36,7 @@ export function activeMode(meta: Start["themes"][number] | undefined): "dark" | 
 }
 
 /** The theme the player chose or the world asks for. What a world adds was made for its own theme only. */
-export function styles(world: WorldInfo | undefined): string[] {
+function styles(world: WorldInfo | undefined): string[] {
   const { active, own } = resolvedTheme(world);
   return [...(active ? [`/themes/${active}/theme.css`] : []), ...(world?.style && active === own ? [`/worlds/${world.id}/${world.style}`] : [])];
 }
