@@ -347,3 +347,15 @@ Example `official.sheet` affinity entries:
   }
 }
 ```
+
+## Importing from SillyTavern
+
+Convert SillyTavern character cards (v1/v2/v3 JSON or PNG with `ccv3`/`chara` `tEXt` chunks) and lorebooks (embedded `character_book` or standalone World Info JSON) into a pure-data V3 world pack (never generating code):
+
+```sh
+node cli/pack.ts import-sillytavern card.png --out ~/.covel-v3/packs --id my-world --lorebook world-info.json
+node cli/pack.ts check ~/.covel-v3/packs/my-world
+```
+
+- **Pure data only**: outputs `world.json`, `world.md`, `lore.json` (for `official.lore`), and a metadata-stripped `cover.png` when imported from a PNG card. `creator_notes` are omitted so hidden author remarks do not enter model prompts.
+- **Explicit unsupported report**: lists every SillyTavern feature that cannot be carried over (such as `extensions`, regex keys, secondary keyword matching, prompt depth/position, probabilities, sticky/cooldown/recursion flags, `alternate_greetings`, `group_only_greetings`, and executable `{{...}}` macros).

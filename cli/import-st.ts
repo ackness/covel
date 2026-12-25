@@ -10,7 +10,8 @@ const REGEX_KEY = /^\/.+\/[a-z]*$/i;
 
 export type ImportOptions = {
   input: string;
-  out: string;
+  out?: string;
+  packsDir?: string;
   lorebook?: string;
   id?: string;
   language?: string;
@@ -69,19 +70,21 @@ function readSafeFile(filePath: string): Buffer {
   return readFileSync(full);
 }
 
-function assertSafeOutDir(target: string): void {
+function assertSafeOutDir(target: string, stopAt?: string): void {
   const full = resolve(target);
   if (existsSync(full)) {
     const stat = lstatSync(full);
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`Output path is not a regular directory: ${target}`);
     if (existsSync(join(full, "world.json"))) throw new Error(`Target already contains world.json: ${target}`);
   }
+  const bound = stopAt ? dirname(resolve(stopAt)) : undefined;
   let parent = dirname(full);
   while (parent && parent !== dirname(parent)) {
-    if (existsSync(parent)) {
-      if (lstatSync(parent).isSymbolicLink()) throw new Error(`Refusing to write through symbolic link: ${parent}`);
-      break;
+    if (existsSync(parent) && lstatSync(parent).isSymbolicLink()) {
+      throw new Error(`Refusing to write through symbolic link: ${parent}`);
     }
+    if (bound && parent === bound) break;
+    if (!bound && existsSync(parent)) break;
     parent = dirname(parent);
   }
 }
@@ -345,10 +348,13 @@ export function importSillyTavern(options: ImportOptions): ImportResult {
   const id = options.id ? options.id.trim() : slugify(title, "imported-world");
   if (!PACK_ID.test(id)) throw new Error(`Invalid pack id "${id}"; use letters, digits, hyphens and underscores`);
 
-  const outDir = options.id ? join(resolve(options.out), id) : resolve(options.out);
+  let outDir: string;
+  if (options.out) outDir = options.id ? join(resolve(options.out), id) : resolve(options.out);
+  else if (options.packsDir) outDir = join(resolve(options.packsDir), id);
+  else throw new Error("Expected --out <dir> or --packs <dir>");
   const folderId = basename(outDir);
   if (!PACK_ID.test(folderId)) throw new Error(`Output folder name "${folderId}" must match /^[\\w-]+$/`);
-  assertSafeOutDir(outDir);
+  assertSafeOutDir(outDir, options.out ?? options.packsDir);
 
   const fileMap = (name: string) => (language === "en" ? { en: name } : { en: name, [language]: name });
   const textMap = (value: string) => (language === "en" ? { en: value } : { en: value, [language]: value });
