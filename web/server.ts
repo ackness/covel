@@ -6,7 +6,7 @@ import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
 import { applyGameplaySelection, describeGameplayPacks, pluginSlot } from "../cli/gameplay.ts";
-import { describeModels, saveModels, saveModelsSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
+import { describeModels, generateSpeechAsset, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { describeNetwork, resolveProxyFetch, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
@@ -17,8 +17,9 @@ import {
   listInstalledPacks, packSlugSchema, prepareUpdatePack, prepareZipPack, readTrustedSources, removeInstalledPack, removeTrustedSource,
 } from "../cli/install.ts";
 import { ZIP_LIMITS } from "../cli/zip.ts";
+import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack } from "../cli/world-author.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
-import type { Branch, ScreenEvent, ShownStep, Start } from "./messages.ts";
+import type { Branch, ReplyVersion, ScreenEvent, ShownStep, Start } from "./messages.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
@@ -70,6 +71,10 @@ const newGame = z.object({
   main: z.string().trim().min(1).optional(),
   plugins: z.array(z.string().trim().min(1)).min(1).max(64).optional(),
 });
+
+const authorCreateReq = z.strictObject({ prompt: z.string().trim().min(1).max(8000), language: z.string().trim().min(1).default("en"), gameplay: z.string().trim().min(1).optional(), slug: z.string().trim().min(1).optional() });
+const authorReviseReq = z.strictObject({ slug: z.string().trim().min(1), request: z.string().trim().min(1).max(8000), language: z.string().trim().min(1).default("en") });
+const authorTranslateReq = z.strictObject({ slug: z.string().trim().min(1), targetLanguage: z.string().trim().min(1), sourceLanguage: z.string().trim().min(1).optional() });
 
 /** Filters browser defaults for game creation, refusing any non-player field for installed plugins. */
 function playerDefaultsFor(
@@ -130,19 +135,19 @@ const playerCall = z.object({ name: z.string(), input: z.json(), request: z.stri
 const streamEvent = (event: ScreenEvent) => `data: ${JSON.stringify(event)}\n\n`;
 const BACK: Record<string, true> = { "kernel@1/goto": true, "kernel@1/undo": true };
 
+const realStep = (steps: readonly Step[], at: number | null): number | null => {
+  while (at !== null && BACK[steps[at]!.call.name]) at = steps[at]!.parent;
+  return at;
+};
+
 /** Distinct story routes (branch tips plus the current position when rewound), active first. */
 export function branchesOf(steps: readonly Step[]): Branch[] {
   if (steps.length === 0) return [];
-  const real = (seq: number | null): number | null => {
-    let at = seq;
-    while (at !== null && BACK[steps[at]!.call.name]) at = steps[at]!.parent;
-    return at;
-  };
-  const current = real(steps.length - 1);
+  const current = realStep(steps, steps.length - 1);
   const hasChild = new Set<number>();
   for (const step of steps) {
     if (BACK[step.call.name]) continue;
-    const parent = real(step.parent);
+    const parent = realStep(steps, step.parent);
     if (parent !== null) hasChild.add(parent);
   }
   const tips = steps.filter((s) => !BACK[s.call.name] && !hasChild.has(s.seq)).map((s) => s.seq);
@@ -164,6 +169,36 @@ export function branchesOf(steps: readonly Step[]): Branch[] {
       return { seq, turn, time: steps[seq]!.time, preview, active: seq === current };
     })
     .sort((a, b) => (a.active === b.active ? b.time.localeCompare(a.time) : a.active ? -1 : 1));
+}
+
+/** Sibling reply versions sharing the same real parent as `seq`, oldest first; undefined unless >= 2 exist. */
+export function versionsOf(
+  steps: readonly Step[],
+  seq: number,
+  render: (shown: Step["shows"][number]) => { type: string; text?: string },
+): ReplyVersion[] | undefined {
+  const proseOf = (step: Step) =>
+    step.shows.flatMap((shown) => {
+      if (shown.block.type !== "text" || typeof shown.block.text !== "string") return [];
+      const block = render(shown);
+      return block.type === "text" && block.text ? [block.text] : [];
+    });
+  const current = steps[seq];
+  const parent = current && !BACK[current.call.name] && proseOf(current).length > 0 ? realStep(steps, current.parent) : null;
+  if (parent === null) return undefined;
+  const siblings = steps.filter((s) => !BACK[s.call.name] && realStep(steps, s.parent) === parent && proseOf(s).length > 0);
+  if (siblings.length < 2) return undefined;
+  return siblings.map((s) => {
+    const desc = new Set<number>([s.seq]);
+    let target = s.seq;
+    for (let i = s.seq + 1; i < steps.length; i++) {
+      const next = steps[i]!;
+      const p = BACK[next.call.name] ? null : realStep(steps, next.parent);
+      if (p !== null && desc.has(p)) (desc.add(next.seq), (target = next.seq));
+    }
+    const said = saidIn(s);
+    return { seq: s.seq, target, ...(said !== undefined ? { said } : {}), texts: proseOf(s) };
+  });
 }
 
 export type WebOptions =
@@ -212,6 +247,7 @@ export function createWeb(options: WebOptions) {
   const openGames = new Map<string, Game>();
   const canEditPermissions = !visitors && Boolean(gamesPath && gamesPath !== ":memory:" && reload);
   const canInstallPacks = !visitors && Boolean(canEditPermissions && packsDir);
+  const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath !== ":memory:" && reload);
   const getPackFetch = () => packFetch ?? resolveProxyFetch(modelsPath);
   let closing = false;
   let trustQueue: Promise<unknown> = Promise.resolve();
@@ -260,6 +296,7 @@ export function createWeb(options: WebOptions) {
     return all.filter((w) => !w.extends).map((w) => ({
       ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
       main: w.main!, plugins: w.plugins,
+      ...(canAuthorWorlds && isEditableWorldPack(w.folder, packsDir) ? { editable: true } : {}),
       extensions: all.filter((extension) => extension.extends === w.id).map(choice),
     }));
   };
@@ -318,9 +355,11 @@ export function createWeb(options: WebOptions) {
       installedPacks: visitors ? [] : installedViews(language),
       trustedSources: visitors ? { defaults: defaultSources, custom: [], all: defaultSources } : readTrustedSources(gamesPath, false),
       canInstallPacks,
+      ...(canAuthorWorlds ? { canAuthorWorlds: true } : {}),
       worlds,
       games,
       hasModel,
+      hasSpeech: !visitors && Boolean(modelConfig.text.speech) && Boolean(assets) && Boolean(modelsPath),
       models: modelConfig.text,
       modelConfig,
       network: !visitors && modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}),
@@ -436,7 +475,8 @@ export function createWeb(options: WebOptions) {
         if (url.pathname === "/models") {
           if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
           const input = await body(request, saveModelsSchema);
-          return sendJson(response, { ok: true, modelConfig: saveModels(modelsPath, input) });
+          const modelConfig = saveModels(modelsPath, input);
+          return sendJson(response, { ok: true, modelConfig, hasSpeech: Boolean(modelConfig.text.speech) && Boolean(assets) });
         }
         const input = await body(request, testModelSchema);
         return sendJson(response, await testModelConnection(modelsPath, input, { fetch: options.testFetch }));
@@ -446,6 +486,21 @@ export function createWeb(options: WebOptions) {
         if (!modelsPath) throw fail("not_allowed", "Network settings cannot be saved here");
         const input = await body(request, saveNetworkSchema);
         return sendJson(response, { ok: true, network: saveNetwork(modelsPath, input) });
+      }
+      if (request.method === "POST" && url.pathname === "/speech") {
+        if (visitors) throw fail("not_allowed", "Disabled on a public server");
+        if (!assets) throw fail("unavailable", "Assets are not enabled");
+        if (!modelsPath) throw fail("unavailable", "Models file is not configured");
+        const input = await body(request, speakSchema);
+        const abort = new AbortController();
+        const onClose = () => { if (!response.writableEnded) abort.abort(); };
+        response.on("close", onClose);
+        try {
+          const res = await generateSpeechAsset(modelsPath, input, { assets, fetch: options.testFetch, signal: abort.signal });
+          return sendJson(response, { ok: true, asset: res.asset, mime: res.mime, model: res.model });
+        } finally {
+          response.off("close", onClose);
+        }
       }
       if (request.method === "POST" && url.pathname === "/permissions/grant") {
         if (visitors || !canEditPermissions) throw fail("not_allowed", visitors ? "Disabled on a public server" : "Permissions cannot be changed here");
@@ -538,6 +593,16 @@ export function createWeb(options: WebOptions) {
             return packState(language);
           }));
         }
+      }
+      if (request.method === "POST" && area === "worlds" && id === "author" && action && ["create", "revise", "translate"].includes(action)) {
+        if (visitors || !canAuthorWorlds) throw fail("not_allowed", visitors ? "Disabled on a public server" : "World authoring is not enabled here");
+        const commitWrap = <R>(fn: () => Promise<R> | R) => serializeTrust(async () => { const res = await fn(); await refreshAfterTrust(); return res; });
+        const out = action === "create"
+          ? await authorCreateWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, commitWrap, ...(await body(request, authorCreateReq)) })
+          : action === "revise"
+            ? await authorReviseWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, commitWrap, ...(await body(request, authorReviseReq)) })
+            : await authorTranslateWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, commitWrap, ...(await body(request, authorTranslateReq)) });
+        return sendJson(response, { ok: true, id: out.id, title: out.title, files: out.files, worlds: describeWorlds(language) });
       }
       if (request.method === "POST" && url.pathname === "/restore") {
         // Leave room for several MB of history while bounding the JSON we hold in memory.
@@ -746,8 +811,9 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
     const describeChange = (key: string, ids: string[]) => ids.length && translate(texts, language, key, { names: new Intl.ListFormat(language).format(ids.map(title)) });
     return [describeChange("added", Object.keys(add)), describeChange("enabled", on), describeChange("disabled", off), describeChange("updated", Object.keys(set))].filter(Boolean).join(" ");
   };
-  const show = (step: Step): ShownStep => {
+  const show = (step: Step, all = game.allSteps()): ShownStep => {
     const note = step.call.name === "kernel@1/change" ? change(step) : undefined;
+    const versions = note === undefined ? versionsOf(all, step.seq, (shown) => game.render(shown, language)) : undefined;
     return {
       seq: step.seq,
       parent: step.parent,
@@ -759,9 +825,13 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
             block: game.render(shown, language),
             story: shown.block.type === "text" && typeof shown.block.text === "string",
           })),
+      ...(versions ? { versions } : {}),
     };
   };
-  const screen = (): ScreenEvent => ({ type: "screen", steps: game.steps().map(show) });
+  const screen = (): ScreenEvent => {
+    const all = game.allSteps();
+    return { type: "screen", steps: game.steps().map((step) => show(step, all)) };
+  };
 
   let asked = false;
   /** Views wait in the queue of the game, so they come when everything before them is done, failed or not. */

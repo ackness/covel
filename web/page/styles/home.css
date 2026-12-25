@@ -122,6 +122,9 @@
 .ready-radios input,
 .ready-grid input { flex: none; accent-color: var(--accent); }
 .ready-reset { align-self: flex-start; padding: 0.3rem 0.65rem; font-size: 0.8rem; }
+.author-field { display: grid; gap: 0.3rem; font-size: 0.88rem; }
+.author-field textarea,
+.author-field input { width: 100%; padding: 0.45rem 0.6rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--text); font: inherit; resize: vertical; }
 .games {
   max-height: 20rem;
   overflow: auto;

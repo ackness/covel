@@ -4,7 +4,7 @@ import { drawImage, imageSrc } from "./assets.ts";
 import { splitDialogueParagraph, type CastMember } from "./dialogue.ts";
 import { el } from "./dom.ts";
 import { parseInline, parseProse, type Inline } from "./format.ts";
-import { t } from "./start.ts";
+import { address, state, t } from "./start.ts";
 
 export type ChooseHandler = (option: { call: string; input: Json }) => void;
 
@@ -118,10 +118,13 @@ export function drawBlock(block: ReadableBlock, options: DrawOptions = {}): HTML
 }
 
 export function createStory(options: {
+  gameId?: string;
+  signal?: AbortSignal;
   isBusy: () => boolean;
   editingSeq: () => number | undefined;
   onEdit: (step: ShownStep) => void;
   onChoose: ChooseHandler;
+  onSwitchVersion?: (target: number) => void;
   onStepArrived: (step: ShownStep) => void;
 }) {
   const live = el("div", { className: "live", ariaLive: "off" }); // Read out once it is complete, not with every word.
@@ -130,7 +133,83 @@ export function createStory(options: {
   let anchor: HTMLElement | undefined;
   let preview = "";
   let currentCast: readonly CastMember[] = [];
-  const proseBlocks: { node: HTMLElement; text: string }[] = [];
+  type ProseEntry = { node: HTMLElement; text: string; bar?: HTMLElement; asset?: string };
+  const proseBlocks: ProseEntry[] = [];
+  let playing: { btn: HTMLButtonElement; audio?: HTMLAudioElement; abort?: AbortController } | undefined;
+
+  function stopSpeech(): void {
+    if (!playing) return;
+    const cur = playing;
+    playing = undefined;
+    cur.abort?.abort();
+    if (cur.audio) { cur.audio.onended = cur.audio.onerror = null; cur.audio.pause(); cur.audio.removeAttribute("src"); cur.audio.load(); }
+    cur.btn.textContent = t("listen");
+    cur.btn.ariaPressed = "false";
+  }
+
+  function createListenBar(entry: ProseEntry): HTMLElement {
+    const errNode = el("small", { className: "speech-error problem", role: "alert", hidden: true });
+    const showErr = (msg: string) => { errNode.textContent = msg; errNode.hidden = false; };
+    const btn = el("button", {
+      type: "button",
+      className: "prose-listen",
+      ariaPressed: "false",
+      textContent: t("listen"),
+      onclick: async () => {
+        if (playing?.btn === btn) return stopSpeech();
+        stopSpeech();
+        errNode.hidden = true;
+        errNode.textContent = "";
+        if (!entry.asset) {
+          const text = entry.text.trim().slice(0, 4000);
+          if (!text) return;
+          const abort = new AbortController();
+          playing = { btn, abort };
+          btn.textContent = t("listen_loading");
+          btn.ariaPressed = "true";
+          try {
+            const response = await fetch(address("/speech"), {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ text, ...(options.gameId ? { gameId: options.gameId } : {}) }),
+              signal: abort.signal,
+            });
+            const data = (await response.json()) as { ok?: boolean; asset?: string; error?: { message?: string } };
+            if (playing?.btn !== btn || abort.signal.aborted) return;
+            if (!response.ok || !data.ok || !data.asset) {
+              stopSpeech();
+              return showErr(data.error?.message || t("speech_failed"));
+            }
+            entry.asset = data.asset;
+          } catch {
+            if (playing?.btn === btn && !abort.signal.aborted) { stopSpeech(); showErr(t("speech_failed")); }
+            return;
+          }
+        }
+        if (options.signal?.aborted) return stopSpeech();
+        const audio = new Audio(`/assets/${encodeURIComponent(entry.asset)}`);
+        playing = { btn, audio };
+        btn.textContent = t("listen_stop");
+        btn.ariaPressed = "true";
+        audio.onended = () => { if (playing?.audio === audio) stopSpeech(); };
+        audio.onerror = () => { if (playing?.audio === audio) { stopSpeech(); showErr(t("speech_failed")); } };
+        try { await audio.play(); }
+        catch { if (playing?.audio === audio) { stopSpeech(); showErr(t("speech_failed")); } }
+      },
+    });
+    return el("div", { className: "prose-actions" }, btn, errNode);
+  }
+
+  options.signal?.addEventListener("abort", stopSpeech, { once: true });
+  addEventListener("covel:models", () => {
+    const on = Boolean(state.info.hasSpeech);
+    stopSpeech();
+    for (const entry of proseBlocks) {
+      entry.asset = undefined;
+      if (on && !entry.bar && entry.text.trim()) { entry.bar = createListenBar(entry); entry.node.after(entry.bar); }
+      else if (!on && entry.bar) { entry.bar.remove(); entry.bar = undefined; }
+    }
+  }, { signal: options.signal });
   const distance = () => story.scrollHeight - story.scrollTop - story.clientHeight;
   const toEnd = el("button", {
     type: "button",
@@ -167,10 +246,65 @@ export function createStory(options: {
     return bubble;
   }
 
-  function drawProseBlock(block: ReadableBlock): HTMLElement | undefined {
+  function drawProseBlock(block: ReadableBlock): HTMLElement[] {
     const node = drawBlock(block, { story: true, onChoose: options.onChoose, cast: currentCast });
-    if (node && block.type === "text") proseBlocks.push({ node, text: block.text });
-    return node;
+    if (!node) return [];
+    if (block.type !== "text") return [node];
+    const entry: ProseEntry = { node, text: block.text };
+    if (state.info.hasSpeech && block.text.trim()) entry.bar = createListenBar(entry);
+    proseBlocks.push(entry);
+    return entry.bar ? [node, entry.bar] : [node];
+  }
+
+  function drawVersions(step: ShownStep, proseNodes: HTMLElement[]): Node[] {
+    const versions = step.versions;
+    const index = versions && versions.length > 1 && options.onSwitchVersion ? versions.findIndex((v) => v.seq === step.seq) : -1;
+    if (index < 0 || !versions) return [];
+    const switchTo = (target: number) => !options.isBusy() && options.onSwitchVersion?.(target);
+    const arrow = (glyph: string, key: string, target: number | undefined) => {
+      const button = el("button", { type: "button", textContent: glyph, ariaLabel: t(key), title: t(key), disabled: target === undefined || options.isBusy(), onclick: () => target !== undefined && switchTo(target) });
+      if (target === undefined) button.dataset.edge = "1";
+      return button;
+    };
+    const compareBox = el("div", { className: "version-compare", hidden: true });
+    let comparing = false;
+    const compareBtn = el("button", {
+      type: "button",
+      className: "version-compare-toggle",
+      ariaPressed: "false",
+      textContent: t("version_compare"),
+      onclick: () => {
+        comparing = !comparing;
+        compareBtn.ariaPressed = String(comparing);
+        for (const node of proseNodes) node.hidden = comparing;
+        compareBox.hidden = !comparing;
+        if (!comparing) return void compareBox.replaceChildren();
+        const showSaid = new Set(versions.map((v) => v.said ?? "")).size > 1;
+        compareBox.replaceChildren(
+          ...versions.map((v, i) => {
+            const active = v.seq === step.seq;
+            return el(
+              "article",
+              { className: active ? "version-card active" : "version-card" },
+              el(
+                "div",
+                { className: "version-card-head" },
+                el("strong", { textContent: t("version_label").replace("{count}", String(i + 1)) }),
+                active
+                  ? el("span", { className: "badge", textContent: t("current") })
+                  : el("button", { type: "button", disabled: options.isBusy(), textContent: t("version_use"), onclick: () => switchTo(v.target) }),
+              ),
+              showSaid && v.said && el("p", { className: "version-said", textContent: v.said }),
+              el("div", { className: "version-card-body" }, ...v.texts.map((text) => prose(text, false, currentCast))),
+            );
+          }),
+        );
+      },
+    });
+    return [
+      el("div", { className: "reply-versions" }, arrow("\u2039", "version_prev", versions[index - 1]?.target), el("span", { className: "version-count", textContent: `${index + 1} / ${versions.length}` }), arrow("\u203a", "version_next", versions[index + 1]?.target), compareBtn),
+      compareBox,
+    ];
   }
 
   function drawStep(step: ShownStep, openUpdates = false): Node[] {
@@ -178,18 +312,19 @@ export function createStory(options: {
     const visible = step.shows.filter((s) => s.block.type !== "sound");
     const hasStory = visible.some((s) => s.story);
     if (!hasStory) return [...(step.said ? [drawSaid(step)] : []), ...visible.flatMap(({ block, story }) => drawBlock(block, { story, onChoose: options.onChoose }) ?? [])];
-    const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawProseBlock(block) ?? []);
+    const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawProseBlock(block));
     const updates = visible.filter((s) => !s.story).flatMap(({ block }) => drawBlock(block, { onChoose: options.onChoose }) ?? []);
     const fold = updates.length > 0
       ? [el("details", { className: "turn-updates", open: openUpdates }, el("summary", { textContent: t("turn_updates").replace("{count}", String(updates.length)) }), el("div", { className: "turn-updates-body" }, ...updates))]
       : [];
-    return [...(step.said ? [drawSaid(step)] : []), ...proseNodes, ...fold];
+    return [...(step.said ? [drawSaid(step)] : []), ...proseNodes, ...drawVersions(step, proseNodes), ...fold];
   }
 
   return {
     wrap,
     grow,
     showScreen(steps: ShownStep[]) {
+      stopSpeech();
       preview = "";
       anchor = undefined;
       proseBlocks.length = 0;

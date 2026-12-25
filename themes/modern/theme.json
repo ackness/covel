@@ -1,0 +1,8 @@
+{
+  "title": {
+    "en": "Modern",
+    "zh": "现代",
+    "ja": "モダン"
+  },
+  "modes": ["light", "dark"]
+}

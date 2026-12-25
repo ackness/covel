@@ -2,6 +2,7 @@ import type { Json } from "#kernel";
 import { el, optionRow } from "./dom.ts";
 import { openSettings } from "./settings/index.ts";
 import { applyTheme, askRemoval, download, frame, playerDefaultsPayload, post, state, t, type WorldInfo } from "./start.ts";
+import { openWorldAuthor, type AuthorMode } from "./world-author.ts";
 
 function gettingReady(world: WorldInfo) {
   const defaultMain = world.main ?? "official.narrator";
@@ -165,6 +166,14 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
   const problem = el("p", { className: "problem", role: "alert", textContent: world.problem ?? "" });
   const file = el("input", { type: "file", accept: ".json,application/json", hidden: true });
   const restore = el("button", { textContent: t("open_save"), onclick: () => file.click() });
+  const runAuthor = (mode: AuthorMode) =>
+    openWorldAuthor(mode, world, (id, worlds) => {
+      state.info.worlds = worlds;
+      void openHome(worlds.find((w) => w.id === id) ?? world);
+    });
+  const createBtn = state.info.canAuthorWorlds ? el("button", { type: "button", textContent: t("author_create"), onclick: () => runAuthor("create") }) : undefined;
+  const reviseBtn = state.info.canAuthorWorlds && world.editable ? el("button", { type: "button", textContent: t("author_revise"), onclick: () => runAuthor("revise") }) : undefined;
+  const translateBtn = state.info.canAuthorWorlds && world.editable ? el("button", { type: "button", textContent: t("author_translate"), onclick: () => runAuthor("translate") }) : undefined;
   file.onchange = async () => {
     const chosen = file.files?.[0];
     if (!chosen) return;
@@ -223,7 +232,7 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
         noModelBar,
         ...world.extensions.map((item, i) => optionRow(item, extensions[i]!)),
         ready.element,
-        el("div", { className: "hero-actions" }, resume, enter, restore, file),
+        el("div", { className: "hero-actions" }, resume, enter, restore, createBtn, reviseBtn, translateBtn, file),
         problem,
       ),
       games.length > 0 &&

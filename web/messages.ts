@@ -28,7 +28,7 @@ export type SchemaNode = {
 export type Choice = { id: string; title: string; summary: string; problem?: string };
 export type GameplayPackView = { id: string; title: string; summary: string; main: string; plugins: string[] };
 
-export type ProviderType = "openai-compatible" | "anthropic" | "google";
+export type ProviderType = "openai-compatible" | "openai" | "anthropic" | "google";
 
 export type PermissionStatus = "trusted" | "untrusted" | "changed";
 
@@ -117,11 +117,12 @@ export type Start = {
   /** The languages this page is translated into; stories can be told in any other as well. */
   languages: string[];
   themes: { id: string; title: string; modes: ("dark" | "light")[] }[];
-  worlds: (Choice & { cover?: string; theme?: string; style?: string; main?: string; plugins?: string[]; extensions: Choice[] })[];
+  worlds: (Choice & { cover?: string; theme?: string; style?: string; main?: string; plugins?: string[]; editable?: boolean; extensions: Choice[] })[];
   gameplayPacks: GameplayPackView[];
   /** Newest first. */
   games: { id: string; world: string | null; time: string; title?: string }[];
   hasModel: boolean;
+  hasSpeech: boolean;
   models: Record<string, string>;
   modelConfig: ModelsView;
   network: NetworkView;
@@ -134,9 +135,17 @@ export type Start = {
   installedPacks: InstalledPackView[];
   trustedSources: TrustedSourcesView;
   canInstallPacks: boolean;
+  canAuthorWorlds?: boolean;
 };
 
 export type Branch = { seq: number; turn: number; time: string; preview: string; active: boolean };
+
+export type ReplyVersion = {
+  seq: number;
+  target: number;
+  said?: string;
+  texts: string[];
+};
 
 export type ViewBlock = { plugin: string; block: ReadableBlock };
 
@@ -149,6 +158,8 @@ export type ShownStep = {
   said?: string;
   /** `story` is prose; everything else is a message of the game. */
   shows: { block: ReadableBlock; story: boolean }[];
+  /** Present only when this reply has sibling versions sharing the same parent turn. */
+  versions?: ReplyVersion[];
 };
 
 export type ScreenEvent =
