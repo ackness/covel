@@ -84,7 +84,7 @@ export type Start = {
   /** The languages this page is translated into; stories can be told in any other as well. */
   languages: string[];
   themes: { id: string; title: string; modes: ("dark" | "light")[] }[];
-  worlds: (Choice & { cover?: string; theme?: string; style?: string; main?: string; plugins?: string[]; extensions: Choice[] })[];
+  worlds: (Choice & { cover?: string; theme?: string; style?: string; main?: string; plugins?: string[]; editable?: boolean; extensions: Choice[] })[];
   gameplayPacks: GameplayPackView[];
   /** Newest first. */
   games: { id: string; world: string | null; time: string; title?: string }[];
@@ -97,6 +97,7 @@ export type Start = {
   plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode; slot?: "main" | "combat" })[];
   permissions: ExternalPluginPermission[];
   canEditPermissions: boolean;
+  canAuthorWorlds?: boolean;
 };
 
 export type Branch = { seq: number; turn: number; time: string; preview: string; active: boolean };

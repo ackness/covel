@@ -11,6 +11,7 @@ import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, 
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
+import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack } from "../cli/world-author.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
 import type { Branch, ScreenEvent, ShownStep, Start } from "./messages.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
@@ -57,6 +58,10 @@ const newGame = z.object({
   main: z.string().trim().min(1).optional(),
   plugins: z.array(z.string().trim().min(1)).min(1).max(64).optional(),
 });
+
+const authorCreateReq = z.strictObject({ prompt: z.string().trim().min(1).max(8000), language: z.string().trim().min(1).default("en"), gameplay: z.string().trim().min(1).optional(), slug: z.string().trim().min(1).optional() });
+const authorReviseReq = z.strictObject({ slug: z.string().trim().min(1), request: z.string().trim().min(1).max(8000), language: z.string().trim().min(1).default("en") });
+const authorTranslateReq = z.strictObject({ slug: z.string().trim().min(1), targetLanguage: z.string().trim().min(1), sourceLanguage: z.string().trim().min(1).optional() });
 
 /** Filters browser defaults for game creation, refusing any non-player field for installed plugins. */
 function playerDefaultsFor(
@@ -153,6 +158,7 @@ export type WebOptions =
       models?: Record<string, string>;
       modelsPath?: string;
       gamesPath?: string;
+      packsDir?: string;
       reload?: () => Promise<{ kernel: Kernel; packs: Packs }>;
       packs: Packs;
       password?: string;
@@ -170,6 +176,7 @@ export type WebOptions =
       models?: undefined;
       modelsPath?: undefined;
       gamesPath?: undefined;
+      packsDir?: undefined;
       reload?: undefined;
     };
 
@@ -180,12 +187,13 @@ export type WebOptions =
 export function createWeb(options: WebOptions) {
   const visitors = options.public;
   const assets = visitors ? undefined : options.assets;
-  const { password, modelsPath, gamesPath, reload } = options;
+  const { password, modelsPath, gamesPath, packsDir, reload } = options;
   let kernel = options.kernel;
   let packs = visitors ? visitors.packs : options.packs;
   const readers = new Map<ServerResponse, { id: string; game: Game }>();
   const openGames = new Map<string, Game>();
   const canEditPermissions = !visitors && Boolean(gamesPath && gamesPath !== ":memory:" && reload);
+  const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath !== ":memory:" && reload);
   let closing = false;
   let trustQueue: Promise<unknown> = Promise.resolve();
   let kernelGen = 0;
@@ -232,6 +240,7 @@ export function createWeb(options: WebOptions) {
     return all.filter((w) => !w.extends).map((w) => ({
       ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
       main: w.main!, plugins: w.plugins,
+      ...(canAuthorWorlds && isEditableWorldPack(w.folder, packsDir) ? { editable: true } : {}),
       extensions: all.filter((extension) => extension.extends === w.id).map(choice),
     }));
   };
@@ -269,6 +278,7 @@ export function createWeb(options: WebOptions) {
       gameplayPacks: describeGameplayPacks(packs, texts, language),
       permissions: visitors ? [] : inspectPermissions(packs, gamesPath, language),
       canEditPermissions,
+      ...(canAuthorWorlds ? { canAuthorWorlds: true } : {}),
       worlds,
       games,
       hasModel,
@@ -416,6 +426,16 @@ export function createWeb(options: WebOptions) {
             };
           }),
         );
+      }
+      if (request.method === "POST" && area === "worlds" && id === "author" && action && ["create", "revise", "translate"].includes(action)) {
+        if (visitors || !canAuthorWorlds) throw fail("not_allowed", visitors ? "Disabled on a public server" : "World authoring is not enabled here");
+        const out = action === "create"
+          ? await authorCreateWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, ...(await body(request, authorCreateReq)) })
+          : action === "revise"
+            ? await authorReviseWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, ...(await body(request, authorReviseReq)) })
+            : await authorTranslateWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, ...(await body(request, authorTranslateReq)) });
+        await serializeTrust(() => refreshAfterTrust());
+        return sendJson(response, { ok: true, id: out.id, title: out.title, files: out.files, worlds: describeWorlds(language) });
       }
       if (request.method === "POST" && url.pathname === "/restore") {
         // Leave room for several MB of history while bounding the JSON we hold in memory.

@@ -171,7 +171,15 @@ export function worldAuthor(validate: ValidateWorldDraft = async () => ({ proble
       ];
       return runTool(ctx, "world_draft", "Return a pure-data world draft", draftOut, messages, () => {
         const short = input.prompt.split(/[.!?\n]/)[0]!.trim().slice(0, 48) || "Custom World";
-        return { slug: input.slug || slugifyWorld(short), title: short, summary: input.prompt.slice(0, 180), worldPrompt: `# ${short}\n\n${input.prompt}\n`, settings: {} };
+        const settings: Record<string, Record<string, Json>> = {};
+        for (const [id, raw] of Object.entries(input.schemas)) {
+          if (id === input.main || !raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+          const req = Array.isArray(raw.required) ? raw.required.filter((k): k is string => typeof k === "string") : [];
+          const props = raw.properties && typeof raw.properties === "object" && !Array.isArray(raw.properties) ? (raw.properties as Record<string, Record<string, Json>>) : {};
+          const init = Object.fromEntries(req.filter((k) => props[k]?.type === "array").map((k) => [k, [] as Json]));
+          if (Object.keys(init).length) settings[id] = init;
+        }
+        return { slug: input.slug || slugifyWorld(short), title: short, summary: input.prompt.slice(0, 180), worldPrompt: `# ${short}\n\n${input.prompt}\n`, settings };
       }, (draft) => ({ slug: slugSchema.parse(input.slug || slugifyWorld(draft.slug ?? draft.title)), pack: buildCreatedPack(draft, input.main, input.plugins, lang) }));
     },
     async revise(input, ctx) {

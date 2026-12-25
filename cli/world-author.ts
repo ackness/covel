@@ -178,7 +178,7 @@ async function runAuthorCall(opts: { packsDir: string; mode: "create" | "update"
     });
     const game = await kernel.create({ id: "author", main: stubMain.id, plugins: [stubMain.id], language: opts.language });
     const res = await game.call(`world-author@1/${opts.method}`, opts.input);
-    if (!res.ok) throw res.error;
+    if (!res.ok) throw fail(res.error.code, res.error.message, { retryable: res.error.retryable });
     if (!pending) throw fail("internal", "World pack was not staged");
     const committed = pending();
     cleanupPending = () => {};

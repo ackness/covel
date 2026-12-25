@@ -9,17 +9,23 @@ import { snapshot, trustFile, trustHint } from "./plugins.ts";
 import { packHelp, programOptions } from "./program.ts";
 import { readTexts } from "./texts.ts";
 import { grantPermission } from "./trust.ts";
+import { authorCreateWorld, authorReviseWorld, authorTranslateWorld } from "./world-author.ts";
 
-const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <id> | import-sillytavern <file>
+const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <id> | import-sillytavern <file> | create <prompt> | revise <id> <request> | translate <id> <lang>
   list                       List packs without running their code
   check <folder>             Check a pack with fixed answers
   trust <id>                 Allow this version of a plugin to run in the sandbox
   import-sillytavern <file>  Convert a SillyTavern card/lorebook into a pure-data world pack
+  create <prompt>            Create a pure-data world pack by talking
+  revise <id> <request>      Revise an existing pure-data world pack
+  translate <id> <lang>      Translate an existing pure-data world pack into another language
 ${packHelp}
+  --models <file>            Model configuration file for create/revise/translate
+  --gameplay <pack>          Gameplay pack for create (story, tabletop-rpg, visual-novel, chronicle)
   --out <folder>             Target folder for import-sillytavern
   --lorebook <file>          Additional SillyTavern lorebook JSON to merge on import
-  --id <slug>                Pack folder id for import-sillytavern
-  --language <tag>           Content language tag for import-sillytavern (default: en)`;
+  --id <slug>                Pack folder id for import-sillytavern or create
+  --language <tag>           Content language tag (default: en)`;
 
 async function run() {
   const { values, positionals: [action, target, more] } = parseArgs({
@@ -27,6 +33,8 @@ async function run() {
       help: { type: "boolean" },
       games: programOptions.games,
       packs: programOptions.packs,
+      models: programOptions.models,
+      gameplay: { type: "string" },
       out: { type: "string" },
       lorebook: { type: "string" },
       id: { type: "string" },
@@ -36,6 +44,27 @@ async function run() {
   });
   if (values.help) return console.log(help);
   const language = Intl.DateTimeFormat().resolvedOptions().locale;
+  if (action === "create" && target && !more) {
+    const out = await authorCreateWorld({
+      packsDir: values.packs, modelsPath: values.models, gamesFile: values.games,
+      prompt: target, language: values.language ?? language, gameplay: values.gameplay, slug: values.id,
+    });
+    return console.log(`Created ${out.id} (${out.files.length} files): ${out.folder}`);
+  }
+  if (action === "revise" && target && more) {
+    const out = await authorReviseWorld({
+      packsDir: values.packs, modelsPath: values.models, gamesFile: values.games,
+      slug: target, request: more, language: values.language ?? language,
+    });
+    return console.log(`Revised ${out.id} (${out.files.length} files): ${out.folder}`);
+  }
+  if (action === "translate" && target && more) {
+    const out = await authorTranslateWorld({
+      packsDir: values.packs, modelsPath: values.models, gamesFile: values.games,
+      slug: target, targetLanguage: more, sourceLanguage: values.language,
+    });
+    return console.log(`Translated ${out.id} to ${more} (${out.files.length} files): ${out.folder}`);
+  }
   if (action === "import-sillytavern" && target && !more) {
     const texts = readTexts(resolve(import.meta.dirname, "texts"));
     const result = importSillyTavern({

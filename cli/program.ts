@@ -76,6 +76,7 @@ export async function createProgram(options: { games: string; models?: string; d
     packs,
     assets,
     gamesPath: trustGames !== ":memory:" ? trustGames : undefined,
+    packsDir: options.packs,
     reload: assemble,
     hasModel: config !== undefined,
     models: config?.text ?? {},

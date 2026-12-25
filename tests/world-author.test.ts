@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,6 +13,9 @@ import { checkPack } from "../cli/check.ts";
 import { findPacks } from "../cli/packs.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
 import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack, readWorldPackData, saveWorldPackData } from "../cli/world-author.ts";
+import type { Start } from "../web/messages.ts";
+import { createWeb } from "../web/server.ts";
+import { createPublicVisitors } from "../web/visitors.ts";
 
 function mockModel(replies: ({ name: string; input: Json }[])[]) {
   let i = 0;
@@ -168,4 +174,66 @@ test("invalid drafts write nothing, existing packs stay untouched, and code/trav
   await authorReviseWorld({ packsDir, slug: "raft-market", request: "Add a night ferryman" });
   await authorTranslateWorld({ packsDir, slug: "raft-market", targetLanguage: "zh" });
   assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), created.folder)).problems, []);
+});
+
+test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF, publicMode refusal, and reload cleanly", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-g2-web-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const packsDir = join(dir, "packs");
+  const gamesDb = join(dir, "games.db");
+  const modelsPath = join(dir, "none.json");
+  await mkdir(packsDir, { recursive: true });
+
+  // 1. CLI create -> revise -> translate -> check
+  const cli = (args: string[]) => spawnSync(process.execPath, ["cli/pack.ts", "--packs", packsDir, "--games", gamesDb, "--models", modelsPath, ...args], { encoding: "utf8" });
+  assert.equal(cli(["create", "Glass observatory on a frozen lake", "--id", "glass-lake", "--language", "en", "--gameplay", "story"]).status, 0);
+  assert.equal(cli(["revise", "glass-lake", "Add a cracked brass telescope"]).status, 0);
+  assert.equal(cli(["translate", "glass-lake", "zh"]).status, 0);
+  assert.equal(cli(["check", join(packsDir, "glass-lake")]).status, 0);
+
+  // 2. Private Web API with Basic Auth: create, revise, translate, reload, reject CSRF & built-in overwrite.
+  const prog = await createProgram({ games: gamesDb, packs: packsDir, models: modelsPath });
+  const server = createWeb({ ...prog, password: "secret" }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://localhost:${(server.address() as AddressInfo).port}`;
+  const auth = `Basic ${Buffer.from("user:secret").toString("base64")}`;
+  const post = (path: string, body: unknown, extraHeaders: Record<string, string> = {}) =>
+    fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: auth, ...extraHeaders }, body: JSON.stringify(body) });
+
+  // Unauthorized & cross-site CSRF rejected.
+  assert.equal((await fetch(`${base}/worlds/author/create`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "x" }) })).status, 401);
+  assert.equal((await post("/worlds/author/create", { prompt: "x" }, { "sec-fetch-site": "cross-site" })).status, 403);
+
+  const start = (await (await fetch(`${base}/start?language=en`, { headers: { authorization: auth } })).json()) as Start;
+  assert.equal(start.canAuthorWorlds, true);
+  assert.equal(start.worlds.find((w) => w.id === "mist-harbour")?.editable, undefined);
+  assert.equal(start.worlds.find((w) => w.id === "glass-lake")?.editable, true);
+
+  // Built-in world overwrite rejected with 403.
+  assert.equal((await post("/worlds/author/revise", { slug: "mist-harbour", request: "edit" })).status, 403);
+
+  // Create -> revise -> translate via HTTP API.
+  const cRes = await post("/worlds/author/create?language=en", { prompt: "A clockwork train crossing red sand", slug: "red-sand", language: "en", gameplay: "chronicle" });
+  assert.equal(cRes.status, 200);
+  const cJson = (await cRes.json()) as { ok: true; id: string; worlds: Start["worlds"] };
+  assert.equal(cJson.id, "red-sand");
+  assert.equal(cJson.worlds.find((w) => w.id === "red-sand")?.editable, true);
+
+  assert.equal((await post("/worlds/author/revise?language=en", { slug: "red-sand", request: "Add a blind navigator" })).status, 200);
+  assert.equal((await post("/worlds/author/translate?language=zh", { slug: "red-sand", targetLanguage: "zh" })).status, 200);
+
+  // Start a game in the created world via POST /games!
+  const gRes = await post("/games", { world: "red-sand", language: "zh" });
+  assert.equal(gRes.status, 200);
+
+  // 3. Public mode refuses /worlds/author/* with 403 and hides canAuthorWorlds.
+  const visitors = await createPublicVisitors({});
+  const pubServer = createWeb({ public: visitors }).listen(0, "127.0.0.1");
+  await once(pubServer, "listening");
+  t.after(() => { pubServer.closeAllConnections(); pubServer.close(); visitors.disposeAll(); });
+  const pubBase = `http://localhost:${(pubServer.address() as AddressInfo).port}`;
+  const pubStart = (await (await fetch(`${pubBase}/start?language=en`)).json()) as Start;
+  assert.equal(pubStart.canAuthorWorlds, undefined);
+  assert.equal((await fetch(`${pubBase}/worlds/author/create`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "x" }) })).status, 403);
 });
