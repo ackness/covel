@@ -64,6 +64,29 @@
         "minimal": { "en": "Minimal edge", "zh": "极简轻边", "ja": "ミニマル", "ru": "Минимализм" }
       },
       "attr": "data-theme-stage"
+    },
+    "homeLayout": {
+      "type": "enum",
+      "label": {
+        "en": "Home layout",
+        "zh": "首页版式",
+        "ja": "ホームレイアウト",
+        "ru": "Макет главной"
+      },
+      "description": {
+        "en": "Switches the Home screen hierarchy between Cinema, Editorial Folio, and Workbench.",
+        "zh": "在影院画幅、杂志双栏与极简工作台三种首页层次间切换。",
+        "ja": "ホーム画面の構成をシネマ・エディトリアル・ワークベンチから選びます。",
+        "ru": "Переключает макет главной между Кино, Журналом и Верстаком."
+      },
+      "options": ["cinema", "editorial", "workbench"],
+      "default": "cinema",
+      "optionLabels": {
+        "cinema": { "en": "Cinema", "zh": "影院画幅", "ja": "シネマ", "ru": "Кино" },
+        "editorial": { "en": "Editorial", "zh": "杂志双栏", "ja": "エディトリアル", "ru": "Журнал" },
+        "workbench": { "en": "Workbench", "zh": "极简工作台", "ja": "ワークベンチ", "ru": "Верстак" }
+      },
+      "attr": "data-theme-home-layout"
     }
   }
 }

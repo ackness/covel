@@ -1,4 +1,4 @@
-/* Default (Studio): flagship modern literary workspace with crisp surfaces, calm contrast, and tunable accent/density/stage framing. */
+/* Default (Studio): flagship modern literary workspace with crisp surfaces and Cinema / Editorial / Workbench Home layouts. */
 :root {
   color-scheme: dark;
   --ground: #0d0f14; --surface: #151820; --raised: #1c202b; --dialog-bg: #171b24;
@@ -28,25 +28,29 @@ html[data-mode="light"] {
 html[data-mode="light"] .home, html[data-mode="light"] .game { background: transparent; }
 html[data-mode="light"] .hero h1 { text-shadow: none; }
 
-/* Declarative setting: accent palette */
+/* Declarative settings: accent palette, layout density & stage framing */
 html[data-theme-accent="ocean"] { --accent: #5ab4f5; --accent-2: #54d1de; --em-color: #95d2ff; --said-bg: #162638; --said-line: #2b4e70; }
 html[data-mode="light"][data-theme-accent="ocean"] { --accent: #1369ad; --accent-2: #0e7c8a; --em-color: #0f5289; --said-bg: #e6f2fc; --said-line: #bad8f2; }
 html[data-theme-accent="emerald"] { --accent: #5fd9a6; --accent-2: #6dc4dc; --em-color: #9beed0; --said-bg: #142c24; --said-line: #285646; }
 html[data-mode="light"][data-theme-accent="emerald"] { --accent: #157a55; --accent-2: #1f6f8a; --em-color: #115f42; --said-bg: #e7f7ef; --said-line: #b7e3cd; }
 html[data-theme-accent="amber"] { --accent: #ebb054; --accent-2: #e88e74; --em-color: #f6cc89; --said-bg: #2d2214; --said-line: #574124; }
 html[data-mode="light"][data-theme-accent="amber"] { --accent: #a45412; --accent-2: #8a3c2b; --em-color: #84400c; --said-bg: #faf0e1; --said-line: #e8cfa8; }
-
-/* Declarative setting: layout density */
 html[data-theme-density="compact"] { --story-width: 44rem; --panel-width: 18.5rem; --gutter: 0.75rem; }
 html[data-theme-density="compact"] [data-slot="side-card"] { padding: 0.65rem 0.75rem; }
 html[data-theme-density="spacious"] { --story-width: 51rem; --panel-width: 24rem; --gutter: 1.5rem; }
 html[data-theme-density="spacious"] [data-slot="side-card"] { padding: 1.05rem 1.1rem; }
-
-/* Declarative setting: stage framing */
 html[data-theme-stage="cinematic"] { --stage-radius: 0.25rem; --stage-box-radius: 0.25rem; --stage-border: transparent; }
 html[data-theme-stage="minimal"] { --stage-box-shadow: none; --stage-box-border: var(--line); --stage-hud-border: transparent; }
 
+/* Declarative setting: Home layout (cinema | editorial | workbench) */
+[data-slot="home-hero"] { background: transparent; border: 0; box-shadow: none; backdrop-filter: none; }
+html[data-theme-home-layout="editorial"] [data-slot="home-hero"] { border-bottom: 1px solid var(--line); border-radius: 0; }
+html[data-theme-home-layout="editorial"] [data-slot="world-card"] { border-radius: 0; background: transparent; box-shadow: none; }
+html[data-theme-home-layout="workbench"] [data-slot="home-view"] { max-width: 68rem; gap: 1.25rem; }
+html[data-theme-home-layout="workbench"] [data-slot="home-hero"] { border-bottom: 1px solid var(--line); border-radius: 0; }
+html[data-theme-home-layout="workbench"] [data-slot="world-card"] { border-radius: var(--radius-sm); box-shadow: none; }
+html[data-theme-home-layout="workbench"] [data-slot="save-row"] { border-radius: var(--radius-sm); padding-block: 0.55rem; }
+
 body:has(.game) [data-slot="backdrop"] { display: none; }
 body:not(:has(.game)) .covel-backdrop-img { opacity: 0.34; }
-[data-slot="home-hero"] { background: color-mix(in srgb, var(--surface) 88%, transparent); }
 [data-slot="floating-panel"] { box-shadow: var(--shadow-lg); border: 1px solid var(--line-strong); }
