@@ -1,0 +1,19 @@
+{
+  "settings.entries.name": "名前",
+  "settings.entries.keys": "別名",
+  "settings.entries.person": "人物",
+  "settings.entries.category": "分類",
+  "settings.entries.hidden": "判明するまで隠す",
+  "settings.entries.always": "最初から語り手に伝える",
+  "settings.entries.text": "語り手向けの設定",
+  "settings.entries.about": "プレイヤー向けの説明",
+  "settings.entries.image": "画像",
+  "group_person": "人物 ({count})",
+  "group_place": "場所 ({count})",
+  "group_item": "アイテム ({count})",
+  "group_legend": "伝承 ({count})",
+  "discovered": "辞典に登録：{name}",
+  "updated": "辞典を更新：{name}",
+  "known_list": "プレイヤーがすでに知っている辞典の項目：",
+  "locked_list": "未解放の辞典の項目（物語で明かされたら id で解放可能）："
+}
