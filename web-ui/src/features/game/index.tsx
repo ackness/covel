@@ -61,6 +61,14 @@ export default function GameView({ encodedId }: { encodedId: string }) {
     infoRef.current = info;
   }, [info]);
 
+  /* Refresh `/start` once if this open game id is missing from `info.games` (e.g. after public-mode remap or deep link). */
+  const refreshedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!info || gameMeta || refreshedForRef.current === gameId) return;
+    refreshedForRef.current = gameId;
+    void refreshStart();
+  }, [info, gameMeta, gameId, refreshStart]);
+
   /* Reset draft when navigating to a different game unless carried over by a public-mode save remap. */
   const prevEncodedRef = useRef(encodedId);
   useEffect(() => {
@@ -395,6 +403,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                 key={gameId}
                 gameId={gameId}
                 steps={snap.steps}
+                screenGen={snap.screenGen}
                 pendingSaid={snap.pendingSaid}
                 preview={snap.preview}
                 busy={busy}
@@ -419,7 +428,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
 
           {/* Persistent Dock: Alerts + Focus/Ideas + Edit Banner + Spectator Auto + Composer */}
           <div className="shrink-0 border-t border-border/80 bg-[var(--header-bg)]/92 backdrop-blur-sm">
-            <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-2.5 px-4 py-3 sm:px-6">
+            <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-2 px-3.5 py-2 sm:gap-2.5 sm:px-6 sm:py-3">
               {snap.notice ? (
                 <Alert
                   variant={snap.notice.kind === "error" || snap.notice.kind === "offline" ? "destructive" : "warning"}

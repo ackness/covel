@@ -20,6 +20,7 @@ const hasVisibleContent = (step: ShownStep) => Boolean(step.said) || step.shows.
 export type StoryViewProps = {
   gameId: string;
   steps: readonly ShownStep[];
+  screenGen: number;
   pendingSaid: string | null;
   preview: string;
   busy: boolean;
@@ -35,6 +36,7 @@ type SpeechState = { key: string; status: "loading" | "playing" };
 export function StoryView({
   gameId,
   steps,
+  screenGen,
   pendingSaid,
   preview,
   busy,
@@ -52,6 +54,7 @@ export function StoryView({
   const preserveRef = useRef<{ fromBottom: number } | null>(null);
   const followingRef = useRef(true);
   const prevStepCountRef = useRef(0);
+  const prevAnchoredGenRef = useRef(screenGen);
   const prevLimitRef = useRef(prefs.visibleMessages);
 
   const [extraShown, setExtraShown] = useState(0);
@@ -99,6 +102,15 @@ export function StoryView({
     };
   }, [stopSpeech]);
 
+  /* Reset transient compare panels on full screen resets (undo / branch switch). */
+  const prevScreenGenRef = useRef(screenGen);
+  useEffect(() => {
+    if (prevScreenGenRef.current !== screenGen) {
+      prevScreenGenRef.current = screenGen;
+      setComparingSeqs(new Set());
+    }
+  }, [screenGen]);
+
   /* Reset extraShown when user changes visibleMessages limit in Reading settings. */
   const visibleSteps = useMemo(() => steps.filter(hasVisibleContent), [steps]);
   const effectiveExtra = prevLimitRef.current === prefs.visibleMessages ? extraShown : 0;
@@ -119,7 +131,7 @@ export function StoryView({
     return -1;
   }, [shown]);
 
-  /* Preserve scroll position on Show Earlier, or follow newest answer up to its first line. */
+  /* Preserve scroll position on Show Earlier, follow bottom on full screen load, or anchor live replies at their opening line. */
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -129,7 +141,11 @@ export function StoryView({
     } else if (followingRef.current) {
       const bottom = Math.max(0, el.scrollHeight - el.clientHeight);
       const anchor = anchorRef.current;
-      if (anchor && anchor.isConnected && visibleSteps.length > prevStepCountRef.current) {
+      const isIncrementalLiveStep =
+        prevStepCountRef.current > 0 &&
+        prevAnchoredGenRef.current === screenGen &&
+        visibleSteps.length > prevStepCountRef.current;
+      if (anchor && anchor.isConnected && isIncrementalLiveStep) {
         const top = Math.max(0, el.scrollTop + anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - 24);
         el.scrollTop = Math.min(bottom, top);
       } else {
@@ -137,8 +153,9 @@ export function StoryView({
       }
     }
     prevStepCountRef.current = visibleSteps.length;
+    prevAnchoredGenRef.current = screenGen;
     setShowToEnd(el.scrollHeight - el.scrollTop - el.clientHeight >= 80);
-  }, [shown, preview, pendingSaid, busy, visibleSteps.length]);
+  }, [shown, preview, pendingSaid, busy, visibleSteps.length, screenGen]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;

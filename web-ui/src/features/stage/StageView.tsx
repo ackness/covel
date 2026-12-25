@@ -233,14 +233,14 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
       </div>
 
       {/* Cast Portraits Lineup */}
-      <div className="stage-cast relative z-10 flex flex-1 flex-wrap items-end justify-center gap-3 px-4 py-2 @md/stage:gap-5">
+      <div className="stage-cast relative z-10 flex flex-1 flex-wrap items-end justify-center gap-4 px-4 pt-2 @md/stage:gap-8">
         {castCards.map((card) => {
           const expr = card.rows[0]?.value;
           const speakerState = hasMatch ? (norm(card.title) === activeSpeaker ? "active" : "dim") : "idle";
           const monogram = (
             <div
               aria-hidden="true"
-              className="stage-monogram flex aspect-[3/4] w-24 items-center justify-center rounded-md border border-white/15 bg-black/45 text-2xl font-semibold text-white/85 backdrop-blur-sm @md/stage:w-32"
+              className="stage-monogram flex aspect-[3/4] w-28 items-center justify-center rounded-md border border-white/15 bg-black/45 text-2xl font-semibold text-white/85 backdrop-blur-sm @md/stage:w-36"
             >
               {card.title.slice(0, 1).toUpperCase()}
             </div>
@@ -252,26 +252,24 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
               data-speaker={speakerState}
               className={cn(
                 "stage-actor anim-portrait flex flex-col items-center gap-1.5",
-                speakerState === "active" && "scale-[1.04] opacity-100",
+                speakerState === "active" && "scale-[1.05] opacity-100",
                 speakerState === "dim" && "scale-95 opacity-55 brightness-75",
                 speakerState === "idle" && "opacity-95",
               )}
             >
-              <div className="overflow-hidden rounded-md border border-white/20 shadow-[var(--shadow-md)]">
-                {card.image ? (
-                  <AssetImage
-                    assetRef={card.image}
-                    alt={card.title}
-                    loadingLabel={loadingLabel}
-                    failedLabel={failedLabel}
-                    className="stage-portrait aspect-[3/4] w-24 object-cover object-top @md/stage:w-32"
-                    fallback={monogram}
-                  />
-                ) : (
-                  monogram
-                )}
-              </div>
-              <figcaption className="stage-actor-tag flex items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-2.5 py-0.5 text-[11px] text-white backdrop-blur-sm">
+              {card.image ? (
+                <AssetImage
+                  assetRef={card.image}
+                  alt={card.title}
+                  loadingLabel={loadingLabel}
+                  failedLabel={failedLabel}
+                  className="stage-portrait h-44 w-32 object-contain object-bottom drop-shadow-[0_12px_24px_rgba(0,0,0,0.48)] @md/stage:h-60 @md/stage:w-44"
+                  fallback={monogram}
+                />
+              ) : (
+                monogram
+              )}
+              <figcaption className="stage-actor-tag flex items-center gap-1.5 rounded-full border border-white/15 bg-black/65 px-2.5 py-0.5 text-[11px] text-white backdrop-blur-sm">
                 <span className="stage-actor-name font-medium">{card.title}</span>
                 {expr ? <span className="stage-actor-expr text-white/75">{expr}</span> : null}
               </figcaption>
@@ -281,7 +279,7 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
       </div>
 
       {/* Stage Reader Box */}
-      <div className="stage-reader relative z-10 space-y-2.5 bg-gradient-to-t from-black/88 via-black/78 to-transparent px-4 pb-4 pt-6">
+      <div className="stage-reader relative z-10 space-y-2.5 bg-gradient-to-t from-black/88 via-black/78 to-transparent px-4 pb-4 pt-5">
         <div
           role={atEnd ? undefined : "button"}
           tabIndex={atEnd ? undefined : 0}
@@ -293,8 +291,8 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
             }
           }}
           className={cn(
-            "stage-box rounded-lg border border-white/15 bg-black/72 px-4 py-3.5 text-white backdrop-blur-md transition-colors",
-            !atEnd && "cursor-pointer hover:border-white/30",
+            "stage-box rounded-lg border border-white/20 bg-black/78 px-4 py-3.5 text-white shadow-[var(--shadow-md)] backdrop-blur-md transition-colors",
+            !atEnd && "cursor-pointer hover:border-white/35",
           )}
         >
           {current?.speaker ? (
@@ -302,7 +300,7 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
               {current.speaker}
             </div>
           ) : null}
-          <p className="stage-line-text covel-prose min-h-[3.2rem] text-white">
+          <p className="stage-line-text min-h-[3.2rem] font-[family-name:var(--story-font,var(--serif))] text-[length:var(--story-size,1.0625rem)] leading-[var(--story-leading,1.72)] text-white [&_em]:text-amber-200">
             {current ? renderInline(parseInline(current.text, showPreview && atEnd)) : t("stage_empty")}
             {showPreview && atEnd ? <span className="covel-caret" aria-hidden="true" /> : null}
           </p>

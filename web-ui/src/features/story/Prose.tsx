@@ -230,7 +230,7 @@ export function BlockView({
               alt={block.title}
               loadingLabel={loadingLabel}
               failedLabel={failedLabel}
-              className="aspect-[16/10] w-full object-cover"
+              className="aspect-[16/10] w-full object-cover object-[center_20%]"
             />
           </div>
         ) : null}
