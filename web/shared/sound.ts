@@ -25,17 +25,16 @@ function rampVolume(audio: HTMLAudioElement, target: number, ms: number, onDone?
     onDone?.();
     return;
   }
-  const steps = Math.max(1, Math.round(ms / FADE_STEP_MS));
-  let step = 0;
+  const startedAt = Date.now();
   const id = setInterval(() => {
-    step += 1;
-    if (step >= steps) {
+    const progress = Math.min(1, (Date.now() - startedAt) / ms);
+    if (progress >= 1) {
       clearFade(audio);
       audio.volume = to;
       onDone?.();
       return;
     }
-    audio.volume = clampVol(from + ((to - from) * step) / steps);
+    audio.volume = clampVol(from + (to - from) * progress);
   }, FADE_STEP_MS);
   fadeTimers.set(audio, id);
 }
