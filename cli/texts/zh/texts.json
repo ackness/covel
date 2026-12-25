@@ -334,5 +334,13 @@
   "reading_updates_open": "保持所有回合更新展开",
   "reading_visible": "显示消息数量",
   "reading_visible_all": "全部",
-  "show_earlier": "显示更早的消息（{count}）"
+  "show_earlier": "显示更早的消息（{count}）",
+  "public_model_note": "在本会话中使用你自己的模型密钥。仅暂存在会话内存中，绝不写入磁盘。",
+  "public_model_placeholder": "gpt-4o-mini",
+  "public_key_placeholder": "输入你的 API 密钥",
+  "public_key_active_hint": "会话密钥已生效（留空保持不变）",
+  "public_model_apply": "用于当前会话",
+  "public_model_clear": "清除密钥",
+  "public_model_active": "会话模型已启用（仅内存保存）。",
+  "public_model_cleared": "已清除会话密钥，已切回演示模式。"
 }

@@ -69,7 +69,7 @@ export const modelsSchema = z.strictObject({
 });
 export type ModelsConfig = z.infer<typeof modelsSchema>;
 export type SavedKey = { url: string; key: string; type?: ProviderType };
-export type ModelsSource = ModelsConfig | (() => { config?: ModelsConfig; keys?: Record<string, SavedKey>; fetch?: typeof fetch; scrub?: (text: string) => string });
+export type ModelsSource = ModelsConfig | (() => { config?: ModelsConfig; keys?: Record<string, SavedKey>; fetch?: typeof fetch; scrub?: (text: string) => string; scrubTerms?: readonly string[]; signal?: AbortSignal });
 type TextOutput = z.output<typeof model.methods.text.output>;
 
 const PARAM_KEYS = ["reasoningEffort", "maxOutputTokens", "temperature", "topP", "topK", "presencePenalty", "frequencyPenalty", "seed"] as const;
@@ -137,8 +137,12 @@ function detectImageMime(bytes: Uint8Array): string | null {
   const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return "image/png";
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
-  if (b.length >= 12 && b.subarray(0, 4).toString("ascii") === "RIFF" && b.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
+  if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "image/webp";
   return null;
+}
+
+function isMpegFrameAt(b: Buffer, off: number): boolean {
+  return off + 4 <= b.length && b[off] === 0xff && (b[off + 1]! & 0xe0) === 0xe0 && (b[off + 1]! & 0x18) !== 0x08 && (b[off + 1]! & 0x06) !== 0x00 && (b[off + 2]! & 0xf0) !== 0x00 && (b[off + 2]! & 0xf0) !== 0xf0 && (b[off + 2]! & 0x0c) !== 0x0c && (b[off + 3]! & 0x03) !== 0x02;
 }
 
 function detectAudioMime(bytes: Uint8Array): string | null {
@@ -147,33 +151,46 @@ function detectAudioMime(bytes: Uint8Array): string | null {
   if (b.length >= 4 && b.subarray(0, 4).toString("ascii") === "OggS") return "audio/ogg";
   if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3 && b.subarray(0, Math.min(b.length, 64)).includes("webm"))
     return "audio/webm";
-  if (b.length >= 10 && b.subarray(0, 3).toString("ascii") === "ID3" && b[3]! < 0xff && b[4]! < 0xff && (b[6]! | b[7]! | b[8]! | b[9]!) < 0x80)
-    return "audio/mpeg";
-  if (b.length >= 4 && b[0] === 0xff && (b[1]! & 0xe0) === 0xe0 && (b[1]! & 0x18) !== 0x08 && (b[1]! & 0x06) !== 0x00 && (b[2]! & 0xf0) !== 0x00 && (b[2]! & 0xf0) !== 0xf0 && (b[2]! & 0x0c) !== 0x0c)
-    return "audio/mpeg";
+  if (isMpegFrameAt(b, 0)) return "audio/mpeg";
+  if (b.length >= 14 && b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33 && b[3]! < 0xff && b[4]! < 0xff && (b[6]! | b[7]! | b[8]! | b[9]!) < 0x80) {
+    const tagSize = ((b[6]! & 0x7f) << 21) | ((b[7]! & 0x7f) << 14) | ((b[8]! & 0x7f) << 7) | (b[9]! & 0x7f);
+    if (isMpegFrameAt(b, 10 + tagSize + (b[3]! >= 4 && (b[5]! & 0x10) !== 0 ? 10 : 0))) return "audio/mpeg";
+  }
   return null;
 }
 
 /** Providers only accept simple tool names. */
 const encode = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, "_");
 
-/** Removes full keys and long prefix/suffix echoes from provider responses or errors. */
-export function scrubKey(text: string, apiKey?: string): string {
-  if (!apiKey) return text;
-  let out = text.replaceAll(apiKey, "***");
-  if (apiKey.length >= 12) {
-    out = out.replaceAll(apiKey.slice(0, 6), "***").replaceAll(apiKey.slice(-6), "***");
-  }
-  return out;
+function keyNeedles(apiKey?: string): { full: string[]; short: string[] } {
+  if (!apiKey) return { full: [], short: [] };
+  const enc = encodeURIComponent(apiKey);
+  const full = (enc !== apiKey ? [apiKey, enc] : [apiKey]).sort((a, b) => b.length - a.length);
+  const short = [...new Set(full.flatMap((s) => (s.length >= 12 ? [s.slice(0, 6), s.slice(-6)] : [])).filter((p) => !full.includes(p)))];
+  return { full, short };
 }
 
-function scrubJson(value: Json, apiKey?: string): Json {
-  if (!apiKey) return value;
-  if (typeof value === "string") return scrubKey(value, apiKey);
-  if (Array.isArray(value)) return value.map((item) => scrubJson(item, apiKey));
-  if (value && typeof value === "object")
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubJson(v, apiKey)]));
-  return value;
+function suffixPrefixLen(text: string, needles: readonly string[]): number {
+  let keep = 0;
+  for (const n of needles) for (let k = Math.min(text.length, n.length - 1); k > keep; k--) if (text.endsWith(n.slice(0, k))) { keep = k; break; }
+  return keep;
+}
+
+/** Removes full keys (raw and URL-encoded) and long prefix/suffix echoes from provider responses or errors. */
+export function scrubKey(text: string, apiKey?: string): string {
+  if (!apiKey) return text;
+  const { full, short } = keyNeedles(apiKey);
+  return [...full, ...short].reduce((out, needle) => out.replaceAll(needle, "***"), text);
+}
+
+function scrubJson(value: Json, clean: (text: string) => string): Json {
+  if (typeof value === "string") return clean(value);
+  if (Array.isArray(value)) return value.map((item) => scrubJson(item, clean));
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => {
+    if (clean(k) !== k) throw fail("not_allowed", "Model tool call contained sensitive text in an argument name");
+    return [k, scrubJson(v, clean)];
+  }));
 }
 
 function temporary(error: unknown): boolean {
@@ -358,7 +375,7 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
   return definePlugin({ id: "official.models", scope: "host", uses: { assets: every(assets) } })
     .provide(model, {
     async text(input, ctx) {
-      const { config, keys = {}, fetch: sourceFetch, scrub } = typeof source === "function" ? source() : { config: source, keys: {} };
+      const { config, keys = {}, fetch: sourceFetch, scrub, scrubTerms, signal: sourceSignal } = typeof source === "function" ? source() : { config: source, keys: {} };
       if (!config) {
         if (!demo) throw fail("unavailable", "No model is configured");
         return (await demo(input, ctx)) as TextOutput;
@@ -367,7 +384,11 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
       const { name, apiKey, model, params } = resolveTarget(config, keys, purpose, options.fetch ?? sourceFetch);
       const { reasoningEffort, ...callParams } = params;
       const names = new Map(tools.map((t) => [encode(t.name), t.name]));
-      const abortSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT)]);
+      const abortSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT), ...(sourceSignal ? [sourceSignal] : [])]);
+      const clean = (s: string) => { const c = scrubKey(s, apiKey); return scrub ? scrub(c) : c; };
+      const { full: fullKeys, short: shortKeys } = keyNeedles(apiKey);
+      const longer = [...new Set([...fullKeys, ...(scrubTerms ?? []).filter(Boolean)])].sort((a, b) => b.length - a.length);
+      const allNeedles = [...new Set([...longer, ...shortKeys])].sort((a, b) => b.length - a.length);
       const request = {
         model,
         abortSignal,
@@ -387,34 +408,38 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
       const attempt = async () => {
         let failure: unknown;
         const result = streamText({ ...request, onError: ({ error }) => { failure = error; } });
-        const needles = apiKey ? (apiKey.length >= 12 ? [apiKey, apiKey.slice(0, 6), apiKey.slice(-6)] : [apiKey]) : [];
         let pending = "";
         for await (const part of result.stream) {
           if (part.type === "text-delta" || part.type === "reasoning-delta" || part.type.startsWith("tool-")) output = true;
           if (part.type === "text-delta" && preview) {
-            if (!needles.length) await ctx.preview(part.text);
+            if (!allNeedles.length && !scrub) await ctx.preview(part.text);
             else {
-              pending = scrubKey(pending + part.text, apiKey);
-              let keep = 0;
-              for (const n of needles)
-                for (let k = Math.min(pending.length, n.length - 1); k > keep; k--)
-                  if (pending.endsWith(n.slice(0, k))) { keep = k; break; }
-              const safe = pending.slice(0, pending.length - keep);
-              pending = pending.slice(pending.length - keep);
-              if (safe) await ctx.preview(safe);
+              pending = fullKeys.reduce((acc, n) => acc.replaceAll(n, "***"), pending + part.text);
+              const headEnd = pending.length - suffixPrefixLen(pending, longer);
+              pending = shortKeys.reduce((acc, n) => acc.replaceAll(n, "***"), pending.slice(0, headEnd)) + pending.slice(headEnd);
+              const tailStart = pending.length - suffixPrefixLen(pending, longer);
+              let cut = pending.length - suffixPrefixLen(pending, allNeedles);
+              for (let hit = true; hit && cut > 0;) {
+                hit = false;
+                for (const n of allNeedles) {
+                  const idx = pending.indexOf(n, Math.max(0, cut - n.length + 1));
+                  if (idx >= 0 && idx < cut && idx + n.length > cut) { cut = idx + n.length <= tailStart ? idx + n.length : idx; hit = true; break; }
+                }
+              }
+              if (cut > 0) { await ctx.preview(clean(pending.slice(0, cut))); pending = pending.slice(cut); }
             }
           }
         }
-        if (preview && pending) await ctx.preview(scrubKey(pending, apiKey));
+        if (preview && pending) await ctx.preview(clean(pending));
         if (failure) throw failure;
         const [text, toolCalls, usage, reason] = await Promise.all([result.text, result.toolCalls, result.usage, result.finishReason]);
         if (reason === "length" || reason === "content-filter" || reason === "error") throw new Error(`stopped in the middle: ${reason}`);
         return {
           model: name,
-          text: scrubKey(text, apiKey),
+          text: clean(text),
           toolCalls: toolCalls.map((call) => ({
             name: names.get(call.toolName) ?? call.toolName,
-            input: scrubJson(call.input as Json, apiKey),
+            input: apiKey || scrub ? scrubJson(call.input as Json, clean) : (call.input as Json),
           })),
           usage: {
             input: usage.inputTokens ?? 0,
@@ -435,9 +460,9 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
         return await attempt();
       } catch (error) {
         const message = `${name} failed: ${error instanceof Error ? error.message : error}`;
+        const { code } = toFailure(error);
         // Some providers or middleboxes repeat keys or proxy credentials they refuse.
-        const cleaned = scrubKey(message, apiKey);
-        throw fail("unavailable", scrub ? scrub(cleaned) : cleaned, { retryable: !output && temporary(error) });
+        throw fail(code === "not_allowed" ? "not_allowed" : "unavailable", clean(message), { retryable: !output && !abortSignal.aborted && temporary(error) });
       }
     },
   })

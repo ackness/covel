@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, undo } from "./harness.ts";
+import { createAssetStore } from "../../plugins/assets/index.ts";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, startServer, undo, waitForState } from "./harness.ts";
 
 // Valid 4x4 RGBA PNG portrait fixture (keeps test self-contained and pure ASCII).
 const PORTRAIT_PNG = Buffer.from(
@@ -157,4 +158,82 @@ test("desktop & phone: dialogue lines render nameplates and avatars in Read, sur
   await sendAnswer(simple.page, "I walk toward the lamp.");
   assert.equal(await simple.page.locator(".story .dialogue-line").count(), 0);
   simple.assertNoErrors();
+});
+
+test("open version compare refreshes on cast departure and shared pending avatar deduplicates /info polls", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-d3-dedupe-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsDir = join(root, "packs");
+  const worldDir = join(packsDir, "dedupeport");
+  const gamesPath = join(root, "games.db");
+  await mkdir(worldDir, { recursive: true });
+  const store = createAssetStore(join(root, "assets"));
+  const pendingAvatar = store.reserve({ kind: "image", label: "Su Yao" });
+  await writeFile(join(worldDir, "world.json"), JSON.stringify({
+    title: { en: "Dedupe Port" },
+    summary: { en: "Tests compare refresh and shared avatar polling." },
+    main: "official.narrator-dialogue",
+    plugins: ["official.narrator-dialogue", "official.scene"],
+    settings: {
+      "official.narrator-dialogue": { world: "Mist on the stone pier." },
+      "official.scene": {
+        places: [{ id: "pier", name: "Mist Pier" }],
+        cast: [
+          { id: "su", name: "Su Yao", image: pendingAvatar.id },
+          { id: "ge", name: "Old Ge" },
+        ],
+        start: { place: "pier", present: ["su", "ge"] },
+      },
+    },
+  }));
+
+  const server = await startServer(t, { args: ["--packs", packsDir, "--games", gamesPath] });
+  const { page, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
+  let infoPolls = 0;
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname === `/assets/${pendingAvatar.id}/info`) infoPolls++;
+  });
+
+  // Render 15 dialogue lines all referencing the same pending avatar asset (leading narration absorbs demo prefix).
+  const manyLines = "Fog drifts.\n" + Array.from({ length: 15 }, (_, i) => `Su Yao: "Line ${i + 1}."`).join("\n");
+  await startDemoGame(page, { world: "Dedupe Port", intro: manyLines });
+  await page.locator(".story .dialogue-line").first().waitFor({ state: "visible" });
+  assert.equal(await page.locator(".story .dialogue-line").count(), 15);
+  await page.waitForTimeout(150);
+  // Deduplicated poll: 15 simultaneous avatars trigger 1 shared /info fetch per cycle (not 15!).
+  assert.ok(infoPolls >= 1 && infoPolls <= 2, `expected 1-2 deduplicated /info polls for 15 avatars, got ${infoPolls}`);
+
+  // Finalize avatar once -> all 15 avatars swap to ready together!
+  store.put({ id: pendingAvatar.id, data: PORTRAIT_PNG });
+  await page.waitForFunction(() => {
+    const imgs = [...document.querySelectorAll<HTMLImageElement>(".story img.dialogue-avatar")];
+    return imgs.length === 15 && imgs.every((img) => img.dataset.state === "ready" && img.complete && img.naturalWidth > 0);
+  });
+
+  // Create a sibling reply version via Edit so Compare appears, open Compare, then depart Su Yao -> Compare refreshes immediately!
+  await page.locator(".said .said-edit").last().click();
+  const form = page.locator("main.game form");
+  await form.getByRole("textbox").fill('Fog shifts.\nSu Yao: "Second version."\nOld Ge: "Standing watch."');
+  await form.getByRole("button").click();
+  await page.locator(".reply-versions .version-compare-toggle").waitFor({ state: "visible" });
+  await page.locator(".reply-versions .version-compare-toggle").click();
+  await page.locator(".version-compare .dialogue-name", { hasText: "Su Yao" }).first().waitFor({ state: "visible" });
+
+  const leftOk = await page.evaluate(async () => {
+    const encoded = location.hash.slice(2);
+    const res = await fetch(`/games/${encoded}/call`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "scene@1/move", input: { place: "pier", present: ["ge"] }, request: "d-fix2-depart-su" }),
+    });
+    return res.ok && Boolean(((await res.json()) as { ok?: boolean }).ok);
+  });
+  assert.equal(leftOk, true);
+  await waitForState(page, "idle");
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".version-compare .dialogue-name")].every((n) => n.textContent !== "Su Yao"),
+  );
+  assert.equal(await page.locator(".version-compare .dialogue-name", { hasText: "Su Yao" }).count(), 0);
+  assert.equal(await page.locator(".version-compare .dialogue-name", { hasText: "Old Ge" }).count(), 1);
+  assertNoErrors();
 });

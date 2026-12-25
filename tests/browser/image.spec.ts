@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, test, type TestContext } from "node:test";
 import { deflateSync } from "node:zlib";
 import type { Browser } from "playwright";
-import { VIEWPORTS, assertInViewport, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, startServer } from "./harness.ts";
+import { VIEWPORTS, assertInViewport, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, startServer, waitForState } from "./harness.ts";
 
 let browser: Browser;
 
@@ -191,6 +191,51 @@ test("phone width (zh-CN): localized Illustrate button renders placeholder then 
   await img.waitFor({ state: "visible" });
   await assertInViewport(page, img, "phone zh-CN generated illustration");
   await assertNoOverflow(page, "phone zh-CN game after illustration renders");
+  assert.equal(mock.imageCalls, 1);
+  assertNoErrors();
+});
+
+test("generated illustrations survive reading-window redraws when new turns shift the visible window", async (t) => {
+  const mock = await startMockImageMediaServer(t, 60);
+  const server = await startServer(t);
+  writeFileSync(
+    server.modelsPath,
+    JSON.stringify({
+      providers: { main: { type: "openai-compatible", url: mock.baseUrl } },
+      text: { default: "main/mock-chat", image: "main/mock-img" },
+    }),
+  );
+
+  const { page, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
+  // Cap visible window to 10 steps so turn 11 forces renderWindow() to rebuild visible step 10.
+  await page.evaluate(() => localStorage.setItem("visibleMessages", "10"));
+  await startDemoGame(page, { world: "A Letter for the Lighthouse" });
+
+  // Reach 10 visible steps (opening step + 9 answers = 10 visible steps).
+  for (let i = 1; i <= 9; i++) await sendAnswer(page, `Walk step ${i}`);
+  assert.equal(await page.locator(".story .prose").count(), 10);
+
+  // Illustrate the 10th step and wait for ready PNG.
+  await page.locator(".prose-illustrate").last().click();
+  const imgBefore = page.locator('.prose-picture .asset-slot[data-state="ready"] img');
+  await imgBefore.waitFor({ state: "visible" });
+  const assetSrc = await imgBefore.getAttribute("src");
+  assert.ok(assetSrc && assetSrc.includes("/assets/asset-"));
+
+  // Send step 11 -> visible window shifts [1..10], redrawing step 10 -> illustration MUST survive!
+  // (Submit directly since sliding window keeps .prose count at 10 while showing "Show earlier".)
+  const form = page.locator("main.game form");
+  await form.getByRole("textbox").fill("Walk step 10");
+  await form.getByRole("button").click();
+  await page.locator("button.show-earlier").waitFor({ state: "visible" });
+  await waitForState(page, "idle");
+  const imgAfterShift = page.locator(`.prose-picture .asset-slot[data-state="ready"] img[src="${assetSrc}"]`);
+  await imgAfterShift.waitFor({ state: "visible" });
+  assert.equal(await imgAfterShift.evaluate((n: HTMLImageElement) => n.complete && n.naturalWidth === 320), true);
+
+  // Expanding earlier messages redraws again -> illustration still persists!
+  await page.locator("button.show-earlier").click();
+  await imgAfterShift.waitFor({ state: "visible" });
   assert.equal(mock.imageCalls, 1);
   assertNoErrors();
 });
