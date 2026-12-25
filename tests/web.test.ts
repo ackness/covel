@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
@@ -352,12 +352,26 @@ test("story formatting handles blocks, inline marks, streaming and never produce
     { type: "p", children: ["Done *open"] },
     { type: "p", children: ["Next ", { type: "em", text: "live" }] },
   ]);
-  assert.doesNotMatch(readFileSync("web/page/page.ts", "utf8"), /\b(innerHTML|outerHTML|insertAdjacentHTML)\b/);
+  for (const path of globSync("web/page/**/*.ts"))
+    assert.doesNotMatch(readFileSync(path, "utf8"), /\b(innerHTML|outerHTML|insertAdjacentHTML)\b/, path);
 
   const { base } = await setup(t);
-  const res = await fetch(`${base}/format.ts`);
-  assert.equal(res.status, 200);
-  assert.match(res.headers.get("content-type") ?? "", /^text\/javascript\b/);
+  for (const [path, type] of [
+    ["/page.js", /^text\/javascript\b/],
+    ["/format.ts", /^text\/javascript\b/],
+    ["/start.ts", /^text\/javascript\b/],
+    ["/settings/models.ts", /^text\/javascript\b/],
+    ["/style.css", /^text\/css\b/],
+    ["/styles/start.css", /^text\/css\b/],
+  ] as const) {
+    const res = await fetch(base + path);
+    assert.equal(res.status, 200, path);
+    assert.match(res.headers.get("content-type") ?? "", type, path);
+    assert.equal(res.headers.get("content-security-policy"), "default-src 'self'", path);
+  }
+  for (const bad of ["/tsconfig.json", "/../server.ts", "/%2e%2e/server.ts", "/missing.ts", "/settings/missing.ts", "/a/b/c.ts"]) {
+    assert.equal((await fetch(base + bad)).status, 404, bad);
+  }
 });
 
 test("start page chooses the world played last, falling back cleanly", () => {

@@ -1,0 +1,218 @@
+dialog.side-drawer {
+  margin: 0;
+  margin-inline-start: auto;
+  width: min(28rem, 92vw);
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--dialog-bg);
+  padding: 0;
+  overflow: hidden;
+  transform: translateX(100%);
+  transition: transform 200ms ease;
+}
+dialog.side-drawer[open] {
+  transform: translateX(0);
+}
+dialog.side-drawer > .adjust {
+  height: 100%;
+  max-height: 100dvh;
+  overflow-y: auto;
+  padding: 1.15rem 1.25rem 2rem;
+  gap: 1.1rem;
+}
+dialog.settings-dialog > .adjust {
+  max-height: min(82dvh, 42rem);
+  overflow-y: auto;
+}
+.drawer-section,
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+.drawer-section h3,
+.settings-section h3 {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+.readonly-list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.35rem 0.9rem;
+  margin: 0;
+  font-size: 0.85rem;
+}
+.readonly-list dt {
+  color: var(--muted);
+  font-family: var(--mono);
+}
+.readonly-list dd {
+  margin: 0;
+  font-family: var(--mono);
+  word-break: break-all;
+}
+.readonly-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 0.85rem;
+}
+.branch-list,
+.save-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.branch-item,
+.save-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 0.86rem;
+}
+.branch-item.active,
+.save-item.active {
+  border-color: var(--accent);
+}
+.branch-meta,
+.save-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.branch-preview {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+.badge {
+  font-size: 0.72rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: var(--hover-bg);
+  color: var(--accent);
+  font-weight: 600;
+}
+.save-item {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+.save-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+.save-info a,
+.save-info strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.save-actions {
+  display: flex;
+  gap: 0.35rem;
+  flex: none;
+}
+.save-actions button {
+  padding: 0.3rem 0.6rem;
+  font-size: 0.8rem;
+}
+.rename-form {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.rename-form input,
+.provider-card input,
+.settings-section input {
+  width: 100%;
+  padding: 0.42rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.86rem;
+}
+.settings-section h4 {
+  margin: 0.25rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+.provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.provider-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.provider-row {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+}
+.provider-row input {
+  flex: 1;
+}
+.provider-row button {
+  flex: none;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.8rem;
+}
+.models-status {
+  display: block;
+  min-height: 1.1em;
+  word-break: break-word;
+}
+.settings-grid {
+  display: grid;
+  gap: 0.85rem;
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.settings-row select {
+  min-width: 10rem;
+}
+
+.adjust { display: grid; gap: 1rem; overflow-wrap: anywhere; }
+.adjust form { margin: 0; }
+.adjust > :empty { display: none; }
+.adjust h3 { font-size: 0.9rem; color: var(--accent-2); margin-block: 0.5rem; }
+.option { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; padding-block: 0.65rem; cursor: pointer; }
+.option + .option { border-top: 1px solid var(--line); }
+.option small { display: block; }
+.option small:not(.problem), .adjust > small { color: var(--muted); }
+.option input { flex: none; width: 1.15rem; height: 1.15rem; accent-color: var(--accent); }
