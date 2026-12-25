@@ -1,0 +1,12 @@
+[
+  {
+    "id": "dara-quinn", "name": "达拉·奎因", "aliases": ["达拉", "司机"],
+    "about": "四号线列车司机",
+    "image": { "image": "dara-quinn.webp" },
+    "expressions": [{ "id": "urgent", "name": "焦急", "image": { "image": "dara-quinn-urgent.webp" } }]
+  },
+  { "id": "theo-marsh", "name": "西奥·马什", "aliases": ["西奥"], "about": "休班信号维修工", "image": { "image": "theo-marsh.webp" } },
+  { "id": "nadia-haddad", "name": "娜迪娅·哈达德", "aliases": ["娜迪娅"], "about": "夜班护士", "image": { "image": "nadia-haddad.webp" } },
+  { "id": "graham-pike", "name": "格雷厄姆·派克", "aliases": ["格雷厄姆"], "about": "退休土木工程师", "image": { "image": "graham-pike.webp" } },
+  { "id": "kit-alvarez", "name": "基特·阿尔瓦雷斯", "aliases": ["基特"], "about": "外卖骑手", "image": { "image": "kit-alvarez.webp" } }
+]

@@ -1,0 +1,7 @@
+[
+  { "id": "stamina", "name": "Stamina", "about": "Wading cold water, climbing, carrying someone at 2 a.m.", "base": 1, "min": 0, "max": 5, "formula": "value", "kinds": ["stamina"] },
+  { "id": "mechanics", "name": "Mechanics", "about": "Doors, breakers, cab radios, and hand-cranked pumps", "base": 1, "min": 0, "max": 5, "formula": "value", "kinds": ["mechanics"] },
+  { "id": "wayfinding", "name": "Wayfinding", "about": "Reading tunnel markers, counting cross-passages in the dark", "base": 1, "min": 0, "max": 5, "formula": "value", "kinds": ["wayfinding"] },
+  { "id": "insight", "name": "Insight", "about": "Telling real evidence from rumor, reading what people hold back", "base": 1, "min": 0, "max": 5, "formula": "value", "kinds": ["insight"] },
+  { "id": "rapport", "name": "Rapport", "about": "Steadying a frightened car and getting strangers to pull together", "base": 1, "min": 0, "max": 5, "formula": "value", "kinds": ["rapport"] }
+]
