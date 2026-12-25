@@ -20,11 +20,21 @@ export async function readBodyBuffer(
   const { signal, onLimit } = options;
   const abortErr = () => (signal ? (options.onAbort ? options.onAbort(signal) : (signal.reason instanceof Error ? signal.reason : new Error("Aborted"))) : new Error("Aborted"));
   if (signal?.aborted) throw abortErr();
-  const check = (b: Buffer) => { if (b.byteLength > maxBytes) throw onLimit(); return b; };
-  if (typeof raw === "string" || raw instanceof URLSearchParams) return check(Buffer.from(raw.toString(), "utf8"));
-  if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw))
-    return check(raw instanceof ArrayBuffer ? Buffer.from(raw) : Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength));
-  if (raw instanceof Blob) { if (raw.size > maxBytes) throw onLimit(); return Buffer.from(await raw.arrayBuffer()); }
+  if (typeof raw === "string" || raw instanceof URLSearchParams) {
+    const text = typeof raw === "string" ? raw : raw.toString();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) throw onLimit();
+    return Buffer.from(text, "utf8");
+  }
+  if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
+    if (raw.byteLength > maxBytes) throw onLimit();
+    return raw instanceof ArrayBuffer ? Buffer.from(raw) : Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
+  }
+  if (raw instanceof Blob) {
+    if (raw.size > maxBytes) throw onLimit();
+    const buf = Buffer.from(await raw.arrayBuffer());
+    if (buf.byteLength > maxBytes) throw onLimit();
+    return buf;
+  }
 
   let onAbort: (() => void) | undefined;
   const makeAbort = (cancel: () => void) =>
@@ -37,6 +47,29 @@ export async function readBodyBuffer(
 
   const chunks: Uint8Array[] = [];
   let total = 0;
+  const pushChunk = (v: unknown, stop: (reason?: unknown) => void) => {
+    let len: number;
+    if (typeof v === "string") len = Buffer.byteLength(v, "utf8");
+    else if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) len = v.byteLength;
+    else {
+      const err = options.onUnsupported ? options.onUnsupported() : fail("invalid_input", "Unsupported request body");
+      stop(err);
+      throw err;
+    }
+    if (len > maxBytes - total) {
+      const err = onLimit();
+      stop(err);
+      throw err;
+    }
+    total += len;
+    chunks.push(
+      typeof v === "string"
+        ? Buffer.from(v, "utf8")
+        : v instanceof ArrayBuffer
+          ? Buffer.from(new Uint8Array(v))
+          : Buffer.from(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)),
+    );
+  };
   if (typeof (raw as ReadableStream<Uint8Array>).getReader === "function") {
     const reader = (raw as ReadableStream<Uint8Array>).getReader();
     const stop = (reason?: unknown) => { void reader.cancel(reason).catch(() => {}); };
@@ -45,9 +78,7 @@ export async function readBodyBuffer(
       for (;;) {
         const step = aborted ? await Promise.race([reader.read(), aborted]) : await reader.read();
         if (step.done) break;
-        const c = Buffer.from(step.value);
-        if ((total += c.byteLength) > maxBytes) { stop(onLimit()); throw onLimit(); }
-        chunks.push(c);
+        pushChunk(step.value, stop);
       }
       return Buffer.concat(chunks, total);
     } finally {
@@ -63,9 +94,7 @@ export async function readBodyBuffer(
       for (;;) {
         const step = aborted ? await Promise.race([iter.next(), aborted]) : await iter.next();
         if (step.done) break;
-        const c = Buffer.from(step.value);
-        if ((total += c.byteLength) > maxBytes) { stop(); throw onLimit(); }
-        chunks.push(c);
+        pushChunk(step.value, stop);
       }
       return Buffer.concat(chunks, total);
     } finally {

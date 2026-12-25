@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createKernel } from "#kernel";
+import { readBodyBuffer } from "../cli/host-io.ts";
 import { saveModels, testModelConnection } from "../cli/models.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
 import {
@@ -851,9 +852,77 @@ test("407 proxy body and provider error scrubbing, invalid env proxy, NO_PROXY r
   await assert.rejects(pFetch("http://127.0.0.1:9/upload", { method: "POST", body: stalledIter as unknown as BodyInit, signal: ac2.signal }));
   assert.ok(Date.now() - iterStart < 500);
 
-  // Uniform 32 MiB cap enforced on Blob and TypedArray before buffering.
-  const bigBlob = new Blob([new Uint8Array(32 * 1024 * 1024 + 1)]);
+  // Uniform 32 MiB cap enforced on Blob, string, single-chunk stream, and AsyncIterable BEFORE allocating/copying buffers.
+  const overLimitBytes = 32 * 1024 * 1024 + 1;
+  const bigBlob = new Blob([new Uint8Array(overLimitBytes)]);
   await assert.rejects(pFetch("http://127.0.0.1:9/upload", { method: "POST", body: bigBlob }), /buffer limit/);
+
+  const bigStr = "a".repeat(overLimitBytes);
+  const strBefore = process.memoryUsage().arrayBuffers;
+  await assert.rejects(pFetch("http://127.0.0.1:9/upload", { method: "POST", body: bigStr }), /buffer limit/);
+  assert.ok(process.memoryUsage().arrayBuffers - strBefore < 1024 * 1024, "oversized string must reject before allocating a Buffer");
+
+  const bigChunk = new Uint8Array(overLimitBytes);
+  const streamBefore = process.memoryUsage().arrayBuffers;
+  const singleChunkStream = new ReadableStream<Uint8Array>({
+    start(ctrl) { ctrl.enqueue(bigChunk); ctrl.close(); },
+  });
+  await assert.rejects(pFetch("http://127.0.0.1:9/upload", { method: "POST", body: singleChunkStream }), /buffer limit/);
+  assert.ok(process.memoryUsage().arrayBuffers - streamBefore < 1024 * 1024, "oversized stream chunk must reject before copying");
+
+  const iterBefore = process.memoryUsage().arrayBuffers;
+  const singleChunkIter = (async function* () { yield bigChunk; })();
+  await assert.rejects(pFetch("http://127.0.0.1:9/upload", { method: "POST", body: singleChunkIter as unknown as BodyInit }), /buffer limit/);
+  assert.ok(process.memoryUsage().arrayBuffers - iterBefore < 1024 * 1024, "oversized AsyncIterable chunk must reject before copying");
+
+  // Deterministic pre-copy verification on readBodyBuffer (zero Buffer.from allocations on rejection, plus UTF-8 byte length & multi-chunk checks).
+  let bufferFromCalls = 0;
+  const origBufferFrom = Buffer.from;
+  Buffer.from = ((...args: Parameters<typeof Buffer.from>) => {
+    bufferFromCalls++;
+    return origBufferFrom(...args);
+  }) as typeof Buffer.from;
+  try {
+    const onLimit = () => new TypeError("limit");
+    // Multi-byte UTF-8: 6 chars = 12 bytes > 10 byte limit.
+    await assert.rejects(readBodyBuffer("é".repeat(6), 10, { onLimit }), /limit/);
+    await assert.rejects(readBodyBuffer(new Uint8Array(11), 10, { onLimit }), /limit/);
+    await assert.rejects(readBodyBuffer(new ArrayBuffer(11), 10, { onLimit }), /limit/);
+    await assert.rejects(
+      readBodyBuffer(new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new Uint8Array(11)); c.close(); } }), 10, { onLimit }),
+      /limit/,
+    );
+    await assert.rejects(
+      readBodyBuffer((async function* () { yield new Uint8Array(11); })(), 10, { onLimit }),
+      /limit/,
+    );
+    assert.equal(bufferFromCalls, 0, "over-limit string, ArrayBuffer/View, stream, and AsyncIterable must never allocate via Buffer.from");
+
+    // Multi-chunk stream copies chunk 1 (6 bytes) once, then rejects chunk 2 (5 bytes > remaining 4) before copying chunk 2.
+    await assert.rejects(
+      readBodyBuffer(
+        new ReadableStream<Uint8Array>({
+          start(c) { c.enqueue(new Uint8Array(6)); c.enqueue(new Uint8Array(5)); c.close(); },
+        }),
+        10,
+        { onLimit },
+      ),
+      /limit/,
+    );
+    assert.equal(bufferFromCalls, 1, "second chunk exceeding remaining budget must reject before copying");
+  } finally {
+    Buffer.from = origBufferFrom;
+  }
+
+  // Uint16Array chunk preserves all raw bytes rather than truncating elements.
+  const u16 = new Uint16Array([0x1234, 0x5678]);
+  const readU16 = await readBodyBuffer(
+    new ReadableStream<Uint8Array>({ start(c) { c.enqueue(u16 as unknown as Uint8Array); c.close(); } }),
+    16,
+    { onLimit: () => new TypeError("limit") },
+  );
+  assert.deepEqual(readU16, Buffer.from(u16.buffer, u16.byteOffset, u16.byteLength));
+
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(unhandled, 0, "cancel() rejections must never trigger unhandledRejection");
 
