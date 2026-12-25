@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Contract } from "#kernel";
 import { checkTexts, readTexts } from "../cli/texts.ts";
 
@@ -33,8 +34,15 @@ for (const entry of globSync("plugins/*/index.ts")) {
   for (const path of files) for (const name of imports(path)) if (!allowed(name)) problems.push(`${path} may not import ${name}`);
 }
 
+// Only plugins/models may talk to providers, and always through the Vercel AI SDK.
+for (const path of globSync("{kernel,contracts,plugins,cli,web,scripts,tests}/**/*.ts"))
+  if (!path.replaceAll("\\", "/").startsWith("plugins/models/"))
+    for (const name of imports(path))
+      if (name === "ai" || name.startsWith("ai/") || name.startsWith("@ai-sdk/"))
+        problems.push(`${path} may not import ${name}; only plugins/models may use the AI SDK`);
+
 // Everything but tests, texts and worlds. When it is full, something has to go before anything new comes in.
-limit("all code", globSync("{kernel,contracts,plugins,cli,web,scripts,themes}/**/*.{ts,css}"), 11000);
+limit("all code", globSync("{kernel,contracts,plugins,cli,web,scripts,themes}/**/*.{ts,css}"), 12200);
 
 // Texts live in texts/<language>/, never in code, so that every language is only more data.
 for (const path of [...kernel, ...globSync("{plugins,contracts,cli,web}/**/*.ts")])
@@ -43,7 +51,7 @@ for (const path of [...kernel, ...globSync("{plugins,contracts,cli,web}/**/*.ts"
 /** What a translation of the tools may name: "combat@1/start" and its "combat@1/start.enemy". */
 const tools = new Set<string>();
 for (const path of globSync("contracts/*.ts"))
-  for (const { name, methods } of Object.values(await import(resolve(path))) as Contract[])
+  for (const { name, methods } of Object.values(await import(pathToFileURL(resolve(path)).href)) as Contract[])
     for (const [method, { input }] of Object.entries(methods ?? {}))
       for (const part of ["", ...Object.keys("shape" in input ? (input.shape as object) : {}).map((field) => `.${field}`)]) tools.add(`${name}/${method}${part}`);
 

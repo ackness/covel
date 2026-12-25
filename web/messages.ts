@@ -11,9 +11,31 @@ export type ModelProviderView = {
   keySource: "env" | "file" | "none";
 };
 
+export type ReasoningEffort = "provider-default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export type ModelParamsView = {
+  reasoningEffort?: ReasoningEffort;
+  maxOutputTokens?: number;
+  temperature?: number;
+  topP?: number;
+  topK?: number;
+  presencePenalty?: number;
+  frequencyPenalty?: number;
+  seed?: number;
+  stopSequences?: string[];
+};
+
+export type ModelPriceView = {
+  input: number;
+  output: number;
+  cached?: number;
+};
+
 export type ModelsView = {
   providers: ModelProviderView[];
   text: Record<string, string>;
+  params?: Record<string, ModelParamsView>;
+  prices?: Record<string, ModelPriceView>;
 };
 
 export type Start = {
