@@ -199,29 +199,22 @@ export function GettingReady({
   };
 
   return (
-    <Collapsible
-      open={open}
-      onOpenChange={setOpen}
-      data-slot="getting-ready"
-      className="rounded-md border border-border/85 bg-card/85 backdrop-blur-sm"
-    >
+    <Collapsible open={open} onOpenChange={setOpen} data-slot="getting-ready" className="pt-0.5">
       <CollapsibleTrigger asChild>
         <button
           type="button"
-          className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-start text-sm font-medium text-foreground transition-colors hover:bg-accent/50"
+          className="inline-flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 text-start text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
-          <span className="flex min-w-0 items-center gap-2">
-            <SlidersHorizontal className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="truncate">{t("customize_gameplay")}</span>
-            {hasAnyChange ? (
-              <Badge variant="default" className="shrink-0">
-                {t("customized_badge")}
-              </Badge>
-            ) : null}
-          </span>
+          <SlidersHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">{t("customize_gameplay")}</span>
+          {hasAnyChange ? (
+            <Badge variant="default" className="shrink-0">
+              {t("customized_badge")}
+            </Badge>
+          ) : null}
           <ChevronDown
             className={cn(
-              "size-4 shrink-0 text-muted-foreground transition-transform duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+              "size-3.5 shrink-0 transition-transform duration-[var(--dur-fast)] ease-[var(--ease-out)]",
               open && "rotate-180",
             )}
             aria-hidden="true"
@@ -230,7 +223,7 @@ export function GettingReady({
       </CollapsibleTrigger>
 
       <CollapsibleContent>
-        <div className="@container/ready space-y-5 border-t border-border px-4 py-4">
+        <div className="@container/ready mt-3 space-y-5 rounded-md border border-border/75 bg-card/80 p-4 backdrop-blur-sm">
           {world.extensions.length > 0 ? (
             <div className="space-y-2">
               <div className="text-xs font-medium text-muted-foreground">{t("extensions")}</div>

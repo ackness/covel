@@ -405,7 +405,7 @@ export function PacksTab() {
               {stSuccess ? <Alert variant="success">{stSuccess}</Alert> : null}
               {stWarnings.length > 0 ? (
                 <Alert variant="warning" data-slot="st-import-warnings" title={t("st_import_warnings")}>
-                  <ul className="list-disc space-y-0.5 ps-4 text-xs">{stWarnings.map((note) => <li key={note}>{note}</li>)}</ul>
+                  <ul className="list-disc space-y-0.5 ps-4 text-xs">{stWarnings.map((note, i) => <li key={`${i}-${note}`}>{note}</li>)}</ul>
                 </Alert>
               ) : null}
             </SurfaceCard>

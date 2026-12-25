@@ -1,7 +1,6 @@
-import { BookOpen, Download, GitFork, Trash2, Upload } from "lucide-react";
+import { Download, GitFork, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import type { Start } from "@/api/client.ts";
-import { EmptyState, PanelSection, SurfaceCard } from "@/components/patterns.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button, IconButton } from "@/components/ui/button.tsx";
@@ -17,23 +16,22 @@ export function SavesSection({
   knownWorlds,
   publicMode,
   busy = false,
-  restoring,
   restoreError,
-  onOpenRestore,
 }: {
   games: SavedGameItem[];
   allGames?: SavedGameItem[];
   knownWorlds: Set<string>;
   publicMode: boolean;
   busy?: boolean;
-  restoring: boolean;
   restoreError: string | null;
-  onOpenRestore: () => void;
 }) {
   const { language, navigateGame, t } = useApp();
   const deleteGame = useDeleteGame();
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const deletingRef = useRef(false);
+
+  if (games.length === 0 && !restoreError) return null;
+
   const when = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
   const titleById = new Map((allGames ?? games).map((g) => [g.id, g.title || g.id]));
 
@@ -50,47 +48,26 @@ export function SavesSection({
   };
 
   return (
-    <PanelSection
-      title={
-        <span className="inline-flex items-center gap-2">
-          <span>{t("saves")}</span>
-          {games.length > 0 ? (
-            <Badge variant="outline" className="covel-tabular">
-              {games.length}
-            </Badge>
-          ) : null}
-        </span>
-      }
-      description={t("save_warning")}
-      action={
-        <Button variant="outline" size="sm" disabled={busy} loading={restoring} onClick={onOpenRestore}>
-          <Upload aria-hidden="true" />
-          {t("open_save")}
-        </Button>
-      }
-    >
+    <section data-slot="home-saves" className="covel-home-saves space-y-2.5">
       {restoreError ? (
         <Alert variant="destructive" data-slot="restore-error">
           {restoreError}
         </Alert>
       ) : null}
 
-      {games.length === 0 ? (
-        <EmptyState
-          icon={<BookOpen aria-hidden="true" />}
-          title={t("new_game")}
-          description={t("save_warning")}
-        />
-      ) : (
-        <nav aria-label={t("continue")} data-slot="saves-list" className="@container/saves">
-          <div className="grid grid-cols-1 gap-2.5 @xl/saves:grid-cols-2">
+      {games.length > 0 ? (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <span>{t("saves")}</span>
+              <Badge variant="outline" className="covel-tabular">{games.length}</Badge>
+            </h2>
+          </div>
+
+          <nav aria-label={t("continue")} data-slot="saves-list" className="divide-y divide-border/60 border-t border-border/60">
             {games.map((game) => {
               const formattedTime = (() => {
-                try {
-                  return when.format(new Date(game.time));
-                } catch {
-                  return game.time;
-                }
+                try { return when.format(new Date(game.time)); } catch { return game.time; }
               })();
               const removedWorld = game.world !== null && !knownWorlds.has(game.world);
               const forkedFrom = game.forkedFrom;
@@ -98,19 +75,19 @@ export function SavesSection({
               const downloadHref = `/games/${encodeURIComponent(game.id)}/save`;
               const rowDeleting = deletingId === game.id;
               return (
-                <SurfaceCard
+                <div
                   key={game.id}
                   data-slot="save-row"
                   data-game-id={game.id}
-                  className="flex items-center justify-between gap-3 py-3"
+                  className="-mx-2 flex items-center justify-between gap-3 rounded-md px-2 py-2.5 transition-colors hover:bg-accent/45"
                 >
                   <button
                     type="button"
                     disabled={busy || rowDeleting}
                     onClick={() => navigateGame(game.id)}
-                    className="group/save flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 rounded-sm px-1 py-0.5 text-start transition-colors hover:text-primary disabled:pointer-events-none disabled:opacity-50"
+                    className="group/save flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 rounded-sm text-start transition-colors hover:text-primary disabled:pointer-events-none disabled:opacity-50"
                   >
-                    <span className="flex w-full items-center gap-1.5">
+                    <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className="truncate text-sm font-medium text-foreground transition-colors group-hover/save:text-primary">
                         {game.title || formattedTime}
                       </span>
@@ -119,26 +96,26 @@ export function SavesSection({
                           {game.world}
                         </Badge>
                       ) : null}
+                      {forkedFrom && forkSource ? (
+                        <Badge
+                          data-slot="fork-lineage"
+                          variant="outline"
+                          className="covel-tabular max-w-full truncate text-[10px]"
+                        >
+                          <GitFork className="size-2.5 shrink-0" aria-hidden="true" />
+                          <span className="truncate">
+                            {t("forked_from", { names: forkSource, count: forkedFrom.step })}
+                          </span>
+                        </Badge>
+                      ) : null}
                     </span>
                     <span className="covel-tabular w-full truncate text-xs text-muted-foreground">
-                      {game.title ? `${formattedTime} - ${game.id}` : game.id}
+                      {game.title ? `${formattedTime} \u00b7 ${game.id}` : game.id}
                     </span>
-                    {forkedFrom && forkSource ? (
-                      <Badge
-                        data-slot="fork-lineage"
-                        variant="outline"
-                        className="covel-tabular mt-0.5 max-w-full truncate text-[10px]"
-                      >
-                        <GitFork className="size-2.5 shrink-0" aria-hidden="true" />
-                        <span className="truncate">
-                          {t("forked_from", { names: forkSource, count: forkedFrom.step })}
-                        </span>
-                      </Badge>
-                    ) : null}
                   </button>
 
                   <div className="flex shrink-0 items-center gap-1">
-                    <Button variant="secondary" size="sm" disabled={busy || rowDeleting} onClick={() => navigateGame(game.id)}>
+                    <Button variant="ghost" size="sm" disabled={busy || rowDeleting} onClick={() => navigateGame(game.id)}>
                       {t("continue")}
                     </Button>
                     <Button asChild variant="ghost" size="icon-sm">
@@ -168,12 +145,12 @@ export function SavesSection({
                       <Trash2 className="text-muted-foreground hover:text-destructive" aria-hidden="true" />
                     </IconButton>
                   </div>
-                </SurfaceCard>
+                </div>
               );
             })}
-          </div>
-        </nav>
-      )}
-    </PanelSection>
+          </nav>
+        </>
+      ) : null}
+    </section>
   );
 }

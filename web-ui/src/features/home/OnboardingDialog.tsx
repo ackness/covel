@@ -27,7 +27,7 @@ type StepId = "lang" | "model" | "theme";
 export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (next: boolean) => void }) {
   const { info, language, activeTheme, activeMode, dualMode, setLanguage, setTheme, setEffectiveMode, refreshStart, t } = useApp();
   const { toast } = useToast();
-  const showModel = Boolean(info && !info.publicMode && info.canEditModels && !info.hasModel);
+  const showModel = Boolean(info && !info.publicMode && info.canEditModels && !info.hasModel && !info.modelConfigError);
   const steps = useMemo<StepId[]>(() => (showModel ? ["lang", "model", "theme"] : ["lang", "theme"]), [showModel]);
 
   const [stepIndex, setStepIndex] = useState(0);
@@ -167,7 +167,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
         <DialogFooter className="justify-between">
           <Button variant="ghost" size="sm" onClick={finish}>{t("onboarding_skip")}</Button>
           <div className="flex items-center gap-2">
-            {idx > 0 ? <Button variant="outline" size="sm" onClick={() => setStepIndex((i) => Math.max(0, i - 1))}>{t("onboarding_back")}</Button> : null}
+            {idx > 0 ? <Button variant="outline" size="sm" onClick={() => setStepIndex(Math.max(0, idx - 1))}>{t("onboarding_back")}</Button> : null}
             <Button variant="primary" size="sm" onClick={isLast ? finish : () => setStepIndex((i) => Math.min(steps.length - 1, i + 1))}>
               {isLast ? t("onboarding_finish") : t("onboarding_next")}
             </Button>
