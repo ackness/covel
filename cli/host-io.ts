@@ -118,7 +118,11 @@ function restrictOwnerOnly(path: string, mode: number): void {
       const sid = /S-\d+(?:-\d+)+/.exec(execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }))?.[0];
       if (sid) principal = `*${sid}`;
     } catch {}
+    execFileSync("icacls", [path, "/reset"], { stdio: "ignore" });
     execFileSync("icacls", [path, "/inheritance:r", "/grant:r", `${principal}:(F)`], { stdio: "ignore" });
+    for (const sid of ["*S-1-5-18", "*S-1-5-32-544", "*S-1-5-32-545", "*S-1-1-0", "*S-1-5-11"]) {
+      if (sid !== principal) execFileSync("icacls", [path, "/remove:g", sid], { stdio: "ignore" });
+    }
   } else chmodSync(path, mode);
 }
 

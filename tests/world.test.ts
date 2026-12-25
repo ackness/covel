@@ -131,7 +131,7 @@ test("an external extension brings a plugin only after consent to those exact fi
   const trust = () => {
     const result = command(["trust", id], "yes\n");
     assert.equal(result.status, 0, result.stderr);
-    for (const label of [id, "Forecast", "A wet day", folder, "Sandbox", "facts@1", "model@1 costs money", "story secrets"]) assert.ok(result.stdout.includes(label), result.stdout);
+    for (const label of [id, "Forecast", "A wet day", JSON.stringify(folder), "Sandbox", "facts@1", "model@1 costs money", "story secrets"]) assert.ok(result.stdout.includes(label), result.stdout);
   };
   await mkdir(join(folder, "texts/en"), { recursive: true });
   const title = { en: "Forecast" };
