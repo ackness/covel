@@ -429,3 +429,138 @@ test("TTS speech ducks active BGM and story illustrations open MediaLightbox", a
   await assertNoCspViolations(page);
   assertNoErrors();
 });
+
+test("GFM Markdown safety, unified MediaView audio/video/web cards, and ModelsTab Vercel + Decision slot", async (t) => {
+  const packsDir = await makeMediaStagePack(t);
+  const { page, assertNoErrors } = await openApp(t, {
+    browser,
+    viewport: VIEWPORTS.desktop,
+    serverOptions: { args: ["--packs", packsDir] },
+  });
+
+  // 1. ModelsTab: Vercel AI Gateway preset + Decision task slot sending kind: "decision" to POST /models/test.
+  await page.locator('[data-slot="model-guide"]').getByRole("button", { name: "Set up models" }).click();
+  const dialog = page.locator('[data-slot="dialog-content"]').last();
+  await dialog.waitFor({ state: "visible" });
+  await dialog.locator('[data-slot="provider-presets"]').getByRole("button", { name: "Vercel AI Gateway" }).click();
+  assert.equal(await dialog.getByRole("textbox", { name: "Name" }).first().inputValue(), "vercel");
+  assert.match((await dialog.getByRole("textbox", { name: "API address" }).first().getAttribute("placeholder")) ?? "", /ai-gateway\.vercel\.sh\/v4\/ai/);
+
+  let testPayload: Record<string, unknown> | null = null;
+  await page.route("**/models/test", async (route) => {
+    testPayload = route.request().postDataJSON() as Record<string, unknown>;
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
+  });
+  await dialog.getByRole("textbox", { name: "Decision" }).fill("vercel/typesafe-ai/jev");
+  await dialog.locator('[data-slot="test-decision-btn"]').click();
+  await dialog.getByText("Connected").waitFor({ state: "visible" });
+  assert.equal(testPayload?.["provider"], "vercel");
+  assert.equal(testPayload?.["type"], "vercel");
+  assert.equal(testPayload?.["model"], "typesafe-ai/jev");
+  assert.equal(testPayload?.["kind"], "decision");
+  await page.unroute("**/models/test");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  // Discard unsaved edits confirm dialog if shown.
+  const discard = page.getByRole("button", { name: "Discard changes" });
+  if ((await discard.count()) > 0 && (await discard.isVisible())) await discard.click();
+  await dialog.waitFor({ state: "hidden" });
+
+  // 2. GFM Markdown (heading, task list, table, code block, safe link, blocked javascript:/data: links) + MediaView cards.
+  await startDemoGame(page, { world: "Media Stage" });
+  const mdSample = [
+    "## Harbor Ledger",
+    "",
+    "- [x] Light the pier lantern",
+    "- [ ] Sound the fog bell",
+    "",
+    "| Item | Qty |",
+    "| --- | --- |",
+    "| Lamp oil | 2 |",
+    "",
+    "```ts",
+    "const tide = 4;",
+    "```",
+    "",
+    "Read [Harbor Docs](https://example.com/docs) or ignore [Bad JS](javascript:alert(1)) and [Bad Data](data:text/html,boom).",
+  ].join("\n");
+
+  await page.route("**/worlds/mediastage/clip.webm", async (route) => {
+    await route.fulfill({ status: 200, contentType: "video/webm", body: Buffer.alloc(0) });
+  });
+  await page.route("**/games/*/events*", async (route) => {
+    const body = [
+      `data: ${JSON.stringify({
+        type: "screen",
+        steps: [{ seq: 1, parent: 0, request: "md1", said: "Inspect ledger", shows: [{ story: true, block: { type: "text", text: mdSample } }] }],
+      })}\n\n`,
+      `data: ${JSON.stringify({
+        type: "views",
+        seen: 1,
+        undo: true,
+        branches: [],
+        status: [],
+        panel: [
+          { plugin: "official.lore", block: { type: "card", title: "Ambience Clip", media: { kind: "audio", src: "mediastage/calm.wav", title: "Harbor Ambience" }, rows: [] } },
+          { plugin: "official.lore", block: { type: "card", title: "Signal Tape", media: { kind: "video", src: "mediastage/clip.webm", title: "Fog Reel" }, rows: [] } },
+          { plugin: "official.lore", block: { type: "card", title: "External Map", media: { kind: "web", src: "https://example.com/harbor", title: "Harbor Map" }, rows: [] } },
+          { plugin: "official.lore", block: { type: "card", title: "Unsafe Web", media: { kind: "web", src: "javascript:alert(1)", title: "Bad Link" }, rows: [] } },
+        ],
+        focus: [],
+        ideas: [],
+        scene: [],
+      })}\n\n`,
+    ].join("");
+    await route.fulfill({ status: 200, headers: { "content-type": "text/event-stream", "cache-control": "no-cache" }, body });
+  });
+  await page.reload();
+
+  const prose = page.locator('[data-slot="prose-block"]').first();
+  await prose.locator("h2", { hasText: "Harbor Ledger" }).waitFor({ state: "visible" });
+  assert.equal(await prose.locator('input[type="checkbox"]').count(), 2);
+  assert.equal(await prose.locator('[data-slot="md-table"] td', { hasText: "Lamp oil" }).count(), 1);
+  assert.match((await prose.locator('[data-slot="md-code-block"]').textContent()) ?? "", /const tide = 4;/);
+
+  const safeLink = prose.locator('a[data-slot="md-link"]');
+  assert.equal(await safeLink.count(), 1);
+  assert.equal(await safeLink.getAttribute("href"), "https://example.com/docs");
+  assert.equal(await safeLink.getAttribute("target"), "_blank");
+  assert.equal(await safeLink.getAttribute("rel"), "noopener noreferrer");
+  assert.equal(await prose.locator('a[href^="javascript:"], a[href^="data:"]').count(), 0);
+  assert.equal(await prose.locator('[data-slot="md-blocked-link"]').count(), 2);
+
+  // Verify MediaView audio, video, safe web card, and rejected javascript: web card.
+  const audioEl = page.locator('[data-slot="media-view"][data-kind="audio"] audio[data-slot="media-audio"]');
+  await audioEl.waitFor({ state: "visible" });
+  assert.equal(await audioEl.getAttribute("src"), "/worlds/mediastage/calm.wav");
+  assert.equal(await audioEl.getAttribute("preload"), "metadata");
+  const duckEvents = await page.evaluate(() => {
+    const seen: boolean[] = [];
+    const onDuck = (e: Event) => seen.push(Boolean((e as CustomEvent<{ active?: boolean }>).detail?.active));
+    window.addEventListener("covel:media-duck", onDuck);
+    const el = document.querySelector<HTMLAudioElement>('audio[data-slot="media-audio"]');
+    el?.dispatchEvent(new Event("play"));
+    el?.dispatchEvent(new Event("pause"));
+    window.removeEventListener("covel:media-duck", onDuck);
+    return seen;
+  });
+  assert.deepEqual(duckEvents, [true, false]);
+
+  const videoEl = page.locator('[data-slot="media-view"][data-kind="video"] video[data-slot="media-video"]');
+  await videoEl.waitFor({ state: "visible" });
+  assert.equal(await videoEl.getAttribute("src"), "/worlds/mediastage/clip.webm");
+  assert.equal(await videoEl.getAttribute("autoplay"), null);
+  assert.equal(await videoEl.getAttribute("preload"), "metadata");
+
+  const webLinks = page.locator('[data-slot="media-view"][data-kind="web"] a[data-slot="media-web"]');
+  assert.equal(await webLinks.count(), 1, "only safe https web card should render; javascript: card must be omitted");
+  assert.equal(await webLinks.first().getAttribute("href"), "https://example.com/harbor");
+  assert.equal(await webLinks.first().getAttribute("target"), "_blank");
+  assert.equal(await webLinks.first().getAttribute("rel"), "noopener noreferrer");
+  assert.match((await webLinks.first().textContent()) ?? "", /example\.com/);
+
+  await page.unroute("**/games/*/events*");
+  await page.unroute("**/worlds/mediastage/clip.webm");
+  await assertNoCspViolations(page);
+  await assertNoOverflow(page, "markdown-and-mediaview");
+  assertNoErrors();
+});
