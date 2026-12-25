@@ -2,23 +2,25 @@ import assert from "node:assert/strict";
 import { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { createKernel, view, type Game } from "#kernel";
-import { limit } from "../cli/sandbox/limits.ts";
+import { z } from "zod";
+import { createKernel, definePlugin, defineContract, translate, view, type Game } from "#kernel";
+import { limit, turnBudget } from "../cli/sandbox/limits.ts";
 import { sandbox } from "../cli/sandbox.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
 const imports = `
-  import { defineContract, definePlugin, appendOnly, main, view } from "#kernel";
+  import { defineContract, definePlugin, appendOnly, main, view, kernel, every } from "#kernel";
   import { z } from "zod";
 `;
 function load(source: string, id = "test.first") {
   const code = imports + source;
   return sandbox(id, createHash("sha256").update(code).digest("hex"), new Map([["index.ts", Buffer.from(code)]]),
-    { en: { day: "Day {n}" } });
+    { en: { day: "Day {n}", long: "{n}".repeat(4) } });
 }
 
 const contracts = `
   const read = { input: z.null(), output: z.string(), effect: "read" };
+  const pause = defineContract("pause@1", { methods: { wait: { ...read, effect: "write" } } });
   const echo = defineContract("echo@1", { methods: { back: read } });
   const first = defineContract("first@1", { methods: {
     length: { ...read, callers: ["player"], output: z.string().transform(s => s.length) },
@@ -31,7 +33,7 @@ const contracts = `
 const source = contracts + `
   let calls = 0;
   export default definePlugin({
-    id: "test.first", uses: { echo },
+    id: "test.first", uses: { echo, pause, control: kernel, all: every(kernel) },
     settings: z.strictObject({
       days: z.array(z.string()).default(["Mon"]).meta({ grows: true }), max: z.int().default(2)
     }).refine(v => v.max >= v.days.length, "too many days"),
@@ -68,22 +70,35 @@ const source = contracts + `
           case "HUGE": return "雪".repeat(340000);
           case "REQUESTS": while (true) await ctx.state.get("n");
           case "BURST": await Promise.all(Array.from({length:50},()=>ctx.state.get("n"))); break;
-          case "WAIT": await ctx.preview("waiting"); await new Promise(() => {}); break;
+          case "WAIT": return ctx.use.pause.wait(null);
+          case "EMPTY": await new Promise(() => {}); break;
+          case "PREVIEW": await ctx.preview(42); break;
+          case "TOOLS": await ctx.use.control.tools(null); break;
+          case "LISTS": await ctx.use.all[0].additions(null); break;
+          case "OTHER": await ctx.use.control.handoff({to:"test.second",data:null}); break;
+          case "SELF": await ctx.use.control.handoff({to:"test.first",data:null}); break;
+          case "BACK": await ctx.use.all[0].handoff({data:null}); break;
+          case "BRIDGE": return String(Object.isFrozen(bridge) && !Object.getOwnPropertyDescriptor(globalThis,"bridge").configurable);
+          case "LONG": return ctx.t("long",{n:"x".repeat(250000)});
         }
         return command;
       }
     });
 `;
 
-async function setup() {
+async function setup(resume = new Promise<string>(() => {})) {
   const a = await load(source);
   const b = await load(contracts + `
     export default definePlugin({id:"test.second", uses:{first}, state:{secret:z.string().default("private")}})
       .provide(echo, { back: async (_,ctx) => ctx.use.first.read(null) });
   `, "test.second");
-  const kernel = createKernel({plugins:[storageSqlite(":memory:"),a,b]});
+  const pause = defineContract("pause@1", { methods: { wait: { input:z.null(), output:z.string(), effect:"write" } } });
+  const host = definePlugin({id:"test.host"}).provide(pause, {
+    async wait(_, ctx) { await ctx.preview("waiting"); return resume; },
+  });
+  const kernel = createKernel({plugins:[storageSqlite(":memory:"),a,b,host]});
   return async (id: string, max = 2) => {
-    const game = await kernel.create({id, main:a.id, plugins:[a.id,b.id], settings:{[a.id]:{max}}});
+    const game = await kernel.create({id, main:a.id, plugins:[a.id,b.id,host.id], settings:{[a.id]:{max}}});
     const result = await game.resume();
     assert.ok(result?.ok, JSON.stringify(result));
     return game;
@@ -134,11 +149,60 @@ test("the host keeps its own contracts and never compiles a guest pattern", asyn
     ['id:"test.other"', /Expected default export/],
     ['id:"test.first", state:{["__proto__"]:z.int().default(0)}', /Invalid key/],
     ['id:"test.first", settings:z.object({x:z.string().meta({grows:true})})', /Only lists can grow/],
+    ['id:"test.first", settings:z.object({x:z.array(z.string()).default(1).meta({grows:true})})', /Only lists can grow/],
+    ['id:"test.first", settings:z.object({x:z.array(z.string()).default(null).meta({grows:true})})', /Only lists can grow/],
     ['id:"test.first", state:{x:z.bigint().default(0n)}', /state.x/],
     ['id:"test.first", state:{x:Array.from({length:30}).reduce(s=>z.array(s),z.string()).default([])}', /nesting/],
     ['id:"test.first", state:{x:z.string().meta({$ref:"#"}).default("")}', /schema/],
     ['id:"test.first", state:Object.fromEntries(Array.from({length:270},(_,i)=>["x"+i,z.int().default(i)]))', /schema/],
   ] as const) await assert.rejects(load("export default definePlugin({" + spec + "})"), error);
+});
+
+test("outside plugins may hand off only to themselves or back, including every()", async () => {
+  const game = await (await setup())("a");
+  for (const command of ["tools","lists","other"]) {
+    const result = await game.call("first@1/run",command);
+    assert.ok(!result.ok && result.error.code === "not_allowed", JSON.stringify(result));
+    assert.match(result.error.message,/Outside plugins cannot use kernel@1/);
+    assert.deepEqual(await read(game), initial);
+  }
+  for (const command of ["self","back"]) assert.ok((await game.call("first@1/run",command)).ok);
+});
+
+test("method names cannot trigger implicit calls on clients", async () => {
+  for (const key of ["toJSON","then","constructor"]) {
+    await assert.rejects(load(contracts + `
+      const names = defineContract("names@1",{methods:{${key}:read}});
+      export default definePlugin({id:"test.first",uses:{names}});
+    `), /Invalid key|Reserved method name/);
+  }
+});
+
+test("the bridge is fixed and only publishes strings, with no idle guest waits", async () => {
+  const game = await (await setup())("a");
+  assert.deepEqual(await game.call("first@1/run","bridge"), {ok:true,value:"true"});
+  const previews: unknown[] = [];
+  game.subscribe(event => { if (event.type === "preview") previews.push(event.text); });
+  for (const [command, error] of [["preview", /Expected preview text/], ["empty", /waits for nothing/]] as const) {
+    const result = await game.call("first@1/run",command);
+    assert.ok(!result.ok);
+    assert.match(result.error.message, error);
+  }
+  assert.deepEqual(previews, []);
+});
+
+test("formatting limits apply on both sides while another game awaits the host", async () => {
+  const words = { en: { many: "{n}".repeat(4) } };
+  assert.equal(translate(words,"en","many",{n:"a".repeat(249997)})?.length, 999988);
+  assert.throws(() => translate(words,"en","many",{n:"a".repeat(250000)}), /Message too long/);
+  const resume = Promise.withResolvers<string>();
+  const create = await setup(resume.promise);
+  const waiting = await waitInGuest(await create("waiting"));
+  const game = await create("a");
+  const result = await game.call("first@1/run","long");
+  assert.ok(!result.ok && /Message too long/.test(result.error.message), JSON.stringify(result).slice(0,200));
+  resume.resolve("done");
+  assert.deepEqual(await waiting.result, {ok:true,value:"done"});
 });
 
 test("resource failures discard the whole step and leave the next call usable", async () => {
@@ -160,6 +224,77 @@ async function waitInGuest(game: Game) {
   leave();
   return {result};
 }
+
+test("computing time accumulates over turns but excludes host waits", t => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  let budget = turnBudget();
+  now += 1_000;
+  assert.ok(budget.expired());
+  budget = turnBudget();
+  for (let i = 0; i < 19; i++) {
+    now += 500;
+    assert.ok(!budget.expired());
+    const left = budget.left();
+    now += 5_000;
+    budget = turnBudget(left);
+  }
+  now += 500;
+  assert.ok(budget.expired());
+  assert.equal(budget.left(), 0);
+});
+
+test("oversized linear memory is refused before snapshotting", async () => {
+  await assert.rejects(load(`
+    const table = new Uint8Array(${limit.snapshot});
+    export default definePlugin({id:"test.first"});
+  `), /snapshot too large/);
+});
+
+test("the host rejects a request list in place of a description", async t => {
+  const events = t.mock.method(ChildProcess.prototype,"emit");
+  const create = await setup();
+  const game = await create("a");
+  const waiting = await waitInGuest(game);
+  try {
+    const reply = events.mock.calls.findLast(e => e.arguments[0] === "message")!;
+    const worker = reply.this as ChildProcess;
+    worker.prependOnceListener("message", (packet: any) => { packet.raw = " []"; });
+    await assert.rejects(load(source), /Expected plugin description object/);
+  } finally {
+    game.stop();
+    await waiting.result;
+  }
+});
+
+test("one reply per turn, one pack per child, and immediate replacement at idle", async t => {
+  const create = await setup();
+  const game = await create("a"), other = await create("b");
+  const events = t.mock.method(ChildProcess.prototype,"emit");
+  const waiting = await waitInGuest(game);
+  const replies = () => events.mock.calls.filter(e => e.arguments[0] === "message");
+  const worker = replies()[0]!.this as ChildProcess;
+  const sends = t.mock.method(worker, "send");
+  const code = 'export default definePlugin({id:"test.first"});';
+  await load(code);
+  await load(code);
+  assert.equal(sends.mock.calls.filter(c => (c.arguments[0] as any).pack).length, 1);
+  const idle = limit.idle;
+  try {
+    limit.idle = 0;
+    assert.deepEqual(await read(other), initial);
+    assert.ok(replies().every(r => {
+      const { id, raw, rss } = r.arguments[1] as any;
+      return r.this === worker && id && typeof raw === "string" && rss > 0;
+    }));
+  } finally {
+    limit.idle = idle;
+    game.stop();
+    await waiting.result;
+  }
+  assert.deepEqual(await read(other), initial);
+  assert.notEqual(replies().at(-1)!.this, worker);
+});
 
 test("VM capacity is bounded and returned on cancellation", async () => {
   const create = await setup();

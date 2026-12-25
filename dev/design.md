@@ -125,8 +125,8 @@ What a world, an extension, a switch or a sentence from the player does is the s
 | Full rights | built-in plugins, including storage and models | shipped with the program |
 
 - Listing packs reads data only. Code of a pack that was not trusted is never imported, not even to read its settings.
-- `node cli/pack.ts trust <id>` records the SHA-256 digest of module names and bytes and the requested contracts in `trusted.json` beside the games file. Only verified bytes run.
-- External game plugins run in QuickJS (WASM) inside a restricted child. Each call restores a fresh VM so that games and undo share no mutable module state. Approved contracts can cost money or disclose secrets. The sandbox is unaudited. Isolate public deployments at the OS level too.
+- `node cli/pack.ts trust <id>` records the requested contracts and one SHA-256 digest covering the names and bytes of modules and `texts/` files (`.json` and `.md`) in `trusted.json` beside the games file. The loader uses the verified bytes for both code and messages.
+- External game plugins run in QuickJS (WASM) inside a restricted child. Each call restores a fresh VM so that games and undo share no mutable module state. Approved contracts can cost money or disclose secrets. External plugins can use `kernel@1` only to hand off to themselves or back. Calls share a child, so losing it interrupts all of them. Isolate public deployments at the OS level too.
 - Only four things must always hold: saves are not damaged, secrets do not leak, keys do not leak, code runs only after consent.
 
 ## 8. How to change things

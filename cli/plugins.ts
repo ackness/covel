@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, statSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { createKernel, type Plugin, type Texts } from "#kernel";
@@ -22,10 +22,16 @@ export function snapshot(folder: string) {
   const files = new Map<string, Buffer>();
   for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
     if (entry.isSymbolicLink()) throw new Error(`Symbolic link in plugin: ${entry.name}`);
-    if (!entry.isFile() || !/\.[cm]?[jt]s$/.test(entry.name)) continue;
+    if (entry.name.includes("\\")) throw Error("Invalid plugin filename: " + entry.name);
     const path = join(entry.parentPath, entry.name);
-    if ((size += statSync(path).size) > limit.bytes) throw Error("Plugin too large");
-    files.set(relative(folder, path), readFileSync(path));
+    const name = relative(folder, path).split(sep).join("/");
+    if (!entry.isFile() || !/\.[cm]?[jt]s$|^texts\/.*\.(json|md)$/.test(name)) continue;
+    const stat = lstatSync(path);
+    if (!stat.isFile()) throw Error("Expected a regular file: " + name);
+    if (size + stat.size > limit.bytes) throw Error("Plugin too large");
+    const bytes = readFileSync(path);
+    if ((size += bytes.length) > limit.bytes) throw Error("Plugin too large");
+    files.set(name, bytes);
   }
   if (!files.has("index.ts")) throw new Error("Missing index.ts");
   for (const name of [...files.keys()].sort()) {
@@ -42,15 +48,16 @@ export function trustHint({ id, folder }: { id: string; folder: string }, games:
 
 export const consent = (digest: string, uses: string[]) => digest + ":" + uses.toSorted().join(",");
 
-async function external({ id, folder, uses }: { id: string; folder: string; uses: string[] }, texts: Texts, trusted?: string) {
+async function external({ id, folder, uses }: { id: string; folder: string; uses: string[] }, trusted?: string) {
   if (!trusted) throw new Error("not trusted");
   const { files, digest } = snapshot(folder);
   if (trusted !== consent(digest, uses)) throw new Error("not trusted (code changed)");
+  const messages = readTexts(join(folder, "texts"), files);
   const { sandbox } = await import("./sandbox.ts");
-  const plugin = await sandbox(id, digest, files, texts);
+  const plugin = await sandbox(id, digest, files, messages);
   const names = [...new Set(Object.values(plugin.uses).map(u => u.contract.name))];
   if (trusted !== consent(digest, names)) throw Error("plugin.json uses must list: " + names.join(", "));
-  return plugin;
+  return { plugin, messages };
 }
 
 export async function loadPlugins(packs: Packs = findPacks(), games?: string) {
@@ -68,11 +75,13 @@ export async function loadPlugins(packs: Packs = findPacks(), games?: string) {
     const { id, folder } = entry;
     try {
       const path = join(folder, "texts");
-      const messages: Texts = {};
-      const plugin: Plugin = entry.external ? await external(entry, messages, trusted[id]) : (await import(pathToFileURL(join(folder, "index.ts")).href)).default;
+      const { plugin, messages } = entry.external ? await external(entry, trusted[id]) : {
+        plugin: (await import(pathToFileURL(join(folder, "index.ts")).href)).default as Plugin,
+        messages: existsSync(path) ? readTexts(path) : undefined,
+      };
       if (plugin?.id !== id || plugin.scope !== "game") throw new Error(`Expected default export of game plugin ${id}`);
       createKernel({ plugins: [plugin] }); // Isolate installation errors before assembling the program.
-      if (existsSync(path)) texts[id] = entry.texts = Object.assign(messages, readTexts(path));
+      if (messages) texts[id] = entry.texts = messages;
       plugins.push(plugin);
     } catch (error) {
       entry.problem = problem(error);

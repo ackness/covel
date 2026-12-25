@@ -34,5 +34,8 @@ export function pick<T>(byLanguage: Record<string, T>, language: string): T | un
 export function translate(texts: Texts, language: string, key: string, values?: Values): string | undefined {
   const tag = fallbacks(language).find((tag) => texts[tag] && Object.hasOwn(texts[tag], key));
   if (!tag) return undefined;
-  return String(new IntlMessageFormat(texts[tag]![key]!, tag, undefined, { ignoreTag: true }).format(values));
+  const message = texts[tag]![key]!;
+  const width = Object.values(values ?? {}).reduce<number>((max, v) => Math.max(max, typeof v === "string" ? v.length : typeof v === "number" ? 1024 : Infinity), 0);
+  if (message.length + (message.match(/[{#]/g)?.length ?? 0) * width > 1_000_000) throw fail("invalid_input", "Message too long");
+  return String(new IntlMessageFormat(message, tag, undefined, { ignoreTag: true }).format(values));
 }

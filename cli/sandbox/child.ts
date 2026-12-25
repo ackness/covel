@@ -3,16 +3,17 @@ import { stripTypeScriptTypes } from "node:module";
 import { posix, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EvalFlags, QuickJS, type Snapshot } from "quickjs-wasi";
-import { translate } from "../../kernel/texts.ts";
-import { limit, wire } from "./limits.ts";
+import { translate, type Texts } from "../../kernel/texts.ts";
+import { limit, turnBudget, wire } from "./limits.ts";
 
 const wasm = await WebAssembly.compile(readFileSync(new URL(import.meta.resolve("quickjs-wasi/quickjs.wasm"))));
 const root = join(import.meta.dirname, "../..");
 const zod = dirname(fileURLToPath(import.meta.resolve("zod")));
 const images = new Map<string, Snapshot>();
-const active = new Map<number, QuickJS>();
-let deadline = 0;
-const interruptHandler = () => performance.now() >= deadline;
+const packs = new Map<string, { files: Record<string, string>; texts: Texts }>();
+const active = new Map<number, { vm: QuickJS; remaining: number }>();
+let budget: ReturnType<typeof turnBudget>;
+const interruptHandler = () => budget.expired();
 
 function loader(files: Record<string, string>) {
   return {
@@ -42,24 +43,25 @@ function drain(vm: QuickJS) {
 }
 
 function close(id: number) {
-  active.get(id)?.dispose();
+  active.get(id)?.vm.dispose();
   active.delete(id);
 }
 
-async function start(id: number, { digest, files, known, texts, language }: any) {
+async function start(id: number, digest: string, language: string) {
+  const { files, texts } = packs.get(digest)!;
   const options = { wasm, moduleLoader: loader(files), memoryLimit: limit.memory, maxStackSize: limit.stack, interruptHandler };
   const image = images.get(digest);
   const vm = image ? await QuickJS.restore(image, options) : await QuickJS.create(options);
-  active.set(id, vm);
+  active.set(id, { vm, remaining: limit.computation });
   if (!image) {
-    const entry = vm.evalCode('import p from "pack/index.ts"; import {boot} from "cli/sandbox/guest.ts"; boot(p)', "entry", EvalFlags.TYPE_MODULE);
+    const entry = vm.evalCode('import {boot} from "cli/sandbox/guest.ts"; import p from "pack/index.ts"; boot(p)', "entry", EvalFlags.TYPE_MODULE);
     drain(vm);
     if (entry.promiseState !== 1) throw Error("Plugin did not initialize");
     entry.dispose();
+    if (vm.getLinearMemorySize() > limit.snapshot) throw Error("Sandbox snapshot too large");
     if (images.size >= limit.vms) images.delete(images.keys().next().value!);
     images.set(digest, vm.snapshot());
   }
-  if (known) return vm.evalCode(`JSON.stringify({value:describe(${wire(known)})})`).toString();
   for (const name of ["translate", "draw"]) {
     const fn = vm.newFunction(name, arg => {
       if (name === "draw") return vm.newString(String(Math.random()));
@@ -67,6 +69,7 @@ async function start(id: number, { digest, files, known, texts, language }: any)
       const raw = arg.toString();
       if (Buffer.byteLength(raw) > limit.bytes) throw Error("Sandbox message too large");
       const [key, values] = JSON.parse(raw);
+      if (interruptHandler()) throw Error("Sandbox CPU limit");
       const text = translate(texts, language, key, values);
       if (text === undefined) throw Error("Missing text " + key);
       if (Buffer.byteLength(text) > limit.bytes) throw Error("Sandbox message too large");
@@ -80,32 +83,26 @@ async function start(id: number, { digest, files, known, texts, language }: any)
 process.on("disconnect", () => process.exit());
 // Serialize turns of the job loop, never the wait for a host reply.
 let queue = Promise.resolve();
-process.on("message", data => { queue = queue.then(() => dispatch(String(data))); });
-async function dispatch(data: string) {
-  const { id, message } = JSON.parse(data);
+process.on("message", data => { queue = queue.then(() => dispatch(data)); });
+async function dispatch({ id, message, digest, pack }: any) {
+  if (!message) return close(id);
+  budget = turnBudget(active.get(id)?.remaining);
+  let raw: string;
   try {
-    deadline = performance.now() + limit.cpu;
-    const { files, digest, texts, known, ...payload } = message ?? {};
-    let raw = files && await start(id, { files, digest, texts, known, language: payload.language });
-    const vm = active.get(id);
-    if (!vm) return;
-    if (!raw) {
-      vm.evalCode(`receive(JSON.parse(${JSON.stringify(wire(message && payload))}))`).dispose();
-      if (!message) return close(id);
-      drain(vm);
-      const out = vm.evalCode("take()");
-      raw = out.toString();
-      out.dispose();
-    }
+    if (pack) packs.set(digest, pack);
+    if (digest) await start(id, digest, JSON.parse(message).language);
+    const call = active.get(id)!;
+    call.vm.evalCode(`bridge.receive(${JSON.stringify(message)})`).dispose();
+    drain(call.vm);
+    const out = call.vm.evalCode("bridge.take()");
+    raw = out.toString();
+    out.dispose();
     if (interruptHandler()) throw Error("Sandbox CPU limit");
+    call.remaining = budget.left();
     if (Buffer.byteLength(raw) > limit.bytes) throw Error("Sandbox message too large");
-    if (!raw.startsWith("[")) close(id);
-    process.send!({ id, raw });
   } catch (e) {
-    const error = String(e).slice(0, 500);
     close(id);
-    process.send!({ id, raw: wire({ error: { code: "unavailable", message: error, retryable: true } }) });
-  } finally {
-    process.send!({ rss: process.memoryUsage.rss() });
+    raw = wire({ error: { code: "unavailable", message: String(e).slice(0, 500), retryable: true } });
   }
+  process.send!({ id, raw, rss: process.memoryUsage.rss() });
 }
