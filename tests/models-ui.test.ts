@@ -120,9 +120,9 @@ test("saveModels preserves extra roles like author and allows clearing all provi
   assert.deepEqual(readSavedKeys(modelsPath), {});
 });
 
-test("testModelConnection scrubs full and partial keys and refuses saved key on changed url", async (t) => {
+test("testModelConnection hides raw upstream errors including 4-char key fragments, keeps normal prose intact, and refuses saved key on changed url", async (t) => {
   const modelsPath = join(tempDir(t), "models.json");
-  const secret = "tok-abc123-xyz789";
+  const secret = "harbor-secret-7890";
   saveModels(modelsPath, {
     providers: [{ name: "main", url: "https://api.example.test/v1", apiKey: secret }],
     text: { default: "main/demo-1" },
@@ -131,14 +131,29 @@ test("testModelConnection scrubs full and partial keys and refuses saved key on 
   let seenAuth: string | null = null;
   const fakeFetch: typeof fetch = async (_url, init) => {
     seenAuth = new Headers(init?.headers).get("authorization");
-    throw new Error(`rejected ${secret.slice(0, 6)}...${secret.slice(-6)} and ${secret}`);
+    throw new Error(`rejected ${secret.slice(0, 6)}...${secret.slice(-4)} and ${secret}`);
   };
 
   const sameUrl = await testModelConnection(modelsPath, { provider: "main", model: "demo-1", url: "https://api.example.test/v1" }, { fetch: fakeFetch });
   assert.equal(sameUrl.ok, false);
   assert.equal(seenAuth, `Bearer ${secret}`);
-  assert.doesNotMatch(sameUrl.error, /tok-ab|xyz789/);
-  assert.doesNotMatch(scrubKey(`echo ${secret.slice(0, 6)}`, secret), /tok-ab/);
+  if (!sameUrl.ok) assert.doesNotMatch(sameUrl.error, /harbor|7890|rejected/);
+
+  const echo401 = await testModelConnection(
+    modelsPath,
+    { provider: "main", model: "demo-1", url: "https://api.example.test/v1" },
+    { fetch: async () => new Response(JSON.stringify({ error: { message: "Invalid key ...7890" } }), { status: 401, headers: { "content-type": "application/json" } }) },
+  );
+  assert.equal(echo401.ok, false);
+  if (!echo401.ok) {
+    assert.equal(echo401.error, "authentication failed (HTTP 401)");
+    assert.doesNotMatch(echo401.error, /7890|harbor|Invalid key/i);
+  }
+
+  // scrubKey scrubs full raw and URL-encoded keys without mangling ordinary words matching the key prefix.
+  const encodedKey = "harbor+secret/7890==";
+  assert.equal(scrubKey(`The harbor hides ${encodedKey} and ${encodeURIComponent(encodedKey)}`, encodedKey), "The harbor hides *** and ***");
+  assert.equal(scrubKey("The harbor lantern burns at 7890.", secret), "The harbor lantern burns at 7890.");
 
   seenAuth = null;
   const diffUrl = await testModelConnection(modelsPath, { provider: "main", model: "demo-1", url: "https://attacker.example.test/v1" }, { fetch: fakeFetch });

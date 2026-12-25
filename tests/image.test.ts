@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -295,15 +295,18 @@ test("image rejects missing image role, anthropic provider, SVG/non-image bytes,
   assert.equal(store.list().items.length, 1);
   assert.equal(store.list().items[0]!.status, "failed");
 
-  // Provider 401 echoing API key + proxy secret is scrubbed from both error and failed asset reason (located by exact label).
+  // Provider 401 echoing 4-char key suffix + proxy secret never leaks into error or persisted disk AssetStore reason (sync & async).
   const secretKey = "img-secret-key-9876543210";
   const proxySecret = "img-proxy-pass-xyz789";
   process.env.TEST_IMAGE_SECRET_KEY = secretKey;
   t.after(() => { delete process.env.TEST_IMAGE_SECRET_KEY; });
   const errMock = await startMockImageServer(t, () => ({
     status: 401,
-    body: JSON.stringify({ error: { message: `bad key ${secretKey} via ${proxySecret}` } }),
+    body: JSON.stringify({ error: { message: `bad key ...3210 via ${proxySecret}` } }),
   }));
+  const diskDir = mkdtempSync(join(tmpdir(), "covel-image-disk-401-"));
+  t.after(() => rmSync(diskDir, { recursive: true, force: true }));
+  const diskStore = createAssetStore(diskDir);
   await assert.rejects(
     generatePicture(
       () => ({
@@ -311,18 +314,33 @@ test("image rejects missing image role, anthropic provider, SVG/non-image bytes,
         scrub: (text) => text.replaceAll(proxySecret, "***"),
       }),
       { prompt: "Scrub test", label: "img-scrub-target" },
-      { assets: store },
+      { assets: diskStore },
     ),
     (error: { message?: string }) => {
       const msg = error.message ?? "";
-      return !msg.includes(secretKey) && !msg.includes("img-se") && !msg.includes("543210") && !msg.includes(proxySecret);
+      return /HTTP 401/.test(msg) && !/3210|img-se|543210|img-proxy-pass-xyz789|bad key/i.test(msg);
     },
   );
-  const failed = store.list().items.find((i) => i.label === "img-scrub-target");
-  assert.ok(failed);
-  assert.equal(failed.status, "failed");
-  assert.match(failed.reason ?? "", /\*\*\*/);
-  assert.doesNotMatch(failed.reason ?? "", /img-se|543210|img-proxy-pass-xyz789/);
+  // Async image failure on disk AssetStore: reopen from disk and check both API and raw index.json.
+  const asyncFail = await generatePicture(
+    () => ({
+      config: { providers: { oai: { type: "openai", url: errMock.baseUrl, key: "TEST_IMAGE_SECRET_KEY" } }, text: { default: "oai/m", image: "oai/gpt-image-1" } },
+      scrub: (text) => text.replaceAll(proxySecret, "***"),
+    }),
+    { prompt: "Async scrub test", label: "img-async-scrub-target", async: true },
+    { assets: diskStore, allowAsync: true },
+  );
+  assert.equal(asyncFail.pending, true);
+  await asyncFail.done;
+  const reopened = createAssetStore(diskDir);
+  for (const lbl of ["img-scrub-target", "img-async-scrub-target"]) {
+    const failed = reopened.list().items.find((i) => i.label === lbl);
+    assert.ok(failed, `expected persisted failed asset ${lbl}`);
+    assert.equal(failed.status, "failed");
+    assert.match(failed.reason ?? "", /authentication failed \(HTTP 401\)/);
+    assert.doesNotMatch(failed.reason ?? "", /3210|img-se|543210|img-proxy-pass-xyz789|bad key/i);
+  }
+  assert.doesNotMatch(readFileSync(join(diskDir, "index.json"), "utf8"), /3210|img-se|543210|img-proxy-pass-xyz789|bad key/i);
 
   // Streaming image response exceeding HTTP byte limit aborts mid-stream with save_too_large.
   let chunksPulled = 0;

@@ -314,9 +314,10 @@ test("E3 public visitor session keys: per-visitor isolation, host env isolation,
 
   const test401 = (await (await post("/models/test", { type: "openai-compatible", url: mock.url, model: "echo-401", apiKey: secretA })).json()) as { ok: false; error: string };
   assert.equal(test401.ok, false);
+  assert.match(test401.error, /HTTP 401/);
   assert.equal(test401.error.includes(secretA), false, "full key must be scrubbed");
-  assert.equal(test401.error.includes(secretA.slice(0, 6)), false, "key prefix must be scrubbed");
-  assert.equal(test401.error.includes(secretA.slice(-6)), false, "key suffix must be scrubbed");
+  assert.equal(test401.error.includes(secretA.slice(0, 6)), false, "key prefix must be absent");
+  assert.equal(test401.error.includes(secretA.slice(-4)), false, "4-char key suffix must be absent");
   assert.equal(visitors.stats().visitors, 0, "/models/test must not allocate a visitor session");
 
   // Disconnecting client on POST /models/test aborts the upstream socket promptly instead of hanging 20s.
@@ -369,11 +370,12 @@ test("E3 public visitor session keys: per-visitor isolation, host env isolation,
   assert.equal(saveAText.includes(secretA), false, "saved game must never contain apiKey");
   assert.equal(mock.received.some((r) => r.auth?.includes("NEVER-LEAK")), false, "host env OPENAI_API_KEY must never be used");
 
-  // Gameplay turn hitting 401 key-echo provider scrubs Visitor A's key completely!
+  // Gameplay turn hitting 401 key-echo provider maps to clean local HTTP 401 with zero key fragment!
   assert.equal((await post("/models", { type: "openai-compatible", url: mock.url, model: "echo-401" }, { cookie: cookieA })).status, 200);
   const turnFail = await (await post(`/games/${gameA}/call`, { name: "main@1/respond", input: { text: "Test scrub" }, request: "a3b" }, { cookie: cookieA })).text();
+  assert.match(turnFail, /HTTP 401/);
   assert.equal(turnFail.includes(secretA), false, "gameplay error must scrub full apiKey");
-  assert.equal(turnFail.includes(secretA.slice(-6)), false, "gameplay error must scrub apiKey suffix");
+  assert.equal(turnFail.includes(secretA.slice(-4)), false, "gameplay error must not include 4-char key suffix");
 
   // Visitor B (separate session, no key) sees hasModel: false and plays using modelDemo() (0 mock provider calls)!
   const callsBeforeB = mock.received.length;
@@ -634,19 +636,22 @@ test("E3 Codex R1 regressions: clear aborts in-flight turns & retry backoff, act
     return { preview: seen.join(""), text: out.text, toolCalls: out.toolCalls };
   };
 
-  // Overlapping suffix start/end char ("123451" on HEADER-mock-123451): trailing text AND stream-end flush both scrub cleanly.
-  const overlapKey = "HEADER-mock-123451";
-  const rOverlapMore = await runChunks({ apiKey: overlapKey, chunks: ["test 123", "451", " more"], scrub: (s) => scrubVisitorKey(s, overlapKey) });
+  // Overlapping full key split across chunks scrubs cleanly both mid-stream and at flush, while prefix/suffix prose stays intact.
+  const overlapKey = "HEADER-mock-12345H";
+  const rOverlapMore = await runChunks({ apiKey: overlapKey, chunks: ["test HEADER-mock-", "12345H", " more"], scrub: (s) => scrubVisitorKey(s, overlapKey) });
   assert.equal(rOverlapMore.preview, "test *** more");
   assert.equal(rOverlapMore.text, "test *** more");
-  const rOverlapEnd = await runChunks({ apiKey: overlapKey, chunks: ["test 123", "451"], scrub: (s) => scrubVisitorKey(s, overlapKey) });
+  const rOverlapEnd = await runChunks({ apiKey: overlapKey, chunks: ["test HEADER-mock-", "12345H"], scrub: (s) => scrubVisitorKey(s, overlapKey) });
   assert.equal(rOverlapEnd.preview, "test ***");
   assert.equal(rOverlapEnd.text, "test ***");
+  const rPrefixProse = await runChunks({ apiKey: overlapKey, chunks: ["A HEADER ", "note 12345H stays"], scrub: (s) => scrubVisitorKey(s, overlapKey) });
+  assert.equal(rPrefixProse.preview, "A HEADER note 12345H stays");
+  assert.equal(rPrefixProse.text, "A HEADER note 12345H stays");
 
-  // Suffix identical to prefix ("123451-mock-123451"): both standalone suffix and full key scrub without leaking middle chars.
+  // Full key whose prefix matches its suffix ("123451-mock-123451"): full key scrubs cleanly while bare "123451" prose stays intact.
   const symKey = "123451-mock-123451";
-  const rSymShort = await runChunks({ apiKey: symKey, chunks: ["test 123", "451", " more"] });
-  assert.equal(rSymShort.preview, "test *** more");
+  const rSymProse = await runChunks({ apiKey: symKey, chunks: ["test 123", "451", " more"] });
+  assert.equal(rSymProse.preview, "test 123451 more");
   const rSymFull = await runChunks({ apiKey: symKey, chunks: ["test 123", "451", "-mock-123451!"] });
   assert.equal(rSymFull.preview, "test ***!");
 
@@ -660,16 +665,16 @@ test("E3 Codex R1 regressions: clear aborts in-flight turns & retry backoff, act
   assert.equal(rSplitCustom.preview, "Hi [REDACTED] and [M] end");
   assert.equal(rSplitCustom.text, "Hi [REDACTED] and [M] end");
 
-  // Tool call with sensitive property name (custom mark OR key suffix) is rejected with not_allowed.
+  // Tool call with sensitive property name (custom mark OR full key) is rejected with not_allowed.
   await assert.rejects(
     () => runChunks({ chunks: ["ok"], toolArgs: { note: "CUSTOM-MARK", "CUSTOM-MARK": 42 }, scrub: customScrub, scrubTerms: ["CUSTOM-MARK"] }),
     (e: { code?: string; retryable?: boolean; message?: string }) =>
       e.code === "not_allowed" && e.retryable === false && !(e.message ?? "").includes("CUSTOM-MARK"),
   );
   await assert.rejects(
-    () => runChunks({ apiKey: overlapKey, chunks: ["ok"], toolArgs: { wrap: { "123451": 1 } } }),
+    () => runChunks({ apiKey: overlapKey, chunks: ["ok"], toolArgs: { wrap: { [overlapKey]: 1 } } }),
     (e: { code?: string; retryable?: boolean; message?: string }) =>
-      e.code === "not_allowed" && e.retryable === false && !(e.message ?? "").includes("123451"),
+      e.code === "not_allowed" && e.retryable === false && !(e.message ?? "").includes(overlapKey),
   );
 
   // 5. Real CLI web/serve.ts --public --allow-model default writes ZERO files to isolated cwd/HOME/XDG/--games/--models.
