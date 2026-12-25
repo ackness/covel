@@ -187,6 +187,13 @@ export function createKernel(options: {
         await store.append(full);
       } catch (error) {
         // It may be stored although the answer was an error, or another program was faster: the store decides.
+        if (full.seq === 0) {
+          const steps = await store.read().catch(() => []);
+          if (!same(steps[0], full)) throw error;
+          history = new History(steps);
+          checkSetup(history.get);
+          return;
+        }
         uncertain = true;
         await reload();
         if (same(history.steps[full.seq], full)) return;

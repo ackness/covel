@@ -147,3 +147,36 @@ test("storage-memory enforces maxGames, maxStepsPerGame, maxTotalSteps, maxBytes
   assert.deepEqual(byBytes.stats(), { games: 0, steps: 0, bytes: 0 });
   assert.equal(byBytes.has("a"), false);
 });
+
+test("kernel.create propagates step-0 storage rejection directly and recovers if step 0 was stored before throwing", async () => {
+  const limited = createMemoryStorage({ maxGames: 1 });
+  const k1 = createKernel({ plugins: [limited.plugin, echo] });
+  await k1.create({ id: "g1", main: "test.echo", plugins: ["test.echo"], origin: { world: "w" } });
+  await assert.rejects(
+    k1.create({ id: "g2", main: "test.echo", plugins: ["test.echo"], origin: { world: "w" } }),
+    { code: "save_too_large" },
+  );
+
+  // If append commits step 0 and then throws (e.g. dropped network reply), create() still succeeds cleanly.
+  const base = createMemoryStorage();
+  const baseMethods = base.plugin.provides.get(storage.name)!.methods;
+  let failedOnce = false;
+  const flaky = definePlugin({ id: "test.storage-flaky", scope: "host" }).provide(storage, {
+    read: (input, ctx) => baseMethods.read!(input, ctx) as Promise<Step[]>,
+    list: (input, ctx) => baseMethods.list!(input, ctx) as Promise<{ game: string; time: string; origin: never; title?: string }[]>,
+    rename: (input, ctx) => baseMethods.rename!(input, ctx) as Promise<null>,
+    remove: (input, ctx) => baseMethods.remove!(input, ctx) as Promise<null>,
+    async append(input, ctx) {
+      await baseMethods.append!(input, ctx);
+      if (!failedOnce) {
+        failedOnce = true;
+        throw new Error("connection lost after commit");
+      }
+      return null;
+    },
+  });
+  const k2 = createKernel({ plugins: [flaky, echo] });
+  const created = await k2.create({ id: "g-flaky", main: "test.echo", plugins: ["test.echo"], origin: { world: "w" } });
+  assert.equal(created.steps().length, 1);
+  assert.equal((await created.call("main@1/respond", { text: "ok" })).ok, true);
+});

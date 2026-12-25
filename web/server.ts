@@ -7,7 +7,7 @@ import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
 import { applyGameplaySelection, describeGameplayPacks, pluginSlot } from "../cli/gameplay.ts";
-import { safeDecode } from "../cli/host-io.ts";
+import { readBodyBuffer, safeDecode } from "../cli/host-io.ts";
 import {
   DEFAULT_TRUSTED_SOURCES, addTrustedSource, commitPreparedPack, downloadCatalogPack, downloadGitHubPack, fetchCatalog,
   listInstalledPacks, packSlugSchema, prepareUpdatePack, prepareZipPack, readTrustedSources, removeInstalledPack, removeTrustedSource,
@@ -576,19 +576,13 @@ export function createWeb(options: WebOptions) {
         return sendJson(response, { ok: true, id: out.id, title: out.title, files: out.files, worlds: describeWorlds(language) });
       }
       if (request.method === "POST" && url.pathname === "/restore") {
-        const saved = await body(request, z.unknown(), visitors ? visitors.maxRestoreBytes : 16_000_000, Boolean(visitors));
+        const saved = await body(request, z.unknown(), visitors ? visitors.maxRestoreBytes : 16_000_000);
         if (visitors) {
           session = visitors.acquire(request, response);
           try {
             return sendJson(response, await session.runMutation(async () => {
               visitors.guardRestore(session!, saved);
-              const before = new Set((await session!.kernel.list()).map((g) => g.game));
-              try {
-                return await session!.storage.trackNewGameLimit(before, async () => ({ id: (await restore(session!.kernel, packs, saved)).id }));
-              } catch (error) {
-                for (const g of await session!.kernel.list()) if (!before.has(g.game)) await session!.kernel.remove(g.game).catch(() => {});
-                throw error;
-              }
+              return { id: (await restore(session!.kernel, packs, saved)).id };
             }));
           } catch (error) { session.rollbackNew(response); throw error; }
         }
@@ -605,10 +599,9 @@ export function createWeb(options: WebOptions) {
             const spec = await prepareNewGame(input, packs);
             session = visitors.acquire(request, response);
             try {
-              const game = await session.runMutation(async () => {
-                const before = new Set((await session!.kernel.list()).map((g) => g.game));
-                return session!.storage.trackNewGameLimit(before, async () => session!.kernel.create({ id: await freshId(session!.kernel, input.world), ...spec }));
-              });
+              const game = await session.runMutation(async () =>
+                session!.kernel.create({ id: await freshId(session!.kernel, input.world), ...spec }),
+              );
               return sendJson(response, { id: game.id });
             } catch (error) { session.rollbackNew(response); throw error; }
           }
@@ -788,29 +781,15 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
 async function rawBody(request: IncomingMessage, limit: number, code = "save_too_large"): Promise<Buffer> {
   const declared = Number(request.headers["content-length"]);
   if (Number.isFinite(declared) && declared > limit) throw fail(code, "Too large");
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of request) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    if ((total += buf.length) > limit) throw fail(code, "Too large");
-    chunks.push(buf);
-  }
-  return Buffer.concat(chunks, total);
+  return (await readBodyBuffer(request, limit, { onLimit: () => fail(code, "Too large") }))!;
 }
 
 const utf8Fatal = new TextDecoder("utf-8", { fatal: true });
-async function body<T>(request: IncomingMessage, schema: z.ZodType<T>, saveLimit?: number, byBytes = false): Promise<T> {
+async function body<T>(request: IncomingMessage, schema: z.ZodType<T>, saveLimit?: number): Promise<T> {
   if (!request.headers["content-type"]?.startsWith("application/json")) throw fail("invalid_input", "Send JSON");
+  const raw = await rawBody(request, saveLimit ?? 100_000, saveLimit ? "save_too_large" : "invalid_input");
   let text: string;
-  if (byBytes && saveLimit !== undefined) {
-    try { text = utf8Fatal.decode(await rawBody(request, saveLimit)); } catch (e) { if (toFailure(e).code !== "internal") throw e; throw fail("invalid_save", "Invalid UTF-8 in saved game"); }
-  } else {
-    text = "";
-    for await (const chunk of request.setEncoding("utf8")) {
-      text += chunk;
-      if (text.length > (saveLimit ?? 100_000)) throw fail(saveLimit ? "save_too_large" : "invalid_input", "Too long");
-    }
-  }
+  try { text = utf8Fatal.decode(raw); } catch { throw fail(saveLimit ? "invalid_save" : "invalid_input", "Invalid UTF-8"); }
   try { return schema.parse(JSON.parse(text)); } catch { throw fail("invalid_input", "This request has the wrong shape"); }
 }
 

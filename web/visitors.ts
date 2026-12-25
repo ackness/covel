@@ -246,7 +246,6 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
               keys: { visitor: { url: m.url, key: m.apiKey, ...(m.type !== "openai-compatible" ? { type: m.type } : {}) } },
               fetch: makeFetch(m.apiKey, undefined, m.abort.signal),
               signal: m.abort.signal,
-              scrub: (text) => scrubVisitorKey(text, m.apiKey),
             };
           },
           { fallback: modelDemo() },
@@ -290,7 +289,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
       let blocked: Error | undefined;
       const result = await testConnection({
         provider: "visitor", type: input.type, model: input.model, url, apiKey,
-        fetch: makeFetch(apiKey, (err) => { blocked ??= err; }, testSignal), scrub: (text) => scrubVisitorKey(text, apiKey),
+        fetch: makeFetch(apiKey, (err) => { blocked ??= err; }, testSignal),
       });
       if (blocked) throw blocked;
       return result;
