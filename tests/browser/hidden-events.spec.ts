@@ -109,8 +109,8 @@ test("desktop & phone: hidden event stays secret until unlocked, hidden choice g
   await page.locator(".side-body").getByText("Cellar Note").waitFor({ state: "visible" });
 
   // Undo reverts the hidden choice and its item reward, restoring the hidden choice button.
-  await page.locator("details.menu > summary").click();
-  await page.getByRole("button", { name: "Undo" }).click();
+  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await page.getByRole("menuitem", { name: "Undo" }).click();
   await waitForState(page, "idle");
   await hiddenBtn.waitFor({ state: "visible" });
   assert.equal(await page.locator(".side-body").getByText("Cellar Note").count(), 0);
@@ -125,7 +125,7 @@ test("desktop & phone: hidden event stays secret until unlocked, hidden choice g
   });
   await startDemoGame(phone.page, { world: "\u79d8\u6e2f", intro: "\u6211\u8d70\u5411\u7801\u5934\u3002" });
   await phone.page.locator("button.panel-toggle").click();
-  const drawer = phone.page.locator("dialog.drawer");
+  const drawer = phone.page.locator('[data-slot="sheet-content"]');
   await drawer.waitFor({ state: "visible" });
   await drawer.getByRole("tab", { name: "\u72b6\u6001" }).click();
   await drawer.getByRole("button", { name: "\u4fe1\u4efb +1\uff081\uff09" }).click();

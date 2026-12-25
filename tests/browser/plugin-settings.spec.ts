@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
 import { consent, snapshot } from "../../cli/plugins.ts";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, startDemoGame, waitForState } from "./harness.ts";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, openGameSettings, openGlobalSettings, selectRadixOption, startDemoGame, waitForState } from "./harness.ts";
 
 let browser: Browser;
 
@@ -113,23 +113,23 @@ test("schema-driven plugin settings: global defaults, live per-game updates, und
     serverOptions: { args: ["--games", gamesDb, "--packs", packsDir], withMistHarbour: true },
   });
 
-  // Set global defaults for external sandboxed plugin in Settings -> Defaults for new games.
-  await page.getByRole("button", { name: "Settings" }).click();
-  const settingsDialog = page.getByRole("dialog", { name: "Settings" });
-  await settingsDialog.waitFor({ state: "visible" });
+  // Set global defaults for external sandboxed plugin in Settings -> Plugins -> Defaults for new games.
+  const settingsDialog = await openGlobalSettings(page, "Plugins");
   await settingsDialog.getByRole("heading", { name: "Defaults for new games" }).waitFor({ state: "visible" });
-  const card = settingsDialog.locator(".schema-card", { hasText: "Story style" });
-  await card.getByRole("combobox", { name: "Tone" }).selectOption({ label: "Tense" });
+  const card = settingsDialog.locator('[data-slot="surface-card"]:has([data-slot="schema-form"])', { hasText: "Story style" });
+  await selectRadixOption(page, card.getByRole("combobox", { name: "Tone" }), "Tense");
   await card.getByRole("spinbutton", { name: "Pacing" }).fill("4");
-  await card.getByRole("switch", { name: "Show hints" }).uncheck();
+  await card.getByRole("switch", { name: "Show hints" }).click();
+  assert.equal(await card.getByRole("switch", { name: "Show hints" }).isChecked(), false);
   assert.equal(await card.locator("text=secret").count(), 0);
   assert.equal(await settingsDialog.locator("text=world-secret").count(), 0);
   assert.equal(await settingsDialog.locator("text=never-shown").count(), 0);
   await settingsDialog.getByRole("button", { name: "Close" }).click();
+  await settingsDialog.waitFor({ state: "hidden" });
 
   // Reload to confirm browser defaults persist, then start Style Isle.
-  await page.reload();
-  await page.locator("main.home").waitFor({ state: "visible" });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   await startDemoGame(page, { world: "Style Isle", intro: "Look around" });
   await assertNoOverflow(page, "desktop game with plugin settings");
 
@@ -138,17 +138,16 @@ test("schema-driven plugin settings: global defaults, live per-game updates, und
   assert.ok(sideText1.includes("tense") && sideText1.includes("4") && sideText1.includes("off"), `unexpected panel: ${sideText1}`);
 
   // Live update inside Game Settings drawer -> calls kernel@1/change { set }.
-  await page.getByRole("button", { name: "Adjust this game" }).click();
-  const drawer = page.getByRole("dialog", { name: "Adjust this game" });
-  await drawer.waitFor({ state: "visible" });
+  const drawer = await openGameSettings(page);
   await drawer.getByRole("heading", { name: "Plugin settings" }).waitFor({ state: "visible" });
-  const gameCard = drawer.locator(".schema-card", { hasText: "Story style" });
+  const gameCard = drawer.locator('[data-slot="surface-card"]:has([data-slot="schema-form"])', { hasText: "Story style" });
   assert.equal(await gameCard.getByRole("spinbutton", { name: "Pacing" }).inputValue(), "4");
   assert.equal(await gameCard.getByRole("switch", { name: "Show hints" }).isChecked(), false);
-  await gameCard.getByRole("combobox", { name: "Tone" }).selectOption({ label: "Calm" });
+  await selectRadixOption(page, gameCard.getByRole("combobox", { name: "Tone" }), "Calm");
   await gameCard.getByRole("spinbutton", { name: "Pacing" }).fill("2");
-  await gameCard.getByRole("switch", { name: "Show hints" }).check();
-  await drawer.locator(".drawer-section", { hasText: "Plugin settings" }).getByRole("button", { name: "Save" }).click();
+  await gameCard.getByRole("switch", { name: "Show hints" }).click();
+  assert.equal(await gameCard.getByRole("switch", { name: "Show hints" }).isChecked(), true);
+  await drawer.locator("section", { hasText: "Plugin settings" }).getByRole("button", { name: "Save" }).click();
   await drawer.waitFor({ state: "hidden" });
   await waitForState(page, "idle");
 
@@ -156,8 +155,8 @@ test("schema-driven plugin settings: global defaults, live per-game updates, und
   assert.ok(sideText2.includes("calm") && sideText2.includes("2") && sideText2.includes("on"), `expected updated panel: ${sideText2}`);
 
   // Undo reverts the setting step cleanly (settings steps don't add prose/said, so check panel state).
-  await page.locator("details.menu > summary").click();
-  await page.getByRole("button", { name: "Undo" }).click();
+  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await page.getByRole("menuitem", { name: "Undo" }).click();
   await page.waitForFunction(() => {
     if (document.documentElement.dataset.state !== "idle") return false;
     const text = document.querySelector(".side-body")?.textContent ?? "";
@@ -165,23 +164,23 @@ test("schema-driven plugin settings: global defaults, live per-game updates, und
   });
 
   // Reset in Global Settings restores defaults for new games.
-  await page.locator("header.topbar .back-link").click();
-  await page.locator("main.home").waitFor({ state: "visible" });
-  await page.getByRole("button", { name: "Settings" }).click();
-  await settingsDialog.waitFor({ state: "visible" });
-  const resetCard = settingsDialog.locator(".schema-card", { hasText: "Story style" });
+  await page.locator(".game header .back-link").click();
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  const resetDialog = await openGlobalSettings(page, "Plugins");
+  const resetCard = resetDialog.locator('[data-slot="surface-card"]:has([data-slot="schema-form"])', { hasText: "Story style" });
   await resetCard.getByRole("button", { name: "Reset" }).click();
   assert.equal(await resetCard.getByRole("spinbutton", { name: "Pacing" }).inputValue(), "3");
   assert.equal(await resetCard.getByRole("switch", { name: "Show hints" }).isChecked(), true);
-  await settingsDialog.getByRole("button", { name: "Close" }).click();
+  await resetDialog.getByRole("button", { name: "Close" }).click();
+  await resetDialog.waitFor({ state: "hidden" });
 
   // Simple world shows only active official player settings (Narrator), never uninstalled/inactive plugins like Story style.
   await startDemoGame(page, { world: "A Letter for the Lighthouse" });
-  await page.getByRole("button", { name: "Adjust this game" }).click();
-  await drawer.waitFor({ state: "visible" });
-  await drawer.locator(".schema-card", { hasText: "Narrator" }).waitFor({ state: "visible" });
-  assert.equal(await drawer.locator(".schema-card", { hasText: "Story style" }).count(), 0);
-  await drawer.getByRole("button", { name: "Close" }).click();
+  const simpleDrawer = await openGameSettings(page);
+  await simpleDrawer.locator('[data-slot="surface-card"]:has([data-slot="schema-form"])', { hasText: "Narrator" }).waitFor({ state: "visible" });
+  assert.equal(await simpleDrawer.locator('[data-slot="surface-card"]:has([data-slot="schema-form"])', { hasText: "Story style" }).count(), 0);
+  await simpleDrawer.getByRole("button", { name: "Close" }).click();
+  await simpleDrawer.waitFor({ state: "hidden" });
   assertNoErrors();
 });
 
@@ -197,13 +196,12 @@ test("phone width + zh-CN: localized schema plugin settings render cleanly witho
   await startDemoGame(page, { world: "\u98ce\u683c\u5c9b", intro: "\u67e5\u770b\u56db\u5468" });
   await assertNoOverflow(page, "phone zh-CN game");
 
-  await page.locator('header.topbar button[aria-haspopup="dialog"]').click();
-  const drawer = page.locator("dialog.side-drawer[open]");
-  await drawer.waitFor({ state: "visible" });
+  const drawer = await openGameSettings(page);
   await drawer.getByRole("heading", { name: "\u63d2\u4ef6\u8bbe\u7f6e" }).waitFor({ state: "visible" });
   await drawer.getByRole("combobox", { name: "\u57fa\u8c03" }).waitFor({ state: "visible" });
   await assertNoOverflow(page, "phone zh-CN plugin settings drawer");
-  await drawer.locator(".drawer-head button").click();
+  await drawer.getByRole("button", { name: "\u5173\u95ed" }).click();
+  await drawer.waitFor({ state: "hidden" });
   assertNoErrors();
 });
 
@@ -277,14 +275,13 @@ export default definePlugin({
   });
 
   // Global Settings: first single input into optional preferences.volume saves immediately via onChange.
-  await page.getByRole("button", { name: "Settings" }).click();
-  const settingsDialog = page.getByRole("dialog", { name: "Settings" });
-  await settingsDialog.waitFor({ state: "visible" });
-  const card = settingsDialog.locator(".schema-card", { hasText: "Nested prefs" });
+  const settingsDialog = await openGlobalSettings(page, "Plugins");
+  const card = settingsDialog.locator('[data-slot="surface-card"]:has([data-slot="schema-form"])', { hasText: "Nested prefs" });
   await card.getByRole("spinbutton", { name: "Volume" }).fill("3");
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}"));
   assert.deepEqual(stored["ann.nested"], { preferences: { volume: 3 } });
   await settingsDialog.getByRole("button", { name: "Close" }).click();
+  await settingsDialog.waitFor({ state: "hidden" });
 
   // Start game -> panel shows hints=unset (null preserved!) and volume=3 (inherited from global default!).
   await startDemoGame(page, { world: "Nested Isle", intro: "Look around" });
@@ -292,15 +289,13 @@ export default definePlugin({
   assert.ok(sideText.includes("unset") && sideText.includes("3"), `unexpected panel: ${sideText}`);
 
   // Per-game Save with no changes does NOT turn null hints into false (shows "No changes").
-  await page.getByRole("button", { name: "Adjust this game" }).click();
-  const drawer = page.getByRole("dialog", { name: "Adjust this game" });
-  await drawer.waitFor({ state: "visible" });
-  const section = drawer.locator(".drawer-section", { hasText: "Plugin settings" });
+  const drawer = await openGameSettings(page);
+  const section = drawer.locator("section", { hasText: "Plugin settings" });
   await section.getByRole("button", { name: "Save" }).click();
-  await section.locator(".models-status", { hasText: "No changes" }).waitFor({ state: "visible" });
+  await section.getByText("No changes").waitFor({ state: "visible" });
 
   // Changing only volume to 7 updates volume while still preserving hints = null ("unset").
-  await drawer.locator(".schema-card", { hasText: "Nested prefs" }).getByRole("spinbutton", { name: "Volume" }).fill("7");
+  await drawer.locator('[data-slot="surface-card"]:has([data-slot="schema-form"])', { hasText: "Nested prefs" }).getByRole("spinbutton", { name: "Volume" }).fill("7");
   await section.getByRole("button", { name: "Save" }).click();
   await drawer.waitFor({ state: "hidden" });
   await waitForState(page, "idle");

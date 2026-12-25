@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
-import { VIEWPORTS, assertInViewport, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, startServer } from "./harness.ts";
+import { VIEWPORTS, assertInViewport, assertNoOverflow, launchBrowser, openApp, openGlobalSettings, selectRadixOption, sendAnswer, startDemoGame, startServer, toggleColorMode } from "./harness.ts";
 
 let browser: Browser;
 
@@ -97,24 +97,25 @@ test("desktop dark & light: configuring speech shows Listen button, plays cached
   const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
 
   // Configure mock OpenAI-compatible provider + speech model via Global Settings -> Models.
-  await page.locator(".model-guide").getByRole("button", { name: "Set up models" }).click();
-  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await page.locator('[data-slot="model-guide"]').getByRole("button", { name: "Set up models" }).click();
+  const dialog = page.locator('[data-slot="dialog-content"]').last();
   await dialog.waitFor({ state: "visible" });
 
   // Verify the native OpenAI provider type option and default URL hint exist.
-  const typeSelect = dialog.locator(".provider-card").first().getByRole("combobox", { name: "API type" });
-  await typeSelect.selectOption("openai");
-  const urlInput = dialog.locator(".provider-card").first().getByRole("textbox", { name: "API address" });
+  const typeSelect = dialog.getByRole("combobox", { name: "API type" }).first();
+  await selectRadixOption(page, typeSelect, "OpenAI");
+  const urlInput = dialog.getByRole("textbox", { name: "API address" }).first();
   assert.match((await urlInput.getAttribute("placeholder")) ?? "", /api\.openai\.com/);
 
   // Use openai-compatible pointed at the local mock server for both chat and speech.
-  await typeSelect.selectOption("openai-compatible");
+  await selectRadixOption(page, typeSelect, "OpenAI-compatible");
   await urlInput.fill(mock.baseUrl);
   await dialog.getByRole("textbox", { name: "Default model" }).fill("main/mock-chat");
   await dialog.getByRole("textbox", { name: "Read aloud (speech)" }).fill("main/mock-tts");
   await dialog.getByRole("button", { name: "Save" }).click();
-  await dialog.locator(".models-status", { hasText: "Saved" }).waitFor({ state: "visible" });
+  await page.locator('[data-slot="toast"]', { hasText: "Saved" }).waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
 
   // Start Mist Harbour and send a turn; zero automatic speech calls should happen.
   await startDemoGame(page, { world: "Mistport: Quiet Fog" });
@@ -135,35 +136,35 @@ test("desktop dark & light: configuring speech shows Listen button, plays cached
   assert.equal(mock.speechCalls, 1);
   await page.waitForFunction(() => {
     const btns = [...document.querySelectorAll<HTMLButtonElement>(".prose-listen")];
-    return btns.at(-1)?.getAttribute("aria-pressed") === "true" && btns.at(-1)?.textContent === "Stop listening";
+    return btns.at(-1)?.getAttribute("aria-pressed") === "true" && (btns.at(-1)?.textContent ?? "").trim() === "Stop listening";
   });
 
   // Click Stop listening to stop playback.
   await lastBtn.click();
   assert.equal(await lastBtn.getAttribute("aria-pressed"), "false");
-  assert.equal(await lastBtn.textContent(), "Listen");
+  assert.equal(((await lastBtn.textContent()) ?? "").trim(), "Listen");
 
   // Clicking Listen again replays the cached asset without making another /audio/speech request.
   await lastBtn.click();
   await page.waitForFunction(() => {
     const btns = [...document.querySelectorAll<HTMLButtonElement>(".prose-listen")];
-    return btns.at(-1)?.getAttribute("aria-pressed") === "true" && btns.at(-1)?.textContent === "Stop listening";
+    return btns.at(-1)?.getAttribute("aria-pressed") === "true" && (btns.at(-1)?.textContent ?? "").trim() === "Stop listening";
   });
   assert.equal(mock.speechCalls, 1);
   await lastBtn.click();
 
   // Switch to light mode and confirm clean layout.
-  await page.getByRole("button", { name: "Light mode" }).click();
+  await toggleColorMode(page);
   await assertInViewport(page, lastBtn, "desktop light Listen button");
   await assertNoOverflow(page, "desktop light game with Listen buttons");
 
   // Clearing the speech role mid-game immediately hides all Listen buttons without reload.
-  await page.getByRole("button", { name: "Settings" }).click();
-  await dialog.waitFor({ state: "visible" });
-  await dialog.getByRole("textbox", { name: "Read aloud (speech)" }).fill("");
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await dialog.locator(".models-status", { hasText: "Saved" }).waitFor({ state: "visible" });
-  await dialog.getByRole("button", { name: "Close" }).click();
+  const modelsDialog = await openGlobalSettings(page, "Models");
+  await modelsDialog.getByRole("textbox", { name: "Read aloud (speech)" }).fill("");
+  await modelsDialog.getByRole("button", { name: "Save" }).click();
+  await page.locator('[data-slot="toast"]', { hasText: "Saved" }).last().waitFor({ state: "visible" });
+  await modelsDialog.getByRole("button", { name: "Close" }).click();
+  await modelsDialog.waitFor({ state: "hidden" });
   assert.equal(await page.locator(".prose-listen").count(), 0);
   assertNoErrors();
 });
