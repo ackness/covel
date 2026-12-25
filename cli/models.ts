@@ -69,6 +69,7 @@ export const testModelSchema = z.strictObject({
   type: z.enum(providerTypes).optional(),
   url: z.union([providerUrlSchema, z.literal("")]).optional(),
   apiKey: z.string().max(512).optional(),
+  kind: z.enum(["text", "decision"]).optional(),
 });
 
 export const speakSchema = z.strictObject({
@@ -278,6 +279,7 @@ export async function testModelConnection(
     type,
     url,
     apiKey,
+    kind: input.kind,
     fetch: options.fetch ?? proxyFetch,
     scrub,
     timeout: options.timeout,

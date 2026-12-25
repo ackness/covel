@@ -1240,3 +1240,68 @@ test("form blocks enforce view-only, non-kernel call, unsafe-key rejection, focu
     await assert.rejects(() => k.restore("bad-shows", tampered), { code: "invalid_input" });
   }
 });
+
+test("card.media validates kinds, blocks unsafe web URLs, translates alt/title, and rejects tampered saves", async () => {
+  const { blockSchema } = await import("#kernel");
+  // Valid image, audio, video, and http(s) web media pass blockSchema.
+  for (const media of [
+    { kind: "image" as const, src: "w/pic.webp", alt: "Harbor", title: "Dock" },
+    { kind: "audio" as const, src: "w/bell.ogg", title: "Fog Bell" },
+    { kind: "video" as const, src: "a_12345678", alt: "Cutscene" },
+    { kind: "web" as const, src: "https://example.com/map?x=1", title: "World Map" },
+    { kind: "web" as const, src: "http://example.org/notes" },
+  ]) {
+    assert.equal(blockSchema.safeParse({ type: "card", title: "Media", media }).success, true, JSON.stringify(media));
+  }
+
+  // Unsafe web URL schemes and malformed links are rejected cleanly.
+  for (const badSrc of [
+    "javascript:alert(1)",
+    "JAVASCRIPT:void(0)",
+    "data:text/html,<h1>x</h1>",
+    "vbscript:msgbox(1)",
+    "file:///etc/passwd",
+    "//evil.example/a",
+    "http:relative",
+    "https://",
+    " https://example.com",
+  ]) {
+    assert.equal(blockSchema.safeParse({ type: "card", title: "Bad", media: { kind: "web", src: badSrc } }).success, false, badSrc);
+  }
+
+  // Localized alt and title translate across languages via renderBlock and game.render.
+  const texts = {
+    "test.media": {
+      en: { card: "Broadcast", link_t: "Harbor Guide", link_a: "External chart" },
+      zh: { card: "\u5e7f\u64ad", link_t: "\u6e2f\u53e3\u6307\u5357", link_a: "\u5916\u90e8\u6d77\u56fe" },
+    },
+  };
+  const mediaPlugin = definePlugin({ id: "test.media" }).provide(main, {
+    ...idle,
+    async respond(_, ctx) {
+      await ctx.show({
+        type: "card", title: { key: "card" },
+        media: { kind: "web", src: "https://example.com/guide", title: { key: "link_t" }, alt: { key: "link_a" } },
+      });
+      return null;
+    },
+  });
+  const k = createKernel({ plugins: [memoryStorage(), mediaPlugin], texts });
+  const g = await k.create({ id: "m1", plugins: [mediaPlugin.id], main: mediaPlugin.id, language: "en" });
+  assert.equal((await g.call("main@1/respond", { text: "show" })).ok, true);
+  const shown = g.steps().at(-1)!.shows[0]!;
+  assert.deepEqual(g.render(shown, "en"), {
+    type: "card", title: "Broadcast", rows: [],
+    media: { kind: "web", src: "https://example.com/guide", title: "Harbor Guide", alt: "External chart" },
+  });
+  assert.deepEqual(g.render(shown, "zh"), {
+    type: "card", title: "\u5e7f\u64ad", rows: [],
+    media: { kind: "web", src: "https://example.com/guide", title: "\u6e2f\u53e3\u6307\u5357", alt: "\u5916\u90e8\u6d77\u56fe" },
+  });
+
+  // Tampered save with javascript: web media is rejected by restore.
+  const tampered = structuredClone(await k.save("m1"));
+  const card = tampered.at(-1)!.shows[0]!.block;
+  if (card.type === "card" && card.media) card.media.src = "javascript:alert(1)";
+  await assert.rejects(() => k.restore("m-bad", tampered), { code: "invalid_input" });
+});

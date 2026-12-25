@@ -232,8 +232,13 @@ const mapStepAssets = (steps: Step[], fn: (id: string) => string): Step[] => ste
   return {
     ...step, call, result,
     changes: step.changes.map((c) => (c.plugin === "kernel" && c.key === "settings" ? { ...c, value: mapPluginSettings(c.value, fn) as Json } : c)),
-    shows: step.shows.map((s) => (s.block.type === "card" && isAssetRef(s.block.image) ? { ...s, block: { ...s.block, image: fn(s.block.image) } }
-      : s.block.type === "sound" && isAssetRef(s.block.asset) ? { ...s, block: { ...s.block, asset: fn(s.block.asset) } } : s)),
+    shows: step.shows.map((s) => {
+      if (s.block.type === "sound") return isAssetRef(s.block.asset) ? { ...s, block: { ...s.block, asset: fn(s.block.asset) } } : s;
+      if (s.block.type !== "card") return s;
+      const img = isAssetRef(s.block.image) ? fn(s.block.image) : s.block.image;
+      const m = s.block.media, media = m && m.kind !== "web" && isAssetRef(m.src) ? { ...m, src: fn(m.src) } : m;
+      return img === s.block.image && media === m ? s : { ...s, block: { ...s.block, ...(img !== undefined && { image: img }), ...(media && { media }) } };
+    }),
   };
 });
 

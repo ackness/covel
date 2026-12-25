@@ -621,3 +621,33 @@ test("CLI /time prints formatted date and rules when official.time is active and
   assert.equal(withoutTime.status, 0, withoutTime.stderr);
   assert.match(withoutTime.stdout, /Nothing provides time@1\/now/);
 });
+
+test("CLI prints card.media cleanly for audio, video, and web cards", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-cli-media-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsDir = join(root, "packs"), folder = join(packsDir, "mediaworld"), games = join(root, "games.db");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.media", title: { en: "Media" }, summary: { en: "Card media" } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Media World" }, main: "official.narrator", plugins: ["official.narrator", "ann.media"],
+    settings: { "official.narrator": { world: "A gallery." } },
+  }));
+  await writeFile(join(folder, "index.ts"), `
+    import { definePlugin, view } from "#kernel";
+    export default definePlugin({ id: "ann.media" }).provide(view, {
+      show: async () => [
+        { place: "panel", block: { type: "card", title: "Tape", media: { kind: "audio", src: "mediaworld/clip.ogg", title: "Log 04" } } },
+        { place: "panel", block: { type: "card", title: "Archive", media: { kind: "web", src: "https://example.com/chart", title: "Sea Chart" } } },
+      ],
+    });
+  `);
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.media": consent(snapshot(folder).digest, []) }));
+  const res = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--games", games, "--packs", packsDir, "--language", "en", "--world", "mediaworld", "--game", "m1"],
+    { input: "/quit\n", encoding: "utf8" },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /\[Tape\] \[audio: Log 04\]/);
+  assert.match(res.stdout, /\[Archive\] \[web: Sea Chart \(https:\/\/example\.com\/chart\)\]/);
+});
