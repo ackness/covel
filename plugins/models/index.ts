@@ -23,9 +23,8 @@ export const defaultProviderUrls: Partial<Record<ProviderType, string>> = {
 export const effectiveProviderUrl = (provider: { type?: ProviderType; url?: string }): string | undefined =>
   provider.url || defaultProviderUrls[provider.type ?? "openai-compatible"];
 
-const SECRET_PARAM_RE = /(?:^|[_-])(?:api[_-]?key|access[_-]?key|key|token|secret|auth|pass(?:word|wd)?|sig(?:nature)?|credential)$/i;
-export const isSafeProviderUrl = (raw: string): boolean => { const u = URL.parse(raw); return Boolean(u && (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password && !u.hash && [...u.searchParams.keys()].every((k) => !SECRET_PARAM_RE.test(k))); };
-export const providerUrlSchema = z.url().refine(isSafeProviderUrl, "Provider url must be http(s) without credentials or secret query params");
+export const isSafeProviderUrl = (raw: string): boolean => { const u = URL.parse(raw); return Boolean(u && (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password && !u.search && !u.hash && !raw.includes("?") && !raw.includes("#")); };
+export const providerUrlSchema = z.url().refine(isSafeProviderUrl, "Provider url must be http(s) without credentials, query or fragment");
 
 export const providerSchema = z.strictObject({ type: z.enum(providerTypes).optional(), url: providerUrlSchema.optional(), key: z.string().optional() })
   .refine((p) => (p.type ?? "openai-compatible") !== "openai-compatible" || Boolean(p.url), "OpenAI-compatible providers require a url");
@@ -65,7 +64,7 @@ export const modelsSchema = z.strictObject({
   params: z.record(z.string(), modelParamsSchema).optional(),
   /** Optional USD prices per 1M tokens, keyed by "provider/model" or bare "model". */
   prices: z.record(z.string(), modelPriceSchema).optional(),
-});
+}).refine((c) => Object.values(c.text).every((v) => Boolean(parseModelRef(v, c.providers))), "Model references must use a known provider/model");
 export type ModelsConfig = z.infer<typeof modelsSchema>;
 export type SavedKey = { url: string; key: string; type?: ProviderType };
 export type ModelsSource = ModelsConfig | (() => { config?: ModelsConfig; keys?: Record<string, SavedKey>; fetch?: typeof fetch; scrub?: (text: string) => string; scrubTerms?: readonly string[]; signal?: AbortSignal });
@@ -216,15 +215,16 @@ function createModel(options: { type?: ProviderType; name: string; model: string
   return providerFactories[type]({ name: options.name, baseURL, apiKey: options.apiKey, fetch: options.fetch })(options.model);
 }
 
-export function resolveProviderAuth(name: string, provider: { type?: ProviderType; url?: string; key?: string }, saved: Record<string, SavedKey>): { apiKey?: string; source: "env" | "file" | "none" } {
+export function resolveProviderAuth(name: string, provider: { type?: ProviderType; url?: string; key?: string }, saved: Record<string, SavedKey>, entered?: string): { apiKey?: string; source: "env" | "file" | "none"; missingEnv?: string } {
   const fromEnv = provider.key ? process.env[provider.key] : undefined;
   if (fromEnv) return { apiKey: fromEnv, source: "env" };
   const targetUrl = effectiveProviderUrl(provider), type = provider.type ?? "openai-compatible", fromFile = Object.hasOwn(saved, name) ? saved[name] : undefined;
-  return fromFile && targetUrl && fromFile.url === targetUrl && (fromFile.type ?? "openai-compatible") === type ? { apiKey: fromFile.key, source: "file" } : { apiKey: undefined, source: "none" };
+  if (entered) return { apiKey: entered, source: "none" };
+  return fromFile && targetUrl && fromFile.url === targetUrl && (fromFile.type ?? "openai-compatible") === type ? { apiKey: fromFile.key, source: "file" } : { apiKey: undefined, source: "none", ...(provider.key !== undefined ? { missingEnv: provider.key } : {}) };
 }
 export function parseModelRef(ref: string, providers: Record<string, unknown>): { providerName: string; modelId: string } | undefined {
-  const slash = ref.indexOf("/"), providerName = slash > 0 && slash < ref.length - 1 ? ref.slice(0, slash) : "";
-  return providerName && Object.hasOwn(providers, providerName) ? { providerName, modelId: ref.slice(slash + 1) } : undefined;
+  const slash = ref.indexOf("/"), providerName = slash > 0 ? ref.slice(0, slash) : "", modelId = slash > 0 ? ref.slice(slash + 1) : "";
+  return providerName && modelId.trim() === modelId && modelId.length > 0 && Object.hasOwn(providers, providerName) ? { providerName, modelId } : undefined;
 }
 
 function resolveProvider(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fallbackDefault: boolean) {
@@ -234,8 +234,8 @@ function resolveProvider(config: ModelsConfig, keys: Record<string, SavedKey>, p
   if (!parsed) throw new Error(`"${name}" for "${purpose}" does not start with a known provider`);
   const provider = config.providers[parsed.providerName]!, targetUrl = effectiveProviderUrl(provider);
   if (!targetUrl) throw new Error(`The provider "${parsed.providerName}" requires a url`);
-  const { apiKey } = resolveProviderAuth(parsed.providerName, provider, keys);
-  if (provider.key !== undefined && !apiKey) throw new Error(`The provider "${parsed.providerName}" needs the environment variable ${provider.key}`);
+  const { apiKey, missingEnv } = resolveProviderAuth(parsed.providerName, provider, keys);
+  if (missingEnv !== undefined) throw new Error(`The provider "${parsed.providerName}" needs the environment variable ${missingEnv}`);
   return { name, providerName: parsed.providerName, modelId: parsed.modelId, type: provider.type ?? "openai-compatible", targetUrl, apiKey };
 }
 

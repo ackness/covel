@@ -110,7 +110,7 @@
   "frequency_penalty": "Frequency penalty",
   "seed": "Seed",
   "stop_sequences": "Stop sequences",
-  "stop_sequences_hint": "Comma-separated",
+  "stop_sequences_hint": "One sequence per field (use \\n, \\t, \\\\)",
   "model_prices": "Prices ($ / 1M tokens)",
   "add_price": "Add price",
   "price_model": "Model",

@@ -90,7 +90,7 @@ try {
   if (toFailure(error).code === "v1_save") (console.error(t("v1_save")), process.exit(1));
   throw error;
 }
-const { kernel, hasModel, packs } = program;
+const { kernel, hasModel, modelConfigError, packs } = program;
 
 if (args.save) {
   try {
@@ -137,7 +137,8 @@ async function start(): Promise<Game> {
 }
 
 const game = await start();
-if (!hasModel) out(`${t("no_model")}\n`);
+if (modelConfigError) out(`! ${modelConfigError}\n`);
+else if (!hasModel) out(`${t("no_model")}\n`);
 function printStory(): void {
   for (const step of game.steps()) {
     const said = saidIn(step);
@@ -208,7 +209,7 @@ for await (const raw of createInterface({ input: process.stdin })) {
   } else if (line.startsWith("/add ")) {
     if (!game.canChange()) out(`${t("not_allowed")}\n`);
     else if (hasModel) await call("propose@1/propose", { text: line.slice(5) });
-    else out(`${t("no_model")}\n`);
+    else out(`${modelConfigError ? `! ${modelConfigError}` : t("no_model")}\n`);
   } else if (line === "/set" || line.startsWith("/set ")) {
     const match = /^\/set\s+(\S+)\s+(\S+)\s+(.+)$/.exec(line);
     if (!match) out(`${t("invalid_input")}\n`);

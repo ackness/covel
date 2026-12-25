@@ -110,7 +110,7 @@
   "frequency_penalty": "频率惩罚",
   "seed": "随机种子",
   "stop_sequences": "停止词",
-  "stop_sequences_hint": "逗号分隔",
+  "stop_sequences_hint": "每栏填写一个停止词（支持 \\n、\\t、\\\\）",
   "model_prices": "价格（美元 / 百万 token）",
   "add_price": "添加价格",
   "price_model": "模型",

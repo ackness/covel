@@ -247,10 +247,16 @@ export async function testModelConnection(
         : input.url
       : effectiveProviderUrl({ type, url: existingSameType?.url });
   if (!url) return { ok: false, error: existing ? `Provider "${input.provider}" requires a url` : `Unknown provider "${input.provider}"` };
-  // Match game runtime key precedence: env wins for matching type + URL, then entered key, then saved key for matching type + URL.
+  // Match game runtime key precedence and required-env checks: env wins for matching type + URL, then entered key, then saved key.
   const sameTarget = Boolean(existingSameType && effectiveProviderUrl(existingSameType) === url);
-  const resolved = sameTarget && existingSameType ? resolveProviderKey(input.provider, existingSameType, saved) : { apiKey: undefined, source: "none" as const };
-  const apiKey = resolved.source === "env" ? resolved.apiKey : input.apiKey?.trim() || resolved.apiKey;
+  const entered = input.apiKey?.trim() || undefined;
+  const resolved = sameTarget && existingSameType
+    ? resolveProviderKey(input.provider, existingSameType, saved, entered)
+    : { apiKey: entered, source: "none" as const };
+  if (resolved.missingEnv !== undefined) {
+    return { ok: false, error: `The provider "${input.provider}" needs the environment variable ${resolved.missingEnv}` };
+  }
+  const apiKey = resolved.apiKey;
   const scrub = createProxyScrubber(modelsPath);
   let proxyFetch: typeof fetch | undefined;
   if (!options.fetch) {

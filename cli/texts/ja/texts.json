@@ -110,7 +110,7 @@
   "frequency_penalty": "頻度ペナルティ",
   "seed": "シード",
   "stop_sequences": "停止文字列",
-  "stop_sequences_hint": "カンマ区切り",
+  "stop_sequences_hint": "1欄に1つ入力（\\n・\\t・\\\\ に対応）",
   "model_prices": "料金（USD / 100万トークン）",
   "add_price": "料金を追加",
   "price_model": "モデル",
