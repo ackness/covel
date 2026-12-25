@@ -24,18 +24,10 @@ export const effectiveProviderUrl = (provider: { type?: ProviderType; url?: stri
   provider.url || defaultProviderUrls[provider.type ?? "openai-compatible"];
 
 const SECRET_PARAM_RE = /(?:^|[_-])(?:api[_-]?key|access[_-]?key|key|token|secret|auth|pass(?:word|wd)?|sig(?:nature)?|credential)$/i;
-export function isSafeProviderUrl(raw: string): boolean {
-  const u = URL.parse(raw);
-  return Boolean(u && (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password && !u.hash && [...u.searchParams.keys()].every((k) => !SECRET_PARAM_RE.test(k)));
-}
+export const isSafeProviderUrl = (raw: string): boolean => { const u = URL.parse(raw); return Boolean(u && (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password && !u.hash && [...u.searchParams.keys()].every((k) => !SECRET_PARAM_RE.test(k))); };
 export const providerUrlSchema = z.url().refine(isSafeProviderUrl, "Provider url must be http(s) without credentials or secret query params");
 
-export const providerSchema = z
-  .strictObject({
-    type: z.enum(providerTypes).optional(),
-    url: providerUrlSchema.optional(),
-    key: z.string().optional(),
-  })
+export const providerSchema = z.strictObject({ type: z.enum(providerTypes).optional(), url: providerUrlSchema.optional(), key: z.string().optional() })
   .refine((p) => (p.type ?? "openai-compatible") !== "openai-compatible" || Boolean(p.url), "OpenAI-compatible providers require a url");
 
 export const reasoningEfforts = ["provider-default", "none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -207,20 +199,14 @@ function createModel(options: { type?: ProviderType; name: string; model: string
   return providerFactories[type]({ name: options.name, baseURL, apiKey: options.apiKey, fetch: options.fetch })(options.model);
 }
 
-/** Resolves provider credentials consistently: non-empty env var wins, else target-bound file key. */
 export function resolveProviderAuth(name: string, provider: { type?: ProviderType; url?: string; key?: string }, saved: Record<string, SavedKey>): { apiKey?: string; source: "env" | "file" | "none" } {
   const fromEnv = provider.key ? process.env[provider.key] : undefined;
   if (fromEnv) return { apiKey: fromEnv, source: "env" };
-  const targetUrl = effectiveProviderUrl(provider), type = provider.type ?? "openai-compatible";
-  const fromFile = Object.hasOwn(saved, name) ? saved[name] : undefined;
-  return fromFile && targetUrl && fromFile.url === targetUrl && (fromFile.type ?? "openai-compatible") === type
-    ? { apiKey: fromFile.key, source: "file" } : { apiKey: undefined, source: "none" };
+  const targetUrl = effectiveProviderUrl(provider), type = provider.type ?? "openai-compatible", fromFile = Object.hasOwn(saved, name) ? saved[name] : undefined;
+  return fromFile && targetUrl && fromFile.url === targetUrl && (fromFile.type ?? "openai-compatible") === type ? { apiKey: fromFile.key, source: "file" } : { apiKey: undefined, source: "none" };
 }
-
-/** Splits "provider/model" on the first slash using own-property lookup, preserving extra slashes in model ids. */
 export function parseModelRef(ref: string, providers: Record<string, unknown>): { providerName: string; modelId: string } | undefined {
-  const slash = ref.indexOf("/");
-  const providerName = slash > 0 && slash < ref.length - 1 ? ref.slice(0, slash) : "";
+  const slash = ref.indexOf("/"), providerName = slash > 0 && slash < ref.length - 1 ? ref.slice(0, slash) : "";
   return providerName && Object.hasOwn(providers, providerName) ? { providerName, modelId: ref.slice(slash + 1) } : undefined;
 }
 
@@ -263,7 +249,6 @@ export type MediaAssetSink = {
   put(input: { id?: string; kind: "image" | "audio"; mime: string; data: string; label?: string; gameId?: string }): { id: string } | Promise<{ id: string }>;
   fail(input: { id: string; reason: string }): unknown | Promise<unknown>;
 };
-export type SpeechAssetSink = MediaAssetSink;
 
 const mediaErrorCode = (error: unknown, aborted?: boolean) => {
   if (aborted) return "cancelled";
