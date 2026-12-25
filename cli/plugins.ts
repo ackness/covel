@@ -45,12 +45,11 @@ export const consent = (digest: string, uses: string[]) => digest + ":" + uses.t
 async function external({ id, folder, uses }: { id: string; folder: string; uses: string[] }, texts: Texts, trusted?: string) {
   if (!trusted) throw new Error("not trusted");
   const { files, digest } = snapshot(folder);
-  // A bare digest is consent from before manifests listed the requested contracts.
-  if (trusted !== digest && trusted !== consent(digest, uses)) throw new Error("not trusted (code changed)");
+  if (trusted !== consent(digest, uses)) throw new Error("not trusted (code changed)");
   const { sandbox } = await import("./sandbox.ts");
   const plugin = await sandbox(id, digest, files, texts);
   const names = [...new Set(Object.values(plugin.uses).map(u => u.contract.name))];
-  if (trusted !== digest && trusted !== consent(digest, names)) throw Error("plugin.json uses must list: " + names.join(", "));
+  if (trusted !== consent(digest, names)) throw Error("plugin.json uses must list: " + names.join(", "));
   return plugin;
 }
 

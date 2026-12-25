@@ -22,6 +22,7 @@ const contracts = `
   const echo = defineContract("echo@1", { methods: { back: read } });
   const first = defineContract("first@1", { methods: {
     length: { ...read, callers: ["player"], output: z.string().transform(s => s.length) },
+    dice: { ...read, callers: ["player"] },
     read: { ...read, callers: ["plugin", "player"] },
     run: { input: z.string().regex(/^[a-z]+$/).refine(v => v !== "bad", "bad command").transform(s => s.toUpperCase()),
       output: z.string().refine(s => s !== "INVALID", "bad output"), effect: "write", callers: ["player"] }
@@ -38,6 +39,7 @@ const source = contracts + `
   }).provide(main, { takeOver: async () => null, respond: async () => null })
     .provide(first, {
       length: async () => "four",
+      dice: async () => String(Math.random()),
       async read(_, ctx) {
         const [n, log] = await Promise.all([ctx.state.get("n"), ctx.state.get("log")]);
         return [++calls, ctx.t("day",{n}), log.join(""), ctx.settings.days.join("/")].join(":");
@@ -107,6 +109,7 @@ test("each nested call, other game and undo sees a clean module and only its dra
 test("full schemas run inside the guest, including input and output checks", async () => {
   const game = await (await setup())("a");
   assert.deepEqual(await game.call("first@1/length",null), {ok:true,value:4});
+  assert.notDeepEqual(await game.call("first@1/dice",null), await game.call("first@1/dice",null));
   for (const [command, error] of [["bad",/bad command/],["!",/pattern/i],["negative",/negative/],["invalid",/bad output/]] as const) {
     const result = await game.call("first@1/run",command);
     assert.ok(!result.ok);

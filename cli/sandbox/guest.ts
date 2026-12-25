@@ -56,7 +56,7 @@ export function boot(plugin: Plugin) {
     const { contract, methods } = plugin.provides.get(name)!;
     const spec = contract.methods[method]!;
     const ctx = client(api);
-    const random = () => Number(draw());
+    const random = Math.random = () => Number(draw()); // Its own would repeat after every restore.
     for (const op of ["set", "append"]) {
       const write = ctx.state[op];
       ctx.state[op] = async (key: string, value: unknown) => {
