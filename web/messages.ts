@@ -112,6 +112,13 @@ export type Start = {
 
 export type Branch = { seq: number; turn: number; time: string; preview: string; active: boolean };
 
+export type ReplyVersion = {
+  seq: number;
+  target: number;
+  said?: string;
+  texts: string[];
+};
+
 export type ViewBlock = { plugin: string; block: ReadableBlock };
 
 export type ShownStep = {
@@ -123,6 +130,8 @@ export type ShownStep = {
   said?: string;
   /** `story` is prose; everything else is a message of the game. */
   shows: { block: ReadableBlock; story: boolean }[];
+  /** Present only when this reply has sibling versions sharing the same parent turn. */
+  versions?: ReplyVersion[];
 };
 
 export type ScreenEvent =

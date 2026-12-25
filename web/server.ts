@@ -13,7 +13,7 @@ import { describeNetwork, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
-import type { Branch, ScreenEvent, ShownStep, Start } from "./messages.ts";
+import type { Branch, ReplyVersion, ScreenEvent, ShownStep, Start } from "./messages.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
@@ -110,19 +110,19 @@ const playerCall = z.object({ name: z.string(), input: z.json(), request: z.stri
 const streamEvent = (event: ScreenEvent) => `data: ${JSON.stringify(event)}\n\n`;
 const BACK: Record<string, true> = { "kernel@1/goto": true, "kernel@1/undo": true };
 
+const realStep = (steps: readonly Step[], at: number | null): number | null => {
+  while (at !== null && BACK[steps[at]!.call.name]) at = steps[at]!.parent;
+  return at;
+};
+
 /** Distinct story routes (branch tips plus the current position when rewound), active first. */
 export function branchesOf(steps: readonly Step[]): Branch[] {
   if (steps.length === 0) return [];
-  const real = (seq: number | null): number | null => {
-    let at = seq;
-    while (at !== null && BACK[steps[at]!.call.name]) at = steps[at]!.parent;
-    return at;
-  };
-  const current = real(steps.length - 1);
+  const current = realStep(steps, steps.length - 1);
   const hasChild = new Set<number>();
   for (const step of steps) {
     if (BACK[step.call.name]) continue;
-    const parent = real(step.parent);
+    const parent = realStep(steps, step.parent);
     if (parent !== null) hasChild.add(parent);
   }
   const tips = steps.filter((s) => !BACK[s.call.name] && !hasChild.has(s.seq)).map((s) => s.seq);
@@ -144,6 +144,36 @@ export function branchesOf(steps: readonly Step[]): Branch[] {
       return { seq, turn, time: steps[seq]!.time, preview, active: seq === current };
     })
     .sort((a, b) => (a.active === b.active ? b.time.localeCompare(a.time) : a.active ? -1 : 1));
+}
+
+/** Sibling reply versions sharing the same real parent as `seq`, oldest first; undefined unless >= 2 exist. */
+export function versionsOf(
+  steps: readonly Step[],
+  seq: number,
+  render: (shown: Step["shows"][number]) => { type: string; text?: string },
+): ReplyVersion[] | undefined {
+  const proseOf = (step: Step) =>
+    step.shows.flatMap((shown) => {
+      if (shown.block.type !== "text" || typeof shown.block.text !== "string") return [];
+      const block = render(shown);
+      return block.type === "text" && block.text ? [block.text] : [];
+    });
+  const current = steps[seq];
+  const parent = current && !BACK[current.call.name] && proseOf(current).length > 0 ? realStep(steps, current.parent) : null;
+  if (parent === null) return undefined;
+  const siblings = steps.filter((s) => !BACK[s.call.name] && realStep(steps, s.parent) === parent && proseOf(s).length > 0);
+  if (siblings.length < 2) return undefined;
+  return siblings.map((s) => {
+    const desc = new Set<number>([s.seq]);
+    let target = s.seq;
+    for (let i = s.seq + 1; i < steps.length; i++) {
+      const next = steps[i]!;
+      const p = BACK[next.call.name] ? null : realStep(steps, next.parent);
+      if (p !== null && desc.has(p)) (desc.add(next.seq), (target = next.seq));
+    }
+    const said = saidIn(s);
+    return { seq: s.seq, target, ...(said !== undefined ? { said } : {}), texts: proseOf(s) };
+  });
 }
 
 export type WebOptions =
@@ -636,8 +666,9 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
     const describeChange = (key: string, ids: string[]) => ids.length && translate(texts, language, key, { names: new Intl.ListFormat(language).format(ids.map(title)) });
     return [describeChange("added", Object.keys(add)), describeChange("enabled", on), describeChange("disabled", off), describeChange("updated", Object.keys(set))].filter(Boolean).join(" ");
   };
-  const show = (step: Step): ShownStep => {
+  const show = (step: Step, all = game.allSteps()): ShownStep => {
     const note = step.call.name === "kernel@1/change" ? change(step) : undefined;
+    const versions = note === undefined ? versionsOf(all, step.seq, (shown) => game.render(shown, language)) : undefined;
     return {
       seq: step.seq,
       parent: step.parent,
@@ -649,9 +680,13 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
             block: game.render(shown, language),
             story: shown.block.type === "text" && typeof shown.block.text === "string",
           })),
+      ...(versions ? { versions } : {}),
     };
   };
-  const screen = (): ScreenEvent => ({ type: "screen", steps: game.steps().map(show) });
+  const screen = (): ScreenEvent => {
+    const all = game.allSteps();
+    return { type: "screen", steps: game.steps().map((step) => show(step, all)) };
+  };
 
   let asked = false;
   /** Views wait in the queue of the game, so they come when everything before them is done, failed or not. */
