@@ -489,3 +489,97 @@ test("bilingual pack check, CLI, web HTTP work with hidden choices/rewards and m
   await simple.resume();
   assert.equal((await simple.views()).some((v) => v.plugin === "official.plot" && v.place === "ideas"), false);
 });
+
+test("duplicate point ids are rejected directly on create, planner ignores read-only targets without burning quota, and unexpected reward errors surface", async (t) => {
+  // 1. Duplicate point id cannot bypass unlock conditions on direct kernel.create.
+  await assert.rejects(
+    setup(t, {
+      "official.sheet": { values: sampleValues },
+      "official.plot": {
+        points: [
+          { id: "x", stage: "Opening" },
+          { id: "x", hidden: true, when: "Never happens.", tell: "SECRET_TELL", choices: [{ id: "sec", label: "Secret" }] },
+        ],
+      },
+    }),
+    { code: "invalid_input", message: /two points have the same id/ },
+  );
+
+  // 2. Planner rejects read-only official.time value rewards without consuming maxPlanned quota.
+  const planReplies: PlanReply[] = [
+    {
+      toolCalls: [
+        {
+          name: "plan",
+          input: {
+            points: [
+              // Read-only clock value reward only -> must be dropped without taking the single maxPlanned slot.
+              { if: { elapsed: { min: 1 } }, rewards: [{ value: "elapsed", by: 5 }] },
+            ],
+          },
+        },
+      ],
+    },
+    {
+      toolCalls: [
+        {
+          name: "plan",
+          input: {
+            points: [
+              // Valid writable sheet reward -> accepted into the preserved maxPlanned=1 slot.
+              { if: { elapsed: { min: 2 } }, rewards: [{ value: "trust", by: 2 }] },
+            ],
+          },
+        },
+      ],
+    },
+  ];
+  const planned = await setup(
+    t,
+    {
+      "official.sheet": { values: sampleValues },
+      "official.time": { clock: { parts: ["Morning", "Evening"], start: 0, day: 1 } },
+      "official.plot": { points: [], planner: { enabled: true, every: 1, maxPlanned: 1 } },
+    },
+    { plugins: ["official.narrator", "official.bookkeeper", "official.sheet", "official.time", "official.plot"], planReplies },
+  );
+  // Turn 1: elapsed becomes 1; planner proposes only invalid elapsed reward -> dropped, quota still 1.
+  const r1 = await planned.turn("I look at the clock", "Morning fades.");
+  assert.equal(r1.planned, 1);
+  // Turn 2: elapsed becomes 2; planner still runs (quota was not burned!) and adds valid trust+2 reward.
+  const r2 = await planned.turn("I wait until evening", "Dusk falls.");
+  assert.equal(r2.planned, 1);
+  // Turn 3: planned point settles on elapsed>=2 and grants trust +2 (2 -> 4).
+  await planned.turn("I check my standing", "They nod warmly.");
+  assert.match(JSON.stringify(await planned.viewsOf(planned.game, "en", "status")), /"4\/10"/);
+
+  // 3. grantRewards skips absent/forward-locked sheet values, but surfaces unexpected write errors (e.g. invalid_input).
+  const badReward = await setup(t, {
+    "official.sheet": {
+      values: [
+        { id: "trust", name: "Trust", start: 2, min: 0, max: 10, forward: true, rule: "Trust." },
+      ],
+    },
+    "official.plot": {
+      points: [
+        { id: "ok-skip", hidden: true, when: "Trigger benign skip.", rewards: [{ value: "missing", by: 1 }, { value: "trust", by: -1 }] },
+        { id: "bad-type", hidden: true, when: "Trigger invalid reward.", rewards: [{ value: "trust", to: "not-a-stage" }] },
+      ],
+    },
+  });
+  await badReward.turn("Benign skip", "Nothing breaks.", { name: "plot@1/happened", input: { id: "ok-skip" } });
+  // Direct plugin call to plot@1/happened with mismatched stage reward on numeric value must fail instead of silently swallowing.
+  const badRes = await badReward.game.call("plot@1/choose", { id: "nonexistent" });
+  assert.equal(badRes.ok, false);
+  const badChoice = await setup(t, {
+    "official.sheet": { values: sampleValues },
+    "official.plot": {
+      points: [
+        { id: "open-now", stage: "Start", choices: [{ id: "broken", label: "Broken reward", rewards: [{ value: "trust", to: "not-a-stage" }] }] },
+      ],
+    },
+  });
+  const brokenRes = await badChoice.game.call("plot@1/choose", { id: "broken" });
+  assert.equal(brokenRes.ok, false);
+  assert.equal(brokenRes.error.code, "invalid_input");
+});

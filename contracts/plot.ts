@@ -74,5 +74,12 @@ export const plot = defineContract("plot@1", {
       effect: "write",
       callers: ["player"],
     },
+    settle: {
+      description: "Settle automatic plot points and deadlines before reading facts.",
+      input: z.null(),
+      output: z.null(),
+      effect: "write",
+      callers: ["plugin"],
+    },
   },
 });

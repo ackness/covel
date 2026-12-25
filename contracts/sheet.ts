@@ -40,5 +40,17 @@ export const sheet = defineContract("sheet@1", {
       output: z.array(z.string()),
       effect: "read",
     },
+    writable: {
+      description: "Writable sheet values by id, indicating number or allowed stages and whether forward-only.",
+      input: z.null(),
+      output: z.record(
+        z.string(),
+        z.union([
+          z.strictObject({ kind: z.literal("number"), forward: z.boolean() }),
+          z.strictObject({ kind: z.literal("stage"), stages: z.array(z.string()).min(1), forward: z.boolean() }),
+        ]),
+      ),
+      effect: "read",
+    },
   },
 });

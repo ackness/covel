@@ -238,6 +238,14 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
         v.hidden ? [v.id, ...(!("stages" in v) && (v.person || v.levels) ? [`${v.id}.level`] : [])] : [],
       );
     },
+    async writable(_, ctx) {
+      return Object.fromEntries(
+        all(ctx).map((v) => [
+          v.id,
+          "stages" in v ? { kind: "stage" as const, stages: v.stages, forward: v.forward } : { kind: "number" as const, forward: v.forward },
+        ]),
+      );
+    },
   })
   .provide(health, {
     async get(_, ctx) {

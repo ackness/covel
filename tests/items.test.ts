@@ -77,7 +77,7 @@ async function setup(
       judge: asked.find((r) => r.purpose === "judge")?.last ?? "",
     };
   };
-  return { game, list, panel, status, messages, turn };
+  return { kernel, game, list, panel, status, messages, turn };
 }
 
 test("equip and unequip handle slots, replacement, views, narrator facts and plugin queries", async () => {
@@ -693,4 +693,75 @@ test("item currency matches strictly by configured id, buy validates held/templa
   // Failed check (roll 2 vs target 11) deducts the re-bought torch via cost item id "torch".
   assert.ok((await delve.game.call("check@1/start", { what: "Cross the slick ledge", difficulty: "normal" })).ok);
   assert.equal((await delve.list()).find((i) => i.id === "torch"), undefined);
+});
+
+test("same-step plot item rewards survive items@1/use, buy, and sell with undo and save/restore", async () => {
+  // 1. items@1/use raises score 0->1 -> plot grants Key -> Pill is consumed and Key stays in bag (including undo & restore).
+  const useCase = await setup(
+    {
+      "official.sheet": { values: [{ id: "score", name: "Score", start: 0, min: 0, max: 10, rule: "Score." }] },
+      "official.items": { start: [{ id: "pill", name: "Pill", usable: true, count: 1, effects: { change: { score: 1 } } }] },
+      "official.plot": {
+        points: [{ id: "q1", quest: "Trial", goal: "Raise score", if: { score: { min: 1 } }, rewards: [{ item: "Key", about: "Opens the gate." }] }],
+      },
+    },
+    { include: ["official.plot"] },
+  );
+  assert.ok((await useCase.game.call("items@1/use", { id: "pill", count: 1 })).ok);
+  assert.deepEqual((await useCase.list()).map((i) => `${i.name}:${i.count}`), ["Key:1"]);
+
+  // Save/restore keeps both completed quest and Key in inventory.
+  const useRestored = await useCase.kernel.restore("g-use-copy", await useCase.kernel.save("g"));
+  const restoredUseItems = await useRestored.call("items@1/list", null);
+  assert.ok(restoredUseItems.ok);
+  assert.deepEqual((restoredUseItems.value as ItemView[]).map((i) => `${i.name}:${i.count}`), ["Key:1"]);
+  const restoredUseQuests = await useRestored.call("plot@1/search", { status: "done" });
+  assert.ok(restoredUseQuests.ok);
+  assert.equal((restoredUseQuests.value as unknown[]).length, 1);
+
+  // Undo restores Pill, removes Key, and reopens the quest.
+  assert.ok((await useCase.game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual((await useCase.list()).map((i) => `${i.name}:${i.count}`), ["Pill:1"]);
+  const undoneQuests = await useCase.game.call("plot@1/search", { status: "open" });
+  assert.ok(undoneQuests.ok && (undoneQuests.value as unknown[]).length === 1);
+
+  // 2. items@1/buy spending value currency triggers plot reward Key -> both bought item and Key stay in bag.
+  const buyCase = await setup(
+    {
+      "official.sheet": { values: [{ id: "gold", name: "Gold", start: 10, min: 0, max: 100, rule: "Coins." }] },
+      "official.items": { currency: { value: "gold" }, shop: [{ id: "rope", name: "Rope", price: 5 }] },
+      "official.plot": {
+        points: [{ id: "q-buy", quest: "Spender", goal: "Spend gold", if: { gold: { max: 5 } }, rewards: [{ item: "Key" }] }],
+      },
+    },
+    { include: ["official.plot"] },
+  );
+  assert.ok((await buyCase.game.call("items@1/buy", { name: "Rope", price: 5, count: 1 })).ok);
+  assert.deepEqual((await buyCase.list()).map((i) => i.name).sort(), ["Key", "Rope"]);
+  const buyRestored = await buyCase.kernel.restore("g-buy-copy", await buyCase.kernel.save("g"));
+  const restoredBuyItems = await buyRestored.call("items@1/list", null);
+  assert.ok(restoredBuyItems.ok);
+  assert.deepEqual((restoredBuyItems.value as ItemView[]).map((i) => i.name).sort(), ["Key", "Rope"]);
+  assert.ok((await buyCase.game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual(await buyCase.list(), []);
+
+  // 3. items@1/sell earning value currency triggers plot reward Key -> sold item removed and Key stays in bag.
+  const sellCase = await setup(
+    {
+      "official.sheet": { values: [{ id: "gold", name: "Gold", start: 0, min: 0, max: 100, rule: "Coins." }] },
+      "official.items": { currency: { value: "gold" }, start: [{ id: "gem", name: "Gem", price: 6, count: 1 }] },
+      "official.plot": {
+        points: [{ id: "q-sell", quest: "Merchant", goal: "Earn gold", if: { gold: { min: 6 } }, rewards: [{ item: "Key" }] }],
+      },
+    },
+    { include: ["official.plot"] },
+  );
+  assert.ok((await sellCase.game.call("items@1/sell", { id: "gem", count: 1 })).ok);
+  assert.deepEqual((await sellCase.list()).map((i) => i.name), ["Key"]);
+  const sellRestored = await sellCase.kernel.restore("g-sell-copy", await sellCase.kernel.save("g"));
+  const restoredSellItems = await sellRestored.call("items@1/list", null);
+  assert.ok(restoredSellItems.ok);
+  assert.deepEqual((restoredSellItems.value as ItemView[]).map((i) => i.name), ["Key"]);
+  assert.ok((await sellCase.game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual((await sellCase.list()).map((i) => i.name), ["Gem"]);
 });

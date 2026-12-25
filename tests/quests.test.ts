@@ -444,3 +444,126 @@ test("quest pack passes checkPack, works in CLI and Web HTTP, and leaves mist-ha
   await simple.resume();
   assert.equal((await simple.views()).some((v) => v.plugin === "official.plot" && v.block.type === "choices"), false);
 });
+
+test("hidden goal expiry or loss never leaks notices or deadline.missed, and cancellation/lost never emit deadline.missed", async (t) => {
+  const points: Json = [
+    {
+      id: "secret-exp",
+      quest: "Hidden Ops",
+      goal: "UNSEEN_EXPIRE",
+      hidden: true,
+      when: "Player finds the hidden cache.",
+      deadline: { if: { elapsed: { min: 1 } }, label: "SECRET-LABEL", missed: "SECRET_MISSED_FACT" },
+    },
+    {
+      id: "secret-lost",
+      quest: "Hidden Ops",
+      goal: "UNSEEN_LOST",
+      hidden: true,
+      when: "Player unlocks the vault.",
+      deadline: { if: { elapsed: { min: 20 } }, label: "SECRET-L2", missed: "SECRET_LOST_FACT" },
+    },
+    {
+      id: "vis-cancel",
+      quest: "Harbor Errand",
+      goal: "Help the smuggler",
+      when: "Player helps the smuggler.",
+      deadline: { if: { elapsed: { min: 20 } }, label: "Before Day 10", missed: "SMUGGLER_EXPIRED_FACT" },
+    },
+    {
+      id: "blocker",
+      when: "Player alerts the guard.",
+      cancels: ["vis-cancel"],
+    },
+    {
+      id: "vis-lost",
+      quest: "Harbor Errand",
+      goal: "Deliver the parcel",
+      when: "Player delivers the parcel.",
+      deadline: { if: { elapsed: { min: 20 } }, label: "Before Day 10", missed: "PARCEL_EXPIRED_FACT" },
+    },
+    {
+      id: "vis-exp",
+      quest: "Harbor Errand",
+      goal: "Catch the morning ferry",
+      when: "Player boards the ferry.",
+      deadline: { if: { elapsed: { min: 2 } }, label: "Before Noon", missed: "FERRY_EXPIRED_FACT" },
+    },
+  ];
+  const { game, turn } = await setup(t, {
+    "official.time": { clock: { parts: ["Morning", "Noon", "Evening"], start: 0, day: 1 } },
+    "official.plot": { points },
+  });
+
+  // Turn 1: elapsed becomes 1 -> secret-exp expires silently; bookkeeper also marks secret-lost lost, cancels vis-cancel, and marks vis-lost lost.
+  const t1 = await turn(
+    "I alert the guard and drop the parcel",
+    "The guard blows a whistle and the parcel sinks.",
+    { name: "plot@1/lost", input: { id: "secret-lost" } },
+    { name: "plot@1/happened", input: { id: "blocker" } },
+    { name: "plot@1/lost", input: { id: "vis-lost" } },
+  );
+  const stepText = () => game.steps().at(-1)!.shows.map((s) => game.render(s, "en")).map((b) => (b.type === "text" ? b.text : "")).join("\n");
+  const t1Text = stepText();
+  assert.doesNotMatch(t1Text, /UNSEEN_EXPIRE|UNSEEN_LOST|SECRET-LABEL|SECRET-L2/);
+  assert.match(t1Text, /Goal missed: Help the smuggler/);
+  assert.match(t1Text, /Goal missed: Deliver the parcel/);
+
+  // Hidden quest stays invisible in search; Turn 2 narrator gets NO deadline.missed for hidden, cancelled, or lost goals.
+  const hiddenSearch = await game.call("plot@1/search", { query: "UNSEEN" });
+  assert.ok(hiddenSearch.ok);
+  assert.deepEqual(hiddenSearch.value, []);
+
+  // Turn 2: elapsed reaches 2 -> visible vis-exp truly expires and emits its deadline notice.
+  const t2 = await turn("I linger on the dock", "Noon arrives.");
+  assert.doesNotMatch(t2.narrator, /SECRET_MISSED_FACT|SECRET_LOST_FACT|SMUGGLER_EXPIRED_FACT|PARCEL_EXPIRED_FACT/);
+  const t2Text = stepText();
+  assert.match(t2Text, /Deadline passed \(Before Noon\): Catch the morning ferry/);
+
+  // Turn 3 narrator receives ONLY the visible genuinely-expired deadline.missed fact.
+  const t3 = await turn("I check the timetable", "The slipway is empty.");
+  assert.match(t3.narrator, /FERRY_EXPIRED_FACT/);
+  assert.doesNotMatch(t3.narrator, /SECRET_MISSED_FACT|SECRET_LOST_FACT|SMUGGLER_EXPIRED_FACT|PARCEL_EXPIRED_FACT/);
+});
+
+test("quest cards chunk cleanly at 100 rows including giver and reward metadata and dynamic goals", async (t) => {
+  const makeGoals = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `g-${i}`,
+      quest: "Grand Ledger",
+      ...(i === 0 ? { about: "Audit every berth.", giver: "Su Yao", reward: "Gold Seal" } : {}),
+      goal: `Inspect berth #${i + 1}`,
+      when: `Player inspects berth #${i + 1}.`,
+    }));
+
+  // 2 metadata rows (giver + reward) + 98 goals = 100 rows -> single card.
+  const at100 = await setup(t, { "official.plot": { points: makeGoals(98) } });
+  const cards100 = (await at100.viewsOf(at100.game, "en", "panel")).filter((v) => v.plugin === "official.plot" && v.block.type === "card");
+  assert.equal(cards100.length, 1);
+  assert.equal(cards100[0]!.block.type === "card" ? cards100[0]!.block.rows.length : 0, 100);
+
+  // 2 metadata rows + 99 goals = 101 rows -> 2 cards (100 + 1), views() succeeds cleanly.
+  const at101 = await setup(t, { "official.plot": { points: makeGoals(99) } });
+  const cards101 = (await at101.viewsOf(at101.game, "en", "panel")).filter((v) => v.plugin === "official.plot" && v.block.type === "card");
+  assert.equal(cards101.length, 2);
+  assert.deepEqual(
+    cards101.map((c) => (c.block.type === "card" ? c.block.rows.length : 0)),
+    [100, 1],
+  );
+  assert.equal(cards101[0]!.block.type === "card" ? cards101[0]!.block.text : undefined, "Audit every berth.");
+  assert.equal(cards101[1]!.block.type === "card" ? cards101[1]!.block.text : undefined, undefined);
+
+  // Growing dynamically via kernel@1/change past 100 rows also stays valid in game.views().
+  assert.ok(
+    (
+      await at100.game.call("kernel@1/change", {
+        add: { "official.plot": { points: [{ id: "g-extra", quest: "Grand Ledger", goal: "Inspect berth #99", when: "Done." }] } },
+      })
+    ).ok,
+  );
+  const grown = (await at100.viewsOf(at100.game, "en", "panel")).filter((v) => v.plugin === "official.plot" && v.block.type === "card");
+  assert.deepEqual(
+    grown.map((c) => (c.block.type === "card" ? c.block.rows.length : 0)),
+    [100, 1],
+  );
+});
