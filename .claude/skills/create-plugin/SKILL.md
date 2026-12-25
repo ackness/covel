@@ -23,8 +23,5 @@ Build a focused game plugin that runs cleanly in Covel V3's QuickJS sandbox. Kee
      node cli/pack.ts check <folder> --packs <parent> --games <temp-db>
      ```
    - Fix every diagnostic until `check` exits `0` with no output.
-5. **Play once with fixed answers.** Confirm the plugin's state change, view output, and `/undo` across every supported language:
-   ```sh
-   node cli/play.ts --demo --new --world <folder> --packs <parent> --games <temp-db> --language en
-   ```
+5. **Play once with fixed answers and keep tests in L1.** Confirm the plugin's state change, view output, and `/undo` across every supported language (`node cli/play.ts --demo --new --world <folder> --packs <parent> --games <temp-db> --language en`). For in-repo plugins, cover rules and invariants in fast L1 `storageMemory()` unit tests using `tests/plugin-harness.ts` instead of duplicating SQLite/CLI/Playwright boilerplate.
 6. **Summarize.** Report the plugin folder, contracts provided/used, check and play results, and any remaining questions.

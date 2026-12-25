@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and games that need no model. **Playable** in CLI, web (private or `--public` browser-save mode), Docker, and thin Electron shell, with 4 bundled worlds, 29 official plugins, 5 dual-mode themes, 4 languages (`en`/`zh`/`ja`/`ru`), pack installer, world editor, and SillyTavern importer; external plugins run in QuickJS after consent (see `docs/authors.md`). **Read `progress/README.md` in the main checkout before starting** (the first path of `git worktree list`; local only).
+Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and games that need no model. **Playable** in CLI, web (private or `--public` browser-save mode), Docker, and thin Electron shell, with 4 bundled worlds, 29 official plugins, 5 dual-mode themes, 4 languages (`en`/`zh`/`ja`/`ru`), pack installer, world editor, and SillyTavern importer; external plugins run in QuickJS after consent (see `docs/authors.md`). **Read `progress/state.md` and `progress/README.md` in the main checkout before starting** (first path of `git worktree list`; local only—skip `progress/archive/`).
 
 ## Principles that matter most
 
@@ -22,9 +22,9 @@ Node 26 runs server and CLI TypeScript directly; `web-ui/` builds via Vite (`web
 
 ```sh
 pnpm install --frozen-lockfile && pnpm --dir web-ui install --frozen-lockfile && pnpm --dir web-ui run build
-pnpm check                      # types, size limits, plugin borders, texts, all unit tests; run before every commit
-pnpm test:browser && pnpm --dir site run check   # Playwright desktop/phone/locale suite + docs site check
-node --test --test-name-pattern="survives a restart" tests/play.test.ts   # one test
+pnpm check                      # types, code/test/per-file caps, data-slot & CSS hygiene, plugin borders, quiet unit tests
+pnpm test:browser && pnpm --dir site run check   # Playwright desktop/phone/locale suite (quiet dot) + docs site check
+node --test --test-timeout=60000 tests/play.test.ts   # targeted test during dev (add --test-name-pattern=... or use pnpm test:verbose)
 node web/serve.ts --port 3300 --games <games.db> --models <models.json> --debug <record.jsonl>   # play on a web page (add --public for isolated visitors); cli/play.ts takes --game and --language instead of --port
 node scripts/playtest.ts playtests/letter.json --language zh-CN --models <models.json> --out <folder outside the repo>   # speed, tokens, cache, memory
 ```
@@ -59,7 +59,7 @@ On GitHub (`ackness/covel`) this version is the branch `next`; V1 lives on `main
 ## Rules of this repository
 
 - **Keep what works and its plain style**: the page with its three columns and one input box, starting, undo, saves, the command line. New things are added beside them and stay invisible where a world does not use them; ask the owner before reworking any of it.
-- **Small steps**: one commit does one thing, about 200 changed lines of code at most, passes `pnpm check` and has a test that fails without it; tidying up is a commit of its own. After every branch the game can be played. V1 shows what players liked, not how to build it.
+- **Small steps & lean tests**: one commit does one thing (~200 changed code lines), passes `pnpm check`, and adds focused assertions to the matching **existing** domain test at the lowest tier (L1 memory -> L2 protocol -> L3 browser, see `dev/practices.md`); raising any cap in `scripts/check.ts` needs the owner's consent in its own commit. After every branch the game can be played. V1 shows what players liked, not how to build it.
 - Change one plugin at a time, or only the kernel. Changing the three concepts, `kernel@1` or `main@1` needs the owner's consent.
 - Every delivery says what was added, what was removed, which checks ran and what was not checked. Docs, code, comments and commits are in English, and English is the default for prompts. Prompts, plugins and worlds may all be translated; translations are data in `texts/`, `worlds/` and `playtests/`.
 - Commit locally on your task branch; the integrator reviews and merges into local `main`. Ask the owner every time before a push, tag, release or remote repository. Local `main` is pushed to `next`; after every push, update its draft pull request from `progress/pr.md` (done, missing, checks, gaps), keep `[skip preview]` in its title and leave it a draft.
@@ -72,14 +72,14 @@ On GitHub (`ackness/covel`) this version is the branch `next`; V1 lives on `main
 | `AGENTS.md` | every agent | conclusions needed often | permanent |
 | `dev/` | agents and the owner | design, spec, practices, later: only what holds now | permanent |
 | commit messages | whoever looks into the history | why, what it replaces, playtest results (Conventional Commits) | permanent |
-| `progress/` in the main checkout, ignored by Git | the owner and every agent | what is done, in work and next; tasks, log, findings, `pr.md` | kept current, never pushed |
+| `progress/` in the main checkout, ignored by Git | the owner and every agent | `state.md` (<=60L snapshot), `README.md`, recent `log.md`, `findings.md`, `pr.md`, `archive/` | kept compact, never pushed |
 | a temporary folder outside the repo | the agents on that task | `brief.md`, `report.md`, temporary scripts, configs, saves, logs, drafts | deleted after the merge |
 
 - **Nothing temporary goes into the repository or a worktree**, not even ignored; only `progress/` is an exception. Use absolute paths, because worktrees do not contain it. Move useful conclusions to `dev/` or the commit message, turn scripts used again into tests, then delete the rest. Documents for people do not describe the development process or internal rules.
 
 ## Several agents at once
 
-- The main checkout stays on `main`; one **integrator**, named in `progress/README.md`, merges there and nobody writes code in it. Whoever did not write a change reviews it, in at most two rounds of findings and repairs; the rest is noted in `progress/findings.md` and worked off in one full pass when the whole group is finished. Only broken promises (the four above), an unplayable game or a failing check stop a merge; still there after two rounds means a different approach, not a third round.
+- The main checkout stays on `main`; one **integrator** merges there and nobody writes code in it. Review depth scales with risk (`dev/practices.md` §2): 1 verifier pass (with Lean/Bloat check) for routine work; at most 2 rounds + focused cross-model audit for four-promise, kernel, or milestone changes. Only broken promises, an unplayable game, or a failing check stop a merge; still there after two rounds means a different approach.
 - One task = one branch = one worktree = one writer, in a separate worktree (see `git worktree list`). No `git stash`; use separate ports and save folders.
 - Split work by plugin folder without overlap; one person at a time changes the kernel. Merge a contract change first, on its own, and continue after everybody has updated.
 - Only the integrator changes this file, `dev/`, root configuration and the lockfile; others make suggestions in their report.

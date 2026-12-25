@@ -29,4 +29,4 @@ Turn the user's concept into a playable world pack (or extension of an existing 
    node cli/play.ts --demo --new --world <base-world> --with <folder> --games <temp-db> --language en
    ```
    (Repeat with `--language zh` or any other translation you wrote, adding `--packs <parent>` when testing outside `~/.covel-v3/packs`.)
-6. **Summarize.** Report the world location, enabled plugins, languages included, and the check/play results, and ask what the user wants to adjust.
+6. **Keep tests lean and summarize.** For bundled repo worlds, add assertions to the parameterized loop in `tests/worlds.test.ts` (and `tests/browser/official-worlds.spec.ts` only for visual/layout smoke) rather than creating a new per-world test file. Report the world location, enabled plugins, languages included, and the check/play results, and ask what the user wants to adjust.

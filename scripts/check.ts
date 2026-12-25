@@ -104,15 +104,82 @@ export function findModuleSpecifiers(source: string): string[] {
 
 export const isAiSdkSpecifier = (name: string): boolean => name === "ai" || name.startsWith("ai/") || name.startsWith("@ai-sdk/");
 
-/** Keeps the size limits and the borders between plugins that the design promises. */
+const SOURCE_FILE_MAX = 600, TEST_FILE_MAX = 700;
+const LEGACY_FILE_CAPS: Record<string, number> = {
+  "web-ui/src/features/game/session.ts": 1172, "web-ui/src/features/game/index.tsx": 1010, "web-ui/src/features/settings/ModelsTab.tsx": 947,
+  "web/server.ts": 944, "web-ui/src/features/story/FormBlock.tsx": 835, "web-ui/src/features/world-editor/index.tsx": 818, "kernel/kernel.ts": 816,
+  "web-ui/src/features/settings/AppearanceTab.tsx": 777, "web-ui/src/features/story/StoryView.tsx": 776, "web-ui/src/components/SchemaForm.tsx": 683,
+  "web-ui/src/features/game-settings/index.tsx": 670, "web-ui/src/state/app.tsx": 659, "web/shared/appearance.ts": 605, "cli/install.ts": 604,
+  "web-ui/src/features/side/SidePanel.tsx": 603, "tests/browser/react-settings.spec.ts": 893, "tests/kernel.test.ts": 877,
+  "tests/browser/react-themes-rescue.spec.ts": 854, "tests/public.test.ts": 715, "tests/browser/browser-saves.spec.ts": 715,
+};
+const GARBAGE_TEST_NAME = /(?:^|[-_])(fix|fixes|regression|regressions|misc|temp|tmp)\.(?:test|spec)\.ts$/i;
+const CREATE_WEB_ALLOW = new Set(["tests/http-harness.ts", "tests/public.test.ts", "tests/health.test.ts"]);
+const CLI_PLAY_ALLOW = new Set(["tests/fork.test.ts", "tests/import-st.test.ts", "tests/models-ui.test.ts", "tests/narrators.test.ts", "tests/play.test.ts", "tests/v1-save-notice.test.ts", "tests/world.test.ts", "tests/worlds.test.ts"]);
+
+export function extractCodeDataSlots(sources: string[]): Set<string> {
+  const slots = new Set<string>();
+  for (const src of sources) {
+    for (const m of src.matchAll(/\bdata-slot=["']([a-z0-9-]+)["']/g)) slots.add(m[1]!);
+    for (const m of src.matchAll(/\bdata-slot=\{([^}]+)\}/g))
+      for (const s of m[1]!.matchAll(/["']([a-z0-9-]+)["']/g)) slots.add(s[1]!);
+  }
+  return slots;
+}
+
+export function extractDocDataSlots(doc: string): Set<string> | null {
+  const start = doc.indexOf("| Area | `data-slot` Hooks");
+  if (start < 0) return null;
+  const end = doc.indexOf("\n## ", start);
+  const table = end < 0 ? doc.slice(start) : doc.slice(start, end);
+  const slots = new Set<string>();
+  for (const line of table.split("\n").slice(2)) {
+    const cells = line.split("|").map((c) => c.trim()).filter(Boolean);
+    if (cells.length < 2) continue;
+    for (const m of cells[1]!.matchAll(/`([a-z0-9-]+)`/g)) slots.add(m[1]!);
+  }
+  return slots;
+}
+
+export function checkFileLineCaps(files: { path: string; lines: number; max: number }[], legacyCaps: Record<string, number>): { problems: string[]; hints: string[] } {
+  const problems: string[] = [];
+  const hints: string[] = [];
+  const seen = new Set<string>();
+  for (const { path, lines, max } of files) {
+    seen.add(path);
+    const cap = legacyCaps[path] ?? max;
+    if (lines > cap) problems.push(`${path} has ${lines} lines; per-file limit is ${cap}`);
+    else if (path in legacyCaps && (lines <= max || cap - lines >= 25))
+      hints.push(`ratchet: ${path} is ${lines}/${cap} (default ${max}); tighten LEGACY_FILE_CAPS`);
+  }
+  for (const path of Object.keys(legacyCaps)) if (!seen.has(path)) problems.push(`LEGACY_FILE_CAPS entry ${path} no longer exists; remove it`);
+  return { problems, hints };
+}
+
+export function checkTestHygiene(files: { path: string; src: string }[]): string[] {
+  const problems: string[] = [];
+  for (const { path, src } of files) {
+    const base = path.slice(path.lastIndexOf("/") + 1);
+    if (GARBAGE_TEST_NAME.test(base)) problems.push(`${path}: fold regression assertions into the matching domain test file`);
+    if (!path.startsWith("tests/browser/")) {
+      if (/\bcreateWeb\s*\(/.test(src) && !CREATE_WEB_ALLOW.has(path)) problems.push(`${path}: use startWeb() from tests/http-harness.ts instead of raw createWeb()`);
+      if (/cli\/play\.ts/.test(src) && !CLI_PLAY_ALLOW.has(path)) problems.push(`${path}: avoid spawning cli/play.ts; cover CLI behavior in tests/play.test.ts`);
+    }
+  }
+  return problems;
+}
+
+/** Keeps the size limits, test hygiene, themeability, and plugin borders that the design promises. */
 async function main(): Promise<void> {
   const problems: string[] = [];
+  const norm = (p: string) => p.replaceAll("\\", "/");
   const read = (path: string) => readFileSync(path, "utf8");
-  const lines = (paths: string[]) => paths.reduce((sum, path) => sum + read(path).split("\n").length - 1, 0);
+  const lineCount = (path: string) => read(path).split("\n").length - 1;
+  const lines = (paths: string[]) => paths.reduce((sum, path) => sum + lineCount(path), 0);
   const imports = (path: string) => findModuleSpecifiers(read(path));
-  const limit = (name: string, paths: string[], max: number) => {
+  const limit = (name: string, paths: string[], max: number, extra = "") => {
     const count = lines(paths);
-    console.log(`${name}: ${count}/${max} lines`);
+    console.log(`${name}: ${count}/${max} lines${extra}`);
     if (count > max) problems.push(`${name} has ${count} lines; the limit is ${max}`);
   };
 
@@ -121,30 +188,73 @@ async function main(): Promise<void> {
   for (const path of kernel) for (const name of imports(path))
     if (!name.startsWith("./") && name !== "zod" && name !== "intl-messageformat") problems.push(`${path} may not import ${name}`);
 
-  for (const entry of globSync("plugins/*/index.ts")) {
-    const files = globSync(`${dirname(entry)}/**/*.ts`);
-    limit(dirname(entry), files, 500);
+  const pluginEntries = globSync("plugins/*/index.ts");
+  let maxPlugin = { name: "", count: 0 };
+  for (const entry of pluginEntries) {
+    const dir = norm(dirname(entry));
+    const files = globSync(`${dir}/**/*.ts`);
+    const count = lines(files);
+    if (count > maxPlugin.count) maxPlugin = { name: dir, count };
+    if (count > 500) problems.push(`${dir} has ${count} lines; the limit is 500`);
     const host = read(entry).includes('scope: "host"');
     const allowed = (name: string) => name === "#kernel" || name === "zod" || /^(#contracts|\.)\/[^.]/.test(name) || (host && !/^[.#]/.test(name));
     for (const path of files) for (const name of imports(path)) if (!allowed(name)) problems.push(`${path} may not import ${name}`);
   }
+  console.log(`plugins: ${pluginEntries.length} checked, max ${maxPlugin.name} (${maxPlugin.count}/500 lines)`);
 
   for (const path of globSync("{kernel,contracts,plugins,cli,web,scripts,tests}/**/*.ts"))
-    if (!path.replaceAll("\\", "/").startsWith("plugins/models/"))
+    if (!norm(path).startsWith("plugins/models/"))
       for (const name of imports(path)) if (isAiSdkSpecifier(name)) problems.push(`${path} may not import ${name}; only plugins/models may use the AI SDK`);
 
-  limit("all code", globSync("{kernel,contracts,plugins,cli,web,scripts,themes}/**/*.{ts,css}"), 18600);
-  limit("web-ui", globSync("web-ui/src/**/*.{ts,tsx,css}"), 19500);
+  const allCode = globSync("{kernel,contracts,plugins,cli,web,scripts,themes}/**/*.{ts,css}");
+  const webUiFiles = globSync("web-ui/src/**/*.{ts,tsx,css}");
+  const unitTests = globSync("tests/*.ts");
+  const browserTests = globSync("tests/browser/*.ts");
+  const browserSpecs = globSync("tests/browser/*.spec.ts");
+  limit("all code", allCode, 18600);
+  limit("web-ui", webUiFiles, 19500);
+  limit("unit tests", unitTests, 14000, ` (${unitTests.length}/48 files)`);
+  if (unitTests.length > 48) problems.push(`unit tests have ${unitTests.length} files; the limit is 48`);
+  limit("browser tests", browserTests, 7300, ` (${browserSpecs.length}/14 specs)`);
+  if (browserSpecs.length > 14) problems.push(`browser tests have ${browserSpecs.length} spec files; the limit is 14`);
+  limit("AGENTS.md", ["AGENTS.md"], 90);
+
+  const capCheck = checkFileLineCaps([
+    ...[...allCode, ...webUiFiles].map((p) => ({ path: norm(p), lines: lineCount(p), max: SOURCE_FILE_MAX })),
+    ...[...unitTests, ...browserTests].map((p) => ({ path: norm(p), lines: lineCount(p), max: TEST_FILE_MAX })),
+  ], LEGACY_FILE_CAPS);
+  problems.push(...capCheck.problems);
+  for (const hint of capCheck.hints) console.log(hint);
+
+  problems.push(...checkTestHygiene([...unitTests, ...browserTests].map((p) => ({ path: norm(p), src: read(p) }))));
+
   for (const path of [...kernel, ...globSync("{plugins,contracts,cli,web}/**/*.ts")])
     if (/[^\x00-\x7F]/.test(read(path))) problems.push(`${path} has text that belongs in a texts folder`);
   const htmlSink = /\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)\b/;
   for (const path of globSync("web/shared/**/*.ts"))
     if (htmlSink.test(read(path))) problems.push(`${path} uses a raw HTML sink`);
+  const webUiSources: string[] = [];
   for (const path of globSync("web-ui/src/**/*.{ts,tsx}")) {
     const src = read(path);
+    webUiSources.push(src);
     if (/[^\x00-\x7F]/.test(src)) problems.push(`${path} has non-ASCII text that belongs in a texts folder`);
     if (htmlSink.test(src)) problems.push(`${path} uses a raw HTML sink`);
+    if (/\bstyle=\{\{/.test(src)) problems.push(`${path} uses a JSX inline style object; use CSS tokens or classes`);
     for (const name of imports(path)) if (isAiSdkSpecifier(name)) problems.push(`${path} may not import ${name}; only plugins/models may use the AI SDK`);
+  }
+  for (const path of globSync("themes/**/*.css"))
+    if (/!important|@import|\burl\(\s*['"]?(?:https?:|\/\/|data:)/i.test(read(path)))
+      problems.push(`${path} uses forbidden !important, @import, or external/data URL`);
+
+  const codeSlots = extractCodeDataSlots(webUiSources);
+  const docSlots = extractDocDataSlots(read("docs/themes.md"));
+  if (!docSlots) problems.push("docs/themes.md is missing the data-slot catalog table");
+  else {
+    const undocumented = [...codeSlots].filter((s) => !docSlots.has(s)).sort();
+    const phantom = [...docSlots].filter((s) => !codeSlots.has(s)).sort();
+    console.log(`data-slot parity: ${codeSlots.size}/${docSlots.size}`);
+    if (undocumented.length > 0) problems.push(`docs/themes.md missing data-slot(s): ${undocumented.join(", ")}`);
+    if (phantom.length > 0) problems.push(`docs/themes.md lists unused data-slot(s): ${phantom.join(", ")}`);
   }
 
   const tools = new Set<string>();

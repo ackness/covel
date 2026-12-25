@@ -2,25 +2,26 @@
 
 Agent-agnostic workflow, audit protocol, trust-boundary discipline, and frontend standards for Covel V3. Architecture lives in [design.md](design.md) and [spec.md](spec.md); repository rules live in [AGENTS.md](../AGENTS.md).
 
-## 1. Parallel Slice Workflow
+## 1. Parallel Slice Workflow & Pre-Task Gates
 
-Run multiple contributors or agents safely by isolating files, branches, processes, and state:
+Run contributors or agents safely by isolating files, branches, processes, and state—prefer single-agent execution for small/medium tasks, and parallelize only genuinely independent large slices:
 
-- **Disjoint ownership.** Partition concurrent tasks by non-overlapping files or folders (one plugin folder, UI slice, or host module per writer). Land shared contract, kernel, core state, or lockfile changes first on their own before parallel slices branch from the updated integration branch.
+- **3-line pre-task brief gate.** Before writing code, state three lines in the task brief: (1) expected net line delta for source and tests (plus what old code/tests get deleted), (2) which **existing** test file receives new assertions (no new test files unless adding a new plugin or top-level UI domain), and (3) the lowest valid test tier (L1/L2/L3 below).
+- **Disjoint ownership & shared foundations first.** Partition concurrent tasks by non-overlapping files or folders (one plugin folder, UI slice, or host module per writer). Land shared contract, kernel, core state, shared test harness (`tests/{plugin,http}-harness.ts`, `tests/browser/harness.ts`), UI primitive, or lockfile changes first on their own before parallel slices branch from the updated integration branch.
 - **One task = one branch = one worktree = one port.** Create an isolated worktree per writer (`git worktree add <worktree-dir> -b <type/slug> <base>`). Never share `git stash`; assign distinct HTTP server ports and distinct temporary `--games` / `--packs` directories.
-- **Small commits and line alarms.** Keep each Conventional Commit focused (~200 changed code lines), passing `pnpm check` on every commit. Treat `scripts/check.ts` limits (`kernel <= 1500`, `plugins/* <= 500`, `all code <= 18600`, `web-ui <= 19500`) as alarms to simplify rather than reasons to detour or split files artificially.
+- **Small commits, mechanical gates & downward ratchet.** Keep each Conventional Commit focused (~200 changed code lines), passing `pnpm check` on every commit. `scripts/check.ts` enforces total caps (`kernel <= 1500`, `plugins/* <= 500`, `all code <= 18600`, `web-ui <= 19500`, `unit tests <= 14000 / 48 files`, `browser tests <= 7300 / 14 specs`, `AGENTS.md <= 90`), per-file caps (`<= 600` source, `<= 700` test, with `LEGACY_FILE_CAPS` as a downward-only ratchet), exact `data-slot` catalog parity, zero JSX inline `style={{`, zero banned theme CSS (`!important`/`@import`/external `url(`), and test anti-boilerplate guards (no `*-fixes`/`*-regression` test files, no raw `createWeb()` or `cli/play.ts` spawns outside allowlists). Treat caps as alarms to simplify rather than detour; when a bucket exceeds 95%, prune before adding. **Raising any cap or expanding an allowlist requires Owner approval in its own commit.**
 - **Flake triage without loosening gates.** When parallel worktrees trigger a host-contention timeout, reproduce the test solo in a clean run before concluding it is a flake. Never hide regressions by raising timeouts, skipping assertions, or weakening checks.
 - **Copied-DB live verification.** Never point tests or trial servers at a user's live `~/.covel-v3/games.db`. Copy `games.db` (plus `-wal`/`-shm` sidecars if present) into a temporary directory outside the repository, run `--games <temp>/games.db`, inspect real saves with zero console/HTTP/CSP errors, and delete the temporary directory afterward.
 
-## 2. Two-Round Independent Audit Loop
+## 2. Risk-Tiered Audit Loop & Right-Sized Effort
 
-Non-trivial changes pass through independent review before merging:
+Match review depth and reasoning effort to real risk instead of running full multi-round audits on every small edit:
 
-1. **Author** builds, runs local checks, and delivers commits with explicit checks run and gaps left unverified.
-2. **Round 1 read-only audit** (by someone who did not write the code) inspects invariants, concurrency, trust boundaries, and runtime probes without editing tracked files.
-3. **Fix 1** addresses every blocker and agreed improvement with targeted regression tests.
-4. **Round 2 verification audit** confirms fixes empirically and checks for regressions; at most two rounds total. If a blocker survives Round 2, redesign instead of patching a third time.
-5. **Merge and triage** integrates the verified branch, deletes the temporary worktree/branch, and logs remaining minor items for a dedicated cleanup pass.
+- **Routine changes** (ordinary UI, copy/i18n, world data, single-plugin tweaks, test refactors): green `pnpm check` + **1 independent verifier pass** (which includes a Lean/Bloat check). Skip redundant second rounds and cross-model audits.
+- **High-risk changes** (touching any of the four promises—saves/persistence, secret isolation, keys/proxy/SSRF, sandbox/consent/CSP—or `kernel/`, cross-platform IO, or milestone cutovers): up to **2 independent audit rounds**, plus **1 focused cross-model audit** on the minimal diff. If a blocker survives Round 2, redesign instead of patching a third time.
+- **Right-size reasoning effort:** use light/low effort for copy, docs, and mechanical edits; medium effort for routine implementation and single-round reviews; high effort only for architecture, concurrency, or four-promise work. Reserve scarce cross-model auditors strictly for high-risk or milestone gates.
+- **Lean/bloat veto on sight:** every reviewer rejects copied test boilerplate, wrong-tier E2E specs, dead code, or redundant defensive layers during the normal review pass rather than deferring bloat to separate cleanup waves. Do not manually re-count invariants already guaranteed at zero token cost by `scripts/check.ts`.
+- **Merge and triage:** integrate the verified branch, delete the temporary worktree/branch, and log remaining minor items in `progress/findings.md` for a dedicated cleanup pass.
 
 ### Audit Framing & Report Format
 
@@ -68,20 +69,26 @@ Keep defenses crisp at real untrusted boundaries and prune redundant internal sc
 - **Hard themeability invariant**: every new primitive and feature container MUST carry a semantic `data-slot="..."` attribute (preserving `data-plugin="<id>"` on plugin blocks), use semantic design tokens only (zero hardcoded hex/rgb, zero inline `style={{...}}` that blocks CSS overrides), and rely on Tailwind `@layer utilities` / `@layer components` (including base Home layouts `cinema`/`editorial`/`workbench`) so unlayered Theme Pack CSS (the 5 dual-mode packs `default`, `ink-mist`, `lantern-chronicle`, `midnight-dossier`, `breeze-stage` plus external packs, with all ambient `@keyframes` disabled under `prefers-reduced-motion: reduce`) overrides any element with zero `!important`. Keep native `<progress>` inside meters, named Tailwind groups (`group/<name>`), and `useLayoutEffect` CSS variable positioning for the Floating Panel.
 - **Security, CSP & 4-Layer Safe Mode**: strict per-request nonce CSP (zero `'unsafe-inline'`, zero `dangerouslySetInnerHTML`/`innerHTML`, zero AI SDK imports, `assetsInlineLimit: 0`), pure ASCII in `.ts`/`.tsx` (`scripts/check.ts`), zero client persistence of API keys, and full preservation of 4-layer zero-code Safe Mode (`?safe=1`, 5× quick `Escape`, 15s external/custom theme trial, 300ms `<main>`/`settings-trigger` visibility sentinel).
 - **i18n & accessibility**: 100% localized UI copy via `useApp().t()` across `en`/`zh`/`ja`/`ru` (0 hardcoded strings, 0 missing keys); WCAG 2.2 AA contrast across `#hex`/`rgb()`/`hsl()`; keyboard roving focus, accessible names on custom controls, modal trigger focus restoration, and portal-scoped `openOverlays` hotkey gating.
-- **Verification**: run `pnpm --dir web-ui run check`, root `pnpm check`, relevant `tests/browser/react-*.spec.ts` against a real `web/serve.ts` server (0 CSP/console/page/HTTP errors), and visual checks across desktop (dark + light) and 390px phone (`zh-CN` or long-label locale) with `0px` horizontal overflow.
-- **Lean testing discipline**:
-  - **Test once at the lowest layer**: test plugin rules, schemas, parsers, and protocol invariants in fast `tests/*.test.ts` unit tests—never spin up Chromium for plugin logic rendered via the generic 5-block UI.
-  - **One spec per UI domain, zero duplicate specs**: add new UI assertions to the matching domain spec (`react-home`, `react-settings`, `react-themes-rescue`, `react-game`, `react-forms-float`, `react-shell-ux`, `react-media-stage`, `official-worlds`, `packs-permissions`, `reading`, `browser-saves`, etc.); delete superseded legacy specs in the same PR.
-  - **Share `tests/browser/harness.ts` & reuse browsers/servers**: reuse `openApp`/`openPage`, `createAndOpenGame`, `finishSetupChoices`, `startMockAiServer`, and `makeTestPng`/`makeTestWav` instead of copy-pasting mock servers or CSP traps; keep 1 Chromium launch per file and share 1 server across compatible tests.
-  - **No tautological or copy-paste boilerplate**: cover regressions (including audit fixes) with focused assertions inside an existing flow rather than spawning a standalone file or extra server.
+- **Verification**: run `pnpm --dir web-ui run check`, targeted `node --test --test-timeout=60000 tests/browser/<domain>.spec.ts` during dev, full `pnpm check` before commit, and visual checks across desktop (dark + light) and 390px phone (`zh-CN` or long-label locale) with `0px` horizontal overflow.
 
-## 5. Docs Sync & Anti-Bloat Discipline
+## 5. Three-Tier Test Pyramid
 
-- **Edit canonical docs in place**: when features, contracts, themes, or UI primitives change, update the existing canonical files (`README.md`, `README.zh-CN.md`, `docs/authors.md`, `docs/themes.md`, `dev/{design,spec,later,practices}.md`, and `.claude/skills/*/SKILL.md`) alongside the code change—never create overlapping new markdown files.
-- **Prune as you add**: delete obsolete legacy descriptions whenever new behavior replaces old behavior so documentation volume stays lean and accurate.
-- **Verify docs site**: always run `pnpm --dir site run check` and confirm `AGENTS.md` stays strictly `<= 90` lines.
+Verify every invariant **once at the lowest effective tier** and fold regressions (including audit fixes) into existing flows as concise assertions:
 
-## 6. Project Skills
+| Tier | Scope & Harness | Explicitly Avoid |
+| --- | --- | --- |
+| **L1 Memory Unit** (`tests/*.test.ts`, ms) | Default choice for plugin rules, schemas, parsers, state machines, `web/shared/*`, security validators, and bug regressions using `storageMemory()` + `tests/plugin-harness.ts` | Repeating SQLite restart, download/restore, temp-world `checkPack`, or CLI spawns per plugin (`kernel`, `storage`, and `worlds` tests already cover them) |
+| **L2 Protocol / Process** (`tests/*.test.ts`, s) | Real boundaries only: HTTP auth/CSRF/CSP/SSE, proxy SSRF/TLS, QuickJS sandbox, ZIP/ST import, SQLite/PG persistence, multi-command CLI sessions via `tests/http-harness.ts` | Spawning a fresh `cli/play.ts` child process per assertion or copying `createWeb()` boilerplate outside `tests/http-harness.ts` |
+| **L3 Browser E2E** (`tests/browser/*.spec.ts`, capped `<= 14` specs) | Real-browser concerns only: layout/responsive, zero CSP violations, focus/dialog/hotkey UX, live SSE, theme CSSOM & 4-layer Safe Mode, smoke flows via `tests/browser/harness.ts` (1 Chromium per file) | Spinning up Chromium for plugin logic rendered via the generic 5-block UI, testing headless `web/shared/` math, or keeping superseded legacy specs |
+
+## 6. Token, Context & Docs Hygiene
+
+- **Targeted reads over full dumps**: locate symbols with code search/`rg` and read only the needed line ranges—avoid loading full >400-line files or historical logs when only one handler changed.
+- **Quiet test defaults & single full run**: `pnpm check`, `pnpm test`, and `pnpm test:browser` default to `--test-reporter=dot` (quiet on green, full stack trace on failure; use `pnpm test:verbose` when verbose spec output is needed). During iteration, run only the 1–2 affected test files; run the full suite once before commit/merge.
+- **Compact local progress & session resets**: keep local `progress/state.md <= 60` lines as the fast-boot snapshot and keep `progress/log.md <= 150` lines by rotating older entries into `progress/archive/`. Start fresh sessions between milestones instead of dragging heavily compacted threads.
+- **Edit canonical docs in place**: update existing canonical files (`README.md`, `README.zh-CN.md`, `docs/authors.md`, `docs/themes.md`, `dev/{design,spec,later,practices}.md`, `.claude/skills/*/SKILL.md`) alongside code changes, prune obsolete descriptions, run `pnpm --dir site run check`, and rely on `scripts/check.ts` for `AGENTS.md <= 90` and `data-slot` parity.
+
+## 7. Project Skills
 
 Reusable project-level workflows live under `.claude/skills/`:
 

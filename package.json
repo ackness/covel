@@ -15,9 +15,10 @@
     "web": "node web/serve.ts",
     "build:ui": "pnpm --dir web-ui run build",
     "check:ui": "pnpm --dir web-ui run check",
-    "check": "tsc && node scripts/check.ts && node --test --test-timeout=60000",
-    "test": "node --test --test-timeout=60000",
-    "test:browser": "node --test --test-timeout=60000 \"tests/browser/**/*.spec.ts\""
+    "check": "tsc && node scripts/check.ts && node --test --test-reporter=dot --test-timeout=60000",
+    "test": "node --test --test-reporter=dot --test-timeout=60000",
+    "test:verbose": "node --test --test-reporter=spec --test-timeout=60000",
+    "test:browser": "node --test --test-reporter=dot --test-timeout=60000 \"tests/browser/**/*.spec.ts\""
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.125",
