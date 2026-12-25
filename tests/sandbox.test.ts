@@ -467,3 +467,59 @@ test("sandboxed plugins can combine player settings, scene views and sound block
   assert.ok((await game.call("kernel@1/undo", null)).ok);
   assert.deepEqual((await game.views())[1]?.block, { type: "sound", asset: "w/calm.ogg", loop: true });
 });
+
+test("sandboxed settings refinements and string rules reject before committing change.set or NewGame.with", async () => {
+  const plugin = await load(`
+    export default definePlugin({
+      id: "test.first",
+      settings: z.strictObject({
+        level: z.int().min(1).max(5).default(2).meta({ player: true }),
+        ceiling: z.int().default(3),
+        title: z.string().min(1).default("ok").meta({ player: true }),
+      }).refine((v) => v.level <= v.ceiling, "level exceeds ceiling"),
+    })
+      .provide(main, { takeOver: async () => null, respond: async () => null })
+      .provide(view, {
+        show: async (_, ctx) => [{ place: "panel", block: { type: "text", text: ctx.settings.level + ":" + ctx.settings.title } }],
+      });
+  `);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), plugin] });
+
+  // Invalid NewGame.with and initial settings leave no saved game.
+  await assert.rejects(
+    kernel.create({ id: "bad-with", plugins: [plugin.id], main: plugin.id, with: [{ set: { [plugin.id]: { level: 4 } } }] }),
+    { code: "invalid_input", message: /level exceeds ceiling/ },
+  );
+  await assert.rejects(
+    kernel.create({ id: "bad-title", plugins: [plugin.id], main: plugin.id, with: [{ set: { [plugin.id]: { title: "" } } }] }),
+    { code: "invalid_input" },
+  );
+  assert.deepEqual(await kernel.list(), [], "failed creation leaves no stored game");
+
+  const game = await kernel.create({ id: "ok", plugins: [plugin.id], main: plugin.id });
+  await game.resume();
+  const initialSteps = game.steps().length;
+  const viewText = async () => {
+    const first = (await game.views())[0]?.block;
+    return first?.type === "text" ? first.text : "";
+  };
+  assert.equal(await viewText(), "2:ok");
+
+  // Refined and min-length failures commit no step and leave views & subsequent calls healthy.
+  const tooHigh = await game.call("kernel@1/change", { set: { [plugin.id]: { level: 4 } } });
+  assert.equal(!tooHigh.ok && tooHigh.error.code, "invalid_input");
+  assert.match(!tooHigh.ok ? tooHigh.error.message : "", /level exceeds ceiling/);
+  assert.equal(game.steps().length, initialSteps);
+  assert.equal(await viewText(), "2:ok");
+
+  const emptyTitle = await game.call("kernel@1/change", { set: { [plugin.id]: { title: "" } } });
+  assert.equal(!emptyTitle.ok && emptyTitle.error.code, "invalid_input");
+  assert.equal(game.steps().length, initialSteps);
+  assert.equal(await viewText(), "2:ok");
+
+  assert.ok((await game.call("kernel@1/change", { set: { [plugin.id]: { level: 3, title: "good" } } })).ok);
+  assert.equal(game.steps().length, initialSteps + 1);
+  assert.equal(await viewText(), "3:good");
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.equal(await viewText(), "2:ok");
+});

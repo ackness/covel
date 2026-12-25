@@ -425,12 +425,12 @@ export function createKernel(options: {
               },
               change: async (input: Update, frame: Frame) => {
                 if (!canChange()) throw fail("conflict", `${holder()} has to finish first`);
-                const next = checkedChange(input);
+                const next = await checkedChange(input);
                 for (const [key, value] of Object.entries(next)) frame.draft.changes.push({ plugin: KERNEL, key, op: "set", value });
                 return null;
               },
               additions: async (add: Update["add"] | null, frame: Frame) => {
-                if (add) checkedChange({ on: [], off: [], add, set: {} });
+                if (add) await checkedChange({ on: [], off: [], add, set: {} });
                 return active().flatMap((p) => {
                   if (p.scope !== "game" || !p.settings) return [];
                   const settings = settingsOf(p, frame) as Record<string, Json[]>;
@@ -534,9 +534,21 @@ export function createKernel(options: {
       if (result && !result.ok) publish({ type: "failed", error: result.error });
     }
 
-    function checkedChange(input: Update) {
+    async function verifySettings(ids: readonly string[], settings: Settings): Promise<void> {
+      for (const id of ids) {
+        const plugin = find(id);
+        if (!plugin.checkSettings) continue;
+        const parsed = parse(plugin.settings ?? noSettings, Object.hasOwn(settings, id) ? settings[id] : {}, `settings of ${id}`);
+        await plugin.checkSettings(parsed);
+      }
+    }
+
+    async function checkedChange(input: Update) {
       const next: Record<string, Json> = changed(lookup, input);
       checkSetup((plugin, key) => next[key] ?? history.get(plugin, key));
+      const activeIds = new Set(next.plugins as string[]);
+      const touched = [...new Set([...input.on, ...Object.keys(input.add), ...Object.keys(input.set)])].filter((id) => activeIds.has(id));
+      await verifySettings(touched, next.settings as Settings);
       return next;
     }
 
@@ -598,6 +610,8 @@ export function createKernel(options: {
       }
     }
     checkSetup(initial ? (_, key) => initial[key] : lookup);
+    if (initial) await verifySettings(initial.plugins as string[], initial.settings as Settings);
+    else if (saved) await verifySettings(history.get(KERNEL, "plugins") as string[], history.get(KERNEL, "settings") as Settings);
     for (const step of saved ?? []) await store.append(step);
     let queue: Promise<unknown> = Promise.resolve();
     function enqueue<T>(task: () => Promise<T>): Promise<T> {

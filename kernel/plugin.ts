@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { Client, Contract, Methods } from "./contract.ts";
+import type { Client, Contract, Json, Methods } from "./contract.ts";
 import type { BlockInput } from "./contracts.ts";
 import type { Values } from "./texts.ts";
 
@@ -66,6 +66,8 @@ export type Plugin = {
   uses: Record<string, { contract: Contract; every: boolean }>;
   state: StateSpec;
   settings?: SettingsSpec;
+  /** Optional full settings check (used by sandboxed plugins whose Zod refinements live in the guest VM). */
+  checkSettings?: (settings: Json) => Promise<void>;
   provides: ReadonlyMap<
     string,
     { contract: Contract; methods: Record<string, (input: any, ctx: any) => Promise<unknown>> }

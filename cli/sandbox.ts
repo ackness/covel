@@ -2,7 +2,7 @@ import { fork } from "node:child_process";
 import { globSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { appendOnly, defineContract, fail, toFailure, type Contract, type Ctx, type Plugin, type Texts } from "#kernel";
+import { appendOnly, defineContract, fail, toFailure, type Contract, type Ctx, type Json, type Plugin, type Texts } from "#kernel";
 import { limit, wire } from "./sandbox/limits.ts";
 
 const known = new Map<string, Contract>();
@@ -120,7 +120,7 @@ async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin:
   }
   calls.set(id, { reject, receive });
   try {
-    send({ ...message, api, language: ctx?.language, settings: ctx?.settings }, pack);
+    send({ ...message, ...(ctx ? { api, language: ctx.language, settings: ctx.settings } : {}) }, pack);
     return await promise;
   } finally {
     if (calls.delete(id)) post(id);
@@ -210,6 +210,7 @@ export async function sandbox(id: string, digest: string, modules: Map<string, B
   }
   const plugin: Plugin = {
     id, scope: "game", state, settings,
+    ...(settings ? { checkSettings: async (value: Json) => { await invoke(pack, { checkSettings: true, settings: value }); } } : {}),
     uses: Object.fromEntries(Object.entries(data.uses).map(([k,u]) => [k, { contract: lookup(u.name), every: u.every }])),
     provides: new Map(data.provides.map(name => {
       const contract = lookup(name);

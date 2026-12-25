@@ -222,9 +222,8 @@ test("the command line updates player settings via /set, undoes, and restores th
     "/set ann.tuned fixed hack\n/set ann.tuned tone tense\n/undo\n/set ann.tuned tone tense\n/quit\n",
   );
   assert.equal(played.status, 0, played.stderr);
-  assert.match(played.stdout, /tone=calm/);
   assert.match(played.stdout, /Not possible now/);
-  assert.match(played.stdout, /tone=tense/);
+  assert.deepEqual([...played.stdout.matchAll(/tone=(calm|tense)/g)].map((m) => m[1]), ["calm", "tense", "calm", "tense"]);
 
   const saved = run(["--game", "g", "--save", saveFile]);
   assert.equal(saved.status, 0, saved.stderr);
@@ -317,4 +316,44 @@ test("the command line ignores sound blocks in steps and views and restores them
   assert.equal(restored.status, 0, restored.stderr);
   assert.match(restored.stdout, /SOUND-OK/);
   assert.doesNotMatch(restored.stdout, /chime\.ogg|bgm\.ogg/);
+});
+
+test("the command line stays playable when /set violates a sandboxed Zod refinement or min length", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const packs = join(root, "packs");
+  const folder = join(packs, "refined");
+  const games = join(root, "games.db");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.refined", title: { en: "Refined" }, summary: { en: "Checked" } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Refined World" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "ann.refined"],
+    settings: { "official.narrator": { world: "A stone room." } },
+  }));
+  await writeFile(join(folder, "index.ts"), `
+    import { definePlugin, view } from "#kernel";
+    import { z } from "zod";
+    export default definePlugin({
+      id: "ann.refined",
+      settings: z.strictObject({
+        level: z.int().min(1).max(5).default(2).meta({ player: true }),
+        ceiling: z.int().default(3),
+        title: z.string().min(1).default("ok").meta({ player: true }),
+      }).refine((v) => v.level <= v.ceiling, "level exceeds ceiling"),
+    }).provide(view, {
+      show: async (_, ctx) => [{ place: "panel", block: { type: "text", text: "state=" + ctx.settings.level + "/" + ctx.settings.title } }],
+    });
+  `);
+  const { digest } = snapshot(folder);
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.refined": consent(digest, []) }));
+  const res = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--games", games, "--packs", packs, "--language", "en", "--world", "refined", "--game", "g"],
+    { input: '/set ann.refined level 4\n/set ann.refined title ""\n/set ann.refined level 3\n/undo\n/quit\n', encoding: "utf8" },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /level exceeds ceiling/);
+  assert.deepEqual([...res.stdout.matchAll(/state=(\d+\/\w+)/g)].map((m) => m[1]), ["2/ok", "3/ok", "2/ok"]);
 });
