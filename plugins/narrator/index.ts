@@ -132,17 +132,32 @@ async function maybeCompact(ctx: C, talk: Message[], latest: Summary | undefined
       .map((m) => `${m.role === "user" ? "Player" : "Story"}: ${m.role === "user" ? stripFacts(m.text) : m.text}`)
       .join("\n\n");
   try {
-    // Strip narrator-only [facts] blocks and shrink by whole turn pairs if an oversized excerpt exceeds translation limits.
-    let takePairs = maxTake;
-    let prompt: string | undefined;
-    for (; takePairs >= 1; takePairs--) {
-      const excerpt = formatExcerpt(takePairs);
+    // Strip narrator-only [facts] blocks; fast-fail if one pair cannot fit, otherwise binary-search largest fitting prefix.
+    const buildPrompt = (count: number): string | undefined => {
+      const excerpt = formatExcerpt(count);
       try {
-        prompt = latest ? ctx.t("compact_update", { previous: latest.text, excerpt }) : ctx.t("compact_first", { excerpt });
-        break;
-      } catch {}
+        return latest ? ctx.t("compact_update", { previous: latest.text, excerpt }) : ctx.t("compact_first", { excerpt });
+      } catch {
+        return undefined;
+      }
+    };
+    const sliceChars = talk.slice(upTo, upTo + maxTake * 2).reduce((n, m) => n + m.text.length, 0);
+    let takePairs = maxTake;
+    let prompt = sliceChars <= 400_000 ? buildPrompt(takePairs) : undefined;
+    if (!prompt) {
+      const one = buildPrompt(1);
+      if (!one) return undefined;
+      let lo = 1;
+      let hi = maxTake;
+      prompt = one;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        const candidate = buildPrompt(mid);
+        if (candidate) ((lo = mid), (prompt = candidate));
+        else hi = mid - 1;
+      }
+      takePairs = lo;
     }
-    if (!prompt) return undefined;
     const nextUpTo = upTo + takePairs * 2;
     const { text } = await ctx.use.model.text({
       purpose: "compact",

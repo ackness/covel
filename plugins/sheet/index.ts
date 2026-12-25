@@ -77,15 +77,18 @@ const uses = { listeners: every(changes) };
 const state = {
   /** By id; a stage is stored as its position. Only what has changed since the start. */
   now: z.record(z.string(), z.int()).default({}),
+  /** Transactional change ids queued for listeners; rolls back automatically if a child call throws. */
+  pending: z.array(z.int()).default([]),
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
+const MAX_DISPATCHES = 30;
 const all = (ctx: C) => ctx.settings.values;
 const bare = (value: Value, now: number) => ("stages" in value ? value.stages[now]! : now);
 const chunk = <T>(xs: T[], n = 100): T[][] => (xs.length <= n ? [xs] : Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n)));
 type ChangeNotice = { id: string; before: number | string; now: number | string };
-// Keyed by step AbortSignal so reentrant writes within one step dispatch strictly in write order without cross-game sharing.
-const pendingChanges = new WeakMap<AbortSignal, { queue: ChangeNotice[]; draining: boolean }>();
+// Payloads live per step AbortSignal while queued ids live in draft state so rolled-back child calls never fire listeners.
+const pendingChanges = new WeakMap<AbortSignal, { nextId: number; byId: Map<number, ChangeNotice>; draining: boolean; dispatches: number }>();
 
 function levelOf(ctx: C, value: Value, now: number): { name: string; token: string } | undefined {
   if ("stages" in value) return undefined;
@@ -113,22 +116,37 @@ async function find(ctx: C, id: string): Promise<{ value: Value; now: number }> 
   return { value, now: (await ctx.state.get("now"))[id] ?? value.start };
 }
 
-/** Every change goes through here, so nobody who listens misses one or receives reentrant updates out of order. */
+/** Every change goes through here, so listeners see committed writes in order and loops abort cleanly. */
 async function store(ctx: C, value: Value, before: number, now: number): Promise<null> {
   if (now === before) return null;
   await ctx.state.set("now", { ...(await ctx.state.get("now")), [value.id]: now });
+  if (ctx.use.listeners.length === 0) return null;
   const prevLevel = levelOf(ctx, value, before);
   const nextLevel = levelOf(ctx, value, now);
-  let state = pendingChanges.get(ctx.signal);
-  if (!state) pendingChanges.set(ctx.signal, (state = { queue: [], draining: false }));
-  state.queue.push({ id: value.id, before: bare(value, before), now: bare(value, now) });
+  let bus = pendingChanges.get(ctx.signal);
+  if (!bus) pendingChanges.set(ctx.signal, (bus = { nextId: 0, byId: new Map(), draining: false, dispatches: 0 }));
+  const added: number[] = [];
+  const enqueue = (ev: ChangeNotice) => {
+    const id = ++bus!.nextId;
+    bus!.byId.set(id, ev);
+    added.push(id);
+  };
+  enqueue({ id: value.id, before: bare(value, before), now: bare(value, now) });
   if (prevLevel && nextLevel && prevLevel.name !== nextLevel.name)
-    state.queue.push({ id: `${value.id}.level`, before: prevLevel.name, now: nextLevel.name });
-  if (state.draining) return null;
-  state.draining = true;
+    enqueue({ id: `${value.id}.level`, before: prevLevel.name, now: nextLevel.name });
+  await ctx.state.set("pending", [...(await ctx.state.get("pending")), ...added]);
+  if (bus.draining) return null;
+  bus.draining = true;
   try {
-    while (state.queue.length > 0) {
-      const event = state.queue.shift()!;
+    for (;;) {
+      const ids = await ctx.state.get("pending");
+      if (ids.length === 0) break;
+      const [head, ...rest] = ids;
+      await ctx.state.set("pending", rest);
+      const event = bus.byId.get(head!);
+      if (!event) continue;
+      bus.byId.delete(head!);
+      if (++bus.dispatches > MAX_DISPATCHES) throw fail("internal", "Calls go in a circle: official.sheet changes");
       for (const listener of ctx.use.listeners) await listener.changed(event);
     }
   } finally {
@@ -258,7 +276,9 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
       return Object.fromEntries(
         all(ctx).map((v) => [
           v.id,
-          "stages" in v ? { kind: "stage" as const, stages: v.stages, forward: v.forward } : { kind: "number" as const, forward: v.forward },
+          "stages" in v
+            ? { kind: "stage" as const, stages: v.stages, forward: v.forward }
+            : { kind: "number" as const, min: v.min, max: v.max, forward: v.forward },
         ]),
       );
     },

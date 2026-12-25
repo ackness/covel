@@ -764,4 +764,37 @@ test("same-step plot item rewards survive items@1/use, buy, and sell with undo a
   assert.deepEqual((restoredSellItems.value as ItemView[]).map((i) => i.name), ["Key"]);
   assert.ok((await sellCase.game.call("kernel@1/undo", null)).ok);
   assert.deepEqual((await sellCase.list()).map((i) => i.name), ["Gem"]);
+
+  // 4. Same-currency cashback/rebate reward during buy/sell succeeds without false clamp rejection, while true min/max clamps still fail.
+  const rebate = await setup(
+    {
+      "official.sheet": { values: [{ id: "gold", name: "Gold", start: 10, min: 0, max: 12, rule: "Coins." }] },
+      "official.items": {
+        currency: { value: "gold" },
+        shop: [{ id: "rope", name: "Rope", price: 5 }],
+        start: [{ id: "relic", name: "Relic", price: 8, count: 1 }],
+      },
+      "official.plot": {
+        points: [
+          {
+            id: "rebate-q",
+            quest: "Rebate",
+            goal: "Buy gear",
+            if: { gold: { max: 5 } },
+            rewards: [{ item: "Key" }, { value: "gold", by: 1 }],
+          },
+        ],
+      },
+    },
+    { include: ["official.plot"] },
+  );
+  // 10 -> 5 triggers rebate (+1 gold -> 6) and Key; final bag has Key + Rope and balance is 6/12.
+  assert.ok((await rebate.game.call("items@1/buy", { name: "Rope", price: 5, count: 1 })).ok);
+  assert.deepEqual((await rebate.list()).map((i) => i.name).sort(), ["Key", "Relic", "Rope"]);
+  assert.match(JSON.stringify(await rebate.status()), /"6\/12"/);
+  // Selling Relic (+8 -> 14 > max 12) STILL rejects cleanly without losing Relic.
+  const clampReject = await rebate.game.call("items@1/sell", { id: "relic", count: 1 });
+  assert.equal(clampReject.ok, false);
+  assert.equal(clampReject.error.code, "not_allowed");
+  assert.equal((await rebate.list()).some((i) => i.id === "relic"), true);
 });

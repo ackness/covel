@@ -46,7 +46,7 @@ export const sheet = defineContract("sheet@1", {
       output: z.record(
         z.string(),
         z.union([
-          z.strictObject({ kind: z.literal("number"), forward: z.boolean() }),
+          z.strictObject({ kind: z.literal("number"), min: z.int(), max: z.int(), forward: z.boolean() }),
           z.strictObject({ kind: z.literal("stage"), stages: z.array(z.string()).min(1), forward: z.boolean() }),
         ]),
       ),

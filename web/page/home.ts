@@ -190,10 +190,10 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
     else problem.textContent = t(result.error.code === "invalid_input" ? "invalid_save" : result.error.code);
   };
   const showGuide = !state.info.hasModel && state.info.canEditModels && localStorage.getItem("modelGuideDismissed") !== "1";
-  const noModelBar = !state.info.hasModel
+  const noModelBar = !state.info.hasModel || state.info.publicModels
     ? el(
         "p",
-        { className: "problem no-model-bar", hidden: showGuide },
+        { className: "problem no-model-bar", hidden: state.info.hasModel || showGuide },
         el("span", { textContent: t("no_model") }),
         state.info.canEditModels && el("button", { type: "button", textContent: t("setup_models"), onclick: () => openSettings(world, () => {}, true) }),
       )

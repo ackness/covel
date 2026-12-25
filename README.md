@@ -41,6 +41,15 @@ cloudflared tunnel --url http://127.0.0.1:3300
 
 The browser asks for a name and the password; any name will do. Everybody with the password sees and plays the same games.
 
+For a public demo server (isolated in-memory visitors, browser IndexedDB saves, `GET /healthz` probe):
+
+```sh
+docker build -t covel-v3 .
+docker run --rm -p 127.0.0.1:3300:3300 covel-v3
+```
+
+The container runs as non-root `node`, defaults to `--public --trust-proxy` on `0.0.0.0:$PORT` (default `3300`), and exposes `GET /healthz` without authentication.
+
 ## In the command line
 
 `node cli/play.ts` needs no browser. Type what you say or do. When numbered options appear, enter a number. `/undo` goes back, `/retry` tries again, `/quit` leaves.

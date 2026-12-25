@@ -26,6 +26,7 @@ const foundRecord = z.strictObject({
   category: loreCategorySchema,
   about: z.string().default(""),
   keys: z.array(z.string()).default([]),
+  dynamic: z.boolean().optional(),
 });
 const filterSchema = z.strictObject({
   category: loreCategorySchema.nullable().default(null),
@@ -56,31 +57,35 @@ type Merged = LoreEntryView & { visible: boolean; dynamic: boolean };
 
 async function collect(ctx: C) {
   const met = new Set(await ctx.state.get("told"));
-  const byId = new Map<string, Merged>();
+  const byKey = new Map<string, Merged>();
   for (const e of ctx.settings.entries) {
-    const category = e.category ?? (e.person ? "person" : undefined);
+    const category = entryCategory(e);
     if (!category) continue;
-    byId.set(e.id, {
+    byKey.set(`p:${e.id}`, {
       id: e.id, name: e.name, category, about: e.about ?? "", keys: [...e.keys],
       ...(e.image ? { image: e.image } : {}), visible: !e.hidden && met.has(e.id), dynamic: false,
     });
   }
   for (const r of await ctx.state.get("found")) {
-    const existing = byId.get(r.id);
+    const presetKey = `p:${r.id}`;
+    const dynKey = `d:${r.id}`;
+    // Dynamic discoveries stay isolated from preset entries even if a preset later reuses the same id.
+    const key = r.dynamic === true ? dynKey : r.dynamic === false ? presetKey : byKey.has(presetKey) ? presetKey : dynKey;
+    const existing = byKey.get(key);
     if (existing) {
       existing.visible = true;
       existing.about = appendNote(existing.about, r.about);
       existing.keys = mergeKeys(existing.keys, r.keys);
     } else {
-      const author = ctx.settings.entries.find((e) => e.id === r.id);
-      byId.set(r.id, {
+      const author = key === presetKey ? ctx.settings.entries.find((e) => e.id === r.id) : undefined;
+      byKey.set(key, {
         id: r.id, name: author?.name ?? r.name, category: r.category,
         about: appendNote(author?.about ?? "", r.about), keys: mergeKeys(author?.keys ?? [], r.keys),
         ...(author?.image ? { image: author.image } : {}), visible: true, dynamic: !author,
       });
     }
   }
-  const all = [...byId.values()];
+  const all = [...byKey.values()];
   const visible: LoreEntryView[] = all
     .filter((e) => e.visible)
     .map(({ id, name, category, about, keys, image }) => ({ id, name, category, about, keys, ...(image ? { image } : {}) }));
@@ -99,21 +104,29 @@ export default definePlugin({ id: "official.lore", state, settings })
       const { all } = await collect(ctx);
       let author: z.output<typeof entrySchema> | undefined;
       let existing: Merged | undefined;
+      let isDynamic = true;
       if (id !== undefined) {
-        author = ctx.settings.entries.find((e) => e.id === id);
-        existing = all.find((e) => e.id === id);
-        if (!author && !existing) throw fail("not_found", `No almanac entry "${id}"`);
-        const knownCat = existing?.category ?? (author ? entryCategory(author) : undefined);
-        if (author?.hidden ? knownCat !== category : knownCat !== undefined && knownCat !== category)
-          throw fail("conflict", `Almanac entry "${id}" belongs to ${knownCat ?? "another category"}, not ${category}`);
+        const presetAuthor = ctx.settings.entries.find((e) => e.id === id);
+        const presetEntry = all.find((e) => !e.dynamic && e.id === id);
+        const dynEntry = all.find((e) => e.dynamic && e.id === id);
+        if (!presetAuthor && !dynEntry) throw fail("not_found", `No almanac entry "${id}"`);
+        const presetCat = presetEntry?.category ?? (presetAuthor ? entryCategory(presetAuthor) : undefined);
+        const presetFits = Boolean(presetAuthor) && (presetAuthor!.hidden ? presetCat === category : presetCat === undefined || presetCat === category);
+        const dynFits = Boolean(dynEntry) && dynEntry!.category === category;
+        if (presetFits && dynFits) throw fail("conflict", `Almanac entry "${id}" is ambiguous in ${category}`);
+        if (!presetFits && !dynFits)
+          throw fail("conflict", `Almanac entry "${id}" belongs to ${presetCat ?? dynEntry?.category ?? "another category"}, not ${category}`);
+        if (presetFits) ((author = presetAuthor), (existing = presetEntry), (isDynamic = false));
+        else ((existing = dynEntry), (isDynamic = true));
       } else {
         const hiddenIds = new Set(ctx.settings.entries.filter((e) => e.hidden).map((e) => e.id));
         const matches = all.filter(
-          (e) => e.category === category && (!hiddenIds.has(e.id) || e.visible) && (same(e.name, name) || e.keys.some((k) => same(k, name))),
+          (e) => e.category === category && (e.dynamic || !hiddenIds.has(e.id) || e.visible) && (same(e.name, name) || e.keys.some((k) => same(k, name))),
         );
         if (matches.length > 1) throw fail("conflict", `Ambiguous almanac entry "${name}" in ${category}`);
         existing = matches[0];
-        author = existing ? ctx.settings.entries.find((e) => e.id === existing!.id) : undefined;
+        author = existing && !existing.dynamic ? ctx.settings.entries.find((e) => e.id === existing!.id) : undefined;
+        isDynamic = !author;
       }
       const targetId = existing?.id ?? author?.id ?? ctx.id("lore", (c) => all.some((e) => e.id === c) || ctx.settings.entries.some((e) => e.id === c));
       const targetName = existing?.name ?? author?.name ?? name;
@@ -126,7 +139,7 @@ export default definePlugin({ id: "official.lore", state, settings })
       if (alreadyVisible && nextAbout === baseAbout && mergeKeys(baseKeys, keys).length === baseKeys.length)
         return { id: targetId, created: false };
 
-      await ctx.state.append("found", { id: targetId, name: targetName, category: existing?.category ?? category, about, keys });
+      await ctx.state.append("found", { id: targetId, name: targetName, category: existing?.category ?? category, about, keys, dynamic: isDynamic });
       await ctx.show({ type: "text", text: { key: alreadyVisible ? "updated" : "discovered", values: { name: targetName } } });
       return { id: targetId, created: !alreadyVisible };
     },
@@ -151,7 +164,7 @@ export default definePlugin({ id: "official.lore", state, settings })
     async tell({ news, before }, ctx) {
       const { entries } = ctx.settings;
       const met = await ctx.state.get("told");
-      const unlocked = new Set((await ctx.state.get("found")).map((r) => r.id));
+      const unlocked = new Set((await ctx.state.get("found")).filter((r) => !r.dynamic).map((r) => r.id));
       const passage = `${before}\n${news}`.toLowerCase();
       const newlyMet = entries
         .filter((e) => !e.hidden && !met.includes(e.id) && [e.name, ...e.keys].some((w) => passage.includes(w.toLowerCase())))
@@ -163,7 +176,7 @@ export default definePlugin({ id: "official.lore", state, settings })
       const out: [string, string][] = entries.flatMap(({ id, name, text, always }) =>
         always || met.includes(id) || unlocked.has(id) ? [[`lore/${id}`, `${name}: ${text}`]] : [],
       );
-      for (const e of (await collect(ctx)).all) if (e.dynamic) out.push([`lore/${e.id}`, `${e.name}: ${e.about}`]);
+      for (const e of (await collect(ctx)).all) if (e.dynamic) out.push([`lore/dyn/${e.id}`, `${e.name}: ${e.about}`]);
       return Object.fromEntries(out);
     },
     async check(_, ctx) {
