@@ -171,7 +171,7 @@ Details and evidence stay in the old repository; look them up there, do not move
 | 6 Packs (done) | Finding and checking them, extensions, plugins from outside, one page for authors and their agents | an extension of Mistport and a plugin, both written outside the repository, work without changing a file in it; an agent makes a playable world out of a page of prose |
 | 7 Adding by talking (done) | A plugin that turns a sentence into an addition and shows it for confirmation | one sentence changes a running game and nobody sees JSON |
 | 8 Long games | A ledger that stays right and short, goals that keep the story moving; compaction only for cost | after 60 turns no goal is stuck, no note is outdated and the story still moves |
-| 9 Strangers' code, then the outside | Sandbox; Telegram, images | one game is played on the page and in a chat |
+| 9 Strangers' code (done), then the outside (postponed) | Sandbox; Telegram, images | one game is played on the page and in a chat |
 
 Step 6 was accepted with an agent that knew only the README: from a page of prose it made a world in two languages with a plugin of its own that counts days, cold and coal, in four runs of the check.
 

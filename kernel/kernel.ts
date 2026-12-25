@@ -518,7 +518,7 @@ export function createKernel(options: {
       for (let count = 0; ; count++) {
         const waiting = history.get(KERNEL, "waiting") as { data: Json } | null | undefined;
         if (!waiting) return last;
-        if (count === 10) return { ok: false, error: toFailure(fail("internal", "Plugins keep handing over to each other")) };
+        if (count === 5) return { ok: false, error: toFailure(fail("internal", "Plugins keep handing over to each other")) };
         last = await runStep(`${main.name}/takeOver`, { data: waiting.data }, "kernel");
         if (!last.ok) return last;
       }

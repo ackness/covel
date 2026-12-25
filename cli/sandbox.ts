@@ -10,6 +10,8 @@ for (const path of globSync(["kernel/contracts.ts", "contracts/*.ts"], { cwd: jo
   for (const value of Object.values(await import("../" + path.replaceAll("\\", "/"))) as Contract[]) if (value.methods) known.set(value.name, value);
 
 const unavailable = (message: string) => fail("unavailable", message, { retryable: true });
+// Clients turn codes into words, and models read messages: a guest chooses neither freely.
+const codes = ["invalid_input", "not_found", "not_allowed", "conflict", "unavailable", "expired", "cancelled"];
 const calls = new Map<number, { reject: (e: Error) => void; receive: (raw: string) => void }>();
 type Pack = { digest: string; files: Record<string, string>; texts: Texts };
 let child: ReturnType<typeof launch> | undefined, serial = 0;
@@ -99,7 +101,7 @@ async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin:
       inspect(result);
       if (!Array.isArray(result)) {
         const { error, value } = result;
-        if (error) throw fail(z.string().parse(error.code), z.string().parse(error.message), { retryable: error.retryable === true });
+        if (error) throw fail(codes.includes(error.code) ? error.code : "internal", String(error.message).slice(0, 500), { retryable: error.retryable === true });
         if (open || outstanding || !("value" in result)) throw Error("Await every call and return JSON");
         return resolve(value);
       }

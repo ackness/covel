@@ -30,12 +30,24 @@ export function pick<T>(byLanguage: Record<string, T>, language: string): T | un
   return tag === undefined ? undefined : byLanguage[tag];
 }
 
+/** Reading a message costs far more than filling it in, and a panel is drawn after every step. */
+const compiled = new Map<string, IntlMessageFormat>();
+function compile(message: string, tag: string): IntlMessageFormat {
+  const key = `${tag} ${message}`;
+  let format = compiled.get(key);
+  if (!format) {
+    if (compiled.size >= 1000) compiled.clear();
+    compiled.set(key, (format = new IntlMessageFormat(message, tag, undefined, { ignoreTag: true })));
+  }
+  return format;
+}
+
 /** Texts use ICU MessageFormat, which knows the plural and number rules of every language. */
 export function translate(texts: Texts, language: string, key: string, values?: Values): string | undefined {
   const tag = fallbacks(language).find((tag) => texts[tag] && Object.hasOwn(texts[tag], key));
   if (!tag) return undefined;
   const message = texts[tag]![key]!;
   const width = Object.values(values ?? {}).reduce<number>((max, v) => Math.max(max, typeof v === "string" ? v.length : typeof v === "number" ? 1024 : Infinity), 0);
-  if (message.length + (message.match(/[{#]/g)?.length ?? 0) * width > 1_000_000) throw fail("invalid_input", "Message too long");
-  return String(new IntlMessageFormat(message, tag, undefined, { ignoreTag: true }).format(values));
+  if (message.length > 20_000 || message.length + (message.match(/[{#]/g)?.length ?? 0) * width > 1_000_000) throw fail("invalid_input", "Message too long");
+  return String(compile(message, tag).format(values));
 }
