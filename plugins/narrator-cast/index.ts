@@ -19,7 +19,7 @@ const state = {
   // Per-character append-only histories preserve provider prompt prefixes for every voice.
   talk: appendOnly(z.object({ speaker: z.string(), message: messageSchema })),
   log: appendOnly(z.object({ speaker: z.string(), text: z.string() })),
-  told: appendOnly(z.record(z.string(), z.string().nullable())),
+  told: appendOnly(z.object({ speaker: z.string(), changes: z.record(z.string(), z.string().nullable()) })),
   heard: z.record(z.string(), z.int().min(0)).default({}),
   lastSpeaker: z.string().nullable().default(null),
   cursor: z.int().min(0).default(0),
@@ -89,29 +89,38 @@ function formatLine(name: string, raw: string): string {
 
 async function tell(ctx: C, news: string): Promise<null> {
   const allTalk = await ctx.state.get("talk");
+  const allTold = await ctx.state.get("told");
   const log = await ctx.state.get("log");
   const heard = { ...(await ctx.state.get("heard")) };
   const before = log.filter((entry) => entry.speaker !== "_news").at(-1)?.text ?? "";
-  const updates = await learn(ctx, news, before);
+  // Query each facts@1 keeper once per turn to preserve single-shot side effects, then diff per speaker.
+  const factGroups: [string, string][][] = [];
+  for (const keeper of ctx.use.facts) factGroups.push(Object.entries(await keeper.tell({ news, before })));
   const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
   const appendTalk = (speaker: string, message: Message) => (allTalk.push({ speaker, message }), ctx.state.append("talk", { speaker, message }));
   const appendLog = (speaker: string, text: string) => (log.push({ speaker, text }), ctx.state.append("log", { speaker, text }));
+  const recordTold = async (speaker: string, changes: Record<string, string | null>) => {
+    if (Object.keys(changes).length === 0) return;
+    allTold.push({ speaker, changes });
+    await ctx.state.append("told", { speaker, changes });
+  };
 
   await appendLog("_news", news);
   const eligible = await eligibleCast(ctx);
   if (eligible.length === 0) {
     const msgs = allTalk.filter((t) => t.speaker === "_narrator").map((t) => t.message);
-    if (msgs.length === 0) {
-      const sys: Message = { role: "system", text: [ctx.t("fallback_rules", { language }), ctx.settings.world].filter(Boolean).join("\n\n") };
-      msgs.push(sys);
-      await appendTalk("_narrator", sys);
-    }
+    const freshSys: Message | undefined =
+      msgs.length === 0 ? { role: "system", text: [ctx.t("fallback_rules", { language }), ctx.settings.world].filter(Boolean).join("\n\n") } : undefined;
+    if (freshSys) msgs.push(freshSys);
+    const { text: updates, changes } = diffFacts(ctx, allTold, "_narrator", factGroups);
     const user: Message = { role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news };
     msgs.push(user);
-    await appendTalk("_narrator", user);
     const { text } = await ctx.use.model.text({ purpose: "narrate", messages: msgs, preview: true });
     if (!text.trim()) throw fail("unavailable", "The model answered nothing", { retryable: true });
+    if (freshSys) await appendTalk("_narrator", freshSys);
+    await appendTalk("_narrator", user);
     await appendTalk("_narrator", { role: "assistant", text });
+    await recordTold("_narrator", changes);
     await appendLog("_narrator", text);
     await ctx.show({ type: "text", text });
     return finishTurn(ctx, before, news, text);
@@ -124,10 +133,12 @@ async function tell(ctx: C, news: string): Promise<null> {
   const lines: string[] = [];
   let lastSpoke: string | null = null;
   for (const actor of picked) {
+    if (ctx.signal.aborted) throw fail("cancelled", "The player stopped it", { retryable: true });
     const msgs = allTalk.filter((t) => t.speaker === actor.id).map((t) => t.message);
     const rules = ctx.t("rules", { language, name: actor.name, voice: actor.voice || actor.name });
     const freshSys: Message | undefined = msgs.length === 0 ? { role: "system", text: [rules, ctx.settings.world].filter(Boolean).join("\n\n") } : undefined;
     if (freshSys) msgs.push(freshSys);
+    const { text: updates, changes } = diffFacts(ctx, allTold, actor.id, factGroups);
     const missed = log.slice(heard[actor.id] ?? 0).filter((e) => e.speaker !== actor.id).map((e) => e.text).join("\n\n");
     const user: Message = { role: "user", text: updates ? `${missed || news}\n\n[facts]\n${updates}` : (missed || news) };
     msgs.push(user);
@@ -139,12 +150,16 @@ async function tell(ctx: C, news: string): Promise<null> {
       if (freshSys) await appendTalk(actor.id, freshSys);
       await appendTalk(actor.id, user);
       await appendTalk(actor.id, { role: "assistant", text: formatted });
+      await recordTold(actor.id, changes);
       await appendLog(actor.id, formatted);
       heard[actor.id] = log.length;
       lines.push(formatted);
       lastSpoke = actor.id;
-    } catch {}
+    } catch (error) {
+      if (ctx.signal.aborted) throw error;
+    }
   }
+  if (ctx.signal.aborted) throw fail("cancelled", "The player stopped it", { retryable: true });
   if (lines.length === 0) throw fail("unavailable", "No character answered", { retryable: true });
 
   const combined = lines.join("\n\n");
@@ -161,12 +176,16 @@ async function finishTurn(ctx: C, before: string, news: string, story: string): 
   return null;
 }
 
-async function learn(ctx: C, news: string, before: string): Promise<string> {
-  const told = new Map((await ctx.state.get("told")).flatMap(Object.entries<string | null>));
+function diffFacts(
+  ctx: C,
+  allTold: { speaker: string; changes: Record<string, string | null> }[],
+  speaker: string,
+  factGroups: [string, string][][],
+): { text: string; changes: Record<string, string | null> } {
+  const told = new Map(allTold.filter((t) => t.speaker === speaker).flatMap((t) => Object.entries<string | null>(t.changes)));
   const changes: Record<string, string | null> = {};
   const updates: string[] = [];
-  for (const keeper of ctx.use.facts) {
-    const entries = Object.entries(await keeper.tell({ news, before }));
+  for (const entries of factGroups) {
     const fresh = entries.filter(([id, text]) => told.get(id) !== text);
     for (const [id] of entries) told.delete(id);
     Object.assign(changes, Object.fromEntries(fresh));
@@ -175,6 +194,5 @@ async function learn(ctx: C, news: string, before: string): Promise<string> {
   const gone = [...told].filter(([, text]) => text !== null) as [string, string][];
   for (const [id] of gone) changes[id] = null;
   if (gone.length > 0) updates.push(ctx.t("gone", { list: gone.map(([, t]) => (t.length > 80 ? `${t.slice(0, 80)}...` : t)).join(" / ") }));
-  if (updates.length > 0) await ctx.state.append("told", changes);
-  return updates.join("\n\n");
+  return { text: updates.join("\n\n"), changes };
 }

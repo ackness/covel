@@ -19,11 +19,14 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 /** Reverses roles behind `main@1`: the human acts as Game Master while the model plays the party. */
 export default definePlugin({ id: "official.narrator-gm", uses, state, settings }).provide(main, {
-  respond: ({ text }, ctx) => tell(ctx, `[gm] ${text}`),
-  takeOver: ({ data }, ctx) => tell(ctx, `[event] ${JSON.stringify(data)}`),
+  respond: ({ text }, ctx) => tell(ctx, `[gm] ${text}`, `[player] ${text}`),
+  takeOver: ({ data }, ctx) => {
+    const news = `[event] ${JSON.stringify(data)}`;
+    return tell(ctx, news, news);
+  },
 });
 
-async function tell(ctx: C, news: string): Promise<null> {
+async function tell(ctx: C, promptNews: string, hookNews: string): Promise<null> {
   const talk = await ctx.state.get("talk");
   const add = async (message: Message) => {
     talk.push(message);
@@ -36,15 +39,15 @@ async function tell(ctx: C, news: string): Promise<null> {
     const parts = [ctx.t("rules", { language }), party && ctx.t("party", { party }), world].filter(Boolean);
     await add({ role: "system", text: parts.join("\n\n") });
   }
-  const updates = await learn(ctx, news, before);
-  await add({ role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news });
+  const updates = await learn(ctx, hookNews, before);
+  await add({ role: "user", text: updates ? `${promptNews}\n\n[facts]\n${updates}` : promptNews });
 
   const { text } = await ctx.use.model.text({ purpose: "narrate", messages: talk, preview: true });
   if (!text.trim()) throw fail("unavailable", "The model answered nothing", { retryable: true });
   await add({ role: "assistant", text });
   await ctx.show({ type: "text", text });
-  await Promise.all(ctx.use.reviewers.map((reviewer) => reviewer.review({ before, news, story: text }).catch(() => {})));
-  for (const hook of ctx.use.after) await hook.after({ before, news, story: text }).catch(() => {});
+  await Promise.all(ctx.use.reviewers.map((reviewer) => reviewer.review({ before, news: hookNews, story: text }).catch(() => {})));
+  for (const hook of ctx.use.after) await hook.after({ before, news: hookNews, story: text }).catch(() => {});
   return null;
 }
 

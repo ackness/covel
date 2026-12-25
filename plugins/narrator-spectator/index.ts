@@ -19,8 +19,11 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 /** Advances the story autonomously between characters so the reader can watch or nudge it along. */
 export default definePlugin({ id: "official.narrator-spectator", uses, state, settings })
   .provide(main, {
-    respond: ({ text }, ctx) => tell(ctx, `[spectator] ${text}`),
-    takeOver: ({ data }, ctx) => tell(ctx, `[event] ${JSON.stringify(data)}`),
+    respond: ({ text }, ctx) => tell(ctx, `[spectator] ${text}`, `[player] ${text}`),
+    takeOver: ({ data }, ctx) => {
+      const news = `[event] ${JSON.stringify(data)}`;
+      return tell(ctx, news, news);
+    },
   })
   .provide(view, {
     async show(_, ctx) {
@@ -36,7 +39,7 @@ export default definePlugin({ id: "official.narrator-spectator", uses, state, se
     },
   });
 
-async function tell(ctx: C, news: string): Promise<null> {
+async function tell(ctx: C, promptNews: string, hookNews: string): Promise<null> {
   const talk = await ctx.state.get("talk");
   const add = async (message: Message) => {
     talk.push(message);
@@ -49,15 +52,15 @@ async function tell(ctx: C, news: string): Promise<null> {
     const rules = ctx.t("rules", { language });
     await add({ role: "system", text: world ? `${rules}\n\n${world}` : rules });
   }
-  const updates = await learn(ctx, news, before);
-  await add({ role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news });
+  const updates = await learn(ctx, hookNews, before);
+  await add({ role: "user", text: updates ? `${promptNews}\n\n[facts]\n${updates}` : promptNews });
 
   const { text } = await ctx.use.model.text({ purpose: "narrate", messages: talk, preview: true });
   if (!text.trim()) throw fail("unavailable", "The model answered nothing", { retryable: true });
   await add({ role: "assistant", text });
   await ctx.show({ type: "text", text });
-  await Promise.all(ctx.use.reviewers.map((reviewer) => reviewer.review({ before, news, story: text }).catch(() => {})));
-  for (const hook of ctx.use.after) await hook.after({ before, news, story: text }).catch(() => {});
+  await Promise.all(ctx.use.reviewers.map((reviewer) => reviewer.review({ before, news: hookNews, story: text }).catch(() => {})));
+  for (const hook of ctx.use.after) await hook.after({ before, news: hookNews, story: text }).catch(() => {});
   return null;
 }
 

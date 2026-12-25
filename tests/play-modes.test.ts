@@ -21,14 +21,21 @@ test("official.narrator-cast voices addressed and rotating characters with per-a
   const games = join(dir, "games.db");
   const actorCalls: { speaker: string; messages: Message[] }[] = [];
   let failSpeaker: string | undefined;
+  let abortOnSpeaker: (() => void) | undefined;
 
   const scripted = definePlugin({ id: "test.cast-model", scope: "host" }).provide(model, {
-    async text({ purpose, messages }) {
+    async text({ purpose, messages }, ctx) {
       if (purpose === "judge") return { model: "test", text: "none", toolCalls: [], usage };
       if (purpose === "actor") {
         const sys = messages[0]!.text;
         const speaker = /ONLY as (.+?) in/.exec(sys)?.[1] ?? "unknown";
         actorCalls.push({ speaker, messages: structuredClone(messages) });
+        if (abortOnSpeaker) {
+          const stop = abortOnSpeaker;
+          abortOnSpeaker = undefined;
+          stop();
+          if (ctx.signal.aborted) throw new Error("aborted");
+        }
         if (speaker === failSpeaker) throw new Error("actor down");
         return { model: "test", text: `"${speaker} responds (${messages.length})."`, toolCalls: [], usage };
       }
@@ -41,7 +48,7 @@ test("official.narrator-cast voices addressed and rotating characters with per-a
   const game = await kernel.create({
     id: "cast-game",
     main: "official.narrator-cast",
-    plugins: ["official.narrator-cast", "official.scene", "official.time"],
+    plugins: ["official.narrator-cast", "official.scene", "official.time", "official.sheet"],
     language: "en",
     origin: { world: "mist-harbour", extensions: [] },
     settings: {
@@ -64,11 +71,16 @@ test("official.narrator-cast voices addressed and rotating characters with per-a
         ],
         start: { place: "pier", present: ["su", "lin"] },
       },
+      "official.sheet": {
+        values: [{ id: "tide", name: "Tide", rule: "Harbor tide height", start: 3, min: 0, max: 10 }],
+      },
     },
   });
   await game.resume();
-  // Only present scene cast (su, lin) speak on opening (Old Ge is absent from scene).
+  // Only present scene cast (su, lin) speak on opening (Old Ge is absent from scene); both receive initial Tide fact.
   assert.deepEqual(actorCalls.map((c) => c.speaker), ["Su Yao", "Captain Lin"]);
+  assert.match(actorCalls[0]!.messages.at(-1)!.text, /Tide/);
+  assert.match(actorCalls[1]!.messages.at(-1)!.text, /Tide/);
   const suFirst = structuredClone(actorCalls[0]!.messages);
 
   // Addressing Captain Lin by alias ("Skipper") makes him speak first; Su Yao speaks second and preserves her append-only prefix.
@@ -78,12 +90,53 @@ test("official.narrator-cast voices addressed and rotating characters with per-a
   assert.deepEqual(actorCalls.map((c) => c.speaker), ["Captain Lin", "Su Yao"]);
   const suSecond = actorCalls[1]!.messages;
   assert.deepEqual(suSecond.slice(0, suFirst.length), suFirst, "Su Yao prompt prefix stays cache-stable");
+  assert.doesNotMatch(suSecond.at(-1)!.text, /Tide/, "unchanged facts are not repeated to speakers who already heard them");
   // Su Yao hears Captain Lin's response from earlier in the same turn.
   assert.match(suSecond.at(-1)!.text, /Captain Lin:/);
   // Output is formatted cleanly as Name: "..." lines for CLI, Read nameplates, and Stage view.
   const shown1 = game.steps().at(-1)!.shows.map((s) => game.render(s, "en"));
   assert.equal(shown1[0]!.type, "text");
   assert.match(shown1[0]!.text, /^Captain Lin: "Captain Lin responds[\s\S]*\n\nSu Yao: "Su Yao responds/);
+
+  // A 3rd actor (Old Ge) rotating in on Turn 2 receives existing world facts (Tide + current time) on his first spoken turn.
+  const rotGame = await makeKernel().create({
+    id: "cast-rotate",
+    main: "official.narrator-cast",
+    plugins: ["official.narrator-cast", "official.time", "official.sheet"],
+    language: "en",
+    settings: {
+      "official.narrator-cast": {
+        world: "Lantern pier.",
+        maxSpeakers: 2,
+        strategy: "round-robin",
+        cast: [
+          { id: "su", name: "Su Yao", voice: "Clerk." },
+          { id: "lin", name: "Captain Lin", voice: "Smuggler." },
+          { id: "ge", name: "Old Ge", voice: "Boatman." },
+        ],
+      },
+      "official.sheet": {
+        values: [{ id: "tide", name: "Tide", rule: "Harbor tide height", start: 4, min: 0, max: 10 }],
+      },
+    },
+  });
+  actorCalls.length = 0;
+  await rotGame.resume();
+  assert.deepEqual(actorCalls.map((c) => c.speaker), ["Su Yao", "Captain Lin"]);
+  actorCalls.length = 0;
+  assert.ok((await rotGame.call("main@1/respond", { text: "What is the tide?" })).ok);
+  assert.equal(actorCalls[0]!.speaker, "Old Ge");
+  assert.match(actorCalls[0]!.messages.at(-1)!.text, /Tide.*4/, "3rd actor entering on Turn 2 receives established sheet facts");
+  assert.match(actorCalls[0]!.messages.at(-1)!.text, /Morning/, "3rd actor receives current time fact");
+
+  // Stopping mid-turn aborts immediately without invoking subsequent speakers.
+  actorCalls.length = 0;
+  abortOnSpeaker = () => rotGame.stop();
+  const aborted = await rotGame.call("main@1/respond", { text: "Hold everything." });
+  assert.equal(aborted.ok, false);
+  assert.equal(aborted.error.code, "cancelled");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(actorCalls.length, 1, "Stop halts after aborted actor with zero follow-up model calls");
 
   // Player setting maxSpeakers=1 via kernel@1/change bounds calls to 1 per turn and rotates without repeating last speaker.
   assert.ok((await game.call("kernel@1/change", { set: { "official.narrator-cast": { maxSpeakers: 1, strategy: "round-robin" } } })).ok);
@@ -113,34 +166,55 @@ test("official.narrator-cast voices addressed and rotating characters with per-a
 
 test("official.narrator-gm and official.narrator-spectator run cleanly behind main@1 with append-only prefixes, time hooks, and undo", async () => {
   const seen: { mode: string; messages: Message[] }[] = [];
+  let attemptCheck = false;
   const makeModel = (mode: string) =>
     definePlugin({ id: `test.${mode}`, scope: "host" }).provide(model, {
-      async text({ purpose, messages }) {
-        if (purpose === "judge") return { model: "test", text: "none", toolCalls: [], usage };
+      async text({ purpose, messages, tools }) {
+        if (purpose === "judge") {
+          if (attemptCheck && tools.some((t) => t.name === "check@1/attempt")) {
+            attemptCheck = false;
+            return { model: "test", text: "", toolCalls: [{ name: "check@1/attempt", input: { what: "Pick the rusted lock", difficulty: "normal" } }], usage };
+          }
+          return { model: "test", text: "none", toolCalls: [], usage };
+        }
         seen.push({ mode, messages: structuredClone(messages) });
         return { model: "test", text: mode === "gm" ? "Mira checks the lock and raises her lantern." : 'Su Yao: "The tide turns soon."', toolCalls: [], usage };
       },
     });
 
-  // GM mode: human narrates as GM ([gm]), model plays the party; prompt prefix stays strictly append-only.
-  const gmKernel = createKernel({ plugins: [storageSqlite(":memory:"), makeModel("gm"), ...gamePlugins], texts: officialTexts });
+  const timePart = async (g: Awaited<ReturnType<ReturnType<typeof createKernel>["create"]>>) => {
+    const cards = (await g.views()).filter((v) => v.place === "panel").map((v) => g.render(v, "en"));
+    const card = cards.find((b) => b.type === "card" && b.title === "Time");
+    return card?.type === "card" ? card.rows.find((r) => r.name === "Time of day")?.value : undefined;
+  };
+
+  // GM mode: human narrates as GM ([gm]), model plays party, time advances via after@1, and check@1/attempt works.
+  const gmKernel = createKernel({ plugins: [storageSqlite(":memory:"), makeModel("gm"), ...gamePlugins], texts: officialTexts, random: () => 0.7 });
   const gmGame = await gmKernel.create({
     id: "gm1",
     main: "official.narrator-gm",
-    plugins: ["official.narrator-gm", "official.time"],
+    plugins: ["official.narrator-gm", "official.time", "official.checks", "official.bookkeeper"],
     language: "en",
     settings: { "official.narrator-gm": { world: "Salt crypts.", party: "Mira the scout." } },
   });
   await gmGame.resume();
+  assert.equal(await timePart(gmGame), "Morning");
   const gm0 = structuredClone(seen.at(-1)!.messages);
   assert.match(gm0[0]!.text, /Game Master/);
   assert.match(gm0[0]!.text, /Mira the scout/);
-  assert.ok((await gmGame.call("main@1/respond", { text: "A cold draft whistles from the iron grate." })).ok);
-  const gm1 = seen.at(-1)!.messages;
-  assert.deepEqual(gm1.slice(0, gm0.length), gm0);
-  assert.match(gm1.at(-1)!.text, /^\[gm\] A cold draft whistles/);
+  attemptCheck = true;
+  assert.ok((await gmGame.call("main@1/respond", { text: "A cold draft whistles from the locked iron grate." })).ok);
+  const gmTurn = seen.at(-2)!.messages;
+  const gmAfterCheck = seen.at(-1)!.messages;
+  assert.deepEqual(gmTurn.slice(0, gm0.length), gm0);
+  assert.match(gmTurn.at(-1)!.text, /^\[gm\] A cold draft whistles/);
+  assert.deepEqual(gmAfterCheck.slice(0, gmTurn.length), gmTurn);
+  assert.match(gmAfterCheck.at(-1)!.text, /^\[event\] .*"reason":"check".*"Pick the rusted lock"/);
+  assert.equal(await timePart(gmGame), "Afternoon", "official.time advances on GM turns");
+  const gmShows = gmGame.steps().flatMap((step) => step.shows.map((s) => gmGame.render(s, "en")));
+  assert.ok(gmShows.some((b) => b.type === "card" && b.title.includes("Pick the rusted lock")), "check@1/attempt succeeds in GM mode");
 
-  // Spectator mode: autonomous beats ([spectator]), Continue idea chip, time advances via after@1, undo works.
+  // Spectator mode: autonomous beats ([spectator]), Continue idea chip, time advances via after@1, undo reverts time.
   const spKernel = createKernel({ plugins: [storageSqlite(":memory:"), makeModel("spectator"), ...gamePlugins], texts: officialTexts });
   const spGame = await spKernel.create({
     id: "sp1",
@@ -150,6 +224,7 @@ test("official.narrator-gm and official.narrator-spectator run cleanly behind ma
     settings: { "official.narrator-spectator": { world: "Quiet harbor." } },
   });
   await spGame.resume();
+  assert.equal(await timePart(spGame), "Morning");
   const ideas = (await spGame.views()).filter((v) => v.place === "ideas").map((v) => spGame.render(v, "en"));
   assert.ok(ideas.some((b) => b.type === "choices" && b.options.some((o) => o.label === "Continue story")));
   const sp0 = structuredClone(seen.at(-1)!.messages);
@@ -158,7 +233,9 @@ test("official.narrator-gm and official.narrator-spectator run cleanly behind ma
   const sp1 = seen.at(-1)!.messages;
   assert.deepEqual(sp1.slice(0, sp0.length), sp0);
   assert.match(sp1.at(-1)!.text, /^\[spectator\] Continue the story\./);
+  assert.equal(await timePart(spGame), "Afternoon", "official.time advances on Spectator turns");
   assert.ok((await spGame.call("kernel@1/undo", null)).ok);
+  assert.equal(await timePart(spGame), "Morning", "undo reverts time cleanly in Spectator mode");
 });
 
 test("CLI /auto enforces 1..20 limit, stops on focus choices, and bilingual spectator/cast/gm packs pass checkPack", async (t) => {
