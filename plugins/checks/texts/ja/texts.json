@@ -11,5 +11,6 @@
   "rolled": "出目 {dice}",
   "success": "成功",
   "cost": "代償つきの成功",
-  "failure": "失敗"
+  "failure": "失敗",
+  "check@1/attempt.kind": "世界の一覧に合う判定種別の id。一覧がないか該当しなければ空にする"
 }
