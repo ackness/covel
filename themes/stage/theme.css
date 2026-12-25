@@ -43,91 +43,33 @@
   --display: "Fraunces", ui-serif, Georgia, serif;
 }
 
-.brand {
-  font-style: normal;
-  letter-spacing: 0.08em;
-}
+.brand { font-style: normal; letter-spacing: 0.08em; }
 
-.hero h1 {
-  letter-spacing: 0.03em;
-  text-shadow: 0 2px 28px rgb(0 0 0 / 0.8);
-}
-.hero p {
-  text-shadow: 0 1px 16px rgb(0 0 0 / 0.85);
-}
-.worlds [aria-current="true"] {
-  box-shadow: 0 0 0 1px var(--accent);
-}
+.hero h1 { letter-spacing: 0.03em; text-shadow: 0 2px 28px rgb(0 0 0 / 0.8); }
+.hero p { text-shadow: 0 1px 16px rgb(0 0 0 / 0.85); }
+.worlds [aria-current="true"] { box-shadow: 0 0 0 1px var(--accent); }
 
-.game {
-  background: linear-gradient(180deg, rgb(7 10 14 / 0.28), rgb(7 10 14 / 0.65));
-}
-.reading {
-  background: var(--surface);
-  backdrop-filter: var(--blur);
-  border-color: rgb(143 211 220 / 0.18);
-}
-.story {
-  padding: 1.5rem clamp(1rem, 3vw, 1.85rem);
-}
-.prose p {
-  font-size: 1.0313rem;
-  line-height: 1.88;
-}
-.said {
-  padding: 0.5rem 0.85rem;
-  border-radius: var(--radius-sm);
-  font-size: 0.92rem;
-}
-.reading form {
-  margin-bottom: 1rem;
-}
-.focus:not(:empty) {
-  padding-bottom: 1rem;
-}
-.choices button {
-  background: rgb(12 18 24 / 0.78);
-}
-.choices button:hover:enabled {
-  background: rgb(143 211 220 / 0.14);
-}
+.game { background: linear-gradient(180deg, rgb(7 10 14 / 0.28), rgb(7 10 14 / 0.65)); }
+.reading { background: var(--surface); backdrop-filter: var(--blur); border-color: rgb(143 211 220 / 0.18); }
+.story { padding: 1.5rem clamp(1rem, 3vw, 1.85rem); }
+.prose p { font-size: 1.0313rem; line-height: 1.88; }
+.said { padding: 0.5rem 0.85rem; border-radius: var(--radius-sm); font-size: 0.92rem; }
+.reading form { margin-bottom: 1rem; }
+.focus:not(:empty) { padding-bottom: 1rem; }
+.choices button { background: rgb(12 18 24 / 0.78); }
+.choices button:hover:enabled { background: rgb(143 211 220 / 0.14); }
 
-aside {
-  gap: 0.65rem;
-}
-aside .card,
-.group {
-  background: rgb(8 12 17 / 0.66);
-  border-color: rgb(255 255 255 / 0.11);
-}
-aside .card {
-  padding: 0.7rem 0.9rem;
-  font-size: 0.85rem;
-}
-aside .more {
-  border-inline-start: 2px solid var(--accent);
-}
-.card h2,
-.games h2 {
-  font-family: var(--display);
-  letter-spacing: 0.08em;
-}
-.card img {
-  width: 3rem;
-  height: 3rem;
-}
-.focus .card {
-  background: rgb(10 15 21 / 0.88);
-  border-color: var(--line-strong);
-}
+aside { gap: 0.65rem; }
+aside .card, .group { background: rgb(8 12 17 / 0.66); border-color: rgb(255 255 255 / 0.11); }
+aside .card { padding: 0.7rem 0.9rem; font-size: 0.85rem; }
+aside .more { border-inline-start: 2px solid var(--accent); }
+.card h2, .games h2 { font-family: var(--display); letter-spacing: 0.08em; }
+.card img { width: 3rem; height: 3rem; }
+.focus .card { background: rgb(10 15 21 / 0.88); border-color: var(--line-strong); }
 
 @media (min-width: 64rem) {
-  .game {
-    background: linear-gradient(90deg, rgb(7 10 14 / 0.35), transparent 36%, transparent 56%, rgb(7 10 14 / 0.65));
-  }
+  .game { background: linear-gradient(90deg, rgb(7 10 14 / 0.35), transparent 36%, transparent 56%, rgb(7 10 14 / 0.65)); }
 }
 @media (max-width: 64rem) {
-  .home {
-    background: linear-gradient(180deg, rgb(7 10 14 / 0.58), rgb(7 10 14 / 0.74) 55%, rgb(7 10 14 / 0.95));
-  }
+  .home { background: linear-gradient(180deg, rgb(7 10 14 / 0.58), rgb(7 10 14 / 0.74) 55%, rgb(7 10 14 / 0.95)); }
 }

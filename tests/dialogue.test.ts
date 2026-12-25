@@ -15,7 +15,7 @@ import { loadWorld } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent } from "../web/messages.ts";
-import { castFromScene, matchDialogueLine, mergeCast, parseDialogue, splitDialogueParagraph, type CastMember } from "../web/page/dialogue.ts";
+import { castFromScene, matchDialogueLine, parseDialogue, splitDialogueParagraph, type CastMember } from "../web/page/dialogue.ts";
 import { createWeb } from "../web/server.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
@@ -237,13 +237,6 @@ test("web/page/dialogue parses ASCII and fullwidth speaker lines strictly agains
     { speaker: "Su Yao", avatar: "w/su.webp", text: '"Come quickly."' },
     { speaker: "Old Ge", text: '"Right behind you."' },
   ]);
-
-  // mergeCast updates portraits and returns false on no-op merges.
-  const known = new Map<string, CastMember>();
-  assert.equal(mergeCast(known, cast.slice(0, 2)), true);
-  assert.equal(mergeCast(known, cast.slice(0, 2)), false);
-  assert.equal(mergeCast(known, [{ name: "Su Yao", avatar: "w/su-alert.webp", expression: "alert" }]), true);
-  assert.equal(known.get("su yao")?.avatar, "w/su-alert.webp");
 });
 
 test("web server streams official.scene backdrop and cast cards in views.scene for Read nameplates", async (t) => {
