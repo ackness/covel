@@ -158,5 +158,13 @@
   "perm_confirm_changed": "この変更後のバージョンを許可しますか？",
   "perm_grant": "許可する",
   "perm_revoke": "取り消す",
-  "perm_digest": "ダイジェスト"
+  "perm_digest": "ダイジェスト",
+  "view_read": "テキスト",
+  "view_stage": "ステージ",
+  "stage_auto": "オート",
+  "stage_history": "履歴",
+  "stage_prev": "前へ",
+  "stage_next": "次へ",
+  "stage_skip": "すべて表示",
+  "stage_empty": "物語の始まりを待っています……"
 }

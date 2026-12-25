@@ -28,11 +28,12 @@ after(async () => {
 test("desktop: start demo game, send answer, and undo reverts story", async (t) => {
   const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
 
+  await page.locator("nav.worlds button", { hasText: "A Letter for the Lighthouse" }).click();
   await page.getByRole("heading", { name: "A Letter for the Lighthouse" }).waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Begin" }).waitFor({ state: "visible" });
   await assertNoOverflow(page, "desktop home");
 
-  await startDemoGame(page);
+  await startDemoGame(page, { world: "A Letter for the Lighthouse" });
   await assertNoOverflow(page, "desktop game");
   assert.equal(await page.locator("main.game > aside").isVisible(), true);
 
