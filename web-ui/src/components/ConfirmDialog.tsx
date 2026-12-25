@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { cn } from "@/lib/utils";
-import { useTrackOverlay } from "@/state/overlays.tsx";
+import { FocusRestorer, OverlayTracker } from "@/state/overlays.tsx";
 
 export type ConfirmOptions = {
   title: string;
@@ -38,11 +38,12 @@ export function ConfirmDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  useTrackOverlay(open && options !== null);
   if (!options) return null;
   return (
     <AlertDialog.Root open={open} onOpenChange={(next) => { if (!next && !busy) onCancel(); }}>
       <AlertDialog.Portal>
+        <OverlayTracker />
+        <FocusRestorer />
         <AlertDialog.Overlay data-slot="confirm-overlay" className="covel-overlay fixed inset-0 z-[var(--z-confirm)] bg-[var(--scrim)] backdrop-blur-[2px]" />
         <AlertDialog.Content
           data-slot="confirm-dialog"

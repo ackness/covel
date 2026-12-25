@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 type OverlayContextValue = {
   openOverlays: number;
@@ -11,9 +11,9 @@ const OverlayContext = createContext<OverlayContextValue>({
 });
 
 /**
- * Tracks active modal overlays (Dialog, Sheet, ConfirmDialog) in React state.
+ * Tracks active modal overlays (Dialog, Sheet, ConfirmDialog, DropdownMenu) in React state.
  * Replaces legacy `document.querySelector("dialog[open]")` checks for deferring cross-tab
- * reloads and disabling global/game/stage hotkeys while any modal is open.
+ * reloads and disabling global/game/stage hotkeys while any overlay is open.
  */
 export function OverlayProvider({ children }: { children: ReactNode }) {
   const [openOverlays, setOpenOverlays] = useState(0);
@@ -48,5 +48,49 @@ export function useTrackOverlay(active = true): void {
 /** Mount inside a Radix Portal so controlled closed overlays (`open={false}`) never increment `openOverlays`. */
 export function OverlayTracker(): null {
   useTrackOverlay(true);
+  return null;
+}
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Captures active focus before Radix FocusScope runs and restores it on close if focus drops to BODY.
+ * Falls back to the nearest still-open Dialog/Sheet (or `#main-content`) when triggered from an unmounted menu item.
+ */
+export function FocusRestorer(): null {
+  const openerRef = useRef<HTMLElement | null | undefined>(undefined);
+  const mountedRef = useRef(false);
+  if (openerRef.current === undefined) {
+    const active = document.activeElement;
+    openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+  }
+  useEffect(() => {
+    mountedRef.current = true;
+    const opener = openerRef.current;
+    return () => {
+      mountedRef.current = false;
+      const restore = () => {
+        if (mountedRef.current) return;
+        const active = document.activeElement;
+        if (active && active !== document.body) return;
+        if (opener?.isConnected) {
+          opener.focus({ preventScroll: true });
+          return;
+        }
+        const parentModal = document.querySelector<HTMLElement>(
+          '[data-slot="dialog-content"], [data-slot="sheet-content"]',
+        );
+        if (parentModal) {
+          const target = parentModal.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ?? parentModal;
+          target.focus({ preventScroll: true });
+        } else {
+          document.getElementById("main-content")?.focus({ preventScroll: true });
+        }
+      };
+      queueMicrotask(restore);
+      requestAnimationFrame(restore);
+    };
+  }, []);
   return null;
 }

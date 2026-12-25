@@ -3,7 +3,7 @@ import {
   ArrowLeft, BookOpen, Download, MoreVertical, PanelRight, Play, RotateCcw,
   Send, SlidersHorizontal, Sparkles, Square, Trash2, X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { OpenHandoff } from "@/api/client.ts";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
 import { StatusBadge } from "@/components/patterns.tsx";
@@ -18,45 +18,11 @@ import { SidePanel } from "@/features/side/index.ts";
 import { StageView } from "@/features/stage/index.ts";
 import { BlockView, StoryView } from "@/features/story/index.ts";
 import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
-import { saveIssueKey, type BrowserSaveRecord } from "@/lib/headless.ts";
-import { cn } from "@/lib/utils";
+import { readBrowserSave, saveIssueKey } from "@/lib/headless.ts";
+import { cn, downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 import { useGameSession } from "./session.ts";
-
-/** Reads a non-deleted local IndexedDB browser save snapshot (including remapped aliases) without modifying storage. */
-async function readLocalBrowserSave(id: string): Promise<BrowserSaveRecord | null> {
-  try {
-    if (typeof indexedDB === "undefined") return null;
-    const db = await new Promise<IDBDatabase | null>((resolve) => {
-      const req = indexedDB.open("covel-browser-saves", 1);
-      req.onupgradeneeded = () => {
-        if (!req.result.objectStoreNames.contains("saves")) req.result.createObjectStore("saves", { keyPath: "id" });
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = req.onblocked = () => resolve(null);
-    });
-    if (!db) return null;
-    try {
-      const all = await new Promise<BrowserSaveRecord[]>((resolve, reject) => {
-        const req = db.transaction("saves", "readonly").objectStore("saves").getAll();
-        req.onsuccess = () => resolve(req.result as BrowserSaveRecord[]);
-        req.onerror = () => reject(req.error);
-      });
-      return all.find((rec) => !rec.deleted && (rec.id === id || Boolean(rec.aliases?.includes(id)))) ?? null;
-    } finally {
-      db.close();
-    }
-  } catch {
-    return null;
-  }
-}
-
-function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  Object.assign(document.createElement("a"), { href: url, download: filename }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 /**
  * Complete Covel V3 Game Workspace:
@@ -68,16 +34,14 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
  */
 export default function GameView({ encodedId }: { encodedId: string }) {
   const {
-    info, language, activeWorld, modelLost, openOverlays,
+    info, language, activeWorld, gameId: routeGameId, modelLost, openOverlays,
     navigateHome, navigateGame, consumeHandoff, clearModelLost,
     openSettings, setGameSettingsOpen, setActiveGame, refreshStart, t,
   } = useApp();
   const deleteGame = useDeleteGame();
   const { toast } = useToast();
 
-  const gameId = useMemo(() => {
-    try { return decodeURIComponent(encodedId); } catch { return encodedId; }
-  }, [encodedId]);
+  const gameId = routeGameId ?? encodedId;
 
   const gameMeta = useMemo(() => info?.games.find((g) => g.id === gameId), [info?.games, gameId]);
   const [draft, setDraft] = useState("");
@@ -180,15 +144,15 @@ export default function GameView({ encodedId }: { encodedId: string }) {
     try {
       const res = await fetch(`/games/${encodedId}/save`);
       if (res.ok) {
-        triggerBlobDownload(await res.blob(), `${gameId}.json`);
+        downloadBlob(await res.blob(), `${gameId}.json`);
         return;
       }
     } catch {
       // Offline or evicted on server: fall back to browser IndexedDB snapshot below.
     }
-    const local = await readLocalBrowserSave(gameId);
+    const local = await readBrowserSave(gameId);
     if (local) {
-      triggerBlobDownload(new Blob([JSON.stringify(local.save)], { type: "application/json" }), `${gameId}.json`);
+      downloadBlob(new Blob([JSON.stringify(local.save)], { type: "application/json" }), `${gameId}.json`);
       const stamp = local.time ? new Date(local.time).toLocaleString(language) : "";
       toast({
         title: t("data_backup_at"),
@@ -205,6 +169,23 @@ export default function GameView({ encodedId }: { encodedId: string }) {
       durationMs: 6500,
     });
   }, [encodedId, gameId, language, t, toast]);
+
+  /* Focus composer and place caret at end once synchronously on entering edit mode (never clobbering subsequent selection). */
+  const lastFocusedEditSeqRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const seq = snap.editing?.seq ?? null;
+    if (seq === null) {
+      lastFocusedEditSeqRef.current = null;
+      return;
+    }
+    if (lastFocusedEditSeqRef.current === seq) return;
+    lastFocusedEditSeqRef.current = seq;
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus();
+    const len = input.value.length;
+    input.setSelectionRange(len, len);
+  }, [snap.editing?.seq]);
 
   const busy = snap.sending || snap.working;
   const focusBlocks = useMemo(
@@ -484,14 +465,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                 busy={busy}
                 editingSeq={snap.editing?.seq}
                 cast={snap.cast}
-                onEdit={(step) => {
-                  session.setEditing(step);
-                  requestAnimationFrame(() => {
-                    inputRef.current?.focus();
-                    const len = draftRef.current.length;
-                    inputRef.current?.setSelectionRange(len, len);
-                  });
-                }}
+                onEdit={(step) => session.setEditing(step)}
                 onChoose={handleChoose}
                 onSwitchVersion={(target) => {
                   session.stopAuto(false);

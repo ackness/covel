@@ -3,7 +3,6 @@ import { ConfirmProvider } from "@/components/ConfirmDialog.tsx";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
 import { Shell } from "@/components/Shell.tsx";
 import { Button } from "@/components/ui/button.tsx";
-import { TooltipProvider } from "@/components/ui/tooltip.tsx";
 import bootstrapTexts from "@/lib/bootstrap-texts.json";
 import { AppProvider, useApp } from "@/state/app.tsx";
 import { OverlayProvider } from "@/state/overlays.tsx";
@@ -60,7 +59,10 @@ function PreloadErrorListener() {
 }
 
 function AppWorkspace() {
-  const { info, offline, language, encodedGameId, settingsOpen, settingsFocusModels, gameSettingsOpen, refreshStart, t } = useApp();
+  const {
+    info, offline, language, encodedGameId, settingsOpen, settingsFocusModels,
+    gameSettingsOpen, closeSettings, setGameSettingsOpen, refreshStart, t,
+  } = useApp();
   const [homeRetry, setHomeRetry] = useState(0);
   const [gameRetry, setGameRetry] = useState(0);
   const [settingsRetry, setSettingsRetry] = useState(0);
@@ -98,52 +100,65 @@ function AppWorkspace() {
     <ToastProvider closeLabel={t("close")}>
       <PreloadErrorListener />
       <ConfirmProvider>
-        <TooltipProvider delayDuration={300}>
-          <Shell>
-            <ErrorBoundary
-              resetKey={encodedGameId ?? "home"}
-              title={t("error_boundary_title")}
-              resetLabel={t("error_boundary_reset")}
-              refreshLabel={t("debug_refresh")}
-              onReset={() => (encodedGameId ? setGameRetry((n) => n + 1) : setHomeRetry((n) => n + 1))}
-              onRefresh={reloadPage}
-            >
-              <Suspense fallback={<ViewFallback label={t("loading")} />}>
-                {encodedGameId ? <GameView encodedId={encodedGameId} /> : <HomeView />}
-              </Suspense>
-            </ErrorBoundary>
-          </Shell>
+        <Shell>
+          <ErrorBoundary
+            resetKey={encodedGameId ?? "home"}
+            title={t("error_boundary_title")}
+            resetLabel={t("error_boundary_reset")}
+            refreshLabel={t("debug_refresh")}
+            onReset={() => (encodedGameId ? setGameRetry((n) => n + 1) : setHomeRetry((n) => n + 1))}
+            onAutoReset={(failedKey) => (failedKey === "home" ? setHomeRetry((n) => n + 1) : setGameRetry((n) => n + 1))}
+            onRefresh={reloadPage}
+          >
+            <Suspense fallback={<ViewFallback label={t("loading")} />}>
+              {encodedGameId ? <GameView encodedId={encodedGameId} /> : <HomeView />}
+            </Suspense>
+          </ErrorBoundary>
+        </Shell>
 
-          {settingsOpen ? (
-            <ErrorBoundary
-              resetKey="settings"
-              title={t("error_boundary_title")}
-              resetLabel={t("error_boundary_reset")}
-              refreshLabel={t("debug_refresh")}
-              onReset={() => setSettingsRetry((n) => n + 1)}
-              onRefresh={reloadPage}
-            >
-              <Suspense fallback={null}>
-                <SettingsDialog key={settingsFocusModels ? "models" : "general"} initialTab={settingsFocusModels ? "models" : "general"} />
-              </Suspense>
-            </ErrorBoundary>
-          ) : null}
+        {settingsOpen ? (
+          <ErrorBoundary
+            overlay
+            resetKey="settings"
+            title={t("error_boundary_title")}
+            resetLabel={t("error_boundary_reset")}
+            refreshLabel={t("debug_refresh")}
+            closeLabel={t("close")}
+            onReset={() => setSettingsRetry((n) => n + 1)}
+            onAutoReset={() => setSettingsRetry((n) => n + 1)}
+            onClose={() => {
+              setSettingsRetry((n) => n + 1);
+              closeSettings();
+            }}
+            onRefresh={reloadPage}
+          >
+            <Suspense fallback={null}>
+              <SettingsDialog key={settingsFocusModels ? "models" : "general"} initialTab={settingsFocusModels ? "models" : "general"} />
+            </Suspense>
+          </ErrorBoundary>
+        ) : null}
 
-          {gameSettingsOpen && encodedGameId ? (
-            <ErrorBoundary
-              resetKey={`game-settings:${encodedGameId}`}
-              title={t("error_boundary_title")}
-              resetLabel={t("error_boundary_reset")}
-              refreshLabel={t("debug_refresh")}
-              onReset={() => setGameSettingsRetry((n) => n + 1)}
-              onRefresh={reloadPage}
-            >
-              <Suspense fallback={null}>
-                <GameSettingsSheet />
-              </Suspense>
-            </ErrorBoundary>
-          ) : null}
-        </TooltipProvider>
+        {gameSettingsOpen && encodedGameId ? (
+          <ErrorBoundary
+            overlay
+            resetKey={`game-settings:${encodedGameId}`}
+            title={t("error_boundary_title")}
+            resetLabel={t("error_boundary_reset")}
+            refreshLabel={t("debug_refresh")}
+            closeLabel={t("close")}
+            onReset={() => setGameSettingsRetry((n) => n + 1)}
+            onAutoReset={() => setGameSettingsRetry((n) => n + 1)}
+            onClose={() => {
+              setGameSettingsRetry((n) => n + 1);
+              setGameSettingsOpen(false);
+            }}
+            onRefresh={reloadPage}
+          >
+            <Suspense fallback={null}>
+              <GameSettingsSheet />
+            </Suspense>
+          </ErrorBoundary>
+        ) : null}
       </ConfirmProvider>
     </ToastProvider>
   );

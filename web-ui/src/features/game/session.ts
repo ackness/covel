@@ -295,14 +295,26 @@ export class GameSession {
     return Boolean(info?.publicMode && (info.hasModel || hasPublicModelFlag() || this.snap.needsModelConfirm));
   }
 
+  private restoreErrorNotice(code: Failure["code"], retry: () => void): SessionNotice {
+    return {
+      kind: "error",
+      failure: {
+        code,
+        message: this.host.t(code),
+        retryable: code === "unavailable" || code === "rate_limited" || code === "conflict",
+      },
+      retry,
+    };
+  }
+
   /** After a public-mode save restore, checks whether an active visitor model was lost and refreshes AppProvider state. */
-  private async detectModelLoss(): Promise<{ lost: boolean; notify: boolean }> {
-    if (!this.hadPublicModel()) return { lost: false, notify: false };
+  private async detectModelLoss(assumeHadModel = false): Promise<{ lost: boolean; notify: boolean }> {
+    if (!assumeHadModel && !this.hadPublicModel()) return { lost: false, notify: false };
     const fresh = await this.fetchFreshStart();
     if (this.ac.signal.aborted || this.navigating) return { lost: false, notify: false };
     if (!fresh || !fresh.hasModel) {
       if (fresh) syncPublicModelFlag(false);
-      return { lost: true, notify: Boolean(fresh || this.snap.needsModelConfirm) };
+      return { lost: true, notify: Boolean(fresh || assumeHadModel || this.snap.needsModelConfirm) };
     }
     this.host.clearModelLost();
     return { lost: false, notify: false };
@@ -364,18 +376,7 @@ export class GameSession {
         return;
       }
       if (restored.code !== "not_found") {
-        this.emit({
-          working: false,
-          notice: {
-            kind: "error",
-            failure: {
-              code: restored.code,
-              message: this.host.t(restored.code),
-              retryable: restored.code === "unavailable" || restored.code === "rate_limited" || restored.code === "conflict",
-            },
-            retry: () => this.reconnect(),
-          },
-        });
+        this.emit({ working: false, notice: this.restoreErrorNotice(restored.code, () => this.reconnect()) });
         return;
       }
     }
@@ -419,18 +420,7 @@ export class GameSession {
                   return;
                 }
                 if (restored.code !== "not_found") {
-                  this.emit({
-                    working: false,
-                    notice: {
-                      kind: "error",
-                      failure: {
-                        code: restored.code,
-                        message: this.host.t(restored.code),
-                        retryable: restored.code === "unavailable" || restored.code === "rate_limited" || restored.code === "conflict",
-                      },
-                      retry: () => this.reconnect(),
-                    },
-                  });
+                  this.emit({ working: false, notice: this.restoreErrorNotice(restored.code, () => this.reconnect()) });
                   return;
                 }
                 this.receive({ type: "removed" });
@@ -498,18 +488,7 @@ export class GameSession {
       this.reconnect();
       return;
     }
-    this.emit({
-      working: false,
-      notice: {
-        kind: "error",
-        failure: {
-          code: restored.code,
-          message: this.host.t(restored.code),
-          retryable: restored.code === "unavailable" || restored.code === "rate_limited" || restored.code === "conflict",
-        },
-        retry: () => void this.resumeIdle(),
-      },
-    });
+    this.emit({ working: false, notice: this.restoreErrorNotice(restored.code, () => void this.resumeIdle()) });
   };
 
   /** Cancels the active SSE stream, refreshes IndexedDB save revs, and re-checks version compatibility without overwriting diverged saves. */
@@ -631,7 +610,7 @@ export class GameSession {
 
       if (restored.ok) {
         if (hadModel) {
-          const loss = await this.detectModelLoss();
+          const loss = await this.detectModelLoss(hadModel);
           if (this.ac.signal.aborted || this.navigating) return false;
           if (loss.lost) {
             const editHandoff = this.currentEdit(rewriteText);
@@ -675,15 +654,7 @@ export class GameSession {
         this.emit({
           sending: false,
           pendingSaid: null,
-          notice: {
-            kind: "error",
-            failure: {
-              code: restored.code,
-              message: this.host.t(restored.code),
-              retryable: restored.code === "unavailable" || restored.code === "rate_limited" || restored.code === "conflict",
-            },
-            retry: retry ?? (() => void this.call(name, value, undefined, at, rewriteText)),
-          },
+          notice: this.restoreErrorNotice(restored.code, retry ?? (() => void this.call(name, value, undefined, at, rewriteText))),
         });
         return false;
       }
@@ -698,8 +669,9 @@ export class GameSession {
 
     if (result.ok) {
       mine.arrived = true;
-      this.host.clearModelLost();
-      this.emit({ sending: false, needsModelConfirm: false });
+      const navOnly = name === "kernel@1/undo" || name === "kernel@1/goto";
+      if (!navOnly) this.host.clearModelLost();
+      this.emit({ sending: false, ...(navOnly ? {} : { needsModelConfirm: false }) });
       return true;
     }
 
@@ -729,6 +701,7 @@ export class GameSession {
     at = this.snap.seen,
   ): Promise<{ ok: true; value: Json } | { ok: false; code: string; message: string }> => {
     const info = this.host.getInfo();
+    const hadModel = this.hadPublicModel();
     const request = crypto.randomUUID();
     const send = (targetEncoded: string) =>
       postApi<Result>(withLanguage(`/games/${targetEncoded}/call`, this.host.language), {
@@ -745,7 +718,7 @@ export class GameSession {
       this.pendingRemap = undefined;
       if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
       if (!restored.ok) return { ok: false, code: restored.code, message: this.host.t(restored.code) };
-      const loss = await this.detectModelLoss();
+      const loss = await this.detectModelLoss(hadModel);
       if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
       const handoff = this.preserveHandoff(loss.lost && loss.notify ? { modelLost: true } : undefined);
       // Never silently run LLM-invoking contract calls (e.g. propose@1/propose) on the demo model after visitor model loss.
@@ -883,9 +856,7 @@ export class GameSession {
         this.stopAuto(false);
         this.clearPreviewNow();
         this.liveStepPending = false;
-        const info = this.host.getInfo();
-        const lostModel = Boolean(info?.publicMode && (info.hasModel || hasPublicModelFlag() || this.snap.needsModelConfirm));
-        if (lostModel) {
+        if (this.hadPublicModel()) {
           void this.host.refreshStart();
           this.emit({
             idlePaused: true,
