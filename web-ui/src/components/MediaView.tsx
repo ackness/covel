@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { AssetImage } from "@/components/AssetImage.tsx";
 import { openLightboxFromElement } from "@/components/MediaLightbox.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
-import { isAssetId } from "@/lib/assets.ts";
+import { isAssetId, isAssetReady, waitForAsset, type AssetMeta } from "@/lib/assets.ts";
 import { getSoundVolume, soundSrc } from "@/lib/sound.ts";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
@@ -24,6 +24,25 @@ export function safeHttpUrl(raw: string): URL | null {
   }
 }
 
+function useAssetMedia(ref: string, enabled: boolean): "ready" | "pending" | "failed" {
+  const isAsset = enabled && isAssetId(ref);
+  const readyNow = !isAsset || isAssetReady(ref);
+  const [resolved, setResolved] = useState<{ ref: string; meta: AssetMeta } | null>(null);
+
+  useEffect(() => {
+    if (readyNow) return;
+    const ac = new AbortController();
+    let mounted = true;
+    void waitForAsset(ref, ac.signal, () => mounted).then((meta) => {
+      if (mounted && meta) setResolved({ ref, meta });
+    });
+    return () => { mounted = false; ac.abort(); };
+  }, [ref, readyNow]);
+
+  if (readyNow) return "ready";
+  return resolved?.ref === ref ? resolved.meta.status : "pending";
+}
+
 /** Unified themeable renderer for plugin/world image, audio, video, and safe http(s) web link cards. */
 export function MediaView({
   media, fallbackAlt = "", loadingLabel, failedLabel, className,
@@ -34,6 +53,7 @@ export function MediaView({
   const duckId = `media-${useId()}`;
   const [playing, setPlaying] = useState(false);
   const duckedRef = useRef(false);
+  const assetStatus = useAssetMedia(media.src, media.kind === "audio" || media.kind === "video");
 
   const setDuck = (active: boolean) => {
     setPlaying(active);
@@ -53,27 +73,28 @@ export function MediaView({
       </div>
     );
   }
-  if (media.kind === "audio") {
-    const src = soundSrc(media.src);
+  if (media.kind === "audio" || media.kind === "video") {
+    const isAudio = media.kind === "audio";
+    const src = isAudio ? soundSrc(media.src) : videoSrc(media.src);
     if (!src) return null;
-    const label = media.title || media.alt || fallbackAlt || t("media_audio");
-    return (
+    const slot = isAudio ? "media-audio" : "media-video";
+    const label = media.title || media.alt || fallbackAlt || t(isAudio ? "media_audio" : "media_video");
+    const placeholder = assetStatus !== "ready" ? (
+      <div data-slot={slot} data-asset-id={media.src} data-state={assetStatus} aria-busy={assetStatus === "pending"} className={cn("flex items-center justify-center rounded-sm border border-dashed border-border px-3 text-xs text-muted-foreground", isAudio ? "h-8" : "aspect-video max-h-80", assetStatus === "failed" ? "bg-secondary" : "covel-shimmer")}>
+        <span>{assetStatus === "failed" ? failedLabel : loadingLabel}</span>
+      </div>
+    ) : null;
+    return isAudio ? (
       <div data-slot="media-view" data-kind="audio" className={cn("space-y-1.5 rounded-sm border border-border/60 bg-secondary/40 p-2.5", className)}>
         <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
           <Volume2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span className="truncate">{label}</span>
         </div>
-        <audio controls preload="metadata" src={src} data-slot="media-audio" data-playing={playing ? "true" : undefined} aria-label={label} onPlay={(e) => { e.currentTarget.volume = getSoundVolume(); setDuck(true); }} onPause={() => setDuck(false)} onEnded={() => setDuck(false)} className="h-8 w-full" />
+        {placeholder ?? <audio controls preload="metadata" src={src} data-slot="media-audio" data-state="ready" data-playing={playing ? "true" : undefined} aria-label={label} onPlay={(e) => { e.currentTarget.volume = getSoundVolume(); setDuck(true); }} onPause={() => setDuck(false)} onEnded={() => setDuck(false)} className="h-8 w-full" />}
       </div>
-    );
-  }
-  if (media.kind === "video") {
-    const src = videoSrc(media.src);
-    if (!src) return null;
-    const label = media.title || media.alt || fallbackAlt || t("media_video");
-    return (
+    ) : (
       <div data-slot="media-view" data-kind="video" className={cn("overflow-hidden rounded-sm border border-border/60 bg-secondary/40", className)}>
-        <video controls playsInline preload="metadata" src={src} data-slot="media-video" data-playing={playing ? "true" : undefined} aria-label={label} onPlay={(e) => { e.currentTarget.volume = getSoundVolume(); setDuck(true); }} onPause={() => setDuck(false)} onEnded={() => setDuck(false)} className="aspect-video max-h-80 w-full bg-background/80 object-contain" />
+        {placeholder ?? <video controls playsInline preload="metadata" src={src} data-slot="media-video" data-state="ready" data-playing={playing ? "true" : undefined} aria-label={label} onPlay={(e) => { e.currentTarget.volume = getSoundVolume(); setDuck(true); }} onPause={() => setDuck(false)} onEnded={() => setDuck(false)} className="aspect-video max-h-80 w-full bg-background/80 object-contain" />}
         {media.title ? <div className="flex items-center gap-1.5 border-t border-border/50 px-2.5 py-1.5 text-xs text-muted-foreground"><Film className="size-3.5 shrink-0" aria-hidden="true" /><span className="truncate">{media.title}</span></div> : null}
       </div>
     );

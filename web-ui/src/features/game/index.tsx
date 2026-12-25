@@ -162,11 +162,12 @@ export default function GameView({ encodedId }: { encodedId: string }) {
       steps: snap.steps,
       hasScene: snap.hasScene,
       undoable: snap.undoable,
+      muted: !sound.enabled,
       views: snap.views,
       error: sessionError,
       call: session.callDirect,
     });
-  }, [encodedId, snap.steps, snap.hasScene, snap.undoable, snap.views, sessionError, session, setActiveGame]);
+  }, [encodedId, snap.steps, snap.hasScene, snap.undoable, sound.enabled, snap.views, sessionError, session, setActiveGame]);
   useEffect(() => () => setActiveGame(null), [setActiveGame]);
 
   /* Always attempt live `/games/:id/save` first so quota/storage failures never lose the latest turn; fall back with timestamp or error toast. */
