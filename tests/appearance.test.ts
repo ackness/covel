@@ -122,6 +122,11 @@ test("exportCustomThemeJson round-trips cleanly, deduplicates IDs, computes cont
   assert.equal(brightVars["--story-gap"], "1.15");
   const darkVars = appearanceCssVars({ accent: "#223366" });
   assert.equal(darkVars["--on-accent"], "#ffffff");
+  assert.equal(appearanceCssVars({ accent: "rgb(13, 14, 18)" })["--on-accent"], "#ffffff");
+  assert.equal(appearanceCssVars({ accent: "rgb(95% 92% 70%)" })["--on-accent"], "#111318");
+  assert.equal(appearanceCssVars({ accent: "hsl(220, 25%, 12%)" })["--on-accent"], "#ffffff");
+  assert.equal(appearanceCssVars({ accent: "hsl(50 90% 75%)" })["--on-accent"], "#111318");
+  assert.equal(appearanceCssVars({ accent: "#808080" })["--on-accent"], "#111318");
 
   // applyAppearanceToElement sets active vars and removes cleared vars.
   const map = new Map<string, string>();
