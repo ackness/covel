@@ -27,15 +27,17 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | Plugin and fields | Player | Narrator | Bookkeeper |
 | --- | --- | --- | --- |
 | `official.narrator` · `world` | Story | Background, voice, rules and opening scene | Passage |
-| `official.character` · `questions[]` with `id`, `title`, `options[]` | Title and choices | Answered titles | Answered titles |
+| `official.character` · optional `questions[]`, `attributes[]`, `pointBuy` | Title, choices and point-buy allocation | Answered titles and attributes | Answered titles and attribute ids |
 | Each option has an `id` unique across questions, `name`, optional `about`, `tell`, `items[]` | Name and about, items once chosen | Chosen name, about, tell and free description | Chosen name and about |
 | `official.items` · `start[]` and character items with `name`, optional `about`, positive `count` (default 1) | All held items | Same | Same plus generated ids |
 | `official.lore` · `entries[]` with `id`, `name`, `text`, optional aliases `keys[]`, `always`, `person`, `about`, `image` | For a person once mentioned, name, about and image | Name and text on matching name or alias, or from the start with `always: true` | — |
-| `official.sheet` · `values[]` with `id`, `name`, `rule`, `start`, optional `hidden`, `forward` | Name, value and changes unless hidden | Name and current value, even hidden | Id, name, rule, hidden status and value |
-| Number fields `min`, `max`, optional `health`, or ordered `stages[]` | Range or current stage if visible | Range or current stage | Range or all stages and current one |
+| `official.sheet` · `values[]` with `id`, `name`, `rule`, `start`, optional `hidden`, `forward`, `world`, `person` | Name, value, level and changes unless hidden | Name, current value and level, even hidden | Id, name, rule, hidden status, levels and value |
+| Number fields `min`, `max`, optional `health`, `levels[]` (`min`, `name`), or ordered `stages[]` | Range, affinity level or current stage if visible | Range, level or current stage | Range, levels or all stages and current one |
 | `official.plot` · `points[]` with `id`, `when` and/or `if`, optional `after[]`, `cancels[]`, `tell` | — | Tell once reached | Eligible ids and when clauses |
 | Optional `quest` and `goal` together, optional `about` | All three and status once prerequisites hold | Outstanding quest names and goals | Quest names |
 | `official.time` · `clock` with optional `parts[]`, `start`, `day`, `year`, `month`, `weekday`, `era`, `months[]`, `weekdays[]`, `rule` | Date, weekday and part of day | Current time | Parts, rule, current time and skip tool |
+| `official.scene` · optional `places[]`, `cast[]`, `times[]`, `start` | Current place/backdrop and present cast portraits in stage clients | Current place, mood, present cast and expressions | Listed place/cast ids, aliases, expressions, current scene and `move`/`cast` tools |
+| `official.relations` · `entities[]` (`id`, `name`, `kind`, `aliases[]`, `about`, `hidden`) and `relations[]` (`from`, `to`, `label`, `attitude`, `mutual`, `note`, `hidden`) | Visible people, factions and relationships as graph and list | Visible relationships in latest message | Visible entities, relationships, `set` and `remove` tools |
 | `official.bookkeeper` · no settings | Results of tools | Updated facts next passage | Passage, facts and tools |
 | `official.journal` · no settings | Notes | — | Notes and ids |
 | `official.guide` · no settings | Suggestions from one extra request per passage | — | — |
@@ -322,3 +324,166 @@ Example hidden event with choice, rewards and planner:
 - **Visibility and secrets**: narrator notes (`text`) are never shown to the player in `view@1` or `lore@1/search`. Entries without `person: true` or `category` remain narrator-only unless later recorded with `lore@1/learn`. Entries marked `hidden: true` stay out of the almanac and are not auto-triggered by keyword mentions until unlocked via `lore@1/learn`.
 - **Bookkeeper discovery (`lore@1/learn`)**: when a named person, place, item, or legend is revealed in play, the bookkeeper (or another plugin) can unlock a hidden entry by `id` or record a newly discovered entry with a player-safe `about` summary. Repeated mentions of the same name or alias append new facts without creating duplicates.
 - **Categories and search (`lore@1/search`, `lore@1/filter`)**: discovered entries group under People, Places, Items, and Legends with filter choices whenever multiple categories are present (omitting empty categories). Worlds with only `person` portrait cards keep their plain card layout unchanged.
+
+## Affinity
+
+Track per-person affinity directly on `official.sheet` by setting `person: true` on a numeric or staged value (cannot be combined with `health: true` or `world: true`). All visible people appear together in a single **Affinity** panel card with their level and progress bar; worlds without `person: true` values show no Affinity card.
+
+- **Default levels**: a numeric `person: true` value without `levels` automatically maps to six localized tiers (on `-100..100`: Hostile `-100..-60`, Cold `-59..-20`, Neutral `-19..19`, Friendly `20..59`, Close `60..84`, Devoted `85..100`).
+- **Custom levels**: supply `levels: [{ "min": -100, "name": "..." }, ...]` in strictly ascending `min` order starting at or below `min`. Keep `min` thresholds identical across translations while translating `name`.
+- **Values and triggers**: numeric values with levels expose both `<id>` (integer score) and `<id>.level` (current level name) through `values@1` and `changes@1`, so `official.plot` `if` conditions and `official.checks` `harder` rules can react to either score or level (for example, `if: { "graham.level": ["Cold", "Hostile"] }`) without knowing `official.sheet`.
+- **Story notices & secrecy**: visible affinity changes post a story notice showing the delta, new value, and level transitions (`Neutral -> Friendly`). Mark a person `hidden: true` to keep them invisible until revealed, or add newly met people mid-game with `kernel@1/change`.
+
+Example `official.sheet` affinity entries:
+
+```json
+{
+  "official.sheet": {
+    "values": [
+      { "id": "haruka", "name": "Haruka", "person": true, "start": 0, "min": -100, "max": 100,
+        "rule": "Changes by 1 to 5 for routine interactions, up to 20 for major events." },
+      { "id": "mio", "name": "Mio Kamishiro", "person": true,
+        "stages": ["Stranger", "Acquaintance", "Friend", "Close"], "start": 1,
+        "rule": "Moves after a task finished together, a promise kept, or a clear breach of trust." }
+    ]
+  }
+}
+```
+
+## Attributes, point buy and check modifiers
+
+Worlds can declare starting character attributes and point-buy allocation in `official.character`, and any plugin can contribute check modifiers or difficulty shifts through `modifiers@1`.
+
+```json
+{
+  "official.character": {
+    "attributes": [
+      { "id": "might", "name": "Might", "about": "Lifting, forcing doors",
+        "base": 8, "min": 8, "max": 15, "formula": "score" },
+      { "id": "wits", "name": "Wits", "about": "Spotting clues, traps",
+        "base": 8, "min": 8, "max": 15, "formula": "score", "kinds": ["search"] }
+    ],
+    "pointBuy": { "budget": 10, "costs": [0, 1, 2, 3, 4, 5, 7, 9], "exact": true }
+  }
+}
+```
+
+- **Point buy (`character@1/adjust`, `character@1/allocate`)**: when `pointBuy.budget > 0`, character creation adds an interactive allocation step after questions (quiet when `attributes` is empty). Players can adjust attributes step by step or submit a complete allocation; invalid bounds or over/under-budget totals are rejected cleanly without committing state. `costs` gives cumulative point costs for `base + i` (for example D&D 5e `[0, 1, 2, 3, 4, 5, 7, 9]`); omit `costs` for linear 1-for-1 spending.
+- **Check integration (`modifiers@1`)**: `official.character` provides `values@1` (attribute scores by id), `character@1/attributes` (scores and modifiers for combat and clients), and `modifiers@1/forCheck`. Under `d20`, `formula` controls the check bonus (`"score"` = `floor((v - 10) / 2)`, `"value"` = `v`, `"range"` = `0..10`); under `percentile` and `pool`, the attribute score sets the base skill target or pool dice count.
+- **Affinity penalties**: `official.sheet` also provides `modifiers@1/forCheck`. When a check names a `person` (or mentions a visible `person: true` NPC in `what`) whose affinity is below neutral, checks become harder by 1 step for Cold and 2 steps for Hostile (up to `extreme`). Hidden affinity values never penalize or leak.
+
+## Importing from SillyTavern
+
+Convert SillyTavern character cards (v1/v2/v3 JSON or PNG with `ccv3`/`chara` `tEXt` chunks) and lorebooks (embedded `character_book` or standalone World Info JSON) into a pure-data V3 world pack (never generating code):
+
+```sh
+node cli/pack.ts import-sillytavern card.png --out ~/.covel-v3/packs --id my-world --lorebook world-info.json
+node cli/pack.ts check ~/.covel-v3/packs/my-world
+```
+
+- **Pure data only**: outputs `world.json`, `world.md`, `lore.json` (for `official.lore`), and a metadata-stripped `cover.png` when imported from a PNG card. `creator_notes` are omitted so hidden author remarks do not enter model prompts.
+- **Explicit unsupported report**: lists every SillyTavern feature that cannot be carried over (such as `extensions`, regex keys, secondary keyword matching, prompt depth/position, probabilities, sticky/cooldown/recursion flags, `alternate_greetings`, `group_only_greetings`, and executable `{{...}}` macros).
+
+## Scene and cast
+
+Include `official.scene` when a world tracks the current place, time-of-day backdrops, mood, and which characters are present on stage. Worlds without `official.scene` (or with empty settings) stay quiet, and clients without a stage (such as the command line) ignore `scene` views cleanly.
+
+```json
+{
+  "official.scene": {
+    "places": [
+      {
+        "id": "classroom",
+        "name": "Class 2-B",
+        "aliases": ["Homeroom"],
+        "image": { "image": "class-day.webp" },
+        "images": [
+          { "id": "day", "image": { "image": "class-day.webp" } },
+          { "id": "night", "image": { "image": "class-night.webp" } }
+        ],
+        "mood": "calm"
+      }
+    ],
+    "cast": [
+      {
+        "id": "mio",
+        "name": "Kamishiro Mio",
+        "aliases": ["Mio"],
+        "image": { "image": "mio.webp" },
+        "expressions": [
+          { "id": "thoughtful", "name": "Thoughtful", "image": { "image": "mio-thoughtful.webp" } }
+        ]
+      }
+    ],
+    "start": { "place": "classroom", "present": ["mio"] }
+  }
+}
+```
+
+- **Time-of-day backdrops:** when `official.time` is active, `official.scene` reads its `part` value through `values@1` and picks a matching backdrop from `places[].images[]` (exact match, custom `times[]` rule `{ "id": "night", "match": ["After closing"] }`, built-in `morning`/`afternoon`/`evening`/`night` match in the game's language, `day`/`night` fallback, then default `place.image`). When `official.time` is off, `start.timeOfDay` and `scene@1/move.timeOfDay` supply the fallback time of day.
+- **Stage views and contracts:** `view@1` emits `place: "scene"` cards with the current place and backdrop first, followed by one card per present character with their active portrait and expression. The bookkeeper updates the stage through `scene@1/move` and `scene@1/cast`, and other plugins can read `scene@1/current` or react to `place` and `mood` via `values@1` and `changes@1` (including `official.plot` `if` conditions). Both `places` and `cast` grow in extensions and running games.
+- **Translations and image checks:** wrap every image filename in `{"image":"file.webp"}` so `node cli/pack.ts check` verifies every backdrop and expression portrait exists on disk and stays identical across translations. Keep `id`s and `image` filenames identical across languages while translating `name`, `aliases`, `about`, `expressions[].name`, and `times[].match`.
+
+## Quests: giver, reward, deadlines, search and filtering
+
+Quest points on `official.plot` can carry optional metadata and value-driven deadlines without changing plain worlds:
+
+- **Giver and reward (`giver`, `reward`)**: optional strings shown on the quest card in `view@1` and accepted on dynamic quests created by `plot@1/begin`. Pair `reward` with structured `rewards[]` when reaching a goal should automatically grant items or sheet changes.
+- **Value-driven deadlines (`deadline`)**: `{ if, label?, missed? }` where `if` checks live `values@1` (for example `day`, `days`, or `elapsed` from `official.time`, or a world tide stage from `official.sheet`). Open goals show `open (label)` in the panel and narrator facts; as soon as `deadline.if` holds while the goal is still open, `official.plot` automatically marks it `missed`, emits a deadline-passed notice, and sends `deadline.missed` to the narrator on the next passage. If `official.time` is absent or switched off, deadlines simply remain open without failing.
+- **Search and panel filtering (`plot@1/search`, `plot@1/filter`)**: `plot@1/search` is a read-only player/plugin method filtering visible quests by `status` (`all` / `open` / `done` / `missed`), `giver`, and keyword `query` (never exposing hidden or locked points). `plot@1/filter` sets the active panel filter as an undoable step (skipping no-ops), and `official.plot` renders compact status and giver filter buttons in the panel whenever a world has multiple quests or quest metadata while leaving simple worlds untouched.
+
+Example timed quest with giver, reward and structured payout:
+
+```json
+{
+  "official.time": {
+    "clock": { "parts": ["Morning", "Evening"], "start": 0, "day": 1 }
+  },
+  "official.plot": {
+    "points": [
+      {
+        "id": "deliver-lamp",
+        "quest": "Lantern Run",
+        "about": "Carry a cold-light lamp to the tower.",
+        "giver": "Su Yao",
+        "reward": "Signal Whistle",
+        "goal": "Deliver the lamp before Day 2",
+        "when": "The player hands the lamp to the keeper.",
+        "deadline": {
+          "if": { "day": { "min": 2 } },
+          "label": "Before Day 2",
+          "missed": "The fog closed in and the tower went dark."
+        },
+        "rewards": [{ "item": "Signal Whistle", "about": "Calls the ferry." }]
+      }
+    ]
+  }
+}
+```
+
+## People and faction relations
+
+Enable `official.relations` when a world tracks alliances, rivalries, debts, or shifting faction ties. Worlds without `official.relations` (or with no visible entries) show no Relations tab.
+
+- **Entities (`entities[]`)**: declare starting people (`kind: "person"`, default) and factions (`kind: "faction"`) with distinct `id`s, `name`, optional `aliases[]`, optional `about`, and optional `hidden: true`. Both `entities[]` and `relations[]` support mid-game growth via `kernel@1/change`.
+- **Relationships (`relations[]`)**: connect two sides (`from`, `to` by id, name, or alias) with a short `label`, `attitude` (`"ally"`, `"friendly"`, `"neutral"`, `"tense"`, or `"hostile"`), `mutual` (`true` for two-way ties, `false` for one-way ties), optional `note`, and optional `hidden: true`. Opposite one-way relations between the same pair can coexist cleanly.
+- **Bookkeeper updates (`relations@1/set`, `relations@1/remove`)**: when a passage clearly establishes, changes, or ends a tie, the bookkeeper updates the graph (introducing new people or factions as needed or revealing a hidden configured entity) and posts a short story notice.
+- **Secrecy & display**: entities or relations marked `hidden: true` never appear in the panel, graph, `relations@1/list`, or `facts@1` until revealed. Visible ties appear as a localized list in both CLI and web, and the web Relations tab renders an interactive SVG network (circles for people, rounded rectangles for factions, attitude-colored edges, and click-to-focus).
+
+Example `official.relations` settings:
+
+```json
+{
+  "official.relations": {
+    "entities": [
+      { "id": "su-yao", "name": "Su Yao", "kind": "person", "about": "Harbor clerk" },
+      { "id": "guild", "name": "Tide Guild", "kind": "faction", "about": "Dockside merchants" },
+      { "id": "fangs", "name": "Salt Fangs", "kind": "faction", "about": "Rival smugglers" }
+    ],
+    "relations": [
+      { "from": "su-yao", "to": "guild", "label": "Clerk", "attitude": "ally", "mutual": true },
+      { "from": "guild", "to": "fangs", "label": "Blood feud", "attitude": "hostile", "mutual": true, "note": "Pier arson" }
+    ]
+  }
+}
+```

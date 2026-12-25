@@ -1,4 +1,27 @@
-import type { Failure, ReadableBlock } from "#kernel";
+import type { Failure, Json, ReadableBlock } from "#kernel";
+
+export type SchemaNode = {
+  type?: string | string[];
+  title?: string;
+  description?: string;
+  default?: Json;
+  enum?: Json[];
+  const?: Json;
+  minimum?: number;
+  maximum?: number;
+  exclusiveMinimum?: number;
+  exclusiveMaximum?: number;
+  multipleOf?: number;
+  minLength?: number;
+  maxLength?: number;
+  items?: SchemaNode;
+  properties?: Record<string, SchemaNode>;
+  required?: string[];
+  anyOf?: SchemaNode[];
+  additionalProperties?: boolean | SchemaNode;
+  player?: boolean;
+  grows?: boolean;
+};
 
 /** What the server and the page say to each other. Everything is already in the reader's language. */
 
@@ -54,7 +77,7 @@ export type Start = {
   modelConfig: ModelsView;
   canEditModels: boolean;
   sharedModels: boolean;
-  plugins: (Choice & { labels: Record<string, string> })[];
+  plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode })[];
 };
 
 export type Branch = { seq: number; turn: number; time: string; preview: string; active: boolean };
@@ -93,6 +116,8 @@ export type ScreenEvent =
       canPropose: boolean;
       on: string[];
       extensions: string[];
+      /** Current values of player-editable settings for active plugins. */
+      settings?: Record<string, Record<string, Json>>;
       /** The newest step; a call names it, so a click on an old screen does nothing. */
       seen: number;
     };

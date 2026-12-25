@@ -1,0 +1,184 @@
+import type { Json } from "#kernel";
+import type { SchemaNode } from "../../messages.ts";
+import { el } from "../dom.ts";
+import { t } from "../start.ts";
+
+export type SchemaFormResult = { ok: true; value: Record<string, Json> } | { ok: false; message: string };
+export type SchemaFormHandle = { element: HTMLElement; read: () => SchemaFormResult; reset: (values?: Record<string, Json>) => void };
+type FieldResult = { ok: true; value: Json | undefined } | { ok: false; message: string };
+
+function unwrap(raw: SchemaNode): { node: SchemaNode; type?: string; nullable: boolean } {
+  if (Array.isArray(raw.type)) return { node: raw, type: raw.type.find((item) => item !== "null"), nullable: raw.type.includes("null") };
+  if (raw.anyOf?.length) {
+    const nullable = raw.anyOf.some((branch) => branch.type === "null");
+    const first = raw.anyOf.find((branch) => branch.type !== "null");
+    if (first) {
+      const inner = unwrap({ ...raw, ...first, anyOf: undefined });
+      return { ...inner, nullable: nullable || inner.nullable };
+    }
+  }
+  return { node: raw, type: typeof raw.type === "string" ? raw.type : undefined, nullable: false };
+}
+
+function defaultFor(raw: SchemaNode): Json {
+  if (raw.default !== undefined) return structuredClone(raw.default);
+  const { node, type } = unwrap(raw);
+  if (node.const !== undefined) return structuredClone(node.const);
+  if (node.enum?.length) return structuredClone(node.enum[0]!);
+  if (type === "boolean") return false;
+  if (type === "number" || type === "integer") return node.minimum ?? 0;
+  if (type === "string") return "";
+  if (type === "array") return [];
+  if (type === "object" && node.properties) return Object.fromEntries(Object.entries(node.properties).map(([k, p]) => [k, defaultFor(p)]));
+  return null;
+}
+
+/** Builds an accessible, reusable form from a JSON Schema object (shared by A1 plugin settings and G3 world editor). */
+export function createSchemaForm(options: {
+  schema: SchemaNode;
+  values?: Record<string, Json>;
+  labels?: Record<string, string>;
+  labelPrefix?: string;
+  onChange?: (values: Record<string, Json>) => void;
+}): SchemaFormHandle {
+  const labels = options.labels ?? {};
+  const prefix = options.labelPrefix ?? "settings";
+  const element = el("div", { className: "schema-fields" });
+  let readRoot: () => SchemaFormResult = () => ({ ok: true, value: {} });
+  const emitChange = () => {
+    if (!options.onChange) return;
+    const res = readRoot();
+    if (res.ok) options.onChange(res.value);
+  };
+
+  function buildControl(raw: SchemaNode, path: string, key: string, initial: Json | undefined, required: boolean): { node: HTMLElement; read: () => FieldResult } {
+    const { node: spec, type, nullable } = unwrap(raw);
+    const label = labels[`${prefix}.${path}`] ?? spec.title ?? key;
+    const desc = labels[`${prefix}.${path}.description`] ?? spec.description;
+    const current = initial !== undefined ? initial : spec.default;
+    const row = (control: HTMLElement) =>
+      el("div", { className: "settings-row schema-row" }, el("span", { className: "schema-label" }, label, desc && el("small", { textContent: desc })), control);
+    const bad = (): FieldResult => ({ ok: false, message: `${label}: ${t("invalid_input")}` });
+
+    if (spec.const !== undefined) return { node: row(el("small", { textContent: String(spec.const) })), read: () => ({ ok: true, value: spec.const! }) };
+
+    if (spec.enum?.length) {
+      const allowEmpty = !required && spec.default === undefined;
+      const idx = spec.enum.findIndex((item) => JSON.stringify(item) === JSON.stringify(current));
+      const picked = idx >= 0 ? idx : allowEmpty ? -1 : 0;
+      const select = el(
+        "select", { ariaLabel: label, onchange: emitChange },
+        ...(allowEmpty ? [el("option", { value: "", selected: picked < 0 }, "-")] : []),
+        ...spec.enum.map((item, i) => el("option", { value: String(i), selected: i === picked }, labels[`${prefix}.${path}.${String(item)}`] ?? String(item))),
+      );
+      return { node: row(select), read: () => ({ ok: true, value: select.value === "" ? (nullable ? null : undefined) : spec.enum![Number(select.value)]! }) };
+    }
+
+    if (type === "boolean") {
+      const input = el("input", { type: "checkbox", role: "switch", checked: Boolean(current), ariaLabel: label, onchange: emitChange });
+      return { node: el("label", { className: "option" }, el("span", {}, label, desc && el("small", { textContent: desc })), input), read: () => ({ ok: true, value: input.checked }) };
+    }
+
+    if (type === "number" || type === "integer") {
+      const isInt = type === "integer";
+      const input = el("input", {
+        type: "number", value: typeof current === "number" ? String(current) : "",
+        step: spec.multipleOf !== undefined ? String(spec.multipleOf) : isInt ? "1" : "any", ariaLabel: label, oninput: emitChange,
+      });
+      if (spec.minimum !== undefined) input.min = String(spec.minimum);
+      if (spec.maximum !== undefined) input.max = String(spec.maximum);
+      return {
+        node: row(input),
+        read: () => {
+          const text = input.value.trim();
+          if (!text) return nullable ? { ok: true, value: null } : !required && spec.default === undefined ? { ok: true, value: undefined } : bad();
+          const v = Number(text);
+          if (
+            !Number.isFinite(v) || (isInt && !Number.isInteger(v)) ||
+            (spec.minimum !== undefined && v < spec.minimum) || (spec.maximum !== undefined && v > spec.maximum) ||
+            (spec.exclusiveMinimum !== undefined && v <= spec.exclusiveMinimum) || (spec.exclusiveMaximum !== undefined && v >= spec.exclusiveMaximum)
+          ) return bad();
+          return { ok: true, value: v };
+        },
+      };
+    }
+
+    if (type === "string") {
+      const input = el("input", { type: "text", value: typeof current === "string" ? current : "", ariaLabel: label, oninput: emitChange });
+      if (spec.maxLength !== undefined) input.maxLength = spec.maxLength;
+      return {
+        node: row(input),
+        read: () => {
+          const text = input.value;
+          if (!text) return nullable ? { ok: true, value: null } : !required && spec.default === undefined ? { ok: true, value: undefined } : spec.minLength ? bad() : { ok: true, value: "" };
+          if ((spec.minLength !== undefined && text.length < spec.minLength) || (spec.maxLength !== undefined && text.length > spec.maxLength)) return bad();
+          return { ok: true, value: text };
+        },
+      };
+    }
+
+    if (type === "object" && spec.properties) {
+      const obj = buildObject(spec, path, current && typeof current === "object" && !Array.isArray(current) ? (current as Record<string, Json>) : {});
+      return { node: el("fieldset", { className: "schema-group" }, el("legend", { textContent: label }), desc && el("small", { textContent: desc }), obj.node), read: obj.read };
+    }
+
+    if (type === "array" && spec.items) {
+      const itemSpec = spec.items;
+      const items: Json[] = Array.isArray(current) ? structuredClone(current) : [];
+      const list = el("div", { className: "schema-fields" });
+      let readers: (() => FieldResult)[] = [];
+      const sync = () => readers.forEach((r, i) => { const res = r(); if (res.ok && res.value !== undefined) items[i] = res.value; });
+      const renderList = () => {
+        readers = [];
+        list.replaceChildren(...items.map((item, i) => {
+          const built = buildControl(itemSpec, path, `#${i + 1}`, item, true);
+          readers.push(built.read);
+          return el("div", { className: "provider-row" }, built.node, el("button", { type: "button", className: "problem", textContent: t("delete"), onclick: () => { sync(); items.splice(i, 1); renderList(); emitChange(); } }));
+        }));
+      };
+      renderList();
+      const add = el("button", { type: "button", textContent: t("add"), onclick: () => { sync(); items.push(defaultFor(itemSpec)); renderList(); emitChange(); } });
+      return {
+        node: el("fieldset", { className: "schema-group" }, el("legend", { textContent: label }), desc && el("small", { textContent: desc }), list, add),
+        read: () => {
+          const out: Json[] = [];
+          for (const readItem of readers) { const res = readItem(); if (!res.ok) return res; if (res.value !== undefined) out.push(res.value); }
+          return { ok: true, value: out };
+        },
+      };
+    }
+
+    const input = el("input", { type: "text", value: current !== undefined ? JSON.stringify(current) : "", ariaLabel: label, oninput: emitChange });
+    return {
+      node: row(input),
+      read: () => {
+        const text = input.value.trim();
+        if (!text) return { ok: true, value: nullable ? null : undefined };
+        try { return { ok: true, value: JSON.parse(text) as Json }; } catch { return bad(); }
+      },
+    };
+  }
+
+  function buildObject(spec: SchemaNode, basePath: string, values: Record<string, Json>): { node: HTMLElement; read: () => SchemaFormResult } {
+    const req = new Set(spec.required ?? []);
+    const entries = Object.entries(spec.properties ?? {}).map(([key, prop]) =>
+      [key, buildControl(prop, basePath ? `${basePath}.${key}` : key, key, Object.hasOwn(values, key) ? values[key] : undefined, req.has(key))] as const,
+    );
+    return {
+      node: el("div", { className: "schema-fields" }, ...entries.map(([, built]) => built.node)),
+      read: () => {
+        const out: Record<string, Json> = {};
+        for (const [key, built] of entries) { const res = built.read(); if (!res.ok) return res; if (res.value !== undefined) out[key] = res.value; }
+        return { ok: true, value: out };
+      },
+    };
+  }
+
+  function render(values: Record<string, Json>) {
+    const built = buildObject(options.schema, "", values);
+    readRoot = built.read;
+    element.replaceChildren(built.node);
+  }
+  render(options.values ?? {});
+  return { element, read: () => readRoot(), reset: (values = {}) => render(values) };
+}
