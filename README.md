@@ -60,7 +60,7 @@ Adding a language to a plugin needs no code. Next to `en/` in its `texts/` folde
 The web page supports interchangeable theme packages in `themes/<id>/`. Each theme is data only — no scripts:
 
 - `theme.json`: `{ "title": { "en": "...", "zh": "...", "ja": "..." } }`
-- `theme.css`: loaded after `web/page/style.css` (the default Nocturne look), so it only overrides what differs. Optional pictures and fonts placed beside it are served at `/themes/<id>/<file>`.
+- `theme.css`: loaded after `web/page/style.css` (the default Panel look), so it only overrides what differs. Optional pictures and fonts placed beside it are served at `/themes/<id>/<file>`.
 
 A world can bind a theme and adapt it by adding `"theme": "stage"` and `"style": "style.css"` (file name only) to `world.json`. The world stylesheet loads after that theme and is skipped whenever the player picks a different theme from the header menu.
 

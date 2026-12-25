@@ -5,6 +5,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
+import { describeModels, saveModels, saveModelsSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
 import { describe, describePlugins, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
@@ -89,8 +90,8 @@ export function branchesOf(steps: readonly Step[]): Branch[] {
  * A client like the command line: it only calls contracts and passes on what the game reports.
  * Everybody plays the same games: one password for all, or none and then only under this computer's own names.
  */
-export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?: Record<string, string>; packs: Packs; password?: string }) {
-  const { kernel, password, packs } = options;
+export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?: Record<string, string>; modelsPath?: string; packs: Packs; password?: string; testFetch?: typeof fetch }) {
+  const { kernel, password, packs, modelsPath } = options;
   const readers = new Map<ServerResponse, string>();
 
   function admit({ headers }: IncomingMessage): boolean {
@@ -110,6 +111,8 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
       extensions: all.filter((extension) => extension.extends === w.id).map(choice),
     }));
     const themes = [...packs.themes.values()].map(({ id, title, modes }) => ({ id, title: pick(title, language) ?? id, modes }));
+    const modelConfig = modelsPath ? describeModels(modelsPath) : { providers: [], text: options.models ?? {} };
+    const hasModel = modelsPath ? Boolean(modelConfig.text.default) : options.hasModel;
     return {
       texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key, { names: "{names}", count: "{count}" })!])),
       languages: Object.keys(texts),
@@ -119,8 +122,11 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
       games: (await kernel.list()).map(({ game, time, origin, title }) => ({
         id: game, time, world: originSchema.safeParse(origin).data?.world ?? null, ...(title ? { title } : {}),
       })),
-      hasModel: options.hasModel,
-      models: options.models ?? {},
+      hasModel,
+      models: modelConfig.text,
+      modelConfig,
+      canEditModels: Boolean(modelsPath),
+      sharedModels: Boolean(password),
     };
   }
 
@@ -157,6 +163,17 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
           throw fail("not_found", "No such file");
         }
       }
+    }
+    if (request.method === "POST" && url.pathname === "/models") {
+      if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
+      const input = await body(request, saveModelsSchema);
+      const modelConfig = saveModels(modelsPath, input);
+      return sendJson(response, { ok: true, modelConfig });
+    }
+    if (request.method === "POST" && url.pathname === "/models/test") {
+      const input = await body(request, testModelSchema);
+      const result = await testModelConnection(modelsPath, input, { fetch: options.testFetch });
+      return sendJson(response, result);
     }
     if (request.method === "POST" && url.pathname === "/restore") {
       // Leave room for several MB of history while bounding the JSON we hold in memory.

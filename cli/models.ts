@@ -1,0 +1,150 @@
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { generateText } from "ai";
+import { z } from "zod";
+import { fail } from "#kernel";
+import { modelsSchema, type ModelsConfig, type SavedKey } from "../plugins/models/index.ts";
+
+const savedKeysSchema = z.record(z.string(), z.strictObject({ url: z.url(), key: z.string().min(1) }));
+
+export type ModelProviderView = {
+  name: string;
+  url: string;
+  envKey?: string;
+  hasKey: boolean;
+  keySource: "env" | "file" | "none";
+};
+
+export type ModelsView = {
+  providers: ModelProviderView[];
+  text: Record<string, string>;
+};
+
+export const saveModelsSchema = z.strictObject({
+  providers: z.array(
+    z.strictObject({
+      name: z.string().trim().min(1).max(64).regex(/^[\w.-]+$/),
+      url: z.url(),
+      envKey: z.string().trim().max(128).optional(),
+      apiKey: z.string().max(512).optional(),
+    }),
+  ),
+  text: z.record(z.string().trim().min(1), z.string().trim()),
+});
+
+export const testModelSchema = z.strictObject({
+  provider: z.string().trim().min(1).max(64),
+  model: z.string().trim().min(1).max(200),
+  url: z.url().optional(),
+  apiKey: z.string().max(512).optional(),
+});
+
+export const keysPathOf = (modelsPath: string) => join(dirname(modelsPath), "keys.json");
+
+export function readSavedKeys(modelsPath: string): Record<string, SavedKey> {
+  const path = keysPathOf(modelsPath);
+  if (!existsSync(path)) return {};
+  return savedKeysSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+}
+
+export function readModelsConfig(modelsPath?: string): ModelsConfig | undefined {
+  if (!modelsPath || !existsSync(modelsPath)) return undefined;
+  return modelsSchema.parse(JSON.parse(readFileSync(modelsPath, "utf8")));
+}
+
+export function resolveProviderKey(
+  name: string,
+  provider: { url: string; key?: string },
+  saved: Record<string, SavedKey>,
+): { apiKey?: string; source: "env" | "file" | "none" } {
+  const fromEnv = provider.key ? process.env[provider.key] : undefined;
+  if (fromEnv) return { apiKey: fromEnv, source: "env" };
+  const fromFile = saved[name];
+  if (fromFile && fromFile.url === provider.url) return { apiKey: fromFile.key, source: "file" };
+  return { apiKey: undefined, source: "none" };
+}
+
+export function describeModels(modelsPath?: string): ModelsView {
+  const config = readModelsConfig(modelsPath);
+  if (!config) return { providers: [], text: {} };
+  const saved = modelsPath ? readSavedKeys(modelsPath) : {};
+  const providers = Object.entries(config.providers).map(([name, provider]) => {
+    const { apiKey, source } = resolveProviderKey(name, provider, saved);
+    return {
+      name,
+      url: provider.url,
+      ...(provider.key ? { envKey: provider.key } : {}),
+      hasKey: Boolean(apiKey),
+      keySource: source,
+    };
+  });
+  return { providers, text: { ...config.text } };
+}
+
+function writeAtomic(path: string, content: string, mode?: number): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, content, mode === undefined ? "utf8" : { encoding: "utf8", mode });
+  if (mode !== undefined) chmodSync(tmp, mode);
+  renameSync(tmp, path);
+}
+
+export function saveModels(modelsPath: string, raw: z.infer<typeof saveModelsSchema>): ModelsView {
+  const input = saveModelsSchema.parse(raw);
+  const oldKeys = readSavedKeys(modelsPath);
+  const providers: ModelsConfig["providers"] = {};
+  const nextKeys: Record<string, SavedKey> = {};
+  for (const item of input.providers) {
+    if (item.name in providers) throw fail("invalid_input", `Duplicate provider "${item.name}"`);
+    providers[item.name] = { url: item.url, ...(item.envKey ? { key: item.envKey } : {}) };
+    const entered = item.apiKey?.trim();
+    if (entered) nextKeys[item.name] = { url: item.url, key: entered };
+    else if (oldKeys[item.name] && oldKeys[item.name]!.url === item.url) nextKeys[item.name] = oldKeys[item.name]!;
+  }
+  const text: Record<string, string> = {};
+  for (const [purpose, value] of Object.entries(input.text)) {
+    if (!value) continue;
+    const slash = value.indexOf("/");
+    const providerName = slash > 0 ? value.slice(0, slash) : "";
+    if (!providerName || !(providerName in providers) || !value.slice(slash + 1))
+      throw fail("invalid_input", `"${value}" for "${purpose}" must be provider/model`);
+    text[purpose] = value;
+  }
+  if (!text.default) throw fail("invalid_input", 'A "default" model is required');
+  const config = modelsSchema.parse({ providers, text });
+  writeAtomic(modelsPath, `${JSON.stringify(config, null, 2)}\n`);
+  writeAtomic(keysPathOf(modelsPath), `${JSON.stringify(nextKeys, null, 2)}\n`, 0o600);
+  return describeModels(modelsPath);
+}
+
+export async function testModelConnection(
+  modelsPath: string | undefined,
+  raw: z.infer<typeof testModelSchema>,
+  options: { fetch?: typeof fetch; timeout?: number } = {},
+): Promise<{ ok: true; reply: string } | { ok: false; error: string }> {
+  const input = testModelSchema.parse(raw);
+  const config = readModelsConfig(modelsPath);
+  const saved = modelsPath ? readSavedKeys(modelsPath) : {};
+  const existing = config?.providers[input.provider];
+  const url = input.url ?? existing?.url;
+  if (!url) return { ok: false, error: `Unknown provider "${input.provider}"` };
+  let apiKey = input.apiKey?.trim() || undefined;
+  if (!apiKey && existing && existing.url === url) {
+    apiKey = resolveProviderKey(input.provider, existing, saved).apiKey;
+  }
+  try {
+    const client = createOpenAICompatible({ name: input.provider, baseURL: url, apiKey, fetch: options.fetch });
+    const result = await generateText({
+      model: client(input.model),
+      prompt: "Reply with OK.",
+      maxOutputTokens: 8,
+      maxRetries: 0,
+      abortSignal: AbortSignal.timeout(options.timeout ?? 20_000),
+    });
+    return { ok: true, reply: result.text.trim() || "OK" };
+  } catch (error) {
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: apiKey ? rawMessage.replaceAll(apiKey, "***") : rawMessage };
+  }
+}

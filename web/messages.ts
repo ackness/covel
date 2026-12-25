@@ -4,6 +4,19 @@ import type { Failure, ReadableBlock } from "#kernel";
 
 export type Choice = { id: string; title: string; summary: string; problem?: string };
 
+export type ModelProviderView = {
+  name: string;
+  url: string;
+  envKey?: string;
+  hasKey: boolean;
+  keySource: "env" | "file" | "none";
+};
+
+export type ModelsView = {
+  providers: ModelProviderView[];
+  text: Record<string, string>;
+};
+
 export type Start = {
   texts: Record<string, string>;
   /** The languages this page is translated into; stories can be told in any other as well. */
@@ -14,6 +27,9 @@ export type Start = {
   games: { id: string; world: string | null; time: string; title?: string }[];
   hasModel: boolean;
   models: Record<string, string>;
+  modelConfig: ModelsView;
+  canEditModels: boolean;
+  sharedModels: boolean;
   plugins: (Choice & { labels: Record<string, string> })[];
 };
 

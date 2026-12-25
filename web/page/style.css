@@ -629,14 +629,65 @@ dialog.settings-dialog > .adjust {
   flex-direction: column;
   gap: 0.45rem;
 }
-.rename-form input {
+.rename-form input,
+.provider-card input,
+.settings-section input {
   width: 100%;
-  padding: 0.45rem 0.65rem;
+  padding: 0.42rem 0.65rem;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--bg);
+  background: var(--input-bg);
   color: var(--text);
   font: inherit;
+  font-size: 0.86rem;
+}
+.settings-section h4 {
+  margin: 0.25rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+.provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.provider-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.provider-row {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+}
+.provider-row input {
+  flex: 1;
+}
+.provider-row button {
+  flex: none;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.8rem;
+}
+.models-status {
+  display: block;
+  min-height: 1.1em;
+  word-break: break-word;
+}
+.no-model-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.no-model-bar button {
+  padding: 0.3rem 0.7rem;
+  font-size: 0.82rem;
 }
 .settings-grid {
   display: grid;

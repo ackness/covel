@@ -2,7 +2,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { APICallError, jsonSchema, streamText, tool, type JSONSchema7 } from "ai";
 import { z } from "zod";
-import { definePlugin, fail, type Json } from "#kernel";
+import { definePlugin, fail, type Json, type Plugin } from "#kernel";
 import { model } from "#contracts/model";
 
 export const modelsSchema = z.strictObject({
@@ -12,6 +12,9 @@ export const modelsSchema = z.strictObject({
   text: z.object({ default: z.string() }).catchall(z.string()),
 });
 export type ModelsConfig = z.infer<typeof modelsSchema>;
+export type SavedKey = { url: string; key: string };
+export type ModelsSource = ModelsConfig | (() => { config?: ModelsConfig; keys?: Record<string, SavedKey> });
+type TextOutput = z.output<typeof model.methods.text.output>;
 
 /** A silent provider must not hold up a game for ever. */
 const TIMEOUT = 180_000;
@@ -27,27 +30,41 @@ function temporary(error: unknown): boolean {
   return status === undefined ? error.isRetryable : status === 408 || (status >= 500 && status < 600);
 }
 
+function resolveTarget(
+  config: ModelsConfig,
+  keys: Record<string, SavedKey>,
+  purpose: string,
+  fetchImpl?: typeof fetch,
+) {
+  const name = config.text[purpose] ?? config.text.default;
+  const slash = name.indexOf("/"); // Model names may contain more of them.
+  const providerName = name.slice(0, slash);
+  const provider = config.providers[providerName];
+  if (!provider) throw new Error(`"${name}" for "${purpose}" does not start with a known provider`);
+  const fromEnv = provider.key === undefined ? undefined : process.env[provider.key];
+  const fromFile = keys[providerName]?.url === provider.url ? keys[providerName]!.key : undefined;
+  const apiKey = fromEnv ?? fromFile;
+  if (provider.key !== undefined && !apiKey) throw new Error(`The provider "${providerName}" needs the environment variable ${provider.key}`);
+  const open = createOpenAICompatible({ name: providerName, baseURL: provider.url, apiKey, fetch: fetchImpl, includeUsage: true });
+  return { name, apiKey, model: open(name.slice(slash + 1)) };
+}
+
 /** Finds the model for a purpose and asks it, through the Vercel AI SDK. */
-export function models(config: ModelsConfig, options: { fetch?: typeof fetch; timeout?: number } = {}) {
-  const providers = new Map(
-    Object.entries(config.providers).map(([name, { url, key }]) => {
-      const apiKey = key === undefined ? undefined : process.env[key];
-      if (key !== undefined && !apiKey) throw new Error(`The provider "${name}" needs the environment variable ${key}`);
-      return [name, { apiKey, open: createOpenAICompatible({ name, baseURL: url, apiKey, fetch: options.fetch, includeUsage: true }) }];
-    }),
-  );
-  const chosen = new Map(
-    Object.entries(config.text).map(([purpose, name]) => {
-      const slash = name.indexOf("/"); // Model names may contain more of them.
-      const provider = providers.get(name.slice(0, slash));
-      if (!provider) throw new Error(`"${name}" for "${purpose}" does not start with a known provider`);
-      return [purpose, { name, apiKey: provider.apiKey, model: provider.open(name.slice(slash + 1)) }];
-    }),
-  );
+export function models(source: ModelsSource, options: { fetch?: typeof fetch; timeout?: number; fallback?: Plugin } = {}) {
+  const demo = options.fallback?.provides.get(model.name)?.methods.text;
+  if (typeof source !== "function") {
+    for (const purpose of Object.keys(source.text)) resolveTarget(source, {}, purpose, options.fetch);
+  }
 
   return definePlugin({ id: "official.models", scope: "host" }).provide(model, {
-    async text({ purpose, messages, tools, preview }, ctx) {
-      const { name, apiKey, model } = (chosen.get(purpose) ?? chosen.get("default"))!;
+    async text(input, ctx) {
+      const { config, keys = {} } = typeof source === "function" ? source() : { config: source, keys: {} };
+      if (!config) {
+        if (!demo) throw fail("unavailable", "No model is configured");
+        return (await demo(input, ctx)) as TextOutput;
+      }
+      const { purpose, messages, tools, preview } = input;
+      const { name, apiKey, model } = resolveTarget(config, keys, purpose, options.fetch);
       const names = new Map(tools.map((t) => [encode(t.name), t.name]));
       const abortSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT)]);
       const request = {

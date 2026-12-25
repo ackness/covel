@@ -133,7 +133,7 @@ async function open(draft = ""): Promise<void> {
   else await openHome(initialWorld(info, lookingAt), turn);
 }
 
-function openSettings(world: Start["worlds"][number] | undefined, onModeChange: () => void): void {
+function openSettings(world: Start["worlds"][number] | undefined, onModeChange: () => void, focusModels = false): void {
   const base = (tag: string) => new Intl.Locale(tag).language;
   const known = info.languages.find((tag) => tag === language) ?? info.languages.find((tag) => base(tag) === base(language));
   const validTheme = theme === "follow" || info.themes.some((item) => item.id === theme) ? theme : "panel";
@@ -200,19 +200,147 @@ function openSettings(world: Start["worlds"][number] | undefined, onModeChange: 
     el("option", { value: "normal", selected: readingWidth === "normal" }, t("width_normal")),
     el("option", { value: "wide", selected: readingWidth === "wide" }, t("width_wide")),
   );
-  const modelEntries = Object.entries(info.models);
-  const modelsSection = el(
-    "section",
-    { className: "settings-section" },
-    el("h3", { textContent: t("models") }),
-    modelEntries.length > 0
-      ? el(
-          "dl",
-          { className: "readonly-list" },
-          ...modelEntries.flatMap(([role, name]) => [el("dt", { textContent: role }), el("dd", { textContent: name })]),
-        )
-      : el("small", { textContent: t("no_model") }),
-  );
+  const modelsSection = el("section", { className: "settings-section" }, el("h3", { textContent: t("models") }));
+  if (info.canEditModels) {
+    modelsSection.append(el("small", { textContent: t("models_shared_note") }));
+    type DraftProvider = { name: string; url: string; envKey?: string; apiKey: string; hasKey: boolean; keySource: "env" | "file" | "none" };
+    const draftProviders: DraftProvider[] = info.modelConfig.providers.map((p) => ({ ...p, apiKey: "" }));
+    if (draftProviders.length === 0) draftProviders.push({ name: "main", url: "", apiKey: "", hasKey: false, keySource: "none" });
+    const providersBox = el("div", { className: "provider-list" });
+    const renderProviders = () => {
+      providersBox.replaceChildren(
+        ...draftProviders.map((p, idx) => {
+          const nameInput = el("input", { type: "text", value: p.name, placeholder: t("provider_name"), ariaLabel: t("provider_name"), oninput: () => { p.name = nameInput.value; } });
+          const urlInput = el("input", { type: "url", value: p.url, placeholder: "https://api.example.com/v1", ariaLabel: t("provider_url"), oninput: () => { p.url = urlInput.value; } });
+          const keyHint = p.keySource === "env" ? t("key_env_hint") : p.hasKey ? t("key_saved_hint") : t("key_none_hint");
+          const keyInput = el("input", { type: "password", value: p.apiKey, placeholder: keyHint, ariaLabel: t("api_key"), autocomplete: "off", oninput: () => { p.apiKey = keyInput.value; } });
+          const removeBtn = el("button", {
+            type: "button",
+            className: "problem",
+            textContent: t("delete"),
+            onclick: () => { draftProviders.splice(idx, 1); renderProviders(); },
+          });
+          return el(
+            "div",
+            { className: "provider-card" },
+            el("div", { className: "provider-row" }, nameInput, removeBtn),
+            urlInput,
+            keyInput,
+          );
+        }),
+      );
+    };
+    renderProviders();
+    const addProviderBtn = el("button", {
+      type: "button",
+      textContent: t("add_provider"),
+      onclick: () => { draftProviders.push({ name: "", url: "", apiKey: "", hasKey: false, keySource: "none" }); renderProviders(); },
+    });
+    const roles: [string, string, boolean][] = [
+      ["default", "role_default", true],
+      ["narrate", "role_narrate", false],
+      ["judge", "role_judge", false],
+      ["suggest", "role_suggest", false],
+    ];
+    const roleInputs = new Map<string, HTMLInputElement>();
+    const rolesBox = el(
+      "div",
+      { className: "settings-grid" },
+      ...roles.map(([key, labelKey, required]) => {
+        const input = el("input", {
+          type: "text",
+          value: info.modelConfig.text[key] ?? "",
+          placeholder: required ? t("role_placeholder") : t("role_optional"),
+          ariaLabel: t(labelKey),
+        });
+        roleInputs.set(key, input);
+        return el("div", { className: "settings-row" }, el("span", { textContent: t(labelKey) }), input);
+      }),
+    );
+    const statusMsg = el("small", { className: "models-status", ariaLive: "polite" });
+    const testBtn = el("button", {
+      type: "button",
+      textContent: t("test_connection"),
+      onclick: async () => {
+        const target = (roleInputs.get("default")?.value ?? "").trim();
+        const slash = target.indexOf("/");
+        const provName = slash > 0 ? target.slice(0, slash) : draftProviders[0]?.name.trim() ?? "";
+        const modelName = slash > 0 ? target.slice(slash + 1) : "";
+        const draft = draftProviders.find((p) => p.name.trim() === provName);
+        if (!provName || !modelName || !draft?.url.trim()) {
+          statusMsg.className = "models-status problem";
+          statusMsg.textContent = t("invalid_input");
+          return;
+        }
+        testBtn.disabled = true;
+        statusMsg.className = "models-status";
+        statusMsg.textContent = t("testing");
+        const res = await post<{ ok: true; reply: string } | { ok: false; error: string }>("/models/test", {
+          provider: provName,
+          model: modelName,
+          url: draft.url.trim(),
+          ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
+        });
+        testBtn.disabled = false;
+        if ("ok" in res && res.ok) {
+          statusMsg.className = "models-status";
+          statusMsg.textContent = `${t("test_ok")}: ${res.reply}`;
+        } else {
+          statusMsg.className = "models-status problem";
+          const errText = "error" in res ? (typeof res.error === "string" ? res.error : res.error.message) : t("unavailable");
+          statusMsg.textContent = errText;
+        }
+      },
+    });
+    const saveBtn = el("button", {
+      type: "button",
+      className: "primary",
+      textContent: t("save"),
+      onclick: async () => {
+        saveBtn.disabled = true;
+        statusMsg.className = "models-status";
+        statusMsg.textContent = "";
+        const providers = draftProviders
+          .filter((p) => p.name.trim() || p.url.trim())
+          .map((p) => ({
+            name: p.name.trim(),
+            url: p.url.trim(),
+            ...(p.envKey ? { envKey: p.envKey } : {}),
+            ...(p.apiKey.trim() ? { apiKey: p.apiKey.trim() } : {}),
+          }));
+        const text: Record<string, string> = {};
+        for (const [k, inp] of roleInputs) if (inp.value.trim()) text[k] = inp.value.trim();
+        const res = await post<{ ok: true; modelConfig: Start["modelConfig"] }>("/models", { providers, text });
+        saveBtn.disabled = false;
+        if ("ok" in res && res.ok) {
+          info.modelConfig = res.modelConfig;
+          info.models = res.modelConfig.text;
+          info.hasModel = Boolean(res.modelConfig.text.default);
+          draftProviders.splice(0, draftProviders.length, ...res.modelConfig.providers.map((p) => ({ ...p, apiKey: "" })));
+          renderProviders();
+          statusMsg.textContent = t("saved");
+        } else {
+          statusMsg.className = "models-status problem";
+          statusMsg.textContent = res.error.message || t(res.error.code);
+        }
+      },
+    });
+    modelsSection.append(
+      el("h4", { textContent: t("providers") }),
+      providersBox,
+      addProviderBtn,
+      rolesBox,
+      el("div", { className: "save-actions" }, testBtn, saveBtn),
+      statusMsg,
+    );
+  } else {
+    const modelEntries = Object.entries(info.models);
+    modelsSection.append(
+      modelEntries.length > 0
+        ? el("dl", { className: "readonly-list" }, ...modelEntries.flatMap(([role, name]) => [el("dt", { textContent: role }), el("dd", { textContent: name })]))
+        : el("small", { textContent: t("no_model") }),
+    );
+  }
   const allExtensions = info.worlds.flatMap((w) => w.extensions.map((ext) => ({ ...ext, worldTitle: w.title })));
   const pluginsSection = el(
     "section",
@@ -259,6 +387,7 @@ function openSettings(world: Start["worlds"][number] | undefined, onModeChange: 
   );
   document.body.append(dialog);
   dialog.showModal();
+  if (focusModels) modelsSection.scrollIntoView({ block: "start" });
 }
 
 function frame(
@@ -295,8 +424,8 @@ function frame(
   };
   modeBtn.onclick = toggleMode;
   syncMode();
-  const settingsHandler = () => openSettings(world, syncMode);
-  const settingsBtn = el("button", { type: "button", className: "rail-item", onclick: settingsHandler, ariaLabel: t("settings") }, svgIcon(ICONS.settings), el("span", { textContent: t("settings") }));
+  const settingsHandler = (focusModels = false) => openSettings(world, syncMode, focusModels);
+  const settingsBtn = el("button", { type: "button", className: "rail-item", onclick: () => settingsHandler(false), ariaLabel: t("settings") }, svgIcon(ICONS.settings), el("span", { textContent: t("settings") }));
   const rail = el(
     "nav",
     { className: "rail", ariaLabel: "Covel" },
@@ -389,7 +518,13 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
         { className: "hero" },
         el("h1", { textContent: world.title }),
         el("p", { textContent: world.summary }),
-        !info.hasModel && el("p", { className: "problem", textContent: t("no_model") }),
+        !info.hasModel &&
+          el(
+            "p",
+            { className: "problem no-model-bar" },
+            el("span", { textContent: t("no_model") }),
+            info.canEditModels && el("button", { type: "button", textContent: t("setup_models"), onclick: () => openSettings(world, () => {}, true) }),
+          ),
         ...world.extensions.map((item, i) => optionRow(item, extensions[i]!)),
         el("div", { className: "hero-actions" }, resume, enter, restore, file),
         problem,
