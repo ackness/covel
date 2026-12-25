@@ -487,3 +487,27 @@ Example `official.relations` settings:
   }
 }
 ```
+
+## Dialogue narrator and Read nameplates
+
+Worlds that play like a dialogue or visual novel can swap `main` from `official.narrator` to `official.narrator-dialogue` (a separate plugin behind `main@1` with the same `world` setting, prompt-cache-safe conversation prefix, and full `facts@1`/`review@1`/`after@1` support):
+
+- **Plain-text dialogue lines**: `official.narrator-dialogue` instructs the model to write spoken lines as `Name: "..."` (one speaker per line) and narration on plain lines with no speaker prefix, so the command line and any other client read the story directly without special markup.
+- **Nameplates and avatars in Read**: when `official.scene` (or any plugin emitting `view@1` `place: "scene"` cards) is active, the web page matches leading `Name:` / `Name:`-fullwidth lines against the present cast (`views.scene` cards after the backdrop card) and displays a speaker nameplate plus circular portrait avatar when an image is configured. Plain prose, unknown labels, and worlds without `scene` cast stay untouched.
+
+Example world switching `main` to `official.narrator-dialogue` alongside `official.scene`:
+
+```json
+{
+  "main": "official.narrator-dialogue",
+  "plugins": ["official.narrator-dialogue", "official.bookkeeper", "official.scene"],
+  "settings": {
+    "official.narrator-dialogue": { "world": { "file": { "en": "world.en.md", "zh": "world.zh.md" } } },
+    "official.scene": {
+      "places": [{ "id": "pier", "name": "Mist Pier", "image": "myworld/pier.webp" }],
+      "cast": [{ "id": "su", "name": "Su Yao", "image": "myworld/su.webp" }],
+      "start": { "place": "pier", "present": ["su"] }
+    }
+  }
+}
+```
