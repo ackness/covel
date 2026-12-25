@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { definePlugin, every, fail, view, type Ctx } from "#kernel";
+import { definePlugin, every, fail, view, type Ctx, type Text } from "#kernel";
 import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { health } from "#contracts/health";
@@ -120,14 +120,27 @@ async function store(ctx: C, value: Value, before: number, now: number): Promise
   return null;
 }
 
+function changeNotice(ctx: C, value: Value, before: number, now: number): Text {
+  const { name } = value;
+  if ("stages" in value) {
+    return value.person
+      ? { key: "affinity_moved", values: { name, before: value.stages[before]!, after: value.stages[now]! } }
+      : { key: "moved", values: { name, to: words(ctx, value, now) } };
+  }
+  const prevLevel = levelOf(ctx, value, before);
+  const nextLevel = levelOf(ctx, value, now);
+  if (value.person && prevLevel && nextLevel) {
+    return prevLevel.name !== nextLevel.name
+      ? { key: "affinity_level", values: { name, by: now - before, before: prevLevel.name, after: nextLevel.name } }
+      : { key: "affinity_changed", values: { name, by: now - before, value: now, level: nextLevel.name } };
+  }
+  return { key: "changed", values: { name, by: now - before } };
+}
+
 async function put(ctx: C, value: Value, before: number, now: number): Promise<null> {
   if (value.forward && now < before) throw fail("not_allowed", `${value.id} never goes back`);
   if (now === before || value.hidden) return store(ctx, value, before, now);
-  const { name } = value;
-  await ctx.show({
-    type: "text",
-    text: "stages" in value ? { key: "moved", values: { name, to: words(ctx, value, now) } } : { key: "changed", values: { name, by: now - before } },
-  });
+  await ctx.show({ type: "text", text: changeNotice(ctx, value, before, now) });
   return store(ctx, value, before, now);
 }
 
@@ -172,7 +185,13 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
         next = target;
       }
       if (next === now) return null;
-      await ctx.show({ type: "text", text: { key: "corrected", values: { name: value.name, to: words(ctx, value, next) } } });
+      const prevLevel = levelOf(ctx, value, now);
+      const nextLevel = levelOf(ctx, value, next);
+      const notice: Text =
+        prevLevel && nextLevel && prevLevel.name !== nextLevel.name
+          ? { key: "corrected_level", values: { name: value.name, to: words(ctx, value, next), before: prevLevel.name, after: nextLevel.name } }
+          : { key: "corrected", values: { name: value.name, to: words(ctx, value, next) } };
+      await ctx.show({ type: "text", text: notice });
       // Manual correction can reverse a forward-only value to fix a mistaken bookkeeper change.
       return store(ctx, value, now, next);
     },
@@ -228,9 +247,21 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
           share: "stages" in value ? undefined : (at - value.min) / (value.max - value.min),
         };
       };
+      const personRow = (value: Value) => {
+        const at = now[value.id] ?? value.start;
+        if ("stages" in value)
+          return { name: value.name, value: value.stages[at]!, share: value.stages.length > 1 ? at / (value.stages.length - 1) : 1 };
+        const level = levelOf(ctx, value, at)!;
+        return {
+          name: value.name,
+          value: { key: "level_val", values: { level: level.token, value: at } },
+          share: (at - value.min) / (value.max - value.min),
+        };
+      };
       const visible = all(ctx).filter((value) => !value.hidden);
-      const statusRows = visible.filter((value) => !value.world).map(row);
-      const worldValues = visible.filter((value) => value.world);
+      const statusRows = visible.filter((value) => !value.world && !value.person).map(row);
+      const worldValues = visible.filter((value) => value.world && !value.person);
+      const people = visible.filter((value) => value.person);
       const ruleRows = ctx.settings.rules.map((rule) => ({
         name: rule.category ? { key: "rule_titled", values: { category: rule.category, name: rule.name } } : rule.name,
         value: rule.text,
@@ -250,6 +281,7 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
         .slice(0, 100);
       return [
         ...(statusRows.length ? [{ place: "status" as const, block: { type: "card" as const, title: { key: "title" }, rows: statusRows } }] : []),
+        ...(people.length ? [{ place: "panel" as const, block: { type: "card" as const, title: { key: "affinity" }, rows: people.map(personRow) } }] : []),
         ...(ruleRows.length ? [{ place: "panel" as const, block: { type: "card" as const, title: { key: "world_rules" }, rows: ruleRows } }] : []),
         ...(worldValues.length ? [{ place: "panel" as const, block: { type: "card" as const, title: { key: "world_values" }, rows: worldValues.map(row) } }] : []),
         ...(options.length ? [{ place: "panel" as const, block: { type: "choices" as const, options } }] : []),
