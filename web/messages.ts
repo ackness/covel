@@ -4,8 +4,11 @@ import type { Failure, ReadableBlock } from "#kernel";
 
 export type Choice = { id: string; title: string; summary: string; problem?: string };
 
+export type ProviderType = "openai-compatible" | "anthropic" | "google";
+
 export type ModelProviderView = {
   name: string;
+  type: ProviderType;
   url: string;
   hasKey: boolean;
   keySource: "env" | "file" | "none";

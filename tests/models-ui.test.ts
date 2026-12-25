@@ -189,3 +189,94 @@ test("saveModels persists params, prices and single-task overrides while preserv
     }),
   );
 });
+
+test("saveModels and testModelConnection support anthropic and google without url and bind keys to type and url", async (t) => {
+  const modelsPath = join(tempDir(t), "models.json");
+  const view = saveModels(modelsPath, {
+    providers: [
+      { name: "claude", type: "anthropic", apiKey: "ant-key-123456" },
+      { name: "gemini", type: "google", apiKey: "goog-key-123456" },
+    ],
+    text: { default: "claude/claude-sonnet-4-5", judge: "gemini/gemini-2.5-flash" },
+  });
+
+  assert.deepEqual(view.providers.map((p) => [p.name, p.type, p.url, p.hasKey, p.keySource]), [
+    ["claude", "anthropic", "", true, "file"],
+    ["gemini", "google", "", true, "file"],
+  ]);
+  const raw = readModelsConfig(modelsPath)!;
+  assert.deepEqual(raw.providers.claude, { type: "anthropic" });
+  assert.deepEqual(raw.providers.gemini, { type: "google" });
+
+  // OpenAI-compatible still refuses omitted url.
+  assert.throws(() =>
+    saveModels(modelsPath, {
+      providers: [{ name: "main", type: "openai-compatible" }],
+      text: { default: "main/m" },
+    }),
+  );
+
+  // Saved Anthropic key works on default endpoint, but is refused if URL or type changes.
+  const seen: { url: string; apiKey: string | null; googKey: string | null }[] = [];
+  const fakeFetch: typeof fetch = async (url, init) => {
+    const h = new Headers(init?.headers);
+    seen.push({ url: String(url), apiKey: h.get("x-api-key"), googKey: h.get("x-goog-api-key") });
+    return new Response(
+      JSON.stringify({
+        type: "message",
+        id: "m1",
+        role: "assistant",
+        model: "claude-sonnet-4-5",
+        content: [{ type: "text", text: "OK" }],
+        stop_reason: "end_turn",
+        usage: { input_tokens: 2, output_tokens: 1 },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+
+  const okDefault = await testModelConnection(modelsPath, { provider: "claude", type: "anthropic", model: "claude-sonnet-4-5" }, { fetch: fakeFetch });
+  assert.deepEqual(okDefault, { ok: true });
+  assert.equal(seen[0]!.url, "https://api.anthropic.com/v1/messages");
+  assert.equal(seen[0]!.apiKey, "ant-key-123456");
+
+  // Changing URL refuses saved Anthropic key.
+  await testModelConnection(modelsPath, { provider: "claude", type: "anthropic", model: "claude-sonnet-4-5", url: "https://other.test/v1" }, { fetch: fakeFetch });
+  assert.equal(seen[1]!.url, "https://other.test/v1/messages");
+  assert.equal(seen[1]!.apiKey, "");
+
+  // Clearing custom URL on test (url: "") targets official default endpoint and refuses saved custom-URL key.
+  saveModels(modelsPath, {
+    providers: [{ name: "claude", type: "anthropic", url: "https://proxy.test/v1", apiKey: "proxy-key-123456" }],
+    text: { default: "claude/claude-sonnet-4-5", judge: "" },
+  });
+  await testModelConnection(modelsPath, { provider: "claude", type: "anthropic", url: "", model: "claude-sonnet-4-5" }, { fetch: fakeFetch });
+  assert.equal(seen[2]!.url, "https://api.anthropic.com/v1/messages");
+  assert.equal(seen[2]!.apiKey, "");
+
+  // Changing type on save (even with same custom URL) drops saved key.
+  const switched = saveModels(modelsPath, {
+    providers: [{ name: "claude", type: "google", url: "https://proxy.test/v1" }],
+    text: { default: "claude/gemini-2.5-flash" },
+  });
+  assert.equal(switched.providers[0]!.hasKey, false);
+  assert.equal(switched.providers[0]!.keySource, "none");
+
+  // Testing with mismatched type on the same URL refuses saved key.
+  saveModels(modelsPath, {
+    providers: [{ name: "claude", type: "anthropic", url: "https://proxy.test/v1", apiKey: "proxy-key-123456" }],
+    text: { default: "claude/claude-sonnet-4-5" },
+  });
+  let seenAuth: string | null = null;
+  await testModelConnection(
+    modelsPath,
+    { provider: "claude", type: "openai-compatible", url: "https://proxy.test/v1", model: "claude-sonnet-4-5" },
+    {
+      fetch: async (_u, init) => {
+        seenAuth = new Headers(init?.headers).get("authorization");
+        return new Response("{}", { status: 401 });
+      },
+    },
+  );
+  assert.equal(seenAuth, null);
+});
