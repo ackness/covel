@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createKernel, definePlugin, type Game, type Json } from "#kernel";
 import { model } from "#contracts/model";
+import { checkPack } from "../cli/check.ts";
+import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
@@ -279,4 +281,163 @@ test("switching off checks, items, or sheet degrades cleanly and simple worlds a
   assert.ok((await withoutItems.game.call("kernel@1/change", { off: ["official.checks"] })).ok);
   const afterOff = await withoutItems.game.call("main@1/respond", { text: "I walk on" });
   assert.ok(afterOff.ok);
+});
+
+test("a full clock makes matching checks harder, caps at 19, tells the narrator once, and reverts on undo", async () => {
+  const { game, attempt } = await setup({
+    "official.sheet": {
+      values: [
+        { id: "exposure", name: "Cold and wet", start: 3, min: 0, max: 4, forward: true, rule: "Cold." },
+        { id: "panic", name: "Panic", start: 0, min: 0, max: 2, forward: true, rule: "Panic." },
+        { id: "tide", name: "Tide", stages: ["low", "flood"], start: 0, rule: "Tide." },
+      ],
+    },
+    "official.plot": { points: clockPoints },
+    "official.checks": {
+      ...checkSettings,
+      harder: [
+        { id: "cold", if: { exposure: { min: 4 } }, kinds: ["stamina", "mechanics"], reason: "Cold and wet" },
+        { id: "flood-all", if: { tide: ["flood"] }, reason: "Rising floodwater", steps: 2 },
+      ],
+    },
+  });
+
+  // Before exposure fills: normal stamina check needs 11 -> 11 succeeds.
+  const before = await attempt({ what: "climb the ladder", difficulty: "normal", kind: "stamina" }, 11);
+  assert.ok(before.card?.type === "card");
+  assert.deepEqual(before.card.rows, [
+    { name: "Normal", value: "needs 11" },
+    { name: "Rolled 11", value: "Success" },
+  ]);
+  assert.match(before.judge, /- mechanics/, "kinds referenced only in harder still reach the bookkeeper");
+
+  // Fill exposure from 3 -> 4; aftermath receives both plot consequence and harder-check fact.
+  const filled = await attempt({ what: "brace the gate", difficulty: "normal", kind: "stamina" }, 2);
+  assert.match(filled.narrations[1]!, /Your hands shake with cold/);
+  assert.match(filled.narrations[1]!, /Harder checks \(Cold and wet\): stamina, mechanics\./);
+
+  // Now normal stamina check needs 15: rolling 11 fails and pays fallback cost (exposure is full).
+  const harder = await attempt({ what: "pry the panel", difficulty: "normal", kind: "mechanics" }, 11);
+  assert.ok(harder.card?.type === "card");
+  assert.deepEqual(harder.card.rows, [
+    { name: "Normal", value: "needs 11" },
+    { name: "Harder: Cold and wet", value: "needs 15" },
+    { name: "Rolled 11", value: "Failure" },
+    { name: "Cost", value: "Word of the setback spreads through the car." },
+  ]);
+  const cardShow = harder.added[0]!.shows.find((shown) => shown.block.type === "card")!;
+  const zhCard = game.render(cardShow, "zh-CN");
+  assert.ok(zhCard.type === "card");
+  assert.deepEqual(zhCard.rows.map((r) => `${r.name} ${r.value}`), [
+    "普通 需要 11",
+    "更难：Cold and wet 需要 15",
+    "掷出 11 失败",
+    "代价 Word of the setback spreads through the car.",
+  ]);
+  const jaCard = game.render(cardShow, "ja");
+  assert.ok(jaCard.type === "card");
+  assert.equal(jaCard.rows[1]?.name, "難化：Cold and wet");
+  assert.equal(jaCard.rows[3]?.name, "代償");
+  assert.deepEqual(harder.added[1]!.call.input, {
+    data: {
+      reason: "check",
+      tried: "pry the panel",
+      outcome: "failure",
+      kind: "mechanics",
+      harder: ["Cold and wet"],
+      cost: "Word of the setback spreads through the car.",
+    },
+  });
+  assert.doesNotMatch(harder.narrations[0]!, /Harder checks \(Cold and wet\)/, "already told once, not repeated");
+
+  // Unmatched kind (wayfinding) is unaffected by exposure -> normal still needs 11 and 11 succeeds.
+  const unmatched = await attempt({ what: "check the map", difficulty: "normal", kind: "wayfinding" }, 11);
+  assert.ok(unmatched.card?.type === "card");
+  assert.deepEqual(unmatched.card.rows, [
+    { name: "Normal", value: "needs 11" },
+    { name: "Rolled 11", value: "Success" },
+  ]);
+
+  // Hard check + full clock caps cleanly at 19 (19 succeeds, 15 fails).
+  const hardRoll = await attempt({ what: "force the steel door", difficulty: "hard", kind: "stamina" }, 19);
+  assert.ok(hardRoll.card?.type === "card");
+  assert.deepEqual(hardRoll.card.rows, [
+    { name: "Hard", value: "needs 15" },
+    { name: "Harder: Cold and wet", value: "needs 19" },
+    { name: "Rolled 19", value: "Success" },
+  ]);
+
+  // Undo back past filling exposure restores normal difficulty (11 succeeds again).
+  for (let i = 0; i < 4; i++) assert.ok((await game.call("kernel@1/undo", null)).ok);
+  const afterUndo = await attempt({ what: "pry the panel", difficulty: "normal", kind: "mechanics" }, 11);
+  assert.ok(afterUndo.card?.type === "card");
+  assert.deepEqual(afterUndo.card.rows, [
+    { name: "Normal", value: "needs 11" },
+    { name: "Rolled 11", value: "Success" },
+  ]);
+});
+
+test("checks settings grow at runtime and pass bilingual pack validation", async (t: TestContext) => {
+  const { game, attempt } = await setup({
+    "official.sheet": { values: [{ id: "tide", name: "Tide", stages: ["low", "flood"], start: 1, rule: "Tide." }] },
+  });
+  assert.ok(
+    (await game.call("kernel@1/change", {
+      add: {
+        "official.checks": {
+          costs: [{ id: "wet", text: "Floodwater pulls you under.", value: "tide", to: "flood" }],
+          harder: [{ id: "flooded", if: { tide: ["flood"] }, reason: "Floodwater", steps: 2 }],
+        },
+      },
+    })).ok,
+  );
+  // Wildcard harder rule (+2 steps) raises easy (7) -> 15; rolling 11 fails.
+  const rolled = await attempt({ what: "cross the quay", difficulty: "easy" }, 11);
+  assert.ok(rolled.card?.type === "card");
+  assert.deepEqual(rolled.card.rows, [
+    { name: "Easy", value: "needs 7" },
+    { name: "Harder: Floodwater", value: "needs 15" },
+    { name: "Rolled 11", value: "Failure" },
+  ]);
+
+  const root = await mkdtemp(join(tmpdir(), "covel-pack-"));
+  t.after(() => rm(root, { recursive: true }));
+  const folder = join(root, "train");
+  await mkdir(folder, { recursive: true });
+  await writeFile(
+    join(folder, "world.json"),
+    JSON.stringify({
+      title: { en: "Last Train", zh: "末班车" },
+      main: "official.narrator",
+      plugins: ["official.narrator", "official.bookkeeper", "official.sheet", "official.plot", "official.items", "official.checks"],
+      settings: {
+        "official.narrator": { world: { file: { en: "en.md", zh: "zh.md" } } },
+        "official.sheet": { values: { file: { en: "values.en.json", zh: "values.zh.json" } } },
+        "official.plot": { points: { file: { en: "plot.en.json", zh: "plot.zh.json" } } },
+        "official.items": { start: { file: { en: "items.en.json", zh: "items.zh.json" } } },
+        "official.checks": {
+          kinds: { file: { en: "kinds.en.json", zh: "kinds.zh.json" } },
+          costs: { file: { en: "costs.en.json", zh: "costs.zh.json" } },
+          harder: { file: { en: "harder.en.json", zh: "harder.zh.json" } },
+        },
+      },
+    }),
+  );
+  await writeFile(join(folder, "en.md"), "A flooded tunnel.");
+  await writeFile(join(folder, "zh.md"), "一条进水的隧道。");
+  await writeFile(join(folder, "values.en.json"), JSON.stringify([{ id: "exposure", name: "Cold and wet", start: 0, min: 0, max: 4, forward: true, rule: "Cold." }]));
+  await writeFile(join(folder, "values.zh.json"), JSON.stringify([{ id: "exposure", name: "又冷又湿", start: 0, min: 0, max: 4, forward: true, rule: "受寒。" }]));
+  await writeFile(join(folder, "plot.en.json"), JSON.stringify([{ id: "full", if: { exposure: { min: 4 } }, tell: "Your hands shake." }]));
+  await writeFile(join(folder, "plot.zh.json"), JSON.stringify([{ id: "full", if: { exposure: { min: 4 } }, tell: "你的手直发抖。" }]));
+  await writeFile(join(folder, "items.en.json"), JSON.stringify([{ name: "Torch" }]));
+  await writeFile(join(folder, "items.zh.json"), JSON.stringify([{ name: "手电" }]));
+  await writeFile(join(folder, "kinds.en.json"), JSON.stringify([{ id: "stamina", about: "Endurance" }]));
+  await writeFile(join(folder, "kinds.zh.json"), JSON.stringify([{ id: "stamina", about: "耐力" }]));
+  await writeFile(join(folder, "costs.en.json"), JSON.stringify([{ id: "soaked", kind: "stamina", text: "Cold bites.", value: "exposure" }]));
+  await writeFile(join(folder, "costs.zh.json"), JSON.stringify([{ id: "soaked", kind: "stamina", text: "寒意刺骨。", value: "exposure" }]));
+  await writeFile(join(folder, "harder.en.json"), JSON.stringify([{ id: "cold", if: { exposure: { min: 4 } }, kinds: ["stamina"], reason: "Cold and wet" }]));
+  await writeFile(join(folder, "harder.zh.json"), JSON.stringify([{ id: "cold", if: { exposure: { min: 4 } }, kinds: ["stamina"], reason: "又冷又湿" }]));
+
+  const { problems } = await checkPack(findPacks({ packs: root }), folder);
+  assert.deepEqual(problems, []);
 });
