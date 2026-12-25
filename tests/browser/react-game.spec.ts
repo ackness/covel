@@ -293,10 +293,18 @@ test("desktop: haruka-academy Stage view, cast speaker spotlight, keyboard contr
   await page.locator(".stage-view").waitFor({ state: "visible" });
   await page.locator(".stage-bg").waitFor({ state: "visible" });
 
-  // Verify cast portraits rendered, light-mode stage text stays crisp white, and step through lines via Next.
+  // Verify cast portraits rendered, widescreen theme-driven stage dialogue renders cleanly, and step through lines via Next.
   assert.ok((await page.locator(".stage-actor").count()) >= 2, "haruka-academy cast portraits should render");
-  const stageColor = await page.locator(".stage-line-text").evaluate((el) => getComputedStyle(el).color);
-  assert.equal(stageColor, "rgb(255, 255, 255)", "stage reader prose must remain white in light mode");
+  const stageBoxMetrics = await page.locator('[data-slot="stage"]').evaluate((el) => {
+    const line = el.querySelector(".stage-line-text")!;
+    return {
+      width: Math.round(el.getBoundingClientRect().width),
+      color: getComputedStyle(line).color,
+      themeText: getComputedStyle(document.body).color,
+    };
+  });
+  assert.ok(stageBoxMetrics.width > 700, `Stage should fill widescreen workspace, got ${stageBoxMetrics.width}px`);
+  assert.equal(stageBoxMetrics.color, stageBoxMetrics.themeText, "stage dialogue prose should follow active theme --stage-box-text");
   const progressText = (await page.locator(".stage-progress").textContent()) ?? "";
   assert.match(progressText, /^1 \/ \d+/);
 
@@ -585,7 +593,7 @@ test("public mode with visitor model: 31m idle sweep preserves rewrite draft/tar
   await textarea.fill("Edit kept across model-lost adjust");
   const urlBeforeModelAdjust = page.url();
 
-  await page.getByRole("button", { name: "Adjust this game" }).click();
+  await page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Plugins" }).click();
   const adjustSheet = page.getByRole("dialog", { name: "Adjust this game" });
   await adjustSheet.waitFor({ state: "visible" });
   await context.clearCookies();
@@ -825,7 +833,7 @@ test("desktop: edit target and draft survive both same-game language switch and 
   const urlBeforeAdjust = s2.page.url();
 
   // Open Adjust Sheet, clear cookies to force 404 inside callDirect, and save a plugin setting change.
-  await s2.page.getByRole("button", { name: "Adjust this game" }).click();
+  await s2.page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Plugins" }).click();
   const adjustSheet = s2.page.getByRole("dialog", { name: "Adjust this game" });
   await adjustSheet.waitFor({ state: "visible" });
   await s2.context.clearCookies();
@@ -1189,4 +1197,170 @@ test("public mode completed /start before rewrite: active session latches modelL
   assert.equal(await lostAlert.count(), 0);
 
   await assertClean({ allowHttp404: true });
+});
+
+test("desktop: theme-driven layouts (Book, Stage, Panel, Nocturne), resizable Side Panel, non-overlapping cards, and Relations expand dialog", async (t) => {
+  const { page, assertClean } = await openReactApp(t, { viewport: VIEWPORTS.desktop, locale: "zh-CN" });
+
+  // 1. Nocturne Home exposes radial-gradient --page-bg on the Shell canvas.
+  await page.evaluate(() => {
+    localStorage.setItem("theme", "nocturne");
+    localStorage.setItem("mode", "dark");
+  });
+  await page.reload();
+  await page.locator('[data-slot="home-hero"]').waitFor({ state: "visible" });
+  const nocturneBg = await page.locator('[data-slot="shell"]').evaluate((el) => getComputedStyle(el).backgroundImage);
+  assert.ok(nocturneBg.includes("radial-gradient"), `Nocturne canvas must render radial-gradient --page-bg, got ${nocturneBg}`);
+
+  // 2. Book Home renders framed frontispiece banner and hides full-bleed viewport backdrop.
+  await page.evaluate(() => {
+    localStorage.setItem("theme", "book");
+    localStorage.setItem("mode", "light");
+  });
+  await page.reload();
+  await page.locator('[data-slot="book-frontispiece"]').waitFor({ state: "visible" });
+  const bookHomeMetrics = await page.evaluate(() => {
+    const backdrop = document.querySelector('[data-slot="backdrop"]');
+    const firstWorld = document.querySelector('[data-slot="world-card"]');
+    return {
+      backdropDisplay: backdrop ? getComputedStyle(backdrop).display : "none",
+      worldCardWidth: firstWorld ? Math.round(firstWorld.getBoundingClientRect().width) : 0,
+    };
+  });
+  assert.equal(bookHomeMetrics.backdropDisplay, "none");
+  assert.ok(bookHomeMetrics.worldCardWidth > 140, `Book Home world cards must not collapse, got ${bookHomeMetrics.worldCardWidth}px`);
+
+  // 3. Open haruka-academy zh in follow (Stage) theme: check Stage glass wing, desktop single Adjust button, non-overlapping cards, drag-resize, and Relations modal!
+  await page.evaluate(() => {
+    localStorage.setItem("theme", "follow");
+    localStorage.removeItem("panelWidth");
+  });
+  await page.reload();
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  await createAndOpenGame(page, "haruka-academy", "zh");
+  await waitForState(page, "idle");
+  await sendTurn(page, "\u6625\u98ce\u5439\u8fc7\u7a97\u53f0\u3002");
+
+  // Desktop topbar must hide the duplicate Adjust button while desktop rail keeps Plugins.
+  assert.equal(await page.locator("header [aria-label]").filter({ hasText: /^$/ }).count() >= 0, true);
+  assert.equal(await page.locator('header button[aria-label="\u8c03\u6574\u672c\u5c40"]').isVisible(), false, "desktop header must hide duplicate Adjust button");
+
+  const stageMetrics = await page.evaluate(() => {
+    const backdrop = document.querySelector('[data-slot="backdrop"]')!;
+    const reading = document.querySelector('[data-slot="reading-column"]')!;
+    const aside = document.querySelector('[data-slot="side-panel"]')!;
+    return {
+      backdropDisplay: getComputedStyle(backdrop).display,
+      readingBlur: getComputedStyle(reading).backdropFilter,
+      asideWidth: Math.round(aside.getBoundingClientRect().width),
+    };
+  });
+  assert.notEqual(stageMetrics.backdropDisplay, "none", "Stage game must keep world backdrop visible");
+  assert.ok(stageMetrics.readingBlur.includes("blur"), `Stage .reading must render glass backdrop-filter, got ${stageMetrics.readingBlur}`);
+  assert.equal(stageMetrics.asideWidth, 280, "Stage default side panel width must honor --panel-width (17.5rem = 280px)");
+
+  // Check Status -> World Rules stacked rows: 0px horizontal scroll & zero vertical label/value overlap!
+  const aside = page.locator('[data-slot="side-panel"]');
+  await aside.getByRole("tab", { name: "\u72b6\u6001" }).click();
+  const rulesCheck = await aside.evaluate((el) => {
+    const body = el.querySelector(".side-body")!;
+    const stacked = [...el.querySelectorAll('[data-row-layout="stacked"]')];
+    const overlapped = stacked.filter((row) => {
+      const spans = row.querySelectorAll("span");
+      if (spans.length < 2) return false;
+      const r1 = spans[0]!.getBoundingClientRect();
+      const r2 = spans[1]!.getBoundingClientRect();
+      return r1.bottom > r2.top + 1;
+    }).length;
+    return { scrollW: body.scrollWidth, clientW: body.clientWidth, stackedCount: stacked.length, overlapped };
+  });
+  assert.ok(rulesCheck.stackedCount >= 1, "long World Rules rows must stack vertically");
+  assert.equal(rulesCheck.overlapped, 0, "stacked card rows must never overlap label and description");
+  assert.ok(rulesCheck.scrollW <= rulesCheck.clientW + 1, `Status panel must have 0 horizontal scroll (${rulesCheck.scrollW} <= ${rulesCheck.clientW})`);
+
+  // Check Relations tab: 0px horizontal scroll + Relations Graph expand Dialog!
+  await aside.getByRole("tab", { name: "\u5173\u7cfb" }).click();
+  await aside.locator("svg.rel-graph").waitFor({ state: "visible" });
+  const relScroll = await aside.evaluate((el) => {
+    const body = el.querySelector(".side-body")!;
+    return { scrollW: body.scrollWidth, clientW: body.clientWidth };
+  });
+  assert.ok(relScroll.scrollW <= relScroll.clientW + 1, `Relations panel must have 0 horizontal scroll (${relScroll.scrollW} <= ${relScroll.clientW})`);
+
+  await aside.locator('[data-slot="relations-expand"]').click();
+  const relDlg = page.locator('[data-slot="relations-dialog"]');
+  await relDlg.waitFor({ state: "visible" });
+  assert.ok((await relDlg.locator(".rel-node").count()) >= 6);
+  await page.keyboard.press("Escape");
+  await relDlg.waitFor({ state: "detached" });
+
+  // Drag-resize Side Panel wider, verify localStorage persistence, keyboard resize, and double-click reset!
+  const handle = aside.locator('[data-slot="side-resize-handle"]');
+  const hb = (await handle.boundingBox())!;
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hb.x - 140, hb.y + hb.height / 2, { steps: 6 });
+  await page.mouse.up();
+  const resizedWidth = Math.round((await aside.boundingBox())!.width);
+  assert.ok(resizedWidth >= 380, `dragged side panel should widen >= 380px, got ${resizedWidth}px`);
+  assert.equal(Number(await page.evaluate(() => localStorage.getItem("panelWidth"))), resizedWidth);
+
+  await handle.focus();
+  await page.keyboard.press("ArrowRight");
+  const narrowedWidth = Math.round((await aside.boundingBox())!.width);
+  assert.equal(narrowedWidth, resizedWidth - 16);
+
+  await handle.dblclick();
+  assert.equal(await page.evaluate(() => localStorage.getItem("panelWidth")), null);
+  assert.equal(Math.round((await aside.boundingBox())!.width), 280, "double-clicking handle resets to theme --panel-width");
+
+  // 4. Switch to Book theme in Game: backdrop hidden, indented prose, full-width .said, and light-paper Stage view!
+  await page.evaluate(() => {
+    localStorage.setItem("theme", "book");
+    localStorage.setItem("mode", "light");
+  });
+  await page.reload();
+  await waitForState(page, "idle");
+  const bookGameMetrics = await page.evaluate(() => {
+    const backdrop = document.querySelector('[data-slot="backdrop"]');
+    const p = document.querySelector(".prose p");
+    const said = document.querySelector(".said");
+    const asideEl = document.querySelector('[data-slot="side-panel"]');
+    return {
+      backdropDisplay: backdrop ? getComputedStyle(backdrop).display : "none",
+      textIndent: p ? parseFloat(getComputedStyle(p).textIndent) : 0,
+      saidWidth: said ? Math.round(said.getBoundingClientRect().width) : 0,
+      asideWidth: asideEl ? Math.round(asideEl.getBoundingClientRect().width) : 0,
+    };
+  });
+  assert.equal(bookGameMetrics.backdropDisplay, "none", "Book Game must hide backdrop");
+  assert.ok(bookGameMetrics.textIndent >= 20, `Book prose paragraphs must indent 2em, got ${bookGameMetrics.textIndent}px`);
+  assert.ok(bookGameMetrics.saidWidth > 500, `Book .said note must span reading width, got ${bookGameMetrics.saidWidth}px`);
+  assert.equal(bookGameMetrics.asideWidth, 280, "Book side panel width must honor 17.5rem (280px)");
+
+  // Stage view under Book light theme uses sharp 0px dialogue plate & dark ink (not hardcoded white-on-black).
+  await page.locator(".view-toggle button").nth(1).click();
+  await page.locator('[data-slot="stage-dialogue"]').waitFor({ state: "visible" });
+  const bookStage = await page.locator('[data-slot="stage-dialogue"]').evaluate((el) => ({
+    radius: getComputedStyle(el).borderRadius,
+    color: getComputedStyle(el.querySelector(".stage-line-text")!).color,
+  }));
+  assert.equal(bookStage.radius, "0px", "Book Stage dialogue box must use 0px literary corners");
+  assert.equal(bookStage.color, "rgb(27, 33, 38)", "Book light Stage dialogue text must use dark rice-paper ink");
+
+  // 5. Switch to Panel theme in Game: backdrop hidden, side panel widens to 22rem (352px).
+  await page.evaluate(() => {
+    localStorage.setItem("theme", "panel");
+    localStorage.setItem("mode", "dark");
+  });
+  await page.reload();
+  await waitForState(page, "idle");
+  const panelMetrics = await page.evaluate(() => ({
+    backdropDisplay: getComputedStyle(document.querySelector('[data-slot="backdrop"]')!).display,
+    asideWidth: Math.round(document.querySelector('[data-slot="side-panel"]')!.getBoundingClientRect().width),
+  }));
+  assert.equal(panelMetrics.backdropDisplay, "none", "Panel Game must hide backdrop");
+  assert.equal(panelMetrics.asideWidth, 352, "Panel side panel width must honor 22rem (352px)");
+
+  await assertClean();
 });

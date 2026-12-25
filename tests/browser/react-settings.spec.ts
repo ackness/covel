@@ -403,7 +403,7 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   assert.equal(leakedBrowser.leaked, false, "visitor API key must never be stored in localStorage, sessionStorage, or IndexedDB");
 
   // Download save from Game Settings Sheet and verify exported JSON has zero visitor API key!
-  await s2.page.locator("header").getByRole("button", { name: "Adjust" }).click();
+  await s2.page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Plugins" }).click();
   const pubSheet = s2.page.locator('[data-slot="sheet-content"]');
   await pubSheet.waitFor({ state: "visible" });
   const [saveDl] = await Promise.all([
@@ -462,7 +462,7 @@ test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and 
     await route.continue();
   }, { times: 1 });
 
-  await page.locator("header").getByRole("button", { name: "Adjust" }).click();
+  await page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Plugins" }).click();
   const sheet = page.locator('[data-slot="sheet-content"]');
   await sheet.waitFor({ state: "visible" });
   assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "1");
@@ -485,7 +485,7 @@ test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and 
 
   // Re-open Sheet and confirm "Short" persisted via kernel@1/change.set (still 0 extra SSE streams)!
   await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
-  await page.locator("header").getByRole("button", { name: "Adjust" }).click();
+  await page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Plugins" }).click();
   await sheet.waitFor({ state: "visible" });
   assert.equal(extraEventsRequests, 0, "re-opening GameSettingsSheet must reuse GameView live views");
   assert.equal(await sheet.getByRole("combobox", { name: "Passage length" }).textContent(), "Short");
@@ -829,7 +829,7 @@ test("offline Settings & GameSettings overlay ErrorBoundary renders in viewport 
   await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
 
   await page.route("**/ui/game-settings-*.js", (route) => route.abort("failed"));
-  await page.locator("header").getByRole("button", { name: "Adjust" }).click();
+  await page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Plugins" }).click();
   await errorOverlay.waitFor({ state: "visible" });
   await assertInViewport(page, errorOverlay.locator('[role="alert"]'), "offline game settings error overlay");
   await page.keyboard.press("Escape");
@@ -838,7 +838,7 @@ test("offline Settings & GameSettings overlay ErrorBoundary renders in viewport 
 
   await page.unroute("**/ui/game-settings-*.js");
   errors.length = 0;
-  await page.locator("header").getByRole("button", { name: "Adjust" }).click();
+  await page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Plugins" }).click();
   const sheet = page.locator('[data-slot="sheet-content"]');
   await sheet.waitFor({ state: "visible" });
   await sheet.getByRole("button", { name: "Close" }).click();
