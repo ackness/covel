@@ -7,6 +7,8 @@ import {
   assertNoOverflow,
   launchBrowser,
   openApp,
+  openGlobalSettings,
+  selectRadixOption,
   sendAnswer,
   startDemoGame,
   startServer,
@@ -35,91 +37,93 @@ test("desktop & phone: Developer section stays hidden until switched on, shows m
   await startDemoGame(page, { world: "Mistport: Quiet Fog" });
   await sendAnswer(page, "Check the harbour lantern");
 
-  // Open Global Settings: Developer section is hidden by default with zero /debug fetches.
-  await page.locator("button[aria-label='Settings']").click();
-  const dialog = page.locator("dialog.settings-dialog");
-  await dialog.waitFor({ state: "visible" });
-  const devSection = dialog.locator(".dev-section");
-  assert.equal(await devSection.isVisible(), false, "Developer section must be hidden by default");
-  assert.equal(debugRequests.length, 0, "hidden Developer section must not fetch /debug");
+  // Open Global Settings: Developer tab is hidden by default with zero /debug fetches.
+  const dialog = await openGlobalSettings(page);
+  assert.equal(await dialog.getByRole("tab", { name: "Developer" }).count(), 0, "Developer tab must be hidden by default");
+  assert.equal(debugRequests.length, 0, "hidden Developer tab must not fetch /debug");
 
-  // Toggle Developer mode ON -> reveals Developer section with recorded model calls.
-  const devToggle = dialog.locator(".settings-grid .settings-row", { hasText: "Developer mode" }).locator("button");
-  assert.equal(await devToggle.getAttribute("aria-pressed"), "false");
+  // Toggle Developer mode ON -> reveals Developer tab with recorded model calls.
+  const devToggle = dialog.getByRole("switch", { name: "Developer mode" });
+  assert.equal(await devToggle.isChecked(), false);
   await devToggle.click();
-  assert.equal(await devToggle.getAttribute("aria-pressed"), "true");
-  await devSection.waitFor({ state: "visible" });
-  await page.waitForFunction(() => (document.querySelector(".dev-section")?.textContent ?? "").includes("demo"));
+  assert.equal(await devToggle.isChecked(), true);
+  await dialog.getByRole("tab", { name: "Developer" }).click();
+  const devPanel = dialog.getByRole("tabpanel");
+  await devPanel.getByText("demo").first().waitFor({ state: "visible" });
   assert.ok(debugRequests.includes("/debug"));
-  const devText = (await devSection.textContent()) ?? "";
+  const devText = (await devPanel.textContent()) ?? "";
   assert.match(devText, /calls/);
   assert.match(devText, /cache/);
   assert.match(devText, /ms/);
   assert.match(devText, /unpriced/);
 
   // Update retention settings -> saved & survives page reload.
-  const retSelects = devSection.locator("select[aria-label='Keep records']");
-  await retSelects.nth(0).selectOption("30");
-  await page.waitForFunction(() => (document.querySelector(".dev-section .models-status")?.textContent ?? "").includes("Saved"));
-  await retSelects.nth(1).selectOption("2000");
-  await page.waitForFunction(() => (document.querySelector(".dev-section .models-status")?.textContent ?? "").includes("Saved"));
+  await selectRadixOption(page, devPanel.getByRole("combobox", { name: "Keep records" }), "30 days");
+  await page.locator('[data-slot="toast"]', { hasText: "Saved" }).last().waitFor({ state: "visible" });
+  await selectRadixOption(page, devPanel.getByRole("combobox", { name: /500 calls/ }), "2000 calls");
+  await page.locator('[data-slot="toast"]', { hasText: "Saved" }).last().waitFor({ state: "visible" });
   await assertNoOverflow(page, "desktop developer dark");
 
   // Switch to Light mode in Settings and verify zero overflow.
-  await dialog.locator(".settings-grid .settings-row", { hasText: "Appearance" }).locator("button").click();
+  await dialog.getByRole("tab", { name: "Settings" }).click();
+  await dialog.getByRole("switch", { name: "Light mode" }).click();
+  await dialog.getByRole("tab", { name: "Developer" }).click();
   await assertNoOverflow(page, "desktop developer light");
-  await dialog.locator(".drawer-head button").click();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
 
   // Reloading keeps Developer mode ON and retention at 30 days / 2000 calls.
-  await page.reload();
-  await page.locator("main.game").waitFor({ state: "visible" });
-  await page.locator("button[aria-label='Settings']").click();
-  await devSection.waitFor({ state: "visible" });
-  await page.waitForFunction(() => (document.querySelector(".dev-section")?.textContent ?? "").includes("demo"));
-  assert.equal(await devSection.locator("select[aria-label='Keep records']").nth(0).inputValue(), "30");
-  assert.equal(await devSection.locator("select[aria-label='Keep records']").nth(1).inputValue(), "2000");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator(".game").waitFor({ state: "visible" });
+  const reloadedDialog = await openGlobalSettings(page, "Developer");
+  const reloadedPanel = reloadedDialog.getByRole("tabpanel");
+  await reloadedPanel.getByText("demo").first().waitFor({ state: "visible" });
+  assert.match((await reloadedPanel.getByRole("combobox", { name: "Keep records" }).textContent()) ?? "", /30 days/);
+  assert.match((await reloadedPanel.getByRole("combobox", { name: /2000 calls/ }).textContent()) ?? "", /2000 calls/);
 
-  // Clear records -> empties call list cleanly; toggling OFF hides section again.
-  await devSection.locator("button.problem", { hasText: "Clear" }).click();
-  await page.waitForFunction(() => (document.querySelector(".dev-section")?.textContent ?? "").includes("No model calls recorded yet."));
-  await devToggle.click();
-  assert.equal(await devSection.isVisible(), false);
-  await dialog.locator(".drawer-head button").click();
+  // Clear records via ConfirmDialog -> empties call list cleanly; toggling OFF hides tab again.
+  await reloadedPanel.getByRole("button", { name: "Clear" }).click();
+  const confirmDlg = page.locator('[data-slot="confirm-dialog"]');
+  await confirmDlg.waitFor({ state: "visible" });
+  await confirmDlg.getByRole("button", { name: "Clear" }).click();
+  await reloadedPanel.getByText("No model calls recorded yet.").waitFor({ state: "visible" });
+  await reloadedDialog.getByRole("tab", { name: "Settings" }).click();
+  await reloadedDialog.getByRole("switch", { name: "Developer mode" }).click();
+  assert.equal(await reloadedDialog.getByRole("tab", { name: "Developer" }).count(), 0);
+  await reloadedDialog.getByRole("button", { name: "Close" }).click();
+  await reloadedDialog.waitFor({ state: "hidden" });
   assertNoErrors();
 
-  // Phone 390x844 zh-CN: localized Developer section fits with zero overflow.
+  // Phone 390x844 zh-CN: localized Developer tab fits with zero overflow.
   const mobile = await openApp(t, { browser, server, viewport: VIEWPORTS.phone, locale: "zh-CN" });
   await mobile.page.evaluate(() => localStorage.setItem("developerMode", "1"));
-  await mobile.page.locator("button[aria-label='\u8bbe\u7f6e']").click();
-  const mobileDev = mobile.page.locator("dialog.settings-dialog .dev-section");
-  await mobileDev.waitFor({ state: "visible" });
-  await mobile.page.waitForFunction(() => (document.querySelector(".dev-section")?.textContent ?? "").includes("\u7f13\u5b58"));
-  assert.match((await mobileDev.textContent()) ?? "", /\u5f00\u53d1\u8005/);
-  assert.match((await mobileDev.textContent()) ?? "", /\u4fdd\u7559\u8bb0\u5f55/);
+  const mobileDialog = await openGlobalSettings(mobile.page, "\u5f00\u53d1\u8005");
+  const mobilePanel = mobileDialog.getByRole("tabpanel");
+  await mobilePanel.getByText(/\u7f13\u5b58/).first().waitFor({ state: "visible" });
+  assert.match((await mobilePanel.textContent()) ?? "", /\u5f00\u53d1\u8005/);
+  assert.match((await mobilePanel.textContent()) ?? "", /\u4fdd\u7559\u8bb0\u5f55/);
   await assertNoOverflow(mobile.page, "phone developer zh-CN");
   mobile.assertNoErrors();
 
-  // Public mode hides Developer mode toggle/section and returns 403 on /debug.
+  // Public mode hides Developer mode toggle/tab and returns 403 on /debug.
   const pubServer = await startServer(t, { args: ["--public"] });
   const pub = await openApp(t, { browser, server: pubServer, viewport: VIEWPORTS.desktop });
-  await pub.page.locator("button[aria-label='Settings']").click();
-  await pub.page.locator("dialog.settings-dialog").waitFor({ state: "visible" });
-  assert.equal(await pub.page.locator("dialog.settings-dialog .dev-section").count(), 0);
-  assert.equal(await pub.page.locator("dialog.settings-dialog .settings-row", { hasText: "Developer mode" }).count(), 0);
+  const pubDialog = await openGlobalSettings(pub.page);
+  assert.equal(await pubDialog.getByRole("tab", { name: "Developer" }).count(), 0);
+  assert.equal(await pubDialog.getByRole("switch", { name: "Developer mode" }).count(), 0);
   assert.equal((await fetch(`${pubServer.url}/debug`)).status, 403);
   pub.assertNoErrors();
 
-  // #14: Corrupt models.json surfaces explicit error banner on Home + Settings while keeping Developer /debug accessible!
+  // Corrupt models.json surfaces explicit error banner on Home + Models tab while keeping Developer /debug accessible!
   writeFileSync(server.modelsPath, "{corrupt json");
   const broken = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
-  await broken.page.locator('.no-model-bar[role="alert"]', { hasText: "Models config file is invalid" }).waitFor({ state: "visible" });
-  await broken.page.locator("button[aria-label='Settings']").click();
-  const bDlg = broken.page.locator("dialog.settings-dialog");
-  await bDlg.waitFor({ state: "visible" });
-  await bDlg.locator('[role="alert"].problem', { hasText: "Models config file is invalid" }).waitFor({ state: "visible" });
-  await bDlg.locator(".settings-grid .settings-row", { hasText: "Developer mode" }).locator("button").click();
-  await bDlg.locator(".dev-section").waitFor({ state: "visible" });
-  await broken.page.waitForFunction(() => (document.querySelector(".dev-section")?.textContent ?? "").includes("No model calls recorded yet."));
+  await broken.page.locator('[data-slot="model-config-error"]', { hasText: "Models config file is invalid" }).waitFor({ state: "visible" });
+  const bDlg = await openGlobalSettings(broken.page, "Models");
+  await bDlg.getByRole("alert").filter({ hasText: "Models config file is invalid" }).waitFor({ state: "visible" });
+  await bDlg.getByRole("tab", { name: "Settings" }).click();
+  await bDlg.getByRole("switch", { name: "Developer mode" }).click();
+  await bDlg.getByRole("tab", { name: "Developer" }).click();
+  await bDlg.getByRole("tabpanel").getByText("No model calls recorded yet.").waitFor({ state: "visible" });
   assert.equal(readFileSync(server.modelsPath, "utf8"), "{corrupt json");
   broken.assertNoErrors();
 });

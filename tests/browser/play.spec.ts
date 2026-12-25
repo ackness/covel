@@ -13,6 +13,9 @@ import {
   assertNoOverflow,
   launchBrowser,
   openApp,
+  openGameSettings,
+  openGlobalSettings,
+  selectRadixOption,
   sendAnswer,
   startDemoGame,
   undo,
@@ -32,14 +35,14 @@ after(async () => {
 test("desktop: start demo game, send answer, and undo reverts story", async (t) => {
   const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
 
-  await page.locator("nav.worlds button", { hasText: "Mistport: Quiet Fog" }).click();
+  await page.locator('[data-slot="world-selector"] button', { hasText: "Mistport: Quiet Fog" }).click();
   await page.getByRole("heading", { name: "Mistport: Quiet Fog" }).waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Begin" }).waitFor({ state: "visible" });
   await assertNoOverflow(page, "desktop home");
 
   await startDemoGame(page, { world: "Mistport: Quiet Fog" });
   await assertNoOverflow(page, "desktop game");
-  assert.equal(await page.locator("main.game > aside").isVisible(), true);
+  assert.equal(await page.locator('[data-slot="side-panel"]').isVisible(), true);
 
   const initialProse = await page.locator(".story .prose").count();
   assert.ok(initialProse >= 1, "opening demo story should render");
@@ -64,37 +67,32 @@ test("desktop: game settings drawer and global settings modal open and work", as
   await startDemoGame(page);
 
   // Game settings drawer: verify sections and toggle a plugin switch.
-  await page.getByRole("button", { name: "Adjust this game" }).click();
-  const gameDrawer = page.getByRole("dialog", { name: "Adjust this game" });
-  await gameDrawer.waitFor({ state: "visible" });
+  const gameDrawer = await openGameSettings(page);
   await gameDrawer.getByRole("heading", { name: "Story routes" }).waitFor({ state: "visible" });
   await gameDrawer.getByRole("heading", { name: "Saves" }).waitFor({ state: "visible" });
   await gameDrawer.getByRole("heading", { name: "Plugins" }).waitFor({ state: "visible" });
-  const firstSwitch = gameDrawer.getByRole("switch").first();
+  const firstSwitch = gameDrawer.locator('[id^="game-plugin-"]').first();
   const wasChecked = await firstSwitch.isChecked();
   await firstSwitch.click();
   await gameDrawer.waitFor({ state: "hidden" });
   await waitForState(page, "idle");
-  await page.getByRole("button", { name: "Adjust this game" }).click();
-  await gameDrawer.waitFor({ state: "visible" });
-  assert.equal(await gameDrawer.getByRole("switch").first().isChecked(), !wasChecked);
-  await gameDrawer.getByRole("button", { name: "Close" }).click();
-  await gameDrawer.waitFor({ state: "hidden" });
+  const reopenedDrawer = await openGameSettings(page);
+  assert.equal(await reopenedDrawer.locator('[id^="game-plugin-"]').first().isChecked(), !wasChecked);
+  await reopenedDrawer.getByRole("button", { name: "Close" }).click();
+  await reopenedDrawer.waitFor({ state: "hidden" });
 
   // Global settings modal: verify sections, mode toggle, and reading width.
-  await page.getByRole("button", { name: "Settings" }).click();
-  const settingsDialog = page.getByRole("dialog", { name: "Settings" });
-  await settingsDialog.waitFor({ state: "visible" });
-  await settingsDialog.getByRole("heading", { name: "Models" }).waitFor({ state: "visible" });
-  await settingsDialog.getByRole("heading", { name: "Plugins" }).waitFor({ state: "visible" });
+  const settingsDialog = await openGlobalSettings(page);
+  await settingsDialog.getByRole("tab", { name: "Models" }).waitFor({ state: "visible" });
+  await settingsDialog.getByRole("tab", { name: "Plugins" }).waitFor({ state: "visible" });
 
   const initialMode = await page.evaluate(() => document.documentElement.dataset.mode);
   const toggleModeLabel = initialMode === "dark" ? "Light mode" : "Dark mode";
-  await settingsDialog.getByRole("button", { name: toggleModeLabel }).click();
+  await settingsDialog.getByRole("switch", { name: toggleModeLabel }).click();
   const toggledMode = await page.evaluate(() => document.documentElement.dataset.mode);
   assert.notEqual(toggledMode, initialMode);
 
-  await settingsDialog.getByRole("combobox", { name: "Reading width" }).selectOption("wide");
+  await selectRadixOption(page, settingsDialog.getByRole("combobox", { name: "Reading width" }), "Wide");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.width), "wide");
 
   await settingsDialog.getByRole("button", { name: "Close" }).click();
@@ -111,7 +109,7 @@ test("phone width: layout, gameplay, side panel drawer, and settings without ove
 
   await startDemoGame(page);
   await assertNoOverflow(page, "phone game");
-  assert.equal(await page.locator("nav.rail").isVisible(), false, "rail hides during gameplay on phone");
+  assert.equal(await page.locator('[data-slot="desktop-rail"]').isVisible(), false, "desktop rail hides on phone");
   await assertInViewport(page, page.locator("header.topbar"), "phone topbar");
   await assertInViewport(page, page.getByRole("textbox", { name: "What do you do?" }), "phone input");
   await assertInViewport(page, page.getByRole("button", { name: "Send" }), "phone Send button");
@@ -129,18 +127,13 @@ test("phone width: layout, gameplay, side panel drawer, and settings without ove
   await panelDrawer.waitFor({ state: "hidden" });
 
   // Game settings drawer on phone.
-  await page.getByRole("button", { name: "Adjust this game" }).click();
-  const gameDrawer = page.getByRole("dialog", { name: "Adjust this game" });
-  await gameDrawer.waitFor({ state: "visible" });
+  const gameDrawer = await openGameSettings(page);
   await assertNoOverflow(page, "phone game drawer");
   await gameDrawer.getByRole("button", { name: "Close" }).click();
   await gameDrawer.waitFor({ state: "hidden" });
 
-  // Global settings modal reached from mobile More menu.
-  await page.locator('details.menu > summary[aria-label="More"]').click();
-  await page.getByRole("button", { name: "Settings" }).click();
-  const settingsDialog = page.getByRole("dialog", { name: "Settings" });
-  await settingsDialog.waitFor({ state: "visible" });
+  // Global settings modal reached from mobile bottom nav.
+  const settingsDialog = await openGlobalSettings(page);
   await assertNoOverflow(page, "phone settings modal");
   await settingsDialog.getByRole("button", { name: "Close" }).click();
   await settingsDialog.waitFor({ state: "hidden" });
@@ -176,16 +169,15 @@ test("desktop: existing save from a removed world stays visible on Home, opens, 
   await prog.close();
 
   const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { args: ["--games", gamesDb] } });
-  assert.equal(await page.locator("nav.worlds button").count(), 4);
-  const oldLink = page.locator("nav.games a", { hasText: "mist-harbour-old1" });
-  await oldLink.waitFor({ state: "visible" });
-  await oldLink.click();
-  await page.locator("main.game .story .prose").first().waitFor({ state: "visible" });
+  assert.equal(await page.locator('[data-slot="world-selector"] button').count(), 4);
+  const oldItem = page.locator('[data-slot="saves-list"] [data-game-id="mist-harbour-old1"]');
+  await oldItem.waitFor({ state: "visible" });
+  await oldItem.locator("button").first().click();
+  await page.locator(".game .story .prose").first().waitFor({ state: "visible" });
   await waitForState(page, "idle");
   await sendAnswer(page, "Check the harbor lantern");
   await undo(page);
-  await page.getByRole("button", { name: "Adjust this game" }).click();
-  const drawer = page.getByRole("dialog", { name: "Adjust this game" });
-  await drawer.locator(".save-list", { hasText: "mist-harbour-old1" }).waitFor({ state: "visible" });
+  const drawer = await openGameSettings(page);
+  await drawer.getByText("mist-harbour-old1").first().waitFor({ state: "visible" });
   assertNoErrors();
 });

@@ -158,6 +158,12 @@ export type ThemeSettingMeta = (
   description?: string;
 } & ThemeSettingTarget;
 
+export type ForkedFrom = { game: string; step: number };
+
+export type GameSummary = { id: string; world: string | null; time: string; title?: string; forkedFrom?: ForkedFrom };
+
+export type ForkGameResponse = { id: string; world: string; title: string; forkedFrom: ForkedFrom };
+
 export type Start = {
   texts: Record<string, string>;
   /** The languages this page is translated into; stories can be told in any other as well. */
@@ -166,7 +172,7 @@ export type Start = {
   worlds: (Choice & { cover?: string; theme?: string; style?: string; themeSettings?: Record<string, string | number | boolean>; main?: string; plugins?: string[]; editable?: boolean; extensions: Choice[] })[];
   gameplayPacks: GameplayPackView[];
   /** Newest first. */
-  games: { id: string; world: string | null; time: string; title?: string }[];
+  games: GameSummary[];
   hasModel: boolean;
   hasSpeech: boolean;
   hasImage: boolean;

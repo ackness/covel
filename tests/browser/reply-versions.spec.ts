@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, waitForState } from "./harness.ts";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, toggleColorMode, waitForState } from "./harness.ts";
 
 let browser: Browser;
 
@@ -27,8 +27,8 @@ test("desktop & phone: reply version switcher and side-by-side compare appear on
   await said.hover();
   await said.locator(".said-edit").click();
   await page.locator(".editing").waitFor({ state: "visible" });
-  await page.locator("form textarea").fill("Call out to the watchman");
-  await page.locator("form button.primary").click();
+  await page.locator(".game form textarea").fill("Call out to the watchman");
+  await page.locator('.game form button[type="submit"]').click();
   await page.locator(".said-text", { hasText: "Call out to the watchman" }).waitFor({ state: "visible" });
   await waitForState(page, "idle");
 
@@ -46,7 +46,7 @@ test("desktop & phone: reply version switcher and side-by-side compare appear on
   assert.equal(await cards.count(), 2);
   assert.match((await cards.nth(0).textContent()) ?? "", /Check the harbor wall/);
   assert.match((await cards.nth(1).textContent()) ?? "", /Call out to the watchman/);
-  assert.equal(await cards.nth(1).locator(".badge").textContent(), "Current");
+  assert.equal(await cards.nth(1).locator('[data-slot="badge"]').textContent(), "Current");
   await assertNoOverflow(page, "desktop dark compare");
 
   // Switch to Version 1 directly from side-by-side compare via "Use this version".
@@ -63,7 +63,7 @@ test("desktop & phone: reply version switcher and side-by-side compare appear on
   assert.match((await page.locator(".said-text").last().textContent()) ?? "", /Call out to the watchman/);
 
   // Light mode check with compare open.
-  await page.locator(".rail-foot button").first().click();
+  await toggleColorMode(page);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.mode), "light");
   await page.locator(".reply-versions").getByRole("button", { name: "Compare" }).click();
   await assertNoOverflow(page, "desktop light compare");
@@ -72,8 +72,8 @@ test("desktop & phone: reply version switcher and side-by-side compare appear on
 
   // Phone 390x844 + zh-CN: open the same branched game and check localized compare without overflow.
   const phone = await openApp(t, { browser, server, viewport: VIEWPORTS.phone, locale: "zh-CN" });
-  await phone.page.goto(`${server.url}/${gameHash}`);
-  await phone.page.locator("main.game").waitFor({ state: "visible" });
+  await phone.page.goto(`${server.url}/${gameHash}`, { waitUntil: "domcontentloaded" });
+  await phone.page.locator(".game").waitFor({ state: "visible" });
   await waitForState(phone.page, "idle");
   const zhBar = phone.page.locator(".reply-versions");
   await zhBar.waitFor({ state: "visible" });

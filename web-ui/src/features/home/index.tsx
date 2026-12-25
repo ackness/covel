@@ -44,6 +44,16 @@ export default function HomeView() {
 
   const [readyState, setReadyState] = useState<{ forWorld: string; draft: ReadyDraft } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const startingRef = useRef(false);
+  const restoringRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const world = activeWorld ?? info?.worlds[0];
   const worldId = world?.id;
@@ -66,7 +76,7 @@ export default function HomeView() {
   }, [info, world, knownWorlds]);
 
   const latestForWorld = useMemo(
-    () => (world ? visibleGames.find((g) => g.world === world.id || g.world === null) : undefined),
+    () => (world ? visibleGames.find((g) => g.world === world.id) : undefined),
     [visibleGames, world],
   );
 
@@ -94,42 +104,56 @@ export default function HomeView() {
   };
 
   const handleStartNew = async () => {
-    if (!world || !currentReady || world.problem || starting) return;
+    if (!world || !currentReady || world.problem || startingRef.current || restoringRef.current) return;
+    startingRef.current = true;
     setStarting(true);
     setStartError(null);
-    const defaults = playerDefaultsPayload(info.plugins);
-    const res = await postApi<{ id: string }>("/games", {
-      world: world.id,
-      language,
-      ...readyPayload(world, currentReady),
-      ...(defaults ? { settings: defaults } : {}),
-    });
-    setStarting(false);
-    if ("ok" in res && !res.ok) {
-      const msg = t(res.error.code);
-      setStartError(msg);
-      toast({ title: msg, description: res.error.message, variant: "destructive" });
-      return;
+    try {
+      const defaults = playerDefaultsPayload(info.plugins);
+      const res = await postApi<{ id: string }>("/games", {
+        world: world.id,
+        language,
+        ...readyPayload(world, currentReady),
+        ...(defaults ? { settings: defaults } : {}),
+      });
+      if (!mountedRef.current) return;
+      if ("ok" in res && !res.ok) {
+        const msg = t(res.error.code);
+        setStartError(msg);
+        toast({ title: msg, description: res.error.message, variant: "destructive" });
+        return;
+      }
+      await refreshStart();
+      if (!mountedRef.current) return;
+      navigateGame((res as { id: string }).id);
+    } finally {
+      startingRef.current = false;
+      if (mountedRef.current) setStarting(false);
     }
-    await refreshStart();
-    navigateGame((res as { id: string }).id);
   };
 
   const handleFileSelected = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || restoring) return;
+    if (!file || restoringRef.current || startingRef.current) return;
+    restoringRef.current = true;
     setRestoring(true);
     setRestoreError(null);
-    const result = await postApi<{ id: string }>("/restore", file);
-    setRestoring(false);
-    if ("id" in result) {
-      toast({ title: t("open_save"), variant: "success" });
-      await refreshStart();
-      navigateGame(result.id);
-    } else {
-      const code = result.error.code === "invalid_input" ? "invalid_save" : result.error.code;
-      setRestoreError(t(code));
+    try {
+      const result = await postApi<{ id: string }>("/restore", file);
+      if (!mountedRef.current) return;
+      if ("id" in result) {
+        toast({ title: t("open_save"), variant: "success" });
+        await refreshStart();
+        if (!mountedRef.current) return;
+        navigateGame(result.id);
+      } else {
+        const code = result.error.code === "invalid_input" ? "invalid_save" : result.error.code;
+        setRestoreError(t(code));
+      }
+    } finally {
+      restoringRef.current = false;
+      if (mountedRef.current) setRestoring(false);
     }
   };
 
@@ -272,14 +296,19 @@ export default function HomeView() {
               <div className="flex flex-wrap items-center gap-2.5">
                 {latestForWorld ? (
                   <>
-                    <Button variant="primary" size="lg" onClick={() => navigateGame(latestForWorld.id)}>
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      disabled={starting || restoring}
+                      onClick={() => navigateGame(latestForWorld.id)}
+                    >
                       <ArrowRight aria-hidden="true" />
                       {t("continue_latest")}
                     </Button>
                     <Button
                       variant="secondary"
                       size="lg"
-                      disabled={Boolean(world.problem)}
+                      disabled={Boolean(world.problem) || restoring}
                       loading={starting}
                       onClick={() => void handleStartNew()}
                     >
@@ -291,7 +320,7 @@ export default function HomeView() {
                   <Button
                     variant="primary"
                     size="lg"
-                    disabled={Boolean(world.problem)}
+                    disabled={Boolean(world.problem) || restoring}
                     loading={starting}
                     onClick={() => void handleStartNew()}
                   >
@@ -303,6 +332,7 @@ export default function HomeView() {
                 <Button
                   variant="outline"
                   size="md"
+                  disabled={starting}
                   loading={restoring}
                   onClick={() => fileInputRef.current?.click()}
                 >
@@ -356,8 +386,10 @@ export default function HomeView() {
         {/* Saved Games + Removed-world Saves + Restore */}
         <SavesSection
           games={visibleGames}
+          allGames={info.games}
           knownWorlds={knownWorlds}
           publicMode={Boolean(info.publicMode)}
+          busy={starting}
           restoring={restoring}
           restoreError={restoreError}
           onOpenRestore={() => fileInputRef.current?.click()}

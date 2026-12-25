@@ -1,12 +1,25 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
+import { resolve } from "node:path";
 import { after, before, test } from "node:test";
-import type { Browser, Page } from "playwright";
+import { stripTypeScriptTypes } from "node:module";
+import type { Browser, BrowserContext, Page } from "playwright";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, startServer, undo, waitForState, type DemoServer } from "./harness.ts";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, openGameSettings, sendAnswer, startDemoGame, startServer, undo, waitForState, type DemoServer } from "./harness.ts";
+
+const BROWSER_SAVES_JS = stripTypeScriptTypes(
+  readFileSync(resolve(import.meta.dirname, "../../web/shared/browser-saves.ts"), "utf8"),
+);
+
+async function mountBrowserSavesModule(context: BrowserContext): Promise<void> {
+  await context.route("**/__test/browser-saves.js", (route) =>
+    route.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: BROWSER_SAVES_JS }),
+  );
+}
 
 let browser: Browser;
 
@@ -84,36 +97,35 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
   assert.ok(afterUndoSteps > beforeUndoSteps);
 
   // Rename via Adjust drawer and verify IndexedDB stores the title.
-  await page.getByRole("button", { name: "Adjust this game" }).click();
-  const drawer = page.getByRole("dialog", { name: "Adjust this game" });
-  await drawer.waitFor({ state: "visible" });
+  const drawer = await openGameSettings(page);
   await drawer.getByRole("button", { name: "Rename" }).click();
   await drawer.getByRole("textbox", { name: "Save name" }).fill("Harbour Run");
-  await drawer.getByRole("button", { name: "Save" }).first().click();
+  await drawer.locator("form").getByRole("button", { name: "Save" }).click();
   await drawer.getByText("Harbour Run").waitFor({ state: "visible" });
   await drawer.getByRole("button", { name: "Close" }).click();
+  await drawer.waitFor({ state: "hidden" });
   await page.waitForTimeout(100);
   assert.equal((await readIdbSaves(page))[0]!.title, "Harbour Run");
 
   // Evict visitor -> Home lists evicted save, offline Blob download works, and opening restores with title + story & 0 HTTP errors.
   await context.clearCookies();
-  await page.goto(server.url);
-  await page.locator("main.home").waitFor({ state: "visible" });
-  await page.locator("nav.worlds button", { hasText: "Mistport: Quiet Fog" }).click();
-  await page.locator("nav.games").getByText("Harbour Run").waitFor({ state: "visible" });
+  await page.goto(server.url, { waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-selector"] button', { hasText: "Mistport: Quiet Fog" }).click();
+  await page.locator('[data-slot="saves-list"]').getByText("Harbour Run").waitFor({ state: "visible" });
   await assertNoOverflow(page, "public home with evicted browser save");
 
-  const [dl] = await Promise.all([page.waitForEvent("download"), page.locator("nav.games a", { hasText: "Download" }).click()]);
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.locator('[data-slot="saves-list"]').getByRole("link", { name: "Download" }).click()]);
   const exported = JSON.parse(await readFile((await dl.path())!, "utf8")) as { covel: number; steps: unknown[] };
   assert.equal(exported.covel, 1);
   assert.equal(exported.steps.length, afterUndoSteps);
 
-  await page.locator("nav.games a", { hasText: "Harbour Run" }).click();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.locator('[data-slot="saves-list"] [data-game-id]', { hasText: "Harbour Run" }).locator("button").first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
   await waitForState(page, "idle");
   const restoredId = page.url().split("#/")[1]!;
   assert.notEqual(restoredId, firstId);
-  assert.match((await page.locator("main.game").textContent()) ?? "", /I am Ash/);
+  assert.match((await page.locator(".game").textContent()) ?? "", /I am Ash/);
   assert.equal((await readIdbSaves(page))[0]!.title, "Harbour Run");
 
   // #8 / R2 #7: HTTP 200 domain not_found on /call AND HTTP 503 not_found on /events must NOT trigger auto-restore!
@@ -124,8 +136,8 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
     if (fake200) { fake200 = false; return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "not_found", message: "choice closed", retryable: false } }) }); }
     return r.continue();
   });
-  await page.locator("main.game form").getByRole("textbox").fill("Domain 200 check");
-  await page.locator("main.game form").getByRole("button").click();
+  await page.locator(".game form").getByRole("textbox").fill("Domain 200 check");
+  await page.locator('.game form button[type="submit"]').click();
   await page.getByText("Not found").waitFor({ state: "visible" });
   assert.equal(restoreCalls, 0, "HTTP 200 business not_found must not trigger auto-restore");
   assert.equal(page.url().split("#/")[1], restoredId);
@@ -144,7 +156,7 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
     if (fakeSse503) { fakeSse503 = false; return r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "not_found", message: "proxy 503", retryable: true } }) }); }
     return r.continue();
   });
-  await sse503.page.reload();
+  await sse503.page.reload({ waitUntil: "domcontentloaded" });
   await sse503.page.getByText("Not found").waitFor({ state: "visible" });
   assert.equal(sseRestoreCount, 0, "HTTP 503 with not_found on /events must not trigger auto-restore");
   await sse503.page.unroute(`**/games/${sseId}/events*`);
@@ -158,9 +170,9 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
   await waitForIdb(mid.page, 3);
   const idBeforeRewrite = mid.page.url().split("#/")[1]!;
   await mid.page.locator(".said-edit").last().click();
-  await mid.page.locator("main.game form").getByRole("textbox").fill("Rewritten after eviction");
+  await mid.page.locator(".game form").getByRole("textbox").fill("Rewritten after eviction");
   await mid.context.clearCookies();
-  await mid.page.locator("main.game form").getByRole("button").click();
+  await mid.page.locator('.game form button[type="submit"]').click();
   await mid.page.waitForFunction((oldId) => {
     if (location.hash.slice(2) === oldId || document.documentElement.dataset.state !== "idle") return false;
     return [...document.querySelectorAll(".story .said-text")].some((n) => n.textContent === "Rewritten after eviction");
@@ -172,29 +184,26 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
   // Wrong-branch guard on mid-rewrite handoff: another tab advances the restored game AFTER goto succeeds -> must NOT send replacement to wrong branch!
   const idBeforeBranchGuard = mid.page.url().split("#/")[1]!;
   await mid.page.locator(".said-edit").last().click();
-  await mid.page.locator("main.game form").getByRole("textbox").fill("Do not send to wrong branch");
+  await mid.page.locator(".game form").getByRole("textbox").fill("Do not send to wrong branch");
   let injectedAdvance = false;
-  await mid.page.route("**/start*", async (route) => {
-    const url = route.request().url();
-    if (!injectedAdvance && url.includes("/start")) {
+  await mid.page.route("**/games/*/events*", async (route) => {
+    const match = /\/games\/([^/]+)\/events/.exec(route.request().url());
+    const targetId = match ? decodeURIComponent(match[1]!) : "";
+    if (!injectedAdvance && targetId && targetId !== idBeforeBranchGuard) {
       injectedAdvance = true;
-      const games = (await (await route.fetch()).json()) as { games: { id: string }[] };
-      const restored = games.games.find((g) => g.id !== idBeforeBranchGuard);
-      if (restored) {
-        // Advance restored game by 1 turn BEFORE reopened page connects, moving head away from our goto!
-        await mid.page.evaluate(async (gid) => {
-          await fetch(`/games/${encodeURIComponent(gid)}/call`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "main@1/respond", input: { text: "Competing branch turn" }, request: "rival-branch-req" }) });
-        }, restored.id);
-      }
+      // Advance restored game by 1 turn BEFORE reopened page connects, moving head away from our goto!
+      await mid.page.evaluate(async (gid) => {
+        await fetch(`/games/${encodeURIComponent(gid)}/call`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "main@1/respond", input: { text: "Competing branch turn" }, request: "rival-branch-req" }) });
+      }, targetId);
     }
     return route.continue();
   });
   await mid.context.clearCookies();
-  await mid.page.locator("main.game form").getByRole("button").click();
+  await mid.page.locator('.game form button[type="submit"]').click();
   await mid.page.getByText("Something else changed it at the same time").waitFor({ state: "visible" });
-  assert.equal(await mid.page.locator("main.game form").getByRole("textbox").inputValue(), "Do not send to wrong branch");
+  assert.equal(await mid.page.locator(".game form").getByRole("textbox").inputValue(), "Do not send to wrong branch");
   assert.ok(!(await mid.page.locator(".story .said-text").allTextContents()).includes("Do not send to wrong branch"));
-  await mid.page.unroute("**/start*");
+  await mid.page.unroute("**/games/*/events*");
 
   // #9: Mid-session replay 409 conflict + concurrent quota storage warning stay separate (data-state stays "failed", both visible!).
   const conflictId = mid.page.url().split("#/")[1]!;
@@ -226,12 +235,12 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
   });
   await mid.context.clearCookies();
-  await mid.page.locator("main.game form").getByRole("textbox").fill("Draft preserved on conflict");
-  await mid.page.locator("main.game form").getByRole("button").click();
+  await mid.page.locator(".game form").getByRole("textbox").fill("Draft preserved on conflict");
+  await mid.page.locator('.game form button[type="submit"]').click();
   await mid.page.getByText("Something else changed it at the same time").waitFor({ state: "visible" });
   await mid.page.getByText("Browser storage is full, so this step could not be saved locally. Download a copy to keep it.").waitFor({ state: "visible" });
   assert.equal(await mid.page.evaluate(() => document.documentElement.dataset.state), "failed");
-  assert.equal(await mid.page.locator("main.game form").getByRole("textbox").inputValue(), "Draft preserved on conflict");
+  assert.equal(await mid.page.locator(".game form").getByRole("textbox").inputValue(), "Draft preserved on conflict");
   await mid.page.unroute("**/games/*/save");
   await mid.page.unroute("**/games/*/call");
 });
@@ -239,6 +248,7 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
 test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, concurrent remapped-before-404 exact request+async draft, Home/drawer sync, clear-title race, and >8 aliases", async (t) => {
   const server = await startServer(t, { args: ["--public"] });
   const { page: tabA, context, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US" });
+  await mountBrowserSavesModule(context);
 
   await startDemoGame(tabA, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   const gameId = tabA.url().split("#/")[1]!;
@@ -246,8 +256,8 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
   const snapshotOld = await tabA.evaluate(async (id) => (await fetch(`/games/${encodeURIComponent(id)}/save`)).json(), gameId);
 
   const tabB = await context.newPage();
-  await tabB.goto(`${server.url}/#/${encodeURIComponent(gameId)}`);
-  await tabB.locator("main.game").waitFor({ state: "visible" });
+  await tabB.goto(`${server.url}/#/${encodeURIComponent(gameId)}`, { waitUntil: "domcontentloaded" });
+  await tabB.locator(".game").waitFor({ state: "visible" });
   await waitForState(tabB, "idle");
   await sendAnswer(tabB, "Tab B newer turn");
   await waitForIdb(tabB, snapshotOld.steps.length + 1);
@@ -255,7 +265,7 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
 
   // Stale write & divergent fork conflict guard.
   await tabA.route(`**/games/${gameId}/save`, (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(snapshotOld) }));
-  const staleRes = await tabA.evaluate(async (id) => (await import("/browser-saves.ts" as string)).persistLiveSave(id, "mistport"), gameId);
+  const staleRes = await tabA.evaluate(async (id) => (await import("/__test/browser-saves.js" as string)).persistLiveSave(id, "mistport"), gameId);
   assert.equal(staleRes.saved, true);
   await tabA.unroute(`**/games/${gameId}/save`);
   assert.equal((await readIdbSaves(tabB))[0]!.stepCount, newerSteps);
@@ -266,15 +276,15 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
     diverged.steps.push({ ...prev, seq: prev.seq + 1, parent: prev.seq, call: { ...prev.call, request: `fork-${prev.seq + 1}` } });
   }
   await tabA.route(`**/games/${gameId}/save`, (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(diverged) }));
-  const conflictRes = await tabA.evaluate(async (id) => (await import("/browser-saves.ts" as string)).persistLiveSave(id, "mistport"), gameId);
+  const conflictRes = await tabA.evaluate(async (id) => (await import("/__test/browser-saves.js" as string)).persistLiveSave(id, "mistport"), gameId);
   await tabA.unroute(`**/games/${gameId}/save`);
   assert.deepEqual(conflictRes, { saved: false, issue: "conflict" });
 
   // R2 #10: Web Locks concurrent two-tab restore converges on ONE ID, ONE IDB record, ONE server game!
   await context.clearCookies();
   const [wlA, wlB] = await Promise.all([
-    tabA.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), gameId),
-    tabB.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), gameId),
+    tabA.evaluate(async (id) => (await import("/__test/browser-saves.js" as string)).restoreBrowserSave(id), gameId),
+    tabB.evaluate(async (id) => (await import("/__test/browser-saves.js" as string)).restoreBrowserSave(id), gameId),
   ]);
   assert.equal(wlA.ok, true);
   assert.equal(wlB.ok, true);
@@ -283,8 +293,8 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
   assert.equal((await serverGames(tabB)).length, 1);
 
   // R2 #10: Real Home UI delete broadcasts BOTH current ID and old alias ID to Tab A!
-  await tabA.goto(`${server.url}/#/${encodeURIComponent(wlA.id!)}`);
-  await tabA.locator("main.game").waitFor({ state: "visible" });
+  await tabA.goto(`${server.url}/#/${encodeURIComponent(wlA.id!)}`, { waitUntil: "domcontentloaded" });
+  await tabA.locator(".game").waitFor({ state: "visible" });
   await waitForState(tabA, "idle");
   const deletedBroadcast = tabA.evaluate(
     () =>
@@ -295,11 +305,11 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
         };
       }),
   );
-  await tabB.goto(server.url);
-  await tabB.locator("main.home").waitFor({ state: "visible" });
-  await tabB.locator("nav.worlds button", { hasText: "Mistport: Quiet Fog" }).click();
-  await tabB.locator("nav.games").getByRole("button", { name: "Delete" }).click();
-  await tabB.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await tabB.goto(server.url, { waitUntil: "domcontentloaded" });
+  await tabB.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  await tabB.locator('[data-slot="world-selector"] button', { hasText: "Mistport: Quiet Fog" }).click();
+  await tabB.locator('[data-slot="saves-list"]').getByRole("button", { name: "Delete" }).click();
+  await tabB.locator('[data-slot="confirm-dialog"]').getByRole("button", { name: "Delete" }).click();
   const delIds = await deletedBroadcast;
   assert.ok(delIds.includes(wlA.id!));
   assert.ok(delIds.includes(gameId));
@@ -309,7 +319,7 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
   const clearId = "clear-title-before-first";
   await tabB.route(`**/games/${clearId}/save`, (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(snapshotOld) }));
   await tabB.evaluate(async (id) => {
-    const mod = await import("/browser-saves.ts" as string);
+    const mod = await import("/__test/browser-saves.js" as string);
     await mod.renameBrowserSave(id, "");
     await mod.persistLiveSave(id, "mistport", "StaleInitialTitle");
   }, clearId);
@@ -318,12 +328,13 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
 
   // #6 / R2 #5: Concurrent remapped broadcast before 404 keeps exact request ID, locks sending during slow /start, & preserves draft typed DURING /start!
   const raceApp = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
+  await mountBrowserSavesModule(raceApp.context);
   await startDemoGame(raceApp.page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   const rOldId = raceApp.page.url().split("#/")[1]!;
   await waitForIdb(raceApp.page, 2);
   const raceTabB = await raceApp.context.newPage();
-  await raceTabB.goto(server.url);
-  await raceTabB.locator("main.home").waitFor({ state: "visible" });
+  await raceTabB.goto(server.url, { waitUntil: "domcontentloaded" });
+  await raceTabB.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   await raceApp.context.clearCookies();
 
   let release404!: () => void;
@@ -356,74 +367,86 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
     }
     return route.continue();
   });
-  await raceApp.page.locator("main.game form").getByRole("textbox").fill("Turn during remap race");
-  await raceApp.page.locator("main.game form").getByRole("button").click();
+  await raceApp.page.locator(".game form").getByRole("textbox").fill("Turn during remap race");
+  await raceApp.page.locator('.game form button[type="submit"]').click();
   await hit404;
-  await raceApp.page.locator("main.game form").getByRole("textbox").fill("Draft before start");
-  const restoredByB = (await raceTabB.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), rOldId)) as { ok: true; id: string };
+  await raceApp.page.locator(".game form").getByRole("textbox").fill("Draft before start");
+  const restoredByB = (await raceTabB.evaluate(async (id) => (await import("/__test/browser-saves.js" as string)).restoreBrowserSave(id), rOldId)) as { ok: true; id: string };
   assert.equal(restoredByB.ok, true);
   await raceApp.page.waitForTimeout(80);
   release404();
   await startSeen;
   // Send button must still be hidden (sending locked) during async /start, AND typing MORE text right now must survive handoff!
-  assert.equal(await raceApp.page.locator("main.game form button.primary").isHidden(), true, "sending must remain locked during handoff");
-  await raceApp.page.locator("main.game form").getByRole("textbox").fill("Draft typed during async /start!");
+  assert.equal(await raceApp.page.locator('.game form button[type="submit"]').isHidden(), true, "sending must remain locked during handoff");
+  await raceApp.page.locator(".game form").getByRole("textbox").fill("Draft typed during async /start!");
   holdStart();
   await raceApp.page.waitForFunction((newId) => location.hash.slice(2) === newId && document.documentElement.dataset.state === "idle", restoredByB.id);
   assert.deepEqual(replayedRequests, [oldRequestId], "must replay once with the EXACT original request ID");
-  assert.match((await raceApp.page.locator("main.game").textContent()) ?? "", /Turn during remap race/);
-  assert.equal(await raceApp.page.locator("main.game form").getByRole("textbox").inputValue(), "Draft typed during async /start!");
+  assert.match((await raceApp.page.locator(".game").textContent()) ?? "", /Turn during remap race/);
+  assert.equal(await raceApp.page.locator(".game form").getByRole("textbox").inputValue(), "Draft typed during async /start!");
   await raceApp.page.unroute("**/start*");
   await raceApp.page.unroute("**/games/*/call");
 
   // R2 #8: Home dialog-open broadcast refreshes on Cancel + Adjust drawer close/reopen keeps shared state.info.games synced!
-  await raceTabB.goto(server.url);
-  await raceTabB.locator("main.home").waitFor({ state: "visible" });
-  await raceTabB.locator("nav.worlds button", { hasText: "Mistport: Quiet Fog" }).click();
-  await raceTabB.locator("nav.games").getByRole("button", { name: "Delete" }).first().click();
-  const homeDelDlg = raceTabB.getByRole("dialog");
+  await raceTabB.goto(server.url, { waitUntil: "domcontentloaded" });
+  await raceTabB.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  await raceTabB.locator('[data-slot="world-selector"] button', { hasText: "Mistport: Quiet Fog" }).click();
+  await raceTabB.locator('[data-slot="saves-list"]').getByRole("button", { name: "Delete" }).first().click();
+  const homeDelDlg = raceTabB.locator('[data-slot="confirm-dialog"]');
   await homeDelDlg.waitFor({ state: "visible" });
   // Rename from Tab A while Delete dialog is open on Home Tab B -> clicking Cancel refreshes Home with new title!
-  await raceApp.page.getByRole("button", { name: "Adjust this game" }).click();
-  const raceDrawer = raceApp.page.getByRole("dialog", { name: "Adjust this game" });
+  const raceDrawer = await openGameSettings(raceApp.page);
   await raceDrawer.getByRole("button", { name: "Rename" }).click();
   await raceDrawer.getByRole("textbox", { name: "Save name" }).fill("Deferred Home Title");
-  await raceDrawer.getByRole("button", { name: "Save" }).first().click();
+  await raceDrawer.locator("form").getByRole("button", { name: "Save" }).click();
   await raceDrawer.getByText("Deferred Home Title").waitFor({ state: "visible" });
   await raceDrawer.getByRole("button", { name: "Close" }).click();
+  await raceDrawer.waitFor({ state: "hidden" });
   await raceTabB.waitForTimeout(80);
   await homeDelDlg.getByRole("button", { name: "Cancel" }).click();
-  await raceTabB.locator("nav.games").getByText("Deferred Home Title").waitFor({ state: "visible" });
+  await raceTabB.locator('[data-slot="saves-list"]').getByText("Deferred Home Title").waitFor({ state: "visible" });
 
   // Create a 2nd game in raceApp's context, open Adjust drawer on Tab A, delete the 2nd game from Tab B, close & reopen Adjust drawer -> deleted game stays gone from shared state.info.games!
   const secondId = await raceTabB.evaluate(async () => {
     const r = await fetch("/games", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ world: "mistport", language: "en" }) });
     return ((await r.json()) as { id: string }).id;
   });
-  await raceApp.page.reload();
-  await raceApp.page.locator("main.game").waitFor({ state: "visible" });
+  await raceApp.page.reload({ waitUntil: "domcontentloaded" });
+  await raceApp.page.locator(".game").waitFor({ state: "visible" });
   await waitForState(raceApp.page, "idle");
-  await raceApp.page.getByRole("button", { name: "Adjust this game" }).click();
-  const syncDrawer = raceApp.page.getByRole("dialog", { name: "Adjust this game" });
-  await syncDrawer.waitFor({ state: "visible" });
-  assert.equal(await syncDrawer.locator(".save-item").count(), 2);
+  const syncDrawer = await openGameSettings(raceApp.page);
+  const savesCards = syncDrawer.locator("section", { hasText: "Saves" }).locator('[data-slot="surface-card"]');
+  assert.equal(await savesCards.count(), 2);
   await raceTabB.evaluate(async (id) => {
-    const mod = await import("/browser-saves.ts" as string);
+    const mod = await import("/__test/browser-saves.js" as string);
     await mod.removeBrowserSave(id, async (tid: string) => {
       const r = await fetch(`/games/${encodeURIComponent(tid)}/remove`, { method: "POST", headers: { "content-type": "application/json" }, body: "null" });
       return r.ok ? { ok: true } : { ok: false, code: "not_found", status: r.status };
     });
   }, secondId);
-  await raceApp.page.waitForFunction(() => document.querySelectorAll("dialog[open] .save-item").length === 1);
+  await raceApp.page.waitForFunction(() => {
+    const sheet = document.querySelector('[data-slot="sheet-content"]');
+    const sec = sheet ? [...sheet.querySelectorAll("section")].find((s) => s.textContent?.includes("Saves")) : null;
+    return sec ? sec.querySelectorAll('[data-slot="surface-card"]').length === 1 : false;
+  });
   await syncDrawer.getByRole("button", { name: "Close" }).click();
-  await raceApp.page.getByRole("button", { name: "Adjust this game" }).click();
-  await syncDrawer.waitFor({ state: "visible" });
-  assert.equal(await syncDrawer.locator(".save-item").count(), 1, "reopening Adjust drawer must not resurrect deleted game from state.info.games");
-  await syncDrawer.getByRole("button", { name: "Close" }).click();
+  await syncDrawer.waitFor({ state: "hidden" });
+  const [syncDrawer2] = await Promise.all([
+    openGameSettings(raceApp.page),
+    raceApp.page.waitForResponse((r) => r.url().includes("/start") && r.status() === 200),
+  ]);
+  await raceApp.page.waitForFunction(() => {
+    const sheet = document.querySelector('[data-slot="sheet-content"]');
+    const sec = sheet ? [...sheet.querySelectorAll("section")].find((s) => s.textContent?.includes("Saves")) : null;
+    return sec ? sec.querySelectorAll('[data-slot="surface-card"]').length === 1 : false;
+  });
+  assert.equal(await syncDrawer2.locator("section", { hasText: "Saves" }).locator('[data-slot="surface-card"]').count(), 1, "reopening Adjust drawer must not resurrect deleted game from state.info.games");
+  await syncDrawer2.getByRole("button", { name: "Close" }).click();
+  await syncDrawer2.waitFor({ state: "hidden" });
 
   // Stale-Home delete on old alias X deletes Y on BOTH server & IDB, and >8 aliases stay durably tombstoned!
   const delErr = await raceTabB.evaluate(async (oldId) => {
-    const mod = await import("/browser-saves.ts" as string);
+    const mod = await import("/__test/browser-saves.js" as string);
     return await mod.removeBrowserSave(oldId, async (targetId: string) => {
       const r = await fetch(`/games/${encodeURIComponent(targetId)}/remove`, { method: "POST", headers: { "content-type": "application/json" }, body: "null" });
       return r.ok ? { ok: true } : { ok: false, code: "not_found", status: r.status };
@@ -443,7 +466,7 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
     store.put({ ...cur, id: "latest-10", aliases: [baseId, ...chain] });
     await new Promise<void>((res) => { tx.oncomplete = () => res(); });
   }, clearId);
-  await tabB.evaluate(async () => (await import("/browser-saves.ts" as string)).removeBrowserSave("latest-10"));
+  await tabB.evaluate(async () => (await import("/__test/browser-saves.js" as string)).removeBrowserSave("latest-10"));
   const tomb10 = (await readIdbSaves(tabB, true)).find((r) => r.id === "latest-10");
   assert.equal(tomb10?.deleted, true);
   assert.ok(tomb10?.aliases?.includes("old-alias-0"));
@@ -456,23 +479,24 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   // R2 #1: No Web Locks on expired visitor -> IDB lease ensures ONLY ONE /restore hits server (no cookie clobber!) and active visitor reads winner!
   const nlCtx = await browser.newContext({ viewport: VIEWPORTS.desktop, locale: "en-US" });
   t.after(() => nlCtx.close());
+  await mountBrowserSavesModule(nlCtx);
   await nlCtx.addInitScript(() => { Object.defineProperty(navigator, "locks", { value: undefined, configurable: true }); });
   const nlA = await nlCtx.newPage();
   const nlB = await nlCtx.newPage();
-  await nlA.goto(pubServer.url);
-  await nlA.locator("main.home").waitFor({ state: "visible" });
+  await nlA.goto(pubServer.url, { waitUntil: "domcontentloaded" });
+  await nlA.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   await startDemoGame(nlA, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   const nlId = nlA.url().split("#/")[1]!;
   await waitForIdb(nlA, 2);
-  await nlB.goto(pubServer.url);
-  await nlB.locator("main.home").waitFor({ state: "visible" });
+  await nlB.goto(pubServer.url, { waitUntil: "domcontentloaded" });
+  await nlB.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   await nlCtx.clearCookies();
 
   let serverRestoreHits = 0;
   await nlCtx.route("**/restore", (route) => { serverRestoreHits++; return route.continue(); });
   const [resA, resB] = await Promise.all([
-    nlA.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), nlId),
-    nlB.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), nlId),
+    nlA.evaluate(async (id) => (await import("/__test/browser-saves.js" as string)).restoreBrowserSave(id), nlId),
+    nlB.evaluate(async (id) => (await import("/__test/browser-saves.js" as string)).restoreBrowserSave(id), nlId),
   ]);
   await nlCtx.unroute("**/restore");
   assert.equal(resA.ok, true);
@@ -490,9 +514,9 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   let seenRev!: () => void;
   const waitRev = new Promise<void>((res) => { seenRev = res; });
   await nlA.route("**/restore", async (r) => { seenRev(); await revGate; return r.continue(); });
-  const pRev = nlA.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), resA.id!);
+  const pRev = nlA.evaluate(async (id) => (await import("/__test/browser-saves.js" as string)).restoreBrowserSave(id), resA.id!);
   await waitRev;
-  await nlB.evaluate(async (id) => (await import("/browser-saves.ts" as string)).renameBrowserSave(id, "Advanced Rev"), resA.id!);
+  await nlB.evaluate(async (id) => (await import("/__test/browser-saves.js" as string)).renameBrowserSave(id, "Advanced Rev"), resA.id!);
   relRev();
   const rRev = await pRev;
   await nlA.unroute("**/restore");
@@ -507,14 +531,14 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   const waitRen = new Promise<void>((res) => { seenRen = res; });
   await nlA.route(`**/games/${resA.id!}/rename`, async (r) => { seenRen(); await renGate; return r.continue(); });
   const pStaleRen = nlA.evaluate(async (oldId) => {
-    const mod = await import("/browser-saves.ts" as string);
+    const mod = await import("/__test/browser-saves.js" as string);
     return await mod.renameBrowserSave(oldId, "Retried On Y", async (tid: string, title: string) => {
       const r = await fetch(`/games/${encodeURIComponent(tid)}/rename`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) });
       return r.ok ? { ok: true } : { ok: false, code: "not_found", status: r.status };
     });
   }, resA.id!);
   await waitRen;
-  const migY = (await nlB.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), resA.id!)) as { ok: true; id: string };
+  const migY = (await nlB.evaluate(async (id) => (await import("/__test/browser-saves.js" as string)).restoreBrowserSave(id), resA.id!)) as { ok: true; id: string };
   assert.equal(migY.ok, true);
   relRen();
   const staleRenOut = await pStaleRen;
@@ -530,14 +554,14 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   const waitDelRace = new Promise<void>((res) => { seenDelRace = res; });
   await nlA.route(`**/games/${migY.id}/remove`, async (r) => { seenDelRace(); await delRaceGate; return r.continue(); });
   const pStaleDel = nlA.evaluate(async (oldId) => {
-    const mod = await import("/browser-saves.ts" as string);
+    const mod = await import("/__test/browser-saves.js" as string);
     return await mod.removeBrowserSave(oldId, async (tid: string) => {
       const r = await fetch(`/games/${encodeURIComponent(tid)}/remove`, { method: "POST", headers: { "content-type": "application/json" }, body: "null" });
       return r.ok ? { ok: true } : { ok: false, code: "not_found", status: r.status };
     });
   }, migY.id);
   await waitDelRace;
-  const migZ = (await nlB.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), migY.id)) as { ok: true; id: string };
+  const migZ = (await nlB.evaluate(async (id) => (await import("/__test/browser-saves.js" as string)).restoreBrowserSave(id), migY.id)) as { ok: true; id: string };
   assert.equal(migZ.ok, true);
   relDelRace();
   assert.equal(await pStaleDel, undefined);
@@ -548,6 +572,7 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   // R2 #3 + #9: In-game Delete with quota tombstone failure keeps dialog visibly mounted (NOT wiped by SSE removed!), and cleanup 500 surfaces retryable error that drains orphan on retry!
   const qCtx = await browser.newContext({ viewport: VIEWPORTS.desktop, locale: "en-US" });
   t.after(() => qCtx.close());
+  await mountBrowserSavesModule(qCtx);
   await qCtx.addInitScript(() => {
     const origPut = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args: unknown[]) {
@@ -558,7 +583,8 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   const qPage = await qCtx.newPage();
   const qErrors: string[] = [];
   qPage.on("pageerror", (e) => qErrors.push(e.message));
-  await qPage.goto(pubServer.url);
+  await qPage.goto(pubServer.url, { waitUntil: "domcontentloaded" });
+  await qPage.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   await startDemoGame(qPage, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   const qId = qPage.url().split("#/")[1]!;
   await waitForIdb(qPage, 2);
@@ -567,23 +593,23 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   await qPage.evaluate(() => { (window as any).__forceQuota = true; });
   await qCtx.clearCookies();
   await qPage.route("**/games/*/remove", (r) => r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "internal", message: "boom", retryable: false } }) }));
-  const cleanFail = await qPage.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), qId);
+  const cleanFail = await qPage.evaluate(async (id) => (await import("/__test/browser-saves.js" as string)).restoreBrowserSave(id), qId);
   await qPage.unroute("**/games/*/remove");
   assert.deepEqual(cleanFail, { ok: false, code: "unavailable" }, "cleanup 500 must surface retryable error");
   // Retrying once server /remove recovers drains the recorded orphan and leaves 0 server games!
-  const retryClean = await qPage.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), qId);
+  const retryClean = await qPage.evaluate(async (id) => (await import("/__test/browser-saves.js" as string)).restoreBrowserSave(id), qId);
   assert.deepEqual(retryClean, { ok: false, code: "browser_save_quota" });
   assert.deepEqual(await serverGames(qPage), [], "retry must drain failed cleanup orphan so server has 0 games");
 
   // Restore cleanly (quota off), then test R2 #3: in-game Delete while quota is ON keeps dialog visible with error & retry!
   await qPage.evaluate(() => { (window as any).__forceQuota = false; });
-  await qPage.goto(`${pubServer.url}/#/${encodeURIComponent(qId)}`);
-  await qPage.locator("main.game").waitFor({ state: "visible" });
+  await qPage.goto(`${pubServer.url}/#/${encodeURIComponent(qId)}`, { waitUntil: "domcontentloaded" });
+  await qPage.locator(".game").waitFor({ state: "visible" });
   await waitForState(qPage, "idle");
   await qPage.evaluate(() => { (window as any).__forceQuota = true; });
-  await qPage.locator("details.menu > summary").click();
-  await qPage.locator(".menu-list button.problem").click();
-  const delDlg = qPage.getByRole("dialog");
+  await qPage.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await qPage.getByRole("menuitem", { name: "Delete" }).click();
+  const delDlg = qPage.locator('[data-slot="confirm-dialog"]');
   await delDlg.waitFor({ state: "visible" });
   await delDlg.getByRole("button", { name: "Delete" }).click();
   // Even though server removed game & sent SSE "removed", dialog MUST stay visibly mounted showing quota error!
@@ -635,23 +661,24 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   const throwPage = await throwCtx.newPage();
   const throwErrors: string[] = [];
   throwPage.on("pageerror", (e) => throwErrors.push(e.message));
-  await throwPage.goto(pubServer.url);
+  await throwPage.goto(pubServer.url, { waitUntil: "domcontentloaded" });
+  await throwPage.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   await startDemoGame(throwPage, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   await throwPage.getByText("Browser storage is unavailable here. Download your game to keep it.").waitFor({ state: "visible" });
   assert.deepEqual(throwErrors, []);
 
   // Phone 390x844 zh-CN public mode auto-save & restore with zero overflow.
   const phone = await openApp(t, { browser, server: pubServer, viewport: VIEWPORTS.phone, locale: "zh-CN" });
-  await phone.page.locator("nav.worlds button", { hasText: /\u96fe\u6e2f/ }).click();
-  await phone.page.locator(".hero-actions button.action").first().click();
-  await phone.page.locator("main.game").waitFor({ state: "visible" });
+  await phone.page.locator('[data-slot="world-selector"] button', { hasText: /\u96fe\u6e2f/ }).click();
+  await phone.page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await phone.page.locator(".game").waitFor({ state: "visible" });
   await waitForIdb(phone.page, 1);
   await phone.context.clearCookies();
-  await phone.page.goto(pubServer.url);
-  await phone.page.locator("main.home").waitFor({ state: "visible" });
-  await phone.page.locator("nav.worlds button", { hasText: /\u96fe\u6e2f/ }).click();
-  await phone.page.locator("nav.games a").first().click();
-  await phone.page.locator("main.game").waitFor({ state: "visible" });
+  await phone.page.goto(pubServer.url, { waitUntil: "domcontentloaded" });
+  await phone.page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  await phone.page.locator('[data-slot="world-selector"] button', { hasText: /\u96fe\u6e2f/ }).click();
+  await phone.page.locator('[data-slot="saves-list"] [data-game-id] button').first().click();
+  await phone.page.locator(".game").waitFor({ state: "visible" });
   await assertNoOverflow(phone.page, "phone zh-CN restored public game");
   phone.assertNoErrors();
 
@@ -672,24 +699,25 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   const privPage = await privCtx.newPage();
   const privErrors: string[] = [];
   privPage.on("pageerror", (e) => privErrors.push(e.message));
-  await privPage.goto(privServer.url);
+  await privPage.goto(privServer.url, { waitUntil: "domcontentloaded" });
+  await privPage.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   await startDemoGame(privPage, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   await sendAnswer(privPage, "Walk to the pier");
   await undo(privPage);
-  await privPage.getByRole("button", { name: "Adjust this game" }).click();
-  const privDrawer = privPage.getByRole("dialog", { name: "Adjust this game" });
+  const privDrawer = await openGameSettings(privPage);
   await privDrawer.getByRole("button", { name: "Rename" }).click();
   await privDrawer.getByRole("textbox", { name: "Save name" }).fill("Private Run");
-  await privDrawer.getByRole("button", { name: "Save" }).first().click();
+  await privDrawer.locator("form").getByRole("button", { name: "Save" }).click();
   await privDrawer.getByText("Private Run").waitFor({ state: "visible" });
   await privDrawer.getByRole("button", { name: "Close" }).click();
+  await privDrawer.waitFor({ state: "hidden" });
   // Assert BEFORE navigating away (page.goto resets window globals)!
   assert.deepEqual(await privPage.evaluate(() => (window as any).__privApiCounts), { idb: 0, channel: 0, locks: 0 });
-  await privPage.goto(privServer.url);
-  await privPage.locator("main.home").waitFor({ state: "visible" });
-  await privPage.locator("nav.worlds button", { hasText: "Mistport: Quiet Fog" }).click();
-  await privPage.locator("nav.games").getByRole("button", { name: "Delete" }).click();
-  await privPage.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await privPage.goto(privServer.url, { waitUntil: "domcontentloaded" });
+  await privPage.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  await privPage.locator('[data-slot="world-selector"] button', { hasText: "Mistport: Quiet Fog" }).click();
+  await privPage.locator('[data-slot="saves-list"]').getByRole("button", { name: "Delete" }).click();
+  await privPage.locator('[data-slot="confirm-dialog"]').getByRole("button", { name: "Delete" }).click();
   await privPage.waitForTimeout(150);
   assert.deepEqual(await privPage.evaluate(() => (window as any).__privApiCounts), { idb: 0, channel: 0, locks: 0 });
   assert.deepEqual(privErrors, []);
@@ -713,14 +741,14 @@ test("public idle eviction pauses SSE without reclaiming visitor slot (maxVisito
   assert.equal(visitors.stats().visitors, 1);
 
   // Type a draft before going idle so we verify it survives idle eviction cleanly.
-  await a.page.locator("main.game form").getByRole("textbox").fill("Unsent note before idle");
+  await a.page.locator(".game form").getByRole("textbox").fill("Unsent note before idle");
 
   // Evict idle Tab A -> SSE receives {"type":"idle"}, pauses reconnects, and frees the visitor slot.
   clock += 31 * 60_000;
   assert.equal(visitors.sweep(), 1);
   assert.equal(visitors.stats().visitors, 0);
   await a.page.getByText(/Session paused after inactivity/i).waitFor({ state: "visible" });
-  assert.equal(await a.page.locator("main.game form").getByRole("textbox").inputValue(), "Unsent note before idle");
+  assert.equal(await a.page.locator(".game form").getByRole("textbox").inputValue(), "Unsent note before idle");
 
   // Wait past the 2s reconnect interval and sweep again -> idle Tab A must NOT reconnect or reclaim the slot!
   await a.page.waitForTimeout(2600);
@@ -738,7 +766,7 @@ test("public idle eviction pauses SSE without reclaiming visitor slot (maxVisito
   clock += 31 * 60_000;
   assert.equal(visitors.sweep(), 1);
   assert.equal(visitors.stats().visitors, 0);
-  await a.page.locator("main.game form").getByRole("button").click();
+  await a.page.locator('.game form button[type="submit"]').click();
   await a.page.waitForFunction((oldId) => {
     if (location.hash.slice(2) === oldId || document.documentElement.dataset.state !== "idle") return false;
     return [...document.querySelectorAll(".story .said-text")].some((n) => n.textContent === "Unsent note before idle");
@@ -760,7 +788,7 @@ test("public idle eviction pauses SSE without reclaiming visitor slot (maxVisito
     (prevId) => location.hash.slice(2) !== prevId && document.documentElement.dataset.state === "idle",
     resumedId,
   );
-  assert.match((await a.page.locator("main.game").textContent()) ?? "", /Unsent note before idle/);
+  assert.match((await a.page.locator(".game").textContent()) ?? "", /Unsent note before idle/);
   assert.equal(visitors.stats().visitors, 1);
 
   // Missed idle event while offline: disconnect active SSE socket, sweep after 31 min while offline, reconnect -> server sends idle signal, 0 auto /restore, slot stays 0!

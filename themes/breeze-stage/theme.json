@@ -1,0 +1,58 @@
+{
+  "title": {
+    "en": "Breeze Stage",
+    "zh": "海风舞台",
+    "ja": "潮風ステージ",
+    "ru": "Сцена бриза"
+  },
+  "modes": ["dark", "light"],
+  "settings": {
+    "glassBlur": {
+      "type": "number",
+      "label": {
+        "en": "Glass wing frost",
+        "zh": "毛玻璃磨砂强度",
+        "ja": "すりガラスの強さ",
+        "ru": "Размытие стекла"
+      },
+      "min": 0,
+      "max": 32,
+      "step": 2,
+      "unit": "px",
+      "default": 18,
+      "cssVar": "--theme-blur"
+    },
+    "sceneryDim": {
+      "type": "number",
+      "label": {
+        "en": "Scenery shade",
+        "zh": "背景风景压暗",
+        "ja": "背景の暗さ",
+        "ru": "Затемнение фона"
+      },
+      "min": 10,
+      "max": 75,
+      "step": 5,
+      "unit": "%",
+      "default": 36,
+      "cssVar": "--theme-scrim"
+    },
+    "dialogueFrame": {
+      "type": "enum",
+      "label": {
+        "en": "Stage dialogue style",
+        "zh": "舞台对话栏风格",
+        "ja": "舞台セリフ枠",
+        "ru": "Стиль диалога сцены"
+      },
+      "options": ["glass", "cinema", "ribbon"],
+      "default": "glass",
+      "optionLabels": {
+        "glass": { "en": "Frosted glass card", "zh": "毛玻璃浮卡", "ja": "ガラスカード", "ru": "Матовое стекло" },
+        "cinema": { "en": "Widescreen cinema", "zh": "影院通栏", "ja": "シネマバー", "ru": "Кинопанель" },
+        "ribbon": { "en": "Luminous ribbon", "zh": "流光轻边", "ja": "ルミナス帯", "ru": "Светящаяся лента" }
+      },
+      "attr": "data-theme-stage-frame"
+    }
+  }
+}

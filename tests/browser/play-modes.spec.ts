@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, waitForState } from "./harness.ts";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, toggleColorMode, waitForState } from "./harness.ts";
 
 let browser: Browser;
 
@@ -89,9 +89,9 @@ test("desktop & phone: spectator bounded auto-advance with Stop button, characte
   });
 
   // 1. Spectator mode: bounded Auto-advance runs exact N steps, and Stop halts cleanly mid-run.
-  await page.locator("nav.worlds button", { hasText: "Spectator Harbor" }).click();
-  await page.locator(".hero-actions button.action").first().click();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-selector"] button', { hasText: "Spectator Harbor" }).click();
+  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
   await waitForState(page, "idle");
   const autoBar = page.locator(".auto-bar");
   await autoBar.waitFor({ state: "visible" });
@@ -117,16 +117,16 @@ test("desktop & phone: spectator bounded auto-advance with Stop button, characte
   assert.ok(afterStop < startCount + 10);
 
   // Light mode check.
-  await page.locator(".rail-foot button").first().click();
+  await toggleColorMode(page);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.mode), "light");
   await assertNoOverflow(page, "desktop spectator light");
 
   // 2. Character Voices renders Read nameplates cleanly via D3 dialogue parser.
-  await page.locator("header.topbar .back-link").click();
-  await page.locator("main.home").waitFor({ state: "visible" });
-  await page.locator("nav.worlds button", { hasText: "Voices of Harbor" }).click();
-  await page.locator(".hero-actions button.action").first().click();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.locator(".game header .back-link").click();
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-selector"] button', { hasText: "Voices of Harbor" }).click();
+  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
   await waitForState(page, "idle");
   assert.equal(await page.locator(".auto-bar").isVisible(), false);
   await page.locator(".dialogue-name", { hasText: "Su Yao" }).first().waitFor({ state: "visible" });
@@ -137,9 +137,9 @@ test("desktop & phone: spectator bounded auto-advance with Stop button, characte
 
   // 3. Phone + zh-CN: localized Spectator auto-advance controls fit cleanly without overflow.
   const phone = await openApp(t, { browser, server, viewport: VIEWPORTS.phone, locale: "zh-CN" });
-  await phone.page.locator("nav.worlds button", { hasText: "\u65c1\u89c2\u6e2f\u53e3" }).click();
-  await phone.page.locator(".hero-actions button.action").first().click();
-  await phone.page.locator("main.game").waitFor({ state: "visible" });
+  await phone.page.locator('[data-slot="world-selector"] button', { hasText: "\u65c1\u89c2\u6e2f\u53e3" }).click();
+  await phone.page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await phone.page.locator(".game").waitFor({ state: "visible" });
   await waitForState(phone.page, "idle");
   await phone.page.locator(".auto-bar").getByRole("button", { name: "\u81ea\u52a8\u63a8\u8fdb" }).waitFor({ state: "visible" });
   await assertNoOverflow(phone.page, "phone zh-CN spectator");
@@ -161,9 +161,9 @@ test("auto-bar stays hidden when spectator is enabled on a normal narrator, and 
   });
 
   // 1. Start Spectator Harbor, run 1 step, then start Auto-advance 6 and trigger a cross-tab goto during the 220ms delay.
-  await page.locator("nav.worlds button", { hasText: "Spectator Harbor" }).click();
-  await page.locator(".hero-actions button.action").first().click();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-selector"] button', { hasText: "Spectator Harbor" }).click();
+  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
   await waitForState(page, "idle");
   const gameId = decodeURIComponent(new URL(page.url()).hash.replace(/^#\/?/, ""));
   const autoBar = page.locator(".auto-bar");
@@ -187,8 +187,8 @@ test("auto-bar stays hidden when spectator is enabled on a normal narrator, and 
   assert.equal(await autoBar.getByRole("button", { name: "Auto-advance" }).isVisible(), true);
 
   // 2. Enabling official.narrator-spectator mid-game on a normal narrator never unlocks the auto-bar.
-  await page.locator("header.topbar .back-link").click();
-  await page.locator("main.home").waitFor({ state: "visible" });
+  await page.locator(".game header .back-link").click();
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   await startDemoGame(page, { world: "A Letter for the Lighthouse" });
   const mhId = decodeURIComponent(new URL(page.url()).hash.replace(/^#\/?/, ""));
   const enableRes = await fetch(`${server.url}/games/${encodeURIComponent(mhId)}/call`, {

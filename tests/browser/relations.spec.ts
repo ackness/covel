@@ -11,6 +11,7 @@ import {
   launchBrowser,
   openApp,
   startDemoGame,
+  toggleColorMode,
 } from "./harness.ts";
 
 let browser: Browser;
@@ -136,7 +137,7 @@ test("desktop: SVG relations graph renders people vs factions, attitudes, toolti
   assert.equal(await svg.locator("g.is-dim").count(), 0);
 
   // Light mode renders cleanly without overflow.
-  await page.locator(".rail-foot button").first().click();
+  await toggleColorMode(page);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.mode), "light");
   await assertInViewport(page, svg, "desktop relations svg light");
   await assertNoOverflow(page, "desktop relations light");
@@ -156,7 +157,7 @@ test("phone & zh-CN: Relations SVG graph works in mobile drawer and simple world
   await assertNoOverflow(page, "phone zh-CN relations");
 
   await page.locator("button.panel-toggle").click();
-  const drawer = page.locator("dialog.drawer");
+  const drawer = page.locator('[data-slot="sheet-content"]');
   await drawer.waitFor({ state: "visible" });
   await drawer.getByRole("tab", { name: "\u5173\u7cfb" }).click();
   const svg = drawer.locator("svg.rel-graph");

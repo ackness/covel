@@ -89,17 +89,14 @@ test("two pages follow one game, each in its own language", async (t) => {
   assert.equal(start.texts.undo, "元に戻す");
   assert.equal(start.texts.follow_world, "世界に合わせる");
   assert.deepEqual(start.themes.map((theme) => [theme.id, theme.title]), [
-      ["abyss", "\u6df1\u6df5"],
-      ["aurora", "\u30aa\u30fc\u30ed\u30e9"],
-      ["book", "書物"],
-      ["modern", "\u30e2\u30c0\u30f3"],
-      ["nocturne", "夜想"],
-      ["panel", "パネル"],
-      ["paper", "\u7d19\u7b8b"],
-      ["stage", "舞台"],
-    ],);
+    ["breeze-stage", "\u6f6e\u98a8\u30b9\u30c6\u30fc\u30b8"],
+    ["default", "\u6a19\u6e96"],
+    ["ink-mist", "\u58a8\u9727"],
+    ["lantern-chronicle", "\u706f\u706b\u5e74\u4ee3\u8a18"],
+    ["midnight-dossier", "\u6df1\u591c\u30d5\u30a1\u30a4\u30eb"],
+  ]);
   const mistport = start.worlds.find((world) => world.id === "mistport");
-  assert.deepEqual([mistport?.theme, mistport?.style], ["stage", "style.css"]);
+  assert.deepEqual([mistport?.theme, mistport?.style], ["ink-mist", "style.css"]);
   assert.deepEqual(start.worlds.map((w) => w.id).sort(), ["haruka-academy", "lantern-barrow", "last-train", "mistport"]);
 });
 
@@ -184,9 +181,11 @@ test("save operations use the same origin and password checks as play", async (t
 test("theme and world stylesheets are served safely and path tricks are refused", async (t) => {
   const { base } = await setup(t);
   for (const [path, fragment] of [
-    ["/themes/nocturne/theme.css", "Nocturne"],
-    ["/themes/stage/theme.css", "#8fd3dc"],
-    ["/themes/book/theme.css", "#f0f1ec"],
+    ["/themes/default/theme.css", "Studio"],
+    ["/themes/ink-mist/theme.css", "#f0f1ec"],
+    ["/themes/lantern-chronicle/theme.css", "--theme-glow"],
+    ["/themes/midnight-dossier/theme.css", "data-theme-grid"],
+    ["/themes/breeze-stage/theme.css", "--theme-blur"],
     ["/worlds/mistport/style.css", "official.sheet"],
   ] as const) {
     const res = await fetch(base + path);
@@ -196,31 +195,33 @@ test("theme and world stylesheets are served safely and path tricks are refused"
     assert.ok((await res.text()).includes(fragment), path);
   }
   for (const font of [
+    "/themes/default/geist-latin-wght-normal.woff2",
+    "/themes/default/fraunces-latin-opsz-normal.woff2",
+    "/themes/default/fraunces-latin-opsz-italic.woff2",
+    "/themes/default/newsreader-latin-wght-normal.woff2",
+    "/themes/default/newsreader-latin-wght-italic.woff2",
     "/themes/nocturne/geist-latin-wght-normal.woff2",
-    "/themes/nocturne/fraunces-latin-opsz-normal.woff2",
-    "/themes/nocturne/fraunces-latin-opsz-italic.woff2",
     "/themes/book/newsreader-latin-wght-normal.woff2",
-    "/themes/book/newsreader-latin-wght-italic.woff2",
   ]) {
     const res = await fetch(base + font);
     assert.equal(res.status, 200, font);
     assert.equal(res.headers.get("content-type"), "font/woff2");
   }
   for (const bad of [
-    "/themes/nocturne/LICENSE-Geist.txt",
-    "/themes/stage/theme.json",
-    "/themes/stage/..%2F..%2Fpackage.json",
+    "/themes/default/LICENSE-Geist.txt",
+    "/themes/breeze-stage/theme.json",
+    "/themes/breeze-stage/..%2F..%2Fpackage.json",
     "/themes/..%2Fworlds/mistport/style.css",
     "/themes/%ZZ/theme.css",
     "/themes/missing/theme.css",
-    "/themes/stage/sub/a.css",
+    "/themes/breeze-stage/sub/a.css",
     "/worlds/mistport/world.json",
     "/worlds/mistport/world.en.md",
     "/worlds/mistport/..%2Flantern-barrow/world.en.md",
   ]) {
     assert.equal((await fetch(base + bad)).status, 404, bad);
   }
-  const cross = await fetch(`${base}/themes/stage/theme.css`, { headers: { "sec-fetch-site": "cross-site" } });
+  const cross = await fetch(`${base}/themes/breeze-stage/theme.css`, { headers: { "sec-fetch-site": "cross-site" } });
   assert.equal(cross.status, 403);
 });
 
@@ -244,7 +245,7 @@ test("with a password nothing is given away without it", async (t) => {
   const { base } = await setup(t, "open sesame");
   const get = (path: string, password?: string) =>
     fetch(base + path, { headers: password === undefined ? {} : { authorization: `Basic ${btoa(`me:${password}`)}` } });
-  for (const path of ["/", "/start", "/worlds/mistport/cover.webp", "/themes/stage/theme.css", "/worlds/mistport/style.css"]) {
+  for (const path of ["/", "/start", "/worlds/mistport/cover.webp", "/themes/breeze-stage/theme.css", "/worlds/mistport/style.css"]) {
     assert.equal((await get(path)).status, 401);
     assert.equal((await get(path, "open")).status, 401);
     assert.equal((await get(path, "open sesame")).status, 200);
@@ -270,9 +271,9 @@ test("the web offers packs, applies matching extensions and reads the saved orig
     await writeFile(join(root, id, "plugin.json"), JSON.stringify({ id, title, summary: title }));
     await writeFile(join(root, id, "index.ts"), 'throw new Error("never");');
   }
-  await mkdir(join(root, "stage"));
-  await writeFile(join(root, "stage/theme.json"), JSON.stringify({ title }));
-  await writeFile(join(root, "stage/theme.css"), "body {}");
+  await mkdir(join(root, "breeze-stage"));
+  await writeFile(join(root, "breeze-stage/theme.json"), JSON.stringify({ title }));
+  await writeFile(join(root, "breeze-stage/theme.css"), "body {}");
   await writeFile(join(root, "fog/plugin.json"), JSON.stringify({ id: "ann.fog", title, summary: title }));
   await writeFile(join(root, "fog/index.ts"), 'throw new Error("never");');
   await writeFile(join(root, "port/theme.json"), JSON.stringify({ title }));
@@ -281,12 +282,12 @@ test("the web offers packs, applies matching extensions and reads the saved orig
   const { base, post, kernel, packs, watch } = await setup(t, undefined, root);
   assert.match(packs.errors.get(join(root, "broken"))!, /main/);
   assert.match(packs.errors.get(join(root, "mistport"))!, /Duplicate world/);
-  assert.match(packs.errors.get(join(root, "stage"))!, /Duplicate theme/);
+  assert.match(packs.errors.get(join(root, "breeze-stage"))!, /Duplicate theme/);
   for (const id of ["official.plot", "official.storage-sqlite"]) assert.match(packs.errors.get(join(root, id))!, /Duplicate plugin/);
   const read = async () => (await (await fetch(base + "/start")).json()) as Start;
   const { worlds, themes } = await read();
   assert.ok(themes.some((theme) => theme.id === "port"));
-  assert.equal(worlds.find((w) => w.id === "mistport")?.theme, "stage");
+  assert.equal(worlds.find((w) => w.id === "mistport")?.theme, "ink-mist");
   assert.ok(!worlds.some((w) => ["broken", "journal", "fog"].includes(w.id)));
   const port = worlds.find((w) => w.id === "port")!;
   assert.deepEqual(port.extensions.map(({ id }) => id), ["fog", "journal"]);

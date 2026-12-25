@@ -1,6 +1,6 @@
 import type { Json } from "#kernel";
 import { ChevronDown, RotateCcw, SlidersHorizontal } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import type { Start, WorldInfo } from "@/api/client.ts";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 
 const DEFAULT_PACK = "__world_default__";
+const CUSTOM_PACK = "__custom__";
 
 export type ReadyDraft = {
   pack: string;
@@ -28,6 +29,88 @@ export function defaultReady(world: WorldInfo): ReadyDraft {
     plugins: [...(world.plugins ?? [main])],
     extensions: [],
   };
+}
+
+function samePluginSet(a: readonly string[], b: readonly string[]): boolean {
+  const sa = new Set(a);
+  const sb = new Set(b);
+  return sa.size === sb.size && [...sa].every((id) => sb.has(id));
+}
+
+function resolvePackId(world: WorldInfo, packs: Start["gameplayPacks"], main: string, plugins: readonly string[]): string {
+  const defaultMain = world.main ?? "official.narrator";
+  const defaultPlugins = world.plugins ?? [defaultMain];
+  if (main === defaultMain && samePluginSet(plugins, defaultPlugins)) return DEFAULT_PACK;
+  const matched = packs.find((pack) => pack.main === main && samePluginSet(plugins, pack.plugins));
+  return matched ? matched.id : CUSTOM_PACK;
+}
+
+function RadioPillGroup({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: readonly { id: string; title: string; summary?: string }[];
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const activeIdx = Math.max(0, options.findIndex((o) => o.id === value));
+
+  const move = (nextIdx: number) => {
+    const target = options[nextIdx];
+    if (!target) return;
+    refs.current[nextIdx]?.focus();
+    if (target.id !== value) onChange(target.id);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (options.length <= 1) return;
+    const rtl = typeof getComputedStyle === "function" && getComputedStyle(event.currentTarget).direction === "rtl";
+    let next: number | undefined;
+    if (event.key === "ArrowRight") next = (idx + (rtl ? -1 : 1) + options.length) % options.length;
+    else if (event.key === "ArrowLeft") next = (idx + (rtl ? 1 : -1) + options.length) % options.length;
+    else if (event.key === "ArrowDown") next = (idx + 1) % options.length;
+    else if (event.key === "ArrowUp") next = (idx - 1 + options.length) % options.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = options.length - 1;
+    if (next === undefined) return;
+    event.preventDefault();
+    move(next);
+  };
+
+  return (
+    <div role="radiogroup" aria-label={label} data-slot="ready-radiogroup" className="flex flex-wrap gap-2">
+      {options.map((entry, idx) => {
+        const selected = entry.id === value;
+        return (
+          <button
+            key={entry.id || "none"}
+            ref={(el) => {
+              refs.current[idx] = el;
+            }}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            tabIndex={idx === activeIdx ? 0 : -1}
+            title={entry.summary || undefined}
+            onClick={() => move(idx)}
+            onKeyDown={(event) => handleKeyDown(event, idx)}
+            className={cn(
+              "cursor-pointer rounded-sm border px-3 py-1.5 text-xs font-medium transition-colors duration-[var(--dur-fast)] ease-[var(--ease-out)] active:scale-[0.985]",
+              selected
+                ? "border-primary bg-primary/15 text-foreground ring-1 ring-primary/35"
+                : "border-border bg-secondary/50 text-muted-foreground hover:border-input hover:text-foreground",
+            )}
+          >
+            {entry.title}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 function isCustomized(world: WorldInfo, draft: ReadyDraft): boolean {
@@ -70,6 +153,7 @@ export function GettingReady({
   const activeCombat = combatPlugins.find((p) => chosenPlugins.has(p.id))?.id ?? "";
 
   const handlePackChange = (packId: string) => {
+    if (packId === CUSTOM_PACK) return;
     const pack = info.gameplayPacks.find((p) => p.id === packId);
     onChange({
       pack: packId,
@@ -83,21 +167,24 @@ export function GettingReady({
     const next = new Set(chosenPlugins);
     for (const p of mainPlugins) next.delete(p.id);
     next.add(nextMain);
-    onChange({ pack: DEFAULT_PACK, main: nextMain, plugins: [...next], extensions: value.extensions });
+    const plugins = [...next];
+    onChange({ pack: resolvePackId(world, info.gameplayPacks, nextMain, plugins), main: nextMain, plugins, extensions: value.extensions });
   };
 
   const handleCombatChange = (nextCombat: string) => {
     const next = new Set(chosenPlugins);
     for (const p of combatPlugins) next.delete(p.id);
     if (nextCombat) next.add(nextCombat);
-    onChange({ pack: DEFAULT_PACK, main: value.main, plugins: [...next], extensions: value.extensions });
+    const plugins = [...next];
+    onChange({ pack: resolvePackId(world, info.gameplayPacks, value.main, plugins), main: value.main, plugins, extensions: value.extensions });
   };
 
   const handleExtraToggle = (pluginId: string, checked: boolean) => {
     const next = new Set(chosenPlugins);
     if (checked) next.add(pluginId);
     else next.delete(pluginId);
-    onChange({ pack: DEFAULT_PACK, main: value.main, plugins: [...next], extensions: value.extensions });
+    const plugins = [...next];
+    onChange({ pack: resolvePackId(world, info.gameplayPacks, value.main, plugins), main: value.main, plugins, extensions: value.extensions });
   };
 
   const handleExtensionToggle = (extId: string, checked: boolean) => {
@@ -186,6 +273,9 @@ export function GettingReady({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={DEFAULT_PACK}>{t("gameplay_default")}</SelectItem>
+                {value.pack === CUSTOM_PACK ? (
+                  <SelectItem value={CUSTOM_PACK}>{t("customized_badge")}</SelectItem>
+                ) : null}
                 {info.gameplayPacks.map((pack) => (
                   <SelectItem key={pack.id} value={pack.id}>
                     {pack.title}
@@ -201,61 +291,24 @@ export function GettingReady({
           {mainPlugins.length > 1 ? (
             <fieldset className="space-y-2 border-0 p-0">
               <legend className="text-xs font-medium text-muted-foreground">{t("narrator_slot")}</legend>
-              <div role="radiogroup" aria-label={t("narrator_slot")} className="flex flex-wrap gap-2">
-                {mainPlugins.map((plugin) => {
-                  const selected = value.main === plugin.id;
-                  return (
-                    <button
-                      key={plugin.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      title={plugin.summary}
-                      onClick={() => handleMainChange(plugin.id)}
-                      className={cn(
-                        "cursor-pointer rounded-sm border px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.985]",
-                        selected
-                          ? "border-primary bg-primary/15 text-foreground ring-1 ring-primary/35"
-                          : "border-border bg-secondary/50 text-muted-foreground hover:border-input hover:text-foreground",
-                      )}
-                    >
-                      {plugin.title}
-                    </button>
-                  );
-                })}
-              </div>
+              <RadioPillGroup
+                label={t("narrator_slot")}
+                options={mainPlugins}
+                value={value.main}
+                onChange={handleMainChange}
+              />
             </fieldset>
           ) : null}
 
           {combatPlugins.length > 0 ? (
             <fieldset className="space-y-2 border-0 p-0">
               <legend className="text-xs font-medium text-muted-foreground">{t("combat_slot")}</legend>
-              <div role="radiogroup" aria-label={t("combat_slot")} className="flex flex-wrap gap-2">
-                {[
-                  { id: "", title: t("combat_none"), summary: "" },
-                  ...combatPlugins,
-                ].map((entry) => {
-                  const selected = activeCombat === entry.id;
-                  return (
-                    <button
-                      key={entry.id || "none"}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      title={entry.summary || undefined}
-                      onClick={() => handleCombatChange(entry.id)}
-                      className={cn(
-                        "cursor-pointer rounded-sm border px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.985]",
-                        selected
-                          ? "border-primary bg-primary/15 text-foreground ring-1 ring-primary/35"
-                          : "border-border bg-secondary/50 text-muted-foreground hover:border-input hover:text-foreground",
-                      )}
-                    >
-                      {entry.title}
-                    </button>
-                  );
-                })}
-              </div>
+              <RadioPillGroup
+                label={t("combat_slot")}
+                options={[{ id: "", title: t("combat_none"), summary: "" }, ...combatPlugins]}
+                value={activeCombat}
+                onChange={handleCombatChange}
+              />
             </fieldset>
           ) : null}
 

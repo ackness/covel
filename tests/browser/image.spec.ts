@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, test, type TestContext } from "node:test";
 import { deflateSync } from "node:zlib";
 import type { Browser } from "playwright";
-import { VIEWPORTS, assertInViewport, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, startServer, waitForState } from "./harness.ts";
+import { VIEWPORTS, assertInViewport, assertNoOverflow, launchBrowser, openApp, openGlobalSettings, sendAnswer, startDemoGame, startServer, toggleColorMode, waitForState } from "./harness.ts";
 
 let browser: Browser;
 
@@ -116,15 +116,16 @@ test("desktop dark & light: configuring image shows Illustrate button, renders l
   const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
 
   // Configure mock provider + image role via Global Settings -> Models.
-  await page.locator(".model-guide").getByRole("button", { name: "Set up models" }).click();
-  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await page.locator('[data-slot="model-guide"]').getByRole("button", { name: "Set up models" }).click();
+  const dialog = page.locator('[data-slot="dialog-content"]').last();
   await dialog.waitFor({ state: "visible" });
-  await dialog.locator(".provider-card").first().getByRole("textbox", { name: "API address" }).fill(mock.baseUrl);
+  await dialog.getByRole("textbox", { name: "API address" }).first().fill(mock.baseUrl);
   await dialog.getByRole("textbox", { name: "Default model" }).fill("main/mock-chat");
   await dialog.getByRole("textbox", { name: "Illustration (image)" }).fill("main/mock-img");
   await dialog.getByRole("button", { name: "Save" }).click();
-  await dialog.locator(".models-status", { hasText: "Saved" }).waitFor({ state: "visible" });
+  await page.locator('[data-slot="toast"]', { hasText: "Saved" }).waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
 
   // Start Mist Harbour and send a turn; zero automatic image calls should occur.
   await startDemoGame(page, { world: "Mistport: Quiet Fog" });
@@ -137,12 +138,12 @@ test("desktop dark & light: configuring image shows Illustrate button, renders l
   // Click Illustrate: 202 returns reserved id -> pending placeholder -> ready PNG image via /assets/:id.
   const imgResp = page.waitForResponse((res) => res.url().includes("/assets/asset-") && !res.url().endsWith("/info") && res.status() === 200);
   await btn.click();
-  await page.locator(".prose-picture .asset-slot").last().waitFor({ state: "visible" });
+  await page.locator(".prose-picture [data-asset-id]").last().waitFor({ state: "visible" });
   const fetched = await imgResp;
   assert.equal(fetched.headers()["content-type"], "image/png");
   assert.equal(mock.imageCalls, 1);
 
-  const img = page.locator('.prose-picture .asset-slot[data-state="ready"] img').last();
+  const img = page.locator('.prose-picture img[data-state="ready"]').last();
   await img.waitFor({ state: "visible" });
   const dims = await img.evaluate((node: HTMLImageElement) => ({ complete: node.complete, width: node.naturalWidth, height: node.naturalHeight }));
   assert.equal(dims.complete, true);
@@ -152,17 +153,17 @@ test("desktop dark & light: configuring image shows Illustrate button, renders l
   await assertNoOverflow(page, "desktop dark game with illustration");
 
   // Switch to light mode and confirm clean layout.
-  await page.getByRole("button", { name: "Light mode" }).click();
+  await toggleColorMode(page);
   await assertInViewport(page, img, "desktop light generated illustration");
   await assertNoOverflow(page, "desktop light game with illustration");
 
   // Clearing the image role mid-game immediately hides Illustrate buttons.
-  await page.getByRole("button", { name: "Settings" }).click();
-  await dialog.waitFor({ state: "visible" });
-  await dialog.getByRole("textbox", { name: "Illustration (image)" }).fill("");
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await dialog.locator(".models-status", { hasText: "Saved" }).waitFor({ state: "visible" });
-  await dialog.getByRole("button", { name: "Close" }).click();
+  const modelsDialog = await openGlobalSettings(page, "Models");
+  await modelsDialog.getByRole("textbox", { name: "Illustration (image)" }).fill("");
+  await modelsDialog.getByRole("button", { name: "Save" }).click();
+  await page.locator('[data-slot="toast"]', { hasText: "Saved" }).last().waitFor({ state: "visible" });
+  await modelsDialog.getByRole("button", { name: "Close" }).click();
+  await modelsDialog.waitFor({ state: "hidden" });
   assert.equal(await page.locator(".prose-illustrate").count(), 0);
   assertNoErrors();
 });
@@ -187,7 +188,7 @@ test("phone width (zh-CN): localized Illustrate button renders placeholder then 
   await assertNoOverflow(page, "phone zh-CN game with Illustrate button");
 
   await btn.click();
-  const img = page.locator('.prose-picture .asset-slot[data-state="ready"] img').last();
+  const img = page.locator('.prose-picture img[data-state="ready"]').last();
   await img.waitFor({ state: "visible" });
   await assertInViewport(page, img, "phone zh-CN generated illustration");
   await assertNoOverflow(page, "phone zh-CN game after illustration renders");
@@ -217,19 +218,19 @@ test("generated illustrations survive reading-window redraws when new turns shif
 
   // Illustrate the 10th step and wait for ready PNG.
   await page.locator(".prose-illustrate").last().click();
-  const imgBefore = page.locator('.prose-picture .asset-slot[data-state="ready"] img');
+  const imgBefore = page.locator('.prose-picture img[data-state="ready"]');
   await imgBefore.waitFor({ state: "visible" });
   const assetSrc = await imgBefore.getAttribute("src");
   assert.ok(assetSrc && assetSrc.includes("/assets/asset-"));
 
   // Send step 11 -> visible window shifts [1..10], redrawing step 10 -> illustration MUST survive!
   // (Submit directly since sliding window keeps .prose count at 10 while showing "Show earlier".)
-  const form = page.locator("main.game form");
+  const form = page.locator(".game form");
   await form.getByRole("textbox").fill("Walk step 10");
-  await form.getByRole("button").click();
+  await form.locator('button[type="submit"]').click();
   await page.locator("button.show-earlier").waitFor({ state: "visible" });
   await waitForState(page, "idle");
-  const imgAfterShift = page.locator(`.prose-picture .asset-slot[data-state="ready"] img[src="${assetSrc}"]`);
+  const imgAfterShift = page.locator(`.prose-picture img[data-state="ready"][src="${assetSrc}"]`);
   await imgAfterShift.waitFor({ state: "visible" });
   assert.equal(await imgAfterShift.evaluate((n: HTMLImageElement) => n.complete && n.naturalWidth === 320), true);
 
@@ -260,30 +261,30 @@ test("version compare hides dynamically added illustrations and covel:models-rep
   await said.hover();
   await said.locator(".said-edit").click();
   await page.locator(".editing").waitFor({ state: "visible" });
-  await page.locator("form textarea").fill("Call out to the watchman");
-  await page.locator("form button.primary").click();
+  await page.locator(".game form textarea").fill("Call out to the watchman");
+  await page.locator('.game form button[type="submit"]').click();
   await page.locator(".said-text", { hasText: "Call out to the watchman" }).waitFor({ state: "visible" });
   await waitForState(page, "idle");
 
   // Generate an illustration on the latest branched reply BEFORE opening Compare.
-  await page.locator(".prose-illustrate").last().click();
-  const pic = page.locator(".prose-picture").last();
-  await pic.locator('.asset-slot[data-state="ready"] img').waitFor({ state: "visible" });
+  const branchedStep = page.locator(".story article").last();
+  await branchedStep.locator(".prose-illustrate").click();
+  await branchedStep.locator('.prose-picture img[data-state="ready"]').waitFor({ state: "visible" });
 
   // Open Compare -> BOTH the newly added .prose-picture AND .prose-actions MUST hide!
   const compareBtn = page.locator(".reply-versions").getByRole("button", { name: "Compare" });
   await compareBtn.click();
   await page.locator(".version-compare .version-card").first().waitFor({ state: "visible" });
-  assert.equal(await pic.evaluate((n) => (n as HTMLElement).hidden), true);
-  assert.equal(await page.locator(".prose-actions").last().evaluate((n) => (n as HTMLElement).hidden), true);
+  assert.equal(await branchedStep.locator(".prose-picture").count(), 0);
+  assert.equal(await branchedStep.locator(".prose-actions").count(), 0);
 
-  // Dispatch covel:models while Compare is open -> replaced .prose-actions MUST remain hidden!
+  // Dispatch covel:models while Compare is open -> .prose-actions MUST remain hidden!
   await page.evaluate(() => dispatchEvent(new Event("covel:models")));
-  assert.equal(await page.locator(".prose-actions").last().evaluate((n) => (n as HTMLElement).hidden), true);
+  assert.equal(await branchedStep.locator(".prose-actions").count(), 0);
 
   // Closing Compare restores both .prose-picture and .prose-actions cleanly!
   await compareBtn.click();
-  assert.equal(await pic.evaluate((n) => (n as HTMLElement).hidden), false);
-  assert.equal(await page.locator(".prose-actions").last().evaluate((n) => (n as HTMLElement).hidden), false);
+  await branchedStep.locator('.prose-picture img[data-state="ready"]').waitFor({ state: "visible" });
+  await branchedStep.locator(".prose-actions").waitFor({ state: "visible" });
   assertNoErrors();
 });

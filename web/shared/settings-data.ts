@@ -1,13 +1,20 @@
 import type { Json } from "#kernel";
 import type { SchemaNode } from "../messages.ts";
-import { APPEARANCE_LIMITS, CUSTOM_PREFIX, validateCustomTheme, validateOverrides, type AppearanceOverrides, type CustomTheme } from "./appearance.ts";
+import {
+  APPEARANCE_LIMITS, CUSTOM_PREFIX, THEME_SETTINGS_KEY,
+  isValidScopeId, listScopedAppearanceKeys, listScopedAppearances, scopedAppearanceKey,
+  validateCustomTheme, validateOverrides, validateScopedAppearance, validateThemeSettingsByTheme,
+  type AppearanceOverrides, type CustomTheme, type ScopedAppearance, type StorageLike, type ThemeSettingsByTheme,
+} from "./appearance.ts";
 import { parseVisibleMessages, type VisibleMessages } from "./reading.ts";
 
-export type StoreLike = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
+export type StoreLike = StorageLike;
 export type PluginSchemas = Record<string, SchemaNode>;
 export type SettingsBundle = {
   language?: string; theme?: string; mode?: "dark" | "light"; readingWidth?: "narrow" | "normal" | "wide";
-  appearance?: AppearanceOverrides; customThemes?: CustomTheme[]; pluginDefaults?: Record<string, Record<string, Json>>;
+  appearance?: AppearanceOverrides; customThemes?: CustomTheme[]; themeSettings?: ThemeSettingsByTheme;
+  worldAppearances?: Record<string, ScopedAppearance>; gameAppearances?: Record<string, ScopedAppearance>;
+  pluginDefaults?: Record<string, Record<string, Json>>;
   soundEnabled?: boolean; soundVolume?: number; viewMode?: "read" | "stage"; panelClosed?: boolean; developerMode?: boolean;
   streamText?: boolean; updatesOpen?: boolean; visibleMessages?: VisibleMessages;
 };
@@ -18,7 +25,7 @@ export const BACKUP_KEY = "settingsBackup";
 export const MAX_SETTINGS_CHARS = 65_536;
 const STR_KEYS = ["language", "theme", "mode", "readingWidth", "viewMode"] as const;
 const BOOL_KEYS = ["soundEnabled", "panelClosed", "developerMode", "streamText", "updatesOpen"] as const;
-const JSON_KEYS = ["appearance", "customThemes", "pluginDefaults"] as const;
+const JSON_KEYS = ["appearance", "customThemes", THEME_SETTINGS_KEY, "pluginDefaults"] as const;
 const PREF_KEYS = [...STR_KEYS, ...BOOL_KEYS, ...JSON_KEYS, "soundVolume", "visibleMessages"] as const;
 
 const LANG_RE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i;
@@ -198,12 +205,45 @@ export function validateSettingsBundle(raw: unknown, strict = false, schemas?: P
       if (themes.length > 0) out.customThemes = themes;
     }
   }
+  if (raw.themeSettings !== undefined) {
+    if (REMOTE_RE.test(JSON.stringify(raw.themeSettings))) { if (strict) return { ok: false, reason: "unsafe_theme_settings" }; }
+    else {
+      const checked = validateThemeSettingsByTheme(raw.themeSettings, strict);
+      if (!checked.ok) { if (strict) return checked; }
+      else if (Object.keys(checked.value).length > 0) out.themeSettings = checked.value;
+    }
+  }
+  for (const field of ["worldAppearances", "gameAppearances"] as const) {
+    if (raw[field] === undefined) continue;
+    if (!isObj(raw[field])) { if (strict) return { ok: false, reason: `invalid_${field}` }; continue; }
+    const entries = Object.entries(raw[field] as Record<string, unknown>);
+    if (entries.length > APPEARANCE_LIMITS.maxScopes && strict) return { ok: false, reason: `invalid_${field}` };
+    const map: Record<string, ScopedAppearance> = {};
+    for (const [id, entry] of entries.slice(0, APPEARANCE_LIMITS.maxScopes)) {
+      if (PROTO.has(id) || isSensitiveKey(id) || !isValidScopeId(id)) { if (strict) return { ok: false, reason: `invalid_${field}` }; continue; }
+      if (REMOTE_RE.test(JSON.stringify(entry))) { if (strict) return { ok: false, reason: `unsafe_${field}` }; continue; }
+      const checked = validateScopedAppearance(entry, strict);
+      if (!checked.ok) { if (strict) return checked; continue; }
+      if (Object.keys(checked.value).length > 0) map[id] = checked.value;
+    }
+    if (Object.keys(map).length > 0) out[field] = map;
+  }
   if (raw.pluginDefaults !== undefined) {
     const checked = sanitizePluginDefaults(raw.pluginDefaults, schemas, strict);
     if (!checked.ok) return checked;
     if (Object.keys(checked.value).length > 0) out.pluginDefaults = checked.value;
   }
-  if (out.theme?.startsWith(CUSTOM_PREFIX) && !(out.customThemes ?? []).some((t) => `${CUSTOM_PREFIX}${t.id}` === out.theme)) delete out.theme;
+  const hasCustom = (id: string) => (out.customThemes ?? []).some((t) => `${CUSTOM_PREFIX}${t.id}` === id);
+  if (out.theme?.startsWith(CUSTOM_PREFIX) && !hasCustom(out.theme)) delete out.theme;
+  for (const field of ["worldAppearances", "gameAppearances"] as const) {
+    const map = out[field];
+    if (!map) continue;
+    for (const [id, entry] of Object.entries(map)) {
+      if (entry.theme?.startsWith(CUSTOM_PREFIX) && !hasCustom(entry.theme)) delete entry.theme;
+      if (Object.keys(entry).length === 0) delete map[id];
+    }
+    if (Object.keys(map).length === 0) delete out[field];
+  }
   return { ok: true, settings: out };
 }
 
@@ -214,6 +254,10 @@ export function collectSettings(store: StoreLike | undefined = defStore(), schem
   for (const k of STR_KEYS) { const v = store.getItem(k); if (v) raw[k] = v; }
   for (const k of BOOL_KEYS) { const v = store.getItem(k); if (v === "1" || v === "0") raw[k] = v === "1"; }
   for (const k of JSON_KEYS) { const v = readJson(store, k); if (v !== undefined) raw[k] = v; }
+  const worlds = listScopedAppearances("world", store);
+  if (Object.keys(worlds).length > 0) raw.worldAppearances = worlds;
+  const games = listScopedAppearances("game", store);
+  if (Object.keys(games).length > 0) raw.gameAppearances = games;
   const vol = Number(store.getItem("soundVolume")?.trim() || NaN);
   if (Number.isFinite(vol)) raw.soundVolume = vol;
   const vis = parseVisibleMessages(store.getItem("visibleMessages"));
@@ -255,6 +299,13 @@ function writePrefTransaction(store: StoreLike, writes: readonly [string, string
 
 export function applySettings(s: SettingsBundle, store: StoreLike | undefined = defStore()): StorageResult {
   if (!store) return { ok: true };
+  const scopedWrites = new Map<string, string | undefined>(listScopedAppearanceKeys(store).map((k) => [k, undefined]));
+  for (const [id, val] of Object.entries(s.worldAppearances ?? {})) {
+    if (isValidScopeId(id) && Object.keys(val).length > 0) scopedWrites.set(scopedAppearanceKey("world", id), JSON.stringify(val));
+  }
+  for (const [id, val] of Object.entries(s.gameAppearances ?? {})) {
+    if (isValidScopeId(id) && Object.keys(val).length > 0) scopedWrites.set(scopedAppearanceKey("game", id), JSON.stringify(val));
+  }
   return writePrefTransaction(store, [
     ...STR_KEYS.map((k): [string, string | undefined] => [k, s[k]]),
     ...BOOL_KEYS.map((k): [string, string | undefined] => [k, s[k] !== undefined ? (s[k] ? "1" : "0") : undefined]),
@@ -262,16 +313,18 @@ export function applySettings(s: SettingsBundle, store: StoreLike | undefined = 
     ["visibleMessages", s.visibleMessages !== undefined ? String(s.visibleMessages) : undefined],
     ["appearance", s.appearance && Object.keys(s.appearance).length ? JSON.stringify(s.appearance) : undefined],
     ["customThemes", s.customThemes?.length ? JSON.stringify(s.customThemes) : undefined],
+    [THEME_SETTINGS_KEY, s.themeSettings && Object.keys(s.themeSettings).length ? JSON.stringify(s.themeSettings) : undefined],
     ["pluginDefaults", s.pluginDefaults && Object.keys(s.pluginDefaults).length ? JSON.stringify(s.pluginDefaults) : undefined],
+    ...scopedWrites.entries(),
   ]);
 }
 
 export const resetSettings = (store: StoreLike | undefined = defStore()): StorageResult =>
-  store ? writePrefTransaction(store, PREF_KEYS.map((k) => [k, undefined] as const)) : { ok: true };
+  store ? writePrefTransaction(store, [...PREF_KEYS, ...listScopedAppearanceKeys(store)].map((k) => [k, undefined] as const)) : { ok: true };
 
 export function backupSettings(store: StoreLike | undefined = defStore(), now = new Date(), schemas?: PluginSchemas): StorageResult<{ backup: SettingsBackup }> {
   const collected = collectSettings(store, schemas);
-  if (store && Object.keys(collected).length === 0 && PREF_KEYS.some((k) => store.getItem(k) !== null)) {
+  if (store && Object.keys(collected).length === 0 && (PREF_KEYS.some((k) => store.getItem(k) !== null) || listScopedAppearanceKeys(store).length > 0)) {
     return { ok: false, reason: "corrupt_settings" };
   }
   const backup: SettingsBackup = { savedAt: now.toISOString(), settings: collected };

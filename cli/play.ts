@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
-import { createProgram, formPayload, freshId, loadWorld, packHelp, programOptions, restore, saidIn, save, solveForm, type ReadableForm } from "./program.ts";
+import { createProgram, forkGame, formPayload, freshId, loadWorld, packHelp, programOptions, restore, saidIn, save, solveForm, type ReadableForm } from "./program.ts";
 import type { Proposal } from "#contracts/propose";
 import { proposalCards } from "../web/shared/format.ts";
 import { applyGameplaySelection } from "./gameplay.ts";
@@ -284,6 +284,17 @@ for await (const raw of createInterface({ input: process.stdin })) {
     else {
       await call("kernel@1/undo", null);
       if (!failed) out(`\n${t("undone")}\n`);
+    }
+  } else if (line === "/fork" || line.startsWith("/fork ")) {
+    const rest = line.slice(5).trim();
+    if (rest && !/^\d+$/.test(rest)) out(`${t("invalid_input")}\n`);
+    else {
+      try {
+        const forked = await forkGame(kernel, packs, game.id, { ...(rest ? { step: Number(rest) } : {}), assets: program.assets });
+        out(`\n--game ${forked.id}\n`);
+      } catch (error) {
+        report({ ok: false, error: toFailure(error) });
+      }
     }
   } else if (line === "/retry") {
     if (failed) await call(failed.name, failed.input, failed.request);

@@ -204,9 +204,21 @@ export async function openApp(t: TestContext, options: AppOptions = {}): Promise
 
   const page = await context.newPage();
   const errors: string[] = [];
+  await page.addInitScript(() => {
+    const win = window as unknown as { __cspViolations: string[] };
+    win.__cspViolations = [];
+    document.addEventListener("securitypolicyviolation", (event) => {
+      const msg = `${event.violatedDirective}: ${event.blockedURI || event.sample || "inline"}`;
+      win.__cspViolations.push(msg);
+      console.error(`CSP violation: ${msg}`);
+    });
+  });
   page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
   page.on("console", (message) => {
-    if (message.type() === "error") errors.push(`console.error: ${message.text()}`);
+    if (message.type() === "error") {
+      if (options.allowHttpErrors && message.text().startsWith("Failed to load resource: the server responded with a status of")) return;
+      errors.push(`console.error: ${message.text()}`);
+    }
   });
   if (!options.allowHttpErrors) {
     page.on("response", (response) => {
@@ -214,15 +226,61 @@ export async function openApp(t: TestContext, options: AppOptions = {}): Promise
     });
   }
 
-  await page.goto(`${server.url}${options.path ?? "/"}`);
-  await page.locator("main.home, main.game").waitFor({ state: "visible" });
+  await page.goto(`${server.url}${options.path ?? "/"}`, { waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="home-view"], .game').waitFor({ state: "visible" });
   return {
     page,
     context,
     server,
     errors,
-    assertNoErrors: () => assert.deepEqual(errors, [], `unexpected browser errors:\n${errors.join("\n")}`),
+    assertNoErrors: () => {
+      assert.deepEqual(errors, [], `unexpected browser errors:\n${errors.join("\n")}`);
+    },
   };
+}
+
+/** Asserts zero Content-Security-Policy violations occurred on the page. */
+export async function assertNoCspViolations(page: Page): Promise<void> {
+  const violations = await page.evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []);
+  assert.deepEqual(violations, [], `unexpected CSP violations:\n${violations.join("\n")}`);
+}
+
+/** Opens the Global Settings dialog (desktop rail or mobile bottom nav) and optionally selects a tab. */
+export async function openGlobalSettings(page: Page, tab?: string | RegExp): Promise<Locator> {
+  const viewport = page.viewportSize();
+  const nav = viewport && viewport.width < 640 ? '[data-slot="mobile-nav"]' : '[data-slot="desktop-rail"]';
+  await page.locator(`${nav} button:has(svg.lucide-settings)`).click();
+  const dialog = page.locator('[data-slot="dialog-content"]').last();
+  await dialog.waitFor({ state: "visible" });
+  if (tab !== undefined) {
+    await dialog.getByRole("tab", { name: tab }).click();
+  }
+  return dialog;
+}
+
+/** Opens the Game Settings sheet (Adjust/Plugins) from desktop rail or mobile bottom nav. */
+export async function openGameSettings(page: Page): Promise<Locator> {
+  const viewport = page.viewportSize();
+  const nav = viewport && viewport.width < 640 ? '[data-slot="mobile-nav"]' : '[data-slot="desktop-rail"]';
+  await page.locator(`${nav} button:has(svg.lucide-sliders-horizontal)`).click();
+  const sheet = page.locator('[data-slot="sheet-content"]').last();
+  await sheet.waitFor({ state: "visible" });
+  return sheet;
+}
+
+/** Selects an option from a Radix Select trigger. */
+export async function selectRadixOption(page: Page, trigger: Locator, option: string | RegExp): Promise<void> {
+  await trigger.click();
+  const item = page.getByRole("option", { name: option, exact: typeof option === "string" });
+  await item.waitFor({ state: "visible" });
+  await item.click();
+}
+
+/** Toggles dark/light color mode via the persistent shell nav button. */
+export async function toggleColorMode(page: Page): Promise<void> {
+  const viewport = page.viewportSize();
+  const nav = viewport && viewport.width < 640 ? '[data-slot="mobile-nav"]' : '[data-slot="desktop-rail"]';
+  await page.locator(`${nav} button:has(svg.lucide-sun, svg.lucide-moon)`).click();
 }
 
 export async function waitForState(page: Page, states: string | readonly string[]): Promise<string> {
@@ -240,10 +298,10 @@ export async function waitForState(page: Page, states: string | readonly string[
 /** Starts a game from the home page using the demo model and finishes any character setup. */
 export async function startDemoGame(page: Page, options: { world?: string; intro?: string } = {}): Promise<void> {
   if (options.world) {
-    await page.locator("nav.worlds button", { hasText: options.world }).click();
+    await page.locator('[data-slot="world-selector"] button', { hasText: options.world }).click();
   }
-  await page.locator(".hero-actions button.action").first().click();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
 
   let state = await waitForState(page, ["choice", "idle"]);
   while (state === "choice") {
@@ -269,9 +327,9 @@ export async function startDemoGame(page: Page, options: { world?: string; intro
 /** Submits a player response and waits for both the bubble and the narrator's reply to settle. */
 export async function sendAnswer(page: Page, text: string): Promise<void> {
   const beforeProse = await page.locator(".story .prose").count();
-  const form = page.locator("main.game form");
+  const form = page.locator(".game form");
   await form.getByRole("textbox").fill(text);
-  await form.getByRole("button").click();
+  await form.locator('button[type="submit"]').click();
   await page.waitForFunction(
     ({ expectedProse, expectedText }: { expectedProse: number; expectedText: string }) => {
       if (document.documentElement.dataset.state !== "idle") return false;
@@ -288,8 +346,9 @@ export async function sendAnswer(page: Page, text: string): Promise<void> {
 export async function undo(page: Page, label = "Undo"): Promise<void> {
   const beforeProse = await page.locator(".story .prose").count();
   const beforeSaid = await page.locator(".story .said").count();
-  await page.locator("details.menu > summary").click();
-  await page.getByRole("button", { name: label }).click();
+  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await page.getByRole("menuitem", { name: label }).click();
+  await page.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
   await page.waitForFunction(
     ({ prose, said }: { prose: number; said: number }) => {
       if (document.documentElement.dataset.state !== "idle") return false;
