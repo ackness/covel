@@ -175,7 +175,7 @@ test("desktop: existing save from a removed world stays visible on Home, opens, 
   await created.resume();
   await prog.close();
 
-  const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { gamesDb } });
+  const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { args: ["--games", gamesDb] } });
   assert.equal(await page.locator("nav.worlds button").count(), 4);
   const oldLink = page.locator("nav.games a", { hasText: "mist-harbour-old1" });
   await oldLink.waitFor({ state: "visible" });
