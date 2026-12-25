@@ -45,7 +45,7 @@ export type WorldEditorState = {
   schemas: Record<string, SchemaNode>;
 };
 
-export type ProviderType = "openai-compatible" | "openai" | "anthropic" | "google";
+export type ProviderType = "openai-compatible" | "openai" | "anthropic" | "google" | "vercel";
 
 export type PermissionStatus = "trusted" | "untrusted" | "changed";
 

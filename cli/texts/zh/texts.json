@@ -462,5 +462,9 @@
   "time_rules": "时间规则",
   "time_direction_forward": "正向推进",
   "time_direction_backward": "倒计时",
-  "cast_roster": "登场角色"
+  "cast_roster": "登场角色",
+  "provider_vercel": "Vercel AI Gateway",
+  "task_decision": "决策判断（decision）",
+  "media_open_link": "打开链接",
+  "media_video": "视频"
 }

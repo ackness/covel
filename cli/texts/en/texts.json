@@ -462,5 +462,9 @@
   "time_rules": "Time rules",
   "time_direction_forward": "Forward",
   "time_direction_backward": "Countdown",
-  "cast_roster": "Cast roster"
+  "cast_roster": "Cast roster",
+  "provider_vercel": "Vercel AI Gateway",
+  "task_decision": "Decision (decision)",
+  "media_open_link": "Open link",
+  "media_video": "Video"
 }

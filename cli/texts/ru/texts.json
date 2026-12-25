@@ -462,5 +462,9 @@
   "time_rules": "Правила времени",
   "time_direction_forward": "Вперёд",
   "time_direction_backward": "Обратный отсчёт",
-  "cast_roster": "Список персонажей"
+  "cast_roster": "Список персонажей",
+  "provider_vercel": "Vercel AI Gateway",
+  "task_decision": "Принятие решений (decision)",
+  "media_open_link": "Открыть ссылку",
+  "media_video": "Видео"
 }

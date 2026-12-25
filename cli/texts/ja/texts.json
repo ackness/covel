@@ -462,5 +462,9 @@
   "time_rules": "時間ルール",
   "time_direction_forward": "進行",
   "time_direction_backward": "カウントダウン",
-  "cast_roster": "登場人物一覧"
+  "cast_roster": "登場人物一覧",
+  "provider_vercel": "Vercel AI Gateway",
+  "task_decision": "判定モデル（decision）",
+  "media_open_link": "リンクを開く",
+  "media_video": "動画"
 }
