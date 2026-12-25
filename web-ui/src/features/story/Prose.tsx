@@ -1,12 +1,14 @@
 import type { Json, ReadableBlock } from "#kernel";
 import { Fragment, type ReactNode } from "react";
 import { AssetImage } from "@/components/AssetImage.tsx";
+import { KeyCap } from "@/components/KeyCap.tsx";
 import { MeterBar } from "@/components/patterns.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { parseInline, parseProse, splitDialogueParagraph, splitProseBlocks, type CastMember, type Inline } from "@/lib/headless.ts";
 import { cn } from "@/lib/utils";
+import { FormBlock } from "./FormBlock.tsx";
 
-export type ChooseHandler = (option: { call: string; input: Json }) => void;
+export type ChooseHandler = (option: { call: string; input: Json }, choiceKey?: string) => void | Promise<void>;
 
 /** Counts visual character units (CJK/fullwidth = 2) so descriptive Chinese or English card values stack cleanly. */
 function visualLength(text: string): number {
@@ -161,8 +163,8 @@ export function Prose({
 }
 
 /**
- * Renders a V3 ReadableBlock (text, card with native `<progress>` meters, or choices) while preserving
- * `[data-plugin="..."]`, `.card`, `.row`, and `.choices` hooks for all 8 V3 themes & 4 worlds.
+ * Renders a V3 ReadableBlock (text, card with native `<progress>` meters, choices, or interactive form) while preserving
+ * `[data-plugin="..."]`, `.card`, `.row`, `.choices`, and `data-slot` hooks for all V3 themes & worlds.
  */
 export function BlockView({
   block,
@@ -171,6 +173,8 @@ export function BlockView({
   cast = [],
   trends,
   disabled = false,
+  showKeyCaps = false,
+  pendingChoiceKey = null,
   onChoose,
   loadingLabel,
   failedLabel,
@@ -182,12 +186,26 @@ export function BlockView({
   cast?: readonly CastMember[];
   trends?: ReadonlyMap<string, "up" | "down">;
   disabled?: boolean;
+  showKeyCaps?: boolean;
+  pendingChoiceKey?: string | null;
   onChoose?: ChooseHandler;
   loadingLabel: string;
   failedLabel: string;
   className?: string;
 }) {
   if (block.type === "sound") return null;
+
+  if (block.type === "form") {
+    return (
+      <FormBlock
+        block={block}
+        plugin={plugin}
+        disabled={disabled}
+        onChoose={onChoose}
+        className={className}
+      />
+    );
+  }
 
   if (block.type === "text") {
     if (isStory) {
@@ -284,21 +302,33 @@ export function BlockView({
   if (block.type === "choices") {
     return (
       <div
+        data-slot="choice-list"
         data-plugin={plugin}
         className={cn("choices flex flex-wrap gap-2", className)}
       >
-        {block.options.map((option, i) => (
-          <Button
-            key={`${option.call}-${i}`}
-            variant="secondary"
-            size="sm"
-            disabled={disabled}
-            onClick={() => onChoose?.(option)}
-            className="h-auto min-h-8 whitespace-normal py-1.5 text-start leading-snug"
-          >
-            {option.label}
-          </Button>
-        ))}
+        {block.options.map((option, i) => {
+          const choiceKey = `${plugin ?? ""}:${option.call}:${i}`;
+          const isPending = pendingChoiceKey === choiceKey;
+          return (
+            <Button
+              key={`${option.call}-${i}`}
+              data-slot="choice-btn"
+              variant="secondary"
+              size="sm"
+              loading={isPending}
+              disabled={disabled}
+              onClick={() => onChoose?.(option, choiceKey)}
+              className="h-auto min-h-8 whitespace-normal py-1.5 text-start leading-snug"
+            >
+              {showKeyCaps && i < 9 ? (
+                <KeyCap size="xs" className="hidden sm:inline-flex" aria-hidden="true">
+                  {i + 1}
+                </KeyCap>
+              ) : null}
+              <span>{option.label}</span>
+            </Button>
+          );
+        })}
       </div>
     );
   }
