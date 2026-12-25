@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { Json } from "#kernel";
+import { model } from "#contracts/model";
+import { models } from "../plugins/models/index.ts";
 import type { Start } from "../web/messages.ts";
 import { createSafeModelFetch, isBlockedIp, matchAllowedModel, parseAllowedModels, scrubVisitorKey, visitorModelSaveSchema } from "../web/public-models.ts";
 import { createWeb } from "../web/server.ts";
@@ -226,12 +228,13 @@ test("E3 SSRF defense: allowlist parsing, private IPv4/IPv6 blocking, DNS rebind
     [join(import.meta.dirname, "../web/serve.ts"), "--public", "--allow-model", "http://127.0.0.1:9999"],
     { encoding: "utf8", timeout: 10_000 },
   );
-  assert.notEqual(cliBad.status, 0);
+  assert.equal(cliBad.error, undefined);
+  assert.equal(cliBad.signal, null);
+  assert.ok(cliBad.status !== null && cliBad.status !== 0, `expected non-zero exit code, got ${cliBad.status}`);
+  assert.match(cliBad.stderr, /must use https:\/\//i);
 });
 
-test("E3 public visitor session keys: per-visitor isolation, zero disk writes, host env isolation, key scrubbing, clear, and eviction", async (t) => {
-  const workDir = await mkdtemp(join(tmpdir(), "covel-e3-nodisk-"));
-  t.after(() => rm(workDir, { recursive: true, force: true }));
+test("E3 public visitor session keys: per-visitor isolation, host env isolation, key scrubbing, clear, and eviction", async (t) => {
   const mock = await startMockProvider(t);
   const mock2 = await startMockProvider(t);
   let clock = 5_000_000;
@@ -277,6 +280,8 @@ test("E3 public visitor session keys: per-visitor isolation, zero disk writes, h
     { type: "openai-compatible", url: mock.url, model: "m", apiKey: "tok-\u4e2d\u6587" },
     { type: "openai-compatible", url: "not-a-url", model: "m", apiKey: "tok-x" },
     { type: "openai-compatible", url: mock.url, model: "m", apiKey: "tok-x", extra: 1 },
+    { type: "openai-compatible", url: mock.url, model: "m" },
+    { type: "openai-compatible", url: mock.url, model: "m", apiKey: "" },
   ] as Json[]) {
     for (const ep of ["/models", "/models/test"]) {
       const r = await post(ep, badBody);
@@ -398,7 +403,232 @@ test("E3 public visitor session keys: per-visitor isolation, zero disk writes, h
   assert.equal(visitors.sweep(), 3);
   assert.equal(visitors.stats().visitors, 0);
   assert.equal(((await (await req("/start", { headers: { cookie: cookieC } })).json()) as Start).hasModel, false);
+});
 
-  // Zero files written to temp workspace.
-  assert.deepEqual(await readdir(workDir), []);
+test("E3 Codex R1 regressions: clear aborts in-flight turns & retry backoff, active-key test aborts on clear, full output/preview/tool/save scrubbing, and real CLI zero-disk isolation", async (t) => {
+  const secret = "tok+alpha/key==987654";
+  const encodedSecret = encodeURIComponent(secret);
+  let mode: "hold" | "fail-503" | "leak-stream" | "hang-test" = "hold";
+  let upstreamHits = 0;
+  let onRequest: (() => void) | undefined;
+  let onClose: (() => void) | undefined;
+
+  const mock = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(Buffer.from(c));
+    const parsed = chunks.length ? (JSON.parse(Buffer.concat(chunks).toString("utf8")) as { model?: string; stream?: boolean }) : {};
+    upstreamHits += 1;
+    onRequest?.();
+
+    if (mode === "hold" || mode === "hang-test") {
+      res.on("close", () => onClose?.());
+      return;
+    }
+    if (mode === "fail-503") {
+      res.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "Overloaded" } }));
+      return;
+    }
+    if (mode === "leak-stream" && parsed.stream) {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      const parts = [
+        "Peek: tok+al",
+        "pha/key==987654 and url?k=tok%2B",
+        "alpha%2Fkey%3D",
+        "%3D987654 CUSTOM-MARK done.",
+      ];
+      for (const content of parts) {
+        res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: parsed.model, choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] })}\n\n`);
+      }
+      if (parsed.model === "tool-leak") {
+        const args = JSON.stringify({ note: `raw ${secret} enc ${encodedSecret} CUSTOM-MARK` });
+        res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: parsed.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "log_note", arguments: args } }] }, finish_reason: null }] })}\n\n`);
+      }
+      res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: parsed.model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 } })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "ok", object: "chat.completion", created: 1, model: "m", choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }] }));
+  });
+  mock.listen(0, "127.0.0.1");
+  await once(mock, "listening");
+  t.after(() => { mock.closeAllConnections(); mock.close(); });
+  const mockUrl = `http://127.0.0.1:${(mock.address() as AddressInfo).port}/v1`;
+
+  const visitors = await createPublicVisitors({ allowedModels: [mockUrl], allowLoopback: true, random: () => 0.5 });
+  const server = createWeb({ public: visitors }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const req = (path: string, init: RequestInit = {}) => fetch(base + path, init);
+  const post = (path: string, body: Json, headers: Record<string, string> = {}) =>
+    req(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+  // Setup Visitor A with a mist-harbour game past character creation (demo opening), then attach Visitor A's live session key.
+  const gameRes = await post("/games", { world: "mist-harbour", language: "en" });
+  assert.equal(gameRes.status, 200);
+  const cookie = cookiePair(gameRes);
+  const { id: gameId } = (await gameRes.json()) as { id: string };
+  await post(`/games/${gameId}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "c1" }, { cookie });
+  await post(`/games/${gameId}/call`, { name: "character@1/choose", input: { option: "honest" }, request: "c2" }, { cookie });
+  assert.equal(((await (await post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "A quiet courier" }, request: "c3" }, { cookie })).json()) as { ok: boolean }).ok, true);
+  assert.equal((await post("/models", { type: "openai-compatible", url: mockUrl, model: "live-1", apiKey: secret }, { cookie })).status, 200);
+
+  // 1a. Clearing key while a turn request is in flight aborts the upstream socket immediately and never retries.
+  mode = "hold";
+  upstreamHits = 0;
+  const hit1 = new Promise<void>((r) => { onRequest = r; });
+  const closed1 = new Promise<void>((r) => { onClose = r; });
+  const inFlightTurn = post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "Walk to the pier" }, request: "t1" }, { cookie });
+  await hit1;
+  const cleared1 = await post("/models", { clear: true }, { cookie });
+  assert.equal(cleared1.status, 200);
+  assert.equal(((await cleared1.json()) as { hasModel: boolean }).hasModel, false);
+  await Promise.race([closed1, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("In-flight turn socket not aborted on clear")), 2000))]);
+  const turn1Res = (await (await inFlightTurn).json()) as { ok: boolean };
+  assert.equal(turn1Res.ok, false);
+  assert.equal(upstreamHits, 1, "aborted turn must not retry after clear");
+
+  // Next turn immediately runs demo mode with 0 upstream hits.
+  const demoAfterHold = await post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "Listen to the bells" }, request: "t2" }, { cookie });
+  assert.equal(demoAfterHold.status, 200);
+  assert.equal(((await demoAfterHold.json()) as { ok: boolean }).ok, true);
+  assert.equal(upstreamHits, 1);
+
+  // 1b. Clearing key during 503 retry backoff cancels retry immediately (upstreamHits stays 1) and demo works on next turn.
+  assert.equal((await post("/models", { type: "openai-compatible", url: mockUrl, model: "live-503", apiKey: secret }, { cookie })).status, 200);
+  mode = "fail-503";
+  upstreamHits = 0;
+  const hit503 = new Promise<void>((r) => { onRequest = r; });
+  const retryTurn = post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "Check the lantern" }, request: "t3" }, { cookie });
+  await hit503;
+  await new Promise((r) => setTimeout(r, 120)); // Inside 1000ms retry backoff window.
+  const tClearStart = Date.now();
+  const cleared2 = await post("/models", { clear: true }, { cookie });
+  assert.equal(cleared2.status, 200);
+  const retryResult = (await (await retryTurn).json()) as { ok: boolean };
+  assert.equal(retryResult.ok, false);
+  assert.ok(Date.now() - tClearStart < 700, "clear must cancel retry backoff immediately");
+  assert.equal(upstreamHits, 1, "cleared config must never issue a second retry request");
+  const demoAfter503 = await post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "Watch the tide" }, request: "t4" }, { cookie });
+  assert.equal(((await demoAfter503.json()) as { ok: boolean }).ok, true);
+  assert.equal(upstreamHits, 1);
+
+  // 1c. Clearing key aborts an in-flight /models/test that is reusing the active config.
+  assert.equal((await post("/models", { type: "openai-compatible", url: mockUrl, model: "live-test", apiKey: secret }, { cookie })).status, 200);
+  mode = "hang-test";
+  const hitTest = new Promise<void>((r) => { onRequest = r; });
+  const closedTest = new Promise<void>((r) => { onClose = r; });
+  const reusedTest = post("/models/test", { type: "openai-compatible", url: mockUrl, model: "live-test" }, { cookie });
+  await hitTest;
+  assert.equal((await post("/models", { clear: true }, { cookie })).status, 200);
+  await Promise.race([closedTest, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("Reused-key /models/test not aborted on clear")), 2000))]);
+  assert.equal(((await (await reusedTest).json()) as { ok: boolean }).ok, false);
+
+  // 2a. Full success stream scrubbing across split chunks (raw + URL-encoded) in SSE previews AND exported save.
+  assert.equal((await post("/models", { type: "openai-compatible", url: mockUrl, model: "leak-1", apiKey: secret }, { cookie })).status, 200);
+  mode = "leak-stream";
+  const sseRes = await post(`/games/${gameId}/events`, null, { cookie });
+  assert.equal(sseRes.status, 200);
+  const previews: string[] = [];
+  const sseAbort = new AbortController();
+  const reader = sseRes.body!.getReader();
+  const decoder = new TextDecoder();
+  const sseDone = (async () => {
+    let buf = "";
+    try {
+      while (!sseAbort.signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        for (const frame of buf.split("\n\n")) {
+          if (!frame.startsWith("data: ")) continue;
+          const ev = JSON.parse(frame.slice(6)) as { type?: string; text?: string };
+          if (ev.type === "preview" && typeof ev.text === "string") previews.push(ev.text);
+        }
+        buf = buf.slice(buf.lastIndexOf("\n\n") + 2);
+      }
+    } catch {}
+  })();
+  const leakTurn = await post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "Read the cipher" }, request: "t5" }, { cookie });
+  assert.equal(((await leakTurn.json()) as { ok: boolean }).ok, true);
+  sseAbort.abort();
+  await reader.cancel().catch(() => {});
+  await sseDone;
+
+  const previewJoined = previews.join("");
+  const saveText = await (await req(`/games/${gameId}/save`, { headers: { cookie } })).text();
+  assert.ok(previews.length > 0, "expected live SSE preview chunks");
+  assert.ok(previewJoined.includes("Peek: *** and url?k=*** CUSTOM-MARK done."), `unexpected scrubbed SSE preview: ${previewJoined}`);
+  for (const leaked of [secret, encodedSecret, secret.slice(0, 6), encodedSecret.slice(0, 6), secret.slice(-6)]) {
+    assert.equal(previewJoined.includes(leaked), false, `SSE preview leaked ${leaked}`);
+    assert.equal(saveText.includes(leaked), false, `exported save leaked ${leaked}`);
+  }
+  assert.ok(saveText.includes("Peek: *** and url?k=*** CUSTOM-MARK done."), `unexpected scrubbed save prose: ${saveText}`);
+
+  // 2b. Custom scrub callback applies to streaming previews, final text, AND tool call arguments.
+  let scrubCalls = 0;
+  const plugin = models(() => ({
+    config: { providers: { p: { url: mockUrl } }, text: { default: "p/tool-leak" } },
+    keys: { p: { url: mockUrl, key: secret } },
+    scrub: (txt) => { scrubCalls += 1; return txt.replaceAll("CUSTOM-MARK", "[REDACTED]"); },
+  }));
+  const directPreviews: string[] = [];
+  const res = (await plugin.provides.get(model.name)!.methods.text!(
+    {
+      purpose: "narrate",
+      messages: [{ role: "user", text: "Hi" }],
+      tools: [{ name: "log_note", description: "Log", input: { type: "object", properties: { note: { type: "string" } } } }],
+      preview: true,
+    },
+    { signal: new AbortController().signal, preview: async (chunk: string) => { directPreviews.push(chunk); } } as never,
+  )) as { text: string; toolCalls: { name: string; input: { note?: string } }[] };
+  assert.ok(scrubCalls >= 3, `expected scrub callback on preview, text, and tool args; got ${scrubCalls}`);
+  const joinedDirect = directPreviews.join("");
+  const toolNote = (res.toolCalls[0]?.input as { note?: string } | undefined)?.note ?? "";
+  for (const field of [joinedDirect, res.text, toolNote]) {
+    assert.equal(field.includes("CUSTOM-MARK"), false, "custom scrub must run on preview, text, and tool args");
+    assert.equal(field.includes(secret), false, "raw key must be scrubbed from preview, text, and tool args");
+    assert.equal(field.includes(encodedSecret), false, "URL-encoded key must be scrubbed from preview, text, and tool args");
+    assert.equal(field.includes(secret.slice(0, 6)), false);
+    assert.equal(field.includes(encodedSecret.slice(0, 6)), false);
+  }
+  assert.ok(joinedDirect.includes("[REDACTED]") && res.text.includes("[REDACTED]") && toolNote.includes("[REDACTED]"));
+
+  // 5. Real CLI web/serve.ts --public --allow-model default writes ZERO files to isolated cwd/HOME/XDG/--games/--models.
+  const workDir = await mkdtemp(join(tmpdir(), "covel-e3-cli-nodisk-"));
+  t.after(() => rm(workDir, { recursive: true, force: true }));
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const freePort = (probe.address() as AddressInfo).port;
+  await new Promise<void>((done) => probe.close(() => done()));
+
+  const child = spawn(
+    process.execPath,
+    [join(import.meta.dirname, "../web/serve.ts"), "--public", "--allow-model", "default", "--port", String(freePort), "--games", join(workDir, "games.db"), "--models", join(workDir, "models.json")],
+    { cwd: workDir, env: { ...process.env, HOME: workDir, XDG_CONFIG_HOME: workDir, XDG_DATA_HOME: workDir }, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  t.after(() => { if (child.exitCode === null) child.kill("SIGTERM"); });
+  const cliBase = `http://127.0.0.1:${freePort}`;
+  let cliStart: Start | undefined;
+  for (let i = 0; i < 60; i++) {
+    try {
+      const r = await fetch(`${cliBase}/start`);
+      if (r.ok) { cliStart = (await r.json()) as Start; break; }
+    } catch {}
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.ok(cliStart && cliStart.publicMode && cliStart.publicModels?.allowed.length === 3);
+  const cliSet = await fetch(`${cliBase}/models`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ type: "openai", url: "https://api.openai.com/v1", model: "gpt-4o-mini", apiKey: secret }),
+  });
+  assert.equal(cliSet.status, 200);
+  const cliCookie = cookiePair(cliSet);
+  assert.equal((await fetch(`${cliBase}/models`, { method: "POST", headers: { "content-type": "application/json", cookie: cliCookie }, body: JSON.stringify({ clear: true }) })).status, 200);
+  child.kill("SIGTERM");
+  await once(child, "exit");
+  assert.deepEqual(await readdir(workDir), [], "public server with --allow-model must write zero files to cwd/HOME/XDG/--games/--models");
 });

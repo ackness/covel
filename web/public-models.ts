@@ -283,11 +283,4 @@ export function createSafeModelFetch(
 }
 
 export const cleanVisitorParams = (params?: ModelParams) => { const c = cleanParams(params); return Object.keys(c).length > 0 ? c : undefined; };
-
-export function scrubVisitorKey(text: string, apiKey?: string): string {
-  if (!apiKey) return text;
-  let out = scrubKey(text, apiKey);
-  const encoded = encodeURIComponent(apiKey);
-  if (encoded !== apiKey) out = scrubKey(out, encoded);
-  return out;
-}
+export const scrubVisitorKey = scrubKey;

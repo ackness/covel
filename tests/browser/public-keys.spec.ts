@@ -79,15 +79,39 @@ test("public demo session key UI: test, apply, play turn, reload without leaking
   await a.page.locator(".story").getByText("Mock prose from demo-live.").first().waitFor({ state: "visible" });
   assert.ok(auths.includes(`Bearer ${secret}`));
 
-  // Reload: key is never returned in DOM or browser storage, while session remains active.
+  // Reload: key is never returned in DOM or browser storage, while session remains active and demo banner stays hidden.
   await a.page.goto(server.url);
   await a.page.locator("main.home").waitFor({ state: "visible" });
+  assert.equal(await a.page.locator(".no-model-bar").isVisible(), false);
   const storedText = await a.page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
   assert.equal(storedText.includes(secret), false, "API key must never be stored in localStorage/sessionStorage");
   await a.page.getByRole("button", { name: "Settings" }).click();
   await dialog.waitFor({ state: "visible" });
   assert.equal(await dialog.getByLabel("API key").inputValue(), "");
   assert.match((await dialog.getByLabel("API key").getAttribute("placeholder")) ?? "", /Key active in session/i);
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  // Active allowlisted subpath URL saved via API appears in dropdown with active-key hint and updates with blank key.
+  const subpathUrl = `${mockUrl}/team`;
+  const subStatus = await a.page.evaluate(async ({ url, key }) => {
+    const r = await fetch("/models", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "openai-compatible", url, model: "demo-sub", apiKey: key }),
+    });
+    return r.status;
+  }, { url: subpathUrl, key: secret });
+  assert.equal(subStatus, 200);
+  await a.page.reload();
+  await a.page.locator("main.home").waitFor({ state: "visible" });
+  assert.equal(await a.page.locator(".no-model-bar").isVisible(), false);
+  await a.page.getByRole("button", { name: "Settings" }).click();
+  await dialog.waitFor({ state: "visible" });
+  assert.equal(await dialog.getByRole("combobox", { name: "Address" }).inputValue(), subpathUrl);
+  assert.match((await dialog.getByLabel("API key").getAttribute("placeholder")) ?? "", /Key active in session/i);
+  await dialog.getByRole("textbox", { name: "Model" }).fill("demo-sub-2");
+  await dialog.getByRole("button", { name: "Use for session" }).click();
+  await dialog.getByText(/Session model active/i).waitFor({ state: "visible" });
 
   // Separate Visitor B sees zero active key from Visitor A.
   const b = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US" });
@@ -96,10 +120,12 @@ test("public demo session key UI: test, apply, play turn, reload without leaking
   await dialogB.getByText(/Held in server memory only/i).waitFor({ state: "visible" });
   assert.equal(await dialogB.getByRole("button", { name: "Clear key" }).isVisible(), false);
 
-  // Visitor A clears session key cleanly.
+  // Visitor A clears session key cleanly and closing Settings restores the Home demo banner immediately.
   await dialog.getByRole("button", { name: "Clear key" }).click();
   await dialog.getByText(/Session key cleared/i).waitFor({ state: "visible" });
   assert.equal(await dialog.getByRole("button", { name: "Clear key" }).isVisible(), false);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await a.page.locator(".no-model-bar").waitFor({ state: "visible" });
 
   a.assertNoErrors();
   b.assertNoErrors();

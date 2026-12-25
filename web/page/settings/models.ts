@@ -119,8 +119,11 @@ function renderParamsDetails(task: DraftTask): HTMLElement {
 }
 
 function renderPublicModels(section: HTMLElement, pm: PublicModelsView): HTMLElement {
-  const initial = pm.active ?? { type: pm.allowed[0]!.type, url: pm.allowed[0]!.url, model: "", hasKey: false };
-  let url = pm.allowed.some((a) => a.url === initial.url) ? initial.url : pm.allowed[0]!.url;
+  const choices = pm.active && !pm.allowed.some((a) => a.url === pm.active!.url)
+    ? [...pm.allowed, { url: pm.active.url, type: pm.active.type }]
+    : pm.allowed;
+  const initial = pm.active ?? { type: choices[0]!.type, url: choices[0]!.url, model: "", hasKey: false };
+  let url = initial.url;
   let type: ProviderType = initial.type;
   let model = initial.model;
   let apiKey = "";
@@ -138,19 +141,19 @@ function renderPublicModels(section: HTMLElement, pm: PublicModelsView): HTMLEle
       ariaLabel: t("provider_url"),
       onchange: () => {
         url = urlSelect.value;
-        const match = pm.allowed.find((a) => a.url === url);
+        const match = choices.find((a) => a.url === url);
         if (match) { type = match.type; typeSelect.value = type; }
         syncKeyPlaceholder();
       },
     },
-    ...pm.allowed.map((a) => el("option", { value: a.url, selected: a.url === url }, a.url)),
+    ...choices.map((a) => el("option", { value: a.url, selected: a.url === url }, a.url)),
   );
   const modelInput = el("input", { type: "text", value: model, placeholder: t("public_model_placeholder"), ariaLabel: t("price_model"), oninput: () => { model = modelInput.value; } });
   const keyInput = el("input", {
     type: "password", value: "", autocomplete: "off", ariaLabel: t("api_key"),
-    placeholder: hasActive ? t("public_key_active_hint") : t("public_key_placeholder"),
     oninput: () => { apiKey = keyInput.value; },
   });
+  syncKeyPlaceholder();
   const statusMsg = el("small", { className: "models-status", ariaLive: "polite" });
   const setStatus = (msg: string, err = false) => { statusMsg.className = err ? "models-status problem" : "models-status"; statusMsg.textContent = msg; };
 

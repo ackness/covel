@@ -68,7 +68,7 @@ export const modelsSchema = z.strictObject({
 });
 export type ModelsConfig = z.infer<typeof modelsSchema>;
 export type SavedKey = { url: string; key: string; type?: ProviderType };
-export type ModelsSource = ModelsConfig | (() => { config?: ModelsConfig; keys?: Record<string, SavedKey>; fetch?: typeof fetch; scrub?: (text: string) => string });
+export type ModelsSource = ModelsConfig | (() => { config?: ModelsConfig; keys?: Record<string, SavedKey>; fetch?: typeof fetch; scrub?: (text: string) => string; signal?: AbortSignal });
 type TextOutput = z.output<typeof model.methods.text.output>;
 
 /** Drops unset fields and empty stop lists from a parameter block. */
@@ -137,22 +137,28 @@ function detectAudioMime(bytes: Uint8Array): string | null {
 /** Providers only accept simple tool names. */
 const encode = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, "_");
 
-/** Removes full keys and long prefix/suffix echoes from provider responses or errors. */
+function keyNeedles(apiKey?: string): { full: string[]; all: string[] } {
+  if (!apiKey) return { full: [], all: [] };
+  const encoded = encodeURIComponent(apiKey);
+  const full = (encoded !== apiKey ? [apiKey, encoded] : [apiKey]).sort((a, b) => b.length - a.length);
+  const all = new Set<string>(full);
+  for (const s of full) if (s.length >= 12) { all.add(s.slice(0, 6)); all.add(s.slice(-6)); }
+  return { full, all: [...all].sort((a, b) => b.length - a.length) };
+}
+
+/** Removes full keys (raw and URL-encoded) and long prefix/suffix echoes from provider responses or errors. */
 export function scrubKey(text: string, apiKey?: string): string {
   if (!apiKey) return text;
-  let out = text.replaceAll(apiKey, "***");
-  if (apiKey.length >= 12) {
-    out = out.replaceAll(apiKey.slice(0, 6), "***").replaceAll(apiKey.slice(-6), "***");
-  }
+  let out = text;
+  for (const needle of keyNeedles(apiKey).all) out = out.replaceAll(needle, "***");
   return out;
 }
 
-function scrubJson(value: Json, apiKey?: string): Json {
-  if (!apiKey) return value;
-  if (typeof value === "string") return scrubKey(value, apiKey);
-  if (Array.isArray(value)) return value.map((item) => scrubJson(item, apiKey));
+function scrubJson(value: Json, clean: (text: string) => string): Json {
+  if (typeof value === "string") return clean(value);
+  if (Array.isArray(value)) return value.map((item) => scrubJson(item, clean));
   if (value && typeof value === "object")
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubJson(v, apiKey)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubJson(v, clean)]));
   return value;
 }
 
@@ -283,7 +289,7 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
   return definePlugin({ id: "official.models", scope: "host", uses: { assets: every(assets) } })
     .provide(model, {
     async text(input, ctx) {
-      const { config, keys = {}, fetch: sourceFetch, scrub } = typeof source === "function" ? source() : { config: source, keys: {} };
+      const { config, keys = {}, fetch: sourceFetch, scrub, signal: sourceSignal } = typeof source === "function" ? source() : { config: source, keys: {} };
       if (!config) {
         if (!demo) throw fail("unavailable", "No model is configured");
         return (await demo(input, ctx)) as TextOutput;
@@ -292,7 +298,8 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
       const { name, apiKey, model, params } = resolveTarget(config, keys, purpose, options.fetch ?? sourceFetch);
       const { reasoningEffort, ...callParams } = params;
       const names = new Map(tools.map((t) => [encode(t.name), t.name]));
-      const abortSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT)]);
+      const abortSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT), ...(sourceSignal ? [sourceSignal] : [])]);
+      const clean = (s: string) => { const c = scrubKey(s, apiKey); return scrub ? scrub(c) : c; };
       const request = {
         model,
         abortSignal,
@@ -312,34 +319,35 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
       const attempt = async () => {
         let failure: unknown;
         const result = streamText({ ...request, onError: ({ error }) => { failure = error; } });
-        const needles = apiKey ? (apiKey.length >= 12 ? [apiKey, apiKey.slice(0, 6), apiKey.slice(-6)] : [apiKey]) : [];
+        const { full: fullNeedles, all: needles } = keyNeedles(apiKey);
+        const scrubFull = (s: string) => fullNeedles.reduce((acc, n) => acc.replaceAll(n, "***"), s);
         let pending = "";
         for await (const part of result.stream) {
           if (part.type === "text-delta" || part.type === "reasoning-delta" || part.type.startsWith("tool-")) output = true;
           if (part.type === "text-delta" && preview) {
-            if (!needles.length) await ctx.preview(part.text);
+            if (!needles.length && !scrub) await ctx.preview(part.text);
             else {
-              pending = scrubKey(pending + part.text, apiKey);
+              pending = scrubFull(pending + part.text);
               let keep = 0;
               for (const n of needles)
                 for (let k = Math.min(pending.length, n.length - 1); k > keep; k--)
                   if (pending.endsWith(n.slice(0, k))) { keep = k; break; }
               const safe = pending.slice(0, pending.length - keep);
               pending = pending.slice(pending.length - keep);
-              if (safe) await ctx.preview(safe);
+              if (safe) await ctx.preview(clean(safe));
             }
           }
         }
-        if (preview && pending) await ctx.preview(scrubKey(pending, apiKey));
+        if (preview && pending) await ctx.preview(clean(pending));
         if (failure) throw failure;
         const [text, toolCalls, usage, reason] = await Promise.all([result.text, result.toolCalls, result.usage, result.finishReason]);
         if (reason === "length" || reason === "content-filter" || reason === "error") throw new Error(`stopped in the middle: ${reason}`);
         return {
           model: name,
-          text: scrubKey(text, apiKey),
+          text: clean(text),
           toolCalls: toolCalls.map((call) => ({
             name: names.get(call.toolName) ?? call.toolName,
-            input: scrubJson(call.input as Json, apiKey),
+            input: apiKey || scrub ? scrubJson(call.input as Json, clean) : (call.input as Json),
           })),
           usage: {
             input: usage.inputTokens ?? 0,
@@ -361,8 +369,7 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
       } catch (error) {
         const message = `${name} failed: ${error instanceof Error ? error.message : error}`;
         // Some providers or middleboxes repeat keys or proxy credentials they refuse.
-        const cleaned = scrubKey(message, apiKey);
-        throw fail("unavailable", scrub ? scrub(cleaned) : cleaned, { retryable: !output && temporary(error) });
+        throw fail("unavailable", clean(message), { retryable: !output && !abortSignal.aborted && temporary(error) });
       }
     },
   })
