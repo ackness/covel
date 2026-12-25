@@ -1,6 +1,6 @@
 # Covel V3
 
-> **In development:** This is the `v3` branch of Covel. Saved games may stop working between versions. For the stable release, use the [`main`](https://github.com/ackness/covel/tree/main) branch.
+> **In development:** This is the next version of Covel, rebuilt on a new kernel. Saved games may stop working between versions. For the stable release, use the [`main`](https://github.com/ackness/covel/tree/main) branch.
 
 A very small kernel plus plugins that can be replaced at any time. You play on a web page or in the command line: a model tells the story, rules decide the fights.
 
