@@ -27,7 +27,7 @@ const gearRead = defineContract("gear-read@1", {
 
 async function setup(
   settings: Record<string, Record<string, Json>>,
-  options: { random?: () => number; without?: string[]; extra?: ReturnType<typeof definePlugin>[] } = {},
+  options: { random?: () => number; without?: string[]; include?: string[]; extra?: ReturnType<typeof definePlugin>[] } = {},
 ) {
   const asked: { purpose: string; last: string }[] = [];
   let next: { story: string; calls: Call[] } = { story: "It begins.", calls: [] };
@@ -45,7 +45,7 @@ async function setup(
     .map((name) => `official.${name}`)
     .filter((id) => !without.has(id));
   const extra = options.extra ?? [];
-  const allPlugins = [...plugins, ...extra.map((p) => p.id)];
+  const allPlugins = [...new Set([...plugins, ...(options.include ?? []), ...extra.map((p) => p.id)])];
   const allSettings = Object.fromEntries(
     Object.entries({ "official.sheet": { values: [] }, ...settings }).filter(([id]) => allPlugins.includes(id)),
   );
@@ -609,4 +609,88 @@ test("simple worlds without equipment look unchanged and disabling official.item
   assert.deepEqual(await panel(), []);
   const { narrator } = await turn("I walk on", "You keep walking.");
   assert.match(narrator, /No longer true:/);
+});
+
+test("item currency matches strictly by configured id, buy validates held/template prices, cross-table id collisions fail, and nameless shop reuses start id for check costs", async () => {
+  // 1. Item currency matches configured id strictly, never hitting an earlier item whose name matches currency.name.
+  const sameLabel = await setup({
+    "official.items": {
+      currency: { item: "coin", name: "Silver" },
+      start: [
+        { id: "ore", name: "Silver", count: 3, price: 5 },
+        { id: "coin", name: "Silver coin", count: 20 },
+      ],
+      shop: [{ id: "torch", name: "Torch", price: 2 }],
+    },
+  });
+  assert.ok((await sameLabel.game.call("items@1/buy", { name: "Torch", price: 2 })).ok);
+  let bag = await sameLabel.list();
+  assert.equal(bag.find((i) => i.id === "ore")?.count, 3);
+  assert.equal(bag.find((i) => i.id === "coin")?.count, 18);
+  assert.ok((await sameLabel.game.call("items@1/sell", { id: "ore", count: 1 })).ok);
+  bag = await sameLabel.list();
+  assert.equal(bag.find((i) => i.id === "ore")?.count, 2);
+  assert.equal(bag.find((i) => i.id === "coin")?.count, 23);
+
+  // 2. Passing a dynamic held item id in buy cannot bypass shop or held pricing.
+  const priced = await setup({
+    "official.sheet": { values: [{ id: "gold", name: "Gold", start: 20, min: 0, max: 100, rule: "Coins." }] },
+    "official.items": {
+      currency: { value: "gold" },
+      shop: [{ name: "Potion", price: 10, effects: { heal: 4 } }],
+    },
+  });
+  assert.ok((await priced.game.call("items@1/buy", { name: "Potion", price: 10 })).ok);
+  const potionId = (await priced.list()).find((i) => i.name === "Potion")!.id;
+  const tampered = await priced.game.call("items@1/buy", { name: potionId, price: 1 });
+  assert.ok(!tampered.ok && tampered.error.code === "invalid_input");
+  assert.equal((await priced.list()).find((i) => i.id === potionId)?.count, 1);
+  // Unpriced held item still allows caller-supplied price; already-priced uncatalogued item refuses conflicting price.
+  await priced.turn("Find shell", "You find a shell.", { name: "items@1/gain", input: { name: "Shell" } });
+  const shellId = (await priced.list()).find((i) => i.name === "Shell")!.id;
+  assert.ok((await priced.game.call("items@1/buy", { name: shellId, price: 3 })).ok);
+  assert.equal((await priced.game.call("items@1/buy", { name: shellId, price: 1 })).ok, false);
+
+  // 3. Cross-table start/shop id collision pointing to different item names is refused at creation.
+  await assert.rejects(
+    setup({
+      "official.items": {
+        start: [{ id: "gem", name: "Ruby", price: 9 }],
+        shop: [{ id: "gem", name: "Pebble", price: 1 }],
+      },
+    }),
+    { code: "invalid_input", message: /different starting item/ },
+  );
+  await assert.rejects(
+    setup({
+      "official.items": {
+        start: [{ name: "Ruby", price: 9 }],
+        shop: [{ id: "item-1", name: "Pebble", price: 1 }],
+      },
+    }),
+    { code: "invalid_input", message: /different starting item/ },
+  );
+
+  // 4. Nameless shop entry matching a start item reuses start's id so depleted -> re-bought items still trigger check failure costs.
+  const delve = await setup(
+    {
+      "official.sheet": { values: [{ id: "gold", name: "Gold", start: 10, min: 0, max: 100, rule: "Coins." }] },
+      "official.items": {
+        currency: { value: "gold" },
+        start: [{ id: "torch", name: "Torch", count: 1 }],
+        shop: [{ name: "Torch", price: 2 }],
+      },
+      "official.checks": {
+        costs: [{ id: "snuff", text: "Your torch gutters out.", item: "torch", count: 1 }],
+      },
+    },
+    { include: ["official.checks"], random: () => 0.05 },
+  );
+  assert.ok((await delve.game.call("items@1/drop", { id: "torch", count: 1 })).ok);
+  assert.equal((await delve.list()).find((i) => i.id === "torch"), undefined);
+  assert.ok((await delve.game.call("items@1/buy", { name: "Torch", price: 2 })).ok);
+  assert.equal((await delve.list()).find((i) => i.name === "Torch")?.id, "torch");
+  // Failed check (roll 2 vs target 11) deducts the re-bought torch via cost item id "torch".
+  assert.ok((await delve.game.call("check@1/start", { what: "Cross the slick ledge", difficulty: "normal" })).ok);
+  assert.equal((await delve.list()).find((i) => i.id === "torch"), undefined);
 });
