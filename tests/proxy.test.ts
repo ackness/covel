@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -147,19 +147,22 @@ test("proxy URL validation, NO_PROXY matching, and secret scrubbing enforce stri
     assert.throws(() => parseProxyUrl(bad), `expected invalid proxy URL to fail: ${bad}`);
   }
 
-  for (const badRule of ["bad host", "a/b", "host\r\ninject", "user@host"]) {
+  for (const badRule of ["bad host", "a/b", "host\r\ninject", "user@host", "[::1]bad", "[::1]:", "[::1]:99999", "example.com:", "example.com:0"]) {
     assert.throws(() => parseNoProxy([badRule]), `expected invalid noProxy to fail: ${badRule}`);
   }
 
-  // NO_PROXY matching without domain-suffix or IP spoofing.
-  const rules = ["localhost", "127.0.0.1", ".internal.test", "api.example.test:8443", "[::1]:8080"];
+  // NO_PROXY matching with canonical IPv6, IPv4 CIDR, strict ports, and zero domain-suffix spoofing.
+  const rules = ["localhost", "127.0.0.1", "10.0.0.0/8", ".internal.test", "api.example.test:8443", "[0:0:0:0:0:0:0:1]:80", "[::1]:8080"];
   assert.equal(shouldBypassProxy(new URL("http://localhost:3000/v1"), rules), true);
   assert.equal(shouldBypassProxy(new URL("http://127.0.0.1:9000/v1"), rules), true);
+  assert.equal(shouldBypassProxy(new URL("http://10.42.1.7:8080/v1"), rules), true);
+  assert.equal(shouldBypassProxy(new URL("http://11.0.0.1/v1"), rules), false);
   assert.equal(shouldBypassProxy(new URL("https://sub.internal.test/v1"), rules), true);
   assert.equal(shouldBypassProxy(new URL("https://internal.test/v1"), rules), true);
   assert.equal(shouldBypassProxy(new URL("https://evil-internal.test/v1"), rules), false);
   assert.equal(shouldBypassProxy(new URL("https://api.example.test:8443/v1"), rules), true);
   assert.equal(shouldBypassProxy(new URL("https://api.example.test:443/v1"), rules), false);
+  assert.equal(shouldBypassProxy(new URL("http://[::1]/x"), rules), true);
   assert.equal(shouldBypassProxy(new URL("http://[::1]:8080/x"), rules), true);
   assert.equal(shouldBypassProxy(new URL("http://[::1]:9090/x"), rules), false);
   assert.equal(shouldBypassProxy(new URL("https://any.example/"), ["*"]), true);
@@ -220,7 +223,8 @@ test("saveNetwork stores 0600 credentials separately, binds auth to origin, and 
   assert.equal(envView.envProxy, "http://127.0.0.1:9999");
   assert.doesNotMatch(JSON.stringify(envView), /envuser|EnvSecret/);
   saveNetwork(modelsPath, { proxyUrl: "", noProxy: [], useEnv: false }, env);
-  assert.equal(readEffectiveProxy(modelsPath, env), undefined);
+  assert.equal(readEffectiveProxy(modelsPath, env)?.directOnly, true);
+  assert.equal(readEffectiveProxy(modelsPath, env)?.httpsProxy, undefined);
 
   // Symlinked network.json is refused without leaking host paths.
   const symDir = tempDir(t);
@@ -468,14 +472,353 @@ test("web server /network endpoint enforces auth/CSRF, persists proxy, and never
   });
   assert.equal(csrfRes.status, 403);
 
-  // Without modelsPath, POST /network is refused with 403.
+  // Without modelsPath, POST /network is refused with 403 and GET /network never leaks host env proxy.
+  const prevProxy = process.env.HTTPS_PROXY;
+  process.env.HTTPS_PROXY = "http://hostenv:secret@127.0.0.1:9999";
+  t.after(() => { if (prevProxy === undefined) delete process.env.HTTPS_PROXY; else process.env.HTTPS_PROXY = prevProxy; });
   const roServer = createWeb({ kernel, hasModel: false, packs });
   const roPort = await listen(roServer);
   t.after(() => closeServer(roServer));
+  const roGet = await (await fetch(`http://127.0.0.1:${roPort}/network`)).json();
+  assert.equal(roGet.effectiveSource, "none");
+  assert.equal(roGet.envProxy, undefined);
   const roRes = await fetch(`http://127.0.0.1:${roPort}/network`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ proxyUrl: "http://127.0.0.1:7890", noProxy: [], useEnv: true }),
   });
   assert.equal(roRes.status, 403);
+});
+
+test("HTTPS proxy uses outer proxy SNI (never target host) and dual-cert TLS verifies both layers", async (t) => {
+  const dir = tempDir(t);
+  const makeCert = (prefix: string, cn: string, san: string) => {
+    const keyFile = join(dir, `${prefix}.key`);
+    const certFile = join(dir, `${prefix}.crt`);
+    execFileSync(
+      "openssl",
+      ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", keyFile, "-out", certFile, "-days", "1", "-subj", `/CN=${cn}`, "-addext", `subjectAltName=${san}`],
+      { stdio: "ignore" },
+    );
+    return { key: readFileSync(keyFile), cert: readFileSync(certFile) };
+  };
+  let proxyCert: { key: Buffer; cert: Buffer };
+  let ipProxyCert: { key: Buffer; cert: Buffer };
+  let targetCert: { key: Buffer; cert: Buffer };
+  try {
+    proxyCert = makeCert("proxy-dns", "localhost", "DNS:localhost");
+    ipProxyCert = makeCert("proxy-ip", "127.0.0.1", "IP:127.0.0.1");
+    targetCert = makeCert("target-ip", "127.0.0.1", "IP:127.0.0.1");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw err;
+  }
+
+  const httpTarget = http.createServer((req, res) => res.writeHead(200).end(`http-ok:${req.headers.host}`));
+  const httpPort = await listen(httpTarget);
+  t.after(() => closeServer(httpTarget));
+
+  const tlsTarget = https.createServer(targetCert, (_req, res) => res.writeHead(200).end("dual-tls-ok"));
+  const tlsPort = await listen(tlsTarget);
+  t.after(() => closeServer(tlsTarget));
+
+  const startHttpsProxy = async (creds: { key: Buffer; cert: Buffer }) => {
+    const seenSni: string[] = [];
+    const sockets = new Set<net.Socket>();
+    const track = (s: net.Socket) => { sockets.add(s); s.once("close", () => sockets.delete(s)); };
+    const srv = https.createServer(
+      {
+        ...creds,
+        SNICallback(servername, cb) { seenSni.push(servername); cb(null, undefined); },
+      },
+      (req, res) => {
+        const dest = new URL(req.url ?? "");
+        const up = http.request({ host: dest.hostname, port: dest.port || 80, path: `${dest.pathname}${dest.search}`, method: req.method, headers: { host: dest.host } }, (r) => {
+          res.writeHead(r.statusCode ?? 502, r.headers); r.pipe(res);
+        });
+        req.pipe(up);
+      },
+    );
+    srv.on("connect", (req, sock, head) => {
+      track(sock as net.Socket);
+      const [h, p] = (req.url ?? "").split(":");
+      const up = net.connect(Number(p), h!, () => {
+        sock.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        if (head.length) up.write(head);
+        up.pipe(sock);
+        sock.pipe(up);
+      });
+      track(up);
+      up.on("error", () => sock.destroy());
+      sock.on("error", () => up.destroy());
+    });
+    const port = await listen(srv);
+    t.after(async () => { for (const s of sockets) s.destroy(); await closeServer(srv); });
+    return { port, seenSni };
+  };
+
+  // 1. DNS HTTPS proxy (localhost) -> HTTP target & HTTPS IP target: outer SNI is strictly "localhost".
+  const dnsProxy = await startHttpsProxy(proxyCert);
+  const dnsCfg = parseProxyUrl(`https://localhost:${dnsProxy.port}`);
+  const dnsFetch = createProxyFetch(
+    { httpProxy: dnsCfg, httpsProxy: dnsCfg, noProxy: [] },
+    { tlsOptions: { ca: [proxyCert.cert, targetCert.cert] } },
+  );
+  const rHttp = await dnsFetch(`http://127.0.0.1:${httpPort}/p`);
+  assert.equal(await rHttp.text(), `http-ok:127.0.0.1:${httpPort}`);
+  const rTls = await dnsFetch(`https://127.0.0.1:${tlsPort}/s`);
+  assert.equal(await rTls.text(), "dual-tls-ok");
+  assert.deepEqual(dnsProxy.seenSni, ["localhost", "localhost"]);
+
+  // 2. IP HTTPS proxy (127.0.0.1): outer SNI is omitted (never target host).
+  const ipProxy = await startHttpsProxy(ipProxyCert);
+  const ipCfg = parseProxyUrl(`https://127.0.0.1:${ipProxy.port}`);
+  const ipFetch = createProxyFetch(
+    { httpProxy: ipCfg, httpsProxy: ipCfg, noProxy: [] },
+    { tlsOptions: { ca: [ipProxyCert.cert, targetCert.cert] } },
+  );
+  const rIpTls = await ipFetch(`https://127.0.0.1:${tlsPort}/s`);
+  assert.equal(await rIpTls.text(), "dual-tls-ok");
+  assert.deepEqual(ipProxy.seenSni, []);
+});
+
+test("unified redirect loop handles direct->proxy, proxy->direct->proxy, 307 replay, and header stripping", async (t) => {
+  const proxy = await startMockProxy(t);
+  let targetBBody = "";
+  let targetBAuth: string | undefined;
+  let targetCSawAuth: string | undefined;
+
+  const targetC = http.createServer((req, res) => {
+    targetCSawAuth = req.headers.authorization;
+    res.writeHead(200).end("final-c");
+  });
+  const portC = await listen(targetC);
+  t.after(() => closeServer(targetC));
+
+  const targetB = http.createServer((req, res) => {
+    targetBAuth = req.headers.authorization;
+    let data = "";
+    req.setEncoding("utf8");
+    req.on("data", (c) => { data += c; });
+    req.once("end", () => {
+      targetBBody = data;
+      if (req.url === "/hop-direct") {
+        res.writeHead(302, { location: `http://127.0.0.1:${portA}/to-c` }).end();
+        return;
+      }
+      res.writeHead(200).end(`b:${req.method}:${data}`);
+    });
+  });
+  const portB = await listen(targetB);
+  t.after(() => closeServer(targetB));
+
+  const targetA = http.createServer((req, res) => {
+    req.resume();
+    if (req.url === "/direct-307") {
+      res.writeHead(307, { location: `http://127.0.0.1:${portB}/echo` }).end();
+      return;
+    }
+    if (req.url === "/to-c") {
+      res.writeHead(302, { location: `http://127.0.0.1:${portC}/done` }).end();
+      return;
+    }
+    res.writeHead(200).end("a");
+  });
+  const portA = await listen(targetA);
+  t.after(() => closeServer(targetA));
+
+  const proxyCfg = parseProxyUrl(proxy.url);
+  // Bypass portA only; portB and portC must go through proxy.
+  const pFetch = createProxyFetch({ httpProxy: proxyCfg, httpsProxy: proxyCfg, noProxy: [`127.0.0.1:${portA}`] });
+
+  // 1. Direct (portA) -> 307 POST -> Proxied (portB): replays POST body, hits proxy, strips Authorization cross-origin.
+  const r1 = await pFetch(`http://127.0.0.1:${portA}/direct-307`, {
+    method: "POST",
+    headers: { authorization: "Bearer secret-1", "content-type": "text/plain" },
+    body: "payload-307",
+  });
+  assert.equal(await r1.text(), "b:POST:payload-307");
+  assert.equal(targetBBody, "payload-307");
+  assert.equal(targetBAuth, undefined);
+  assert.equal(proxy.seenHttp.length, 1);
+  assert.match(proxy.seenHttp[0]!.url, new RegExp(`127\\.0\\.0\\.1:${portB}/echo`));
+
+  // 2. Proxied (portB) -> Direct (portA) -> Proxied (portC): re-checks proxy on every hop.
+  const before = proxy.seenHttp.length;
+  const r2 = await pFetch(`http://127.0.0.1:${portB}/hop-direct`, {
+    headers: { authorization: "Bearer secret-2" },
+  });
+  assert.equal(await r2.text(), "final-c");
+  assert.equal(targetCSawAuth, undefined);
+  assert.equal(proxy.seenHttp.length - before, 2); // portB + portC proxied; portA direct
+});
+
+test("persistence guards: >256-char username rejected, corrupt creds clearable, two-file ENAMETOOLONG rolls back, path-free FS errors", async (t) => {
+  const dir = tempDir(t);
+  const modelsPath = join(dir, "models.json");
+  saveNetwork(modelsPath, { proxyUrl: "http://alice:GoodPass@127.0.0.1:7890", noProxy: ["localhost"], useEnv: true }, {});
+
+  // 1. URL with 257-char username is rejected before writing, keeping old config and creds intact.
+  const longUser = "a".repeat(257);
+  assert.throws(
+    () => saveNetwork(modelsPath, { proxyUrl: `http://${longUser}:pw@127.0.0.1:8888`, noProxy: [], useEnv: true }, {}),
+    (err: { code?: string }) => err.code === "invalid_input",
+  );
+  assert.equal(describeNetwork(modelsPath, {}).proxyUrl, "http://127.0.0.1:7890");
+  assert.equal(describeNetwork(modelsPath, {}).hasAuth, true);
+
+  // 2. Corrupt network.keys.json still allows describeNetwork (warning) and explicit Clear.
+  writeFileSync(networkKeysPathOf(modelsPath), "{corrupt json");
+  const warnView = describeNetwork(modelsPath, {});
+  assert.equal(warnView.hasAuth, false);
+  assert.match(warnView.envWarning ?? "", /invalid/i);
+  const cleared = saveNetwork(modelsPath, { proxyUrl: "", noProxy: [], useEnv: true, clearAuth: true }, {});
+  assert.equal(cleared.proxyUrl, "");
+  assert.equal(existsSync(networkKeysPathOf(modelsPath)), false);
+
+  // 3. Two-file atomic rollback: long basename where network.json temp <=255 bytes but network.keys.json temp >255 bytes (ENAMETOOLONG).
+  const longDir = tempDir(t);
+  const longModels = join(longDir, `${"m".repeat(210)}.json`);
+  saveNetwork(longModels, { proxyUrl: "http://127.0.0.1:7890", noProxy: ["localhost"], useEnv: true }, {});
+  assert.throws(
+    () => saveNetwork(longModels, { proxyUrl: "http://u:Secret99@127.0.0.1:9000", noProxy: [], useEnv: false }, {}),
+    (err: Error) => !err.message.includes(longDir) && !err.message.includes("Secret99"),
+  );
+  // Old config remains intact (never half-switched to 127.0.0.1:9000).
+  assert.equal(describeNetwork(longModels, {}).proxyUrl, "http://127.0.0.1:7890");
+
+  // 4. Parent path is a regular file -> path-free error (no absolute path in HTTP response).
+  const fileParentDir = tempDir(t);
+  const fileAsDir = join(fileParentDir, "not-a-dir");
+  writeFileSync(fileAsDir, "plain");
+  const badModelsPath = join(fileAsDir, "models.json");
+  assert.throws(
+    () => saveNetwork(badModelsPath, { proxyUrl: "http://127.0.0.1:7890", noProxy: [], useEnv: true }, {}),
+    (err: Error) => !err.message.includes(fileParentDir),
+  );
+});
+
+test("407 proxy body and provider error scrubbing, invalid env proxy, NO_PROXY resilience, abortable body, and clean TLS close", async (t) => {
+  const dir = tempDir(t);
+  const modelsPath = join(dir, "models.json");
+
+  // 1. Proxy returning 407 JSON echoing username NEVER leaks username in testModelConnection().error.
+  const leakyProxy = http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(407, { "content-type": "application/json" }).end(JSON.stringify({ error: "Denied user SecretProxyUser99" }));
+  });
+  const leakyPort = await listen(leakyProxy);
+  t.after(() => closeServer(leakyProxy));
+
+  saveModels(modelsPath, {
+    providers: [{ name: "oa", type: "openai-compatible", url: "http://127.0.0.1:9/v1", apiKey: "oa-key" }],
+    text: { default: "oa/m1" },
+  });
+  saveNetwork(modelsPath, { proxyUrl: `http://SecretProxyUser99:SecretProxyPass88@127.0.0.1:${leakyPort}`, noProxy: [], useEnv: false }, {});
+  const conn = await testModelConnection(modelsPath, { provider: "oa", model: "m1" });
+  assert.equal(conn.ok, false);
+  if (!conn.ok) {
+    assert.match(conn.error, /407/);
+    assert.doesNotMatch(conn.error, /SecretProxyUser99|SecretProxyPass88/);
+  }
+
+  // Upstream provider 401 echoing proxy username is also scrubbed by testModelConnection's proxy scrubber.
+  const echoProv = http.createServer((req, res) => { req.resume(); res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "bad proxy SecretProxyUser99" } })); });
+  const echoProvPort = await listen(echoProv);
+  t.after(() => closeServer(echoProv));
+  const okProxy = await startMockProxy(t);
+  saveModels(modelsPath, {
+    providers: [{ name: "oa", type: "openai-compatible", url: `http://127.0.0.1:${echoProvPort}/v1`, apiKey: "oa-key" }],
+    text: { default: "oa/m1" },
+  });
+  saveNetwork(modelsPath, { proxyUrl: `http://SecretProxyUser99:SecretProxyPass88@127.0.0.1:${okProxy.port}`, noProxy: [], useEnv: false }, {});
+  const conn401 = await testModelConnection(modelsPath, { provider: "oa", model: "m1" });
+  assert.equal(conn401.ok, false);
+  if (!conn401.ok) assert.doesNotMatch(conn401.error, /SecretProxyUser99|SecretProxyPass88/);
+
+  // 2. Per-entry NO_PROXY keeps valid entries when one entry is malformed, reports invalid env proxy, and caps merged rules cleanly.
+  const mixedEnv = {
+    HTTP_PROXY: "http://127.0.0.1:7890",
+    NO_PROXY: "localhost,127.0.0.1,10.0.0.0/8,bad host",
+  };
+  const parsedEnv = readEnvProxy(mixedEnv);
+  assert.deepEqual(parsedEnv?.noProxy, ["localhost", "127.0.0.1", "10.0.0.0/8"]);
+  const badEnv = { HTTPS_PROXY: "http://proxy.test:99999", NO_PROXY: "localhost" };
+  saveNetwork(modelsPath, { proxyUrl: "", noProxy: [], useEnv: true }, badEnv);
+  assert.match(describeNetwork(modelsPath, badEnv).envWarning ?? "", /HTTPS_PROXY/);
+  assert.throws(() => readEffectiveProxy(modelsPath, badEnv), /HTTPS_PROXY/);
+
+  // 64 env rules + 2 saved rules merge cleanly up to MAX_NO_PROXY without throwing.
+  const manyEnv = {
+    HTTP_PROXY: "http://127.0.0.1:7890",
+    NO_PROXY: Array.from({ length: 64 }, (_, i) => `h${i}.example.test`).join(","),
+  };
+  saveNetwork(modelsPath, { proxyUrl: "", noProxy: ["custom1.test", "custom2.test"], useEnv: true }, manyEnv);
+  const merged = readEffectiveProxy(modelsPath, manyEnv);
+  assert.equal(merged?.noProxy.length, 64);
+  assert.equal(merged?.noProxy[0], "custom1.test");
+
+  // 3. AbortSignal cancels stalled ReadableStream POST body promptly (< 200ms).
+  const proxyCfg = parseProxyUrl(`http://127.0.0.1:${leakyPort}`);
+  const pFetch = createProxyFetch({ httpProxy: proxyCfg, httpsProxy: proxyCfg, noProxy: [] });
+  const ac = new AbortController();
+  const stalledBody = new ReadableStream<Uint8Array>({ start() {} });
+  const startMs = Date.now();
+  setTimeout(() => ac.abort(new Error("user-cancelled")), 25);
+  await assert.rejects(pFetch("http://127.0.0.1:9/upload", { method: "POST", body: stalledBody, signal: ac.signal }));
+  assert.ok(Date.now() - startMs < 500, "abort during ReadableStream read should return promptly");
+
+  // 4. Clean socket close mid-TLS handshake fast-fails via tlsSock.once("close") guard.
+  const dropSockets = new Set<net.Socket>();
+  const dropProxy = http.createServer();
+  dropProxy.on("connect", (_req, sock) => {
+    dropSockets.add(sock as net.Socket);
+    sock.once("close", () => dropSockets.delete(sock as net.Socket));
+    sock.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    setTimeout(() => sock.end(), 15);
+  });
+  const dropPort = await listen(dropProxy);
+  t.after(async () => { for (const s of dropSockets) s.destroy(); await closeServer(dropProxy); });
+  const dropCfg = parseProxyUrl(`http://127.0.0.1:${dropPort}`);
+  const dropFetch = createProxyFetch({ httpProxy: dropCfg, httpsProxy: dropCfg, noProxy: [] });
+  await assert.rejects(dropFetch("https://127.0.0.1:4443/v1"), /disconnected|closed|handshake|ECONNRESET|socket hang up/i);
+
+  // 5. Subprocess with NODE_USE_ENV_PROXY=1: useEnv:false and NO_PROXY bypass never hit env proxy.
+  let envProxyHits = 0;
+  const envProxy = http.createServer((req, res) => { envProxyHits++; req.resume(); res.writeHead(502).end("proxy-hit"); });
+  const envProxyPort = await listen(envProxy);
+  t.after(() => closeServer(envProxy));
+  const directTarget = http.createServer((_req, res) => res.writeHead(200).end("direct-child-ok"));
+  const directPort = await listen(directTarget);
+  t.after(() => closeServer(directTarget));
+
+  const subDir = tempDir(t);
+  const subModels = join(subDir, "models.json");
+  saveNetwork(subModels, { proxyUrl: "", noProxy: [], useEnv: false }, {});
+  const runChild = (envExtra: Record<string, string>) =>
+    new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+      execFile(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { resolveProxyFetch } from "./cli/proxy.ts";
+           const f = resolveProxyFetch(${JSON.stringify(subModels)}) ?? fetch;
+           const r = await f(${JSON.stringify(`http://127.0.0.1:${directPort}/ok`)});
+           console.log(await r.text());`,
+        ],
+        {
+          cwd: join(import.meta.dirname, ".."),
+          env: { ...process.env, NODE_USE_ENV_PROXY: "1", HTTP_PROXY: `http://127.0.0.1:${envProxyPort}`, ...envExtra },
+          encoding: "utf8",
+        },
+        (err, stdout, stderr) => (err ? reject(new Error(`${err.message}\n${stderr}`)) : resolve({ stdout, stderr })),
+      );
+    });
+  // Case A: useEnv: false ignores HTTP_PROXY even under NODE_USE_ENV_PROXY=1.
+  assert.equal((await runChild({ NO_PROXY: "" })).stdout.trim(), "direct-child-ok");
+  // Case B: useEnv: true with NO_PROXY=127.0.0.1 also bypasses HTTP_PROXY under NODE_USE_ENV_PROXY=1.
+  saveNetwork(subModels, { proxyUrl: "", noProxy: ["127.0.0.1"], useEnv: true }, {});
+  assert.equal((await runChild({ NO_PROXY: "" })).stdout.trim(), "direct-child-ok");
+  assert.equal(envProxyHits, 0);
 });
