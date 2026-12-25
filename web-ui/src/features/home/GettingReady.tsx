@@ -13,108 +13,102 @@ import { useApp } from "@/state/app.tsx";
 
 const DEFAULT_PACK = "__world_default__";
 
-export type ReadySelection = {
+export type ReadyDraft = {
+  pack: string;
+  main: string;
+  plugins: string[];
   extensions: string[];
-  customized: boolean;
-  main?: string;
-  plugins?: string[];
 };
+
+export function defaultReady(world: WorldInfo): ReadyDraft {
+  const main = world.main ?? "official.narrator";
+  return {
+    pack: DEFAULT_PACK,
+    main,
+    plugins: [...(world.plugins ?? [main])],
+    extensions: [],
+  };
+}
+
+function isCustomized(world: WorldInfo, draft: ReadyDraft): boolean {
+  const defaultMain = world.main ?? "official.narrator";
+  const defaultSet = new Set(world.plugins ?? [defaultMain]);
+  const currentSet = new Set(draft.plugins);
+  return (
+    draft.main !== defaultMain ||
+    currentSet.size !== defaultSet.size ||
+    [...currentSet].some((id) => !defaultSet.has(id))
+  );
+}
 
 export function GettingReady({
   world,
   info,
+  value,
   onChange,
 }: {
   world: WorldInfo;
   info: Start;
-  onChange: (next: ReadySelection) => void;
+  value: ReadyDraft;
+  onChange: (next: ReadyDraft) => void;
 }) {
   const { t } = useApp();
   const defaultMain = world.main ?? "official.narrator";
   const defaultPlugins = world.plugins ?? [defaultMain];
-  const defaultSet = new Set(defaultPlugins);
 
   const mainPlugins = info.plugins.filter((p) => p.slot === "main" || p.id === defaultMain);
   const combatPlugins = info.plugins.filter((p) => p.slot === "combat");
   const extraPlugins = info.plugins.filter((p) => !p.slot && p.id !== defaultMain);
 
   const [open, setOpen] = useState(false);
-  const [chosenPack, setChosenPack] = useState<string>(DEFAULT_PACK);
-  const [chosenMain, setChosenMain] = useState<string>(defaultMain);
-  const [chosenPlugins, setChosenPlugins] = useState<Set<string>>(() => new Set(defaultPlugins));
-  const [chosenExtensions, setChosenExtensions] = useState<Set<string>>(() => new Set());
+  const chosenPlugins = new Set(value.plugins);
+  const chosenExtensions = new Set(value.extensions);
 
-  const computeCustom = (mainId: string, set: Set<string>): boolean =>
-    mainId !== defaultMain || set.size !== defaultSet.size || [...set].some((id) => !defaultSet.has(id));
+  const customized = isCustomized(world, value);
+  const hasAnyChange = customized || chosenExtensions.size > 0;
+  const activePack = info.gameplayPacks.find((p) => p.id === value.pack);
+  const activeCombat = combatPlugins.find((p) => chosenPlugins.has(p.id))?.id ?? "";
 
-  const emit = (mainId: string, set: Set<string>, exts: Set<string>) => {
-    const customized = computeCustom(mainId, set);
+  const handlePackChange = (packId: string) => {
+    const pack = info.gameplayPacks.find((p) => p.id === packId);
     onChange({
-      extensions: [...exts],
-      customized,
-      ...(customized ? { main: mainId, plugins: [...set] } : {}),
+      pack: packId,
+      main: pack ? pack.main : defaultMain,
+      plugins: pack ? [...pack.plugins] : [...defaultPlugins],
+      extensions: value.extensions,
     });
   };
 
-  const customized = computeCustom(chosenMain, chosenPlugins);
-  const hasAnyChange = customized || chosenExtensions.size > 0;
-  const activePack = info.gameplayPacks.find((p) => p.id === chosenPack);
-  const activeCombat = combatPlugins.find((p) => chosenPlugins.has(p.id))?.id ?? "";
-
-  const handlePackChange = (value: string) => {
-    setChosenPack(value);
-    const pack = info.gameplayPacks.find((p) => p.id === value);
-    const nextMain = pack ? pack.main : defaultMain;
-    const nextPlugins = new Set(pack ? pack.plugins : defaultPlugins);
-    setChosenMain(nextMain);
-    setChosenPlugins(nextPlugins);
-    emit(nextMain, nextPlugins, chosenExtensions);
-  };
-
   const handleMainChange = (nextMain: string) => {
-    setChosenPack(DEFAULT_PACK);
     const next = new Set(chosenPlugins);
     for (const p of mainPlugins) next.delete(p.id);
     next.add(nextMain);
-    setChosenMain(nextMain);
-    setChosenPlugins(next);
-    emit(nextMain, next, chosenExtensions);
+    onChange({ pack: DEFAULT_PACK, main: nextMain, plugins: [...next], extensions: value.extensions });
   };
 
   const handleCombatChange = (nextCombat: string) => {
-    setChosenPack(DEFAULT_PACK);
     const next = new Set(chosenPlugins);
     for (const p of combatPlugins) next.delete(p.id);
     if (nextCombat) next.add(nextCombat);
-    setChosenPlugins(next);
-    emit(chosenMain, next, chosenExtensions);
+    onChange({ pack: DEFAULT_PACK, main: value.main, plugins: [...next], extensions: value.extensions });
   };
 
   const handleExtraToggle = (pluginId: string, checked: boolean) => {
-    setChosenPack(DEFAULT_PACK);
     const next = new Set(chosenPlugins);
     if (checked) next.add(pluginId);
     else next.delete(pluginId);
-    setChosenPlugins(next);
-    emit(chosenMain, next, chosenExtensions);
+    onChange({ pack: DEFAULT_PACK, main: value.main, plugins: [...next], extensions: value.extensions });
   };
 
   const handleExtensionToggle = (extId: string, checked: boolean) => {
     const next = new Set(chosenExtensions);
     if (checked) next.add(extId);
     else next.delete(extId);
-    setChosenExtensions(next);
-    emit(chosenMain, chosenPlugins, next);
+    onChange({ ...value, extensions: [...next] });
   };
 
   const handleReset = () => {
-    const freshPlugins = new Set(defaultPlugins);
-    const freshExts = new Set<string>();
-    setChosenPack(DEFAULT_PACK);
-    setChosenMain(defaultMain);
-    setChosenPlugins(freshPlugins);
-    setChosenExtensions(freshExts);
-    emit(defaultMain, freshPlugins, freshExts);
+    onChange(defaultReady(world));
   };
 
   return (
@@ -186,7 +180,7 @@ export function GettingReady({
 
           <div className="space-y-1.5">
             <Label htmlFor="getting-ready-pack">{t("gameplay_pack")}</Label>
-            <Select value={chosenPack} onValueChange={handlePackChange}>
+            <Select value={value.pack} onValueChange={handlePackChange}>
               <SelectTrigger id="getting-ready-pack" aria-label={t("gameplay_pack")}>
                 <SelectValue />
               </SelectTrigger>
@@ -209,7 +203,7 @@ export function GettingReady({
               <legend className="text-xs font-medium text-muted-foreground">{t("narrator_slot")}</legend>
               <div role="radiogroup" aria-label={t("narrator_slot")} className="flex flex-wrap gap-2">
                 {mainPlugins.map((plugin) => {
-                  const selected = chosenMain === plugin.id;
+                  const selected = value.main === plugin.id;
                   return (
                     <button
                       key={plugin.id}
@@ -309,9 +303,10 @@ export function GettingReady({
   );
 }
 
-/** Builds optional override fields for `POST /games` from the current GettingReady selection. */
-export function readyOverrides(selection: ReadySelection): Record<string, Json> {
-  return selection.customized && selection.main && selection.plugins
-    ? { main: selection.main, plugins: selection.plugins }
-    : {};
+/** Builds `extensions` and optional `main`/`plugins` override fields for `POST /games` from the current GettingReady state. */
+export function readyPayload(world: WorldInfo, draft: ReadyDraft): { extensions: string[]; main?: string; plugins?: Json } {
+  return {
+    extensions: [...draft.extensions],
+    ...(isCustomized(world, draft) ? { main: draft.main, plugins: [...new Set(draft.plugins)] } : {}),
+  };
 }

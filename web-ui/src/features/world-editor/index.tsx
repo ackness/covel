@@ -2,6 +2,7 @@ import type { Json } from "#kernel";
 import { CheckCircle2, ChevronDown, Pencil, RefreshCw, Save, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { postApi, statusOf, withLanguage, type Start, type WorldEditorState, type WorldInfo } from "@/api/client.ts";
+import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { SchemaForm } from "@/components/SchemaForm.tsx";
 import type { SchemaFormHandle } from "@/components/schema-form-types.ts";
 import { Alert } from "@/components/ui/alert.tsx";
@@ -27,6 +28,19 @@ const NO_COMBAT = "__no_combat__";
 type CheckRes = { ok: boolean; problems: string[] };
 type SaveRes = { ok: true; id: string; worlds: Start["worlds"] };
 type EditorBanner = { tone: "success" | "destructive"; items: string[]; conflict?: boolean };
+
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameJson(v, b[i]));
+  }
+  const oa = a as Record<string, unknown>;
+  const ob = b as Record<string, unknown>;
+  const ka = Object.keys(oa);
+  const kb = Object.keys(ob);
+  return ka.length === kb.length && ka.every((k) => Object.hasOwn(ob, k) && sameJson(oa[k], ob[k]));
+}
 
 function PluginSchemaCard({
   pluginId,
@@ -114,6 +128,7 @@ export default function WorldEditorDialog({
   onSaved: (id: string) => Promise<void>;
 }) {
   const { info, language, t } = useApp();
+  const { confirm } = useConfirm();
   const { toast } = useToast();
 
   const [editorState, setEditorState] = useState<WorldEditorState | null>(null);
@@ -215,7 +230,7 @@ export default function WorldEditorDialog({
     const next = new Set(chosenPlugins);
     for (const m of mainPlugins) next.delete(m.id);
     next.add(nextMain);
-    if (typeof prevWorld === "string" && !cachedRef.current[nextMain]?.world) {
+    if (typeof prevWorld === "string" && cachedRef.current[nextMain]?.world === undefined) {
       cachedRef.current[nextMain] = { ...(cachedRef.current[nextMain] ?? {}), world: prevWorld };
     }
     setChosenMain(nextMain);
@@ -298,6 +313,39 @@ export default function WorldEditorDialog({
     } else {
       setBanner({ tone: "destructive", items: [res.error.message || t(res.error.code)] });
     }
+  };
+
+  const isDirty = (): boolean => {
+    if (!editorState) return false;
+    if (title !== editorState.title || summary !== editorState.summary) return true;
+    if (themeId !== (editorState.theme || DEFAULT_THEME) || chosenMain !== editorState.main) return true;
+    const origPlugins = new Set(editorState.plugins);
+    if (chosenPlugins.size !== origPlugins.size || [...chosenPlugins].some((id) => !origPlugins.has(id))) return true;
+    for (const id of orderedSchemaPlugins) {
+      const handle = formRefs.current.get(id);
+      if (handle) {
+        const read = handle.read();
+        if (!read.ok) return true;
+        if (!sameJson(read.value, editorState.settings[id] ?? {})) return true;
+      } else if (!sameJson(cachedRef.current[id] ?? {}, editorState.settings[id] ?? {})) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const requestReload = async (targetLang: string) => {
+    if (isDirty()) {
+      const ok = await confirm({
+        title: t("editor_discard_title"),
+        description: t("editor_discard_body"),
+        confirmLabel: t("editor_reload"),
+        cancelLabel: t("cancel"),
+        variant: "destructive",
+      });
+      if (!ok) return;
+    }
+    await loadEditor(targetLang);
   };
 
   const handleSave = async () => {
@@ -395,7 +443,7 @@ export default function WorldEditorDialog({
                   <Label htmlFor="editor-lang">{t("language")}</Label>
                   <Select
                     value={editorState.language}
-                    onValueChange={(nextLang) => void loadEditor(nextLang)}
+                    onValueChange={(nextLang) => void requestReload(nextLang)}
                     disabled={busyAction !== null}
                   >
                     <SelectTrigger id="editor-lang" aria-label={t("language")} className="h-8 w-28 text-xs">
@@ -561,10 +609,10 @@ export default function WorldEditorDialog({
                       <Button
                         variant="secondary"
                         size="sm"
-                        onClick={() => void loadEditor(editorState.language)}
+                        onClick={() => void requestReload(editorState.language)}
                       >
                         <RefreshCw aria-hidden="true" />
-                        {t("retry")}
+                        {t("editor_reload")}
                       </Button>
                     ) : undefined
                   }

@@ -2,7 +2,7 @@ import {
   BookOpen, Globe, HardDrive, Package, Palette, Puzzle, ShieldCheck,
   SlidersHorizontal, Sparkles, Terminal, Volume2, type LucideIcon,
 } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
 import { getSoundVolume, isSoundEnabled, setSoundEnabled, setSoundVolume } from "@/lib/sound.ts";
@@ -49,10 +49,27 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
     setReadingWidth, reapplyAppearance, closeSettings, t,
   } = useApp();
 
+  const tabsId = useId();
+  const panelId = `${tabsId}-panel`;
+  const tabRefs = useRef(new Map<TabId, HTMLButtonElement>());
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(min-width: 768px)").matches
+      : true,
+  );
   const [tab, setTab] = useState<TabId>((initialTab as TabId) || "general");
   const [developerMode, setDeveloperMode] = useState<boolean>(() => readDevMode(info?.canDebug));
   const [syncRev, setSyncRev] = useState(0);
   const [customThemesRev, setCustomThemesRev] = useState(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 768px)");
+    const onChange = () => setIsDesktop(mq.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   const navItems = useMemo<NavItem[]>(() => {
     if (!info) return [];
@@ -129,8 +146,17 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
     else if (e.key === "End") nextIdx = navItems.length - 1;
     if (nextIdx >= 0) {
       e.preventDefault();
-      setTab(navItems[nextIdx]!.id);
+      const nextId = navItems[nextIdx]!.id;
+      setTab(nextId);
+      const btn = tabRefs.current.get(nextId);
+      btn?.focus();
+      btn?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
+  };
+
+  const setTabButtonRef = (id: TabId) => (node: HTMLButtonElement | null) => {
+    if (node) tabRefs.current.set(id, node);
+    else tabRefs.current.delete(id);
   };
 
   if (!info) return null;
@@ -147,44 +173,13 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
         </DialogHeader>
 
         {/* Mobile compact horizontal tab strip */}
-        <div
-          role="tablist"
-          aria-label={t("settings")}
-          onKeyDown={(e) => handleTabKeyDown(e, "horizontal")}
-          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-secondary/45 px-3 py-2 md:hidden"
-        >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const selected = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => setTab(item.id)}
-                className={cn(
-                  "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-sm px-2.5 py-1.5 text-xs font-medium transition-colors",
-                  selected
-                    ? "border border-border bg-popover text-foreground shadow-[var(--shadow-sm)]"
-                    : "border border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-                )}
-              >
-                <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>{t(item.labelKey)}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Desktop split: left vertical nav rail + scrollable right content pane */}
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <nav
+        {!isDesktop ? (
+          <div
             role="tablist"
-            aria-orientation="vertical"
+            aria-orientation="horizontal"
             aria-label={t("settings")}
-            onKeyDown={(e) => handleTabKeyDown(e, "vertical")}
-            className="covel-scroll hidden w-48 shrink-0 flex-col gap-0.5 border-e border-border bg-secondary/40 p-2.5 md:flex"
+            onKeyDown={(e) => handleTabKeyDown(e, "horizontal")}
+            className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-secondary/45 px-3 py-2"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -192,26 +187,75 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
               return (
                 <button
                   key={item.id}
+                  ref={setTabButtonRef(item.id)}
+                  id={`${tabsId}-tab-${item.id}`}
                   type="button"
                   role="tab"
+                  tabIndex={selected ? 0 : -1}
                   aria-selected={selected}
+                  aria-controls={panelId}
                   onClick={() => setTab(item.id)}
                   className={cn(
-                    "flex w-full cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-start text-xs font-medium transition-colors active:scale-[0.99]",
+                    "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-sm px-2.5 py-1.5 text-xs font-medium transition-colors",
                     selected
                       ? "border border-border bg-popover text-foreground shadow-[var(--shadow-sm)]"
-                      : "border border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                      : "border border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                   )}
                 >
-                  <Icon className="size-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{t(item.labelKey)}</span>
+                  <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t(item.labelKey)}</span>
                 </button>
               );
             })}
-          </nav>
+          </div>
+        ) : null}
+
+        {/* Desktop split: left vertical nav rail + scrollable right content pane */}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          {isDesktop ? (
+            <nav
+              role="tablist"
+              aria-orientation="vertical"
+              aria-label={t("settings")}
+              onKeyDown={(e) => handleTabKeyDown(e, "vertical")}
+              className="covel-scroll flex w-48 shrink-0 flex-col gap-0.5 border-e border-border bg-secondary/40 p-2.5"
+            >
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const selected = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    ref={setTabButtonRef(item.id)}
+                    id={`${tabsId}-tab-${item.id}`}
+                    type="button"
+                    role="tab"
+                    tabIndex={selected ? 0 : -1}
+                    aria-selected={selected}
+                    aria-controls={panelId}
+                    onClick={() => setTab(item.id)}
+                    className={cn(
+                      "flex w-full cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-start text-xs font-medium transition-colors active:scale-[0.99]",
+                      selected
+                        ? "border border-border bg-popover text-foreground shadow-[var(--shadow-sm)]"
+                        : "border border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                    )}
+                  >
+                    <Icon className="size-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{t(item.labelKey)}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          ) : null}
 
           <ScrollArea className="min-w-0 flex-1 px-4 py-4 sm:px-6 sm:py-5">
-            <div role="tabpanel" className="mx-auto max-w-2xl pb-4">
+            <div
+              id={panelId}
+              role="tabpanel"
+              aria-labelledby={`${tabsId}-tab-${activeTab}`}
+              className="mx-auto max-w-2xl pb-4"
+            >
               {activeTab === "general" ? (
                 <GeneralTab
                   developerMode={developerMode}

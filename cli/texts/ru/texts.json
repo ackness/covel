@@ -348,5 +348,11 @@
   "skip_to_content": "Перейти к основному содержимому",
   "loading": "Загрузка…",
   "error_boundary_title": "В этом разделе произошла ошибка",
-  "error_boundary_reset": "Перезагрузить раздел"
+  "error_boundary_reset": "Перезагрузить раздел",
+  "debug_input": "ввод {count}",
+  "debug_output": "вывод {count}",
+  "field_unset": "{names}: не задано",
+  "editor_discard_title": "Отменить несохранённые изменения?",
+  "editor_discard_body": "Повторная загрузка с диска заменит текущие правки в редакторе.",
+  "editor_reload": "Перезагрузить"
 }

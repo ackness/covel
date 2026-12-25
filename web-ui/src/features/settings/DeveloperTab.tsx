@@ -189,7 +189,7 @@ export function DeveloperTab() {
             </div>
 
             <MeterBar
-              label={`${t("debug_cache")} (${report.totals.input} in / ${report.totals.output} out)`}
+              label={`${t("debug_cache")} (${t("debug_input", { count: report.totals.input })} / ${t("debug_output", { count: report.totals.output })})`}
               valueText={`${report.totals.cached} (${report.totals.cacheShare}%)`}
               share={report.totals.input > 0 ? Math.min(1, report.totals.cached / report.totals.input) : 0}
             />
@@ -208,12 +208,12 @@ export function DeveloperTab() {
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     <strong className="text-xs font-semibold text-foreground">{c.purpose}</strong>
                     {c.model ? <Badge variant="secondary" className="covel-tabular">{c.model}</Badge> : null}
-                    {!c.ok ? <StatusBadge tone="danger">{c.error ?? "unavailable"}</StatusBadge> : null}
+                    {!c.ok ? <StatusBadge tone="danger">{c.error ? t(c.error) : t("unavailable")}</StatusBadge> : null}
                   </div>
                   <span className="covel-tabular text-xs text-muted-foreground">{fmtTime(c.time)}</span>
                 </div>
                 <div className="covel-tabular text-xs text-muted-foreground">
-                  {`${c.input} in / ${c.output} out | ${t("debug_cache")} ${c.cacheShare}% | ${c.ms} ms | ${fmtCost(c.cost)}`}
+                  {`${t("debug_input", { count: c.input })} / ${t("debug_output", { count: c.output })} | ${t("debug_cache")} ${c.cacheShare}% | ${c.ms} ms | ${fmtCost(c.cost)}`}
                 </div>
               </SurfaceCard>
             ))}

@@ -348,5 +348,11 @@
   "skip_to_content": "Skip to main content",
   "loading": "Loading…",
   "error_boundary_title": "This view ran into a problem",
-  "error_boundary_reset": "Reload view"
+  "error_boundary_reset": "Reload view",
+  "debug_input": "{count} in",
+  "debug_output": "{count} out",
+  "field_unset": "{names}: unset",
+  "editor_discard_title": "Discard unsaved changes?",
+  "editor_discard_body": "Reloading from disk will replace your current edits in this editor.",
+  "editor_reload": "Reload"
 }
