@@ -1,35 +1,99 @@
 # Themes
 
-The web page supports interchangeable theme packages in `themes/<id>/` (or alongside external packs under `~/.covel-v3/packs/`). Each theme is data only—no scripts.
+Covel V3 ships pure-data structural Theme Packs in `themes/<id>/` (and external packs under `~/.covel-v3/packs/`). Themes contain only JSON, CSS, fonts, and images—never scripts. Because theme stylesheets load **unlayered** after the app's Tailwind `@layer utilities`, any theme can restyle every visible surface, card, control, and layout cleanly with **zero `!important`**.
 
-## Package layout
+## Built-in Theme Packs
 
-- `theme.json`: `{ "title": { "en": "...", "zh": "...", "ja": "...", "ru": "..." }, "modes": ["dark", "light"] }` (`modes` is optional and defaults to `["dark"]`; the first entry is the default mode).
-- `theme.css`: loaded after the default Panel look, so it only overrides what differs. Optional pictures and fonts placed beside it are served at `/themes/<id>/<file>`.
+Five handcrafted dual-mode (`dark` and `light`) structural Theme Packs ship with localized manifests in `en`, `zh`, `ja`, and `ru`:
 
-Bundled themes:
+| Theme ID | Title | Bound World | Declarative `settings` |
+| --- | --- | --- | --- |
+| `default` | Studio | *(default / fallback)* | `accent` (`violet`/`ocean`/`emerald`/`amber`), `density` (`comfortable`/`compact`/`spacious`), `stageFraming` (`card`/`cinematic`/`minimal`) |
+| `ink-mist` | Ink & Mist | `mistport` | `proseIndent` (boolean), `inkTone` (`teal`/`slate`/`sepia`), `marginalia` (boolean) |
+| `lantern-chronicle` | Lantern Chronicle | `lantern-barrow` | `chronicleRules` (boolean), `lanternGlow` (`0..35%`), `parchmentTone` (`ember`/`oak`/`moss`) |
+| `midnight-dossier` | Midnight Dossier | `last-train` | `signalAccent` (`amber`/`cyan`/`crimson`), `gridTexture` (boolean), `cornerStyle` (`sharp`/`crisp`/`soft`) |
+| `breeze-stage` | Breeze Stage | `haruka-academy` | `glassBlur` (`0..32px`), `sceneryDim` (`10..75%`), `dialogueFrame` (`glass`/`cinema`/`ribbon`) |
 
-- `panel` (`dark`, `light`)
-- `book` (`light`, `dark`)
-- `stage` (`dark`)
-- `nocturne` (`dark`)
-- `abyss` (`dark`, `light`)
-- `aurora` (`dark`, `light`)
-- `modern` (`light`, `dark`)
-- `paper` (`light`, `dark`)
+## Package Layout & Declarative `settings`
 
-## Appearance customization and custom themes
+Each theme folder contains `theme.json`, `theme.css`, and optional local images/fonts served at `/themes/<id>/<file>`:
 
-In **Settings → Appearance**, players can switch themes, toggle light/dark mode, adjust story typography and palette overrides (`font`, `fontSize`, `lineHeight`, `spacing`, `ground`, `surface`, `text`, `accent`), and save, export, or import custom themes as pure JSON. Custom theme imports validate tokens strictly and reject scripts, `@import`, external URLs, and data URIs.
+```json
+{
+  "title": { "en": "Lantern Chronicle", "zh": "提灯纪事", "ja": "灯火年代記", "ru": "Хроника фонаря" },
+  "modes": ["dark", "light"],
+  "settings": {
+    "lanternGlow": {
+      "type": "number",
+      "label": { "en": "Lantern glow warmth", "zh": "灯火晕染强度" },
+      "min": 0, "max": 35, "step": 1, "unit": "%", "default": 18,
+      "cssVar": "--theme-glow"
+    },
+    "chronicleRules": {
+      "type": "boolean",
+      "label": { "en": "Double-rule chronicle borders", "zh": "双线纪事装饰框" },
+      "default": true,
+      "attr": "data-theme-rules"
+    }
+  }
+}
+```
 
-## World stylesheets
+- **`modes`**: optional array of `"dark"` / `"light"` (defaults to `["dark"]`; the first entry is the default mode).
+- **`settings`**: optional map of up to **32** declarative controls (keys `/^[a-z][a-zA-Z0-9-]{0,31}$/`, reserved prototype keys rejected, unique targets). Each entry requires localized `label`, optional `description`, and **exactly one** DOM target on `<html>`:
+  - `cssVar`: `/^--theme-[a-z0-9-]{1,40}$/`
+  - `attr`: `/^data-theme-[a-z0-9-]{1,40}$/`
+- **Supported types**:
+  - `boolean`: `default` (`true`/`false`; written as `"true"`/`"false"`).
+  - `number`: finite `min`, `max`, `default` (`min <= default <= max`), optional positive `step`, optional `unit` (`""`, `"px"`, `"rem"`, `"em"`, `"%"`).
+  - `enum`: `options` (1–32 unique slugs `/^[a-z0-9-]{1,32}$/`), `default`, optional `optionLabels` (localized per option).
+  - `color`: safe CSS color (`#rgb`, `#rrggbb`, numeric `rgb()`/`hsl()`; URLs and CSS syntax are rejected).
+- The Settings and Game Settings UIs render a theme's `settings` automatically via compact `SchemaForm` with live DOM preview and per-scope reset—no per-theme frontend code is ever required.
 
-A world can bind a theme and adapt it by adding `"theme": "stage"` and `"style": "style.css"` (file name only) to `world.json`. The world stylesheet loads after that theme and is skipped whenever the player chooses a different theme from Settings.
+## World Bindings, Scoped Overrides & Fallback
 
-## CSS tokens and selectors
+- **World bindings (`world.json`)**: a world may declare `"theme": "<id>"`, optional `"style": "style.css"` (file name only, loaded after that theme when active), and optional `"themeSettings": { ... }` (up to 32 keys validated against the bound theme's declared `settings`):
 
-Themes and world stylesheets style the page through:
+```json
+{
+  "theme": "lantern-chronicle",
+  "style": "style.css",
+  "themeSettings": { "chronicleRules": true, "lanternGlow": 22, "parchmentTone": "ember" }
+}
+```
+- **Scoped overrides (Global / This World / This Save)**: players can customize theme, mode, typography/color overrides (`font`, `fontSize`, `lineHeight`, `spacing`, `ground`, `surface`, `text`, `accent`), and declarative `themeSettings` globally or scoped to a specific world or save. Precedence runs from broadest to narrowest:
+  1. Theme & mode: Global -> This World -> This Save (and custom theme base/mode when selected).
+  2. Declarative `themeSettings`: `theme.json` defaults -> `world.json` `themeSettings` (when the bound theme is active) -> Global -> This World -> This Save.
+- **Typography retention & fallback**: switching themes strips theme-specific color overrides while keeping the player's typography overrides (`font`, `fontSize`, `lineHeight`, `spacing`). Missing or deleted theme IDs automatically fall back to `default` with a one-time notice.
+- **Custom themes**: players can save, export, and import custom themes as pure JSON (`covelTheme: 1`) in **Settings → Appearance**. Imports strictly validate tokens and reject scripts, `@import`, external `url()`, and `data:` URIs.
 
-- **Custom properties:** `--ground`, `--page-bg`, `--text`, `--muted`, `--accent`, `--accent-2`, `--accent-bg`, `--on-accent`, `--em-color`, `--fill`, `--good`, `--danger`, `--surface`, `--raised`, `--rail-bg`, `--header-bg`, `--input-bg`, `--dialog-bg`, `--line`, `--line-strong`, `--hover-bg`, `--focus-ring`, `--card-shadow`, `--scrim`, `--home-scrim`, `--gutter`, `--radius`, `--measure`, `--story-font`, `--story-size`, `--story-leading`, `--story-gap`, `--story-width`, `--panel-width`, `--sans`, `--serif`, `--display`.
-- **Classes:** `.backdrop`, `.home`, `.hero`, `.action`, `.games`, `.worlds`, `.game`, `.reading`, `.story`, `.to-end`, `.prose`, `.said`, `.editing`, `.stop`, `.message`, `.focus`, `.ideas`, `.choices`, `.card`, `.drawer`, `.row`.
-- **State and data attributes:** `data-state` on `<html>` (`working`, `choice`, `failed`, `idle`), `data-mode` (`dark`, `light`), `data-width` (`narrow`, `normal`, `wide`), `data-trend` on `.row` and `progress` (`up`, `down`), and `data-plugin="<id>"` on every block in the side panel and focus area (such as `official.sheet`, `official.plot`, `official.time`, `official.items`, `official.lore`, `official.relations`, `official.journal`, `official.checks`, `official.combat`, `official.combat-dnd`, `official.scene`, `official.music`, `official.guide`). Leave unknown plugins visible.
+## CSS Tokens & Full-App `data-slot` Contract
+
+Every visible UI primitive and feature container carries a semantic `data-slot="..."` attribute, relies on semantic CSS tokens (zero hardcoded hex/rgb or inline styles blocking overrides), and keeps plugin-emitted content tagged with `data-plugin="<id>"`.
+
+- **Core design tokens**:
+  - Surfaces & borders: `--ground`, `--page-bg`, `--surface`, `--raised`, `--dialog-bg`, `--rail-bg`, `--header-bg`, `--input-bg`, `--hover-bg`, `--line`, `--line-strong`, `--scrim`, `--home-scrim`, `--thumb-scrim`, `--focus-ring`, `--shadow-sm`, `--shadow-md`, `--shadow-lg`, `--card-shadow`.
+  - Ink & semantic accents: `--text`, `--muted`, `--accent`, `--accent-2`, `--accent-bg`, `--on-accent`, `--em-color`, `--fill`, `--track`, `--good`, `--warn`, `--danger`, `--said-bg`, `--said-line`.
+  - Typography, layout & motion: `--sans`, `--serif`, `--display`, `--mono`, `--font-ui`, `--font-story`, `--font-mono`, `--story-font`, `--story-size`, `--story-leading`, `--story-gap`, `--story-width`, `--measure`, `--panel-width`, `--gutter`, `--radius-sm`, `--radius`, `--radius-lg`, `--dur-fast`, `--dur-base`, `--dur-slow`, `--dur-overlay`, `--ease-out`.
+- **Stage tokens (`--stage-*`)**: `--stage-radius`, `--stage-border`, `--stage-scrim`, `--stage-hud-bg`, `--stage-hud-border`, `--stage-hud-text`, `--stage-hud-blur`, `--stage-box-bg`, `--stage-box-border`, `--stage-box-blur`, `--stage-box-text`, `--stage-box-radius`, `--stage-box-shadow`, `--stage-speaker-bg`, `--stage-speaker-text`.
+- **Document & state attributes**: `html[data-mode="dark"|"light"]`, `html[data-theme="<id>"]`, `html[data-state="working"|"choice"|"failed"|"idle"]`, `html[data-width="narrow"|"normal"|"wide"]`, `html[data-safe-mode="1"]`, `html[data-theme-*]`, `[data-trend="up"|"down"]`, and `[data-plugin="<id>"]` (keep unknown plugins visible and preserve native `<progress>` inside meters).
+
+| Area | Key `data-slot` Hooks |
+| --- | --- |
+| **Shell & Navigation** | `shell`, `backdrop`, `desktop-rail`, `mobile-nav`, `topbar` |
+| **Home & Worlds** | `home-view`, `home-hero`, `world-selector`, `world-card`, `saves-list`, `save-row`, `fork-lineage`, `getting-ready` |
+| **Game, Story & Forms** | `game-layout`, `reading-column`, `story-feed`, `prose-block`, `said-block`, `composer`, `composer-input`, `composer-send`, `form-block`, `point-buy`, `choices`, `card`, `card-row` |
+| **Visual-Novel Stage** | `stage`, `stage-viewport`, `stage-backdrop`, `stage-cast`, `stage-actor`, `stage-portrait`, `stage-dialogue`, `stage-nameplate`, `stage-speaker`, `stage-topbar`, `stage-controls` |
+| **Side & Floating Panel** | `side-panel`, `side-resize-handle`, `side-tabs`, `tab-unread`, `side-card`, `floating-panel`, `relations-graph`, `relations-dialog` |
+| **World Author & Editor** | `world-author`, `world-editor`, `world-editor-dialog`, `editor-language`, `editor-status` |
+| **Settings, Packs & UI Kit** | `appearance-preview`, `pack-installer`, `schema-form`, `number-stepper`, `segmented-control`, `action-bar`, `secret-input`, `search-field`, `keycap`, `setting-row`, `panel-section`, `surface-card`, `meter-bar`, `empty-state`, `confirm-dialog`, `dialog-content`, `sheet-content`, `toast` |
+| **Safe Mode & Rescue** | `safe-mode-banner`, `theme-trial-banner`, `settings-trigger` |
+
+## Four-Layer Zero-Code Theme Safe Mode & Rescue
+
+External or custom themes can never lock a player out of the interface:
+
+1. **URL Safe Mode (`?safe=1` or `?safe=true`)**: boots with external/custom theme and world `<link data-theme>` tags removed and overrides cleared (`html[data-safe-mode="1"]`), displaying `[data-slot="safe-mode-banner"]` with actions to reset to `default`, open Settings → Packs/Appearance, or exit Safe Mode.
+2. **Keyboard Emergency Escape**: pressing `Escape` **5 times within 2 seconds** outside text inputs, textareas, or editable elements immediately triggers Safe Mode, unloads external/custom theme stylesheets and overrides, and reveals `safe-mode-banner`.
+3. **15-Second Confirm-or-Auto-Revert Trial**: switching to any external (`!builtin`) theme pack or saving an edited custom theme opens `[data-slot="theme-trial-banner"]` with a 15-second countdown to **Keep** or **Revert**; reaching `0` automatically reverts to the previous safe theme. Built-in themes apply immediately without a countdown.
+4. **300ms DOM Visibility Sentinel**: 300ms after applying an external or custom theme, the client inspects `<main>` and `[data-slot="settings-trigger"]`. If either is hidden (`display: none`, `visibility: hidden`, `opacity < 0.05`), collapsed (`< 8×8px`), or pushed off-screen, the app immediately unloads the theme, reverts to `default`, activates Safe Mode, and shows a recovery notice.
