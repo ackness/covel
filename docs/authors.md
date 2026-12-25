@@ -26,7 +26,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 
 | Plugin and fields | Player | Narrator | Bookkeeper |
 | --- | --- | --- | --- |
-| `official.narrator` · `world`, plus player settings `perspective`, `length`, `dialogue` | Story; editable style controls in Settings | Background, voice, rules and opening scene; active style preferences in newest message | Passage |
+| `official.narrator` · `world`, `compactAt`, plus player settings `perspective`, `length`, `dialogue` | Story, editable style controls in Settings, and condensed story summary once compacted | Background, voice, rules, opening scene, condensed summary and active style preferences in newest message | Passage |
 | `official.character` · optional `questions[]`, `attributes[]`, `pointBuy` | Title, choices and point-buy allocation | Answered titles and attributes | Answered titles and attribute ids |
 | Each option has an `id` unique across questions, `name`, optional `about`, `tell`, `items[]` | Name and about, items once chosen | Chosen name, about, tell and free description | Chosen name and about |
 | `official.items` · `start[]` and character items with `name`, optional `about`, positive `count` (default 1) | All held items | Same | Same plus generated ids |
@@ -39,7 +39,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | `official.scene` · optional `places[]`, `cast[]`, `times[]`, `start` | Current place/backdrop and present cast portraits in stage clients | Current place, mood, present cast and expressions | Listed place/cast ids, aliases, expressions, current scene and `move`/`cast` tools |
 | `official.relations` · `entities[]` (`id`, `name`, `kind`, `aliases[]`, `about`, `hidden`) and `relations[]` (`from`, `to`, `label`, `attitude`, `mutual`, `note`, `hidden`) | Visible people, factions and relationships as graph and list | Visible relationships in latest message | Visible entities, relationships, `set` and `remove` tools |
 | `official.bookkeeper` · no settings | Results of tools | Updated facts next passage | Passage, facts and tools |
-| `official.journal` · no settings | Notes | — | Notes and ids |
+| `official.journal` · no settings | Core memory notes (grouped by topic when tagged) | Core memory notes in newest message | Notes, topics and ids |
 | `official.guide` · no settings | Suggestions from one extra request per passage | — | — |
 | `official.checks` · optional `system`, `kinds[]`, `costs[]`, `harder[]` | Roll, modifiers, harder reason, result and cost | Dice rules, critical rules, active penalties, outcome and settled cost | Attempt tool and check kinds |
 | `official.combat` · no settings | Enemy, health and actions | Fight result | Start tool |
@@ -569,6 +569,12 @@ Example world switching `main` to `official.narrator-dialogue` alongside `offici
   }
 }
 ```
+
+## Core memory and long-story compaction
+
+- **Core memory (`official.journal`)**: the bookkeeper records durable facts, clues, and promises via `journal@1/note` with an optional `topic` (`"plot"`, `"people"`, `"world"`, or `"promise"`). Notes are readable by the player in the Memory panel (grouped by topic when tagged, or a plain Notes card when untagged) and reach the narrator through `facts@1`. The panel stays hidden when no notes exist.
+- **Chunked compaction (`official.narrator`)**: the full `talk` history in saved steps is always append-only and never truncated. When uncompacted conversation length reaches `compactAt` (default `24000` characters, at least 6 turn pairs), `official.narrator` condenses roughly 60% of the oldest uncompacted turn pairs in one `model@1` call (`purpose: "compact"`), keeping the most recent turns verbatim and refreshing live facts and core memories once right after compaction. Prompt prefixes stay cache-stable across turns between compactions, compaction failures degrade cleanly without losing the turn, undo reverts compaction atomically, and the condensed summary becomes readable in the Narrator panel only after compaction occurs.
+- **Measuring compaction (`scripts/playtest.ts`)**: pass optional `--compact-at <chars>` to test long-story compaction; `summary.json` reports `compaction.events` (before/after prompt tokens, characters, message count, live facts, and notes) alongside `brokenPrefixes` and `forgottenBefore` / `forgottenAfter`.
 
 ## Gameplay packs and choosing plugins before start
 

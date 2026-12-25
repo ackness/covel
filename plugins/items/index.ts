@@ -32,15 +32,21 @@ const heldSchema = itemSchema.extend({ id: z.string() });
 type RawItem = z.input<typeof heldSchema>;
 type Item = z.output<typeof heldSchema>;
 
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const uniqueIds = (ids: string[]) => new Set(ids).size === ids.length;
+const startIdAt = (item: { id?: string }, idx: number) => item.id ?? `item-${idx + 1}`;
 const settings = z
   .strictObject({
     start: z.array(itemSchema).default([]).describe("What the player carries when the game starts"),
     currency: currencySchema.optional().describe("Money source for trading: a sheet value or a bag item"),
     shop: z.array(shopItemSchema).default([]).describe("Items available to buy in this world"),
   })
-  .refine(({ start }) => uniqueIds(start.map((i, idx) => i.id ?? `item-${idx + 1}`)), "two starting items have the same id")
+  .refine(({ start }) => uniqueIds(start.map(startIdAt)), "two starting items have the same id")
   .refine(({ shop }) => uniqueIds(shop.flatMap((i) => (i.id ? [i.id] : []))), "two shop items have the same id")
+  .refine(({ start, shop }) => {
+    const startNames = new Map(start.map((i, idx) => [startIdAt(i, idx), i.name]));
+    return shop.every((i) => !i.id || !startNames.has(i.id) || same(startNames.get(i.id)!, i.name));
+  }, "a shop item shares an id with a different starting item")
   .refine(({ start }) => {
     const slots = start.flatMap((i) => (i.equipped && i.slot ? [i.slot.toLowerCase()] : []));
     return new Set(slots).size === slots.length;
@@ -53,7 +59,6 @@ const state = {
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const isUsable = (i: Item) =>
   i.usable || i.effects?.heal !== undefined || i.effects?.change !== undefined || i.effects?.move !== undefined;
 const isEquippable = (i: Item) =>
@@ -66,20 +71,32 @@ const normalize = (i: RawItem): Item => ({
 const held = async (ctx: C): Promise<Item[]> =>
   ((await ctx.state.get("held")) ?? ctx.settings.start.map((i, idx) => ({ ...i, id: i.id ?? `item-${idx + 1}` }))).map(normalize);
 
+function resolvedShopId(ctx: C, item: { id?: string; name: string }): string | undefined {
+  if (item.id) return item.id;
+  const idx = ctx.settings.start.findIndex((s) => same(s.name, item.name));
+  return idx >= 0 ? startIdAt(ctx.settings.start[idx]!, idx) : undefined;
+}
+
 function findTemplate(ctx: C, query: string, alt?: string) {
-  const match = (i: { id?: string; name: string }, idx?: number) => {
-    const resolvedId = i.id ?? (idx !== undefined ? `item-${idx + 1}` : undefined);
-    return resolvedId === query || same(i.name, query) || (alt !== undefined && (resolvedId === alt || same(i.name, alt)));
-  };
-  const shopHit = ctx.settings.shop.find((i) => match(i));
-  if (shopHit) return { tpl: shopHit, preferredId: shopHit.id };
-  const startIdx = ctx.settings.start.findIndex((i, idx) => match(i, idx));
+  const match = (name: string, resolvedId?: string) =>
+    resolvedId === query || same(name, query) || (alt !== undefined && (resolvedId === alt || same(name, alt)));
+  const shopHit = ctx.settings.shop.find((i) => match(i.name, resolvedShopId(ctx, i)));
+  if (shopHit) return { tpl: shopHit, preferredId: resolvedShopId(ctx, shopHit) };
+  const startIdx = ctx.settings.start.findIndex((i, idx) => match(i.name, startIdAt(i, idx)));
   if (startIdx >= 0) {
     const startHit = ctx.settings.start[startIdx]!;
-    return { tpl: startHit, preferredId: startHit.id ?? `item-${startIdx + 1}` };
+    return { tpl: startHit, preferredId: startIdAt(startHit, startIdx) };
   }
   return undefined;
 }
+
+const findHeldMatch = (list: Item[], query: string, found: ReturnType<typeof findTemplate>) =>
+  list.find(
+    (i) =>
+      i.id === query ||
+      same(i.name, query) ||
+      (found !== undefined && (i.id === found.preferredId || same(i.name, found.tpl.name))),
+  );
 
 async function findHeld(ctx: C, id: string) {
   const list = await held(ctx);
@@ -97,11 +114,10 @@ function addItem(
   input: { name: string; about?: string; count: number; slot?: string; usable?: boolean; price?: number },
 ): { list: Item[]; item: Item } {
   const found = findTemplate(ctx, input.name);
-  const tpl = found?.tpl;
-  const known = list.find(
-    (i) => i.id === input.name || same(i.name, input.name) || (tpl !== undefined && (i.id === found!.preferredId || same(i.name, tpl.name))),
-  );
-  const reuseId = found?.preferredId && !list.some((other) => other.id === found.preferredId) ? found.preferredId : undefined;
+  const known = findHeldMatch(list, input.name, found);
+  const resolved = found ?? (known ? findTemplate(ctx, known.id, known.name) : undefined);
+  const tpl = resolved?.tpl;
+  const reuseId = resolved?.preferredId && !list.some((other) => other.id === resolved.preferredId) ? resolved.preferredId : undefined;
   const item: Item = {
     id: known?.id ?? reuseId ?? ctx.id("item", (id) => list.some((other) => other.id === id)),
     name: known?.name ?? tpl?.name ?? input.name,
@@ -117,14 +133,27 @@ function addItem(
   return { list: known ? list.map((other) => (other === known ? item : other)) : [...list, item], item };
 }
 
-const isCurrencyItem = (currency: Currency | undefined, item: { id?: string; name: string }) =>
-  Boolean(currency && "item" in currency && (item.id === currency.item || same(item.name, currency.item) || (currency.name !== undefined && same(item.name, currency.name))));
+function currencyItemId(ctx: C): string | undefined {
+  const cur = ctx.settings.currency;
+  if (!cur || !("item" in cur)) return undefined;
+  if (ctx.settings.start.some((i, idx) => startIdAt(i, idx) === cur.item)) return cur.item;
+  const byNameIdx = ctx.settings.start.findIndex((i) => same(i.name, cur.item));
+  return byNameIdx >= 0 ? startIdAt(ctx.settings.start[byNameIdx]!, byNameIdx) : cur.item;
+}
+
+const isCurrencyItem = (ctx: C, item: { id?: string; name: string }) => {
+  const targetId = currencyItemId(ctx);
+  if (!targetId) return false;
+  if (item.id !== undefined) return item.id === targetId;
+  return same(item.name, (ctx.settings.currency as { item: string }).item);
+};
 
 function currencyName(ctx: C, list: Item[]): string | undefined {
   const cur = ctx.settings.currency;
   if (!cur) return undefined;
   if ("value" in cur) return cur.name;
-  const found = list.find((i) => isCurrencyItem(cur, i)) ?? ctx.settings.start.find((i) => isCurrencyItem(cur, i));
+  const targetId = currencyItemId(ctx);
+  const found = list.find((i) => i.id === targetId) ?? ctx.settings.start.find((i, idx) => startIdAt(i, idx) === targetId);
   return cur.name ?? found?.name;
 }
 
@@ -227,7 +256,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
     },
     async equip({ id, slot: requestedSlot }, ctx) {
       const { list, item } = await findHeld(ctx, id);
-      if (isCurrencyItem(ctx.settings.currency, item)) throw fail("not_allowed", `${item.name} is currency`);
+      if (isCurrencyItem(ctx, item)) throw fail("not_allowed", `${item.name} is currency`);
       if (item.slot && requestedSlot && !same(item.slot, requestedSlot))
         throw fail("invalid_input", `${item.name} belongs in slot ${item.slot}`);
       const slot = item.slot ?? requestedSlot;
@@ -299,18 +328,23 @@ export default definePlugin({ id: "official.items", uses, state, settings })
     async buy({ currency: override, price, ...input }, ctx) {
       let list = await held(ctx);
       const currency = resolveCurrency(ctx, override);
-      const tpl = findTemplate(ctx, input.name)?.tpl;
-      const unitPrice = tpl?.price !== undefined ? tpl.price : price;
-      if (tpl?.price !== undefined && price !== undefined && price !== tpl.price)
-        throw fail("invalid_input", `${tpl.name} costs ${tpl.price}, not ${price}`);
+      const found = findTemplate(ctx, input.name);
+      const known = findHeldMatch(list, input.name, found);
+      const resolved = found ?? (known ? findTemplate(ctx, known.id, known.name) : undefined);
+      const knownPrice = resolved?.tpl.price ?? known?.price;
+      if (knownPrice !== undefined && price !== undefined && price !== knownPrice)
+        throw fail("invalid_input", `${(resolved?.tpl ?? known)!.name} costs ${knownPrice}, not ${price}`);
+      const unitPrice = knownPrice ?? price;
       if (!unitPrice) throw fail("invalid_input", `No price for ${input.name}`);
       const total = unitPrice * input.count;
       if (!Number.isSafeInteger(total) || total < 1) throw fail("invalid_input", "Price out of range");
       if ("value" in currency) {
         await changeCurrencyValue(ctx, currency.value, -total);
       } else {
-        const coin = list.find((other) => isCurrencyItem(currency, other));
-        if (isCurrencyItem(currency, { id: input.name, name: input.name }) || (coin && same(coin.name, input.name)))
+        const coinId = currencyItemId(ctx)!;
+        const coin = list.find((other) => other.id === coinId);
+        const targetId = known?.id ?? resolved?.preferredId;
+        if (targetId === coinId || (!known && !resolved && isCurrencyItem(ctx, { name: input.name })))
           throw fail("invalid_input", "Cannot buy currency with itself");
         const balance = coin?.count ?? 0;
         if (balance < total) throw fail("not_allowed", `Costs ${total}, only has ${balance}`);
@@ -336,15 +370,15 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       if ("value" in currency) {
         await changeCurrencyValue(ctx, currency.value, total);
       } else {
-        if (isCurrencyItem(currency, item)) throw fail("invalid_input", "Cannot sell currency for itself");
-        const coin = next.find((other) => isCurrencyItem(currency, other));
+        const coinId = currencyItemId(ctx)!;
+        if (item.id === coinId) throw fail("invalid_input", "Cannot sell currency for itself");
+        const coin = next.find((other) => other.id === coinId);
         if (coin) {
           next = next.map((other) => (other === coin ? { ...other, count: other.count + total } : other));
         } else {
-          const tpl = ctx.settings.start.find((other) => isCurrencyItem(currency, other));
-          const preferredId = tpl?.id ?? currency.item;
-          const coinId = !next.some((other) => other.id === preferredId) ? preferredId : ctx.id("item", (cid) => next.some((o) => o.id === cid));
-          next = [...next, normalize({ id: coinId, name: currency.name ?? tpl?.name ?? currency.item, about: tpl?.about ?? "", count: total })];
+          const tpl = ctx.settings.start.find((other, idx) => startIdAt(other, idx) === coinId);
+          const idOut = !next.some((other) => other.id === coinId) ? coinId : ctx.id("item", (cid) => next.some((o) => o.id === cid));
+          next = [...next, normalize({ id: idOut, name: currency.name ?? tpl?.name ?? currency.item, about: tpl?.about ?? "", count: total })];
         }
       }
       await ctx.state.set("held", next);
@@ -388,7 +422,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       const curLabel = currencyName(ctx, list);
       const options: Extract<Block, { type: "choices" }>["options"] = [];
       for (const item of list) {
-        if (isCurrencyItem(currency, item)) continue;
+        if (isCurrencyItem(ctx, item)) continue;
         if (item.equipped) options.push({ label: { key: "action_unequip", values: { name: item.name } }, call: "items@1/unequip", input: { id: item.id } });
         else if (isEquippable(item)) options.push({ label: { key: "action_equip", values: { name: item.name } }, call: "items@1/equip", input: { id: item.id } });
         if (isUsable(item)) options.push({ label: { key: "action_use", values: { name: item.name } }, call: "items@1/use", input: { id: item.id, count: 1 } });
