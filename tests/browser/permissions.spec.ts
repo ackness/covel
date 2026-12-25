@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, startDemoGame } from "./harness.ts";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, openGlobalSettings, startDemoGame } from "./harness.ts";
 
 let browser: Browser;
 
@@ -70,57 +70,63 @@ test("permissions UI: inspect contracts, grant consent, persist, detect changed 
   });
 
   // 1. Open Settings -> Permissions: inspect contracts, sensitive risks, digest, and Untrusted badge.
-  await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const dialog = await openGlobalSettings(page, "Permissions");
   await dialog.getByRole("heading", { name: "Permissions" }).waitFor({ state: "visible" });
-  const card = dialog.locator(".perm-card", { hasText: "Harbor Compass" });
+  const card = dialog.locator('[data-slot="surface-card"]', { hasText: "Harbor Compass" });
   await card.getByText("Untrusted", { exact: true }).waitFor({ state: "visible" });
   await card.getByText("facts@1", { exact: true }).waitFor({ state: "visible" });
   await card.getByText("model@1", { exact: true }).waitFor({ state: "visible" });
   await card.getByText(/spend money/i).waitFor({ state: "visible" });
   await card.getByText(/story secrets/i).waitFor({ state: "visible" });
-  await card.locator(".perm-digest summary").click();
-  const fullDigest = (await card.locator(".perm-digest code").textContent()) ?? "";
+  await card.getByRole("button", { name: /Digest:/ }).click();
+  const fullDigest = (await card.locator("code").textContent()) ?? "";
   assert.match(fullDigest, /^[a-f0-9]{64}$/);
 
   // 2. Grant consent -> flips to Trusted and persists across page reload.
   await card.getByRole("button", { name: "Grant consent" }).click();
   await card.getByText("Trusted", { exact: true }).waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
 
-  await page.reload();
-  await page.locator("main.home").waitFor({ state: "visible" });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   await startDemoGame(page, { world: "Compass Bay", intro: "Check the wind" });
   await assertNoOverflow(page, "desktop game with consented outside plugin");
   const sideText = (await page.locator(".side-body").textContent()) ?? "";
   assert.ok(sideText.includes("NNE"), `expected compass panel after consent: ${sideText}`);
 
   // 3. Modify plugin code on disk -> Settings shows Changed warning & requires confirmation to re-grant.
-  await page.locator("header.topbar .back-link").click();
-  await page.locator("main.home").waitFor({ state: "visible" });
+  await page.locator(".game header .back-link").click();
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   await writeFile(join(packDir, "index.ts"), (await readFile(join(packDir, "index.ts"), "utf8")) + "\n// changed\n");
-  await page.reload();
-  await page.locator("main.home").waitFor({ state: "visible" });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
 
-  await page.getByRole("button", { name: "Settings" }).click();
-  await dialog.waitFor({ state: "visible" });
-  await card.getByText("Changed", { exact: true }).waitFor({ state: "visible" });
-  await card.getByText(/changed since last consent/i).waitFor({ state: "visible" });
-  await card.getByRole("button", { name: "Grant consent" }).click();
-  await card.getByText("Allow this changed version?").waitFor({ state: "visible" });
-  await card.getByRole("button", { name: "Confirm" }).click();
-  await card.getByText("Trusted", { exact: true }).waitFor({ state: "visible" });
+  const changedDlg = await openGlobalSettings(page, "Permissions");
+  const changedCard = changedDlg.locator('[data-slot="surface-card"]', { hasText: "Harbor Compass" });
+  await changedCard.getByText("Changed", { exact: true }).waitFor({ state: "visible" });
+  await changedCard.getByText(/changed since last consent/i).waitFor({ state: "visible" });
+  await changedCard.getByRole("button", { name: "Grant consent" }).click();
+  const confirmChanged = page.locator('[data-slot="confirm-dialog"]');
+  await confirmChanged.getByText("Allow this changed version?").waitFor({ state: "visible" });
+  await confirmChanged.getByRole("button", { name: "Confirm" }).click();
+  await changedCard.getByText("Trusted", { exact: true }).waitFor({ state: "visible" });
 
-  // 4. Revoke consent -> flips back to Untrusted and persists across reload.
-  await card.getByRole("button", { name: "Revoke" }).click();
-  await card.getByText("Untrusted", { exact: true }).waitFor({ state: "visible" });
-  await dialog.getByRole("button", { name: "Close" }).click();
+  // 4. Revoke consent (via ConfirmDialog) -> flips back to Untrusted and persists across reload.
+  await changedCard.getByRole("button", { name: "Revoke" }).click();
+  const confirmRevoke = page.locator('[data-slot="confirm-dialog"]');
+  await confirmRevoke.waitFor({ state: "visible" });
+  await confirmRevoke.getByRole("button", { name: "Revoke" }).click();
+  await changedCard.getByText("Untrusted", { exact: true }).waitFor({ state: "visible" });
+  await changedDlg.getByRole("button", { name: "Close" }).click();
+  await changedDlg.waitFor({ state: "hidden" });
 
-  await page.reload();
-  await page.locator("main.home").waitFor({ state: "visible" });
-  await page.getByRole("button", { name: "Settings" }).click();
-  await card.getByText("Untrusted", { exact: true }).waitFor({ state: "visible" });
-  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  const finalDlg = await openGlobalSettings(page, "Permissions");
+  await finalDlg.locator('[data-slot="surface-card"]', { hasText: "Harbor Compass" }).getByText("Untrusted", { exact: true }).waitFor({ state: "visible" });
+  await finalDlg.getByRole("button", { name: "Close" }).click();
+  await finalDlg.waitFor({ state: "hidden" });
   assertNoErrors();
 });
 
@@ -133,22 +139,21 @@ test("phone width + zh-CN: localized permissions UI renders cleanly without over
     serverOptions: { args: ["--games", gamesDb, "--packs", packsDir] },
   });
 
-  await page.locator("nav.rail button", { hasText: "\u8bbe\u7f6e" }).click();
-  const dialog = page.locator("dialog.settings-dialog[open]");
+  const dialog = await openGlobalSettings(page, "\u6743\u9650");
   await dialog.getByRole("heading", { name: "\u6743\u9650" }).waitFor({ state: "visible" });
-  const card = dialog.locator(".perm-card", { hasText: "\u6e2f\u53e3\u7f57\u76d8" });
+  const card = dialog.locator('[data-slot="surface-card"]', { hasText: "\u6e2f\u53e3\u7f57\u76d8" });
   await card.getByText("\u672a\u4fe1\u4efb", { exact: true }).waitFor({ state: "visible" });
-  await card.locator(".perm-digest summary").click();
+  await card.getByRole("button", { name: /\u6458\u8981/ }).click();
   await assertNoOverflow(page, "phone zh-CN permissions settings");
-  await dialog.locator(".drawer-head button").click();
+  await dialog.getByRole("button", { name: "\u5173\u95ed" }).click();
+  await dialog.waitFor({ state: "hidden" });
   assertNoErrors();
 
-  // Default setup with no outside packs hides Permissions section completely.
+  // Default setup with no outside packs renders empty Permissions state with zero permission cards.
   const quiet = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
-  await quiet.page.getByRole("button", { name: "Settings" }).click();
-  const qDialog = quiet.page.getByRole("dialog", { name: "Settings" });
-  await qDialog.waitFor({ state: "visible" });
-  assert.equal(await qDialog.getByRole("heading", { name: "Permissions" }).count(), 0);
+  const qDialog = await openGlobalSettings(quiet.page, "Permissions");
+  assert.equal(await qDialog.locator('[data-slot="surface-card"]').count(), 0);
   await qDialog.getByRole("button", { name: "Close" }).click();
+  await qDialog.waitFor({ state: "hidden" });
   quiet.assertNoErrors();
 });
