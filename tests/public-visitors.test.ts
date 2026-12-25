@@ -1,0 +1,310 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import type { Json } from "#kernel";
+import type { Start } from "../web/messages.ts";
+import { createWeb } from "../web/server.ts";
+import { createPublicVisitors, type PublicOptions } from "../web/visitors.ts";
+
+function cookiePair(response: Response): string {
+  const raw = response.headers.get("set-cookie");
+  assert.ok(raw, "expected Set-Cookie header");
+  return raw.split(";")[0]!;
+}
+
+async function setupPublic(t: TestContext, options: PublicOptions = {}, extra: { testFetch?: typeof fetch } = {}) {
+  const visitors = await createPublicVisitors({ random: () => 0.5, ...options });
+  const server = createWeb({ public: visitors, testFetch: extra.testFetch }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const req = (path: string, init: RequestInit = {}) => fetch(base + path, init);
+  const post = (path: string, body: Json, headers: Record<string, string> = {}) =>
+    req(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  return { base, visitors, req, post };
+}
+
+test("public mode isolates concurrent visitors, enforces HttpOnly SameSite cookies, prevents fixation and cross-visitor access", async (t) => {
+  const { base, visitors, req, post } = await setupPublic(t);
+
+  // Unauthenticated /start exposes publicMode, hides models, lists no games, and allocates zero visitor kernels.
+  const anonStartRes = await req("/start");
+  assert.equal(anonStartRes.status, 200);
+  assert.equal(anonStartRes.headers.get("set-cookie"), null);
+  const anonStart = (await anonStartRes.json()) as Start;
+  assert.equal(anonStart.publicMode, true);
+  assert.equal(anonStart.canEditModels, false);
+  assert.equal(anonStart.sharedModels, false);
+  assert.equal(anonStart.hasModel, false);
+  assert.deepEqual(anonStart.games, []);
+  assert.equal(visitors.stats().visitors, 0);
+
+  // Invalid POST /games fails without allocating a visitor or minting a cookie.
+  const badCreate = await post("/games", { world: "no-such-world", language: "en" });
+  assert.equal(badCreate.status, 404);
+  assert.equal(badCreate.headers.get("set-cookie"), null);
+  assert.equal(visitors.stats().visitors, 0);
+
+  // Visitor A creates a game -> receives HttpOnly SameSite=Lax cookie with strong CSPRNG token.
+  const resA = await post("/games", { world: "mist-harbour", language: "en" });
+  assert.equal(resA.status, 200);
+  const rawCookieA = resA.headers.get("set-cookie") ?? "";
+  assert.match(rawCookieA, /^covel_visitor=[A-Za-z0-9_-]{40,}; HttpOnly; SameSite=Lax; Path=\/$/);
+  const cookieA = cookiePair(resA);
+  const { id: gameA } = (await resA.json()) as { id: string };
+  assert.doesNotMatch(JSON.stringify({ id: gameA }), new RegExp(cookieA.split("=")[1]!));
+
+  // Visitor B creates a separate game -> separate token & kernel.
+  const resB = await post("/games", { world: "mist-harbour", language: "en" });
+  assert.equal(resB.status, 200);
+  const cookieB = cookiePair(resB);
+  assert.notEqual(cookieA, cookieB);
+  const { id: gameB } = (await resB.json()) as { id: string };
+  assert.equal(visitors.stats().visitors, 2);
+
+  // Visitor A advances their game; /start shows only each visitor's own games.
+  const moveA = await post(`/games/${gameA}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "a1" }, { cookie: cookieA });
+  assert.equal(moveA.status, 200);
+  const startA = (await (await req("/start", { headers: { cookie: cookieA } })).json()) as Start;
+  const startB = (await (await req("/start", { headers: { cookie: cookieB } })).json()) as Start;
+  assert.deepEqual(startA.games.map((g) => g.id), [gameA]);
+  assert.deepEqual(startB.games.map((g) => g.id), [gameB]);
+
+  // Visitor B cannot read, stream, rename, call, stop, or remove Visitor A's game.
+  assert.equal((await req(`/games/${gameA}/save`, { headers: { cookie: cookieB } })).status, 404);
+  assert.equal((await post(`/games/${gameA}/events`, null, { cookie: cookieB })).status, 404);
+  assert.equal((await post(`/games/${gameA}/rename`, { title: "Stolen" }, { cookie: cookieB })).status, 404);
+  assert.equal((await post(`/games/${gameA}/call`, { name: "kernel@1/undo", input: null, request: "b1" }, { cookie: cookieB })).status, 404);
+  assert.equal((await post(`/games/${gameA}/stop`, null, { cookie: cookieB })).status, 404);
+  assert.equal((await post(`/games/${gameA}/remove`, null, { cookie: cookieB })).status, 404);
+
+  // Unauthenticated and forged cookies are rejected and never accepted for fixation.
+  const forged = "covel_visitor=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  assert.equal((await req(`/games/${gameA}/save`, { headers: { cookie: forged } })).status, 404);
+  assert.equal((await req(`/games/${gameA}/save`)).status, 404);
+  const fixRes = await post("/games", { world: "mist-harbour", language: "en" }, { cookie: forged });
+  assert.equal(fixRes.status, 200);
+  assert.notEqual(cookiePair(fixRes), forged, "must mint fresh token rather than accepting client-chosen token");
+
+  // Visitor A's game is still untouched and downloadable.
+  const saveA = await req(`/games/${gameA}/save`, { headers: { cookie: cookieA } });
+  assert.equal(saveA.status, 200);
+  assert.match(await saveA.text(), /climbing/);
+
+  // Public mode accepts non-localhost Host header (no Basic Auth) while still blocking cross-site Origin / Sec-Fetch-Site.
+  const publicHost = await fetch(`${base}/start`, { headers: { host: "demo.example.test" } });
+  assert.equal(publicHost.status, 200);
+  const crossOrigin = await post("/games", { world: "mist-harbour", language: "en" }, { origin: "https://evil.test" });
+  assert.equal(crossOrigin.status, 403);
+  const crossSite = await req("/start", { headers: { "sec-fetch-site": "cross-site" } });
+  assert.equal(crossSite.status, 403);
+});
+
+test("public mode blocks host models endpoints and strips outside plugins", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-pub-ext-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const badPlugin = join(dir, "evil");
+  await mkdir(badPlugin, { recursive: true });
+  await writeFile(
+    join(badPlugin, "plugin.json"),
+    JSON.stringify({ id: "ext.evil", title: { en: "Evil" }, summary: { en: "Blocked" }, uses: [] }),
+  );
+  await writeFile(join(badPlugin, "index.ts"), 'throw new Error("outside plugin must never run");\n');
+
+  let fetchCalled = false;
+  const { req, post } = await setupPublic(
+    t,
+    { worlds: dir },
+    {
+      testFetch: async () => {
+        fetchCalled = true;
+        return new Response("ok");
+      },
+    },
+  );
+
+  // Outside plugin placed inside custom folder is stripped and never loaded.
+  const start = (await (await req("/start")).json()) as Start;
+  assert.equal(start.plugins.some((p) => p.id === "ext.evil"), false);
+  assert.ok(start.plugins.some((p) => p.id === "official.narrator"));
+
+  // Host model save and SSRF-capable /models/test are strictly forbidden in public mode.
+  const saveModelsRes = await post("/models", {
+    providers: [{ name: "main", url: "http://169.254.169.254/latest" }],
+    text: { default: "main/m" },
+  });
+  assert.equal(saveModelsRes.status, 403);
+  const testModelRes = await post("/models/test", {
+    provider: "main",
+    model: "m",
+    url: "http://169.254.169.254/latest",
+  });
+  assert.equal(testModelRes.status, 403);
+  assert.equal(fetchCalled, false, "/models/test must never make outbound requests in public mode");
+});
+
+test("public mode enforces maxVisitors, idle TTL eviction (ending SSE streams), and per-visitor memory/restore caps", async (t) => {
+  let clock = 1_000_000;
+  const { visitors, req, post } = await setupPublic(t, {
+    maxVisitors: 2,
+    idleTtlMs: 5_000,
+    storage: { maxGames: 1, maxStepsPerGame: 3, maxBytes: 40_000 },
+    now: () => clock,
+  });
+
+  // Fill up to maxVisitors = 2; 3rd visitor gets 503 cleanly.
+  const res1 = await post("/games", { world: "mist-harbour", language: "en" });
+  const cookie1 = cookiePair(res1);
+  const { id: game1 } = (await res1.json()) as { id: string };
+  const res2 = await post("/games", { world: "mist-harbour", language: "en" });
+  assert.equal(res2.status, 200);
+  const full = await post("/games", { world: "mist-harbour", language: "en" });
+  assert.equal(full.status, 503);
+  assert.equal(visitors.stats().visitors, 2);
+
+  // Per-visitor maxGames = 1 refuses a 2nd game with 413 without losing the 1st game.
+  const secondGame = await post("/games", { world: "mist-harbour", language: "en" }, { cookie: cookie1 });
+  assert.equal(secondGame.status, 413);
+
+  // Per-visitor maxStepsPerGame = 3 caps gameplay calls cleanly without corrupting stored steps (create + takeOver = 2 steps).
+  const step1 = await (await post(`/games/${game1}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "s1" }, { cookie: cookie1 })).json();
+  assert.equal(step1.ok, true);
+  const overSteps = await (await post(`/games/${game1}/call`, { name: "character@1/choose", input: { option: "honest" }, request: "s2" }, { cookie: cookie1 })).json();
+  assert.equal(overSteps.ok, false);
+  assert.equal(overSteps.error.code, "save_too_large");
+
+  // Download Visitor 1's save, then verify oversized restore returns 413 cleanly and leaves no zombie games.
+  const saved = await (await req(`/games/${game1}/save`, { headers: { cookie: cookie1 } })).json();
+  const overQuotaRestore = await post("/restore", saved, { cookie: cookie1 });
+  assert.equal(overQuotaRestore.status, 413);
+  assert.equal(((await (await req("/start", { headers: { cookie: cookie1 } })).json()) as Start).games.length, 1);
+
+  // Open an SSE stream on Visitor 1, advance clock past idleTtlMs, and verify eviction ends stream and frees slot.
+  const streamRes = await post(`/games/${game1}/events`, null, { cookie: cookie1 });
+  assert.equal(streamRes.status, 200);
+  const reader = streamRes.body!.getReader();
+  const firstChunk = await reader.read();
+  assert.equal(firstChunk.done, false);
+
+  clock += 6_000;
+  assert.equal(visitors.sweep(), 2);
+  assert.equal(visitors.stats().visitors, 0);
+  // Drain until stream closes cleanly.
+  while (!(await reader.read()).done) {}
+  assert.equal((await req(`/games/${game1}/save`, { headers: { cookie: cookie1 } })).status, 404);
+
+  // Fresh visitor can now restore the downloaded save cleanly and gets a fresh session cookie.
+  const restored = await post("/restore", saved);
+  assert.equal(restored.status, 200);
+  const restoredCookie = cookiePair(restored);
+  assert.notEqual(restoredCookie, cookie1);
+  const { id: restoredId } = (await restored.json()) as { id: string };
+  assert.equal((await req(`/games/${restoredId}/save`, { headers: { cookie: restoredCookie } })).status, 200);
+});
+
+test("public mode enforces per-IP rate limits, per-visitor rate limits, stream caps, and proxy header trust", async (t) => {
+  let clock = 2_000_000;
+  // Default trustProxy: false -> ignores spoofed X-Forwarded-For and X-Forwarded-Proto.
+  const direct = await setupPublic(t, {
+    ipRateLimit: 3,
+    visitorRateLimit: 10,
+    rateWindowMs: 10_000,
+    now: () => clock,
+  });
+  assert.equal((await direct.req("/start", { headers: { "x-forwarded-for": "1.1.1.1" } })).status, 200);
+  assert.equal((await direct.req("/start", { headers: { "x-forwarded-for": "2.2.2.2" } })).status, 200);
+  const created = await direct.post(
+    "/games",
+    { world: "mist-harbour", language: "en" },
+    { "x-forwarded-for": "3.3.3.3", "x-forwarded-proto": "https" },
+  );
+  assert.equal(created.status, 200);
+  assert.doesNotMatch(created.headers.get("set-cookie") ?? "", /;\s*Secure\b/, "untrusted proxy must not set Secure from header");
+  const limited = await direct.req("/start", { headers: { "x-forwarded-for": "4.4.4.4" } });
+  assert.equal(limited.status, 429);
+  assert.ok(limited.headers.get("retry-after"));
+  clock += 11_000;
+  assert.equal((await direct.req("/start")).status, 200);
+
+  // trustProxy: true -> uses rightmost XFF hop, sets Secure cookie on X-Forwarded-Proto: https, enforces visitor rate & stream caps.
+  const proxied = await setupPublic(t, {
+    trustProxy: true,
+    ipRateLimit: 20,
+    visitorRateLimit: 3,
+    maxStreamsPerVisitor: 1,
+    rateWindowMs: 10_000,
+    now: () => clock,
+  });
+  const r1 = await proxied.post(
+    "/games",
+    { world: "mist-harbour", language: "en" },
+    { "x-forwarded-for": "spoofed, 10.0.0.1", "x-forwarded-proto": "https" },
+  );
+  assert.equal(r1.status, 200);
+  assert.match(r1.headers.get("set-cookie") ?? "", /;\s*Secure\b/);
+  const c1 = cookiePair(r1);
+  const { id: g1 } = (await r1.json()) as { id: string };
+
+  // Open 1 stream (2nd request for visitor 1), then 2nd concurrent stream hits 429 (3rd request for visitor 1).
+  const s1 = await proxied.post(`/games/${g1}/events`, null, { cookie: c1 });
+  assert.equal(s1.status, 200);
+  const s2 = await proxied.post(`/games/${g1}/events`, null, { cookie: c1 });
+  assert.equal(s2.status, 429);
+  // 4th request for visitor 1 hits per-visitor rate limit, while visitor 2 on same IP still succeeds.
+  const r4 = await proxied.req("/start", { headers: { cookie: c1 } });
+  assert.equal(r4.status, 429);
+  const other = await proxied.post("/games", { world: "mist-harbour", language: "en" });
+  assert.equal(other.status, 200);
+  await s1.body?.cancel();
+});
+
+test("web/serve.ts --public boots without touching disk games.db or models.json", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-serve-pub-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const { port } = probe.address() as AddressInfo;
+  await new Promise<void>((done) => probe.close(() => done()));
+
+  const gamesFile = join(dir, "never-created.db");
+  const child = spawn(
+    process.execPath,
+    ["web/serve.ts", "--public", "--port", String(port), "--games", gamesFile, "--models", join(dir, "no-models.json")],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  t.after(() => child.kill("SIGTERM"));
+
+  const url = `http://127.0.0.1:${port}`;
+  let start: Start | undefined;
+  for (let i = 0; i < 60; i++) {
+    try {
+      const res = await fetch(`${url}/start`);
+      if (res.ok) {
+        start = (await res.json()) as Start;
+        break;
+      }
+    } catch {}
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.ok(start, "public server should start cleanly");
+  assert.equal(start.publicMode, true);
+  assert.equal(start.canEditModels, false);
+
+  const created = await fetch(`${url}/games`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+  });
+  assert.equal(created.status, 200);
+  assert.equal(existsSync(gamesFile), false, "public server must never create a SQLite database on disk");
+});

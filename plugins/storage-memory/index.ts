@@ -40,18 +40,24 @@ export function createMemoryStorage(limits: StorageMemoryLimits = {}) {
   const games = new Map<string, Entry>();
   let totalSteps = 0;
   let totalBytes = 0;
+  let lastLimitError: Error | undefined;
+  const rejectLimit = (message: string) => {
+    lastLimitError = fail("save_too_large", message);
+    return lastLimitError;
+  };
 
   const plugin = definePlugin({ id: "official.storage-memory", scope: "host" }).provide(storage, {
     async append({ game, expected, step }) {
+      lastLimitError = undefined;
       const entry = games.get(game);
       const current = entry?.steps.length ?? 0;
       if (current !== expected) throw fail("conflict", `Another program has added to game ${game}`);
-      if (!entry && games.size >= resolved.maxGames) throw fail("save_too_large", "Too many games in memory");
-      if (current + 1 > resolved.maxStepsPerGame) throw fail("save_too_large", "Too many steps in this game");
-      if (totalSteps + 1 > resolved.maxTotalSteps) throw fail("save_too_large", "Too many steps in memory");
+      if (!entry && games.size >= resolved.maxGames) throw rejectLimit("Too many games in memory");
+      if (current + 1 > resolved.maxStepsPerGame) throw rejectLimit("Too many steps in this game");
+      if (totalSteps + 1 > resolved.maxTotalSteps) throw rejectLimit("Too many steps in memory");
       const raw = JSON.stringify(step);
       const bytes = Buffer.byteLength(raw, "utf8");
-      if (totalBytes + bytes > resolved.maxBytes) throw fail("save_too_large", "Memory limit reached");
+      if (totalBytes + bytes > resolved.maxBytes) throw rejectLimit("Memory limit reached");
       if (!entry) {
         games.set(game, {
           steps: [raw],
@@ -113,10 +119,16 @@ export function createMemoryStorage(limits: StorageMemoryLimits = {}) {
       stepCount <= resolved.maxStepsPerGame &&
       totalSteps + stepCount <= resolved.maxTotalSteps &&
       totalBytes + bytes <= resolved.maxBytes,
+    takeLimitError() {
+      const err = lastLimitError;
+      lastLimitError = undefined;
+      return err;
+    },
     clear() {
       games.clear();
       totalSteps = 0;
       totalBytes = 0;
+      lastLimitError = undefined;
     },
   };
 }

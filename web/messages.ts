@@ -77,6 +77,7 @@ export type Start = {
   modelConfig: ModelsView;
   canEditModels: boolean;
   sharedModels: boolean;
+  publicMode?: boolean;
   plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode })[];
 };
 
