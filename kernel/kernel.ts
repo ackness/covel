@@ -338,8 +338,8 @@ export function createKernel(options: {
         show: async (block: BlockInput) => {
           assertRunning();
           if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot add to the story while reading`);
-          // What can be chosen belongs in a view, where it goes when its time is over.
-          if (block.type === "choices") throw fail("invalid_input", `${plugin.id} may only offer choices in ${view.name}`);
+          // What can be chosen or submitted belongs in a view, where it goes when its time is over.
+          if (block.type === "choices" || block.type === "form") throw fail("invalid_input", `${plugin.id} may only offer ${block.type} in ${view.name}`);
           const shown = { plugin: plugin.id, block: parse(blockSchema, block, "block") as Block };
           // Finds a missing text now, not when somebody reads the save.
           for (const reader of [language(), "en"]) render(shown, reader);
@@ -701,7 +701,7 @@ export function createKernel(options: {
             const items = (await run(target, null, rootFrame(false))) as { place: Place; block: Block }[];
             const views = items.map((item) => ({ plugin: plugin.id, ...item }));
             // A label can promise anything, so a plugin cannot offer to change the game itself.
-            if (items.some(({ block }) => block.type === "choices" && block.options.some(({ call }) => call.startsWith(`${kernelContract.name}/`))))
+            if (items.some(({ block }) => (block.type === "choices" && block.options.some(({ call }) => call.startsWith(`${kernelContract.name}/`))) || (block.type === "form" && block.call.startsWith(`${kernelContract.name}/`))))
               throw fail("not_allowed", `${plugin.id} may not offer calls to ${kernelContract.name}`);
             for (const item of views) for (const reader of [language(), "en"]) render(item, reader);
             all.push(...views);

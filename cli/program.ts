@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
-import { canonicalLanguage, createKernel, fail, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Json, type Kernel, type NewGame, type Step } from "#kernel";
+import { canonicalLanguage, createKernel, fail, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Json, type Kernel, type NewGame, type ReadableBlock, type Step } from "#kernel";
 import { inspectModelsConfig, readModelsConfig, readSavedKeys } from "./models.ts";
 import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
@@ -183,7 +183,7 @@ export async function restore(kernel: Kernel, packs: Packs, file: unknown) {
         else if (key === "plugins") plugins.push(...z.array(z.string()).parse(value));
       }
       if (missing(packs, plugins)) throw fail("not_found", "Missing plugin");
-      if (step.shows.some(({ block }) => block.type === "choices")) throw fail("invalid_input", "Choices belong in views");
+      if (step.shows.some(({ block }) => block.type === "choices" || block.type === "form")) throw fail("invalid_input", "Choices and forms belong in views");
     }
     const pack = packs.worlds.get(world);
     if (!pack || pack.extends || extensions.some((id) => packs.worlds.get(id)?.extends !== world))
@@ -207,6 +207,35 @@ export async function restore(kernel: Kernel, packs: Packs, file: unknown) {
 
 /** What the player typed in this step, if they did. */
 export const saidIn = ({ call }: Step): string | undefined => (call.name === "main@1/respond" ? (call.input as { text: string }).text : undefined);
+
+export type ReadableForm = Extract<ReadableBlock, { type: "form" }>;
+export const formPayload = (form: ReadableForm, values: Record<string, Json>): Json =>
+  form.nest ? { ...form.input, [form.nest]: values } : { ...form.input, ...values };
+
+/** Computes a valid field value map for a form block, solving any shared point-buy budget. */
+export function solveForm(form: ReadableForm): Record<string, Json> {
+  const out: Record<string, Json> = Object.fromEntries(form.fields.map((f) => [f.name, f.value]));
+  if (!form.budget) return out;
+  const { total, exact, costs } = form.budget;
+  const nums = form.fields.filter((f): f is Extract<ReadableForm["fields"][number], { kind: "number" }> => f.kind === "number");
+  const costOf = (f: (typeof nums)[number], v: number) => (costs ? costs[v - (f.base ?? f.min)]! : v - (f.base ?? f.min));
+  const cur = nums.reduce((s, f) => s + costOf(f, f.value), 0);
+  if (cur <= total && (!exact || cur === total)) return out;
+  const maxDrop = nums.reduce((s, f) => s + (costs ? 0 : Math.max(0, (f.base ?? f.min) - f.min)), 0);
+  let dp = new Map<number, number[]>([[0, []]]);
+  for (const f of nums) {
+    const base = f.base ?? f.min, lo = costs ? base : f.min, hi = costs ? Math.min(f.max, base + costs.length - 1) : f.max;
+    const next = new Map<number, number[]>();
+    for (const [spent, chosen] of dp) for (let v = lo; v <= hi; v += f.step) {
+      const sum = spent + costOf(f, v);
+      if (sum <= total + maxDrop && !next.has(sum)) next.set(sum, [...chosen, v]);
+    }
+    dp = next;
+  }
+  const hit = dp.get(total) ?? (!exact ? [...dp.entries()].filter(([k]) => k <= total).sort((a, b) => b[0] - a[0])[0]?.[1] : undefined);
+  if (hit) nums.forEach((f, i) => { out[f.name] = hit[i]!; });
+  return out;
+}
 
 async function content(folder: string, language: string) {
   const world = readWorld(folder);
