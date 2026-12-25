@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and games that need no model. **Playable** in CLI, web (private or `--public` browser-save mode), Docker, and thin Electron shell, with 4 bundled worlds, 29 official plugins, 8 themes, 4 languages (`en`/`zh`/`ja`/`ru`), pack installer, world editor, and SillyTavern importer; external plugins run in QuickJS after consent (see `docs/authors.md`). **Read `progress/README.md` in the main checkout before starting** (the first path of `git worktree list`; local only).
+Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and games that need no model. **Playable** in CLI, web (private or `--public` browser-save mode), Docker, and thin Electron shell, with 4 bundled worlds, 29 official plugins, 5 dual-mode themes, 4 languages (`en`/`zh`/`ja`/`ru`), pack installer, world editor, and SillyTavern importer; external plugins run in QuickJS after consent (see `docs/authors.md`). **Read `progress/README.md` in the main checkout before starting** (the first path of `git worktree list`; local only).
 
 ## Principles that matter most
 
@@ -18,10 +18,10 @@ When unsure, pick the simpler option and say what was given up.
 
 ## Commands
 
-Node 26 runs the TypeScript directly; there is no build. Models are set up in `~/.covel-v3/models.json`, see `README.md`; without it the answers are fixed. Only list commands here that were really run.
+Node 26 runs server and CLI TypeScript directly; `web-ui/` builds via Vite (`web-ui/dist/`). Models live in `~/.covel-v3/models.json`, see `README.md`; without it the answers are fixed. Only list commands here that were really run.
 
 ```sh
-pnpm install --frozen-lockfile
+pnpm install --frozen-lockfile && pnpm --dir web-ui install --frozen-lockfile && pnpm --dir web-ui run build
 pnpm check                      # types, size limits, plugin borders, texts, all unit tests; run before every commit
 pnpm test:browser && pnpm --dir site run check   # Playwright desktop/phone/locale suite + docs site check
 node --test --test-name-pattern="survives a restart" tests/play.test.ts   # one test

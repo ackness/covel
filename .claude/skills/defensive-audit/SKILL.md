@@ -19,14 +19,14 @@ Audit code read-only to separate **earned trust-boundary defenses** (must keep) 
    - Record the target commit/diff (`git rev-parse HEAD`, files in scope) and read [`dev/practices.md`](../../../dev/practices.md) section 3.
    - *Done when*: every target file and its covering test files are mapped.
 2. **Inventory real trust boundaries (Must Keep).**
-   - Identify every untrusted entry or recovery boundary in scope: HTTP auth/CSRF/CSP/body limits, SSRF/DNS-pinning/proxy TLS, upstream error mapping and key scrubbing, ZIP/PNG/CSS/V1/JSON imports, QuickJS sandbox and consent digests, atomic file commits and locks, client storage/theme sanitizers.
+   - Identify every untrusted entry or recovery boundary in scope: HTTP auth/CSRF/CSP/body limits, SSRF/DNS-pinning/proxy TLS, upstream error mapping and key scrubbing, ZIP/PNG/CSS/V1/JSON imports, `form` block security invariants (views-only, no `kernel@1/*`, no prototype keys), `theme.json` `settings` & `world.json` `themeSettings` sanitization, 4-layer Safe Mode sentinel resilience, QuickJS sandbox and consent digests, atomic file/fork commits and dead-PID locks, client storage/theme sanitizers.
    - *Done when*: each real boundary is explicitly listed as untouchable with `file:line`.
 3. **Scan for over-defensive anti-patterns.**
    - Look specifically for:
      - **Redundant internal re-parsing**: re-validating objects already parsed by the caller or the same function with an identical schema.
      - **Duplicate hot-path work**: double key-scrubbing, repeated pre-lock full-directory scans/hashes that duplicate an authoritative in-lock TOCTOU check, or redundant `mkdirSync`/safety checks already enforced by a lock wrapper.
      - **Side-channel workarounds**: mutable error-tracking globals or cleanup loops compensating for an upstream error-propagation gap that can be fixed at the root.
-     - **Duplicated state machines**: copy-pasted headless client or host utilities that should share one pure module.
+     - **Duplicated UI & headless abstractions**: copy-pasted state machines outside `web/shared/`, per-plugin frontend special-casing duplicating generic `Block` rendering, or bespoke controls duplicating the UI Kit (`NumberStepper`, `SegmentedControl`, `ActionBar`, `SecretInput`, `SearchField`, `SchemaForm`) or lacking semantic `data-slot` hooks.
      - **Double-stat races**: `existsSync` followed by `lstatSync` (replace with a single `lstatSync` + `ENOENT` guard so broken symlinks cannot slip past).
      - **Frontend (`web-ui/`) defensive bloat**: hand-rolled IndexedDB/storage or blob-download wrappers duplicating shared headless modules, copy-pasted Portal/Focus/URL-decode helpers across components, repeated error-notice builders, unused UI primitive files or zero-consumer root Context providers, and redundant SSR `typeof window`/`document` guards in a client-only SPA.
    - *Done when*: each candidate has exact `file:line`, mechanism, and minimal replacement.
@@ -42,7 +42,7 @@ Audit code read-only to separate **earned trust-boundary defenses** (must keep) 
 
 Emit these sections in order:
 
-1. **Verdict & Scope**: `VERDICT: PASS` | `PASS WITH SIMPLIFICATIONS` | `BLOCK` (use `BLOCK` only if a real defect or broken-symlink/state bug was discovered alongside bloat), commit SHA, files audited, and estimated net line reduction.
+1. **Verdict & Scope**: `VERDICT: PASS` | `PASS WITH SIMPLIFICATIONS` | `BLOCK` (use `BLOCK` only if a real defect, broken-symlink/state bug, or missing security guard was discovered alongside bloat), commit SHA, files audited, and estimated net line reduction.
 2. **Must Keep (Real Trust Boundaries)**: table of boundary category, `file:line`, and risk guarded.
 3. **Provably Safe Simplifications (Ranked by ROI)**: for each item, give `file:line`, what it currently guards, why it is redundant, minimal safe replacement, estimated net line delta, and covering tests.
 4. **Dead Code / Unused Exports**: unused files, exports, zero-consumer Context providers, or dead DOM/SSR guards verified to have zero callers across source and tests.

@@ -2,9 +2,10 @@
 
 One line each. Work out how to express it with the three concepts before starting.
 
-## Next stage: clients
-- Modern web frontend (React + Tailwind CSS + shadcn/ui, or migrating V1's visual design) built as a replaceable client over the existing HTTP JSON + SSE contract boundary, without touching the kernel or plugins
-- Future native clients (mobile/desktop native UIs or chat bots) over the same HTTP JSON + SSE boundary
+## Next stage: clients & conscious deferrals
+- Future native clients (mobile/desktop native UIs or chat bots) over the existing HTTP JSON + SSE contract boundary, without touching the kernel or plugins
+- Chapter-novel export plugin turning a finished save branch into formatted prose/chapters without changing core save formats
+- Native Go or Rust kernel implementation if long-running benchmark evidence justifies replacing the Node 26 runtime while keeping the JSON contract boundary intact
 
 ## To do later
 - Several players in one game (the log already records who spoke)

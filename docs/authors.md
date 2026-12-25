@@ -16,7 +16,7 @@ mkdir -p ~/.covel-v3/packs
 cp -R templates/world ~/.covel-v3/packs/pass
 ```
 
-Edit the copy's `world.json`. Set `title` and optional `summary` by language, e.g. `{"en":"The Pass","zh":"山口"}`. Both are public. Optional `cover` names a PNG, JPG or WebP file. See [themes](themes.md) for `theme` and `style`.
+Edit the copy's `world.json`. Set `title` and optional `summary` by language, e.g. `{"en":"The Pass","zh":"山口"}`. Both are public. Optional `cover` names a PNG, JPG or WebP file. See [themes](themes.md) for `theme`, `style`, and `themeSettings`.
 
 List the plugins you need in `plugins`. Set `main` to `official.narrator`. To ask character questions first, include `official.character` and set `first` to its id. Put each plugin's settings under its full id in `settings`. Remove unused settings when you remove a plugin.
 
@@ -128,6 +128,30 @@ cp -R templates/plugin ~/.covel-v3/packs/watch
 - [`texts/en/texts.json`](../templates/plugin/texts/en/texts.json) and [`texts/zh/texts.json`](../templates/plugin/texts/zh/texts.json): player-visible strings with matching `{day}` ICU placeholders.
 
 Import only `#kernel`, `#contracts/*`, `zod` and relative modules inside your folder. Await every call. Write only your own state. Return all tracked integers and stage names by unique id from `values@1/values(null)`. After writing, notify every `changes@1` listener. Provide `review@1` for independent post-passage observers that run in parallel, or `after@1` when your plugin writes state or triggers `changes@1` listeners after the bookkeeper so sequential execution avoids write conflicts (as `official.time` and `official.plot`'s periodic planner do). Use `facts@1/tell` for facts the narrator needs and `facts@1/check` for bookkeeper rules. Use `ctx.t` for model text, keys and values for players. Keep the same ICU placeholders in translations.
+
+### Views, `type: "form"` blocks, and save lineage
+
+`view@1/show` returns `{ place, block }` entries across five places (`status`, `panel`, `focus`, `ideas`, `scene`) and five block primitives (`text`, `card`, `choices`, `form`, `sound`). Use the **`form`** primitive whenever a plugin needs one-shot interactive input (point-buy allocation, direct value adjustments, bulk shop/item actions, custom dice checks, or search/filter controls) without any per-plugin frontend code:
+
+```json
+{
+  "type": "form",
+  "title": { "key": "allocate_title" },
+  "submit": { "key": "confirm" },
+  "call": "character@1/allocate",
+  "input": {},
+  "nest": "scores",
+  "inline": false,
+  "budget": { "total": 10, "exact": true, "costs": [0, 1, 2, 3, 4, 5, 7, 9] },
+  "fields": [
+    { "kind": "number", "name": "might", "label": "Might", "value": 8, "min": 8, "max": 15, "step": 1, "base": 8, "display": "score" }
+  ]
+}
+```
+
+- **Fields (`1..40`)**: `number` (integer `value`/`min`/`max`, optional `step`, `base`, `display: "score" | "value" | "range"`, `note`), `select` (`options` up to 100), and `text` (optional `placeholder`). When `nest` is set, submitted field values are nested under `input[nest]`; otherwise merged into `input`. Setting `inline: true` renders a compact panel toolbar form; leaving `inline: false` renders a full card/focus form (automatically themeable via `data-slot="form-block"` and `data-plugin`, and dockable inside the resizable/floating Side Panel).
+- **Security invariants**: `form` (like `choices`) is allowed **only** in `view@1`—never inside step `shows`—cannot target `kernel@1/*`, and rejects prototype/unsafe keys (`__proto__`, `constructor`, `prototype`, etc.) in `input`, `nest`, and field `name`.
+- **Append-only step tree & Fork as New Save**: every committed step stores `{ seq, parent, call, result, changes, shows }`. Players can branch via `goto`, undo, or fork any step into an independent save (`POST /games/:id/fork` with `mode: "line" | "all"` and optional `step`, or `/fork [step]` in CLI). Forking records `forkedFrom: { game, step }` in step 0's origin and clones referenced `assets@1` blobs so deleting or editing either save never affects the other.
 
 ## Check, then play
 
@@ -374,7 +398,7 @@ Worlds can declare starting character attributes and point-buy allocation in `of
 }
 ```
 
-- **Point buy (`character@1/adjust`, `character@1/allocate`)**: when `pointBuy.budget > 0`, character creation adds an interactive allocation step after questions (quiet when `attributes` is empty). Players can adjust attributes step by step or submit a complete allocation; invalid bounds or over/under-budget totals are rejected cleanly without committing state. `costs` gives cumulative point costs for `base + i` (for example D&D 5e `[0, 1, 2, 3, 4, 5, 7, 9]`); omit `costs` for linear 1-for-1 spending.
+- **Point buy (`character@1/adjust`, `character@1/allocate`)**: when `pointBuy.budget > 0`, character creation emits a one-shot `type: "form"` focus block (with `budget` and optional `costs`) after questions (quiet when `attributes` is empty). Players adjust attributes cleanly and submit once; invalid bounds or over/under-budget totals are rejected without committing state. `costs` gives cumulative point costs for `base + i` (for example D&D 5e `[0, 1, 2, 3, 4, 5, 7, 9]`); omit `costs` for linear 1-for-1 spending.
 - **Check integration (`modifiers@1`)**: `official.character` provides `values@1` (attribute scores by id), `character@1/attributes` (scores and modifiers for combat and clients), and `modifiers@1/forCheck`. Under `d20`, `formula` controls the check bonus (`"score"` = `floor((v - 10) / 2)`, `"value"` = `v`, `"range"` = `0..10`); under `percentile` and `pool`, the attribute score sets the base skill target or pool dice count.
 - **Affinity penalties**: `official.sheet` also provides `modifiers@1/forCheck`. When a check names a `person` (or mentions a visible `person: true` NPC in `what`) whose affinity is below neutral, checks become harder by 1 step for Cold and 2 steps for Hostile (up to `extreme`). Hidden affinity values never penalize or leak.
 
