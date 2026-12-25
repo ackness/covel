@@ -1,0 +1,26 @@
+[
+  {
+    "id": "mid-harbor",
+    "name": "Mid-Harbor Piers",
+    "aliases": ["pier", "Main Pier", "harbor", "Soundless Inn", "Salt Market"],
+    "about": "Wet cobblestone wharves and timber jetties shrouded in rolling fog under warm pier lamps.",
+    "image": { "image": "harbor-piers-fog.webp" },
+    "mood": "foggy"
+  },
+  {
+    "id": "clocktower",
+    "name": "Upper City Tide Clocktower",
+    "aliases": ["Clocktower", "Guild Tower", "Upper City", "Council Hall", "Sealed Archive"],
+    "about": "Stone Gothic spire overlooking the sea-mist cliff, its brass tide-dial marking every ebb and warning bell.",
+    "image": { "image": "tide-clocktower.webp" },
+    "mood": "solemn"
+  },
+  {
+    "id": "undertow",
+    "name": "The Undertow Ruins",
+    "aliases": ["Undertow", "Drawdown Steps", "Echo Gallery", "Bone Arch", "Sunken Bell Hall", "Hidden Grotto"],
+    "about": "Half-submerged megalithic arches and tidal pools exposed only when the sea withdraws past step ninety.",
+    "image": { "image": "undertow-ruins.webp" },
+    "mood": "eerie"
+  }
+]

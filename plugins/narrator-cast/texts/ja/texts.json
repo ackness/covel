@@ -1,0 +1,13 @@
+{
+  "gone": "以下はもう当てはまりません：{list}",
+  "fallback_rules": "{language} でインタラクティブ物語を語ってください。簡潔な描写または会話（名前：「……」）を1場面書き、プレイヤーが動けるところで止めてください。",
+  "settings.cast.name": "名前",
+  "settings.cast.aliases": "別名",
+  "settings.cast.voice": "口調・設定",
+  "settings.maxSpeakers": "1ターンの話者数上限",
+  "settings.maxSpeakers.description": "1ターンに個別応答するキャラクターの最大人数。",
+  "settings.strategy": "次の話者の選び方",
+  "settings.strategy.description": "名指しされた人物を優先するか、順番に交代するかを選びます。",
+  "settings.strategy.mention": "名指し優先・順に交代",
+  "settings.strategy.round-robin": "順番に交代"
+}

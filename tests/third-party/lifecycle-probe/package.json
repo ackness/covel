@@ -1,6 +1,0 @@
-{
-  "name": "lifecycle-probe",
-  "private": true,
-  "type": "module",
-  "description": "Standalone third-party package for Covel lifecycle regression tests"
-}

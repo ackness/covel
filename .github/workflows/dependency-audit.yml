@@ -33,7 +33,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "26.13.1"
+          node-version-file: mise.toml
 
       - name: Audit dependencies
-        run: pnpm check:audit
+        run: pnpm audit --audit-level=high

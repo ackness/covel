@@ -1,0 +1,163 @@
+[
+  {
+    "id": "festival_readiness",
+    "name": "Festival Readiness",
+    "world": true,
+    "start": 10,
+    "min": 0,
+    "max": 100,
+    "rule": "Rises (+5 to +20) as clubs complete manuscripts, rehearsals, columns, or errands for the Sea Breeze Culture Festival."
+  },
+  {
+    "id": "club_review",
+    "name": "Literature Club Review",
+    "world": true,
+    "start": 0,
+    "stages": ["At Risk", "Building Case", "Supported", "Preserved"],
+    "rule": "Advances as Mio's Literature Club gathers active helpers, readership proof, and Student Council backing."
+  },
+  {
+    "id": "rumor_heat",
+    "name": "Campus Rumor Heat",
+    "world": true,
+    "start": 1,
+    "stages": ["Calm", "Whispers", "Spreading", "Heated"],
+    "rule": "Rises when unverified gossip spreads across the Fact-or-Rumor Wall; cools when Rin publishes verified facts."
+  },
+  {
+    "id": "kamishiro-mio",
+    "name": "Mio Kamishiro",
+    "person": true,
+    "start": 8,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "Guarded" },
+      { "min": 0, "name": "Acquaintance" },
+      { "min": 15, "name": "Familiar" },
+      { "min": 35, "name": "Trusted" },
+      { "min": 60, "name": "Close" },
+      { "min": 80, "name": "Confidant" }
+    ],
+    "rule": "Rises when you help proofread Spring Mint, listen carefully to Mio's worries, or stand up for the Literature Club; drops if you dismiss her work."
+  },
+  {
+    "id": "asakura-rin",
+    "name": "Rin Asakura",
+    "person": true,
+    "start": 10,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "Guarded" },
+      { "min": 0, "name": "Acquaintance" },
+      { "min": 15, "name": "Familiar" },
+      { "min": 35, "name": "Trusted" },
+      { "min": 60, "name": "Close" },
+      { "min": 80, "name": "Confidant" }
+    ],
+    "rule": "Rises when you check facts alongside her, share verified tips, or keep promises; drops if you fuel baseless rumors."
+  },
+  {
+    "id": "shiina-kaho",
+    "name": "Kaho Shiina",
+    "person": true,
+    "start": 6,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "Guarded" },
+      { "min": 0, "name": "Acquaintance" },
+      { "min": 15, "name": "Familiar" },
+      { "min": 35, "name": "Trusted" },
+      { "min": 60, "name": "Close" },
+      { "min": 80, "name": "Confidant" }
+    ],
+    "rule": "Rises when you attend rehearsals, give honest lyric feedback, and remind her to pace herself; drops if you brush off her music."
+  },
+  {
+    "id": "shiraishi-yuma",
+    "name": "Yuma Shiraishi",
+    "person": true,
+    "start": 0,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "Guarded" },
+      { "min": 0, "name": "Acquaintance" },
+      { "min": 15, "name": "Familiar" },
+      { "min": 35, "name": "Trusted" },
+      { "min": 60, "name": "Close" },
+      { "min": 80, "name": "Confidant" }
+    ],
+    "rule": "Rises when you respect his quiet pace, help with Sea Breeze Post, or sit by the seawall at dusk; drops if you pry rudely."
+  },
+  {
+    "id": "toujou-akane",
+    "name": "Akane Toujou",
+    "person": true,
+    "start": 0,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "Guarded" },
+      { "min": 0, "name": "Acquaintance" },
+      { "min": 15, "name": "Familiar" },
+      { "min": 35, "name": "Trusted" },
+      { "min": 60, "name": "Close" },
+      { "min": 80, "name": "Confidant" }
+    ],
+    "rule": "Rises when you treat the library archives with care and follow leads patiently; drops if you make a scene in the stacks."
+  },
+  {
+    "id": "mikoeda-haruka",
+    "name": "Haruka Mikoeda",
+    "person": true,
+    "start": 5,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "Guarded" },
+      { "min": 0, "name": "Acquaintance" },
+      { "min": 15, "name": "Familiar" },
+      { "min": 35, "name": "Trusted" },
+      { "min": 60, "name": "Close" },
+      { "min": 80, "name": "Confidant" }
+    ],
+    "rule": "Rises when you bring clear paperwork, practical compromises, and empathy for Student Council constraints."
+  },
+  {
+    "id": "onodera-chihiro",
+    "name": "Chihiro Onodera",
+    "person": true,
+    "start": 4,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "Guarded" },
+      { "min": 0, "name": "Acquaintance" },
+      { "min": 15, "name": "Familiar" },
+      { "min": 35, "name": "Trusted" },
+      { "min": 60, "name": "Close" },
+      { "min": 80, "name": "Confidant" }
+    ],
+    "rule": "Rises when you look out for classmates and keep faculty advisors informed before crises boil over."
+  },
+  {
+    "id": "morikawa-souta",
+    "name": "Souta Morikawa",
+    "person": true,
+    "start": 6,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "Guarded" },
+      { "min": 0, "name": "Acquaintance" },
+      { "min": 15, "name": "Familiar" },
+      { "min": 35, "name": "Trusted" },
+      { "min": 60, "name": "Close" },
+      { "min": 80, "name": "Confidant" }
+    ],
+    "rule": "Rises when you back up Light Music Club rehearsals, trade honest advice, or lend a hand hauling gear."
+  }
+]

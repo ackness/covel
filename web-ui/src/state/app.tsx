@@ -1,0 +1,658 @@
+import type { Json } from "#kernel";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  applyThemeStyles, fetchStart, syncPublicModelFlag,
+  type OpenHandoff, type ShownStep, type Start, type ViewsEvent, type WorldInfo,
+} from "@/api/client.ts";
+import { useRouteHash } from "@/hooks/use-route-hash.ts";
+import {
+  DEFAULT_THEME_ID, applyThemeSettingsToElement, enforceSafeModeOnDocument, initialWorld, isSafeMode,
+  loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings, resolveEffectiveAppearance,
+  saveAppearance, saveScopedAppearance, saveThemeSettings, setSafeMode, subscribeBrowserSaves, syncBrowserGames,
+  type AppearanceOverrides, type AppearanceScope, type ScopedAppearance,
+  type ThemeSettingsByTheme, type ThemeSettingsMap,
+} from "@/lib/headless.ts";
+import {
+  SENTINEL_DELAY_MS, THEME_TRIAL_SECONDS, applyTrialOverlay, checkUiVisibilityHealth,
+  createEscapeRescueDetector, exitSafeModeUrl, isBuiltinTheme, resolveTrialOverrides,
+  resolveTrialThemeSettings, type ThemeTrialDraft,
+} from "@/lib/theme-rescue.ts";
+import { useOverlayCount } from "@/state/overlays.tsx";
+
+export type Mode = "dark" | "light";
+export type ReadingWidth = "narrow" | "normal" | "wide";
+export type GameCallResult = { ok: true; value: Json } | { ok: false; code: string; message: string };
+export type ActiveGameBridge = {
+  encodedId: string;
+  steps: readonly ShownStep[];
+  hasScene: boolean;
+  undoable: boolean;
+  views: ViewsEvent | null;
+  error: string;
+  call: (name: string, input: Json, at?: number) => Promise<GameCallResult>;
+};
+export type ThemeTrialState = { remaining: number; draft: ThemeTrialDraft };
+
+function readStoredMode(): Mode | null {
+  const v = localStorage.getItem("mode");
+  return v === "dark" || v === "light" ? v : null;
+}
+
+function readStoredWidth(): ReadingWidth {
+  const v = localStorage.getItem("readingWidth");
+  return v === "narrow" || v === "wide" ? v : "normal";
+}
+
+function syncDocumentLocale(language: string, readingWidth: ReadingWidth): void {
+  document.documentElement.lang = language;
+  document.documentElement.dataset.width = readingWidth;
+  try {
+    const locale = new Intl.Locale(language) as Intl.Locale & { getTextInfo?: () => { direction: string } };
+    document.documentElement.dir = locale.getTextInfo?.().direction ?? "ltr";
+  } catch {
+    document.documentElement.dir = "ltr";
+  }
+}
+
+function emitAppToast(titleKey: string, options?: { values?: Record<string, string | number>; variant?: "default" | "success" | "warning" | "destructive" }): void {
+  dispatchEvent(new CustomEvent("covel:toast", { detail: { titleKey, ...options } }));
+}
+
+export type AppContextValue = {
+  info: Start | null;
+  loading: boolean;
+  offline: boolean;
+  language: string;
+  theme: string;
+  activeTheme: string;
+  mode: Mode | null;
+  activeMode: Mode;
+  dualMode: boolean;
+  fellBackFrom: string | undefined;
+  safeMode: boolean;
+  themeTrial: ThemeTrialState | null;
+  appearanceRev: number;
+  readingWidth: ReadingWidth;
+  lookingAt: string | undefined;
+  activeWorld: WorldInfo | undefined;
+  encodedGameId: string | null;
+  gameId: string | null;
+  modelLost: boolean;
+  settingsOpen: boolean;
+  settingsTab: string;
+  gameSettingsOpen: boolean;
+  openOverlays: number;
+  activeGame: ActiveGameBridge | null;
+  t: (key: string, values?: Record<string, string | number>) => string;
+  setLanguage: (next: string) => void;
+  setTheme: (next: string) => void;
+  setMode: (next: Mode) => void;
+  setEffectiveMode: (next: Mode) => void;
+  toggleMode: () => void;
+  setReadingWidth: (next: ReadingWidth) => void;
+  setLookingAt: (worldId: string) => void;
+  reapplyAppearance: () => void;
+  enterSafeMode: (opts?: { revertToDefault?: boolean; toastKey?: string }) => void;
+  exitSafeMode: () => void;
+  resetAppearanceSafe: () => void;
+  startThemeTrial: (draft: ThemeTrialDraft) => void;
+  updateThemeTrialOverrides: (patch: Partial<AppearanceOverrides>) => void;
+  updateThemeTrialSettings: (themeId: string, delta: ThemeSettingsMap) => void;
+  clearThemeTrialSettings: (themeId: string) => void;
+  keepThemeTrial: () => void;
+  cancelThemeTrial: (match?: { scope: AppearanceScope; scopeId?: string }) => void;
+  revertThemeTrial: (auto?: boolean) => void;
+  refreshStart: () => Promise<Start | null>;
+  openSettings: (target?: boolean | string) => void;
+  closeSettings: () => void;
+  setGameSettingsOpen: (open: boolean) => void;
+  setActiveGame: (next: ActiveGameBridge | null) => void;
+  navigateHome: () => void;
+  navigateGame: (gameId: string, handoff?: OpenHandoff) => void;
+  consumeHandoff: () => OpenHandoff | undefined;
+  clearModelLost: () => void;
+};
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const { encodedGameId, gameId } = useRouteHash();
+  const openOverlays = useOverlayCount();
+  const openOverlaysRef = useRef(openOverlays);
+  const staleHomeRef = useRef(false);
+  const lastFallbackRef = useRef<string | undefined>(undefined);
+  const [info, setInfo] = useState<Start | null>(null);
+  const [offline, setOffline] = useState(false);
+  const [language, setLanguageState] = useState<string>(() => localStorage.getItem("language") ?? navigator.language ?? "en");
+  const [theme, setThemeState] = useState<string>(() => localStorage.getItem("theme") ?? DEFAULT_THEME_ID);
+  const [mode, setModeState] = useState<Mode | null>(readStoredMode);
+  const [readingWidth, setReadingWidthState] = useState<ReadingWidth>(readStoredWidth);
+  const [lookingAt, setLookingAtState] = useState<string | undefined>(undefined);
+  const [modelLost, setModelLost] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<string>("general");
+  const [gameSettingsRequested, setGameSettingsRequested] = useState(false);
+  const [activeGame, setActiveGame] = useState<ActiveGameBridge | null>(null);
+  const [appearanceRev, setAppearanceRev] = useState(0);
+  const [safeMode, setSafeModeState] = useState<boolean>(() => isSafeMode());
+  const [themeTrial, setThemeTrial] = useState<ThemeTrialState | null>(null);
+
+  const loadSeq = useRef(0);
+  const handoffRef = useRef<OpenHandoff | undefined>(undefined);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const themeTrialRef = useRef<ThemeTrialState | null>(null);
+  themeTrialRef.current = themeTrial;
+
+  const loadStart = useCallback(async (lang: string): Promise<Start | null> => {
+    const seq = ++loadSeq.current;
+    if (retryTimer.current) {
+      clearTimeout(retryTimer.current);
+      retryTimer.current = null;
+    }
+    const res = await fetchStart(lang);
+    if (seq !== loadSeq.current) return null;
+    if (!res.ok) {
+      if (res.status === 400 && lang !== "en") {
+        localStorage.setItem("language", "en");
+        setLanguageState("en");
+        return loadStart("en");
+      }
+      setOffline(true);
+      retryTimer.current = setTimeout(() => {
+        if (seq === loadSeq.current) void loadStart(lang);
+      }, 2000);
+      return null;
+    }
+    const data = res.data;
+    if (data.publicMode) {
+      const lost = syncPublicModelFlag(data.hasModel);
+      if (lost) setModelLost(true);
+      else if (data.hasModel) setModelLost(false);
+      await syncBrowserGames(data);
+      if (seq !== loadSeq.current) return null;
+    }
+    setOffline(false);
+    setInfo(data);
+    return data;
+  }, []);
+
+  useEffect(() => {
+    syncDocumentLocale(language, readingWidth);
+  }, [language, readingWidth]);
+
+  useEffect(() => {
+    void loadStart(language);
+    return () => {
+      if (retryTimer.current) {
+        clearTimeout(retryTimer.current);
+        retryTimer.current = null;
+      }
+    };
+  }, [language, loadStart]);
+
+  /* Sync openOverlays ref & flush any deferred cross-tab Home reload once overlays close. */
+  useEffect(() => {
+    openOverlaysRef.current = openOverlays;
+    if (openOverlays === 0 && staleHomeRef.current && !encodedGameId) {
+      staleHomeRef.current = false;
+      void loadStart(language);
+    }
+  }, [openOverlays, encodedGameId, language, loadStart]);
+
+  /* Sync cross-tab IndexedDB save mutations across ALL views so GameSettingsSheet never flashes stale deleted saves. */
+  useEffect(() => {
+    if (!info?.publicMode) return;
+    const ac = new AbortController();
+    subscribeBrowserSaves((msg) => {
+      if (msg.type === "deleted" || msg.type === "renamed" || msg.type === "remapped") {
+        setInfo((prev) => {
+          if (!prev) return prev;
+          const games =
+            msg.type === "deleted"
+              ? prev.games.filter((g) => !msg.ids.includes(g.id))
+              : msg.type === "renamed"
+                ? prev.games.map((g) =>
+                    g.id === msg.id ? { ...g, ...(msg.title ? { title: msg.title } : { title: undefined }) } : g,
+                  )
+                : prev.games.map((g) => (g.id === msg.oldId ? { ...g, id: msg.newId } : g));
+          return { ...prev, games };
+        });
+        if (msg.type === "remapped") {
+          setThemeTrial((prev) =>
+            prev && prev.draft.scope === "game" && prev.draft.scopeId === msg.oldId
+              ? { ...prev, draft: { ...prev.draft, scopeId: msg.newId } }
+              : prev,
+          );
+          setAppearanceRev((n) => n + 1);
+        }
+      }
+      if (encodedGameId) return;
+      if (msg.type === "saved" && msg.rev !== 1) return;
+      if (openOverlaysRef.current > 0) {
+        staleHomeRef.current = true;
+        return;
+      }
+      void loadStart(language);
+    }, ac.signal);
+    return () => ac.abort();
+  }, [info?.publicMode, encodedGameId, language, loadStart]);
+
+  const activeWorld = useMemo<WorldInfo | undefined>(() => {
+    if (!info) return undefined;
+    if (gameId) {
+      const game = info.games.find((g) => g.id === gameId);
+      return game?.world ? info.worlds.find((w) => w.id === game.world) : undefined;
+    }
+    return initialWorld(info, lookingAt);
+  }, [info, gameId, lookingAt]);
+
+  const trialDraft = themeTrial?.draft ?? null;
+
+  const effectiveAppearance = useMemo(() => {
+    void appearanceRev;
+    if (!info) return undefined;
+    const overlayed = applyTrialOverlay(
+      {
+        globalTheme: theme,
+        globalOverrides: loadAppearance(),
+        globalThemeSettings: loadThemeSettings(),
+        worldId: activeWorld?.id,
+        worldScope: activeWorld ? loadScopedAppearance("world", activeWorld.id) : undefined,
+        gameId,
+        gameScope: gameId ? loadScopedAppearance("game", gameId) : undefined,
+      },
+      trialDraft,
+    );
+    return resolveEffectiveAppearance({
+      themes: info.themes,
+      globalTheme: overlayed.globalTheme,
+      globalMode: mode,
+      globalOverrides: overlayed.globalOverrides,
+      globalThemeSettings: overlayed.globalThemeSettings,
+      worldTheme: activeWorld?.theme,
+      worldThemeSettings: activeWorld?.themeSettings,
+      worldScope: overlayed.worldScope,
+      gameScope: overlayed.gameScope,
+      customThemes: loadCustomThemes(),
+    });
+  }, [info, theme, mode, activeWorld, gameId, appearanceRev, trialDraft]);
+
+  const activeTheme = effectiveAppearance?.resolution.active ?? DEFAULT_THEME_ID;
+  const activeMode: Mode = effectiveAppearance?.mode ?? "dark";
+  const dualMode = (effectiveAppearance?.resolution.meta?.modes.length ?? 1) > 1;
+  const fellBackFrom = effectiveAppearance?.resolution.fellBackFrom;
+  const gameSettingsOpen = gameSettingsRequested && encodedGameId !== null;
+
+  const setTheme = useCallback((next: string) => {
+    localStorage.setItem("theme", next);
+    setThemeState(next);
+  }, []);
+
+  const setMode = useCallback((next: Mode) => {
+    localStorage.setItem("mode", next);
+    setModeState(next);
+  }, []);
+
+  const reapplyAppearance = useCallback(() => {
+    setAppearanceRev((n) => n + 1);
+  }, []);
+
+  const enterSafeMode = useCallback((opts?: { revertToDefault?: boolean; toastKey?: string }) => {
+    setThemeTrial(null);
+    if (opts?.revertToDefault) {
+      if (gameId) {
+        const cur = loadScopedAppearance("game", gameId);
+        if (cur?.theme) {
+          const { theme: _drop, ...rest } = cur;
+          saveScopedAppearance("game", gameId, Object.keys(rest).length > 0 ? rest : undefined);
+        }
+      }
+      if (activeWorld) {
+        const cur = loadScopedAppearance("world", activeWorld.id);
+        if (cur?.theme) {
+          const { theme: _drop, ...rest } = cur;
+          saveScopedAppearance("world", activeWorld.id, Object.keys(rest).length > 0 ? rest : undefined);
+        }
+      }
+      localStorage.setItem("theme", DEFAULT_THEME_ID);
+      setThemeState(DEFAULT_THEME_ID);
+    }
+    setSafeMode(true);
+    enforceSafeModeOnDocument(document);
+    setSafeModeState(true);
+    setAppearanceRev((n) => n + 1);
+    if (opts?.toastKey) emitAppToast(opts.toastKey, { variant: "warning" });
+  }, [gameId, activeWorld]);
+
+  const exitSafeMode = useCallback(() => {
+    exitSafeModeUrl();
+    setSafeMode(false);
+    setSafeModeState(false);
+    setAppearanceRev((n) => n + 1);
+  }, []);
+
+  const resetAppearanceSafe = useCallback(() => {
+    setThemeTrial(null);
+    localStorage.setItem("theme", DEFAULT_THEME_ID);
+    setThemeState(DEFAULT_THEME_ID);
+    saveAppearance({});
+    saveThemeSettings({});
+    if (activeWorld) saveScopedAppearance("world", activeWorld.id, undefined);
+    if (gameId) saveScopedAppearance("game", gameId, undefined);
+    exitSafeModeUrl();
+    setSafeMode(false);
+    setSafeModeState(false);
+    setAppearanceRev((n) => n + 1);
+    emitAppToast("reset_theme", { variant: "success" });
+  }, [activeWorld, gameId]);
+
+  const startThemeTrial = useCallback((draft: ThemeTrialDraft) => {
+    if (isSafeMode()) return;
+    setThemeTrial({ remaining: THEME_TRIAL_SECONDS, draft });
+  }, []);
+
+  const updateThemeTrialOverrides = useCallback((patch: Partial<AppearanceOverrides>) => {
+    setThemeTrial((prev) => {
+      if (!prev) return null;
+      const nextOv: AppearanceOverrides = { ...prev.draft.overrides, ...patch };
+      for (const k of Object.keys(nextOv) as (keyof AppearanceOverrides)[]) {
+        if (nextOv[k] === undefined) delete nextOv[k];
+      }
+      return { ...prev, draft: { ...prev.draft, overrides: nextOv } };
+    });
+  }, []);
+
+  const updateThemeTrialSettings = useCallback((themeId: string, delta: ThemeSettingsMap) => {
+    setThemeTrial((prev) => {
+      if (!prev) return null;
+      const nextSettings: ThemeSettingsByTheme = { ...(prev.draft.themeSettings ?? {}), [themeId]: delta };
+      const nextReset = (prev.draft.resetThemeSettings ?? []).filter((id) => id !== themeId);
+      const nextDraft: ThemeTrialDraft = { ...prev.draft, themeSettings: nextSettings };
+      if (nextReset.length > 0) nextDraft.resetThemeSettings = nextReset;
+      else delete nextDraft.resetThemeSettings;
+      return { ...prev, draft: nextDraft };
+    });
+  }, []);
+
+  const clearThemeTrialSettings = useCallback((themeId: string) => {
+    setThemeTrial((prev) => {
+      if (!prev) return null;
+      const nextSettings: ThemeSettingsByTheme = { ...(prev.draft.themeSettings ?? {}) };
+      delete nextSettings[themeId];
+      const nextReset = [...new Set([...(prev.draft.resetThemeSettings ?? []), themeId])];
+      const nextDraft: ThemeTrialDraft = { ...prev.draft, resetThemeSettings: nextReset };
+      if (Object.keys(nextSettings).length > 0) nextDraft.themeSettings = nextSettings;
+      else delete nextDraft.themeSettings;
+      return { ...prev, draft: nextDraft };
+    });
+  }, []);
+
+  const keepThemeTrial = useCallback(() => {
+    const current = themeTrialRef.current;
+    if (!current) return;
+    const { draft } = current;
+    if (draft.scope === "global") {
+      saveAppearance(resolveTrialOverrides(loadAppearance(), draft));
+      if (draft.themeSettings || draft.resetThemeSettings?.length) {
+        saveThemeSettings(resolveTrialThemeSettings(loadThemeSettings(), draft));
+      }
+      localStorage.setItem("theme", draft.theme);
+      setThemeState(draft.theme);
+    } else if (draft.scopeId) {
+      const cur = loadScopedAppearance(draft.scope, draft.scopeId) ?? {};
+      const nextOv = resolveTrialOverrides(cur.overrides ?? {}, draft);
+      const nextTs = resolveTrialThemeSettings(cur.themeSettings, draft);
+      const next: ScopedAppearance = { ...cur, theme: draft.theme };
+      if (Object.keys(nextOv).length > 0) next.overrides = nextOv;
+      else delete next.overrides;
+      if (Object.keys(nextTs).length > 0) next.themeSettings = nextTs;
+      else delete next.themeSettings;
+      saveScopedAppearance(draft.scope, draft.scopeId, next);
+    }
+    setThemeTrial(null);
+    setAppearanceRev((n) => n + 1);
+  }, []);
+
+  const cancelThemeTrial = useCallback((match?: { scope: AppearanceScope; scopeId?: string }) => {
+    setThemeTrial((prev) => {
+      if (!prev) return null;
+      if (!match) return null;
+      if (prev.draft.scope === match.scope && prev.draft.scopeId === match.scopeId) return null;
+      return prev;
+    });
+  }, []);
+
+  const revertThemeTrial = useCallback((auto = false) => {
+    if (!themeTrialRef.current) return;
+    setThemeTrial(null);
+    setAppearanceRev((n) => n + 1);
+    if (auto) emitAppToast("theme_auto_reverted", { variant: "warning" });
+  }, []);
+
+  /* Layer 2: 5x quick Escape within 2s triggers Safe Mode immediately. */
+  useEffect(() => {
+    const onKeyDown = createEscapeRescueDetector(() => enterSafeMode());
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [enterSafeMode]);
+
+  /* Layer 3: 15-second trial countdown auto-reverts if not confirmed. */
+  const hasThemeTrial = themeTrial !== null;
+  useEffect(() => {
+    if (!hasThemeTrial) return;
+    const timer = setInterval(() => {
+      const current = themeTrialRef.current;
+      if (!current) return;
+      if (current.remaining <= 1) {
+        revertThemeTrial(true);
+      } else {
+        setThemeTrial({ ...current, remaining: current.remaining - 1 });
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [hasThemeTrial, revertThemeTrial]);
+
+  /* Apply styles & schedule Layer 4 300ms DOM visibility sentinel for external/custom themes. */
+  useEffect(() => {
+    if (!info) return;
+    document.title = activeWorld ? `${activeWorld.title} - Covel` : "Covel";
+    let cancelled = false;
+    let sentinelTimer: ReturnType<typeof setTimeout> | null = null;
+    const activeId = effectiveAppearance?.resolution.active;
+    const isRiskyTheme = Boolean(
+      !safeMode &&
+        (effectiveAppearance?.resolution.custom ||
+          (activeId && !isBuiltinTheme(activeId)) ||
+          (activeWorld?.style && effectiveAppearance?.useWorldStyle)),
+    );
+
+    const swap = applyThemeStyles(info.themes, theme, mode, activeWorld, gameId, trialDraft);
+    if (!safeMode && !isSafeMode() && trialDraft?.scope === "global" && effectiveAppearance) {
+      applyThemeSettingsToElement(
+        document.documentElement,
+        effectiveAppearance.resolution.meta?.settings,
+        effectiveAppearance.themeSettings,
+      );
+    }
+    void swap.then(() => {
+      if (cancelled || !isRiskyTheme || isSafeMode()) return;
+      sentinelTimer = setTimeout(() => {
+        if (cancelled || isSafeMode()) return;
+        const health = checkUiVisibilityHealth(document, window);
+        if (!health.healthy) {
+          enterSafeMode({ revertToDefault: true, toastKey: "theme_auto_reverted" });
+        }
+      }, SENTINEL_DELAY_MS);
+    });
+
+    return () => {
+      cancelled = true;
+      if (sentinelTimer) clearTimeout(sentinelTimer);
+    };
+  }, [info, theme, mode, activeWorld, gameId, appearanceRev, safeMode, trialDraft, effectiveAppearance, enterSafeMode]);
+
+  /* One-time subtle notice when a stored legacy/uninstalled theme ID falls back to default. */
+  useEffect(() => {
+    if (!info || safeMode || !fellBackFrom) return;
+    if (lastFallbackRef.current === fellBackFrom) return;
+    lastFallbackRef.current = fellBackFrom;
+    emitAppToast("theme_fallback_notice", { values: { names: fellBackFrom }, variant: "warning" });
+  }, [info, safeMode, fellBackFrom]);
+
+  const t = useCallback((key: string, values?: Record<string, string | number>): string => {
+    let text = info?.texts[key] ?? key;
+    if (values) {
+      for (const [k, v] of Object.entries(values)) {
+        text = text.replaceAll(`{${k}}`, String(v));
+      }
+    }
+    return text;
+  }, [info]);
+
+  const setLanguage = useCallback((next: string) => {
+    localStorage.setItem("language", next);
+    setLanguageState(next);
+  }, []);
+
+  const setEffectiveMode = useCallback((nextMode: Mode) => {
+    if (!dualMode) return;
+    if (gameId) {
+      const gameScoped = loadScopedAppearance("game", gameId);
+      if (gameScoped?.mode) {
+        saveScopedAppearance("game", gameId, { ...gameScoped, mode: nextMode });
+        setAppearanceRev((n) => n + 1);
+        return;
+      }
+    }
+    if (activeWorld) {
+      const worldScoped = loadScopedAppearance("world", activeWorld.id);
+      if (worldScoped?.mode) {
+        saveScopedAppearance("world", activeWorld.id, { ...worldScoped, mode: nextMode });
+        setAppearanceRev((n) => n + 1);
+        return;
+      }
+    }
+    setMode(nextMode);
+  }, [dualMode, gameId, activeWorld, setMode]);
+
+  const toggleMode = useCallback(() => {
+    setEffectiveMode(activeMode === "dark" ? "light" : "dark");
+  }, [activeMode, setEffectiveMode]);
+
+  const setReadingWidth = useCallback((next: ReadingWidth) => {
+    localStorage.setItem("readingWidth", next);
+    setReadingWidthState(next);
+  }, []);
+
+  const setLookingAt = useCallback((worldId: string) => {
+    setLookingAtState(worldId);
+  }, []);
+
+  const refreshStart = useCallback(() => loadStart(language), [loadStart, language]);
+
+  const openSettings = useCallback((target: boolean | string = false) => {
+    const nextTab = typeof target === "string" ? target : target ? "models" : "general";
+    setSettingsTab(nextTab);
+    setSettingsOpen(true);
+  }, []);
+
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    setSettingsTab("general");
+  }, []);
+
+  const setGameSettingsOpen = useCallback((open: boolean) => {
+    setGameSettingsRequested(open);
+  }, []);
+
+  const navigateHome = useCallback(() => {
+    setGameSettingsRequested(false);
+    if (location.hash) location.hash = "";
+    void loadStart(language);
+  }, [language, loadStart]);
+
+  const navigateGame = useCallback((targetId: string, handoff?: OpenHandoff) => {
+    setGameSettingsRequested(false);
+    handoffRef.current = handoff;
+    location.hash = `#/${encodeURIComponent(targetId)}`;
+  }, []);
+
+  const consumeHandoff = useCallback(() => {
+    const next = handoffRef.current;
+    handoffRef.current = undefined;
+    return next;
+  }, []);
+
+  const clearModelLost = useCallback(() => setModelLost(false), []);
+
+  const value = useMemo<AppContextValue>(() => ({
+    info,
+    loading: info === null,
+    offline,
+    language,
+    theme,
+    activeTheme,
+    mode,
+    activeMode,
+    dualMode,
+    fellBackFrom,
+    safeMode,
+    themeTrial,
+    appearanceRev,
+    readingWidth,
+    lookingAt,
+    activeWorld,
+    encodedGameId,
+    gameId,
+    modelLost,
+    settingsOpen,
+    settingsTab,
+    gameSettingsOpen,
+    openOverlays,
+    activeGame,
+    t,
+    setLanguage,
+    setTheme,
+    setMode,
+    setEffectiveMode,
+    toggleMode,
+    setReadingWidth,
+    setLookingAt,
+    reapplyAppearance,
+    enterSafeMode,
+    exitSafeMode,
+    resetAppearanceSafe,
+    startThemeTrial,
+    updateThemeTrialOverrides,
+    updateThemeTrialSettings,
+    clearThemeTrialSettings,
+    keepThemeTrial,
+    cancelThemeTrial,
+    revertThemeTrial,
+    refreshStart,
+    openSettings,
+    closeSettings,
+    setGameSettingsOpen,
+    setActiveGame,
+    navigateHome,
+    navigateGame,
+    consumeHandoff,
+    clearModelLost,
+  }), [
+    info, offline, language, theme, activeTheme, mode, activeMode, dualMode, fellBackFrom, safeMode, themeTrial,
+    appearanceRev, readingWidth, lookingAt, activeWorld, encodedGameId, gameId, modelLost, settingsOpen, settingsTab,
+    gameSettingsOpen, openOverlays, activeGame, t, setLanguage, setTheme, setMode, setEffectiveMode, toggleMode, setReadingWidth,
+    setLookingAt, reapplyAppearance, enterSafeMode, exitSafeMode, resetAppearanceSafe, startThemeTrial,
+    updateThemeTrialOverrides, updateThemeTrialSettings, clearThemeTrialSettings, keepThemeTrial, cancelThemeTrial,
+    revertThemeTrial, refreshStart, openSettings,
+    closeSettings, setGameSettingsOpen, navigateHome, navigateGame, consumeHandoff, clearModelLost,
+  ]);
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error("useApp must be used within AppProvider");
+  return ctx;
+}

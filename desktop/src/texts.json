@@ -1,0 +1,32 @@
+{
+  "en": {
+    "updateTitle": "Update Available",
+    "updateMessage": "Covel {version} is available",
+    "updateDetail": "You are currently running {current}. Open the release page to view details.",
+    "openRelease": "Open release page",
+    "skipVersion": "Skip this version",
+    "later": "Later",
+    "serverExitedTitle": "Covel server stopped",
+    "serverExitedMessage": "The local Covel server stopped unexpectedly ({code}). The window will now close."
+  },
+  "zh": {
+    "updateTitle": "发现新版本",
+    "updateMessage": "Covel {version} 已发布",
+    "updateDetail": "当前版本为 {current}，可前往发布页查看更新。",
+    "openRelease": "打开发布页",
+    "skipVersion": "跳过此版本",
+    "later": "稍后",
+    "serverExitedTitle": "Covel 服务已停止",
+    "serverExitedMessage": "本地 Covel 服务意外退出（{code}），窗口即将关闭。"
+  },
+  "ru": {
+    "updateTitle": "Доступно обновление",
+    "updateMessage": "Доступна версия Covel {version}",
+    "updateDetail": "Сейчас установлена версия {current}. Откройте страницу релиза, чтобы посмотреть подробности.",
+    "openRelease": "Открыть страницу релиза",
+    "skipVersion": "Пропустить эту версию",
+    "later": "Позже",
+    "serverExitedTitle": "Сервер Covel остановлен",
+    "serverExitedMessage": "Локальный сервер Covel неожиданно остановился ({code}). Окно будет закрыто."
+  }
+}

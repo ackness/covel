@@ -1,0 +1,7 @@
+/* Haruka Academy over Breeze Stage: highlight spring campus notices and codex portraits in both modes. */
+.message {
+  border-inline-start-color: var(--accent);
+}
+[data-plugin="official.lore"] img {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}

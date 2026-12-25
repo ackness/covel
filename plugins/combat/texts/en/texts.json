@@ -1,0 +1,13 @@
+{
+  "fight": "Fight",
+  "you": "You",
+  "attack": "Attack",
+  "defend": "Defend",
+  "flee": "Flee",
+  "begins": "{enemy} attacks!",
+  "choose": "Pick an action first.",
+  "hit": "You hit {enemy} for {damage}.",
+  "taken": "{enemy} hits you for {damage}.",
+  "escaped": "You get away.",
+  "stuck": "You cannot get away."
+}

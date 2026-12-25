@@ -1,0 +1,15 @@
+{
+  "id": "official.sheet",
+  "title": {
+    "en": "State",
+    "zh": "状态",
+    "ja": "ステータス",
+    "ru": "Состояние"
+  },
+  "summary": {
+    "en": "Tracks values such as health and reputation.",
+    "zh": "追踪体力、声望等状态数值。",
+    "ja": "体力や評判などの状態を記録します。",
+    "ru": "Отслеживает показатели вроде здоровья и репутации."
+  }
+}

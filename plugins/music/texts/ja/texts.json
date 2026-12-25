@@ -1,0 +1,8 @@
+{
+  "settings.tracks": "BGMトラック",
+  "settings.tracks.place": "場所",
+  "settings.tracks.mood": "雰囲気",
+  "settings.tracks.time": "時間帯",
+  "settings.tracks.asset": "音声ファイル",
+  "settings.tracks.loop": "ループ再生"
+}

@@ -1,0 +1,60 @@
+{
+  "title": {
+    "en": "Lantern Chronicle",
+    "zh": "提灯纪事",
+    "ja": "灯火年代記",
+    "ru": "Хроника фонаря"
+  },
+  "modes": ["dark", "light"],
+  "settings": {
+    "chronicleRules": {
+      "type": "boolean",
+      "label": {
+        "en": "Double-rule chronicle borders",
+        "zh": "双线纪事装饰框",
+        "ja": "二重線の年代記装飾",
+        "ru": "Двойные рамки хроники"
+      },
+      "description": {
+        "en": "Frames headings, cards, and stage plates with engraved double rules.",
+        "zh": "为标题、侧栏卡片与舞台对话区加上双线书刊边框。",
+        "ja": "見出し・カード・舞台枠に二重線の装飾罫線を加えます。",
+        "ru": "Добавляет двойные декоративные линии к заголовкам, карточкам и сцене."
+      },
+      "default": true,
+      "attr": "data-theme-rules"
+    },
+    "lanternGlow": {
+      "type": "number",
+      "label": {
+        "en": "Lantern glow warmth",
+        "zh": "灯火晕染强度",
+        "ja": "灯火のにじみ",
+        "ru": "Свечение фонаря"
+      },
+      "min": 0,
+      "max": 35,
+      "step": 1,
+      "unit": "%",
+      "default": 18,
+      "cssVar": "--theme-glow"
+    },
+    "parchmentTone": {
+      "type": "enum",
+      "label": {
+        "en": "Chronicle palette",
+        "zh": "典籍配色",
+        "ja": "年代記パレット",
+        "ru": "Палитра хроники"
+      },
+      "options": ["ember", "oak", "moss"],
+      "default": "ember",
+      "optionLabels": {
+        "ember": { "en": "Copper ember", "zh": "古铜余烬", "ja": "銅の灯火", "ru": "Медный уголь" },
+        "oak": { "en": "Burnished oak", "zh": "沉木金箔", "ja": "燻し金", "ru": "Тёмный дуб" },
+        "moss": { "en": "Marsh moss", "zh": "灰苇青铜", "ja": "苔青銅", "ru": "Болотный мох" }
+      },
+      "attr": "data-theme-tone"
+    }
+  }
+}

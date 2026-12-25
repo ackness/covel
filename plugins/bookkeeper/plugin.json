@@ -1,0 +1,15 @@
+{
+  "id": "official.bookkeeper",
+  "title": {
+    "en": "Bookkeeper",
+    "zh": "记账员",
+    "ja": "記録係",
+    "ru": "Летописец"
+  },
+  "summary": {
+    "en": "Records the consequences of each passage.",
+    "zh": "根据每段故事记录游戏变化。",
+    "ja": "各場面の結果をゲームに記録します。",
+    "ru": "Записывает игровые последствия каждого фрагмента."
+  }
+}

@@ -1,0 +1,99 @@
+/* Ink & Mist: dark harbor fog folio & rice-paper marginalia with book spine, bookmark choices, and slow mist drift. */
+:root {
+  --ground: #12161a; --surface: transparent; --raised: #1a2026; --dialog-bg: #171d23;
+  --rail-bg: #0f1317; --header-bg: #12161a; --input-bg: transparent; --hover-bg: rgb(136 194 199 / 0.12);
+  --text: #e6e9e3; --muted: #9da8ad; --accent: #88c2c7; --accent-2: #c9a875; --em-color: #b5e1e5;
+  --good: #86c7a0; --warn: #e2b878; --danger: #e4897a; --on-accent: #0f1519; --accent-bg: var(--accent);
+  --said-bg: rgb(136 194 199 / 0.05); --said-line: #2d3740; --track: rgb(255 255 255 / 0.14); --fill: var(--accent);
+  --line: #2a333b; --line-strong: #c8cec7; --seal: #b8483c; --seal-ink: #faf8f4;
+  --page-bg: radial-gradient(ellipse 85% 48% at 50% -10%, rgb(136 194 199 / 0.11), transparent 64%), var(--ground);
+  --blur: none; --shadow: none; --card-shadow: none; --hero-shadow: none;
+  --radius: 0.125rem; --radius-sm: 0.125rem; --radius-lg: 0;
+  --gutter: clamp(1rem, 4vw, 2.25rem); --story-width: 44rem; --panel-width: 17.5rem;
+  --serif: "Newsreader", "Iowan Old Style", Georgia, ui-serif, serif; --display: var(--serif);
+  --stage-radius: 0; --stage-border: var(--line-strong); --stage-box-radius: 0; --stage-box-shadow: none;
+  --stage-box-blur: blur(10px); --stage-box-bg: rgb(18 22 26 / 0.92); --stage-hud-bg: rgb(22 28 34 / 0.9);
+  --stage-box-border: var(--line-strong); --stage-speaker-bg: var(--seal); --stage-speaker-text: var(--seal-ink);
+}
+
+html[data-mode="light"] {
+  color-scheme: light;
+  --ground: #f0f1ec; --surface: transparent; --raised: #fafaf6; --dialog-bg: #fafaf6;
+  --rail-bg: #e9ebe4; --header-bg: #f0f1ec; --hover-bg: rgb(38 92 99 / 0.08);
+  --text: #1b2126; --muted: #4b555b; --accent: #245a61; --accent-2: #8a5d2e; --em-color: #1c4e55;
+  --on-accent: #f7f8f4; --said-bg: rgb(36 90 97 / 0.04); --said-line: #cfd3c9; --track: rgb(27 33 38 / 0.14);
+  --line: #cfd3c9; --line-strong: #1b2126; --seal: #a8392d; --seal-ink: #faf8f4;
+  --page-bg: radial-gradient(ellipse 85% 48% at 50% -10%, rgb(36 90 97 / 0.06), transparent 64%), var(--ground);
+  --stage-box-bg: rgb(250 250 246 / 0.94); --stage-hud-bg: rgb(250 250 246 / 0.9);
+}
+
+/* Declarative setting: paper & ink tone */
+html[data-theme-ink="slate"] { --accent: #9fb4c9; --em-color: #c6d7e8; }
+html[data-mode="light"][data-theme-ink="slate"] { --accent: #3b4c5e; --em-color: #2c3d4f; }
+html[data-theme-ink="sepia"] { --ground: #171410; --header-bg: #171410; --rail-bg: #13100d; --dialog-bg: #1f1b16; --raised: #231e19; --line: #342d25; --accent: #d8a074; --em-color: #ecc19c; }
+html[data-mode="light"][data-theme-ink="sepia"] { --ground: #f4efe4; --header-bg: #f4efe4; --rail-bg: #ece5d7; --dialog-bg: #faf6ed; --raised: #faf6ed; --line: #d8cfbe; --accent: #7c492a; --em-color: #64371c; }
+
+/* Ambient harbor mist drift */
+@keyframes mist-drift {
+  0%, 100% { transform: translate3d(-2%, 0, 0) scale(1); opacity: 0.72; }
+  50% { transform: translate3d(2%, 1.5%, 0) scale(1.04); opacity: 1; }
+}
+[data-slot="shell"] { position: relative; isolation: isolate; }
+[data-slot="shell"]::before {
+  content: ""; position: fixed; inset: -6% -8%; z-index: 1; pointer-events: none;
+  background: radial-gradient(ellipse 56% 36% at 24% 16%, color-mix(in srgb, var(--accent) 11%, transparent), transparent 68%),
+    radial-gradient(ellipse 48% 34% at 78% 76%, color-mix(in srgb, var(--accent-2) 8%, transparent), transparent 70%);
+  animation: mist-drift 24s ease-in-out infinite;
+}
+
+/* Editorial Folio Home (34% typographic book catalog left, 66% 16:9 literary showcase + marginalia saves right) */
+body:has(.game) [data-slot="backdrop"], [data-slot="home-backdrop"] { display: none; }
+body:not(:has(.game)) .covel-backdrop-img { opacity: 0.14; }
+[data-slot="home-hero-media"] { display: block; border-radius: 0; }
+[data-slot="home-hero"] { background: transparent; border: 0; border-bottom: 1px solid var(--line-strong); border-radius: 0; box-shadow: none; backdrop-filter: none; padding-inline: 0; }
+[data-slot="home-hero"] h1 { font-size: clamp(2rem, 4.6vw, 2.9rem); font-weight: 700; letter-spacing: 0.025em; }
+[data-slot="home-worlds"] [data-slot="world-card"] { border: 0; border-bottom: 1px solid var(--line); border-inline-start: 2px solid transparent; border-radius: 0; background: transparent; box-shadow: none; }
+[data-slot="home-worlds"] [data-slot="world-card"][aria-pressed="true"] { border-inline-start-color: var(--accent); background: var(--hover-bg); }
+[data-slot="home-saves"] [data-slot="save-row"] { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; }
+@media (min-width: 64rem) {
+  [data-slot="home-view"]:has([data-slot="home-worlds"]) { display: grid; grid-template-columns: minmax(15rem, 34%) minmax(0, 1fr); gap: 1.75rem 2.75rem; align-items: start; }
+  [data-slot="home-status"] { grid-column: 1 / -1; }
+  [data-slot="home-worlds"] { grid-column: 1; grid-row: 2 / span 2; border-inline-end: 1px solid var(--line); padding-inline-end: 1.75rem; }
+  [data-slot="home-hero"] { grid-column: 2; grid-row: 2; padding-top: 0; }
+  [data-slot="home-saves"] { grid-column: 2; grid-row: 3; }
+  [data-slot="home-worlds"] .covel-world-grid { grid-template-columns: 1fr; gap: 0; }
+  [data-slot="world-card-media"] { display: none; }
+  .game:not(.in-stage) [data-slot="reading-column"] { border-inline: 1px solid color-mix(in srgb, var(--line) 80%, transparent); background: color-mix(in srgb, var(--ground) 52%, transparent); }
+}
+
+/* Chapter rules, hairline player notes, bookmark strip choices & framed vermilion-seal Stage */
+[data-slot="prose-block"] + [data-slot="prose-block"] { padding-top: 1.1rem; border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent); }
+[data-slot="said-block"] { width: 100%; max-width: none; justify-content: space-between; margin-block: 0.5rem; padding-block: 0.55rem; padding-inline: 0.95rem 0.25rem; border: 0; border-block: 1px solid var(--line); border-inline-start: 2px solid var(--accent); border-radius: 0; background: var(--said-bg); color: var(--muted); font-family: var(--serif); box-shadow: none; }
+[data-slot="reading-column"] .composer-dock { background: transparent; border-top: 0; backdrop-filter: none; }
+[data-slot="composer"] { background: transparent; border: 0; border-top: 1px solid var(--line); border-bottom: 1.5px solid var(--text); border-radius: 0; padding-inline: 0; box-shadow: none; }
+[data-slot="composer"]:focus-within { border-bottom-color: var(--accent); box-shadow: none; }
+[data-slot="ideas-bar"] .choices, [data-slot="choice-list"] { display: grid; grid-template-columns: 1fr; gap: 0.2rem; }
+[data-slot="ideas-bar"] .choices button, [data-slot="choice-btn"] { width: 100%; justify-content: flex-start; border: 0; border-bottom: 1px solid var(--line); border-inline-start: 3px solid transparent; border-radius: 0; background: transparent; box-shadow: none; padding-inline: 0.75rem; transition: border-color var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out); }
+[data-slot="ideas-bar"] .choices button:hover, [data-slot="choice-btn"]:hover { border-inline-start-color: var(--accent); background: var(--hover-bg); transform: translateX(3px); }
+[data-slot="form-block"] { border-radius: 0; border-inline: 0; background: transparent; }
+[data-slot="stage-viewport"] { border: 1px solid var(--line-strong); border-radius: 0; }
+[data-slot="stage-dialogue"] { border-top: 2px solid var(--accent); border-inline: 1px solid var(--line); }
+[data-slot="stage-speaker"] { border-radius: 0.1rem; font-family: var(--serif); letter-spacing: 0.08em; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.24); }
+
+/* Declarative settings: literary paragraph indent & borderless hairline marginalia side panel */
+html:not([data-theme-indent="false"]) [data-slot="prose-block"] p { text-indent: 2em; }
+html:not([data-theme-indent="false"]) [data-slot="prose-block"] blockquote p, html:not([data-theme-indent="false"]) .dialogue-text { text-indent: 0; }
+@media (min-width: 64rem) { html:not([data-theme-indent="false"]) [data-slot="prose-block"] p { text-align: justify; } }
+html:not([data-theme-marginalia="false"]) [data-slot="side-panel"] { background: transparent; backdrop-filter: none; }
+html:not([data-theme-marginalia="false"]) [data-slot="side-panel"] [data-slot="side-card"],
+html:not([data-theme-marginalia="false"]) [data-slot="side-panel"] [data-slot="relations-graph"] { background: color-mix(in srgb, var(--raised) 26%, transparent); border: 0; border-inline-start: 2px solid color-mix(in srgb, var(--line-strong) 45%, transparent); border-bottom: 1px solid var(--line); border-radius: 0; padding-inline: 0.75rem 0.25rem; box-shadow: none; }
+html:not([data-theme-marginalia="false"]) [data-slot="side-panel"] h2 { font-family: var(--serif); letter-spacing: 0.06em; }
+html:not([data-theme-marginalia="false"]) progress.covel-progress,
+html:not([data-theme-marginalia="false"]) progress.covel-progress::-webkit-progress-bar,
+html:not([data-theme-marginalia="false"]) progress.covel-progress::-webkit-progress-value,
+html:not([data-theme-marginalia="false"]) progress.covel-progress::-moz-progress-bar { height: 0.22rem; border-radius: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="shell"]::before { animation: none; }
+  [data-slot="ideas-bar"] .choices button:hover, [data-slot="choice-btn"]:hover { transform: none; }
+}

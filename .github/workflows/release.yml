@@ -1,398 +1,140 @@
-name: Build Desktop
+name: Release (manual)
 
-# Tag pushes build and publish an unsigned release. Manual runs may build any
-# existing ref; enabling publish_release requires an existing v* tag.
-# Packaging depends on the same check, PostgreSQL, and browser gates as CI.
+# Starts only by hand. Runs the full check matrix and browser test, builds the
+# documentation site, and uploads dry-run source/docs archives with SHA-256
+# checksums. Nothing is published, tagged, or deployed.
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Existing tag or ref to build. Leave empty for this workflow commit."
+      ref:
+        description: "Existing branch, tag, or commit to package. Leave empty for this ref."
         required: false
         type: string
-      publish_release:
-        description: "Publish the existing v* tag."
+      site_base:
+        description: "Base URL path for the built documentation site (e.g. / or /covel/)."
         required: false
-        type: boolean
-        default: false
+        type: string
+        default: "/"
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event_name == 'push' && github.ref_name || inputs.tag || github.sha }}
+  group: release-${{ inputs.ref || github.sha }}
   cancel-in-progress: false
 
 jobs:
   prepare:
-    name: Resolve and validate source
+    name: Resolve source
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       commit: ${{ steps.resolve.outputs.commit }}
-      publish: ${{ steps.resolve.outputs.publish }}
-      tag: ${{ steps.resolve.outputs.tag }}
-
+      label: ${{ steps.resolve.outputs.label }}
     steps:
-      - name: Checkout requested source
+      - name: Checkout requested ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Resolve a moving branch only here. Every downstream job checks out
-          # the immutable commit output by this job.
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.sha }}
+          ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve commit and validate release tag
+      - name: Resolve immutable commit
         id: resolve
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_TAG: ${{ github.ref_name }}
-          INPUT_TAG: ${{ inputs.tag }}
-          PUBLISH_INPUT: ${{ inputs.publish_release }}
+          INPUT_REF: ${{ inputs.ref }}
         run: |
           set -euo pipefail
-
           commit="$(git rev-parse HEAD)"
-          publish=false
-          release_tag=""
-
-          # The jobs run this run's release and CI steps on the resolved
-          # source. A commit with other versions of them may lack the scripts
-          # those steps call, so it is built by its own workflow.
           if [[ "$commit" != "$GITHUB_SHA" ]] &&
-            ! git diff --quiet "$GITHUB_SHA" "$commit" -- .github/workflows/release.yml .github/workflows/ci.yml; then
-            echo "::error::$INPUT_TAG has other release or CI workflows than the commit this run uses. Run the workflow from a branch or tag pointing to $commit: gh workflow run release.yml --ref <branch-or-tag>. The --ref argument cannot be a commit SHA."
+            ! git diff --quiet "$GITHUB_SHA" "$commit" -- .github/workflows/release.yml; then
+            echo "::error::Requested ref $INPUT_REF has a different release.yml; run the workflow from that ref."
             exit 1
           fi
-
-          if [[ "$EVENT_NAME" == "push" ]]; then
-            publish=true
-            release_tag="$EVENT_TAG"
-          elif [[ "$PUBLISH_INPUT" == "true" ]]; then
-            publish=true
-            release_tag="$INPUT_TAG"
-          fi
-
-          if [[ "$publish" == "true" ]]; then
-            if [[ ! "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-              echo "::error::Publishing requires an existing semantic-version tag such as v0.0.35."
-              exit 1
-            fi
-
-            tag_commit="$(git rev-list -n 1 "refs/tags/$release_tag" 2>/dev/null || true)"
-            if [[ -z "$tag_commit" ]]; then
-              echo "::error::Tag $release_tag does not exist; the release workflow never creates tags."
-              exit 1
-            fi
-            if [[ "$tag_commit" != "$commit" ]]; then
-              echo "::error::Tag $release_tag resolves to $tag_commit, but the build resolved $commit."
-              exit 1
-            fi
-
-            version="${release_tag#v}"
-            RELEASE_VERSION="$version" node <<'NODE'
-          const { execFileSync } = require("node:child_process");
-          const fs = require("node:fs");
-
-          const files = execFileSync(
-            "git",
-            [
-              "ls-files",
-              "--",
-              "package.json",
-              "apps/*/package.json",
-              "packages/*/package.json",
-            ],
-            { encoding: "utf8" },
-          )
-            .trim()
-            .split(/\r?\n/)
-            .filter(
-              (file) =>
-                file &&
-                (file === "package.json" || file.split("/").length === 3),
-            );
-          const expected = process.env.RELEASE_VERSION;
-          const mismatches = files.filter(
-            (file) => JSON.parse(fs.readFileSync(file, "utf8")).version !== expected,
-          );
-          if (mismatches.length > 0) {
-            console.error(
-              `Release tag v${expected} does not match package version in:\n${mismatches.join("\n")}`,
-            );
-            process.exit(1);
-          }
-          console.log(`Validated version ${expected} across ${files.length} framework manifests; plugin and world packages version independently.`);
-          NODE
-
-            if ! grep -Fq "## [$version]" docs/CHANGELOG.md; then
-              echo "::error::docs/CHANGELOG.md has no section for $release_tag."
-              exit 1
-            fi
-            # A fragment left in docs/changelog.d is an entry missing from the
-            # release notes. The script needs no installed dependency.
-            if ! node scripts/changelog.mjs check --no-pending; then
-              echo "::error::Changelog entries are not assembled; run pnpm changelog:release $version."
-              exit 1
-            fi
-          fi
-
+          raw_label="${INPUT_REF:-${commit:0:7}}"
+          safe_label="$(printf '%s' "$raw_label" | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//;s/-$//')"
           {
             echo "commit=$commit"
-            echo "publish=$publish"
-            echo "tag=$release_tag"
+            echo "label=${safe_label:-${commit:0:7}}"
           } >> "$GITHUB_OUTPUT"
 
-  verify-release:
+  check:
+    name: Check (${{ matrix.os }})
     needs: prepare
-    uses: ./.github/workflows/ci.yml
-    # Reusable descendants cannot exceed this permission ceiling, even when
-    # skipped. CI reduces executing release jobs to contents:read and skips
-    # its sole Pages-capable job; no release runner gets Pages/OIDC writes.
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    with:
-      commit: ${{ needs.prepare.outputs.commit }}
-      release: true
-
-  build-electron:
-    name: Electron mac-arm64
-    needs: [prepare, verify-release]
-    runs-on: macos-15
-    timeout-minutes: 30
-
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
-      - name: Checkout resolved commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.commit }}
           persist-credentials: false
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "26.13.1"
-          # Requested refs must not populate the workflow ref's dependency cache.
-          package-manager-cache: false
+          node-version-file: mise.toml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir web-ui install --frozen-lockfile
+      - run: pnpm run check:ui
+      - run: pnpm check
 
-      # Arbitrary requested code may change downloads; never save them afterward.
-      - name: Restore Electron binaries
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/Library/Caches/electron
-            ~/Library/Caches/electron-builder
-          key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # verify-release has checked this exact commit. Keep the platform build
-      # and packaged-resource checks on each target OS.
-      - name: Build desktop (web, server and verified Electron runtime)
-        run: pnpm --filter @covel/desktop build
-
-      - name: Verify native restart navigation and preload version
-        timeout-minutes: 3
-        run: pnpm --filter @covel/desktop smoke:restart
-
-      - name: Package Electron mac
-        working-directory: apps/desktop
-        shell: bash
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: |
-          set -euo pipefail
-          pnpm exec electron-builder --mac --publish=never
-
-      - name: Verify and boot unpacked release resources
-        run: node apps/desktop/scripts/verify-release.mjs mac
-
-      - name: Boot shipped macOS ZIP application
-        timeout-minutes: 10
-        run: node apps/desktop/scripts/verify-mac-artifact.mjs
-
-      - name: Preserve shipped macOS startup evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: covel-macos-startup-evidence
-          path: debugs/mac-artifact-smoke/
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Upload Electron artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: covel-electron-mac-arm64
-          path: |
-            release/electron/*.dmg
-            release/electron/*.zip
-          if-no-files-found: error
-          retention-days: 7
-
-  build-electron-win:
-    name: Electron windows-x64
-    needs: [prepare, verify-release]
-    runs-on: windows-latest
-    timeout-minutes: 30
-
-    steps:
-      - name: Checkout resolved commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.prepare.outputs.commit }}
-          persist-credentials: false
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26.13.1"
-          # Requested refs must not populate the workflow ref's dependency cache.
-          package-manager-cache: false
-
-      # Arbitrary requested code may change downloads; never save them afterward.
-      - name: Restore Electron binaries
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~\AppData\Local\electron\Cache
-            ~\AppData\Local\electron-builder\Cache
-          key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Run desktop regression tests
-        run: pnpm --filter @covel/desktop test
-
-      - name: Test plugin and world installation APIs
-        run: pnpm --filter @covel/server exec vitest run tests/api/install.test.ts
-
-      - name: Build desktop (web, server and verified Electron runtime)
-        run: pnpm --filter @covel/desktop build
-
-      - name: Package Electron win
-        working-directory: apps/desktop
-        shell: pwsh
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: |
-          pnpm exec electron-builder --win --publish=never
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Verify and boot unpacked release resources
-        run: node apps/desktop/scripts/verify-release.mjs win
-
-      - name: Boot shipped Windows ZIP and self-extracting EXE
-        timeout-minutes: 10
-        run: node apps/desktop/scripts/verify-windows-artifacts.mjs
-
-      - name: Preserve shipped Windows startup evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: covel-windows-startup-evidence
-          path: debugs/windows-artifact-smoke/
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Upload Electron artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: covel-electron-win
-          path: |
-            release/electron/*.exe
-            release/electron/*.zip
-          if-no-files-found: error
-          retention-days: 7
-
-  release:
-    name: Publish GitHub Release
-    needs: [prepare, verify-release, build-electron, build-electron-win]
-    if: needs.prepare.outputs.publish == 'true'
+  browser:
+    name: Browser test
+    needs: prepare
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    env:
-      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-
+    timeout-minutes: 15
     steps:
-      - name: Checkout resolved commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.commit }}
           persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: mise.toml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir web-ui install --frozen-lockfile
+      - run: pnpm run build:ui
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:browser
 
-      - name: Extract CHANGELOG section for this tag
+  package:
+    name: Package release artifacts (dry run)
+    needs: [prepare, check, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: mise.toml
+      - name: Build documentation site
+        env:
+          SITE_BASE: ${{ inputs.site_base || '/' }}
+        run: pnpm --dir site run build
+      - name: Package source and docs archives with checksums
         shell: bash
+        env:
+          LABEL: ${{ needs.prepare.outputs.label }}
         run: |
           set -euo pipefail
-          mkdir -p release
-          version="${RELEASE_TAG#v}"
-          awk -v ver="$version" '
-            $0 ~ "^## \\[" ver "\\]" { capture=1; print; next }
-            capture && /^## \[/ { exit }
-            capture { print }
-          ' docs/CHANGELOG.md > release/notes.md
-          test -s release/notes.md
-
-      - name: Download Electron artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+          mkdir -p release-staging
+          git archive --format=tar.gz --prefix="covel-${LABEL}/" -o "release-staging/covel-source-${LABEL}.tar.gz" HEAD
+          tar -czf "release-staging/covel-docs-${LABEL}.tar.gz" -C site/dist .
+          (cd release-staging && sha256sum -- *.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: Upload staged release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: release/electron
-          pattern: covel-electron-*
-          merge-multiple: true
-
-      - name: Inspect artifacts
-        run: ls -lh release/electron/
-
-      # The installers are unsigned; a checksum list lets a downloader confirm
-      # a file was not replaced after the build.
-      - name: Write SHA-256 checksums
-        shell: bash
-        working-directory: release/electron
-        run: |
-          set -euo pipefail
-          sha256sum -- *.dmg *.zip *.exe > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      # A signed statement that these files were built by this workflow run
-      # from this commit. `gh attestation verify <file> --repo ackness/covel`
-      # checks a download against it.
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-checksums: release/electron/SHA256SUMS.txt
-
-      # action-gh-release updates an existing release for the immutable tag;
-      # do not delete a valid release before all new assets are ready.
-      - name: Create or update GitHub Release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        with:
-          name: Covel ${{ env.RELEASE_TAG }}
-          tag_name: ${{ env.RELEASE_TAG }}
-          draft: false
-          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
-          body_path: release/notes.md
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: |
-            release/electron/*.dmg
-            release/electron/*.zip
-            release/electron/*.exe
-            release/electron/SHA256SUMS.txt
+          name: covel-release-${{ needs.prepare.outputs.label }}
+          path: release-staging/
+          if-no-files-found: error
+          retention-days: 14

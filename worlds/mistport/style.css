@@ -1,0 +1,29 @@
+/* Mistport over Ink & Mist: keep the status sheet first and highlight the Tide and Deep Ebb gauges. */
+aside [data-plugin="official.sheet"] {
+  order: -1;
+  border-top: 2px solid var(--accent);
+}
+[data-plugin="official.sheet"] .row:not(:has(progress)) {
+  margin: 0.3rem -0.35rem;
+  padding: 0.35rem 0.55rem;
+  border-inline-start: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+[data-plugin="official.sheet"] .row:not(:has(progress)) span + span {
+  color: var(--accent);
+  font-weight: 600;
+}
+[data-plugin="official.sheet"] .row:not(:has(progress)) + .row:not(:has(progress)) {
+  border-inline-start-color: var(--accent-2);
+  background: color-mix(in srgb, var(--accent-2) 11%, transparent);
+}
+[data-plugin="official.sheet"] .row:not(:has(progress)) + .row:not(:has(progress)) span + span {
+  color: var(--accent-2);
+}
+
+aside [data-plugin="official.plot"].more {
+  border-inline-start-color: var(--accent-2);
+}
+[data-plugin="official.lore"] img {
+  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+}

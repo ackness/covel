@@ -1,0 +1,9 @@
+[
+  { "id": "torch-goes-under", "kind": "wayfinding", "outcome": "critical-failure", "text": "Your torch slips from your fingers and goes under. You are down to whatever light the others carry.", "item": "pocket-torch", "count": 1 },
+  { "id": "chalk-worn-down", "kind": "wayfinding", "outcome": "failure", "text": "You mark a wrong turn and have to scrub it out; a stick of track chalk is worn to nothing.", "item": "track-chalk", "count": 1 },
+  { "id": "phone-drowned", "outcome": "critical-failure", "text": "Your phone slides out of your hand into the black water and does not light up again.", "item": "phone", "count": 1 },
+  { "id": "words-land-wrong", "kind": "rapport", "outcome": "critical-failure", "text": "Your words land badly. Someone starts shouting, and the car takes sides.", "value": "panic", "by": 2 },
+  { "id": "soaked", "kind": "stamina", "text": "The cold river water gets inside your clothes, and the chill bites deeper.", "value": "exposure", "by": 1 },
+  { "id": "breaker-sparks", "kind": "mechanics", "text": "The panel spits sparks, the car lights stutter, and passengers flinch away from you.", "value": "panic", "by": 1 },
+  { "id": "car-hears-it", "text": "Word of the setback goes round the car, and people grow more frightened.", "value": "panic", "by": 1 }
+]

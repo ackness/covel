@@ -1,0 +1,18 @@
+{
+  "en": {
+    "offline": "Connection lost. Trying to reconnect…",
+    "retry": "Try again"
+  },
+  "zh": {
+    "offline": "连接已断开，正在重连……",
+    "retry": "重试"
+  },
+  "ja": {
+    "offline": "接続が切れました。再接続しています…",
+    "retry": "もう一度"
+  },
+  "ru": {
+    "offline": "Соединение потеряно. Переподключение…",
+    "retry": "Повторить"
+  }
+}

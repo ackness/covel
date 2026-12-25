@@ -1,8 +1,0 @@
-{
-  "id": "book",
-  "source": "builtin",
-  "schemes": ["light", "dark"],
-  "layout": {
-    "preset": "book"
-  }
-}

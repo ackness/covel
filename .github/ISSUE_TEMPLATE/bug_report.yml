@@ -10,7 +10,7 @@ body:
     id: version
     attributes:
       label: Version and platform / 版本与运行环境
-      placeholder: e.g. v0.0.57 on Windows desktop, or commit SHA + Docker
+      placeholder: e.g. commit SHA on Linux/macOS/Windows, web or CLI
     validations:
       required: true
   - type: textarea
@@ -30,4 +30,4 @@ body:
     id: logs
     attributes:
       label: Additional details (optional) / 补充信息（选填）
-      description: Include relevant storage, model, logs or screenshots. Remove keys and private content. / 可附相关存储方式、模型、日志或截图。请先移除密钥与个人内容。
+      description: Include relevant model, logs or screenshots. Remove keys and private content. / 可附相关模型、日志或截图。请先移除密钥与个人内容。

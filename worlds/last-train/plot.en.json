@@ -1,0 +1,144 @@
+[
+  {
+    "id": "stage-messages",
+    "stage": "Choose Which Message to Trust",
+    "about": "Verify Control's radio order against Kit's flooded-station photo before panic splits the car.",
+    "if": { "messages_state": ["Unverified"] }
+  },
+  {
+    "id": "stage-walkers",
+    "stage": "Find the Three Who Walked Ahead",
+    "about": "Get word to Theo, Priya, and Ben on the walkway before they commit to the crossover alone.",
+    "if": { "messages_state": ["Photo checked", "Control reached", "Truth told"] },
+    "after": ["stage-messages"]
+  },
+  {
+    "id": "stage-systems",
+    "stage": "Battery and Pump Room",
+    "about": "Decide what the single battery powers while deciding whether anyone wades back to Wharf Street.",
+    "if": { "walkers": ["Contact made", "At crossover", "Reunited"] },
+    "after": ["stage-walkers"]
+  },
+  {
+    "id": "stage-exit",
+    "stage": "The Last Exit",
+    "about": "Water nears the battery boxes; commit to the crossover stair, the pump room, or holding until rescue.",
+    "if": { "evacuation": ["Reached street"] },
+    "after": ["stage-messages"],
+    "tell": "The passengers have reached safety or the night's final evacuation is settled. Reflect who made it out together, what was traded for battery or time, and every promise kept or broken."
+  },
+  {
+    "id": "q-reach-control",
+    "quest": "Two Messages",
+    "goal": "Get a clear answer from Control over the cab radio",
+    "giver": "The Carriage",
+    "reward": "A plan forty passengers can actually follow",
+    "about": "Control says help is coming from Wharf Street; Kit's photo shows black water at the ticket gates.",
+    "if": { "messages_state": ["Control reached", "Truth told"] },
+    "deadline": {
+      "if": { "elapsed": { "min": 10 } },
+      "label": "Before water reaches the battery boxes (02:36)",
+      "missed": "Water reached the battery boxes and the car went dark before anyone knew which report held."
+    }
+  },
+  {
+    "id": "q-check-photo",
+    "quest": "Two Messages",
+    "goal": "Find out where and when Kit's flooded-station photo was taken",
+    "if": { "messages_state": ["Photo checked", "Truth told"] }
+  },
+  {
+    "id": "q-tell-car",
+    "quest": "Two Messages",
+    "goal": "Tell the car plainly what is verified and what is not",
+    "if": { "messages_state": ["Truth told"] },
+    "rewards": [{ "value": "dara", "by": 10 }]
+  },
+  {
+    "id": "q-reach-theo",
+    "quest": "The Three Who Walked Ahead",
+    "goal": "Get word to Theo's group on the walkway",
+    "giver": "Dara Quinn",
+    "reward": "Theo's tunnel knowledge and three people accounted for",
+    "about": "Theo and two students walked ahead toward the crossover ten minutes ago with one portable lamp.",
+    "if": { "walkers": ["Contact made", "At crossover", "Reunited"] },
+    "deadline": {
+      "if": { "elapsed": { "min": 3 } },
+      "label": "Before they reach the crossover (~00:51)",
+      "missed": "Theo's group reached the crossover without word from you and chose their own way on; their lamp has vanished down the bore."
+    }
+  },
+  {
+    "id": "q-reunite-walkers",
+    "quest": "The Three Who Walked Ahead",
+    "goal": "Meet Theo's group at the crossover or bring them back safely",
+    "if": { "walkers": ["Reunited"] },
+    "rewards": [{ "value": "theo", "by": 15 }]
+  },
+  {
+    "id": "q-keep-graham",
+    "quest": "One Battery",
+    "goal": "Keep Graham working with the car instead of wading off alone",
+    "giver": "Dara Quinn",
+    "reward": "A carriage that still has light and air when it counts",
+    "about": "One underfloor battery must carry lights, doors, cab radio, fans, and phone chargers while water climbs.",
+    "when": "Graham agreed to coordinate his pump-room plan with the car rather than walking off alone.",
+    "deadline": {
+      "if": { "graham": { "max": -20 } },
+      "label": "While Graham still listens to you",
+      "missed": "Graham stopped listening and struck out alone toward the Wharf Street pump room with the spare lamp."
+    }
+  },
+  {
+    "id": "q-choose-priorities",
+    "quest": "One Battery",
+    "goal": "Decide which train systems the battery keeps powered",
+    "if": { "systems_plan": ["Ventilation & radio", "Lights & doors", "Balanced low draw", "Radio only"] },
+    "deadline": {
+      "if": { "floodline": ["Knee-deep", "Battery boxes"] },
+      "label": "Before water reaches knee-deep",
+      "missed": "Nobody made the call in time; Dara cut the doors and phone chargers herself to save the radio, and half the car blames you."
+    }
+  },
+  {
+    "id": "ev-second-train",
+    "if": { "floodline": ["Ankle-deep", "Knee-deep"] },
+    "tell": "Over the cab radio, Control finally admits a second Line 4 train stopped closer to Wharf Street in deeper water; the rescue crew is going there first. Let Dara hear it first and weigh telling the car."
+  },
+  {
+    "id": "ev-kit-truth",
+    "if": { "messages_state": ["Photo checked", "Truth told"] },
+    "tell": "Kit pulls you aside and admits the Wharf Street photo came from a viewer in his livestream chat, not his sister—he lied because he feared nobody would listen to a stranger online."
+  },
+  {
+    "id": "ev-chained-door",
+    "if": { "walkers": ["At crossover"] },
+    "tell": "At the top of the crossover stair, a contractor's chain is looped around the outside push bar; cold dry street air and a distant siren slip through the gap.",
+    "choices": [
+      {
+        "id": "force-chain-bar",
+        "label": "Wedge the staff key and lever the contractor's chain free",
+        "tell": "With leverage and grit you work the contractor's chain past the bar; the stair door opens onto cold, dry night air.",
+        "rewards": [
+          { "value": "evacuation", "to": "Reached street" },
+          { "value": "dara", "by": 10 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ev-asthma-air",
+    "if": { "floodline": ["Ankle-deep", "Knee-deep"], "systems_plan": ["Lights & doors", "Radio only"] },
+    "tell": "With ventilation cut, Arthur Bell begins wheezing hard on row four while his inhaler runs thin. Nadia demands low-speed fans even if cabin lights or phone chargers must go."
+  },
+  {
+    "id": "ev-panic-full",
+    "if": { "panic": { "min": 4 } },
+    "tell": "Panic in the car has peaked: someone forces the end door and a cluster of passengers climbs onto the narrow walkway on their own. Rapport checks are now harder."
+  },
+  {
+    "id": "ev-exposure-full",
+    "if": { "exposure": { "min": 4 } },
+    "tell": "Soaked and shivering in river-chilled drafts, your hands have gone clumsy; Stamina and Mechanics checks are now harder."
+  }
+]

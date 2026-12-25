@@ -1,0 +1,26 @@
+[
+  {
+    "id": "mid-harbor",
+    "name": "中港栈桥",
+    "aliases": ["栈桥", "主码头", "中港", "无声栈", "盐市"],
+    "about": "湿滑青石码头与木栈桥隐没在浓雾里，冷光与琥珀栈灯在海风中微微摇曳。",
+    "image": { "image": "harbor-piers-fog.webp" },
+    "mood": "浓雾"
+  },
+  {
+    "id": "clocktower",
+    "name": "上城潮汐钟塔",
+    "aliases": ["钟塔", "公会塔", "上城", "议会厅", "封档库"],
+    "about": "矗立在海雾悬崖上的石砌钟塔，黄铜潮汐钟盘记录着每一次退潮与警钟。",
+    "image": { "image": "tide-clocktower.webp" },
+    "mood": "肃穆"
+  },
+  {
+    "id": "undertow",
+    "name": "下潮区沉没遗迹",
+    "aliases": ["下潮区", "褪水阶", "回声廊", "骨拱门", "沉钟堂", "隐潮窟"],
+    "about": "海水退过第九十级石阶才显露的半沉巨石拱廊与幽冷潮池。",
+    "image": { "image": "undertow-ruins.webp" },
+    "mood": "诡谲"
+  }
+]

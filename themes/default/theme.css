@@ -1,0 +1,54 @@
+/* Default (Studio): flagship modern literary workspace with crisp surfaces and Cinema / Editorial / Workbench Home layouts. */
+:root {
+  color-scheme: dark;
+  --ground: #0d0f14; --surface: #151820; --raised: #1c202b; --dialog-bg: #171b24;
+  --rail-bg: #0f1218; --header-bg: #0e1016; --input-bg: #13161e; --hover-bg: #252a36;
+  --text: #edf0f5; --muted: #949cad; --accent: #9b87f5; --accent-2: #6fb2f2; --em-color: #c9bcff;
+  --good: #76d4a4; --warn: #f0b45a; --danger: #f0726c; --on-accent: #0d0f14; --accent-bg: var(--accent); --fill: var(--accent);
+  --said-bg: #211f38; --said-line: #3a3464; --track: #232733; --line: #242834; --line-strong: #3d4354;
+  --page-bg: radial-gradient(ellipse 70% 45% at 18% -8%, rgb(155 135 245 / 0.1), transparent 62%), var(--ground);
+  --card-shadow: 0 4px 16px -8px rgb(0 0 0 / 0.45); --hero-shadow: 0 8px 22px -10px rgb(155 135 245 / 0.42);
+  --radius-sm: 0.45rem; --radius: 0.7rem; --radius-lg: 0.875rem; --story-width: 47.5rem; --panel-width: 21.5rem;
+  --display: var(--sans); --serif: "Newsreader", ui-serif, Georgia, serif;
+  --stage-box-bg: rgb(21 24 32 / 0.88); --stage-box-border: var(--line-strong);
+  --stage-box-blur: blur(16px) saturate(1.15); --stage-hud-bg: rgb(21 24 32 / 0.8);
+}
+
+html[data-mode="light"] {
+  color-scheme: light;
+  --ground: #f6f7f9; --surface: #ffffff; --raised: #eceff4; --dialog-bg: #ffffff;
+  --rail-bg: #eff1f5; --header-bg: #f6f7f9; --input-bg: #ffffff; --hover-bg: #e5e8f0;
+  --text: #151821; --muted: #586070; --accent: #5c49cc; --accent-2: #2a6bbf; --em-color: #4937b0;
+  --good: #247850; --warn: #ad650c; --danger: #c03b35; --on-accent: #ffffff;
+  --said-bg: #edeafc; --said-line: #d4cdf7; --track: #e1e5ed; --line: #dde1ea; --line-strong: #8b94a6;
+  --page-bg: radial-gradient(ellipse 70% 45% at 18% -8%, rgb(92 73 204 / 0.06), transparent 62%), var(--ground);
+  --card-shadow: 0 1px 3px rgb(21 24 33 / 0.06); --hero-shadow: 0 8px 22px -10px rgb(92 73 204 / 0.42);
+  --stage-box-bg: rgb(255 255 255 / 0.92); --stage-hud-bg: rgb(255 255 255 / 0.86);
+}
+
+/* Declarative settings: accent palette, layout density & stage framing */
+html[data-theme-accent="ocean"] { --accent: #5ab4f5; --accent-2: #54d1de; --em-color: #95d2ff; --said-bg: #162638; --said-line: #2b4e70; }
+html[data-mode="light"][data-theme-accent="ocean"] { --accent: #1369ad; --accent-2: #0e7c8a; --em-color: #0f5289; --said-bg: #e6f2fc; --said-line: #bad8f2; }
+html[data-theme-accent="emerald"] { --accent: #5fd9a6; --accent-2: #6dc4dc; --em-color: #9beed0; --said-bg: #142c24; --said-line: #285646; }
+html[data-mode="light"][data-theme-accent="emerald"] { --accent: #157a55; --accent-2: #1f6f8a; --em-color: #115f42; --said-bg: #e7f7ef; --said-line: #b7e3cd; }
+html[data-theme-accent="amber"] { --accent: #ebb054; --accent-2: #e88e74; --em-color: #f6cc89; --said-bg: #2d2214; --said-line: #574124; }
+html[data-mode="light"][data-theme-accent="amber"] { --accent: #a45412; --accent-2: #8a3c2b; --em-color: #84400c; --said-bg: #faf0e1; --said-line: #e8cfa8; }
+html[data-theme-density="compact"] { --story-width: 44rem; --panel-width: 18.5rem; --gutter: 0.75rem; }
+html[data-theme-density="compact"] [data-slot="side-card"] { padding: 0.65rem 0.75rem; }
+html[data-theme-density="spacious"] { --story-width: 51rem; --panel-width: 24rem; --gutter: 1.5rem; }
+html[data-theme-density="spacious"] [data-slot="side-card"] { padding: 1.05rem 1.1rem; }
+html[data-theme-stage="cinematic"] { --stage-radius: 0.25rem; --stage-box-radius: 0.25rem; --stage-border: transparent; }
+html[data-theme-stage="minimal"] { --stage-box-shadow: none; --stage-box-border: var(--line); --stage-hud-border: transparent; }
+
+/* Declarative setting: Home layout (cinema | editorial | workbench) */
+[data-slot="home-hero"] { background: transparent; border: 0; box-shadow: none; backdrop-filter: none; }
+html[data-theme-home-layout="editorial"] [data-slot="home-hero"] { border-bottom: 1px solid var(--line); border-radius: 0; }
+html[data-theme-home-layout="editorial"] [data-slot="world-card"] { border-radius: 0; background: transparent; box-shadow: none; }
+html[data-theme-home-layout="workbench"] [data-slot="home-view"] { max-width: 68rem; gap: 1.25rem; }
+html[data-theme-home-layout="workbench"] [data-slot="home-hero"] { border-bottom: 1px solid var(--line); border-radius: 0; }
+html[data-theme-home-layout="workbench"] [data-slot="world-card"] { border-radius: var(--radius-sm); box-shadow: none; }
+html[data-theme-home-layout="workbench"] [data-slot="save-row"] { border-radius: var(--radius-sm); padding-block: 0.55rem; }
+
+body:has(.game) [data-slot="backdrop"] { display: none; }
+body:not(:has(.game)) .covel-backdrop-img { opacity: 0.34; }
+[data-slot="floating-panel"] { box-shadow: var(--shadow-lg); border: 1px solid var(--line-strong); }

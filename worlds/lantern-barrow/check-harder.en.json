@@ -1,0 +1,4 @@
+[
+  { "id": "chill-bites", "if": { "barrow_chill": { "min": 4 } }, "kinds": ["might", "endurance"], "reason": "Barrow Chill has stiffened your hands and limbs", "steps": 1 },
+  { "id": "dead-close-in", "if": { "unquiet_dead": { "min": 4 } }, "kinds": ["agility", "insight"], "reason": "Unquiet Dead crowd the edge of your torchlight", "steps": 1 }
+]

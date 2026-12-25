@@ -1,0 +1,13 @@
+{
+  "fight": "戦闘",
+  "you": "あなた",
+  "attack": "攻撃",
+  "defend": "防御",
+  "flee": "逃げる",
+  "begins": "{enemy}が襲いかかってきた！",
+  "choose": "先に行動を選んでください。",
+  "hit": "{enemy}に{damage}のダメージを与えた。",
+  "taken": "{enemy}の攻撃で{damage}のダメージを受けた。",
+  "escaped": "うまく逃げ切った。",
+  "stuck": "逃げられなかった。"
+}

@@ -1,0 +1,157 @@
+{
+  "title": {
+    "en": "Mistport: Quiet Fog",
+    "zh": "雾港：雾静之时"
+  },
+  "summary": {
+    "en": "In Mistport the morning greeting is \"Quiet fog.\" At dusk on the pier, Su Yao shows you half a letter. The Guildmaster wrote that he was going down to the Undertow. When he left, it was under water. The tide bell strikes three times. The sailors have scarcely turned back to their ropes when it strikes a fourth.",
+    "zh": "在雾港，迎面碰见熟人，不说早，说“雾静”。黄昏的栈桥上，苏窈拿出半封信给你看。公会长齐老在信里说他去了下潮区，可他走的时候，那里还在水下。钟塔的钟一连敲了三下。水手们还没拿起手里的活，第四声又响了。"
+  },
+  "cover": "cover.webp",
+  "theme": "ink-mist",
+  "style": "style.css",
+  "main": "official.narrator",
+  "first": "official.character",
+  "plugins": [
+    "official.character",
+    "official.narrator",
+    "official.author",
+    "official.bookkeeper",
+    "official.lore",
+    "official.sheet",
+    "official.plot",
+    "official.items",
+    "official.time",
+    "official.relations",
+    "official.scene",
+    "official.music",
+    "official.journal",
+    "official.guide",
+    "official.checks",
+    "official.combat"
+  ],
+  "settings": {
+    "official.character": {
+      "questions": {
+        "file": {
+          "en": "character.en.json",
+          "zh": "character.zh.json"
+        }
+      }
+    },
+    "official.narrator": {
+      "world": {
+        "file": {
+          "en": "world.en.md",
+          "zh": "world.zh.md"
+        }
+      }
+    },
+    "official.lore": {
+      "entries": {
+        "file": {
+          "en": "lore.en.json",
+          "zh": "lore.zh.json"
+        }
+      }
+    },
+    "official.sheet": {
+      "values": {
+        "file": {
+          "en": "values.en.json",
+          "zh": "values.zh.json"
+        }
+      },
+      "rules": {
+        "file": {
+          "en": "rules.en.json",
+          "zh": "rules.zh.json"
+        }
+      }
+    },
+    "official.plot": {
+      "points": {
+        "file": {
+          "en": "plot.en.json",
+          "zh": "plot.zh.json"
+        }
+      }
+    },
+    "official.items": {
+      "start": {
+        "file": {
+          "en": "items.en.json",
+          "zh": "items.zh.json"
+        }
+      }
+    },
+    "official.time": {
+      "clock": {
+        "file": {
+          "en": "time.en.json",
+          "zh": "time.zh.json"
+        }
+      }
+    },
+    "official.relations": {
+      "entities": {
+        "file": {
+          "en": "relations-entities.en.json",
+          "zh": "relations-entities.zh.json"
+        }
+      },
+      "relations": {
+        "file": {
+          "en": "relations-edges.en.json",
+          "zh": "relations-edges.zh.json"
+        }
+      }
+    },
+    "official.scene": {
+      "places": {
+        "file": {
+          "en": "scene-places.en.json",
+          "zh": "scene-places.zh.json"
+        }
+      },
+      "cast": {
+        "file": {
+          "en": "scene-cast.en.json",
+          "zh": "scene-cast.zh.json"
+        }
+      },
+      "start": {
+        "place": "mid-harbor",
+        "present": ["su-yao"]
+      }
+    },
+    "official.music": {
+      "tracks": [
+        { "id": "harbor-fog", "asset": "mistport/harbor-fog.ogg", "loop": true },
+        { "id": "undertow-mystery", "place": "undertow", "asset": "mistport/undertow-mystery.ogg", "loop": true }
+      ]
+    },
+    "official.checks": {
+      "system": {
+        "kind": "percentile",
+        "dice": "1d100",
+        "base": 60,
+        "targets": {
+          "easy": { "percent": 150, "shift": 0 },
+          "normal": { "percent": 100, "shift": 0 },
+          "hard": { "percent": 50, "shift": 0 },
+          "extreme": { "percent": 20, "shift": 0 }
+        },
+        "edge": true,
+        "partial": 10,
+        "critical": { "success": 5, "failure": 96 }
+      },
+      "kinds": {
+        "file": {
+          "en": "check-kinds.en.json",
+          "zh": "check-kinds.zh.json"
+        }
+      }
+    }
+  }
+}

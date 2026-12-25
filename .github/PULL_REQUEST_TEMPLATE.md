@@ -5,13 +5,13 @@
 
 ## Impact & Docs / 影响与文档
 
-<!-- Breaking contracts (`BREAKING CHANGE:`) and any local/DB data that must be recreated. -->
-<!-- 破坏性变更，以及需要重建的本地或数据库数据。 -->
-<!-- Synced `docs/` pages and `docs/changelog.d/` fragment (if user/author/operator-visible). -->
-<!-- 同步更新的 `docs/` 页面，以及面向用户/作者/运维的 `docs/changelog.d/` 片段。 -->
+<!-- Contract changes (`kernel@1`, `main@1`, `contracts/*`) and any save/storage impact. -->
+<!-- 契约改动，以及对存档或存储的影响。 -->
+<!-- Synced `README.md`, `README.zh-CN.md`, `docs/`, or `dev/` updates (if user-, author-, or architecture-visible). -->
+<!-- 同步更新的 `README.md`、`README.zh-CN.md`、`docs/` 或 `dev/`（如有面向用户、作者或架构的变化）。 -->
 
 ## Verification / 验证
 
-<!-- Commands/platforms actually run and their results, plus any remaining gaps. -->
+<!-- Commands/platforms actually run (`pnpm check`, `pnpm test:browser`, CLI/web demo) and their results, plus any remaining gaps. -->
 <!-- 实际运行的命令或平台及结果，以及未覆盖的缺口。 -->
-<!-- Domain checklists / 专项清单：docs/CONTRIBUTING.md · docs/CONTRIBUTING.en.md · docs/internals/e2e-testing.md -->
+<!-- References / 参考文档：docs/authors.md · docs/themes.md · dev/design.md · dev/spec.md -->

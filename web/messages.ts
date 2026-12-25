@@ -1,0 +1,254 @@
+import type { Failure, Json, ReadableBlock } from "#kernel";
+
+export type SchemaNode = {
+  type?: string | string[];
+  title?: string;
+  description?: string;
+  default?: Json;
+  enum?: Json[];
+  const?: Json;
+  minimum?: number;
+  maximum?: number;
+  exclusiveMinimum?: number;
+  exclusiveMaximum?: number;
+  multipleOf?: number;
+  minLength?: number;
+  maxLength?: number;
+  minItems?: number;
+  maxItems?: number;
+  items?: SchemaNode;
+  properties?: Record<string, SchemaNode>;
+  required?: string[];
+  anyOf?: SchemaNode[];
+  oneOf?: SchemaNode[];
+  additionalProperties?: boolean | SchemaNode;
+  player?: boolean;
+  grows?: boolean;
+};
+
+/** What the server and the page say to each other. Everything is already in the reader's language. */
+
+export type Choice = { id: string; title: string; summary: string; problem?: string };
+export type GameplayPackView = { id: string; title: string; summary: string; main: string; plugins: string[] };
+export type WorldEditorState = {
+  slug: string;
+  version: string;
+  language: string;
+  languages: string[];
+  title: string;
+  summary: string;
+  main: string;
+  first?: string;
+  theme?: string;
+  plugins: string[];
+  settings: Record<string, Record<string, Json>>;
+  schemas: Record<string, SchemaNode>;
+};
+
+export type ProviderType = "openai-compatible" | "openai" | "anthropic" | "google" | "vercel";
+
+export type PermissionStatus = "trusted" | "untrusted" | "changed";
+
+export type ExternalPluginPermission = {
+  id: string;
+  title: string;
+  summary: string;
+  pack: string;
+  uses: string[];
+  sensitive: string[];
+  status: PermissionStatus;
+  digest?: string;
+  problem?: string;
+};
+
+export type InstalledPackView = {
+  slug: string;
+  title: string;
+  kinds: ("world" | "extension" | "theme" | "plugin")[];
+  pluginId?: string;
+  source: { kind: "zip" | "github" | "catalog"; name?: string; owner?: string; repo?: string; ref?: string; subpath?: string; catalogUrl?: string; entryId?: string };
+  installedAt: string;
+  updatedAt: string;
+  archiveSha256: string;
+  pluginDigest?: string;
+};
+
+export type CatalogPackView = {
+  id: string;
+  title: string;
+  summary: string;
+  version?: string;
+  kind?: string;
+  installable: boolean;
+};
+
+export type TrustedSourcesView = { defaults: string[]; custom: string[]; all: string[] };
+
+export type ModelProviderView = {
+  name: string;
+  type: ProviderType;
+  url: string;
+  hasKey: boolean;
+  keySource: "env" | "file" | "none";
+};
+
+export type ReasoningEffort = "provider-default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export type ModelParamsView = {
+  reasoningEffort?: ReasoningEffort;
+  maxOutputTokens?: number;
+  temperature?: number;
+  topP?: number;
+  topK?: number;
+  presencePenalty?: number;
+  frequencyPenalty?: number;
+  seed?: number;
+  stopSequences?: string[];
+};
+
+export type ModelPriceView = {
+  input: number;
+  output: number;
+  cached?: number;
+};
+
+export type ModelsView = {
+  providers: ModelProviderView[];
+  text: Record<string, string>;
+  params?: Record<string, ModelParamsView>;
+  prices?: Record<string, ModelPriceView>;
+};
+
+export type NetworkView = {
+  proxyUrl: string;
+  noProxy: string[];
+  useEnv: boolean;
+  hasAuth: boolean;
+  effectiveSource: "config" | "env" | "none";
+  envProxy?: string;
+  envWarning?: string;
+};
+
+export type PublicModelsView = {
+  allowed: { url: string; type: ProviderType }[];
+  active?: { type: ProviderType; url: string; model: string; hasKey: boolean; params?: ModelParamsView };
+};
+
+export type DebugRetentionView = { days: number; maxRecords: number };
+export type DebugCallDetailView = { messages?: { role: string; text: string }[]; tools?: string[]; reasoning?: string; output?: string };
+export type DebugCallView = {
+  id: number; time: string; game: string; step: number; purpose: string; model: string;
+  ok: boolean; error?: string; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number;
+  detail?: DebugCallDetailView;
+};
+export type DebugReportView = {
+  calls: DebugCallView[]; games: string[]; retention: DebugRetentionView; file: boolean;
+  totals: { calls: number; failed: number; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number };
+};
+
+export type ThemeSettingTarget = { cssVar: string; attr?: undefined } | { attr: string; cssVar?: undefined };
+
+export type ThemeSettingUnit = "" | "px" | "rem" | "em" | "%";
+
+export type ThemeSettingMeta = (
+  | { type: "boolean"; default: boolean }
+  | { type: "number"; default: number; min: number; max: number; step?: number; unit?: ThemeSettingUnit }
+  | { type: "enum"; options: string[]; default: string; optionLabels?: Record<string, string> }
+  | { type: "color"; default: string }
+) & {
+  label: string;
+  description?: string;
+} & ThemeSettingTarget;
+
+export type ForkedFrom = { game: string; step: number };
+
+export type GameSummary = { id: string; world: string | null; time: string; title?: string; forkedFrom?: ForkedFrom };
+
+export type ForkGameResponse = { id: string; world: string; title: string; forkedFrom: ForkedFrom };
+
+export type Start = {
+  texts: Record<string, string>;
+  /** The languages this page is translated into; stories can be told in any other as well. */
+  languages: string[];
+  themes: { id: string; title: string; modes: ("dark" | "light")[]; settings?: Record<string, ThemeSettingMeta> }[];
+  worlds: (Choice & { cover?: string; theme?: string; style?: string; themeSettings?: Record<string, string | number | boolean>; main?: string; plugins?: string[]; editable?: boolean; extensions: Choice[] })[];
+  gameplayPacks: GameplayPackView[];
+  /** Newest first. */
+  games: GameSummary[];
+  hasModel: boolean;
+  hasSpeech: boolean;
+  hasImage: boolean;
+  models: Record<string, string>;
+  modelConfig: ModelsView;
+  modelConfigError?: string;
+  network: NetworkView;
+  canEditModels: boolean;
+  sharedModels: boolean;
+  canDebug?: boolean;
+  publicMode?: boolean;
+  publicModels?: PublicModelsView;
+  plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode; slot?: "main" | "combat" })[];
+  permissions: ExternalPluginPermission[];
+  canEditPermissions: boolean;
+  installedPacks: InstalledPackView[];
+  trustedSources: TrustedSourcesView;
+  canInstallPacks: boolean;
+  canAuthorWorlds?: boolean;
+};
+
+export type Branch = { seq: number; turn: number; time: string; preview: string; active: boolean };
+
+export type ReplyVersion = {
+  seq: number;
+  target: number;
+  said?: string;
+  texts: string[];
+};
+
+export type ViewBlock = { plugin: string; block: ReadableBlock };
+
+export type ShownStep = {
+  seq: number;
+  parent: number | null;
+  /** The id the page gave its request, so it knows that this one arrived even when the answer got lost. */
+  request?: string;
+  /** What the player typed, if they did. */
+  said?: string;
+  /** `story` is prose; everything else is a message of the game. */
+  shows: { block: ReadableBlock; story: boolean }[];
+  /** Optional scrubbed narrator reasoning captured for this step. */
+  reasoning?: string;
+  /** Present only when this reply has sibling versions sharing the same parent turn. */
+  versions?: ReplyVersion[];
+};
+
+export type ScreenEvent =
+  | { type: "removed" }
+  | { type: "idle" }
+  /** The whole game: when a page connects, and after going back. */
+  | { type: "screen"; steps: ShownStep[] }
+  | { type: "step"; step: ShownStep }
+  | { type: "preview"; text: string }
+  | { type: "reasoning"; text: string }
+  | { type: "failed"; error: Failure }
+  /** Comes when the game has nothing left to do, so it is the player's turn. */
+  | {
+      type: "views";
+      status: ViewBlock[];
+      panel: ViewBlock[];
+      focus: ViewBlock[];
+      /** What they could say, never together with a focus. */
+      ideas: ViewBlock[];
+      /** Current scene backdrop and present cast cards from `view@1` `place: "scene"`. */
+      scene: ViewBlock[];
+      undo: boolean;
+      branches: Branch[];
+      main: string | null;
+      canPropose: boolean;
+      on: string[];
+      extensions: string[];
+      /** Current values of player-editable settings for active plugins. */
+      settings?: Record<string, Record<string, Json>>;
+      /** The newest step; a call names it, so a click on an old screen does nothing. */
+      seen: number;
+    };

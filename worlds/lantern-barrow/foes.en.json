@@ -1,0 +1,8 @@
+[
+  { "id": "bog-hound", "name": "Bog hound", "about": "Starved grey marsh hound that prowls the tomb mouths in packs; bolts when hurt.", "hp": 9, "ac": 12, "attack": 4, "damage": "1d6+2", "morale": 3, "initiative": 2, "parley": false, "onHit": { "condition": "prone", "save": "might", "dc": 11 } },
+  { "id": "grave-robber", "name": "Grave robber", "about": "Desperate looter carrying a crowbar and poisoned knife; runs when beaten.", "hp": 11, "ac": 12, "attack": 3, "damage": "1d6+1", "morale": 4, "initiative": 2, "parley": true, "onHit": { "condition": "poisoned", "save": "endurance", "dc": 10 } },
+  { "id": "ossuary-dead", "name": "Ossuary dead", "about": "Bones of old Greyreed crawling out of their niches to snatch firelight; never flees.", "hp": 13, "ac": 13, "attack": 3, "damage": "1d6+1", "initiative": 2, "parley": false },
+  { "id": "choir-wight", "name": "Choir wight", "about": "Withered singer in the Choir Gallery provoked by bright fire or shouting.", "hp": 16, "ac": 12, "attack": 4, "damage": "1d8+2", "initiative": 1, "parley": true, "onHit": { "condition": "frightened", "save": "insight", "dc": 12 } },
+  { "id": "drowned-warden", "name": "Drowned warden", "about": "Bloated tomb guard in rusted mail dragging iron chains from the black water.", "hp": 22, "ac": 14, "attack": 5, "damage": "1d10+3", "initiative": -1, "parley": false, "onHit": { "condition": "prone", "save": "might", "dc": 13 } },
+  { "id": "barrow-king", "name": "The Barrow King", "about": "Undying Marsh King on the bronze throne; prefers to bargain first, deadly when roused.", "hp": 45, "ac": 16, "attack": 6, "damage": "2d6+4", "initiative": 1, "parley": true, "onHit": { "condition": "frightened", "save": "insight", "dc": 14 } }
+]

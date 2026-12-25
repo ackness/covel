@@ -1,59 +1,53 @@
-# ── Node / pnpm ────────────────────────────────────────────────
-node_modules
-.pnpm-store
-.turbo
-node-compile-cache
-
-# ── Build output ───────────────────────────────────────────────
-dist
-coverage
-htmlcov
-
-# ── Electron (not needed in server image) ──────────────────────
-apps/desktop/release
-apps/desktop/staging
-apps/desktop/dist
-release
-
-# ── Git / AI tooling / local state ─────────────────────────────
+# Git, IDE, and local tooling
 .git
+.github
 .claude
 .codex
-.windsurf
-.omx
 .cursor
-.gsd
-skills-lock.json
+.windsurf
 
-# ── E2E / Playwright artifacts ─────────────────────────────────
-.playwright-mcp
-playwright-report
-test-results
-tests/e2e/artifacts
-tests/e2e/report
+# Dependencies and caches (installed fresh inside image)
+node_modules
+**/node_modules
+web-ui/dist
+.pnpm-store
+node-compile-cache
 
-# ── Env / Secrets ──────────────────────────────────────────────
-.env
-.env.*
-!.env.example
-!.env.llm.example
-# Local slot config (gitignored — mounted at runtime, never baked in)
-llm.toml
+# Non-runtime folders
+progress
+site
+desktop
+tests
+playtests
+docs
+dev
+scripts
+templates
 
-# ── Logs / Debug ───────────────────────────────────────────────
-*.log
-audits
-debugs
-plans
-fixtures
-output
-.backup
+# Runtime asset/media folders (preserve source plugins/assets)
+**/media
+**/assets
+!plugins/assets
+!plugins/assets/**
 
-# ── Docker itself (context is repo root; Dockerfile is read out-of-band) ──
-docker
-
-# ── Gallery originals: the app shows the WebP beside each PNG ───
-worlds/*/media/gallery/*.png
-
-# ── Server-only image doesn't need migrations snapshots ─────────
-apps/server/drizzle
+# Local data, databases, traces, logs, and secrets (including nested paths)
+**/*.db
+**/*.db-*
+**/*.sqlite
+**/*.sqlite*
+**/*.jsonl
+**/*.summary.json
+**/*.log
+**/.env
+**/.env.*
+**/.covel-*
+**/models.json
+**/keys.json
+**/*.keys.json
+**/trusted.json
+**/sources.json
+**/installed.json
+**/network.json
+**/*.network.json
+**/network.keys.json
+**/*.network.keys.json

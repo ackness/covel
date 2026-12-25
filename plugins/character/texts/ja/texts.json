@@ -1,0 +1,15 @@
+{
+  "title": "あなたのキャラクター",
+  "begin": "物語が始まる前に：あなたは誰ですか？",
+  "choose": "先に選択肢から選んでください。",
+  "chosen": "{title}：{name}",
+  "allocate_intro": "物語が始まる前に、能力値へ {budget} ポイントを割り振ってください。",
+  "allocate_first": "先に能力値の割り振りを完了してください。",
+  "allocate_title": "能力値",
+  "allocated": "能力値を確定しました：{list}",
+  "finish_allocate": "割り振りを完了",
+  "describe": "名前は？ほかに物語に伝えておきたいことは？自分の言葉でどうぞ。",
+  "nothing": "特にありません。始めましょう。",
+  "attributes_tell": "キャラクターの能力値：{list}。",
+  "attributes_list": "キャラクターの能力値（check@1/attempt.kind に対応する id を指定）："
+}

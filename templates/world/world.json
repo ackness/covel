@@ -1,0 +1,72 @@
+{
+  "title": {
+    "en": "The Snowbound Pass",
+    "zh": "大雪山口"
+  },
+  "summary": {
+    "en": "A high mountain post cut off by winter snow. One sack of coal remains, and the road will not clear before morning.",
+    "zh": "一座被大雪封住的高山驿站。炉边只剩最后一袋煤，天亮前山路不会通开。"
+  },
+  "main": "official.narrator",
+  "first": "official.character",
+  "plugins": [
+    "official.character",
+    "official.narrator",
+    "official.bookkeeper",
+    "official.lore",
+    "official.sheet",
+    "official.plot",
+    "official.items",
+    "official.checks"
+  ],
+  "settings": {
+    "official.character": {
+      "questions": {
+        "file": {
+          "en": "character.en.json",
+          "zh": "character.zh.json"
+        }
+      }
+    },
+    "official.narrator": {
+      "world": {
+        "file": {
+          "en": "world.en.md",
+          "zh": "world.zh.md"
+        }
+      }
+    },
+    "official.lore": {
+      "entries": {
+        "file": {
+          "en": "lore.en.json",
+          "zh": "lore.zh.json"
+        }
+      }
+    },
+    "official.sheet": {
+      "values": {
+        "file": {
+          "en": "values.en.json",
+          "zh": "values.zh.json"
+        }
+      }
+    },
+    "official.plot": {
+      "points": {
+        "file": {
+          "en": "plot.en.json",
+          "zh": "plot.zh.json"
+        }
+      }
+    },
+    "official.items": {
+      "start": {
+        "file": {
+          "en": "items.en.json",
+          "zh": "items.zh.json"
+        }
+      }
+    }
+  }
+}

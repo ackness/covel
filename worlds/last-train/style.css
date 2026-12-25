@@ -1,0 +1,10 @@
+/* Last Train Under Calder over Midnight Dossier: highlight emergency clock telemetry and codex portraits. */
+.message {
+  border-inline-start-color: var(--accent);
+}
+[data-plugin="official.time"] {
+  border-inline-start-color: var(--accent-2);
+}
+[data-plugin="official.lore"] img {
+  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+}

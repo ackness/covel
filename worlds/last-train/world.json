@@ -1,0 +1,89 @@
+{
+  "title": {
+    "en": "Last Train Under Calder",
+    "zh": "十一月的末班车"
+  },
+  "summary": {
+    "en": "The storm surge clears the river wall at 23:47 on a Sunday in November. At 00:06, the last Line 4 train stops beneath the river. Control says help is coming from Wharf Street. Kit hands you his phone: a photo from the group chat, dark water up to the ticket gates. You are off duty, still wearing the jacket. Half the carriage is looking at you.",
+    "zh": "十一月一个星期天的 23:47，风暴潮漫过河堤。00:06，四号线末班车停在河底。调度说救援正从码头街赶来，基特却递来一张群里转发的照片：站厅里，黑水漫到闸机。你早就下班了，可身上还穿着那件反光外套。半车人都在看你。"
+  },
+  "cover": "cover.webp",
+  "theme": "midnight-dossier",
+  "style": "style.css",
+  "main": "official.narrator",
+  "first": "official.character",
+  "plugins": [
+    "official.character",
+    "official.narrator",
+    "official.bookkeeper",
+    "official.lore",
+    "official.sheet",
+    "official.plot",
+    "official.items",
+    "official.time",
+    "official.relations",
+    "official.scene",
+    "official.music",
+    "official.journal",
+    "official.guide",
+    "official.checks"
+  ],
+  "settings": {
+    "official.character": {
+      "questions": { "file": { "en": "character.en.json", "zh": "character.zh.json" } },
+      "attributes": { "file": { "en": "attributes.en.json", "zh": "attributes.zh.json" } },
+      "pointBuy": { "budget": 5, "exact": true }
+    },
+    "official.narrator": {
+      "world": { "file": { "en": "world.en.md", "zh": "world.zh.md" } }
+    },
+    "official.lore": {
+      "entries": { "file": { "en": "lore.en.json", "zh": "lore.zh.json" } }
+    },
+    "official.sheet": {
+      "values": { "file": { "en": "values.en.json", "zh": "values.zh.json" } },
+      "rules": { "file": { "en": "rules.en.json", "zh": "rules.zh.json" } }
+    },
+    "official.plot": {
+      "points": { "file": { "en": "plot.en.json", "zh": "plot.zh.json" } }
+    },
+    "official.items": {
+      "start": { "file": { "en": "items.en.json", "zh": "items.zh.json" } }
+    },
+    "official.time": {
+      "clock": { "file": { "en": "time.en.json", "zh": "time.zh.json" } }
+    },
+    "official.relations": {
+      "entities": { "file": { "en": "relations-entities.en.json", "zh": "relations-entities.zh.json" } },
+      "relations": { "file": { "en": "relations-edges.en.json", "zh": "relations-edges.zh.json" } }
+    },
+    "official.scene": {
+      "places": { "file": { "en": "scene-places.en.json", "zh": "scene-places.zh.json" } },
+      "cast": { "file": { "en": "scene-cast.en.json", "zh": "scene-cast.zh.json" } },
+      "start": {
+        "place": "carriage",
+        "present": ["dara-quinn", "nadia-haddad", "graham-pike", "kit-alvarez"]
+      }
+    },
+    "official.music": {
+      "tracks": [
+        { "id": "tunnel-hum", "asset": "last-train/tunnel-hum.ogg", "loop": true },
+        { "id": "rising-water-pump", "place": "pump-room", "asset": "last-train/rising-water.ogg", "loop": true },
+        { "id": "rising-water-crossover", "place": "crossover", "asset": "last-train/rising-water.ogg", "loop": true }
+      ]
+    },
+    "official.checks": {
+      "system": {
+        "kind": "d20",
+        "dice": "1d20",
+        "targets": { "easy": 10, "normal": 13, "hard": 16, "extreme": 19 },
+        "edge": true,
+        "partial": 2,
+        "critical": { "success": 20, "failure": 1 }
+      },
+      "kinds": { "file": { "en": "check-kinds.en.json", "zh": "check-kinds.zh.json" } },
+      "costs": { "file": { "en": "check-costs.en.json", "zh": "check-costs.zh.json" } },
+      "harder": { "file": { "en": "check-harder.en.json", "zh": "check-harder.zh.json" } }
+    }
+  }
+}

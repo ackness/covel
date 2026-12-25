@@ -1,0 +1,22 @@
+{
+  "title": "状態",
+  "affinity": "好感度",
+  "world_rules": "世界のルール",
+  "world_values": "世界の数値",
+  "rule_titled": "【{category}】{name}",
+  "changed": "{name} {by, number, ::sign-always}",
+  "moved": "{name}：{to}",
+  "corrected": "{name}を修正：{to}",
+  "corrected_level": "{name}を修正：{to}（{before} → {after}）",
+  "affinity_changed": "好感度 · {name} {by, number, ::sign-always}（{value}、{level}）",
+  "affinity_level": "好感度 · {name} {by, number, ::sign-always}（{before} → {after}）",
+  "affinity_moved": "好感度 · {name}：{before} → {after}",
+  "level_val": "{level, select, level_0 {敵対} level_1 {冷淡} level_2 {中立} level_3 {友好} level_4 {親密} level_5 {献身} other {{level}}}（{value}）",
+  "level_0": "敵対",
+  "level_1": "冷淡",
+  "level_2": "中立",
+  "level_3": "友好",
+  "level_4": "親密",
+  "level_5": "献身",
+  "apply": "適用"
+}

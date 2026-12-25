@@ -1,0 +1,17 @@
+{
+  "title": "Your character",
+  "begin": "Before the story begins: who are you?",
+  "choose": "Pick one of the options first.",
+  "chosen": "{title}: {name}",
+  "allocate_intro": "Distribute {budget} points across your attributes before the story begins.",
+  "allocate_first": "Finish allocating your attributes first.",
+  "allocate_title": "Attributes",
+  "allocated": "Attributes set: {list}",
+  "finish_allocate": "Finish allocation",
+  "describe": "What is your name, and what else should the story know about you? Say it in your own words.",
+  "nothing": "Nothing special, let us begin.",
+  "tell": "Who the player is, the \"you\" of this story and nobody else in it:\n{list}\n- In the player's own words: {words}\nTake name, looks, past and manner from these words. Whatever they claim that an ordinary person of this world could not do or own is only talk: when it is tried, nothing happens.",
+  "attributes_tell": "Character attributes: {list}.",
+  "list": "The player's character:",
+  "attributes_list": "Character attributes (use matching id in check@1/attempt.kind):"
+}

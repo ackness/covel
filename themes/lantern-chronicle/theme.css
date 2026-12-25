@@ -1,0 +1,94 @@
+/* Lantern Chronicle: dark oak & copper lantern tabletop RPG chronicle with double-rule frames and candlelight breathe. */
+:root {
+  --theme-glow: 18%;
+  --ground: #0c0a08; --surface: #17130f; --raised: #221c16; --dialog-bg: #1a1510;
+  --rail-bg: #100d0a; --header-bg: #120f0c; --input-bg: #14100d; --hover-bg: rgb(226 174 87 / 0.14);
+  --text: #efe7d8; --muted: #aea28f; --accent: #e2ae57; --accent-2: #86b29a; --em-color: #f4d28f;
+  --good: #7ec79b; --warn: #eba84c; --danger: #e47b6e; --on-accent: #151009;
+  --accent-bg: linear-gradient(100deg, #c98c36, #e2ae57 62%, #f0cd82);
+  --said-bg: #261e15; --said-line: #54422c; --track: rgb(239 231 216 / 0.13);
+  --fill: linear-gradient(90deg, #b57b36, #e2ae57 70%, #f3d594); --line: #342b21; --line-strong: #755e43;
+  --page-bg: radial-gradient(ellipse 68% 50% at 18% -6%, color-mix(in srgb, var(--accent) var(--theme-glow), transparent), transparent 64%),
+    radial-gradient(ellipse 52% 40% at 88% 108%, color-mix(in srgb, var(--accent-2) calc(var(--theme-glow) * 0.7), transparent), transparent 60%), var(--ground);
+  --card-shadow: 0 10px 26px -16px rgb(0 0 0 / 0.78), inset 0 1px 0 rgb(255 235 200 / 0.08);
+  --hero-shadow: 0 10px 26px -12px rgb(226 174 87 / 0.45);
+  --radius-sm: 0.25rem; --radius: 0.35rem; --radius-lg: 0.45rem; --story-width: 46rem; --panel-width: 21rem;
+  --serif: "Fraunces", "Newsreader", Georgia, ui-serif, serif; --display: "Fraunces", ui-serif, Georgia, serif;
+  --stage-border: var(--line-strong); --stage-radius: 0.35rem; --stage-box-radius: 0.3rem;
+  --stage-box-bg: rgb(20 16 12 / 0.93); --stage-box-border: var(--line-strong); --stage-box-blur: blur(12px);
+  --stage-hud-bg: rgb(22 18 14 / 0.88); --stage-hud-border: rgb(226 174 87 / 0.34);
+  --stage-speaker-bg: var(--accent-bg); --stage-speaker-text: var(--on-accent);
+}
+
+html[data-mode="light"] {
+  color-scheme: light;
+  --ground: #f4ede0; --surface: #fbf7ee; --raised: #ece3d1; --dialog-bg: #fcf9f2;
+  --rail-bg: #ede5d4; --header-bg: #f4ede0; --input-bg: #fdfaf3; --hover-bg: rgb(156 82 33 / 0.1);
+  --text: #251e16; --muted: #655848; --accent: #9c5221; --accent-2: #44644b; --em-color: #7c3d15; --on-accent: #fdfaf4;
+  --accent-bg: linear-gradient(100deg, #8b451a, #a85c27 65%, #be7436);
+  --said-bg: #efe3cf; --said-line: #d4bc98; --track: rgb(37 30 22 / 0.13);
+  --fill: linear-gradient(90deg, #8c4b1e, #b86c2f 75%, #cf8746); --line: #d9cfb9; --line-strong: #9b8668;
+  --card-shadow: 0 2px 10px -4px rgb(37 30 22 / 0.15), inset 0 1px 0 rgb(255 255 255 / 0.7);
+  --stage-box-bg: rgb(251 247 238 / 0.95); --stage-hud-bg: rgb(251 247 238 / 0.92);
+}
+
+/* Declarative setting: chronicle palette */
+html[data-theme-tone="oak"] { --accent: #d8ad62; --accent-bg: linear-gradient(100deg, #a87e34, var(--accent)); }
+html[data-mode="light"][data-theme-tone="oak"] { --accent: #8b5a1b; --accent-bg: linear-gradient(100deg, #784b14, var(--accent)); }
+html[data-theme-tone="moss"] { --accent: #88c29d; --accent-2: #d8ae6e; --accent-bg: linear-gradient(100deg, #5b9672, var(--accent)); --fill: var(--accent-bg); }
+html[data-mode="light"][data-theme-tone="moss"] { --accent: #3b6b4c; --accent-2: #8a5e2b; --accent-bg: linear-gradient(100deg, #2e583d, var(--accent)); --fill: var(--accent-bg); }
+
+/* Ambient warm lantern candlelight breathe */
+@keyframes lantern-flicker {
+  0%, 100% { opacity: 0.65; transform: scale(1); }
+  35% { opacity: 0.92; transform: scale(1.015); }
+  68% { opacity: 0.76; transform: scale(0.995); }
+}
+[data-slot="shell"] { position: relative; isolation: isolate; }
+[data-slot="shell"]::before {
+  content: ""; position: fixed; inset: 0; z-index: 1; pointer-events: none;
+  background: radial-gradient(ellipse 52% 42% at 22% 8%, color-mix(in srgb, var(--accent) calc(var(--theme-glow) * 0.65), transparent), transparent 65%),
+    radial-gradient(ellipse 46% 36% at 84% 92%, color-mix(in srgb, var(--accent) calc(var(--theme-glow) * 0.45), transparent), transparent 62%);
+  animation: lantern-flicker 7s ease-in-out infinite;
+}
+
+/* RPG Chronicle Showcase Home, brass poster plaques & tactile choice plaques */
+body:has(.game) [data-slot="backdrop"] { display: none; }
+body:not(:has(.game)) .covel-backdrop-img, [data-slot="home-backdrop"] { opacity: 0.44; }
+[data-slot="home-hero"] { background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: blur(10px); padding-inline: clamp(1.25rem, 3vw, 2rem); }
+[data-slot="home-worlds"] [data-slot="world-card"] { border: 1px solid var(--line-strong); box-shadow: var(--card-shadow); background: linear-gradient(180deg, color-mix(in srgb, var(--raised) 92%, var(--accent) 4%), var(--surface)); }
+[data-slot="home-saves"] [data-slot="save-row"] { border-bottom: 1px solid var(--line); border-inline-start: 2px solid var(--accent); }
+[data-slot="home-hero"] h1, [data-slot="side-card"] h2, [data-slot="relations-graph"] h2 { font-family: var(--display); letter-spacing: 0.025em; }
+[data-slot="said-block"] { border-inline-start: 3px solid var(--accent); border-radius: var(--radius-sm); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 18%, transparent); }
+[data-slot="focus-area"] [data-slot="side-card"], [data-slot="form-block"] { border-top: 2px solid var(--accent); background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 6%, var(--surface)), var(--surface) 38%); }
+[data-slot="point-buy-row"] { border-bottom: 1px solid color-mix(in srgb, var(--line) 85%, transparent); }
+[data-slot="score-modifier"], [data-slot="budget-badge"] { font-family: var(--mono); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); }
+[data-slot="choice-btn"], [data-slot="ideas-bar"] .choices button {
+  border: 1px solid var(--line-strong); border-inline-start: 3px solid var(--accent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--raised) 92%, var(--accent) 4%), var(--surface));
+  box-shadow: var(--card-shadow); transition: box-shadow var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+[data-slot="choice-btn"]:hover, [data-slot="ideas-bar"] .choices button:hover {
+  border-color: var(--accent); box-shadow: 0 0 18px -4px color-mix(in srgb, var(--accent) 46%, transparent), inset 0 1px 0 color-mix(in srgb, var(--accent) 26%, transparent); transform: translateY(-1px);
+}
+[data-slot="meter-bar"] { font-family: var(--mono); }
+[data-slot="meter-bar"] progress.covel-progress { height: 0.48rem; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 0.15rem; }
+
+/* Engraved double-rule chronicle frames with pure CSS corner accents (default true) */
+html:not([data-theme-rules="false"]) [data-slot="home-hero"] { border-block: 3px double var(--line-strong); outline: 1px solid color-mix(in srgb, var(--accent) 26%, transparent); outline-offset: -6px; }
+html:not([data-theme-rules="false"]) [data-slot="side-card"],
+html:not([data-theme-rules="false"]) [data-slot="form-block"] {
+  border: 1px solid var(--line-strong); outline: 1px solid color-mix(in srgb, var(--line) 80%, transparent); outline-offset: -4px;
+  background-image: linear-gradient(to right, var(--accent) 10px, transparent 10px), linear-gradient(to bottom, var(--accent) 10px, transparent 10px), linear-gradient(to left, var(--accent) 10px, transparent 10px), linear-gradient(to top, var(--accent) 10px, transparent 10px);
+  background-repeat: no-repeat; background-size: 12px 2px, 2px 12px, 12px 2px, 2px 12px; background-position: top left, top left, bottom right, bottom right;
+}
+html:not([data-theme-rules="false"]) [data-slot="side-card"] h2 { padding-bottom: 0.35rem; border-bottom: 3px double var(--line-strong); }
+html:not([data-theme-rules="false"]) [data-slot="stage-viewport"] { border: 3px double var(--line-strong); }
+html:not([data-theme-rules="false"]) [data-slot="stage-dialogue"],
+html:not([data-theme-rules="false"]) [data-slot="floating-panel"] { border: 3px double var(--line-strong); box-shadow: 0 14px 36px -14px rgb(0 0 0 / 0.72), inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent); }
+[data-slot="stage-speaker"] { font-family: var(--display); letter-spacing: 0.04em; border-radius: var(--radius-sm); }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="shell"]::before { animation: none; }
+  [data-slot="choice-btn"]:hover, [data-slot="ideas-bar"] .choices button:hover { transform: none; }
+}

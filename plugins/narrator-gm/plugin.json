@@ -1,0 +1,15 @@
+{
+  "id": "official.narrator-gm",
+  "title": {
+    "en": "Game Master",
+    "zh": "主持人模式",
+    "ja": "ゲームマスター",
+    "ru": "Ведущий (ГМ)"
+  },
+  "summary": {
+    "en": "You act as Game Master setting scenes and outcomes while the model plays the protagonist or party.",
+    "zh": "由你担任主持人描写场景与结果，模型扮演主角或小队作出反应与抉择。",
+    "ja": "あなたがゲームマスターとして場面と結果を描き、モデルが主人公やパーティを演じます。",
+    "ru": "Вы описываете мир и исходы как ведущий, а модель играет за героя или отряд."
+  }
+}

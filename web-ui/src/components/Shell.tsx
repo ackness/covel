@@ -1,0 +1,196 @@
+import { BookOpen, Compass, Moon, Settings, SlidersHorizontal, Sun } from "lucide-react";
+import type { ReactNode } from "react";
+import { IconButton } from "@/components/ui/button.tsx";
+import { cn } from "@/lib/utils";
+import { useApp } from "@/state/app.tsx";
+
+/**
+ * Persistent application chrome:
+ * - Skip-to-main-content link for keyboard & screen-reader users
+ * - World cover backdrop (smoothly faded, controlled by Theme Pack CSS)
+ * - Quiet left navigation rail on desktop (`sm:flex`) and safe-area bottom bar on mobile (`sm:hidden`)
+ * - Semantic `<main id="main-content">` landmark hosting the active feature view
+ */
+export function Shell({ children }: { children: ReactNode }) {
+  const { info, activeWorld, encodedGameId, gameId, activeMode, dualMode, openOverlays, toggleMode, openSettings, setGameSettingsOpen, t } = useApp();
+  const inGame = encodedGameId !== null;
+  const sessionId = gameId ?? info?.games[0]?.id;
+  const isDark = activeMode === "dark";
+  const modeLabel = isDark ? t("light_mode") : t("dark_mode");
+
+  return (
+    <div data-slot="shell" data-open-overlays={openOverlays} className="covel-shell relative flex h-dvh w-full overflow-hidden text-foreground">
+      <a
+        href="#main-content"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById("main-content")?.focus();
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:start-3 focus:top-3 focus:z-[var(--z-toast)] focus:rounded-md focus:border focus:border-primary focus:bg-popover focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-[var(--shadow-md)]"
+      >
+        {t("skip_to_content")}
+      </a>
+
+      {activeWorld?.cover ? (
+        <div
+          aria-hidden="true"
+          data-slot="backdrop"
+          className="backdrop covel-viewport-backdrop pointer-events-none fixed inset-0 z-[var(--z-base)] overflow-hidden"
+        >
+          <img
+            key={activeWorld.cover}
+            src={`/worlds/${activeWorld.cover}`}
+            alt=""
+            className="covel-backdrop-img anim-backdrop size-full object-cover"
+          />
+          <div className="covel-backdrop-scrim absolute inset-0" />
+        </div>
+      ) : null}
+
+      {/* Desktop Left Navigation Rail */}
+      <nav
+        aria-label="Covel"
+        data-slot="desktop-rail"
+        className="relative z-[var(--z-topbar)] hidden w-16 shrink-0 flex-col items-center justify-between border-e border-border bg-[var(--rail-bg)]/95 py-3 backdrop-blur-sm sm:flex"
+      >
+        <div className="flex flex-col items-center gap-2">
+          <a
+            href="#"
+            aria-label="Covel"
+            className="mb-2 flex size-10 items-center justify-center rounded-md transition-transform duration-[var(--dur-fast)] ease-[var(--ease-out)] hover:scale-105 active:scale-95"
+          >
+            <img src="/icon.png" alt="" className="size-8 rounded-md object-contain" />
+          </a>
+
+          <RailLink href="#" active={!inGame} label={t("worlds")}>
+            <Compass className="size-4.5" aria-hidden="true" />
+          </RailLink>
+
+          {sessionId ? (
+            <RailLink href={`#/${encodeURIComponent(sessionId)}`} active={inGame} label={t("session")}>
+              <BookOpen className="size-4.5" aria-hidden="true" />
+            </RailLink>
+          ) : null}
+
+          {inGame ? (
+            <button
+              type="button"
+              onClick={() => setGameSettingsOpen(true)}
+              aria-label={t("plugins")}
+              title={t("plugins")}
+              className="flex w-12 cursor-pointer flex-col items-center gap-1 rounded-md py-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:scale-[0.985]"
+            >
+              <SlidersHorizontal className="size-4.5" aria-hidden="true" />
+              <span className="max-w-full truncate px-0.5">{t("plugins")}</span>
+            </button>
+          ) : null}
+        </div>
+
+        <div className="flex flex-col items-center gap-1.5">
+          {dualMode ? (
+            <IconButton variant="ghost" aria-label={modeLabel} onClick={toggleMode}>
+              {isDark ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
+            </IconButton>
+          ) : null}
+          <IconButton variant="ghost" data-slot="settings-trigger" aria-label={t("settings")} onClick={() => openSettings(false)}>
+            <Settings aria-hidden="true" />
+          </IconButton>
+        </div>
+      </nav>
+
+      {/* Main Content Workspace */}
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden pb-[calc(3.75rem+env(safe-area-inset-bottom))] outline-none sm:pb-0"
+      >
+        {children}
+      </main>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Covel"
+        data-slot="mobile-nav"
+        className="fixed inset-x-0 bottom-0 z-[var(--z-topbar)] flex items-center justify-around border-t border-border bg-[var(--rail-bg)]/95 px-2 pt-1.5 pb-[calc(0.4rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:hidden"
+      >
+        <MobileLink href="#" active={!inGame} label={t("worlds")}>
+          <Compass className="size-4.5" aria-hidden="true" />
+        </MobileLink>
+
+        {sessionId ? (
+          <MobileLink href={`#/${encodeURIComponent(sessionId)}`} active={inGame} label={t("session")}>
+            <BookOpen className="size-4.5" aria-hidden="true" />
+          </MobileLink>
+        ) : null}
+
+        {inGame ? (
+          <button
+            type="button"
+            onClick={() => setGameSettingsOpen(true)}
+            className="flex min-w-14 cursor-pointer flex-col items-center gap-0.5 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <SlidersHorizontal className="size-4.5" aria-hidden="true" />
+            <span className="truncate">{t("plugins")}</span>
+          </button>
+        ) : null}
+
+        {dualMode ? (
+          <button
+            type="button"
+            onClick={toggleMode}
+            aria-label={modeLabel}
+            className="flex min-w-14 cursor-pointer flex-col items-center gap-0.5 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {isDark ? <Sun className="size-4.5" aria-hidden="true" /> : <Moon className="size-4.5" aria-hidden="true" />}
+            <span className="truncate">{modeLabel}</span>
+          </button>
+        ) : null}
+
+        <button
+          type="button"
+          data-slot="settings-trigger"
+          onClick={() => openSettings(false)}
+          className="flex min-w-14 cursor-pointer flex-col items-center gap-0.5 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <Settings className="size-4.5" aria-hidden="true" />
+          <span className="truncate">{t("settings")}</span>
+        </button>
+      </nav>
+    </div>
+  );
+}
+
+function RailLink({ href, active, label, children }: { href: string; active: boolean; label: string; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      aria-current={active ? "page" : undefined}
+      title={label}
+      className={cn(
+        "flex w-12 flex-col items-center gap-1 rounded-md py-1.5 text-[11px] font-medium transition-colors active:scale-[0.985]",
+        active
+          ? "bg-card text-foreground shadow-[var(--shadow-sm)] ring-1 ring-border"
+          : "text-muted-foreground hover:bg-accent hover:text-foreground",
+      )}
+    >
+      {children}
+      <span className="max-w-full truncate px-0.5">{label}</span>
+    </a>
+  );
+}
+
+function MobileLink({ href, active, label, children }: { href: string; active: boolean; label: string; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex min-w-14 flex-col items-center gap-0.5 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+        active ? "text-primary" : "text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {children}
+      <span className="truncate">{label}</span>
+    </a>
+  );
+}

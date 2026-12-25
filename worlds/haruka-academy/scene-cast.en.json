@@ -1,0 +1,79 @@
+[
+  {
+    "id": "kamishiro-mio",
+    "name": "Mio Kamishiro",
+    "aliases": ["Mio", "Kamishiro"],
+    "about": "Class 2-B, Literature Club president and chief editor of Spring Mint.",
+    "image": "haruka-academy/kamishiro-mio.webp",
+    "expressions": [
+      { "id": "thoughtful", "name": "Thoughtful", "image": "haruka-academy/kamishiro-mio-uniform-thoughtful.webp" }
+    ]
+  },
+  {
+    "id": "asakura-rin",
+    "name": "Rin Asakura",
+    "aliases": ["Rin", "Asakura"],
+    "about": "Class 2-B, Newspaper Club field reporter who tracks the Fact-or-Rumor Wall.",
+    "image": "haruka-academy/asakura-rin.webp",
+    "expressions": [
+      { "id": "serious", "name": "Serious", "image": "haruka-academy/asakura-rin-uniform-serious.webp" }
+    ]
+  },
+  {
+    "id": "shiina-kaho",
+    "name": "Kaho Shiina",
+    "aliases": ["Kaho", "Shiina"],
+    "about": "Class 2-A, Light Music Club guitarist and vocalist writing the festival closing song.",
+    "image": "haruka-academy/shiina-kaho.webp",
+    "expressions": [
+      { "id": "concerned", "name": "Concerned", "image": "haruka-academy/shiina-kaho-uniform-concerned.webp" }
+    ]
+  },
+  {
+    "id": "shiraishi-yuma",
+    "name": "Yuma Shiraishi",
+    "aliases": ["Yuma", "Shiraishi"],
+    "about": "Class 2-C, Broadcasting Committee host of the dusk Sea Breeze Post segment.",
+    "image": "haruka-academy/shiraishi-yuma.webp",
+    "expressions": [
+      { "id": "softened", "name": "Softened", "image": "haruka-academy/shiraishi-yuma-uniform-softened.webp" }
+    ]
+  },
+  {
+    "id": "toujou-akane",
+    "name": "Akane Toujou",
+    "aliases": ["Akane", "Toujou"],
+    "about": "Class 3-A, Library Committee senior guarding the closed archive cabinet.",
+    "image": "haruka-academy/toujou-akane.webp",
+    "expressions": [
+      { "id": "warm", "name": "Warm", "image": "haruka-academy/toujou-akane-uniform-warm.webp" }
+    ]
+  },
+  {
+    "id": "mikoeda-haruka",
+    "name": "Haruka Mikoeda",
+    "aliases": ["Haruka", "Mikoeda", "President Mikoeda"],
+    "about": "Class 3-B, Student Council President overseeing festival budgets and clubroom reviews.",
+    "image": "haruka-academy/mikoeda-haruka.webp"
+  },
+  {
+    "id": "onodera-chihiro",
+    "name": "Chihiro Onodera",
+    "aliases": ["Chihiro", "Onodera", "Ms. Onodera"],
+    "about": "Class 2-B homeroom teacher and Literature Club faculty advisor.",
+    "image": "haruka-academy/onodera-chihiro.webp",
+    "expressions": [
+      { "id": "casual", "name": "Gentle off-duty", "image": "haruka-academy/onodera-chihiro-casual-gentle.webp" }
+    ]
+  },
+  {
+    "id": "morikawa-souta",
+    "name": "Souta Morikawa",
+    "aliases": ["Souta", "Morikawa"],
+    "about": "Class 2-A, Light Music Club bassist who keeps rehearsals steady.",
+    "image": "haruka-academy/morikawa-souta.webp",
+    "expressions": [
+      { "id": "focused", "name": "Rehearsal focus", "image": "haruka-academy/morikawa-souta-rehearsal-focused.webp" }
+    ]
+  }
+]

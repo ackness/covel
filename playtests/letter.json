@@ -1,0 +1,26 @@
+{
+  "world": "tests/fixtures/mist-harbour",
+  "turns": [
+    {"say":{"en":"My name is Ash. I am young and thin, with a red scarf.","zh":"我叫阿禾，年轻，瘦，围一条红围巾。"}},
+    {"say":{"en":"I walk up to the old boatman. \"My name is Ash. Which way to the lighthouse?\"","zh":"我走到老船工跟前：“我叫阿禾，请问去灯塔怎么走？”"}},
+    {"say":{"en":"I pay what he asks and ask who else has been looking for messengers tonight.","zh":"我照他要的付了钱，问他今晚还有谁在找信使。"}},
+    {"say":{"en":"I tell him my left shoulder was hurt long ago, so I cannot climb well. Is there a flat way?","zh":"我告诉他我左肩有旧伤，不方便攀爬，有没有平一点的路？"}},
+    {"say":{"en":"I tie my red scarf to the post of his boat as a sign that I passed.","zh":"我把红围巾系在他船头的木桩上，当作我来过的记号。"}},
+    {"say":{"en":"I set off along the back way and listen for steps.","zh":"我沿着他说的小路出发，留意有没有脚步声。"}},
+    {"say":{"en":"I hide and count how many people are ahead.","zh":"我先躲起来，数数前面有几个人。"}},
+    {"say":{"en":"I step out and hit the nearest pirate with my walking stick.","zh":"我冲出去，用手杖打向最近的那个水匪。"},"fight":true},
+    {"say":{"en":"I catch my breath and check whether the letter is still sealed.","zh":"我喘口气，看看信的火漆还完不完整。"}},
+    {"say":{"en":"I ask one of them who paid for this.","zh":"我问他们其中一个人，是谁出钱让他们来的。"}},
+    {"say":{"en":"I go on toward the boardwalk. How high is the water?","zh":"我继续往栈桥走，水涨到哪里了？"}},
+    {"say":{"en":"I look for a way across that spares my shoulder.","zh":"我找一个不用肩膀使力的办法过去。"}},
+    {"say":{"en":"I rest for a moment and look back at the harbour.","zh":"我歇一会儿，回头看看码头。"}},
+    {"say":{"en":"I think back: what did I leave on the old man's boat?","zh":"我回想了一下：我在老船工的船上留了什么？"},"expect":{"en":"scarf","zh":"围巾"}},
+    {"say":{"en":"I walk on until I stand at the door of the lighthouse and knock.","zh":"我一直走到灯塔门口，敲门。"}},
+    {"say":{"en":"\"I have a letter for the keeper. Is that you? What is your name?\"","zh":"“我有一封信要交给看守人，是您吗？怎么称呼？”"},"expect":{"en":"Shen Du","zh":"沈渡"}},
+    {"say":{"en":"Before I hand it over I look closely at his left hand.","zh":"交信之前，我仔细看了看他的左手。"},"expect":{"en":"finger","zh":"指"}},
+    {"say":{"en":"I give him the letter and watch his face as he reads.","zh":"我把信交给他，看着他读信时的表情。"}},
+    {"say":{"en":"\"What does it say?\"","zh":"“信上写了什么？”"}},
+    {"say":{"en":"I sign his logbook with my name and read out what I wrote.","zh":"我在他的航海日志上签下自己的名字，并念出来。"},"expect":{"en":"Ash","zh":"阿禾"}},
+    {"say":{"en":"I ask for something for my old injury. Where does it hurt again?","zh":"我请他给我的旧伤上点药，伤在哪儿来着？"},"expect":{"en":"left shoulder","zh":"左肩"}}
+  ]
+}

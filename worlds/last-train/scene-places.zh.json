@@ -1,0 +1,6 @@
+[
+  { "id": "carriage", "name": "停在河底的四号线车厢", "aliases": ["车厢", "驾驶室"], "about": "微黄应急灯照着停在河底最低洼处的两节湿冷车厢。", "image": { "image": "stalled-carriage-interior.webp" }, "mood": "紧绷" },
+  { "id": "walkway", "name": "隧道疏散平台", "aliases": ["疏散平台", "隧道", "联络通道"], "about": "紧贴湿冷隧道壁的窄水泥台，脚下道床泛着暗水微光。", "image": { "image": "tunnel-walkway-cross-passage.webp" }, "mood": "寒意" },
+  { "id": "crossover", "name": "渡线室与紧急楼梯", "aliases": ["渡线室", "楼梯", "紧急出口"], "about": "前方四百米处的宽敞瓷砖渡线室，铁网笼住的紧急楼梯从这里通往街面。", "image": { "image": "crossover-stair.webp" }, "mood": "紧迫" },
+  { "id": "pump-room", "name": "地下排水泵房", "aliases": ["泵房", "排水室", "配电箱"], "about": "低洼处被暗水漫过台阶的混凝土泵房，锈蚀管道与嗡嗡作响的配电柜浸在冷雾里。", "image": { "image": "pump-room.webp" }, "mood": "漫水" }
+]
