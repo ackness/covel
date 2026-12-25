@@ -94,7 +94,7 @@ export function FloatingPanel({ title, pluginId, dockedWidth = 0, onDock, childr
       data-plugin={pluginId}
       data-dragging={moving || resizing ? "true" : undefined}
       className={cn(
-        "@container/side fixed left-[var(--float-x)] top-[var(--float-y)] z-[var(--z-overlay)] flex h-[var(--float-h)] w-[var(--float-w)] min-w-0 flex-col overflow-hidden rounded-[var(--radius-lg)] border border-border bg-popover/96 text-popover-foreground shadow-[var(--shadow-lg)] backdrop-blur-md",
+        "@container/side fixed left-[var(--float-x)] top-[var(--float-y)] z-[var(--z-overlay)] hidden h-[var(--float-h)] w-[var(--float-w)] min-w-0 flex-col overflow-hidden rounded-[var(--radius-lg)] border border-border bg-popover/96 text-popover-foreground shadow-[var(--shadow-lg)] backdrop-blur-md lg:flex",
         (moving || resizing) && "select-none ring-1 ring-primary/45",
       )}
     >

@@ -37,6 +37,7 @@ function baselineSignature(form: ReadableForm): string {
   return JSON.stringify([
     form.call,
     form.nest ?? "",
+    form.input,
     form.budget ?? null,
     form.fields.map((f) =>
       f.kind === "number"

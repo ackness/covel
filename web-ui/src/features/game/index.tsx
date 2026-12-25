@@ -510,7 +510,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                 data-slot="fork-save-item"
                 disabled={busy || forkingSeq !== null || snap.seen <= 0}
                 onSelect={() => {
-                  void handleFork();
+                  void handleFork(snap.steps.at(-1)?.seq);
                 }}
               >
                 <GitBranch aria-hidden="true" />

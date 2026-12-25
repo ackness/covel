@@ -421,6 +421,8 @@ export function StoryView({
                           const isDrawing = drawingKeys.has(entryKey);
                           const speechState = speech?.key === entryKey ? speech.status : null;
                           const err = entryErrors[entryKey];
+                          const showProseActions = (hasSpeech || hasImage) && Boolean(text.trim());
+                          const showForkAction = Boolean(onFork && sIdx === storyShows.length - 1);
 
                           return (
                             <div key={sIdx} className="space-y-2.5">
@@ -434,61 +436,67 @@ export function StoryView({
                                 failedLabel={failedLabel}
                               />
 
-                              {((hasSpeech || hasImage) && text.trim()) || (onFork && sIdx === storyShows.length - 1) ? (
-                                <div data-slot="turn-actions" className="prose-actions flex flex-wrap items-center gap-1.5">
-                                  {hasSpeech && text.trim() ? (
-                                    <Button
-                                      variant="ghost"
-                                      size="xs"
-                                      aria-pressed={speechState !== null}
-                                      onClick={() => void handleListen(entryKey, text)}
-                                      className="prose-listen text-muted-foreground hover:text-foreground"
-                                    >
-                                      {speechState === "loading" ? (
-                                        <Loader2 className="animate-spin" aria-hidden="true" />
-                                      ) : speechState === "playing" ? (
-                                        <Square aria-hidden="true" />
-                                      ) : (
-                                        <Volume2 aria-hidden="true" />
-                                      )}
-                                      {speechState === "loading"
-                                        ? t("listen_loading")
-                                        : speechState === "playing"
-                                          ? t("listen_stop")
-                                          : t("listen")}
-                                    </Button>
+                              {showProseActions || showForkAction ? (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {showProseActions ? (
+                                    <div className="prose-actions flex flex-wrap items-center gap-1.5">
+                                      {hasSpeech ? (
+                                        <Button
+                                          variant="ghost"
+                                          size="xs"
+                                          aria-pressed={speechState !== null}
+                                          onClick={() => void handleListen(entryKey, text)}
+                                          className="prose-listen text-muted-foreground hover:text-foreground"
+                                        >
+                                          {speechState === "loading" ? (
+                                            <Loader2 className="animate-spin" aria-hidden="true" />
+                                          ) : speechState === "playing" ? (
+                                            <Square aria-hidden="true" />
+                                          ) : (
+                                            <Volume2 aria-hidden="true" />
+                                          )}
+                                          {speechState === "loading"
+                                            ? t("listen_loading")
+                                            : speechState === "playing"
+                                              ? t("listen_stop")
+                                              : t("listen")}
+                                        </Button>
+                                      ) : null}
+                                      {hasImage ? (
+                                        <Button
+                                          variant="ghost"
+                                          size="xs"
+                                          loading={isDrawing}
+                                          disabled={isDrawing}
+                                          onClick={() => void handleIllustrate(entryKey, text)}
+                                          className="prose-illustrate text-muted-foreground hover:text-foreground"
+                                        >
+                                          {!isDrawing ? <ImagePlus aria-hidden="true" /> : null}
+                                          {isDrawing ? t("illustrate_loading") : t("illustrate")}
+                                        </Button>
+                                      ) : null}
+                                      {err ? (
+                                        <small role="alert" className="speech-error text-xs text-destructive">
+                                          {err}
+                                        </small>
+                                      ) : null}
+                                    </div>
                                   ) : null}
-                                  {hasImage && text.trim() ? (
-                                    <Button
-                                      variant="ghost"
-                                      size="xs"
-                                      loading={isDrawing}
-                                      disabled={isDrawing}
-                                      onClick={() => void handleIllustrate(entryKey, text)}
-                                      className="prose-illustrate text-muted-foreground hover:text-foreground"
-                                    >
-                                      {!isDrawing ? <ImagePlus aria-hidden="true" /> : null}
-                                      {isDrawing ? t("illustrate_loading") : t("illustrate")}
-                                    </Button>
-                                  ) : null}
-                                  {onFork && sIdx === storyShows.length - 1 ? (
-                                    <Button
-                                      variant="ghost"
-                                      size="xs"
-                                      data-slot="fork-step-btn"
-                                      loading={forkingSeq === step.seq}
-                                      disabled={busy || forkingSeq !== null}
-                                      onClick={() => onFork(step.seq)}
-                                      className="text-muted-foreground hover:text-foreground"
-                                    >
-                                      {forkingSeq !== step.seq ? <GitBranch aria-hidden="true" /> : null}
-                                      {t("fork_from_step")}
-                                    </Button>
-                                  ) : null}
-                                  {err ? (
-                                    <small role="alert" className="speech-error text-xs text-destructive">
-                                      {err}
-                                    </small>
+                                  {showForkAction ? (
+                                    <div data-slot="turn-actions" className="flex flex-wrap items-center gap-1.5">
+                                      <Button
+                                        variant="ghost"
+                                        size="xs"
+                                        data-slot="fork-step-btn"
+                                        loading={forkingSeq === step.seq}
+                                        disabled={busy || forkingSeq !== null}
+                                        onClick={() => onFork?.(step.seq)}
+                                        className="text-muted-foreground hover:text-foreground"
+                                      >
+                                        {forkingSeq !== step.seq ? <GitBranch aria-hidden="true" /> : null}
+                                        {t("fork_from_step")}
+                                      </Button>
+                                    </div>
                                   ) : null}
                                 </div>
                               ) : null}

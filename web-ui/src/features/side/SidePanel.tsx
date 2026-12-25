@@ -329,15 +329,21 @@ export function SidePanel({
     if (rect > 0) setMeasuredWidth(Math.round(rect));
   }, [userWidth, desktopOpen, hasSideContent]);
 
-  /* Keep bounds & mobile Sheet synchronized across viewport resizes. */
+  /* Keep bounds, floating panel & mobile Sheet synchronized across viewport resizes. */
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 64rem)");
+    if (!mq.matches) setPoppedTab(null);
     const onMqChange = (e: MediaQueryListEvent) => {
-      if (e.matches) onMobileOpenChange(false);
+      if (e.matches) {
+        onMobileOpenChange(false);
+      } else {
+        setPoppedTab(null);
+      }
     };
     const onResize = () => {
       setMaxWidth(maxAllowedWidth());
       setUserWidth((prev) => (prev === null ? null : clampPanelWidth(prev)));
+      if (!mq.matches) setPoppedTab(null);
       const rect = asideRef.current?.getBoundingClientRect().width;
       if (rect && rect > 0) setMeasuredWidth(Math.round(rect));
     };

@@ -269,6 +269,15 @@ test("desktop: FloatingPanel pop-out, pointer/keyboard drag, corner resize, view
   await floating.waitFor({ state: "hidden" });
   await aside.locator("[data-slot='relations-graph']").waitFor({ state: "visible" });
 
+  // Pop out again and shrink viewport to mobile (<64rem) -> FloatingPanel must auto-dock (unmount) so mobile never shows an overlay/duplicate.
+  await aside.locator("[data-slot='panel-pop-out']").click();
+  await floating.waitFor({ state: "visible" });
+  await page.setViewportSize(VIEWPORTS.phone);
+  await floating.waitFor({ state: "detached" });
+  await page.setViewportSize(VIEWPORTS.desktop);
+  await aside.waitFor({ state: "visible" });
+  assert.equal(await floating.count(), 0, "auto-docked floating panel must stay docked after returning to desktop");
+
   await assertNoOverflow(page, "after floating panel dock");
   await assertClean();
 });
@@ -320,8 +329,13 @@ test("Stage selection & focus preservation, Relations expand label & Escape, RTL
     'Sea breeze fills Classroom 2-B.\nMio Kamishiro: "Read this line carefully."\nRin Asakura: "And the final line too."',
   );
 
-  // Verify Fork UI is rendered on turns and in the More menu.
+  // Verify Fork UI is rendered on turns without rendering `.prose-actions` when speech/image models are unconfigured.
   assert.ok((await d.page.locator("[data-slot='fork-step-btn']").count()) >= 1);
+  assert.equal(
+    await d.page.locator(".prose-actions").count(),
+    0,
+    "unconfigured speech/image must not render .prose-actions on turns",
+  );
   await d.page.getByRole("button", { name: "More" }).click();
   await d.page.locator("[data-slot='fork-save-item']").waitFor({ state: "visible" });
   await d.page.keyboard.press("Escape");
