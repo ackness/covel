@@ -1,0 +1,9 @@
+{
+  "id": "official.narrator-dialogue",
+  "title": { "en": "Dialogue Narrator", "zh": "对话叙述者", "ja": "会話ナレーター" },
+  "summary": {
+    "en": "Tells the story in plain dialogue lines (Name: \"...\") that any client or stage can read.",
+    "zh": "以纯文本对话行（姓名：“……”）讲述故事，便于所有客户端与舞台模式识别发言人。",
+    "ja": "任意のクライアントやステージが話者を識別できるプレーンテキストの会話形式（名前：「……」）で物語を語ります。"
+  }
+}

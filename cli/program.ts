@@ -7,6 +7,7 @@ import { canonicalLanguage, createKernel, fail, kernel as contract, main, pick, 
 import { readModelsConfig, readSavedKeys } from "./models.ts";
 import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
+import { assetsPlugin, createAssetStore } from "../plugins/assets/index.ts";
 import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
@@ -61,10 +62,12 @@ export async function createProgram(options: { games: string; models?: string; d
   for (const { id, problem } of packs.plugins.values()) if (problem) console.error(`${id}: ${problem}`);
   const config = readModelsConfig(options.models);
   const store = target.kind === "postgres" ? storagePostgres(target.url) : storageSqlite(target.path);
+  const assets = createAssetStore(trustGames === ":memory:" ? ":memory:" : join(dirname(trustGames), "assets"));
   const kernel = createKernel({
     texts,
     plugins: [
       store,
+      assetsPlugin(assets),
       ...(options.debug ? [debugJsonl(options.debug)] : []),
       models(() => ({ config: readModelsConfig(options.models), keys: options.models ? readSavedKeys(options.models) : {} }), { fallback: modelDemo() }),
       ...plugins,
@@ -73,6 +76,7 @@ export async function createProgram(options: { games: string; models?: string; d
   return {
     kernel,
     packs,
+    assets,
     hasModel: config !== undefined,
     models: config?.text ?? {},
     modelsPath: options.models,
