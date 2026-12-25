@@ -4,6 +4,7 @@ import { castFromScene, mergeCast, type CastMember } from "./dialogue.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
 import { openGameSettings } from "./settings/game.ts";
 import { createSide } from "./side.ts";
+import { createSoundPlayer } from "./sound.ts";
 import { createStage } from "./stage.ts";
 import { activeMode, address, applyTheme, askRemoval, frame, json, open, post, resolvedTheme, state, t } from "./start.ts";
 import { createStory, drawBlock } from "./story.ts";
@@ -98,7 +99,10 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
     input.focus();
   }
 
+  const gameId = game?.id ?? decodeURIComponent(encoded);
   const storyView = createStory({
+    gameId,
+    signal: left.signal,
     isBusy: busy,
     editingSeq: () => editing?.seq,
     onEdit: (step) => edit(step),
@@ -116,6 +120,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   });
   const side = createSide({ world, onChoose: choose, signal: left.signal });
   const stageView = createStage({ world, signal: left.signal });
+  const sound = createSoundPlayer(left.signal);
   let hasScene = false;
   const readBtn = el("button", { type: "button", ariaPressed: "true", textContent: t("view_read"), onclick: () => setViewMode("read", true) });
   const stageBtn = el("button", { type: "button", ariaPressed: "false", textContent: t("view_stage"), onclick: () => setViewMode("stage", true) });
@@ -140,7 +145,6 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   };
   const adjust = el("button", { type: "button", className: "icon-btn", ariaLabel: t("adjust"), title: t("adjust"), ariaHasPopup: "dialog" }, svgIcon(ICONS.settings));
   const undo = el("button", { type: "button", textContent: t("undo"), onclick: () => { moreMenu.open = false; stopAuto(false); void call("kernel@1/undo", null); } });
-  const gameId = game?.id ?? decodeURIComponent(encoded);
   const mobilePlugins = el("button", { type: "button", className: "menu-mobile-only", textContent: t("plugins"), onclick: () => { moreMenu.open = false; adjust.click(); } });
   const mobileMode = el("button", { type: "button", className: "menu-mobile-only", onclick: () => { moreMenu.open = false; shellControls.toggleMode(); syncMobileMode(); } });
   const mobileSettings = el("button", { type: "button", className: "menu-mobile-only", textContent: t("settings"), onclick: () => { moreMenu.open = false; shellControls.openSettings(); } });
@@ -296,6 +300,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         working = true; // Until the views come: the game may go on by itself.
         const hasStory = storyView.appendStep(event.step);
         stageView.appendStep(event.step);
+        for (const s of event.step.shows) if (s.block.type === "sound" && !s.block.loop) sound.playOnce(s.block.asset);
         if (event.step.said || hasStory) {
           turnCount += 1;
           updateTurn();
@@ -327,6 +332,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
           storyView.updateCast([...knownCast.values()]);
         }
         stageView.setScene(event.scene, [...knownCast.values()]);
+        sound.setLoop([...event.scene, ...event.panel, ...event.focus]);
         hasScene = event.scene.some((v) => v.block.type === "card");
         viewToggle.hidden = !hasScene;
         if (!hasScene && stageView.isActive()) setViewMode("read");

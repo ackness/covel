@@ -1,0 +1,8 @@
+{
+  "settings.tracks": "背景音乐曲目",
+  "settings.tracks.place": "地点",
+  "settings.tracks.mood": "氛围",
+  "settings.tracks.time": "时段",
+  "settings.tracks.asset": "音频文件",
+  "settings.tracks.loop": "循环播放"
+}

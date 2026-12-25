@@ -6,12 +6,13 @@ import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
 import { applyGameplaySelection, describeGameplayPacks, pluginSlot } from "../cli/gameplay.ts";
-import { describeModels, saveModels, saveModelsSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
+import { describeModels, generateSpeechAsset, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { describeNetwork, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
+import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack } from "../cli/world-author.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
 import type { Branch, ReplyVersion, ScreenEvent, ShownStep, Start } from "./messages.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
@@ -37,10 +38,14 @@ const mime: Record<string, string> = {
   ".woff": "font/woff",
   ".ttf": "font/ttf",
   ".otf": "font/otf",
+  ".ogg": "audio/ogg",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".webm": "audio/webm",
 };
 const statuses: Record<string, number> = { invalid_input: 400, invalid_save: 400, missing_pack: 400, save_too_large: 413, not_allowed: 403, not_found: 404, conflict: 409 };
 const publicStatuses: Record<string, number> = { ...statuses, rate_limited: 429, unavailable: 503 };
-const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf)$/;
+const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf|ogg|mp3|wav|webm)$/;
 
 const initial = (game: Game, key: string) => game.steps()[0]!.changes.find((c) => c.key === key)!.value as string;
 function installed(game: Game) {
@@ -58,6 +63,10 @@ const newGame = z.object({
   main: z.string().trim().min(1).optional(),
   plugins: z.array(z.string().trim().min(1)).min(1).max(64).optional(),
 });
+
+const authorCreateReq = z.strictObject({ prompt: z.string().trim().min(1).max(8000), language: z.string().trim().min(1).default("en"), gameplay: z.string().trim().min(1).optional(), slug: z.string().trim().min(1).optional() });
+const authorReviseReq = z.strictObject({ slug: z.string().trim().min(1), request: z.string().trim().min(1).max(8000), language: z.string().trim().min(1).default("en") });
+const authorTranslateReq = z.strictObject({ slug: z.string().trim().min(1), targetLanguage: z.string().trim().min(1), sourceLanguage: z.string().trim().min(1).optional() });
 
 /** Filters browser defaults for game creation, refusing any non-player field for installed plugins. */
 function playerDefaultsFor(
@@ -184,6 +193,7 @@ export type WebOptions =
       models?: Record<string, string>;
       modelsPath?: string;
       gamesPath?: string;
+      packsDir?: string;
       reload?: () => Promise<{ kernel: Kernel; packs: Packs }>;
       packs: Packs;
       password?: string;
@@ -201,6 +211,7 @@ export type WebOptions =
       models?: undefined;
       modelsPath?: undefined;
       gamesPath?: undefined;
+      packsDir?: undefined;
       reload?: undefined;
     };
 
@@ -211,12 +222,13 @@ export type WebOptions =
 export function createWeb(options: WebOptions) {
   const visitors = options.public;
   const assets = visitors ? undefined : options.assets;
-  const { password, modelsPath, gamesPath, reload } = options;
+  const { password, modelsPath, gamesPath, packsDir, reload } = options;
   let kernel = options.kernel;
   let packs = visitors ? visitors.packs : options.packs;
   const readers = new Map<ServerResponse, { id: string; game: Game }>();
   const openGames = new Map<string, Game>();
   const canEditPermissions = !visitors && Boolean(gamesPath && gamesPath !== ":memory:" && reload);
+  const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath !== ":memory:" && reload);
   let closing = false;
   let trustQueue: Promise<unknown> = Promise.resolve();
   let kernelGen = 0;
@@ -263,6 +275,7 @@ export function createWeb(options: WebOptions) {
     return all.filter((w) => !w.extends).map((w) => ({
       ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
       main: w.main!, plugins: w.plugins,
+      ...(canAuthorWorlds && isEditableWorldPack(w.folder, packsDir) ? { editable: true } : {}),
       extensions: all.filter((extension) => extension.extends === w.id).map(choice),
     }));
   };
@@ -300,9 +313,11 @@ export function createWeb(options: WebOptions) {
       gameplayPacks: describeGameplayPacks(packs, texts, language),
       permissions: visitors ? [] : inspectPermissions(packs, gamesPath, language),
       canEditPermissions,
+      ...(canAuthorWorlds ? { canAuthorWorlds: true } : {}),
       worlds,
       games,
       hasModel,
+      hasSpeech: !visitors && Boolean(modelConfig.text.speech) && Boolean(assets) && Boolean(modelsPath),
       models: modelConfig.text,
       modelConfig,
       network: !visitors && modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}),
@@ -327,7 +342,7 @@ export function createWeb(options: WebOptions) {
 
     const [area, id, action, ...rest] = url.pathname.split("/").slice(1);
     if (rest.length > 0) throw fail("not_found", "No such address");
-    // Only pictures, styles and fonts, so a world or theme cannot serve a page or a script under this address.
+    // Only pictures, audio, styles and fonts, so a world or theme cannot serve a page or a script under this address.
     if (request.method === "GET" && (area === "themes" || area === "worlds") && id && action && ASSET.test(action)) {
       const { folder } = area === "themes" ? required(packs.themes, id) : required(packs.worlds, id);
       try {
@@ -414,7 +429,8 @@ export function createWeb(options: WebOptions) {
         if (url.pathname === "/models") {
           if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
           const input = await body(request, saveModelsSchema);
-          return sendJson(response, { ok: true, modelConfig: saveModels(modelsPath, input) });
+          const modelConfig = saveModels(modelsPath, input);
+          return sendJson(response, { ok: true, modelConfig, hasSpeech: Boolean(modelConfig.text.speech) && Boolean(assets) });
         }
         const input = await body(request, testModelSchema);
         return sendJson(response, await testModelConnection(modelsPath, input, { fetch: options.testFetch }));
@@ -424,6 +440,21 @@ export function createWeb(options: WebOptions) {
         if (!modelsPath) throw fail("not_allowed", "Network settings cannot be saved here");
         const input = await body(request, saveNetworkSchema);
         return sendJson(response, { ok: true, network: saveNetwork(modelsPath, input) });
+      }
+      if (request.method === "POST" && url.pathname === "/speech") {
+        if (visitors) throw fail("not_allowed", "Disabled on a public server");
+        if (!assets) throw fail("unavailable", "Assets are not enabled");
+        if (!modelsPath) throw fail("unavailable", "Models file is not configured");
+        const input = await body(request, speakSchema);
+        const abort = new AbortController();
+        const onClose = () => { if (!response.writableEnded) abort.abort(); };
+        response.on("close", onClose);
+        try {
+          const res = await generateSpeechAsset(modelsPath, input, { assets, fetch: options.testFetch, signal: abort.signal });
+          return sendJson(response, { ok: true, asset: res.asset, mime: res.mime, model: res.model });
+        } finally {
+          response.off("close", onClose);
+        }
       }
       if (request.method === "POST" && url.pathname === "/permissions/grant") {
         if (visitors || !canEditPermissions) throw fail("not_allowed", visitors ? "Disabled on a public server" : "Permissions cannot be changed here");
@@ -458,6 +489,16 @@ export function createWeb(options: WebOptions) {
             };
           }),
         );
+      }
+      if (request.method === "POST" && area === "worlds" && id === "author" && action && ["create", "revise", "translate"].includes(action)) {
+        if (visitors || !canAuthorWorlds) throw fail("not_allowed", visitors ? "Disabled on a public server" : "World authoring is not enabled here");
+        const commitWrap = <R>(fn: () => Promise<R> | R) => serializeTrust(async () => { const res = await fn(); await refreshAfterTrust(); return res; });
+        const out = action === "create"
+          ? await authorCreateWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, commitWrap, ...(await body(request, authorCreateReq)) })
+          : action === "revise"
+            ? await authorReviseWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, commitWrap, ...(await body(request, authorReviseReq)) })
+            : await authorTranslateWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, commitWrap, ...(await body(request, authorTranslateReq)) });
+        return sendJson(response, { ok: true, id: out.id, title: out.title, files: out.files, worlds: describeWorlds(language) });
       }
       if (request.method === "POST" && url.pathname === "/restore") {
         // Leave room for several MB of history while bounding the JSON we hold in memory.
@@ -790,6 +831,7 @@ async function sendFile(response: ServerResponse, path: string): Promise<void> {
   response
     .writeHead(200, {
       "content-type": mime[type] ?? "application/octet-stream",
+      "x-content-type-options": "nosniff",
       "cache-control": "no-cache",
       "content-security-policy": "default-src 'self'",
     })

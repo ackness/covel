@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { fail } from "#kernel";
+import { MAX_SPEECH_TEXT, speechFormats } from "#contracts/speech";
 import {
   cleanParams,
   effectiveProviderUrl,
@@ -9,12 +10,14 @@ import {
   modelPriceSchema,
   modelsSchema,
   providerTypes,
+  synthesizeSpeech,
   testConnection,
   type ModelParams,
   type ModelPrice,
   type ModelsConfig,
   type ProviderType,
   type SavedKey,
+  type SpeechAssetSink,
 } from "../plugins/models/index.ts";
 import { commitFilePair, createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 
@@ -60,6 +63,15 @@ export const testModelSchema = z.strictObject({
   type: z.enum(providerTypes).optional(),
   url: z.union([z.url(), z.literal("")]).optional(),
   apiKey: z.string().max(512).optional(),
+});
+
+export const speakSchema = z.strictObject({
+  text: z.string().trim().min(1).max(MAX_SPEECH_TEXT),
+  voice: z.string().trim().min(1).max(64).optional(),
+  format: z.enum(speechFormats).optional(),
+  purpose: purposeKey.default("speech"),
+  gameId: z.string().trim().min(1).max(120).optional(),
+  label: z.string().trim().min(1).max(120).optional(),
 });
 
 export function keysPathOf(modelsPath: string): string {
@@ -247,5 +259,32 @@ export async function testModelConnection(
     fetch: options.fetch ?? proxyFetch,
     scrub,
     timeout: options.timeout,
+  });
+}
+
+/** Synthesizes speech for an explicit player request using configured models, keys, proxy and asset store. */
+export async function generateSpeechAsset(
+  modelsPath: string | undefined,
+  raw: z.input<typeof speakSchema>,
+  options: { assets?: SpeechAssetSink; fetch?: typeof fetch; timeout?: number; signal?: AbortSignal } = {},
+) {
+  const input = speakSchema.parse(raw);
+  const config = readModelsConfig(modelsPath);
+  if (!config) throw fail("unavailable", "No speech model is configured");
+  const keys = modelsPath ? readSavedKeys(modelsPath) : {};
+  const scrub = createProxyScrubber(modelsPath);
+  let proxyFetch: typeof fetch | undefined;
+  if (!options.fetch) {
+    try {
+      proxyFetch = resolveProxyFetch(modelsPath);
+    } catch (error) {
+      throw fail("unavailable", scrub(error instanceof Error ? error.message : String(error)));
+    }
+  }
+  return synthesizeSpeech(() => ({ config, keys, fetch: proxyFetch, scrub }), input, {
+    fetch: options.fetch,
+    timeout: options.timeout,
+    signal: options.signal,
+    assets: options.assets,
   });
 }

@@ -1,0 +1,5 @@
+{
+  "id": "official.music",
+  "title": { "en": "Music", "zh": "音乐", "ja": "音楽" },
+  "summary": { "en": "Plays background music by scene place, mood, and time of day.", "zh": "根据场景地点、氛围与时段切换背景音乐。", "ja": "場面の場所・雰囲気・時間帯に合わせてBGMを切り替えます。" }
+}

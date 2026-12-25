@@ -40,6 +40,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | Optional `quest` and `goal` together, optional `about` | All three and status once prerequisites hold | Outstanding quest names and goals | Quest names |
 | `official.time` · `clock` with optional `parts[]`, `start`, `day`, `year`, `month`, `weekday`, `era`, `months[]`, `weekdays[]`, `rule` | Date, weekday and part of day | Current time | Parts, rule, current time and skip tool |
 | `official.scene` · optional `places[]`, `cast[]`, `times[]`, `start` | Current place/backdrop and present cast portraits in stage clients | Current place, mood, present cast and expressions | Listed place/cast ids, aliases, expressions, current scene and `move`/`cast` tools |
+| `official.music` · `tracks[]` (`id`, `place`, `mood`, `time`, `asset`, `loop`) | Background audio in web clients when Sound is enabled in Settings | — | — |
 | `official.relations` · `entities[]` (`id`, `name`, `kind`, `aliases[]`, `about`, `hidden`) and `relations[]` (`from`, `to`, `label`, `attitude`, `mutual`, `note`, `hidden`) | Visible people, factions and relationships as graph and list | Visible relationships in latest message | Visible entities, relationships, `set` and `remove` tools |
 | `official.bookkeeper` · no settings | Results of tools | Updated facts next passage | Passage, facts and tools |
 | `official.journal` · no settings | Core memory notes (grouped by topic when tagged) | Core memory notes in newest message | Notes, topics and ids |
@@ -614,3 +615,44 @@ Example `world.json` swapping `main` to `official.narrator-cast`:
   }
 }
 ```
+
+## Music by scene and mood
+
+Include `official.music` alongside `official.scene` (or any plugin exposing `scene.place`, `scene.mood`, or `part` via `values@1`) to match looping background audio tracks to the current scene:
+
+```json
+{
+  "official.music": {
+    "tracks": [
+      { "id": "default", "asset": "myworld/calm.ogg" },
+      { "id": "pier-night", "place": "pier", "time": "Night", "asset": "myworld/fog-night.ogg" },
+      { "id": "vault-tense", "place": "vault", "mood": "tense", "asset": "myworld/pulse.ogg" }
+    ]
+  }
+}
+```
+
+- **Matching rules (`tracks[]`)**: each entry accepts optional `place`, `mood`, and `time` (matched case-insensitively), required `asset` (either `"<world-id>/<file>.(ogg|mp3|wav|webm)"` next to `world.json` or an `official.assets` id `"asset-..."`), and optional `loop` (default `true`). Specificity scores `place` (4) + `mood` (2) + `time` (1); the highest score wins, ties keep the earlier entry, and unmatched scenes stay silent. `tracks[]` supports mid-game growth in extensions and running games.
+- **Audio serving & playback**: the web server serves world `.ogg`, `.mp3`, `.wav`, and `.webm` files under `/worlds/<id>/<file>` with matching `audio/*` MIME types and `X-Content-Type-Options: nosniff`; external URLs and path traversal are rejected. Sound is off by default until enabled in **Settings -> Sound** (with a persistent toggle and volume slider), keeping browsers quiet until opted in and leaving the CLI and worlds without `official.music` unaffected. One-shot `sound` blocks (`loop: false`) play only on live steps and never replay on reload or undo.
+
+## Creating, revising and translating a world pack by talking
+
+You can author, revise, and translate pure-data world packs inside your packs folder (`~/.covel-v3/packs/`) from either the command line or the web Home screen without writing code:
+
+```sh
+node cli/pack.ts create "A brass observatory above a canyon of clouds" --id cloud-lens --gameplay chronicle --language en
+node cli/pack.ts revise cloud-lens "Add a cracked bronze telescope facing north"
+node cli/pack.ts translate cloud-lens zh
+node cli/pack.ts check ~/.covel-v3/packs/cloud-lens
+```
+
+- **Pure data only, verified by `checkPack`**: `official.world-author` calls `model@1` (`purpose: "author"`) and writes only `world.json` plus `.md` and `.json` data files — never `.ts` or `.js` code. Every draft is staged in a temporary folder and validated with `cli/pack.ts check` (including bilingual structure/reference parity and a full demo opening + player turn) before being committed atomically; failed drafts write nothing and leave existing packs untouched.
+- **Safety boundaries**: built-in worlds under `worlds/`, symlinks, path traversal, and packs containing plugin code cannot be overwritten or edited. On the web server, the **Create world**, **Revise world**, and **Translate world** controls appear only in private mode with a configured packs folder and are disabled in public mode.
+
+## Read aloud (speech)
+
+Text-to-speech is strictly opt-in and runs only on explicit player or plugin request—never automatically per turn:
+
+- **Provider & task configuration**: configure an `"openai"` provider (default `https://api.openai.com/v1`, optional custom URL) or an `"openai-compatible"` TTS endpoint in `models.json` or Global Settings -> Models, then assign the `"speech"` task (for example `"openai/tts-1"` or `"openai/gpt-4o-mini-tts"`). The `"speech"` role never falls back to `"default"`; leaving it blank keeps read-aloud completely off.
+- **Contract (`speech@1/speak`)**: host plugin `official.models` implements `speech@1/speak` through the Vercel AI SDK (`generateSpeech` + `@ai-sdk/openai`), honoring the configured outbound proxy, validating returned audio magic bytes (MP3, WAV, OGG, WebM up to 15 MB), scrubbing provider keys and proxy credentials from errors, and storing audio via `assets@1` (`reserve` -> `put` / `fail`) when `official.assets` is active.
+- **On-request Listen button**: in the web app, a compact **Listen** button appears below narrator passages only when a `"speech"` model is configured (hidden in demo and public modes). Clicking it requests `POST /speech` once per passage, caches the returned `/assets/<id>` URL for replay, and toggles to **Stop listening** during playback.

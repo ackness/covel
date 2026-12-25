@@ -1,0 +1,8 @@
+{
+  "settings.tracks": "Music tracks",
+  "settings.tracks.place": "Place",
+  "settings.tracks.mood": "Mood",
+  "settings.tracks.time": "Time of day",
+  "settings.tracks.asset": "Audio file",
+  "settings.tracks.loop": "Loop"
+}
