@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,6 +41,10 @@ test("detectAssetMime accepts allowlisted image and audio formats and rejects un
     Buffer.from("export default function evil() {}"),
     Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00]), // ELF binary
     Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x93, 0x42, 0x82, 0x88]), Buffer.from("matroska")]),
+    Buffer.alloc(64, 0xff), // All-0xFF fake MPEG sync with reserved bitrate/sample rate
+    Buffer.from([0xff, 0xfb, 0x00, 0x00]), // MPEG free bitrate 0000
+    Buffer.from([0xff, 0xfb, 0x9c, 0x00]), // MPEG reserved sample rate 11
+    Buffer.from([0xff, 0xfb, 0x90, 0x02]), // MPEG reserved emphasis 10
     Buffer.alloc(0),
   ]) {
     assert.equal(detectAssetMime(unsafe), null);
@@ -86,13 +90,17 @@ test("AssetStore handles reserve, put, fail, persistence, filters, quotas, MIME/
   assert.equal(failed.status, "failed");
   assert.equal(failed.reason, "provider timeout");
 
-  // Direct put for audio + size and total quota enforcement.
+  // Direct put for audio + per-file size limit AND cumulative total quota enforcement.
   const audio = store.put({ kind: "audio", mime: "audio/webm; codecs=opus", data: WEBM, gameId: "g2" });
   assert.equal(audio.status, "ready");
   assert.equal(audio.mime, "audio/webm");
   assert.throws(() => store.put({ kind: "image", data: Buffer.concat([PNG, Buffer.alloc(300)]) }), { code: "save_too_large" });
-  assert.throws(() => store.put({ kind: "audio", data: Buffer.concat([OGG, Buffer.alloc(508)]) }), { code: "save_too_large" });
-  assert.throws(() => store.put({ kind: "audio", data: Buffer.concat([OGG, Buffer.alloc(540)]) }), { code: "save_too_large" });
+  assert.throws(() => store.put({ kind: "audio", data: Buffer.concat([OGG, Buffer.alloc(508)]) }), /512 byte limit/);
+  // Fill 400 B (< 512 B per-file cap) then try another 200 B (< 512 B per-file cap) to hit cumulative 600 B total quota.
+  const oggPart = store.put({ kind: "audio", data: Buffer.concat([OGG, Buffer.alloc(392)]), gameId: "g2" });
+  assert.equal(oggPart.bytes, 400);
+  assert.throws(() => store.put({ kind: "audio", data: Buffer.concat([OGG, Buffer.alloc(192)]) }), /Asset storage limit reached/);
+  store.delete(oggPart.id);
 
   // Path traversal & invalid ids rejected.
   for (const badId of ["../secret", "asset-a/b", "asset-..", "/etc/passwd", "plain"]) {
@@ -118,6 +126,60 @@ test("AssetStore handles reserve, put, fail, persistence, filters, quotas, MIME/
   assert.equal(reloaded.read(ready.id), null);
   assert.equal(reloaded.list().totalBytes, WEBM.length);
   assert.throws(() => reloaded.delete(ready.id), { code: "not_found" });
+});
+
+test("AssetStore serializes multi-instance quota writes and rolls back failed reserve/fail/delete cleanly", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-assets-lock-"));
+  t.after(async () => {
+    await chmod(join(dir, "tx"), 0o700).catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  // Two instances sharing one folder with quota == 1 PNG: second write is refused and first remains readable.
+  const shared = join(dir, "shared");
+  const storeA = createAssetStore(shared, { maxTotalBytes: PNG.length });
+  const storeB = createAssetStore(shared, { maxTotalBytes: PNG.length });
+  const first = storeA.put({ kind: "image", data: PNG, label: "first" });
+  assert.throws(() => storeB.put({ kind: "image", data: PNG, label: "second" }), /Asset storage limit reached/);
+  assert.deepEqual(storeB.read(first.id)?.bytes, PNG);
+  const reopened = createAssetStore(shared, { maxTotalBytes: PNG.length });
+  assert.deepEqual(reopened.read(first.id)?.bytes, PNG);
+  assert.equal(reopened.list().totalBytes, PNG.length);
+  assert.equal((await readdir(shared)).filter((name) => name.endsWith(".png")).length, 1);
+
+  // Transactional failure on delete, reserve, and fail preserves both memory state and disk blobs.
+  const txDir = join(dir, "tx");
+  const txStore = createAssetStore(txDir);
+  const saved = txStore.put({ kind: "image", data: PNG, label: "keep-me" });
+  const pending = txStore.reserve({ kind: "audio", label: "pending-line" });
+  const indexBackup = await readFile(join(txDir, "index.json"));
+
+  // Make directory read-only so writes fail cleanly without mutating memory or deleting blobs.
+  await chmod(txDir, 0o500);
+  try {
+    assert.throws(() => txStore.delete(saved.id));
+    assert.throws(() => txStore.reserve({ kind: "image", label: "never-saved" }));
+    assert.throws(() => txStore.fail({ id: pending.id, reason: "boom" }));
+  } finally {
+    await chmod(txDir, 0o700);
+  }
+  assert.equal(txStore.info(saved.id)?.status, "ready");
+  assert.deepEqual(txStore.read(saved.id)?.bytes, PNG);
+  assert.equal(txStore.info(pending.id)?.status, "pending");
+  assert.equal(txStore.list().items.length, 2);
+
+  // Even if index.json itself is replaced by a directory (unwritable), delete/reserve/fail preserve the blob and roll back.
+  await rm(join(txDir, "index.json"));
+  await mkdir(join(txDir, "index.json"));
+  assert.throws(() => txStore.delete(saved.id), { code: "not_allowed" });
+  assert.throws(() => txStore.reserve({ kind: "image", label: "bad" }), { code: "not_allowed" });
+  assert.throws(() => txStore.fail({ id: pending.id, reason: "bad" }), { code: "not_allowed" });
+  await rm(join(txDir, "index.json"), { recursive: true, force: true });
+  await writeFile(join(txDir, "index.json"), indexBackup);
+  const afterRecovery = createAssetStore(txDir);
+  assert.equal(afterRecovery.info(saved.id)?.status, "ready");
+  assert.deepEqual(afterRecovery.read(saved.id)?.bytes, PNG);
+  assert.equal(afterRecovery.info(pending.id)?.status, "pending");
 });
 
 test("late-arriving assets stay bound to their original step across turns, undo, branches, restart and restore", async (t) => {
