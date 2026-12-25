@@ -5,6 +5,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
+import { applyGameplaySelection, describeGameplayPacks, pluginSlot } from "../cli/gameplay.ts";
 import { describeModels, saveModels, saveModelsSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
@@ -50,6 +51,9 @@ const newGame = z.object({
   language: z.string(),
   extensions: z.array(z.string()).default([]),
   settings: z.record(z.string(), z.record(z.string(), z.json())).default({}),
+  gameplay: z.string().trim().min(1).optional(),
+  main: z.string().trim().min(1).optional(),
+  plugins: z.array(z.string().trim().min(1)).min(1).max(64).optional(),
 });
 
 /** Filters browser defaults for game creation, refusing any non-player field for installed plugins. */
@@ -204,6 +208,7 @@ export function createWeb(options: {
     const choice = (w: typeof all[number]) => ({ ...describe(w, language), problem: safeProblem(missing(packs, w.plugins)) });
     return all.filter((w) => !w.extends).map((w) => ({
       ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
+      main: w.main!, plugins: w.plugins,
       extensions: all.filter((extension) => extension.extends === w.id).map(choice),
     }));
   };
@@ -217,6 +222,12 @@ export function createWeb(options: {
     return timingSafeEqual(hash(given), hash(password));
   }
 
+  const describePluginViews = (language: string) =>
+    describePlugins(packs, language).map((p) => {
+      const slot = pluginSlot(p.id);
+      return slot ? { ...p, slot } : p;
+    });
+
   async function start(language: string): Promise<Start> {
     const worlds = describeWorlds(language);
     const themes = [...packs.themes.values()].map(({ id, title, modes }) => ({ id, title: pick(title, language) ?? id, modes }));
@@ -226,7 +237,8 @@ export function createWeb(options: {
       texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key, { names: "{names}", count: "{count}" })!])),
       languages: Object.keys(texts),
       themes,
-      plugins: describePlugins(packs, language),
+      plugins: describePluginViews(language),
+      gameplayPacks: describeGameplayPacks(packs, texts, language),
       permissions: inspectPermissions(packs, gamesPath, language),
       canEditPermissions,
       worlds,
@@ -345,7 +357,7 @@ export function createWeb(options: {
           return {
             ok: true,
             permissions: inspectPermissions(packs, gamesPath, language),
-            plugins: describePlugins(packs, language),
+            plugins: describePluginViews(language),
             worlds: describeWorlds(language),
           };
         }),
@@ -362,7 +374,7 @@ export function createWeb(options: {
           return {
             ok: true,
             permissions: inspectPermissions(packs, gamesPath, language),
-            plugins: describePlugins(packs, language),
+            plugins: describePluginViews(language),
             worlds: describeWorlds(language),
           };
         }),
@@ -383,7 +395,12 @@ export function createWeb(options: {
         const state = await settledState();
         const world = required(state.packs.worlds, input.world);
         const extensions = input.extensions.map((id) => required(state.packs.worlds, id).folder);
-        const { start } = await loadWorld(world.folder, input.language, extensions, state.packs);
+        const { start: loaded } = await loadWorld(world.folder, input.language, extensions, state.packs);
+        const start = applyGameplaySelection(loaded, state.packs, {
+          gameplay: input.gameplay,
+          main: input.main,
+          plugins: input.plugins,
+        });
         const activeIds = new Set([...start.plugins, ...start.with.flatMap((w) => w.on)]);
         const set = playerDefaultsFor(input.settings, activeIds, state.packs);
         const extra = Object.keys(set).length > 0 ? [...start.with, { on: [], add: {}, set }] : start.with;

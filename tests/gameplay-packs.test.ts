@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,6 +10,8 @@ import { applyGameplaySelection, describeGameplayPacks, loadGameplayPacks } from
 import { findPacks, worldsFolder } from "../cli/packs.ts";
 import { createProgram, loadWorld, restore, save } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
+import type { Start } from "../web/messages.ts";
+import { createWeb } from "../web/server.ts";
 
 const cliTexts = readTexts(join(import.meta.dirname, "../cli/texts"));
 
@@ -69,7 +73,24 @@ test("applyGameplaySelection enforces mutual exclusions, refuses untrusted plugi
   const restored = await restore(prog2.kernel, prog2.packs, saved);
   assert.ok(restored.plugins().some((p) => p.id === "official.combat-dnd" && p.on));
 
+  // Main-only override replaces the exclusive narrator slot without needing explicit plugins[].
+  const swapped = applyGameplaySelection(mistport, packs, { main: "official.narrator-dialogue" });
+  assert.equal(swapped.main, "official.narrator-dialogue");
+  assert.ok(swapped.plugins.includes("official.narrator-dialogue"));
+  assert.equal(swapped.plugins.includes("official.narrator"), false);
+
+  // Extension additions for disabled plugins or conflicting combat slots are filtered cleanly.
+  const withExt = {
+    ...mistport,
+    with: [{ on: ["official.combat"], add: { "official.lore": { entries: [{ id: "e1", name: "E", text: "T" }] } } }],
+  };
+  const extStory = applyGameplaySelection(withExt, packs, { gameplay: "story" });
+  assert.equal("official.lore" in extStory.with[0]!.add, false);
+  const extRpg = applyGameplaySelection(withExt, packs, { gameplay: "tabletop-rpg" });
+  assert.deepEqual(extRpg.with[0]!.on, []);
+
   // Mutual exclusions: two narrators or two combat plugins refused cleanly.
+  assert.throws(() => applyGameplaySelection(mistport, packs, { plugins: [] }), { code: "invalid_input" });
   assert.throws(
     () => applyGameplaySelection(mistport, packs, { plugins: ["official.narrator", "official.narrator-dialogue"] }),
     { code: "invalid_input", message: /one narrator/ },
@@ -119,4 +140,45 @@ test("CLI --gameplay, --plugins and --without start customized games cleanly", a
     { input: "/quit\n", encoding: "utf8" },
   );
   assert.notEqual(bad.status, 0);
+});
+
+test("Web /start exposes gameplayPacks and plugin slots, and POST /games validates pre-start overrides", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-g1-web-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const packsDir = join(dir, "packs");
+  const untrustedDir = join(packsDir, "rogue");
+  await mkdir(untrustedDir, { recursive: true });
+  await writeFile(join(untrustedDir, "plugin.json"), JSON.stringify({
+    id: "ann.rogue", title: { en: "Rogue" }, summary: { en: "Untrusted" },
+  }));
+  await writeFile(join(untrustedDir, "index.ts"), 'import { definePlugin } from "#kernel"; export default definePlugin({ id: "ann.rogue" });');
+
+  const prog = await createProgram({ games: join(dir, "games.db"), packs: packsDir, models: join(dir, "none.json") });
+  const server = createWeb({ ...prog, hasModel: false }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://localhost:${(server.address() as AddressInfo).port}`;
+
+  const start = (await (await fetch(`${base}/start?language=en`)).json()) as Start;
+  assert.equal(start.gameplayPacks.length, 4);
+  assert.equal(start.plugins.find((p) => p.id === "official.narrator")?.slot, "main");
+  assert.equal(start.plugins.find((p) => p.id === "official.combat-dnd")?.slot, "combat");
+  assert.ok(start.worlds.every((w) => typeof w.main === "string" && Array.isArray(w.plugins) && w.plugins.length > 0));
+
+  // Starting with a gameplay pack or custom plugin list succeeds.
+  const postJson = (body: unknown) =>
+    fetch(`${base}/games`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  const vnRes = await postJson({ world: "mist-harbour", language: "en", gameplay: "visual-novel" });
+  assert.equal(vnRes.status, 200);
+  const { id: vnId } = (await vnRes.json()) as { id: string };
+  const vnGame = await prog.kernel.open(vnId);
+  assert.ok(vnGame.plugins().some((p) => p.id === "official.narrator-dialogue" && p.on));
+  assert.ok(vnGame.plugins().some((p) => p.id === "official.scene" && p.on));
+
+  // Conflicting slots, empty plugin lists and untrusted plugins are rejected server-side.
+  assert.equal((await postJson({ world: "mist-harbour", language: "en", plugins: [] })).status, 400);
+  assert.equal((await postJson({ world: "mist-harbour", language: "en", plugins: ["official.narrator", "official.narrator-dialogue"] })).status, 400);
+  assert.equal((await postJson({ world: "mist-harbour", language: "en", plugins: ["official.narrator", "official.combat", "official.combat-dnd"] })).status, 400);
+  assert.equal((await postJson({ world: "mist-harbour", language: "en", plugins: ["official.narrator", "ann.rogue"] })).status, 403);
 });

@@ -70,7 +70,7 @@ type WorldStart = Omit<NewGame, "id"> & {
 
 /** Applies an optional gameplay pack and/or explicit plugin overrides before creating a game. */
 export function applyGameplaySelection<T extends WorldStart>(start: T, packs: Packs, selection: GameplaySelection = {}): T {
-  const hasPlugins = selection.plugins !== undefined && selection.plugins.length > 0;
+  const hasPlugins = selection.plugins !== undefined;
   const hasWithout = selection.without !== undefined && selection.without.length > 0;
   if (!selection.gameplay && !selection.main && !hasPlugins && !hasWithout) return start;
 
@@ -90,13 +90,16 @@ export function applyGameplaySelection<T extends WorldStart>(start: T, packs: Pa
     }
   }
   if (selection.main) {
+    if (!hasPlugins && EXCLUSIVE_SLOTS.main.includes(selection.main)) {
+      nextPlugins = nextPlugins.filter((id) => !EXCLUSIVE_SLOTS.main.includes(id));
+    }
     nextMain = selection.main;
     if (!nextPlugins.includes(nextMain)) nextPlugins.unshift(nextMain);
   }
+  const dropped = new Set(selection.without ?? []);
   if (hasWithout) {
-    const drop = new Set(selection.without!);
-    if (drop.has(nextMain)) throw fail("invalid_input", `Cannot remove main plugin ${nextMain}`);
-    nextPlugins = nextPlugins.filter((id) => !drop.has(id));
+    if (dropped.has(nextMain)) throw fail("invalid_input", `Cannot remove main plugin ${nextMain}`);
+    nextPlugins = nextPlugins.filter((id) => !dropped.has(id));
   }
   nextPlugins = [...new Set(nextPlugins)];
   validatePluginSet(nextPlugins, nextMain, start.main, packs);
@@ -114,6 +117,20 @@ export function applyGameplaySelection<T extends WorldStart>(start: T, packs: Pa
     const worldPrompt = start.settings[start.main]?.world;
     if (typeof worldPrompt === "string") nextSettings[nextMain] = { world: worldPrompt };
   }
+  const active = new Set(nextPlugins);
+  const occupiedSlots = new Set(nextPlugins.map(pluginSlot).filter((s): s is PluginSlot => Boolean(s)));
+  const nextWith = start.with.map((extra) => {
+    const on = (extra.on ?? []).filter((id) => {
+      if (dropped.has(id)) return false;
+      const slot = pluginSlot(id);
+      if (slot && occupiedSlots.has(slot) && !active.has(id)) return false;
+      active.add(id);
+      if (slot) occupiedSlots.add(slot);
+      return true;
+    });
+    const add = Object.fromEntries(Object.entries(extra.add ?? {}).filter(([id]) => active.has(id)));
+    return { ...extra, on, add };
+  });
   const first = start.first && nextPlugins.includes(start.first) ? start.first : undefined;
-  return { ...start, main: nextMain, plugins: nextPlugins, first, settings: nextSettings };
+  return { ...start, main: nextMain, plugins: nextPlugins, first, settings: nextSettings, with: nextWith };
 }
