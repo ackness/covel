@@ -142,5 +142,20 @@
   "portrait_name": "Character name",
   "upload_portrait": "Upload portrait",
   "add_to_cast": "Add to cast",
-  "portrait_invalid": "Choose a PNG, JPEG or WebP image (up to 5 MB)."
+  "portrait_invalid": "Choose a PNG, JPEG or WebP image (up to 5 MB).",
+  "network": "Network",
+  "network_hint": "Route model requests and pack installs through an HTTP or HTTPS proxy.",
+  "proxy_url": "Proxy URL",
+  "proxy_url_hint": "http://127.0.0.1:7890",
+  "proxy_no_proxy": "Bypass list",
+  "proxy_no_proxy_hint": "localhost, 127.0.0.1, .internal",
+  "proxy_use_env": "Use system proxy environment variables when blank",
+  "proxy_auth": "Proxy authentication (optional)",
+  "proxy_username": "Proxy username",
+  "proxy_password": "Proxy password",
+  "proxy_auth_saved": "Credentials saved (leave blank to keep)",
+  "proxy_clear_auth": "Clear saved credentials",
+  "proxy_env_active": "Using system proxy",
+  "save_proxy": "Save proxy",
+  "clear_proxy": "Clear proxy"
 }

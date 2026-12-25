@@ -64,6 +64,15 @@ export type ModelsView = {
   prices?: Record<string, ModelPriceView>;
 };
 
+export type NetworkView = {
+  proxyUrl: string;
+  noProxy: string[];
+  useEnv: boolean;
+  hasAuth: boolean;
+  effectiveSource: "config" | "env" | "none";
+  envProxy?: string;
+};
+
 export type Start = {
   texts: Record<string, string>;
   /** The languages this page is translated into; stories can be told in any other as well. */
@@ -75,6 +84,7 @@ export type Start = {
   hasModel: boolean;
   models: Record<string, string>;
   modelConfig: ModelsView;
+  network: NetworkView;
   canEditModels: boolean;
   sharedModels: boolean;
   plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode })[];

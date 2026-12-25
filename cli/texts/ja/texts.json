@@ -142,5 +142,20 @@
   "portrait_name": "キャラクター名",
   "upload_portrait": "画像をアップロード",
   "add_to_cast": "登場人物に追加",
-  "portrait_invalid": "PNG・JPEG・WebP 形式の画像（5 MB 以下）を選んでください。"
+  "portrait_invalid": "PNG・JPEG・WebP 形式の画像（5 MB 以下）を選んでください。",
+  "network": "ネットワーク",
+  "network_hint": "モデル呼び出しやパックの取得に HTTP / HTTPS プロキシを使用します。",
+  "proxy_url": "プロキシ URL",
+  "proxy_url_hint": "http://127.0.0.1:7890",
+  "proxy_no_proxy": "プロキシ除外ホスト",
+  "proxy_no_proxy_hint": "localhost, 127.0.0.1, .internal",
+  "proxy_use_env": "空欄時はシステムのプロキシ環境変数を使用",
+  "proxy_auth": "プロキシ認証（任意）",
+  "proxy_username": "プロキシユーザー名",
+  "proxy_password": "プロキシパスワード",
+  "proxy_auth_saved": "認証情報を保存済み（空欄で維持）",
+  "proxy_clear_auth": "保存済み認証をクリア",
+  "proxy_env_active": "システムプロキシを使用中",
+  "save_proxy": "プロキシを保存",
+  "clear_proxy": "プロキシをクリア"
 }

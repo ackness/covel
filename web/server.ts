@@ -8,6 +8,7 @@ import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Js
 import { describeModels, saveModels, saveModelsSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
+import { describeNetwork, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
 import { readTexts } from "../cli/texts.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
 import type { Branch, ScreenEvent, ShownStep, Start } from "./messages.ts";
@@ -177,6 +178,7 @@ export function createWeb(options: { kernel: Kernel; assets?: AssetStore; hasMod
       hasModel,
       models: modelConfig.text,
       modelConfig,
+      network: describeNetwork(modelsPath),
       canEditModels: Boolean(modelsPath),
       sharedModels: Boolean(password),
     };
@@ -199,6 +201,7 @@ export function createWeb(options: { kernel: Kernel; assets?: AssetStore; hasMod
     if (rest.length > 0) throw fail("not_found", "No such address");
     if (request.method === "GET") {
       if (area === "start" && id === undefined) return sendJson(response, await start(language));
+      if (area === "network" && id === undefined) return sendJson(response, describeNetwork(modelsPath));
       if (area === "games" && id && action === "save") {
         const name = decode(id);
         const file = await save(kernel, name);
@@ -271,6 +274,12 @@ export function createWeb(options: { kernel: Kernel; assets?: AssetStore; hasMod
       const input = await body(request, testModelSchema);
       const result = await testModelConnection(modelsPath, input, { fetch: options.testFetch });
       return sendJson(response, result);
+    }
+    if (request.method === "POST" && url.pathname === "/network") {
+      if (!modelsPath) throw fail("not_allowed", "Network settings cannot be saved here");
+      const input = await body(request, saveNetworkSchema);
+      const network = saveNetwork(modelsPath, input);
+      return sendJson(response, { ok: true, network });
     }
     if (request.method === "POST" && url.pathname === "/restore") {
       // Leave room for several MB of history while bounding the JSON we hold in memory.
