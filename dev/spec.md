@@ -99,7 +99,7 @@ The page is plain TypeScript without a framework or a build: the server removes 
 
 Both use the language of the reader, not of the game.
 
-Blocks: `text`, `choices`, and `card` with a picture, a text and rows that may show how full they are. `view@1` has `status`, `panel`, `focus`, `ideas` and `scene`: live state, what stays, what the player must deal with first, what they could say, and the stage (the first card is where we are with its image as the backdrop; further cards are the people present with their images as portraits). The kernel leaves ideas out while something has the focus; clients without a stage ignore `scene`. Later: audio, form and own page.
+Blocks: `text`, `choices`, `card` (with a picture, a text and rows that may show how full they are), and `sound` (with an `asset` and `loop`: `true` to loop, `false` to play once; ignored by clients without sound). `view@1` has `status`, `panel`, `focus`, `ideas` and `scene`: live state, what stays, what the player must deal with first, what they could say, and the stage (the first card is where we are with its image as the backdrop; further cards are the people present with their images as portraits). The kernel leaves ideas out while something has the focus; clients without a stage ignore `scene`. Later: form and own page.
 
 | Purpose | Web page | Chat platform |
 | --- | --- | --- |

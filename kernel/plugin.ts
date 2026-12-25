@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { Client, Contract, Methods } from "./contract.ts";
-import type { Block } from "./contracts.ts";
+import type { BlockInput } from "./contracts.ts";
 import type { Values } from "./texts.ts";
 
 /**
@@ -39,7 +39,7 @@ export type Ctx<U = {}, S extends StateSpec = {}, G extends SettingsSpec | undef
     append<K extends ListKey<S>>(key: K, item: ItemOf<S[K]>): Promise<void>;
   };
   /** Add something to the story. */
-  show(block: Block): Promise<void>;
+  show(block: BlockInput): Promise<void>;
   /** Text shown while the step is still running; it is not saved. */
   preview(text: string): Promise<void>;
   /** The language of this game, such as "en" or "zh-CN". */

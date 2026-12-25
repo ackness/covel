@@ -50,7 +50,7 @@ function print(game: Game, shown: Shown): void {
   if (block.type === "text") out(`\n${block.text}\n`);
   else if (block.type === "card")
     out(`\n[${block.title}] ${[...(block.text ? [block.text] : []), ...block.rows.map(({ name, value }) => `${name} ${value}`)].join(" | ")}\n`);
-  else {
+  else if (block.type === "choices") {
     const taken = options.length; // Several lists can be open at once.
     options.push(...block.options);
     out(`${block.options.map((option, index) => `${taken + index + 1}. ${option.label}`).join("\n")}\n`);
@@ -63,7 +63,7 @@ async function printViews(game: Game): Promise<void> {
   const views = await game.views();
   const before = panel;
   const side = (place: string) => place === "status" || place === "panel";
-  panel = JSON.stringify(views.filter((view) => side(view.place)));
+  panel = JSON.stringify(views.filter((view) => side(view.place) && view.block.type !== "sound"));
   for (const shown of views) if (shown.place !== "scene" && (!side(shown.place) || panel !== before)) print(game, shown);
   out("\n> ");
 }

@@ -560,3 +560,67 @@ test("the web server ignores scene views cleanly when the client has no stage", 
   assert.ok(views.panel.some((v) => v.block.type === "text" && v.block.text === "Visible"));
   assert.doesNotMatch(JSON.stringify(views), /Harbour/);
 });
+
+test("the web server streams and restores sound blocks without breaking clients", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const packsDir = join(root, "packs");
+  const folder = join(packsDir, "noisy");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.sound", title: { en: "Sound" }, summary: { en: "Audio" } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Noisy" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "ann.sound"],
+    settings: { "official.narrator": { world: "Waves." } },
+  }));
+  await writeFile(join(folder, "index.ts"), `
+    import { definePlugin, view } from "#kernel";
+    import { review } from "#contracts/review";
+    export default definePlugin({ id: "ann.sound" })
+      .provide(review, {
+        async review(_, ctx) {
+          await ctx.show({ type: "sound", asset: "noisy/chime.ogg" });
+          return null;
+        },
+      })
+      .provide(view, {
+        show: async () => [{ place: "panel", block: { type: "sound", asset: "noisy/bgm.ogg", loop: true } }],
+      });
+  `);
+  const { digest } = snapshot(folder);
+  const gamesDb = join(root, "games.db");
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.sound": consent(digest, []) }));
+  const packs = findPacks({ packs: packsDir });
+  const { plugins, texts } = await loadPlugins(packs, gamesDb);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...plugins], texts, random: () => 0.5 });
+  const server = createWeb({ kernel, hasModel: false, packs }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://localhost:${(server.address() as AddressInfo).port}`;
+  const { id } = (await (await fetch(`${base}/games`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ world: "noisy", language: "en" }),
+  })).json()) as { id: string };
+  const stream = await fetch(`${base}/games/${id}/events?language=en`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: "null",
+  });
+  const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  const events: ScreenEvent[] = [];
+  while (events.at(-1)?.type !== "views") {
+    const end = buf.indexOf("\n\n");
+    if (end < 0) buf += (await reader.read()).value ?? assert.fail("stream ended");
+    else { events.push(JSON.parse(buf.slice("data: ".length, end))); buf = buf.slice(end + 2); }
+  }
+  const steps = events.flatMap((e) => (e.type === "screen" ? e.steps : e.type === "step" ? [e.step] : []));
+  const chime = steps.flatMap((s) => s.shows).find((s) => s.block.type === "sound");
+  assert.deepEqual(chime, { block: { type: "sound", asset: "noisy/chime.ogg", loop: false }, story: false });
+  const views = events.at(-1)!;
+  assert.ok(views.type === "views" && views.panel.some((v) => v.block.type === "sound" && v.block.asset === "noisy/bgm.ogg" && v.block.loop === true));
+
+  const saveFile = await (await fetch(`${base}/games/${id}/save`)).json();
+  const restored = (await (await fetch(`${base}/restore`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(saveFile),
+  })).json()) as { id: string };
+  assert.ok(restored.id && restored.id !== id);
+});

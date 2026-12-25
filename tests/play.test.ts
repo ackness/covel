@@ -268,3 +268,53 @@ test("the command line ignores scene views without hiding normal panels", async 
   assert.match(res.stdout, /PANEL-VISIBLE/);
   assert.doesNotMatch(res.stdout, /BACKDROP-ONLY|PORTRAIT-ONLY/);
 });
+
+test("the command line ignores sound blocks in steps and views and restores them cleanly", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const packs = join(root, "packs");
+  const folder = join(packs, "noisy");
+  const games = join(root, "games.db");
+  const saveFile = join(root, "saved.json");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.sound", title: { en: "Sound" }, summary: { en: "Audio" } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Noisy World" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "ann.sound"],
+    settings: { "official.narrator": { world: "Waves crash." } },
+  }));
+  await writeFile(join(folder, "index.ts"), `
+    import { definePlugin, view } from "#kernel";
+    import { review } from "#contracts/review";
+    export default definePlugin({ id: "ann.sound" })
+      .provide(review, {
+        async review(_, ctx) {
+          await ctx.show({ type: "sound", asset: "noisy/chime.ogg" });
+          return null;
+        },
+      })
+      .provide(view, {
+        show: async () => [
+          { place: "panel", block: { type: "sound", asset: "noisy/bgm.ogg", loop: true } },
+          { place: "panel", block: { type: "text", text: "SOUND-OK" } },
+        ],
+      });
+  `);
+  const { digest } = snapshot(folder);
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.sound": consent(digest, []) }));
+  const run = (args: string[], input = "") =>
+    spawnSync(process.execPath, ["cli/play.ts", "--demo", "--games", games, "--packs", packs, "--language", "en", ...args], { input, encoding: "utf8" });
+
+  const played = run(["--world", "noisy", "--game", "g"], "Listen\n/quit\n");
+  assert.equal(played.status, 0, played.stderr);
+  assert.match(played.stdout, /SOUND-OK/);
+  assert.doesNotMatch(played.stdout, /chime\.ogg|bgm\.ogg/);
+
+  const saved = run(["--game", "g", "--save", saveFile]);
+  assert.equal(saved.status, 0, saved.stderr);
+  const restored = run(["--restore", saveFile], "/quit\n");
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.match(restored.stdout, /SOUND-OK/);
+  assert.doesNotMatch(restored.stdout, /chime\.ogg|bgm\.ogg/);
+});

@@ -19,6 +19,7 @@ import {
   storage,
   view,
   type Block,
+  type BlockInput,
   type Place,
   type ReadableBlock,
   type Shown,
@@ -327,7 +328,7 @@ export function createKernel(options: {
           set: async (key: string, value: unknown) => change(key, "set", value),
           append: async (key: string, item: unknown) => change(key, "append", item),
         },
-        show: async (block: Block) => {
+        show: async (block: BlockInput) => {
           assertRunning();
           if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot add to the story while reading`);
           // What can be chosen belongs in a view, where it goes when its time is over.

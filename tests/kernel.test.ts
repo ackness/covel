@@ -987,3 +987,63 @@ test("view@1 supports scene for backdrop and cast, surviving focus, undo, branch
   const restored = await makeKernel().restore("copy", await kernel.save("g"));
   assert.deepEqual((await scenes(restored)).map((b) => b.type === "card" && b.title), ["Tavern", "ada", "bo"]);
 });
+
+test("sound blocks validate asset and loop, render unchanged, and survive undo, branches and restore", async () => {
+  const stored = new Map<string, string[]>();
+  const audio = definePlugin({
+    id: "test.audio",
+    state: { track: z.string().default("w/rain.ogg") },
+  })
+    .provide(main, {
+      ...idle,
+      async respond({ text }, ctx) {
+        if (text === "bad") {
+          await ctx.show({ type: "sound", asset: "" });
+          return null;
+        }
+        await ctx.state.set("track", `w/${text}.ogg`);
+        await ctx.show({ type: "sound", asset: `w/${text}-sfx.ogg` });
+        await ctx.show({ type: "sound", asset: `w/${text}.ogg`, loop: true });
+        return null;
+      },
+    })
+    .provide(view, {
+      async show(_, ctx) {
+        return [{ place: "scene" as const, block: { type: "sound" as const, asset: await ctx.state.get("track"), loop: true } }];
+      },
+    });
+  const makeKernel = () => createKernel({ plugins: [memoryStorage(stored), audio] });
+  const kernel = makeKernel();
+  const game = await kernel.create({ id: "g", plugins: [audio.id], main: audio.id });
+  await game.resume();
+
+  // Empty asset is rejected and leaves no step.
+  const beforeBad = game.steps().length;
+  const bad = await game.call("main@1/respond", { text: "bad" });
+  assert.equal(!bad.ok && bad.error.code, "invalid_input");
+  assert.equal(game.steps().length, beforeBad);
+
+  // Default loop is false; explicit loop is preserved in steps, views and render().
+  const startSeq = game.steps().at(-1)!.seq;
+  assert.ok((await game.call("main@1/respond", { text: "storm" })).ok);
+  const stormSeq = game.steps().at(-1)!.seq;
+  const shown = game.steps().at(-1)!.shows.map((s) => game.render(s, "zh"));
+  assert.deepEqual(shown, [
+    { type: "sound", asset: "w/storm-sfx.ogg", loop: false },
+    { type: "sound", asset: "w/storm.ogg", loop: true },
+  ]);
+  assert.deepEqual((await game.views()).map((v) => game.render(v)), [{ type: "sound", asset: "w/storm.ogg", loop: true }]);
+
+  // Undo, branch, restart and restore all keep sound blocks intact.
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual((await game.views()).map((v) => v.block), [{ type: "sound", asset: "w/rain.ogg", loop: true }]);
+  assert.ok((await game.call("kernel@1/goto", { step: startSeq })).ok);
+  assert.ok((await game.call("main@1/respond", { text: "harbour" })).ok);
+  assert.deepEqual((await game.views()).map((v) => v.block), [{ type: "sound", asset: "w/harbour.ogg", loop: true }]);
+  assert.ok((await game.call("kernel@1/goto", { step: stormSeq })).ok);
+  const reopened = await makeKernel().open("g");
+  assert.deepEqual(reopened.steps().find((s) => s.seq === stormSeq)!.shows.map((s) => s.block), shown);
+  const restored = await makeKernel().restore("copy", await kernel.save("g"));
+  assert.deepEqual(restored.steps().find((s) => s.seq === stormSeq)!.shows.map((s) => s.block), shown);
+  assert.deepEqual((await restored.views()).map((v) => v.block), [{ type: "sound", asset: "w/storm.ogg", loop: true }]);
+});

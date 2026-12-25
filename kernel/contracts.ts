@@ -31,9 +31,17 @@ const blockOf = <T extends z.ZodType>(text: T) =>
       rows: z.array(z.object({ name: text, value: text, share: z.number().min(0).max(1).optional() })).max(100).default([]),
     }),
     z.object({ type: z.literal("choices"), options: z.array(optionOf(text)).max(100) }),
+    z.object({
+      type: z.literal("sound"),
+      /** Audio as "world/file" or a stored asset id. */
+      asset: z.string().min(1),
+      /** Repeat until replaced or gone; false plays once. */
+      loop: z.boolean().default(false),
+    }),
   ]);
 export const blockSchema = blockOf(textSchema);
 export type Block = z.infer<typeof blockSchema>;
+export type BlockInput = z.input<typeof blockSchema>;
 
 const readableSchema = blockOf(z.string());
 /** A block in the words of one language. */
@@ -54,6 +62,8 @@ export function renderBlock(block: Block, words: (text: Text) => string): Readab
     }
     case "choices":
       return { ...block, options: block.options.map((option) => ({ ...option, label: words(option.label) })) };
+    case "sound":
+      return { ...block };
   }
 }
 

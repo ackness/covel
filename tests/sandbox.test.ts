@@ -425,3 +425,45 @@ test("sandboxed plugins can return scene views", async () => {
   const back = (await game.views())[0]?.block;
   assert.equal(back?.type === "card" && back.title, "Harbour");
 });
+
+test("sandboxed plugins can combine player settings, scene views and sound blocks", async () => {
+  const plugin = await load(`
+    export default definePlugin({
+      id: "test.first",
+      settings: z.strictObject({
+        bgm: z.string().default("w/calm.ogg").meta({ player: true }),
+      }),
+    })
+      .provide(main, {
+        takeOver: async () => null,
+        async respond({ text }, ctx) {
+          await ctx.show({ type: "text", text });
+          await ctx.show({ type: "sound", asset: "w/chime.ogg" });
+          return null;
+        },
+      })
+      .provide(view, {
+        async show(_, ctx) {
+          return [
+            { place: "scene", block: { type: "card", title: "Dock", image: "w/dock.webp" } },
+            { place: "scene", block: { type: "sound", asset: ctx.settings.bgm, loop: true } },
+          ];
+        },
+      });
+  `);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), plugin] });
+  const game = await kernel.create({ id: "all", plugins: [plugin.id], main: plugin.id });
+  await game.resume();
+  assert.ok((await game.call("main@1/respond", { text: "Listen" })).ok);
+  assert.deepEqual(game.steps().at(-1)!.shows.map((s) => s.block), [
+    { type: "text", text: "Listen" },
+    { type: "sound", asset: "w/chime.ogg", loop: false },
+  ]);
+  assert.ok((await game.call("kernel@1/change", { set: { [plugin.id]: { bgm: "w/storm.ogg" } } })).ok);
+  assert.deepEqual((await game.views()).map((v) => [v.place, v.block]), [
+    ["scene", { type: "card", title: "Dock", image: "w/dock.webp", rows: [] }],
+    ["scene", { type: "sound", asset: "w/storm.ogg", loop: true }],
+  ]);
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual((await game.views())[1]?.block, { type: "sound", asset: "w/calm.ogg", loop: true });
+});

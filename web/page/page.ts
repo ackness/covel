@@ -807,7 +807,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
   let shares: Map<string, number> | undefined;
   function renderTabs(items: ViewBlock[], nextShares?: Map<string, number>): void {
     lastPanel = items;
-    const grouped = Map.groupBy(items, (item) => item.plugin);
+    const grouped = Map.groupBy(items.filter((item) => item.block.type !== "sound"), (item) => item.plugin);
     const tabIds = [...grouped.keys(), ...(world ? ["__world__"] : [])];
     if (!tabIds.includes(activeTab)) activeTab = tabIds[0] ?? "";
     sideTabs.replaceChildren(
@@ -837,10 +837,10 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
       );
     } else {
       const blocks = grouped.get(activeTab) ?? [];
-      sideBody.replaceChildren(...blocks.map(({ plugin, block }) => draw(block, false, plugin, nextShares)));
+      sideBody.replaceChildren(...blocks.flatMap(({ plugin, block }) => draw(block, false, plugin, nextShares) ?? []));
     }
   }
-  const draw = (block: ReadableBlock, isStory = false, plugin?: string, nextShares?: Map<string, number>): HTMLElement => {
+  const draw = (block: ReadableBlock, isStory = false, plugin?: string, nextShares?: Map<string, number>): HTMLElement | undefined => {
     let node: HTMLElement;
     if (block.type === "text")
       node = isStory ? prose(block.text) : el("p", { className: "message", textContent: block.text });
@@ -866,8 +866,9 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
           return row;
         }),
       );
-    else
+    else if (block.type === "choices")
       node = el("div", { className: "choices" }, ...block.options.map((option) => el("button", { textContent: option.label, onclick: () => choose(option) })));
+    else return undefined;
     if (plugin) node.dataset.plugin = plugin;
     return node;
   };
@@ -998,7 +999,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
       if (!cards.length) {
         result.textContent = note ?? t("invalid_input");
         body.replaceChildren(head, branchesSection, savesSection, form, result, choices);
-      } else body.replaceChildren(head, ...cards.map((card) => draw(card)),
+      } else body.replaceChildren(head, ...cards.flatMap((card) => draw(card) ?? []),
         el("div", { className: "choices" }, el("button", { textContent: t("cancel"), onclick: () => details.close() }),
           el("button", { className: "primary", textContent: t("confirm"), onclick: () => change({ add }) })));
     };
@@ -1030,10 +1031,11 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
       last.arrived = true;
       if (!sending && input.value === last.text) input.value = "";
     }
-    const hasStory = step.shows.some((s) => s.story);
-    if (!hasStory) return [...(step.said ? [drawSaid(step)] : []), ...step.shows.map(({ block, story }) => draw(block, story))];
-    const proseNodes = step.shows.filter((s) => s.story).map(({ block }) => draw(block, true));
-    const updates = step.shows.filter((s) => !s.story).map(({ block }) => draw(block, false));
+    const visible = step.shows.filter((s) => s.block.type !== "sound");
+    const hasStory = visible.some((s) => s.story);
+    if (!hasStory) return [...(step.said ? [drawSaid(step)] : []), ...visible.flatMap(({ block, story }) => draw(block, story) ?? [])];
+    const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => draw(block, true) ?? []);
+    const updates = visible.filter((s) => !s.story).flatMap(({ block }) => draw(block, false) ?? []);
     const fold = updates.length > 0
       ? [el("details", { className: "turn-updates", open: openUpdates }, el("summary", { textContent: t("turn_updates").replace("{count}", String(updates.length)) }), el("div", { className: "turn-updates-body" }, ...updates))]
       : [];
@@ -1098,13 +1100,14 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
         adjust.onclick = event.main ? () => adjustGame(event) : null;
         undoable = event.undo;
         const nextShares = new Map<string, number>();
-        sideStatus.replaceChildren(...event.status.map(({ plugin, block }) => draw(block, false, plugin, nextShares)));
+        sideStatus.replaceChildren(...event.status.flatMap(({ plugin, block }) => draw(block, false, plugin, nextShares) ?? []));
         renderTabs(event.panel, nextShares);
-        focus.replaceChildren(...[...event.focus, ...event.ideas].map(({ plugin, block }) => draw(block, false, plugin, nextShares)));
+        const focusBlocks = event.focus.filter((item) => item.block.type !== "sound");
+        focus.replaceChildren(...[...focusBlocks, ...event.ideas].flatMap(({ plugin, block }) => draw(block, false, plugin, nextShares) ?? []));
         shares = nextShares;
         // Who has to choose cannot type; who only gets ideas can.
-        focus.classList.toggle("ideas", event.focus.length === 0);
-        composer.hidden = event.focus.length > 0 && !editing;
+        focus.classList.toggle("ideas", focusBlocks.length === 0);
+        composer.hidden = focusBlocks.length > 0 && !editing;
         if (composer.hidden) {
           if (document.activeElement === document.body) focus.querySelector("button")?.focus(); // The one just used is gone.
         } else if (matchMedia("(hover: hover)").matches) input.focus();
