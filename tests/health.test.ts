@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,7 +13,7 @@ import { loadPlugins } from "../cli/plugins.ts";
 import { createProgram, loadWorld, save } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storagePostgres, type PgClient, type PgPool, type PgQueryResult } from "../plugins/storage-postgres/index.ts";
-import { probeHostFor, resolveHealthTarget } from "../web/healthcheck.ts";
+import { parseListenHost, probeHealth, probeHostFor, resolveHealthTarget } from "../web/healthcheck.ts";
 import { createWeb } from "../web/server.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
 
@@ -151,7 +151,7 @@ test("web/serve.ts honors PORT env var, --host, --public, and exits cleanly on S
   assert.equal(code, 0, "SIGTERM should shut down cleanly with exit code 0");
 });
 
-test("Dockerfile and .dockerignore pin --public in ENTRYPOINT, use healthcheck.ts, and exclude nested data files", async () => {
+test("Dockerfile and .dockerignore pin --public in ENTRYPOINT, use healthcheck.ts, and exclude nested runtime data in isolated BuildKit context", async (t) => {
   const dockerfile = await readFile(resolve(REPO_ROOT, "Dockerfile"), "utf8");
   const dockerignore = await readFile(resolve(REPO_ROOT, ".dockerignore"), "utf8");
   assert.match(dockerfile, /FROM node:26-slim/);
@@ -161,8 +161,72 @@ test("Dockerfile and .dockerignore pin --public in ENTRYPOINT, use healthcheck.t
   assert.match(dockerfile, /ENTRYPOINT \["node", "web\/serve\.ts", "--public"\]/);
   assert.match(dockerfile, /CMD \["--trust-proxy"\]/);
   const lines = dockerignore.split(/\r?\n/);
-  for (const excluded of ["progress", "tests", "desktop", "site", "**/*.db", "**/*.db-*", "**/*.sqlite*", "**/*.jsonl", "**/*.log", "**/.env", "**/.env.*", "**/models.json", "**/trusted.json", "**/media"]) {
-    assert.ok(lines.includes(excluded), `.dockerignore must exclude ${excluded}`);
+  for (const excluded of [
+    "progress", "tests", "desktop", "site", "**/media", "**/assets", "!plugins/assets", "!plugins/assets/**",
+    "**/*.db", "**/*.db-*", "**/*.sqlite*", "**/*.jsonl", "**/*.summary.json", "**/*.log",
+    "**/.env", "**/.env.*", "**/.covel-*", "**/models.json", "**/keys.json", "**/*.keys.json",
+    "**/trusted.json", "**/sources.json", "**/installed.json", "**/network.json", "**/*.network.json", "**/network.keys.json", "**/*.network.keys.json",
+  ]) {
+    assert.ok(lines.includes(excluded), `.dockerignore must exclude/include ${excluded}`);
+  }
+
+  // Verify real BuildKit evaluation in an isolated scratch context when docker buildx is available.
+  if (spawnSync("docker", ["buildx", "version"], { stdio: "ignore" }).status === 0) {
+    const tmp = await mkdtemp(join(tmpdir(), "covel-dockerignore-"));
+    t.after(() => rm(tmp, { recursive: true, force: true }));
+    const ctx = join(tmp, "ctx");
+    const out = join(tmp, "out");
+    await mkdir(join(ctx, "web/assets"), { recursive: true });
+    await mkdir(join(ctx, "web/media"), { recursive: true });
+    await mkdir(join(ctx, "plugins/assets"), { recursive: true });
+    await writeFile(join(ctx, ".dockerignore"), dockerignore);
+    await writeFile(join(ctx, "Dockerfile.ctx"), "FROM scratch\nCOPY . /\n");
+    await writeFile(join(ctx, "web/serve.ts"), "// ok\n");
+    await writeFile(join(ctx, "web/custom.json.keys.json"), '{"secret":"no"}\n');
+    await writeFile(join(ctx, "web/custom.json.network.json"), '{"url":"http://x"}\n');
+    await writeFile(join(ctx, "web/custom.json.network.keys.json"), '{"pass":"no"}\n');
+    await writeFile(join(ctx, "web/record.jsonl"), '{"call":1}\n');
+    await writeFile(join(ctx, "web/record.jsonl.summary.json"), '{"calls":1}\n');
+    await writeFile(join(ctx, "web/.covel-tmp-1234"), "tmp\n");
+    await writeFile(join(ctx, "web/assets/user.png"), "png\n");
+    await writeFile(join(ctx, "web/media/clip.mp3"), "mp3\n");
+    await writeFile(join(ctx, "plugins/assets/index.ts"), "// keep source\n");
+    await writeFile(join(ctx, "plugins/assets/leaked.keys.json"), '{"secret":"no"}\n');
+
+    const res = spawnSync(
+      "docker",
+      ["buildx", "build", "--network=none", "-f", join(ctx, "Dockerfile.ctx"), "--output", `type=local,dest=${out}`, ctx],
+      { encoding: "utf8" },
+    );
+    assert.equal(res.status, 0, `docker buildx context check failed: ${res.stderr}`);
+    const walk = async (dir: string, prefix = ""): Promise<string[]> => {
+      const entries = await readdir(dir, { withFileTypes: true });
+      const found: string[] = [];
+      for (const e of entries) {
+        const rel = prefix ? `${prefix}/${e.name}` : e.name;
+        found.push(e.isDirectory() ? `${rel}/` : rel);
+        if (e.isDirectory()) found.push(...(await walk(join(dir, e.name), rel)));
+      }
+      return found;
+    };
+    const copied = await walk(out);
+    assert.ok(copied.includes("web/serve.ts"), "runtime source web/serve.ts must be included");
+    assert.ok(copied.includes("plugins/assets/index.ts"), "source plugin plugins/assets/index.ts must be preserved");
+    for (const forbidden of [
+      "web/custom.json.keys.json",
+      "web/custom.json.network.json",
+      "web/custom.json.network.keys.json",
+      "web/record.jsonl",
+      "web/record.jsonl.summary.json",
+      "web/.covel-tmp-1234",
+      "web/assets/",
+      "web/assets/user.png",
+      "web/media/",
+      "web/media/clip.mp3",
+      "plugins/assets/leaked.keys.json",
+    ]) {
+      assert.equal(copied.includes(forbidden), false, `BuildKit context must exclude ${forbidden}; got ${copied.join(", ")}`);
+    }
   }
 });
 
@@ -294,7 +358,24 @@ test("web/serve.ts prints actual port for --port 0, brackets IPv6 hosts, probes 
   assert.equal(await runHealthcheck({ COVEL_HOST: "::1", PORT: m6[1]! }), 0);
   assert.equal(await v6.stop(), 0);
 
-  // Non-decimal / out-of-range ports fail fast with non-zero exit.
+  // Non-decimal / out-of-range ports and blank/malformed hosts fail fast with non-zero exit.
+  assert.equal(parseListenHost("[::1]"), "::1");
+  for (const badHost of ["", "   ", "[]", "[ ]", "[::1", "::1]", "[[::1]]"]) {
+    assert.throws(() => parseListenHost(badHost), `parseListenHost must reject ${JSON.stringify(badHost)}`);
+    const proc = spawn(process.execPath, [resolve(REPO_ROOT, "web/serve.ts"), "--public", "--host", badHost], {
+      cwd: REPO_ROOT,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    const [code] = await once(proc, "exit");
+    assert.notEqual(code, 0, `invalid host ${JSON.stringify(badHost)} must be rejected`);
+  }
+  const blankEnvHost = spawn(process.execPath, [resolve(REPO_ROOT, "web/serve.ts"), "--public"], {
+    cwd: REPO_ROOT,
+    env: { ...process.env, COVEL_HOST: "   " },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  assert.notEqual((await once(blankEnvHost, "exit"))[0], 0, "whitespace-only COVEL_HOST must be rejected");
+
   for (const bad of ["0x10", "1e3", " 3300", "70000", "-1", "abc"]) {
     const proc = spawn(process.execPath, [resolve(REPO_ROOT, "web/serve.ts"), "--public", "--port", bad], {
       cwd: REPO_ROOT,
@@ -303,6 +384,70 @@ test("web/serve.ts prints actual port for --port 0, brackets IPv6 hosts, probes 
     const [code] = await once(proc, "exit");
     assert.notEqual(code, 0, `invalid port ${JSON.stringify(bad)} must be rejected`);
   }
+});
+
+test("COVEL_HEALTH_FILE preserves unrelated sentinels/symlinks, survives EADDRINUSE or duplicate instances, recovers stale dead-PID markers, and probe fails cleanly on truncated HTTP", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-health-safe-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  // 1. Existing unrelated sentinel file and symlink to sentinel are never overwritten or deleted.
+  const sentinel = join(dir, "sentinel.txt");
+  const linkPath = join(dir, "link-health.json");
+  await writeFile(sentinel, "do-not-overwrite-sentinel\n");
+  await symlink(sentinel, linkPath);
+  for (const targetFile of [sentinel, linkPath]) {
+    const srv = await spawnServer(t, ["--public", "--host", "127.0.0.1", "--port", "0"], { PORT: undefined, COVEL_HEALTH_FILE: targetFile });
+    assert.equal(await readFile(sentinel, "utf8"), "do-not-overwrite-sentinel\n");
+    assert.equal(await runHealthcheck({ COVEL_HEALTH_FILE: targetFile }), 1);
+    assert.equal(await srv.stop(), 0);
+    assert.equal(await readFile(sentinel, "utf8"), "do-not-overwrite-sentinel\n");
+  }
+
+  // 2. Second instance hitting EADDRINUSE OR binding another port while Instance 1 is alive leaves Instance 1's probe intact.
+  const sharedHealth = join(dir, "shared-health.json");
+  const port1 = await freePort();
+  const srv1 = await spawnServer(t, ["--public", "--host", "127.0.0.1", "--port", String(port1)], { PORT: undefined, COVEL_HEALTH_FILE: sharedHealth });
+  assert.equal(await runHealthcheck({ COVEL_HEALTH_FILE: sharedHealth }), 0);
+
+  // Duplicate instance on same port hits EADDRINUSE before touching sharedHealth.
+  const dupSamePort = spawn(process.execPath, [resolve(REPO_ROOT, "web/serve.ts"), "--public", "--host", "127.0.0.1", "--port", String(port1)], {
+    cwd: REPO_ROOT,
+    env: { ...process.env, COVEL_HEALTH_FILE: sharedHealth },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  assert.notEqual((await once(dupSamePort, "exit"))[0], 0);
+  assert.equal(await runHealthcheck({ COVEL_HEALTH_FILE: sharedHealth }), 0, "EADDRINUSE duplicate must leave live instance probe intact");
+
+  // Second instance on another port refuses to overwrite live Instance 1's health file and leaves it intact on shutdown.
+  const srv2 = await spawnServer(t, ["--public", "--host", "127.0.0.1", "--port", "0"], { PORT: undefined, COVEL_HEALTH_FILE: sharedHealth });
+  assert.equal(await runHealthcheck({ COVEL_HEALTH_FILE: sharedHealth }), 0);
+  assert.equal(await srv2.stop(), 0);
+  assert.equal(await runHealthcheck({ COVEL_HEALTH_FILE: sharedHealth }), 0, "stopping non-owner instance must not unlink Instance 1's probe");
+
+  // 3. After abnormal SIGKILL crash (stale marker with dead PID), probe fails immediately and restarted instance reclaims it cleanly.
+  const killed = once(srv1.proc, "exit");
+  srv1.proc.kill("SIGKILL");
+  await killed;
+  assert.equal(await runHealthcheck({ COVEL_HEALTH_FILE: sharedHealth }), 1, "stale dead-PID marker must report unhealthy");
+  const srv3 = await spawnServer(t, ["--public", "--host", "127.0.0.1", "--port", "0"], { PORT: undefined, COVEL_HEALTH_FILE: sharedHealth });
+  assert.equal(await runHealthcheck({ COVEL_HEALTH_FILE: sharedHealth }), 0, "restarted instance must cleanly reclaim stale dead-PID marker");
+  assert.equal(await srv3.stop(), 0);
+
+  // 4. Truncated HTTP 200 response resolves false promptly and standalone web/healthcheck.ts exits 1 (not 13).
+  const truncServer = createServer((socket) => {
+    socket.once("data", () => {
+      socket.write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{", () => socket.destroy());
+    });
+  });
+  truncServer.listen(0, "127.0.0.1");
+  await once(truncServer, "listening");
+  t.after(() => new Promise<void>((res) => truncServer.close(() => res())));
+  const truncPort = (truncServer.address() as AddressInfo).port;
+
+  const started = Date.now();
+  assert.equal(await probeHealth({ host: "127.0.0.1", port: truncPort }, 2000), false);
+  assert.ok(Date.now() - started < 1500, "truncated response must settle immediately without waiting for timeout");
+  assert.equal(await runHealthcheck({ COVEL_HOST: "127.0.0.1", PORT: String(truncPort) }), 1, "standalone probe must exit 1 (not 13) on truncated HTTP");
 });
 
 test("graceful shutdown during multi-step PostgreSQL POST /restore completes one atomic BEGIN..COMMIT before pool.end()", async (t) => {
