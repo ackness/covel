@@ -54,5 +54,15 @@ export const lore = defineContract("lore@1", {
       effect: "read",
       callers: ["player", "plugin"],
     },
+    filter: {
+      description: "Filter the almanac panel by category and/or search query; pass null to clear.",
+      input: z.object({
+        category: loreCategorySchema.nullable().optional(),
+        query: z.string().trim().max(100).nullable().optional(),
+      }),
+      output: z.null(),
+      effect: "write",
+      callers: ["player"],
+    },
   },
 });

@@ -27,7 +27,15 @@ const foundRecord = z.strictObject({
   about: z.string().default(""),
   keys: z.array(z.string()).default([]),
 });
-const state = { told: appendOnly(z.string()), found: appendOnly(foundRecord) };
+const filterSchema = z.strictObject({
+  category: loreCategorySchema.nullable().default(null),
+  query: z.string().nullable().default(null),
+});
+const state = {
+  told: appendOnly(z.string()),
+  found: appendOnly(foundRecord),
+  filter: filterSchema.nullable().default(null),
+};
 type C = Ctx<{}, typeof state, typeof settings>;
 
 /** More at once would drown what the player just said; the rest comes when it is mentioned again. */
@@ -114,6 +122,14 @@ export default definePlugin({ id: "official.lore", state, settings })
         entries: visible.filter((e) => (!category || e.category === category) && (!query || matchesQuery(e, query))),
       };
     },
+    async filter({ category, query }, ctx) {
+      const current = (await ctx.state.get("filter")) ?? { category: null, query: null };
+      const nextCategory = category === undefined ? current.category : category;
+      const nextQuery = query === undefined ? current.query : (query?.trim() || null);
+      if (nextCategory === current.category && nextQuery === current.query) return null;
+      await ctx.state.set("filter", nextCategory === null && nextQuery === null ? null : { category: nextCategory, query: nextQuery });
+      return null;
+    },
   })
   .provide(facts, {
     async tell({ news, before }, ctx) {
@@ -147,24 +163,52 @@ export default definePlugin({ id: "official.lore", state, settings })
   })
   .provide(view, {
     async show(_, ctx) {
-      const { visible } = await collect(ctx);
+      const { visible, counts } = await collect(ctx);
       if (visible.length === 0) return [];
+      const active = await ctx.state.get("filter");
       const portrait = (e: LoreEntryView) => ({
         place: "panel" as const,
         block: { type: "card" as const, title: e.name, ...(e.about ? { text: e.about } : {}), ...(e.image ? { image: e.image } : {}), rows: [] },
       });
-      if (visible.every((e) => e.category === "person")) return visible.map(portrait);
+      if (!active && visible.every((e) => e.category === "person")) return visible.map(portrait);
+
+      const shown = visible.filter((e) => (!active?.category || e.category === active.category) && (!active?.query || matchesQuery(e, active.query)));
       const blocks: { place: "panel"; block: Block }[] = [];
-      for (const category of CATEGORIES) {
-        const group = visible.filter((e) => e.category === category);
-        if (!group.length) continue;
-        const rows = category === "person" ? group.filter((e) => !e.image) : group;
-        if (category === "person") blocks.push(...group.filter((e) => e.image).map(portrait));
-        if (rows.length)
-          blocks.push({
-            place: "panel",
-            block: { type: "card", title: { key: `group_${category}`, values: { count: rows.length } }, rows: rows.map((e) => ({ name: e.name, value: e.about })) },
-          });
+      if (active?.query) {
+        blocks.push({
+          place: "panel",
+          block: {
+            type: "card",
+            title: { key: "search_title", values: { query: active.query } },
+            ...(shown.length === 0 ? { text: { key: "no_matches" } } : {}),
+            rows: shown.map((e) => ({ name: e.name, value: e.about })),
+          },
+        });
+      } else if (shown.length === 0) {
+        blocks.push({ place: "panel", block: { type: "card", title: { key: "title" }, text: { key: "no_matches" }, rows: [] } });
+      } else {
+        for (const category of CATEGORIES) {
+          const group = shown.filter((e) => e.category === category);
+          if (!group.length) continue;
+          const rows = category === "person" ? group.filter((e) => !e.image) : group;
+          if (category === "person") blocks.push(...group.filter((e) => e.image).map(portrait));
+          if (rows.length)
+            blocks.push({
+              place: "panel",
+              block: { type: "card", title: { key: `group_${category}`, values: { count: rows.length } }, rows: rows.map((e) => ({ name: e.name, value: e.about })) },
+            });
+        }
+      }
+
+      const nonEmpty = CATEGORIES.filter((c) => counts[c] > 0);
+      if (nonEmpty.length >= 2 || active !== null) {
+        const options: Extract<Block, { type: "choices" }>["options"] = [];
+        if (active !== null)
+          options.push({ label: { key: "filter_all", values: { count: visible.length } }, call: "lore@1/filter", input: { category: null, query: null } });
+        for (const cat of nonEmpty)
+          if (!(active?.category === cat && !active?.query))
+            options.push({ label: { key: `group_${cat}`, values: { count: counts[cat] } }, call: "lore@1/filter", input: { category: cat, query: null } });
+        if (options.length) blocks.push({ place: "panel", block: { type: "choices", options } });
       }
       return blocks;
     },

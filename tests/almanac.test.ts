@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { createKernel, definePlugin, type Json } from "#kernel";
 import type { LoreEntryView } from "#contracts/lore";
 import { model } from "#contracts/model";
+import { checkPack } from "../cli/check.ts";
+import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
+import { createProgram, restore, save } from "../cli/program.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
@@ -134,6 +141,129 @@ test("bookkeeper discovers all four categories, deduplicates updates, and suppor
   assert.ok((await game.call("kernel@1/change", { off: ["official.lore"] })).ok);
   assert.deepEqual(await panel(), []);
   assert.match((await turn("I walk on", "Quiet fog.")).narrator, /No longer true:/);
+});
+
+test("panel category and query filters show only non-empty categories and never leak secrets", async () => {
+  const { game, panel, turn } = await setup({
+    "official.lore": {
+      entries: [
+        { id: "vault", name: "Secret Vault", category: "place", hidden: true, about: "Locked beneath the pier.", text: "HIDDEN_VAULT_SECRET" },
+      ],
+    },
+  });
+
+  await turn(
+    "I explore the harbor",
+    "You find the Bone Arch and hear of the Tide Bell.",
+    { name: "lore@1/learn", input: { name: "Bone Arch", category: "place", about: "Megalith uncovered at ebb." } },
+    { name: "lore@1/learn", input: { name: "Tide Bell", category: "legend", about: "Strikes four times before deep ebb." } },
+  );
+
+  // Choices list ONLY non-empty categories (place, legend) — never empty person/item.
+  const initial = await panel("en");
+  const initialChoices = initial.find((b) => b.type === "choices");
+  assert.ok(initialChoices && initialChoices.type === "choices");
+  assert.deepEqual(initialChoices.options.map((o) => o.label), ["Places (1)", "Legends (1)"]);
+
+  // Filter to Places only.
+  assert.ok((await game.call("lore@1/filter", { category: "place", query: null })).ok);
+  const placesOnly = await panel("en");
+  assert.deepEqual(placesOnly.filter((b) => b.type === "card").map((b) => b.title), ["Places (1)"]);
+  const filteredChoices = placesOnly.find((b) => b.type === "choices");
+  assert.ok(filteredChoices && filteredChoices.type === "choices");
+  assert.deepEqual(filteredChoices.options.map((o) => o.label), ["All (2)", "Legends (1)"]);
+
+  // No-op filter stores no extra step.
+  const beforeNoop = game.steps().length;
+  assert.ok((await game.call("lore@1/filter", { category: "place", query: null })).ok);
+  assert.equal(game.steps().length, beforeNoop);
+
+  // Keyword query matching hidden entry returns No matching entries (never leaks).
+  assert.ok((await game.call("lore@1/filter", { category: null, query: "Vault" })).ok);
+  const emptySearch = await panel("en");
+  assert.deepEqual(emptySearch.filter((b) => b.type === "card"), [{ type: "card", title: "Search: Vault", text: "No matching entries.", rows: [] }]);
+
+  // Keyword query matching a learned entry shows it, and clearing restores all categories.
+  assert.ok((await game.call("lore@1/filter", { category: null, query: "Megalith" })).ok);
+  const hit = await panel("en");
+  assert.deepEqual(hit.filter((b) => b.type === "card"), [{ type: "card", title: "Search: Megalith", rows: [{ name: "Bone Arch", value: "Megalith uncovered at ebb." }] }]);
+
+  assert.ok((await game.call("lore@1/filter", { category: null, query: null })).ok);
+  assert.deepEqual((await panel("en")).filter((b) => b.type === "card").map((b) => b.title), ["Places (1)", "Legends (1)"]);
+});
+
+test("almanac survives undo, restart, second route, save/restore, pack check and CLI", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-b4-"));
+  t.after(() => rm(dir, { recursive: true }));
+  const packsDir = join(dir, "packs");
+  const worldDir = join(packsDir, "chronicle");
+  await mkdir(worldDir, { recursive: true });
+  const gamesDb = join(dir, "games.db");
+
+  await writeFile(join(worldDir, "world.json"), JSON.stringify({
+    title: { en: "Chronicle", zh: "编年史" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.lore"],
+    settings: {
+      "official.narrator": { world: { file: { en: "en.md", zh: "zh.md" } } },
+      "official.lore": { entries: { file: { en: "lore.en.json", zh: "lore.zh.json" } } },
+    },
+  }));
+  await writeFile(join(worldDir, "en.md"), "You stand at Lantern Pier beside the Old Bell.");
+  await writeFile(join(worldDir, "zh.md"), "你站在灯塔栈桥旁，听着古钟回响。");
+  await writeFile(join(worldDir, "lore.en.json"), JSON.stringify([
+    { id: "pier", name: "Lantern Pier", category: "place", about: "Timber dock in the fog.", text: "Pier lore." },
+    { id: "bell", name: "Old Bell", category: "legend", about: "Rings at ebb.", text: "Bell lore." },
+    { id: "vault", name: "Secret Vault", category: "place", hidden: true, about: "Flooded crypt.", text: "Vault secret." },
+  ]));
+  await writeFile(join(worldDir, "lore.zh.json"), JSON.stringify([
+    { id: "pier", name: "灯塔栈桥", category: "place", about: "雾中的木制栈桥。", text: "栈桥设定。" },
+    { id: "bell", name: "古钟", category: "legend", about: "退潮时鸣响。", text: "古钟设定。" },
+    { id: "vault", name: "密室", category: "place", hidden: true, about: "被水淹没的密室。", text: "密室秘密。" },
+  ]));
+
+  // Bilingual pack check passes.
+  const checked = await checkPack(findPacks({ packs: packsDir }), worldDir, gamesDb);
+  assert.deepEqual(checked.problems, []);
+
+  // CLI plays Chronicle: mention both entries, then pick option 1 (Places (1)) to filter panel.
+  const cli = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--packs", packsDir, "--games", gamesDb, "--world", "chronicle", "--game", "c1", "--language", "en"],
+    { input: "I walk from Lantern Pier to the Old Bell\n1\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stdout, /\[Places \(1\)\]/);
+  assert.match(cli.stdout, /1\. All \(2\)/);
+  assert.doesNotMatch(cli.stdout, /Secret Vault|Vault secret/);
+
+  // Reopen after restart: filter state persists, undo reverts filter, second route branches cleanly.
+  const prog1 = await createProgram({ packs: packsDir, games: gamesDb });
+  const reopened = await prog1.kernel.open("c1");
+  const filteredSeq = reopened.steps().at(-1)!.seq;
+  assert.deepEqual((await reopened.views()).filter((v) => v.plugin === "official.lore" && v.block.type === "card").map((v) => reopened.render(v)), [
+    { type: "card", title: "Places (1)", rows: [{ name: "Lantern Pier", value: "Timber dock in the fog." }] },
+  ]);
+
+  assert.ok((await reopened.call("kernel@1/undo", null)).ok);
+  const unfilteredSeq = reopened.steps().at(-1)!.seq;
+  assert.equal((await reopened.views()).filter((v) => v.plugin === "official.lore" && v.block.type === "card").length, 2);
+
+  // Branch 2: filter to Legends instead.
+  assert.ok((await reopened.call("lore@1/filter", { category: "legend", query: null })).ok);
+  assert.deepEqual((await reopened.views()).filter((v) => v.plugin === "official.lore" && v.block.type === "card").map((v) => reopened.render(v)), [
+    { type: "card", title: "Legends (1)", rows: [{ name: "Old Bell", value: "Rings at ebb." }] },
+  ]);
+
+  // Switch back to Branch 1 (Places filter), save and restore.
+  assert.ok((await reopened.call("kernel@1/goto", { step: filteredSeq })).ok);
+  assert.ok(filteredSeq !== unfilteredSeq);
+  const exported = await save(prog1.kernel, "c1");
+  const prog2 = await createProgram({ packs: packsDir, games: gamesDb });
+  const restored = await restore(prog2.kernel, prog2.packs, exported);
+  assert.deepEqual((await restored.views()).filter((v) => v.plugin === "official.lore" && v.block.type === "card").map((v) => restored.render(v)), [
+    { type: "card", title: "Places (1)", rows: [{ name: "Lantern Pier", value: "Timber dock in the fog." }] },
+  ]);
 });
 
 test("simple person-only worlds keep their exact portrait panel with no extra clutter", async () => {
