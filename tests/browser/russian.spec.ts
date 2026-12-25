@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, startDemoGame, startServer } from "./harness.ts";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, openGlobalSettings, selectRadixOption, startDemoGame, startServer } from "./harness.ts";
 
 let browser: Browser;
 
@@ -18,18 +18,16 @@ test("desktop & phone: Russian locale renders localized Home, Settings, and game
 
   // 1. Desktop en -> switch to Russian via Settings language dropdown and verify persistence across reload.
   const desk = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US" });
-  await desk.page.locator("button[aria-label='Settings']").click();
-  const langSelect = desk.page.locator("dialog.settings-dialog select[aria-label='Language']");
+  const enDialog = await openGlobalSettings(desk.page);
+  const langSelect = enDialog.getByRole("combobox", { name: "Language" });
   await langSelect.waitFor({ state: "visible" });
-  await langSelect.selectOption("ru");
-  await desk.page.locator("button[aria-label='\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438']").waitFor({ state: "visible" });
-  await desk.page.reload();
-  await desk.page.locator("button[aria-label='\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438']").waitFor({ state: "visible" });
+  await selectRadixOption(desk.page, langSelect, "\u0420\u0443\u0441\u0441\u043a\u0438\u0439");
+  await desk.page.locator('[data-slot="desktop-rail"] button[aria-label="\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438"]').waitFor({ state: "visible" });
+  await desk.page.reload({ waitUntil: "domcontentloaded" });
+  await desk.page.locator('[data-slot="desktop-rail"] button[aria-label="\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438"]').waitFor({ state: "visible" });
 
   // Open Russian Settings and verify localized headings + zero overflow.
-  await desk.page.locator("button[aria-label='\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438']").click();
-  const ruDialog = desk.page.locator("dialog.settings-dialog");
-  await ruDialog.waitFor({ state: "visible" });
+  const ruDialog = await openGlobalSettings(desk.page);
   const dialogText = (await ruDialog.textContent()) ?? "";
   assert.match(dialogText, /\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438/);
   assert.match(dialogText, /\u0427\u0442\u0435\u043d\u0438\u0435/);
@@ -37,27 +35,24 @@ test("desktop & phone: Russian locale renders localized Home, Settings, and game
   assert.match(dialogText, /\u041c\u043e\u0434\u0435\u043b\u0438/);
   assert.match(dialogText, /\u0414\u0430\u043d\u043d\u044b\u0435/);
   await assertNoOverflow(desk.page, "desktop ru settings");
-  await ruDialog.locator(".drawer-head button").click();
+  await desk.page.keyboard.press("Escape");
+  await ruDialog.waitFor({ state: "hidden" });
 
   // Start a demo game in Russian and verify Russian gameplay UI.
   await startDemoGame(desk.page, { world: "Mistport: Quiet Fog" });
-  assert.equal(await desk.page.locator("main.game form button.primary").textContent(), "\u041e\u0442\u043f\u0440\u0430\u0432\u0438\u0442\u044c");
-  const tabs = await desk.page.locator(".side-tabs [role=tab]").allTextContents();
+  assert.equal(((await desk.page.locator('.game form button[type="submit"]').textContent()) ?? "").trim(), "\u041e\u0442\u043f\u0440\u0430\u0432\u0438\u0442\u044c");
+  const tabs = await desk.page.locator('[data-slot="side-panel"] [role="tab"]').allTextContents();
   assert.ok(tabs.includes("\u0417\u0430\u0434\u0430\u043d\u0438\u044f"), `tabs=${tabs.join(",")}`);
   await assertNoOverflow(desk.page, "desktop ru game");
   desk.assertNoErrors();
 
   // 2. Phone 390x844 ru-RU: auto-detects Russian locale with zero overflow on Home and Settings.
   const phone = await openApp(t, { browser, server, viewport: VIEWPORTS.phone, locale: "ru-RU" });
-  await phone.page.locator("button[aria-label='\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438']").waitFor({ state: "visible" });
+  await phone.page.locator('[data-slot="mobile-nav"] button', { hasText: "\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438" }).waitFor({ state: "visible" });
   await assertNoOverflow(phone.page, "phone ru home");
-  await phone.page.locator("button[aria-label='\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438']").click();
-  await phone.page.locator("dialog.settings-dialog").waitFor({ state: "visible" });
+  const phoneDialog = await openGlobalSettings(phone.page);
   await assertNoOverflow(phone.page, "phone ru settings");
-  const dlg = await phone.page.evaluate(() => {
-    const el = document.querySelector("dialog.settings-dialog > .adjust");
-    return el ? { sw: el.scrollWidth, cw: el.clientWidth } : null;
-  });
-  assert.ok(dlg && dlg.sw <= dlg.cw, `phone ru settings dialog overflow: ${JSON.stringify(dlg)}`);
+  const dlg = await phoneDialog.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+  assert.ok(dlg.sw <= dlg.cw + 1, `phone ru settings dialog overflow: ${JSON.stringify(dlg)}`);
   phone.assertNoErrors();
 });

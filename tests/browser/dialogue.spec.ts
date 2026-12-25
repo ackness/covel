@@ -212,9 +212,9 @@ test("open version compare refreshes on cast departure and shared pending avatar
 
   // Create a sibling reply version via Edit so Compare appears, open Compare, then depart Su Yao -> Compare refreshes immediately!
   await page.locator(".said .said-edit").last().click();
-  const form = page.locator("main.game form");
+  const form = page.locator(".game form");
   await form.getByRole("textbox").fill('Fog shifts.\nSu Yao: "Second version."\nOld Ge: "Standing watch."');
-  await form.getByRole("button").click();
+  await form.locator('button[type="submit"]').click();
   await page.locator(".reply-versions .version-compare-toggle").waitFor({ state: "visible" });
   await page.locator(".reply-versions .version-compare-toggle").click();
   await page.locator(".version-compare .dialogue-name", { hasText: "Su Yao" }).first().waitFor({ state: "visible" });

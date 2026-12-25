@@ -32,34 +32,34 @@ test("desktop & phone: uploading a Covel V1 save shows a clear localized notice 
 
   // Desktop en: uploading V1 save displays clear V1 notice, non-V1 junk displays invalid_save.
   const desk = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
-  await desk.page.locator(".hero-actions input[type='file']").setInputFiles({
+  await desk.page.locator('[data-slot="home-view"] input[type="file"]').setInputFiles({
     name: "covel-v1-save.json",
     mimeType: "application/json",
     buffer: V1_SAVE,
   });
-  const problem = desk.page.locator("section.hero > p.problem").last();
+  const problem = desk.page.locator('[data-slot="restore-error"]');
   await problem.waitFor({ state: "visible" });
   assert.match((await problem.textContent()) ?? "", /Covel V1 save and cannot be converted/i);
-  assert.equal(await desk.page.locator("nav.games a").count(), 0);
+  assert.equal(await desk.page.locator('[data-slot="saves-list"] [data-game-id]').count(), 0);
   await assertNoOverflow(desk.page, "desktop v1 save notice");
 
-  await desk.page.locator(".hero-actions input[type='file']").setInputFiles({
+  await desk.page.locator('[data-slot="home-view"] input[type="file"]').setInputFiles({
     name: "bad.json",
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify({ random: 123 })),
   });
-  await desk.page.waitForFunction(() => (document.querySelector("section.hero > p.problem:last-of-type")?.textContent ?? "").includes("not a valid Covel saved game"));
-  assert.deepEqual(desk.errors.filter((e) => !e.includes("status of 400")), []);
+  await desk.page.waitForFunction(() => (document.querySelector('[data-slot="restore-error"]')?.textContent ?? "").includes("not a valid Covel saved game"));
+  desk.assertNoErrors();
 
   // Phone 390x844 zh-CN: uploading V1 save shows localized Chinese notice with zero overflow.
   const phone = await openApp(t, { browser, server, viewport: VIEWPORTS.phone, locale: "zh-CN", allowHttpErrors: true });
-  await phone.page.locator(".hero-actions input[type='file']").setInputFiles({
+  await phone.page.locator('[data-slot="home-view"] input[type="file"]').setInputFiles({
     name: "covel-v1-save.json",
     mimeType: "application/json",
     buffer: V1_SAVE,
   });
-  await phone.page.waitForFunction(() => (document.querySelector("section.hero > p.problem:last-of-type")?.textContent ?? "").includes("Covel V1"));
-  assert.match((await phone.page.locator("section.hero > p.problem").last().textContent()) ?? "", /Covel V1.*\u65e0\u6cd5\u81ea\u52a8\u8f6c\u6362/);
+  await phone.page.waitForFunction(() => (document.querySelector('[data-slot="restore-error"]')?.textContent ?? "").includes("Covel V1"));
+  assert.match((await phone.page.locator('[data-slot="restore-error"]').textContent()) ?? "", /Covel V1.*\u65e0\u6cd5\u81ea\u52a8\u8f6c\u6362/);
   await assertNoOverflow(phone.page, "phone v1 save notice zh-CN");
-  assert.deepEqual(phone.errors.filter((e) => !e.includes("status of 400")), []);
+  phone.assertNoErrors();
 });

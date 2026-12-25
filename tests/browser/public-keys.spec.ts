@@ -6,7 +6,7 @@ import { after, before, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, waitForState, type DemoServer } from "./harness.ts";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, openGlobalSettings, sendAnswer, startDemoGame, waitForState, type DemoServer } from "./harness.ts";
 
 let browser: Browser;
 
@@ -68,22 +68,22 @@ test("public demo session key UI: test, apply, play turn, reload without leaking
   const secret = "browser-visitor-token-555555";
 
   const a = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US" });
-  await a.page.getByRole("button", { name: "Settings" }).click();
-  const dialog = a.page.getByRole("dialog", { name: "Settings" });
+  const dialog = await openGlobalSettings(a.page, "Models");
   await dialog.getByText(/Held in server memory only/i).waitFor({ state: "visible" });
   assert.equal(await dialog.getByRole("button", { name: "Save" }).count(), 0);
-  assert.equal(await dialog.getByRole("combobox", { name: "Address" }).inputValue(), mockUrl);
+  assert.equal(((await dialog.getByRole("combobox", { name: "API address" }).textContent()) ?? "").trim(), mockUrl);
 
   await dialog.getByRole("textbox", { name: "Model" }).fill("demo-live");
   await dialog.getByLabel("API key").fill(secret);
   await dialog.getByRole("button", { name: "Test connection" }).click();
   await dialog.getByText("Connected", { exact: true }).waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Use for session" }).click();
-  await dialog.getByText(/Session model active/i).waitFor({ state: "visible" });
+  await a.page.locator('[data-slot="toast"]', { hasText: /Session model active/i }).last().waitFor({ state: "visible" });
   assert.equal(await dialog.getByLabel("API key").inputValue(), "");
   await dialog.getByRole("button", { name: "Clear key" }).waitFor({ state: "visible" });
   await assertNoOverflow(a.page, "public desktop session key settings");
   await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
 
   // Start mist-harbour, complete setup, and play a turn served by Visitor A's key.
   await startDemoGame(a.page, { world: "Mistport: Quiet Fog" });
@@ -92,16 +92,16 @@ test("public demo session key UI: test, apply, play turn, reload without leaking
   assert.ok(auths.includes(`Bearer ${secret}`));
 
   // Reload: key is never returned in DOM or browser storage, while session remains active and demo banner stays hidden.
-  await a.page.goto(server.url);
-  await a.page.locator("main.home").waitFor({ state: "visible" });
-  assert.equal(await a.page.locator(".no-model-bar").isVisible(), false);
+  await a.page.goto(server.url, { waitUntil: "domcontentloaded" });
+  await a.page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  assert.equal(await a.page.locator('[data-slot="no-model-banner"]').isVisible(), false);
   const storedText = await a.page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
   assert.equal(storedText.includes(secret), false, "API key must never be stored in localStorage/sessionStorage");
-  await a.page.getByRole("button", { name: "Settings" }).click();
-  await dialog.waitFor({ state: "visible" });
-  assert.equal(await dialog.getByLabel("API key").inputValue(), "");
-  assert.match((await dialog.getByLabel("API key").getAttribute("placeholder")) ?? "", /Key active in session/i);
-  await dialog.getByRole("button", { name: "Close" }).click();
+  const reloadedDialog = await openGlobalSettings(a.page, "Models");
+  assert.equal(await reloadedDialog.getByLabel("API key").inputValue(), "");
+  assert.match((await reloadedDialog.getByLabel("API key").getAttribute("placeholder")) ?? "", /Key active in session/i);
+  await reloadedDialog.getByRole("button", { name: "Close" }).click();
+  await reloadedDialog.waitFor({ state: "hidden" });
 
   // Active allowlisted subpath URL saved via API appears in dropdown with active-key hint and updates with blank key.
   const subpathUrl = `${mockUrl}/team`;
@@ -114,30 +114,29 @@ test("public demo session key UI: test, apply, play turn, reload without leaking
     return r.status;
   }, { url: subpathUrl, key: secret });
   assert.equal(subStatus, 200);
-  await a.page.reload();
-  await a.page.locator("main.home").waitFor({ state: "visible" });
-  assert.equal(await a.page.locator(".no-model-bar").isVisible(), false);
-  await a.page.getByRole("button", { name: "Settings" }).click();
-  await dialog.waitFor({ state: "visible" });
-  assert.equal(await dialog.getByRole("combobox", { name: "Address" }).inputValue(), subpathUrl);
-  assert.match((await dialog.getByLabel("API key").getAttribute("placeholder")) ?? "", /Key active in session/i);
-  await dialog.getByRole("textbox", { name: "Model" }).fill("demo-sub-2");
-  await dialog.getByRole("button", { name: "Use for session" }).click();
-  await dialog.getByText(/Session model active/i).waitFor({ state: "visible" });
+  await a.page.reload({ waitUntil: "domcontentloaded" });
+  await a.page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  assert.equal(await a.page.locator('[data-slot="no-model-banner"]').isVisible(), false);
+  const subDialog = await openGlobalSettings(a.page, "Models");
+  assert.equal(((await subDialog.getByRole("combobox", { name: "API address" }).textContent()) ?? "").trim(), subpathUrl);
+  assert.match((await subDialog.getByLabel("API key").getAttribute("placeholder")) ?? "", /Key active in session/i);
+  await subDialog.getByRole("textbox", { name: "Model" }).fill("demo-sub-2");
+  await subDialog.getByRole("button", { name: "Use for session" }).click();
+  await a.page.locator('[data-slot="toast"]', { hasText: /Session model active/i }).last().waitFor({ state: "visible" });
 
   // Separate Visitor B sees zero active key from Visitor A.
   const b = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US" });
-  await b.page.getByRole("button", { name: "Settings" }).click();
-  const dialogB = b.page.getByRole("dialog", { name: "Settings" });
+  const dialogB = await openGlobalSettings(b.page, "Models");
   await dialogB.getByText(/Held in server memory only/i).waitFor({ state: "visible" });
   assert.equal(await dialogB.getByRole("button", { name: "Clear key" }).isVisible(), false);
 
   // Visitor A clears session key cleanly and closing Settings restores the Home demo banner immediately.
-  await dialog.getByRole("button", { name: "Clear key" }).click();
-  await dialog.getByText(/Session key cleared/i).waitFor({ state: "visible" });
-  assert.equal(await dialog.getByRole("button", { name: "Clear key" }).isVisible(), false);
-  await dialog.getByRole("button", { name: "Close" }).click();
-  await a.page.locator(".no-model-bar").waitFor({ state: "visible" });
+  await subDialog.getByRole("button", { name: "Clear key" }).click();
+  await a.page.locator('[data-slot="toast"]', { hasText: /Session key cleared/i }).last().waitFor({ state: "visible" });
+  assert.equal(await subDialog.getByRole("button", { name: "Clear key" }).isVisible(), false);
+  await subDialog.getByRole("button", { name: "Close" }).click();
+  await subDialog.waitFor({ state: "hidden" });
+  await a.page.locator('[data-slot="no-model-banner"]').waitFor({ state: "visible" });
 
   a.assertNoErrors();
   b.assertNoErrors();
@@ -146,17 +145,17 @@ test("public demo session key UI: test, apply, play turn, reload without leaking
 test("phone width + zh-CN: public session model key panel works without overflow", async (t: TestContext) => {
   const { server } = await startPublicKeyFixture(t);
   const { page, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.phone, locale: "zh-CN" });
-  await page.locator("nav.rail button", { hasText: "\u8bbe\u7f6e" }).click();
-  const dialog = page.locator("dialog.settings-dialog[open]");
+  const dialog = await openGlobalSettings(page, "\u6a21\u578b");
   await dialog.getByText(/\u4ec5\u6682\u5b58\u5728\u4f1a\u8bdd\u5185\u5b58\u4e2d/).waitFor({ state: "visible" });
   await dialog.getByRole("textbox", { name: "\u6a21\u578b" }).fill("demo-zh");
   await dialog.getByLabel("\u5bc6\u94a5").fill("zh-ephemeral-token-123456");
   await dialog.getByRole("button", { name: "\u7528\u4e8e\u5f53\u524d\u4f1a\u8bdd" }).click();
-  await dialog.getByText(/\u4f1a\u8bdd\u6a21\u578b\u5df2\u542f\u7528/).waitFor({ state: "visible" });
+  await page.locator('[data-slot="toast"]', { hasText: /\u4f1a\u8bdd\u6a21\u578b\u5df2\u542f\u7528/ }).last().waitFor({ state: "visible" });
   await assertNoOverflow(page, "phone zh-CN public session model key");
   await dialog.getByRole("button", { name: "\u6e05\u9664\u5bc6\u94a5" }).click();
-  await dialog.getByText(/\u5df2\u6e05\u9664\u4f1a\u8bdd\u5bc6\u94a5/).waitFor({ state: "visible" });
-  await dialog.locator(".drawer-head button").click();
+  await page.locator('[data-slot="toast"]', { hasText: /\u5df2\u6e05\u9664\u4f1a\u8bdd\u5bc6\u94a5/ }).last().waitFor({ state: "visible" });
+  await dialog.getByRole("button", { name: "\u5173\u95ed" }).click();
+  await dialog.waitFor({ state: "hidden" });
   assertNoErrors();
 });
 
@@ -167,13 +166,13 @@ test("session model loss after idle eviction or server restart warns without sil
   const a = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
   const aPageErrors: string[] = [];
   a.page.on("pageerror", (e) => aPageErrors.push(e.message));
-  await a.page.getByRole("button", { name: "Settings" }).click();
-  const dialog = a.page.getByRole("dialog", { name: "Settings" });
+  const dialog = await openGlobalSettings(a.page, "Models");
   await dialog.getByRole("textbox", { name: "Model" }).fill("demo-live");
   await dialog.getByLabel("API key").fill(secret);
   await dialog.getByRole("button", { name: "Use for session" }).click();
-  await dialog.getByText(/Session model active/i).waitFor({ state: "visible" });
+  await a.page.locator('[data-slot="toast"]', { hasText: /Session model active/i }).last().waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
 
   await startDemoGame(a.page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   await sendAnswer(a.page, "Check the signal lamp");
@@ -194,35 +193,40 @@ test("session model loss after idle eviction or server restart warns without sil
     return list.some((r) => !r.deleted && r.stepCount >= 3);
   });
 
-  const alertNotice = a.page.locator('.notice[role="alert"]');
+  const alertNotice = a.page.locator('.composer-dock [data-slot="alert"]');
   // 1. Idle eviction while session model is active: pauses reconnects and warns immediately.
-  await a.page.locator("main.game form").getByRole("textbox").fill("Keep this for real model");
+  await a.page.locator(".game form").getByRole("textbox").fill("Keep this for real model");
   assert.equal(advanceAndSweep(31 * 60_000), 1);
   assert.equal(stats().visitors, 0);
   await alertNotice.getByText(/session model key was cleared/i).waitFor({ state: "visible" });
 
   // Submitting before re-entering the key restores the save, refreshes hasModel=false, keeps the draft, and MUST NOT commit a (demo) reply!
-  await a.page.locator("main.game form").getByRole("button").click();
+  await a.page.locator('.game form button[type="submit"]').click();
   await a.page.waitForFunction(
     (oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle",
     idBeforeIdle,
   );
   await alertNotice.getByText(/session model key was cleared/i).waitFor({ state: "visible" });
-  assert.equal(await a.page.locator("main.game form").getByRole("textbox").inputValue(), "Keep this for real model");
+  assert.equal(await a.page.locator(".game form").getByRole("textbox").inputValue(), "Keep this for real model");
   const storyAfterEvict = (await a.page.locator(".story").textContent()) ?? "";
   assert.equal(storyAfterEvict.includes("(demo)"), false, "must not silently fall back to (demo) when model key was lost");
   assert.equal(storyAfterEvict.includes("Keep this for real model"), false, "unsent draft must not be committed before player chooses");
 
   // Re-entering key from the notice's Settings button clears the warning and lets the preserved draft run against the real model.
   await alertNotice.getByRole("button", { name: "Settings" }).click();
-  await dialog.waitFor({ state: "visible" });
-  await dialog.getByRole("textbox", { name: "Model" }).fill("demo-live");
-  await dialog.getByLabel("API key").fill(secret);
-  await dialog.getByRole("button", { name: "Use for session" }).click();
-  await dialog.getByText(/Session model active/i).waitFor({ state: "visible" });
-  await dialog.getByRole("button", { name: "Close" }).click();
-  assert.equal(await alertNotice.textContent(), "");
-  await a.page.locator("main.game form").getByRole("button").click();
+  const rekeyDlg = a.page.locator('[data-slot="dialog-content"]').last();
+  await rekeyDlg.waitFor({ state: "visible" });
+  await rekeyDlg.getByRole("textbox", { name: "Model" }).fill("demo-live");
+  await rekeyDlg.getByLabel("API key").fill(secret);
+  await Promise.all([
+    a.page.waitForResponse((r) => r.url().endsWith("/models") && r.request().method() === "POST" && r.status() === 200),
+    rekeyDlg.getByRole("button", { name: "Use for session" }).click(),
+  ]);
+  await rekeyDlg.getByRole("button", { name: "Clear key" }).waitFor({ state: "visible" });
+  await rekeyDlg.getByRole("button", { name: "Close" }).click();
+  await rekeyDlg.waitFor({ state: "hidden" });
+  await alertNotice.waitFor({ state: "detached" });
+  await a.page.locator('.game form button[type="submit"]').click();
   await a.page.waitForFunction(
     () => document.documentElement.dataset.state === "idle" &&
       [...document.querySelectorAll(".story .said-text")].some((n) => n.textContent === "Keep this for real model"),
@@ -268,13 +272,13 @@ test("rewrite (editing) across model loss preserves and verifies edit target ins
   a.page.on("pageerror", (e) => aPageErrors.push(e.message));
 
   // Enable session model, start game, send "Old line", wait for IDB auto-save.
-  await a.page.getByRole("button", { name: "Settings" }).click();
-  const dialog = a.page.getByRole("dialog", { name: "Settings" });
+  const dialog = await openGlobalSettings(a.page, "Models");
   await dialog.getByRole("textbox", { name: "Model" }).fill("demo-live");
   await dialog.getByLabel("API key").fill(secret);
   await dialog.getByRole("button", { name: "Use for session" }).click();
-  await dialog.getByText(/Session model active/i).waitFor({ state: "visible" });
+  await a.page.locator('[data-slot="toast"]', { hasText: /Session model active/i }).last().waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
 
   await startDemoGame(a.page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   await sendAnswer(a.page, "Old line");
@@ -287,14 +291,14 @@ test("rewrite (editing) across model loss preserves and verifies edit target ins
   });
 
   // Start editing "Old line" -> change draft to "Replaced line" -> evict -> click Send!
-  const alertNotice = a.page.locator('.notice[role="alert"]');
+  const alertNotice = a.page.locator('.composer-dock [data-slot="alert"]');
   await a.page.locator(".said-edit").last().click();
   await a.page.locator(".editing").waitFor({ state: "visible" });
-  await a.page.locator("main.game form").getByRole("textbox").fill("Replaced line");
+  await a.page.locator(".game form").getByRole("textbox").fill("Replaced line");
   assert.equal(advanceAndSweep(31 * 60_000), 1);
   await alertNotice.getByText(/session model key was cleared/i).waitFor({ state: "visible" });
 
-  await a.page.locator("main.game form").getByRole("button").click();
+  await a.page.locator('.game form button[type="submit"]').click();
   await a.page.waitForFunction(
     (oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle",
     idBeforeIdle,
@@ -303,21 +307,26 @@ test("rewrite (editing) across model loss preserves and verifies edit target ins
   // Must preserve edit banner, draft text, AND model-loss warning, without committing (demo) or losing edit target!
   await alertNotice.getByText(/session model key was cleared/i).waitFor({ state: "visible" });
   await a.page.locator(".editing").waitFor({ state: "visible" });
-  assert.equal(await a.page.locator("main.game form").getByRole("textbox").inputValue(), "Replaced line");
+  assert.equal(await a.page.locator(".game form").getByRole("textbox").inputValue(), "Replaced line");
   assert.deepEqual(await a.page.locator(".story .said-text").allTextContents(), ["I am Ash", "Old line"]);
   assert.equal(((await a.page.locator(".story").textContent()) ?? "").includes("(demo)"), false);
 
   // Re-configure key via notice's Settings button -> warning clears while edit banner stays active -> Send replaces "Old line"!
   await alertNotice.getByRole("button", { name: "Settings" }).click();
-  await dialog.waitFor({ state: "visible" });
-  await dialog.getByRole("textbox", { name: "Model" }).fill("demo-live");
-  await dialog.getByLabel("API key").fill(secret);
-  await dialog.getByRole("button", { name: "Use for session" }).click();
-  await dialog.getByText(/Session model active/i).waitFor({ state: "visible" });
-  await dialog.getByRole("button", { name: "Close" }).click();
-  assert.equal(await alertNotice.textContent(), "");
+  const rekeyDlg2 = a.page.locator('[data-slot="dialog-content"]').last();
+  await rekeyDlg2.waitFor({ state: "visible" });
+  await rekeyDlg2.getByRole("textbox", { name: "Model" }).fill("demo-live");
+  await rekeyDlg2.getByLabel("API key").fill(secret);
+  await Promise.all([
+    a.page.waitForResponse((r) => r.url().endsWith("/models") && r.request().method() === "POST" && r.status() === 200),
+    rekeyDlg2.getByRole("button", { name: "Use for session" }).click(),
+  ]);
+  await rekeyDlg2.getByRole("button", { name: "Clear key" }).waitFor({ state: "visible" });
+  await rekeyDlg2.getByRole("button", { name: "Close" }).click();
+  await rekeyDlg2.waitFor({ state: "hidden" });
+  await alertNotice.waitFor({ state: "detached" });
   await a.page.locator(".editing").waitFor({ state: "visible" });
-  await a.page.locator("main.game form").getByRole("button").click();
+  await a.page.locator('.game form button[type="submit"]').click();
   await a.page.waitForFunction(
     () => document.documentElement.dataset.state === "idle" &&
       [...document.querySelectorAll(".story .said-text")].some((n) => n.textContent === "Replaced line"),
@@ -334,7 +343,7 @@ test("rewrite (editing) across model loss preserves and verifies edit target ins
   const idBeforeMismatch = a.page.url().split("#/")[1]!;
   await a.page.locator(".said-edit").last().click();
   await a.page.locator(".editing").waitFor({ state: "visible" });
-  await a.page.locator("main.game form").getByRole("textbox").fill("Should conflict");
+  await a.page.locator(".game form").getByRole("textbox").fill("Should conflict");
   let injectedRewind = false;
   await a.page.route("**/start*", async (route) => {
     if (!injectedRewind && route.request().url().includes("/start")) {
@@ -357,10 +366,10 @@ test("rewrite (editing) across model loss preserves and verifies edit target ins
     return route.continue();
   });
   assert.equal(advanceAndSweep(31 * 60_000), 1);
-  await a.page.locator("main.game form").getByRole("button").click();
+  await a.page.locator('.game form button[type="submit"]').click();
   await alertNotice.getByText("Something else changed it at the same time").waitFor({ state: "visible" });
   assert.equal(await a.page.locator(".editing").isHidden(), true, "conflicted edit must exit editing mode instead of targeting wrong step");
-  assert.equal(await a.page.locator("main.game form").getByRole("textbox").inputValue(), "Should conflict");
+  assert.equal(await a.page.locator(".game form").getByRole("textbox").inputValue(), "Should conflict");
   assert.equal((await a.page.locator(".story .said-text").allTextContents()).includes("Should conflict"), false);
   await a.page.unroute("**/start*");
   assert.deepEqual(aPageErrors, []);

@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, FastForward, History, Play, Square } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ShownStep, ViewBlock, WorldInfo } from "@/api/client.ts";
 import { AssetImage } from "@/components/AssetImage.tsx";
 import { Button } from "@/components/ui/button.tsx";
@@ -41,6 +41,9 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
   const [auto, setAuto] = useState(false);
   const [cursor, setCursor] = useState<{ key: string; index: number }>({ key: "", index: 0 });
   const historyEndRef = useRef<HTMLDivElement | null>(null);
+  const advanceRef = useRef<HTMLDivElement | null>(null);
+  const prevBtnRef = useRef<HTMLButtonElement | null>(null);
+  const advanceControlFocusedRef = useRef(false);
 
   const sceneCards = useMemo(
     () => scene.filter((v): v is ViewBlock & { block: CardBlock } => v.block.type === "card").map((v) => v.block),
@@ -70,6 +73,8 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
   const atStart = lineIndex <= 0;
   const atEnd = lines.length === 0 || lineIndex >= lines.length - 1;
   const current = lines[lineIndex];
+  const atEndRef = useRef(atEnd);
+  atEndRef.current = atEnd;
 
   /* Reset auto-play & close History whenever full screen resets (undo / branch switch). */
   const prevGenRef = useRef(screenGen);
@@ -118,29 +123,54 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
     });
   }, [lineIndex, lines.length, turnKey]);
 
-  /* Keyboard shortcuts gated strictly by `openOverlays === 0` and non-input focus. */
+  /* Keep keyboard focus off <body> when reaching the final line removes tabIndex or disables/unmounts advance controls. */
+  useLayoutEffect(() => {
+    if (!atEnd || !advanceControlFocusedRef.current) return;
+    advanceControlFocusedRef.current = false;
+    if (prevBtnRef.current && !prevBtnRef.current.disabled) {
+      prevBtnRef.current.focus();
+    } else {
+      const composer = document.querySelector<HTMLElement>("[data-slot='composer-input']");
+      composer?.focus();
+    }
+  }, [atEnd]);
+
+  /* Keyboard shortcuts gated strictly by `openOverlays === 0`, non-input/form focus, and RTL-aware Arrow keys. */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.keyCode === 229) return;
       if (openOverlays > 0 || historyOpen) return;
       const activeEl = document.activeElement;
-      if (activeEl?.matches("input, textarea, select, [contenteditable]")) return;
-      if (event.key === "ArrowRight" || ((event.key === " " || event.key === "Enter") && activeEl?.tagName !== "BUTTON")) {
+      if (
+        activeEl?.matches("input, textarea, select, [contenteditable]") ||
+        activeEl?.closest("[data-slot='form-block'], [data-slot='point-buy'], [role='combobox'], [role='listbox']")
+      ) {
+        return;
+      }
+      const rtl = getComputedStyle(document.documentElement).direction === "rtl";
+      const nextKey = rtl ? "ArrowLeft" : "ArrowRight";
+      const prevKey = rtl ? "ArrowRight" : "ArrowLeft";
+      if (event.key === nextKey || ((event.key === " " || event.key === "Enter") && activeEl?.tagName !== "BUTTON")) {
         if (lineIndex < lines.length - 1) {
           event.preventDefault();
           stepBy(1);
         }
-      } else if (event.key === "ArrowLeft" && lineIndex > 0) {
+      } else if (event.key === prevKey && lineIndex > 0) {
         event.preventDefault();
         stepBy(-1);
-      } else if (event.key === "Escape" && lineIndex < lines.length - 1) {
-        event.preventDefault();
-        skipAll();
+      } else if (event.key === "Escape") {
+        if (auto) {
+          event.preventDefault();
+          setAuto(false);
+        } else if (lineIndex < lines.length - 1) {
+          event.preventDefault();
+          skipAll();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openOverlays, historyOpen, lineIndex, lines.length, stepBy, skipAll]);
+  }, [openOverlays, historyOpen, auto, lineIndex, lines.length, stepBy, skipAll]);
 
   useEffect(() => {
     if (historyOpen) {
@@ -153,6 +183,10 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
   const activeSpeaker = current?.speaker ? norm(current.speaker) : "";
   const hasMatch = activeSpeaker !== "" && castCards.some((c) => norm(c.title) === activeSpeaker);
   const bgRef = placeCard?.image ?? world?.cover;
+  const [bgStack, setBgStack] = useState<{ prev?: string; current?: string }>({ current: bgRef });
+  useEffect(() => {
+    setBgStack((prev) => (prev.current === bgRef ? prev : { prev: prev.current, current: bgRef }));
+  }, [bgRef]);
   const meta = placeCard
     ? [placeCard.title, ...placeCard.rows.map((r) => r.value)].filter(Boolean).join(" \u00b7 ")
     : world?.title ?? "";
@@ -186,21 +220,31 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
       data-slot="stage"
       className="stage-view @container/stage relative flex min-h-[24rem] w-full flex-1 flex-col justify-between overflow-hidden rounded-[var(--stage-radius)] border border-[var(--stage-border)] bg-[var(--ground)] shadow-[var(--card-shadow)]"
     >
-      {/* Full-Canvas Crossfading Stage Viewport & Backdrop */}
+      {/* Full-Canvas Crossfading Stage Viewport & Backdrop (keeps prior backdrop underneath to avoid flash) */}
       <div
         data-slot="stage-viewport"
         className="stage-backdrop pointer-events-none absolute inset-0 z-0 overflow-hidden"
         aria-hidden="true"
       >
-        {bgRef ? (
+        {bgStack.prev && bgStack.prev !== bgStack.current ? (
           <AssetImage
-            key={bgRef}
-            assetRef={bgRef}
+            key={`prev:${bgStack.prev}`}
+            assetRef={bgStack.prev}
+            alt=""
+            loadingLabel={loadingLabel}
+            failedLabel={failedLabel}
+            className="stage-bg absolute inset-0 size-full object-cover"
+          />
+        ) : null}
+        {bgStack.current ? (
+          <AssetImage
+            key={`cur:${bgStack.current}`}
+            assetRef={bgStack.current}
             alt=""
             data-slot="stage-backdrop"
             loadingLabel={loadingLabel}
             failedLabel={failedLabel}
-            className="stage-bg anim-backdrop size-full object-cover"
+            className="stage-bg anim-backdrop absolute inset-0 size-full object-cover"
           />
         ) : null}
         <div className="stage-scrim absolute inset-0 [background:var(--stage-scrim)]" />
@@ -249,10 +293,10 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
         </div>
       </div>
 
-      {/* Tall Visual-Novel Cast Lineup Anchored Cleanly Along the Dialogue Frame */}
+      {/* Tall Visual-Novel Cast Lineup Anchored Cleanly Along the Dialogue Frame (single-row responsive scaling) */}
       <div
         data-slot="stage-cast"
-        className="stage-cast relative z-10 -mb-2 flex min-h-0 flex-1 flex-wrap items-end justify-center gap-4 px-4 pt-2 @md/stage:gap-10"
+        className="stage-cast relative z-10 -mb-2 flex min-h-0 flex-1 flex-nowrap items-end justify-center gap-2 overflow-hidden px-3 pt-2 @sm/stage:gap-4 @md/stage:gap-8"
       >
         {castCards.map((card) => {
           const expr = card.rows[0]?.value;
@@ -260,7 +304,7 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
           const monogram = (
             <div
               aria-hidden="true"
-              className="stage-monogram flex aspect-[3/4] h-[clamp(11rem,32vh,20rem)] items-center justify-center rounded-[var(--radius)] border border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-3xl font-semibold text-[var(--stage-hud-text)] [backdrop-filter:var(--stage-hud-blur)]"
+              className="stage-monogram flex aspect-[3/4] h-[clamp(10rem,30vh,19rem)] max-w-full items-center justify-center rounded-[var(--radius)] border border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-3xl font-semibold text-[var(--stage-hud-text)] [backdrop-filter:var(--stage-hud-blur)]"
             >
               {card.title.slice(0, 1).toUpperCase()}
             </div>
@@ -272,7 +316,7 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
               data-slot="stage-actor"
               data-speaker={speakerState}
               className={cn(
-                "stage-actor anim-portrait relative flex flex-col items-center",
+                "stage-actor anim-portrait relative flex min-w-0 shrink flex-col items-center",
                 speakerState === "active" && "z-10 scale-[1.04] opacity-100",
                 speakerState === "dim" && "scale-[0.95] opacity-60 brightness-75",
                 speakerState === "idle" && "opacity-95",
@@ -285,7 +329,7 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
                   data-slot="stage-portrait"
                   loadingLabel={loadingLabel}
                   failedLabel={failedLabel}
-                  className="stage-portrait h-[clamp(13rem,42vh,26rem)] w-auto max-w-[42vw] object-contain object-bottom drop-shadow-[0_14px_28px_rgba(0,0,0,0.42)] @md/stage:max-w-[22rem]"
+                  className="stage-portrait h-[clamp(12rem,40vh,25rem)] w-auto max-w-full object-contain object-bottom drop-shadow-[0_14px_28px_rgba(0,0,0,0.42)]"
                   fallback={monogram}
                 />
               ) : (
@@ -294,14 +338,14 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
               <figcaption
                 data-slot="stage-nameplate"
                 className={cn(
-                  "stage-actor-tag relative z-10 -mt-5 mb-2 flex items-center gap-1.5 rounded-[var(--radius-sm)] border px-2.5 py-0.5 text-[11px] [backdrop-filter:var(--stage-hud-blur)]",
+                  "stage-actor-tag relative z-10 -mt-5 mb-2 flex max-w-full items-center gap-1.5 truncate rounded-[var(--radius-sm)] border px-2.5 py-0.5 text-[11px] [backdrop-filter:var(--stage-hud-blur)]",
                   speakerState === "active"
                     ? "border-transparent [background:var(--stage-speaker-bg)] text-[var(--stage-speaker-text)] shadow-[var(--shadow-sm)]"
                     : "border-[var(--stage-hud-border)] [background:var(--stage-hud-bg)] text-[var(--stage-hud-text)]",
                 )}
               >
-                <span className="stage-actor-name font-medium">{card.title}</span>
-                {expr ? <span className="stage-actor-expr opacity-80">{expr}</span> : null}
+                <span className="stage-actor-name truncate font-medium">{card.title}</span>
+                {expr ? <span className="stage-actor-expr truncate opacity-80">{expr}</span> : null}
               </figcaption>
             </figure>
           );
@@ -315,9 +359,21 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
           className="stage-box mx-auto w-full max-w-4xl rounded-[var(--stage-box-radius)] border border-[var(--stage-box-border)] [background:var(--stage-box-bg)] px-4 py-3.5 text-[var(--stage-box-text)] shadow-[var(--stage-box-shadow)] [backdrop-filter:var(--stage-box-blur)] sm:px-5 sm:py-4"
         >
           <div
+            ref={advanceRef}
             role={atEnd ? undefined : "button"}
             tabIndex={atEnd ? undefined : 0}
-            onClick={() => !atEnd && stepBy(1)}
+            aria-label={atEnd ? undefined : t("stage_next")}
+            onFocus={() => {
+              advanceControlFocusedRef.current = true;
+            }}
+            onBlur={() => {
+              if (!atEndRef.current) advanceControlFocusedRef.current = false;
+            }}
+            onClick={() => {
+              if (atEnd) return;
+              if (window.getSelection()?.toString().trim()) return;
+              stepBy(1);
+            }}
             onKeyDown={(e) => {
               if (!atEnd && (e.key === "Enter" || e.key === " ")) {
                 e.preventDefault();
@@ -350,6 +406,7 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
               </span>
             ) : null}
             <Button
+              ref={prevBtnRef}
               variant="secondary"
               size="xs"
               data-action="prev"
@@ -357,7 +414,7 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
               onClick={() => stepBy(-1)}
               className={hudBtnClass}
             >
-              <ChevronLeft aria-hidden="true" />
+              <ChevronLeft className="rtl:rotate-180" aria-hidden="true" />
               {t("stage_prev")}
             </Button>
             <Button
@@ -365,21 +422,33 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
               size="xs"
               data-action="next"
               disabled={atEnd}
+              onFocus={() => {
+                advanceControlFocusedRef.current = true;
+              }}
+              onBlur={() => {
+                if (!atEndRef.current) advanceControlFocusedRef.current = false;
+              }}
               onClick={() => stepBy(1)}
               className={hudBtnClass}
             >
               {t("stage_next")}
-              <ChevronRight aria-hidden="true" />
+              <ChevronRight className="rtl:rotate-180" aria-hidden="true" />
             </Button>
             {!atEnd ? (
               <Button
                 variant="secondary"
                 size="xs"
                 data-action="skip"
+                onFocus={() => {
+                  advanceControlFocusedRef.current = true;
+                }}
+                onBlur={() => {
+                  if (!atEndRef.current) advanceControlFocusedRef.current = false;
+                }}
                 onClick={skipAll}
                 className={hudBtnClass}
               >
-                <FastForward aria-hidden="true" />
+                <FastForward className="rtl:rotate-180" aria-hidden="true" />
                 {t("stage_skip")}
               </Button>
             ) : null}

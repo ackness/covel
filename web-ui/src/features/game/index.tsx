@@ -1,10 +1,10 @@
 import type { Json } from "#kernel";
 import {
-  ArrowLeft, BookOpen, Download, MoreVertical, PanelRight, Play, RotateCcw,
-  Send, SlidersHorizontal, Sparkles, Square, Trash2, X,
+  ArrowLeft, BookOpen, Download, GitBranch, MoreVertical, PanelRight, Play, RotateCcw,
+  Send, Sparkles, Square, Trash2, X,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { OpenHandoff } from "@/api/client.ts";
+import { postApi, type OpenHandoff, type ShownStep } from "@/api/client.ts";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
 import { StatusBadge } from "@/components/patterns.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
@@ -18,7 +18,7 @@ import { SidePanel } from "@/features/side/index.ts";
 import { StageView } from "@/features/stage/index.ts";
 import { BlockView, StoryView } from "@/features/story/index.ts";
 import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
-import { readBrowserSave, saveIssueKey } from "@/lib/headless.ts";
+import { persistLiveSave, readBrowserSave, saveIssueKey } from "@/lib/headless.ts";
 import { cn, downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -36,7 +36,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
   const {
     info, language, activeWorld, gameId: routeGameId, modelLost, openOverlays,
     navigateHome, navigateGame, consumeHandoff, clearModelLost,
-    openSettings, setGameSettingsOpen, setActiveGame, refreshStart, t,
+    openSettings, setActiveGame, refreshStart, t,
   } = useApp();
   const deleteGame = useDeleteGame();
   const { toast } = useToast();
@@ -45,7 +45,14 @@ export default function GameView({ encodedId }: { encodedId: string }) {
 
   const gameMeta = useMemo(() => info?.games.find((g) => g.id === gameId), [info?.games, gameId]);
   const [draft, setDraft] = useState("");
+  const [ideaUndoDraft, setIdeaUndoDraft] = useState<string | null>(null);
+  const [pendingChoiceKey, setPendingChoiceKey] = useState<string | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [forkingSeq, setForkingSeq] = useState<number | null>(null);
   const draftRef = useRef("");
+  const preEditDraftRef = useRef<string | null>(null);
+  const stoppingRef = useRef(false);
+  const forkingRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const focusRef = useRef<HTMLDivElement | null>(null);
   const infoRef = useRef(info);
@@ -198,6 +205,17 @@ export default function GameView({ encodedId }: { encodedId: string }) {
   const showAutoBar = snap.isSpectator && !needsChoice;
   const inStage = snap.hasScene && viewPref === "stage";
 
+  /* Clear in-flight choice / stop cues once the turn settles. */
+  useEffect(() => {
+    if (!busy) {
+      setPendingChoiceKey(null);
+      if (stoppingRef.current) {
+        stoppingRef.current = false;
+        setStopping(false);
+      }
+    }
+  }, [busy]);
+
   /* Close mobile side drawer on screen reset (undo / branch switch). */
   const prevScreenGen = useRef(snap.screenGen);
   useEffect(() => {
@@ -224,17 +242,94 @@ export default function GameView({ encodedId }: { encodedId: string }) {
     }
   }, []);
 
+  const enterEdit = useCallback(
+    (step: ShownStep) => {
+      if (!snap.editing) preEditDraftRef.current = draftRef.current;
+      setIdeaUndoDraft(null);
+      session.setEditing(step);
+    },
+    [session, snap.editing],
+  );
+
+  const cancelEdit = useCallback(() => {
+    const restore = preEditDraftRef.current;
+    preEditDraftRef.current = null;
+    session.setEditing(undefined, false);
+    updateDraft(restore ?? "");
+  }, [session, updateDraft]);
+
+  const handleStop = useCallback(() => {
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
+    setStopping(true);
+    void session.stopAuto(true).finally(() => {
+      stoppingRef.current = false;
+      setStopping(false);
+    });
+  }, [session]);
+
+  const handleFork = useCallback(
+    async (step?: number) => {
+      if (forkingRef.current || busy) return;
+      forkingRef.current = true;
+      setForkingSeq(step ?? -1);
+      try {
+        const res = await postApi<{ id: string; world?: string | null; title?: string }>(
+          `/games/${encodedId}/fork`,
+          step !== undefined ? { step } : {},
+        );
+        if (!("id" in res) || typeof res.id !== "string") {
+          const err = "error" in res ? res.error : undefined;
+          const code = err?.code ?? "unavailable";
+          toast({
+            title: t(code),
+            description: err?.message && err.message !== code ? err.message : undefined,
+            variant: "destructive",
+          });
+          return;
+        }
+        if (infoRef.current?.publicMode) {
+          await persistLiveSave(
+            res.id,
+            res.world ?? activeWorld?.id ?? gameMeta?.world ?? null,
+            res.title ?? gameMeta?.title,
+          );
+        }
+        toast({ title: t("fork_success"), variant: "success" });
+        await refreshStart();
+        navigateGame(res.id);
+      } finally {
+        forkingRef.current = false;
+        setForkingSeq(null);
+      }
+    },
+    [activeWorld?.id, busy, encodedId, gameMeta?.title, gameMeta?.world, navigateGame, refreshStart, t, toast],
+  );
+
   const handleChoose = useCallback(
-    ({ call: method, input: value }: { call: string; input: Json }) => {
-      if (method !== "main@1/respond") {
-        void session.call(method, value);
-        return;
+    ({ call: method, input: value }: { call: string; input: Json }, choiceKey?: string, fromFocus = false) => {
+      if (method !== "main@1/respond" || fromFocus) {
+        if (choiceKey) setPendingChoiceKey(choiceKey);
+        return session.call(method, value).finally(() => {
+          if (choiceKey) setPendingChoiceKey((prev) => (prev === choiceKey ? null : prev));
+        }).then(() => undefined);
       }
       const next = (value as { text: string }).text;
+      const existing = draftRef.current;
+      if (existing.trim() && existing.trim() !== next.trim()) {
+        setIdeaUndoDraft(existing);
+      } else {
+        setIdeaUndoDraft(null);
+      }
       updateDraft(next);
       inputRef.current?.focus();
     },
     [session, updateDraft],
+  );
+
+  const handleFocusChoose = useCallback(
+    (option: { call: string; input: Json }, choiceKey?: string) => handleChoose(option, choiceKey, true),
+    [handleChoose],
   );
 
   const handleSubmit = useCallback(
@@ -242,7 +337,9 @@ export default function GameView({ encodedId }: { encodedId: string }) {
       e?.preventDefault();
       const text = draftRef.current.trim();
       if (!text || busy) return;
-      session.stopAuto(false);
+      preEditDraftRef.current = null;
+      setIdeaUndoDraft(null);
+      void session.stopAuto(false);
       if (snap.editing) {
         void session.rewrite(snap.editing.parent, text);
       } else {
@@ -252,12 +349,25 @@ export default function GameView({ encodedId }: { encodedId: string }) {
     [busy, session, snap.editing],
   );
 
-  /* Number shortcuts 1-9 for Focus / Idea choices, strictly gated by `openOverlays === 0`. */
+  /* Global shortcuts gated strictly by `openOverlays === 0`: Escape cancels Edit; 1-9 picks focus choices (or idea chips only when draft is empty). */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
-      if (!/^[1-9]$/.test(event.key) || busy || openOverlays > 0) return;
-      if (document.activeElement?.matches("input, textarea, select, [contenteditable]")) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.keyCode === 229) return;
+      if (openOverlays > 0) return;
+      if (event.key === "Escape" && snap.editing) {
+        event.preventDefault();
+        cancelEdit();
+        return;
+      }
+      if (!/^[1-9]$/.test(event.key) || busy) return;
+      const activeEl = document.activeElement;
+      if (
+        activeEl?.matches("input, textarea, select, [contenteditable]") ||
+        activeEl?.closest("[data-slot='form-block'], [data-slot='point-buy'], [role='combobox'], [role='listbox']")
+      ) {
+        return;
+      }
+      if (!needsChoice && draftRef.current.trim().length > 0) return;
       const buttons = focusRef.current?.querySelectorAll<HTMLButtonElement>(".choices button");
       const target = buttons?.[Number(event.key) - 1];
       if (target && !target.disabled) {
@@ -267,7 +377,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [busy, openOverlays]);
+  }, [busy, cancelEdit, needsChoice, openOverlays, snap.editing]);
 
   const loadingLabel = t("asset_loading");
   const failedLabel = t("asset_failed");
@@ -316,7 +426,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
       >
         <div className="flex min-w-0 items-center gap-2">
           <Button variant="ghost" size="sm" onClick={navigateHome} className="back-link shrink-0 px-2">
-            <ArrowLeft aria-hidden="true" />
+            <ArrowLeft className="rtl:rotate-180" aria-hidden="true" />
             <span className="sr-only sm:not-sr-only">{t("worlds")}</span>
           </Button>
           {activeWorld?.cover ? (
@@ -338,15 +448,24 @@ export default function GameView({ encodedId }: { encodedId: string }) {
           {snap.hasScene ? (
             <div
               role="group"
+              data-slot="segmented-control"
+              data-size="sm"
               aria-label={t("view_stage")}
-              className="view-toggle inline-flex items-center rounded-md border border-border bg-secondary p-0.5"
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                setViewMode(inStage ? "read" : "stage");
+              }}
+              className="view-toggle inline-flex min-w-0 items-center gap-0.5 rounded-md border border-border bg-secondary/75 p-0.5"
             >
               <button
                 type="button"
+                data-slot="segmented-control-item"
+                data-state={!inStage ? "active" : "inactive"}
                 aria-pressed={!inStage}
                 onClick={() => setViewMode("read")}
                 className={cn(
-                  "inline-flex cursor-pointer items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium transition-colors",
+                  "inline-flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-sm px-2 text-xs font-medium transition-[background-color,color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
                   !inStage ? "bg-popover text-foreground shadow-[var(--shadow-sm)]" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -355,10 +474,12 @@ export default function GameView({ encodedId }: { encodedId: string }) {
               </button>
               <button
                 type="button"
+                data-slot="segmented-control-item"
+                data-state={inStage ? "active" : "inactive"}
                 aria-pressed={inStage}
                 onClick={() => setViewMode("stage")}
                 className={cn(
-                  "inline-flex cursor-pointer items-center gap-1 rounded-sm px-2 py-1 text-xs font-medium transition-colors",
+                  "inline-flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-sm px-2 text-xs font-medium transition-[background-color,color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
                   inStage ? "bg-popover text-foreground shadow-[var(--shadow-sm)]" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -367,17 +488,6 @@ export default function GameView({ encodedId }: { encodedId: string }) {
               </button>
             </div>
           ) : null}
-
-          <IconButton
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("adjust")}
-            disabled={busy || !snap.views?.main}
-            onClick={() => setGameSettingsOpen(true)}
-            className="sm:hidden"
-          >
-            <SlidersHorizontal aria-hidden="true" />
-          </IconButton>
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -389,12 +499,22 @@ export default function GameView({ encodedId }: { encodedId: string }) {
               <DropdownMenuItem
                 disabled={busy || !snap.undoable}
                 onSelect={() => {
-                  session.stopAuto(false);
+                  void session.stopAuto(false);
                   void session.call("kernel@1/undo", null);
                 }}
               >
                 <RotateCcw aria-hidden="true" />
                 {t("undo")}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-slot="fork-save-item"
+                disabled={busy || forkingSeq !== null || snap.seen <= 0}
+                onSelect={() => {
+                  void handleFork(snap.steps.at(-1)?.seq);
+                }}
+              >
+                <GitBranch aria-hidden="true" />
+                {t("fork_save")}
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => {
@@ -459,7 +579,10 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                   />
                 </ErrorBoundary>
               </div>
-            ) : (
+            ) : null}
+
+            {/* Keep StoryView mounted while in Stage so session illustrations & active TTS survive Read <-> Stage toggles. */}
+            <div className={cn("flex min-h-0 flex-1 flex-col", inStage && "hidden")}>
               <ErrorBoundary
                 resetKey={`story:${encodedId}`}
                 title={t("error_boundary_title")}
@@ -470,22 +593,25 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                 <StoryView
                   key={gameId}
                   gameId={gameId}
+                  active={!inStage}
                   steps={snap.steps}
                   screenGen={snap.screenGen}
                   pendingSaid={snap.pendingSaid}
                   preview={snap.preview}
                   busy={busy}
                   editingSeq={snap.editing?.seq}
+                  forkingSeq={forkingSeq}
                   cast={snap.cast}
-                  onEdit={(step) => session.setEditing(step)}
+                  onEdit={enterEdit}
+                  onFork={(step) => void handleFork(step)}
                   onChoose={handleChoose}
                   onSwitchVersion={(target) => {
-                    session.stopAuto(false);
+                    void session.stopAuto(false);
                     void session.call("kernel@1/goto", { step: target });
                   }}
                 />
               </ErrorBoundary>
-            )}
+            </div>
 
             {/* Persistent Dock: Alerts + Focus/Ideas + Edit Banner + Spectator Auto + Composer */}
             <div className="composer-dock shrink-0 border-t border-border/80 bg-[var(--header-bg)]/88 backdrop-blur-md">
@@ -565,13 +691,28 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                   data-slot={focusBlocks.length === 0 ? "ideas-bar" : "focus-area"}
                   className={cn("focus space-y-2.5", focusBlocks.length === 0 && "ideas")}
                 >
-                  {[...focusBlocks, ...ideaBlocks].map((item, i) => (
+                  {focusBlocks.map((item, i) => (
                     <BlockView
-                      key={`${item.plugin}-${i}`}
+                      key={`focus-${item.plugin}-${i}`}
                       block={item.block}
                       plugin={item.plugin}
                       trends={snap.trends}
                       disabled={busy}
+                      showKeyCaps
+                      pendingChoiceKey={pendingChoiceKey}
+                      onChoose={handleFocusChoose}
+                      loadingLabel={loadingLabel}
+                      failedLabel={failedLabel}
+                    />
+                  ))}
+                  {ideaBlocks.map((item, i) => (
+                    <BlockView
+                      key={`idea-${item.plugin}-${i}`}
+                      block={item.block}
+                      plugin={item.plugin}
+                      trends={snap.trends}
+                      disabled={busy}
+                      pendingChoiceKey={pendingChoiceKey}
                       onChoose={handleChoose}
                       loadingLabel={loadingLabel}
                       failedLabel={failedLabel}
@@ -580,10 +721,44 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                 </div>
               ) : null}
 
+              {ideaUndoDraft !== null && !snap.editing ? (
+                <div
+                  data-slot="draft-undo-bar"
+                  className="flex items-center justify-between gap-2 rounded-md border border-border bg-secondary/60 px-3 py-1 text-xs text-muted-foreground"
+                >
+                  <span className="truncate">{ideaUndoDraft}</span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => {
+                        updateDraft(ideaUndoDraft);
+                        setIdeaUndoDraft(null);
+                        inputRef.current?.focus();
+                      }}
+                    >
+                      <RotateCcw aria-hidden="true" />
+                      {t("undo")}
+                    </Button>
+                    <IconButton
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t("close")}
+                      onClick={() => setIdeaUndoDraft(null)}
+                    >
+                      <X aria-hidden="true" />
+                    </IconButton>
+                  </div>
+                </div>
+              ) : null}
+
               {snap.editing ? (
-                <div className="editing flex items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs text-foreground">
+                <div
+                  data-slot="editing-banner"
+                  className="editing flex items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs text-foreground"
+                >
                   <span>{t("editing")}</span>
-                  <Button variant="ghost" size="xs" onClick={() => session.setEditing(undefined, true)}>
+                  <Button variant="ghost" size="xs" onClick={cancelEdit}>
                     <X aria-hidden="true" />
                     {t("cancel")}
                   </Button>
@@ -626,8 +801,8 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                     </StatusBadge>
                   )}
                   {snap.autoRunning || busy ? (
-                    <Button variant="destructive" size="xs" onClick={() => session.stopAuto(true)}>
-                      <Square aria-hidden="true" />
+                    <Button variant="destructive" size="xs" loading={stopping} onClick={handleStop}>
+                      {!stopping ? <Square aria-hidden="true" /> : null}
                       {t("stop")}
                     </Button>
                   ) : null}
@@ -648,14 +823,18 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                     value={draft}
                     placeholder={t("say")}
                     aria-label={t("say")}
-                    onChange={(e) => updateDraft(e.target.value)}
+                    onChange={(e) => {
+                      if (ideaUndoDraft !== null) setIdeaUndoDraft(null);
+                      updateDraft(e.target.value);
+                    }}
                     onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                       if (event.key === "Escape" && snap.editing) {
                         event.preventDefault();
-                        session.setEditing(undefined, true);
+                        cancelEdit();
                         return;
                       }
-                      if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                      if (event.key === "Enter" && !event.shiftKey) {
                         event.preventDefault();
                         handleSubmit();
                       }
@@ -666,10 +845,11 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                     <Button
                       variant="destructive"
                       size="sm"
-                      onClick={() => session.stopAuto(true)}
+                      loading={stopping}
+                      onClick={handleStop}
                       className="stop mb-0.5 shrink-0"
                     >
-                      <Square aria-hidden="true" />
+                      {!stopping ? <Square aria-hidden="true" /> : null}
                       {t("stop")}
                     </Button>
                   ) : (
@@ -688,8 +868,8 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                 </form>
               ) : busy && !showAutoBar ? (
                 <div className="flex justify-end">
-                  <Button variant="destructive" size="sm" onClick={() => session.stopAuto(true)} className="stop">
-                    <Square aria-hidden="true" />
+                  <Button variant="destructive" size="sm" loading={stopping} onClick={handleStop} className="stop">
+                    {!stopping ? <Square aria-hidden="true" /> : null}
                     {t("stop")}
                   </Button>
                 </div>
@@ -710,14 +890,17 @@ export default function GameView({ encodedId }: { encodedId: string }) {
             key={gameId}
             world={activeWorld}
             encodedId={encodedId}
+            seen={snap.seen}
             status={snap.views?.status ?? []}
             panel={snap.views?.panel ?? []}
             trends={snap.trends}
             busy={busy}
+            pendingChoiceKey={pendingChoiceKey}
             desktopOpen={desktopSideOpen}
             mobileOpen={mobileSideOpen}
             onMobileOpenChange={setMobileSideOpen}
             onChoose={handleChoose}
+            callDirect={session.callDirect}
           />
         </ErrorBoundary>
       </div>

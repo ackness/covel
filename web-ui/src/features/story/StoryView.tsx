@@ -1,5 +1,5 @@
 import {
-  ArrowDown, ChevronDown, ChevronLeft, ChevronRight, Columns2, ImagePlus, Loader2, Pencil, Square, Volume2,
+  ArrowDown, ChevronDown, ChevronLeft, ChevronRight, Columns2, GitBranch, ImagePlus, Loader2, Pencil, Square, Volume2,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ShownStep } from "@/api/client.ts";
@@ -19,14 +19,17 @@ const hasVisibleContent = (step: ShownStep) => Boolean(step.said) || step.shows.
 
 export type StoryViewProps = {
   gameId: string;
+  active?: boolean;
   steps: readonly ShownStep[];
   screenGen: number;
   pendingSaid: string | null;
   preview: string;
   busy: boolean;
   editingSeq?: number;
+  forkingSeq?: number | null;
   cast: readonly CastMember[];
   onEdit: (step: ShownStep) => void;
+  onFork?: (step: number) => void;
   onChoose: ChooseHandler;
   onSwitchVersion: (target: number) => void;
 };
@@ -35,14 +38,17 @@ type SpeechState = { key: string; status: "loading" | "playing" };
 
 export function StoryView({
   gameId,
+  active = true,
   steps,
   screenGen,
   pendingSaid,
   preview,
   busy,
   editingSeq,
+  forkingSeq = null,
   cast,
   onEdit,
+  onFork,
   onChoose,
   onSwitchVersion,
 }: StoryViewProps) {
@@ -71,6 +77,9 @@ export function StoryView({
   const speechAbortRef = useRef<AbortController | null>(null);
   const speechKeyRef = useRef<string | null>(null);
   const imageAbortRef = useRef<AbortController | null>(null);
+  const drawingRef = useRef(new Set<string>());
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
+  const lastAnnouncedSeqRef = useRef<number>(-1);
 
   const stopSpeech = useCallback(() => {
     speechKeyRef.current = null;
@@ -131,8 +140,27 @@ export function StoryView({
     return -1;
   }, [shown]);
 
+  /* Announce only newly completed story turns via a scoped sr-only live region (never dumping history on Show earlier). */
+  useEffect(() => {
+    const latestStep = visibleSteps.at(-1);
+    if (!latestStep) return;
+    if (lastAnnouncedSeqRef.current === -1) {
+      lastAnnouncedSeqRef.current = latestStep.seq;
+      return;
+    }
+    if (latestStep.seq === lastAnnouncedSeqRef.current) return;
+    lastAnnouncedSeqRef.current = latestStep.seq;
+    const text = latestStep.shows
+      .filter((s) => s.story && s.block.type === "text")
+      .map((s) => (s.block as { type: "text"; text: string }).text)
+      .join(" ")
+      .trim();
+    if (text) setLiveAnnouncement(text.slice(0, 600));
+  }, [visibleSteps]);
+
   /* Preserve scroll position on Show Earlier, follow bottom on full screen load, or anchor live replies at their opening line. */
   useLayoutEffect(() => {
+    if (!active) return;
     const el = scrollRef.current;
     if (!el) return;
     if (preserveRef.current) {
@@ -155,7 +183,7 @@ export function StoryView({
     prevStepCountRef.current = visibleSteps.length;
     prevAnchoredGenRef.current = screenGen;
     setShowToEnd(el.scrollHeight - el.scrollTop - el.clientHeight >= 80);
-  }, [shown, preview, pendingSaid, busy, visibleSteps.length, screenGen]);
+  }, [active, shown, preview, pendingSaid, busy, visibleSteps.length, screenGen]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -263,7 +291,8 @@ export function StoryView({
   const handleIllustrate = useCallback(
     async (entryKey: string, text: string) => {
       const prompt = text.trim().slice(0, 2000);
-      if (!prompt) return;
+      if (!prompt || drawingRef.current.has(entryKey)) return;
+      drawingRef.current.add(entryKey);
       setEntryErrors((prev) => {
         if (!(entryKey in prev)) return prev;
         const copy = { ...prev };
@@ -294,6 +323,7 @@ export function StoryView({
           setEntryErrors((prev) => ({ ...prev, [entryKey]: t("asset_failed") }));
         }
       } finally {
+        drawingRef.current.delete(entryKey);
         setDrawingKeys((prev) => {
           const next = new Set(prev);
           next.delete(entryKey);
@@ -311,10 +341,12 @@ export function StoryView({
 
   return (
     <div className="story-wrap relative flex min-h-0 flex-1 flex-col">
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        aria-live="polite"
         data-slot="story-feed"
         className="story covel-scroll min-h-0 flex-1"
       >
@@ -389,6 +421,8 @@ export function StoryView({
                           const isDrawing = drawingKeys.has(entryKey);
                           const speechState = speech?.key === entryKey ? speech.status : null;
                           const err = entryErrors[entryKey];
+                          const showProseActions = (hasSpeech || hasImage) && Boolean(text.trim());
+                          const showForkAction = Boolean(onFork && sIdx === storyShows.length - 1);
 
                           return (
                             <div key={sIdx} className="space-y-2.5">
@@ -402,50 +436,67 @@ export function StoryView({
                                 failedLabel={failedLabel}
                               />
 
-                              {(hasSpeech || hasImage) && text.trim() ? (
-                                <div className="prose-actions flex flex-wrap items-center gap-1.5">
-                                  {hasSpeech ? (
-                                    <Button
-                                      variant="ghost"
-                                      size="xs"
-                                      aria-pressed={speechState !== null}
-                                      onClick={() => void handleListen(entryKey, text)}
-                                      className="prose-listen text-muted-foreground hover:text-foreground"
-                                    >
-                                      {speechState === "loading" ? (
-                                        <Loader2 className="animate-spin" aria-hidden="true" />
-                                      ) : speechState === "playing" ? (
-                                        <Square aria-hidden="true" />
-                                      ) : (
-                                        <Volume2 aria-hidden="true" />
-                                      )}
-                                      {speechState === "loading"
-                                        ? t("listen_loading")
-                                        : speechState === "playing"
-                                          ? t("listen_stop")
-                                          : t("listen")}
-                                    </Button>
+                              {showProseActions || showForkAction ? (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {showProseActions ? (
+                                    <div className="prose-actions flex flex-wrap items-center gap-1.5">
+                                      {hasSpeech ? (
+                                        <Button
+                                          variant="ghost"
+                                          size="xs"
+                                          aria-pressed={speechState !== null}
+                                          onClick={() => void handleListen(entryKey, text)}
+                                          className="prose-listen text-muted-foreground hover:text-foreground"
+                                        >
+                                          {speechState === "loading" ? (
+                                            <Loader2 className="animate-spin" aria-hidden="true" />
+                                          ) : speechState === "playing" ? (
+                                            <Square aria-hidden="true" />
+                                          ) : (
+                                            <Volume2 aria-hidden="true" />
+                                          )}
+                                          {speechState === "loading"
+                                            ? t("listen_loading")
+                                            : speechState === "playing"
+                                              ? t("listen_stop")
+                                              : t("listen")}
+                                        </Button>
+                                      ) : null}
+                                      {hasImage ? (
+                                        <Button
+                                          variant="ghost"
+                                          size="xs"
+                                          loading={isDrawing}
+                                          disabled={isDrawing}
+                                          onClick={() => void handleIllustrate(entryKey, text)}
+                                          className="prose-illustrate text-muted-foreground hover:text-foreground"
+                                        >
+                                          {!isDrawing ? <ImagePlus aria-hidden="true" /> : null}
+                                          {isDrawing ? t("illustrate_loading") : t("illustrate")}
+                                        </Button>
+                                      ) : null}
+                                      {err ? (
+                                        <small role="alert" className="speech-error text-xs text-destructive">
+                                          {err}
+                                        </small>
+                                      ) : null}
+                                    </div>
                                   ) : null}
-                                  {hasImage ? (
-                                    <Button
-                                      variant="ghost"
-                                      size="xs"
-                                      disabled={isDrawing}
-                                      onClick={() => void handleIllustrate(entryKey, text)}
-                                      className="prose-illustrate text-muted-foreground hover:text-foreground"
-                                    >
-                                      {isDrawing ? (
-                                        <Loader2 className="animate-spin" aria-hidden="true" />
-                                      ) : (
-                                        <ImagePlus aria-hidden="true" />
-                                      )}
-                                      {isDrawing ? t("illustrate_loading") : t("illustrate")}
-                                    </Button>
-                                  ) : null}
-                                  {err ? (
-                                    <small role="alert" className="speech-error text-xs text-destructive">
-                                      {err}
-                                    </small>
+                                  {showForkAction ? (
+                                    <div data-slot="turn-actions" className="flex flex-wrap items-center gap-1.5">
+                                      <Button
+                                        variant="ghost"
+                                        size="xs"
+                                        data-slot="fork-step-btn"
+                                        loading={forkingSeq === step.seq}
+                                        disabled={busy || forkingSeq !== null}
+                                        onClick={() => onFork?.(step.seq)}
+                                        className="text-muted-foreground hover:text-foreground"
+                                      >
+                                        {forkingSeq !== step.seq ? <GitBranch aria-hidden="true" /> : null}
+                                        {t("fork_from_step")}
+                                      </Button>
+                                    </div>
                                   ) : null}
                                 </div>
                               ) : null}
@@ -481,7 +532,7 @@ export function StoryView({
                             }}
                             className="h-7 px-1.5"
                           >
-                            <ChevronLeft aria-hidden="true" />
+                            <ChevronLeft className="rtl:rotate-180" aria-hidden="true" />
                           </Button>
                           <span className="version-count covel-tabular px-1">
                             {versionIndex + 1} / {versions.length}
@@ -498,7 +549,7 @@ export function StoryView({
                             }}
                             className="h-7 px-1.5"
                           >
-                            <ChevronRight aria-hidden="true" />
+                            <ChevronRight className="rtl:rotate-180" aria-hidden="true" />
                           </Button>
                           <Button
                             variant={comparing ? "secondary" : "ghost"}
