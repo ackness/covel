@@ -77,11 +77,12 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
   const maxRestoreBytes = maxBytes + maxStepsPerGame * 2 + 4096;
   const allowedModels: AllowedModelEntry[] = parseAllowedModels(options.allowedModels, options.allowLoopback === true);
   const allowedViews = allowedModels.map(({ url, type }) => ({ url, type }));
-  const makeFetch = (apiKey?: string, onBlocked?: (err: Error) => void) => createSafeModelFetch(allowedModels, {
+  const makeFetch = (apiKey?: string, onBlocked?: (err: Error) => void, signal?: AbortSignal) => createSafeModelFetch(allowedModels, {
     dnsLookup: options.dnsLookup,
     transport: options.modelFetch,
     scrub: apiKey ? (text) => scrubVisitorKey(text, apiKey) : undefined,
     onBlocked,
+    signal,
   });
 
   // Never scan outside packs or trusted.json in public mode; strip any external plugin even from custom folders.
@@ -235,23 +236,28 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     allowedModels: allowedViews,
     parseVisitorModel(raw: unknown, existing?: VisitorSession): VisitorModelState | undefined {
       if (allowedModels.length === 0) throw fail("not_allowed", "Disabled on a public server");
-      const input = visitorModelSaveSchema.parse(raw);
+      const parsed = visitorModelSaveSchema.safeParse(raw);
+      if (!parsed.success) throw fail("invalid_input", "This request has the wrong shape");
+      const input = parsed.data;
       if ("clear" in input) return undefined;
       const url = resolveVisitorEndpoint({ type: input.type, url: input.url }, allowedModels);
       const apiKey = input.apiKey || existing?.getApiKeyFor(input.type, url) || "";
       if (!apiKey) throw fail("invalid_input", "An API key is required");
       return { type: input.type, url, model: input.model, apiKey, params: cleanVisitorParams(input.params) };
     },
-    async testVisitorModel(raw: unknown, existing?: VisitorSession): Promise<{ ok: true } | { ok: false; error: string }> {
+    async testVisitorModel(raw: unknown, existing?: VisitorSession, signal?: AbortSignal): Promise<{ ok: true } | { ok: false; error: string }> {
       if (allowedModels.length === 0) throw fail("not_allowed", "Disabled on a public server");
-      const input = visitorModelTestSchema.parse(raw);
+      const parsed = visitorModelTestSchema.safeParse(raw);
+      if (!parsed.success) throw fail("invalid_input", "This request has the wrong shape");
+      const input = parsed.data;
       const url = resolveVisitorEndpoint({ type: input.type, url: input.url }, allowedModels);
       const apiKey = input.apiKey || existing?.getApiKeyFor(input.type, url);
       if (!apiKey) return { ok: false, error: "An API key is required" };
+      if (signal?.aborted) return { ok: false, error: "Cancelled" };
       let blocked: Error | undefined;
       const result = await testConnection({
         provider: "visitor", type: input.type, model: input.model, url, apiKey,
-        fetch: makeFetch(apiKey, (err) => { blocked ??= err; }), scrub: (text) => scrubVisitorKey(text, apiKey),
+        fetch: makeFetch(apiKey, (err) => { blocked ??= err; }, signal), scrub: (text) => scrubVisitorKey(text, apiKey),
       });
       if (blocked) throw blocked;
       return result;

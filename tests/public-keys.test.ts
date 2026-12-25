@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { Json } from "#kernel";
 import type { Start } from "../web/messages.ts";
-import { createSafeModelFetch, isBlockedIp, matchAllowedModel, parseAllowedModels, visitorModelSaveSchema } from "../web/public-models.ts";
+import { createSafeModelFetch, isBlockedIp, matchAllowedModel, parseAllowedModels, scrubVisitorKey, visitorModelSaveSchema } from "../web/public-models.ts";
 import { createWeb } from "../web/server.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
 
@@ -19,19 +19,59 @@ function cookiePair(response: Response): string {
   return raw.split(";")[0]!;
 }
 
-/** Local mock OpenAI-compatible HTTP server supporting streaming SSE, non-streaming generateText, 401 key echo, and 302 redirect. */
+/** Local mock OpenAI-compatible HTTP server supporting streaming SSE, non-streaming generateText, 401 key echo, redirects, oversized responses, and hung requests. */
 async function startMockProvider(t: TestContext) {
-  const received: { url: string; auth?: string; model?: string }[] = [];
+  const received: { url: string; auth?: string; model?: string; acceptEncoding?: string }[] = [];
+  let hangStarted: (() => void) | undefined;
+  let hangClosed: (() => void) | undefined;
+  const hangStartedPromise = new Promise<void>((r) => { hangStarted = r; });
+  const hangClosedPromise = new Promise<void>((r) => { hangClosed = r; });
   const srv = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(Buffer.from(c));
     const bodyText = Buffer.concat(chunks).toString("utf8");
     const parsed = bodyText ? (JSON.parse(bodyText) as { model?: string; stream?: boolean }) : {};
     const auth = req.headers.authorization;
-    received.push({ url: req.url ?? "", auth, model: parsed.model });
+    received.push({ url: req.url ?? "", auth, model: parsed.model, acceptEncoding: req.headers["accept-encoding"] });
 
+    if (req.url?.startsWith("/redirect-300")) {
+      res.writeHead(300, { location: "http://169.254.169.254/latest/meta-data" }).end();
+      return;
+    }
+    if (req.url?.startsWith("/redirect-305")) {
+      res.writeHead(305, { location: "http://169.254.169.254/latest/meta-data" }).end();
+      return;
+    }
     if (req.url?.startsWith("/redirect")) {
       res.writeHead(302, { location: "http://169.254.169.254/latest/meta-data" }).end();
+      return;
+    }
+    if (req.url?.startsWith("/null-205")) {
+      res.writeHead(205).end();
+      return;
+    }
+    if (req.url?.startsWith("/huge-declared")) {
+      res.writeHead(200, { "content-type": "application/json", "content-length": String(20 * 1024 * 1024) });
+      res.write("x");
+      return;
+    }
+    if (req.url?.startsWith("/huge-stream")) {
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      const block = Buffer.alloc(64 * 1024, 0x61);
+      let count = 0;
+      const writeMore = () => {
+        while (!res.destroyed && count < 320) {
+          count += 1;
+          if (!res.write(block)) { res.once("drain", writeMore); return; }
+        }
+        if (!res.destroyed) res.end();
+      };
+      writeMore();
+      return;
+    }
+    if (parsed.model === "hang-model") {
+      hangStarted?.();
+      res.on("close", () => { hangClosed?.(); });
       return;
     }
     if (parsed.model === "echo-401") {
@@ -62,34 +102,48 @@ async function startMockProvider(t: TestContext) {
   await once(srv, "listening");
   t.after(() => { srv.closeAllConnections(); srv.close(); });
   const port = (srv.address() as AddressInfo).port;
-  return { port, url: `http://127.0.0.1:${port}/v1`, redirectUrl: `http://127.0.0.1:${port}/redirect`, received };
+  return {
+    port,
+    origin: `http://127.0.0.1:${port}`,
+    url: `http://127.0.0.1:${port}/v1`,
+    redirectUrl: `http://127.0.0.1:${port}/redirect`,
+    received,
+    hangStartedPromise,
+    hangClosedPromise,
+  };
 }
 
 test("E3 SSRF defense: allowlist parsing, private IPv4/IPv6 blocking, DNS rebinding, redirects, and CLI HTTPS enforcement", async (t) => {
   // Exhaustive private/reserved IPv4 & IPv6 rejection.
   for (const bad of [
     "0.0.0.0", "10.0.0.1", "100.64.0.1", "100.127.255.254", "127.0.0.1", "127.255.0.1",
-    "169.254.169.254", "172.16.0.1", "172.31.255.254", "192.168.1.1", "192.0.0.1", "192.0.2.1",
+    "169.254.169.254", "172.16.0.1", "172.31.255.254", "192.168.1.1", "192.0.0.1", "192.0.2.1", "192.88.99.1",
     "198.18.0.1", "198.51.100.1", "203.0.113.1", "224.0.0.1", "240.0.0.1", "255.255.255.255",
     "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1", "fe80::1%eth0", "ff02::1",
-    "::ffff:127.0.0.1", "::ffff:169.254.169.254", "::ffff:10.0.0.1", "::ffff:7f00:1", "::127.0.0.1",
-    "64:ff9b::10.0.0.1", "64:ff9b:1::1", "2002:7f00:1::1", "2001:db8::1", "100::1",
+    "::ffff:127.0.0.1", "::ffff:169.254.169.254", "::ffff:10.0.0.1", "::ffff:7f00:1", "::ffff:0:127.0.0.1", "::ffff:0:10.0.0.1", "::127.0.0.1",
+    "64:ff9b::10.0.0.1", "64:ff9b:1::1", "2002:7f00:1::1", "2001::1", "2001:db8::1", "100::1",
   ]) {
     assert.equal(isBlockedIp(bad), true, `expected ${bad} to be blocked`);
   }
-  for (const good of ["93.184.216.34", "1.1.1.1", "2606:2800:220:1:248:1893:25c8:1946", "::ffff:93.184.216.34"]) {
+  for (const good of ["93.184.216.34", "1.1.1.1", "2606:2800:220:1:248:1893:25c8:1946", "2001:4860:4860::8888", "::ffff:93.184.216.34"]) {
     assert.equal(isBlockedIp(good), false, `expected ${good} to be allowed`);
   }
 
-  // Operator allowlist expands "default" and rejects http://, credentials, query, and private/loopback hosts.
+  // Operator allowlist expands "default" and rejects http://, credentials, query, raw path traversal, and private/loopback hosts.
   const defaults = parseAllowedModels(["default"]);
   assert.deepEqual(defaults.map((e) => e.type), ["openai", "anthropic", "google"]);
   for (const bad of [
     "http://api.openai.com/v1",
     "https://user:pass@api.openai.com/v1",
     "https://api.openai.com/v1?x=1",
+    "https://api.openai.com/v1/..",
+    "https://api.openai.com/v1/.",
+    "https://api.openai.com/v1\\foo",
     "https://127.0.0.1/v1",
     "https://localhost/v1",
+    "https://localhost./v1",
+    "https://api.localhost/v1",
+    "https://api.localhost./v1",
     "https://169.254.169.254/latest",
     "https://10.0.0.1/v1",
     "https://[::1]/v1",
@@ -98,12 +152,13 @@ test("E3 SSRF defense: allowlist parsing, private IPv4/IPv6 blocking, DNS rebind
     assert.throws(() => parseAllowedModels([bad]), `expected allowlist to reject ${bad}`);
   }
 
-  // Strict path-prefix and traversal rejection (no /v1beta prefix confusion, no %2e/%2f, no unsafe model names).
+  // Strict path-prefix and traversal rejection (no /v1beta prefix confusion, no raw .., no %2e/%2f, no unsafe model names or non-ASCII keys).
   const allowed = parseAllowedModels(["https://proxy.example.test/v1"]);
   assert.equal(matchAllowedModel("https://proxy.example.test/v1/chat/completions", allowed).entry.origin, "https://proxy.example.test");
   for (const bad of [
     "https://proxy.example.test/v1beta/chat",
     "https://proxy.example.test/v1/../admin",
+    "https://proxy.example.test/v1/../v1/chat",
     "https://proxy.example.test/v1/%2e%2e/admin",
     "https://proxy.example.test/v1/foo%2fbar",
     "https://evil.example.test/v1/chat",
@@ -114,6 +169,22 @@ test("E3 SSRF defense: allowlist parsing, private IPv4/IPv6 blocking, DNS rebind
   assert.throws(() => visitorModelSaveSchema.parse({ model: "../../admin", apiKey: "sk-123" }));
   assert.throws(() => visitorModelSaveSchema.parse({ model: "gpt-4?x=1", apiKey: "sk-123" }));
   assert.throws(() => visitorModelSaveSchema.parse({ model: "gpt-4o-mini", apiKey: "sk-abc\r\nX-Evil: 1" }));
+  assert.throws(() => visitorModelSaveSchema.parse({ model: "gpt-4o-mini", apiKey: "sk-abc\n" }));
+  assert.throws(() => visitorModelSaveSchema.parse({ model: "gpt-4o-mini", apiKey: "tok-\u4e2d\u6587" }));
+
+  // scrubVisitorKey scrubs both raw and URL-encoded forms of keys containing +, /, =.
+  const specialKey = "tok+alpha/key==987654";
+  const encodedMsg = `Upstream rejected ?key=${encodeURIComponent(specialKey)} and raw ${specialKey}`;
+  const scrubbed = scrubVisitorKey(encodedMsg, specialKey);
+  assert.equal(scrubbed.includes(specialKey), false);
+  assert.equal(scrubbed.includes(encodeURIComponent(specialKey)), false);
+  assert.equal(scrubbed.includes("tok%2B"), false);
+
+  // Stalled DNS respects AbortSignal promptly.
+  const stalledDnsFetch = createSafeModelFetch(allowed, {
+    dnsLookup: () => new Promise(() => {}),
+  });
+  await assert.rejects(() => stalledDnsFetch("https://proxy.example.test/v1/chat/completions", { signal: AbortSignal.timeout(50) }));
 
   // DNS resolution returning any private/loopback/metadata IP (even alongside a public IP!) is blocked with 0 requests.
   let transportCalls = 0;
@@ -133,11 +204,21 @@ test("E3 SSRF defense: allowlist parsing, private IPv4/IPv6 blocking, DNS rebind
   await assert.rejects(() => loopRebindFetch("https://proxy.example.test/v1/chat/completions"), (e: { code?: string }) => e.code === "not_allowed");
   assert.equal(transportCalls, 0);
 
-  // Real local HTTP server returning 302 redirect is refused immediately and never followed!
+  // Real local HTTP server: redirects (300, 302, 305) refused; 205 null-body allowed; accept-encoding: identity sent; oversized responses aborted.
   const mock = await startMockProvider(t);
-  const redirAllowed = parseAllowedModels([mock.redirectUrl], true);
-  const safeFetch = createSafeModelFetch(redirAllowed);
-  await assert.rejects(() => safeFetch(`${mock.redirectUrl}/chat/completions`, { method: "POST", body: "{}" }), (e: { code?: string }) => e.code === "not_allowed");
+  const localAllowed = parseAllowedModels([mock.origin], true);
+  const safeFetch = createSafeModelFetch(localAllowed);
+  for (const path of ["/redirect", "/redirect-300", "/redirect-305"]) {
+    await assert.rejects(() => safeFetch(`${mock.origin}${path}`, { method: "POST", body: "{}" }), (e: { code?: string }) => e.code === "not_allowed");
+  }
+  const null205 = await safeFetch(`${mock.origin}/null-205`);
+  assert.equal(null205.status, 205);
+  assert.equal(null205.body, null);
+  assert.equal(mock.received.at(-1)?.acceptEncoding, "identity");
+
+  await assert.rejects(() => safeFetch(`${mock.origin}/huge-declared`), (e: { code?: string }) => e.code === "save_too_large");
+  const streamRes = await safeFetch(`${mock.origin}/huge-stream`);
+  await assert.rejects(() => streamRes.arrayBuffer(), (e: { code?: string }) => e.code === "save_too_large");
 
   // Production CLI web/serve.ts --public --allow-model http://127.0.0.1:9999 refuses non-HTTPS/loopback at startup!
   const cliBad = spawnSync(
@@ -185,6 +266,28 @@ test("E3 public visitor session keys: per-visitor isolation, zero disk writes, h
   assert.equal(anonStart.publicModels?.active, undefined);
   assert.equal(visitors.stats().visitors, 0);
 
+  // Malformed /models & /models/test payloads return HTTP 400 invalid_input (never 500) and allocate 0 sessions.
+  const prevErr = console.error;
+  const logged: unknown[] = [];
+  console.error = (...args: unknown[]) => { logged.push(args); };
+  t.after(() => { console.error = prevErr; });
+  for (const badBody of [
+    { type: "openai-compatible", url: mock.url, model: "../../admin", apiKey: "tok-x" },
+    { type: "openai-compatible", url: mock.url, model: "m", apiKey: "tok-abc\r\nX-Evil: 1" },
+    { type: "openai-compatible", url: mock.url, model: "m", apiKey: "tok-\u4e2d\u6587" },
+    { type: "openai-compatible", url: "not-a-url", model: "m", apiKey: "tok-x" },
+    { type: "openai-compatible", url: mock.url, model: "m", apiKey: "tok-x", extra: 1 },
+  ] as Json[]) {
+    for (const ep of ["/models", "/models/test"]) {
+      const r = await post(ep, badBody);
+      assert.equal(r.status, 400, `expected 400 for ${ep} ${JSON.stringify(badBody)}`);
+      const j = (await r.json()) as { ok: false; error: { code: string } };
+      assert.equal(j.error.code, "invalid_input");
+    }
+  }
+  assert.equal(logged.length, 0, "malformed payloads must not log internal ZodError");
+  assert.equal(visitors.stats().visitors, 0);
+
   // Disallowed URLs (metadata, non-allowlisted loopback port, evil host) are rejected 403 with 0 requests and 0 sessions!
   for (const badUrl of ["http://169.254.169.254/latest", "http://127.0.0.1:1/v1", "https://evil.example/v1", `${mock.url}/../secret`]) {
     assert.equal((await post("/models", { type: "openai-compatible", url: badUrl, model: "m", apiKey: "sk-x" })).status, 403);
@@ -210,6 +313,23 @@ test("E3 public visitor session keys: per-visitor isolation, zero disk writes, h
   assert.equal(test401.error.includes(secretA.slice(0, 6)), false, "key prefix must be scrubbed");
   assert.equal(test401.error.includes(secretA.slice(-6)), false, "key suffix must be scrubbed");
   assert.equal(visitors.stats().visitors, 0, "/models/test must not allocate a visitor session");
+
+  // Disconnecting client on POST /models/test aborts the upstream socket promptly instead of hanging 20s.
+  const disconnectAbort = new AbortController();
+  const abortReq = fetch(`${base}/models/test`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ type: "openai-compatible", url: mock.url, model: "hang-model", apiKey: "tok-hang-123" }),
+    signal: disconnectAbort.signal,
+  }).catch(() => undefined);
+  await mock.hangStartedPromise;
+  disconnectAbort.abort();
+  await abortReq;
+  await Promise.race([
+    mock.hangClosedPromise,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Upstream socket did not close after client disconnect")), 3000)),
+  ]);
+  assert.equal(visitors.stats().visitors, 0);
 
   // Visitor A sets session key via POST /models -> key never echoed in POST or /start!
   const setRes = await post("/models", { type: "openai-compatible", url: mock.url, model: "visitor-a-model", apiKey: secretA });

@@ -480,7 +480,19 @@ export function createWeb(options: WebOptions) {
           if (visitors.allowedModels.length === 0) throw fail("not_allowed", "Disabled on a public server");
           const raw = await body(request, z.unknown());
           session = visitors.lookup(request);
-          if (url.pathname === "/models/test") return sendJson(response, await visitors.testVisitorModel(raw, session));
+          if (url.pathname === "/models/test") {
+            if (response.destroyed) return;
+            const abort = new AbortController();
+            const onClose = () => { if (!response.writableEnded) abort.abort(); };
+            response.on("close", onClose);
+            try {
+              const result = await visitors.testVisitorModel(raw, session, abort.signal);
+              if (!response.destroyed && !response.writableEnded) sendJson(response, result);
+              return;
+            } finally {
+              response.off("close", onClose);
+            }
+          }
           const parsed = visitors.parseVisitorModel(raw, session);
           if (!parsed) {
             session?.setModel(undefined);
