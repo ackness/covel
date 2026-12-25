@@ -1,0 +1,8 @@
+[
+  { "id": "might", "name": "力量", "about": "搏斗、破开铜门、攀爬与负重", "base": 8, "min": 8, "max": 15, "formula": "score", "kinds": ["might"] },
+  { "id": "agility", "name": "敏捷", "about": "闪避、潜行、开锁与解除机关", "base": 8, "min": 8, "max": 15, "formula": "score", "kinds": ["agility"] },
+  { "id": "endurance", "name": "体魄", "about": "抵抗毒素、古冢寒气、疲惫与惊慌", "base": 8, "min": 8, "max": 15, "formula": "score", "kinds": ["endurance"] },
+  { "id": "wits", "name": "智识", "about": "辨认铭文、回忆传说与拆解机关原理", "base": 8, "min": 8, "max": 15, "formula": "score", "kinds": ["wits"] },
+  { "id": "insight", "name": "感知", "about": "察觉埋伏、暗门、陷阱与谎言", "base": 8, "min": 8, "max": 15, "formula": "score", "kinds": ["insight"] },
+  { "id": "presence", "name": "魅力", "about": "说服、安抚同伴，以及与亡者谈判", "base": 8, "min": 8, "max": 15, "formula": "score", "kinds": ["presence"] }
+]

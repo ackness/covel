@@ -1,0 +1,4 @@
+[
+  { "id": "chill-bites", "if": { "barrow_chill": { "min": 4 } }, "kinds": ["might", "endurance"], "reason": "古冢寒气浸透了衣物与指节", "steps": 1 },
+  { "id": "dead-close-in", "if": { "unquiet_dead": { "min": 4 } }, "kinds": ["agility", "insight"], "reason": "亡灵的歌声与脚步已贴近火光边缘", "steps": 1 }
+]
