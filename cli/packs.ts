@@ -46,8 +46,11 @@ export function parseJson(text: string, path: string) {
 export const readJson = (folder: string, name: string) => parseJson(readFileSync(packFile(folder, name), "utf8"), name);
 export const readWorld = (folder: string) => world.parse(readJson(folder, "world.json"));
 export const readPluginManifest = (folder: string) => pluginManifest.parse(readJson(folder, "plugin.json"));
-export const describe = ({ id, title, summary }: z.infer<typeof description> & { id: string }, language: string) =>
-  ({ id, title: pick(title, language) ?? id, summary: pick(summary, language) ?? "" });
+export const describe = ({ id, title, summary }: z.infer<typeof description> & { id: string }, language: string) => ({
+  id,
+  title: pick(title, language) ?? Object.values(title)[0] ?? id,
+  summary: pick(summary, language) ?? Object.values(summary)[0] ?? "",
+});
 
 /** Checks whether a settings field is player-editable, stopping at the outermost explicit declaration. */
 export function hasPlayerMeta(field: z.ZodType): boolean {
