@@ -18,10 +18,10 @@ When unsure, pick the simpler option and say what was given up.
 
 ## Commands
 
-Node 26 runs the TypeScript directly; there is no build. Models are set up in `~/.covel-v3/models.json`, see `README.md`; without it the answers are fixed. Only list commands here that were really run.
+Node 26 runs server and CLI TypeScript directly; `web-ui/` builds via Vite (`web-ui/dist/`). Models live in `~/.covel-v3/models.json`, see `README.md`; without it the answers are fixed. Only list commands here that were really run.
 
 ```sh
-pnpm install --frozen-lockfile
+pnpm install --frozen-lockfile && pnpm --dir web-ui install --frozen-lockfile && pnpm --dir web-ui run build
 pnpm check                      # types, size limits, plugin borders, texts, all unit tests; run before every commit
 pnpm test:browser && pnpm --dir site run check   # Playwright desktop/phone/locale suite + docs site check
 node --test --test-name-pattern="survives a restart" tests/play.test.ts   # one test
