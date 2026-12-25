@@ -26,7 +26,7 @@ The kernel only does these three things: load plugins, route contracts, run step
 | Web page, desktop, Telegram, webhook | They only do two things: call contracts and receive public events |
 | Facts for the narrator and the bookkeeper | Each `facts@1/tell` provider returns its current facts by id. The narrator reports additions, changes and withdrawals as the conversation grows. The bookkeeper uses `check` to compare each passage with the game state |
 | Something happened that others care about | Whoever keeps the thing calls a contract that others may provide, with `every(contract)`: `sheet` calls `changes@1`, `plot` listens. Same step, in the order of the game's plugins, errors go up and undo the change. There are no separate events and no plugin for them |
-| Before, during and after the story | Before: `facts@1/tell`, one after the other. During: the narrator. After: `review@1`, side by side, so a reviewer that needs what another one does listens to a contract instead |
+| Before, during and after the story | Before: `facts@1/tell`, one after the other. During: the narrator. After: `review@1` side by side for independent observers (such as `bookkeeper` and `guide`), then `after@1` sequentially in plugin order for state writers (such as `time` and periodic planning) so they never conflict with the bookkeeper |
 | Polishing the text | Better prompts first. If that is not enough, a plugin that provides `main@1` in place of the narrator; not a hook |
 | Consequences of the story: a fight, a quest, a memory | Methods a model may call; the bookkeeper finds the ones that apply after the story |
 | Compaction, memory, images, several models, storage, login | A contract each, plus a plugin that provides it |
@@ -69,7 +69,7 @@ if the baton changed hands → the kernel takes the next step for the new holder
 - Read methods can change nothing and make no step. Stopping is only a signal and works at once.
 - Text that streams out before the commit is only a preview.
 - **In parallel**: every game has its own queue, so games run at the same time; steps of one game wait for each other. Inside a step a plugin may make several calls at once; if two change the same state, that is a conflict error, never a silent loss. A method that calls others and also writes its own state does so one after the other.
-- **Slow work** (images, video) does not hold a step open: one step only records "submitted", a host plugin does the work outside the queue, and calls again when done, which stores the result as a new step.
+- **Slow work** (images, speech) does not hold a step open: `assets@1/reserve` allocates an opaque `asset-<id>` synchronously inside the step so the block already points to it, while the host generates bytes outside the queue and calls `assets@1/put` or `assets@1/fail` when done. Late arrivals stay attached to their original step across undo, branches, restarts, and restores.
 - The request id and the result are in the same commit: a repeated request does not run twice, and after a crash it is known whether it was done.
 - The versions and choice of plugins are fixed per game. They are state too, so they can change between steps and be undone.
 
@@ -95,7 +95,7 @@ Gameplay plugins know a single contract, `model@1`. They say which ability they 
 | `listen` | audio → text | hide the record button |
 | `embed` | text → vector | memory searches by keyword |
 
-Only `text` is there today. The official `models` plugin provides it for every OpenAI-compatible address.
+Today `official.models` runs on the Vercel AI SDK across `openai`, `anthropic`, `google`, and `openai-compatible` providers, implementing `model@1` (`text`), `speech@1` (`speak`), and `image@1` (`generate`, backed by `assets@1`). `decide`, `listen`, and `embed` remain unbuilt until proven necessary.
 
 - The player keeps one table: purpose → model, for example "narration → A, judging → B". What is left empty uses the default for that ability.
 - Every call returns the result, the usage and the actual model. Images and audio will return only an asset id.
@@ -114,7 +114,7 @@ What a world, an extension, a switch or a sentence from the player does is the s
 - **Only the player can call it**, by pressing a button that shows what will happen. A plugin or a model can propose such a button and nothing more.
 - Only while the main plugin holds the baton and nothing waits. A plugin that is switched off keeps its state and goes on from there; it does not make up for what it missed. Going back to a step whose plugins are no longer installed is refused.
 - **An agent writes worlds, not our code.** Authors write what they like in their own words; their agent turns it into a pack with `docs/authors.md`. `node cli/pack.ts check <folder>` checks the combined settings, references and pictures and plays the opening in every language with fixed answers. The game itself only takes small additions.
-- No merging by rules, no dependency solver, no order of loading, no hooks, no form made from a schema.
+- No merging by rules, no dependency solver, no order of loading, no hooks, and no auto-generated forms for mutable game state (only declared settings schemas drive `.meta({ player: true })` plugin settings and the pure-data world editor).
 
 ## 7. Safety
 
@@ -171,7 +171,8 @@ Details and evidence stay in the old repository; look them up there, do not move
 | 6 Packs (done) | Finding and checking them, extensions, plugins from outside, one page for authors and their agents | an extension of Mistport and a plugin, both written outside the repository, work without changing a file in it; an agent makes a playable world out of a page of prose |
 | 7 Adding by talking (done) | A plugin that turns a sentence into an addition and shows it for confirmation | one sentence changes a running game and nobody sees JSON |
 | 8 Long games | A ledger that stays right and short, goals that keep the story moving; compaction only for cost | after 60 turns no goal is stuck, no note is outdated and the story still moves |
-| 9 Strangers' code (done), then the outside (postponed) | Sandbox; Telegram, images | one game is played on the page and in a chat |
+| 9 Strangers' code (done) | QuickJS WASM sandbox, consent digests, restricted child limits | untrusted code never runs; external plugins execute isolated |
+| 10 Full V3 rebuild (done) | Vercel AI SDK (`openai`/`anthropic`/`google`/`openai-compatible`, `speech@1`, `image@1`, `assets@1`), full gameplay suite (`time`, `scene`, `music`, `relations`, `combat-dnd`, check systems, affinity, almanac, compaction, alternate narrators), 5 bilingual worlds, 8 themes, 4 languages, schema settings/world author/editor/pack installer/SillyTavern import, public mode/Docker/PostgreSQL/desktop shell/docs site | all 5 worlds play cleanly on web and CLI with `pnpm check`, `pnpm test:browser`, and `site` checks passing |
 
 Step 6 was accepted with an agent that knew only the README: from a page of prose it made a world in two languages with a plugin of its own that counts days, cold and coal, in four runs of the check.
 
