@@ -49,18 +49,23 @@ function baselineSignature(form: ReadableForm): string {
   ]);
 }
 
-function effectiveBounds(field: NumberField, costs?: readonly number[]): { min: number; max: number; base: number } {
+function effectiveBounds(field: NumberField, costs?: readonly number[]): { min: number; max: number; start: number } {
   const base = field.base ?? field.min;
-  if (!costs) return { min: field.min, max: field.max, base };
-  return { min: base, max: Math.min(field.max, base + costs.length - 1), base };
+  if (!costs) {
+    const start = Math.max(field.min, Math.min(field.max, base));
+    return { min: field.min, max: field.max, start };
+  }
+  const min = Math.max(field.min, base);
+  const max = Math.max(min, Math.min(field.max, base + costs.length - 1));
+  return { min, max, start: min };
 }
 
 function fieldCost(field: NumberField, value: number, costs?: readonly number[]): number {
   const base = field.base ?? field.min;
   if (!costs) return value - base;
-  const idx = value - base;
-  if (idx < 0) return 0;
-  return costs[Math.min(idx, costs.length - 1)] ?? 0;
+  if (costs.length === 0) return 0;
+  const idx = Math.max(0, Math.min(costs.length - 1, value - base));
+  return costs[idx] ?? 0;
 }
 
 function formatModifier(score: number): string {
@@ -77,8 +82,8 @@ function solveBalancedBudget(form: ReadableForm): FormValues {
   const { total, exact, costs } = budget;
   const nums = form.fields.filter((f): f is NumberField => f.kind === "number");
   for (const f of nums) {
-    const { base } = effectiveBounds(f, costs);
-    out[f.name] = base;
+    const { start } = effectiveBounds(f, costs);
+    out[f.name] = start;
   }
 
   let spent = nums.reduce((sum, f) => sum + fieldCost(f, Number(out[f.name]), costs), 0);
@@ -208,8 +213,12 @@ export function FormBlock({
 
   const atBudgetBase = useMemo(() => {
     if (!budget) return !dirty;
-    return numberFields.every((f) => Number(values[f.name] ?? f.value) === effectiveBounds(f, budget.costs).base);
-  }, [budget, dirty, numberFields, values]);
+    return block.fields.every((f) =>
+      f.kind === "number"
+        ? Number(values[f.name] ?? f.value) === effectiveBounds(f, budget.costs).start
+        : String(values[f.name] ?? f.value) === String(f.value),
+    );
+  }, [block.fields, budget, dirty, values]);
 
   const hasActiveFilter = useMemo(() => {
     if (!isFilter) return false;
@@ -243,7 +252,7 @@ export function FormBlock({
   const handleReset = () => {
     if (budget) {
       const reset: FormValues = initialValuesOf(block.fields);
-      for (const f of numberFields) reset[f.name] = effectiveBounds(f, budget.costs).base;
+      for (const f of numberFields) reset[f.name] = effectiveBounds(f, budget.costs).start;
       setDraft({ sig: baseSig, values: reset });
     } else {
       setDraft({ sig: baseSig, values: initialValuesOf(block.fields) });
@@ -267,6 +276,82 @@ export function FormBlock({
 
   const canSubmit = !disabled && !submitting && budgetValid && (!isValueOnly || dirty);
   const submitLabel = block.submit || t("form_apply");
+
+  const renderNonNumberField = (field: Exclude<FormField, NumberField>) => {
+    if (field.kind === "select") {
+      const raw = String(values[field.name] ?? field.value);
+      const hasCurrent = field.options.some((opt) => opt.value === raw);
+      const current = hasCurrent ? raw : (field.options[0]?.value ?? "");
+      return (
+        <div key={field.name} data-slot="form-field" data-field={field.name} className="min-w-0 space-y-1">
+          <span className="block truncate text-[11px] font-medium text-muted-foreground">{field.label}</span>
+          <Select
+            value={current === "" ? EMPTY_SELECT : current}
+            disabled={disabled || submitting}
+            onValueChange={(v) => setFieldValue(field.name, v === EMPTY_SELECT ? "" : v)}
+          >
+            <SelectTrigger aria-label={field.label} className="h-8 w-full min-w-0 px-2.5 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {field.options.map((opt) => (
+                <SelectItem
+                  key={opt.value === "" ? EMPTY_SELECT : opt.value}
+                  value={opt.value === "" ? EMPTY_SELECT : opt.value}
+                  className="text-xs"
+                >
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      );
+    }
+
+    const strVal = String(values[field.name] ?? field.value);
+    if (field.name === "query") {
+      return (
+        <div key={field.name} data-slot="form-field" data-field={field.name} className="min-w-0 space-y-1">
+          <SearchField
+            size="sm"
+            value={strVal}
+            disabled={disabled || submitting}
+            placeholder={field.placeholder ?? field.label}
+            aria-label={field.label}
+            clearLabel={t("clear")}
+            onValueChange={(next) => setFieldValue(field.name, next)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                event.preventDefault();
+                if (canSubmit) submitValues({ ...values, [field.name]: strVal });
+              }
+            }}
+          />
+        </div>
+      );
+    }
+
+    return (
+      <div key={field.name} data-slot="form-field" data-field={field.name} className="min-w-0 space-y-1">
+        <span className="block truncate text-[11px] font-medium text-muted-foreground">{field.label}</span>
+        <Input
+          value={strVal}
+          disabled={disabled || submitting}
+          placeholder={field.placeholder}
+          aria-label={field.label}
+          onChange={(e) => setFieldValue(field.name, e.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+              event.preventDefault();
+              if (canSubmit) submitValues({ ...values, [field.name]: strVal });
+            }
+          }}
+          className="h-8 w-full min-w-0 px-2.5 text-xs"
+        />
+      </div>
+    );
+  };
 
   if (isBudgeted && budget) {
     return (
@@ -308,7 +393,13 @@ export function FormBlock({
 
           <div className="divide-y divide-border/60">
             {block.fields.map((field) => {
-              if (field.kind !== "number") return null;
+              if (field.kind !== "number") {
+                return (
+                  <div key={field.name} className="py-2 first:pt-0 last:pb-0">
+                    {renderNonNumberField(field)}
+                  </div>
+                );
+              }
               const { min, max } = effectiveBounds(field, budget.costs);
               const val = Number(values[field.name] ?? field.value);
               const canStepUp = val + field.step <= max;
@@ -452,79 +543,7 @@ export function FormBlock({
             );
           }
 
-          if (field.kind === "select") {
-            const raw = String(values[field.name] ?? field.value);
-            const hasCurrent = field.options.some((opt) => opt.value === raw);
-            const current = hasCurrent ? raw : (field.options[0]?.value ?? "");
-            return (
-              <div key={field.name} data-slot="form-field" data-field={field.name} className="min-w-0 space-y-1">
-                <span className="block truncate text-[11px] font-medium text-muted-foreground">{field.label}</span>
-                <Select
-                  value={current === "" ? EMPTY_SELECT : current}
-                  disabled={disabled || submitting}
-                  onValueChange={(v) => setFieldValue(field.name, v === EMPTY_SELECT ? "" : v)}
-                >
-                  <SelectTrigger aria-label={field.label} className="h-8 w-full min-w-0 px-2.5 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {field.options.map((opt) => (
-                      <SelectItem
-                        key={opt.value === "" ? EMPTY_SELECT : opt.value}
-                        value={opt.value === "" ? EMPTY_SELECT : opt.value}
-                        className="text-xs"
-                      >
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            );
-          }
-
-          const strVal = String(values[field.name] ?? field.value);
-          if (field.name === "query") {
-            return (
-              <div key={field.name} data-slot="form-field" data-field={field.name} className="min-w-0 space-y-1">
-                <SearchField
-                  size="sm"
-                  value={strVal}
-                  disabled={disabled || submitting}
-                  placeholder={field.placeholder ?? field.label}
-                  aria-label={field.label}
-                  clearLabel={t("clear")}
-                  onValueChange={(next) => setFieldValue(field.name, next)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-                      event.preventDefault();
-                      if (canSubmit) submitValues({ ...values, [field.name]: strVal });
-                    }
-                  }}
-                />
-              </div>
-            );
-          }
-
-          return (
-            <div key={field.name} data-slot="form-field" data-field={field.name} className="min-w-0 space-y-1">
-              <span className="block truncate text-[11px] font-medium text-muted-foreground">{field.label}</span>
-              <Input
-                value={strVal}
-                disabled={disabled || submitting}
-                placeholder={field.placeholder}
-                aria-label={field.label}
-                onChange={(e) => setFieldValue(field.name, e.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-                    event.preventDefault();
-                    if (canSubmit) submitValues({ ...values, [field.name]: strVal });
-                  }
-                }}
-                className="h-8 w-full min-w-0 px-2.5 text-xs"
-              />
-            </div>
-          );
+          return renderNonNumberField(field);
         })}
       </div>
 

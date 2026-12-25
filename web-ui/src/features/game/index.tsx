@@ -4,7 +4,7 @@ import {
   Send, Sparkles, Square, Trash2, X,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { postApi, type OpenHandoff, type ShownStep } from "@/api/client.ts";
+import { postApi, statusOf, type OpenHandoff, type ShownStep } from "@/api/client.ts";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
 import { StatusBadge } from "@/components/patterns.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
@@ -18,7 +18,7 @@ import { SidePanel } from "@/features/side/index.ts";
 import { StageView } from "@/features/stage/index.ts";
 import { BlockView, StoryView } from "@/features/story/index.ts";
 import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
-import { persistLiveSave, readBrowserSave, saveIssueKey } from "@/lib/headless.ts";
+import { persistLiveSave, readBrowserSave, restoreBrowserSave, saveIssueKey } from "@/lib/headless.ts";
 import { cn, downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -274,10 +274,27 @@ export default function GameView({ encodedId }: { encodedId: string }) {
       forkingRef.current = true;
       setForkingSeq(step ?? -1);
       try {
-        const res = await postApi<{ id: string; world?: string | null; title?: string }>(
+        const payload: Json = step !== undefined ? { step } : {};
+        let res = await postApi<{ id: string; world?: string | null; title?: string }>(
           `/games/${encodedId}/fork`,
-          step !== undefined ? { step } : {},
+          payload,
         );
+        if (
+          infoRef.current?.publicMode &&
+          "error" in res &&
+          res.error.code === "not_found" &&
+          statusOf(res) === 404
+        ) {
+          const restored = await restoreBrowserSave(gameId);
+          if (!restored.ok) {
+            toast({ title: t(restored.code), variant: "destructive" });
+            return;
+          }
+          res = await postApi<{ id: string; world?: string | null; title?: string }>(
+            `/games/${encodeURIComponent(restored.id)}/fork`,
+            payload,
+          );
+        }
         if (!("id" in res) || typeof res.id !== "string") {
           const err = "error" in res ? res.error : undefined;
           const code = err?.code ?? "unavailable";
@@ -289,13 +306,24 @@ export default function GameView({ encodedId }: { encodedId: string }) {
           return;
         }
         if (infoRef.current?.publicMode) {
-          await persistLiveSave(
+          const persisted = await persistLiveSave(
             res.id,
             res.world ?? activeWorld?.id ?? gameMeta?.world ?? null,
             res.title ?? gameMeta?.title,
           );
+          const issue = persisted.issue ?? (!persisted.saved ? "unavailable" : undefined);
+          if (issue) {
+            toast({
+              title: t("fork_success"),
+              description: t(saveIssueKey(issue)),
+              variant: "warning",
+            });
+          } else {
+            toast({ title: t("fork_success"), variant: "success" });
+          }
+        } else {
+          toast({ title: t("fork_success"), variant: "success" });
         }
-        toast({ title: t("fork_success"), variant: "success" });
         await refreshStart();
         navigateGame(res.id);
       } finally {
@@ -303,7 +331,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
         setForkingSeq(null);
       }
     },
-    [activeWorld?.id, busy, encodedId, gameMeta?.title, gameMeta?.world, navigateGame, refreshStart, t, toast],
+    [activeWorld?.id, busy, encodedId, gameId, gameMeta?.title, gameMeta?.world, navigateGame, refreshStart, t, toast],
   );
 
   const handleChoose = useCallback(

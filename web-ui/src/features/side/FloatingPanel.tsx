@@ -39,6 +39,15 @@ function clampRect(rect: Rect): Rect {
   return { x, y, w, h };
 }
 
+function resizeRect(start: Rect, rawW: number, rawH: number, rtl: boolean): Rect {
+  if (!rtl) return clampRect({ ...start, w: rawW, h: rawH });
+  const vw = window.innerWidth;
+  const rightEdge = start.x + start.w;
+  const maxW = Math.max(MIN_W, Math.min(MAX_W, vw - MARGIN * 2, rightEdge - MARGIN));
+  const w = Math.round(Math.max(MIN_W, Math.min(maxW, rawW)));
+  return clampRect({ ...start, x: rightEdge - w, w, h: rawH });
+}
+
 export type FloatingPanelProps = {
   title: string;
   pluginId: string;
@@ -221,12 +230,7 @@ export function FloatingPanel({ title, pluginId, dockedWidth = 0, onDock, childr
           if (!rs) return;
           const dx = rs.rtl ? rs.startX - e.clientX : e.clientX - rs.startX;
           const dy = e.clientY - rs.startY;
-          applyRect({
-            ...rs.start,
-            x: rs.rtl ? rs.start.x - dx : rs.start.x,
-            w: rs.start.w + dx,
-            h: rs.start.h + dy,
-          });
+          setRect(resizeRect(rs.start, rs.start.w + dx, rs.start.h + dy, rs.rtl));
         }}
         onPointerUp={(e) => {
           if (!resizeRef.current) return;
@@ -238,12 +242,7 @@ export function FloatingPanel({ title, pluginId, dockedWidth = 0, onDock, childr
           }
           const dx = rs.rtl ? rs.startX - e.clientX : e.clientX - rs.startX;
           const dy = e.clientY - rs.startY;
-          applyRect({
-            ...rs.start,
-            x: rs.rtl ? rs.start.x - dx : rs.start.x,
-            w: rs.start.w + dx,
-            h: rs.start.h + dy,
-          });
+          setRect(resizeRect(rs.start, rs.start.w + dx, rs.start.h + dy, rs.rtl));
         }}
         onPointerCancel={() => {
           resizeRef.current = null;
@@ -254,22 +253,22 @@ export function FloatingPanel({ title, pluginId, dockedWidth = 0, onDock, childr
           const rtl = getComputedStyle(document.documentElement).direction === "rtl";
           if (e.key === "ArrowRight") {
             e.preventDefault();
-            applyRect({ ...rect, w: rect.w + (rtl ? -step : step) });
+            setRect(resizeRect(rect, rect.w + (rtl ? -step : step), rect.h, rtl));
           } else if (e.key === "ArrowLeft") {
             e.preventDefault();
-            applyRect({ ...rect, w: rect.w + (rtl ? step : -step) });
+            setRect(resizeRect(rect, rect.w + (rtl ? step : -step), rect.h, rtl));
           } else if (e.key === "ArrowDown") {
             e.preventDefault();
-            applyRect({ ...rect, h: rect.h + step });
+            setRect(resizeRect(rect, rect.w, rect.h + step, rtl));
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
-            applyRect({ ...rect, h: rect.h - step });
+            setRect(resizeRect(rect, rect.w, rect.h - step, rtl));
           } else if (e.key === "Home") {
             e.preventDefault();
             resetPosition();
           }
         }}
-        className="absolute bottom-0 end-0 flex size-5 cursor-nwse-resize touch-none items-end justify-end p-1 text-muted-foreground/70 hover:text-primary"
+        className="absolute bottom-0 end-0 flex size-5 cursor-nwse-resize touch-none items-end justify-end p-1 text-muted-foreground/70 hover:text-primary rtl:cursor-nesw-resize"
       >
         <span aria-hidden="true" className="block size-2 border-b-2 border-e-2 border-current" />
       </div>

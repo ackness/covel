@@ -17,10 +17,11 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Switch } from "@/components/ui/switch.tsx";
 import {
   loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings,
-  resolveEffectiveAppearance, sanitizeThemeSettingValues, saveScopedAppearance, saveThemeSettings,
-  type AppearanceScope,
+  resolveEffectiveAppearance, type AppearanceScope,
 } from "@/lib/headless.ts";
-import { themeSettingsToSchema } from "@/lib/theme-rescue.ts";
+import {
+  clearScopedThemeSettings, resolveParentThemeSettings, themeSettingsToSchema, updateScopedThemeSettings,
+} from "@/lib/theme-rescue.ts";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -129,6 +130,21 @@ export default function GameSettingsSheet() {
     setDirtyPlugins(new Set());
     lastServerSettingsRef.current.clear();
   }, [gameId]);
+
+  // Prune dirty plugin entries whenever a plugin is turned off so unmounted forms never trigger phantom unsaved prompts.
+  useEffect(() => {
+    if (!views?.on) return;
+    const active = new Set(views.on);
+    setDirtyPlugins((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (active.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [views?.on]);
 
   const callGame = useCallback(
     async (
@@ -267,6 +283,19 @@ export default function GameSettingsSheet() {
     const res = await callGame("kernel@1/change", input, views.seen);
     setMutatingKey(null);
     if (res.ok) {
+      if (input && typeof input === "object" && !Array.isArray(input) && Array.isArray(input.off)) {
+        const turnedOff = input.off.filter((id): id is string => typeof id === "string");
+        if (turnedOff.length > 0) {
+          setDirtyPlugins((prev) => {
+            let changed = false;
+            const next = new Set(prev);
+            for (const id of turnedOff) {
+              if (next.delete(id)) changed = true;
+            }
+            return changed ? next : prev;
+          });
+        }
+      }
       toast({ title: t("saved"), variant: "success", durationMs: 2200 });
     } else {
       setActionErr(res.message || t(res.code));
@@ -297,43 +326,30 @@ export default function GameSettingsSheet() {
   const activeThemeId = effectiveThemeState?.resolution.active;
 
   const handleScopedThemeSettingsChange = (nextValues: Record<string, Json>) => {
-    if (!themeSpecs || !activeThemeId) return;
-    const clean = sanitizeThemeSettingValues(themeSpecs, nextValues);
-    if (effectiveScope === "global") {
-      const all = loadThemeSettings();
-      const next = { ...all, [activeThemeId]: clean };
-      if (Object.keys(clean).length === 0) delete next[activeThemeId];
-      saveThemeSettings(next);
-    } else if (activeScopeId) {
-      const cur = loadScopedAppearance(effectiveScope, activeScopeId) ?? {};
-      const map = { ...(cur.themeSettings ?? {}), [activeThemeId]: clean };
-      if (Object.keys(clean).length === 0) delete map[activeThemeId];
-      const next = { ...cur };
-      if (Object.keys(map).length > 0) next.themeSettings = map;
-      else delete next.themeSettings;
-      saveScopedAppearance(effectiveScope, activeScopeId, Object.keys(next).length > 0 ? next : undefined);
-    }
+    if (!themeSpecs || !activeThemeId || !effectiveThemeState) return;
+    const parentValues = resolveParentThemeSettings({
+      scope: effectiveScope,
+      themeId: activeThemeId,
+      specs: themeSpecs,
+      useWorldStyle: effectiveThemeState.useWorldStyle,
+      worldThemeSettings: activeWorld?.themeSettings,
+      worldId: activeWorld?.id,
+    });
+    updateScopedThemeSettings({
+      scope: effectiveScope,
+      scopeId: activeScopeId,
+      themeId: activeThemeId,
+      specs: themeSpecs,
+      nextValues,
+      parentValues,
+    });
     setThemeScopeRev((n) => n + 1);
     reapplyAppearance();
   };
 
   const handleResetScopedThemeSettings = () => {
     if (!activeThemeId) return;
-    if (effectiveScope === "global") {
-      const all = loadThemeSettings();
-      delete all[activeThemeId];
-      saveThemeSettings(all);
-    } else if (activeScopeId) {
-      const cur = loadScopedAppearance(effectiveScope, activeScopeId);
-      if (cur?.themeSettings) {
-        const map = { ...cur.themeSettings };
-        delete map[activeThemeId];
-        const next = { ...cur };
-        if (Object.keys(map).length > 0) next.themeSettings = map;
-        else delete next.themeSettings;
-        saveScopedAppearance(effectiveScope, activeScopeId, Object.keys(next).length > 0 ? next : undefined);
-      }
-    }
+    clearScopedThemeSettings(effectiveScope, activeScopeId, activeThemeId);
     setThemeScopeRev((n) => n + 1);
     setThemeSettingsResetRev((n) => n + 1);
     reapplyAppearance();

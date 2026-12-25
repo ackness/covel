@@ -78,14 +78,17 @@ export function NetworkTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard
   }) => {
     setBusy(true);
     setErrorMsg("");
-    const res = await postApi<{ ok: true; network: NetworkView }>("/network", payload);
-    setBusy(false);
-    if ("ok" in res && res.ok) {
-      syncFromView(res.network);
-      await refreshStart();
-      toast({ title: t("saved"), variant: "success" });
-    } else {
-      setErrorMsg(res.error.message || t(res.error.code));
+    try {
+      const res = await postApi<{ ok: true; network: NetworkView }>("/network", payload);
+      if ("ok" in res && res.ok) {
+        syncFromView(res.network);
+        await refreshStart();
+        toast({ title: t("saved"), variant: "success" });
+      } else {
+        setErrorMsg(res.error.message || t(res.error.code));
+      }
+    } finally {
+      setBusy(false);
     }
   };
 
