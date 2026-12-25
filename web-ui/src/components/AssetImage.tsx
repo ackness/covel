@@ -41,7 +41,8 @@ export function AssetImage({
   }, [assetRef, readyNow]);
 
   if (!isAsset) {
-    return <img src={imageSrc(assetRef)} alt={alt} data-slot={dataSlot} className={className} />;
+    const src = imageSrc(assetRef);
+    return src ? <img src={src} alt={alt} data-slot={dataSlot} className={className} /> : null;
   }
 
   const meta: AssetMeta = readyNow

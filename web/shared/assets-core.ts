@@ -1,9 +1,11 @@
 const ASSET_ID = /^asset-[a-z0-9]{4,32}$/;
+const WORLD_IMAGE = /^[\w-]+\/[\w-]+(?:\.[\w-]+)*\.(?:png|jpe?g|webp|gif|avif)$/;
 const readyAssets = new Set<string>();
 
 export const isAssetId = (ref: string): boolean => ASSET_ID.test(ref);
 export const isAssetReady = (ref: string): boolean => readyAssets.has(ref);
-export const imageSrc = (ref: string): string => (isAssetId(ref) ? `/assets/${encodeURIComponent(ref)}` : `/worlds/${ref}`);
+export const imageSrc = (ref: string): string =>
+  isAssetId(ref) ? `/assets/${encodeURIComponent(ref)}` : WORLD_IMAGE.test(ref) ? `/worlds/${ref}` : "";
 
 export type AssetMeta = { id: string; status: "pending" | "ready" | "failed"; label?: string };
 

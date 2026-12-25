@@ -1092,15 +1092,19 @@ export class GameSession {
           const rw = this.pendingRewrite;
           this.pendingRewrite = undefined;
           this.finishRewrite(rw);
-        } else if (this.altState && fromLiveStep) {
-          this.altState.remaining -= 1;
-          if (this.altState.remaining > 0) {
-            if (this.snap.sending) this.altNextPending = true;
-            else void this.rewrite(this.altState.parent, this.altState.text);
-          } else {
-            this.altState = null;
-            this.altNextPending = false;
-            this.emit({ generatingAlts: false, autoCompareSeq: this.screenHead?.seq ?? null });
+        } else if (this.altState) {
+          if (fromLiveStep) {
+            this.altState.remaining -= 1;
+            if (this.altState.remaining > 0) {
+              if (this.snap.sending) this.altNextPending = true;
+              else void this.rewrite(this.altState.parent, this.altState.text);
+            } else {
+              this.altState = null;
+              this.altNextPending = false;
+              this.emit({ generatingAlts: false, autoCompareSeq: this.screenHead?.seq ?? null });
+            }
+          } else if (!this.snap.sending) {
+            this.cancelAlts();
           }
         } else if (this.afterAuto) {
           const next = this.afterAuto;

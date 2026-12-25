@@ -243,8 +243,14 @@ html[data-safe-mode="1"] [data-slot="home-backdrop"] {
   }
 
   /* Art-directed zero-box Home layout system (overridable by unlayered theme CSS with zero !important). */
-  [data-slot="home"] {
-    background: var(--page-bg);
+  body:has([data-slot="home"]) [data-slot="backdrop"] {
+    display: none;
+  }
+  [data-slot="home"].covel-scroll {
+    scrollbar-gutter: auto;
+  }
+  .stage-portrait {
+    filter: drop-shadow(0 14px 28px rgb(0 0 0 / 0.42));
   }
   .covel-home-backdrop {
     position: absolute;

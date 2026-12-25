@@ -2,7 +2,7 @@ import type { Json } from "#kernel";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   applyThemeStyles, fetchStart, syncPublicModelFlag,
-  type OpenHandoff, type Start, type ViewsEvent, type WorldInfo,
+  type OpenHandoff, type ShownStep, type Start, type ViewsEvent, type WorldInfo,
 } from "@/api/client.ts";
 import { useRouteHash } from "@/hooks/use-route-hash.ts";
 import {
@@ -24,6 +24,9 @@ export type ReadingWidth = "narrow" | "normal" | "wide";
 export type GameCallResult = { ok: true; value: Json } | { ok: false; code: string; message: string };
 export type ActiveGameBridge = {
   encodedId: string;
+  steps: readonly ShownStep[];
+  hasScene: boolean;
+  undoable: boolean;
   views: ViewsEvent | null;
   error: string;
   call: (name: string, input: Json, at?: number) => Promise<GameCallResult>;

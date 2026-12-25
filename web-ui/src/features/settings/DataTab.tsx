@@ -157,7 +157,7 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) 
     });
     if (!ok) return;
     const toApply =
-      present.length > 0 && selectedRef.current.size < present.length
+      present.length > 0
         ? mergeSelectedSettings(collectSettings(undefined, schemas), res.settings, selectedRef.current)
         : res.settings;
     const applied = applySettings(toApply);

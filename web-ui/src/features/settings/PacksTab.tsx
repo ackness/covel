@@ -27,6 +27,7 @@ type PackMutation = {
 };
 
 type StImportResult = { id: string; title: string; loreCount?: number; hasCover?: boolean; unsupported?: string[] };
+const MAX_ST_BYTES = 10 * 1024 * 1024;
 
 const fileToBase64 = (file: File) =>
   new Promise<string>((resolve, reject) => {
@@ -205,10 +206,14 @@ export function PacksTab() {
 
   const handleImportSt = async () => {
     if (!stCardFile || stBusy || busy) return;
-    setStBusy(true);
     setStError("");
     setStSuccess("");
     setStWarnings([]);
+    if (stCardFile.size > MAX_ST_BYTES || (stLoreFile && stLoreFile.size > MAX_ST_BYTES)) {
+      setStError(t("pack_too_large"));
+      return;
+    }
+    setStBusy(true);
     try {
       const contentBase64 = await fileToBase64(stCardFile);
       const lorebookBase64 = stLoreFile ? await fileToBase64(stLoreFile) : undefined;

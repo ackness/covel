@@ -64,14 +64,15 @@ export function createSoundPlayer(signal: AbortSignal) {
   let loopAudio: HTMLAudioElement | undefined;
   let loopUrl = "";
   let retryPending = false;
-  let speechActive = false;
+  const duckSources = new Set<string>();
   let loopWait: AbortController | undefined;
   let sceneOnceWait: AbortController | undefined;
   const onceWaits = new Set<AbortController>();
   const oneshots = new Set<HTMLAudioElement>();
   const fadingOut = new Set<HTMLAudioElement>();
 
-  const targetLoopVol = () => clampVol(getSoundVolume() * (speechActive ? DUCK_FACTOR : 1));
+  const isDucked = () => duckSources.size > 0;
+  const targetLoopVol = () => clampVol(getSoundVolume() * (isDucked() ? DUCK_FACTOR : 1));
   const haltFading = () => { for (const a of fadingOut) halt(a); fadingOut.clear(); };
   const abortLoopWait = () => { if (loopWait) (loopWait.abort(), loopWait = undefined, waitingRef = null); };
   const abortSceneOnceWait = () => { if (sceneOnceWait) (sceneOnceWait.abort(), sceneOnceWait = undefined); };
@@ -84,7 +85,7 @@ export function createSoundPlayer(signal: AbortSignal) {
     data.sound = !enabled ? "off" : loopAudio && loopUrl && !loopAudio.paused ? "playing" : "on";
     if (enabled && url) data.musicTrack = url;
     else delete data.musicTrack;
-    if (enabled && speechActive && loopAudio) data.soundDucked = "1";
+    if (enabled && isDucked() && loopAudio) data.soundDucked = "1";
     else delete data.soundDucked;
   };
   const stopLoop = (fade = false) => {
@@ -149,7 +150,7 @@ export function createSoundPlayer(signal: AbortSignal) {
     }
     startOnce(src);
   };
-  const applyLoop = () => {
+  const applyLoop = (syncVolume = true) => {
     if (signal.aborted) return;
     if (!isSoundEnabled()) return (haltFading(), stopLoop(false), abortOnceWaits(), oneshots.forEach(halt), oneshots.clear(), syncDataset());
     const vol = getSoundVolume();
@@ -157,7 +158,7 @@ export function createSoundPlayer(signal: AbortSignal) {
     const url = desiredLoopRef ? soundSrc(desiredLoopRef) : null;
     if (!desiredLoopRef || !url) return (stopLoop(true), syncDataset());
     if (loopAudio && loopUrl === url) {
-      rampVolume(loopAudio, targetLoopVol(), 0);
+      if (syncVolume || !fadeTimers.has(loopAudio)) rampVolume(loopAudio, targetLoopVol(), 0);
       if (loopAudio.paused && !retryPending && !loopAudio.error) tryPlay(loopAudio);
       return syncDataset();
     }
@@ -186,11 +187,27 @@ export function createSoundPlayer(signal: AbortSignal) {
     tryPlay(audio, true);
   };
 
+  const setDuckSource = (source: string, active: boolean) => {
+    if (signal.aborted) return;
+    const wasDucked = isDucked();
+    if (active) duckSources.add(source);
+    else duckSources.delete(source);
+    if (wasDucked !== isDucked()) {
+      if (loopAudio && isSoundEnabled()) rampVolume(loopAudio, targetLoopVol(), FADE_MS);
+      syncDataset();
+    }
+  };
+  const onMediaDuck = (e: Event) => {
+    const detail = (e as CustomEvent<{ id?: string; active?: boolean }>).detail;
+    if (detail) setDuckSource(detail.id || "media", Boolean(detail.active));
+  };
+  const onPrefsChange = () => applyLoop(true);
   const resume = () => { if (retryPending && loopAudio && isSoundEnabled()) tryPlay(loopAudio, true); };
   addEventListener("pointerdown", resume, { signal });
   addEventListener("keydown", resume, { signal });
-  listeners.add(applyLoop);
-  signal.addEventListener("abort", () => (listeners.delete(applyLoop), haltFading(), stopLoop(false), abortOnceWaits(), oneshots.forEach(halt), oneshots.clear(), syncDataset()), { once: true });
+  addEventListener("covel:media-duck", onMediaDuck, { signal });
+  listeners.add(onPrefsChange);
+  signal.addEventListener("abort", () => (listeners.delete(onPrefsChange), duckSources.clear(), haltFading(), stopLoop(false), abortOnceWaits(), oneshots.forEach(halt), oneshots.clear(), syncDataset()), { once: true });
   syncDataset();
 
   return {
@@ -202,15 +219,10 @@ export function createSoundPlayer(signal: AbortSignal) {
       if (nextOnce !== lastOnceKey) abortSceneOnceWait();
       const playNow = fromLiveStep && nextOnce !== "" && nextOnce !== lastOnceKey;
       lastOnceKey = nextOnce;
-      applyLoop();
+      applyLoop(false);
       if (playNow) playSceneOnce(nextOnce);
     },
-    setSpeechActive(active: boolean) {
-      if (speechActive === active || signal.aborted) return;
-      speechActive = active;
-      if (loopAudio && isSoundEnabled()) rampVolume(loopAudio, targetLoopVol(), FADE_MS);
-      syncDataset();
-    },
+    setSpeechActive(active: boolean) { setDuckSource("speech", active); },
     resetScreen: abortOnceWaits,
     playOnce,
   };

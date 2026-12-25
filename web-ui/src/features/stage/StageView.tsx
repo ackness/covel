@@ -199,18 +199,18 @@ export function StageView({ world, scene, steps, preview, screenGen, immersive =
         const key = norm(item.card.title);
         const fresh = activeByKey.get(key);
         if (fresh) (seen.add(key), next.push({ card: fresh, leaving: false }));
-        else if (!item.leaving) next.push({ card: item.card, leaving: true });
+        else next.push({ card: item.card, leaving: true });
       }
       for (const card of castCards) if (!seen.has(norm(card.title))) next.push({ card, leaving: false });
       return next;
     });
   }, [castCards, screenGen]);
-  const hasLeaving = roster.some((item) => item.leaving);
+  const leavingKey = roster.filter((item) => item.leaving).map((item) => norm(item.card.title)).join("\0");
   useEffect(() => {
-    if (!hasLeaving) return;
+    if (!leavingKey) return;
     const timer = setTimeout(() => setRoster((prev) => prev.filter((item) => !item.leaving)), 260);
     return () => clearTimeout(timer);
-  }, [hasLeaving]);
+  }, [leavingKey]);
   const activeSpeaker = current?.speaker ? norm(current.speaker) : "";
   const hasMatch = activeSpeaker !== "" && castCards.some((c) => norm(c.title) === activeSpeaker);
   const bgRef = placeCard?.image ?? world?.cover;
@@ -378,7 +378,7 @@ export function StageView({ world, scene, steps, preview, screenGen, immersive =
                   data-slot="stage-portrait"
                   loadingLabel={loadingLabel}
                   failedLabel={failedLabel}
-                  className="stage-portrait h-[clamp(12rem,40vh,25rem)] w-auto max-w-full object-contain object-bottom drop-shadow-[0_14px_28px_rgba(0,0,0,0.42)]"
+                  className="stage-portrait h-[clamp(12rem,40vh,25rem)] w-auto max-w-full object-contain object-bottom"
                   fallback={monogram}
                 />
               ) : (

@@ -154,11 +154,19 @@ export default function GameView({ encodedId }: { encodedId: string }) {
     t,
   });
 
-  /* Share live views & direct call bridge with GameSettingsSheet (zero redundant SSE stream; never runs on preview frames). */
+  /* Share live steps, views & direct call bridge with GameSettingsSheet and CommandPalette (never runs on preview frames). */
   const sessionError = snap.notice?.kind === "error" ? t(snap.notice.failure.code) : "";
   useEffect(() => {
-    setActiveGame({ encodedId, views: snap.views, error: sessionError, call: session.callDirect });
-  }, [encodedId, snap.views, sessionError, session, setActiveGame]);
+    setActiveGame({
+      encodedId,
+      steps: snap.steps,
+      hasScene: snap.hasScene,
+      undoable: snap.undoable,
+      views: snap.views,
+      error: sessionError,
+      call: session.callDirect,
+    });
+  }, [encodedId, snap.steps, snap.hasScene, snap.undoable, snap.views, sessionError, session, setActiveGame]);
   useEffect(() => () => setActiveGame(null), [setActiveGame]);
 
   /* Always attempt live `/games/:id/save` first so quota/storage failures never lose the latest turn; fall back with timestamp or error toast. */

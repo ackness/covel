@@ -3,7 +3,6 @@ import {
   RotateCcw, Settings, ShieldAlert, Sparkles, Sun, VolumeX,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { streamGameEvents, type ShownStep } from "@/api/client.ts";
 import { KeyCap } from "@/components/KeyCap.tsx";
 import { SearchField } from "@/components/SearchField.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog.tsx";
@@ -24,7 +23,7 @@ const emitGameCmd = (action: string) => { window.dispatchEvent(new CustomEvent("
 /** Global Ctrl+K / Cmd+K quick-action palette across navigation, active game controls, worlds, and saves. */
 export function CommandPalette() {
   const {
-    info, language, activeMode, dualMode, safeMode, activeWorld, encodedGameId, gameId, openOverlays,
+    info, activeMode, dualMode, safeMode, activeWorld, activeGame, encodedGameId, gameId, openOverlays,
     setLookingAt, toggleMode, enterSafeMode, exitSafeMode, openSettings, setGameSettingsOpen, navigateHome, navigateGame, t,
   } = useApp();
   const { toast } = useToast();
@@ -50,27 +49,25 @@ export function CommandPalette() {
 
   useEffect(() => { if (open) { setQuery(""); setActiveIdx(0); } }, [open]);
 
-  const exportMarkdown = useCallback(async () => {
-    if (!encodedGameId) return;
-    const ac = new AbortController();
-    let steps: ShownStep[] | null = null;
-    await streamGameEvents(encodedGameId, language, { onEvent(ev) { if (ev.type === "screen") { steps = ev.steps; ac.abort(); } } }, ac.signal);
-    if (!steps) return void toast({ title: t("unavailable"), variant: "destructive" });
+  const exportMarkdown = useCallback(() => {
+    if (!activeGame || activeGame.steps.length === 0) return void toast({ title: t("unavailable"), variant: "destructive" });
     const title = info?.games.find((g) => g.id === gameId)?.title || activeWorld?.title || gameId || "Story";
-    downloadBlob(new Blob([formatStoryMarkdown(title, steps)], { type: "text/markdown;charset=utf-8" }), markdownFilename(title, gameId ?? undefined));
+    downloadBlob(new Blob([formatStoryMarkdown(title, activeGame.steps)], { type: "text/markdown;charset=utf-8" }), markdownFilename(title, gameId ?? undefined));
     toast({ title: t("export_markdown_done"), variant: "success" });
-  }, [encodedGameId, language, info?.games, gameId, activeWorld?.title, toast, t]);
+  }, [activeGame, info?.games, gameId, activeWorld?.title, toast, t]);
 
   const items = useMemo<PaletteItem[]>(() => {
     if (!info) return [];
     const list: PaletteItem[] = [];
     if (encodedGameId) {
       list.push(
-        { id: "game:undo", group: "game", label: t("undo"), keywords: "undo rewind", icon: <RotateCcw className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("undo") },
-        { id: "game:view", group: "game", label: `${t("view_read")} / ${t("view_stage")}`, keywords: "read stage view mode", icon: <Eye className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("toggle-view") },
-        { id: "game:immersive", group: "game", label: t("stage_immersive"), keywords: "immersive fullscreen stage", icon: <Maximize2 className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("immersive") },
+        ...(activeGame?.undoable ? [{ id: "game:undo", group: "game" as const, label: t("undo"), keywords: "undo rewind", icon: <RotateCcw className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("undo") }] : []),
+        ...(activeGame?.hasScene ? [
+          { id: "game:view", group: "game" as const, label: `${t("view_read")} / ${t("view_stage")}`, keywords: "read stage view mode", icon: <Eye className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("toggle-view") },
+          { id: "game:immersive", group: "game" as const, label: t("stage_immersive"), keywords: "immersive fullscreen stage", icon: <Maximize2 className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("immersive") },
+        ] : []),
         { id: "game:mute", group: "game", label: t("sound_mute"), keywords: "mute audio sound", icon: <VolumeX className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("mute") },
-        { id: "game:export-md", group: "game", label: t("export_markdown"), keywords: "export markdown md story", icon: <Download className="size-3.5" aria-hidden="true" />, run: () => void exportMarkdown() },
+        { id: "game:export-md", group: "game", label: t("export_markdown"), keywords: "export markdown md story", icon: <Download className="size-3.5" aria-hidden="true" />, run: exportMarkdown },
         { id: "game:adjust", group: "game", label: t("adjust"), keywords: "game settings plugins branches", icon: <Settings className="size-3.5" aria-hidden="true" />, run: () => setGameSettingsOpen(true) },
         { id: "nav:home", group: "nav", label: t("worlds"), keywords: "home worlds lobby", icon: <Globe className="size-3.5" aria-hidden="true" />, run: navigateHome },
       );
@@ -94,7 +91,7 @@ export function CommandPalette() {
       list.push({ id: `save:${g.id}`, group: "saves", label: g.title || g.id, hint: g.world ?? undefined, keywords: `${g.title ?? ""} ${g.id} ${g.world ?? ""}`, icon: <BookOpen className="size-3.5" aria-hidden="true" />, run: () => navigateGame(g.id) });
     }
     return list;
-  }, [info, encodedGameId, dualMode, activeMode, safeMode, t, exportMarkdown, setGameSettingsOpen, navigateHome, openSettings, toggleMode, exitSafeMode, enterSafeMode, setLookingAt, navigateGame]);
+  }, [info, encodedGameId, activeGame?.hasScene, activeGame?.undoable, dualMode, activeMode, safeMode, t, exportMarkdown, setGameSettingsOpen, navigateHome, openSettings, toggleMode, exitSafeMode, enterSafeMode, setLookingAt, navigateGame]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
