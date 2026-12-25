@@ -246,26 +246,34 @@ test("Alt-replies (stop before/after goto, 3/3 compare, combat takeover auto-com
   let respondCalls = 0;
   let releaseGoto!: () => void;
   const gotoGate = new Promise<void>((r) => { releaseGoto = r; });
+  let markGotoSeen!: () => void;
+  const gotoSeen = new Promise<void>((r) => { markGotoSeen = r; });
   await page.route("**/games/*/call", async (route) => {
     const body = route.request().postDataJSON() as { name?: string };
     if (body.name === "main@1/respond") respondCalls += 1;
-    if (body.name === "kernel@1/goto") await gotoGate;
+    if (body.name === "kernel@1/goto") { markGotoSeen(); await gotoGate; }
     await route.continue();
   });
+  const gotoDone = page.waitForResponse((r) => r.url().includes("/call") && r.request().method() === "POST");
   await altBtn.click();
+  await gotoSeen;
   await page.locator("button.stop").waitFor({ state: "visible" });
   await page.locator("button.stop").click();
   releaseGoto();
+  await gotoDone;
+  await page.locator(".story .said-text", { hasText: "I inspect the foghorn." }).waitFor({ state: "detached" });
   await waitForState(page, "idle");
   await page.waitForTimeout(150);
   assert.equal(respondCalls, 0, "stopping before goto resolves must never fire main@1/respond");
   await page.unroute("**/games/*/call");
 
+  // Rewound parent already has "I inspect the foghorn." as v1 -> new answer is v2 (2/2), edit-rewrite is v3 (3/3).
   await sendAnswer(page, "Check the harbor bell.");
   await page.locator(".said .said-edit").last().click();
   await page.locator('[data-slot="composer-input"]').fill("Check the harbor lantern.");
   await page.locator('[data-slot="composer-send"]').click();
-  await page.locator(".reply-versions .version-count", { hasText: "2 / 2" }).waitFor({ state: "visible" });
+  await page.locator(".story .said-text", { hasText: "Check the harbor lantern." }).waitFor({ state: "visible" });
+  await page.locator(".reply-versions .version-count").last().filter({ hasText: "3 / 3" }).waitFor({ state: "visible" });
   await waitForState(page, "idle");
 
   // 2. Fresh turn -> Generate 2 sequential alternatives -> auto-opens Version Compare (3/3); switch version + undo command.
