@@ -1,0 +1,258 @@
+import { Archive, Download, HardDrive, RotateCcw, Trash2, Upload } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AssetImage } from "@/components/AssetImage.tsx";
+import { useConfirm } from "@/components/ConfirmDialog.tsx";
+import { EmptyState, MeterBar, PanelSection, SurfaceCard } from "@/components/patterns.tsx";
+import { Alert } from "@/components/ui/alert.tsx";
+import { Badge } from "@/components/ui/badge.tsx";
+import { Button } from "@/components/ui/button.tsx";
+import { Separator } from "@/components/ui/separator.tsx";
+import {
+  MAX_SETTINGS_CHARS, applySettings, backupSettings, exportSettingsJson, formatBytes,
+  parseSettingsJson, pluginSchemasOf, readSettingsBackup, resetSettings, restoreSettingsBackup,
+} from "@/lib/headless.ts";
+import { useApp } from "@/state/app.tsx";
+import { useToast } from "@/state/toast.tsx";
+
+type AssetItem = { id: string; kind: "image" | "audio"; status: "pending" | "ready" | "failed"; mime?: string; bytes?: number; label?: string };
+type AssetList = { items: AssetItem[]; totalBytes: number; maxTotalBytes: number };
+
+export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) {
+  const { info, language, t } = useApp();
+  const { confirm } = useConfirm();
+  const { toast } = useToast();
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [backupTick, setBackupTick] = useState(0);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [media, setMedia] = useState<AssetList | null>(null);
+  const [mediaError, setMediaError] = useState(false);
+
+  const loadMedia = useCallback(async (signal?: AbortSignal) => {
+    if (!info || info.publicMode) return;
+    setMediaError(false);
+    const res = await fetch("/assets", { signal }).catch(() => undefined);
+    if (signal?.aborted) return;
+    if (!res?.ok) {
+      setMediaError(true);
+      return;
+    }
+    setMedia((await res.json()) as AssetList);
+  }, [info]);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    void loadMedia(ac.signal);
+    return () => ac.abort();
+  }, [loadMedia]);
+
+  if (!info) return null;
+
+  const schemas = pluginSchemasOf(info.plugins);
+  void backupTick;
+  const snap = readSettingsBackup(undefined, schemas);
+
+  const handleExport = () => {
+    const url = URL.createObjectURL(new Blob([exportSettingsJson(undefined, schemas)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "covel-settings.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast({ title: t("data_exported"), variant: "success" });
+  };
+
+  const handleImport = async (file: File | undefined) => {
+    if (!file) return;
+    setErrorMsg("");
+    if (file.size > MAX_SETTINGS_CHARS) {
+      setErrorMsg(t("data_import_rejected"));
+      return;
+    }
+    const res = parseSettingsJson(await file.text(), schemas);
+    if (!res.ok) {
+      setErrorMsg(t("data_import_rejected"));
+      return;
+    }
+    const applied = applySettings(res.settings);
+    if (!applied.ok) {
+      setErrorMsg(t("unavailable"));
+      return;
+    }
+    // Synchronously rebind React forms and state before any async theme CSS finishes loading.
+    onSettingsSynced();
+    setBackupTick((n) => n + 1);
+    toast({ title: t("data_imported"), variant: "success" });
+  };
+
+  const handleBackup = () => {
+    setErrorMsg("");
+    const res = backupSettings(undefined, new Date(), schemas);
+    setBackupTick((n) => n + 1);
+    if (res.ok) toast({ title: t("data_backed_up"), variant: "success" });
+    else setErrorMsg(t("unavailable"));
+  };
+
+  const handleRestore = () => {
+    setErrorMsg("");
+    const res = restoreSettingsBackup(undefined, schemas);
+    if (!res.ok) {
+      setErrorMsg(t(res.reason === "storage_failed" ? "unavailable" : "data_no_backup"));
+      return;
+    }
+    onSettingsSynced();
+    setBackupTick((n) => n + 1);
+    toast({ title: t("data_restored"), variant: "success" });
+  };
+
+  const handleReset = async () => {
+    const ok = await confirm({
+      title: t("data_reset"),
+      description: t("data_no_keys_note"),
+      confirmLabel: t("data_reset_confirm"),
+      cancelLabel: t("cancel"),
+      variant: "destructive",
+    });
+    if (!ok) return;
+    setErrorMsg("");
+    const res = resetSettings();
+    if (!res.ok) {
+      setErrorMsg(t("unavailable"));
+      return;
+    }
+    onSettingsSynced();
+    toast({ title: t("data_reset_done"), variant: "success" });
+  };
+
+  const handleDeleteAsset = async (item: AssetItem) => {
+    const label = item.label || item.id;
+    const ok = await confirm({
+      title: `${t("delete")}: ${label}`,
+      confirmLabel: t("confirm"),
+      cancelLabel: t("cancel"),
+      variant: "destructive",
+      onConfirm: async () => {
+        const res = await fetch(`/assets/${encodeURIComponent(item.id)}`, { method: "DELETE" }).catch(() => undefined);
+        if (!res?.ok) return t("unavailable");
+        return undefined;
+      },
+    });
+    if (ok) {
+      await loadMedia();
+      toast({ title: t("delete"), variant: "success", durationMs: 2200 });
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <PanelSection title={t("data_settings")}>
+        <Alert variant="info">{t("data_no_keys_note")}</Alert>
+
+        <SurfaceCard className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={handleExport}>
+              <Download aria-hidden="true" />
+              {t("data_export")}
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => fileInputRef.current?.click()}>
+              <Upload aria-hidden="true" />
+              {t("data_import")}
+            </Button>
+            <Button variant="secondary" size="sm" onClick={handleBackup}>
+              <Archive aria-hidden="true" />
+              {t("data_backup")}
+            </Button>
+            <Button variant="secondary" size="sm" disabled={!snap} onClick={handleRestore}>
+              <RotateCcw aria-hidden="true" />
+              {t("data_restore_backup")}
+            </Button>
+            <Button variant="destructive" size="sm" onClick={() => void handleReset()}>
+              <Trash2 aria-hidden="true" />
+              {t("data_reset")}
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              hidden
+              aria-label={t("data_import")}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                void handleImport(file);
+              }}
+            />
+          </div>
+
+          <p className="text-xs text-muted-foreground">
+            {snap ? `${t("data_backup_at")}: ${new Date(snap.savedAt).toLocaleString(language)}` : t("data_no_backup")}
+          </p>
+        </SurfaceCard>
+
+        {errorMsg ? <Alert variant="destructive">{errorMsg}</Alert> : null}
+      </PanelSection>
+
+      <Separator />
+
+      <PanelSection title={t("stored_media")}>
+        {info.publicMode ? (
+          <EmptyState icon={<HardDrive aria-hidden="true" />} title={t("media_public_unavailable")} />
+        ) : mediaError ? (
+          <Alert variant="destructive">{t("unavailable")}</Alert>
+        ) : !media ? (
+          <p className="text-xs text-muted-foreground">{t("loading")}</p>
+        ) : (
+          <div className="space-y-3">
+            <MeterBar
+              label={t("media_usage")}
+              valueText={
+                media.maxTotalBytes > 0
+                  ? `${formatBytes(media.totalBytes)} / ${formatBytes(media.maxTotalBytes)}`
+                  : formatBytes(media.totalBytes)
+              }
+              share={media.maxTotalBytes > 0 ? Math.min(1, media.totalBytes / media.maxTotalBytes) : undefined}
+            />
+
+            {media.items.length === 0 ? (
+              <EmptyState icon={<HardDrive aria-hidden="true" />} title={t("media_empty")} />
+            ) : (
+              <div className="space-y-2">
+                {media.items.map((item) => {
+                  const label = item.label || item.id;
+                  const meta = [item.mime ?? item.kind, item.bytes !== undefined ? formatBytes(item.bytes) : item.status].join(" / ");
+                  return (
+                    <SurfaceCard key={item.id} className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="flex min-w-0 items-center gap-3">
+                        {item.kind === "image" && item.status === "ready" ? (
+                          <AssetImage
+                            assetRef={item.id}
+                            alt={label}
+                            loadingLabel={t("asset_loading")}
+                            failedLabel={t("asset_failed")}
+                            className="size-10 shrink-0 rounded-sm border border-border object-cover"
+                          />
+                        ) : (
+                          <Badge variant="secondary" className="shrink-0">
+                            {item.kind === "audio" ? t("media_audio") : item.status}
+                          </Badge>
+                        )}
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-medium text-foreground">{label}</div>
+                          <div className="covel-tabular truncate text-xs text-muted-foreground">{meta}</div>
+                        </div>
+                      </div>
+                      <Button variant="destructive" size="xs" onClick={() => void handleDeleteAsset(item)}>
+                        <Trash2 aria-hidden="true" />
+                        {t("delete")}
+                      </Button>
+                    </SurfaceCard>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </PanelSection>
+    </div>
+  );
+}

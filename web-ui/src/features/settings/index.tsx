@@ -1,176 +1,243 @@
-import { useState } from "react";
-import { SettingRow } from "@/components/patterns.tsx";
+import {
+  BookOpen, Globe, HardDrive, Package, Palette, Puzzle, ShieldCheck,
+  SlidersHorizontal, Sparkles, Terminal, Volume2, type LucideIcon,
+} from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
-import { Separator } from "@/components/ui/separator.tsx";
-import { Switch } from "@/components/ui/switch.tsx";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs.tsx";
-import { CUSTOM_PREFIX, loadCustomThemes } from "@/lib/headless.ts";
+import { getSoundVolume, isSoundEnabled, setSoundEnabled, setSoundVolume } from "@/lib/sound.ts";
+import { cn } from "@/lib/utils";
 import { useApp, type ReadingWidth } from "@/state/app.tsx";
-import { useToast } from "@/state/toast.tsx";
+import { AppearanceTab } from "./AppearanceTab.tsx";
+import { DataTab } from "./DataTab.tsx";
+import { DeveloperTab } from "./DeveloperTab.tsx";
+import { GeneralTab } from "./GeneralTab.tsx";
+import { ModelsTab } from "./ModelsTab.tsx";
+import { NetworkTab } from "./NetworkTab.tsx";
+import { PacksTab } from "./PacksTab.tsx";
+import { PermissionsTab } from "./PermissionsTab.tsx";
+import { PluginsTab } from "./PluginsTab.tsx";
+import { ReadingTab, SoundTab } from "./ReadingSoundTabs.tsx";
 
-const LANGUAGE_LABELS: Record<string, string> = {
-  en: "English",
-  zh: "\u4e2d\u6587",
-  ja: "\u65e5\u672c\u8a9e",
-  ru: "\u0420\u0443\u0441\u0441\u043a\u0438\u0439",
-};
+type TabId =
+  | "general"
+  | "appearance"
+  | "reading"
+  | "sound"
+  | "models"
+  | "network"
+  | "plugins"
+  | "permissions"
+  | "packs"
+  | "data"
+  | "developer";
+
+type NavItem = { id: TabId; labelKey: string; icon: LucideIcon };
+
+function readDevMode(canDebug: boolean | undefined): boolean {
+  return Boolean(canDebug) && localStorage.getItem("developerMode") === "1";
+}
 
 /**
- * Slice 1 Global Settings dialog mount.
- * Slice 4 owns `src/features/settings/*` and populates the full Models, Appearance, Reading,
- * Sound, Network, Plugins, Permissions, Data, and Developer sections.
+ * Tabbed Global Settings Dialog (Slice 4):
+ * Desktop vertical left rail + responsive mobile horizontal pill bar, keeping every V3 preference
+ * cleanly organized with zero scrolling walls and synchronous form rebinding on data import/reset.
  */
 export default function SettingsDialog({ initialTab = "general" }: { initialTab?: string }) {
   const {
-    info, language, theme, activeMode, dualMode, readingWidth, settingsOpen,
-    setLanguage, setTheme, setMode, setReadingWidth, closeSettings, t,
+    info, language, settingsOpen, setLanguage, setTheme, setMode,
+    setReadingWidth, reapplyAppearance, closeSettings, t,
   } = useApp();
-  const { toast } = useToast();
-  const [tab, setTab] = useState(initialTab);
+
+  const [tab, setTab] = useState<TabId>((initialTab as TabId) || "general");
+  const [developerMode, setDeveloperMode] = useState<boolean>(() => readDevMode(info?.canDebug));
+  const [syncRev, setSyncRev] = useState(0);
+  const [customThemesRev, setCustomThemesRev] = useState(0);
+
+  const navItems = useMemo<NavItem[]>(() => {
+    if (!info) return [];
+    const items: NavItem[] = [
+      { id: "general", labelKey: "settings", icon: SlidersHorizontal },
+      { id: "appearance", labelKey: "appearance", icon: Palette },
+      { id: "reading", labelKey: "reading_settings", icon: BookOpen },
+      { id: "sound", labelKey: "sound", icon: Volume2 },
+      { id: "models", labelKey: "models", icon: Sparkles },
+    ];
+    if (!info.publicMode) items.push({ id: "network", labelKey: "network", icon: Globe });
+    items.push({ id: "plugins", labelKey: "plugins", icon: Puzzle });
+    if (!info.publicMode) items.push({ id: "permissions", labelKey: "permissions", icon: ShieldCheck });
+    if (info.canInstallPacks) items.push({ id: "packs", labelKey: "install_packs", icon: Package });
+    items.push({ id: "data", labelKey: "data_settings", icon: HardDrive });
+    if (info.canDebug && developerMode) items.push({ id: "developer", labelKey: "developer", icon: Terminal });
+    return items;
+  }, [info, developerMode]);
+
+  const activeTab: TabId = navItems.some((item) => item.id === tab) ? tab : "general";
+  const activeMeta = navItems.find((item) => item.id === activeTab) ?? navItems[0];
+
+  const handleSettingsSynced = useCallback(() => {
+    const hadLang = localStorage.getItem("language") !== null;
+    const hadTheme = localStorage.getItem("theme") !== null;
+    const hadMode = localStorage.getItem("mode") !== null;
+    const hadWidth = localStorage.getItem("readingWidth") !== null;
+    const hadSound = localStorage.getItem("soundEnabled") !== null;
+    const hadVol = localStorage.getItem("soundVolume") !== null;
+
+    const nextLang = localStorage.getItem("language") ?? navigator.language ?? "en";
+    const nextTheme = localStorage.getItem("theme") ?? "panel";
+    const storedMode = localStorage.getItem("mode");
+    const nextWidthRaw = localStorage.getItem("readingWidth");
+    const nextWidth: ReadingWidth = nextWidthRaw === "narrow" || nextWidthRaw === "wide" ? nextWidthRaw : "normal";
+
+    setTheme(nextTheme);
+    if (!hadTheme) localStorage.removeItem("theme");
+    setReadingWidth(nextWidth);
+    if (!hadWidth) localStorage.removeItem("readingWidth");
+    const defaultMode = info?.themes.find((item) => item.id === nextTheme)?.modes[0] ?? "dark";
+    if (hadMode && (storedMode === "dark" || storedMode === "light")) setMode(storedMode);
+    else {
+      setMode(defaultMode);
+      localStorage.removeItem("mode");
+    }
+    if (nextLang !== language) {
+      setLanguage(nextLang);
+      if (!hadLang) localStorage.removeItem("language");
+    }
+
+    setSoundEnabled(isSoundEnabled());
+    setSoundVolume(getSoundVolume());
+    if (!hadSound) localStorage.removeItem("soundEnabled");
+    if (!hadVol) localStorage.removeItem("soundVolume");
+
+    setDeveloperMode(readDevMode(info?.canDebug));
+    setSyncRev((n) => n + 1);
+    setCustomThemesRev((n) => n + 1);
+    reapplyAppearance();
+    dispatchEvent(new Event("covel:reading"));
+    dispatchEvent(new Event("covel:settings"));
+  }, [info?.canDebug, info?.themes, language, setLanguage, setTheme, setMode, setReadingWidth, reapplyAppearance]);
+
+  const handleTabKeyDown = (e: React.KeyboardEvent, orientation: "horizontal" | "vertical") => {
+    const idx = navItems.findIndex((item) => item.id === activeTab);
+    if (idx < 0 || navItems.length === 0) return;
+    const prevKey = orientation === "vertical" ? "ArrowUp" : "ArrowLeft";
+    const nextKey = orientation === "vertical" ? "ArrowDown" : "ArrowRight";
+    let nextIdx = -1;
+    if (e.key === nextKey) nextIdx = (idx + 1) % navItems.length;
+    else if (e.key === prevKey) nextIdx = (idx - 1 + navItems.length) % navItems.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = navItems.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      setTab(navItems[nextIdx]!.id);
+    }
+  };
 
   if (!info) return null;
 
-  const customThemes = loadCustomThemes();
-  const activeLanguage = info.languages.includes(language)
-    ? language
-    : (info.languages.find((c) => language.toLowerCase() === c.toLowerCase() || language.toLowerCase().startsWith(`${c.toLowerCase()}-`)) ?? info.languages[0] ?? "en");
-  const notifySaved = () => toast({ title: t("saved"), variant: "success", durationMs: 2200 });
-
   return (
     <Dialog open={settingsOpen} onOpenChange={(next) => { if (!next) closeSettings(); }}>
-      <DialogContent closeLabel={t("close")} className="max-w-2xl">
-        <DialogHeader>
+      <DialogContent
+        closeLabel={t("close")}
+        className="@container/settings h-[min(90dvh,46rem)] w-[min(96vw,58rem)] max-w-none gap-0 p-0"
+      >
+        <DialogHeader className="shrink-0">
           <DialogTitle>{t("settings")}</DialogTitle>
-          <DialogDescription>{t("appearance")}</DialogDescription>
+          <DialogDescription>{activeMeta ? t(activeMeta.labelKey) : t("settings")}</DialogDescription>
         </DialogHeader>
 
-        <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
-          <div className="border-b border-border px-5 py-2.5">
-            <TabsList className="w-full justify-start overflow-x-auto">
-              <TabsTrigger value="general">{t("appearance")}</TabsTrigger>
-              <TabsTrigger value="models">{t("models")}</TabsTrigger>
-              <TabsTrigger value="plugins">{t("plugins")}</TabsTrigger>
-            </TabsList>
-          </div>
+        {/* Mobile compact horizontal tab strip */}
+        <div
+          role="tablist"
+          aria-label={t("settings")}
+          onKeyDown={(e) => handleTabKeyDown(e, "horizontal")}
+          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-secondary/45 px-3 py-2 md:hidden"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const selected = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setTab(item.id)}
+                className={cn(
+                  "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-sm px-2.5 py-1.5 text-xs font-medium transition-colors",
+                  selected
+                    ? "border border-border bg-popover text-foreground shadow-[var(--shadow-sm)]"
+                    : "border border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                )}
+              >
+                <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>{t(item.labelKey)}</span>
+              </button>
+            );
+          })}
+        </div>
 
-          <ScrollArea className="flex-1 px-5 py-4">
-            <TabsContent value="general" className="mt-0 space-y-1">
-              <SettingRow
-                label={t("language")}
-                htmlFor="settings-language"
-                control={
-                  <Select
-                    value={activeLanguage}
-                    onValueChange={(next) => {
-                      setLanguage(next);
-                      notifySaved();
-                    }}
-                  >
-                    <SelectTrigger id="settings-language" className="w-44">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {info.languages.map((code) => (
-                        <SelectItem key={code} value={code}>
-                          {LANGUAGE_LABELS[code] ?? code}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                }
-              />
+        {/* Desktop split: left vertical nav rail + scrollable right content pane */}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <nav
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label={t("settings")}
+            onKeyDown={(e) => handleTabKeyDown(e, "vertical")}
+            className="covel-scroll hidden w-48 shrink-0 flex-col gap-0.5 border-e border-border bg-secondary/40 p-2.5 md:flex"
+          >
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const selected = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setTab(item.id)}
+                  className={cn(
+                    "flex w-full cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-start text-xs font-medium transition-colors active:scale-[0.99]",
+                    selected
+                      ? "border border-border bg-popover text-foreground shadow-[var(--shadow-sm)]"
+                      : "border border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                  )}
+                >
+                  <Icon className="size-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{t(item.labelKey)}</span>
+                </button>
+              );
+            })}
+          </nav>
 
-              <Separator />
-
-              <SettingRow
-                label={t("theme")}
-                htmlFor="settings-theme"
-                control={
-                  <Select
-                    value={theme}
-                    onValueChange={(next) => {
-                      setTheme(next);
-                      notifySaved();
-                    }}
-                  >
-                    <SelectTrigger id="settings-theme" className="w-44">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="follow">{t("follow_world")}</SelectItem>
-                      {info.themes.map((item) => (
-                        <SelectItem key={item.id} value={item.id}>
-                          {item.title}
-                        </SelectItem>
-                      ))}
-                      {customThemes.map((item) => (
-                        <SelectItem key={item.id} value={`${CUSTOM_PREFIX}${item.id}`}>
-                          {item.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                }
-              />
-
-              {dualMode ? (
-                <>
-                  <Separator />
-                  <SettingRow
-                    label={activeMode === "dark" ? t("dark_mode") : t("light_mode")}
-                    htmlFor="settings-mode"
-                    control={
-                      <Switch
-                        id="settings-mode"
-                        checked={activeMode === "dark"}
-                        aria-label={activeMode === "dark" ? t("light_mode") : t("dark_mode")}
-                        onCheckedChange={(checked) => {
-                          setMode(checked ? "dark" : "light");
-                          notifySaved();
-                        }}
-                      />
-                    }
-                  />
-                </>
+          <ScrollArea className="min-w-0 flex-1 px-4 py-4 sm:px-6 sm:py-5">
+            <div role="tabpanel" className="mx-auto max-w-2xl pb-4">
+              {activeTab === "general" ? (
+                <GeneralTab
+                  developerMode={developerMode}
+                  onDeveloperChange={setDeveloperMode}
+                  customThemesRev={customThemesRev}
+                />
               ) : null}
-
-              <Separator />
-
-              <SettingRow
-                label={t("reading_width")}
-                htmlFor="settings-width"
-                control={
-                  <Select
-                    value={readingWidth}
-                    onValueChange={(next) => {
-                      setReadingWidth(next as ReadingWidth);
-                      notifySaved();
-                    }}
-                  >
-                    <SelectTrigger id="settings-width" className="w-44">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="narrow">{t("width_narrow")}</SelectItem>
-                      <SelectItem value="normal">{t("width_normal")}</SelectItem>
-                      <SelectItem value="wide">{t("width_wide")}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                }
-              />
-            </TabsContent>
-
-            <TabsContent value="models" className="mt-0 space-y-2 text-sm text-muted-foreground">
-              <p>{info.hasModel ? t("test_ok") : t("model_guide_body")}</p>
-            </TabsContent>
-
-            <TabsContent value="plugins" className="mt-0 space-y-2 text-sm text-muted-foreground">
-              <p>{t("plugin_defaults")}</p>
-            </TabsContent>
+              {activeTab === "appearance" ? (
+                <AppearanceTab
+                  syncRev={syncRev}
+                  customThemesRev={customThemesRev}
+                  onThemesChanged={() => setCustomThemesRev((n) => n + 1)}
+                />
+              ) : null}
+              {activeTab === "reading" ? <ReadingTab /> : null}
+              {activeTab === "sound" ? <SoundTab /> : null}
+              {activeTab === "models" ? <ModelsTab /> : null}
+              {activeTab === "network" ? <NetworkTab /> : null}
+              {activeTab === "plugins" ? <PluginsTab syncRev={syncRev} /> : null}
+              {activeTab === "permissions" ? <PermissionsTab /> : null}
+              {activeTab === "packs" ? <PacksTab /> : null}
+              {activeTab === "data" ? <DataTab onSettingsSynced={handleSettingsSynced} /> : null}
+              {activeTab === "developer" ? <DeveloperTab /> : null}
+            </div>
           </ScrollArea>
-        </Tabs>
+        </div>
       </DialogContent>
     </Dialog>
   );
