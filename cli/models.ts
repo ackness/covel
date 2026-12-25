@@ -41,8 +41,7 @@ export const testModelSchema = z.strictObject({
 export function keysPathOf(modelsPath: string): string {
   const base = basename(modelsPath);
   if (base === "models.json") return join(dirname(modelsPath), "keys.json");
-  const stem = base.endsWith(".json") ? base.slice(0, -5) : base;
-  return join(dirname(modelsPath), `${stem}.keys.json`);
+  return join(dirname(modelsPath), `${base}.keys.json`);
 }
 
 export function readSavedKeys(modelsPath: string): Record<string, SavedKey> {

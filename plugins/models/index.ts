@@ -103,10 +103,25 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
       const attempt = async () => {
         let failure: unknown;
         const result = streamText({ ...request, onError: ({ error }) => { failure = error; } });
+        const needles = apiKey ? (apiKey.length >= 12 ? [apiKey, apiKey.slice(0, 6), apiKey.slice(-6)] : [apiKey]) : [];
+        let pending = "";
         for await (const part of result.stream) {
           if (part.type === "text-delta" || part.type === "reasoning-delta" || part.type.startsWith("tool-")) output = true;
-          if (part.type === "text-delta" && preview) await ctx.preview(scrubKey(part.text, apiKey));
+          if (part.type === "text-delta" && preview) {
+            if (!needles.length) await ctx.preview(part.text);
+            else {
+              pending = scrubKey(pending + part.text, apiKey);
+              let keep = 0;
+              for (const n of needles)
+                for (let k = Math.min(pending.length, n.length - 1); k > keep; k--)
+                  if (pending.endsWith(n.slice(0, k))) { keep = k; break; }
+              const safe = pending.slice(0, pending.length - keep);
+              pending = pending.slice(pending.length - keep);
+              if (safe) await ctx.preview(safe);
+            }
+          }
         }
+        if (preview && pending) await ctx.preview(scrubKey(pending, apiKey));
         if (failure) throw failure;
         const [text, toolCalls, usage, reason] = await Promise.all([result.text, result.toolCalls, result.usage, result.finishReason]);
         if (reason === "length" || reason === "content-filter" || reason === "error") throw new Error(`stopped in the middle: ${reason}`);
