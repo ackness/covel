@@ -10,10 +10,16 @@ import { createProgram, loadWorld, programOptions } from "../cli/program.ts";
  */
 const { values: args, positionals } = parseArgs({
   allowPositionals: true,
-  options: { language: { type: "string", default: "en" }, out: { type: "string" }, models: programOptions.models },
+  options: {
+    language: { type: "string", default: "en" },
+    out: { type: "string" },
+    models: programOptions.models,
+    "compact-at": { type: "string" },
+  },
 });
 const [path] = positionals;
-if (!path || !args.out) throw new Error("Usage: node scripts/playtest.ts <playtest.json> --out <folder> [--language en] [--models <models.json>]");
+if (!path || !args.out)
+  throw new Error("Usage: node scripts/playtest.ts <playtest.json> --out <folder> [--language en] [--models <models.json>] [--compact-at <chars>]");
 
 type Turn = {
   /** By language; a playtest in another language uses the English lines. */
@@ -29,10 +35,16 @@ const debug = join(args.out, "debug.jsonl");
 rmSync(debug, { force: true });
 
 const { kernel } = await createProgram({ games: ":memory:", models: args.models, debug });
-const game = await kernel.create({
-  id: "game",
-  ...(await loadWorld(playtest.world, args.language)).start,
-});
+const loaded = (await loadWorld(playtest.world, args.language)).start;
+if (args["compact-at"] !== undefined) {
+  const compactAt = Number(args["compact-at"]);
+  if (!Number.isInteger(compactAt) || compactAt < 1000) throw new Error("--compact-at must be an integer >= 1000");
+  loaded.settings = {
+    ...loaded.settings,
+    "official.narrator": { ...(loaded.settings["official.narrator"] as Record<string, Json> | undefined), compactAt },
+  };
+}
+const game = await kernel.create({ id: "game", ...loaded });
 const story: string[] = [];
 let answer = "";
 const failures: string[] = [];
@@ -86,8 +98,11 @@ async function playOut(game: Game): Promise<void> {
 
 await settle();
 const forgotten: string[] = [];
+const forgottenBefore: string[] = [];
+const forgottenAfter: string[] = [];
 const missedFights: number[] = [];
 const fights = () => game.steps().filter((s) => s.changes.some((c) => c.key === "holder" && c.value === "official.combat")).length;
+const compacted = () => game.steps().some((s) => s.changes.some((c) => c.plugin === "official.narrator" && c.key === "summary"));
 for (const [index, turn] of playtest.turns.entries()) {
   await playOut(game);
   const text = pick(turn.say, args.language)!;
@@ -98,15 +113,25 @@ for (const [index, turn] of playtest.turns.entries()) {
   if (turn.fight && fights() === before) missedFights.push(index + 1);
   const translated = text !== turn.say.en || new Intl.Locale(args.language).language === "en";
   const expected = translated && turn.expect ? pick(turn.expect, args.language) : undefined;
-  if (expected && !answer.toLowerCase().includes(expected.toLowerCase())) forgotten.push(`turn ${index + 1}: no "${expected}"`);
+  if (expected && !answer.toLowerCase().includes(expected.toLowerCase())) {
+    const miss = `turn ${index + 1}: no "${expected}"`;
+    forgotten.push(miss);
+    (compacted() ? forgottenAfter : forgottenBefore).push(miss);
+  }
 }
 await playOut(game);
 writeFileSync(join(args.out, "story.md"), story.join("\n\n"));
 
-type Text = { name: string; ms: number; input: { purpose: string; messages: unknown[]; tools: unknown[] }; result: { ok: boolean; value?: { usage: Record<"input" | "cached" | "output", number> } } };
+type Text = {
+  name: string;
+  ms: number;
+  input: { purpose: string; messages: { role: string; text: string }[]; tools: unknown[] };
+  result: { ok: boolean; value?: { text?: string; usage: Record<"input" | "cached" | "output", number> } };
+};
 const records = readFileSync(debug, "utf8")
   .trimEnd()
   .split("\n")
+  .filter(Boolean)
   .map((line) => JSON.parse(line) as Text);
 const requests = records.filter((record) => record.name === "model@1/text" && record.result.ok);
 const sum = (key: "input" | "cached" | "output") => requests.reduce((n, r) => n + (r.result.value?.usage[key] ?? 0), 0);
@@ -120,6 +145,65 @@ const extendsPrevious = (request: Text, i: number) => {
   const { messages: before, tools } = told[i - 1]?.input ?? { messages: [], tools: request.input.tools };
   return JSON.stringify(request.input.tools) === JSON.stringify(tools) && JSON.stringify(request.input.messages.slice(0, before.length)) === JSON.stringify(before);
 };
+
+// Replay committed steps to capture remembered facts and notes before and after each compaction.
+const liveTold = new Map<string, string>();
+let keptNotes: { text: string }[] = [];
+let latestSummary: { upTo: number; text: string } | undefined;
+const stepSnapshots: { before: { liveFacts: number; notes: string[] }; after: { liveFacts: number; notes: string[] } }[] = [];
+for (const step of game.steps()) {
+  const hadCompaction = step.changes.some((c) => c.plugin === "official.narrator" && c.key === "summary");
+  const before = { liveFacts: liveTold.size, notes: keptNotes.map((n) => n.text) };
+  for (const change of step.changes) {
+    if (change.plugin === "official.narrator" && change.key === "told" && change.value && typeof change.value === "object") {
+      for (const [k, v] of Object.entries(change.value as Record<string, string | null>)) {
+        if (v === null) liveTold.delete(k);
+        else liveTold.set(k, v);
+      }
+    }
+    if (change.plugin === "official.narrator" && change.key === "summary" && change.value && typeof change.value === "object")
+      latestSummary = change.value as { upTo: number; text: string };
+    if (change.plugin === "official.journal" && change.key === "kept" && Array.isArray(change.value))
+      keptNotes = change.value as { text: string }[];
+  }
+  if (hadCompaction) stepSnapshots.push({ before, after: { liveFacts: liveTold.size, notes: keptNotes.map((n) => n.text) } });
+}
+
+const promptChars = (request: Text) => request.input.messages.reduce((n, m) => n + m.text.length, 0);
+const measure = (request: Text | undefined) =>
+  request
+    ? {
+        inputTokens: request.result.value?.usage.input ?? 0,
+        cachedTokens: request.result.value?.usage.cached ?? 0,
+        promptChars: promptChars(request),
+        messages: request.input.messages.length,
+      }
+    : null;
+const events: {
+  before: (ReturnType<typeof measure> & { liveFacts: number; notes: string[] }) | null;
+  after: (ReturnType<typeof measure> & { liveFacts: number; notes: string[] }) | null;
+}[] = [];
+let lastNarrate: Text | undefined;
+let awaitingAfter: Text | undefined;
+let snapIdx = 0;
+for (const request of requests) {
+  if (request.input.purpose === "compact" && request.result.value?.text?.trim()) {
+    awaitingAfter = lastNarrate;
+  } else if (request.input.purpose === "narrate") {
+    if (awaitingAfter) {
+      const snap = stepSnapshots[snapIdx++];
+      const beforeM = measure(awaitingAfter);
+      const afterM = measure(request);
+      events.push({
+        before: beforeM ? { ...beforeM, liveFacts: snap?.before.liveFacts ?? 0, notes: snap?.before.notes ?? [] } : null,
+        after: afterM ? { ...afterM, liveFacts: snap?.after.liveFacts ?? 0, notes: snap?.after.notes ?? [] } : null,
+      });
+      awaitingAfter = undefined;
+    }
+    lastNarrate = request;
+  }
+}
+
 const summary = {
   language: args.language,
   requests: requests.length,
@@ -131,7 +215,19 @@ const summary = {
   fights: fights(),
   missedFights,
   tokens: { input: sum("input"), cached: sum("cached"), output: sum("output"), lastInput: told.at(-1)?.result.value?.usage.input },
-  ms: { story: median("narrate"), judge: median("judge"), suggest: median("suggest"), slowest: times.at(-1) },
+  compaction: {
+    count: events.length,
+    events,
+    forgottenBefore,
+    forgottenAfter,
+    remembered: {
+      liveFacts: liveTold.size,
+      notes: keptNotes.map((n) => n.text),
+      condensedTurns: latestSummary ? Math.floor((latestSummary.upTo - 1) / 2) : 0,
+      summary: latestSummary?.text ?? null,
+    },
+  },
+  ms: { story: median("narrate"), judge: median("judge"), suggest: median("suggest"), compact: median("compact"), slowest: times.at(-1) },
 };
 writeFileSync(join(args.out, "summary.json"), JSON.stringify(summary, null, 2));
 console.log(JSON.stringify(summary, null, 2));

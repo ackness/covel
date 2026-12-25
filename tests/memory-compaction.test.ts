@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createKernel, definePlugin, type Json } from "#kernel";
 import { model, type Message } from "#contracts/model";
@@ -256,4 +257,34 @@ test("long talks compact a large chunk at once while keeping talk complete, shri
   await mh.call("main@1/respond", { text: "I am Ash." });
   assert.equal(simpleRequests.includes("compact"), false);
   assert.equal((await mh.views()).some((v) => v.plugin === "official.narrator"), false);
+});
+
+test("scripts/playtest.ts reports prompt size and remembered facts before and after compaction", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-b9-playtest-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const root = resolve(import.meta.dirname, "..");
+  const playtestPath = join(dir, "long.json");
+  const outDir = join(dir, "out");
+  const longLine = "I walk along the timber quay looking for Old Ge and keeping the sealed letter dry beneath my coat. ".repeat(3);
+  await writeFile(
+    playtestPath,
+    JSON.stringify({
+      world: join(root, "worlds/mist-harbour"),
+      turns: Array.from({ length: 8 }, (_, i) => ({ say: { en: `Step ${i + 1}: ${longLine}` } })),
+    }),
+  );
+  const run = spawnSync(
+    process.execPath,
+    [join(root, "scripts/playtest.ts"), playtestPath, "--out", outDir, "--models", join(dir, "none.json"), "--compact-at", "1000"],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  const summary = JSON.parse(await readFile(join(outDir, "summary.json"), "utf8"));
+  assert.ok(summary.compaction.count >= 1, JSON.stringify(summary.compaction));
+  const first = summary.compaction.events[0];
+  assert.ok(first.before.promptChars > first.after.promptChars, JSON.stringify(first));
+  assert.ok(first.before.messages > first.after.messages, JSON.stringify(first));
+  assert.ok(first.after.liveFacts > 0, JSON.stringify(first));
+  assert.ok(summary.compaction.remembered.condensedTurns >= 4);
+  assert.ok(typeof summary.compaction.remembered.summary === "string" && summary.compaction.remembered.summary.length > 0);
 });
