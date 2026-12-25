@@ -2,6 +2,25 @@ import { z } from "zod";
 import { defineContract } from "#kernel";
 
 const id = z.string().describe("Its id from the list");
+const questStatus = z.enum(["open", "done", "missed"]);
+
+export const questQuery = z.object({
+  status: z.enum(["all", "open", "done", "missed"]).default("all"),
+  giver: z.string().trim().max(80).default(""),
+  query: z.string().trim().max(120).default(""),
+});
+
+const questSummary = z.object({
+  quest: z.string(),
+  status: questStatus,
+  done: z.int(),
+  all: z.int(),
+  about: z.string().optional(),
+  giver: z.string().optional(),
+  reward: z.string().optional(),
+  deadlines: z.array(z.string()),
+  goals: z.array(z.object({ goal: z.string(), status: questStatus, deadline: z.string().optional() })),
+});
 
 export const plot = defineContract("plot@1", {
   methods: {
@@ -37,6 +56,20 @@ export const plot = defineContract("plot@1", {
     choose: {
       description: "Take an unlocked hidden choice offered by the plot.",
       input: z.object({ id: z.string().min(1) }),
+      output: z.null(),
+      effect: "write",
+      callers: ["player"],
+    },
+    search: {
+      description: "Search and filter visible quests by status, giver, or text.",
+      input: questQuery,
+      output: z.array(questSummary),
+      effect: "read",
+      callers: ["player", "plugin"],
+    },
+    filter: {
+      description: "Filter the quests shown in the plot panel by status, giver, or text.",
+      input: questQuery,
       output: z.null(),
       effect: "write",
       callers: ["player"],

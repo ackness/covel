@@ -4,7 +4,7 @@ import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
 import { model } from "#contracts/model";
-import { plot } from "#contracts/plot";
+import { plot, questQuery } from "#contracts/plot";
 import { review } from "#contracts/review";
 import { sheet } from "#contracts/sheet";
 import { readValues, values } from "#contracts/values";
@@ -29,8 +29,11 @@ const state = {
   planned: appendOnly(pointSchema),
   plannerTurns: z.int().default(0),
   chosen: appendOnly(z.string()),
+  filter: questQuery.default({ status: "all", giver: "", query: "" }),
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
+type QuestFilter = z.infer<typeof questQuery>;
+type QuestStatus = "open" | "done" | "missed";
 
 const all = async (ctx: C): Promise<Point[]> => [...ctx.settings.points, ...(await ctx.state.get("taken")), ...(await ctx.state.get("planned"))];
 
@@ -46,6 +49,64 @@ async function stageState(ctx: C, known: Record<string, "done" | "missed">) {
 async function goals(ctx: C) {
   const known = await ctx.state.get("points");
   return (await all(ctx)).filter((point) => point.goal && (!point.hidden || known[point.id] === "done") && point.after.every((id) => known[id] === "done"));
+}
+
+/** Visible quests grouped and sorted with open quests first. */
+function collectQuests(points: Point[], known: Record<string, "done" | "missed">) {
+  return [...Map.groupBy(points, (point) => point.quest!)]
+    .map(([quest, list]) => {
+      const items = list.map(({ id, goal, deadline }) => ({
+        goal: goal!,
+        status: (known[id] ?? "open") as QuestStatus,
+        ...(deadline?.label ? { deadline: deadline.label } : {}),
+      }));
+      const status: QuestStatus = items.some((g) => g.status === "open") ? "open" : items.some((g) => g.status === "missed") ? "missed" : "done";
+      const about = list.find((p) => p.about)?.about;
+      const giver = list.find((p) => p.giver)?.giver;
+      const reward = list.find((p) => p.reward)?.reward;
+      return {
+        quest,
+        status,
+        done: items.filter((g) => g.status === "done").length,
+        all: items.length,
+        ...(about ? { about } : {}),
+        ...(giver ? { giver } : {}),
+        ...(reward ? { reward } : {}),
+        deadlines: items.flatMap((g) => (g.status === "open" && g.deadline ? [g.deadline] : [])),
+        goals: items,
+      };
+    })
+    .sort((a, b) => Number(a.status !== "open") - Number(b.status !== "open"));
+}
+type Quest = ReturnType<typeof collectQuests>[number];
+
+function matches(q: Quest, f: QuestFilter): boolean {
+  if (f.status !== "all" && q.status !== f.status) return false;
+  if (f.giver && q.giver?.toLowerCase() !== f.giver.toLowerCase()) return false;
+  if (!f.query) return true;
+  const needle = f.query.toLowerCase();
+  return [q.quest, q.about, q.giver, q.reward, ...q.deadlines, ...q.goals.map((g) => g.goal)].some((part) => part?.toLowerCase().includes(needle));
+}
+
+function filterChoices(allQuests: Quest[], active: QuestFilter, hasFilter: boolean) {
+  const counts = (["open", "done", "missed"] as const).map((s) => [s, allQuests.filter((q) => q.status === s).length] as const).filter(([, n]) => n > 0);
+  const givers = [...new Set(allQuests.map((q) => q.giver).filter((g): g is string => Boolean(g)))];
+  const showGivers = givers.length > 1 || (givers.length === 1 && allQuests.some((q) => !q.giver));
+  const options = [
+    ...(hasFilter ? [{ label: { key: "filter_all", values: { count: allQuests.length } }, call: "plot@1/filter", input: { status: "all", giver: "", query: "" } }] : []),
+    ...(counts.length > 1
+      ? counts
+          .filter(([s]) => !(active.status === s && !active.giver && !active.query))
+          .map(([s, count]) => ({ label: { key: `filter_${s}`, values: { count } }, call: "plot@1/filter", input: { status: s, giver: "", query: "" } }))
+      : []),
+    ...(showGivers
+      ? givers
+          .filter((g) => !(active.giver.toLowerCase() === g.toLowerCase() && active.status === "all" && !active.query))
+          .slice(0, 8)
+          .map((giver) => ({ label: { key: "filter_giver", values: { giver } }, call: "plot@1/filter", input: { status: "all", giver, query: "" } }))
+      : []),
+  ];
+  return options.length > 0 ? [{ place: "panel" as const, block: { type: "choices" as const, options } }] : [];
 }
 
 /** Grants item and sheet rewards if their providers are active in this game. */
@@ -162,6 +223,15 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       if (choice.rewards.length > 0) await grantRewards(ctx, choice.rewards);
       return null;
     },
+    async search(query, ctx) {
+      return collectQuests(await goals(ctx), await ctx.state.get("points")).filter((q) => matches(q, query));
+    },
+    async filter(next, ctx) {
+      const current = await ctx.state.get("filter");
+      if (current.status === next.status && current.giver === next.giver && current.query === next.query) return null;
+      await ctx.state.set("filter", next);
+      return null;
+    },
   })
   .provide(changes, { changed: (_, ctx) => settle(ctx) })
   .provide(review, {
@@ -230,30 +300,33 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
             },
           }]
         : [];
-      const quests = [...Map.groupBy(await goals(ctx), (point) => point.quest!)].map(([quest, points]) => {
-        const giver = points.find(({ giver }) => giver)?.giver;
-        const reward = points.find(({ reward }) => reward)?.reward;
-        return {
-          left: points.filter(({ id }) => !known[id]).length,
-          card: {
-            type: "card" as const,
-            title: { key: "quest", values: { quest, done: points.filter(({ id }) => known[id] === "done").length, all: points.length } },
-            text: points.find(({ about }) => about)?.about,
-            rows: [
-              ...(giver ? [{ name: { key: "giver" }, value: giver }] : []),
-              ...(reward ? [{ name: { key: "reward" }, value: reward }] : []),
-              ...points.map(({ id, goal, deadline }) => ({
-                name: goal!,
-                value:
-                  !known[id] && deadline?.label
-                    ? { key: "open_deadline", values: { label: deadline.label } }
-                    : { key: known[id] ?? "open" },
-              })),
-            ],
-          },
-        };
-      });
-      // What is finished goes to the end.
+      const visibleGoals = await goals(ctx);
+      const allQuests = collectQuests(visibleGoals, known);
+      const active = await ctx.state.get("filter");
+      const hasFilter = active.status !== "all" || active.giver !== "" || active.query !== "";
+      const filtered = allQuests.filter((q) => matches(q, active));
+      const showFilter = allQuests.length > 0 && (hasFilter || allQuests.length >= 3 || visibleGoals.some((p) => p.giver || p.reward || p.deadline));
+      const filterBar = showFilter ? filterChoices(allQuests, active, hasFilter) : [];
+      const questCards = filtered.map((q) => ({
+        place: "panel" as const,
+        block: {
+          type: "card" as const,
+          title: { key: "quest", values: { quest: q.quest, done: q.done, all: q.all } },
+          text: q.about,
+          rows: [
+            ...(q.giver ? [{ name: { key: "giver" }, value: q.giver }] : []),
+            ...(q.reward ? [{ name: { key: "reward" }, value: q.reward }] : []),
+            ...q.goals.map(({ goal, status, deadline }) => ({
+              name: goal,
+              value: status === "open" && deadline ? { key: "open_deadline", values: { label: deadline } } : { key: status },
+            })),
+          ],
+        },
+      }));
+      const emptyQuest =
+        showFilter && filtered.length === 0
+          ? [{ place: "panel" as const, block: { type: "card" as const, title: { key: "no_quests" }, text: { key: "no_quests_hint" }, rows: [] } }]
+          : [];
       const chosen = new Set(await ctx.state.get("chosen"));
       const options = (await all(ctx))
         .filter((point) => known[point.id] === "done")
@@ -262,10 +335,6 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
         .slice(0, 100)
         .map(({ id, label }) => ({ label: { key: "choice", values: { label } }, call: "plot@1/choose", input: { id } }));
       const hiddenChoices = options.length > 0 ? [{ place: "ideas" as const, block: { type: "choices" as const, options } }] : [];
-      return [
-        ...mainline,
-        ...quests.sort((a, b) => Number(a.left === 0) - Number(b.left === 0)).map(({ card }) => ({ place: "panel" as const, block: card })),
-        ...hiddenChoices,
-      ];
+      return [...mainline, ...filterBar, ...questCards, ...emptyQuest, ...hiddenChoices];
     },
   });
