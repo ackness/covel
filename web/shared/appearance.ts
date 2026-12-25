@@ -1,5 +1,17 @@
+import type { ThemeSettingMeta } from "../messages.ts";
+
+export const DEFAULT_THEME_ID = "default";
 export const FONT_PRESETS = ["default", "sans", "serif", "classic", "mono"] as const;
 export type FontPreset = (typeof FONT_PRESETS)[number];
+
+export type StorageLike = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void; readonly length?: number; key?: (index: number) => string | null };
+export type ThemeSettingValue = string | number | boolean;
+export type ThemeSettingsMap = Record<string, ThemeSettingValue>;
+export type ThemeSettingsByTheme = Record<string, ThemeSettingsMap>;
+export type AppearanceScope = "global" | "world" | "game";
+export type ScopedAppearance = { theme?: string; mode?: "dark" | "light"; overrides?: AppearanceOverrides; themeSettings?: ThemeSettingsByTheme };
+export type KnownThemeInfo = { id: string; modes: readonly ("dark" | "light")[]; settings?: Record<string, ThemeSettingMeta> };
+export type ThemeResolution<T extends KnownThemeInfo = KnownThemeInfo> = { active: string | undefined; own: string; meta: T | undefined; custom: CustomTheme | undefined; fellBackFrom?: string };
 
 export type AppearanceOverrides = {
   font?: FontPreset;
@@ -21,11 +33,17 @@ export type CustomTheme = {
 };
 
 export const CUSTOM_PREFIX = "custom:";
+export const THEME_SETTINGS_KEY = "themeSettings";
+export const WORLD_APPEARANCE_PREFIX = "appearanceWorld:";
+export const GAME_APPEARANCE_PREFIX = "appearanceGame:";
+export const SAFE_MODE_KEY = "safeMode";
 export const APPEARANCE_LIMITS = {
   fontSize: [14, 22] as const,
   lineHeight: [1.4, 2.0] as const,
   spacing: [0.75, 1.5] as const,
   maxThemes: 32,
+  maxSettings: 32,
+  maxScopes: 64,
   maxJsonChars: 16_384,
 };
 
@@ -56,6 +74,15 @@ const HSL_COMMA = new RegExp(`^hsl\\(\\s*(${NUM})(?:deg)?\\s*,\\s*(${NUM})%\\s*,
 const HSLA_COMMA = new RegExp(`^hsla\\(\\s*(${NUM})(?:deg)?\\s*,\\s*(${NUM})%\\s*,\\s*(${NUM})%\\s*,\\s*(${ALPHA})\\s*\\)$`, "i");
 const HSL_SPACE = new RegExp(`^hsl\\(\\s*(${NUM})(?:deg)?\\s+(${NUM})%\\s+(${NUM})%(?:\\s*\\/\\s*(${ALPHA}))?\\s*\\)$`, "i");
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const THEME_REF_RE = /^(?:follow|(?:custom:)?[a-z0-9][a-z0-9-]{0,31})$/;
+const SETTING_KEY_RE = /^[a-z][a-zA-Z0-9-]{0,31}$/;
+const THEME_VAR_RE = /^--theme-[a-z0-9-]{1,40}$/;
+const THEME_ATTR_RE = /^data-theme-[a-z0-9-]{1,40}$/;
+const ENUM_OPT_RE = /^[a-z0-9-]{1,32}$/;
+const SCOPE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/;
+const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+const SCOPED_KEYS = new Set(["theme", "mode", "overrides", "themeSettings"]);
+const ALLOWED_UNITS = new Set(["", "px", "rem", "em", "%"]);
 
 type Rgba = [number, number, number, number];
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -216,7 +243,7 @@ export function validateCustomTheme(raw: unknown, strict = false): { ok: true; t
   if (hasOwn(raw, "covelTheme") && raw.covelTheme !== 1) return { ok: false, reason: "unsupported_version" };
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
   if (!name || name.length > 40 || hasDangerousCss(name)) return { ok: false, reason: "invalid_name" };
-  const base = typeof raw.base === "string" && SLUG_RE.test(raw.base) ? raw.base : raw.base === undefined ? "panel" : "";
+  const base = typeof raw.base === "string" && SLUG_RE.test(raw.base) ? raw.base : raw.base === undefined ? DEFAULT_THEME_ID : "";
   if (!base) return { ok: false, reason: "invalid_base" };
   const mode = raw.mode === undefined ? undefined : raw.mode === "dark" || raw.mode === "light" ? raw.mode : "bad";
   if (mode === "bad") return { ok: false, reason: "invalid_mode" };
@@ -276,26 +303,27 @@ export function applyAppearanceToElement(target: StyleTarget, overrides: Appeara
   }
 }
 
-const readStore = (key: string, maxChars: number, checkWhole = true): unknown => {
-  if (typeof localStorage === "undefined") return undefined;
-  const raw = localStorage.getItem(key);
+const localStoreOf = (store?: StorageLike): StorageLike | undefined => store ?? (typeof localStorage !== "undefined" ? localStorage : undefined);
+const readStore = (key: string, maxChars: number, checkWhole = true, store?: StorageLike): unknown => {
+  const raw = localStoreOf(store)?.getItem(key);
   if (!raw || raw.length > maxChars || (checkWhole && REMOTE_RE.test(raw))) return undefined;
   try { return JSON.parse(raw); } catch { return undefined; }
+};
+const writeJsonStore = (key: string, value: Record<string, unknown> | undefined, store?: StorageLike): void => {
+  const target = localStoreOf(store);
+  if (!target) return;
+  if (value && Object.keys(value).length > 0) target.setItem(key, JSON.stringify(value)); else target.removeItem(key);
 };
 
 export function loadAppearance(): AppearanceOverrides {
   const raw = readStore(APPEARANCE_KEY, APPEARANCE_LIMITS.maxJsonChars, true);
-  if (raw === undefined) return {};
-  const checked = validateOverrides(raw, true);
-  return checked.ok ? checked.value : {};
+  const checked = raw !== undefined ? validateOverrides(raw, true) : undefined;
+  return checked?.ok ? checked.value : {};
 }
 
 export function saveAppearance(overrides: AppearanceOverrides): void {
-  if (typeof localStorage === "undefined") return;
   const checked = validateOverrides(overrides, false);
-  const value = checked.ok ? checked.value : {};
-  if (Object.keys(value).length > 0) localStorage.setItem(APPEARANCE_KEY, JSON.stringify(value));
-  else localStorage.removeItem(APPEARANCE_KEY);
+  writeJsonStore(APPEARANCE_KEY, checked.ok ? checked.value : undefined);
 }
 
 export function loadCustomThemes(): CustomTheme[] {
@@ -325,4 +353,242 @@ export function saveCustomThemes(themes: readonly CustomTheme[]): void {
 
 export function findCustomTheme(themeValue: string, themes: readonly CustomTheme[] = loadCustomThemes()): CustomTheme | undefined {
   return themeValue.startsWith(CUSTOM_PREFIX) ? themes.find((item) => item.id === themeValue.slice(CUSTOM_PREFIX.length)) : undefined;
+}
+
+/** Drops theme-specific colors while preserving user typography overrides across theme switches. */
+export function stripColorOverrides(overrides: AppearanceOverrides): AppearanceOverrides {
+  const { font, fontSize, lineHeight, spacing } = overrides;
+  return { ...(font !== undefined ? { font } : {}), ...(fontSize !== undefined ? { fontSize } : {}), ...(lineHeight !== undefined ? { lineHeight } : {}), ...(spacing !== undefined ? { spacing } : {}) };
+}
+
+/** Resolves a theme selection against installed packs, falling back cleanly to `default` when missing. */
+export function resolveThemeSelection<T extends KnownThemeInfo>(
+  themes: readonly T[], selectedTheme: string, worldTheme?: string, customThemes?: readonly CustomTheme[],
+): ThemeResolution<T> {
+  const own = worldTheme ?? DEFAULT_THEME_ID, find = (id: string) => themes.find((item) => item.id === id);
+  const custom = findCustomTheme(selectedTheme, customThemes), fallback = find(DEFAULT_THEME_ID) ?? themes[0];
+  const miss = (from: string | undefined, keep?: CustomTheme): ThemeResolution<T> => ({
+    active: fallback?.id, own, meta: fallback, custom: keep, ...(fallback && from && from !== fallback.id ? { fellBackFrom: from } : {}),
+  });
+  if (selectedTheme === "follow") { const hit = find(own); return hit ? { active: hit.id, own, meta: hit, custom: undefined } : miss(own); }
+  if (selectedTheme.startsWith(CUSTOM_PREFIX)) {
+    if (!custom) return miss(selectedTheme);
+    const hit = find(custom.base);
+    return hit ? { active: hit.id, own, meta: hit, custom } : miss(custom.base, custom);
+  }
+  const hit = find(selectedTheme);
+  return hit ? { active: hit.id, own, meta: hit, custom: undefined } : miss(selectedTheme);
+}
+
+export function sanitizeThemeSettingValue(spec: ThemeSettingMeta, raw: unknown): ThemeSettingValue | undefined {
+  if (spec.type === "boolean") return typeof raw === "boolean" ? raw : undefined;
+  if (spec.type === "number") return typeof raw === "number" && Number.isFinite(raw) && raw >= spec.min && raw <= spec.max ? raw : undefined;
+  if (spec.type === "enum") return typeof raw === "string" && ENUM_OPT_RE.test(raw) && spec.options.includes(raw) ? raw : undefined;
+  return sanitizeColor(raw);
+}
+
+export function sanitizeThemeSettingValues(specs: Record<string, ThemeSettingMeta> | undefined, raw: unknown): ThemeSettingsMap {
+  if (!specs || !isRecord(raw)) return {};
+  const out: ThemeSettingsMap = {};
+  for (const key of Object.keys(raw).slice(0, APPEARANCE_LIMITS.maxSettings)) {
+    if (!hasOwn(specs, key) || RESERVED_KEYS.has(key)) continue;
+    const val = sanitizeThemeSettingValue(specs[key]!, raw[key]);
+    if (val !== undefined) out[key] = val;
+  }
+  return out;
+}
+
+export function validateRawThemeSettings(raw: unknown, strict = false): { ok: true; value: ThemeSettingsMap } | { ok: false; reason: string } {
+  if (!isRecord(raw)) return { ok: false, reason: "invalid_theme_settings" };
+  const keys = Object.keys(raw);
+  if (keys.length > APPEARANCE_LIMITS.maxSettings && strict) return { ok: false, reason: "invalid_theme_settings" };
+  const out: ThemeSettingsMap = {};
+  for (const key of keys.slice(0, APPEARANCE_LIMITS.maxSettings)) {
+    if (!SETTING_KEY_RE.test(key) || RESERVED_KEYS.has(key)) { if (strict) return { ok: false, reason: "invalid_theme_settings" }; continue; }
+    const v = raw[key];
+    if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) out[key] = v;
+    else if (typeof v === "string") {
+      const color = sanitizeColor(v);
+      if (color) out[key] = color;
+      else if (ENUM_OPT_RE.test(v)) out[key] = v;
+      else if (strict) return { ok: false, reason: "invalid_theme_settings" };
+    } else if (strict) return { ok: false, reason: "invalid_theme_settings" };
+  }
+  return { ok: true, value: out };
+}
+
+export function validateThemeSettingsByTheme(raw: unknown, strict = false): { ok: true; value: ThemeSettingsByTheme } | { ok: false; reason: string } {
+  if (!isRecord(raw)) return { ok: false, reason: "invalid_theme_settings" };
+  const ids = Object.keys(raw);
+  if (ids.length > APPEARANCE_LIMITS.maxThemes && strict) return { ok: false, reason: "invalid_theme_settings" };
+  const out: ThemeSettingsByTheme = {};
+  for (const id of ids.slice(0, APPEARANCE_LIMITS.maxThemes)) {
+    if (!SLUG_RE.test(id) || RESERVED_KEYS.has(id)) { if (strict) return { ok: false, reason: "invalid_theme_settings" }; continue; }
+    const checked = validateRawThemeSettings(raw[id], strict);
+    if (!checked.ok) { if (strict) return checked; continue; }
+    if (Object.keys(checked.value).length > 0) out[id] = checked.value;
+  }
+  return { ok: true, value: out };
+}
+
+export function resolveThemeSettings(
+  specs: Record<string, ThemeSettingMeta> | undefined,
+  layers: { worldDefaults?: ThemeSettingsMap; global?: ThemeSettingsMap; world?: ThemeSettingsMap; game?: ThemeSettingsMap } = {},
+): ThemeSettingsMap {
+  if (!specs) return {};
+  const out: ThemeSettingsMap = {};
+  for (const [key, spec] of Object.entries(specs)) {
+    const def = sanitizeThemeSettingValue(spec, spec.default);
+    if (def !== undefined) out[key] = def;
+  }
+  for (const layer of [layers.worldDefaults, layers.global, layers.world, layers.game]) if (layer) Object.assign(out, sanitizeThemeSettingValues(specs, layer));
+  return out;
+}
+
+export type ThemeSettingTargetElement = {
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  getAttributeNames?: () => string[];
+  style: StyleTarget["style"] & { length?: number; item?: (index: number) => string; [index: number]: string | undefined };
+};
+
+export function clearThemeSettingsFromElement(target: ThemeSettingTargetElement): void {
+  for (const attr of (target.getAttributeNames?.() ?? []).filter((name) => THEME_ATTR_RE.test(name))) target.removeAttribute(attr);
+  const vars: string[] = [];
+  for (let i = 0, n = target.style.length ?? 0; i < n; i++) {
+    const prop = target.style.item ? target.style.item(i) : target.style[i];
+    if (prop && THEME_VAR_RE.test(prop)) vars.push(prop);
+  }
+  for (const prop of vars) target.style.removeProperty(prop);
+}
+
+export function applyThemeSettingsToElement(target: ThemeSettingTargetElement, specs: Record<string, ThemeSettingMeta> | undefined, values: ThemeSettingsMap): void {
+  clearThemeSettingsFromElement(target);
+  if (!specs) return;
+  for (const [key, spec] of Object.entries(specs)) {
+    const val = sanitizeThemeSettingValue(spec, values[key]) ?? sanitizeThemeSettingValue(spec, spec.default);
+    if (val === undefined) continue;
+    const formatted = spec.type === "number" ? `${val}${spec.unit && ALLOWED_UNITS.has(spec.unit) ? spec.unit : ""}` : spec.type === "boolean" ? (val ? "true" : "false") : String(val);
+    if (hasDangerousCss(formatted)) continue;
+    if (spec.cssVar && THEME_VAR_RE.test(spec.cssVar)) target.style.setProperty(spec.cssVar, formatted);
+    else if (spec.attr && THEME_ATTR_RE.test(spec.attr)) target.setAttribute(spec.attr, formatted);
+  }
+}
+
+export const isValidScopeId = (id: string): boolean => SCOPE_ID_RE.test(id) && !RESERVED_KEYS.has(id);
+export const scopedAppearanceKey = (scope: "world" | "game", id: string): string => `${scope === "world" ? WORLD_APPEARANCE_PREFIX : GAME_APPEARANCE_PREFIX}${id}`;
+
+export function validateScopedAppearance(raw: unknown, strict = false): { ok: true; value: ScopedAppearance } | { ok: false; reason: string } {
+  if (!isRecord(raw)) return { ok: false, reason: "invalid_scoped_appearance" };
+  if (strict) for (const k of Object.keys(raw)) if (!SCOPED_KEYS.has(k)) return { ok: false, reason: `unsupported_field:${k}` };
+  const out: ScopedAppearance = {};
+  if (raw.theme !== undefined) {
+    const t = typeof raw.theme === "string" ? raw.theme.trim() : "";
+    if (t && THEME_REF_RE.test(t)) out.theme = t; else if (strict) return { ok: false, reason: "invalid_theme" };
+  }
+  if (raw.mode !== undefined) {
+    if (raw.mode === "dark" || raw.mode === "light") out.mode = raw.mode; else if (strict) return { ok: false, reason: "invalid_mode" };
+  }
+  if (raw.overrides !== undefined) {
+    const c = validateOverrides(raw.overrides, strict);
+    if (!c.ok) { if (strict) return c; } else if (Object.keys(c.value).length > 0) out.overrides = c.value;
+  }
+  if (raw.themeSettings !== undefined) {
+    const c = validateThemeSettingsByTheme(raw.themeSettings, strict);
+    if (!c.ok) { if (strict) return c; } else if (Object.keys(c.value).length > 0) out.themeSettings = c.value;
+  }
+  return { ok: true, value: out };
+}
+
+export function loadThemeSettings(store?: StorageLike): ThemeSettingsByTheme {
+  const raw = readStore(THEME_SETTINGS_KEY, APPEARANCE_LIMITS.maxJsonChars, true, store);
+  const checked = raw !== undefined ? validateThemeSettingsByTheme(raw, true) : undefined;
+  return checked?.ok ? checked.value : {};
+}
+export function saveThemeSettings(settings: ThemeSettingsByTheme, store?: StorageLike): void {
+  const checked = validateThemeSettingsByTheme(settings, false);
+  writeJsonStore(THEME_SETTINGS_KEY, checked.ok ? checked.value : undefined, store);
+}
+export function loadScopedAppearance(scope: "world" | "game", id: string, store?: StorageLike): ScopedAppearance | undefined {
+  if (!isValidScopeId(id)) return undefined;
+  const raw = readStore(scopedAppearanceKey(scope, id), APPEARANCE_LIMITS.maxJsonChars, true, store);
+  const checked = raw !== undefined ? validateScopedAppearance(raw, true) : undefined;
+  return checked?.ok && Object.keys(checked.value).length > 0 ? checked.value : undefined;
+}
+export function saveScopedAppearance(scope: "world" | "game", id: string, value: ScopedAppearance | undefined, store?: StorageLike): void {
+  if (!isValidScopeId(id)) return;
+  const checked = value ? validateScopedAppearance(value, false) : undefined;
+  writeJsonStore(scopedAppearanceKey(scope, id), checked?.ok ? checked.value : undefined, store);
+}
+export function listScopedAppearanceKeys(store?: StorageLike): string[] {
+  const target = localStoreOf(store);
+  if (!target?.key || typeof target.length !== "number") return [];
+  const out: string[] = [];
+  for (let i = 0; i < target.length; i++) {
+    const k = target.key(i);
+    if (k && (k.startsWith(WORLD_APPEARANCE_PREFIX) || k.startsWith(GAME_APPEARANCE_PREFIX))) out.push(k);
+  }
+  return out.sort();
+}
+export function listScopedAppearances(scope: "world" | "game", store?: StorageLike): Record<string, ScopedAppearance> {
+  const target = localStoreOf(store), prefix = scope === "world" ? WORLD_APPEARANCE_PREFIX : GAME_APPEARANCE_PREFIX;
+  const out: Record<string, ScopedAppearance> = {};
+  for (const key of listScopedAppearanceKeys(target)) {
+    if (!key.startsWith(prefix)) continue;
+    const entry = loadScopedAppearance(scope, key.slice(prefix.length), target);
+    if (entry) { out[key.slice(prefix.length)] = entry; if (Object.keys(out).length >= APPEARANCE_LIMITS.maxScopes) break; }
+  }
+  return out;
+}
+
+/** Resolves effective theme, mode, overrides, and declarative theme settings across Global/World/Game scopes. */
+export function resolveEffectiveAppearance<T extends KnownThemeInfo>(input: {
+  themes: readonly T[]; globalTheme: string; globalMode: "dark" | "light" | null;
+  globalOverrides?: AppearanceOverrides; globalThemeSettings?: ThemeSettingsByTheme;
+  worldTheme?: string; worldThemeSettings?: ThemeSettingsMap;
+  worldScope?: ScopedAppearance; gameScope?: ScopedAppearance; customThemes?: readonly CustomTheme[];
+}) {
+  const selectedTheme = input.gameScope?.theme ?? input.worldScope?.theme ?? input.globalTheme;
+  const resolution = resolveThemeSelection(input.themes, selectedTheme, input.worldTheme, input.customThemes);
+  const preferredMode = input.gameScope?.mode ?? input.worldScope?.mode ?? input.globalMode;
+  const modes = resolution.meta?.modes ?? ["dark"];
+  const mode: "dark" | "light" = preferredMode && modes.includes(preferredMode) ? preferredMode : resolution.custom?.mode && modes.includes(resolution.custom.mode) ? resolution.custom.mode : modes[0]!;
+  const overrides: AppearanceOverrides = { ...resolution.custom?.overrides, ...input.globalOverrides, ...input.worldScope?.overrides, ...input.gameScope?.overrides };
+  const useWorldStyle = !resolution.custom && resolution.active === resolution.own, activeId = resolution.active;
+  const themeSettings = resolveThemeSettings(resolution.meta?.settings, {
+    worldDefaults: useWorldStyle ? input.worldThemeSettings : undefined,
+    global: activeId ? input.globalThemeSettings?.[activeId] : undefined,
+    world: activeId ? input.worldScope?.themeSettings?.[activeId] : undefined,
+    game: activeId ? input.gameScope?.themeSettings?.[activeId] : undefined,
+  });
+  return { resolution, selectedTheme, mode, overrides, themeSettings, useWorldStyle };
+}
+
+/* Safe Mode helpers: detect ?safe=1 or session flag and physically unload theme/world stylesheets & overrides. */
+const safeStoreOf = (store?: StorageLike): StorageLike | undefined => {
+  if (store) return store;
+  try { return typeof sessionStorage !== "undefined" ? sessionStorage : undefined; } catch { return undefined; }
+};
+export function isSafeModeUrl(search: string = typeof location !== "undefined" ? location.search : ""): boolean {
+  const v = search ? new URLSearchParams(search).get("safe") : null;
+  return v === "1" || v === "true";
+}
+export const isSafeMode = (options?: { search?: string; store?: StorageLike }): boolean =>
+  isSafeModeUrl(options?.search) || safeStoreOf(options?.store)?.getItem(SAFE_MODE_KEY) === "1";
+export function setSafeMode(enabled: boolean, store?: StorageLike): void {
+  const target = safeStoreOf(store);
+  if (!target) return;
+  try { if (enabled) target.setItem(SAFE_MODE_KEY, "1"); else target.removeItem(SAFE_MODE_KEY); } catch {}
+}
+export type SafeModeDocumentLike = {
+  documentElement: ThemeSettingTargetElement & { dataset: Record<string, string | undefined> };
+  head: { querySelectorAll(selector: string): Iterable<{ remove(): void }> };
+};
+export function enforceSafeModeOnDocument(doc: SafeModeDocumentLike): void {
+  for (const link of [...doc.head.querySelectorAll("link[data-theme]")]) link.remove();
+  delete doc.documentElement.dataset.theme;
+  doc.documentElement.dataset.safeMode = "1";
+  if (doc.documentElement.dataset.mode !== "light" && doc.documentElement.dataset.mode !== "dark") doc.documentElement.dataset.mode = "dark";
+  applyAppearanceToElement(doc.documentElement, {});
+  clearThemeSettingsFromElement(doc.documentElement);
 }

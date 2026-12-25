@@ -1,0 +1,62 @@
+{
+  "title": {
+    "en": "Midnight Dossier",
+    "zh": "子夜档案",
+    "ja": "深夜ファイル",
+    "ru": "Ночное досье"
+  },
+  "modes": ["dark", "light"],
+  "settings": {
+    "signalAccent": {
+      "type": "enum",
+      "label": {
+        "en": "Signal lamp color",
+        "zh": "信号灯强调色",
+        "ja": "信号灯カラー",
+        "ru": "Цвет сигнальной лампы"
+      },
+      "options": ["amber", "cyan", "crimson"],
+      "default": "amber",
+      "optionLabels": {
+        "amber": { "en": "Emergency amber", "zh": "应急琥珀", "ja": "非常灯アンバー", "ru": "Аварийный янтарь" },
+        "cyan": { "en": "Rail cyan", "zh": "轨交青蓝", "ja": "シグナルシアン", "ru": "Путевой циан" },
+        "crimson": { "en": "Alert crimson", "zh": "警戒绯红", "ja": "アラートクリムゾン", "ru": "Сигнальный алый" }
+      },
+      "attr": "data-theme-signal"
+    },
+    "gridTexture": {
+      "type": "boolean",
+      "label": {
+        "en": "Drafting grid backdrop",
+        "zh": "坐标网格底纹",
+        "ja": "方眼グリッド背景",
+        "ru": "Чертёжная сетка фона"
+      },
+      "description": {
+        "en": "Adds a faint technical blueprint grid across the page canvas.",
+        "zh": "在画布底层叠加极浅的工程坐标格纹。",
+        "ja": "背景キャンバスに控えめな方眼グリッドを重ねます。",
+        "ru": "Накладывает тонкую техническую сетку на фон."
+      },
+      "default": true,
+      "attr": "data-theme-grid"
+    },
+    "cornerStyle": {
+      "type": "enum",
+      "label": {
+        "en": "Corner geometry",
+        "zh": "边角锐度",
+        "ja": "角の形状",
+        "ru": "Геометрия углов"
+      },
+      "options": ["sharp", "crisp", "soft"],
+      "default": "sharp",
+      "optionLabels": {
+        "sharp": { "en": "Sharp (2px)", "zh": "利落微角", "ja": "シャープ", "ru": "Острые" },
+        "crisp": { "en": "Crisp (4px)", "zh": "干练小圆角", "ja": "クリスプ", "ru": "Чёткие" },
+        "soft": { "en": "Soft (8px)", "zh": "柔和圆角", "ja": "ソフト", "ru": "Мягкие" }
+      },
+      "attr": "data-theme-corners"
+    }
+  }
+}

@@ -5,7 +5,7 @@ import {
   type OpenHandoff, type Start, type ViewsEvent, type WorldInfo,
 } from "@/api/client.ts";
 import { useRouteHash } from "@/hooks/use-route-hash.ts";
-import { initialWorld, subscribeBrowserSaves, syncBrowserGames } from "@/lib/headless.ts";
+import { DEFAULT_THEME_ID, initialWorld, subscribeBrowserSaves, syncBrowserGames } from "@/lib/headless.ts";
 import { useOverlayCount } from "@/state/overlays.tsx";
 
 export type Mode = "dark" | "light";
@@ -89,7 +89,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [info, setInfo] = useState<Start | null>(null);
   const [offline, setOffline] = useState(false);
   const [language, setLanguageState] = useState<string>(() => localStorage.getItem("language") ?? navigator.language ?? "en");
-  const [theme, setThemeState] = useState<string>(() => localStorage.getItem("theme") ?? "panel");
+  const [theme, setThemeState] = useState<string>(() => localStorage.getItem("theme") ?? DEFAULT_THEME_ID);
   const [mode, setModeState] = useState<Mode | null>(readStoredMode);
   const [readingWidth, setReadingWidthState] = useState<ReadingWidth>(readStoredWidth);
   const [lookingAt, setLookingAtState] = useState<string | undefined>(undefined);
@@ -185,11 +185,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [info, gameId, lookingAt]);
 
   const themeResolution = useMemo(() => {
-    if (!info) return { active: undefined, own: "panel", meta: undefined, custom: undefined };
+    if (!info) return { active: undefined, own: DEFAULT_THEME_ID, meta: undefined, custom: undefined };
     return resolveTheme(info.themes, theme, activeWorld);
   }, [info, theme, activeWorld]);
 
-  const activeTheme = themeResolution.active ?? "panel";
+  const activeTheme = themeResolution.active ?? DEFAULT_THEME_ID;
   const activeMode = useMemo<Mode>(
     () => resolveMode(themeResolution.meta, mode, themeResolution.custom?.mode),
     [themeResolution.meta, mode, themeResolution.custom?.mode],
@@ -200,8 +200,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!info) return;
     document.title = activeWorld ? `${activeWorld.title} - Covel` : "Covel";
-    void applyThemeStyles(info.themes, theme, mode, activeWorld);
-  }, [info, theme, mode, activeWorld, appearanceRev]);
+    void applyThemeStyles(info.themes, theme, mode, activeWorld, gameId);
+  }, [info, theme, mode, activeWorld, gameId, appearanceRev]);
 
   const t = useCallback((key: string, values?: Record<string, string | number>): string => {
     let text = info?.texts[key] ?? key;

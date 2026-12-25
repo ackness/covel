@@ -1199,38 +1199,46 @@ test("public mode completed /start before rewrite: active session latches modelL
   await assertClean({ allowHttp404: true });
 });
 
-test("desktop: theme-driven layouts (Book, Stage, Panel, Nocturne), resizable Side Panel, non-overlapping cards, and Relations expand dialog", async (t) => {
+test("desktop: 5 structural themes, declarative settings, resizable Side Panel, non-overlapping cards, Relations dialog, and Safe Mode", async (t) => {
   const { page, assertClean } = await openReactApp(t, { viewport: VIEWPORTS.desktop, locale: "zh-CN" });
 
-  // 1. Nocturne Home exposes radial-gradient --page-bg on the Shell canvas.
+  // 1. Lantern Chronicle Home exposes radial-gradient --page-bg, double-rule hero border, and declarative settings.
   await page.evaluate(() => {
-    localStorage.setItem("theme", "nocturne");
+    localStorage.setItem("theme", "lantern-chronicle");
     localStorage.setItem("mode", "dark");
   });
   await page.reload();
   await page.locator('[data-slot="home-hero"]').waitFor({ state: "visible" });
-  const nocturneBg = await page.locator('[data-slot="shell"]').evaluate((el) => getComputedStyle(el).backgroundImage);
-  assert.ok(nocturneBg.includes("radial-gradient"), `Nocturne canvas must render radial-gradient --page-bg, got ${nocturneBg}`);
+  const lanternMetrics = await page.evaluate(() => ({
+    bg: getComputedStyle(document.querySelector('[data-slot="shell"]')!).backgroundImage,
+    heroBorder: getComputedStyle(document.querySelector('[data-slot="home-hero"]')!).borderTopStyle,
+    glow: document.documentElement.style.getPropertyValue("--theme-glow"),
+    rulesAttr: document.documentElement.getAttribute("data-theme-rules"),
+  }));
+  assert.ok(lanternMetrics.bg.includes("radial-gradient"), `Lantern Chronicle canvas must render radial-gradient --page-bg, got ${lanternMetrics.bg}`);
+  assert.equal(lanternMetrics.heroBorder, "double", "Lantern Chronicle hero must render double chronicle border");
+  assert.equal(lanternMetrics.glow, "18%");
+  assert.equal(lanternMetrics.rulesAttr, "true");
 
-  // 2. Book Home renders framed frontispiece banner and hides full-bleed viewport backdrop.
+  // 2. Midnight Dossier Home renders drafting grid backdrop and sharp angular radius tokens.
   await page.evaluate(() => {
-    localStorage.setItem("theme", "book");
-    localStorage.setItem("mode", "light");
+    localStorage.setItem("theme", "midnight-dossier");
+    localStorage.setItem("mode", "dark");
   });
   await page.reload();
-  await page.locator('[data-slot="book-frontispiece"]').waitFor({ state: "visible" });
-  const bookHomeMetrics = await page.evaluate(() => {
-    const backdrop = document.querySelector('[data-slot="backdrop"]');
-    const firstWorld = document.querySelector('[data-slot="world-card"]');
-    return {
-      backdropDisplay: backdrop ? getComputedStyle(backdrop).display : "none",
-      worldCardWidth: firstWorld ? Math.round(firstWorld.getBoundingClientRect().width) : 0,
-    };
-  });
-  assert.equal(bookHomeMetrics.backdropDisplay, "none");
-  assert.ok(bookHomeMetrics.worldCardWidth > 140, `Book Home world cards must not collapse, got ${bookHomeMetrics.worldCardWidth}px`);
+  await page.locator('[data-slot="home-hero"]').waitFor({ state: "visible" });
+  const dossierMetrics = await page.evaluate(() => ({
+    bg: getComputedStyle(document.querySelector('[data-slot="shell"]')!).backgroundImage,
+    gridAttr: document.documentElement.getAttribute("data-theme-grid"),
+    cornersAttr: document.documentElement.getAttribute("data-theme-corners"),
+    worldCardWidth: Math.round(document.querySelector('[data-slot="world-card"]')!.getBoundingClientRect().width),
+  }));
+  assert.ok(dossierMetrics.bg.includes("linear-gradient"), `Midnight Dossier must render drafting grid, got ${dossierMetrics.bg}`);
+  assert.equal(dossierMetrics.gridAttr, "true");
+  assert.equal(dossierMetrics.cornersAttr, "sharp");
+  assert.ok(dossierMetrics.worldCardWidth > 140, `Home world cards must not collapse, got ${dossierMetrics.worldCardWidth}px`);
 
-  // 3. Open haruka-academy zh in follow (Stage) theme: check Stage glass wing, desktop single Adjust button, non-overlapping cards, drag-resize, and Relations modal!
+  // 3. Open haruka-academy zh in follow (Breeze Stage) theme: check glass wing, world themeSettings, non-overlapping cards, drag-resize, and Relations modal!
   await page.evaluate(() => {
     localStorage.setItem("theme", "follow");
     localStorage.removeItem("panelWidth");
@@ -1241,8 +1249,6 @@ test("desktop: theme-driven layouts (Book, Stage, Panel, Nocturne), resizable Si
   await waitForState(page, "idle");
   await sendTurn(page, "\u6625\u98ce\u5439\u8fc7\u7a97\u53f0\u3002");
 
-  // Desktop topbar must hide the duplicate Adjust button while desktop rail keeps Plugins.
-  assert.equal(await page.locator("header [aria-label]").filter({ hasText: /^$/ }).count() >= 0, true);
   assert.equal(await page.locator('header button[aria-label="\u8c03\u6574\u672c\u5c40"]').isVisible(), false, "desktop header must hide duplicate Adjust button");
 
   const stageMetrics = await page.evaluate(() => {
@@ -1250,14 +1256,18 @@ test("desktop: theme-driven layouts (Book, Stage, Panel, Nocturne), resizable Si
     const reading = document.querySelector('[data-slot="reading-column"]')!;
     const aside = document.querySelector('[data-slot="side-panel"]')!;
     return {
+      theme: document.documentElement.dataset.theme,
+      blurVar: document.documentElement.style.getPropertyValue("--theme-blur"),
       backdropDisplay: getComputedStyle(backdrop).display,
       readingBlur: getComputedStyle(reading).backdropFilter,
       asideWidth: Math.round(aside.getBoundingClientRect().width),
     };
   });
-  assert.notEqual(stageMetrics.backdropDisplay, "none", "Stage game must keep world backdrop visible");
-  assert.ok(stageMetrics.readingBlur.includes("blur"), `Stage .reading must render glass backdrop-filter, got ${stageMetrics.readingBlur}`);
-  assert.equal(stageMetrics.asideWidth, 280, "Stage default side panel width must honor --panel-width (17.5rem = 280px)");
+  assert.equal(stageMetrics.theme, "breeze-stage");
+  assert.equal(stageMetrics.blurVar, "18px");
+  assert.notEqual(stageMetrics.backdropDisplay, "none", "Breeze Stage game must keep world backdrop visible");
+  assert.ok(stageMetrics.readingBlur.includes("blur"), `Breeze Stage .reading must render glass backdrop-filter, got ${stageMetrics.readingBlur}`);
+  assert.equal(stageMetrics.asideWidth, 280, "Breeze Stage default side panel width must honor --panel-width (17.5rem = 280px)");
 
   // Check Status -> World Rules stacked rows: 0px horizontal scroll & zero vertical label/value overlap!
   const aside = page.locator('[data-slot="side-panel"]');
@@ -1314,14 +1324,14 @@ test("desktop: theme-driven layouts (Book, Stage, Panel, Nocturne), resizable Si
   assert.equal(await page.evaluate(() => localStorage.getItem("panelWidth")), null);
   assert.equal(Math.round((await aside.boundingBox())!.width), 280, "double-clicking handle resets to theme --panel-width");
 
-  // 4. Switch to Book theme in Game: backdrop hidden, indented prose, full-width .said, and light-paper Stage view!
+  // 4. Switch to Ink & Mist theme in Game (Light mode): backdrop hidden, indented prose, full-width .said, and light-paper Stage view!
   await page.evaluate(() => {
-    localStorage.setItem("theme", "book");
+    localStorage.setItem("theme", "ink-mist");
     localStorage.setItem("mode", "light");
   });
   await page.reload();
   await waitForState(page, "idle");
-  const bookGameMetrics = await page.evaluate(() => {
+  const inkGameMetrics = await page.evaluate(() => {
     const backdrop = document.querySelector('[data-slot="backdrop"]');
     const p = document.querySelector(".prose p");
     const said = document.querySelector(".said");
@@ -1333,34 +1343,50 @@ test("desktop: theme-driven layouts (Book, Stage, Panel, Nocturne), resizable Si
       asideWidth: asideEl ? Math.round(asideEl.getBoundingClientRect().width) : 0,
     };
   });
-  assert.equal(bookGameMetrics.backdropDisplay, "none", "Book Game must hide backdrop");
-  assert.ok(bookGameMetrics.textIndent >= 20, `Book prose paragraphs must indent 2em, got ${bookGameMetrics.textIndent}px`);
-  assert.ok(bookGameMetrics.saidWidth > 500, `Book .said note must span reading width, got ${bookGameMetrics.saidWidth}px`);
-  assert.equal(bookGameMetrics.asideWidth, 280, "Book side panel width must honor 17.5rem (280px)");
+  assert.equal(inkGameMetrics.backdropDisplay, "none", "Ink & Mist Game must hide backdrop");
+  assert.ok(inkGameMetrics.textIndent >= 20, `Ink & Mist prose paragraphs must indent 2em, got ${inkGameMetrics.textIndent}px`);
+  assert.ok(inkGameMetrics.saidWidth > 500, `Ink & Mist .said note must span reading width, got ${inkGameMetrics.saidWidth}px`);
+  assert.equal(inkGameMetrics.asideWidth, 280, "Ink & Mist side panel width must honor 17.5rem (280px)");
 
-  // Stage view under Book light theme uses sharp 0px dialogue plate & dark ink (not hardcoded white-on-black).
+  // Stage view under Ink & Mist light theme uses sharp 0px dialogue plate & dark ink (not hardcoded white-on-black).
   await page.locator(".view-toggle button").nth(1).click();
   await page.locator('[data-slot="stage-dialogue"]').waitFor({ state: "visible" });
-  const bookStage = await page.locator('[data-slot="stage-dialogue"]').evaluate((el) => ({
+  const inkStage = await page.locator('[data-slot="stage-dialogue"]').evaluate((el) => ({
     radius: getComputedStyle(el).borderRadius,
     color: getComputedStyle(el.querySelector(".stage-line-text")!).color,
   }));
-  assert.equal(bookStage.radius, "0px", "Book Stage dialogue box must use 0px literary corners");
-  assert.equal(bookStage.color, "rgb(27, 33, 38)", "Book light Stage dialogue text must use dark rice-paper ink");
+  assert.equal(inkStage.radius, "0px", "Ink & Mist Stage dialogue box must use 0px literary corners");
+  assert.equal(inkStage.color, "rgb(27, 33, 38)", "Ink & Mist light Stage dialogue text must use dark rice-paper ink");
 
-  // 5. Switch to Panel theme in Game: backdrop hidden, side panel widens to 22rem (352px).
+  // 5. Switch to Studio (default) theme in Game: backdrop hidden, side panel widens to 21.5rem (344px), declarative attrs set cleanly.
   await page.evaluate(() => {
-    localStorage.setItem("theme", "panel");
+    localStorage.setItem("theme", "default");
     localStorage.setItem("mode", "dark");
   });
   await page.reload();
   await waitForState(page, "idle");
-  const panelMetrics = await page.evaluate(() => ({
+  const defaultMetrics = await page.evaluate(() => ({
     backdropDisplay: getComputedStyle(document.querySelector('[data-slot="backdrop"]')!).display,
     asideWidth: Math.round(document.querySelector('[data-slot="side-panel"]')!.getBoundingClientRect().width),
+    accentAttr: document.documentElement.getAttribute("data-theme-accent"),
+    staleIndentAttr: document.documentElement.getAttribute("data-theme-indent"),
   }));
-  assert.equal(panelMetrics.backdropDisplay, "none", "Panel Game must hide backdrop");
-  assert.equal(panelMetrics.asideWidth, 352, "Panel side panel width must honor 22rem (352px)");
+  assert.equal(defaultMetrics.backdropDisplay, "none", "Studio Game must hide backdrop");
+  assert.equal(defaultMetrics.asideWidth, 344, "Studio side panel width must honor 21.5rem (344px)");
+  assert.equal(defaultMetrics.accentAttr, "violet");
+  assert.equal(defaultMetrics.staleIndentAttr, null, "switching themes must clear stale data-theme-* attributes");
+
+  // 6. ?safe=1 Safe Mode physically unloads theme stylesheets and clears declarative theme attrs.
+  const safeUrl = new URL(page.url());
+  safeUrl.searchParams.set("safe", "1");
+  await page.goto(safeUrl.toString());
+  await page.waitForFunction(() => document.documentElement.dataset.safeMode === "1");
+  const safeState = await page.evaluate(() => ({
+    themeLinks: document.head.querySelectorAll("link[data-theme]").length,
+    themeAttr: document.documentElement.dataset.theme ?? null,
+    accentAttr: document.documentElement.getAttribute("data-theme-accent"),
+  }));
+  assert.deepEqual(safeState, { themeLinks: 0, themeAttr: null, accentAttr: null });
 
   await assertClean();
 });

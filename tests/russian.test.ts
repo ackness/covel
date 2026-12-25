@@ -65,7 +65,7 @@ test("Russian ICU pluralization, select rules, and /start?language=ru work end t
     assert.equal(start.texts.settings, "\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438");
     assert.equal(start.texts.undo, "\u041e\u0442\u043c\u0435\u043d\u0438\u0442\u044c");
     assert.ok(start.texts.v1_save?.includes("Covel V1"));
-    assert.equal(start.themes.find((t) => t.id === "panel")?.title, "\u041f\u0430\u043d\u0435\u043b\u044c");
+    assert.equal(start.themes.find((t) => t.id === "default")?.title, "\u0421\u0442\u0443\u0434\u0438\u044f");
     assert.equal(start.plugins.find((p) => p.id === "official.narrator")?.title, "\u0420\u0430\u0441\u0441\u043a\u0430\u0437\u0447\u0438\u043a");
     assert.equal(start.gameplayPacks.find((g) => g.id === "story")?.title, "\u0427\u0438\u0441\u0442\u0430\u044f \u0438\u0441\u0442\u043e\u0440\u0438\u044f");
   } finally {

@@ -496,6 +496,11 @@ test("theme.json declarative settings validate types, targets, and bounds and lo
     themeSettings: { glowColor: "url(https://evil.example/a.png)" },
   }));
 
+  const plainThemeDir = join(root, "plain-theme");
+  await mkdir(plainThemeDir, { recursive: true });
+  await writeFile(join(plainThemeDir, "theme.json"), JSON.stringify({ title: { en: "Plain" } }));
+  await writeFile(join(plainThemeDir, "theme.css"), ":root {}");
+
   const packs = findPacks({ packs: root });
   assert.ok(packs.themes.has("lantern-pack"));
   assert.ok(packs.worlds.has("lantern-pack"));
@@ -527,6 +532,7 @@ test("theme.json declarative settings validate types, targets, and bounds and lo
   });
   const zhWorld = zhStart.worlds.find((w) => w.id === "lantern-pack");
   assert.deepEqual(zhWorld?.themeSettings, { vignette: false, columnWidth: 72, ornament: "minimal", glowColor: "#336699" });
-  // Built-in themes without settings omit the optional field cleanly.
-  assert.equal("settings" in zhStart.themes.find((th) => th.id === "panel")!, false);
+  // Themes without settings omit the optional field cleanly; built-in `default` ships localized declarative settings.
+  assert.equal("settings" in zhStart.themes.find((th) => th.id === "plain-theme")!, false);
+  assert.deepEqual(Object.keys(zhStart.themes.find((th) => th.id === "default")?.settings ?? {}), ["accent", "density", "stageFraming"]);
 });

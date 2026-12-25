@@ -255,7 +255,7 @@ export function findPacks(options: { worlds?: string; themes?: string; packs?: s
       continue;
     }
     if (w.themeSettings) {
-      const theme = themes.get(w.theme ?? (w.extends ? worlds.get(w.extends)?.theme : undefined) ?? "panel");
+      const theme = themes.get(w.theme ?? (w.extends ? worlds.get(w.extends)?.theme : undefined) ?? "default");
       if (theme) {
         const checked = validateThemeSettings(theme.settings, w.themeSettings);
         if (checked.errors.length > 0) {
