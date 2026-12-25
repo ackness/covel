@@ -26,6 +26,8 @@ export const plot = defineContract("plot@1", {
       input: z.object({
         quest: z.string().min(1).max(60).describe("A short title, in the language of the passage"),
         about: z.string().min(1).max(400).describe("One or two sentences: who wants what and why, and what was promised for it. Only what this passage says openly, nothing from the lists"),
+        giver: z.string().trim().min(1).max(80).optional().describe("Who asked the player to do this, if a named person or group did"),
+        reward: z.string().trim().min(1).max(160).optional().describe("What was openly promised in return, if anything"),
         goals: z.array(z.string().min(1).max(200)).min(1).max(3).describe("Short goals in order, each a single action or outcome a later passage can confirm. Leave out goals already met, including in this passage. Give actions that can happen in different passages separate goals"),
       }),
       output: z.null(),
