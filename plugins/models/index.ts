@@ -160,6 +160,12 @@ const AI_ERRORS: Record<string, string> = {
 };
 const NET_CODES = /^(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPIPE|EAI_AGAIN|ERR_TLS_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE)/;
 
+const isNetworkTypeError = (e: unknown) => e instanceof TypeError && /^(fetch failed|terminated)$/i.test(e.message);
+const readSource = (source: ModelsSource) => (typeof source === "function" ? source() : { config: source, keys: {} });
+const cleanWith = (scrub?: (text: string) => string, apiKey?: string) => (text: string) => { const c = scrubKey(text, apiKey); return scrub ? scrub(c) : c; };
+const formatUpstream = (name: string, error: unknown, signal: AbortSignal, clean: (text: string) => string) => { const d = describeUpstreamError(error, signal); return clean(d.startsWith(`${name} `) ? d : `${name} failed: ${d}`); };
+const resolveOrFail = <T>(fn: () => T, clean: (text: string) => string): T => { try { return fn(); } catch (error) { const f = toFailure(error); throw fail(f.code === "internal" ? "unavailable" : f.code, clean(f.message)); } };
+
 /** Maps upstream provider/network failures to fixed local categories without forwarding raw upstream bodies. */
 function describeUpstreamError(error: unknown, signal?: AbortSignal): string {
   const chain = errorChain(error), local = chain.find((e): e is CovelError => e instanceof CovelError);
@@ -183,25 +189,24 @@ function describeUpstreamError(error: unknown, signal?: AbortSignal): string {
   if (signal?.aborted || chain.some((e) => e instanceof Error && e.name === "AbortError")) return "request cancelled";
   for (const e of chain) if (e instanceof Error && AI_ERRORS[e.name]) return AI_ERRORS[e.name]!;
   if (chain.some((e) => e instanceof Error && e.message.startsWith("Proxy request failed:"))) return "proxy connection failed";
-  if (api || chain.some((e) => (e instanceof TypeError && /^(fetch failed|terminated)$/i.test(e.message)) || (e instanceof Error && typeof (e as NodeJS.ErrnoException).code === "string" && NET_CODES.test((e as NodeJS.ErrnoException).code!)))) return "network error";
+  if (api || chain.some((e) => isNetworkTypeError(e) || (e instanceof Error && typeof (e as NodeJS.ErrnoException).code === "string" && NET_CODES.test((e as NodeJS.ErrnoException).code!)))) return "network error";
   return "upstream request failed";
 }
 
 function temporary(error: unknown): boolean {
-  if (findCovelError(error)) return false;
-  if (!APICallError.isInstance(error)) return error instanceof TypeError && /^(fetch failed|terminated)$/i.test(error.message);
-  if (error.responseHeaders?.["cf-mitigated"] === "challenge") return false;
-  return error.statusCode === undefined ? error.isRetryable : error.statusCode === 408 || (error.statusCode >= 500 && error.statusCode < 600);
+  const chain = errorChain(error);
+  if (chain.some((e) => e instanceof CovelError)) return false;
+  const api = chain.find((e): e is APICallError => APICallError.isInstance(e));
+  if (api) return api.responseHeaders?.["cf-mitigated"] !== "challenge" && (api.statusCode === undefined ? api.isRetryable : api.statusCode === 408 || (api.statusCode >= 500 && api.statusCode < 600));
+  return chain.some((e) => isNetworkTypeError(e) || (e instanceof Error && (e.name === "GatewayTimeoutError" || e.name === "GatewayInternalServerError")));
 }
 
 type ProviderInit = { name: string; baseURL: string; apiKey?: string; fetch?: typeof fetch };
 type NativeProviderType = Exclude<ProviderType, "openai-compatible">;
 type TargetInit = { type?: ProviderType; name: string; model: string; url?: string; apiKey?: string; fetch?: typeof fetch };
+type NativeProvider = { text: (m: string) => LanguageModel; decision: (m: string) => Experimental_DecisionModel; image?: (m: string) => ImageModel; speech?: (m: string) => SpeechModel };
 /** Explicit baseURL and apiKey prevent SDK fallbacks to ambient host environment variables or OIDC tokens. */
-function makeNative(type: NativeProviderType, { name, baseURL, apiKey, fetch }: ProviderInit): {
-  text: (m: string) => LanguageModel; decision: (m: string) => Experimental_DecisionModel;
-  image?: (m: string) => ImageModel; speech?: (m: string) => SpeechModel;
-} {
+function makeNative(type: NativeProviderType, { name, baseURL, apiKey, fetch }: ProviderInit): NativeProvider {
   if (type === "openai") { const p = createOpenAI({ name, baseURL, apiKey: apiKey ?? "", fetch }); return { text: (m) => p(m), decision: (m) => p.decisionModel(m), image: (m) => p.imageModel(m), speech: (m) => p.speech(m) }; }
   if (type === "anthropic") { const p = createAnthropic({ name, baseURL, apiKey: apiKey ?? "", fetch }); return { text: (m) => p(m), decision: (m) => p.decisionModel(m) }; }
   if (type === "google") { const p = createGoogleGenerativeAI({ name, baseURL, apiKey: apiKey ?? "", fetch }); return { text: (m) => p(m), decision: (m) => p.decisionModel(m), image: (m) => p.imageModel(m) }; }
@@ -209,19 +214,19 @@ function makeNative(type: NativeProviderType, { name, baseURL, apiKey, fetch }: 
   return { text: (m) => p(m), decision: (m) => p.decisionModel(m), image: (m) => p.imageModel(m), speech: (m) => p.speechModel(m) };
 }
 
-function createModel(options: TargetInit): LanguageModel {
-  const type = options.type ?? "openai-compatible", baseURL = effectiveProviderUrl({ type, url: options.url });
-  if (!baseURL) throw fail("invalid_input", `The provider "${options.name}" requires a url`);
-  const init: ProviderInit = { name: options.name, baseURL, apiKey: options.apiKey, fetch: options.fetch };
-  return type === "openai-compatible" ? createOpenAICompatible({ ...init, includeUsage: true })(options.model) : makeNative(type, init).text(options.model);
+function initProvider(o: TargetInit): { type: ProviderType; init: ProviderInit } {
+  const type = o.type ?? "openai-compatible", baseURL = effectiveProviderUrl({ type, url: o.url });
+  if (!baseURL) throw fail("invalid_input", `The provider "${o.name}" requires a url`);
+  return { type, init: { name: o.name, baseURL, apiKey: o.apiKey, fetch: o.fetch } };
 }
-
-function createDecisionModel(options: TargetInit): Experimental_DecisionModel {
-  const type = options.type ?? "openai-compatible";
-  if (type === "openai-compatible") throw fail("not_allowed", 'Provider type "openai-compatible" does not support decision models');
-  const baseURL = effectiveProviderUrl({ type, url: options.url });
-  if (!baseURL) throw fail("invalid_input", `The provider "${options.name}" requires a url`);
-  return makeNative(type, { name: options.name, baseURL, apiKey: options.apiKey, fetch: options.fetch }).decision(options.model);
+function createModel(o: TargetInit): LanguageModel {
+  const { type, init } = initProvider(o);
+  return type === "openai-compatible" ? createOpenAICompatible({ ...init, includeUsage: true })(o.model) : makeNative(type, init).text(o.model);
+}
+function createDecisionModel(o: TargetInit): Experimental_DecisionModel {
+  if ((o.type ?? "openai-compatible") === "openai-compatible") throw fail("not_allowed", 'Provider type "openai-compatible" does not support decision models');
+  const { type, init } = initProvider(o);
+  return makeNative(type as NativeProviderType, init).decision(o.model);
 }
 
 export function resolveProviderAuth(name: string, provider: { type?: ProviderType; url?: string; key?: string }, saved: Record<string, SavedKey>, entered?: string): { apiKey?: string; source: "env" | "file" | "none"; missingEnv?: string } {
@@ -236,7 +241,7 @@ export function parseModelRef(ref: string, providers: Record<string, unknown>): 
   return providerName && modelId.trim() === modelId && modelId.length > 0 && Object.hasOwn(providers, providerName) ? { providerName, modelId } : undefined;
 }
 
-function resolveProvider(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fallbackDefault: boolean) {
+function resolveProvider(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fallbackDefault: boolean, fetchImpl?: typeof fetch) {
   const name = Object.hasOwn(config.text, purpose) ? config.text[purpose] : (fallbackDefault ? config.text.default : undefined);
   if (!name) throw fail("unavailable", `No model is configured for "${purpose}"`);
   const parsed = parseModelRef(name, config.providers);
@@ -245,36 +250,34 @@ function resolveProvider(config: ModelsConfig, keys: Record<string, SavedKey>, p
   if (!targetUrl) throw new Error(`The provider "${parsed.providerName}" requires a url`);
   const { apiKey, missingEnv } = resolveProviderAuth(parsed.providerName, provider, keys);
   if (missingEnv !== undefined) throw new Error(`The provider "${parsed.providerName}" needs the environment variable ${missingEnv}`);
-  return { name, providerName: parsed.providerName, modelId: parsed.modelId, type: provider.type ?? "openai-compatible", targetUrl, apiKey };
+  const type = provider.type ?? "openai-compatible";
+  return { name, apiKey, type, modelId: parsed.modelId, init: { name: parsed.providerName, baseURL: targetUrl, apiKey, fetch: fetchImpl }, target: { type, name: parsed.providerName, model: parsed.modelId, url: targetUrl, apiKey, fetch: fetchImpl } };
 }
 
 function resolveTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch) {
-  const { name, providerName, modelId, type, targetUrl, apiKey } = resolveProvider(config, keys, purpose, true);
-  return { name, apiKey, model: createModel({ type, name: providerName, model: modelId, url: targetUrl, apiKey, fetch: fetchImpl }), params: resolveParams(config, purpose) };
+  const { name, apiKey, target } = resolveProvider(config, keys, purpose, true, fetchImpl);
+  return { name, apiKey, model: createModel(target), params: resolveParams(config, purpose) };
 }
 
 function resolveDecisionTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch) {
   const role = purpose !== "default" && Object.hasOwn(config.text, purpose) ? purpose : "decision";
-  const { name, providerName, modelId, type, targetUrl, apiKey } = resolveProvider(config, keys, role, false);
+  const { name, apiKey, target } = resolveProvider(config, keys, role, false, fetchImpl);
   const params = config.params && Object.hasOwn(config.params, role) ? cleanParams(config.params[role]) : {};
-  return { name, apiKey, model: createDecisionModel({ type, name: providerName, model: modelId, url: targetUrl, apiKey, fetch: fetchImpl }), params };
+  return { name, apiKey, model: createDecisionModel(target), params };
 }
 
 function resolveSpeechTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch): { name: string; apiKey?: string; model: SpeechModel } {
   if (!Object.hasOwn(config.text, "speech") || !config.text.speech) throw fail("unavailable", 'No model is configured for "speech"');
-  const { name, providerName, modelId, type, targetUrl, apiKey } = resolveProvider(config, keys, purpose, false);
-  const limited = cappedFetch(fetchImpl, MAX_SPEECH_BYTES);
-  if (type === "vercel") return { name, apiKey, model: makeNative("vercel", { name: providerName, baseURL: targetUrl, apiKey, fetch: limited }).speech!(modelId) };
-  if (type !== "openai" && type !== "openai-compatible") throw fail("unavailable", `Provider type "${type}" does not support speech`);
-  return { name, apiKey, model: createOpenAI({ name: providerName, baseURL: targetUrl, apiKey: apiKey ?? "", fetch: limited }).speech(modelId) };
+  const { name, apiKey, type, modelId, init } = resolveProvider(config, keys, purpose, false, cappedFetch(fetchImpl, MAX_SPEECH_BYTES));
+  const build = makeNative(type === "openai-compatible" ? "openai" : type, init).speech;
+  if (!build) throw fail("unavailable", `Provider type "${type}" does not support speech`);
+  return { name, apiKey, model: build(modelId) };
 }
 
 function resolveImageTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch): { name: string; apiKey?: string; model: ImageModel } {
   if (!Object.hasOwn(config.text, "image") || !config.text.image) throw fail("unavailable", 'No model is configured for "image"');
-  const { name, providerName, modelId, type, targetUrl, apiKey } = resolveProvider(config, keys, purpose, false);
-  const limited = cappedFetch(fetchImpl, MAX_IMAGE_HTTP_BYTES), init: ProviderInit = { name: providerName, baseURL: targetUrl, apiKey, fetch: limited };
-  if (type === "openai-compatible") return { name, apiKey, model: createOpenAICompatible(init).imageModel(modelId) };
-  const build = makeNative(type, init).image;
+  const { name, apiKey, type, modelId, init } = resolveProvider(config, keys, purpose, false, cappedFetch(fetchImpl, MAX_IMAGE_HTTP_BYTES));
+  const build = type === "openai-compatible" ? (m: string) => createOpenAICompatible(init).imageModel(m) : makeNative(type, init).image;
   if (!build) throw fail("unavailable", `Provider type "${type}" does not support image generation`);
   return { name, apiKey, model: build(modelId) };
 }
@@ -300,12 +303,9 @@ type MediaSpec<M> = {
 };
 
 async function runMedia<M>(source: ModelsSource, spec: MediaSpec<M>, options: MediaOptions) {
-  const { config, keys = {}, fetch: sourceFetch, scrub } = typeof source === "function" ? source() : { config: source, keys: {} };
+  const { config, keys = {}, fetch: sourceFetch, scrub } = readSource(source);
   if (!config) throw fail("unavailable", spec.empty);
-  const clean = (text: string, apiKey?: string) => (scrub ? scrub(scrubKey(text, apiKey)) : scrubKey(text, apiKey));
-  let target: { name: string; apiKey?: string; model: M };
-  try { target = spec.resolve(config, keys, options.fetch ?? sourceFetch); }
-  catch (error) { const f = toFailure(error); throw fail(f.code === "internal" ? "unavailable" : f.code, clean(f.message)); }
+  const target = resolveOrFail(() => spec.resolve(config, keys, options.fetch ?? sourceFetch), cleanWith(scrub));
   if (options.signal?.aborted) throw fail("cancelled", "Stopped");
   const label = spec.label?.trim().slice(0, 120) || undefined, doAsync = Boolean(spec.async && options.assets && options.allowAsync);
   const reserved = options.assets && (doAsync || options.reserveBefore !== false) ? await options.assets.reserve({ kind: spec.kind, label, gameId: spec.gameId }) : undefined;
@@ -322,8 +322,7 @@ async function runMedia<M>(source: ModelsSource, spec: MediaSpec<M>, options: Me
       const saved = await options.assets.put({ ...(reserved ? { id: reserved.id } : { label, gameId: spec.gameId }), kind: spec.kind, mime, data: base64 });
       return { mime, base64, asset: reserved?.id ?? saved.id };
     } catch (error) {
-      const detail = describeUpstreamError(error, abortSignal);
-      const cleaned = clean(detail.startsWith(`${target.name} `) ? detail : `${target.name} failed: ${detail}`, target.apiKey);
+      const cleaned = formatUpstream(target.name, error, abortSignal, cleanWith(scrub, target.apiKey));
       if (reserved && options.assets) try { await options.assets.fail({ id: reserved.id, reason: cleaned.slice(0, 300) }); } catch {}
       throw fail(mediaErrorCode(error, options.signal?.aborted), cleaned, { retryable: !abortSignal.aborted && temporary(error) });
     }
@@ -361,20 +360,10 @@ export async function testConnection(options: {
   const abortSignal = AbortSignal.timeout(options.timeout ?? 20_000);
   const init: TargetInit = { type: options.type, name: options.provider, model: options.model, url: options.url, apiKey: options.apiKey, fetch: options.fetch };
   try {
-    if (options.kind === "decision") {
-      await experimental_decide({
-        model: createDecisionModel(init), state: "ping",
-        questions: { ok: { type: "boolean", instructions: "Return true if the state is ping." } },
-        maxRetries: 0, abortSignal,
-      });
-    } else {
-      await generateText({ model: createModel(init), prompt: "Reply with OK.", maxOutputTokens: 8, maxRetries: 0, abortSignal });
-    }
+    if (options.kind === "decision") await experimental_decide({ model: createDecisionModel(init), state: "ping", questions: { ok: { type: "boolean", instructions: "Return true if the state is ping." } }, maxRetries: 0, abortSignal });
+    else await generateText({ model: createModel(init), prompt: "Reply with OK.", maxOutputTokens: 8, maxRetries: 0, abortSignal });
     return { ok: true };
-  } catch (error) {
-    const cleaned = scrubKey(describeUpstreamError(error, abortSignal), options.apiKey);
-    return { ok: false, error: options.scrub ? options.scrub(cleaned) : cleaned };
-  }
+  } catch (error) { return { ok: false, error: cleanWith(options.scrub, options.apiKey)(describeUpstreamError(error, abortSignal)) }; }
 }
 
 /** Finds the model for a purpose and asks it, through the Vercel AI SDK. */
@@ -389,13 +378,13 @@ export function models(
   return definePlugin({ id: "official.models", scope: "host", uses: { assets: every(assets) } })
     .provide(model, {
       async text(input, ctx) {
-        const { config, keys = {}, fetch: sourceFetch, scrub, scrubTerms, signal: sourceSignal } = typeof source === "function" ? source() : { config: source, keys: {} };
+        const { config, keys = {}, fetch: sourceFetch, scrub, scrubTerms, signal: sourceSignal } = readSource(source);
         if (!config) { if (!demo) throw fail("unavailable", "No model is configured"); return (await demo(input, ctx)) as TextOutput; }
         const { purpose, messages, tools, preview } = input;
         const { name, apiKey, model, params } = resolveTarget(config, keys, purpose, options.fetch ?? sourceFetch);
         const { reasoningEffort, ...callParams } = params, names = new Map(tools.map((t) => [encode(t.name), t.name]));
         const abortSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT), ...(sourceSignal ? [sourceSignal] : [])]);
-        const clean = (s: string) => { const c = scrubKey(s, apiKey); return scrub ? scrub(c) : c; };
+        const clean = cleanWith(scrub, apiKey);
         const allNeedles = [...new Set([...keyNeedles(apiKey), ...(scrubTerms ?? []).filter(Boolean)])].sort((a, b) => b.length - a.length);
         const request = {
           model, abortSignal, maxRetries: 0, ...callParams, ...(reasoningEffort && reasoningEffort !== "provider-default" ? { reasoning: reasoningEffort } : {}),
@@ -446,20 +435,17 @@ export function models(
           }
           return await attempt();
         } catch (error) {
-          const detail = describeUpstreamError(error, abortSignal), code = findCovelError(error)?.code ?? toFailure(error).code;
-          throw fail(code === "not_allowed" ? "not_allowed" : "unavailable", clean(detail.startsWith(`${name} `) ? detail : `${name} failed: ${detail}`), { retryable: !output && !abortSignal.aborted && temporary(error) });
+          const code = findCovelError(error)?.code ?? toFailure(error).code;
+          throw fail(code === "not_allowed" ? "not_allowed" : "unavailable", formatUpstream(name, error, abortSignal, clean), { retryable: !output && !abortSignal.aborted && temporary(error) });
         }
       },
     })
     .provide(decision, {
       async decide(input, ctx) {
-        const { config, keys = {}, fetch: sourceFetch, scrub, signal: sourceSignal } = typeof source === "function" ? source() : { config: source, keys: {} };
+        const { config, keys = {}, fetch: sourceFetch, scrub, signal: sourceSignal } = readSource(source);
         if (!config) { if (!demoDecide) throw fail("unavailable", "No decision model is configured"); return (await demoDecide(input, ctx)) as DecisionOutput; }
-        let target: ReturnType<typeof resolveDecisionTarget>;
-        try { target = resolveDecisionTarget(config, keys, input.purpose, options.fetch ?? sourceFetch); }
-        catch (error) { const f = toFailure(error); throw fail(f.code === "internal" ? "unavailable" : f.code, scrub ? scrub(f.message) : f.message); }
-        const { name, apiKey, model: decisionModel, params: { reasoningEffort, maxOutputTokens } } = target;
-        const clean = (s: string) => { const c = scrubKey(s, apiKey); return scrub ? scrub(c) : c; };
+        const { name, apiKey, model: decisionModel, params: { reasoningEffort, maxOutputTokens } } = resolveOrFail(() => resolveDecisionTarget(config, keys, input.purpose, options.fetch ?? sourceFetch), cleanWith(scrub));
+        const clean = cleanWith(scrub, apiKey);
         const abortSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT), ...(sourceSignal ? [sourceSignal] : [])]);
         try {
           const res = await experimental_decide({
@@ -468,8 +454,8 @@ export function models(
           });
           return { model: name, answers: res.answers as DecisionOutput["answers"], usage: { input: res.usage.inputTokens ?? 0, cached: 0, output: res.usage.outputTokens ?? 0 } };
         } catch (error) {
-          const detail = describeUpstreamError(error, abortSignal), code = findCovelError(error)?.code ?? toFailure(error).code;
-          throw fail(code === "not_allowed" || code === "invalid_input" ? code : "unavailable", clean(detail.startsWith(`${name} `) ? detail : `${name} failed: ${detail}`), { retryable: !abortSignal.aborted && temporary(error) });
+          const code = findCovelError(error)?.code ?? toFailure(error).code;
+          throw fail(code === "not_allowed" || code === "invalid_input" ? code : "unavailable", formatUpstream(name, error, abortSignal, clean), { retryable: !abortSignal.aborted && temporary(error) });
         }
       },
     })

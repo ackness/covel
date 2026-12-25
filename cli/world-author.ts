@@ -18,7 +18,7 @@ import { loadPlugins } from "./plugins.ts";
 import { createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 
 const CODE_FILE = /\.(?:[cm]?[tj]s)$/i;
-const SAFE_STATIC = /^[\w-]+(?:\.[\w-]+)*\.(?:css|webp|png|jpg|jpeg|gif|woff2|woff|ttf|otf|ogg|mp3|wav|webm)$/i;
+const SAFE_STATIC = /^[\w-]+(?:\.[\w-]+)*\.(?:css|webp|png|jpg|jpeg|gif|woff2|woff|ttf|otf|ogg|mp3|wav|webm|mp4)$/i;
 const stubMain = definePlugin({ id: "author.session" }).provide(mainContract, { respond: async () => null, takeOver: async () => null });
 const builtinNames = () => new Set(existsSync(worldsFolder) ? readdirSync(worldsFolder).map((n) => n.toLowerCase()) : []);
 const sanitize = (msg: string, ...roots: (string | undefined)[]) => roots.reduce<string>((s, r) => (r ? s.replaceAll(r, "<pack>") : s), msg);

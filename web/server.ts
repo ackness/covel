@@ -39,14 +39,14 @@ const mime: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".svg": "image/svg+xml",
   ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
-  ".ogg": "audio/ogg", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".webm": "audio/webm",
+  ".ogg": "audio/ogg", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".webm": "video/webm", ".mp4": "video/mp4",
 };
 const statuses: Record<string, number> = {
   invalid_input: 400, invalid_save: 400, v1_save: 400, missing_pack: 400, v1_pack: 400,
   save_too_large: 413, pack_too_large: 413, not_allowed: 403, untrusted_source: 403, not_found: 404, conflict: 409,
 };
 const publicStatuses: Record<string, number> = { ...statuses, rate_limited: 429, unavailable: 503 };
-const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf|ogg|mp3|wav|webm)$/;
+const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf|ogg|mp3|wav|webm|mp4)$/;
 const BACK: Record<string, true> = { "kernel@1/goto": true, "kernel@1/undo": true };
 const decode = (part: string) => safeDecode(part, "Bad address", "not_found");
 const streamEvent = (event: ScreenEvent) => `data: ${JSON.stringify(event)}\n\n`;
@@ -111,9 +111,7 @@ function decodeBase64Bounded(raw: string, label: string): Buffer {
   const clean = raw.replace(/\s+/g, "");
   if (!clean || clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) throw fail("invalid_input", `Invalid base64 in ${label}`);
   if ((clean.length / 4) * 3 - (clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0) > MAX_IMPORT_BYTES) throw fail("pack_too_large", `${label} exceeds ${MAX_IMPORT_BYTES} byte limit`);
-  const buf = Buffer.from(clean, "base64");
-  if (buf.length > MAX_IMPORT_BYTES) throw fail("pack_too_large", `${label} exceeds ${MAX_IMPORT_BYTES} byte limit`);
-  return buf;
+  return Buffer.from(clean, "base64");
 }
 const safeUploadName = (raw: string, fallback: string) => { const b = basename(raw.replaceAll("\\", "/")).replace(/[^\w.-]/g, "_").replace(/^\.+/, ""); return b && b !== "." && b !== ".." ? b.slice(0, 120) : fallback; };
 const forkGameReq = z.strictObject({ step: z.int().min(0).optional(), mode: z.enum(["line", "all"]).optional() }).nullable().transform((v) => v ?? {});
@@ -644,7 +642,7 @@ export function createWeb(options: WebOptions) {
           }));
         }
         if (id === "import-sillytavern" && action === undefined) {
-          const input = await body(request, importStSchema, MAX_ST_HTTP_BYTES);
+          const input = await body(request, importStSchema, MAX_ST_HTTP_BYTES, "pack_too_large");
           const primaryBuf = decodeBase64Bounded(input.contentBase64, "card");
           const loreBuf = input.lorebookBase64 ? decodeBase64Bounded(input.lorebookBase64, "lorebook") : undefined;
           const tmpDir = mkdtempSync(join(tmpdir(), "covel-web-st-"));
@@ -912,11 +910,11 @@ async function rawBody(request: IncomingMessage, limit: number, code = "save_too
 }
 
 const utf8Fatal = new TextDecoder("utf-8", { fatal: true });
-async function body<T>(request: IncomingMessage, schema: z.ZodType<T>, saveLimit?: number): Promise<T> {
+async function body<T>(request: IncomingMessage, schema: z.ZodType<T>, saveLimit?: number, tooLarge?: string): Promise<T> {
   if (!request.headers["content-type"]?.startsWith("application/json")) throw fail("invalid_input", "Send JSON");
-  const raw = await rawBody(request, saveLimit ?? 100_000, saveLimit ? "save_too_large" : "invalid_input");
+  const raw = await rawBody(request, saveLimit ?? 100_000, tooLarge ?? (saveLimit ? "save_too_large" : "invalid_input"));
   let text: string;
-  try { text = utf8Fatal.decode(raw); } catch { throw fail(saveLimit ? "invalid_save" : "invalid_input", "Invalid UTF-8"); }
+  try { text = utf8Fatal.decode(raw); } catch { throw fail(saveLimit && !tooLarge ? "invalid_save" : "invalid_input", "Invalid UTF-8"); }
   try { return schema.parse(JSON.parse(text)); } catch { throw fail("invalid_input", "This request has the wrong shape"); }
 }
 
