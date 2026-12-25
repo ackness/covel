@@ -30,23 +30,24 @@ const NUM_PARAMS: [keyof Omit<ModelParamsView, "reasoningEffort" | "stopSequence
 
 type DraftProvider = { name: string; type: ProviderType; url: string; apiKey: string; hasKey: boolean; keySource: "env" | "file" | "none" };
 type DraftParams = Record<string, string>;
-type DraftTask = { key: string; origKey?: string; builtin: boolean; labelKey?: string; required?: boolean; model: string; params: DraftParams };
+type DraftTask = { key: string; origKey?: string; builtin: boolean; labelKey?: string; required?: boolean; model: string; params: DraftParams; stops: string[] };
 type DraftPrice = { model: string; input: string; cached: string; output: string };
 
 const field = (label: string, control: HTMLElement, extra = "") =>
   el("label", { className: extra ? `param-field ${extra}` : "param-field" }, el("small", { textContent: label }), control);
 const delBtn = (onclick: () => void) => el("button", { type: "button", className: "problem", textContent: t("delete"), onclick });
+export const encodeStop = (s: string) => s.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
+export const decodeStop = (s: string) => s.replace(/\\([\\nrt])/g, (_, c: string) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : "\\"));
 
 function toDraftParams(params?: ModelParamsView): DraftParams {
   if (!params) return {};
   const out: DraftParams = {};
   if (params.reasoningEffort) out.reasoningEffort = params.reasoningEffort;
   for (const [k] of NUM_PARAMS) if (params[k] !== undefined) out[k] = String(params[k]);
-  if (params.stopSequences?.length) out.stopSequences = params.stopSequences.join(", ");
   return out;
 }
 
-function parseDraftParams(draft: DraftParams): ModelParamsView | null {
+function parseDraftParams(draft: DraftParams, stops: string[]): ModelParamsView | null {
   const out: ModelParamsView = {};
   const effort = (draft.reasoningEffort ?? "").trim();
   if (effort) out.reasoningEffort = effort as ReasoningEffort;
@@ -57,8 +58,8 @@ function parseDraftParams(draft: DraftParams): ModelParamsView | null {
     if (!Number.isFinite(value) || (meta.int && !Number.isInteger(value))) return null;
     out[k] = value;
   }
-  const stops = (draft.stopSequences ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (stops.length > 0) out.stopSequences = stops;
+  const cleanStops = stops.map(decodeStop).filter((s) => s.length > 0);
+  if (cleanStops.length > 0) out.stopSequences = cleanStops;
   return out;
 }
 
@@ -67,9 +68,9 @@ function buildTasks(config: Start["modelConfig"]): DraftTask[] {
   const extras = [...new Set([...Object.keys(config.text), ...Object.keys(config.params ?? {})])].filter((k) => !seen.has(k));
   return [
     ...BUILTIN_TASKS.map(([key, labelKey, required]) => ({
-      key, builtin: true, labelKey, required, model: config.text[key] ?? "", params: toDraftParams(config.params?.[key]),
+      key, builtin: true, labelKey, required, model: config.text[key] ?? "", params: toDraftParams(config.params?.[key]), stops: (config.params?.[key]?.stopSequences ?? []).map(encodeStop),
     })),
-    ...extras.map((key) => ({ key, origKey: key, builtin: false, model: config.text[key] ?? "", params: toDraftParams(config.params?.[key]) })),
+    ...extras.map((key) => ({ key, origKey: key, builtin: false, model: config.text[key] ?? "", params: toDraftParams(config.params?.[key]), stops: (config.params?.[key]?.stopSequences ?? []).map(encodeStop) })),
   ];
 }
 
@@ -82,7 +83,7 @@ function buildPrices(config: Start["modelConfig"]): DraftPrice[] {
 function renderParamsDetails(task: DraftTask): HTMLElement {
   const summary = el("summary");
   const sync = () => {
-    const n = Object.values(task.params).filter((v) => v.trim()).length;
+    const n = Object.values(task.params).filter((v) => v.trim()).length + (task.stops.some((s) => s.length > 0) ? 1 : 0);
     summary.textContent = n > 0 ? `${t("model_params")} (${n})` : t("model_params");
   };
   sync();
@@ -96,10 +97,17 @@ function renderParamsDetails(task: DraftTask): HTMLElement {
     { ariaLabel: t("reasoning_effort"), onchange: () => { task.params.reasoningEffort = reasoningSelect.value; sync(); } },
     ...effortChoices.map(([value, label]) => el("option", { value, selected: (task.params.reasoningEffort ?? "") === value }, label)),
   );
-  const stopInput = el("input", {
-    type: "text", value: task.params.stopSequences ?? "", placeholder: t("stop_sequences_hint"), ariaLabel: t("stop_sequences"),
-    oninput: () => { task.params.stopSequences = stopInput.value; sync(); },
-  });
+  const stopsList = el("div", { className: "provider-list" });
+  const renderStops = () => {
+    stopsList.replaceChildren(
+      ...task.stops.map((val, idx) => {
+        const inp = el("input", { type: "text", value: val, placeholder: t("stop_sequences_hint"), ariaLabel: t("stop_sequences"), oninput: () => { task.stops[idx] = inp.value; sync(); } });
+        return el("div", { className: "provider-row" }, inp, delBtn(() => { task.stops.splice(idx, 1); renderStops(); sync(); }));
+      }),
+    );
+  };
+  renderStops();
+  const addStop = el("button", { type: "button", textContent: t("add"), onclick: () => { task.stops.push(""); renderStops(); sync(); } });
   return el(
     "details", { className: "model-extra" }, summary,
     el(
@@ -114,7 +122,7 @@ function renderParamsDetails(task: DraftTask): HTMLElement {
         if (meta.max !== undefined) input.max = meta.max;
         return field(t(labelKey), input);
       }),
-      field(t("stop_sequences"), stopInput, "param-wide"),
+      el("div", { className: "param-field param-wide" }, el("small", { textContent: t("stop_sequences") }), stopsList, addStop),
     ),
   );
 }
@@ -219,6 +227,10 @@ function renderPublicModels(section: HTMLElement, pm: PublicModelsView): HTMLEle
 
 export function createModelsSection(): HTMLElement {
   const modelsSection = el("section", { className: "settings-section" }, el("h3", { textContent: t("models") }));
+  if (state.info.modelConfigError) {
+    modelsSection.append(el("p", { className: "problem", role: "alert", textContent: state.info.modelConfigError }));
+    return modelsSection;
+  }
   if (!state.info.canEditModels) {
     if (state.info.publicMode && state.info.publicModels && state.info.publicModels.allowed.length > 0) {
       return renderPublicModels(modelsSection, state.info.publicModels);
@@ -370,7 +382,7 @@ export function createModelsSection(): HTMLElement {
       for (const k of removedTasks) { text[k] = ""; params[k] = {}; }
       for (const task of draftTasks) {
         const key = task.key.trim();
-        const parsed = parseDraftParams(task.params);
+        const parsed = parseDraftParams(task.params, task.stops);
         if (!parsed) return setProblem(t("invalid_input"));
         const hasData = Boolean(task.model.trim()) || Object.keys(parsed).length > 0;
         if (!key) {
@@ -425,7 +437,7 @@ export function createModelsSection(): HTMLElement {
     },
   });
   const addProviderBtn = el("button", { type: "button", textContent: t("add_provider"), onclick: () => { draftProviders.push({ name: "", type: "openai-compatible", url: "", apiKey: "", hasKey: false, keySource: "none" }); renderProviders(); } });
-  const addTaskBtn = el("button", { type: "button", textContent: t("add_task"), onclick: () => { draftTasks.push({ key: "", builtin: false, model: "", params: {} }); renderTasks(); } });
+  const addTaskBtn = el("button", { type: "button", textContent: t("add_task"), onclick: () => { draftTasks.push({ key: "", builtin: false, model: "", params: {}, stops: [] }); renderTasks(); } });
   const addPriceBtn = el("button", { type: "button", textContent: t("add_price"), onclick: () => { draftPrices.push({ model: "", input: "", cached: "", output: "" }); renderPrices(); } });
   modelsSection.append(
     el("h4", { textContent: t("providers") }), providersBox, addProviderBtn,

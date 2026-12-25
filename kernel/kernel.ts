@@ -585,13 +585,19 @@ export function createKernel(options: {
 
     /** Whether a game in this state can be played at all. */
     function checkSetup(get: Lookup): void {
-      const ids = get(KERNEL, "plugins") as string[];
+      const ids = get(KERNEL, "plugins");
+      if (!Array.isArray(ids) || !ids.every((id): id is string => typeof id === "string"))
+        throw fail("invalid_input", "Missing or invalid plugins list");
       const wrong = ids.find((id, i) => find(id).scope === "host" || ids.indexOf(id) !== i);
       if (wrong) throw fail("invalid_input", `${wrong} is listed twice or runs with the program already`);
       for (const id of ids) checkUses(find(id), ids);
-      for (const id of [get(KERNEL, "main"), get(KERNEL, "holder")] as string[])
-        if (!ids.includes(id) || !find(id).provides.has(main.name)) throw fail("invalid_input", `${id} cannot be the main plugin`);
-      const settings = get(KERNEL, "settings") as Settings;
+      for (const id of [get(KERNEL, "main"), get(KERNEL, "holder")])
+        if (typeof id !== "string" || !ids.includes(id) || !find(id).provides.has(main.name))
+          throw fail("invalid_input", `${String(id)} cannot be the main plugin`);
+      const rawSettings = get(KERNEL, "settings");
+      if (!rawSettings || typeof rawSettings !== "object" || Array.isArray(rawSettings))
+        throw fail("invalid_input", "Missing or invalid settings");
+      const settings = rawSettings as Settings;
       for (const id of ids) parse(find(id).settings ?? noSettings, Object.hasOwn(settings, id) ? settings[id] : {}, `settings of ${id}`);
     }
 
@@ -616,11 +622,9 @@ export function createKernel(options: {
     if (initial) await verifySettings(initial.plugins as string[], initial.settings as Settings);
     else if (saved) await verifySettings(history.get(KERNEL, "plugins") as string[], history.get(KERNEL, "settings") as Settings);
     if (saved) {
-      if (host.some((p) => p.provides.get(storage.name)?.methods.restore)) await hostCall(storage, "restore", { game: gameId, steps: saved });
-      else try { for (const step of saved) await store.append(step); } catch (error) {
-        await hostCall(storage, "remove", { game: gameId }).catch(() => {});
-        throw error;
-      }
+      if (!host.some((p) => p.provides.get(storage.name)?.methods.restore))
+        throw fail("unavailable", "Storage does not support atomic restore");
+      await hostCall(storage, "restore", { game: gameId, steps: saved });
     }
     let queue: Promise<unknown> = Promise.resolve();
     function enqueue<T>(task: () => Promise<T>): Promise<T> {

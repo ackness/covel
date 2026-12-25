@@ -23,12 +23,11 @@ export const defaultProviderUrls: Partial<Record<ProviderType, string>> = {
 export const effectiveProviderUrl = (provider: { type?: ProviderType; url?: string }): string | undefined =>
   provider.url || defaultProviderUrls[provider.type ?? "openai-compatible"];
 
-export const providerSchema = z
-  .strictObject({
-    type: z.enum(providerTypes).optional(),
-    url: z.url().optional(),
-    key: z.string().optional(),
-  })
+const SECRET_PARAM_RE = /(?:^|[_-])(?:api[_-]?key|access[_-]?key|key|token|secret|auth|pass(?:word|wd)?|sig(?:nature)?|credential)$/i;
+export const isSafeProviderUrl = (raw: string): boolean => { const u = URL.parse(raw); return Boolean(u && (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password && !u.hash && [...u.searchParams.keys()].every((k) => !SECRET_PARAM_RE.test(k))); };
+export const providerUrlSchema = z.url().refine(isSafeProviderUrl, "Provider url must be http(s) without credentials or secret query params");
+
+export const providerSchema = z.strictObject({ type: z.enum(providerTypes).optional(), url: providerUrlSchema.optional(), key: z.string().optional() })
   .refine((p) => (p.type ?? "openai-compatible") !== "openai-compatible" || Boolean(p.url), "OpenAI-compatible providers require a url");
 
 export const reasoningEfforts = ["provider-default", "none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -217,21 +216,27 @@ function createModel(options: { type?: ProviderType; name: string; model: string
   return providerFactories[type]({ name: options.name, baseURL, apiKey: options.apiKey, fetch: options.fetch })(options.model);
 }
 
+export function resolveProviderAuth(name: string, provider: { type?: ProviderType; url?: string; key?: string }, saved: Record<string, SavedKey>): { apiKey?: string; source: "env" | "file" | "none" } {
+  const fromEnv = provider.key ? process.env[provider.key] : undefined;
+  if (fromEnv) return { apiKey: fromEnv, source: "env" };
+  const targetUrl = effectiveProviderUrl(provider), type = provider.type ?? "openai-compatible", fromFile = Object.hasOwn(saved, name) ? saved[name] : undefined;
+  return fromFile && targetUrl && fromFile.url === targetUrl && (fromFile.type ?? "openai-compatible") === type ? { apiKey: fromFile.key, source: "file" } : { apiKey: undefined, source: "none" };
+}
+export function parseModelRef(ref: string, providers: Record<string, unknown>): { providerName: string; modelId: string } | undefined {
+  const slash = ref.indexOf("/"), providerName = slash > 0 && slash < ref.length - 1 ? ref.slice(0, slash) : "";
+  return providerName && Object.hasOwn(providers, providerName) ? { providerName, modelId: ref.slice(slash + 1) } : undefined;
+}
+
 function resolveProvider(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fallbackDefault: boolean) {
   const name = Object.hasOwn(config.text, purpose) ? config.text[purpose] : (fallbackDefault ? config.text.default : undefined);
   if (!name) throw fail("unavailable", `No model is configured for "${purpose}"`);
-  const slash = name.indexOf("/"); // Model names may contain more of them.
-  const providerName = name.slice(0, slash);
-  const provider = Object.hasOwn(config.providers, providerName) ? config.providers[providerName] : undefined;
-  if (!provider) throw new Error(`"${name}" for "${purpose}" does not start with a known provider`);
-  const targetUrl = effectiveProviderUrl(provider);
-  if (!targetUrl) throw new Error(`The provider "${providerName}" requires a url`);
-  const type = provider.type ?? "openai-compatible";
-  const savedKey = Object.hasOwn(keys, providerName) ? keys[providerName] : undefined;
-  const fromFile = savedKey?.url === targetUrl && (savedKey.type ?? "openai-compatible") === type ? savedKey.key : undefined;
-  const apiKey = (provider.key === undefined ? undefined : process.env[provider.key]) ?? fromFile;
-  if (provider.key !== undefined && !apiKey) throw new Error(`The provider "${providerName}" needs the environment variable ${provider.key}`);
-  return { name, providerName, modelId: name.slice(slash + 1), type, targetUrl, apiKey };
+  const parsed = parseModelRef(name, config.providers);
+  if (!parsed) throw new Error(`"${name}" for "${purpose}" does not start with a known provider`);
+  const provider = config.providers[parsed.providerName]!, targetUrl = effectiveProviderUrl(provider);
+  if (!targetUrl) throw new Error(`The provider "${parsed.providerName}" requires a url`);
+  const { apiKey } = resolveProviderAuth(parsed.providerName, provider, keys);
+  if (provider.key !== undefined && !apiKey) throw new Error(`The provider "${parsed.providerName}" needs the environment variable ${provider.key}`);
+  return { name, providerName: parsed.providerName, modelId: parsed.modelId, type: provider.type ?? "openai-compatible", targetUrl, apiKey };
 }
 
 function resolveTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch) {
@@ -261,7 +266,6 @@ export type MediaAssetSink = {
   put(input: { id?: string; kind: "image" | "audio"; mime: string; data: string; label?: string; gameId?: string }): { id: string } | Promise<{ id: string }>;
   fail(input: { id: string; reason: string }): unknown | Promise<unknown>;
 };
-export type SpeechAssetSink = MediaAssetSink;
 
 const mediaErrorCode = (error: unknown, aborted?: boolean) => {
   if (aborted) return "cancelled";
@@ -366,7 +370,10 @@ export async function testConnection(options: {
 }
 
 /** Finds the model for a purpose and asks it, through the Vercel AI SDK. */
-export function models(source: ModelsSource, options: { fetch?: typeof fetch; timeout?: number; fallback?: Plugin; assets?: MediaAssetSink } = {}) {
+export function models(
+  source: ModelsSource,
+  options: { fetch?: typeof fetch; timeout?: number; fallback?: Plugin; assets?: MediaAssetSink; shutdownSignal?: AbortSignal; trackJob?: (done: Promise<unknown>) => void } = {},
+) {
   const demo = options.fallback?.provides.get(model.name)?.methods.text;
   if (typeof source !== "function") {
     for (const purpose of Object.keys(source.text)) resolveTarget(source, {}, purpose, options.fetch);
@@ -472,9 +479,11 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
     .provide(image, {
       async generate(input, ctx) {
         const sink = options.assets ?? ctx.use?.assets?.[0];
-        const { done: _, ...out } = await generatePicture(source, input, {
-          fetch: options.fetch, timeout: options.timeout, signal: options.assets && input.async ? undefined : ctx.signal, assets: sink, allowAsync: Boolean(options.assets), reserveBefore: false,
+        const bg = Boolean(options.assets && input.async);
+        const { done, ...out } = await generatePicture(source, input, {
+          fetch: options.fetch, timeout: options.timeout, signal: bg ? options.shutdownSignal : ctx.signal, assets: sink, allowAsync: Boolean(options.assets), reserveBefore: false,
         });
+        if (done) options.trackJob?.(done);
         return out;
       },
     });

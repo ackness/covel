@@ -161,9 +161,10 @@ export function createStory(options: {
   };
   type ProseEntry = { key: string; node: HTMLElement; text: string; bar?: HTMLElement; asset?: string; picture?: HTMLElement };
   const proseBlocks: ProseEntry[] = [];
+  const speechCache = new Map<string, string>();
   const illustrated = new Map<string, string>();
   const openCompares = new Set<() => void>();
-  let playing: { btn: HTMLButtonElement; audio?: HTMLAudioElement; abort?: AbortController } | undefined;
+  let playing: { key: string; btn: HTMLButtonElement; audio?: HTMLAudioElement; abort?: AbortController } | undefined;
 
   function stopSpeech(): void {
     if (!playing) return;
@@ -193,7 +194,7 @@ export function createStory(options: {
           const text = entry.text.trim().slice(0, 4000);
           if (!text) return;
           const abort = new AbortController();
-          playing = { btn: listenBtn, abort };
+          playing = { key: entry.key, btn: listenBtn, abort };
           listenBtn.textContent = t("listen_loading");
           listenBtn.ariaPressed = "true";
           try {
@@ -204,19 +205,21 @@ export function createStory(options: {
               signal: abort.signal,
             });
             const data = (await response.json()) as { ok?: boolean; asset?: string; error?: { message?: string } };
-            if (playing?.btn !== listenBtn || abort.signal.aborted) return;
+            if (playing?.key !== entry.key || abort.signal.aborted) return;
             if (!response.ok || !data.ok || !data.asset) { stopSpeech(); return showErr(data.error?.message || t("speech_failed")); }
             entry.asset = data.asset;
+            speechCache.set(entry.key, data.asset);
           } catch {
-            if (playing?.btn === listenBtn && !abort.signal.aborted) { stopSpeech(); showErr(t("speech_failed")); }
+            if (playing?.key === entry.key && !abort.signal.aborted) { stopSpeech(); showErr(t("speech_failed")); }
             return;
           }
         }
         if (options.signal?.aborted) return stopSpeech();
+        const activeBtn = playing?.key === entry.key ? playing.btn : listenBtn;
         const audio = new Audio(`/assets/${encodeURIComponent(entry.asset)}`);
-        playing = { btn: listenBtn, audio };
-        listenBtn.textContent = t("listen_stop");
-        listenBtn.ariaPressed = "true";
+        playing = { key: entry.key, btn: activeBtn, audio };
+        activeBtn.textContent = t("listen_stop");
+        activeBtn.ariaPressed = "true";
         audio.onended = () => { if (playing?.audio === audio) stopSpeech(); };
         audio.onerror = () => { if (playing?.audio === audio) { stopSpeech(); showErr(t("speech_failed")); } };
         try { await audio.play(); }
@@ -261,12 +264,18 @@ export function createStory(options: {
         }
       },
     });
+    if (listenBtn && playing?.key === entry.key) {
+      playing.btn = listenBtn;
+      listenBtn.ariaPressed = "true";
+      listenBtn.textContent = playing.audio ? t("listen_stop") : t("listen_loading");
+    }
     return el("div", { className: "prose-actions" }, listenBtn, imageBtn, errNode);
   }
 
-  options.signal?.addEventListener("abort", () => (stopSpeech(), resetPreviewAbort(), renderAbort.abort()), { once: true });
+  options.signal?.addEventListener("abort", () => (speechCache.clear(), stopSpeech(), resetPreviewAbort(), renderAbort.abort()), { once: true });
   addEventListener("covel:models", () => {
     const anyOn = Boolean(state.info.hasSpeech || state.info.hasImage);
+    speechCache.clear();
     stopSpeech();
     for (const entry of proseBlocks) {
       entry.asset = undefined;
@@ -321,7 +330,7 @@ export function createStory(options: {
     const node = drawBlock(block, { story: true, onChoose: options.onChoose, cast: currentCast, signal: renderAbort.signal });
     if (!node) return [];
     if (block.type !== "text") return [node];
-    const entry: ProseEntry = { key, node, text: block.text };
+    const entry: ProseEntry = { key, node, text: block.text, asset: speechCache.get(key) };
     if ((state.info.hasSpeech || state.info.hasImage) && block.text.trim()) entry.bar = createActionBar(entry);
     const savedPic = illustrated.get(key);
     if (savedPic) entry.picture = el("div", { className: "prose-picture" }, drawImage(savedPic));
@@ -389,7 +398,7 @@ export function createStory(options: {
     const hasStory = visible.some((s) => s.story);
     if (!hasStory) return [...(step.said ? [drawSaid(step)] : []), ...visible.flatMap(({ block, story }) => drawBlock(block, { story, onChoose: options.onChoose }) ?? [])];
     let proseIndex = 0;
-    const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawProseBlock(block, `${options.gameId ?? ""}:${step.seq}:${proseIndex++}`));
+    const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawProseBlock(block, `${options.gameId ?? ""}:${step.seq}:${proseIndex++}:${block.type === "text" ? block.text : ""}`));
     const updates = visible.filter((s) => !s.story).flatMap(({ block }) => drawBlock(block, { onChoose: options.onChoose }) ?? []);
     const fold = updates.length > 0
       ? el("details", { className: "turn-updates", open: openUpdates }, el("summary", { textContent: t("turn_updates").replace("{count}", String(updates.length)) }), el("div", { className: "turn-updates-body" }, ...updates))
@@ -417,7 +426,6 @@ export function createStory(options: {
     const { start, hidden } = visibleWindow(allSteps.length, prefs.visibleMessages, extraShown);
     renderedStart = start;
     const fromBottom = scroll === "preserve" ? story.scrollHeight - story.scrollTop : 0;
-    stopSpeech();
     resetRenderAbort();
     proseBlocks.length = 0;
     openCompares.clear();
@@ -427,6 +435,7 @@ export function createStory(options: {
     for (let i = shown.length - 1; i >= 0; i--) if (shown[i]!.shows.some((s) => s.story)) { lastStory = i; break; }
     let lastNodes: Node[] = [];
     story.replaceChildren(...earlier, ...shown.flatMap((step, i) => (lastNodes = drawStep(step, prefs.updatesOpen || i === lastStory, i === lastStory))), live);
+    if (playing && !proseBlocks.some((e) => e.key === playing!.key)) stopSpeech();
     if (scroll === "bottom") story.scrollTop = story.scrollHeight;
     else if (scroll === "preserve") story.scrollTop = Math.max(0, story.scrollHeight - fromBottom);
     toEnd.hidden = distance() < 80;
@@ -493,13 +502,14 @@ export function createStory(options: {
         (anchor ?? nodes.find((n): n is HTMLElement => n instanceof HTMLElement));
       return hasStory;
     },
-    appendPreview(text: string) {
-      preview += text;
+    setPreview(text: string) {
+      preview = text;
       renderPreview();
     },
     clearPreview() {
       resetPreviewAbort();
       preview = "";
+      live.querySelector(".prose")?.remove();
     },
     clearAnchor() {
       anchor = undefined;

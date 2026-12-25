@@ -50,7 +50,13 @@ export function createAppearanceSection(world: WorldInfo | undefined, onSync: ()
 
   const fontSelect = el(
     "select",
-    { ariaLabel: t("font_family"), onchange: () => commitOverrides({ font: fontSelect.value === "default" ? undefined : (fontSelect.value as FontPreset) }) },
+    {
+      ariaLabel: t("font_family"),
+      onchange: () => {
+        const picked = fontSelect.value as FontPreset;
+        commitOverrides({ font: picked === "default" ? (resolvedTheme(world).custom?.overrides.font ? "default" : undefined) : picked });
+      },
+    },
     ...FONT_PRESETS.map((preset) => el("option", { value: preset }, t(`font_${preset}`))),
   );
 
@@ -123,7 +129,9 @@ export function createAppearanceSection(world: WorldInfo | undefined, onSync: ()
       const list = loadCustomThemes();
       if (list.length >= APPEARANCE_LIMITS.maxThemes) return setStatus(t("theme_limit_reached"), true);
       const { active, meta, custom } = resolvedTheme(world);
-      const created: CustomTheme = { id: slugThemeId(name, list.map((item) => item.id)), name, base: active ?? "panel", mode: activeMode(meta, custom?.mode), overrides: effective() };
+      const overrides = effective();
+      if (overrides.font === "default") delete overrides.font;
+      const created: CustomTheme = { id: slugThemeId(name, list.map((item) => item.id)), name, base: active ?? "panel", mode: activeMode(meta, custom?.mode), overrides };
       saveCustomThemes([created, ...list]);
       nameInput.value = "";
       await selectTheme(`${CUSTOM_PREFIX}${created.id}`, t("theme_saved"));

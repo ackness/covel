@@ -156,6 +156,7 @@ export type Start = {
   hasImage: boolean;
   models: Record<string, string>;
   modelConfig: ModelsView;
+  modelConfigError?: string;
   network: NetworkView;
   canEditModels: boolean;
   sharedModels: boolean;

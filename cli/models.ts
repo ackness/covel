@@ -11,7 +11,10 @@ import {
   modelParamsSchema,
   modelPriceSchema,
   modelsSchema,
+  parseModelRef,
   providerTypes,
+  providerUrlSchema,
+  resolveProviderAuth,
   synthesizeSpeech,
   testConnection,
   type MediaAssetSink,
@@ -23,7 +26,7 @@ import {
 } from "../plugins/models/index.ts";
 import { commitFilePair, createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 
-const savedKeysSchema = z.record(z.string(), z.strictObject({ url: z.url(), key: z.string().min(1), type: z.enum(providerTypes).optional() }));
+const savedKeysSchema = z.record(z.string(), z.strictObject({ url: providerUrlSchema, key: z.string().min(1), type: z.enum(providerTypes).optional() }));
 const safeKey = (schema: z.ZodString) => schema.refine((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype");
 const purposeKey = safeKey(z.string().trim().min(1).max(64).regex(/^[\w.-]+$/));
 const priceKey = safeKey(z.string().trim().min(1).max(200));
@@ -49,7 +52,7 @@ export const saveModelsSchema = z.strictObject({
       .strictObject({
         name: purposeKey,
         type: z.enum(providerTypes).default("openai-compatible"),
-        url: z.url().optional(),
+        url: providerUrlSchema.optional(),
         apiKey: z.string().max(512).optional(),
       })
       .refine((p) => p.type !== "openai-compatible" || Boolean(p.url), "OpenAI-compatible providers require a url"),
@@ -63,7 +66,7 @@ export const testModelSchema = z.strictObject({
   provider: z.string().trim().min(1).max(64),
   model: z.string().trim().min(1).max(200),
   type: z.enum(providerTypes).optional(),
-  url: z.union([z.url(), z.literal("")]).optional(),
+  url: z.union([providerUrlSchema, z.literal("")]).optional(),
   apiKey: z.string().max(512).optional(),
 });
 
@@ -111,21 +114,17 @@ export function readModelsConfig(modelsPath?: string): ModelsConfig | undefined 
   }
 }
 
-export function resolveProviderKey(
-  name: string,
-  provider: { type?: ProviderType; url?: string; key?: string },
-  saved: Record<string, SavedKey>,
-): { apiKey?: string; source: "env" | "file" | "none" } {
-  const fromEnv = provider.key ? process.env[provider.key] : undefined;
-  if (fromEnv) return { apiKey: fromEnv, source: "env" };
-  const type = provider.type ?? "openai-compatible";
-  const targetUrl = effectiveProviderUrl(provider);
-  const fromFile = saved[name];
-  if (fromFile && targetUrl && fromFile.url === targetUrl && (fromFile.type ?? "openai-compatible") === type) {
-    return { apiKey: fromFile.key, source: "file" };
+export function inspectModelsConfig(modelsPath?: string): { config?: ModelsConfig; error?: string } {
+  try {
+    const config = readModelsConfig(modelsPath);
+    if (config && modelsPath) readSavedKeys(modelsPath);
+    return { config };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Models config file is invalid" };
   }
-  return { apiKey: undefined, source: "none" };
 }
+
+export const resolveProviderKey = resolveProviderAuth;
 
 export function describeModels(modelsPath?: string): ModelsView {
   const config = readModelsConfig(modelsPath);
@@ -165,10 +164,10 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
   const providers: ModelsConfig["providers"] = {};
   const nextKeys: Record<string, SavedKey> = {};
   for (const item of input.providers) {
-    if (item.name in providers) throw fail("invalid_input", `Duplicate provider "${item.name}"`);
+    if (Object.hasOwn(providers, item.name)) throw fail("invalid_input", `Duplicate provider "${item.name}"`);
     const targetUrl = effectiveProviderUrl({ type: item.type, url: item.url });
     if (!targetUrl) throw fail("invalid_input", `Provider "${item.name}" requires a url`);
-    const prev = oldConfig?.providers[item.name];
+    const prev = oldConfig && Object.hasOwn(oldConfig.providers, item.name) ? oldConfig.providers[item.name] : undefined;
     // Preserve env var reference and saved key only when provider name, type and effective URL are unchanged.
     const sameTarget = Boolean(prev && (prev.type ?? "openai-compatible") === item.type && effectiveProviderUrl(prev) === targetUrl);
     const keepEnv = sameTarget && prev?.key ? prev.key : undefined;
@@ -178,9 +177,10 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
       ...(keepEnv ? { key: keepEnv } : {}),
     };
     const entered = item.apiKey?.trim();
+    const oldSaved = Object.hasOwn(oldKeys, item.name) ? oldKeys[item.name] : undefined;
     if (entered) nextKeys[item.name] = { url: targetUrl, key: entered, ...(item.type !== "openai-compatible" ? { type: item.type } : {}) };
-    else if (sameTarget && oldKeys[item.name]?.url === targetUrl && (oldKeys[item.name]!.type ?? "openai-compatible") === item.type) {
-      nextKeys[item.name] = oldKeys[item.name]!;
+    else if (sameTarget && oldSaved?.url === targetUrl && (oldSaved.type ?? "openai-compatible") === item.type) {
+      nextKeys[item.name] = oldSaved;
     }
   }
 
@@ -193,9 +193,7 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
 
   const text: Record<string, string> = {};
   for (const [purpose, value] of Object.entries(mergedText)) {
-    const slash = value.indexOf("/");
-    const providerName = slash > 0 ? value.slice(0, slash) : "";
-    if (!providerName || !(providerName in providers) || !value.slice(slash + 1))
+    if (!parseModelRef(value, providers))
       throw fail("invalid_input", `"${value}" for "${purpose}" must be provider/model`);
     text[purpose] = value;
   }
@@ -239,7 +237,7 @@ export async function testModelConnection(
   const input = testModelSchema.parse(raw);
   const config = readModelsConfig(modelsPath);
   const saved = modelsPath ? readSavedKeys(modelsPath) : {};
-  const existing = config?.providers[input.provider];
+  const existing = config && Object.hasOwn(config.providers, input.provider) ? config.providers[input.provider] : undefined;
   const type = input.type ?? existing?.type ?? "openai-compatible";
   const existingSameType = existing && (existing.type ?? "openai-compatible") === type ? existing : undefined;
   const url =

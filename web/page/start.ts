@@ -4,6 +4,7 @@ import { applyAppearanceToElement, findCustomTheme, loadAppearance } from "./app
 import { downloadBrowserSave, isLiveOnServer, removeBrowserSave, subscribeBrowserSaves, syncBrowserGames } from "./browser-saves.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
 import { initialWorld } from "./format.ts";
+import { pluginSchemasOf, sanitizePluginDefaults } from "./settings-data.ts";
 
 export type WorldInfo = Start["worlds"][number];
 type ShellControls = { syncMode: () => void; openSettings: (focusModels?: boolean) => void; toggleMode: () => void };
@@ -105,18 +106,10 @@ export function writePluginDefaults(next: Record<string, Record<string, Json>>):
   else localStorage.removeItem(DEFAULTS_KEY);
 }
 
-/** Filters stored browser defaults to currently declared player-editable fields. */
+/** Filters and validates stored browser defaults against currently declared player-editable schemas. */
 export function playerDefaultsPayload(): Record<string, Record<string, Json>> | undefined {
-  const stored = readPluginDefaults();
-  const out: Record<string, Record<string, Json>> = {};
-  for (const plugin of state.info.plugins) {
-    const props = plugin.playerSettings?.properties;
-    const saved = stored[plugin.id];
-    if (!props || !saved) continue;
-    const fields = Object.fromEntries(Object.entries(saved).filter(([k]) => Object.hasOwn(props, k)));
-    if (Object.keys(fields).length > 0) out[plugin.id] = fields;
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
+  const checked = sanitizePluginDefaults(readPluginDefaults(), pluginSchemasOf(state.info.plugins), false);
+  return checked.ok && Object.keys(checked.value).length > 0 ? checked.value : undefined;
 }
 
 export const download = (id: string) =>

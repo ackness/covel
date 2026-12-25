@@ -119,6 +119,9 @@ export function createSide(options: {
       mainEl = main;
       if (localStorage.getItem("panelClosed") === "1") main.classList.add("panel-closed");
     },
+    syncPanel() {
+      mainEl?.classList.toggle("panel-closed", localStorage.getItem("panelClosed") === "1");
+    },
     render(status: ViewBlock[], panelItems: ViewBlock[], shares: Map<string, number> | undefined, nextShares: Map<string, number>) {
       sideStatus.replaceChildren(...status.flatMap(({ plugin, block }) => drawBlock(block, { plugin, shares, nextShares, onChoose }) ?? []));
       renderTabs(panelItems, shares, nextShares);

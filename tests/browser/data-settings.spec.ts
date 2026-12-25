@@ -88,14 +88,31 @@ test("desktop: Data settings exports without keys, backs up, resets, restores, r
   await dataSection.locator('[role="status"].problem').waitFor({ state: "visible" });
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "paper");
 
-  // Import valid settings JSON -> applies abyss + narrow cleanly.
+  // Import valid settings JSON -> applies abyss + narrow + pluginDefaults + developerMode cleanly and rebinds open forms!
+  const narratorCard = dialog.locator(".schema-card", { hasText: "Narrator" });
+  await narratorCard.getByRole("combobox", { name: "Passage length" }).selectOption({ label: "Long" });
   await fileInput.setInputFiles({
     name: "valid-settings.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify({ covelSettings: 1, settings: { theme: "abyss", mode: "dark", readingWidth: "narrow" } })),
+    buffer: Buffer.from(JSON.stringify({
+      covelSettings: 1,
+      settings: {
+        theme: "abyss", mode: "dark", readingWidth: "narrow", developerMode: true,
+        pluginDefaults: { "official.narrator": { length: "short" } },
+      },
+    })),
   });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "abyss");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.width), "narrow");
+  assert.equal(await dialog.getByRole("combobox", { name: "Reading width" }).inputValue(), "narrow");
+  assert.equal(await dialog.locator(".settings-row", { hasText: "Developer mode" }).getByRole("button").getAttribute("aria-pressed"), "true");
+  // Editing perspective after import must NOT write back stale pre-import length="long"!
+  const reboundNarrator = dialog.locator(".schema-card", { hasText: "Narrator" });
+  assert.equal(await reboundNarrator.getByRole("combobox", { name: "Passage length" }).locator("option:checked").textContent(), "Short");
+  await reboundNarrator.getByRole("combobox", { name: "Perspective" }).selectOption({ label: "First person (I)" });
+  const storedDefaults = await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}"));
+  assert.equal(storedDefaults["official.narrator"]?.length, "short");
+  assert.equal(storedDefaults["official.narrator"]?.perspective, "first");
 
   // Stored media displays uploaded Harbor Sketch with loaded thumbnail, quota, and deletes on 2-click confirm.
   const mediaItem = dataSection.locator(".portrait-item", { hasText: "Harbor Sketch" });

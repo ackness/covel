@@ -47,11 +47,25 @@ const APPLIED_VARS = [
 const REMOTE_RE = /url\s*\(|@import|https?:|data:|javascript:|expression\s*\(/i;
 const DANGEROUS_RE = /url\s*\(|@import|https?:|data:|javascript:|expression\s*\(|[;{}<>\\]|\/\*|\*\/|[\x00-\x1f\x7f]/i;
 const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
-const FUNC_COLOR_RE = /^(?:rgb|hsl)\(\s*\d{1,3}(?:\.\d+)?%?(?:[\s,]+\d{1,3}(?:\.\d+)?%?){2}(?:\s*\/\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)$/i;
+const NUM = "\\d{1,3}(?:\\.\\d+)?";
+const ALPHA = "(?:0|1|0?\\.\\d+|\\d{1,3}%)";
+const RGB_COMMA = new RegExp(`^rgb\\(\\s*(?:(${NUM})\\s*,\\s*(${NUM})\\s*,\\s*(${NUM})|(${NUM})%\\s*,\\s*(${NUM})%\\s*,\\s*(${NUM})%)\\s*\\)$`, "i");
+const RGB_SPACE = new RegExp(`^rgb\\(\\s*(?:(${NUM})\\s+(${NUM})\\s+(${NUM})|(${NUM})%\\s+(${NUM})%\\s+(${NUM})%)(?:\\s*\\/\\s*(${ALPHA}))?\\s*\\)$`, "i");
+const HSL_COMMA = new RegExp(`^hsl\\(\\s*(${NUM})(?:deg)?\\s*,\\s*(${NUM})%\\s*,\\s*(${NUM})%\\s*\\)$`, "i");
+const HSL_SPACE = new RegExp(`^hsl\\(\\s*(${NUM})(?:deg)?\\s+(${NUM})%\\s+(${NUM})%(?:\\s*\\/\\s*(${ALPHA}))?\\s*\\)$`, "i");
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
+const inRange = (s: string | undefined, max: number) => s !== undefined && Number(s) <= max;
+const validAlpha = (a: string | undefined) => a === undefined || (a.endsWith("%") ? Number(a.slice(0, -1)) <= 100 : Number(a) <= 1);
+
+function validFuncColor(trimmed: string): boolean {
+  const rgb = RGB_COMMA.exec(trimmed) ?? RGB_SPACE.exec(trimmed);
+  if (rgb) return (rgb[1] ? inRange(rgb[1], 255) && inRange(rgb[2], 255) && inRange(rgb[3], 255) : inRange(rgb[4], 100) && inRange(rgb[5], 100) && inRange(rgb[6], 100)) && validAlpha(rgb[7]);
+  const hsl = HSL_COMMA.exec(trimmed) ?? HSL_SPACE.exec(trimmed);
+  return Boolean(hsl && inRange(hsl[1], 360) && inRange(hsl[2], 100) && inRange(hsl[3], 100) && validAlpha(hsl[4]));
+}
 
 export const hasDangerousCss = (value: string): boolean => DANGEROUS_RE.test(value);
 
@@ -65,7 +79,7 @@ export function sanitizeColor(raw: unknown): string | undefined {
     const d = hex[1]!.toLowerCase();
     return d.length === 3 ? `#${d[0]}${d[0]}${d[1]}${d[1]}${d[2]}${d[2]}` : `#${d}`;
   }
-  return FUNC_COLOR_RE.test(trimmed) ? trimmed.toLowerCase() : undefined;
+  return validFuncColor(trimmed) ? trimmed.toLowerCase() : undefined;
 }
 
 /** Converts a hex or computed rgb() color into #rrggbb for <input type="color">. */
@@ -99,9 +113,8 @@ export function validateOverrides(raw: unknown, strict = false): { ok: true; val
     const val = raw[key];
     if (val === undefined || val === null || val === "") continue;
     if (key === "font") {
-      if (typeof val === "string" && (FONT_PRESETS as readonly string[]).includes(val)) {
-        if (val !== "default") out.font = val as FontPreset;
-      } else if (strict) return { ok: false, reason: "invalid_font" };
+      if (typeof val === "string" && (FONT_PRESETS as readonly string[]).includes(val)) out.font = val as FontPreset;
+      else if (strict) return { ok: false, reason: "invalid_font" };
     } else if (key === "fontSize" || key === "lineHeight" || key === "spacing") {
       const num = checkRange(val, APPEARANCE_LIMITS[key], key === "fontSize" ? 0.5 : 0.05);
       if (num !== undefined) out[key] = num;
@@ -181,13 +194,17 @@ export function applyAppearanceToElement(target: StyleTarget, overrides: Appeara
   }
 }
 
-const readStore = (key: string): unknown => {
+const readStore = (key: string, maxChars: number): unknown => {
   if (typeof localStorage === "undefined") return undefined;
-  try { return JSON.parse(localStorage.getItem(key) ?? ""); } catch { return undefined; }
+  const raw = localStorage.getItem(key);
+  if (!raw || raw.length > maxChars || REMOTE_RE.test(raw)) return undefined;
+  try { return JSON.parse(raw); } catch { return undefined; }
 };
 
 export function loadAppearance(): AppearanceOverrides {
-  const checked = validateOverrides(readStore(APPEARANCE_KEY) ?? {}, false);
+  const raw = readStore(APPEARANCE_KEY, APPEARANCE_LIMITS.maxJsonChars);
+  if (raw === undefined) return {};
+  const checked = validateOverrides(raw, true);
   return checked.ok ? checked.value : {};
 }
 
@@ -200,12 +217,12 @@ export function saveAppearance(overrides: AppearanceOverrides): void {
 }
 
 export function loadCustomThemes(): CustomTheme[] {
-  const raw = readStore(THEMES_KEY);
+  const raw = readStore(THEMES_KEY, APPEARANCE_LIMITS.maxJsonChars * 4);
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   const out: CustomTheme[] = [];
   for (const item of raw) {
-    const checked = validateCustomTheme(item, false);
+    const checked = validateCustomTheme(item, true);
     if (!checked.ok || seen.has(checked.theme.id)) continue;
     seen.add(checked.theme.id);
     out.push(checked.theme);

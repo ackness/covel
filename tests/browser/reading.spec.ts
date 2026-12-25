@@ -231,6 +231,134 @@ test("desktop dark & light: streamText OFF hides preview until commit, updatesOp
   assertNoErrors();
 });
 
+test("stage mid-turn streamText A->OFF->B->ON->C renders full ABC without stale fragments and speech cache survives reading-window redraw", async (t) => {
+  // Minimal valid 2-second 8kHz 16-bit mono WAV for speech caching check.
+  const dataBytes = 32_000;
+  const wav = Buffer.alloc(44 + dataBytes);
+  wav.write("RIFF", 0); wav.writeUInt32LE(36 + dataBytes, 4); wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write("data", 36); wav.writeUInt32LE(dataBytes, 40);
+
+  let speechCalls = 0;
+  let stageGates: (() => void)[] = [];
+  let holdThree = false;
+  let sentCount = 0;
+  let waitNext: (() => void) | undefined;
+  const waitSent = async (n: number) => {
+    while (sentCount < n) await new Promise<void>((r) => { waitNext = r; });
+  };
+  const srv = createServer(async (req, res) => {
+    for await (const _ of req) {}
+    if ((req.url ?? "").endsWith("/audio/speech")) {
+      speechCalls += 1;
+      res.writeHead(200, { "content-type": "audio/wav", "content-length": String(wav.length) }).end(wav);
+      return;
+    }
+    if (!(req.url ?? "").endsWith("/chat/completions")) return void res.writeHead(404).end();
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    if (holdThree) {
+      holdThree = false;
+      for (const chunk of ["ALPHA-", "BETA-", "GAMMA."]) {
+        res.write(sseChunk(chunk));
+        sentCount += 1;
+        waitNext?.();
+        waitNext = undefined;
+        await new Promise<void>((resolve) => stageGates.push(resolve));
+      }
+      res.end(sseChunk("", "stop") + "data: [DONE]\n\n");
+    } else {
+      res.end(sseChunk("Calm lantern light across the harbour.", "stop") + "data: [DONE]\n\n");
+    }
+  });
+  srv.listen(0, "127.0.0.1");
+  await once(srv, "listening");
+  t.after(() => new Promise<void>((done) => srv.close(() => done())));
+  const baseUrl = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/v1`;
+
+  const root = await mkdtemp(join(tmpdir(), "covel-a3-stage-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsDir = join(root, "packs");
+  const probeDir = join(packsDir, "stageprobe");
+  const gamesPath = join(root, "games.db");
+  const modelsPath = join(root, "models.json");
+  await mkdir(probeDir, { recursive: true });
+  await writeFile(join(probeDir, "plugin.json"), JSON.stringify({ id: "ann.stageprobe", title: { en: "Stage Probe" }, summary: { en: "Stage scene" } }));
+  await writeFile(join(probeDir, "world.json"), JSON.stringify({
+    title: { en: "Stage Stream World" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "ann.stageprobe"],
+    settings: { "official.narrator": { world: "Quiet stage." } },
+  }));
+  await writeFile(join(probeDir, "index.ts"), `
+    import { definePlugin, view } from "#kernel";
+    export default definePlugin({ id: "ann.stageprobe" }).provide(view, {
+      show: async () => [{ place: "scene", block: { type: "card", title: "Dock", rows: [] } }],
+    });
+  `);
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.stageprobe": consent(snapshot(probeDir).digest, []) }));
+  await writeFile(modelsPath, JSON.stringify({
+    providers: { mock: { type: "openai-compatible", url: baseUrl } },
+    text: { default: "mock/demo-chat", speech: "mock/tts-1" },
+  }));
+
+  const server = await startServer(t, { args: ["--packs", packsDir, "--games", gamesPath, "--models", modelsPath] });
+  const { page, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
+  await page.locator("nav.worlds button", { hasText: "Stage Stream World" }).click();
+  await page.locator(".hero-actions button.action").first().click();
+  await page.locator("main.game").waitFor({ state: "visible" });
+  assert.equal(await waitForState(page, "idle"), "idle");
+  for (let i = 1; i <= 11; i++) await sendAnswer(page, `Line ${i}`);
+
+  // #12: Cap visibleMessages=10, listen to latest reply (1 /speech call), click "Show earlier", replay -> 0 extra /speech calls!
+  await page.getByRole("button", { name: "Settings" }).click();
+  let dlg = page.getByRole("dialog", { name: "Settings" });
+  await dlg.locator(".reading-section").getByRole("combobox", { name: "Visible messages" }).selectOption("10");
+  await dlg.getByRole("button", { name: "Close" }).click();
+  await page.locator(".story .prose-listen").last().click();
+  await page.waitForFunction(() => [...document.querySelectorAll(".story .prose-listen")].at(-1)?.textContent === "Stop listening");
+  assert.equal(speechCalls, 1);
+  // Expand earlier messages while audio is playing -> active playback stays bound AND replaying makes 0 new /speech calls!
+  await page.locator(".story .show-earlier").click();
+  await page.locator(".story .show-earlier").waitFor({ state: "detached" });
+  const latestListen = page.locator(".story .prose-listen").last();
+  assert.equal(await latestListen.textContent(), "Stop listening");
+  await latestListen.click();
+  await latestListen.click();
+  await page.waitForFunction(() => [...document.querySelectorAll(".story .prose-listen")].at(-1)?.textContent === "Stop listening");
+  assert.equal(speechCalls, 1, "speech asset must be reused across reading-window redraws");
+  await latestListen.click();
+
+  // #5: Switch to Stage view and toggle streamText OFF after ALPHA-, deliver BETA-, toggle ON before GAMMA.!
+  await page.getByRole("button", { name: "Stage" }).click();
+  await page.locator(".stage-view").waitFor({ state: "visible" });
+  holdThree = true;
+  await page.locator("main.game form").getByRole("textbox").fill("Act now");
+  await page.locator("main.game form").getByRole("button").click();
+
+  await waitSent(1);
+  await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").includes("ALPHA-"));
+  // Toggle streamText OFF mid-turn -> ALPHA- must vanish immediately from Stage!
+  await page.evaluate(() => { localStorage.setItem("streamText", "0"); dispatchEvent(new Event("covel:reading")); });
+  await page.waitForFunction(() => !(document.querySelector(".stage-line-text")?.textContent ?? "").includes("ALPHA-"));
+  // Deliver BETA- while streamText is OFF -> Stage still shows neither ALPHA- nor BETA-.
+  stageGates.shift()!();
+  await waitSent(2);
+  await page.waitForTimeout(100);
+  assert.doesNotMatch((await page.locator(".stage-line-text").textContent()) ?? "", /ALPHA-|BETA-/);
+  // Toggle streamText ON mid-turn -> full buffered "ALPHA-BETA-" appears immediately!
+  await page.evaluate(() => { localStorage.setItem("streamText", "1"); dispatchEvent(new Event("covel:reading")); });
+  await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").includes("ALPHA-BETA-"));
+  // Deliver GAMMA. and finish -> full "ALPHA-BETA-GAMMA."!
+  stageGates.shift()!();
+  await waitSent(3);
+  await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").includes("ALPHA-BETA-GAMMA."));
+  stageGates.shift()!();
+  await waitForState(page, "idle");
+  assert.match((await page.locator(".stage-line-text").textContent()) ?? "", /ALPHA-BETA-GAMMA\./);
+  assertNoErrors();
+});
+
 test("phone & zh-CN: localized Reading settings render cleanly without horizontal overflow", async (t) => {
   const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.phone, locale: "zh-CN" });
   await page.getByRole("button", { name: "\u8bbe\u7f6e" }).click();

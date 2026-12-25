@@ -254,6 +254,7 @@ export type WebOptions =
       gamesPath?: string;
       packsDir?: string;
       reload?: () => Promise<{ kernel: Kernel; packs: Packs }>;
+      cancelBackground?: () => Promise<unknown>;
       packs: Packs;
       password?: string;
       testFetch?: typeof fetch;
@@ -275,6 +276,7 @@ export type WebOptions =
       gamesPath?: undefined;
       packsDir?: undefined;
       reload?: undefined;
+      cancelBackground?: undefined;
     };
 
 /**
@@ -382,12 +384,17 @@ export function createWeb(options: WebOptions) {
   async function start(language: string, activeKernel?: Kernel, activeSession?: VisitorSession): Promise<Start> {
     const worlds = describeWorlds(language);
     const themes = describeThemes(language);
-    const modelConfig = !visitors && modelsPath ? describeModels(modelsPath) : { providers: [], text: visitors ? {} : (options.models ?? {}) };
+    let modelConfig: Start["modelConfig"] = { providers: [], text: visitors ? {} : (options.models ?? {}) };
+    let modelConfigError: string | undefined;
+    if (!visitors && modelsPath) {
+      try { modelConfig = describeModels(modelsPath); }
+      catch (error) { modelConfigError = error instanceof Error ? error.message : "Models config file is invalid"; }
+    }
     const visitorModel = activeSession?.getModelView();
     const publicModels = visitors && visitors.allowedModels.length > 0
       ? { allowed: visitors.allowedModels, ...(visitorModel ? { active: visitorModel } : {}) }
       : undefined;
-    const hasModel = visitors ? Boolean(visitorModel) : modelsPath ? Boolean(modelConfig.text.default) : Boolean(options.hasModel);
+    const hasModel = visitors ? Boolean(visitorModel) : modelConfigError ? false : modelsPath ? Boolean(modelConfig.text.default) : Boolean(options.hasModel);
     const games = activeKernel
       ? (await activeKernel.list()).map(({ game, time, origin, title }) => ({
           id: game, time, world: originSchema.safeParse(origin).data?.world ?? null, ...(title ? { title } : {}),
@@ -409,10 +416,11 @@ export function createWeb(options: WebOptions) {
       worlds,
       games,
       hasModel,
-      hasSpeech: !visitors && Boolean(modelConfig.text.speech) && Boolean(assets) && Boolean(modelsPath),
-      hasImage: !visitors && Boolean(modelConfig.text.image) && Boolean(assets) && Boolean(modelsPath),
+      hasSpeech: !visitors && !modelConfigError && Boolean(modelConfig.text.speech) && Boolean(assets) && Boolean(modelsPath),
+      hasImage: !visitors && !modelConfigError && Boolean(modelConfig.text.image) && Boolean(assets) && Boolean(modelsPath),
       models: modelConfig.text,
       modelConfig,
+      ...(modelConfigError ? { modelConfigError } : {}),
       network: !visitors && modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}),
       canEditModels: !visitors && Boolean(modelsPath),
       sharedModels: !visitors && Boolean(password),
@@ -941,17 +949,19 @@ export function createWeb(options: WebOptions) {
     });
   });
   const closeServer = server.close.bind(server);
+  let bgDrain: Promise<unknown> | undefined;
   const startClose = () => {
     if (closing) return;
     closing = true;
     for (const job of mediaJobs.keys()) job.abort();
     for (const res of readers.keys()) res.end();
     readers.clear();
+    if (options.cancelBackground) bgDrain = options.cancelBackground();
     visitors?.disposeAll();
   };
   server.close = ((cb?: (err?: Error) => void) => {
     startClose();
-    const pending = [...mediaJobs.values()];
+    const pending = [...mediaJobs.values(), ...(bgDrain ? [bgDrain] : [])];
     const ret = closeServer((err?: Error) => {
       if (pending.length === 0) return void cb?.(err);
       void Promise.allSettled(pending).finally(() => cb?.(err));

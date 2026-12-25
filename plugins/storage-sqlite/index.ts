@@ -1,15 +1,43 @@
-import { existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { definePlugin, fail, storage, type Step } from "#kernel";
 
 const V1_TABLES = ["sessions", "turns", "turn_results", "turn_messages", "plugin_data", "state_snapshots", "lorebook_entries"];
 
+function isWalHeader(path: string): boolean {
+  const buf = Buffer.alloc(20);
+  const fd = openSync(path, "r");
+  try {
+    return readSync(fd, buf, 0, 20, 0) === 20 && buf.subarray(0, 16).toString("latin1") === "SQLite format 3\0" && (buf[18] === 2 || buf[19] === 2);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function assertNotV1Database(path: string): void {
   if (path === ":memory:" || !existsSync(path)) return;
   let probe: DatabaseSync | undefined;
+  let tempDir: string | undefined;
   try {
-    probe = new DatabaseSync(path, { readOnly: true });
+    const wal = isWalHeader(path);
+    const hasWal = existsSync(`${path}-wal`);
+    const hasShm = existsSync(`${path}-shm`);
+    if (wal && !hasWal && !hasShm) {
+      // Cleanly closed WAL DB: immutable URI reads tables without creating -wal/-shm sidecars.
+      probe = new DatabaseSync(`${pathToFileURL(resolve(path)).href}?immutable=1`, { readOnly: true });
+    } else if (wal && hasWal && !hasShm) {
+      // Uncheckpointed -wal without -shm: probe a temp copy so no -shm is created in the original directory.
+      tempDir = mkdtempSync(join(tmpdir(), "covel-sqlite-probe-"));
+      const copyDb = join(tempDir, "probe.db");
+      copyFileSync(path, copyDb);
+      copyFileSync(`${path}-wal`, `${copyDb}-wal`);
+      probe = new DatabaseSync(copyDb, { readOnly: true });
+    } else {
+      probe = new DatabaseSync(path, { readOnly: true });
+    }
     probe.exec("PRAGMA busy_timeout = 150");
     const rows = probe.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[];
     const names = new Set(rows.map((r) => r.name));
@@ -21,6 +49,7 @@ function assertNotV1Database(path: string): void {
     throw fail("unavailable", `Could not inspect SQLite database: ${error instanceof Error ? error.message : String(error)}`, { retryable: true });
   } finally {
     probe?.close();
+    if (tempDir) try { rmSync(tempDir, { recursive: true, force: true }); } catch {}
   }
 }
 

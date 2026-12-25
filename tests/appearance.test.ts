@@ -9,6 +9,8 @@ import {
   colorToHex,
   exportCustomThemeJson,
   importCustomThemeJson,
+  loadAppearance,
+  loadCustomThemes,
   sanitizeColor,
   validateOverrides,
 } from "../web/page/appearance.ts";
@@ -44,6 +46,12 @@ test("sanitizeColor and validateOverrides allow only safe tokens and bounded num
     "#112233} body { background: red }",
     "#12345",
     "red",
+    "rgb(1,,2,3)",
+    "rgb(1, 2 3)",
+    "rgb(300, 0, 0)",
+    "hsl(400, 50%, 50%)",
+    "hsl(210, 40, 50)",
+    "rgb(12, 34, 56 / 0.5)",
   ]) {
     assert.equal(sanitizeColor(bad), undefined, `should reject ${bad}`);
   }
@@ -128,4 +136,42 @@ test("exportCustomThemeJson round-trips cleanly, deduplicates IDs, computes cont
   assert.equal(map.get("--accent"), "#f5d76e");
   applyAppearanceToElement(target, {});
   assert.equal(map.size, 0);
+
+  // #16: explicit "default" font override persists and clears --story-font when merged over a custom theme font.
+  const withDefault = validateOverrides({ font: "default" }, true);
+  assert.deepEqual(withDefault, { ok: true, value: { font: "default" } });
+  const merged = { ...imported.theme.overrides, ...(withDefault.ok ? withDefault.value : {}) };
+  assert.equal(appearanceCssVars(merged)["--story-font"], undefined);
+});
+
+test("localStorage theme and appearance reads enforce strict schema and size caps", (t) => {
+  const prev = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const data = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+      removeItem: (k: string) => void data.delete(k),
+    },
+  });
+  t.after(() => {
+    if (prev) Object.defineProperty(globalThis, "localStorage", prev);
+    else delete (globalThis as Record<string, unknown>).localStorage;
+  });
+
+  // Unknown fields or css drop the entire stored object/theme rather than partially loading fontSize.
+  data.set("appearance", JSON.stringify({ fontSize: 18, css: "body{color:red}", pad: "x".repeat(500) }));
+  assert.deepEqual(loadAppearance(), {});
+
+  data.set("customThemes", JSON.stringify([
+    { id: "bad", name: "Bad", base: "panel", css: "body{}", overrides: { fontSize: 18 }, extra: "x".repeat(2000) },
+    { id: "good", name: "Good", base: "panel", overrides: { fontSize: 19 } },
+  ]));
+  const themes = loadCustomThemes();
+  assert.deepEqual(themes.map((item) => item.id), ["good"]);
+
+  // Oversized localStorage customThemes payload is ignored cleanly.
+  data.set("customThemes", JSON.stringify([{ id: "huge", name: "Huge", base: "panel", overrides: {}, pad: "x".repeat(70_000) }]));
+  assert.deepEqual(loadCustomThemes(), []);
 });

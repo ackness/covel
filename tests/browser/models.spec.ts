@@ -147,3 +147,30 @@ test("models settings save Anthropic without url and Google with custom url and 
   await assertNoOverflow(page, "desktop settings reloaded with native providers");
   assertNoErrors();
 });
+
+test("stop sequences with newlines and commas survive saving unrelated options cleanly", async (t) => {
+  const { page, server, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const { writeFileSync } = await import("node:fs");
+  writeFileSync(server.modelsPath, JSON.stringify({
+    providers: { main: { url: "https://api.example.test/v1" } },
+    text: { default: "main/demo-1" },
+    params: { default: { temperature: 0.6, stopSequences: ["\n\n", "E,N,D"] } },
+  }));
+  await page.reload();
+  await page.locator("main.home").waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.waitFor({ state: "visible" });
+
+  // Change an unrelated parameter (temperature) and save without touching stop sequences.
+  const defaultTask = dialog.locator(".task-card").first();
+  await defaultTask.locator("details.model-extra > summary").click();
+  await defaultTask.getByRole("spinbutton", { name: "Temperature" }).fill("0.8");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.locator(".models-status", { hasText: "Saved" }).waitFor({ state: "visible" });
+
+  const saved = JSON.parse(readFileSync(server.modelsPath, "utf8"));
+  assert.deepEqual(saved.params.default.stopSequences, ["\n\n", "E,N,D"]);
+  assert.equal(saved.params.default.temperature, 0.8);
+  assertNoErrors();
+});

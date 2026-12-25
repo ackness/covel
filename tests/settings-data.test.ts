@@ -11,8 +11,21 @@ import {
   readSettingsBackup,
   resetSettings,
   restoreSettingsBackup,
+  sanitizePluginDefaults,
+  type PluginSchemas,
   type StoreLike,
 } from "../web/page/settings-data.ts";
+
+const NARRATOR_SCHEMAS: PluginSchemas = {
+  "official.narrator": {
+    type: "object",
+    properties: {
+      perspective: { type: "string", enum: ["default", "first", "second", "third", "omniscient"] },
+      length: { type: "string", enum: ["short", "medium", "long"] },
+      dialogue: { type: "string", enum: ["low", "balanced", "high"] },
+    },
+  },
+};
 
 function memoryStore(initial: Record<string, string> = {}): StoreLike & { data: Map<string, string> } {
   const data = new Map(Object.entries(initial));
@@ -24,7 +37,7 @@ function memoryStore(initial: Record<string, string> = {}): StoreLike & { data: 
   };
 }
 
-test("export strictly allowlists preferences and never exports keys, passwords, tokens or unknown storage fields", () => {
+test("export strictly allowlists preferences and filters plugin defaults by declared player schemas", () => {
   const store = memoryStore({
     language: "zh-CN",
     theme: "paper",
@@ -37,7 +50,17 @@ test("export strictly allowlists preferences and never exports keys, passwords, 
     developerMode: "1",
     appearance: JSON.stringify({ font: "serif", fontSize: 18, accent: "#2a8a7e" }),
     pluginDefaults: JSON.stringify({
-      "official.narrator": { perspective: "first", apiKey: "sk-leaked-secret", password: "pw", token: "tok", nested: { proxyAuth: "u:p", safe: true } },
+      "official.narrator": {
+        perspective: "first",
+        length: "unrecognized",
+        world: "author-only-field",
+        accessKey: "ak-secret",
+        apiKey: "sk-leaked-secret",
+        password: "pw",
+        token: "tok",
+        nested: { proxyAuth: "u:p", safe: true },
+      },
+      "unknown.plugin": { perspective: "first" },
     }),
     apiKey: "sk-top-level-secret",
     keys: "top-secret-keys",
@@ -47,10 +70,10 @@ test("export strictly allowlists preferences and never exports keys, passwords, 
     unrelated: "keep-me",
   });
 
-  const exported = exportSettingsJson(store);
-  assert.doesNotMatch(exported, /sk-|server-password|top-secret-keys|user:pass|Bearer|proxyAuth|apiKey|password|token|unrelated/);
+  const exported = exportSettingsJson(store, NARRATOR_SCHEMAS);
+  assert.doesNotMatch(exported, /sk-|ak-secret|author-only|unrecognized|server-password|top-secret-keys|user:pass|Bearer|proxyAuth|apiKey|accessKey|password|token|unrelated|nested|unknown\.plugin/);
 
-  const parsed = parseSettingsJson(exported);
+  const parsed = parseSettingsJson(exported, NARRATOR_SCHEMAS);
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
   assert.equal(parsed.settings.language, "zh-CN");
@@ -62,11 +85,19 @@ test("export strictly allowlists preferences and never exports keys, passwords, 
   assert.equal(parsed.settings.viewMode, "stage");
   assert.equal(parsed.settings.panelClosed, true);
   assert.equal(parsed.settings.developerMode, true);
-  assert.deepEqual(parsed.settings.pluginDefaults, { "official.narrator": { perspective: "first", nested: { safe: true } } });
+  assert.deepEqual(parsed.settings.pluginDefaults, { "official.narrator": { perspective: "first" } });
+
+  // Loose payload sanitizer drops invalid enums, author fields, and undeclared keys cleanly.
+  const loose = sanitizePluginDefaults(
+    { "official.narrator": { perspective: "third", length: "unrecognized", world: "x", accessKey: "y" } },
+    NARRATOR_SCHEMAS,
+    false,
+  );
+  assert.deepEqual(loose, { ok: true, value: { "official.narrator": { perspective: "third" } } });
 });
 
-test("import strips unknown/secret fields while rejecting malicious A4 URL/@import theme payloads and invalid envelopes", () => {
-  const withSecrets = parseSettingsJson(
+test("strict import strips unknown top-level secrets while rejecting undeclared/invalid plugin defaults and malicious theme payloads", () => {
+  const validWithTopSecrets = parseSettingsJson(
     JSON.stringify({
       covelSettings: 1,
       settings: {
@@ -76,18 +107,24 @@ test("import strips unknown/secret fields while rejecting malicious A4 URL/@impo
         password: "secret",
         proxyAuth: "u:p",
         unknownKey: "ignored",
-        pluginDefaults: { "official.narrator": { length: "short", apiKey: "sk-nested" } },
+        pluginDefaults: { "official.narrator": { length: "short" } },
       },
     }),
+    NARRATOR_SCHEMAS,
   );
-  assert.equal(withSecrets.ok, true);
-  if (withSecrets.ok) {
-    assert.equal(withSecrets.settings.theme, "abyss");
-    assert.deepEqual(withSecrets.settings.pluginDefaults, { "official.narrator": { length: "short" } });
-    assert.doesNotMatch(JSON.stringify(withSecrets.settings), /sk-|secret|proxyAuth|unknownKey/);
+  assert.equal(validWithTopSecrets.ok, true);
+  if (validWithTopSecrets.ok) {
+    assert.equal(validWithTopSecrets.settings.theme, "abyss");
+    assert.deepEqual(validWithTopSecrets.settings.pluginDefaults, { "official.narrator": { length: "short" } });
+    assert.doesNotMatch(JSON.stringify(validWithTopSecrets.settings), /sk-|secret|proxyAuth|unknownKey/);
   }
 
   const malicious = [
+    JSON.stringify({ covelSettings: 1, settings: { pluginDefaults: { "official.narrator": { length: "unrecognized" } } } }),
+    JSON.stringify({ covelSettings: 1, settings: { pluginDefaults: { "official.narrator": { world: "author field" } } } }),
+    JSON.stringify({ covelSettings: 1, settings: { pluginDefaults: { "official.narrator": { accessKey: "leak" } } } }),
+    JSON.stringify({ covelSettings: 1, settings: { pluginDefaults: { "official.narrator": { apiKey: "sk-nested" } } } }),
+    JSON.stringify({ covelSettings: 1, settings: { pluginDefaults: { "unknown.plugin": { x: 1 } } } }),
     JSON.stringify({ covelSettings: 1, settings: { appearance: { ground: "url(https://evil.example/a.png)" } } }),
     JSON.stringify({
       covelSettings: 1,
@@ -105,8 +142,42 @@ test("import strips unknown/secret fields while rejecting malicious A4 URL/@impo
     "x".repeat(70_000),
   ];
   for (const payload of malicious) {
-    assert.equal(parseSettingsJson(payload).ok, false, `must reject ${payload.slice(0, 70)}`);
+    assert.equal(parseSettingsJson(payload, NARRATOR_SCHEMAS).ok, false, `must reject ${payload.slice(0, 80)}`);
   }
+});
+
+test("single corrupt pref is isolated, corrupt backup preserves existing state, and storage errors roll back atomically", () => {
+  const store = memoryStore({
+    language: "ja",
+    appearance: "[]",
+    theme: "aurora",
+  });
+  // Loose collection drops corrupt appearance=[] while keeping valid language & theme.
+  assert.deepEqual(collectSettings(store, NARRATOR_SCHEMAS), { language: "ja", theme: "aurora" });
+
+  // Corrupt stored backup refuses restore without wiping current valid settings.
+  store.setItem(BACKUP_KEY, JSON.stringify({ covelSettings: 1, savedAt: "2026-04-08T08:00:00.000Z", settings: { appearance: [] } }));
+  assert.equal(readSettingsBackup(store, NARRATOR_SCHEMAS), undefined);
+  assert.equal(restoreSettingsBackup(store, NARRATOR_SCHEMAS).ok, false);
+  assert.equal(store.getItem("language"), "ja");
+  assert.equal(store.getItem("theme"), "aurora");
+
+  // Mid-write storage failure rolls back every changed preference cleanly.
+  const base = memoryStore({ language: "en", theme: "paper", mode: "light" });
+  let writes = 0;
+  const flaky: StoreLike = {
+    getItem: (k) => base.getItem(k),
+    setItem: (k, v) => {
+      if (++writes === 2) throw new Error("QuotaExceededError");
+      base.setItem(k, v);
+    },
+    removeItem: (k) => base.removeItem(k),
+  };
+  const failed = applySettings({ language: "zh-CN", theme: "abyss", mode: "dark" }, flaky);
+  assert.equal(failed.ok, false);
+  assert.equal(base.getItem("language"), "en");
+  assert.equal(base.getItem("theme"), "paper");
+  assert.equal(base.getItem("mode"), "light");
 });
 
 test("backup, reset, and restore backup preserve unrelated keys and recover preferences cleanly", () => {
@@ -119,20 +190,22 @@ test("backup, reset, and restore backup preserve unrelated keys and recover pref
     unrelated: "do-not-wipe",
   });
 
-  const snap = backupSettings(store, new Date("2026-04-08T08:00:00.000Z"));
-  assert.equal(snap.savedAt, "2026-04-08T08:00:00.000Z");
-  assert.ok(readSettingsBackup(store));
+  const snap = backupSettings(store, new Date("2026-04-08T08:00:00.000Z"), NARRATOR_SCHEMAS);
+  assert.equal(snap.ok, true);
+  if (!snap.ok) return;
+  assert.equal(snap.backup.savedAt, "2026-04-08T08:00:00.000Z");
+  assert.ok(readSettingsBackup(store, NARRATOR_SCHEMAS));
 
   // Mutate and reset: allowlisted prefs clear, while backup and unrelated keys stay intact.
-  applySettings({ theme: "modern", mode: "light" }, store);
+  assert.equal(applySettings({ theme: "modern", mode: "light" }, store).ok, true);
   assert.equal(store.getItem("theme"), "modern");
-  resetSettings(store);
-  assert.deepEqual(collectSettings(store), {});
+  assert.equal(resetSettings(store).ok, true);
+  assert.deepEqual(collectSettings(store, NARRATOR_SCHEMAS), {});
   assert.equal(store.getItem("unrelated"), "do-not-wipe");
   assert.ok(store.getItem(BACKUP_KEY), "reset must preserve local backup");
 
   // Restore backup brings back the backed-up preferences.
-  const restored = restoreSettingsBackup(store);
+  const restored = restoreSettingsBackup(store, NARRATOR_SCHEMAS);
   assert.equal(restored.ok, true);
   assert.equal(store.getItem("theme"), "aurora");
   assert.equal(store.getItem("readingWidth"), "narrow");

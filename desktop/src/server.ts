@@ -98,6 +98,8 @@ export async function startCovelServer(options: StartServerOptions): Promise<Run
       options.execPath ?? process.execPath,
       [
         options.serverEntry ?? join(serverRoot, "web/serve.ts"),
+        "--host",
+        "127.0.0.1",
         "--port",
         String(port),
         "--games",
@@ -127,9 +129,9 @@ export async function startCovelServer(options: StartServerOptions): Promise<Run
           proc.off("exit", onEarlyExit);
         };
         const onStdout = (chunk: string) => {
-          pendingLine = appendBoundedLog(pendingLine, chunk, MAX_STARTUP_LOG_BYTES);
-          const lines = pendingLine.split(/\r?\n/);
-          pendingLine = lines.pop() ?? "";
+          const lines = (pendingLine + chunk).split(/\r?\n/);
+          const tail = lines.pop() ?? "";
+          pendingLine = tail.length <= MAX_STARTUP_LOG_BYTES ? tail : tail.slice(-MAX_STARTUP_LOG_BYTES);
           if (lines.includes(readyLine)) {
             cleanupStartup();
             done();
