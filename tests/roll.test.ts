@@ -59,13 +59,17 @@ test("check@1/roll rolls valid dice, rejects bad expressions, updates log, and r
   assert.equal(r1.ok, true);
   assert.deepEqual(r1.value, { dice: "2d20kh1+3", rolls: [1, 20], kept: [20], total: 23 });
 
-  // Check log panel now renders in multiple languages.
+  // Check log panel now renders in multiple languages (log card + quick actions + custom roll & check forms).
   const afterViews = (await game.views()).filter((v) => v.plugin === "official.checks");
-  assert.equal(afterViews.length, 2); // card + quick actions
+  assert.equal(afterViews.length, 4);
   const cardEn = game.render(afterViews[0]!, "en");
   const cardZh = game.render(afterViews[0]!, "zh");
   assert.equal(cardEn.type, "card");
   assert.equal(cardZh.type, "card");
+  const rollFormEn = game.render(afterViews[2]!, "en");
+  const checkFormEn = game.render(afterViews[3]!, "en");
+  assert.equal(rollFormEn.type === "form" && rollFormEn.call, "check@1/roll");
+  assert.equal(checkFormEn.type === "form" && checkFormEn.call, "check@1/start");
   assert.match(cardEn.title, /Check log \(1\)/);
   assert.match(cardZh.title, /\(1\)|\uff081\uff09/);
   assert.equal(cardEn.rows[0]!.name, "Climb check");
@@ -114,13 +118,17 @@ test("check@1/start runs world system, modifiers, failure costs, and check log w
   // Roll 0.9 -> 91 > 50 -> failure on percentile, triggering alert +1 cost!
   const { kernel, game } = await setup({ rolls: [0.9, 0.1], checksSettings, sheetSettings, dbPath });
 
-  // Configured world shows quick roll & check actions in panel even before first roll.
+  // Configured world shows quick roll & check actions plus custom roll & check forms in panel even before first roll.
   const startViews = (await game.views()).filter((v) => v.plugin === "official.checks");
-  assert.equal(startViews.length, 1);
+  assert.equal(startViews.length, 3);
   const choices = game.render(startViews[0]!, "en");
   assert.equal(choices.type, "choices");
   assert.equal(choices.options[0]!.call, "check@1/roll");
   assert.equal(choices.options[1]!.call, "check@1/start");
+  const customCheck = game.render(startViews[2]!, "en");
+  assert.ok(customCheck.type === "form" && customCheck.call === "check@1/start");
+  assert.equal(customCheck.fields.some((f) => f.name === "kind" && f.kind === "select" && f.options.some((o) => o.value === "stealth")), true);
+  assert.equal(customCheck.fields.some((f) => f.name === "difficulty" && f.kind === "select" && f.options.map((o) => o.value).join(",") === "easy,normal,hard,extreme"), true);
 
   // Start a check directly as the player.
   const started = await game.call("check@1/start", { what: "Slip past the gate", kind: "stealth", difficulty: "normal" });

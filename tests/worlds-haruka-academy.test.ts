@@ -157,10 +157,10 @@ test("Haruka Academy plays to Festival Day with demo model in en and zh, flippin
     const preservedViews = (await game.views()).map((v) => JSON.stringify(game.render(v, tc.language))).join("\n");
     assert.ok(preservedViews.includes(tc.preserved), `${tc.language}: club_review should be ${tc.preserved}`);
 
-    // 7. Undo reverts club_review preservation cleanly, then re-apply it.
+    // 7. Undo reverts club_review preservation cleanly (card value reverts; form select still lists all stage choices), then re-apply it.
     assert.ok((await game.call("kernel@1/undo", null)).ok);
-    const revertedViews = (await game.views()).map((v) => JSON.stringify(game.render(v, tc.language))).join("\n");
-    assert.equal(revertedViews.includes(tc.preserved), false, `${tc.language}: undo should revert club_review`);
+    const revertedCards = (await game.views()).filter((v) => v.block.type === "card").map((v) => JSON.stringify(game.render(v, tc.language))).join("\n");
+    assert.equal(revertedCards.includes(tc.preserved), false, `${tc.language}: undo should revert club_review`);
     assert.ok((await game.call("sheet@1/set", { id: "club_review", value: tc.preserved })).ok);
 
     // 8. Play forward through the remaining 20 days with demo model to reach the Festival Day ending stage.
