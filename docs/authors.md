@@ -190,3 +190,29 @@ Node strips types. To type-check separately, save this as `tsconfig.json` in the
 | `unknown value` or `unknown stage` | Check the provider, id and translated spelling. |
 | `quest and goal belong together` | Supply both or omit both. |
 | `has no text "today"` | Check the key and English file under `texts/en/`. |
+
+## Equipment, consumables and trading
+
+Plain worlds only need `official.items.start[]` entries with `name`, optional `about`, and `count`; their bag stays a simple list. When a world uses equipment, consumables or trading, `official.items` also accepts optional `currency`, `shop[]`, and item fields `id`, `slot`, `equipped`, `equippable`, `usable`, `price`, and `effects`:
+
+```json
+{
+  "currency": { "value": "gold", "name": "Gold" },
+  "start": [
+    { "id": "blade", "name": "Short sword", "slot": "weapon", "equipped": true, "price": 6,
+      "effects": { "damage": "1d6", "check": { "attribute": "might", "modifier": 2 } } },
+    { "id": "potion", "name": "Healing draught", "count": 2, "price": 8,
+      "effects": { "heal": "2d4+2" } }
+  ],
+  "shop": [
+    { "id": "shield", "name": "Iron shield", "slot": "armor", "price": 15,
+      "effects": { "armor": 2 }, "about": "Sturdy wooden core with iron rim" }
+  ]
+}
+```
+
+- **Equipment**: items with `slot`, `equipped`, `equippable`, `effects.damage`, or `effects.armor` can be equipped and unequipped (`items@1/equip`, `items@1/unequip`). Equipping into an occupied `slot` replaces the previous item in that slot. Other plugins (such as combat) read equipped gear and effects through `items@1/list`.
+- **Consumables**: items with `usable: true` or `effects.heal` (integer or dice such as `2d4+2`, applied through `health@1`), `effects.change` (sheet value deltas by id), or `effects.move` (sheet stage moves by id) can be consumed via `items@1/use`. If any sheet effect is refused, the whole step rolls back and the item is not spent.
+- **Dropping**: `items@1/drop` removes a validated quantity of a carried item.
+- **Trading**: set `currency` to `{ "value": "<sheet value id>", "name": "..." }` (checked via `values@1` and updated via `sheet@1`) or `{ "item": "<bag item id or name>", "name": "..." }`. `items@1/buy` refuses unaffordable purchases with no partial state change; affordable buys and `items@1/sell` settle currency and items in one atomic step.
+
