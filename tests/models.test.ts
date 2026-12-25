@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { estimateCost, models, resolvePrice } from "../plugins/models/index.ts";
+import { defaultProviderUrls, estimateCost, models, modelsSchema, resolvePrice, testConnection } from "../plugins/models/index.ts";
 
 const chunk = (delta: object, finish: string | null = null) =>
   `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
@@ -201,4 +201,201 @@ test("a network failure after output is final", async () => {
   await assert.rejects(ask([{ role: "user", text: "hi" }]), { retryable: false });
   assert.deepEqual(previews, ["First."]);
   assert.equal(requests.length, 1);
+});
+
+const anthropicEvent = (event: string, data: object) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+
+test("anthropic provider routes to native Messages API, streams text/tools/cache, and scrubs keys", async (t) => {
+  const key = "ant-secret-1234567890";
+  process.env.TEST_ANT_KEY = key;
+  process.env.ANTHROPIC_API_KEY = "ambient-anthropic-must-not-leak";
+  process.env.ANTHROPIC_BASE_URL = "https://ambient.invalid/v1";
+  t.after(() => {
+    delete process.env.TEST_ANT_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_BASE_URL;
+  });
+
+  const seen: { url: string; headers: Headers; body: any }[] = [];
+  const sse =
+    anthropicEvent("message_start", {
+      type: "message_start",
+      message: { id: "msg_1", model: "claude-sonnet-4-5", role: "assistant", usage: { input_tokens: 100, cache_read_input_tokens: 40 }, content: [] },
+    }) +
+    anthropicEvent("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }) +
+    anthropicEvent("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hello " } }) +
+    anthropicEvent("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "world!" } }) +
+    anthropicEvent("content_block_stop", { type: "content_block_stop", index: 0 }) +
+    anthropicEvent("content_block_start", { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "tu_1", name: "combat_1_start", input: {} } }) +
+    anthropicEvent("content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"hp":5}' } }) +
+    anthropicEvent("content_block_stop", { type: "content_block_stop", index: 1 }) +
+    anthropicEvent("message_delta", { type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 12 } }) +
+    anthropicEvent("message_stop", { type: "message_stop" });
+
+  const plugin = models(
+    {
+      providers: {
+        claude: { type: "anthropic", key: "TEST_ANT_KEY" },
+        noKey: { type: "anthropic", url: "http://proxy.test/v1" },
+      },
+      text: { default: "claude/claude-sonnet-4-5", judge: "noKey/claude-haiku-4-5" },
+      params: { default: { maxOutputTokens: 256, temperature: 0.6 } },
+    },
+    {
+      fetch: async (url, init) => {
+        seen.push({ url: String(url), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
+        return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
+      },
+    },
+  );
+  const text = plugin.provides.get("model@1")!.methods.text!;
+  const previews: string[] = [];
+  const res = (await text(
+    {
+      purpose: "narrate",
+      preview: true,
+      messages: [{ role: "system", text: "Be brief." }, { role: "user", text: "Hi" }],
+      tools: [{ name: "combat@1/start", description: "Start fight", input: { type: "object", properties: { hp: { type: "integer" } } } }],
+    },
+    { preview: async (p: string) => void previews.push(p), signal: new AbortController().signal },
+  )) as any;
+
+  assert.equal(seen[0]!.url, `${defaultProviderUrls.anthropic}/messages`);
+  assert.equal(seen[0]!.headers.get("x-api-key"), key);
+  assert.equal(seen[0]!.body.model, "claude-sonnet-4-5");
+  assert.equal(seen[0]!.body.max_tokens, 256);
+  assert.equal(seen[0]!.body.temperature, 0.6);
+  assert.deepEqual(previews, ["Hello ", "world!"]);
+  assert.equal(res.text, "Hello world!");
+  assert.deepEqual(res.toolCalls, [{ name: "combat@1/start", input: { hp: 5 } }]);
+  assert.equal(res.usage.cached, 40);
+  assert.equal(res.usage.output, 12);
+
+  // Provider with no key never falls back to ambient ANTHROPIC_API_KEY.
+  await text(
+    { purpose: "judge", preview: false, messages: [{ role: "user", text: "Hi" }], tools: [] },
+    { preview: async () => {}, signal: new AbortController().signal },
+  );
+  assert.equal(seen[1]!.url, "http://proxy.test/v1/messages");
+  assert.equal(seen[1]!.headers.get("x-api-key"), "");
+
+  // testConnection uses Anthropic SDK path and scrubs apiKey on error.
+  let testedUrl = "";
+  const conn = await testConnection({
+    provider: "claude",
+    type: "anthropic",
+    model: "claude-sonnet-4-5",
+    apiKey: key,
+    fetch: async (url) => {
+      testedUrl = String(url);
+      return new Response(JSON.stringify({ type: "error", error: { type: "authentication_error", message: `bad ${key}` } }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  });
+  assert.equal(testedUrl, `${defaultProviderUrls.anthropic}/messages`);
+  assert.equal(conn.ok, false);
+  if (!conn.ok) assert.doesNotMatch(conn.error, /ant-se|567890/);
+});
+
+test("google provider routes to native Gemini API, streams text/tools/cache, and isolates ambient keys", async (t) => {
+  const key = "goog-secret-9876543210";
+  process.env.TEST_GOOG_KEY = key;
+  process.env.GOOGLE_GENERATIVE_AI_API_KEY = "ambient-google-must-not-leak";
+  t.after(() => {
+    delete process.env.TEST_GOOG_KEY;
+    delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  });
+
+  const seen: { url: string; headers: Headers; body: any }[] = [];
+  const sse =
+    `data: ${JSON.stringify({
+      candidates: [{ content: { role: "model", parts: [{ text: "Storm " }] } }],
+    })}\n\n` +
+    `data: ${JSON.stringify({
+      candidates: [{
+        content: {
+          role: "model",
+          parts: [
+            { text: "ahead." },
+            { functionCall: { name: "combat_1_start", args: { hp: 7 } } },
+          ],
+        },
+        finishReason: "STOP",
+      }],
+      usageMetadata: { promptTokenCount: 120, cachedContentTokenCount: 50, candidatesTokenCount: 15 },
+    })}\n\n`;
+
+  const plugin = models(
+    {
+      providers: {
+        gem: { type: "google", key: "TEST_GOOG_KEY" },
+        custom: { type: "google", url: "http://gem-proxy.test/v1beta" },
+      },
+      text: { default: "gem/gemini-2.5-flash", judge: "custom/gemini-2.5-flash" },
+      params: { default: { maxOutputTokens: 512, temperature: 0.4, topK: 32 } },
+    },
+    {
+      fetch: async (url, init) => {
+        seen.push({ url: String(url), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
+        return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
+      },
+    },
+  );
+  const text = plugin.provides.get("model@1")!.methods.text!;
+  const previews: string[] = [];
+  const res = (await text(
+    {
+      purpose: "narrate",
+      preview: true,
+      messages: [{ role: "system", text: "Narrate." }, { role: "user", text: "Go" }],
+      tools: [{ name: "combat@1/start", description: "Start fight", input: { type: "object", properties: { hp: { type: "integer" } } } }],
+    },
+    { preview: async (p: string) => void previews.push(p), signal: new AbortController().signal },
+  )) as any;
+
+  assert.equal(seen[0]!.url, `${defaultProviderUrls.google}/models/gemini-2.5-flash:streamGenerateContent?alt=sse`);
+  assert.equal(seen[0]!.headers.get("x-goog-api-key"), key);
+  assert.equal(seen[0]!.body.generationConfig.maxOutputTokens, 512);
+  assert.equal(seen[0]!.body.generationConfig.temperature, 0.4);
+  assert.equal(seen[0]!.body.generationConfig.topK, 32);
+  assert.deepEqual(previews, ["Storm ", "ahead."]);
+  assert.equal(res.text, "Storm ahead.");
+  assert.deepEqual(res.toolCalls, [{ name: "combat@1/start", input: { hp: 7 } }]);
+  assert.equal(res.usage.cached, 50);
+  assert.equal(res.usage.output, 15);
+
+  // Provider with no key never falls back to ambient GOOGLE_GENERATIVE_AI_API_KEY.
+  await text(
+    { purpose: "judge", preview: false, messages: [{ role: "user", text: "Go" }], tools: [] },
+    { preview: async () => {}, signal: new AbortController().signal },
+  );
+  assert.equal(seen[1]!.url, "http://gem-proxy.test/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse");
+  assert.equal(seen[1]!.headers.get("x-goog-api-key"), "");
+
+  // testConnection succeeds via native Google generateContent endpoint.
+  let testedUrl = "";
+  const ok = await testConnection({
+    provider: "gem",
+    type: "google",
+    model: "gemini-2.5-flash",
+    apiKey: key,
+    fetch: async (url) => {
+      testedUrl = String(url);
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { role: "model", parts: [{ text: "OK" }] }, finishReason: "STOP" }],
+          usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 1 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    },
+  });
+  assert.equal(testedUrl, `${defaultProviderUrls.google}/models/gemini-2.5-flash:generateContent`);
+  assert.deepEqual(ok, { ok: true });
+
+  // Schema validation: openai-compatible still requires url; anthropic and google allow omitting url.
+  assert.equal(modelsSchema.safeParse({ providers: { o: { type: "openai-compatible" } }, text: { default: "o/m" } }).success, false);
+  assert.equal(modelsSchema.safeParse({ providers: { a: { type: "anthropic" }, g: { type: "google" } }, text: { default: "a/m" } }).success, true);
 });

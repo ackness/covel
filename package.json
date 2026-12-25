@@ -18,6 +18,8 @@
     "test:browser": "node --test --test-timeout=60000 \"tests/browser/**/*.spec.ts\""
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.125",
+    "@ai-sdk/google": "^4.0.145",
     "@ai-sdk/openai-compatible": "^3.0.0",
     "ai": "^7.1.0",
     "intl-messageformat": "^12.2.1",

@@ -130,5 +130,10 @@
   "plugin_settings": "插件设置",
   "plugin_defaults": "新局默认设置",
   "reset_defaults": "恢复默认",
-  "no_changes": "没有需要保存的改动。"
+  "no_changes": "没有需要保存的改动。",
+  "provider_type": "接口类型",
+  "provider_openai_compatible": "OpenAI 兼容",
+  "provider_anthropic": "Anthropic",
+  "provider_google": "Google (Gemini)",
+  "provider_url_default": "可选 · 默认"
 }
