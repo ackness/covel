@@ -5,7 +5,7 @@
   padding: 0.15rem;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--raised);
+  background: var(--surface);
 }
 .view-toggle[hidden],
 .stage-view[hidden],
@@ -22,9 +22,9 @@
   font-weight: 500;
 }
 .view-toggle button[aria-pressed="true"] {
-  background: var(--surface);
+  background: var(--hover-bg);
   color: var(--text);
-  box-shadow: var(--card-shadow);
+  font-weight: 600;
 }
 
 .game.in-stage .reading {
