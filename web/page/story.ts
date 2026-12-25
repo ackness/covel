@@ -1,5 +1,6 @@
 import type { Json, ReadableBlock } from "#kernel";
 import type { ShownStep } from "../messages.ts";
+import { drawImage } from "./assets.ts";
 import { el } from "./dom.ts";
 import { parseProse, type Inline } from "./format.ts";
 import { t } from "./start.ts";
@@ -46,7 +47,7 @@ export function drawBlock(block: ReadableBlock, options: DrawOptions = {}): HTML
     node = el(
       "section",
       { className: "card" },
-      block.image !== undefined && el("img", { src: `/worlds/${block.image}`, alt: "" }),
+      block.image !== undefined && drawImage(block.image),
       el("h2", { textContent: block.title }),
       block.text !== undefined && el("p", { textContent: block.text }),
       ...block.rows.map(({ name, value, share }) => {

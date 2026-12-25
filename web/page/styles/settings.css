@@ -290,3 +290,13 @@ dialog.settings-dialog > .adjust {
 .option small { display: block; }
 .option small:not(.problem), .adjust > small { color: var(--muted); }
 .option input { flex: none; width: 1.15rem; height: 1.15rem; accent-color: var(--accent); }
+.asset-slot { display: grid; place-items: center; min-height: 7rem; border: 1px dashed var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); font-size: 0.85rem; overflow: hidden; }
+.asset-slot[data-state="ready"] { display: block; min-height: 0; border: 0; background: none; }
+.asset-slot img { display: block; width: 100%; height: auto; border-radius: var(--radius-sm); }
+.portrait-upload { display: flex; gap: 0.45rem; align-items: center; }
+.portrait-upload input[type="text"] { flex: 1; min-width: 0; padding: 0.42rem 0.65rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--text); font: inherit; font-size: 0.86rem; }
+.portrait-upload button { flex: none; }
+.portrait-list { display: grid; gap: 0.5rem; margin-top: 0.45rem; }
+.portrait-item { display: flex; align-items: center; gap: 0.6rem; padding: 0.45rem 0.6rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
+.portrait-item img { width: 2.5rem; height: 2.5rem; object-fit: cover; border-radius: var(--radius-sm); flex: none; }
+.portrait-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.88rem; }

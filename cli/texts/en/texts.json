@@ -130,5 +130,12 @@
   "plugin_settings": "Plugin settings",
   "plugin_defaults": "Defaults for new games",
   "reset_defaults": "Reset",
-  "no_changes": "No changes to save."
+  "no_changes": "No changes to save.",
+  "asset_loading": "Loading image…",
+  "asset_failed": "Image unavailable",
+  "portraits": "Portraits",
+  "portrait_name": "Character name",
+  "upload_portrait": "Upload portrait",
+  "add_to_cast": "Add to cast",
+  "portrait_invalid": "Choose a PNG, JPEG or WebP image (up to 5 MB)."
 }

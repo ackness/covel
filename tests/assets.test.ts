@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -12,6 +14,7 @@ import { createProgram } from "../cli/program.ts";
 import { assetsPlugin, createAssetStore, detectAssetMime } from "../plugins/assets/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { createWeb } from "../web/server.ts";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
@@ -270,4 +273,75 @@ test("sandboxed external plugin can reserve, put, and inspect assets@1 while pla
   // Player CAN delete via assets@1/delete.
   assert.ok((await game.call("assets@1/delete", { id: item.id })).ok);
   assert.equal(store.info(item.id), null);
+});
+
+test("web server serves assets strictly as media with nosniff/CSP, handles 202 pending, upload validation and delete", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-assets-web-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const packs = findPacks();
+  const { plugins, texts } = await loadPlugins(packs);
+  const store = createAssetStore(join(dir, "assets"), { maxImageBytes: 256, maxAudioBytes: 512, maxTotalBytes: 1024 });
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), assetsPlugin(store), modelDemo(), ...plugins], texts });
+  const server = createWeb({ kernel, assets: store, hasModel: false, packs }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://localhost:${(server.address() as AddressInfo).port}`;
+
+  // Pending -> 202 on /assets/:id, 200 on /assets/:id/info
+  const pending = store.reserve({ kind: "image", label: "Scene sketch", gameId: "g1" });
+  const pendingRes = await fetch(`${base}/assets/${pending.id}`);
+  assert.equal(pendingRes.status, 202);
+  assert.equal(((await pendingRes.json()) as AssetInfo).status, "pending");
+  const infoRes = await fetch(`${base}/assets/${pending.id}/info`);
+  assert.equal(infoRes.status, 200);
+  assert.equal(((await infoRes.json()) as AssetInfo).status, "pending");
+
+  // Ready -> 200 with strict image Content-Type, nosniff, inline, CSP default-src 'none'
+  store.put({ id: pending.id, data: PNG });
+  const readyRes = await fetch(`${base}/assets/${pending.id}`);
+  assert.equal(readyRes.status, 200);
+  assert.equal(readyRes.headers.get("content-type"), "image/png");
+  assert.equal(readyRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(readyRes.headers.get("content-disposition"), "inline");
+  assert.equal(readyRes.headers.get("content-security-policy"), "default-src 'none'");
+  assert.deepEqual(Buffer.from(await readyRes.arrayBuffer()), PNG);
+
+  // Failed -> 409 on /assets/:id, 200 on /assets/:id/info
+  const broken = store.reserve({ kind: "image", gameId: "g1" });
+  store.fail({ id: broken.id, reason: "network" });
+  assert.equal((await fetch(`${base}/assets/${broken.id}`)).status, 409);
+  assert.equal(((await (await fetch(`${base}/assets/${broken.id}/info`)).json()) as AssetInfo).status, "failed");
+
+  // Upload valid portrait image succeeds; SVG, HTML, fake PNG header, audio, oversized and cross-site are rejected!
+  const upOk = await fetch(`${base}/assets/upload?game=g1&label=Mio`, {
+    method: "POST", headers: { "content-type": "image/png" }, body: PNG,
+  });
+  assert.equal(upOk.status, 200);
+  const uploaded = (await upOk.json()) as AssetInfo;
+  assert.equal(uploaded.status, "ready");
+  assert.equal(uploaded.label, "Mio");
+
+  for (const [ct, payload, expectedStatus] of [
+    ["image/svg+xml", Buffer.from("<svg><script>alert(1)</script></svg>"), 400],
+    ["text/html", Buffer.from("<html><script>alert(1)</script></html>"), 400],
+    ["image/png", Buffer.from("<svg><script>alert(1)</script></svg>"), 400],
+    ["application/octet-stream", OGG, 400],
+    ["image/png", Buffer.concat([PNG, Buffer.alloc(300)]), 413],
+  ] as const) {
+    const bad = await fetch(`${base}/assets/upload?game=g1`, {
+      method: "POST", headers: { "content-type": ct }, body: payload,
+    });
+    assert.equal(bad.status, expectedStatus, `expected ${expectedStatus} for ${ct}`);
+  }
+  const crossSite = await fetch(`${base}/assets/upload?game=g1`, {
+    method: "POST", headers: { "content-type": "image/png", "sec-fetch-site": "cross-site" }, body: PNG,
+  });
+  assert.equal(crossSite.status, 403);
+
+  // List & delete via HTTP
+  const listed = (await (await fetch(`${base}/assets?game=g1&kind=image`)).json()) as { items: AssetInfo[]; totalBytes: number };
+  assert.equal(listed.items.length, 3);
+  assert.equal(listed.totalBytes, PNG.length * 2);
+  assert.equal((await fetch(`${base}/assets/${uploaded.id}`, { method: "DELETE" })).status, 200);
+  assert.equal((await fetch(`${base}/assets/${uploaded.id}`)).status, 404);
 });
