@@ -288,7 +288,8 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   t.after(() => new Promise<void>((done) => { pubSrv.closeAllConnections(); pubSrv.close(() => done()); }));
   const pubUrl = `http://localhost:${(pubSrv.address() as AddressInfo).port}`;
   const s2 = await openReactApp(t, { browser, url: pubUrl, viewport: VIEWPORTS.desktop });
-  await s2.page.getByText("Connect a model, or play the demo").waitFor({ state: "visible" });
+  const publicNoModelBanner = s2.page.getByText("No model is set up, so the answers are fixed. See README.md.");
+  await publicNoModelBanner.waitFor({ state: "visible" });
 
   await s2.page.getByRole("button", { name: "Set up models" }).click();
   const dlg2 = s2.page.getByRole("dialog", { name: "Settings" });
@@ -306,7 +307,7 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   );
   assert.equal(leaked, false, "visitor API key must never be stored in client storage");
   await dlg2.getByRole("button", { name: "Close" }).click();
-  assert.equal(await s2.page.getByText("Connect a model, or play the demo").count(), 0);
+  assert.equal(await publicNoModelBanner.count(), 0);
 
   // Re-open Settings -> Clear key -> Home demo banner reappears!
   await s2.page.getByRole("button", { name: "Settings" }).click();
@@ -315,7 +316,7 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   await dlg2.getByRole("button", { name: "Clear key" }).click();
   await dlg2.getByRole("button", { name: "Clear key" }).waitFor({ state: "detached" });
   await dlg2.getByRole("button", { name: "Close" }).click();
-  await s2.page.getByText("Connect a model, or play the demo").waitFor({ state: "visible" });
+  await publicNoModelBanner.waitFor({ state: "visible" });
   assert.deepEqual(await s2.getCsp(), []);
   s2.assertNoErrors();
 });
