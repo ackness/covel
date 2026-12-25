@@ -103,9 +103,35 @@ test("desktop & phone: dialogue lines render nameplates and avatars in Read, sur
   });
   await assertNoOverflow(page, "desktop talkport light");
 
+  // Departing a character removes them from live speaker matching consistently with reload.
+  const leftOk = await page.evaluate(async () => {
+    const encoded = location.hash.slice(2);
+    const res = await fetch(`/games/${encoded}/call`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "scene@1/move",
+        input: { place: "pier", present: ["ge"] },
+        request: "d3-leave-su",
+      }),
+    });
+    return res.ok && Boolean(((await res.json()) as { ok?: boolean }).ok);
+  });
+  assert.equal(leftOk, true);
+  await sendAnswer(page, 'Fog shifts.\nSu Yao: "Far off now."\nOld Ge: "Still standing watch."');
+  await page.waitForFunction(() => {
+    const names = [...document.querySelectorAll(".story .dialogue-name")].map((n) => n.textContent);
+    return names.length > 0 && names.every((n) => n === "Old Ge");
+  });
+  const liveNames = await page.locator(".story .dialogue-name").allTextContents();
+  assert.ok(liveNames.length >= 2 && liveNames.every((n) => n === "Old Ge"), `departed Su Yao must not match live: ${liveNames}`);
+  await page.reload();
+  await page.locator(".story .dialogue-line").first().waitFor({ state: "visible" });
+  const reloadedNames = await page.locator(".story .dialogue-name").allTextContents();
+  assert.deepEqual(reloadedNames, liveNames, "live play and reload must match speakers identically");
+
   // Undo reverts the dialogue turn cleanly.
   await undo(page);
-  assert.equal(await page.locator(".story .dialogue-line").count(), 0);
   assertNoErrors();
 
   // Phone 390x844 + zh-CN: fullwidth colon dialogue renders Chinese nameplate & avatar without overflow.

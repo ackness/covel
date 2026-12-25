@@ -1,6 +1,6 @@
 import type { Failure, Json, Result } from "#kernel";
 import type { ScreenEvent, ShownStep } from "../messages.ts";
-import { castFromScene, mergeCast, type CastMember } from "./dialogue.ts";
+import { castFromScene } from "./dialogue.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
 import { openGameSettings } from "./settings/game.ts";
 import { createSide } from "./side.ts";
@@ -89,8 +89,8 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   let last: { what: string; request: string; text?: string; arrived: boolean } | undefined;
   /** Last seen bar fractions, so a rise or fall can be highlighted briefly on the next update. */
   let shares: Map<string, number> | undefined;
-  /** Cast members seen in `views.scene` so Read mode keeps speaker nameplates across turns. */
-  const knownCast = new Map<string, CastMember>();
+  /** True only between a live `step` event and its trailing `views` (not on screen/reload/undo). */
+  let liveStepPending = false;
 
   /** What to say is only proposed: it goes into the box, where it can still be changed. */
   function choose({ call: name, input: value }: { call: string; input: Json }): void {
@@ -287,8 +287,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         if (editing && !event.steps.some((step) => step.seq === editing!.seq)) edit();
         notice.replaceChildren();
         working = true;
-        knownCast.clear();
-        storyView.updateCast([]);
+        liveStepPending = false;
         storyView.showScreen(event.steps);
         stageView.setSteps(event.steps);
         updateTurn(event.steps);
@@ -298,6 +297,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         if (details.querySelector(".adjust")) details.close();
         notice.replaceChildren();
         working = true; // Until the views come: the game may go on by itself.
+        liveStepPending = true;
         const hasStory = storyView.appendStep(event.step);
         stageView.appendStep(event.step);
         for (const s of event.step.shows) if (s.block.type === "sound" && !s.block.loop) sound.playOnce(s.block.asset);
@@ -314,6 +314,9 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         break;
       case "failed":
         working = false;
+        liveStepPending = false;
+        storyView.clearPreview();
+        stageView.clearPreview();
         stopAuto(false);
         report(event.error, () => void open(input.value)); // Whoever opens a game sets it going again.
         break;
@@ -323,16 +326,11 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         working = false;
         seen = event.seen;
         isSpectator = event.on.includes("official.narrator-spectator");
-        if (event.scene.length === 0) {
-          if (knownCast.size > 0) {
-            knownCast.clear();
-            storyView.updateCast([]);
-          }
-        } else if (mergeCast(knownCast, castFromScene(event.scene))) {
-          storyView.updateCast([...knownCast.values()]);
-        }
-        stageView.setScene(event.scene, [...knownCast.values()]);
-        sound.setLoop([...event.scene, ...event.panel, ...event.focus]);
+        const fromLiveStep = liveStepPending;
+        liveStepPending = false;
+        storyView.updateCast(castFromScene(event.scene));
+        stageView.setScene(event.scene);
+        sound.syncViews([...event.scene, ...event.panel, ...event.focus], fromLiveStep);
         hasScene = event.scene.some((v) => v.block.type === "card");
         viewToggle.hidden = !hasScene;
         if (!hasScene && stageView.isActive()) setViewMode("read");

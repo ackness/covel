@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import type { Browser, Page } from "playwright";
 import { consent, snapshot } from "../../cli/plugins.ts";
+import { createAssetStore } from "../../plugins/assets/index.ts";
 import {
   VIEWPORTS,
   assertNoOverflow,
@@ -59,6 +60,7 @@ async function makeMusicPack(t: TestContext): Promise<{ packsDir: string; gamesP
   await writeFile(join(worldDir, "calm.wav"), wav);
   await writeFile(join(worldDir, "tense.wav"), wav);
   await writeFile(join(worldDir, "chime.wav"), wav);
+  await writeFile(join(worldDir, "stinger.wav"), wav);
   await writeFile(join(worldDir, "notes.txt"), "not audio");
 
   await writeFile(join(sfxDir, "plugin.json"), JSON.stringify({
@@ -88,6 +90,7 @@ async function makeMusicPack(t: TestContext): Promise<{ packsDir: string; gamesP
         places: [
           { id: "harbour", name: "Harbour", mood: "calm" },
           { id: "vault", name: "Vault", mood: "tense" },
+          { id: "shrine", name: "Shrine", mood: "solemn" },
           { id: "quiet", name: "Quiet Pier" },
         ],
         start: { place: "harbour", mood: "calm", timeOfDay: "Morning" },
@@ -96,6 +99,7 @@ async function makeMusicPack(t: TestContext): Promise<{ packsDir: string; gamesP
         tracks: [
           { id: "harbour-calm", place: "harbour", asset: "musicdemo/calm.wav" },
           { id: "vault-tense", place: "vault", mood: "tense", asset: "musicdemo/tense.wav" },
+          { id: "shrine-stinger", place: "shrine", asset: "musicdemo/stinger.wav", loop: false },
         ],
       },
     },
@@ -178,6 +182,20 @@ test("desktop & phone: audio MIME serving, Sound settings persistence, live trac
   await page.waitForFunction(() => document.documentElement.dataset.musicTrack === "/worlds/musicdemo/calm.wav");
   assert.ok(wavRequests.includes("/worlds/musicdemo/chime.wav"), "live step should play one-shot chime");
 
+  // Move to Shrine (loop: false scene track) -> plays stinger ONCE on live move, never replays on repeat turn/reload/undo.
+  await callGameMethod(page, "scene@1/move", { place: "shrine", mood: "solemn" });
+  await page.waitForFunction(() => document.documentElement.dataset.musicTrack === undefined);
+  await page.waitForTimeout(150);
+  assert.equal(wavRequests.filter((p) => p.endsWith("/stinger.wav")).length, 1, "one-shot scene track plays once on live move");
+  await sendAnswer(page, "Pause inside the shrine");
+  await page.waitForTimeout(150);
+  assert.equal(wavRequests.filter((p) => p.endsWith("/stinger.wav")).length, 1, "same matched one-shot track does not replay");
+  await page.reload();
+  await page.locator("main.game").waitFor({ state: "visible" });
+  assert.equal(await waitForState(page, "idle"), "idle");
+  await page.waitForTimeout(150);
+  assert.equal(wavRequests.filter((p) => p.endsWith("/stinger.wav")).length, 1, "reload does not replay one-shot scene track");
+
   // Move to Vault (tense) -> switches looping track to tense.wav.
   await callGameMethod(page, "scene@1/move", { place: "vault", mood: "tense" });
   await page.waitForFunction(() => document.documentElement.dataset.musicTrack === "/worlds/musicdemo/tense.wav");
@@ -187,9 +205,10 @@ test("desktop & phone: audio MIME serving, Sound settings persistence, live trac
   await callGameMethod(page, "scene@1/move", { place: "quiet" });
   await page.waitForFunction(() => document.documentElement.dataset.musicTrack === undefined);
 
-  // Undo restores tense.wav cleanly.
+  // Undo restores tense.wav cleanly without replaying stinger.
   await callGameMethod(page, "kernel@1/undo", null);
   await page.waitForFunction(() => document.documentElement.dataset.musicTrack === "/worlds/musicdemo/tense.wav");
+  assert.equal(wavRequests.filter((p) => p.endsWith("/stinger.wav")).length, 1);
 
   // Reloading preserves Sound preferences & looping track without replaying historical one-shot chime.
   const chimeCountBeforeReload = wavRequests.filter((p) => p.endsWith("/chime.wav")).length;
@@ -235,4 +254,54 @@ test("desktop & phone: audio MIME serving, Sound settings persistence, live trac
   assert.match((await mobileSound.textContent()) ?? "", /\u97f3\u91cf/);
   await assertNoOverflow(mobile.page, "phone settings zh-CN");
   mobile.assertNoErrors();
+});
+
+test("pending asset-... looping music auto-starts when bytes arrive without a new turn", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-d4-pending-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsDir = join(root, "packs");
+  const worldDir = join(packsDir, "pendingmusic");
+  const gamesPath = join(root, "games.db");
+  await mkdir(worldDir, { recursive: true });
+
+  const store = createAssetStore(join(root, "assets"));
+  const pendingTrack = store.reserve({ kind: "audio", label: "Harbour theme" });
+  await writeFile(join(worldDir, "world.json"), JSON.stringify({
+    title: { en: "Pending Score", zh: "\u5f85\u5c31\u7eea\u914d\u4e50" },
+    summary: { en: "Waits for pending audio asset.", zh: "\u7b49\u5f85\u5ef6\u8fdf\u97f3\u9891\u3002" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.scene", "official.music"],
+    settings: {
+      "official.narrator": { world: "Waves lap against the dock." },
+      "official.scene": { places: [{ id: "dock", name: "Dock" }], start: { place: "dock" } },
+      "official.music": { tracks: [{ id: "dock-theme", place: "dock", asset: pendingTrack.id, loop: true }] },
+    },
+  }));
+
+  const server = await startServer(t, { args: ["--packs", packsDir, "--games", gamesPath] });
+  const { page, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
+  const assetFetches: string[] = [];
+  page.on("request", (req) => {
+    const p = new URL(req.url()).pathname;
+    if (p === `/assets/${pendingTrack.id}`) assetFetches.push(p);
+  });
+
+  await page.evaluate(() => localStorage.setItem("soundEnabled", "1"));
+  await page.locator("nav.worlds button", { hasText: "Pending Score" }).click();
+  await page.locator(".hero-actions button.action").first().click();
+  await page.locator("main.game").waitFor({ state: "visible" });
+  assert.equal(await waitForState(page, "idle"), "idle");
+
+  // While pending, /info is polled and the raw /assets/:id media URL is not prematurely loaded.
+  await page.waitForTimeout(200);
+  assert.equal(assetFetches.length, 0);
+
+  // Finalize the pending audio asset out-of-band (no new turn) -> player automatically loads and starts it.
+  store.put({ id: pendingTrack.id, data: silentWav() });
+  await page.waitForFunction(
+    (url: string) => document.documentElement.dataset.musicTrack === url && document.documentElement.dataset.sound === "playing",
+    `/assets/${pendingTrack.id}`,
+  );
+  assert.ok(assetFetches.length >= 1, "pending audio asset should be fetched once ready");
+  assertNoErrors();
 });

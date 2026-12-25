@@ -3,10 +3,74 @@ import { el } from "./dom.ts";
 import { t } from "./start.ts";
 
 const ASSET_ID = /^asset-[a-z0-9]{4,32}$/;
+const readyAssets = new Set<string>();
 export const isAssetId = (ref: string) => ASSET_ID.test(ref);
+export const isAssetReady = (ref: string) => readyAssets.has(ref);
 export const imageSrc = (ref: string) => (isAssetId(ref) ? `/assets/${encodeURIComponent(ref)}` : `/worlds/${ref}`);
 
-type AssetMeta = { id: string; status: "pending" | "ready" | "failed"; label?: string };
+export type AssetMeta = { id: string; status: "pending" | "ready" | "failed"; label?: string };
+
+/** Polls `/assets/:id/info` with backoff until `ready` or `failed`, cancelling immediately on `signal` abort. */
+export async function waitForAsset(ref: string, signal?: AbortSignal): Promise<AssetMeta | null> {
+  if (!isAssetId(ref) || signal?.aborted) return null;
+  if (readyAssets.has(ref)) return { id: ref, status: "ready" };
+  let delay = 300;
+  while (!signal?.aborted) {
+    const res = await fetch(`/assets/${encodeURIComponent(ref)}/info`, { signal }).catch(() => undefined);
+    if (signal?.aborted) return null;
+    if (!res || !res.ok) return { id: ref, status: "failed" };
+    const info = (await res.json().catch(() => undefined)) as AssetMeta | undefined;
+    if (signal?.aborted) return null;
+    if (!info) return { id: ref, status: "failed" };
+    if (info.status === "ready") {
+      readyAssets.add(ref);
+      return info;
+    }
+    if (info.status === "failed") return info;
+    await new Promise<void>((resolve) => {
+      const stop = () => (clearTimeout(timer), resolve());
+      const timer = setTimeout(() => (signal?.removeEventListener("abort", stop), resolve()), delay);
+      signal?.addEventListener("abort", stop, { once: true });
+    });
+    delay = Math.min(delay * 2, 1200);
+  }
+  return null;
+}
+
+/** Attaches a world image immediately or waits on a pending `asset-...` id and swaps in once ready. */
+export function attachAssetImage(
+  img: HTMLImageElement,
+  ref: string,
+  options: { signal?: AbortSignal; fallback?: HTMLElement } = {},
+): void {
+  if (!isAssetId(ref)) {
+    img.src = `/worlds/${ref}`;
+    return;
+  }
+  img.dataset.assetId = ref;
+  if (readyAssets.has(ref)) {
+    img.dataset.state = "ready";
+    img.src = imageSrc(ref);
+    if (options.fallback) options.fallback.hidden = true;
+    return;
+  }
+  img.dataset.state = "pending";
+  img.hidden = true;
+  void (async () => {
+    await Promise.resolve();
+    const alive = () => (options.signal ? !options.signal.aborted : img.isConnected);
+    if (!alive()) return;
+    const info = await waitForAsset(ref, options.signal);
+    if (!info || !alive()) return;
+    img.dataset.state = info.status;
+    if (info.status === "ready") {
+      img.src = imageSrc(ref);
+      if (!img.alt && info.label) img.alt = info.label;
+      img.hidden = false;
+      if (options.fallback) options.fallback.hidden = true;
+    }
+  })();
+}
 
 /** Draws a world image or a stored/pending asset with a live placeholder until bytes arrive. */
 export function drawImage(ref: string): HTMLElement {
@@ -16,33 +80,13 @@ export function drawImage(ref: string): HTMLElement {
   slot.dataset.state = "pending";
   void (async () => {
     await Promise.resolve();
-    let delay = 300;
-    while (slot.isConnected) {
-      const res = await fetch(`/assets/${encodeURIComponent(ref)}/info`).catch(() => undefined);
-      if (!slot.isConnected) return;
-      if (!res || !res.ok) {
-        slot.dataset.state = "failed";
-        slot.ariaBusy = "false";
-        slot.replaceChildren(el("span", { textContent: t("asset_failed") }));
-        return;
-      }
-      const info = (await res.json()) as AssetMeta;
-      if (!slot.isConnected) return;
-      if (info.status === "ready") {
-        slot.dataset.state = "ready";
-        slot.ariaBusy = "false";
-        slot.replaceChildren(el("img", { src: imageSrc(ref), alt: info.label ?? "" }));
-        return;
-      }
-      if (info.status === "failed") {
-        slot.dataset.state = "failed";
-        slot.ariaBusy = "false";
-        slot.replaceChildren(el("span", { textContent: t("asset_failed") }));
-        return;
-      }
-      await new Promise((r) => setTimeout(r, delay));
-      delay = Math.min(delay * 2, 1200);
-    }
+    const info = slot.isConnected ? await waitForAsset(ref) : null;
+    if (!info || !slot.isConnected) return;
+    slot.dataset.state = info.status;
+    slot.ariaBusy = "false";
+    slot.replaceChildren(
+      info.status === "ready" ? el("img", { src: imageSrc(ref), alt: info.label ?? "" }) : el("span", { textContent: t("asset_failed") }),
+    );
   })();
   return slot;
 }

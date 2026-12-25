@@ -1,5 +1,5 @@
 import type { ViewBlock } from "../messages.ts";
-import { isAssetId } from "./assets.ts";
+import { isAssetId, isAssetReady, waitForAsset } from "./assets.ts";
 
 const WORLD_AUDIO = /^[\w-]+\/[\w-]+(?:\.[\w-]+)*\.(?:ogg|mp3|wav|webm)$/;
 const listeners = new Set<() => void>();
@@ -20,21 +20,29 @@ export const setSoundVolume = (volume: number): void =>
 
 /** Manages one looping scene track and live one-shot sounds for an open game. */
 export function createSoundPlayer(signal: AbortSignal) {
-  let desiredLoop: string | null = null;
+  let desiredLoopRef: string | null = null;
+  let waitingRef: string | null = null;
+  let lastOnceKey = "";
   let loopAudio: HTMLAudioElement | undefined;
   let loopUrl = "";
   let retryPending = false;
+  let loopWait: AbortController | undefined;
+  const onceWaits = new Set<AbortController>();
   const oneshots = new Set<HTMLAudioElement>();
 
+  const abortLoopWait = () => { if (loopWait) (loopWait.abort(), loopWait = undefined, waitingRef = null); };
+  const abortOnceWaits = () => { for (const ac of onceWaits) ac.abort(); onceWaits.clear(); };
   const syncDataset = () => {
     const data = document.documentElement.dataset;
     if (signal.aborted) return (delete data.sound, delete data.musicTrack);
     const enabled = isSoundEnabled();
+    const url = desiredLoopRef ? soundSrc(desiredLoopRef) : null;
     data.sound = !enabled ? "off" : loopAudio && loopUrl && !loopAudio.paused ? "playing" : "on";
-    if (enabled && desiredLoop) data.musicTrack = desiredLoop;
+    if (enabled && url) data.musicTrack = url;
     else delete data.musicTrack;
   };
   const stopLoop = () => {
+    abortLoopWait();
     if (loopAudio) (halt(loopAudio), loopAudio = undefined, loopUrl = "");
     retryPending = false;
   };
@@ -43,23 +51,61 @@ export function createSoundPlayer(signal: AbortSignal) {
       () => { if (audio === loopAudio) (retryPending = false, syncDataset()); },
       () => { if (audio === loopAudio && !signal.aborted && isSoundEnabled() && !audio.error) (retryPending = true, syncDataset()); },
     );
+  const startOnce = (src: string) => {
+    const audio = Object.assign(new Audio(), { volume: getSoundVolume() });
+    const done = () => oneshots.delete(audio);
+    audio.onended = audio.onerror = done;
+    audio.src = src;
+    oneshots.add(audio);
+    void audio.play().catch(done);
+  };
+  const playOnce = (asset: string) => {
+    const src = !signal.aborted && isSoundEnabled() ? soundSrc(asset) : null;
+    if (!src) return;
+    if (isAssetId(asset) && !isAssetReady(asset)) {
+      const ac = new AbortController();
+      onceWaits.add(ac);
+      void waitForAsset(asset, ac.signal).then((info) => {
+        onceWaits.delete(ac);
+        if (info?.status === "ready" && !ac.signal.aborted && !signal.aborted && isSoundEnabled()) startOnce(src);
+      });
+      return;
+    }
+    startOnce(src);
+  };
   const applyLoop = () => {
     if (signal.aborted) return;
-    if (!isSoundEnabled()) return (stopLoop(), oneshots.forEach(halt), oneshots.clear(), syncDataset());
+    if (!isSoundEnabled()) return (stopLoop(), abortOnceWaits(), oneshots.forEach(halt), oneshots.clear(), syncDataset());
     const vol = getSoundVolume();
     for (const a of oneshots) a.volume = vol;
-    if (!desiredLoop) return (stopLoop(), syncDataset());
-    if (loopAudio && loopUrl === desiredLoop) {
+    const url = desiredLoopRef ? soundSrc(desiredLoopRef) : null;
+    if (!desiredLoopRef || !url) return (stopLoop(), syncDataset());
+    if (loopAudio && loopUrl === url) {
       loopAudio.volume = vol;
       if (loopAudio.paused && !retryPending && !loopAudio.error) tryPlay(loopAudio);
       return syncDataset();
     }
+    if (isAssetId(desiredLoopRef) && !isAssetReady(desiredLoopRef)) {
+      if (waitingRef === desiredLoopRef) return syncDataset();
+      stopLoop();
+      const ref = desiredLoopRef;
+      const ac = new AbortController();
+      loopWait = ac;
+      waitingRef = ref;
+      syncDataset();
+      void waitForAsset(ref, ac.signal).then((info) => {
+        if (loopWait === ac) (loopWait = undefined, waitingRef = null);
+        if (info?.status === "ready" && !ac.signal.aborted && !signal.aborted && isSoundEnabled() && desiredLoopRef === ref) applyLoop();
+        else syncDataset();
+      });
+      return;
+    }
     stopLoop();
     const audio = Object.assign(new Audio(), { loop: true, preload: "auto", volume: vol });
     audio.onerror = () => { if (audio === loopAudio) syncDataset(); };
-    audio.src = desiredLoop;
+    audio.src = url;
     loopAudio = audio;
-    loopUrl = desiredLoop;
+    loopUrl = url;
     syncDataset();
     tryPlay(audio);
   };
@@ -68,23 +114,20 @@ export function createSoundPlayer(signal: AbortSignal) {
   addEventListener("pointerdown", resume, { signal });
   addEventListener("keydown", resume, { signal });
   listeners.add(applyLoop);
-  signal.addEventListener("abort", () => (listeners.delete(applyLoop), stopLoop(), oneshots.forEach(halt), oneshots.clear(), syncDataset()), { once: true });
+  signal.addEventListener("abort", () => (listeners.delete(applyLoop), stopLoop(), abortOnceWaits(), oneshots.forEach(halt), oneshots.clear(), syncDataset()), { once: true });
   syncDataset();
 
   return {
-    setLoop(views: ViewBlock[]) {
-      desiredLoop = views.reduce<string | null>((hit, v) => hit ?? (v.block.type === "sound" && v.block.loop ? soundSrc(v.block.asset) : null), null);
+    syncViews(views: ViewBlock[], fromLiveStep: boolean) {
+      const loopBlock = views.find((v) => v.block.type === "sound" && v.block.loop);
+      desiredLoopRef = loopBlock && loopBlock.block.type === "sound" && soundSrc(loopBlock.block.asset) ? loopBlock.block.asset : null;
+      const onceBlock = views.find((v) => v.block.type === "sound" && !v.block.loop);
+      const nextOnce = onceBlock && onceBlock.block.type === "sound" ? onceBlock.block.asset : "";
+      const playNow = fromLiveStep && nextOnce !== "" && nextOnce !== lastOnceKey;
+      lastOnceKey = nextOnce;
       applyLoop();
+      if (playNow) playOnce(nextOnce);
     },
-    playOnce(asset: string) {
-      const src = !signal.aborted && isSoundEnabled() ? soundSrc(asset) : null;
-      if (!src) return;
-      const audio = Object.assign(new Audio(), { volume: getSoundVolume() });
-      const done = () => oneshots.delete(audio);
-      audio.onended = audio.onerror = done;
-      audio.src = src;
-      oneshots.add(audio);
-      void audio.play().catch(done);
-    },
+    playOnce,
   };
 }
