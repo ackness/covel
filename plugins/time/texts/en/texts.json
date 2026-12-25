@@ -1,0 +1,9 @@
+{
+  "settings.clock.parts": "Parts of the day",
+  "settings.clock.start": "Starting part",
+  "settings.clock.day": "Starting day",
+  "part_0": "Morning",
+  "part_1": "Afternoon",
+  "part_2": "Evening",
+  "part_3": "Night"
+}

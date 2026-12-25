@@ -1,0 +1,9 @@
+{
+  "settings.clock.parts": "時間帯",
+  "settings.clock.start": "開始時間帯",
+  "settings.clock.day": "開始日",
+  "part_0": "朝",
+  "part_1": "昼",
+  "part_2": "夕方",
+  "part_3": "夜"
+}

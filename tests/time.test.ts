@@ -1,15 +1,80 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
-import { createKernel, definePlugin, every, type Json } from "#kernel";
+import { createKernel, defineContract, definePlugin, every, type Json } from "#kernel";
 import { after } from "#contracts/after";
 import { changes } from "#contracts/changes";
 import { model } from "#contracts/model";
-import { values } from "#contracts/values";
+import { readValues, values } from "#contracts/values";
 import { loadPlugins } from "../cli/plugins.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
+
+type Call = { name: string; input: Json };
+
+const probe = defineContract("probe@1", {
+  scope: "host",
+  methods: {
+    values: { input: z.null(), output: values.methods.values.output, effect: "read", callers: ["player"] },
+  },
+});
+
+async function setup(
+  settings: Record<string, Record<string, Json>> = {},
+  { language = "en", plugins = ["official.narrator", "official.bookkeeper", "official.plot", "official.time"] }: { language?: string; plugins?: string[] } = {},
+) {
+  const asked: { purpose: string; messages: { role: string; text: string }[] }[] = [];
+  const announced: { id: string; before: number | string; now: number | string }[] = [];
+  let next: { story: string; calls: Call[] } = { story: "It begins.", calls: [] };
+  const scripted = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
+    async text({ purpose, messages }) {
+      asked.push({ purpose, messages: structuredClone(messages) });
+      const toolCalls = purpose === "judge" ? next.calls.splice(0) : [];
+      return { model: "test", text: purpose === "judge" ? "none" : next.story, toolCalls, usage: { input: 0, cached: 0, output: 0 } };
+    },
+  });
+  const spy = definePlugin({ id: "test.spy", scope: "host", uses: { providers: every(values) } })
+    .provide(probe, { values: async (_, ctx) => Object.fromEntries(await readValues(ctx.use.providers)) })
+    .provide(changes, {
+      async changed(change) {
+        announced.push(change);
+        return null;
+      },
+    });
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), scripted, spy, ...gamePlugins], texts: officialTexts });
+  const game = await kernel.create({
+    id: "g",
+    main: "official.narrator",
+    language,
+    plugins,
+    settings: { ...(plugins.includes("official.plot") ? { "official.plot": { points: [] } } : {}), ...settings },
+  });
+  await game.resume();
+  return {
+    game,
+    asked,
+    announced,
+    async read() {
+      const res = await game.call("probe@1/values", null);
+      assert.ok(res.ok, JSON.stringify(res));
+      return res.value as Record<string, number | string>;
+    },
+    async turn(text: string, story = "Time moves on.", ...calls: Call[]) {
+      next = { story, calls };
+      asked.length = 0;
+      announced.length = 0;
+      const res = await game.call("main@1/respond", { text });
+      assert.ok(res.ok, JSON.stringify(res));
+      return {
+        narrator: asked.find((r) => r.purpose === "narrate")?.messages ?? [],
+        judge: asked.find((r) => r.purpose === "judge")?.messages ?? [],
+      };
+    },
+    panel: async (lang = language) =>
+      (await game.views()).filter((v) => v.place === "panel").map((v) => game.render(v, lang)),
+  };
+}
 
 test("after@1 runs sequentially after reviewers without conflicting with bookkeeper plot changes", async () => {
   const seen: string[] = [];
@@ -55,4 +120,46 @@ test("after@1 runs sequentially after reviewers without conflicting with bookkee
     { type: "card", title: "Talk (1/1)", rows: [{ name: "Speak once", value: "done" }] },
     { type: "card", title: "Wait (1/1)", rows: [{ name: "Let a turn pass", value: "done" }] },
   ]);
+});
+
+test("clock advances per player turn, wraps parts into days, and notifies plot through values@1 and changes@1", async () => {
+  const points: Json = [
+    { id: "dusk", quest: "Watch", goal: "Reach Dusk", if: { part: ["Dusk"] } },
+    { id: "nextday", quest: "Watch", goal: "Survive until day 4", if: { day: { min: 4 } }, tell: "Dawn breaks on day four." },
+  ];
+  const { read, turn, announced, panel } = await setup({
+    "official.time": { clock: { parts: ["Dawn", "Dusk", "Night"], start: 1, day: 3 } },
+    "official.plot": { points },
+  });
+  // Opening is an [event], so the clock stays at the start; Dusk is due from the start.
+  assert.deepEqual(await read(), { day: 3, part: "Dusk", days: 0, elapsed: 0 });
+  await turn("I stand watch");
+  assert.deepEqual(await read(), { day: 3, part: "Night", days: 0, elapsed: 1 });
+  assert.deepEqual(announced, [
+    { id: "part", before: "Dusk", now: "Night" },
+    { id: "elapsed", before: 0, now: 1 },
+  ]);
+  await turn("I keep watch");
+  assert.deepEqual(await read(), { day: 4, part: "Dawn", days: 1, elapsed: 2 });
+  assert.deepEqual(announced, [
+    { id: "day", before: 3, now: 4 },
+    { id: "part", before: "Night", now: "Dawn" },
+    { id: "days", before: 0, now: 1 },
+    { id: "elapsed", before: 1, now: 2 },
+  ]);
+  assert.deepEqual(await panel(), [
+    { type: "card", title: "Watch (2/2)", rows: [{ name: "Reach Dusk", value: "done" }, { name: "Survive until day 4", value: "done" }] },
+  ]);
+});
+
+test("clock defaults cleanly without settings, ignores non-player events, and refuses invalid settings", async () => {
+  const { read, turn } = await setup({}, { language: "zh-CN", plugins: ["official.narrator", "official.bookkeeper", "official.checks", "official.time"] });
+  assert.deepEqual(await read(), { day: 1, part: "早晨", days: 0, elapsed: 0 });
+  // Trigger a dice check handoff: player turn counts once, the follow-up [event] does not double-count.
+  await turn("I climb", "You reach for the ledge.", { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
+  assert.deepEqual(await read(), { day: 1, part: "午后", days: 0, elapsed: 1 });
+
+  await assert.rejects(setup({ "official.time": { clock: { parts: ["A", "B"], start: 2 } } }), { code: "invalid_input" });
+  await assert.rejects(setup({ "official.time": { clock: { parts: ["Day", "day"] } } }), { code: "invalid_input" });
+  await assert.rejects(setup({ "official.time": { clock: { day: 0 } } }), { code: "invalid_input" });
 });
