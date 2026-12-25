@@ -130,6 +130,32 @@ test("the bookkeeper corrects refused calls once and keeps accepted changes", as
   assert.deepEqual(messages(), ["Received: Coin", "Received: Scrap"]);
 });
 
+test("the bookkeeper tells retry what already succeeded and skips repeated accepted tool calls", async () => {
+  const learn = (category: string, name: string, about: string) => ({ name: "lore@1/learn", input: { category, name, about } });
+  let sawAcceptedNote = false;
+  const { game, turn, messages } = await setup({}, undefined, undefined, (last) => {
+    sawAcceptedNote = /\[accepted\]\nAlready applied \(do not repeat\):.*lore@1\/learn.*items@1\/gain/.test(last);
+    // Simulate a model that echoes already-accepted lore@1/learn and items@1/gain (with reordered keys) alongside the fixed call.
+    return [
+      { name: "lore@1/learn", input: { about: "Salt lights the fog.", name: "Beacon", category: "place" } as Record<string, string> },
+      { name: "items@1/gain", input: { about: "", name: "Coin" } as Record<string, string> },
+      { name: "items@1/gain", input: { name: "Scrap", about: "Short note" } as Record<string, string> },
+    ];
+  });
+  await turn(
+    "I inspect the beacon and grab coin and scrap",
+    "The Beacon glows; you pocket a coin and a scrap.",
+    learn("place", "Beacon", "Salt lights the fog."),
+    { name: "items@1/gain", input: { name: "Coin", about: "" } },
+    { name: "items@1/gain", input: { name: "Scrap", about: "x".repeat(121) } },
+  );
+  assert.equal(sawAcceptedNote, true);
+  assert.deepEqual(messages(), ["Almanac: Beacon", "Received: Coin", "Received: Scrap"]);
+  const bag = await game.call("items@1/list", null);
+  assert.equal(bag.ok, true);
+  assert.equal((bag.value as { name: string; count: number }[]).find((i) => i.name === "Coin")?.count, 1);
+});
+
 test("a world's numbers and stages keep to their limits, and both models know them", async () => {
   const { turn, panel, messages } = await setup({ "official.sheet": { values } });
   await turn("I rest", "You fall.", { name: "sheet@1/change", input: { id: "hp", by: -50 } }, { name: "sheet@1/change", input: { id: "trust", by: 2 } }, { name: "sheet@1/move", input: { id: "tide", to: "flood" } });

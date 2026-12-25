@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync, type Stats } from "node:fs";
+import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync, type Stats } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { definePlugin, fail } from "#kernel";
@@ -8,6 +8,7 @@ import { ALLOWED_MEDIA_MIMES, assetIdSchema, assetInfoSchema, assets, detectMedi
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
+export const MAX_PENDING_ASSETS = 64;
 
 const ALLOWED_MIMES = ALLOWED_MEDIA_MIMES;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -18,7 +19,6 @@ export const detectAssetMime = (b: Buffer): { mime: string; kind: AssetKind; ext
 
 export type AssetBlob = { info: AssetInfo; bytes: Buffer };
 export type AssetFs = {
-  existsSync: (path: string) => boolean;
   lstatSync: (path: string) => Stats;
   fstatSync: typeof fstatSync;
   mkdirSync: typeof mkdirSync;
@@ -30,8 +30,8 @@ export type AssetFs = {
   renameSync: (oldPath: string, newPath: string) => void;
   rmSync: typeof rmSync;
 };
-const defaultFs: AssetFs = { existsSync, lstatSync, fstatSync, mkdirSync, openSync, writeSync, closeSync, readFileSync, writeFileSync, renameSync, rmSync };
-export type AssetStoreOptions = { maxImageBytes?: number; maxAudioBytes?: number; maxTotalBytes?: number; lockTimeoutMs?: number; fs?: Partial<AssetFs> };
+const defaultFs: AssetFs = { lstatSync, fstatSync, mkdirSync, openSync, writeSync, closeSync, readFileSync, writeFileSync, renameSync, rmSync };
+export type AssetStoreOptions = { maxImageBytes?: number; maxAudioBytes?: number; maxTotalBytes?: number; maxPending?: number; lockTimeoutMs?: number; fs?: Partial<AssetFs> };
 export type AssetStore = {
   reserve(input: { kind: AssetKind; label?: string; gameId?: string }): AssetInfo;
   put(input: { id?: string; kind?: AssetKind; mime?: string; data: Buffer | string; label?: string; gameId?: string }): AssetInfo;
@@ -74,6 +74,7 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
   const maxImageBytes = options.maxImageBytes ?? MAX_IMAGE_BYTES;
   const maxAudioBytes = options.maxAudioBytes ?? MAX_AUDIO_BYTES;
   const maxTotalBytes = options.maxTotalBytes ?? MAX_TOTAL_BYTES;
+  const maxPending = Math.max(1, Math.trunc(options.maxPending ?? MAX_PENDING_ASSETS));
   const lockTimeoutMs = options.lockTimeoutMs ?? 5000;
   const fs: AssetFs = { ...defaultFs, ...options.fs };
   const memory = root === ":memory:";
@@ -188,6 +189,9 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
   return {
     reserve({ kind, label, gameId }) {
       return withLock(() => {
+        let pending = 0;
+        for (const item of records.values()) if (item.status === "pending") pending++;
+        if (pending >= maxPending) throw fail("save_too_large", "Too many pending assets");
         const info: AssetInfo = { id: nextId(), kind, status: "pending", ...(label ? { label } : {}), ...(gameId ? { gameId } : {}), createdAt: new Date().toISOString() };
         records.set(info.id, info);
         try { persistIndex(); }
@@ -258,8 +262,9 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
       const spec = item?.status === "ready" && item.mime ? ALLOWED_MIMES[item.mime] : undefined;
       if (!item || !spec) return null;
       if (memory) { const bytes = blobs.get(id); return bytes ? { info: { ...item }, bytes: Buffer.from(bytes) } : null; }
-      const file = safeFile(`${id}.${spec.ext}`);
-      return fs.existsSync(file) ? { info: { ...item }, bytes: fs.readFileSync(file) } : null;
+      const file = resolve(dir, `${id}.${spec.ext}`);
+      if (!file.startsWith(`${dir}${sep}`)) throw fail("not_allowed", "Invalid asset path");
+      return statRegular(file, "Invalid asset file") ? { info: { ...item }, bytes: fs.readFileSync(file) } : null;
     },
     list(filter) {
       reloadIndex();

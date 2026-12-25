@@ -13,7 +13,7 @@ import { review } from "#contracts/review";
 import { findPacks } from "../cli/packs.ts";
 import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 import { createProgram } from "../cli/program.ts";
-import { assetsPlugin, createAssetStore, detectAssetMime } from "../plugins/assets/index.ts";
+import { MAX_PENDING_ASSETS, assetsPlugin, createAssetStore, detectAssetMime } from "../plugins/assets/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { createWeb } from "../web/server.ts";
@@ -157,6 +157,23 @@ test("AssetStore handles reserve, put, fail, persistence, filters, quotas, MIME/
   rmSync(blobPath, { force: true });
   await symlink(join(dir, "does-not-exist.png"), blobPath);
   assert.throws(() => brokenBlobStore.read(uploaded.id), { code: "not_allowed" });
+
+  // Pending reserve() cap prevents unbounded index growth and frees slots on put/fail/delete.
+  assert.equal(MAX_PENDING_ASSETS, 64);
+  const capped = createAssetStore(":memory:", { maxPending: 2 });
+  const p1 = capped.reserve({ kind: "image", label: "p1" });
+  const p2 = capped.reserve({ kind: "audio", label: "p2" });
+  assert.throws(() => capped.reserve({ kind: "image", label: "p3" }), { code: "save_too_large" });
+  capped.put({ id: p1.id, data: PNG });
+  const p3 = capped.reserve({ kind: "image", label: "p3" });
+  assert.throws(() => capped.reserve({ kind: "image", label: "p4" }), { code: "save_too_large" });
+  capped.fail({ id: p2.id, reason: "timeout" });
+  const p4 = capped.reserve({ kind: "image", label: "p4" });
+  assert.throws(() => capped.reserve({ kind: "image", label: "p5" }), { code: "save_too_large" });
+  capped.delete(p3.id);
+  assert.equal(capped.reserve({ kind: "image", label: "p5" }).status, "pending");
+  assert.equal(capped.list({ status: "pending" }).items.length, 2);
+  assert.equal(p4.status, "pending");
 });
 
 test("AssetStore guards live locks, keeps rename as commit point, and rolls back index/blob faults cleanly", async (t) => {
