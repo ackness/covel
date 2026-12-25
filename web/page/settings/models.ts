@@ -1,6 +1,6 @@
 import type { ModelParamsView, ModelPriceView, ProviderType, PublicModelsView, ReasoningEffort, Start } from "../../messages.ts";
 import { el } from "../dom.ts";
-import { post, state, t } from "../start.ts";
+import { post, state, syncPublicModelFlag, t } from "../start.ts";
 
 const BUILTIN_TASKS: [string, string, boolean][] = [
   ["default", "role_default", true],
@@ -161,12 +161,19 @@ function renderPublicModels(section: HTMLElement, pm: PublicModelsView): HTMLEle
   const syncUi = (next: PublicModelsView, hasModel: boolean) => {
     state.info.publicModels = next;
     state.info.hasModel = hasModel;
+    syncPublicModelFlag(hasModel, !hasModel);
     hasActive = Boolean(next.active?.hasKey);
     apiKey = "";
     keyInput.value = "";
     syncKeyPlaceholder();
     clearBtn.hidden = !hasActive;
-    document.querySelector(".no-model-bar")?.toggleAttribute("hidden", hasModel);
+    const bar = document.querySelector(".no-model-bar");
+    if (bar) {
+      bar.toggleAttribute("hidden", hasModel);
+      const span = bar.querySelector("span");
+      if (span && !hasModel) span.textContent = t("no_model");
+    }
+    dispatchEvent(new Event("covel:models"));
   };
   const testBtn = el("button", {
     type: "button", textContent: t("test_connection"),

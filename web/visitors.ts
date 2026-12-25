@@ -118,11 +118,16 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     prev?.abort.abort(fail("cancelled", "Model configuration changed"));
   }
 
-  function disposeRecord(record: VisitorRecord): void {
+  function disposeRecord(record: VisitorRecord, idle = false): void {
     replaceModel(record, undefined);
     sessions.delete(record.key);
     visitorBuckets.delete(record.key);
-    for (const reader of record.readers.keys()) if (!reader.writableEnded) reader.end();
+    for (const reader of record.readers.keys()) {
+      if (!reader.writableEnded) {
+        if (idle) reader.write('data: {"type":"idle"}\n\n');
+        reader.end();
+      }
+    }
     record.readers.clear();
     void record.kernel.list()
       .then((list) => Promise.all(list.map((g) => record.kernel.remove(g.game).catch(() => {}))))
@@ -134,7 +139,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     const t = now();
     let evicted = 0;
     for (const record of [...sessions.values()]) {
-      if (record.inFlight === 0 && t - record.lastActive >= idleTtlMs) { disposeRecord(record); evicted += 1; }
+      if (record.inFlight === 0 && t - record.lastActive >= idleTtlMs) { disposeRecord(record, true); evicted += 1; }
     }
     for (const [k, b] of ipBuckets) if (b.resetAt <= t) ipBuckets.delete(k);
     return evicted;
@@ -196,7 +201,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     const key = hashToken(token);
     const record = sessions.get(key);
     if (!record) return undefined;
-    if (record.inFlight === 0 && now() - record.lastActive >= idleTtlMs) { disposeRecord(record); return undefined; }
+    if (record.inFlight === 0 && now() - record.lastActive >= idleTtlMs) { disposeRecord(record, true); return undefined; }
     consumeRate(visitorBuckets, key, visitorRateLimit);
     record.lastActive = now();
     return wrap(record, false);
