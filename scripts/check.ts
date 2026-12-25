@@ -134,6 +134,7 @@ async function main(): Promise<void> {
       for (const name of imports(path)) if (isAiSdkSpecifier(name)) problems.push(`${path} may not import ${name}; only plugins/models may use the AI SDK`);
 
   limit("all code", globSync("{kernel,contracts,plugins,cli,web,scripts,themes}/**/*.{ts,css}"), 18600);
+  limit("web-ui", globSync("web-ui/src/**/*.{ts,tsx,css}"), 19500);
   for (const path of [...kernel, ...globSync("{plugins,contracts,cli,web}/**/*.ts")])
     if (/[^\x00-\x7F]/.test(read(path))) problems.push(`${path} has text that belongs in a texts folder`);
   const htmlSink = /\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)\b/;
