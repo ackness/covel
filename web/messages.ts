@@ -7,7 +7,6 @@ export type Choice = { id: string; title: string; summary: string; problem?: str
 export type ModelProviderView = {
   name: string;
   url: string;
-  envKey?: string;
   hasKey: boolean;
   keySource: "env" | "file" | "none";
 };

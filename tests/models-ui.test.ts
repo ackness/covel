@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { describeModels, keysPathOf, readModelsConfig, readSavedKeys, saveModels, testModelConnection } from "../cli/models.ts";
+import { scrubKey } from "../plugins/models/index.ts";
 
 function tempDir(t: test.TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), "covel-models-"));
@@ -27,65 +28,102 @@ test("saveModels writes models.json and 0600 keys.json, never returning keys", (
   assert.equal(readModelsConfig(modelsPath)?.text.narrate, "main/demo-2");
 });
 
-test("changing provider url clears saved key unless re-entered", (t) => {
+test("changing provider url clears saved key and env key reference unless re-entered", (t) => {
   const modelsPath = join(tempDir(t), "models.json");
-  saveModels(modelsPath, {
-    providers: [{ name: "main", url: "https://api.example.test/v1", apiKey: "fake-key-1" }],
-    text: { default: "main/demo-1" },
-  });
-  // Same url without apiKey keeps the saved key
+  const envName = "COVEL_TEST_ENV_URL";
+  process.env[envName] = "fake-env-val";
+  t.after(() => delete process.env[envName]);
+
+  writeFileSync(
+    modelsPath,
+    JSON.stringify({
+      providers: { main: { url: "https://api.example.test/v1", key: envName } },
+      text: { default: "main/demo-1" },
+    }),
+  );
+
+  // Same url preserves env key reference
   const kept = saveModels(modelsPath, {
     providers: [{ name: "main", url: "https://api.example.test/v1" }],
     text: { default: "main/demo-1" },
   });
-  assert.equal(kept.providers[0]!.hasKey, true);
+  assert.equal(kept.providers[0]!.keySource, "env");
+  assert.equal(readModelsConfig(modelsPath)?.providers.main?.key, envName);
 
-  // Changed url without apiKey drops the saved key
+  // Changed url drops env key reference
   const changed = saveModels(modelsPath, {
     providers: [{ name: "main", url: "https://other.example.test/v1" }],
     text: { default: "main/demo-1" },
   });
   assert.equal(changed.providers[0]!.hasKey, false);
   assert.equal(changed.providers[0]!.keySource, "none");
+  assert.equal(readModelsConfig(modelsPath)?.providers.main?.key, undefined);
+});
+
+test("corrupt keys.json throws fixed error without leaking file content", (t) => {
+  const modelsPath = join(tempDir(t), "models.json");
+  writeFileSync(modelsPath, JSON.stringify({ providers: { main: { url: "https://api.example.test/v1" } }, text: { default: "main/demo-1" } }));
+  writeFileSync(keysPathOf(modelsPath), '{"main": {"url": "https://api.example.test/v1", "key": broken-token-99}}');
+  assert.throws(
+    () => describeModels(modelsPath),
+    (err: unknown) => err instanceof Error && !err.message.includes("broken-token-99"),
+  );
+});
+
+test("separate config files in the same directory do not overwrite each other's keys", (t) => {
+  const dir = tempDir(t);
+  const first = join(dir, "models.json");
+  const second = join(dir, "other.json");
+  saveModels(first, { providers: [{ name: "a", url: "https://a.example.test/v1", apiKey: "fake-a" }], text: { default: "a/m1" } });
+  saveModels(second, { providers: [{ name: "b", url: "https://b.example.test/v1", apiKey: "fake-b" }], text: { default: "b/m2" } });
+  assert.equal(describeModels(first).providers[0]!.hasKey, true);
+  assert.equal(describeModels(second).providers[0]!.hasKey, true);
+});
+
+test("saveModels preserves extra roles like author and allows clearing all providers", (t) => {
+  const modelsPath = join(tempDir(t), "models.json");
+  writeFileSync(
+    modelsPath,
+    JSON.stringify({
+      providers: { main: { url: "https://api.example.test/v1" } },
+      text: { default: "main/demo-1", author: "main/author-1", judge: "main/judge-1" },
+    }),
+  );
+  const updated = saveModels(modelsPath, {
+    providers: [{ name: "main", url: "https://api.example.test/v1" }],
+    text: { default: "main/demo-2", judge: "" },
+  });
+  assert.equal(updated.text.default, "main/demo-2");
+  assert.equal(updated.text.author, "main/author-1");
+  assert.equal(updated.text.judge, undefined);
+
+  // Clearing all providers and roles returns to demo mode
+  const empty = saveModels(modelsPath, { providers: [], text: { default: "" } });
+  assert.deepEqual(empty, { providers: [], text: {} });
+  assert.equal(readModelsConfig(modelsPath), undefined);
   assert.deepEqual(readSavedKeys(modelsPath), {});
 });
 
-test("environment variable key takes precedence over keys.json", (t) => {
+test("testModelConnection scrubs full and partial keys and refuses saved key on changed url", async (t) => {
   const modelsPath = join(tempDir(t), "models.json");
-  const envName = "COVEL_TEST_ENV_KEY";
-  process.env[envName] = "fake-env-key";
-  t.after(() => delete process.env[envName]);
-
+  const secret = "tok-abc123-xyz789";
   saveModels(modelsPath, {
-    providers: [{ name: "main", url: "https://api.example.test/v1", envKey: envName, apiKey: "fake-file-key" }],
-    text: { default: "main/demo-1" },
-  });
-  const view = describeModels(modelsPath);
-  assert.equal(view.providers[0]!.hasKey, true);
-  assert.equal(view.providers[0]!.keySource, "env");
-  assert.doesNotMatch(JSON.stringify(view), /fake-env-key|fake-file-key/);
-});
-
-test("testModelConnection scrubs api keys from errors and refuses saved key on changed url", async (t) => {
-  const modelsPath = join(tempDir(t), "models.json");
-  saveModels(modelsPath, {
-    providers: [{ name: "main", url: "https://api.example.test/v1", apiKey: "fake-secret-9" }],
+    providers: [{ name: "main", url: "https://api.example.test/v1", apiKey: secret }],
     text: { default: "main/demo-1" },
   });
 
   let seenAuth: string | null = null;
   const fakeFetch: typeof fetch = async (_url, init) => {
     seenAuth = new Headers(init?.headers).get("authorization");
-    throw new Error("rejected token fake-secret-9");
+    throw new Error(`rejected ${secret.slice(0, 6)}...${secret.slice(-6)} and ${secret}`);
   };
 
-  // Same url uses saved key, error scrubs it
   const sameUrl = await testModelConnection(modelsPath, { provider: "main", model: "demo-1", url: "https://api.example.test/v1" }, { fetch: fakeFetch });
   assert.equal(sameUrl.ok, false);
-  assert.equal(seenAuth, "Bearer fake-secret-9");
-  assert.doesNotMatch(sameUrl.error, /fake-secret-9/);
+  assert.equal(seenAuth, `Bearer ${secret}`);
+  assert.doesNotMatch(sameUrl.error, /tok-ab|xyz789/);
+  assert.doesNotMatch(scrubKey(`echo ${secret.slice(0, 6)}`, secret), /tok-ab/);
 
-  // Different url must NOT send the saved key
   seenAuth = null;
   const diffUrl = await testModelConnection(modelsPath, { provider: "main", model: "demo-1", url: "https://attacker.example.test/v1" }, { fetch: fakeFetch });
   assert.equal(diffUrl.ok, false);

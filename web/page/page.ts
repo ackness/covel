@@ -203,7 +203,7 @@ function openSettings(world: Start["worlds"][number] | undefined, onModeChange: 
   const modelsSection = el("section", { className: "settings-section" }, el("h3", { textContent: t("models") }));
   if (info.canEditModels) {
     modelsSection.append(el("small", { textContent: t("models_shared_note") }));
-    type DraftProvider = { name: string; url: string; envKey?: string; apiKey: string; hasKey: boolean; keySource: "env" | "file" | "none" };
+    type DraftProvider = { name: string; url: string; apiKey: string; hasKey: boolean; keySource: "env" | "file" | "none" };
     const draftProviders: DraftProvider[] = info.modelConfig.providers.map((p) => ({ ...p, apiKey: "" }));
     if (draftProviders.length === 0) draftProviders.push({ name: "main", url: "", apiKey: "", hasKey: false, keySource: "none" });
     const providersBox = el("div", { className: "provider-list" });
@@ -275,7 +275,7 @@ function openSettings(world: Start["worlds"][number] | undefined, onModeChange: 
         testBtn.disabled = true;
         statusMsg.className = "models-status";
         statusMsg.textContent = t("testing");
-        const res = await post<{ ok: true; reply: string } | { ok: false; error: string }>("/models/test", {
+        const res = await post<{ ok: true } | { ok: false; error: string }>("/models/test", {
           provider: provName,
           model: modelName,
           url: draft.url.trim(),
@@ -284,7 +284,7 @@ function openSettings(world: Start["worlds"][number] | undefined, onModeChange: 
         testBtn.disabled = false;
         if ("ok" in res && res.ok) {
           statusMsg.className = "models-status";
-          statusMsg.textContent = `${t("test_ok")}: ${res.reply}`;
+          statusMsg.textContent = t("test_ok");
         } else {
           statusMsg.className = "models-status problem";
           const errText = "error" in res ? (typeof res.error === "string" ? res.error : res.error.message) : t("unavailable");
@@ -305,17 +305,17 @@ function openSettings(world: Start["worlds"][number] | undefined, onModeChange: 
           .map((p) => ({
             name: p.name.trim(),
             url: p.url.trim(),
-            ...(p.envKey ? { envKey: p.envKey } : {}),
             ...(p.apiKey.trim() ? { apiKey: p.apiKey.trim() } : {}),
           }));
         const text: Record<string, string> = {};
-        for (const [k, inp] of roleInputs) if (inp.value.trim()) text[k] = inp.value.trim();
+        for (const [k, inp] of roleInputs) text[k] = inp.value.trim();
         const res = await post<{ ok: true; modelConfig: Start["modelConfig"] }>("/models", { providers, text });
         saveBtn.disabled = false;
         if ("ok" in res && res.ok) {
           info.modelConfig = res.modelConfig;
           info.models = res.modelConfig.text;
           info.hasModel = Boolean(res.modelConfig.text.default);
+          document.querySelector(".no-model-bar")?.toggleAttribute("hidden", info.hasModel);
           draftProviders.splice(0, draftProviders.length, ...res.modelConfig.providers.map((p) => ({ ...p, apiKey: "" })));
           renderProviders();
           statusMsg.textContent = t("saved");

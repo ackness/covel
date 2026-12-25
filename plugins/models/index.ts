@@ -22,6 +22,25 @@ const TIMEOUT = 180_000;
 /** Providers only accept simple tool names. */
 const encode = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, "_");
 
+/** Removes full keys and long prefix/suffix echoes from provider responses or errors. */
+export function scrubKey(text: string, apiKey?: string): string {
+  if (!apiKey) return text;
+  let out = text.replaceAll(apiKey, "***");
+  if (apiKey.length >= 12) {
+    out = out.replaceAll(apiKey.slice(0, 6), "***").replaceAll(apiKey.slice(-6), "***");
+  }
+  return out;
+}
+
+function scrubJson(value: Json, apiKey?: string): Json {
+  if (!apiKey) return value;
+  if (typeof value === "string") return scrubKey(value, apiKey);
+  if (Array.isArray(value)) return value.map((item) => scrubJson(item, apiKey));
+  if (value && typeof value === "object")
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubJson(v, apiKey)]));
+  return value;
+}
+
 function temporary(error: unknown): boolean {
   if (!APICallError.isInstance(error))
     return error instanceof TypeError && /^(fetch failed|terminated)$/i.test(error.message);
@@ -86,17 +105,17 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
         const result = streamText({ ...request, onError: ({ error }) => { failure = error; } });
         for await (const part of result.stream) {
           if (part.type === "text-delta" || part.type === "reasoning-delta" || part.type.startsWith("tool-")) output = true;
-          if (part.type === "text-delta" && preview) await ctx.preview(part.text);
+          if (part.type === "text-delta" && preview) await ctx.preview(scrubKey(part.text, apiKey));
         }
         if (failure) throw failure;
         const [text, toolCalls, usage, reason] = await Promise.all([result.text, result.toolCalls, result.usage, result.finishReason]);
         if (reason === "length" || reason === "content-filter" || reason === "error") throw new Error(`stopped in the middle: ${reason}`);
         return {
           model: name,
-          text,
+          text: scrubKey(text, apiKey),
           toolCalls: toolCalls.map((call) => ({
             name: names.get(call.toolName) ?? call.toolName,
-            input: call.input as Json,
+            input: scrubJson(call.input as Json, apiKey),
           })),
           usage: {
             input: usage.inputTokens ?? 0,
@@ -118,7 +137,7 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
       } catch (error) {
         const message = `${name} failed: ${error instanceof Error ? error.message : error}`;
         // Some providers repeat the key they refuse.
-        throw fail("unavailable", apiKey ? message.replaceAll(apiKey, "***") : message, { retryable: !output && temporary(error) });
+        throw fail("unavailable", scrubKey(message, apiKey), { retryable: !output && temporary(error) });
       }
     },
   });
