@@ -8,18 +8,32 @@ import { values } from "#contracts/values";
 
 const DEFAULT_PARTS = ["part_0", "part_1", "part_2", "part_3"] as const;
 
+const monthSchema = z.strictObject({
+  name: z.string().trim().min(1).describe("Month name"),
+  days: z.int().min(1).describe("Number of days in this month"),
+});
+
 const clockSchema = z
   .strictObject({
     parts: z.array(z.string().trim().min(1)).min(1).optional().describe("Parts of the day in order; defaults to four parts"),
     start: z.int().min(0).default(0).describe("Zero-based starting position in parts"),
     day: z.int().min(1).default(1).describe("Starting day"),
+    year: z.int().min(1).default(1).describe("Starting year, used when months are given"),
+    month: z.int().min(1).default(1).describe("One-based starting month, used when months are given"),
+    weekday: z.int().min(0).default(0).describe("Zero-based starting position in weekdays"),
+    era: z.string().trim().min(1).optional().describe("Optional calendar era name"),
+    months: z.array(monthSchema).min(1).optional().describe("Months in order, each with a name and day count"),
+    weekdays: z.array(z.string().trim().min(1)).min(1).optional().describe("Weekday names in order"),
     rule: z.string().trim().min(1).optional().describe("Timetable or pacing note for the bookkeeper"),
   })
   .refine(({ parts }) => !parts || new Set(parts.map((p) => p.toLowerCase())).size === parts.length, "parts must have distinct names")
-  .refine(({ parts, start }) => start < (parts?.length ?? DEFAULT_PARTS.length), "start must be a position in parts");
+  .refine(({ parts, start }) => start < (parts?.length ?? DEFAULT_PARTS.length), "start must be a position in parts")
+  .refine(({ months, month }) => !months || month <= months.length, "month must lie within months")
+  .refine(({ months, month, day }) => !months || day <= (months[month - 1]?.days ?? Infinity), "day must lie within the starting month")
+  .refine(({ weekdays, weekday }) => !weekdays || weekday < weekdays.length, "weekday must be a position in weekdays");
 
 const settings = z.strictObject({
-  clock: clockSchema.default({ start: 0, day: 1 }),
+  clock: clockSchema.default({ start: 0, day: 1, year: 1, month: 1, weekday: 0 }),
 });
 
 const uses = { listeners: every(changes) };
@@ -35,23 +49,80 @@ function partsOf(ctx: C): string[] {
   return ctx.settings.clock.parts ?? DEFAULT_PARTS.map((key) => ctx.t(key));
 }
 
+function calendarDate(months: { name: string; days: number }[], startYear: number, startMonth: number, startDay: number, daysPassed: number) {
+  const yearDays = months.reduce((sum, m) => sum + m.days, 0);
+  let year = startYear + Math.floor(daysPassed / yearDays);
+  let left = daysPassed % yearDays;
+  let index = startMonth - 1;
+  let day = startDay;
+  while (left > 0) {
+    const rest = months[index]!.days - day;
+    if (left <= rest) {
+      day += left;
+      left = 0;
+    } else {
+      left -= rest + 1;
+      day = 1;
+      index++;
+      if (index >= months.length) {
+        index = 0;
+        year++;
+      }
+    }
+  }
+  return { year, month: months[index]!.name, day };
+}
+
 function at(ctx: C, elapsed: number) {
   const { clock } = ctx.settings;
   const parts = partsOf(ctx);
   const total = clock.start + elapsed;
   const days = Math.floor(total / parts.length);
   const partIndex = total % parts.length;
-  return { elapsed, days, day: clock.day + days, partIndex, part: parts[partIndex]! };
+  const cal = clock.months ? calendarDate(clock.months, clock.year, clock.month, clock.day, days) : undefined;
+  const weekday = clock.weekdays ? clock.weekdays[(clock.weekday + days) % clock.weekdays.length]! : undefined;
+  return {
+    elapsed,
+    days,
+    day: cal?.day ?? clock.day + days,
+    year: cal?.year,
+    month: cal?.month,
+    weekday,
+    partIndex,
+    part: parts[partIndex]!,
+  };
 }
 
 function snapshot(ctx: C, elapsed: number): Record<string, number | string> {
-  const { day, part, days } = at(ctx, elapsed);
-  return { day, part, days, elapsed };
+  const { day, part, days, year, month, weekday } = at(ctx, elapsed);
+  return {
+    day,
+    part,
+    days,
+    elapsed,
+    ...(weekday !== undefined && { weekday }),
+    ...(month !== undefined && { month }),
+    ...(year !== undefined && { year }),
+  };
+}
+
+function dateText(ctx: C, snap: ReturnType<typeof at>): { key: string; values: Record<string, string | number> } {
+  const { era } = ctx.settings.clock;
+  if (snap.month !== undefined && snap.year !== undefined) {
+    return era
+      ? { key: "calendar_era", values: { era, year: snap.year, month: snap.month, day: snap.day } }
+      : { key: "calendar", values: { year: snap.year, month: snap.month, day: snap.day } };
+  }
+  return { key: "day_num", values: { day: snap.day } };
 }
 
 function describeTime(ctx: C, elapsed: number): string {
-  const { day, part } = at(ctx, elapsed);
-  return ctx.t("day_part", { day, part });
+  const snap = at(ctx, elapsed);
+  const date = dateText(ctx, snap);
+  const formatted = ctx.t(date.key, date.values);
+  return snap.weekday !== undefined
+    ? ctx.t("date_weekday_part", { date: formatted, weekday: snap.weekday, part: snap.part })
+    : ctx.t("date_part", { date: formatted, part: snap.part });
 }
 
 /** Moves the clock forward by `delta` parts and notifies every changes@1 listener. */
@@ -87,7 +158,10 @@ export default definePlugin({ id: "official.time", uses, state, settings })
       }
       await ctx.state.set("moved", true);
       const next = at(ctx, elapsed + delta);
-      await ctx.show({ type: "text", text: { key: "skipped_day", values: { day: next.day, part: next.part } } });
+      const notice: Text = next.month !== undefined
+        ? { key: "skipped_date", values: { month: next.month, day: next.day, part: next.part } }
+        : { key: "skipped_day", values: { day: next.day, part: next.part } };
+      await ctx.show({ type: "text", text: notice });
       await move(ctx, delta);
       return null;
     },
@@ -118,20 +192,13 @@ export default definePlugin({ id: "official.time", uses, state, settings })
   })
   .provide(view, {
     async show(_, ctx) {
-      const { day, partIndex, part } = at(ctx, await ctx.state.get("elapsed"));
-      const partValue: Text = ctx.settings.clock.parts ? part : { key: DEFAULT_PARTS[partIndex]! };
-      return [
-        {
-          place: "panel" as const,
-          block: {
-            type: "card" as const,
-            title: { key: "title" },
-            rows: [
-              { name: { key: "date" }, value: { key: "day_num", values: { day } } },
-              { name: { key: "part" }, value: partValue },
-            ],
-          },
-        },
+      const snap = at(ctx, await ctx.state.get("elapsed"));
+      const partValue: Text = ctx.settings.clock.parts ? snap.part : { key: DEFAULT_PARTS[snap.partIndex]! };
+      const rows: { name: Text; value: Text }[] = [
+        { name: { key: "date" }, value: dateText(ctx, snap) },
+        ...(snap.weekday !== undefined ? [{ name: { key: "weekday" }, value: snap.weekday }] : []),
+        { name: { key: "part" }, value: partValue },
       ];
+      return [{ place: "panel" as const, block: { type: "card" as const, title: { key: "title" }, rows } }];
     },
   });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,9 +9,11 @@ import { after } from "#contracts/after";
 import { changes } from "#contracts/changes";
 import { model } from "#contracts/model";
 import { readValues, values } from "#contracts/values";
-import { findPacks } from "../cli/packs.ts";
+import { checkPack } from "../cli/check.ts";
+import { findPacks, worldsFolder } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
-import { restore, save } from "../cli/program.ts";
+import { loadWorld, restore, save } from "../cli/program.ts";
+import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
@@ -170,10 +172,10 @@ test("clock advances per player turn, wraps parts into days, and notifies plot t
 
 test("clock defaults cleanly without settings, ignores non-player events, and refuses invalid settings", async () => {
   const { read, turn } = await setup({}, { language: "zh-CN", plugins: ["official.narrator", "official.bookkeeper", "official.checks", "official.time"] });
-  assert.deepEqual(await read(), { day: 1, part: "早晨", days: 0, elapsed: 0 });
+  assert.deepEqual(await read(), { day: 1, part: "\u65e9\u6668", days: 0, elapsed: 0 });
   // Trigger a dice check handoff: player turn counts once, the follow-up [event] does not double-count.
   await turn("I climb", "You reach for the ledge.", { name: "check@1/attempt", input: { what: "climb", difficulty: "normal" } });
-  assert.deepEqual(await read(), { day: 1, part: "午后", days: 0, elapsed: 1 });
+  assert.deepEqual(await read(), { day: 1, part: "\u5348\u540e", days: 0, elapsed: 1 });
 
   await assert.rejects(setup({ "official.time": { clock: { parts: ["A", "B"], start: 2 } } }), { code: "invalid_input" });
   await assert.rejects(setup({ "official.time": { clock: { parts: ["Day", "day"] } } }), { code: "invalid_input" });
@@ -213,14 +215,14 @@ test("time panel renders localized date and time of day for every reader languag
     { type: "card", title: "Time", rows: [{ name: "Date", value: "Day 1" }, { name: "Time of day", value: "Morning" }] },
   ]);
   assert.deepEqual(await panel("zh-CN"), [
-    { type: "card", title: "时间", rows: [{ name: "日期", value: "第 1 天" }, { name: "时段", value: "早晨" }] },
+    { type: "card", title: "\u65f6\u95f4", rows: [{ name: "\u65e5\u671f", value: "\u7b2c 1 \u5929" }, { name: "\u65f6\u6bb5", value: "\u65e9\u6668" }] },
   ]);
   assert.deepEqual(await panel("ja"), [
-    { type: "card", title: "時間", rows: [{ name: "日付", value: "1日目" }, { name: "時間帯", value: "朝" }] },
+    { type: "card", title: "\u6642\u9593", rows: [{ name: "\u65e5\u4ed8", value: "1\u65e5\u76ee" }, { name: "\u6642\u9593\u5e2f", value: "\u671d" }] },
   ]);
   await turn("I walk");
   assert.deepEqual(await panel("zh-CN"), [
-    { type: "card", title: "时间", rows: [{ name: "日期", value: "第 1 天" }, { name: "时段", value: "午后" }] },
+    { type: "card", title: "\u65f6\u95f4", rows: [{ name: "\u65e5\u671f", value: "\u7b2c 1 \u5929" }, { name: "\u65f6\u6bb5", value: "\u5348\u540e" }] },
   ]);
 });
 
@@ -266,8 +268,8 @@ test("bookkeeper skips time cleanly without double-counting and reacts with plot
 
   // Localized tool descriptions are sent to the bookkeeper in zh-CN.
   const zh = await setup({}, { language: "zh-CN" });
-  const zhTurn = await zh.turn("我环顾四周", "安静。");
-  assert.match(JSON.stringify(zhTurn.tools.find((t) => t.name === "time@1/skip")), /睡到次日早晨/);
+  const zhTurn = await zh.turn("Look around", "Quiet.");
+  assert.match(JSON.stringify(zhTurn.tools.find((t) => t.name === "time@1/skip")), /\u7761\u5230\u6b21\u65e5\u65e9\u6668/);
 });
 
 test("clock survives undo, second routes, restart, and download/restore", async (t) => {
@@ -310,4 +312,144 @@ test("clock survives undo, second routes, restart, and download/restore", async 
   assert.deepEqual(await read(), { day: 1, part: "Evening", days: 0, elapsed: 1 });
   await turn("We sail for two days", "Two days pass.", { name: "time@1/skip", input: { days: 2 } });
   assert.deepEqual(await read(), { day: 3, part: "Evening", days: 2, elapsed: 5 });
+});
+
+test("calendar months, weekdays, era, and year rollover work and expose values to plot", async () => {
+  const clock: Json = {
+    era: "Campus year",
+    year: 1,
+    month: 2,
+    day: 28,
+    weekday: 5,
+    start: 1,
+    months: [
+      { name: "Spring", days: 30 },
+      { name: "Winter", days: 28 },
+    ],
+    weekdays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    parts: ["Morning", "Evening"],
+  };
+  const points: Json = [
+    { id: "newyear", quest: "Year", goal: "Welcome Year 2", if: { year: { min: 2 }, month: ["Spring"], weekday: ["Sun"] } },
+  ];
+  const { read, turn, panel } = await setup({
+    "official.time": { clock },
+    "official.plot": { points },
+  });
+  assert.deepEqual(await read(), { day: 28, part: "Evening", days: 0, elapsed: 0, weekday: "Sat", month: "Winter", year: 1 });
+  assert.deepEqual((await panel())[1], {
+    type: "card",
+    title: "Time",
+    rows: [
+      { name: "Date", value: "Campus year 1, Winter 28" },
+      { name: "Weekday", value: "Sat" },
+      { name: "Time of day", value: "Evening" },
+    ],
+  });
+
+  // One player passage rolls over Winter 28 Evening -> Year 2, Spring 1 (Sun), Morning.
+  const first = await turn("I stay up past midnight");
+  assert.match(first.narrator.at(-1)!.text, /\[player\] I stay up past midnight/);
+  assert.deepEqual(await read(), { day: 1, part: "Morning", days: 1, elapsed: 1, weekday: "Sun", month: "Spring", year: 2 });
+  assert.deepEqual((await panel())[0], {
+    type: "card",
+    title: "Year (1/1)",
+    rows: [{ name: "Welcome Year 2", value: "done" }],
+  });
+
+  // Next turn's narrator receives the new calendar date with era and weekday.
+  const second = await turn("Happy new year", "Snow melts.", { name: "time@1/skip", input: { days: 30 } });
+  assert.match(second.narrator.at(-1)!.text, /\[facts\]\nCurrent time: Campus year 2, Spring 1 \(Sun\), Morning(?:\n|$)/);
+  assert.deepEqual(await read(), { day: 1, part: "Morning", days: 31, elapsed: 61, weekday: "Tue", month: "Winter", year: 2 });
+  assert.deepEqual(second.messages, ["Time passed: Winter 1, Morning"]);
+
+  // Invalid month/day/weekday settings are refused.
+  await assert.rejects(setup({ "official.time": { clock: { months: [{ name: "Apr", days: 30 }], month: 2, day: 1 } } }), { code: "invalid_input" });
+  await assert.rejects(setup({ "official.time": { clock: { months: [{ name: "Apr", days: 30 }], month: 1, day: 31 } } }), { code: "invalid_input" });
+  await assert.rejects(setup({ "official.time": { clock: { weekdays: ["Mon", "Tue"], weekday: 2 } } }), { code: "invalid_input" });
+});
+
+test("multilingual calendar world passes checkPack in en and zh, and simple world stays untouched", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-world-time-"));
+  t.after(() => rm(root, { recursive: true }));
+  const folder = join(root, "campus");
+  await mkdir(folder);
+  const enClock = {
+    era: "Campus year",
+    year: 1,
+    month: 4,
+    day: 8,
+    weekday: 0,
+    start: 0,
+    months: [
+      { name: "January", days: 31 }, { name: "February", days: 28 }, { name: "March", days: 31 }, { name: "April", days: 30 },
+    ],
+    weekdays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+    parts: ["Morning", "After school"],
+    rule: "Club activities begin after school.",
+  };
+  const zhClock = {
+    ...enClock,
+    era: "\u5b66\u56ed\u5386",
+    months: [
+      { name: "1\u6708", days: 31 }, { name: "2\u6708", days: 28 }, { name: "3\u6708", days: 31 }, { name: "4\u6708", days: 30 },
+    ],
+    weekdays: ["\u5468\u4e00", "\u5468\u4e8c", "\u5468\u4e09", "\u5468\u56db", "\u5468\u4e94", "\u5468\u516d", "\u5468\u65e5"],
+    parts: ["\u65e9\u6668", "\u653e\u5b66\u540e"],
+    rule: "\u653e\u5b66\u540e\u5f00\u59cb\u793e\u56e2\u6d3b\u52a8\u3002",
+  };
+  await writeFile(join(folder, "time.en.json"), JSON.stringify(enClock));
+  await writeFile(join(folder, "time.zh.json"), JSON.stringify(zhClock));
+  await writeFile(join(folder, "plot.en.json"), JSON.stringify([
+    { id: "club", quest: "Campus", goal: "Reach after school", if: { part: ["After school"], weekday: ["Monday"] } },
+  ]));
+  await writeFile(join(folder, "plot.zh.json"), JSON.stringify([
+    { id: "club", quest: "\u6821\u56ed", goal: "\u7b49\u5230\u653e\u5b66\u540e", if: { part: ["\u653e\u5b66\u540e"], weekday: ["\u5468\u4e00"] } },
+  ]));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Campus", zh: "\u6821\u56ed" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.bookkeeper", "official.plot", "official.time"],
+    settings: {
+      "official.narrator": { world: "A campus story." },
+      "official.time": { clock: { file: { en: "time.en.json", zh: "time.zh.json" } } },
+      "official.plot": { points: { file: { en: "plot.en.json", zh: "plot.zh.json" } } },
+    },
+  }));
+
+  const packs = findPacks({ packs: root });
+  const { games, problems } = await checkPack(packs, folder);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(games.map((g) => g.id), ["campus-en", "campus-zh"]);
+  const enViews = (await games[0]!.views()).map((v) => games[0]!.render(v, "en"));
+  const zhViews = (await games[1]!.views()).map((v) => games[1]!.render(v, "zh-CN"));
+  assert.deepEqual(enViews[1], {
+    type: "card",
+    title: "Time",
+    rows: [
+      { name: "Date", value: "Campus year 1, April 8" },
+      { name: "Weekday", value: "Monday" },
+      { name: "Time of day", value: "After school" },
+    ],
+  });
+  assert.deepEqual(zhViews[1], {
+    type: "card",
+    title: "\u65f6\u95f4",
+    rows: [
+      { name: "\u65e5\u671f", value: "\u5b66\u56ed\u5386 1 \u5e74 4\u6708 8 \u65e5" },
+      { name: "\u661f\u671f", value: "\u5468\u4e00" },
+      { name: "\u65f6\u6bb5", value: "\u653e\u5b66\u540e" },
+    ],
+  });
+  // Plot point triggered on the first player turn in both languages.
+  assert.deepEqual(enViews[0], { type: "card", title: "Campus (1/1)", rows: [{ name: "Reach after school", value: "done" }] });
+  assert.deepEqual(zhViews[0], { type: "card", title: "\u6821\u56ed\uff081/1\uff09", rows: [{ name: "\u7b49\u5230\u653e\u5b66\u540e", value: "\u5b8c\u6210" }] });
+
+  // Bundled simple world does not enable official.time and shows no time panel.
+  const { start } = await loadWorld(join(worldsFolder, "mist-harbour"), "en");
+  assert.ok(!start.plugins.includes("official.time"));
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins], texts: officialTexts });
+  const simple = await kernel.create({ id: "simple", ...start, first: undefined });
+  await simple.resume();
+  assert.ok(!(await simple.views()).some((v) => v.plugin === "official.time"));
 });

@@ -34,6 +34,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | `official.sheet` · `values[]` with `id`, `name`, `rule`, `start`, optional `hidden`, `forward` | Name, value and changes unless hidden | Name and current value, even hidden | Id, name, rule, hidden status and value |
 | Number fields `min`, `max`, optional `health`, or ordered `stages[]` | Range or current stage if visible | Range or current stage | Range or all stages and current one |
 | `official.plot` · `points[]` with `id`, `when` and/or `if`, optional `after[]`, `cancels[]`, `tell` | — | Tell once reached | Eligible ids and when clauses |
+| `official.time` · `clock` with optional `parts[]`, `start`, `day`, `year`, `month`, `weekday`, `era`, `months[]`, `weekdays[]`, `rule` | Date, weekday and part of day | Current time | Parts, rule, current time and skip tool |
 | Optional `quest` and `goal` together, optional `about` | All three and status once prerequisites hold | Outstanding quest names and goals | Quest names |
 | `official.bookkeeper` · no settings | Results of tools | Updated facts next passage | Passage, facts and tools |
 | `official.journal` · no settings | Notes | — | Notes and ids |
@@ -75,6 +76,31 @@ To extend an existing world, create another folder such as `visitors` containing
 ```
 
 Extensions can enable additional plugins and append fresh ids to growing lists (lore entries, sheet values and plot points). A save keeps the settings it started with. Start fresh after editing.
+
+## World time
+
+Include `official.time` when the story tracks dates and parts of the day. Without settings, it starts at Day 1 with four parts of the day (Morning, Afternoon, Evening, Night) in the game's language. To define a calendar or custom parts, put a `clock` object under `official.time` — or point it at localized JSON files with `{"file":{"en":"time.en.json","zh":"time.zh.json"}}`:
+
+```json
+{
+  "official.time": {
+    "clock": {
+      "era": "Campus year",
+      "year": 1,
+      "month": 4,
+      "day": 8,
+      "weekday": 0,
+      "start": 0,
+      "months": [{ "name": "January", "days": 31 }, { "name": "February", "days": 28 }, { "name": "March", "days": 31 }, { "name": "April", "days": 30 }],
+      "weekdays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+      "parts": ["Morning", "Midday", "After school", "Evening"],
+      "rule": "Sleep or an explicit cut to the next day skips to Morning."
+    }
+  }
+}
+```
+
+Each player passage advances one part of the day automatically, and the bookkeeper can call `time@1/skip` when the story explicitly skips ahead (such as sleeping until morning or travelling for whole days). Plot points can trigger on time through `if` using `day`, `part`, `days` (whole days elapsed since start), `elapsed` (parts elapsed since start), and—when declared—`weekday`, `month` and `year`. Keep `months` lengths and numeric start values identical across translations while translating `era`, `months[].name`, `weekdays`, `parts` and `rule`.
 
 ## When a rule needs code
 
