@@ -5,6 +5,7 @@ import { createGeneralSection } from "./general.ts";
 import { createModelsSection } from "./models.ts";
 import { createNetworkSection } from "./network.ts";
 import { createPluginsSection } from "./plugins.ts";
+import { createSoundSection } from "./sound.ts";
 
 export function openSettings(world: WorldInfo | undefined, onModeChange: () => void, focusModels = false): void {
   const modelsSection = createModelsSection();
@@ -20,6 +21,7 @@ export function openSettings(world: WorldInfo | undefined, onModeChange: () => v
       el("div", { className: "drawer-head" }, el("h2", { textContent: t("settings") }), el("button", { textContent: t("close"), onclick: () => dialog.close() })),
       general.element,
       appearance.element,
+      createSoundSection(),
       modelsSection,
       createNetworkSection(),
       createPluginsSection(),
