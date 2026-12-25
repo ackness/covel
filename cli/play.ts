@@ -83,7 +83,14 @@ function report(result: Result | undefined): void {
   previewed = "";
 }
 
-const { kernel, hasModel, packs } = await createProgram({ ...args, models: args.demo || args.save ? undefined : args.models });
+let program: Awaited<ReturnType<typeof createProgram>>;
+try {
+  program = await createProgram({ ...args, models: args.demo || args.save ? undefined : args.models });
+} catch (error) {
+  if (toFailure(error).code === "v1_save") (console.error(t("v1_save")), process.exit(1));
+  throw error;
+}
+const { kernel, hasModel, packs } = program;
 
 if (args.save) {
   try {
@@ -146,7 +153,10 @@ game.subscribe((event) => {
     out(event.text);
     return;
   }
-  if (event.type === "failed") return report({ ok: false, error: event.error });
+  if (event.type === "failed") {
+    autoStop = true;
+    return report({ ok: false, error: event.error });
+  }
   if (event.type === "reloaded") return printStory(); // Somebody else played on, or went back.
   if (previewed) out("\n");
   for (const shown of event.shows) {
@@ -222,9 +232,11 @@ for await (const raw of createInterface({ input: process.stdin })) {
     else {
       autoStop = false;
       for (let i = 0; i < count && !autoStop; i++) {
-        if ((await game.views()).some((v) => v.place === "focus" && v.block.type === "choices")) break;
+        if (!game.canChange()) break;
+        const views = await game.views();
+        if (autoStop || !game.canChange() || views.some((v) => v.place === "focus" && v.block.type === "choices")) break;
         await call("main@1/respond", { text: t("auto_prompt") });
-        if (failed) break;
+        if (failed || autoStop || !game.canChange()) break;
       }
     }
   } else if (line === "/undo") {

@@ -372,3 +372,85 @@ test("affinity survives undo, second route, restart, download/restore, plugin of
     assert.ok(!rendered.some((b) => b.type === "card" && b.title === "Affinity"), `${name} should have no Affinity card`);
   }
 });
+
+test("reentrant plot rewards dispatch changes@1 in write order, empty levels return invalid_input, and >100 affinity rows chunk cleanly", async () => {
+  // 1. Empty levels array returns clean invalid_input instead of throwing a native TypeError.
+  await assert.rejects(
+    setup({
+      "official.sheet": {
+        values: [{ id: "haruka", name: "Haruka", person: true, start: 0, min: 0, max: 100, levels: [], rule: "Trust." }],
+      },
+    }),
+    { code: "invalid_input" },
+  );
+
+  // 2. Reentrant sheet change inside plot reward dispatches in exact write order to later changes@1 listeners.
+  const observed: { id: string; before: number | string; now: number | string }[] = [];
+  const spy = definePlugin({ id: "test.change-spy" }).provide(changes, {
+    async changed(ev) {
+      observed.push(ev);
+      return null;
+    },
+  });
+  const spyKernel = createKernel({
+    plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins, spy],
+    texts: officialTexts,
+  });
+  const spyGame = await spyKernel.create({
+    id: "reentrant",
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.sheet", "official.plot", "test.change-spy"],
+    settings: {
+      "official.sheet": {
+        values: [
+          {
+            id: "haruka",
+            name: "Haruka",
+            person: true,
+            start: 0,
+            min: 0,
+            max: 100,
+            levels: [{ min: 0, name: "Neutral" }, { min: 25, name: "Friendly" }, { min: 60, name: "Close" }],
+            rule: "Affinity.",
+          },
+        ],
+      },
+      "official.plot": {
+        points: [{ id: "bonus", hidden: true, if: { haruka: { min: 30 } }, rewards: [{ value: "haruka", by: 40 }] }],
+      },
+    },
+  });
+  await spyGame.resume();
+  observed.length = 0;
+  assert.ok((await spyGame.call("sheet@1/set", { id: "haruka", value: 30 })).ok);
+  assert.deepEqual(observed, [
+    { id: "haruka", before: 0, now: 30 },
+    { id: "haruka.level", before: "Neutral", now: "Friendly" },
+    { id: "haruka", before: 30, now: 70 },
+    { id: "haruka.level", before: "Friendly", now: "Close" },
+  ]);
+  const finalCard = (await spyGame.views()).map((v) => spyGame.render(v, "en")).find((b) => b.type === "card" && b.title === "Affinity");
+  assert.ok(finalCard && finalCard.type === "card" && finalCard.rows[0]?.value === "Close (70)");
+
+  // 3. 100 -> 101 affinity people chunk cleanly across panel cards without failing game.views().
+  const makePeople = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `p-${i}`, name: `Person ${i + 1}`, person: true, start: 0, min: 0, max: 100, rule: "Bond.",
+    }));
+  const at100 = await setup({ "official.sheet": { values: makePeople(100) } });
+  const cards100 = (await at100.views("panel", "en")).filter((b) => b.type === "card" && b.title === "Affinity");
+  assert.equal(cards100.length, 1);
+  assert.equal(cards100[0]!.type === "card" ? cards100[0]!.rows.length : 0, 100);
+
+  // Dynamically growing from 100 to 101 splits into [100, 1].
+  assert.ok(
+    (await at100.game.call("kernel@1/change", {
+      add: { "official.sheet": { values: [{ id: "p-100", name: "Person 101", person: true, start: 0, min: 0, max: 100, rule: "Bond." }] } },
+    })).ok,
+  );
+  const cards101 = (await at100.views("panel", "en")).filter((b) => b.type === "card" && b.title === "Affinity");
+  assert.deepEqual(
+    cards101.map((b) => (b.type === "card" ? b.rows.length : 0)),
+    [100, 1],
+  );
+});

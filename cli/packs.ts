@@ -14,7 +14,7 @@ export const fileName = z.string().regex(/^[\w-]+(\.[\w-]+)*$/);
 export const imageName = fileName.regex(/\.(webp|png|jpg)$/);
 const localized = z.record(z.string(), z.string());
 const named = z.object({ title: localized.refine((t) => Object.keys(t).length > 0, "Expected a title") });
-const theme = named.extend({ modes: z.array(z.enum(["dark", "light"])).min(1).default(["dark"]) });
+export const themeManifest = named.extend({ modes: z.array(z.enum(["dark", "light"])).min(1).default(["dark"]) });
 const description = named.extend({ summary: localized.default({}) });
 export const pluginManifest = description.extend({ uses: z.array(z.string().regex(/^[a-z][a-z0-9-]*@\d+$/)).default([]), id: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/), summary: localized });
 const world = description.extend({
@@ -92,7 +92,7 @@ export function problem(error: unknown) {
 /** Discovery uses only manifests. In particular, even a trusted plugin stays asleep for 'list'. */
 export function findPacks(options: { worlds?: string; themes?: string; packs?: string } = {}, extra?: string) {
   const worlds = new Map<string, Entry & z.infer<typeof world>>();
-  const themes = new Map<string, Entry & z.infer<typeof theme>>();
+  const themes = new Map<string, Entry & z.infer<typeof themeManifest>>();
   const plugins = new Map<string, PluginEntry>();
   const errors = new Map<string, string>();
   const hosts = new Set<string>();
@@ -101,7 +101,7 @@ export function findPacks(options: { worlds?: string; themes?: string; packs?: s
       const has = (name: string) => existsSync(join(folder, name));
       const id = basename(folder);
       const w = has("world.json") && readWorld(folder);
-      const t = has("theme.json") && theme.parse(readJson(folder, "theme.json"));
+      const t = has("theme.json") && themeManifest.parse(readJson(folder, "theme.json"));
       const p = has("plugin.json") && readPluginManifest(folder);
       if (!w && !t && !p) {
         if (external || folder === extra) throw new Error("Expected world.json, theme.json or plugin.json");
