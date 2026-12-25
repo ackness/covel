@@ -283,8 +283,29 @@ export class GameSession {
   }
 
   private currentEdit(fallbackText?: string): PendingEdit | undefined {
-    const ed = this.snap.editing;
-    return ed ? { ...ed, text: this.host.getDraft() || fallbackText || "" } : undefined;
+    const ed = this.snap.editing ?? this.pendingEdit;
+    if (!ed) return undefined;
+    const pendingText = "text" in ed && typeof ed.text === "string" ? ed.text : "";
+    const text = this.host.getDraft() || pendingText || fallbackText || "";
+    return { seq: ed.seq, parent: ed.parent, said: ed.said, request: ed.request, text };
+  }
+
+  private hadPublicModel(): boolean {
+    const info = this.host.getInfo();
+    return Boolean(info?.publicMode && (info.hasModel || hasPublicModelFlag() || this.snap.needsModelConfirm));
+  }
+
+  /** After a public-mode save restore, checks whether an active visitor model was lost and refreshes AppProvider state. */
+  private async detectModelLoss(): Promise<{ lost: boolean; notify: boolean }> {
+    if (!this.hadPublicModel()) return { lost: false, notify: false };
+    const fresh = await this.fetchFreshStart();
+    if (this.ac.signal.aborted || this.navigating) return { lost: false, notify: false };
+    if (!fresh || !fresh.hasModel) {
+      if (fresh) syncPublicModelFlag(false);
+      return { lost: true, notify: Boolean(fresh || this.snap.needsModelConfirm) };
+    }
+    this.host.clearModelLost();
+    return { lost: false, notify: false };
   }
 
   private preserveHandoff(extra?: OpenHandoff, fallbackText?: string): OpenHandoff | undefined {
@@ -337,7 +358,9 @@ export class GameSession {
       const restored = await restoreBrowserSave(this.host.gameId);
       if (this.ac.signal.aborted || this.navigating) return;
       if (restored.ok) {
-        this.navigateTo(restored.id, this.preserveHandoff());
+        const loss = await this.detectModelLoss();
+        if (this.ac.signal.aborted || this.navigating) return;
+        this.navigateTo(restored.id, this.preserveHandoff(loss.lost && loss.notify ? { modelLost: true } : undefined));
         return;
       }
       if (restored.code !== "not_found") {
@@ -389,7 +412,10 @@ export class GameSession {
                     this.pendingRemap = restored.id;
                     return;
                   }
-                  this.navigateTo(restored.id, this.preserveHandoff());
+                  void this.detectModelLoss().then((loss) => {
+                    if (this.ac.signal.aborted || this.navigating || gen !== this.streamGen) return;
+                    this.navigateTo(restored.id, this.preserveHandoff(loss.lost && loss.notify ? { modelLost: true } : undefined));
+                  });
                   return;
                 }
                 if (restored.code !== "not_found") {
@@ -593,7 +619,7 @@ export class GameSession {
     });
 
     const info = this.host.getInfo();
-    const hadModel = Boolean(info?.publicMode && (info.hasModel || hasPublicModelFlag() || this.snap.needsModelConfirm));
+    const hadModel = this.hadPublicModel();
     const result = await postApi<Result>(`/games/${this.host.encodedId}/call`, { name, input: value, request: mine.request, seen: at });
     if (this.ac.signal.aborted || this.navigating) return false;
 
@@ -605,20 +631,18 @@ export class GameSession {
 
       if (restored.ok) {
         if (hadModel) {
-          const fresh = await this.fetchFreshStart();
+          const loss = await this.detectModelLoss();
           if (this.ac.signal.aborted || this.navigating) return false;
-          if (!fresh || !fresh.hasModel) {
-            if (fresh) syncPublicModelFlag(false);
+          if (loss.lost) {
             const editHandoff = this.currentEdit(rewriteText);
             const nextDraft = this.host.getDraft() || text || rewriteText || "";
             if (nextDraft) this.host.setDraft(nextDraft);
             this.navigateTo(restored.id, {
-              ...(fresh || this.snap.needsModelConfirm ? { modelLost: true } : {}),
+              ...(loss.notify ? { modelLost: true } : {}),
               ...(editHandoff ? { edit: editHandoff } : {}),
             });
             return false;
           }
-          this.host.clearModelLost();
         }
         const again = await postApi<Result>(`/games/${encodeURIComponent(restored.id)}/call`, {
           name, input: value, request: mine.request, seen: at,
@@ -721,13 +745,21 @@ export class GameSession {
       this.pendingRemap = undefined;
       if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
       if (!restored.ok) return { ok: false, code: restored.code, message: this.host.t(restored.code) };
+      const loss = await this.detectModelLoss();
+      if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
+      const handoff = this.preserveHandoff(loss.lost && loss.notify ? { modelLost: true } : undefined);
+      // Never silently run LLM-invoking contract calls (e.g. propose@1/propose) on the demo model after visitor model loss.
+      if (loss.lost && !name.startsWith("kernel@1/")) {
+        this.navigateTo(restored.id, handoff);
+        return { ok: false, code: "unavailable", message: this.host.t("session_model_lost") };
+      }
       res = await send(encodeURIComponent(restored.id));
       if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
       if (res.ok) {
         await persistLiveSave(restored.id, this.host.worldId, this.host.gameTitle);
         if (this.ac.signal.aborted || this.navigating) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
       }
-      this.navigateTo(restored.id, this.preserveHandoff());
+      this.navigateTo(restored.id, handoff);
     }
     if ("ok" in res && res.ok) return { ok: true, value: res.value };
     const err = "error" in res ? res.error : { code: "unavailable", message: this.host.t("unavailable") };

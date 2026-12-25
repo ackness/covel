@@ -576,6 +576,26 @@ test("public mode with visitor model: 31m idle sweep preserves rewrite draft/tar
   assert.equal(await textarea.inputValue(), "After cookie clear");
   assert.equal(await page.locator(".story .said-text", { hasText: "After cookie clear" }).count(), 0);
 
+  // Part 5: Active visitor model + cookie clear + Adjust callDirect 404 must surface model_lost and preserve edit target.
+  await applyModel();
+  await lostAlert.waitFor({ state: "hidden" });
+  await textarea.fill("");
+  await page.locator(".story .said-edit").last().click();
+  await page.locator(".game .editing").waitFor({ state: "visible" });
+  await textarea.fill("Edit kept across model-lost adjust");
+  const urlBeforeModelAdjust = page.url();
+
+  await page.getByRole("button", { name: "Adjust this game" }).click();
+  const adjustSheet = page.getByRole("dialog", { name: "Adjust this game" });
+  await adjustSheet.waitFor({ state: "visible" });
+  await context.clearCookies();
+  await adjustSheet.getByRole("switch").first().click();
+
+  await page.waitForFunction((oldUrl: string) => location.href !== oldUrl && document.documentElement.dataset.state === "idle", urlBeforeModelAdjust);
+  await lostAlert.waitFor({ state: "visible" });
+  await page.locator(".game .editing").waitFor({ state: "visible" });
+  assert.equal(await textarea.inputValue(), "Edit kept across model-lost adjust");
+
   await assertClean({ allowHttp404: true });
 });
 
