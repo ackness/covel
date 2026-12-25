@@ -6,7 +6,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { APICallError, generateImage, generateSpeech, generateText, jsonSchema, streamText, tool, type ImageModel, type JSONSchema7, type LanguageModel, type SpeechModel } from "ai";
 import { z } from "zod";
 import { definePlugin, every, fail, toFailure, type Json, type Plugin } from "#kernel";
-import { assets } from "#contracts/assets";
+import { assets, detectMediaMime } from "#contracts/assets";
 import { image } from "#contracts/image";
 import { model } from "#contracts/model";
 import { speech, type SpeechFormat } from "#contracts/speech";
@@ -131,31 +131,10 @@ const cappedFetch = (base: typeof fetch | undefined, limit: number): typeof fetc
   return new Response(stream, { status: res.status, statusText: res.statusText, headers: res.headers });
 };
 
-function detectImageMime(bytes: Uint8Array): string | null {
-  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return "image/png";
-  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
-  if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "image/webp";
-  return null;
-}
-
-function isMpegFrameAt(b: Buffer, off: number): boolean {
-  return off + 4 <= b.length && b[off] === 0xff && (b[off + 1]! & 0xe0) === 0xe0 && (b[off + 1]! & 0x18) !== 0x08 && (b[off + 1]! & 0x06) !== 0x00 && (b[off + 2]! & 0xf0) !== 0x00 && (b[off + 2]! & 0xf0) !== 0xf0 && (b[off + 2]! & 0x0c) !== 0x0c && (b[off + 3]! & 0x03) !== 0x02;
-}
-
-function detectAudioMime(bytes: Uint8Array): string | null {
-  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (b.length >= 12 && b.subarray(0, 4).toString("ascii") === "RIFF" && b.subarray(8, 12).toString("ascii") === "WAVE") return "audio/wav";
-  if (b.length >= 4 && b.subarray(0, 4).toString("ascii") === "OggS") return "audio/ogg";
-  if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3 && b.subarray(0, Math.min(b.length, 64)).includes("webm"))
-    return "audio/webm";
-  if (isMpegFrameAt(b, 0)) return "audio/mpeg";
-  if (b.length >= 14 && b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33 && b[3]! < 0xff && b[4]! < 0xff && (b[6]! | b[7]! | b[8]! | b[9]!) < 0x80) {
-    const tagSize = ((b[6]! & 0x7f) << 21) | ((b[7]! & 0x7f) << 14) | ((b[8]! & 0x7f) << 7) | (b[9]! & 0x7f);
-    if (isMpegFrameAt(b, 10 + tagSize + (b[3]! >= 4 && (b[5]! & 0x10) !== 0 ? 10 : 0))) return "audio/mpeg";
-  }
-  return null;
-}
+const detectMedia = (kind: "audio" | "image") => (bytes: Uint8Array): string | null => {
+  const hit = detectMediaMime(bytes);
+  return hit?.kind === kind ? hit.mime : null;
+};
 
 /** Providers only accept simple tool names. */
 const encode = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, "_");
@@ -328,7 +307,7 @@ export async function synthesizeSpeech(
 ): Promise<{ model: string; mime: string; asset?: string; audioBase64?: string }> {
   const out = await runMedia(source, {
     kind: "audio", empty: "No speech model is configured", maxBytes: MAX_SPEECH_BYTES, defaultTimeout: SPEECH_TIMEOUT,
-    label: input.label ?? input.text, gameId: input.gameId, resolve: (c, k, f) => resolveSpeechTarget(c, k, input.purpose ?? "speech", f), detect: detectAudioMime,
+    label: input.label ?? input.text, gameId: input.gameId, resolve: (c, k, f) => resolveSpeechTarget(c, k, input.purpose ?? "speech", f), detect: detectMedia("audio"),
     produce: async (m, abortSignal) => (await generateSpeech({
       model: m, text: input.text, maxRetries: 0, abortSignal, ...(input.voice ? { voice: input.voice } : {}), ...(input.format ? { outputFormat: input.format } : {}),
     })).audio.uint8Array,
@@ -344,7 +323,7 @@ export async function generatePicture(
 ): Promise<{ model: string; asset?: string; pending: boolean; mime?: string; imageBase64?: string; done?: Promise<void> }> {
   const out = await runMedia(source, {
     kind: "image", empty: "No image model is configured", maxBytes: MAX_IMAGE_BYTES, defaultTimeout: IMAGE_TIMEOUT,
-    label: input.label ?? input.prompt, gameId: input.gameId, async: input.async, resolve: (c, k, f) => resolveImageTarget(c, k, input.purpose ?? "image", f), detect: detectImageMime,
+    label: input.label ?? input.prompt, gameId: input.gameId, async: input.async, resolve: (c, k, f) => resolveImageTarget(c, k, input.purpose ?? "image", f), detect: detectMedia("image"),
     produce: async (m, abortSignal) => (await generateImage({
       model: m, prompt: input.prompt, maxRetries: 0, abortSignal,
       ...(input.size ? { size: input.size as `${number}x${number}` } : {}), ...(input.aspectRatio ? { aspectRatio: input.aspectRatio as `${number}:${number}` } : {}),

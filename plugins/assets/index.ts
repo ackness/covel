@@ -3,65 +3,18 @@ import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readF
 import { join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { definePlugin, fail } from "#kernel";
-import { assetIdSchema, assetInfoSchema, assets, type AssetInfo, type AssetKind, type AssetStatus } from "#contracts/assets";
+import { ALLOWED_MEDIA_MIMES, assetIdSchema, assetInfoSchema, assets, detectMediaMime, type AssetInfo, type AssetKind, type AssetStatus } from "#contracts/assets";
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
 
-const ALLOWED_MIMES: Record<string, { kind: AssetKind; ext: string }> = {
-  "image/png": { kind: "image", ext: "png" },
-  "image/jpeg": { kind: "image", ext: "jpg" },
-  "image/webp": { kind: "image", ext: "webp" },
-  "audio/mpeg": { kind: "audio", ext: "mp3" },
-  "audio/wav": { kind: "audio", ext: "wav" },
-  "audio/ogg": { kind: "audio", ext: "ogg" },
-  "audio/webm": { kind: "audio", ext: "webm" },
-};
+const ALLOWED_MIMES = ALLOWED_MEDIA_MIMES;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const indexSchema = z.array(assetInfoSchema);
 
-function isMpegFrameAt(b: Buffer, off: number): boolean {
-  return (
-    off + 4 <= b.length &&
-    b[off] === 0xff &&
-    (b[off + 1]! & 0xe0) === 0xe0 &&
-    (b[off + 1]! & 0x18) !== 0x08 &&
-    (b[off + 1]! & 0x06) !== 0x00 &&
-    (b[off + 2]! & 0xf0) !== 0x00 &&
-    (b[off + 2]! & 0xf0) !== 0xf0 &&
-    (b[off + 2]! & 0x0c) !== 0x0c &&
-    (b[off + 3]! & 0x03) !== 0x02
-  );
-}
-
-function isValidMp3(b: Buffer): boolean {
-  if (isMpegFrameAt(b, 0)) return true;
-  if (b.length >= 14 && b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33 && b[3]! < 0xff && b[4]! < 0xff && (b[6]! | b[7]! | b[8]! | b[9]!) < 0x80) {
-    const tagSize = ((b[6]! & 0x7f) << 21) | ((b[7]! & 0x7f) << 14) | ((b[8]! & 0x7f) << 7) | (b[9]! & 0x7f);
-    const footer = b[3]! >= 4 && (b[5]! & 0x10) !== 0 ? 10 : 0;
-    return isMpegFrameAt(b, 10 + tagSize + footer);
-  }
-  return false;
-}
-
 /** Strictly identifies allowlisted image/audio formats from magic bytes alone; never trusts extensions or headers. */
-export function detectAssetMime(b: Buffer): { mime: string; kind: AssetKind; ext: string } | null {
-  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a)
-    return { mime: "image/png", ...ALLOWED_MIMES["image/png"]! };
-  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff)
-    return { mime: "image/jpeg", ...ALLOWED_MIMES["image/jpeg"]! };
-  if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46) {
-    if (b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return { mime: "image/webp", ...ALLOWED_MIMES["image/webp"]! };
-    if (b[8] === 0x57 && b[9] === 0x41 && b[10] === 0x56 && b[11] === 0x45) return { mime: "audio/wav", ...ALLOWED_MIMES["audio/wav"]! };
-  }
-  if (b.length >= 4 && b.subarray(0, 4).toString("ascii") === "OggS")
-    return { mime: "audio/ogg", ...ALLOWED_MIMES["audio/ogg"]! };
-  if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3 && b.subarray(0, Math.min(b.length, 64)).includes(Buffer.from("webm")))
-    return { mime: "audio/webm", ...ALLOWED_MIMES["audio/webm"]! };
-  if (isValidMp3(b)) return { mime: "audio/mpeg", ...ALLOWED_MIMES["audio/mpeg"]! };
-  return null;
-}
+export const detectAssetMime = (b: Buffer): { mime: string; kind: AssetKind; ext: string } | null => detectMediaMime(b);
 
 export type AssetBlob = { info: AssetInfo; bytes: Buffer };
 export type AssetFs = {

@@ -94,3 +94,44 @@ export const assets = defineContract("assets@1", {
     },
   },
 });
+
+export const ALLOWED_MEDIA_MIMES: Readonly<Record<string, { kind: AssetKind; ext: string }>> = {
+  "image/png": { kind: "image", ext: "png" },
+  "image/jpeg": { kind: "image", ext: "jpg" },
+  "image/webp": { kind: "image", ext: "webp" },
+  "audio/mpeg": { kind: "audio", ext: "mp3" },
+  "audio/wav": { kind: "audio", ext: "wav" },
+  "audio/ogg": { kind: "audio", ext: "ogg" },
+  "audio/webm": { kind: "audio", ext: "webm" },
+};
+
+const hasBytesAt = (b: Uint8Array, off: number, seq: readonly number[]): boolean =>
+  off + seq.length <= b.length && seq.every((v, i) => b[off + i] === v);
+
+function isMpegFrameAt(b: Uint8Array, off: number): boolean {
+  return off + 4 <= b.length && b[off] === 0xff && (b[off + 1]! & 0xe0) === 0xe0 && (b[off + 1]! & 0x18) !== 0x08 &&
+    (b[off + 1]! & 0x06) !== 0x00 && (b[off + 2]! & 0xf0) !== 0x00 && (b[off + 2]! & 0xf0) !== 0xf0 &&
+    (b[off + 2]! & 0x0c) !== 0x0c && (b[off + 3]! & 0x03) !== 0x02;
+}
+
+/** Strictly identifies allowlisted image/audio formats from raw magic bytes alone (no Node deps). */
+export function detectMediaMime(b: Uint8Array): { mime: string; kind: AssetKind; ext: string } | null {
+  const hit = (mime: string) => ({ mime, ...ALLOWED_MEDIA_MIMES[mime]! });
+  if (hasBytesAt(b, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return hit("image/png");
+  if (hasBytesAt(b, 0, [0xff, 0xd8, 0xff])) return hit("image/jpeg");
+  if (hasBytesAt(b, 0, [0x52, 0x49, 0x46, 0x46]) && b.length >= 12) {
+    if (hasBytesAt(b, 8, [0x57, 0x45, 0x42, 0x50])) return hit("image/webp");
+    if (hasBytesAt(b, 8, [0x57, 0x41, 0x56, 0x45])) return hit("audio/wav");
+  }
+  if (hasBytesAt(b, 0, [0x4f, 0x67, 0x67, 0x53])) return hit("audio/ogg");
+  if (hasBytesAt(b, 0, [0x1a, 0x45, 0xdf, 0xa3])) {
+    const end = Math.min(b.length, 64) - 4;
+    for (let i = 4; i <= end; i++) if (hasBytesAt(b, i, [0x77, 0x65, 0x62, 0x6d])) return hit("audio/webm");
+  }
+  if (isMpegFrameAt(b, 0)) return hit("audio/mpeg");
+  if (b.length >= 14 && hasBytesAt(b, 0, [0x49, 0x44, 0x33]) && b[3]! < 0xff && b[4]! < 0xff && (b[6]! | b[7]! | b[8]! | b[9]!) < 0x80) {
+    const tagSize = ((b[6]! & 0x7f) << 21) | ((b[7]! & 0x7f) << 14) | ((b[8]! & 0x7f) << 7) | (b[9]! & 0x7f);
+    if (isMpegFrameAt(b, 10 + tagSize + (b[3]! >= 4 && (b[5]! & 0x10) !== 0 ? 10 : 0))) return hit("audio/mpeg");
+  }
+  return null;
+}

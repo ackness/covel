@@ -246,6 +246,9 @@ test("speech rejects missing speech role, unsupported providers, bogus audio byt
     "id3-eof": Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00]), Buffer.from([0xff, 0xfb, 0x90, 0x00])]),
     "reserved-emph": Buffer.from([0xff, 0xfb, 0x90, 0x02]),
     "id3-reserved-emph": Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), Buffer.from([0xff, 0xfb, 0x90, 0x02])]),
+    "msb-wav": Buffer.from([0xd2, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]),
+    "msb-ogg": Buffer.from([0xcf, 0x67, 0x67, 0x53, 0, 2, 0, 0]),
+    "wrong-kind-png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]),
     "valid-id3": Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), Buffer.from([0xff, 0xfb, 0x90, 0x00])]),
     "valid-id3-v24": Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00]), Buffer.alloc(10), Buffer.from([0xff, 0xfb, 0x90, 0x00])]),
   };
@@ -253,7 +256,7 @@ test("speech rejects missing speech role, unsupported providers, bogus audio byt
     contentType: "audio/mpeg",
     body: mp3Fixtures[String(body.input)] ?? "<html>not audio</html>",
   }));
-  const badKeys = ["html", "fake-ff", "empty-id3", "id3-ff", "id3-eof", "reserved-emph", "id3-reserved-emph"];
+  const badKeys = ["html", "fake-ff", "empty-id3", "id3-ff", "id3-eof", "reserved-emph", "id3-reserved-emph", "msb-wav", "msb-ogg", "wrong-kind-png"];
   for (const text of badKeys) {
     await assert.rejects(
       synthesizeSpeech(
