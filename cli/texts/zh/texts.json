@@ -166,5 +166,9 @@
   "stage_prev": "上一句",
   "stage_next": "下一句",
   "stage_skip": "跳到末尾",
-  "stage_empty": "等待故事开始……"
+  "stage_empty": "等待故事开始……",
+  "browser_save_conflict": "另一个标签页保存了更新或不同的进度，请刷新以保持同步。",
+  "browser_save_quota": "浏览器存储空间已满，无法在本地保存本步。请下载存档保留进度。",
+  "browser_save_unavailable": "当前无法使用浏览器本地存储，请下载存档保留进度。",
+  "rate_limited": "当前请求过于频繁，请稍后再试。"
 }

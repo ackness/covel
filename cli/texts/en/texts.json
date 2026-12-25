@@ -166,5 +166,9 @@
   "stage_prev": "Previous",
   "stage_next": "Next",
   "stage_skip": "Show all",
-  "stage_empty": "Waiting for the story…"
+  "stage_empty": "Waiting for the story…",
+  "browser_save_conflict": "Another tab saved a newer or different version of this game. Reload to stay in sync.",
+  "browser_save_quota": "Browser storage is full, so this step could not be saved locally. Download a copy to keep it.",
+  "browser_save_unavailable": "Browser storage is unavailable here. Download your game to keep it.",
+  "rate_limited": "Too many requests right now. Wait a moment and try again."
 }

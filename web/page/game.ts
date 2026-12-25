@@ -1,5 +1,6 @@
 import type { Failure, Json, Result } from "#kernel";
 import type { ScreenEvent, ShownStep } from "../messages.ts";
+import { isLiveOnServer, persistLiveSave, restoreBrowserSave, saveIssueKey, subscribeBrowserSaves, type SaveIssue } from "./browser-saves.ts";
 import { castFromScene, mergeCast, type CastMember } from "./dialogue.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
 import { openGameSettings } from "./settings/game.ts";
@@ -11,6 +12,14 @@ import { createStory, drawBlock } from "./story.ts";
 /** `encoded` is the id as it stands in an address: the browser encodes it there. */
 export async function openGame(encoded: string, draft: string, turn: number): Promise<void> {
   state.lookingAt = undefined;
+  let decodedId = encoded, initRestoreError: string | undefined;
+  try { decodedId = decodeURIComponent(encoded); } catch {}
+  if (state.info.publicMode && !isLiveOnServer(decodedId)) {
+    const restored = await restoreBrowserSave(decodedId);
+    if (turn !== state.opening) return;
+    if (restored.ok) return (history.replaceState(null, "", `#/${encodeURIComponent(restored.id)}`), void open(draft));
+    if (restored.code !== "not_found") initRestoreError = restored.code;
+  }
   const game = state.info.games.find((game) => encodeURIComponent(game.id) === encoded);
   const world = state.info.worlds.find((world) => world.id === game?.world);
   await applyTheme(world);
@@ -58,7 +67,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   const details = el("dialog", { onclick: (event) => { if (event.target === details) details.close(); }, onclose: () => details.classList.remove("side-drawer") });
 
   /** The newest step this page has seen, and whether there is one to take back. */
-  let seen = 0;
+  let seen = 0, savedMark = "", restoring = false;
   let undoable = false;
   let turnCount = 0;
   let editing: { seq: number; parent: number } | undefined;
@@ -162,7 +171,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
 
   function update(): void {
     main.ariaBusy = String(busy());
-    document.documentElement.dataset.state = busy() ? "working" : notice.childNodes.length ? "failed" : composer.hidden ? "choice" : "idle";
+    document.documentElement.dataset.state = busy() ? "working" : notice.childNodes.length && !notice.dataset.soft ? "failed" : composer.hidden ? "choice" : "idle";
     for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button, .said-edit")) button.disabled = busy();
     send.hidden = busy();
     stop.hidden = !busy();
@@ -186,6 +195,17 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
     sending = true;
     update();
     const result = await post<Result>(`${path}/call`, { name, input: value, request: mine.request, seen: at });
+    if (!result.ok && state.info.publicMode && result.error.code === "not_found") {
+      const restored = await restoreBrowserSave(gameId);
+      if (left.signal.aborted) return false;
+      if (restored.ok) {
+        const again = await post<Result>(`/games/${encodeURIComponent(restored.id)}/call`, { name, input: value, request: mine.request, seen: at });
+        sending = false;
+        if (again.ok) { mine.arrived = true; await persistLiveSave(restored.id, world?.id ?? game?.world ?? null, game?.title); }
+        return (goToRestored(restored.id, !again.ok && text ? text : ""), again.ok && again);
+      }
+      if (restored.code !== "not_found") { sending = false; reportRestoreError(restored.code, retry ?? (() => void call(name, value, undefined, at))); if (text) input.value ||= text; return (update(), false); }
+    }
     sending = false;
     if (result.ok) mine.arrived = true;
     else if (!mine.arrived) {
@@ -208,11 +228,15 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   }
 
   function report(error: Failure, again: () => void): void {
+    delete notice.dataset.soft;
     notice.replaceChildren(
       el("span", { textContent: t(error.code), title: error.message }),
       error.retryable && el("button", { textContent: t("retry"), onclick: again }) || "",
     );
   }
+  const goToRestored = (nextId: string, nextDraft: string) => { history.replaceState(null, "", `#/${encodeURIComponent(nextId)}`); void open(nextDraft); };
+  const reportRestoreError = (code: string, again: () => void) => report({ code, message: code, retryable: code === "unavailable" || code === "rate_limited" }, again);
+  const reportSaveIssue = (issue: SaveIssue) => { notice.dataset.soft = "1"; notice.replaceChildren(el("span", { textContent: t(saveIssueKey(issue)) }), issue === "conflict" ? el("button", { textContent: t("retry"), onclick: () => void open(input.value) }) : ""); update(); };
 
   function receive(event: ScreenEvent): void {
     switch (event.type) {
@@ -284,6 +308,8 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         if (composer.hidden) {
           if (document.activeElement === document.body) focus.querySelector("button")?.focus(); // The one just used is gone.
         } else if (matchMedia("(hover: hover)").matches) input.focus();
+        const saveMark = `${event.seen}:${event.branches.map((b) => `${b.seq}@${b.time}`).join(",")}`;
+        if (state.info.publicMode && saveMark !== savedMark) { savedMark = saveMark; void persistLiveSave(gameId, world?.id ?? game?.world ?? null, game?.title).then((i) => i && !left.signal.aborted && reportSaveIssue(i)); }
         break;
       }
     }
@@ -310,12 +336,28 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
     },
     { signal: left.signal },
   );
+  if (state.info.publicMode) subscribeBrowserSaves((msg) => {
+    if (left.signal.aborted) return;
+    if (msg.type === "deleted" && msg.id === gameId) receive({ type: "removed" });
+    else if (msg.type === "remapped" && msg.oldId === gameId) goToRestored(msg.newId, input.value);
+    else if (msg.type === "renamed" && msg.id === gameId && game) { if (msg.title) game.title = msg.title; else delete game.title; }
+  }, left.signal);
   /** Like an EventSource, which can only GET, see the server. */
   async function listen(): Promise<void> {
     const response = await fetch(address(`${path}/events`), { ...json, body: "null", signal: left.signal });
     if (!response.ok) {
       const { error } = (await response.json()) as Extract<Result, { ok: false }>; // Fails for the page of a broken proxy, which is worth another try.
-      if (error.code === "not_found") return receive({ type: "removed" });
+      if (error.code === "not_found") {
+        if (state.info.publicMode && !restoring) {
+          restoring = true;
+          const restored = await restoreBrowserSave(gameId);
+          restoring = false;
+          if (left.signal.aborted) return;
+          if (restored.ok) return goToRestored(restored.id, input.value);
+          if (restored.code !== "not_found") return (working = false, reportRestoreError(restored.code, () => void open(input.value)), update());
+        }
+        return receive({ type: "removed" });
+      }
       working = false;
       report(error, () => void open(input.value));
       return update();
@@ -333,11 +375,13 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   const connect = (): void =>
     void listen().catch(() => {
       if (left.signal.aborted) return;
+      delete notice.dataset.soft;
       notice.replaceChildren(t("offline"));
       update();
       setTimeout(() => left.signal.aborted || connect(), 2000);
     });
-  connect();
+  if (initRestoreError) { working = false; reportRestoreError(initRestoreError, () => void open(draft)); }
+  else connect();
 
   const topbar = el(
     "header",

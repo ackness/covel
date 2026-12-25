@@ -2,6 +2,7 @@ import type { Json, Result } from "#kernel";
 import type { Proposal } from "#contracts/propose";
 import type { ScreenEvent } from "../../messages.ts";
 import { portraitsSection } from "../assets.ts";
+import { renameBrowserSave, saveIssueKey } from "../browser-saves.ts";
 import { el, optionRow } from "../dom.ts";
 import { proposalCards } from "../format.ts";
 import { askRemoval, post, state, t, type WorldInfo } from "../start.ts";
@@ -109,10 +110,12 @@ export function openGameSettings(options: {
             const nextTitle = nameInput.value.trim();
             const res = await post<null>(`/games/${encodeURIComponent(g.id)}/rename`, { title: nextTitle });
             saveBtn.disabled = false;
-            if (res && !res.ok) {
+            if (res && !res.ok && !(state.info.publicMode && res.error.code === "not_found")) {
               err.textContent = t(res.error.code);
               return;
             }
+            const issue = state.info.publicMode ? await renameBrowserSave(g.id, nextTitle) : undefined;
+            if (res && !res.ok && issue) { err.textContent = t(saveIssueKey(issue)); return; }
             if (nextTitle) g.title = nextTitle;
             else delete g.title;
             showNormal();

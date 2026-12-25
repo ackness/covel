@@ -1,5 +1,6 @@
 import type { Json, Result } from "#kernel";
 import type { Start } from "../messages.ts";
+import { downloadBrowserSave, isLiveOnServer, removeBrowserSave, syncBrowserGames } from "./browser-saves.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
 import { initialWorld } from "./format.ts";
 
@@ -108,15 +109,20 @@ export function playerDefaultsPayload(): Record<string, Record<string, Json>> | 
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-export const download = (id: string) => el("a", { className: "action", href: `/games/${encodeURIComponent(id)}/save`, download: `${id}.json`, textContent: t("download") });
+export const download = (id: string) =>
+  el("a", { className: "action", href: `/games/${encodeURIComponent(id)}/save`, download: `${id}.json`, textContent: t("download"),
+    onclick: (e: MouseEvent) => { if (state.info.publicMode && !isLiveOnServer(id)) { e.preventDefault(); void downloadBrowserSave(id); } } });
 
 export function askRemoval(id: string) {
   const problem = el("p", { className: "problem", role: "alert" });
   const remove = el("button", { className: "problem", textContent: t("delete") });
   remove.onclick = async () => {
     remove.disabled = true;
-    const result = await post<null>(`/games/${encodeURIComponent(id)}/remove`, null);
-    if (!result) return open();
+    const result = state.info.publicMode && !isLiveOnServer(id) ? null : await post<null>(`/games/${encodeURIComponent(id)}/remove`, null);
+    if (!result || (state.info.publicMode && result.error.code === "not_found")) {
+      if (state.info.publicMode) await removeBrowserSave(id);
+      return (dialog.close(), open());
+    }
     problem.textContent = t(result.error.code);
     remove.disabled = false;
   };
@@ -146,6 +152,7 @@ export async function open(draft = ""): Promise<void> {
   }
   if (!response?.ok) return void setTimeout(() => turn === state.opening && open(draft), 2000);
   state.info = await response.json();
+  if (state.info.publicMode && (await syncBrowserGames(state.info), turn !== state.opening)) return;
   state.leave();
   state.leave = () => {};
   document.documentElement.lang = state.language;
