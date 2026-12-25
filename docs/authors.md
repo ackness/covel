@@ -31,8 +31,8 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | Each option has an `id` unique across questions, `name`, optional `about`, `tell`, `items[]` | Name and about, items once chosen | Chosen name, about, tell and free description | Chosen name and about |
 | `official.items` · `start[]` and character items with `name`, optional `about`, positive `count` (default 1) | All held items | Same | Same plus generated ids |
 | `official.lore` · `entries[]` with `id`, `name`, `text`, optional aliases `keys[]`, `always`, `person`, `about`, `image` | For a person once mentioned, name, about and image | Name and text on matching name or alias, or from the start with `always: true` | — |
-| `official.sheet` · `values[]` with `id`, `name`, `rule`, `start`, optional `hidden`, `forward` | Name, value and changes unless hidden | Name and current value, even hidden | Id, name, rule, hidden status and value |
-| Number fields `min`, `max`, optional `health`, or ordered `stages[]` | Range or current stage if visible | Range or current stage | Range or all stages and current one |
+| `official.sheet` · `values[]` with `id`, `name`, `rule`, `start`, optional `hidden`, `forward`, `world`, `person` | Name, value, level and changes unless hidden | Name, current value and level, even hidden | Id, name, rule, hidden status, levels and value |
+| Number fields `min`, `max`, optional `health`, `levels[]` (`min`, `name`), or ordered `stages[]` | Range, affinity level or current stage if visible | Range, level or current stage | Range, levels or all stages and current one |
 | `official.plot` · `points[]` with `id`, `when` and/or `if`, optional `after[]`, `cancels[]`, `tell` | — | Tell once reached | Eligible ids and when clauses |
 | Optional `quest` and `goal` together, optional `about` | All three and status once prerequisites hold | Outstanding quest names and goals | Quest names |
 | `official.time` · `clock` with optional `parts[]`, `start`, `day`, `year`, `month`, `weekday`, `era`, `months[]`, `weekdays[]`, `rule` | Date, weekday and part of day | Current time | Parts, rule, current time and skip tool |
@@ -269,3 +269,81 @@ Plain worlds only need `official.items.start[]` entries with `name`, optional `a
 - **Consumables**: items with `usable: true` or `effects.heal` (integer or dice such as `2d4+2`, applied through `health@1`), `effects.change` (sheet value deltas by id), or `effects.move` (sheet stage moves by id) can be consumed via `items@1/use`. If any sheet effect is refused, the whole step rolls back and the item is not spent.
 - **Dropping**: `items@1/drop` removes a validated quantity of a carried item.
 - **Trading**: set `currency` to `{ "value": "<sheet value id>", "name": "..." }` (checked via `values@1` and updated via `sheet@1`) or `{ "item": "<bag item id or name>", "name": "..." }`. `items@1/buy` refuses unaffordable purchases with no partial state change; affordable buys and `items@1/sell` settle currency and items in one atomic step.
+
+## Hidden events, hidden choices, rewards and periodic planning
+
+`official.plot` also supports hidden events that stay invisible until their `if` or `when` conditions unlock, along with hidden player choices, automatic rewards and an optional periodic planner.
+
+- **Hidden events (`hidden: true`)**: points without `quest`/`goal` (or with `hidden: true`) stay hidden from the player and narrator until reached. Once reached, `tell` is sent to the narrator through `facts@1`, `rewards` settle automatically, and `choices` unlock.
+- **Hidden choices (`choices[]` and `plot@1/choose`)**: each choice declares a unique `id`, `label`, optional `tell` and optional `rewards`. Unlocked choices appear in `view@1` (`ideas`, prefixed `[Hidden]`) in both the web page and command line, and run `plot@1/choose` as a single undoable step that grants the choice's rewards and delivers its `tell` on the next passage.
+- **Unlockable rewards (`rewards[]`)**: each entry grants an item (`{ item, about?, count? }` through `items@1/gain`) or updates a sheet value (`{ value, by }` through `sheet@1/change` or `{ value, to }` through `sheet@1/move`). If `official.items` or `official.sheet` is switched off, rewards degrade cleanly without blocking the event.
+- **Optional periodic planner (`planner`)**: off by default (`{ "enabled": false, "every": 5, "maxPlanned": 6 }`) so no extra model calls run unless a world turns it on. When enabled, every `every` player turns `official.plot` asks `model@1` (`purpose: "plan"`) for up to two hidden `if`-gated events validated strictly against live `values@1`, storing them in separate state so concurrent bookkeeper calls never conflict.
+
+Example hidden event with choice, rewards and planner:
+
+```json
+{
+  "official.plot": {
+    "planner": { "enabled": true, "every": 5, "maxPlanned": 6 },
+    "points": [
+      {
+        "id": "secret-drawer",
+        "hidden": true,
+        "if": { "trust": { "min": 5 } },
+        "tell": "Su Yao glances toward a locked drawer.",
+        "rewards": [{ "item": "Unlogged Lantern", "about": "Cold tide-stone lamp." }],
+        "choices": [
+          {
+            "id": "ask-register",
+            "label": "Ask Su Yao privately about the duplicate register",
+            "tell": "Su Yao slides a salt-stained copybook across the desk.",
+            "rewards": [{ "item": "Register Notes" }, { "value": "trust", "by": 1 }]
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+## Almanac categories and discovery
+
+`official.lore` doubles as a player-safe almanac (`Codex`). Author entries in `official.lore.entries[]` accept optional `category` (`"person"`, `"place"`, `"item"`, or `"legend"`) and `hidden: true`:
+
+```json
+[
+  { "id": "pier", "name": "Lantern Pier", "category": "place",
+    "about": "Timber dock in the fog.", "text": "Smugglers use the lower hatch at ebb." },
+  { "id": "crypt", "name": "Sunken Crypt", "category": "place", "hidden": true,
+    "about": "A flooded vault beneath the pier.", "text": "Holds the real ledger." }
+]
+```
+
+- **Visibility and secrets**: narrator notes (`text`) are never shown to the player in `view@1` or `lore@1/search`. Entries without `person: true` or `category` remain narrator-only unless later recorded with `lore@1/learn`. Entries marked `hidden: true` stay out of the almanac and are not auto-triggered by keyword mentions until unlocked via `lore@1/learn`.
+- **Bookkeeper discovery (`lore@1/learn`)**: when a named person, place, item, or legend is revealed in play, the bookkeeper (or another plugin) can unlock a hidden entry by `id` or record a newly discovered entry with a player-safe `about` summary. Repeated mentions of the same name or alias append new facts without creating duplicates.
+- **Categories and search (`lore@1/search`, `lore@1/filter`)**: discovered entries group under People, Places, Items, and Legends with filter choices whenever multiple categories are present (omitting empty categories). Worlds with only `person` portrait cards keep their plain card layout unchanged.
+
+## Affinity
+
+Track per-person affinity directly on `official.sheet` by setting `person: true` on a numeric or staged value (cannot be combined with `health: true` or `world: true`). All visible people appear together in a single **Affinity** panel card with their level and progress bar; worlds without `person: true` values show no Affinity card.
+
+- **Default levels**: a numeric `person: true` value without `levels` automatically maps to six localized tiers (on `-100..100`: Hostile `-100..-60`, Cold `-59..-20`, Neutral `-19..19`, Friendly `20..59`, Close `60..84`, Devoted `85..100`).
+- **Custom levels**: supply `levels: [{ "min": -100, "name": "..." }, ...]` in strictly ascending `min` order starting at or below `min`. Keep `min` thresholds identical across translations while translating `name`.
+- **Values and triggers**: numeric values with levels expose both `<id>` (integer score) and `<id>.level` (current level name) through `values@1` and `changes@1`, so `official.plot` `if` conditions and `official.checks` `harder` rules can react to either score or level (for example, `if: { "graham.level": ["Cold", "Hostile"] }`) without knowing `official.sheet`.
+- **Story notices & secrecy**: visible affinity changes post a story notice showing the delta, new value, and level transitions (`Neutral -> Friendly`). Mark a person `hidden: true` to keep them invisible until revealed, or add newly met people mid-game with `kernel@1/change`.
+
+Example `official.sheet` affinity entries:
+
+```json
+{
+  "official.sheet": {
+    "values": [
+      { "id": "haruka", "name": "Haruka", "person": true, "start": 0, "min": -100, "max": 100,
+        "rule": "Changes by 1 to 5 for routine interactions, up to 20 for major events." },
+      { "id": "mio", "name": "Mio Kamishiro", "person": true,
+        "stages": ["Stranger", "Acquaintance", "Friend", "Close"], "start": 1,
+        "rule": "Moves after a task finished together, a promise kept, or a clear breach of trust." }
+    ]
+  }
+}
+```
