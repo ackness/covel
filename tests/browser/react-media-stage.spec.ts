@@ -498,6 +498,22 @@ test("GFM Markdown safety, unified MediaView audio/video/web cards, and ModelsTa
   await page.route("**/worlds/mediastage/clip.webm", async (route) => {
     await route.fulfill({ status: 200, contentType: "video/webm", body: Buffer.alloc(0) });
   });
+  // Pending assets@1 audio polling: asset-pend1 flips pending -> ready WAV; asset-fail1 reports failed.
+  let pendInfoPolls = 0;
+  let pendAudioFetches = 0;
+  const playableWav = makePlayableWav(600);
+  await page.route("**/assets/asset-pend1/info", async (route) => {
+    pendInfoPolls += 1;
+    const status = pendInfoPolls >= 2 ? "ready" : "pending";
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ id: "asset-pend1", status }) });
+  });
+  await page.route("**/assets/asset-pend1", async (route) => {
+    pendAudioFetches += 1;
+    await route.fulfill({ status: 200, contentType: "audio/wav", body: playableWav });
+  });
+  await page.route("**/assets/asset-fail1/info", async (route) => {
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ id: "asset-fail1", status: "failed" }) });
+  });
   await page.route("**/games/*/events*", async (route) => {
     const body = [
       `data: ${JSON.stringify({
@@ -512,6 +528,8 @@ test("GFM Markdown safety, unified MediaView audio/video/web cards, and ModelsTa
         status: [],
         panel: [
           { plugin: "official.lore", block: { type: "card", title: "Ambience Clip", media: { kind: "audio", src: "mediastage/calm.wav", title: "Harbor Ambience" }, rows: [] } },
+          { plugin: "official.lore", block: { type: "card", title: "Pending Clip", media: { kind: "audio", src: "asset-pend1", title: "Reserved Voice" }, rows: [] } },
+          { plugin: "official.lore", block: { type: "card", title: "Failed Clip", media: { kind: "audio", src: "asset-fail1", title: "Broken Voice" }, rows: [] } },
           { plugin: "official.lore", block: { type: "card", title: "Signal Tape", media: { kind: "video", src: "mediastage/clip.webm", title: "Fog Reel" }, rows: [] } },
           { plugin: "official.lore", block: { type: "card", title: "External Map", media: { kind: "web", src: "https://example.com/harbor", title: "Harbor Map" }, rows: [] } },
           { plugin: "official.lore", block: { type: "card", title: "Unsafe Web", media: { kind: "web", src: "javascript:alert(1)", title: "Bad Link" }, rows: [] } },
@@ -539,11 +557,22 @@ test("GFM Markdown safety, unified MediaView audio/video/web cards, and ModelsTa
   assert.equal(await prose.locator('a[href^="javascript:"], a[href^="data:"]').count(), 0);
   assert.equal(await prose.locator('[data-slot="md-blocked-link"]').count(), 2);
 
-  // Verify MediaView audio, video, safe web card, rejected javascript: web card, and ref-counted BGM ducking.
-  const audioEl = page.locator('[data-slot="media-view"][data-kind="audio"] audio[data-slot="media-audio"]');
+  // Verify MediaView audio, pending->ready & pending->failed assets@1 audio, video, safe web card, rejected javascript: web card, and ref-counted BGM ducking.
+  const audioEl = page.locator('[data-slot="media-view"][data-kind="audio"] audio[src="/worlds/mediastage/calm.wav"]');
   await audioEl.waitFor({ state: "visible" });
-  assert.equal(await audioEl.getAttribute("src"), "/worlds/mediastage/calm.wav");
   assert.equal(await audioEl.getAttribute("preload"), "metadata");
+
+  // Pending asset-pend1 polls /info and upgrades to playable <audio> with zero errors; asset-fail1 renders failed state.
+  const pendingReadyAudio = page.locator('audio[data-slot="media-audio"][src="/assets/asset-pend1"][data-state="ready"]');
+  await pendingReadyAudio.waitFor({ state: "visible", timeout: 5000 });
+  assert.ok(pendInfoPolls >= 2, `expected >= 2 /info polls, got ${pendInfoPolls}`);
+  await page.waitForFunction(() => {
+    const a = document.querySelector<HTMLAudioElement>('audio[src="/assets/asset-pend1"]');
+    return Boolean(a && a.error === null && a.readyState >= 1);
+  });
+  assert.ok(pendAudioFetches >= 1);
+  const failedAudio = page.locator('[data-slot="media-audio"][data-asset-id="asset-fail1"][data-state="failed"]');
+  await failedAudio.waitFor({ state: "visible" });
 
   await page.locator('[data-slot="sound-toggle"]').click();
   await page.waitForFunction(() => document.documentElement.dataset.sound === "playing");
@@ -555,7 +584,7 @@ test("GFM Markdown safety, unified MediaView audio/video/web cards, and ModelsTa
 
   // Overlapping audio + video duck sources keep BGM ducked until BOTH stop.
   const duckStates = await page.evaluate(() => {
-    const a = document.querySelector<HTMLAudioElement>('audio[data-slot="media-audio"]');
+    const a = document.querySelector<HTMLAudioElement>('audio[src="/worlds/mediastage/calm.wav"]');
     const v = document.querySelector<HTMLVideoElement>('video[data-slot="media-video"]');
     a?.dispatchEvent(new Event("play"));
     const afterA = document.documentElement.dataset.soundDucked ?? "";
@@ -577,7 +606,178 @@ test("GFM Markdown safety, unified MediaView audio/video/web cards, and ModelsTa
 
   await page.unroute("**/games/*/events*");
   await page.unroute("**/worlds/mediastage/clip.webm");
+  await page.unroute("**/assets/asset-pend1/info");
+  await page.unroute("**/assets/asset-pend1");
+  await page.unroute("**/assets/asset-fail1/info");
   await assertNoCspViolations(page);
   await assertNoOverflow(page, "markdown-and-mediaview");
+  assertNoErrors();
+});
+
+test("Alt-reply stop before/after goto never fires respond, normal edit-rewrite works, and takeover step keeps auto-compare on narrator step", async (t) => {
+  const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  await startDemoGame(page, { world: "Mistport: Quiet Fog" });
+  await sendAnswer(page, "I inspect the foghorn.");
+
+  // Case 1: Stop BEFORE kernel@1/goto resolves -> 0 main@1/respond calls after goto returns.
+  let respondCalls = 0;
+  let releaseGoto!: () => void;
+  const gotoGate = new Promise<void>((r) => { releaseGoto = r; });
+  await page.route("**/games/*/call", async (route) => {
+    const body = route.request().postDataJSON() as { name?: string };
+    if (body.name === "main@1/respond") respondCalls += 1;
+    if (body.name === "kernel@1/goto") await gotoGate;
+    await route.continue();
+  });
+  await page.locator('[data-slot="alt-replies-btn"]').click();
+  await page.locator("button.stop").waitFor({ state: "visible" });
+  await page.locator("button.stop").click();
+  releaseGoto();
+  await waitForState(page, "idle");
+  await page.waitForTimeout(150);
+  assert.equal(respondCalls, 0, "stopping before goto resolves must never fire main@1/respond");
+  await page.unroute("**/games/*/call");
+
+  // Case 2: Normal Edit-Rewrite still works cleanly after cancelled alt run.
+  await sendAnswer(page, "Check the harbor bell.");
+  await page.locator(".said .said-edit").last().click();
+  await page.locator('[data-slot="composer-input"]').fill("Check the harbor lantern.");
+  await page.locator('[data-slot="composer-send"]').click();
+  await page.locator(".reply-versions .version-count", { hasText: "2 / 2" }).waitFor({ state: "visible" });
+  await waitForState(page, "idle");
+
+  // Case 3: Same-origin ReadableStream SSE -- Stop AFTER goto resolves & screen arrives (before views) fires 0 main@1/respond;
+  //         and 2nd alt followed by a combat takeover step still opens Version Compare on the versioned narrator step.
+  await page.addInitScript(() => {
+    const win = window as unknown as {
+      __sseMock?: boolean;
+      __pushSse?: (ev: unknown) => void;
+    };
+    if (!sessionStorage.getItem("__covelMockSse")) return;
+    const origFetch = window.fetch.bind(window);
+    const enc = new TextEncoder();
+    window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/games/") && url.includes("/events")) {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            win.__pushSse = (ev: unknown) => controller.enqueue(enc.encode(`data: ${JSON.stringify(ev)}\n\n`));
+          },
+        });
+        return Promise.resolve(new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }));
+      }
+      return origFetch(input, init);
+    };
+  });
+
+  const pushSse = (ev: unknown) =>
+    page.evaluate((payload) => {
+      (window as unknown as { __pushSse?: (e: unknown) => void }).__pushSse?.(payload);
+    }, ev);
+
+  let mockRespondCount = 0;
+  let lastGotoReq = "";
+  let altSeq = 0;
+  await page.route("**/games/*/stop", async (route) => {
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
+  });
+  await page.route("**/games/*/call", async (route) => {
+    const body = route.request().postDataJSON() as { name: string; request: string };
+    if (body.name === "kernel@1/goto") {
+      lastGotoReq = body.request;
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, value: null }) });
+      return;
+    }
+    if (body.name === "main@1/respond") {
+      mockRespondCount += 1;
+      const reqId = body.request;
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, value: null }) });
+      altSeq += 1;
+      if (altSeq === 1) {
+        await pushSse({
+          type: "step",
+          step: {
+            seq: 4, parent: 3, request: reqId, said: "Check the lantern",
+            shows: [{ story: true, block: { type: "text", text: "Draft one prose." } }],
+            versions: [
+              { seq: 2, target: 2, said: "Check the lantern", texts: ["Original prose."] },
+              { seq: 4, target: 4, said: "Check the lantern", texts: ["Draft one prose."] },
+            ],
+          },
+        });
+        await pushSse({ type: "views", seen: 4, undo: true, branches: [], status: [], panel: [], focus: [], ideas: [], scene: [] });
+      } else {
+        // Narrator step 6 (versioned 3/3) immediately followed by kernel takeOver combat step 7 (unversioned).
+        await pushSse({
+          type: "step",
+          step: {
+            seq: 6, parent: 5, request: reqId, said: "Check the lantern",
+            shows: [{ story: true, block: { type: "text", text: "Draft two prose." } }],
+            versions: [
+              { seq: 2, target: 2, said: "Check the lantern", texts: ["Original prose."] },
+              { seq: 4, target: 4, said: "Check the lantern", texts: ["Draft one prose."] },
+              { seq: 6, target: 6, said: "Check the lantern", texts: ["Draft two prose."] },
+            ],
+          },
+        });
+        await pushSse({
+          type: "step",
+          step: {
+            seq: 7, parent: 6, request: reqId,
+            shows: [{ story: false, block: { type: "text", text: "Combat begins!" } }],
+          },
+        });
+        await pushSse({ type: "views", seen: 7, undo: true, branches: [], status: [], panel: [], focus: [], ideas: [], scene: [] });
+      }
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, value: null }) });
+  });
+
+  await page.evaluate(() => sessionStorage.setItem("__covelMockSse", "1"));
+  await page.reload();
+  await page.waitForFunction(() => Boolean((window as unknown as { __pushSse?: unknown }).__pushSse));
+  const baseStep = { seq: 2, parent: 1, request: "r0", said: "Check the lantern", shows: [{ story: true, block: { type: "text", text: "Original prose." } }] };
+  await pushSse({ type: "screen", steps: [baseStep] });
+  await pushSse({ type: "views", seen: 2, undo: true, branches: [], status: [], panel: [], focus: [], ideas: [], scene: [] });
+  await waitForState(page, "idle");
+
+  // Subcase 3a: Stop AFTER goto resolves & screen arrives, BEFORE views arrives -> 0 main@1/respond!
+  await page.locator('[data-slot="alt-replies-btn"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.state === "working");
+  for (let i = 0; i < 40 && !lastGotoReq; i++) await page.waitForTimeout(20);
+  assert.ok(lastGotoReq, "goto request should have arrived");
+  await pushSse({ type: "screen", steps: [{ seq: 3, parent: 1, request: lastGotoReq, shows: [] }] });
+  await page.locator("button.stop").waitFor({ state: "visible" });
+  await page.locator("button.stop").click();
+  await page.waitForTimeout(40);
+  await pushSse({ type: "views", seen: 3, undo: true, branches: [], status: [], panel: [], focus: [], ideas: [], scene: [] });
+  await waitForState(page, "idle");
+  await page.waitForTimeout(80);
+  assert.equal(mockRespondCount, 0, "stopping after goto+screen before views must never fire main@1/respond");
+
+  // Subcase 3b: Full 2-alt run where Alt #2 triggers combat takeOver step 7 -> auto-opens Version Compare on narrator step 6!
+  await pushSse({ type: "screen", steps: [baseStep] });
+  await pushSse({ type: "views", seen: 2, undo: true, branches: [], status: [], panel: [], focus: [], ideas: [], scene: [] });
+  await waitForState(page, "idle");
+  lastGotoReq = "";
+  await page.locator('[data-slot="alt-replies-btn"]').click();
+  for (let i = 0; i < 40 && !lastGotoReq; i++) await page.waitForTimeout(20);
+  const firstGoto = lastGotoReq;
+  assert.ok(firstGoto, "Alt #1 should issue goto");
+  await pushSse({ type: "screen", steps: [{ seq: 3, parent: 1, request: firstGoto, shows: [] }] });
+  await pushSse({ type: "views", seen: 3, undo: true, branches: [], status: [], panel: [], focus: [], ideas: [], scene: [] });
+  for (let i = 0; i < 40 && lastGotoReq === firstGoto; i++) await page.waitForTimeout(25);
+  assert.notEqual(lastGotoReq, firstGoto, "Alt #2 should issue second goto");
+  await pushSse({ type: "screen", steps: [{ seq: 5, parent: 1, request: lastGotoReq, shows: [] }] });
+  await pushSse({ type: "views", seen: 5, undo: true, branches: [], status: [], panel: [], focus: [], ideas: [], scene: [] });
+
+  await page.locator(".version-compare").waitFor({ state: "visible", timeout: 5000 });
+  assert.equal(await page.locator(".reply-versions .version-count").textContent(), "3 / 3");
+  assert.equal(await page.locator(".version-compare .version-card").count(), 3);
+
+  await page.evaluate(() => sessionStorage.removeItem("__covelMockSse"));
+  await page.unroute("**/games/*/call");
+  await page.unroute("**/games/*/stop");
   assertNoErrors();
 });

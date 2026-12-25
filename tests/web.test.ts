@@ -15,6 +15,7 @@ import { models } from "../plugins/models/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
 import { initialWorld, parseInline, proposalCards } from "../web/shared/format.ts";
+import { applySettings, type StoreLike } from "../web/shared/settings-data.ts";
 import { createWeb } from "../web/server.ts";
 
 async function setup(t: TestContext, password?: string, folder?: string) {
@@ -751,4 +752,42 @@ test("the web server streams live SSE reasoning deltas for preview turns and att
   const reconnected = await (await openStream())();
   const screen = reconnected.find((e): e is Extract<ScreenEvent, { type: "screen" }> => e.type === "screen");
   assert.equal(screen?.steps.at(-1)?.reasoning, "Weigh the fog.");
+});
+
+test("selective applySettings only mutates selected category keys and preserves >64 scoped appearances and uninstalled plugin defaults", () => {
+  const map = new Map<string, string>([
+    ["language", "zh"],
+    ["theme", "custom:ocean"],
+    ["readingWidth", "normal"],
+    ["customThemes", JSON.stringify([{ id: "ocean", title: "Ocean", mode: "dark", colors: {} }])],
+    ["pluginDefaults", JSON.stringify({ "uninstalled.mod": { flag: true } })],
+  ]);
+  for (let i = 0; i < 65; i++) {
+    map.set(`appearanceGame:g${i}`, JSON.stringify(i === 0 ? { theme: "custom:ocean", mode: "dark" } : { mode: "dark" }));
+  }
+  const store: StoreLike = {
+    get length() { return map.size; },
+    key: (idx) => [...map.keys()][idx] ?? null,
+    getItem: (k) => map.get(k) ?? null,
+    setItem: (k, v) => { map.set(k, v); },
+    removeItem: (k) => { map.delete(k); },
+  };
+
+  // Importing ONLY reading category leaves all 65 appearanceGame:* entries and uninstalled pluginDefaults intact.
+  const res = applySettings({ readingWidth: "wide" }, store, new Set(["readingWidth", "streamText", "updatesOpen", "visibleMessages"]));
+  assert.equal(res.ok, true);
+  assert.equal(map.get("readingWidth"), "wide");
+  assert.equal(map.get("language"), "zh");
+  assert.equal(map.get("theme"), "custom:ocean");
+  assert.deepEqual(JSON.parse(map.get("pluginDefaults") ?? "{}"), { "uninstalled.mod": { flag: true } });
+  for (let i = 0; i < 65; i++) {
+    assert.ok(map.has(`appearanceGame:g${i}`), `appearanceGame:g${i} must not be deleted`);
+  }
+
+  // Replacing customThemes prunes dangling custom:ocean refs without dropping any of the 65 game appearances.
+  const res2 = applySettings({ customThemes: [] }, store, new Set(["customThemes"]));
+  assert.equal(res2.ok, true);
+  assert.equal(map.has("theme"), false);
+  assert.deepEqual(JSON.parse(map.get("appearanceGame:g0") ?? "{}"), { mode: "dark" });
+  for (let i = 1; i < 65; i++) assert.deepEqual(JSON.parse(map.get(`appearanceGame:g${i}`) ?? "{}"), { mode: "dark" });
 });

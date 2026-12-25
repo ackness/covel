@@ -97,14 +97,45 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   await page.waitForFunction(() => document.documentElement.lang === "en");
   await wizard.getByRole("button", { name: "Next" }).click();
 
-  // Step 2: Quick Model Setup (pick OpenRouter preset with slash model "openai/gpt-4o-mini", test, save, and verify covel:models).
+  // Step 2: Quick Model Setup -- verify slash-model stripping on OpenAI, stale status invalidation, late response ignore, preset key clear, and OpenRouter save.
   await wizard.locator('[data-slot="onboarding-step-model"]').waitFor({ state: "visible" });
+  let releaseSlowTest!: () => void;
+  const slowTestGate = new Promise<void>((r) => { releaseSlowTest = r; });
+  const testPayloads: Record<string, unknown>[] = [];
+  await page.route("**/models/test", async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    testPayloads.push(body);
+    if (testPayloads.length === 1) await slowTestGate;
+    await route.fulfill({ status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ ok: true }) });
+  });
+
+  // OpenAI preset with "openai/gpt-4o-mini" strips "openai/" prefix on Test, and editing cancels stale late response.
+  await wizard.getByLabel("API key").fill("sk-temp-openai");
+  await wizard.getByLabel("Default model").fill("openai/gpt-4o-mini");
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.getByLabel("Default model").fill("second-model");
+  releaseSlowTest();
+  await page.waitForTimeout(80);
+  assert.equal(testPayloads[0]?.["model"], "gpt-4o-mini", "OpenAI preset must strip provider prefix on test");
+  assert.equal(await wizard.getByText("Connected").count(), 0, "late response from edited draft must be ignored");
+
+  // Testing "second-model" shows Connected, then editing immediately clears Connected.
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.getByText("Connected").waitFor({ state: "visible" });
+  await wizard.getByLabel("Default model").fill("third-model");
+  assert.equal(await wizard.getByText("Connected").count(), 0, "editing draft must clear prior Connected status");
+
+  // Switching preset clears temporary apiKey; OpenRouter keeps "openai/gpt-4o-mini" intact on Test & Save.
   await wizard.getByRole("button", { name: "OpenRouter", exact: true }).click();
+  assert.equal(await wizard.getByLabel("API key").inputValue(), "", "switching preset must clear temp apiKey");
   assert.equal(await wizard.getByLabel("Default model").inputValue(), "openai/gpt-4o-mini");
   await wizard.getByLabel("API address").fill(mockUrl);
   await wizard.getByLabel("API key").fill("sk-mock-key");
   await wizard.getByRole("button", { name: "Test connection" }).click();
   await wizard.getByText("Connected").waitFor({ state: "visible" });
+  assert.equal(testPayloads.at(-1)?.["model"], "openai/gpt-4o-mini", "OpenRouter test must keep upstream slash model");
+  await page.unroute("**/models/test");
+
   await page.evaluate(() => {
     const w = window as unknown as { __modelsEvents?: number };
     w.__modelsEvents = 0;
@@ -154,7 +185,7 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   await page.goto(`${server.url}/#/${encodeURIComponent(created.id)}`);
   await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
 
-  // Verify CommandPalette hides Stage/Immersive when !hasScene (story gameplay) and dispatches covel:game-command cleanly.
+  // Verify CommandPalette hides Stage/Immersive when !hasScene, mirrors live muted/unmuted labels, and dispatches covel:game-command cleanly.
   await page.evaluate(() => {
     const w = window as unknown as { __cmds?: string[] };
     w.__cmds = [];
@@ -162,14 +193,26 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
       w.__cmds!.push((ev as CustomEvent<{ action: string }>).detail.action);
     });
   });
+  // Initial state is muted -> CommandPalette shows "Unmute audio" (not "Mute audio"), toggling sound ON.
   await page.keyboard.press("Control+k");
   await palette.waitFor({ state: "visible" });
   await search.fill("Immersive");
   await palette.locator('[data-slot="command-palette-empty"]').waitFor({ state: "visible" });
-  await search.fill("Mute");
+  await search.fill("Unmute audio");
+  await palette.locator('[data-slot="command-palette-item"]', { hasText: "Unmute audio" }).waitFor({ state: "visible" });
   await page.keyboard.press("Enter");
   await palette.waitFor({ state: "detached" });
-  assert.deepEqual(await page.evaluate(() => (window as unknown as { __cmds?: string[] }).__cmds), ["mute"]);
+  await page.waitForFunction(() => localStorage.getItem("soundEnabled") === "1");
+
+  // Unmuted state -> CommandPalette now shows "Mute audio", toggling sound back OFF.
+  await page.keyboard.press("Control+k");
+  await palette.waitFor({ state: "visible" });
+  await search.fill("Mute audio");
+  await palette.locator('[data-slot="command-palette-item"]', { hasText: "Mute audio" }).waitFor({ state: "visible" });
+  await page.keyboard.press("Enter");
+  await palette.waitFor({ state: "detached" });
+  await page.waitForFunction(() => localStorage.getItem("soundEnabled") === "0");
+  assert.deepEqual(await page.evaluate(() => (window as unknown as { __cmds?: string[] }).__cmds), ["mute", "mute"]);
 
   // Export story as Markdown via Ctrl+K (zero redundant /events SSE stream) and inspect the downloaded .md file.
   let extraEventRequests = 0;
@@ -260,6 +303,31 @@ test("Selective settings import preview, Web SillyTavern upload UI, and Develope
   assert.equal(await page.evaluate(() => localStorage.getItem("readingWidth")), "narrow", "non-present reading category must not be wiped");
   assert.equal(await page.evaluate(() => localStorage.getItem("developerMode")), "1", "non-present general category must not be wiped");
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}")["official.narrator"]?.length), "short", "non-present pluginDefaults must not be wiped");
+
+  // Regression (Codex blocker #1): importing readingWidth with 65 appearanceGame:* entries + uninstalled plugin default must preserve all 65 + uninstalled plugin.
+  await page.evaluate(() => {
+    for (let i = 0; i < 65; i++) localStorage.setItem(`appearanceGame:g${i}`, JSON.stringify({ mode: "dark" }));
+    localStorage.setItem("pluginDefaults", JSON.stringify({ "official.narrator": { length: "short" }, "uninstalled.mod": { flag: true } }));
+  });
+  await dialog.locator('input[type="file"][aria-label="Import settings"]').setInputFiles({
+    name: "reading-only.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ covelSettings: 1, settings: { readingWidth: "wide" } })),
+  });
+  await confirmDlg.waitFor({ state: "visible" });
+  assert.equal(await picker.locator('input[type="checkbox"]').count(), 1);
+  await confirmDlg.getByRole("button", { name: "Confirm" }).click();
+  await confirmDlg.waitFor({ state: "detached" });
+  const afterSelective = await page.evaluate(() => {
+    let gameCount = 0;
+    for (let i = 0; i < 65; i++) if (localStorage.getItem(`appearanceGame:g${i}`)) gameCount++;
+    return {
+      readingWidth: localStorage.getItem("readingWidth"),
+      gameCount,
+      uninstalled: JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}")["uninstalled.mod"],
+    };
+  });
+  assert.deepEqual(afterSelective, { readingWidth: "wide", gameCount: 65, uninstalled: { flag: true } });
 
   // 2. Web SillyTavern card + lorebook upload in PacksTab.
   await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Install packs" }).click();
