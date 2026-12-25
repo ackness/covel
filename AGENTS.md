@@ -1,13 +1,13 @@
 # AGENTS.md
 
 Covel V3: a very small kernel plus replaceable plugins, for narrative RPGs and also for games that need no model.
-**Playable** in the command line and on a web page, with two worlds, characters of one's own, lasting values, belongings, quests, secrets, suggestions, dice and fights, in any language, and a running game takes in plugins and content, also by talking; worlds and plugins may come from outside the repository, see `docs/authors.md`. What comes next is in `dev/design.md` section 10; the owner agreed to that order on 2026-12-24.
+**Playable** in the command line and on a web page, with two worlds, characters of one's own, lasting values, belongings, quests, secrets, suggestions, dice and fights, in any language, and a running game takes in plugins and content, also by talking; worlds and plugins may come from outside the repository, see `docs/authors.md`. Players of V1 must feel at home here: the three-column page, game settings, renaming saves and story routes are done; basic settings come next, then stage mode, world time, affinity, almanac and clocks. **Read `progress/README.md` in the main checkout before starting** (the first path of `git worktree list`; it is local and not on GitHub): what is done, who does what, the next tasks.
 
 ## Principles that matter most
 
 The first two versions got out of control because features kept piling up. Therefore:
 
-1. **Only three concepts: plugin, contract, step.** Anything new must be explained with them. If it cannot be, stop and ask the owner; add no new concept, special case, compatibility layer or switch.
+1. **Only three concepts: plugin, contract, step.** A way to play is a combination of plugins working through contracts, never a feature of the page or the kernel; name the plugins and contracts before writing. If they do not suffice, improve a contract once for every plugin. Anything new must be explained with these concepts. If it cannot be, stop and ask the owner; add no new concept, special case, compatibility layer or switch.
 2. **A thing belongs where the whole becomes simplest**, the kernel included; line limits are an alarm to look again, never a reason for a detour. The kernel only holds what better models will not make obsolete. Whatever makes up for a weak model is a plugin that states its assumption, so it can be deleted whole one day.
 3. **Evidence first.** A failure in real play comes before the code. Do not write a new plugin when an existing one will do.
 4. **Before adding, see what can go.** One way to do each thing: when the new one comes in, the old one goes. Delete one thing at a time and check with the fixed playtest that nothing got worse.
@@ -54,14 +54,14 @@ Four things must always hold: saves are not damaged, secrets do not leak, keys d
 | Web page, bots, panels; sandbox | spec section 4; spec section 5 and design section 7 |
 | A new idea, or "did we try this before" | `dev/later.md`, design section 9 |
 
-The old system is on the `main` branch of `ackness/covel`, and the V2 experiment on its `feat/core-next` branch. They are references only: copy no large blocks and import nothing across repositories.
+On GitHub (`ackness/covel`) this version is the branch `next`; V1 lives on `main`, is still updated and is never merged with it until the owner decides to switch. The V2 experiment is on `feat/core-next`. They are references only: copy no large blocks and import nothing across repositories.
 
 ## Rules of this repository
 
 - Change one plugin at a time, or only the kernel. Changing the three concepts, `kernel@1` or `main@1` needs the owner's consent.
 - Every delivery says what was added, what was removed, which checks ran and what was not checked.
 - Docs, code, comments and commits are in English, and English is the default for prompts. Prompts, plugins and worlds may all be translated; translations are data in `texts/`, `worlds/` and `playtests/`.
-- Commit locally on your task branch; the integrator reviews and merges into local `main`. Ask the owner every time before a push, tag, release or remote repository. `main` here is `next` on GitHub; after every push, update the description of its draft pull request (what is done, what is missing, checks, gaps), keep `[skip preview]` in its title and leave it a draft.
+- Commit locally on your task branch; the integrator reviews and merges into local `main`. Ask the owner every time before a push, tag, release or remote repository. Local `main` is pushed to `next`; after every push, update its draft pull request from `progress/pr.md` (done, missing, checks, gaps), keep `[skip preview]` in its title and leave it a draft.
 
 ## Where things are written
 
@@ -71,14 +71,14 @@ The old system is on the `main` branch of `ackness/covel`, and the V2 experiment
 | `AGENTS.md` | every agent | conclusions needed often | permanent |
 | `dev/` | agents and the owner | design, spec, later: only these three, only what holds now | permanent |
 | commit messages | whoever looks into the history | why, what it replaces, playtest results (Conventional Commits) | permanent |
+| `progress/` in the main checkout, ignored by Git | the owner and every agent | what is done, in work and next; one file per task; `pr.md` | kept current, never pushed |
 | a temporary folder outside the repo | the agents on that task | `brief.md`, `report.md`, temporary scripts, configs, saves, logs, drafts | deleted after the merge |
 
-- **Nothing temporary goes into the repository or a worktree**, not even ignored; use absolute paths. It is no evidence either: move useful conclusions to `dev/` or the commit message, turn scripts used again into tests, then delete it.
-- Permanent files do not refer to temporary folders. Documents for people do not describe the development process or internal rules.
+- **Nothing temporary goes into the repository or a worktree**, not even ignored; only `progress/` is an exception. Use absolute paths, because worktrees do not contain it. Move useful conclusions to `dev/` or the commit message, turn scripts used again into tests, then delete the rest. Documents for people do not describe the development process or internal rules.
 
 ## Several agents at once
 
-- The main checkout stays on `main`; one **integrator** merges there and nobody writes code in it.
+- The main checkout stays on `main`; one **integrator**, named in `progress/README.md`, merges there and nobody writes code in it. Whoever did not write a change reviews it.
 - One task = one branch = one worktree = one writer, in a separate worktree (see `git worktree list`). No `git stash`; use separate ports and save folders.
 - Split work by plugin folder without overlap; one person at a time changes the kernel. Merge a contract change first, on its own, and continue after everybody has updated.
 - Only the integrator changes this file, `dev/`, root configuration and the lockfile; others make suggestions in their report.
