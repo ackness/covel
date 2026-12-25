@@ -190,3 +190,33 @@ Node strips types. To type-check separately, save this as `tsconfig.json` in the
 | `unknown value` or `unknown stage` | Check the provider, id and translated spelling. |
 | `quest and goal belong together` | Supply both or omit both. |
 | `has no text "today"` | Check the key and English file under `texts/en/`. |
+
+## Main-line stages, world rules and world values
+
+Worlds that track a main line, shared world rules or editable world values can declare them on `official.plot` and `official.sheet`. Worlds that omit these fields keep their panels unchanged.
+
+- **Main-line stages (`official.plot.points`)**: add `stage` (the stage title) and optional `about` (short brief) to ordered plot points. A stage point may omit `when` and `if` so an opening stage fires at start or an `after` stage fires automatically once its prerequisite finishes. Reached stages appear as a `Main line (done/all)` card at the top of the `Tasks` panel without revealing unreached stages, and the current stage is reported to the narrator through `facts@1`.
+- **World rules (`official.sheet.rules`)**: list `{ id, name, text, category? }` entries for laws, taboos and enduring world rules. Rules are sent to the narrator once through `facts@1` and shown read-only in a `World rules` panel card. `rules` grows in extensions and running games.
+- **World values (`official.sheet.values`)**: set `world: true` on a visible value to show it in its own `World values` panel card instead of the pinned `State` bar, together with step-by-step manual adjustment buttons.
+- **Manual value correction (`sheet@1/set`)**: players can call `sheet@1/set` with `{ id, value }` (or use the panel buttons in the web page and command line) to correct any visible value within its declared numeric range or stage list. Hidden values are refused. Each correction runs as a normal step, notifies `changes@1` listeners (such as `official.plot`), can reverse `forward: true` values to fix bookkeeping mistakes, and works with undo, routes, downloads and restores.
+
+Example `official.sheet` and `official.plot` settings:
+
+```json
+{
+  "official.sheet": {
+    "rules": [
+      { "id": "decree", "name": "Tide-Seal Decree", "category": "Law", "text": "Unpermitted entry below is forbidden." }
+    ],
+    "values": [
+      { "id": "tide", "name": "Tide", "stages": ["Warning", "Exposed"], "start": 0, "world": true, "rule": "Advances as the sea ebbs." }
+    ]
+  },
+  "official.plot": {
+    "points": [
+      { "id": "act-1", "stage": "Three-Stroke Warning", "about": "Choose your first lead." },
+      { "id": "act-2", "stage": "Exposed Ruins", "about": "Gather proof before the flood.", "after": ["act-1"], "if": { "tide": ["Exposed"] } }
+    ]
+  }
+}
+```
