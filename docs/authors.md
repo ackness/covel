@@ -216,3 +216,21 @@ Plain worlds only need `official.items.start[]` entries with `name`, optional `a
 - **Consumables**: items with `usable: true` or `effects.heal` (integer or dice such as `2d4+2`, applied through `health@1`), `effects.change` (sheet value deltas by id), or `effects.move` (sheet stage moves by id) can be consumed via `items@1/use`. If any sheet effect is refused, the whole step rolls back and the item is not spent.
 - **Dropping**: `items@1/drop` removes a validated quantity of a carried item.
 - **Trading**: set `currency` to `{ "value": "<sheet value id>", "name": "..." }` (checked via `values@1` and updated via `sheet@1`) or `{ "item": "<bag item id or name>", "name": "..." }`. `items@1/buy` refuses unaffordable purchases with no partial state change; affordable buys and `items@1/sell` settle currency and items in one atomic step.
+
+## Almanac categories and discovery
+
+`official.lore` doubles as a player-safe almanac (`Codex`). Author entries in `official.lore.entries[]` accept optional `category` (`"person"`, `"place"`, `"item"`, or `"legend"`) and `hidden: true`:
+
+```json
+[
+  { "id": "pier", "name": "Lantern Pier", "category": "place",
+    "about": "Timber dock in the fog.", "text": "Smugglers use the lower hatch at ebb." },
+  { "id": "crypt", "name": "Sunken Crypt", "category": "place", "hidden": true,
+    "about": "A flooded vault beneath the pier.", "text": "Holds the real ledger." }
+]
+```
+
+- **Visibility and secrets**: narrator notes (`text`) are never shown to the player in `view@1` or `lore@1/search`. Entries without `person: true` or `category` remain narrator-only unless later recorded with `lore@1/learn`. Entries marked `hidden: true` stay out of the almanac and are not auto-triggered by keyword mentions until unlocked via `lore@1/learn`.
+- **Bookkeeper discovery (`lore@1/learn`)**: when a named person, place, item, or legend is revealed in play, the bookkeeper (or another plugin) can unlock a hidden entry by `id` or record a newly discovered entry with a player-safe `about` summary. Repeated mentions of the same name or alias append new facts without creating duplicates.
+- **Categories and search (`lore@1/search`, `lore@1/filter`)**: discovered entries group under People, Places, Items, and Legends with filter choices whenever multiple categories are present (omitting empty categories). Worlds with only `person` portrait cards keep their plain card layout unchanged.
+
