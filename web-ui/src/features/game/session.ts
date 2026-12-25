@@ -524,21 +524,22 @@ export class GameSession {
     this.connect();
   };
 
-  stopRequest = (): void => {
-    void postApi(`/games/${this.host.encodedId}/stop`, null);
+  stopRequest = async (): Promise<void> => {
+    await postApi(`/games/${this.host.encodedId}/stop`, null);
   };
 
-  stopAuto = (abort = false): void => {
+  stopAuto = (abort = false): Promise<void> => {
     this.autoGen += 1;
     this.afterAuto = undefined;
     if (this.autoTimer) {
       clearTimeout(this.autoTimer);
       this.autoTimer = undefined;
     }
-    if (abort && this.busy()) this.stopRequest();
+    const pending = abort && this.busy() ? this.stopRequest() : Promise.resolve();
     if (this.snap.autoLeft !== 0 || this.snap.autoRunning) {
       this.emit({ autoLeft: 0, autoRunning: false });
     }
+    return pending;
   };
 
   startAuto = (count: number): void => {
