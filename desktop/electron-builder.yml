@@ -1,0 +1,106 @@
+appId: com.covel.app
+productName: Covel
+executableName: covel
+copyright: Copyright (c) 2026 Covel
+
+directories:
+  output: release
+  buildResources: resources
+
+artifactName: ${productName}-desktop-${version}-${os}-${arch}.${ext}
+
+# Publishing is disabled; release artifacts are staged manually.
+publish: null
+
+files:
+  - dist/**/*
+  - package.json
+
+extraResources:
+  - from: resources/icon.png
+    to: icon.png
+  - from: staging/app-server
+    to: app-server
+    filter:
+      - "**/*"
+      - "!**/node_modules/**"
+  - from: staging/app-server/node_modules
+    to: app-server/node_modules
+    filter:
+      - "**/*"
+      - "!**/.cache/**"
+      - "!**/*.map"
+
+asar: true
+
+# Run V3's TypeScript server via ELECTRON_RUN_AS_NODE=1 using the bundled runtime.
+electronFuses:
+  resetAdHocDarwinSignature: true
+  runAsNode: true
+  enableNodeOptionsEnvironmentVariable: true
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+
+compression: normal
+
+mac:
+  icon: resources/icon.icns
+  minimumSystemVersion: "13.5.0"
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  category: public.app-category.games
+  darkModeSupport: true
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.plist
+  identity: null
+  notarize: false
+
+dmg:
+  sign: false
+
+win:
+  icon: resources/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  signtoolOptions:
+    signingHashAlgorithms:
+      - sha256
+
+portable:
+  artifactName: ${productName}-desktop-${version}-${os}-${arch}-portable.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  installerIcon: resources/icon.ico
+  uninstallerIcon: resources/icon.ico
+  deleteAppDataOnUninstall: false
+
+linux:
+  icon: resources/icon.png
+  target:
+    - target: dir
+      arch: [x64]
+    - target: AppImage
+      arch: [x64]
+  category: Game
+  desktop:
+    entry:
+      Name: Covel
+      Comment: Interactive storytelling RPG
+      Categories: Game;RolePlaying;
+      StartupWMClass: Covel
