@@ -89,6 +89,8 @@ export type Start = {
   canEditModels: boolean;
   sharedModels: boolean;
   plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode })[];
+  permissions: ExternalPluginPermission[];
+  canEditPermissions: boolean;
 };
 
 export type Branch = { seq: number; turn: number; time: string; preview: string; active: boolean };

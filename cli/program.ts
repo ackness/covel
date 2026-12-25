@@ -28,21 +28,28 @@ export const programOptions = {
 } as const satisfies ParseArgsOptionsConfig;
 
 export async function createProgram(options: { games: string; models?: string; debug?: string; packs?: string; worlds?: string; themes?: string }) {
-  const packs = findPacks(options);
-  const { plugins, texts } = await loadPlugins(packs, options.games);
-  for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
-  for (const { id, problem } of packs.plugins.values()) if (problem) console.error(`${id}: ${problem}`);
+  const storage = storageSqlite(options.games);
+  const debug = options.debug ? debugJsonl(options.debug) : undefined;
+  const modelPlugin = models(() => ({ config: readModelsConfig(options.models), keys: options.models ? readSavedKeys(options.models) : {} }), { fallback: modelDemo() });
+  const assemble = async () => {
+    const packs = findPacks(options);
+    const { plugins, texts } = await loadPlugins(packs, options.games);
+    for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
+    for (const { id, problem } of packs.plugins.values()) if (problem) console.error(`${id}: ${problem}`);
+    const kernel = createKernel({ texts, plugins: [storage, ...(debug ? [debug] : []), modelPlugin, ...plugins] });
+    return { kernel, packs };
+  };
+  const { kernel, packs } = await assemble();
   const config = readModelsConfig(options.models);
-  const kernel = createKernel({
-    texts,
-    plugins: [
-      storageSqlite(options.games),
-      ...(options.debug ? [debugJsonl(options.debug)] : []),
-      models(() => ({ config: readModelsConfig(options.models), keys: options.models ? readSavedKeys(options.models) : {} }), { fallback: modelDemo() }),
-      ...plugins,
-    ],
-  });
-  return { kernel, packs, hasModel: config !== undefined, models: config?.text ?? {}, modelsPath: options.models };
+  return {
+    kernel,
+    packs,
+    gamesPath: options.games !== ":memory:" ? options.games : undefined,
+    reload: assemble,
+    hasModel: config !== undefined,
+    models: config?.text ?? {},
+    modelsPath: options.models,
+  };
 }
 
 const fileSetting = z.strictObject({ file: z.record(z.string(), fileName) });

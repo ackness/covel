@@ -9,6 +9,7 @@ import { describeModels, saveModels, saveModelsSchema, testModelConnection, test
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
+import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
 import type { Branch, ScreenEvent, ShownStep, Start } from "./messages.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
@@ -141,9 +142,58 @@ export function branchesOf(steps: readonly Step[]): Branch[] {
  * A client like the command line: it only calls contracts and passes on what the game reports.
  * Everybody plays the same games: one password for all, or none and then only under this computer's own names.
  */
-export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?: Record<string, string>; modelsPath?: string; packs: Packs; password?: string; testFetch?: typeof fetch }) {
-  const { kernel, password, packs, modelsPath } = options;
-  const readers = new Map<ServerResponse, string>();
+export function createWeb(options: {
+  kernel: Kernel;
+  hasModel: boolean;
+  models?: Record<string, string>;
+  modelsPath?: string;
+  gamesPath?: string;
+  reload?: () => Promise<{ kernel: Kernel; packs: Packs }>;
+  packs: Packs;
+  password?: string;
+  testFetch?: typeof fetch;
+}) {
+  const { password, modelsPath, gamesPath, reload } = options;
+  let { kernel, packs } = options;
+  const readers = new Map<ServerResponse, { id: string; game: Game }>();
+  const openGames = new Map<string, Game>();
+  const canEditPermissions = Boolean(gamesPath && gamesPath !== ":memory:" && reload);
+  let trustQueue: Promise<unknown> = Promise.resolve();
+  const serializeTrust = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = trustQueue.then(fn, fn);
+    trustQueue = run.catch(() => {});
+    return run;
+  };
+  const openGame = async (name: string): Promise<Game> => {
+    try {
+      const game = await kernel.open(name);
+      openGames.set(name, game);
+      return game;
+    } catch (error) {
+      const failure = toFailure(error);
+      if (failure.code === "not_found" && failure.message.startsWith("Plugin ")) throw fail("missing_pack", failure.message);
+      throw error;
+    }
+  };
+  const stopForPlugin = (pluginId: string) => {
+    for (const game of openGames.values()) if (game.plugins().some((p) => p.id === pluginId)) game.stop();
+  };
+  const refreshAfterTrust = async (revokedId?: string): Promise<void> => {
+    const next = await reload!();
+    kernel = next.kernel;
+    packs = next.packs;
+    if (revokedId) stopForPlugin(revokedId);
+    openGames.clear();
+    for (const [reader] of [...readers]) reader.end();
+  };
+  const describeWorlds = (language: string) => {
+    const all = [...packs.worlds.values()];
+    const choice = (w: typeof all[number]) => ({ ...describe(w, language), problem: missing(packs, w.plugins) });
+    return all.filter((w) => !w.extends).map((w) => ({
+      ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
+      extensions: all.filter((extension) => extension.extends === w.id).map(choice),
+    }));
+  };
 
   function admit({ headers }: IncomingMessage): boolean {
     // Without a password, another website could rename its own host to reach the games through this browser.
@@ -155,12 +205,7 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
   }
 
   async function start(language: string): Promise<Start> {
-    const all = [...packs.worlds.values()];
-    const choice = (w: typeof all[number]) => ({ ...describe(w, language), problem: missing(packs, w.plugins) });
-    const worlds = all.filter((w) => !w.extends).map((w) => ({
-      ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
-      extensions: all.filter((extension) => extension.extends === w.id).map(choice),
-    }));
+    const worlds = describeWorlds(language);
     const themes = [...packs.themes.values()].map(({ id, title, modes }) => ({ id, title: pick(title, language) ?? id, modes }));
     const modelConfig = modelsPath ? describeModels(modelsPath) : { providers: [], text: options.models ?? {} };
     const hasModel = modelsPath ? Boolean(modelConfig.text.default) : options.hasModel;
@@ -169,6 +214,8 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
       languages: Object.keys(texts),
       themes,
       plugins: describePlugins(packs, language),
+      permissions: inspectPermissions(packs, gamesPath, language),
+      canEditPermissions,
       worlds,
       games: (await kernel.list()).map(({ game, time, origin, title }) => ({
         id: game, time, world: originSchema.safeParse(origin).data?.world ?? null, ...(title ? { title } : {}),
@@ -198,6 +245,9 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
     if (rest.length > 0) throw fail("not_found", "No such address");
     if (request.method === "GET") {
       if (area === "start" && id === undefined) return sendJson(response, await start(language));
+      if (area === "permissions" && id === undefined) {
+        return sendJson(response, { permissions: inspectPermissions(packs, gamesPath, language), canEditPermissions });
+      }
       if (area === "games" && id && action === "save") {
         const name = decode(id);
         const file = await save(kernel, name);
@@ -226,6 +276,41 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
       const result = await testModelConnection(modelsPath, input, { fetch: options.testFetch });
       return sendJson(response, result);
     }
+    if (request.method === "POST" && url.pathname === "/permissions/grant") {
+      if (!canEditPermissions) throw fail("not_allowed", "Permissions cannot be changed here");
+      const input = await body(request, grantPermissionSchema);
+      return sendJson(
+        response,
+        await serializeTrust(async () => {
+          grantPermission(packs, gamesPath!, input);
+          await refreshAfterTrust();
+          return {
+            ok: true,
+            permissions: inspectPermissions(packs, gamesPath, language),
+            plugins: describePlugins(packs, language),
+            worlds: describeWorlds(language),
+          };
+        }),
+      );
+    }
+    if (request.method === "POST" && url.pathname === "/permissions/revoke") {
+      if (!canEditPermissions) throw fail("not_allowed", "Permissions cannot be changed here");
+      const input = await body(request, revokePermissionSchema);
+      return sendJson(
+        response,
+        await serializeTrust(async () => {
+          revokePermission(packs, gamesPath!, input.id);
+          stopForPlugin(input.id);
+          await refreshAfterTrust(input.id);
+          return {
+            ok: true,
+            permissions: inspectPermissions(packs, gamesPath, language),
+            plugins: describePlugins(packs, language),
+            worlds: describeWorlds(language),
+          };
+        }),
+      );
+    }
     if (request.method === "POST" && url.pathname === "/restore") {
       // Leave room for several MB of history while bounding the JSON we hold in memory.
       const file = await body(request, z.unknown(), 16_000_000);
@@ -242,6 +327,7 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
         const set = playerDefaultsFor(input.settings, activeIds, packs);
         const extra = Object.keys(set).length > 0 ? [...start.with, { on: [], add: {}, set }] : start.with;
         const game = await kernel.create({ id: await freshId(kernel, input.world), ...start, with: extra });
+        openGames.set(game.id, game);
         return sendJson(response, { id: game.id });
       }
       const name = decode(id);
@@ -253,18 +339,19 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
       if (action === "remove") {
         await body(request, z.null());
         await kernel.remove(name);
-        for (const [reader, game] of readers) if (game === name) reader.end(streamEvent({ type: "removed" }));
+        openGames.delete(name);
+        for (const [reader, open] of readers) if (open.id === name) reader.end(streamEvent({ type: "removed" }));
         return sendJson(response, null);
       }
       if (action === "events") {
         await body(request, z.null());
-        const game = await kernel.open(name);
+        const game = await openGame(name);
         if (response.destroyed) return;
-        readers.set(response, name);
+        readers.set(response, { id: name, game });
         response.on("close", () => readers.delete(response));
         return follow(game, language, response, packs);
       }
-      const game = await kernel.open(name);
+      const game = await openGame(name);
       if (action === "call") {
         const { name, input, request: requestId, seen } = await body(request, playerCall);
         if (name === "kernel@1/change" && input && typeof input === "object" && "extension" in input) {

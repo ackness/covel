@@ -5,9 +5,13 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import type { AddressInfo } from "node:net";
 import { findPacks } from "../cli/packs.ts";
 import { consent, loadPlugins, snapshot, trustFile } from "../cli/plugins.ts";
+import { createProgram } from "../cli/program.ts";
 import { grantPermission, inspectPermissions, revokePermission } from "../cli/trust.ts";
+import type { ExternalPluginPermission, Start } from "../web/messages.ts";
+import { createWeb } from "../web/server.ts";
 
 async function makeExternalPack(t: TestContext, options: { id?: string; uses?: string[]; marker?: string } = {}) {
   const root = await mkdtemp(join(tmpdir(), "covel-a7-"));
@@ -192,4 +196,120 @@ test("permissions reject built-in, unknown, traversal IDs, and symlinked trust o
     () => grantPermission(packs, games, { id, digest, uses: [] }),
     (err: { code?: string }) => err.code === "invalid_input",
   );
+});
+
+test("web permissions API enforces CSRF, auth, TOCTOU, and live reload on grant and revoke", async (t) => {
+  const { packsDir, packDir, id, marker, games } = await makeExternalPack(t);
+  const program = await createProgram({ packs: packsDir, games });
+  const server = createWeb({ ...program, password: "secret" });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const auth = { authorization: "Basic " + Buffer.from(":secret").toString("base64") };
+  const post = (path: string, body: unknown, extra: Record<string, string> = {}) =>
+    fetch(base + path, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...auth, ...extra },
+      body: JSON.stringify(body),
+    });
+
+  // Unauthenticated request refused with 401.
+  assert.equal((await fetch(base + "/permissions")).status, 401);
+
+  // Initial /start and /permissions inspect statically without executing code.
+  const startRes = (await (await fetch(base + "/start", { headers: auth })).json()) as Start;
+  assert.equal(startRes.canEditPermissions, true);
+  assert.equal(startRes.permissions.length, 1);
+  assert.equal(startRes.permissions[0]!.status, "untrusted");
+  assert.equal(existsSync(marker), false);
+
+  const permRes = (await (await fetch(base + "/permissions", { headers: auth })).json()) as {
+    permissions: ExternalPluginPermission[];
+    canEditPermissions: boolean;
+  };
+  const info = permRes.permissions[0]!;
+  assert.deepEqual(info.uses, ["facts@1", "model@1"]);
+  assert.deepEqual(info.sensitive, ["facts@1", "model@1"]);
+
+  // Cross-site grant/revoke refused with 403.
+  assert.equal((await post("/permissions/grant", { id, digest: info.digest, uses: info.uses }, { "sec-fetch-site": "cross-site" })).status, 403);
+  assert.equal((await post("/permissions/revoke", { id }, { "sec-fetch-site": "cross-site" })).status, 403);
+
+  // Invalid/built-in/unknown IDs refused cleanly.
+  assert.equal((await post("/permissions/grant", { id: "../evil", digest: info.digest, uses: [] })).status, 400);
+  assert.equal((await post("/permissions/grant", { id: "official.narrator", digest: info.digest, uses: [] })).status, 403);
+  assert.equal((await post("/permissions/grant", { id: "ann.unknown", digest: info.digest, uses: [] })).status, 404);
+
+  // Untrusted world cannot start a game.
+  assert.equal((await post("/games", { world: "custom-pack", language: "en" })).status, 403);
+
+  // TOCTOU: file modified between inspect and grant returns 409 conflict.
+  await writeFile(join(packDir, "index.ts"), (await readFile(join(packDir, "index.ts"), "utf8")) + "\n// tweak\n");
+  const conflict = await post("/permissions/grant", { id, digest: info.digest, uses: info.uses });
+  assert.equal(conflict.status, 409);
+  assert.equal(((await conflict.json()) as { error: { code: string } }).error.code, "conflict");
+
+  // Re-inspect and grant with fresh digest -> reloads live kernel, unlocks world immediately.
+  const fresh = ((await (await fetch(base + "/permissions", { headers: auth })).json()) as { permissions: ExternalPluginPermission[] }).permissions[0]!;
+  const granted = await post("/permissions/grant", { id, digest: fresh.digest, uses: fresh.uses });
+  assert.equal(granted.status, 200);
+  const grantBody = (await granted.json()) as { ok: boolean; permissions: ExternalPluginPermission[] };
+  assert.equal(grantBody.ok, true);
+  assert.equal(grantBody.permissions[0]!.status, "trusted");
+
+  const created = await post("/games", { world: "custom-pack", language: "en" });
+  assert.equal(created.status, 200);
+  const { id: gameId } = (await created.json()) as { id: string };
+
+  // Open an SSE stream and verify the sandboxed plugin renders its panel view.
+  const controller = new AbortController();
+  const stream = await fetch(`${base}/games/${gameId}/events`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...auth },
+    body: "null",
+    signal: controller.signal,
+  });
+  assert.equal(stream.status, 200);
+  const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let seenNorth = false;
+  while (!seenNorth) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (value.includes("North")) seenNorth = true;
+  }
+  assert.equal(seenNorth, true);
+
+  // Revoke immediately ends the open SSE stream and blocks all subsequent calls and new games.
+  const revoked = await post("/permissions/revoke", { id });
+  assert.equal(revoked.status, 200);
+  const revokeBody = (await revoked.json()) as { ok: boolean; permissions: ExternalPluginPermission[] };
+  assert.equal(revokeBody.permissions[0]!.status, "untrusted");
+  // Wait for stream close caused by revoke.
+  for (;;) {
+    const { done } = await reader.read();
+    if (done) break;
+  }
+  controller.abort();
+
+  // Existing game call and new game creation are BOTH blocked immediately without restarting server.
+  const afterCall = await post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "hello" }, request: "req-after-revoke" });
+  assert.equal(afterCall.status, 400);
+  assert.equal(((await afterCall.json()) as { error: { code: string } }).error.code, "missing_pack");
+  assert.equal((await post("/games", { world: "custom-pack", language: "en" })).status, 403);
+  assert.equal(existsSync(marker), false);
+
+  // Memory-only program disables permission mutations cleanly.
+  const memProgram = await createProgram({ packs: packsDir, games: ":memory:" });
+  const memServer = createWeb(memProgram);
+  await new Promise<void>((resolve) => memServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => memServer.close());
+  const memBase = `http://127.0.0.1:${(memServer.address() as AddressInfo).port}`;
+  const memStart = (await (await fetch(memBase + "/start")).json()) as Start;
+  assert.equal(memStart.canEditPermissions, false);
+  const memGrant = await fetch(memBase + "/permissions/grant", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id, digest: fresh.digest, uses: fresh.uses }),
+  });
+  assert.equal(memGrant.status, 403);
 });
