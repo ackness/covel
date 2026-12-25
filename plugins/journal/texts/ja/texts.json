@@ -1,3 +1,15 @@
 {
-  "title": "メモ"
+  "title": "メモ",
+  "topic_plot": "物語の要点",
+  "topic_people": "人物と関係",
+  "topic_world": "世界と手がかり",
+  "topic_promise": "約束",
+  "fact": "コア記憶：{text}",
+  "fact_topic": "コア記憶（{topic}）：{text}",
+  "full": "メモはいっぱいです。新しい内容を残すには、最も重要でないメモの id を指定して置き換えてください。",
+  "list": "すでに記録されたメモ：",
+  "journal@1/note": "プレイヤーのコア記憶を最新に保ちます。この場面で古くなったり不要になったメモは更新または削除してください。約束や手がかりなど、後で必要になる新しい事実だけを記録します。",
+  "journal@1/note.id": "更新または削除する既存メモの id。新規追加時は省略",
+  "journal@1/note.text": "場面の言語で短い一文（25語以内）。削除時は null",
+  "journal@1/note.topic": "任意の分類：plot、people、world、promise"
 }
