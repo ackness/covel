@@ -2,10 +2,7 @@ import { z } from "zod";
 import type { Client, Json } from "#kernel";
 import type { model } from "#contracts/model";
 
-export const conditionSchema = z.record(
-  z.string(),
-  z.union([z.array(z.string()).min(1), z.strictObject({ min: z.int().optional(), max: z.int().optional() })]),
-);
+export const conditionSchema = z.record(z.string(), z.union([z.array(z.string()).min(1), z.strictObject({ min: z.int().optional(), max: z.int().optional() })]));
 
 export const rewardSchema = z.union([
   z.strictObject({ item: z.string().trim().min(1).max(60), about: z.string().max(120).default(""), count: z.int().min(1).max(9999).default(1) }),
@@ -21,13 +18,11 @@ export const choiceSchema = z.strictObject({
   rewards: z.array(rewardSchema).default([]).describe("Items or value changes granted when chosen"),
 });
 
-export const deadlineSchema = z
-  .strictObject({
-    if: conditionSchema.describe("Condition on values@1 (such as day, days, or elapsed from official.time) that expires this goal"),
-    label: z.string().trim().min(1).max(120).optional().describe("Short deadline shown to the player and narrator"),
-    missed: z.string().trim().min(1).max(300).optional().describe("What the narrator brings in once this deadline is missed"),
-  })
-  .refine((d) => Object.keys(d.if).length > 0, "a deadline needs an if condition");
+export const deadlineSchema = z.strictObject({
+  if: conditionSchema.describe("Condition on values@1 (such as day, days, or elapsed from official.time) that expires this goal"),
+  label: z.string().trim().min(1).max(120).optional().describe("Short deadline shown to the player and narrator"),
+  missed: z.string().trim().min(1).max(300).optional().describe("What the narrator brings in once this deadline is missed"),
+}).refine((d) => Object.keys(d.if).length > 0, "a deadline needs an if condition");
 
 export const pointSchema = z
   .strictObject({
@@ -52,13 +47,11 @@ export const pointSchema = z
   .refine((point) => point.stage !== undefined || point.when !== undefined || Object.keys(point.if).length > 0, "a point needs when or if");
 export type Point = z.infer<typeof pointSchema>;
 
-export const plannerSchema = z
-  .strictObject({
-    enabled: z.boolean().default(false).describe("Periodically ask a model to plan hidden events during play"),
-    every: z.int().min(1).max(20).default(5).describe("How many player turns between planning calls"),
-    maxPlanned: z.int().min(1).max(20).default(6).describe("Maximum hidden events planned during a game"),
-  })
-  .default({ enabled: false, every: 5, maxPlanned: 6 });
+export const plannerSchema = z.strictObject({
+  enabled: z.boolean().default(false).describe("Periodically ask a model to plan hidden events during play"),
+  every: z.int().min(1).max(20).default(5).describe("How many player turns between planning calls"),
+  maxPlanned: z.int().min(1).max(20).default(6).describe("Maximum hidden events planned during a game"),
+}).default({ enabled: false, every: 5, maxPlanned: 6 });
 
 const planOutputSchema = z.object({
   points: z.array(z.object({
@@ -86,7 +79,7 @@ function validCondition(ifMap: Point["if"], currentValues: Map<string, number | 
   });
 }
 
-export type WritableTarget = { kind: "number"; forward: boolean } | { kind: "stage"; stages: string[]; forward: boolean };
+export type WritableTarget = { kind: "number"; min: number; max: number; forward: boolean } | { kind: "stage"; stages: string[]; forward: boolean };
 
 function filterRewards(rewards: Reward[], writable: Map<string, WritableTarget>, currentValues: Map<string, number | string>, hasItems: boolean) {
   return rewards.filter((r) => {

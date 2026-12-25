@@ -57,7 +57,9 @@ export type Ctx<U = {}, S extends StateSpec = {}, G extends SettingsSpec | undef
 };
 
 type Implementation<M extends Methods, C> = {
-  [K in keyof M]: (input: z.output<M[K]["input"]>, ctx: C) => Promise<z.input<M[K]["output"]>>;
+  [K in keyof M as M[K] extends { optional: true } ? never : K]: (input: z.output<M[K]["input"]>, ctx: C) => Promise<z.input<M[K]["output"]>>;
+} & {
+  [K in keyof M as M[K] extends { optional: true } ? K : never]?: (input: z.output<M[K]["input"]>, ctx: C) => Promise<z.input<M[K]["output"]>>;
 };
 
 export type Plugin = {

@@ -170,17 +170,23 @@ function resolveCurrency(ctx: C, override?: string): Currency {
 }
 
 async function changeCurrencyValue(ctx: C, valueId: string, delta: number): Promise<void> {
-  const sheetProvider = ctx.use.sheet[0];
-  if (!sheetProvider) throw fail("unavailable", "Currency is unavailable");
-  const [vals, hiddenLists] = await Promise.all([readValues(ctx.use.providers), Promise.all(ctx.use.sheet.map((s) => s.hidden(null)))]);
+  const [vals, hiddenLists, writables] = await Promise.all([
+    readValues(ctx.use.providers),
+    Promise.all(ctx.use.sheet.map((s) => s.hidden(null))),
+    Promise.all(ctx.use.sheet.map((s) => s.writable(null))),
+  ]);
   const hidden = new Set(hiddenLists.flat());
+  const ownerIdx = writables.findIndex((w) => w[valueId]?.kind === "number");
+  const info = ownerIdx >= 0 ? writables[ownerIdx]![valueId] : undefined;
   const before = vals.get(valueId);
-  if (hidden.has(valueId) || typeof before !== "number") throw fail("unavailable", "Currency is unavailable");
+  if (ownerIdx < 0 || info?.kind !== "number" || hidden.has(valueId) || typeof before !== "number")
+    throw fail("unavailable", "Currency is unavailable");
   if (delta < 0 && before < -delta) throw fail("not_allowed", `Costs ${-delta}, only has ${before}`);
-  await sheetProvider.change({ id: valueId, by: delta });
-  // Sheet clamps at min and max, so confirm the full trade amount actually settled.
-  if ((await readValues(ctx.use.providers)).get(valueId) !== before + delta)
+  // Validate exact bounds against the owning sheet before changing so same-step rewards on the currency do not look like clamping.
+  const target = before + delta;
+  if (target < info.min || target > info.max)
     throw fail("not_allowed", delta < 0 ? `Cannot spend ${-delta} of ${valueId}` : `Cannot receive ${delta} of ${valueId}`);
+  await ctx.use.sheet[ownerIdx]!.change({ id: valueId, by: delta });
 }
 
 function publicEffects(effects: Item["effects"]): ItemView["effects"] {

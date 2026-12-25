@@ -193,10 +193,10 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
   const showGuide = !cfgError && !state.info.hasModel && state.info.canEditModels && localStorage.getItem("modelGuideDismissed") !== "1";
   const noModelBar = cfgError
     ? el("p", { className: "problem no-model-bar", role: "alert" }, el("span", { textContent: cfgError }), el("button", { type: "button", textContent: t("settings"), onclick: () => openSettings(world, () => {}, true) }))
-    : !state.info.hasModel
+    : !state.info.hasModel || state.info.publicModels
     ? el(
         "p",
-        { className: "problem no-model-bar", hidden: showGuide },
+        { className: "problem no-model-bar", hidden: state.info.hasModel || showGuide },
         el("span", { textContent: t("no_model") }),
         state.info.canEditModels && el("button", { type: "button", textContent: t("setup_models"), onclick: () => openSettings(world, () => {}, true) }),
       )

@@ -121,13 +121,18 @@ export function dirIdentity(target: string): string | undefined {
 }
 
 export function withPackLock<T>(packsDir: string, gamesPath: string | undefined, fn: () => T): T {
+  const packsParent = dirname(resolve(packsDir));
+  wrapFs(() => mkdirSync(packsParent, { recursive: true }), "packs parent folder");
+  statKind(packsParent, "dir", "Packs parent folder");
   const hasCfg = Boolean(gamesPath && gamesPath !== ":memory:" && !isPostgresUrl(gamesPath));
-  const lockDir = hasCfg ? assertConfigDir(gamesPath!) : dirname(resolve(packsDir));
-  if (!hasCfg) {
-    wrapFs(() => mkdirSync(lockDir, { recursive: true }), "packs parent folder");
-    statKind(lockDir, "dir", "Packs parent folder");
+  const dirs = [packsParent];
+  if (hasCfg) {
+    const cfgDir = assertConfigDir(gamesPath!);
+    if (canonicalPath(cfgDir) !== canonicalPath(packsParent)) dirs.push(cfgDir);
   }
-  return withInstallLock(lockDir, fn);
+  // Always lock packsParent (plus cfgDir when distinct, in sorted canonical order to avoid deadlocks).
+  dirs.sort((a, b) => canonicalPath(a).localeCompare(canonicalPath(b)));
+  return dirs.length === 2 ? withInstallLock(dirs[0]!, () => withInstallLock(dirs[1]!, fn)) : withInstallLock(dirs[0]!, fn);
 }
 
 function withInstallLock<T>(dir: string, fn: () => T): T {
@@ -520,7 +525,7 @@ function linkedPlugins(packsDir: string, slug: string, store: Record<string, Ins
 export function commitPreparedPack(prepared: PreparedPack, opts: { packsDir: string; gamesPath: string; hooks?: CommitHooks }): { record: InstalledPackRecord; affectedPluginIds: string[] } {
   const slug = requireSlug(prepared.slug), packsDir = resolve(opts.packsDir);
   const cfgDir = assertConfigDir(opts.gamesPath);
-  return withInstallLock(cfgDir, () => {
+  return withPackLock(packsDir, opts.gamesPath, () => {
     const storePath = join(cfgDir, "installed.json");
     statKind(storePath, "file", "installed.json");
     if (prepared.verifySource) prepared.verifySource(readTrustedSources(opts.gamesPath).all);
@@ -699,7 +704,7 @@ export function removeInstalledPack(opts: { slug: string; packsDir: string; game
   const slug = requireSlug(opts.slug), packsDir = resolve(opts.packsDir);
   if (isBuiltinSlug(findPacks({}), slug)) throw fail("not_allowed", "Built-in packs cannot be removed");
   const cfgDir = assertConfigDir(opts.gamesPath);
-  return withInstallLock(cfgDir, () => {
+  return withPackLock(packsDir, opts.gamesPath, () => {
     const storePath = join(cfgDir, "installed.json");
     statKind(storePath, "file", "installed.json");
     const store = readInstalledStore(opts.gamesPath);

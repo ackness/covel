@@ -362,6 +362,7 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
         working = true;
         liveStepPending = false;
         turnPreview = "";
+        sound.resetScreen();
         storyView.showScreen(event.steps);
         stageView.setSteps(event.steps);
         updateTurn(event.steps);

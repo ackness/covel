@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { canonicalLanguage, defineContract, definePlugin, fail, toFailure, type Json } from "#kernel";
+import { canonicalLanguage, defineContract, definePlugin, fail, pick, toFailure, type Json } from "#kernel";
 import { model, type Message } from "#contracts/model";
 
 export const WORLD_SLUG = /^[\w-]+$/;
@@ -168,23 +168,28 @@ function planTranslation(current: WorldPackData, src: string, dst: string) {
   const files: Record<string, string> = { ...current.files };
   const targets: Record<string, string> = {};
   const dstLower = dst.toLowerCase();
-  // Reserve world.json and every file referenced by any language other than dst so translations never overwrite source files.
-  const reserved = new Set<string>(["world.json"]);
-  const collectOtherFiles = (value: Json) => {
-    if (Array.isArray(value)) { value.forEach(collectOtherFiles); return; }
+  // Reserve ALL existing files in the pack when allocating new filenames; only an explicit target-language ref not shared elsewhere may reuse its own file.
+  const allReserved = new Set<string>(["world.json", ...Object.keys(current.files).map((f) => f.toLowerCase())]);
+  const otherRefs = new Set<string>(["world.json"]);
+  const collectRefs = (value: Json) => {
+    if (Array.isArray(value)) { value.forEach(collectRefs); return; }
     if (!isPlainObj(value)) return;
     if ("file" in value) {
-      if (typeof value.file === "string") reserved.add(value.file.toLowerCase());
-      else if (isPlainObj(value.file)) {
+      if (typeof value.file === "string") {
+        allReserved.add(value.file.toLowerCase());
+        otherRefs.add(value.file.toLowerCase());
+      } else if (isPlainObj(value.file)) {
         for (const [k, f] of Object.entries(value.file)) {
-          if (typeof f === "string" && k.toLowerCase() !== dstLower) reserved.add(f.toLowerCase());
+          if (typeof f !== "string") continue;
+          allReserved.add(f.toLowerCase());
+          if (k.toLowerCase() !== dstLower) otherRefs.add(f.toLowerCase());
         }
       }
       return;
     }
-    Object.values(value).forEach(collectOtherFiles);
+    Object.values(value).forEach(collectRefs);
   };
-  collectOtherFiles(manifest.settings as Json);
+  collectRefs(manifest.settings as Json);
 
   const srcLangs = [...new Set([src, ...Object.keys(manifest.title)])];
   const rewrite = (value: Json, short: string, field?: string): Json => {
@@ -193,24 +198,25 @@ function planTranslation(current: WorldPackData, src: string, dst: string) {
       if ("file" in value) {
         if (typeof value.file === "string" && value.file in current.files) {
           const srcFile = value.file;
-          const dstFile = allocateLangFile(srcFile, srcLangs, dst, reserved);
+          const dstFile = allocateLangFile(srcFile, srcLangs, dst, allReserved);
+          otherRefs.add(dstFile.toLowerCase());
           targets[dstFile] = current.files[srcFile]!;
           return { file: { [src]: srcFile, [dst]: dstFile } };
         }
         if (isPlainObj(value.file)) {
           const map = value.file as Record<string, string>;
-          const srcKey = matchLangKey(Object.keys(map), src) ?? (Object.hasOwn(map, "en") ? "en" : Object.keys(map)[0]);
-          const srcFile = srcKey ? map[srcKey] : undefined;
+          const srcFile = pick(map, src) ?? Object.values(map)[0];
           if (!srcFile || !(srcFile in current.files)) return value;
           const existingDstKey = matchLangKey(Object.keys(map), dst, false);
           const existingDstFile = existingDstKey ? map[existingDstKey] : undefined;
           let dstFile: string;
-          if (existingDstFile && !reserved.has(existingDstFile.toLowerCase())) {
+          if (existingDstFile && !otherRefs.has(existingDstFile.toLowerCase())) {
             dstFile = existingDstFile;
-            reserved.add(dstFile.toLowerCase());
+            allReserved.add(dstFile.toLowerCase());
           } else {
-            dstFile = allocateLangFile(srcFile, [...srcLangs, ...Object.keys(map)], dst, reserved);
+            dstFile = allocateLangFile(srcFile, [...srcLangs, ...Object.keys(map)], dst, allReserved);
           }
+          otherRefs.add(dstFile.toLowerCase());
           if (existingDstKey && existingDstKey !== dst) delete map[existingDstKey];
           map[dst] = dstFile;
           targets[dstFile] = current.files[srcFile]!;
@@ -220,8 +226,10 @@ function planTranslation(current: WorldPackData, src: string, dst: string) {
       return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, rewrite(v, short, k)]));
     }
     if ((field === "world" || field === "party") && typeof value === "string") {
-      const srcFile = allocateLangFile(`${short}-${field}.md`, [], src, reserved);
-      const dstFile = allocateLangFile(`${short}-${field}.md`, [src], dst, reserved);
+      const srcFile = allocateLangFile(`${short}-${field}.md`, [], src, allReserved);
+      const dstFile = allocateLangFile(`${short}-${field}.md`, [src], dst, allReserved);
+      otherRefs.add(srcFile.toLowerCase());
+      otherRefs.add(dstFile.toLowerCase());
       files[srcFile] = value;
       targets[dstFile] = value;
       return { file: { [src]: srcFile, [dst]: dstFile } };
@@ -312,12 +320,14 @@ export function worldAuthor(validate: ValidateWorldDraft = async () => ({ proble
       const titleKeys = Object.keys(input.current.manifest.title);
       const srcTag = canonicalLanguage(input.sourceLanguage);
       const dstTag = canonicalLanguage(input.targetLanguage);
-      const src = matchLangKey(titleKeys, srcTag) ?? srcTag;
+      const src = matchLangKey(titleKeys, srcTag, false) ?? srcTag;
       const dst = matchLangKey(titleKeys, dstTag, false) ?? dstTag;
       if (src.toLowerCase() === dst.toLowerCase()) throw fail("invalid_input", `Target language ${dst} matches source language`);
       const plan = planTranslation(input.current, src, dst);
-      const srcTitle = input.current.manifest.title[src] ?? Object.values(input.current.manifest.title)[0]!;
-      const srcSummary = input.current.manifest.summary?.[src] ?? Object.values(input.current.manifest.summary ?? {})[0];
+      const srcTitle = pick(input.current.manifest.title, src) ?? Object.values(input.current.manifest.title)[0]!;
+      const srcSummary = input.current.manifest.summary
+        ? (pick(input.current.manifest.summary, src) ?? Object.values(input.current.manifest.summary)[0])
+        : undefined;
       const messages: Message[] = [
         { role: "system", text: "Call world_translation once. Translate only human-readable prose and labels into targetLanguage. Keep all IDs, numbers, booleans, image names, after/cancels, and JSON shapes identical. Return only the planned target files." },
         { role: "user", text: JSON.stringify({ sourceLanguage: src, targetLanguage: dst, title: srcTitle, summary: srcSummary, files: plan.targets }) },

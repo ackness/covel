@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
@@ -9,7 +10,7 @@ import { crc32 } from "node:zlib";
 import { checkPack } from "../cli/check.ts";
 import { installFromZip, listInstalledPacks, removeInstalledPack } from "../cli/install.ts";
 import { findPacks, worldsFolder } from "../cli/packs.ts";
-import { createProgram, loadWorld } from "../cli/program.ts";
+import { createProgram, loadWorld, resolveTrustGames } from "../cli/program.ts";
 import { authorCreateWorld, authorTranslateWorld, checkWorldEditorData, readWorldEditorState, readWorldPackData, saveWorldEditorData } from "../cli/world-author.ts";
 import type { WorldEditorState } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
@@ -53,6 +54,7 @@ test("world editor reads schemas, checks without mutating disk, saves atomically
   // Save refuses invalid data and leaves disk untouched.
   await assert.rejects(
     saveWorldEditorData(packsDir, "silver-bell", {
+      version: state.version,
       language: "en",
       title: "Changed Title",
       summary: "Changed Summary",
@@ -70,6 +72,7 @@ test("world editor reads schemas, checks without mutating disk, saves atomically
   // Valid save updates world.en.md + inline narrator perspective while preserving zh translation!
   const zhBefore = await readFile(join(created.folder, "world.zh.md"), "utf8");
   await saveWorldEditorData(packsDir, "silver-bell", {
+    version: state.version,
     language: "en",
     title: "Silver Bell Revised",
     summary: "Updated summary.",
@@ -85,7 +88,9 @@ test("world editor reads schemas, checks without mutating disk, saves atomically
   assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), created.folder, gamesDb)).problems, []);
 
   // Regression #3a: Switching narrator on a bilingual world preserves world.zh.md and full { file: { en, zh } } map!
+  const state2 = await readWorldEditorState(packsDir, "silver-bell", "en", gamesDb);
   await saveWorldEditorData(packsDir, "silver-bell", {
+    version: state2.version,
     language: "en",
     title: "Silver Bell Dialogue",
     summary: "Dialogue narrator.",
@@ -116,6 +121,7 @@ test("world editor reads schemas, checks without mutating disk, saves atomically
   const regState = await readWorldEditorState(packsDir, "regional-world", "zh-CN", gamesDb);
   assert.equal(regState.language, "zh-CN");
   await saveWorldEditorData(packsDir, "regional-world", {
+    version: regState.version,
     language: "zh-CN", title: "Regional CN Updated", summary: "Cn2", main: "official.narrator", plugins: ["official.narrator"],
     settings: { "official.narrator": { world: "# Updated CN\n\nStill regional.\n" } },
   }, { gamesFile: gamesDb });
@@ -204,6 +210,12 @@ test("Web /worlds/editor API enforces auth, CSRF, publicMode, :memory:, built-in
   // Re-submitting the stale version via HTTP returns 409 conflict without clobbering!
   const staleRes = await req("POST", "/worlds/editor/clock-harbor/save?language=en", { ...payload, title: "Stale HTTP Title" });
   assert.equal(staleRes.status, 409);
+  assert.equal(readWorldPackData(packsDir, "clock-harbor").manifest.title.en, "Clockwork Harbor Deluxe");
+
+  // Omitting version on HTTP save returns 400 invalid_input without overwriting newer content!
+  const { version: _omitted, ...noVersionPayload } = payload;
+  const noVerRes = await req("POST", "/worlds/editor/clock-harbor/save?language=en", { ...noVersionPayload, title: "No Version Overwrite" });
+  assert.equal(noVerRes.status, 400);
   assert.equal(readWorldPackData(packsDir, "clock-harbor").manifest.title.en, "Clockwork Harbor Deluxe");
 
   const playRes = await req("POST", "/games", { world: "clock-harbor", language: "en" });
@@ -388,4 +400,94 @@ test("editor splits shared file refs, preserves nested file refs and JSON string
   assert.equal(afterEdit[0]!.title, "Zip World Edited");
   removeInstalledPack({ slug: "zip-world", packsDir, gamesPath: gamesDb });
   assert.equal(listInstalledPacks(packsDir, gamesDb).length, 0);
+
+  // R2 #1: Direct saveWorldEditorData without version is refused with invalid_input.
+  await assert.rejects(
+    saveWorldEditorData(packsDir, "nested-ref", {
+      language: "en", title: "Missing Version", summary: "No version.",
+      main: "official.narrator", plugins: ["official.narrator"], settings: {},
+    }, { gamesFile: gamesDb }),
+    { code: "invalid_input" },
+  );
+
+  // R2 #3: Same-language multi-reference copy-on-write preserves edits when 2 lore entries share entry.en.md and only 1 is edited!
+  const sameLangDir = join(packsDir, "same-lang-ref");
+  await mkdir(sameLangDir, { recursive: true });
+  await writeFile(join(sameLangDir, "world.en.md"), "# Same Lang\n\nTwo entries share one file.\n");
+  await writeFile(join(sameLangDir, "entry.en.md"), "Original shared note.");
+  await writeFile(join(sameLangDir, "world.json"), JSON.stringify({
+    title: { en: "Same Lang" },
+    summary: { en: "Shared ref." },
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.lore"],
+    settings: {
+      "official.narrator": { world: { file: { en: "world.en.md" } } },
+      "official.lore": {
+        entries: [
+          { id: "first", name: "First", text: { file: { en: "entry.en.md" } } },
+          { id: "second", name: "Second", text: { file: { en: "entry.en.md" } } },
+        ],
+      },
+    },
+  }));
+  const sameLangEd = await readWorldEditorState(packsDir, "same-lang-ref", "en", gamesDb);
+  await saveWorldEditorData(packsDir, "same-lang-ref", {
+    version: sameLangEd.version, language: "en", title: "Same Lang", summary: "Shared ref.",
+    main: "official.narrator", plugins: ["official.narrator", "official.lore"],
+    settings: {
+      ...sameLangEd.settings,
+      "official.lore": {
+        entries: [
+          { id: "first", name: "First", text: "Edited first note." },
+          { id: "second", name: "Second", text: "Original shared note." },
+        ],
+      },
+    },
+  }, { gamesFile: gamesDb });
+  const reread = await readWorldEditorState(packsDir, "same-lang-ref", "en", gamesDb);
+  const rereadEntries = reread.settings["official.lore"]?.entries as { id: string; text: string }[];
+  assert.equal(rereadEntries[0]?.text, "Edited first note.");
+  assert.equal(rereadEntries[1]?.text, "Original shared note.");
+  assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), sameLangDir, gamesDb)).problems, []);
+
+  // R2 #4: Renaming an entry id ("keeper" -> "changed") on a row with other-language { file } refs refuses save (conflict) and keeps Chinese intact!
+  const nestedBefore = await readWorldEditorState(packsDir, "nested-ref", "en", gamesDb);
+  const renamePayload = {
+    version: nestedBefore.version, language: "en", title: "Nested Edited", summary: "En2",
+    main: "official.narrator", plugins: ["official.narrator", "official.lore"],
+    settings: {
+      ...nestedBefore.settings,
+      "official.lore": { entries: [{ id: "changed", name: "Maren", text: "Guards the cracked salt lens." }] },
+    },
+  };
+  const renameChk = await checkWorldEditorData(packsDir, "nested-ref", renamePayload, gamesDb);
+  assert.equal(renameChk.ok, false);
+  assert.ok(renameChk.problems.some((p) => p.includes("keeper")));
+  await assert.rejects(saveWorldEditorData(packsDir, "nested-ref", renamePayload, { gamesFile: gamesDb }), { code: "conflict" });
+  const zhStillIntact = await loadWorld(nestedDir, "zh");
+  const zhEntries = zhStillIntact.start.settings["official.lore"]?.entries as { id: string; text: string }[];
+  assert.equal(zhEntries[0]?.id, "keeper");
+  assert.equal(zhEntries[0]?.text, "\u770b\u5b88\u76d0\u6676\u900f\u955c\u3002");
+
+  // R2 #5: Under PostgreSQL URL, CLI install -> revise -> listInstalledPacks -> remove keeps dirId synced via stateGames!
+  const pgPacks = join(dir, "pg-packs");
+  const pgModelsDir = join(dir, "pg-models");
+  await mkdir(pgModelsDir, { recursive: true });
+  const pgModels = join(pgModelsDir, "none.json");
+  const pgUrl = "postgres://user:pass@127.0.0.1:5432/covel_test";
+  const zipPath = join(dir, "pg-world.zip");
+  await writeFile(zipPath, zipBytes);
+  const runPack = (...args: string[]) =>
+    spawnSync(process.execPath, ["cli/pack.ts", "--packs", pgPacks, "--games", pgUrl, "--models", pgModels, ...args], { encoding: "utf8" });
+  const pgInst = runPack("install", zipPath, "--id", "pg-world");
+  assert.equal(pgInst.status, 0, pgInst.stderr || pgInst.stdout);
+  const pgRev = runPack("revise", "pg-world", "Add foghorn tower");
+  assert.equal(pgRev.status, 0, pgRev.stderr || pgRev.stdout);
+  const pgStateGames = resolveTrustGames({ games: pgUrl, models: pgModels, packs: pgPacks });
+  const pgListed = listInstalledPacks(pgPacks, pgStateGames);
+  assert.equal(pgListed.length, 1);
+  assert.equal(pgListed[0]!.slug, "pg-world");
+  const pgRm = runPack("remove", "pg-world");
+  assert.equal(pgRm.status, 0, pgRm.stderr || pgRm.stdout);
+  assert.equal(listInstalledPacks(pgPacks, pgStateGames).length, 0);
 });

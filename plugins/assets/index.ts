@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync, type Stats } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { definePlugin, fail } from "#kernel";
@@ -21,40 +21,64 @@ const ALLOWED_MIMES: Record<string, { kind: AssetKind; ext: string }> = {
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const indexSchema = z.array(assetInfoSchema);
 
+function isMpegFrameAt(b: Buffer, off: number): boolean {
+  return (
+    off + 4 <= b.length &&
+    b[off] === 0xff &&
+    (b[off + 1]! & 0xe0) === 0xe0 &&
+    (b[off + 1]! & 0x18) !== 0x08 &&
+    (b[off + 1]! & 0x06) !== 0x00 &&
+    (b[off + 2]! & 0xf0) !== 0x00 &&
+    (b[off + 2]! & 0xf0) !== 0xf0 &&
+    (b[off + 2]! & 0x0c) !== 0x0c &&
+    (b[off + 3]! & 0x03) !== 0x02
+  );
+}
+
+function isValidMp3(b: Buffer): boolean {
+  if (isMpegFrameAt(b, 0)) return true;
+  if (b.length >= 14 && b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33 && b[3]! < 0xff && b[4]! < 0xff && (b[6]! | b[7]! | b[8]! | b[9]!) < 0x80) {
+    const tagSize = ((b[6]! & 0x7f) << 21) | ((b[7]! & 0x7f) << 14) | ((b[8]! & 0x7f) << 7) | (b[9]! & 0x7f);
+    const footer = b[3]! >= 4 && (b[5]! & 0x10) !== 0 ? 10 : 0;
+    return isMpegFrameAt(b, 10 + tagSize + footer);
+  }
+  return false;
+}
+
 /** Strictly identifies allowlisted image/audio formats from magic bytes alone; never trusts extensions or headers. */
 export function detectAssetMime(b: Buffer): { mime: string; kind: AssetKind; ext: string } | null {
   if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a)
     return { mime: "image/png", ...ALLOWED_MIMES["image/png"]! };
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff)
     return { mime: "image/jpeg", ...ALLOWED_MIMES["image/jpeg"]! };
-  if (b.length >= 12 && b.subarray(0, 4).toString("ascii") === "RIFF") {
-    const tag = b.subarray(8, 12).toString("ascii");
-    if (tag === "WEBP") return { mime: "image/webp", ...ALLOWED_MIMES["image/webp"]! };
-    if (tag === "WAVE") return { mime: "audio/wav", ...ALLOWED_MIMES["audio/wav"]! };
+  if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46) {
+    if (b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return { mime: "image/webp", ...ALLOWED_MIMES["image/webp"]! };
+    if (b[8] === 0x57 && b[9] === 0x41 && b[10] === 0x56 && b[11] === 0x45) return { mime: "audio/wav", ...ALLOWED_MIMES["audio/wav"]! };
   }
   if (b.length >= 4 && b.subarray(0, 4).toString("ascii") === "OggS")
     return { mime: "audio/ogg", ...ALLOWED_MIMES["audio/ogg"]! };
   if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3 && b.subarray(0, Math.min(b.length, 64)).includes(Buffer.from("webm")))
     return { mime: "audio/webm", ...ALLOWED_MIMES["audio/webm"]! };
-  if (b.length >= 10 && b.subarray(0, 3).toString("ascii") === "ID3" && b[3]! < 0xff && b[4]! < 0xff && (b[6]! | b[7]! | b[8]! | b[9]!) < 0x80)
-    return { mime: "audio/mpeg", ...ALLOWED_MIMES["audio/mpeg"]! };
-  if (
-    b.length >= 4 &&
-    b[0] === 0xff &&
-    (b[1]! & 0xe0) === 0xe0 &&
-    (b[1]! & 0x18) !== 0x08 &&
-    (b[1]! & 0x06) !== 0x00 &&
-    (b[2]! & 0xf0) !== 0x00 &&
-    (b[2]! & 0xf0) !== 0xf0 &&
-    (b[2]! & 0x0c) !== 0x0c &&
-    (b[3]! & 0x03) !== 0x02
-  )
-    return { mime: "audio/mpeg", ...ALLOWED_MIMES["audio/mpeg"]! };
+  if (isValidMp3(b)) return { mime: "audio/mpeg", ...ALLOWED_MIMES["audio/mpeg"]! };
   return null;
 }
 
 export type AssetBlob = { info: AssetInfo; bytes: Buffer };
-export type AssetStoreOptions = { maxImageBytes?: number; maxAudioBytes?: number; maxTotalBytes?: number };
+export type AssetFs = {
+  existsSync: (path: string) => boolean;
+  lstatSync: (path: string) => Stats;
+  fstatSync: typeof fstatSync;
+  mkdirSync: typeof mkdirSync;
+  openSync: typeof openSync;
+  writeSync: typeof writeSync;
+  closeSync: typeof closeSync;
+  readFileSync: typeof readFileSync;
+  writeFileSync: typeof writeFileSync;
+  renameSync: (oldPath: string, newPath: string) => void;
+  rmSync: typeof rmSync;
+};
+const defaultFs: AssetFs = { existsSync, lstatSync, fstatSync, mkdirSync, openSync, writeSync, closeSync, readFileSync, writeFileSync, renameSync, rmSync };
+export type AssetStoreOptions = { maxImageBytes?: number; maxAudioBytes?: number; maxTotalBytes?: number; lockTimeoutMs?: number; fs?: Partial<AssetFs> };
 export type AssetStore = {
   reserve(input: { kind: AssetKind; label?: string; gameId?: string }): AssetInfo;
   put(input: { id?: string; kind?: AssetKind; mime?: string; data: Buffer | string; label?: string; gameId?: string }): AssetInfo;
@@ -74,10 +98,22 @@ function decodeBase64(raw: string, maxBytes: number): Buffer {
   return bytes;
 }
 
-function writeAtomic(dir: string, target: string, data: Buffer | string): void {
+function writeAtomic(fs: AssetFs, dir: string, target: string, data: Buffer | string): void {
   const tmp = join(dir, `.tmp-${randomBytes(8).toString("hex")}`);
-  try { writeFileSync(tmp, data); renameSync(tmp, target); }
-  catch (error) { rmSync(tmp, { force: true }); throw error; }
+  try { fs.writeFileSync(tmp, data); fs.renameSync(tmp, target); }
+  catch (error) { fs.rmSync(tmp, { force: true }); throw error; }
+}
+
+/** Returns true ONLY when the lock file names a numeric PID confirmed dead (ESRCH); never steals live locks by mtime. */
+function isDeadLockHolder(fs: AssetFs, lockPath: string): boolean {
+  let raw = "";
+  try { raw = fs.readFileSync(lockPath, "utf8").trim(); } catch { return false; }
+  const match = /^(\d+):/.exec(raw);
+  if (!match) return false;
+  const pid = Number(match[1]);
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  try { process.kill(pid, 0); return false; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
 }
 
 /** Stores generated or uploaded image/audio assets on disk (or in memory for tests) behind opaque ids. */
@@ -85,6 +121,8 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
   const maxImageBytes = options.maxImageBytes ?? MAX_IMAGE_BYTES;
   const maxAudioBytes = options.maxAudioBytes ?? MAX_AUDIO_BYTES;
   const maxTotalBytes = options.maxTotalBytes ?? MAX_TOTAL_BYTES;
+  const lockTimeoutMs = options.lockTimeoutMs ?? 5000;
+  const fs: AssetFs = { ...defaultFs, ...options.fs };
   const memory = root === ":memory:";
   const dir = memory ? "" : resolve(root);
   const indexPath = memory ? "" : join(dir, "index.json");
@@ -95,34 +133,34 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
   let lastStat = "";
 
   const assertSafeDir = () => {
-    if (memory || !existsSync(dir)) return;
-    const stat = lstatSync(dir);
+    if (memory || !fs.existsSync(dir)) return;
+    const stat = fs.lstatSync(dir);
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw fail("not_allowed", "Asset storage directory is invalid");
   };
   const safeFile = (name: string) => {
     const target = resolve(dir, name);
     if (!target.startsWith(`${dir}${sep}`)) throw fail("not_allowed", "Invalid asset path");
-    if (existsSync(target) && (lstatSync(target).isSymbolicLink() || !lstatSync(target).isFile()))
+    if (fs.existsSync(target) && (fs.lstatSync(target).isSymbolicLink() || !fs.lstatSync(target).isFile()))
       throw fail("not_allowed", "Invalid asset file");
     return target;
   };
   const statSig = (): string => {
-    if (memory || !existsSync(indexPath)) return "";
-    const st = lstatSync(safeFile("index.json"));
+    if (memory || !fs.existsSync(indexPath)) return "";
+    const st = fs.lstatSync(safeFile("index.json"));
     return `${st.mtimeMs}:${st.size}:${st.ino}`;
   };
   const reloadIndex = (force = false) => {
     if (memory) return;
     assertSafeDir();
-    if (!existsSync(indexPath)) {
+    if (!fs.existsSync(indexPath)) {
       if (force || lastStat !== "") (records.clear(), (lastStat = ""));
       return;
     }
     const path = safeFile("index.json");
-    const st = lstatSync(path);
+    const st = fs.lstatSync(path);
     const sig = `${st.mtimeMs}:${st.size}:${st.ino}`;
     if (!force && sig === lastStat) return;
-    const parsed = indexSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
+    const parsed = indexSchema.safeParse(JSON.parse(fs.readFileSync(path, "utf8")));
     if (!parsed.success) throw fail("internal", "Corrupt asset index");
     const fresh = new Map<string, AssetInfo>();
     for (const item of parsed.data) {
@@ -136,28 +174,28 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
   const withLock = <T>(fn: () => T): T => {
     if (memory) return fn();
     assertSafeDir();
-    mkdirSync(dir, { recursive: true });
-    const deadline = Date.now() + 5000;
+    fs.mkdirSync(dir, { recursive: true });
+    const deadline = Date.now() + lockTimeoutMs;
     let lockId: { dev: number; ino: number } | undefined;
     for (;;) {
-      if (existsSync(lockPath)) {
-        const st = lstatSync(lockPath);
+      if (fs.existsSync(lockPath)) {
+        const st = fs.lstatSync(lockPath);
         if (st.isSymbolicLink() || !st.isFile()) throw fail("not_allowed", "Invalid asset lock file");
       }
       try {
-        const fd = openSync(lockPath, "wx", 0o600);
+        const fd = fs.openSync(lockPath, "wx", 0o600);
         try {
-          writeSync(fd, `${process.pid}:${Date.now()}`);
-          const st = fstatSync(fd);
+          fs.writeSync(fd, `${process.pid}:${Date.now()}:${randomBytes(6).toString("hex")}`);
+          const st = fs.fstatSync(fd);
           lockId = { dev: st.dev, ino: st.ino };
-        } finally { closeSync(fd); }
+        } finally { fs.closeSync(fd); }
         break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         try {
-          const st = lstatSync(lockPath);
+          const st = fs.lstatSync(lockPath);
           if (st.isSymbolicLink() || !st.isFile()) throw fail("not_allowed", "Invalid asset lock file");
-          if (Date.now() - st.mtimeMs > 10_000) { rmSync(lockPath, { force: true }); continue; }
+          if (isDeadLockHolder(fs, lockPath)) { fs.rmSync(lockPath, { force: true }); continue; }
         } catch (err) {
           if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
           throw err;
@@ -171,17 +209,18 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
       return fn();
     } finally {
       try {
-        const st = lstatSync(lockPath);
-        if (lockId && st.dev === lockId.dev && st.ino === lockId.ino) rmSync(lockPath, { force: true });
+        const st = fs.lstatSync(lockPath);
+        if (lockId && st.dev === lockId.dev && st.ino === lockId.ino) fs.rmSync(lockPath, { force: true });
       } catch {}
     }
   };
   const persistIndex = () => {
     if (memory) return;
     assertSafeDir();
-    mkdirSync(dir, { recursive: true });
-    writeAtomic(dir, safeFile("index.json"), JSON.stringify([...records.values()]));
-    lastStat = statSig();
+    fs.mkdirSync(dir, { recursive: true });
+    writeAtomic(fs, dir, safeFile("index.json"), JSON.stringify([...records.values()]));
+    // Index rename above is the commit point: never roll back committed data if post-commit stat fails.
+    try { lastStat = statSig(); } catch { lastStat = ""; }
   };
   const totalBytes = () => [...records.values()].reduce((sum, item) => sum + (item.status === "ready" ? (item.bytes ?? 0) : 0), 0);
   const nextId = () => {
@@ -233,12 +272,12 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
         };
         const blobFile = memory ? "" : safeFile(`${finalId}.${detected.ext}`);
         if (memory) blobs.set(finalId, Buffer.from(bytes));
-        else { assertSafeDir(); mkdirSync(dir, { recursive: true }); writeAtomic(dir, blobFile, bytes); }
+        else { assertSafeDir(); fs.mkdirSync(dir, { recursive: true }); writeAtomic(fs, dir, blobFile, bytes); }
         records.set(finalId, info);
         try { persistIndex(); }
         catch (error) {
           if (existing) records.set(finalId, existing); else records.delete(finalId);
-          if (memory) blobs.delete(finalId); else rmSync(blobFile, { force: true });
+          if (memory) blobs.delete(finalId); else fs.rmSync(blobFile, { force: true });
           throw error;
         }
         return { ...info };
@@ -266,7 +305,7 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
       if (!item || !spec) return null;
       if (memory) { const bytes = blobs.get(id); return bytes ? { info: { ...item }, bytes: Buffer.from(bytes) } : null; }
       const file = safeFile(`${id}.${spec.ext}`);
-      return existsSync(file) ? { info: { ...item }, bytes: readFileSync(file) } : null;
+      return fs.existsSync(file) ? { info: { ...item }, bytes: fs.readFileSync(file) } : null;
     },
     list(filter) {
       reloadIndex();
@@ -285,8 +324,15 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
         records.delete(id);
         try { persistIndex(); }
         catch (error) { records.set(id, item); throw error; }
-        if (memory) blobs.delete(id);
-        else if (blobFile) rmSync(blobFile, { force: true });
+        if (memory) { blobs.delete(id); return; }
+        if (blobFile) {
+          try { fs.rmSync(blobFile, { force: true }); }
+          catch (error) {
+            records.set(id, item);
+            try { persistIndex(); } catch { lastStat = ""; }
+            throw error;
+          }
+        }
       });
     },
   };

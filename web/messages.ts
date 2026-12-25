@@ -127,6 +127,11 @@ export type NetworkView = {
   envWarning?: string;
 };
 
+export type PublicModelsView = {
+  allowed: { url: string; type: ProviderType }[];
+  active?: { type: ProviderType; url: string; model: string; hasKey: boolean; params?: ModelParamsView };
+};
+
 export type DebugRetentionView = { days: number; maxRecords: number };
 export type DebugCallView = {
   id: number; time: string; game: string; step: number; purpose: string; model: string;
@@ -157,6 +162,7 @@ export type Start = {
   sharedModels: boolean;
   canDebug?: boolean;
   publicMode?: boolean;
+  publicModels?: PublicModelsView;
   plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode; slot?: "main" | "combat" })[];
   permissions: ExternalPluginPermission[];
   canEditPermissions: boolean;

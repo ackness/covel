@@ -1,7 +1,7 @@
-import { existsSync, globSync, readFileSync, statSync } from "node:fs";
+import { existsSync, globSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, extname, join, posix, resolve } from "node:path";
+import { dirname, extname, isAbsolute, join, posix, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import labels from "./labels.json" with { type: "json" };
 import { escapeHtml, renderMarkdown, type RenderedDoc } from "./markdown.ts";
@@ -10,6 +10,31 @@ const REPO_URL = "https://github.com/ackness/covel";
 const REPO_BRANCH = "next";
 const SITE_DIR = import.meta.dirname;
 const DEFAULT_REPO_ROOT = resolve(SITE_DIR, "..");
+const SITE_MARKER = ".covel-site";
+
+function isSameOrParent(candidate: string, target: string): boolean {
+  const rel = relative(candidate, target);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function assertSafeOutDir(outDir: string, repoRoot: string): void {
+  const target = resolve(outDir);
+  if (target === dirname(target)) throw new Error(`Refusing to write site output to filesystem root: ${target}`);
+  for (const protectedDir of [repoRoot, SITE_DIR, join(repoRoot, "docs")]) {
+    if (isSameOrParent(target, protectedDir)) {
+      throw new Error(`Refusing to overwrite protected source directory: ${target}`);
+    }
+  }
+  if (!existsSync(target)) return;
+  const st = lstatSync(target);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error(`Site output path is not a regular directory: ${target}`);
+  }
+  const entries = readdirSync(target);
+  if (entries.length > 0 && !entries.includes(SITE_MARKER)) {
+    throw new Error(`Refusing to delete non-site output directory (missing ${SITE_MARKER} marker): ${target}`);
+  }
+}
 
 type Locale = "en" | "zh";
 
@@ -150,8 +175,10 @@ function renderShell(options: {
 export async function buildSite(options: BuildOptions = {}): Promise<BuildResult> {
   const repoRoot = resolve(options.repoRoot ?? DEFAULT_REPO_ROOT);
   const base = normalizeBase(options.base ?? process.env.SITE_BASE ?? "/");
-  const tempDir = options.checkOnly && !options.outDir ? await mkdtemp(join(tmpdir(), "covel-site-")) : undefined;
-  const outDir = resolve(options.outDir ?? tempDir ?? join(SITE_DIR, "dist"));
+  // Check mode always builds into an isolated temp dir so --out is never mutated or deleted.
+  const tempDir = options.checkOnly ? await mkdtemp(join(tmpdir(), "covel-site-")) : undefined;
+  const outDir = resolve(tempDir ?? options.outDir ?? join(SITE_DIR, "dist"));
+  if (!tempDir) assertSafeOutDir(outDir, repoRoot);
 
   try {
     const pages = discoverPages(repoRoot);
@@ -167,7 +194,12 @@ export async function buildSite(options: BuildOptions = {}): Promise<BuildResult
       const sourceDir = posix.dirname(page.repoPath);
       const doc = renderMarkdown(source, {
         resolveHref: (href) => {
-          if (/^(?:https?|mailto):/i.test(href) || href.startsWith("#")) return href;
+          if (/^(?:https?|mailto):/i.test(href)) return href;
+          if (href.startsWith("#")) {
+            const fragment = href.slice(1);
+            if (fragment) pendingAnchorChecks.push({ from: page.repoPath, target: page, anchor: fragment });
+            return href;
+          }
           const [rawTarget = "", rawHash = ""] = href.split("#", 2);
           const hash = rawHash ? `#${rawHash}` : "";
           const joined = sourceDir === "." ? rawTarget : posix.join(sourceDir, rawTarget);
@@ -213,6 +245,7 @@ export async function buildSite(options: BuildOptions = {}): Promise<BuildResult
 
     await rm(outDir, { recursive: true, force: true });
     await mkdir(outDir, { recursive: true });
+    await writeFile(join(outDir, SITE_MARKER), "covel-docs-site\n", "utf8");
 
     await copyFile(join(SITE_DIR, "style.css"), join(outDir, "style.css"));
     await copyFile(join(SITE_DIR, "theme.js"), join(outDir, "theme.js"));

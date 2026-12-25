@@ -96,21 +96,21 @@ async function run() {
   }
   if (action === "create" && target && !more) {
     const out = await authorCreateWorld({
-      packsDir: values.packs, modelsPath: values.models ?? programOptions.models.default, gamesFile: values.games,
+      packsDir: values.packs, modelsPath: values.models ?? programOptions.models.default, gamesFile: stateGames,
       prompt: target, language: values.language ?? language, gameplay: values.gameplay, slug: values.id,
     });
     return console.log(`Created ${out.id} (${out.files.length} files): ${out.folder}`);
   }
   if (action === "revise" && target && more) {
     const out = await authorReviseWorld({
-      packsDir: values.packs, modelsPath: values.models ?? programOptions.models.default, gamesFile: values.games,
+      packsDir: values.packs, modelsPath: values.models ?? programOptions.models.default, gamesFile: stateGames,
       slug: target, request: more, language: values.language ?? language,
     });
     return console.log(`Revised ${out.id} (${out.files.length} files): ${out.folder}`);
   }
   if (action === "translate" && target && more) {
     const out = await authorTranslateWorld({
-      packsDir: values.packs, modelsPath: values.models ?? programOptions.models.default, gamesFile: values.games,
+      packsDir: values.packs, modelsPath: values.models ?? programOptions.models.default, gamesFile: stateGames,
       slug: target, targetLanguage: more, sourceLanguage: values.language,
     });
     return console.log(`Translated ${out.id} to ${more} (${out.files.length} files): ${out.folder}`);

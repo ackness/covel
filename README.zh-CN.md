@@ -41,6 +41,15 @@ cloudflared tunnel --url http://127.0.0.1:3300
 
 浏览器会弹出用户名与密码框（用户名任意）。知道密码的人共用同一批存档与模型设置。
 
+如需运行公开试玩服务（按访客内存隔离、浏览器 IndexedDB 存档、提供 `GET /healthz` 健康检查）：
+
+```sh
+docker build -t covel-v3 .
+docker run --rm -p 127.0.0.1:3300:3300 covel-v3
+```
+
+容器以非 root 用户 `node` 运行，默认启用 `--public --trust-proxy` 并监听 `0.0.0.0:$PORT`（默认 `3300`），`GET /healthz` 无需认证即可探测。
+
 ## 命令行游玩
 
 `node cli/play.ts` 无需浏览器即可游玩：直接输入你的行动，遇到编号选项输入数字即可。支持 `/undo` 撤销、`/retry` 重试、`/quit` 退出。

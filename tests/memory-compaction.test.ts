@@ -383,4 +383,19 @@ test("oversized compaction prompts shrink by whole turn pairs or degrade cleanly
   assert.ok(afterGiant.length > 0);
   const giantTalk = huge.game.steps().flatMap((s) => s.changes).filter((c) => c.plugin === "official.narrator" && c.key === "talk");
   assert.equal(giantTalk.length, 1 + 14 * 2);
+
+  // 3. Oversized first pair followed by many normal pairs fails fast in O(1) without O(N^2) string rebuilding.
+  const fastFail = await setup({ world: "Harbor.", compactAt: 24_000 });
+  for (let i = 1; i <= 6; i++) await fastFail.turn(`Warmup ${i}`, `Reply ${i}: ${"w".repeat(5000)}`);
+  assert.equal(fastFail.requests.filter((r) => r.purpose === "compact").length, 1);
+  // Two uncompacted normal turns remain after first compaction (upTo=9, pairs=2), then add giant pair + 100 normal pairs.
+  await fastFail.turn("pad1", "p1");
+  await fastFail.turn(giant, "ok");
+  for (let i = 1; i <= 100; i++) await fastFail.turn(`Step ${i}`, `Note ${i}: ${"z".repeat(4000)}`);
+  // Second compaction trims up to the giant pair, leaving the giant pair as the first uncompacted pair.
+  await fastFail.turn("advance", "adv");
+  const t0 = performance.now();
+  await fastFail.turn("quick check", "Fast reply.");
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 150, `expected oversized-first-pair compaction check to fail fast, took ${elapsedMs.toFixed(1)}ms`);
 });

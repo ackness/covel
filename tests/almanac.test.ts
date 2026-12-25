@@ -346,3 +346,46 @@ test("hidden lore requires exact id and category, alias matching is category-sco
   const searchCards = (await panel("en")).filter((b) => b.type === "card");
   assert.ok(searchCards.length >= 2 && searchCards.every((b) => b.type === "card" && b.rows.length <= 100));
 });
+
+test("dynamic lore entries stay isolated when a hidden preset later reuses the same id", async () => {
+  const { game, panel, search, turn } = await setup({ "official.lore": { entries: [] } });
+  await turn("I meet Bank", "A harbor clerk nods.", {
+    name: "lore@1/learn",
+    input: { name: "Bank", category: "person", about: "Clerk" },
+  });
+  const bankId = (await search({ category: "person" })).entries[0]!.id;
+
+  // Add a hidden place preset with the exact dynamic id returned by search().
+  assert.ok(
+    (await game.call("kernel@1/change", {
+      add: {
+        "official.lore": {
+          entries: [
+            { id: bankId, name: "Vault", category: "place", hidden: true, about: "SECRET-HIDDEN", text: "VAULT_SECRET_TEXT" },
+          ],
+        },
+      },
+    })).ok,
+  );
+  // Search and panel show ONLY dynamic person Bank — never hidden preset Vault or its secret about.
+  const allFound = await search({});
+  assert.equal(allFound.total, 1);
+  assert.deepEqual(allFound.entries.map((e) => ({ name: e.name, category: e.category, about: e.about })), [
+    { name: "Bank", category: "person", about: "Clerk" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(await panel()), /Vault|SECRET-HIDDEN/);
+
+  // Next turn narrator does NOT receive VAULT_SECRET_TEXT from the unlearned hidden preset.
+  const next = await turn("I ask around", "Wind rattles the shutters.");
+  assert.doesNotMatch(next.narrator, /VAULT_SECRET_TEXT/);
+  assert.match(next.narrator, /Bank: Clerk/);
+
+  // Explicitly unlocking Vault by id + place reveals Vault cleanly without losing Bank.
+  await turn("We pry open the vault", "The iron seal breaks.", {
+    name: "lore@1/learn",
+    input: { id: bankId, name: "Vault", category: "place" },
+  });
+  assert.equal((await search({})).total, 2);
+  const afterUnlock = await turn("I peer inside", "Cold stone.");
+  assert.match(afterUnlock.narrator, /Vault: VAULT_SECRET_TEXT/);
+});

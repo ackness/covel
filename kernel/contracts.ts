@@ -251,5 +251,12 @@ export const storage = defineContract("storage@1", {
       output: z.null(),
       effect: "write",
     },
+    restore: {
+      description: "Add all steps of a new game atomically.",
+      input: z.object({ game: z.string(), steps: z.array(stepSchema).min(1) }),
+      output: z.null(),
+      effect: "write",
+      optional: true,
+    },
   },
 });

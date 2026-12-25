@@ -458,4 +458,40 @@ test("enforces regional tags, strict translation file set, partial revise merge,
   await game.resume();
   const alloc = await game.call("character@1/allocate", { scores: { str: 12, wit: 10 } });
   assert.equal(alloc.ok, true, alloc.ok ? "" : alloc.error.message);
+
+  // R2 #2a: Translating en -> ja preserves an unreferenced world.ja.md draft already sitting in the pack!
+  const draftDir = join(packsDir, "draft-pack");
+  await mkdir(draftDir, { recursive: true });
+  await writeFile(join(draftDir, "world.en.md"), "# Draft Harbor\n\nEnglish harbor.\n");
+  await writeFile(join(draftDir, "world.ja.md"), "UNREFERENCED_JA_DRAFT\n");
+  await writeFile(join(draftDir, "world.json"), JSON.stringify({
+    title: { en: "Draft Harbor" },
+    summary: { en: "Harbor." },
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    settings: { "official.narrator": { world: { file: { en: "world.en.md" } } } },
+  }));
+  await authorTranslateWorld({ packsDir, gamesFile: gamesDb, slug: "draft-pack", sourceLanguage: "en", targetLanguage: "ja" });
+  assert.equal(await readFile(join(draftDir, "world.ja.md"), "utf8"), "UNREFERENCED_JA_DRAFT\n");
+  const draftAfter = readWorldPackData(packsDir, "draft-pack");
+  const jaRef = (draftAfter.manifest.settings["official.narrator"]?.world as { file: Record<string, string> }).file.ja;
+  assert.ok(jaRef && jaRef !== "world.ja.md", `expected new ja filename distinct from unreferenced draft, got ${jaRef}`);
+
+  // R2 #2b: Translating from zh-CN when file map has { "zh-Hans", "en" } picks zh-Hans (matching cli/program.ts pick), NOT en!
+  const hansDir = join(packsDir, "hans-pack");
+  await mkdir(hansDir, { recursive: true });
+  await writeFile(join(hansDir, "world.en.md"), "ENGLISH_ONLY_SOURCE\n");
+  await writeFile(join(hansDir, "world.zh-hans.md"), "\u7b80\u4f53\u4e2d\u6587\u6e90\u6587\n");
+  await writeFile(join(hansDir, "world.json"), JSON.stringify({
+    title: { "zh-CN": "\u7b80\u4f53\u6e2f\u53e3", en: "Hans Harbor" },
+    summary: { "zh-CN": "\u4e2d\u6587\u7b80\u4ecb", en: "English summary" },
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    settings: { "official.narrator": { world: { file: { "zh-Hans": "world.zh-hans.md", en: "world.en.md" } } } },
+  }));
+  await authorTranslateWorld({ packsDir, gamesFile: gamesDb, slug: "hans-pack", sourceLanguage: "zh-CN", targetLanguage: "ja" });
+  const hansAfter = readWorldPackData(packsDir, "hans-pack");
+  const hansJaFile = (hansAfter.manifest.settings["official.narrator"]?.world as { file: Record<string, string> }).file.ja!;
+  assert.match(hansAfter.files[hansJaFile]!, /\u7b80\u4f53\u4e2d\u6587\u6e90\u6587/);
+  assert.doesNotMatch(hansAfter.files[hansJaFile]!, /ENGLISH_ONLY_SOURCE/);
 });
