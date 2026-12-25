@@ -1,0 +1,81 @@
+{
+  "title": {
+    "en": "Lantern Barrow: Elegy of Greyreed",
+    "zh": "提灯冢：灰苇挽歌"
+  },
+  "summary": {
+    "en": "Every child in Greyreed knows to stay off the hill after dark and fetch an elder if the watch-lamp goes out. Three nights ago it did. Lampkeeper Ysolde carried her oil lantern through the bronze tomb doors and never came back. Now the miller's daughter hears singing beneath the floorboards—calling her dead grandfather by name.",
+    "zh": "灰苇村的孩子都知道：天黑别上山，灯灭了要去叫大人。三天前，山巅古灯熄了。守灯人伊索德提着油灯走进青铜墓门，再没回来。磨坊主的女儿说，这几夜有人在地底唱歌，唱的正是她亡故祖父的名字。"
+  },
+  "cover": "cover.webp",
+  "theme": "stage",
+  "style": "style.css",
+  "main": "official.narrator",
+  "first": "official.character",
+  "plugins": [
+    "official.character",
+    "official.narrator",
+    "official.bookkeeper",
+    "official.lore",
+    "official.sheet",
+    "official.plot",
+    "official.items",
+    "official.time",
+    "official.journal",
+    "official.guide",
+    "official.checks",
+    "official.combat-dnd"
+  ],
+  "settings": {
+    "official.character": {
+      "questions": { "file": { "en": "character.en.json", "zh": "character.zh.json" } },
+      "attributes": { "file": { "en": "attributes.en.json", "zh": "attributes.zh.json" } },
+      "pointBuy": { "budget": 27, "costs": [0, 1, 2, 3, 4, 5, 7, 9], "exact": true }
+    },
+    "official.narrator": {
+      "world": { "file": { "en": "world.en.md", "zh": "world.zh.md" } }
+    },
+    "official.lore": {
+      "entries": { "file": { "en": "lore.en.json", "zh": "lore.zh.json" } }
+    },
+    "official.sheet": {
+      "values": { "file": { "en": "values.en.json", "zh": "values.zh.json" } },
+      "rules": { "file": { "en": "rules.en.json", "zh": "rules.zh.json" } }
+    },
+    "official.plot": {
+      "points": { "file": { "en": "plot.en.json", "zh": "plot.zh.json" } }
+    },
+    "official.items": {
+      "start": { "file": { "en": "items.en.json", "zh": "items.zh.json" } },
+      "currency": { "value": "silver" },
+      "shop": { "file": { "en": "shop.en.json", "zh": "shop.zh.json" } }
+    },
+    "official.time": {
+      "clock": { "file": { "en": "time.en.json", "zh": "time.zh.json" } }
+    },
+    "official.checks": {
+      "system": {
+        "kind": "d20",
+        "dice": "1d20",
+        "targets": { "easy": 10, "normal": 15, "hard": 20, "extreme": 22 },
+        "edge": true,
+        "partial": 0,
+        "critical": { "success": 20, "failure": 1 }
+      },
+      "kinds": { "file": { "en": "check-kinds.en.json", "zh": "check-kinds.zh.json" } },
+      "costs": { "file": { "en": "check-costs.en.json", "zh": "check-costs.zh.json" } },
+      "harder": { "file": { "en": "check-harder.en.json", "zh": "check-harder.zh.json" } }
+    },
+    "official.combat-dnd": {
+      "attackAttrs": ["might", "agility"],
+      "armorAttr": "agility",
+      "restAttr": "endurance",
+      "parleyAttr": "presence",
+      "hitDie": "1d8",
+      "hitDice": 2,
+      "proficiency": 2,
+      "downed": { "file": { "en": "downed.en.txt", "zh": "downed.zh.txt" } },
+      "foes": { "file": { "en": "foes.en.json", "zh": "foes.zh.json" } }
+    }
+  }
+}

@@ -1,0 +1,155 @@
+[
+  {
+    "id": "stage-village",
+    "stage": "Greyreed Entry",
+    "about": "Gather companions at the Crooked Antler, check the cottage, and prepare supplies before entering the barrow.",
+    "if": { "delve_depth": ["Greyreed Village"] }
+  },
+  {
+    "id": "stage-lamps",
+    "stage": "Hall of Lamps",
+    "about": "Step past the broken bronze seals into the Hall of Lamps, where firelight and quiet hold back the alarm.",
+    "if": { "delve_depth": ["Hall of Lamps", "Inner Chambers", "Choir Gallery", "Throne Room"] },
+    "after": ["stage-village"]
+  },
+  {
+    "id": "stage-trail",
+    "stage": "The Heart's Trail",
+    "about": "Follow the Lantern Heart through the Bone Hall, Flooded Chamber, and Choir Gallery.",
+    "if": { "lantern_heart": ["Traced", "Recovered", "Returned", "Shattered", "Bargained"] },
+    "after": ["stage-lamps"]
+  },
+  {
+    "id": "stage-throne",
+    "stage": "Before the Throne",
+    "about": "Reach the heart of the hill where the Barrow King waits with bronze chains and terms.",
+    "if": { "delve_depth": ["Throne Room"] },
+    "after": ["stage-trail"]
+  },
+  {
+    "id": "stage-resolution",
+    "stage": "The Lantern's Fate",
+    "about": "Decide whether to relight the hilltop beacon, strike a pact with the Marsh King, or break his throne.",
+    "if": { "lantern_heart": ["Returned", "Shattered", "Bargained"] },
+    "after": ["stage-village"],
+    "tell": "The fate of the Lantern Heart is settled. Reflect the player's chosen price, Lampkeeper Ysolde's outcome, the state of Barrow Alarm, and Greyreed's dawn aftermath."
+  },
+  {
+    "id": "q-cottage",
+    "quest": "Find the Lampkeeper",
+    "goal": "Inspect the Lampkeeper's Cottage and her final logbook",
+    "giver": "Reeve Aldous Penn",
+    "reward": "30 silver coins and Greyreed's gratitude",
+    "about": "Ysolde carried her oil lamp through the bronze doors three nights ago and never returned.",
+    "when": "The party searched the Lampkeeper's Cottage and found Ysolde's interrupted logbook."
+  },
+  {
+    "id": "q-enter-barrow",
+    "quest": "Find the Lampkeeper",
+    "goal": "Step through the open bronze tomb doors",
+    "if": { "delve_depth": ["Bronze Doors", "Hall of Lamps", "Inner Chambers", "Choir Gallery", "Throne Room"] }
+  },
+  {
+    "id": "q-find-ysolde",
+    "quest": "Find the Lampkeeper",
+    "goal": "Find Lampkeeper Ysolde beneath the barrow",
+    "if": { "keeper_status": ["Found", "Brought Home"] },
+    "deadline": {
+      "if": { "barrow_alarm": { "min": 6 } },
+      "label": "Before the Barrow King wakes completely",
+      "missed": "When the Barrow King opens his eyes, the watch-tune breaks off; Ysolde's lamp is drawn into the throne room's cold green light."
+    }
+  },
+  {
+    "id": "q-bring-ysolde",
+    "quest": "Find the Lampkeeper",
+    "goal": "Bring Ysolde back to Greyreed alive",
+    "if": { "keeper_status": ["Brought Home"] },
+    "after": ["q-find-ysolde"],
+    "rewards": [{ "value": "silver", "by": 30 }, { "value": "renown", "by": 3 }]
+  },
+  {
+    "id": "q-inspect-beacon",
+    "quest": "The Missing Lantern Heart",
+    "goal": "Inspect the dead hilltop beacon or learn how its Heart vanished",
+    "giver": "Sister Wren",
+    "reward": "The Order's recognition and a barrow that sleeps once more",
+    "about": "The beacon did not go out by chance; someone took the Lantern Heart that fed it.",
+    "when": "The party inspected the dead hilltop watch-lamp or confirmed its Lantern Heart was removed."
+  },
+  {
+    "id": "q-trace-heart",
+    "quest": "The Missing Lantern Heart",
+    "goal": "Uncover who took the Lantern Heart",
+    "if": { "lantern_heart": ["Traced", "Recovered", "Returned", "Shattered", "Bargained"] }
+  },
+  {
+    "id": "q-decide-heart",
+    "quest": "The Missing Lantern Heart",
+    "goal": "Recover the Lantern Heart and decide its fate",
+    "if": { "lantern_heart": ["Returned", "Shattered", "Bargained"] },
+    "deadline": {
+      "if": { "wren": { "max": -20 } },
+      "label": "While Sister Wren still trusts you",
+      "missed": "Sister Wren lost faith in you and slipped into the dark alone, gripping her bronze pendant to answer for the Order."
+    }
+  },
+  {
+    "id": "q-miller-daughter",
+    "quest": "The Singing Below",
+    "goal": "Speak with the miller's daughter about the midnight voices",
+    "giver": "Mirelle Voss",
+    "reward": "Free lodging at the Crooked Antler and Mirelle's favor",
+    "about": "Voices rise through the floorboards at night, calling the miller's dead grandfather by name.",
+    "when": "The party spoke with the miller's daughter about the singing beneath the village."
+  },
+  {
+    "id": "q-find-choir",
+    "quest": "The Singing Below",
+    "goal": "Trace the singing to the Choir Gallery",
+    "if": { "delve_depth": ["Choir Gallery", "Throne Room"] },
+    "rewards": [{ "value": "mirelle", "by": 15 }, { "value": "renown", "by": 1 }]
+  },
+  {
+    "id": "ev-penn-ledger",
+    "when": "The party uncovered Reeve Penn's missing flood-dike accounts or Corvin's wax impression of the cottage key.",
+    "tell": "Surface only the missing flood-dike coin and the wax key impression so the party can decide whether to confront Penn, confer with Wren, or take the lead straight into the barrow."
+  },
+  {
+    "id": "ev-drowned-reliquary",
+    "if": { "delve_depth": ["Inner Chambers"] },
+    "when": "The party explored the Flooded Chamber where black water parts over a rusted iron shield and sealed bronze oil case.",
+    "tell": "The black water parts to show a rusted shield from Brannoc's band twenty years ago pinning a wax-sealed Order bronze oil case, tethered by an iron chain toward a deeper sluice.",
+    "choices": [
+      {
+        "id": "claim-oil-case",
+        "label": "Haul up the sealed Order oil case despite the dragging chain",
+        "tell": "You wrench free the wax-sealed Order bronze oil case; iron links rattle down the flooded sluice, stirring the barrow.",
+        "rewards": [
+          { "item": "Order oil case", "about": "Treated bronze oil that relights cold barrow sconces", "count": 1 },
+          { "value": "barrow_alarm", "by": 1 }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ev-corvin-cornered",
+    "if": { "barrow_alarm": { "min": 3 }, "lantern_heart": ["Missing", "Traced"] },
+    "tell": "Ahead in the dark, Corvin Ashe is ringed by silent dead while hugging the dimly glowing Lantern Heart to his chest. Show both his fear and arrogance, leaving room to rescue him, take the Heart, or negotiate."
+  },
+  {
+    "id": "ev-king-wakes",
+    "if": { "barrow_alarm": { "min": 6 } },
+    "tell": "The choir falls silent. Cold green light blooms from the Throne Room as the Barrow King wakes and offers terms in the villagers' own voices rather than striking at once. Let the player choose battle, retreat, or a bargain."
+  },
+  {
+    "id": "ev-chill-full",
+    "if": { "barrow_chill": { "min": 4 } },
+    "tell": "Barrow Chill has soaked into clothes and knuckles; wet stone numbs the party's grip, making Might and Endurance checks harder until warmth or rest breaks it."
+  },
+  {
+    "id": "ev-dead-full",
+    "if": { "unquiet_dead": { "min": 4 } },
+    "tell": "Footsteps and whispering choir voices press right up to the edge of your torchlight, making Agility and Insight checks harder."
+  }
+]

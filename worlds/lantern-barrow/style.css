@@ -1,0 +1,43 @@
+/* Lantern Barrow over Stage: marsh peat dark, warm lantern amber, cold barrow bronze. */
+:root {
+  --ground: #0b0a08;
+  --surface: rgb(18 16 13 / 0.86);
+  --raised: rgb(28 24 19 / 0.88);
+  --header-bg: rgb(14 12 10 / 0.9);
+  --accent: #e0ad58;
+  --accent-2: #8ab09d;
+  --line: rgb(224 173 88 / 0.2);
+  --line-strong: rgb(224 173 88 / 0.5);
+  --fill: linear-gradient(90deg, #b57b36, #e0ad58 70%, #f0cf8c);
+}
+
+.home {
+  background:
+    radial-gradient(ellipse 64% 42% at 22% 12%, rgb(224 173 88 / 0.16), transparent 64%),
+    linear-gradient(180deg, rgb(11 10 8 / 0.14), rgb(11 10 8 / 0.45) 48%, rgb(11 10 8 / 0.96));
+}
+.hero h1 {
+  text-shadow: 0 2px 28px rgb(11 10 8 / 0.92), 0 0 24px rgb(224 173 88 / 0.24);
+}
+
+.game {
+  background:
+    radial-gradient(ellipse 52% 38% at 20% 10%, rgb(224 173 88 / 0.12), transparent 64%),
+    radial-gradient(ellipse 38% 32% at 8% 88%, rgb(138 176 157 / 0.1), transparent 60%),
+    linear-gradient(90deg, rgb(11 10 8 / 0.38), transparent 36%, transparent 56%, rgb(11 10 8 / 0.74));
+}
+.reading {
+  border-color: rgb(224 173 88 / 0.24);
+}
+.message {
+  border-inline-start-color: var(--accent);
+}
+[data-plugin="official.lore"] img {
+  border-color: rgb(224 173 88 / 0.34);
+}
+
+@media (max-width: 64rem) {
+  .home {
+    background: linear-gradient(180deg, rgb(11 10 8 / 0.62), rgb(11 10 8 / 0.78) 55%, rgb(11 10 8 / 0.96));
+  }
+}

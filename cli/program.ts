@@ -57,39 +57,39 @@ export async function createProgram(options: { games: string; models?: string; d
         : options.packs
           ? join(dirname(options.packs), "games.db")
           : ":memory:";
-  const packs = findPacks(options);
-  const { plugins, texts } = await loadPlugins(packs, trustGames);
-  for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
-  for (const { id, problem } of packs.plugins.values()) if (problem) console.error(`${id}: ${problem}`);
-  const config = readModelsConfig(options.models);
   const store = target.kind === "postgres" ? storagePostgres(target.url) : storageSqlite(target.path);
   const assets = createAssetStore(trustGames === ":memory:" ? ":memory:" : join(dirname(trustGames), "assets"));
-  const kernel = createKernel({
-    texts,
-    plugins: [
-      store,
-      assetsPlugin(assets),
-      ...(options.debug ? [debugJsonl(options.debug)] : []),
-      models(
-        () => {
-          const current = readModelsConfig(options.models);
-          if (!current) return {};
-          return {
-            config: current,
-            keys: options.models ? readSavedKeys(options.models) : {},
-            fetch: resolveProxyFetch(options.models),
-            scrub: createProxyScrubber(options.models),
-          };
-        },
-        { fallback: modelDemo() },
-      ),
-      ...plugins,
-    ],
-  });
+  const assetsHost = assetsPlugin(assets);
+  const debug = options.debug ? debugJsonl(options.debug) : undefined;
+  const modelPlugin = models(
+    () => {
+      const current = readModelsConfig(options.models);
+      if (!current) return {};
+      return {
+        config: current,
+        keys: options.models ? readSavedKeys(options.models) : {},
+        fetch: resolveProxyFetch(options.models),
+        scrub: createProxyScrubber(options.models),
+      };
+    },
+    { fallback: modelDemo() },
+  );
+  const assemble = async () => {
+    const packs = findPacks(options);
+    const { plugins, texts } = await loadPlugins(packs, trustGames);
+    for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
+    for (const { id, problem } of packs.plugins.values()) if (problem) console.error(`${id}: ${problem}`);
+    const kernel = createKernel({ texts, plugins: [store, assetsHost, ...(debug ? [debug] : []), modelPlugin, ...plugins] });
+    return { kernel, packs };
+  };
+  const { kernel, packs } = await assemble();
+  const config = readModelsConfig(options.models);
   return {
     kernel,
     packs,
     assets,
+    gamesPath: trustGames !== ":memory:" ? trustGames : undefined,
+    reload: assemble,
     hasModel: config !== undefined,
     models: config?.text ?? {},
     modelsPath: options.models,

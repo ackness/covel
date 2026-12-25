@@ -65,9 +65,14 @@ const holds = (cond: Record<string, Cond>, current: Map<string, number | string>
     return typeof now === "number" && now >= (want.min ?? -Infinity) && now <= (want.max ?? Infinity);
   });
 
+async function hiddenIds(ctx: C): Promise<Set<string>> {
+  return new Set((await Promise.all(ctx.use.sheet.map((s) => s.hidden(null)))).flat());
+}
+
 async function activeHarder(ctx: C, kind?: string) {
   if (ctx.settings.harder.length === 0) return [];
-  const current = await readValues(ctx.use.values);
+  const [current, hidden] = await Promise.all([readValues(ctx.use.values), hiddenIds(ctx)]);
+  for (const id of hidden) current.delete(id);
   return ctx.settings.harder.filter((rule) => (kind === undefined || appliesTo(rule.kinds, kind)) && holds(rule.if, current));
 }
 
@@ -87,11 +92,13 @@ async function applyCost(cost: Cost, ctx: C): Promise<boolean> {
     if ("item" in cost) {
       const bag = ctx.use.items[0];
       if (!bag) return false;
+      const heldItem = (await bag.list(null)).find((i) => i.id === cost.item);
+      if (!heldItem || heldItem.count < cost.count) return false;
       await bag.lose({ id: cost.item, count: cost.count });
       return true;
     }
     const keeper = ctx.use.sheet[0];
-    if (!keeper) return false;
+    if (!keeper || (await hiddenIds(ctx)).has(cost.value)) return false;
     const before = (await readValues(ctx.use.values)).get(cost.value);
     if (before === undefined) return false;
     if ("to" in cost) await keeper.move({ id: cost.value, to: cost.to });
@@ -259,11 +266,14 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
       const options: Extract<Block, { type: "choices" }>["options"] = [
         { label: { key: "quick_roll", values: { dice: def } }, call: "check@1/roll", input: { dice: def } },
         ...(kinds.length > 0
-          ? kinds.slice(0, 4).map((k) => ({
-              label: { key: "quick_check_kind", values: { kind: k.id } },
-              call: "check@1/start",
-              input: { what: k.about || k.id, kind: k.id, difficulty: "normal" },
-            }))
+          ? kinds.slice(0, 4).map((k) => {
+              const about = k.about.trim();
+              return {
+                label: { key: "quick_check_kind", values: { kind: k.id } },
+                call: "check@1/start",
+                input: { what: about && about.length <= 80 ? about : k.id, kind: k.id, difficulty: "normal" },
+              };
+            })
           : [{ label: { key: "quick_check" }, call: "check@1/start", input: { what: ctx.t("quick_check_what"), difficulty: "normal" } }]),
       ];
       blocks.push({ place: "panel", block: { type: "choices", options } });
