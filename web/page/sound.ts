@@ -27,11 +27,13 @@ export function createSoundPlayer(signal: AbortSignal) {
   let loopUrl = "";
   let retryPending = false;
   let loopWait: AbortController | undefined;
+  let sceneOnceWait: AbortController | undefined;
   const onceWaits = new Set<AbortController>();
   const oneshots = new Set<HTMLAudioElement>();
 
   const abortLoopWait = () => { if (loopWait) (loopWait.abort(), loopWait = undefined, waitingRef = null); };
-  const abortOnceWaits = () => { for (const ac of onceWaits) ac.abort(); onceWaits.clear(); };
+  const abortSceneOnceWait = () => { if (sceneOnceWait) (sceneOnceWait.abort(), sceneOnceWait = undefined); };
+  const abortOnceWaits = () => { abortSceneOnceWait(); for (const ac of onceWaits) ac.abort(); onceWaits.clear(); };
   const syncDataset = () => {
     const data = document.documentElement.dataset;
     if (signal.aborted) return (delete data.sound, delete data.musicTrack);
@@ -58,6 +60,21 @@ export function createSoundPlayer(signal: AbortSignal) {
     audio.src = src;
     oneshots.add(audio);
     void audio.play().catch(done);
+  };
+  const playSceneOnce = (asset: string) => {
+    const src = !signal.aborted && isSoundEnabled() ? soundSrc(asset) : null;
+    if (!src) return;
+    if (isAssetId(asset) && !isAssetReady(asset)) {
+      abortSceneOnceWait();
+      const ac = new AbortController();
+      sceneOnceWait = ac;
+      void waitForAsset(asset, ac.signal).then((info) => {
+        if (sceneOnceWait === ac) sceneOnceWait = undefined;
+        if (info?.status === "ready" && !ac.signal.aborted && !signal.aborted && isSoundEnabled() && lastOnceKey === asset) startOnce(src);
+      });
+      return;
+    }
+    startOnce(src);
   };
   const playOnce = (asset: string) => {
     const src = !signal.aborted && isSoundEnabled() ? soundSrc(asset) : null;
@@ -123,10 +140,11 @@ export function createSoundPlayer(signal: AbortSignal) {
       desiredLoopRef = loopBlock && loopBlock.block.type === "sound" && soundSrc(loopBlock.block.asset) ? loopBlock.block.asset : null;
       const onceBlock = views.find((v) => v.block.type === "sound" && !v.block.loop);
       const nextOnce = onceBlock && onceBlock.block.type === "sound" ? onceBlock.block.asset : "";
+      if (nextOnce !== lastOnceKey) abortSceneOnceWait();
       const playNow = fromLiveStep && nextOnce !== "" && nextOnce !== lastOnceKey;
       lastOnceKey = nextOnce;
       applyLoop();
-      if (playNow) playOnce(nextOnce);
+      if (playNow) playSceneOnce(nextOnce);
     },
     playOnce,
   };

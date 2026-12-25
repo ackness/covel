@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { definePlugin, fail } from "#kernel";
@@ -138,18 +138,25 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
     assertSafeDir();
     mkdirSync(dir, { recursive: true });
     const deadline = Date.now() + 5000;
+    let lockId: { dev: number; ino: number } | undefined;
     for (;;) {
-      if (existsSync(lockPath) && lstatSync(lockPath).isSymbolicLink())
-        throw fail("not_allowed", "Invalid asset lock file");
+      if (existsSync(lockPath)) {
+        const st = lstatSync(lockPath);
+        if (st.isSymbolicLink() || !st.isFile()) throw fail("not_allowed", "Invalid asset lock file");
+      }
       try {
         const fd = openSync(lockPath, "wx", 0o600);
-        try { writeSync(fd, `${process.pid}:${Date.now()}`); } finally { closeSync(fd); }
+        try {
+          writeSync(fd, `${process.pid}:${Date.now()}`);
+          const st = fstatSync(fd);
+          lockId = { dev: st.dev, ino: st.ino };
+        } finally { closeSync(fd); }
         break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         try {
           const st = lstatSync(lockPath);
-          if (st.isSymbolicLink()) throw fail("not_allowed", "Invalid asset lock file");
+          if (st.isSymbolicLink() || !st.isFile()) throw fail("not_allowed", "Invalid asset lock file");
           if (Date.now() - st.mtimeMs > 10_000) { rmSync(lockPath, { force: true }); continue; }
         } catch (err) {
           if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
@@ -163,7 +170,10 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
       reloadIndex(true);
       return fn();
     } finally {
-      rmSync(lockPath, { force: true });
+      try {
+        const st = lstatSync(lockPath);
+        if (lockId && st.dev === lockId.dev && st.ino === lockId.ino) rmSync(lockPath, { force: true });
+      } catch {}
     }
   };
   const persistIndex = () => {

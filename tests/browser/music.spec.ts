@@ -266,6 +266,7 @@ test("pending asset-... looping music auto-starts when bytes arrive without a ne
 
   const store = createAssetStore(join(root, "assets"));
   const pendingTrack = store.reserve({ kind: "audio", label: "Harbour theme" });
+  const pendingStinger = store.reserve({ kind: "audio", label: "Shrine stinger" });
   await writeFile(join(worldDir, "world.json"), JSON.stringify({
     title: { en: "Pending Score", zh: "\u5f85\u5c31\u7eea\u914d\u4e50" },
     summary: { en: "Waits for pending audio asset.", zh: "\u7b49\u5f85\u5ef6\u8fdf\u97f3\u9891\u3002" },
@@ -273,8 +274,20 @@ test("pending asset-... looping music auto-starts when bytes arrive without a ne
     plugins: ["official.narrator", "official.scene", "official.music"],
     settings: {
       "official.narrator": { world: "Waves lap against the dock." },
-      "official.scene": { places: [{ id: "dock", name: "Dock" }], start: { place: "dock" } },
-      "official.music": { tracks: [{ id: "dock-theme", place: "dock", asset: pendingTrack.id, loop: true }] },
+      "official.scene": {
+        places: [
+          { id: "dock", name: "Dock" },
+          { id: "shrine", name: "Shrine" },
+          { id: "vault", name: "Vault" },
+        ],
+        start: { place: "dock" },
+      },
+      "official.music": {
+        tracks: [
+          { id: "dock-theme", place: "dock", asset: pendingTrack.id, loop: true },
+          { id: "shrine-stinger", place: "shrine", asset: pendingStinger.id, loop: false },
+        ],
+      },
     },
   }));
 
@@ -283,7 +296,7 @@ test("pending asset-... looping music auto-starts when bytes arrive without a ne
   const assetFetches: string[] = [];
   page.on("request", (req) => {
     const p = new URL(req.url()).pathname;
-    if (p === `/assets/${pendingTrack.id}`) assetFetches.push(p);
+    if (p === `/assets/${pendingTrack.id}` || p === `/assets/${pendingStinger.id}`) assetFetches.push(p);
   });
 
   await page.evaluate(() => localStorage.setItem("soundEnabled", "1"));
@@ -302,6 +315,14 @@ test("pending asset-... looping music auto-starts when bytes arrive without a ne
     (url: string) => document.documentElement.dataset.musicTrack === url && document.documentElement.dataset.sound === "playing",
     `/assets/${pendingTrack.id}`,
   );
-  assert.ok(assetFetches.length >= 1, "pending audio asset should be fetched once ready");
+  assert.ok(assetFetches.includes(`/assets/${pendingTrack.id}`), "pending audio asset should be fetched once ready");
+
+  // Move to Shrine (pending loop: false stinger) then leave for Vault BEFORE bytes arrive -> pending wait cancels cleanly.
+  await callGameMethod(page, "scene@1/move", { place: "shrine" });
+  await page.waitForFunction(() => document.documentElement.dataset.musicTrack === undefined);
+  await callGameMethod(page, "scene@1/move", { place: "vault" });
+  store.put({ id: pendingStinger.id, data: silentWav() });
+  await page.waitForTimeout(450);
+  assert.equal(assetFetches.includes(`/assets/${pendingStinger.id}`), false, "leaving scene cancels pending loop: false stinger");
   assertNoErrors();
 });

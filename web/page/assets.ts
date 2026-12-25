@@ -10,23 +10,25 @@ export const imageSrc = (ref: string) => (isAssetId(ref) ? `/assets/${encodeURIC
 
 export type AssetMeta = { id: string; status: "pending" | "ready" | "failed"; label?: string };
 
-/** Polls `/assets/:id/info` with backoff until `ready` or `failed`, cancelling immediately on `signal` abort. */
-export async function waitForAsset(ref: string, signal?: AbortSignal): Promise<AssetMeta | null> {
-  if (!isAssetId(ref) || signal?.aborted) return null;
+/** Polls `/assets/:id/info` with backoff until `ready` or `failed`, cancelling immediately on `signal` abort or `alive() === false`. */
+export async function waitForAsset(ref: string, signal?: AbortSignal, alive?: () => boolean): Promise<AssetMeta | null> {
+  const ok = () => !signal?.aborted && (!alive || alive());
+  if (!isAssetId(ref) || !ok()) return null;
   if (readyAssets.has(ref)) return { id: ref, status: "ready" };
   let delay = 300;
-  while (!signal?.aborted) {
+  while (ok()) {
     const res = await fetch(`/assets/${encodeURIComponent(ref)}/info`, { signal }).catch(() => undefined);
-    if (signal?.aborted) return null;
+    if (!ok()) return null;
     if (!res || !res.ok) return { id: ref, status: "failed" };
     const info = (await res.json().catch(() => undefined)) as AssetMeta | undefined;
-    if (signal?.aborted) return null;
+    if (!ok()) return null;
     if (!info) return { id: ref, status: "failed" };
     if (info.status === "ready") {
       readyAssets.add(ref);
       return info;
     }
     if (info.status === "failed") return info;
+    if (!ok()) return null;
     await new Promise<void>((resolve) => {
       const stop = () => (clearTimeout(timer), resolve());
       const timer = setTimeout(() => (signal?.removeEventListener("abort", stop), resolve()), delay);
@@ -58,9 +60,9 @@ export function attachAssetImage(
   img.hidden = true;
   void (async () => {
     await Promise.resolve();
-    const alive = () => (options.signal ? !options.signal.aborted : img.isConnected);
+    const alive = () => (!options.signal || !options.signal.aborted) && img.isConnected !== false;
     if (!alive()) return;
-    const info = await waitForAsset(ref, options.signal);
+    const info = await waitForAsset(ref, options.signal, alive);
     if (!info || !alive()) return;
     img.dataset.state = info.status;
     if (info.status === "ready") {
@@ -80,7 +82,7 @@ export function drawImage(ref: string): HTMLElement {
   slot.dataset.state = "pending";
   void (async () => {
     await Promise.resolve();
-    const info = slot.isConnected ? await waitForAsset(ref) : null;
+    const info = slot.isConnected ? await waitForAsset(ref, undefined, () => slot.isConnected) : null;
     if (!info || !slot.isConnected) return;
     slot.dataset.state = info.status;
     slot.ariaBusy = "false";

@@ -142,7 +142,13 @@ export function createStory(options: {
   let currentCast: readonly CastMember[] = [];
   let lastCastSig = "[]";
   let renderAbort = new AbortController();
+  let previewAbort: AbortController | undefined;
+  const resetPreviewAbort = () => {
+    previewAbort?.abort();
+    previewAbort = undefined;
+  };
   const resetRenderAbort = () => {
+    resetPreviewAbort();
     renderAbort.abort();
     renderAbort = new AbortController();
     if (options.signal?.aborted) renderAbort.abort();
@@ -214,7 +220,7 @@ export function createStory(options: {
     return el("div", { className: "prose-actions" }, btn, errNode);
   }
 
-  options.signal?.addEventListener("abort", () => (stopSpeech(), renderAbort.abort()), { once: true });
+  options.signal?.addEventListener("abort", () => (stopSpeech(), resetPreviewAbort(), renderAbort.abort()), { once: true });
   addEventListener("covel:models", () => {
     const on = Boolean(state.info.hasSpeech);
     stopSpeech();
@@ -360,6 +366,7 @@ export function createStory(options: {
       for (const { node, text } of proseBlocks) node.replaceChildren(...prose(text, false, nextCast, renderAbort.signal).childNodes);
     },
     appendStep(step: ShownStep): boolean {
+      resetPreviewAbort();
       preview = "";
       live.replaceChildren();
       const hasStory = step.shows.some((s) => s.story);
@@ -372,11 +379,15 @@ export function createStory(options: {
       return hasStory;
     },
     appendPreview(text: string) {
+      resetPreviewAbort();
+      previewAbort = new AbortController();
+      if (options.signal?.aborted) previewAbort.abort();
       preview += text;
       live.querySelector(".waiting, .prose")?.remove();
-      live.append((anchor = prose(preview, true, currentCast, renderAbort.signal)));
+      live.append((anchor = prose(preview, true, currentCast, previewAbort.signal)));
     },
     clearPreview() {
+      resetPreviewAbort();
       preview = "";
     },
     clearAnchor() {
