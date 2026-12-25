@@ -1,11 +1,12 @@
 import type { Json } from "#kernel";
 import {
   ArrowLeft, BookOpen, Download, GitBranch, MoreVertical, PanelRight, Play, RotateCcw,
-  Send, Sparkles, Square, Trash2, X,
+  Send, Sparkles, Square, Trash2, Volume2, VolumeX, X,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { postApi, statusOf, type OpenHandoff, type ShownStep } from "@/api/client.ts";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
+import { MediaLightboxHost } from "@/components/MediaLightbox.tsx";
 import { StatusBadge } from "@/components/patterns.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button, IconButton } from "@/components/ui/button.tsx";
@@ -19,6 +20,7 @@ import { StageView } from "@/features/stage/index.ts";
 import { viewBlockKeys } from "@/features/story/FormBlock.tsx";
 import { BlockView, StoryView } from "@/features/story/index.ts";
 import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
+import { useSoundPrefs } from "@/hooks/use-sound-prefs.ts";
 import { persistLiveSave, readBrowserSave, restoreBrowserSave, saveIssueKey } from "@/lib/headless.ts";
 import { cn, downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
@@ -110,10 +112,12 @@ export default function GameView({ encodedId }: { encodedId: string }) {
   const [viewPref, setViewPref] = useState<"read" | "stage">(() =>
     localStorage.getItem("viewMode") === "stage" ? "stage" : "read",
   );
+  const [immersive, setImmersive] = useState(false);
   const [desktopSideOpen, setDesktopSideOpen] = useState(() => localStorage.getItem("panelClosed") !== "1");
   const [mobileSideOpen, setMobileSideOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(() => window.matchMedia("(min-width: 64rem)").matches);
   const [autoTurns, setAutoTurns] = useState(3);
+  const sound = useSoundPrefs();
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 64rem)");
@@ -215,6 +219,11 @@ export default function GameView({ encodedId }: { encodedId: string }) {
   const composerHidden = needsChoice && !snap.editing;
   const showAutoBar = snap.isSpectator && !needsChoice;
   const inStage = snap.hasScene && viewPref === "stage";
+  const stageImmersive = inStage && immersive;
+
+  useEffect(() => {
+    if (!inStage && immersive) setImmersive(false);
+  }, [inStage, immersive]);
 
   /* Clear in-flight choice / stop cues once the turn settles. */
   useEffect(() => {
@@ -422,6 +431,22 @@ export default function GameView({ encodedId }: { encodedId: string }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [busy, cancelEdit, needsChoice, openOverlays, snap.editing]);
 
+  /* CommandPalette bridge: handle game actions via `covel:game-command` without cross-feature prop drilling. */
+  useEffect(() => {
+    const onCommand = (event: Event) => {
+      const action = (event as CustomEvent<{ action?: string }>).detail?.action;
+      if (action === "undo" && !busy && snap.undoable) (void session.stopAuto(false), void session.call("kernel@1/undo", null));
+      else if (action === "toggle-view" && snap.hasScene) setViewMode(inStage ? "read" : "stage");
+      else if (action === "immersive" && snap.hasScene) {
+        if (!inStage) setViewMode("stage");
+        setImmersive((prev) => (inStage ? !prev : true));
+        setMobileSideOpen(false);
+      } else if (action === "mute") sound.setSoundEnabled(!sound.enabled);
+    };
+    window.addEventListener("covel:game-command", onCommand);
+    return () => window.removeEventListener("covel:game-command", onCommand);
+  }, [busy, inStage, session, setViewMode, snap.hasScene, snap.undoable, sound]);
+
   const loadingLabel = t("asset_loading");
   const failedLabel = t("asset_failed");
   const titleText = activeWorld?.title || gameMeta?.title || gameId;
@@ -456,6 +481,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
   return (
     <div
       aria-busy={busy}
+      data-immersive={stageImmersive ? "true" : undefined}
       className={cn(
         "game anim-view-swap flex min-h-0 flex-1 flex-col",
         inStage && "in-stage",
@@ -465,7 +491,10 @@ export default function GameView({ encodedId }: { encodedId: string }) {
       {/* Top Bar */}
       <header
         data-slot="topbar"
-        className="topbar sticky top-0 z-[var(--z-sticky)] flex items-center justify-between gap-2 border-b border-border bg-[var(--header-bg)]/88 px-3 py-2 backdrop-blur-md sm:px-4"
+        className={cn(
+          "topbar sticky top-0 z-[var(--z-sticky)] flex items-center justify-between gap-2 border-b border-border bg-[var(--header-bg)]/88 px-3 py-2 backdrop-blur-md sm:px-4",
+          stageImmersive && "hidden",
+        )}
       >
         <div className="flex min-w-0 items-center gap-2">
           <Button variant="ghost" size="sm" onClick={navigateHome} className="back-link shrink-0 px-2">
@@ -531,6 +560,10 @@ export default function GameView({ encodedId }: { encodedId: string }) {
               </button>
             </div>
           ) : null}
+
+          <IconButton variant={sound.enabled ? "ghost" : "secondary"} size="icon-sm" data-slot="sound-toggle" aria-label={t(sound.enabled ? "sound_mute" : "sound_unmute")} aria-pressed={!sound.enabled} onClick={() => sound.setSoundEnabled(!sound.enabled)}>
+            {sound.enabled ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}
+          </IconButton>
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -604,7 +637,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
             className="reading flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           >
             {inStage ? (
-              <div className="flex min-h-0 w-full flex-1 flex-col p-2 sm:p-3.5">
+              <div className={cn("flex min-h-0 w-full flex-1 flex-col", stageImmersive ? "p-0" : "p-2 sm:p-3.5")}>
                 <ErrorBoundary
                   resetKey={`stage:${encodedId}`}
                   title={t("error_boundary_title")}
@@ -619,6 +652,11 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                     steps={snap.steps}
                     preview={snap.preview}
                     screenGen={snap.screenGen}
+                    immersive={stageImmersive}
+                    onToggleImmersive={() => {
+                      setImmersive((v) => !v);
+                      setMobileSideOpen(false);
+                    }}
                   />
                 </ErrorBoundary>
               </div>
@@ -641,12 +679,18 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                   screenGen={snap.screenGen}
                   pendingSaid={snap.pendingSaid}
                   preview={snap.preview}
+                  reasoning={snap.reasoning}
+                  turnReasoning={snap.turnReasoning}
+                  generatingAlts={snap.generatingAlts}
+                  autoCompareSeq={snap.autoCompareSeq}
                   busy={busy}
                   editingSeq={snap.editing?.seq}
                   forkingSeq={forkingSeq}
                   cast={snap.cast}
                   onEdit={enterEdit}
                   onFork={(step) => void handleFork(step)}
+                  onGenerateAlternatives={session.generateAlternatives}
+                  onSpeechActive={session.setSpeechActive}
                   onChoose={handleChoose}
                   onSwitchVersion={(target) => {
                     void session.stopAuto(false);
@@ -943,14 +987,15 @@ export default function GameView({ encodedId }: { encodedId: string }) {
             trends={snap.trends}
             busy={busy}
             pendingChoiceKey={pendingChoiceKey}
-            desktopOpen={desktopSideOpen}
-            mobileOpen={mobileSideOpen}
+            desktopOpen={desktopSideOpen && !stageImmersive}
+            mobileOpen={mobileSideOpen && !stageImmersive}
             onMobileOpenChange={setMobileSideOpen}
             onChoose={handleChoose}
             callDirect={session.callDirect}
           />
         </ErrorBoundary>
       </div>
+      <MediaLightboxHost />
     </div>
   );
 }

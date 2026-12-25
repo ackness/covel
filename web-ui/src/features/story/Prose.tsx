@@ -2,6 +2,7 @@ import type { Json, ReadableBlock } from "#kernel";
 import { Fragment, type ReactNode } from "react";
 import { AssetImage } from "@/components/AssetImage.tsx";
 import { KeyCap } from "@/components/KeyCap.tsx";
+import { openLightboxFromElement } from "@/components/MediaLightbox.tsx";
 import { MeterBar } from "@/components/patterns.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { parseInline, parseProse, splitDialogueParagraph, splitProseBlocks, type CastMember, type Inline } from "@/lib/headless.ts";
@@ -124,21 +125,16 @@ export function Prose({
                   className="dialogue-line flex items-start gap-3 rounded-md border border-border/70 bg-card/65 px-3.5 py-2.5 shadow-[var(--card-shadow)]"
                 >
                   {avatar !== undefined ? (
-                    <AssetImage
-                      assetRef={avatar}
-                      alt={speaker ?? ""}
-                      loadingLabel={loadingLabel}
-                      failedLabel={failedLabel}
-                      className="dialogue-avatar mt-0.5 size-10 shrink-0 rounded-full border border-border object-cover"
-                      fallback={
-                        <div
-                          aria-hidden="true"
-                          className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-secondary text-xs font-semibold text-muted-foreground"
-                        >
-                          {(speaker ?? "?").slice(0, 1).toUpperCase()}
-                        </div>
-                      }
-                    />
+                    <button type="button" data-slot="lightbox-trigger" aria-label={speaker || undefined} onClick={(e) => openLightboxFromElement(e.currentTarget, speaker ?? "")} className="mt-0.5 shrink-0 cursor-zoom-in rounded-full p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <AssetImage
+                        assetRef={avatar}
+                        alt={speaker ?? ""}
+                        loadingLabel={loadingLabel}
+                        failedLabel={failedLabel}
+                        className="dialogue-avatar size-10 rounded-full border border-border object-cover"
+                        fallback={<div aria-hidden="true" className="flex size-10 items-center justify-center rounded-full border border-border bg-secondary text-xs font-semibold text-muted-foreground">{(speaker ?? "?").slice(0, 1).toUpperCase()}</div>}
+                      />
+                    </button>
                   ) : null}
                   <div className="dialogue-body min-w-0 flex-1 space-y-0.5">
                     {speaker ? (
@@ -236,15 +232,9 @@ export function BlockView({
         )}
       >
         {block.image !== undefined ? (
-          <div className="overflow-hidden rounded-sm border border-border/60 bg-secondary/40">
-            <AssetImage
-              assetRef={block.image}
-              alt={block.title}
-              loadingLabel={loadingLabel}
-              failedLabel={failedLabel}
-              className="aspect-[16/10] w-full object-cover object-[center_20%]"
-            />
-          </div>
+          <button type="button" data-slot="lightbox-trigger" aria-label={block.title} onClick={(e) => openLightboxFromElement(e.currentTarget, block.title)} className="block w-full cursor-zoom-in overflow-hidden rounded-sm border border-border/60 bg-secondary/40 p-0 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <AssetImage assetRef={block.image} alt={block.title} loadingLabel={loadingLabel} failedLabel={failedLabel} className="aspect-[16/10] w-full object-cover object-[center_20%]" />
+          </button>
         ) : null}
         <h2 className="break-words text-sm font-semibold tracking-tight text-foreground">{block.title}</h2>
         {block.text !== undefined ? (

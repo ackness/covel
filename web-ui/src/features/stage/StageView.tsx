@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, FastForward, History, Play, Square } from "lucide-react";
+import { ChevronLeft, ChevronRight, FastForward, History, Maximize2, Minimize2, Play, Square } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ShownStep, ViewBlock, WorldInfo } from "@/api/client.ts";
 import { AssetImage } from "@/components/AssetImage.tsx";
@@ -27,13 +27,15 @@ export type StageViewProps = {
   steps: readonly ShownStep[];
   preview: string;
   screenGen: number;
+  immersive?: boolean;
+  onToggleImmersive?: () => void;
 };
 
 /**
  * Full-canvas visual-novel stage driven 100% by theme `--stage-*` CSS tokens and stable `data-slot` hooks:
  * widescreen backdrop, tall cast portraits anchored to the dialogue frame, line-by-line reader, auto-play, and history dialog.
  */
-export function StageView({ world, scene, steps, preview, screenGen }: StageViewProps) {
+export function StageView({ world, scene, steps, preview, screenGen, immersive = false, onToggleImmersive }: StageViewProps) {
   const { openOverlays, t } = useApp();
   const { prefs } = useReadingPrefs();
 
@@ -162,6 +164,9 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
         if (auto) {
           event.preventDefault();
           setAuto(false);
+        } else if (immersive && onToggleImmersive) {
+          event.preventDefault();
+          onToggleImmersive();
         } else if (lineIndex < lines.length - 1) {
           event.preventDefault();
           skipAll();
@@ -170,7 +175,7 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openOverlays, historyOpen, auto, lineIndex, lines.length, stepBy, skipAll]);
+  }, [openOverlays, historyOpen, auto, immersive, onToggleImmersive, lineIndex, lines.length, stepBy, skipAll]);
 
   useEffect(() => {
     if (historyOpen) {
@@ -179,7 +184,33 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
   }, [historyOpen]);
 
   const placeCard = sceneCards[0];
-  const castCards = sceneCards.slice(1);
+  const castCards = useMemo(() => sceneCards.slice(1), [sceneCards]);
+  const [roster, setRoster] = useState<{ card: CardBlock; leaving: boolean }[]>(() => castCards.map((card) => ({ card, leaving: false })));
+  const rosterGenRef = useRef(screenGen);
+  useEffect(() => {
+    const reset = rosterGenRef.current !== screenGen;
+    rosterGenRef.current = screenGen;
+    if (reset || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return setRoster(castCards.map((card) => ({ card, leaving: false })));
+    const activeByKey = new Map(castCards.map((card) => [norm(card.title), card]));
+    setRoster((prev) => {
+      const seen = new Set<string>();
+      const next: { card: CardBlock; leaving: boolean }[] = [];
+      for (const item of prev) {
+        const key = norm(item.card.title);
+        const fresh = activeByKey.get(key);
+        if (fresh) (seen.add(key), next.push({ card: fresh, leaving: false }));
+        else if (!item.leaving) next.push({ card: item.card, leaving: true });
+      }
+      for (const card of castCards) if (!seen.has(norm(card.title))) next.push({ card, leaving: false });
+      return next;
+    });
+  }, [castCards, screenGen]);
+  const hasLeaving = roster.some((item) => item.leaving);
+  useEffect(() => {
+    if (!hasLeaving) return;
+    const timer = setTimeout(() => setRoster((prev) => prev.filter((item) => !item.leaving)), 260);
+    return () => clearTimeout(timer);
+  }, [hasLeaving]);
   const activeSpeaker = current?.speaker ? norm(current.speaker) : "";
   const hasMatch = activeSpeaker !== "" && castCards.some((c) => norm(c.title) === activeSpeaker);
   const bgRef = placeCard?.image ?? world?.cover;
@@ -218,7 +249,10 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
   return (
     <div
       data-slot="stage"
-      className="stage-view @container/stage relative flex min-h-[24rem] w-full flex-1 flex-col justify-between overflow-hidden rounded-[var(--stage-radius)] border border-[var(--stage-border)] bg-[var(--ground)] shadow-[var(--card-shadow)]"
+      className={cn(
+        "stage-view @container/stage relative flex min-h-[24rem] w-full flex-1 flex-col justify-between overflow-hidden rounded-[var(--stage-radius)] border border-[var(--stage-border)] bg-[var(--ground)] shadow-[var(--card-shadow)]",
+        immersive && "rounded-none border-0",
+      )}
     >
       {/* Full-Canvas Crossfading Stage Viewport & Backdrop (keeps prior backdrop underneath to avoid flash) */}
       <div
@@ -290,6 +324,12 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
             <History aria-hidden="true" />
             {t("stage_history")}
           </Button>
+          {onToggleImmersive ? (
+            <Button variant="secondary" size="xs" data-slot="stage-immersive-toggle" aria-pressed={immersive} onClick={onToggleImmersive} className={cn(hudBtnClass, immersive && "border-transparent [background:var(--stage-speaker-bg)] text-[var(--stage-speaker-text)]")}>
+              {immersive ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+              {t(immersive ? "stage_exit_immersive" : "stage_immersive")}
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -298,9 +338,10 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
         data-slot="stage-cast"
         className="stage-cast relative z-10 -mb-2 flex min-h-0 flex-1 flex-nowrap items-end justify-center gap-2 overflow-hidden px-3 pt-2 @sm/stage:gap-4 @md/stage:gap-8"
       >
-        {castCards.map((card) => {
+        {roster.map(({ card, leaving }) => {
+          const key = norm(card.title);
           const expr = card.rows[0]?.value;
-          const speakerState = hasMatch ? (norm(card.title) === activeSpeaker ? "active" : "dim") : "idle";
+          const speakerState = hasMatch ? (key === activeSpeaker ? "active" : "dim") : "idle";
           const monogram = (
             <div
               aria-hidden="true"
@@ -312,14 +353,22 @@ export function StageView({ world, scene, steps, preview, screenGen }: StageView
 
           return (
             <figure
-              key={card.title}
-              data-slot="stage-actor"
-              data-speaker={speakerState}
+              key={key}
+              data-slot={leaving ? "stage-sprite" : "stage-actor"}
+              data-leaving={leaving ? "true" : undefined}
+              data-speaker={leaving ? undefined : speakerState}
+              aria-hidden={leaving || undefined}
+              onTransitionEnd={leaving ? (e) => { if (e.propertyName === "opacity") setRoster((prev) => prev.filter((item) => !item.leaving || norm(item.card.title) !== key)); } : undefined}
               className={cn(
-                "stage-actor anim-portrait relative flex min-w-0 shrink flex-col items-center",
-                speakerState === "active" && "z-10 scale-[1.04] opacity-100",
-                speakerState === "dim" && "scale-[0.95] opacity-60 brightness-75",
-                speakerState === "idle" && "opacity-95",
+                "relative flex min-w-0 shrink flex-col items-center transition-[opacity,transform,filter] duration-[var(--dur-base)] ease-[var(--ease-out)]",
+                leaving
+                  ? "pointer-events-none scale-95 opacity-0"
+                  : cn(
+                      "stage-actor anim-portrait",
+                      speakerState === "active" && "z-10 scale-[1.04] opacity-100",
+                      speakerState === "dim" && "scale-[0.95] opacity-60 brightness-75",
+                      speakerState === "idle" && "opacity-95",
+                    ),
               )}
             >
               {card.image ? (
