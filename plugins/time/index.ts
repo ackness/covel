@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { definePlugin, every, type Ctx } from "#kernel";
+import { definePlugin, every, view, type Ctx, type Text } from "#kernel";
 import { after } from "#contracts/after";
 import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
@@ -84,5 +84,24 @@ export default definePlugin({ id: "official.time", uses, state, settings })
     async after({ news }, ctx) {
       if (news.startsWith("[player]")) await move(ctx, 1);
       return null;
+    },
+  })
+  .provide(view, {
+    async show(_, ctx) {
+      const { day, partIndex, part } = at(ctx, await ctx.state.get("elapsed"));
+      const partValue: Text = ctx.settings.clock.parts ? part : { key: DEFAULT_PARTS[partIndex]! };
+      return [
+        {
+          place: "panel" as const,
+          block: {
+            type: "card" as const,
+            title: { key: "title" },
+            rows: [
+              { name: { key: "date" }, value: { key: "day_num", values: { day } } },
+              { name: { key: "part" }, value: partValue },
+            ],
+          },
+        },
+      ];
     },
   });

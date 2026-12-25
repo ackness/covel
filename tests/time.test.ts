@@ -149,6 +149,7 @@ test("clock advances per player turn, wraps parts into days, and notifies plot t
   ]);
   assert.deepEqual(await panel(), [
     { type: "card", title: "Watch (2/2)", rows: [{ name: "Reach Dusk", value: "done" }, { name: "Survive until day 4", value: "done" }] },
+    { type: "card", title: "Time", rows: [{ name: "Date", value: "Day 4" }, { name: "Time of day", value: "Dawn" }] },
   ]);
 });
 
@@ -189,4 +190,21 @@ test("narrator hears time in the newest message with stable prefix, and bookkeep
   const turn3 = await turn("I walk on");
   assert.match(turn3.narrator.at(-1)!.text, /No longer true:.*Current time: Day 1, Evening/);
   assert.equal((await turn("Still walking")).narrator.at(-1)!.text, "[player] Still walking");
+});
+
+test("time panel renders localized date and time of day for every reader language", async () => {
+  const { turn, panel } = await setup({}, { plugins: ["official.narrator", "official.time"] });
+  assert.deepEqual(await panel("en"), [
+    { type: "card", title: "Time", rows: [{ name: "Date", value: "Day 1" }, { name: "Time of day", value: "Morning" }] },
+  ]);
+  assert.deepEqual(await panel("zh-CN"), [
+    { type: "card", title: "时间", rows: [{ name: "日期", value: "第 1 天" }, { name: "时段", value: "早晨" }] },
+  ]);
+  assert.deepEqual(await panel("ja"), [
+    { type: "card", title: "時間", rows: [{ name: "日付", value: "1日目" }, { name: "時間帯", value: "朝" }] },
+  ]);
+  await turn("I walk");
+  assert.deepEqual(await panel("zh-CN"), [
+    { type: "card", title: "时间", rows: [{ name: "日期", value: "第 1 天" }, { name: "时段", value: "午后" }] },
+  ]);
 });
