@@ -1,5 +1,15 @@
 {
   "id": "official.lore",
-  "title": { "en": "Codex", "zh": "图鉴", "ja": "辞典" },
-  "summary": { "en": "Introduces people, places and things when they come up.", "zh": "在人物、地点与事物登场时引入设定。", "ja": "登場する人物・場所・事物の設定を紹介します。" }
+  "title": {
+    "en": "Codex",
+    "zh": "图鉴",
+    "ja": "辞典",
+    "ru": "Кодекс"
+  },
+  "summary": {
+    "en": "Introduces people, places and things when they come up.",
+    "zh": "在人物、地点与事物登场时引入设定。",
+    "ja": "登場する人物・場所・事物の設定を紹介します。",
+    "ru": "Знакомит с людьми, местами и предметами по мере появления."
+  }
 }

@@ -1,0 +1,8 @@
+{
+  "settings.tracks": "Музыкальные треки",
+  "settings.tracks.place": "Место",
+  "settings.tracks.mood": "Настроение",
+  "settings.tracks.time": "Время суток",
+  "settings.tracks.asset": "Аудиофайл",
+  "settings.tracks.loop": "Повтор"
+}

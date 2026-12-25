@@ -31,21 +31,6 @@ export function castFromScene(scene?: readonly ViewBlock[]): CastMember[] {
   }));
 }
 
-/** Merges newly seen scene cast members into a session map; returns true if anything changed. */
-export function mergeCast(known: Map<string, CastMember>, next: readonly CastMember[]): boolean {
-  let changed = false;
-  for (const member of next) {
-    const key = norm(member.name);
-    if (!key) continue;
-    const prev = known.get(key);
-    if (!prev || prev.name !== member.name || prev.avatar !== member.avatar || prev.expression !== member.expression) {
-      known.set(key, member);
-      changed = true;
-    }
-  }
-  return changed;
-}
-
 /** Matches a single line `Name: "..."` (ASCII or fullwidth colon) against known scene cast members. */
 export function matchDialogueLine(rawLine: string, cast: readonly CastMember[], streaming = false): DialogueLine | undefined {
   if (cast.length === 0) return undefined;

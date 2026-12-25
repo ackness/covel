@@ -2,7 +2,11 @@
   "title": {
     "en": "Aurora",
     "zh": "极光",
-    "ja": "オーロラ"
+    "ja": "オーロラ",
+    "ru": "Аврора"
   },
-  "modes": ["dark", "light"]
+  "modes": [
+    "dark",
+    "light"
+  ]
 }

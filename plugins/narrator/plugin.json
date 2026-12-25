@@ -1,5 +1,15 @@
 {
   "id": "official.narrator",
-  "title": { "en": "Narrator", "zh": "叙述者", "ja": "語り手" },
-  "summary": { "en": "Tells the story and remembers the conversation.", "zh": "讲述故事并记住对话。", "ja": "物語を語り、会話を記憶します。" }
+  "title": {
+    "en": "Narrator",
+    "zh": "叙述者",
+    "ja": "語り手",
+    "ru": "Рассказчик"
+  },
+  "summary": {
+    "en": "Tells the story and remembers the conversation.",
+    "zh": "讲述故事并记住对话。",
+    "ja": "物語を語り、会話を記憶します。",
+    "ru": "Рассказывает историю и помнит разговор."
+  }
 }

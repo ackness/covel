@@ -1,9 +1,15 @@
 {
   "id": "official.time",
-  "title": { "en": "Time", "zh": "时间", "ja": "時間" },
+  "title": {
+    "en": "Time",
+    "zh": "时间",
+    "ja": "時間",
+    "ru": "Время"
+  },
   "summary": {
     "en": "Keeps the date and time of day, advancing as the story moves.",
     "zh": "记录故事中的日期与时段，随剧情推进而变化。",
-    "ja": "物語の日付と時間帯を記録し、進行に合わせて進めます。"
+    "ja": "物語の日付と時間帯を記録し、進行に合わせて進めます。",
+    "ru": "Отслеживает дату и время суток по ходу истории."
   }
 }

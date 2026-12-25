@@ -5,6 +5,7 @@ import { splitDialogueParagraph, type CastMember } from "./dialogue.ts";
 import { el } from "./dom.ts";
 import { parseInline, parseProse, type Inline } from "./format.ts";
 import { readReadingPrefs, visibleWindow, type VisibleMessages } from "./reading.ts";
+import { getSoundVolume } from "./sound.ts";
 import { address, state, t } from "./start.ts";
 
 export type ChooseHandler = (option: { call: string; input: Json }) => void;
@@ -227,12 +228,20 @@ export function createStory(options: {
         }
         if (options.signal?.aborted) return stopSpeech();
         const activeBtn = playing?.key === entry.key ? playing.btn : listenBtn;
-        const audio = new Audio(`/assets/${encodeURIComponent(asset)}`);
+        const audio = Object.assign(new Audio(`/assets/${encodeURIComponent(asset)}`), { volume: getSoundVolume() });
         playing = { key: entry.key, btn: activeBtn, audio };
         activeBtn.textContent = t("listen_stop");
         activeBtn.ariaPressed = "true";
         audio.onended = () => { if (playing?.audio === audio) stopSpeech(); };
-        audio.onerror = () => { if (playing?.audio === audio) { stopSpeech(); showEntryErr(entry, t("speech_failed")); } };
+        audio.onerror = () => {
+          if (playing?.audio !== audio) return;
+          speechCache.delete(entry.key);
+          entry.asset = undefined;
+          const live = liveEntry(entry);
+          if (live) live.asset = undefined;
+          stopSpeech();
+          showEntryErr(entry, t("speech_failed"));
+        };
         try { await audio.play(); }
         catch { if (playing?.audio === audio) { stopSpeech(); showEntryErr(entry, t("speech_failed")); } }
       },

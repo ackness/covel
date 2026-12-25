@@ -2,7 +2,7 @@
 
 Once code exists, the types in the code are what counts; this file only explains them.
 
-Not there yet: `cache`, `files`, a login per user.
+Not there yet: per-user accounts/login, `ctx.cache`, `ctx.files`.
 
 ## 1. Contracts
 
@@ -25,11 +25,11 @@ The kernel only uses these contracts:
 
 | Contract | Provided by | Content |
 | --- | --- | --- |
-| `kernel@1` | the kernel | for players: go to a step, undo, change plugins and settings. For plugins: hand over the baton, tools for a model. Later: copy a game |
+| `kernel@1` | the kernel | for players: `goto`, `undo`, `change` (`on`, `off`, `add`, `set`). For plugins: `additions`, `handoff`, `tools`, `useTool` |
 | `main@1` | narrator, combat, games | `respond` answers the player; `takeOver` accepts the baton and only the kernel calls it |
-| `view@1` | any plugin | state → what is always visible; read only |
+| `view@1` | any plugin | state → what is always visible (`status`, `panel`, `focus`, `ideas`, `scene`); read only |
 | `debug@1` | a debug plugin | `record` gets every call after it ended |
-| `storage@1` | a storage plugin | now: append with the expected version, read, list. Later: assets, delete |
+| `storage@1` | a storage plugin | `append` (with expected `seq`), `read`, `list`, `rename`, `remove`, and optional atomic `restore` (required by `kernel.restore()` before writing). Media blobs live separately under `assets@1` |
 
 ## 2. Plugins
 
@@ -45,11 +45,12 @@ export default definePlugin({
 ```
 
 - Every method is `(input, ctx) => Promise<Output>` with JSON on both sides. Failures use `fail(code, message, { retryable })`.
-- `ctx`: `state`, `use`, `show`, `preview`, `cache` (data that can be rebuilt), `files`, `language`, `t`, `id`, `settings`, `random`, `signal`.
+- `ctx`: `use`, `state`, `show`, `preview`, `language`, `t`, `id`, `settings`, `signal`, `random`.
+- Built-in host plugins live outside worlds and are wired by the program: `official.storage-sqlite`, `official.storage-postgres`, `official.storage-memory`, `official.models` (`model@1`, `speech@1`, `image@1`), `official.assets` (`assets@1`), and `official.debug-jsonl` (`debug@1`).
 - Settings are stored as the world gave them; at creation the kernel refuses settings for absent or undeclared plugins, and hands each plugin its parsed settings (or `{}`). Fields marked `.meta({ player: true })` may be updated during play through `kernel@1/change` (`set: { plugin: { field: value } }`); everything else in settings stays fixed.
 - `every(contract)` gives the providers in the order in which the game lists its plugins. Calls inside a step may run in parallel, but a plugin that reads, calls and then writes the same state must do it one after the other.
 - **Use** a plugin: switch it on. **Extend** it: use its contract, or provide a contract it collects. **Modify** it: copy it, give it a new id, provide the same contract.
-- **Texts** live in `texts/<language tag>/`; code contains no sentences for people. A `.json` file holds short texts, a `.md` file is one long text whose key is the file name, which suits prompts. English must be complete, other languages may have gaps and fall back: `zh-TW` → `zh-Hant` → `zh` → `en`. The format is ICU MessageFormat, so plurals and numbers follow each language's own rules.
+- **Texts** live in `texts/<language tag>/`; code contains no sentences for people. Four languages are bundled across the UI, plugins, and themes (`en`, `zh`, `ja`, `ru`). A `.json` file holds short texts, a `.md` file is one long text whose key is the file name, which suits prompts. English must be complete, other languages may have gaps and fall back: `zh-TW` → `zh-Hant` → `zh` → `en`. The format is ICU MessageFormat, so plurals and numbers follow each language's own rules.
 - Text for players is `{ key, values }`, never translated in advance; a plain string is only for the story itself and for names. Do not build sentences from pieces. Text for the model uses `ctx.t(key, values)`.
 - Prompts are written in English first and name the language to answer in; translations stand next to them like any other text. For a tool description the key is the method, `combat@1/start`, and for a parameter `combat@1/start.enemy`. Their English is in the contract.
 - A world gives its title and summary per language in `world.json`, and longer content in files: `{ "file": { "en": "en.md", "zh": "zh.md" } }`. `{ "image": "name.webp" }` stands for a picture, also inside a `.json` file.
@@ -80,7 +81,7 @@ type Step = {
 - `ctx.show(block)` puts something into the story and the save; `ctx.preview(text)` is only for watching it being written.
 - `NewGame.origin` is optional JSON, stored as the input of `kernel@1/create` and returned by `storage@1/list` as `origin` (default `null`). The program records `{ world, extensions }` by id. The first step holds the combined settings and plugin list.
 - A client gives every request an id. Sending the same id again does not run it again but returns the first result, also after a restart. A step that changed and showed nothing is not stored, so it may run again.
-- Error codes: invalid_input, not_found, not_allowed, conflict, unavailable, internal, expired (the caller saw an older step), cancelled (the player stopped it). The message is for developers; clients translate the code.
+- Kernel error codes: `invalid_input`, `not_found`, `not_allowed`, `conflict`, `unavailable`, `expired` (the caller saw an older step), `cancelled` (the player stopped it), `internal`. Program and HTTP boundaries add specific codes such as `invalid_save`, `v1_save`, `rate_limited`, and `save_too_large`. The message is for developers; clients translate the code.
 - Calls between plugins only go to the debug record. Everything the model has seen must be in the log.
 - Unknown content is skipped if it is marked as ignorable; otherwise the game does not open and says what is missing.
 
@@ -91,11 +92,11 @@ Only two things; `web/server.ts` offers them to the page in `web/page`:
 - **Call**: `POST /games/:id/call` with name, input, a request id and `seen`, the newest step the page knows: a click on an old screen is refused. `POST /games/:id/stop` ends the step that is running, which leaves nothing.
 - **Receive**: `POST /games/:id/events?language=…`, a stream. It is a POST because free Cloudflare tunnels hold back the answer to a GET until it is complete. It starts with the whole screen, also when a page comes back or the player goes back; then come preview pieces, finished steps and failures. `views` comes when the game has nothing left to do: it is the player's turn.
 
-`/start` lists matching `extensions` under each world. A `problem` identifies a missing or untrusted plugin. `POST /games` accepts `{ world, language, extensions? }` with extension ids in application order. Games without a saved world have `world: null`.
+`/start` lists bundled and installed worlds, matching `extensions`, gameplay presets, plugin metadata/schemas, theme summaries, and active saves. A `problem` identifies a missing or untrusted plugin. `POST /games` accepts `{ world, language, extensions?, gameplay?, main?, plugins?, settings? }` with extension ids in application order. Games without a saved world have `world: null`.
 
-Besides these the page gets its texts and the list of worlds and games (`/start`), pictures, fonts and styles of themes and worlds (`/themes/:id/:file`, `/worlds/:id/:file`), and can start a game (`POST /games`). The server listens only on this computer. With a password everything needs it; without one it answers only under this computer's own names. A browser cannot be made to call it from another website. Later: login and a space per user in the address, a signed webhook with the same content.
+Besides these the server offers `/start`, static theme and world assets (`/themes/:id/:file`, `/worlds/:id/:file`), save management (`GET /games/:id/save`, `POST /games/:id/rename`, `POST /games/:id/remove`, `POST /restore`), media (`GET /assets`, `GET /assets/:id`, `GET /assets/:id/info`, `POST /assets/upload`, `DELETE /assets/:id`, `POST /speech`, `POST /image`), settings and management in private mode (`/models`, `/models/test`, `/network`, `/packs`, `/permissions`, `/debug`, `/worlds/author/*`, `/worlds/editor/*`), and unauthenticated `GET /healthz`. By default it listens on `127.0.0.1` (`--host`, `--port`). With `COVEL_PASSWORD` everything except `/healthz` requires Basic Auth; without one it answers only under loopback names and refuses cross-site requests. Under `--public`, each visitor gets an isolated in-memory kernel backed by browser IndexedDB saves, with optional `--allow-model` (`COVEL_PUBLIC_MODEL_ORIGINS`) in-memory session model keys and `--trust-proxy` for reverse-proxy headers. Later: multi-user accounts and signed webhooks with the same content.
 
-The page is plain TypeScript without a framework or a build: the server removes the types. A plain text block is story, a text with a key is a message of the game, and they look different. Themes live as pure data (`themes/<id>/theme.json` and `theme.css`) loaded after `web/page/style.css`; a world may bind one and add a `style.css` of its own, while the player can override the theme in the header. Every block in `panel` and `focus` carries `data-plugin` so themes and worlds can place or restyle plugin views while leaving unknown plugins visible and non-web clients untouched.
+The page is plain TypeScript without a framework or a build: the server removes the types. A plain text block is story, a text with a key is a message of the game, and they look different. Eight pure-data themes live under `themes/<id>/` (`theme.json` and `theme.css`) loaded after `web/page/style.css`, alongside browser-side Appearance token overrides and custom theme JSON import/export; a world may bind a theme and add a `style.css` of its own, while the player can override the theme in Settings. Every block in `panel` and `focus` carries `data-plugin` so themes and worlds can place or restyle plugin views while leaving unknown plugins visible and non-web clients untouched.
 
 Both use the language of the reader, not of the game.
 

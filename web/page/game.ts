@@ -109,6 +109,7 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
   let last: { what: string; request: string; text?: string; arrived: boolean } | undefined;
   /** Last seen bar fractions, so a rise or fall can be highlighted briefly on the next update. */
   let shares: Map<string, number> | undefined;
+  let lastCallError: Failure | undefined;
   /** True only between a live `step` event and its trailing `views` (not on screen/reload/undo). */
   let liveStepPending = false;
   let turnPreview = "";
@@ -139,7 +140,7 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
       }
     },
   });
-  const side = createSide({ world, onChoose: choose, signal: left.signal });
+  const side = createSide({ world, encoded, onChoose: choose, signal: left.signal });
   const stageView = createStage({ world, signal: left.signal });
   const sound = createSoundPlayer(left.signal);
   let hasScene = false;
@@ -283,6 +284,7 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
       storyView.showSaid(text);
     }
     clearNotice();
+    lastCallError = undefined;
     sending = true;
     update();
     const hadModel = Boolean(state.info.publicMode && (state.info.hasModel || hasPublicModelFlag()));
@@ -316,10 +318,12 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
         const readDraft = () => (again.ok ? (rewriteText && input.value.trim() === rewriteText ? "" : input.value) : (input.value || text || rewriteText || ""));
         const rewriteParent = name === "kernel@1/goto" && value && typeof value === "object" && "step" in value ? Number((value as { step: number }).step) : -1;
         const nextHandoff: OpenHandoff | undefined = again.ok ? (rewriteText ? { rewrite: { text: rewriteText, request: mine.request, parent: rewriteParent } } : undefined) : preserveHandoff({ error: again.error }, rewriteText);
+        if (!again.ok) lastCallError = again.error;
         return (goToRestored(restored.id, readDraft, nextHandoff), again.ok && again);
       }
       if (restored.code !== "not_found") {
         sending = false;
+        lastCallError = { code: restored.code, message: restored.code, retryable: restored.code === "unavailable" || restored.code === "rate_limited" || restored.code === "conflict" };
         reportRestoreError(restored.code, retry ?? (() => void call(name, value, undefined, at, rewriteText)));
         if (text || rewriteText) input.value ||= text ?? rewriteText!;
         return (update(), false);
@@ -329,6 +333,7 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
     sending = false;
     if (result.ok) { mine.arrived = true; needsModelConfirm = false; }
     else if (!mine.arrived) {
+      lastCallError = result.error;
       stopAuto(false);
       report(result.error, retry ?? (() => void call(name, value, undefined, at, rewriteText)));
       if (name === "kernel@1/change" && result.error.code === "unavailable") notice.append(result.error.message);
@@ -494,7 +499,7 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
         viewToggle.hidden = !hasScene;
         if (!hasScene && stageView.isActive()) setViewMode("read");
         else if (hasScene && !stageView.isActive() && localStorage.getItem("viewMode") === "stage") setViewMode("stage");
-        adjust.onclick = event.main ? () => openGameSettings({ details, view: event, world, gameId, call, onStop: stopRequest, onRetry: () => adjust.click(), onChoose: choose }) : null;
+        adjust.onclick = event.main ? () => openGameSettings({ details, view: event, world, gameId, call, lastError: () => lastCallError, onStop: stopRequest, onRetry: () => adjust.click(), onChoose: choose }) : null;
         undoable = event.undo;
         const nextShares = new Map<string, number>();
         side.render(event.status, event.panel, shares, nextShares);

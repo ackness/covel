@@ -2,7 +2,11 @@
   "title": {
     "en": "Paper",
     "zh": "纸笺",
-    "ja": "紙箋"
+    "ja": "紙箋",
+    "ru": "Бумага"
   },
-  "modes": ["light", "dark"]
+  "modes": [
+    "light",
+    "dark"
+  ]
 }

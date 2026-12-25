@@ -2,7 +2,11 @@
   "title": {
     "en": "Abyss",
     "zh": "深渊",
-    "ja": "深淵"
+    "ja": "深淵",
+    "ru": "Бездна"
   },
-  "modes": ["dark", "light"]
+  "modes": [
+    "dark",
+    "light"
+  ]
 }

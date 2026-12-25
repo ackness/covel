@@ -1,5 +1,15 @@
 {
   "id": "official.plot",
-  "title": { "en": "Tasks", "zh": "任务", "ja": "クエスト" },
-  "summary": { "en": "Follows quests and reveals secrets when they are due.", "zh": "追踪任务目标并在时机成熟时揭示秘密。", "ja": "クエストを追跡し、適切な時に秘密を明かします。" }
+  "title": {
+    "en": "Tasks",
+    "zh": "任务",
+    "ja": "クエスト",
+    "ru": "Задания"
+  },
+  "summary": {
+    "en": "Follows quests and reveals secrets when they are due.",
+    "zh": "追踪任务目标并在时机成熟时揭示秘密。",
+    "ja": "クエストを追跡し、適切な時に秘密を明かします。",
+    "ru": "Отслеживает задания и раскрывает тайны в нужный момент."
+  }
 }
