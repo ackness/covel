@@ -615,7 +615,13 @@ export function createKernel(options: {
     checkSetup(initial ? (_, key) => initial[key] : lookup);
     if (initial) await verifySettings(initial.plugins as string[], initial.settings as Settings);
     else if (saved) await verifySettings(history.get(KERNEL, "plugins") as string[], history.get(KERNEL, "settings") as Settings);
-    for (const step of saved ?? []) await store.append(step);
+    if (saved) {
+      if (host.some((p) => p.provides.get(storage.name)?.methods.restore)) await hostCall(storage, "restore", { game: gameId, steps: saved });
+      else try { for (const step of saved) await store.append(step); } catch (error) {
+        await hostCall(storage, "remove", { game: gameId }).catch(() => {});
+        throw error;
+      }
+    }
     let queue: Promise<unknown> = Promise.resolve();
     function enqueue<T>(task: () => Promise<T>): Promise<T> {
       const next = queue.then(async () => {

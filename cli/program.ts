@@ -133,9 +133,13 @@ export function isV1Save(file: unknown): boolean {
 
 export async function restore(kernel: Kernel, packs: Packs, file: unknown) {
   if (isV1Save(file)) throw fail("v1_save", "This is a Covel V1 save and cannot be converted. Play it in Covel V1, or start a new game in V3.");
+  let steps: Step[];
+  let world: string;
   try {
-    const { steps } = savedGame.parse(file);
-    const { world, extensions } = originSchema.parse(steps[0]!.call.input);
+    steps = savedGame.parse(file).steps;
+    const origin = originSchema.parse(steps[0]!.call.input);
+    world = origin.world;
+    const extensions = [...origin.extensions];
     const language = steps[0]!.changes.find((c) => c.plugin === "kernel" && c.key === "language");
     canonicalLanguage(z.string().parse(language?.value));
     // Also check branches the player could return to and the fields the clients display.
@@ -155,12 +159,20 @@ export async function restore(kernel: Kernel, packs: Packs, file: unknown) {
     const pack = packs.worlds.get(world);
     if (!pack || pack.extends || extensions.some((id) => packs.worlds.get(id)?.extends !== world))
       throw fail("not_found", "Missing world or extension");
-    return await kernel.restore(await freshId(kernel, world), steps);
   } catch (error) {
     const { code } = toFailure(error);
-    if (code === "conflict") throw error;
     if (code === "not_found" || code === "unavailable") throw fail("missing_pack", "Missing world, extension or plugin");
     throw fail("invalid_save", "Invalid saved game");
+  }
+  const id = await freshId(kernel, world);
+  try {
+    return await kernel.restore(id, steps);
+  } catch (error) {
+    const { code, message } = toFailure(error);
+    if (code === "not_found" && message.startsWith("Plugin ")) throw fail("missing_pack", "Missing world, extension or plugin");
+    if (code === "unavailable" && message.includes(" needs a plugin that provides ")) throw fail("missing_pack", "Missing world, extension or plugin");
+    if (code === "invalid_input" || (code === "internal" && message.startsWith("The save is damaged"))) throw fail("invalid_save", "Invalid saved game");
+    throw error;
   }
 }
 

@@ -10,6 +10,7 @@ function assertNotV1Database(path: string): void {
   let probe: DatabaseSync | undefined;
   try {
     probe = new DatabaseSync(path, { readOnly: true });
+    probe.exec("PRAGMA busy_timeout = 150");
     const rows = probe.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[];
     const names = new Set(rows.map((r) => r.name));
     if (!names.has("steps") && V1_TABLES.some((t) => names.has(t))) {
@@ -17,6 +18,7 @@ function assertNotV1Database(path: string): void {
     }
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "v1_save") throw error;
+    throw fail("unavailable", `Could not inspect SQLite database: ${error instanceof Error ? error.message : String(error)}`, { retryable: true });
   } finally {
     probe?.close();
   }
@@ -66,6 +68,20 @@ export function storageSqlite(path: string) {
       const { changes } = append.run({ game, expected, time: step.time, step: JSON.stringify(step) });
       if (changes !== 1) throw fail("conflict", `Another program has added to game ${game}`);
       return null;
+    },
+    async restore({ game, steps }) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        for (const step of steps) {
+          const { changes } = append.run({ game, expected: step.seq, time: step.time, step: JSON.stringify(step) });
+          if (changes !== 1) throw fail("conflict", `Another program has added to game ${game}`);
+        }
+        db.exec("COMMIT");
+        return null;
+      } catch (error) {
+        try { db.exec("ROLLBACK"); } catch {}
+        throw error;
+      }
     },
     read: async ({ game }) => read.all(game).map((row) => JSON.parse(row.step as string) as Step),
     async rename({ game, title }) {

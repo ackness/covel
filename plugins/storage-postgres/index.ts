@@ -4,7 +4,10 @@ import { CovelError, definePlugin, fail, storage, type Json, type Plugin, type S
 export type PgQueryResult = { rows: Record<string, unknown>[]; rowCount: number | null };
 export type PgClient = {
   query(text: string, values?: unknown[]): Promise<PgQueryResult>;
-  release(): void;
+  release(err?: Error | boolean): void;
+  on?(event: "error", listener: (error: Error) => void): unknown;
+  off?(event: "error", listener: (error: Error) => void): unknown;
+  removeListener?(event: "error", listener: (error: Error) => void): unknown;
 };
 export type PgPool = {
   query(text: string, values?: unknown[]): Promise<PgQueryResult>;
@@ -131,16 +134,40 @@ export function storagePostgres(url: string, options: StoragePostgresOptions = {
     } catch (error) {
       translateError(error, game);
     }
+    let clientError: Error | undefined;
+    let released = false;
+    const onClientError = (err: Error) => { clientError ??= err; };
+    const releaseOnce = (err?: Error | boolean) => {
+      if (released) return;
+      released = true;
+      if (client.off) client.off("error", onClientError);
+      else client.removeListener?.("error", onClientError);
+      client.release(err);
+    };
+    client.on?.("error", onClientError);
     try {
       await client.query("BEGIN");
       const value = await fn(client);
       await client.query("COMMIT");
+      releaseOnce(clientError);
       return value;
     } catch (error) {
-      try { await client.query("ROLLBACK"); } catch {}
-      translateError(error, game);
+      let discard: Error | boolean | undefined = clientError;
+      if (!discard) {
+        try { await client.query("ROLLBACK"); } catch (rbErr) {
+          discard = rbErr instanceof Error ? rbErr : new Error(String(rbErr));
+        }
+      }
+      if (!discard && !(error instanceof CovelError)) {
+        const pgCode = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+        if (typeof pgCode !== "string" || !/^[0-9A-Z]{5}$/.test(pgCode) || pgCode.startsWith("08") || pgCode.startsWith("57P")) {
+          discard = error instanceof Error ? error : new Error(String(error));
+        }
+      }
+      releaseOnce(discard);
+      translateError(clientError ?? error, game);
     } finally {
-      client.release();
+      releaseOnce(clientError);
     }
   }
 
@@ -173,6 +200,17 @@ export function storagePostgres(url: string, options: StoragePostgresOptions = {
         await client.query(LOCK_GAME, [game]);
         const { rowCount } = await client.query(APPEND_STEP, [game, expected, step.time, JSON.stringify(step)]);
         if (rowCount !== 1) throw fail("conflict", `Another program has added to game ${game}`);
+        return null;
+      }, game);
+    },
+    async restore({ game, steps }) {
+      await ensureReady();
+      return withTx(async (client) => {
+        await client.query(LOCK_GAME, [game]);
+        for (const step of steps) {
+          const { rowCount } = await client.query(APPEND_STEP, [game, step.seq, step.time, JSON.stringify(step)]);
+          if (rowCount !== 1) throw fail("conflict", `Another program has added to game ${game}`);
+        }
         return null;
       }, game);
     },

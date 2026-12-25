@@ -733,7 +733,10 @@ export function createWeb(options: WebOptions) {
         }
         const state = await settledState();
         const game = await restore(state.kernel, state.packs, file);
-        if (state.gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again");
+        if (state.gen !== kernelGen) {
+          await state.kernel.remove(game.id).catch(() => {});
+          throw fail("conflict", "Plugin permissions changed; try again");
+        }
         openGames.set(game.id, game);
         return sendJson(response, { id: game.id });
       }

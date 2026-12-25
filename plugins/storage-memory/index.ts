@@ -44,6 +44,32 @@ export function createMemoryStorage(limits: StorageMemoryLimits = {}) {
       totalBytes += bytes;
       return null;
     },
+    async restore({ game, steps }) {
+      if (games.has(game)) throw fail("conflict", `Another program has added to game ${game}`);
+      if (games.size >= maxGames) throw rejectLimit(game, "Too many games in memory");
+      if (steps.length > maxStepsPerGame) throw rejectLimit(game, "Too many steps in this game");
+      if (totalSteps + steps.length > maxTotalSteps) throw rejectLimit(game, "Too many steps in memory");
+      const rawSteps: string[] = [];
+      let addedBytes = 0;
+      for (let i = 0; i < steps.length; i++) {
+        const step = steps[i]!;
+        if (step.seq !== i) throw fail("conflict", `Another program has added to game ${game}`);
+        const raw = JSON.stringify(step);
+        addedBytes += Buffer.byteLength(raw, "utf8");
+        if (totalBytes + addedBytes > maxBytes) throw rejectLimit(game, "Memory limit reached");
+        rawSteps.push(raw);
+      }
+      games.set(game, {
+        steps: rawSteps,
+        stepBytes: addedBytes,
+        lastTime: steps.at(-1)!.time,
+        origin: JSON.stringify(steps[0]!.call.input),
+        titleBytes: 0,
+      });
+      totalSteps += rawSteps.length;
+      totalBytes += addedBytes;
+      return null;
+    },
     read: async ({ game }) => (games.get(game)?.steps ?? []).map((raw) => JSON.parse(raw) as Step),
     async rename({ game, title }) {
       const entry = games.get(game);

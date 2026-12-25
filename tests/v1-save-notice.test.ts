@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -161,6 +161,27 @@ test("storage-sqlite refuses V1 SQLite databases read-only with v1_save without 
       assert.match(stderr, /Covel V1/);
     }
     assert.equal(Buffer.compare(beforeBytes, readFileSync(v1Db)), 0, "CLI open attempt must leave V1 DB untouched");
+
+    // #1: Read-only probe failure (SQLITE_BUSY under EXCLUSIVE lock) stops opening instead of falling through to WAL/CREATE TABLE!
+    const beforeFiles = readdirSync(dir).sort();
+    const locker = new DatabaseSync(v1Db);
+    try {
+      locker.exec("BEGIN EXCLUSIVE");
+      assert.throws(
+        () => storageSqlite(v1Db),
+        (err) => {
+          const f = toFailure(err);
+          return f.code === "unavailable" && f.retryable === true;
+        },
+      );
+    } finally {
+      try { locker.exec("ROLLBACK"); } catch {}
+      locker.close();
+    }
+    assert.deepEqual(readdirSync(dir).sort(), beforeFiles, "probe failure must create zero WAL/SHM sidecars");
+    assert.equal(Buffer.compare(beforeBytes, readFileSync(v1Db)), 0, "probe failure must leave V1 DB bytes untouched");
+    // Re-probing after lock release still recognizes V1 DB (no steps/titles table was created).
+    assert.throws(() => storageSqlite(v1Db), (err) => toFailure(err).code === "v1_save");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
