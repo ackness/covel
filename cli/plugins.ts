@@ -11,7 +11,13 @@ import { readTexts } from "./texts.ts";
 export function trustFile(games: string) {
   const folder = dirname(games);
   const path = join(folder, "trusted.json");
-  const trusted = existsSync(path) ? z.record(z.string(), z.string()).parse(readJson(folder, "trusted.json")) : {};
+  try {
+    if (!lstatSync(path).isFile()) throw new Error(`Expected a regular file: ${path}`);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { path, trusted: {} as Record<string, string> };
+    throw error;
+  }
+  const trusted = z.record(z.string(), z.string()).parse(readJson(folder, "trusted.json"));
   return { path, trusted };
 }
 

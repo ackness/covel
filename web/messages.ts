@@ -27,6 +27,20 @@ export type SchemaNode = {
 
 export type Choice = { id: string; title: string; summary: string; problem?: string };
 
+export type PermissionStatus = "trusted" | "untrusted" | "changed";
+
+export type ExternalPluginPermission = {
+  id: string;
+  title: string;
+  summary: string;
+  pack: string;
+  uses: string[];
+  sensitive: string[];
+  status: PermissionStatus;
+  digest?: string;
+  problem?: string;
+};
+
 export type ModelProviderView = {
   name: string;
   url: string;

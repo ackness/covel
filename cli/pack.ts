@@ -1,14 +1,14 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { pick, translate } from "#kernel";
 import { checkPack } from "./check.ts";
 import { importSillyTavern } from "./import-st.ts";
 import { describe, findPacks, missing, problem, required } from "./packs.ts";
-import { consent, snapshot, trustFile, trustHint } from "./plugins.ts";
+import { snapshot, trustFile, trustHint } from "./plugins.ts";
 import { packHelp, programOptions } from "./program.ts";
 import { readTexts } from "./texts.ts";
+import { grantPermission } from "./trust.ts";
 
 const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <id> | import-sillytavern <file>
   list                       List packs without running their code
@@ -73,7 +73,7 @@ async function run() {
     if (problems.length) process.exitCode = 1;
     return;
   }
-  const { path, trusted } = trustFile(values.games);
+  const { trusted } = trustFile(values.games);
   if (action === "list" && !target) {
     for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
     for (const p of packs.plugins.values()) {
@@ -98,8 +98,7 @@ async function run() {
     } finally {
       prompt.close();
     }
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify({ ...trusted, [p.id]: consent(digest, p.uses) }, null, 2) + "\n");
+    grantPermission(packs, values.games, { id: p.id, digest, uses: p.uses });
     return;
   }
   throw new Error(help);
