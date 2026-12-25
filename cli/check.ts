@@ -137,7 +137,7 @@ export async function checkPack(packs: Packs, folder: string, gamesFile?: string
   const languages = new Set<string>();
   for (const p of selected.values()) {
     if (p.problem) problems.push(`${p.id}: ${p.problem}`);
-    if (p.texts) problems.push(...checkTexts(`${p.folder}/texts`, p.texts));
+    if (!p.external && p.texts) problems.push(...checkTexts(`${p.folder}/texts`, p.texts));
     if (p.external) for (const tag of Object.keys({ ...p.title, ...p.summary, ...p.texts })) languages.add(tag);
   }
   if (!entry || !base || problems.length) return { problems, games };

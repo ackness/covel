@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { globSync, readFileSync } from "node:fs";
+import { basename, join, sep } from "node:path";
 import { IntlMessageFormat } from "intl-messageformat";
 import { canonicalLanguage, type Texts } from "#kernel";
 import { parseJson } from "./packs.ts";
@@ -8,19 +8,26 @@ import { parseJson } from "./packs.ts";
  * Reads a texts folder: one folder per language, named by its tag. A .json file holds short texts by key;
  * a .md file is one long text whose key is the file name. Adding a language needs no code.
  */
-export function readTexts(folder: string): Texts {
-  const texts: Texts = {};
-  for (const entry of readdirSync(folder, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const language = entry.name;
-    const found: Record<string, string> = {};
-    for (const file of readdirSync(join(folder, language))) {
-      const path = join(folder, language, file);
-      if (extname(file) === ".json") Object.assign(found, parseJson(readFileSync(path, "utf8"), path));
-      else if (extname(file) === ".md") found[basename(file, ".md")] = readFileSync(path, "utf8").trim();
+export function readTexts(folder: string, files?: Map<string, Buffer>): Texts {
+  const texts: Texts = Object.create(null);
+  const paths = new Map<string, string>();
+  const names = files ? files.keys() : globSync("*/*.{json,md}", { cwd: folder }).map(p => "texts/" + p.split(sep).join("/"));
+  for (const name of names) {
+    const [, language, file] = /^texts\/([^/]+)\/([^/]+\.(?:json|md))$/.exec(name) ?? [];
+    if (!language || !file) continue;
+    const path = join(folder, language, file);
+    const raw = files ? files.get(name)!.toString() : readFileSync(path, "utf8");
+    const entries = file.endsWith(".md") ? { [basename(file, ".md")]: raw.trim() } : parseJson(raw, path);
+    if (!entries || typeof entries !== "object" || Array.isArray(entries)) throw Error(path + ": expected a text dictionary");
+    const messages = texts[language] ??= Object.create(null);
+    for (const [key, text] of Object.entries(entries)) {
+      if (typeof text !== "string") throw Error(path + ": expected text for " + key);
+      paths.set(language + "/" + key, path);
+      messages[key] = text;
     }
-    texts[language] = found;
   }
+  const errors = files && checkTexts(folder, texts, undefined, paths);
+  if (errors?.length) throw Error(errors.join("\n"));
   return texts;
 }
 
@@ -39,14 +46,16 @@ function variables(text: string, language: string): string {
   return [...names].sort().join();
 }
 
-export function checkTexts(folder: string, { en = {}, ...others }: Texts, tools?: Set<string>) {
+export function checkTexts(folder: string, { en = {}, ...others }: Texts, tools?: Set<string>, paths?: Map<string, string>) {
   const problems: string[] = [];
   for (const [language, messages] of Object.entries({ en, ...others })) {
-    const path = `${folder}/${language}`;
-    if (canonicalLanguage(language) !== language) problems.push(`${path} should be ${canonicalLanguage(language)}`);
+    const directory = `${folder}/${language}`;
+    if (canonicalLanguage(language) !== language) problems.push(`${directory} should be ${canonicalLanguage(language)}`);
     for (const [key, text] of Object.entries(messages)) {
+      const path = paths?.get(language + "/" + key) ?? directory;
       try {
         const needs = variables(text, language);
+        if (key.startsWith("settings.") && needs) throw Error("Settings labels take no values");
         // Tool descriptions have their English source in the contract.
         if (key.includes("@")) {
           if (tools && !tools.has(key)) problems.push(`${path}: no contract has "${key}"`);

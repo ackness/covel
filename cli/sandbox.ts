@@ -11,13 +11,15 @@ for (const path of globSync(["kernel/contracts.ts", "contracts/*.ts"], { cwd: jo
 
 const unavailable = (message: string) => fail("unavailable", message, { retryable: true });
 const calls = new Map<number, { reject: (e: Error) => void; receive: (raw: string) => void }>();
-let child: ((raw: string) => void) | undefined, serial = 0;
+type Pack = { digest: string; files: Record<string, string>; texts: Texts };
+let child: ReturnType<typeof launch> | undefined, serial = 0;
 function launch() {
   const reads = ["sandbox", "../kernel", "../contracts", "../node_modules", "../package.json"].map(p => "--allow-fs-read=" + join(import.meta.dirname, p));
   const worker = fork(join(import.meta.dirname, "sandbox/child.ts"), {
     env: {}, execArgv: ["--permission", ...reads], stdio: "ignore",
   });
-  let queued = 0, timer: NodeJS.Timeout;
+  const sent = new Set<string>();
+  let queued = 0, retire = false, timer: NodeJS.Timeout;
   const lost = () => {
     clearTimeout(timer);
     if (post !== child) return;
@@ -26,16 +28,20 @@ function launch() {
     for (const call of calls.values()) call.reject(unavailable("Sandbox stopped"));
     calls.clear();
   };
-  function post(raw: string) {
-    if (queued++ === 0) timer = setTimeout(lost, limit.cpu + limit.grace);
-    worker.send(raw);
+  function post(id: number, message?: string, pack?: Pack) {
+    if (!message && retire && !calls.size) return lost();
+    if (message && queued++ === 0) timer = setTimeout(lost, limit.cpu + limit.grace);
+    const digest = pack?.digest;
+    worker.send({ id, message, digest, pack: digest && !sent.has(digest) ? pack : undefined });
+    if (digest) sent.add(digest);
   }
   worker.on("error", lost).on("exit", lost).on("message", ({ id, raw, rss }: any) => {
     if (child !== post) return;
-    if (id) return calls.get(id)?.receive(raw);
     clearTimeout(timer);
     if (--queued > 0) timer = setTimeout(lost, limit.cpu + limit.grace);
-    else if (!calls.size && rss > limit.idle) lost();
+    retire ||= rss > limit.idle;
+    calls.get(id)?.receive(raw);
+    if (retire && !calls.size) lost();
   });
   worker.unref();
   worker.channel!.unref();
@@ -51,55 +57,70 @@ function inspect(value: unknown, depth = 0) {
   }
 }
 
-async function invoke(message: object, ctx?: Ctx): Promise<any> {
+async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin: Plugin }): Promise<any> {
+  const { ctx, plugin } = context ?? {};
   if (ctx?.signal.aborted) throw fail("cancelled", "Stopped", { retryable: true });
   if (calls.size >= limit.vms) throw unavailable("Too many sandbox calls");
   const id = ++serial, post = child ??= launch();
-  // The guest gets indices into this call alone, never a path to walk through host objects.
+  // Only indices into this call cross the boundary. Never serialize a live client.
   const functions: ((...args: unknown[]) => Promise<unknown>)[] = [];
-  const api = ctx && JSON.parse(JSON.stringify({ state: ctx.state, use: ctx.use, show: ctx.show, preview: ctx.preview },
-    (_, value) => typeof value === "function" ? functions.push(value) - 1 : value));
+  function encode(value: any, contract?: string, method?: string): unknown {
+    if (Array.isArray(value)) return value.map(v => encode(v, contract));
+    if (typeof value !== "function")
+      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, encode(v, contract, k)]));
+    if (contract !== "kernel@1") return functions.push(value) - 1;
+    return functions.push(async (input: any) => {
+      if (method !== "handoff" || (input?.to !== undefined && input.to !== plugin?.id))
+        throw fail("not_allowed", "Outside plugins cannot use kernel@1/" + method + " this way");
+      return value(input);
+    }) - 1;
+  }
+  const api = ctx && plugin && {
+    state: encode(ctx.state), show: encode(ctx.show), preview: encode(ctx.preview),
+    use: Object.fromEntries(Object.entries(ctx.use).map(([k, v]) => [k, encode(v, plugin.uses[k]!.contract.name)])),
+  };
   const { promise, resolve, reject } = Promise.withResolvers<unknown>();
-  let open = 0, requests = 0;
-  const send = (message: unknown) => {
+  let open = 0, outstanding = 0, requests = 0;
+  function send(payload: object, initial?: Pack) {
     if (!calls.has(id)) return;
-    inspect(message);
-    post(wire({ id, message }));
-  };
-  const cancel = (error: Error) => {
-    reject(error);
-    send(null);
-    calls.delete(id);
-  };
-  const stop = () => cancel(fail("cancelled", "Stopped", { retryable: true }));
-  const timer = setTimeout(() => cancel(unavailable("Sandbox timed out")), limit.total);
+    inspect(payload);
+    post(id, wire(payload), initial);
+    outstanding++;
+  }
+  const stop = () => reject(fail("cancelled", "Stopped", { retryable: true }));
+  const timer = setTimeout(() => reject(unavailable("Sandbox timed out")), limit.total);
   ctx?.signal.addEventListener("abort", stop);
-  calls.set(id, { reject, receive(raw) {
+  function receive(raw: string) {
     try {
-      if (!ctx && Buffer.byteLength(raw) > limit.description) throw Error("Plugin description too large");
+      outstanding--;
+      if (Buffer.byteLength(raw) > (ctx ? limit.bytes : limit.description)) throw Error("Sandbox reply too large");
       const result = JSON.parse(raw);
       inspect(result);
       if (!Array.isArray(result)) {
         const { error, value } = result;
         if (error) throw fail(z.string().parse(error.code), z.string().parse(error.message), { retryable: error.retryable === true });
-        if (open || !("value" in result)) throw Error("Await every call and return JSON");
-        calls.delete(id);
+        if (open || outstanding || !("value" in result)) throw Error("Await every call and return JSON");
         return resolve(value);
       }
+      if (!ctx) throw Error("Expected plugin description object");
       for (const [seq, index, args] of result) {
         if (++open > limit.open || ++requests > limit.requests) throw unavailable("Sandbox request limit");
-        if (!Number.isInteger(index) || !functions[index] || !Array.isArray(args) || args.length > 2 || !Number.isInteger(seq)) throw Error("Bad request");
-        if (ctx && Object.values(ctx.state).some(op => op === functions[index]) && typeof args[0] !== "string") throw Error("Expected state key");
-        functions[index]!(...args).then(value => ({ seq, value }), e => ({ seq, error: toFailure(e) }))
-          .then(reply => { open--; send(reply); }).catch(cancel);
+        const fn = Number.isInteger(index) && functions[index];
+        if (!fn || !Array.isArray(args) || args.length > 2 || !Number.isInteger(seq)) throw Error("Bad request");
+        if (fn === ctx.preview && typeof args[0] !== "string") throw fail("invalid_input", "Expected preview text");
+        if (Object.values(ctx.state).some(op => op === fn) && typeof args[0] !== "string") throw Error("Expected state key");
+        fn(...args).then(value => ({ seq, value }), e => ({ seq, error: toFailure(e) }))
+          .then(reply => { open--; send(reply); }).catch(reject);
       }
-    } catch (e) { cancel(e as Error); }
-  }});
+      if (!open && !outstanding) throw Error("Sandbox waits for nothing");
+    } catch (e) { reject(e); }
+  }
+  calls.set(id, { reject, receive });
   try {
-    send({ ...message, api, language: ctx?.language, settings: ctx?.settings });
+    send({ ...message, api, language: ctx?.language, settings: ctx?.settings }, pack);
     return await promise;
   } finally {
-    calls.delete(id);
+    if (calls.delete(id)) post(id);
     clearTimeout(timer);
     ctx?.signal.removeEventListener("abort", stop);
   }
@@ -122,12 +143,14 @@ const description = z.object({
   id: z.string(), scope: z.literal("game"), settings: shape.optional(),
   state: z.record(field, z.object({ append: z.boolean(), schema: shape })),
   uses: z.record(field, z.object({ name: contractName, every: z.boolean() })),
-  provides: z.array(contractName), contracts: z.record(contractName, z.record(field, method)),
+  provides: z.array(contractName),
+  contracts: z.record(contractName, z.record(field.refine(k => !["then", "toJSON"].includes(k), "Reserved method name"), method)),
 });
 
 export async function sandbox(id: string, digest: string, modules: Map<string, Buffer>, texts: Texts): Promise<Plugin> {
-  const files = Object.fromEntries([...modules].map(([key, bytes]) => [key.replaceAll("\\", "/"), bytes.toString()]));
-  const raw = await invoke({ files, digest, known: [...known.keys()] });
+  const files = Object.fromEntries([...modules].filter(([key]) => /\.[cm]?[jt]s$/.test(key)).map(([key, bytes]) => [key, bytes.toString()]));
+  const pack = { digest, files, texts };
+  const raw = await invoke(pack, { known: [...known.keys()] });
   if (!/^[a-z0-9-]+\.[a-z0-9-]+$/.test(id) || raw?.id !== id || raw.scope !== "game") throw Error("Expected default export of game plugin " + id);
   const data = description.parse(raw);
   let count = 0;
@@ -164,7 +187,11 @@ export async function sandbox(id: string, digest: string, modules: Map<string, B
   if (settings !== undefined && !(settings instanceof z.ZodObject)) throw Error("Expected object schema for settings");
   if (settings) for (const [k, v] of Object.entries(settings.shape))
     if (data.settings!.properties?.[k]?.grows === true) {
-      if (data.settings!.properties[k].type !== "array") throw Error("Only lists can grow: " + k);
+      const fallback = data.settings!.properties[k].default;
+      let inner = v;
+      while (inner instanceof z.ZodDefault || inner instanceof z.ZodOptional) inner = inner.unwrap();
+      if (!(inner instanceof z.ZodArray) || (fallback !== undefined && !Array.isArray(fallback)))
+        throw Error("Only lists can grow: " + k);
       (v as z.ZodType).register(z.globalRegistry, { grows: true });
     }
   const state: Plugin["state"] = Object.create(null);
@@ -173,15 +200,16 @@ export async function sandbox(id: string, digest: string, modules: Map<string, B
     if (!s.append && !(value instanceof z.ZodDefault)) throw Error("Missing default for " + k);
     state[k] = s.append ? appendOnly(value) : value as z.ZodDefault;
   }
-  return {
+  const plugin: Plugin = {
     id, scope: "game", state, settings,
     uses: Object.fromEntries(Object.entries(data.uses).map(([k,u]) => [k, { contract: lookup(u.name), every: u.every }])),
     provides: new Map(data.provides.map(name => {
       const contract = lookup(name);
       const methods = Object.fromEntries(Object.keys(contract.methods).map(method => [
-        method, (input: unknown, ctx: Ctx) => invoke({ files, digest, name, method, input, texts }, ctx),
+        method, (input: unknown, ctx: Ctx) => invoke(pack, { name, method, input }, { ctx, plugin }),
       ]));
       return [name, { contract, methods }];
     })),
   };
+  return plugin;
 }

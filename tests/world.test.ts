@@ -7,8 +7,9 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
 import { createProgram, loadExtension, loadWorld } from "../cli/program.ts";
-import { loadPlugins, snapshot } from "../cli/plugins.ts";
-import { findPacks, worldsFolder } from "../cli/packs.ts";
+import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
+import { readTexts } from "../cli/texts.ts";
+import { describePlugins, findPacks, worldsFolder } from "../cli/packs.ts";
 import { checkPack } from "../cli/check.ts";
 
 const { plugins: gamePlugins } = await loadPlugins();
@@ -201,6 +202,52 @@ test("an external extension brings a plugin only after consent to those exact fi
   }
 });
 
+test("modules and texts share one consent and byte limit, and only verified texts load", async t => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, {recursive:true}));
+  const folder = join(root, "pack"), words = join(folder, "texts/en"), id = "test.words";
+  await mkdir(words, {recursive:true});
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({id, title:{en:"Test"}, summary:{en:"Words"}}));
+  await writeFile(join(folder, "index.ts"), 'import { definePlugin } from "#kernel"; export default definePlugin({id:"test.words"});');
+  const label = join(words, "labels.json"), page = join(words, "page.md");
+  await writeFile(label, '{"settings.day":"Day"}');
+  await writeFile(page, "Original");
+  const approve = async () => {
+    const saved = snapshot(folder);
+    await writeFile(join(root,"trusted.json"), JSON.stringify({[id]:consent(saved.digest, [])}));
+    return saved;
+  };
+  const problem = async () => {
+    const packs = findPacks({packs:root});
+    await loadPlugins(packs,join(root,"games.db"));
+    assert.ok(!describePlugins(packs,"en").some(p => p.id === id));
+    return packs.plugins.get(id)!.problem!;
+  };
+  const saved = await approve();
+  assert.ok(saved.files.has("texts/en/page.md"));
+  await writeFile(page, "Revised");
+  assert.match(await problem(), /not trusted/);
+  assert.equal(readTexts(join(folder,"texts"), saved.files).en!.page,"Original");
+  await approve();
+  for (const text of [42, "{", "{missing}"]) {
+    await writeFile(label, JSON.stringify({"settings.day":text}));
+    assert.match(await problem(), /not trusted/);
+    await approve();
+    assert.match(await problem(), /labels.json.*settings.day/);
+  }
+  await writeFile(page, "a".repeat(999_999));
+  assert.throws(() => snapshot(folder), /too large/);
+  await writeFile(page, "OK");
+  const link = join(words,"link.md");
+  await symlink(page,link);
+  assert.throws(() => snapshot(folder), /Symbolic link/);
+  await rm(link);
+  if (process.platform !== "win32") {
+    await writeFile(join(folder,"a\\b.ts"),"");
+    assert.throws(() => snapshot(folder), /filename/);
+  }
+});
+
 test("pack check reports each broken reference and checks files in every language", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "covel-"));
   t.after(() => rm(root, { recursive: true }));
@@ -297,6 +344,7 @@ test("the author's example works in both languages and advances the plot on the 
   assert.match(await change(source.replace('day: await ctx.state.get("day") } };', 'day: ' + cross + ' } };')), invalid);
   assert.match(await change(source.replace("const before", `await ctx.show({ type: "text", text: { key: "today", values: { day: ${cross} } } }); const before`)), invalid);
   await writeFile(join(folder, "texts/zh/texts.json"), '{"today":"{wrong}","unused":"{"}');
+  trust();
   const errors = (await check()).problems.join("\n");
   assert.match(errors, /zh.*today.*English/);
   assert.match(errors, /zh.*unused/);
