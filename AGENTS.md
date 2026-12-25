@@ -72,14 +72,14 @@ On GitHub (`ackness/covel`) this version is the branch `next`; V1 lives on `main
 | `AGENTS.md` | every agent | conclusions needed often | permanent |
 | `dev/` | agents and the owner | design, spec, later: only these three, only what holds now | permanent |
 | commit messages | whoever looks into the history | why, what it replaces, playtest results (Conventional Commits) | permanent |
-| `progress/` in the main checkout, ignored by Git | the owner and every agent | what is done, in work and next; one file per task; `pr.md` | kept current, never pushed |
+| `progress/` in the main checkout, ignored by Git | the owner and every agent | what is done, in work and next; tasks, log, findings, `pr.md` | kept current, never pushed |
 | a temporary folder outside the repo | the agents on that task | `brief.md`, `report.md`, temporary scripts, configs, saves, logs, drafts | deleted after the merge |
 
 - **Nothing temporary goes into the repository or a worktree**, not even ignored; only `progress/` is an exception. Use absolute paths, because worktrees do not contain it. Move useful conclusions to `dev/` or the commit message, turn scripts used again into tests, then delete the rest. Documents for people do not describe the development process or internal rules.
 
 ## Several agents at once
 
-- The main checkout stays on `main`; one **integrator**, named in `progress/README.md`, merges there and nobody writes code in it. Whoever did not write a change reviews it.
+- The main checkout stays on `main`; one **integrator**, named in `progress/README.md`, merges there and nobody writes code in it. Whoever did not write a change reviews it, in at most two rounds of findings and repairs; the rest is noted in `progress/findings.md` and worked off in one full pass when the whole group is finished. Only broken promises (the four above), an unplayable game or a failing check stop a merge; still there after two rounds means a different approach, not a third round.
 - One task = one branch = one worktree = one writer, in a separate worktree (see `git worktree list`). No `git stash`; use separate ports and save folders.
 - Split work by plugin folder without overlap; one person at a time changes the kernel. Merge a contract change first, on its own, and continue after everybody has updated.
 - Only the integrator changes this file, `dev/`, root configuration and the lockfile; others make suggestions in their report.
