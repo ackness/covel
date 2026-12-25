@@ -12,6 +12,7 @@ import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { castFromScene, matchDialogueLine, mergeCast, parseDialogue, splitDialogueParagraph, type CastMember } from "../web/page/dialogue.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -173,4 +174,70 @@ test("dialogue narrator pack passes checkPack, plays in CLI as plain text, and s
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins], texts: officialTexts });
   const simple = await kernel.create({ id: "harbour", ...harbour.start, first: undefined });
   assert.ok((await simple.resume())?.ok);
+});
+
+test("web/page/dialogue parses ASCII and fullwidth speaker lines strictly against scene cast", () => {
+  const cast = castFromScene([
+    { plugin: "official.scene", block: { type: "card", title: "Mist Pier", image: "w/pier.webp", rows: [] } },
+    { plugin: "official.scene", block: { type: "card", title: "Su Yao", image: "w/su.webp", rows: [{ name: "Expression", value: "calm" }] } },
+    { plugin: "official.scene", block: { type: "card", title: "Old Ge", rows: [] } },
+    { plugin: "official.scene", block: { type: "card", title: "\u82cf\u7a88", image: "w/su-zh.webp", rows: [] } },
+  ]);
+  assert.deepEqual(cast, [
+    { name: "Su Yao", avatar: "w/su.webp", expression: "calm" },
+    { name: "Old Ge" },
+    { name: "\u82cf\u7a88", avatar: "w/su-zh.webp" },
+  ]);
+
+  // Empty cast never matches anything, keeping plain worlds unchanged.
+  assert.equal(matchDialogueLine('Su Yao: "Hello."', []), undefined);
+  assert.deepEqual(parseDialogue('Su Yao: "Hello."', []), [{ text: 'Su Yao: "Hello."' }]);
+
+  // Matches ASCII colon, bolded speaker, parenthetical tone, and fullwidth colon via cast data.
+  assert.deepEqual(matchDialogueLine('su yao: "Take this lantern."', cast), {
+    speaker: "Su Yao",
+    avatar: "w/su.webp",
+    text: '"Take this lantern."',
+  });
+  assert.deepEqual(matchDialogueLine('**Old Ge** (quietly): "Four strokes."', cast), {
+    speaker: "Old Ge",
+    text: '"Four strokes."',
+  });
+  assert.deepEqual(matchDialogueLine('\u82cf\u7a88\uff1a\u201c\u96fe\u9759\u3002\u201d', cast), {
+    speaker: "\u82cf\u7a88",
+    avatar: "w/su-zh.webp",
+    text: "\u201c\u96fe\u9759\u3002\u201d",
+  });
+
+  // Non-cast colons (timestamps, labels, strangers) stay plain narration; lone speaker prefix only matches while streaming.
+  assert.equal(matchDialogueLine("10:30 the bell rings.", cast), undefined);
+  assert.equal(matchDialogueLine("Warning: high tide ahead.", cast), undefined);
+  assert.equal(matchDialogueLine("Su Yao:", cast, false), undefined);
+  assert.deepEqual(matchDialogueLine("Su Yao:", cast, true), { speaker: "Su Yao", avatar: "w/su.webp", text: "" });
+
+  // Mixed paragraphs split cleanly into narration and dialogue beats.
+  const segments = splitDialogueParagraph(
+    ["Rain taps the pier.", 'Su Yao: "Listen."', 'Old Ge: "The tide turns."', "The bell fades."],
+    cast,
+  );
+  assert.deepEqual(segments, [
+    { type: "narration", text: "Rain taps the pier." },
+    { type: "dialogue", line: { speaker: "Su Yao", avatar: "w/su.webp", text: '"Listen."' } },
+    { type: "dialogue", line: { speaker: "Old Ge", text: '"The tide turns."' } },
+    { type: "narration", text: "The bell fades." },
+  ]);
+
+  // Line-by-line stage helper strips blank lines and rules while preserving speaker metadata.
+  assert.deepEqual(parseDialogue('Fog rolls in.\n---\nSu Yao: "Come quickly."\n\n> Old Ge: "Right behind you."', cast), [
+    { text: "Fog rolls in." },
+    { speaker: "Su Yao", avatar: "w/su.webp", text: '"Come quickly."' },
+    { speaker: "Old Ge", text: '"Right behind you."' },
+  ]);
+
+  // mergeCast updates portraits and returns false on no-op merges.
+  const known = new Map<string, CastMember>();
+  assert.equal(mergeCast(known, cast.slice(0, 2)), true);
+  assert.equal(mergeCast(known, cast.slice(0, 2)), false);
+  assert.equal(mergeCast(known, [{ name: "Su Yao", avatar: "w/su-alert.webp", expression: "alert" }]), true);
+  assert.equal(known.get("su yao")?.avatar, "w/su-alert.webp");
 });

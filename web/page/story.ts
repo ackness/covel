@@ -1,7 +1,8 @@
 import type { Json, ReadableBlock } from "#kernel";
 import type { ShownStep } from "../messages.ts";
+import { splitDialogueParagraph, type CastMember } from "./dialogue.ts";
 import { el } from "./dom.ts";
-import { parseProse, type Inline } from "./format.ts";
+import { parseInline, parseProse, type Inline } from "./format.ts";
 import { t } from "./start.ts";
 
 export type ChooseHandler = (option: { call: string; input: Json }) => void;
@@ -12,36 +13,80 @@ type DrawOptions = {
   shares?: Map<string, number>;
   nextShares?: Map<string, number>;
   onChoose?: ChooseHandler;
+  cast?: readonly CastMember[];
 };
 
 /** Safe DOM formatting of story text; streaming adds an unfinished caret at the end. */
-export function prose(text: string, streaming = false): HTMLElement {
+export function prose(text: string, streaming = false, cast: readonly CastMember[] = []): HTMLElement {
   const inline = (nodes: Inline[]) =>
     nodes.map((node) => (typeof node === "string" ? node : node.type === "br" ? el("br") : el(node.type, { textContent: node.text })));
-  const box = el(
-    "div",
-    { className: "prose" },
-    ...parseProse(text, streaming).map((block) =>
-      block.type === "hr"
-        ? el("hr")
-        : block.type === "quote"
-          ? el("blockquote", {}, ...block.paragraphs.map((parts) => el("p", {}, ...inline(parts))))
-          : el("p", {}, ...inline(block.children)),
-    ),
-  );
+  const renderProseBlock = (block: ReturnType<typeof parseProse>[number]): HTMLElement =>
+    block.type === "hr"
+      ? el("hr")
+      : block.type === "quote"
+        ? el("blockquote", {}, ...block.paragraphs.map((parts) => el("p", {}, ...inline(parts))))
+        : el("p", {}, ...inline(block.children));
+  const renderDialogue = ({ speaker, avatar, text: speech }: { speaker?: string; avatar?: string; text: string }, live: boolean) =>
+    el(
+      "div",
+      { className: "dialogue-line" },
+      avatar !== undefined && el("img", { className: "dialogue-avatar", src: `/worlds/${avatar}`, alt: "" }),
+      el(
+        "div",
+        { className: "dialogue-body" },
+        el("div", { className: "dialogue-name", textContent: speaker }),
+        el("p", { className: "dialogue-text" }, ...inline(parseInline(speech, live))),
+      ),
+    );
+  let children: HTMLElement[];
+  if (cast.length === 0) {
+    children = parseProse(text, streaming).map(renderProseBlock);
+  } else {
+    const clean = text.replace(/\r\n?/g, "\n");
+    const raw: ({ type: "hr" } | { type: "p" | "quote"; lines: string[] })[] = [];
+    for (const line of clean.split("\n")) {
+      if (/^\s*$/.test(line)) raw.push({ type: "p", lines: [] });
+      else if (/^\s*-{3,}\s*$/.test(line)) raw.push({ type: "hr" });
+      else {
+        const q = /^\s*> ?(.*)$/.exec(line);
+        const type = q ? "quote" : "p";
+        const last = raw.at(-1);
+        if (last?.type === type) last.lines.push(q ? q[1]! : line);
+        else raw.push({ type, lines: [q ? q[1]! : line] });
+      }
+    }
+    const kept = raw.filter((b) => b.type === "hr" || b.lines.length > 0);
+    const tailLive = streaming && !/\n\s*\n\s*$/.test(clean);
+    children = kept.flatMap((b, i) => {
+      const live = tailLive && i === kept.length - 1;
+      if (b.type === "hr") return [el("hr")];
+      if (b.type === "quote") return parseProse(b.lines.map((l) => `> ${l}`).join("\n"), live).map(renderProseBlock);
+      const segments = splitDialogueParagraph(b.lines, cast, live);
+      return segments.map((seg, j) => {
+        const segLive = live && j === segments.length - 1;
+        return seg.type === "narration" ? el("p", {}, ...inline(parseInline(seg.text, segLive))) : renderDialogue(seg.line, segLive);
+      });
+    });
+  }
+  const box = el("div", { className: "prose" }, ...children);
   if (streaming) {
     const last = box.lastElementChild;
-    const target = last?.tagName === "BLOCKQUOTE" ? last.lastElementChild : last?.tagName === "P" ? last : null;
+    const target =
+      last?.tagName === "BLOCKQUOTE"
+        ? last.lastElementChild
+        : last?.tagName === "P"
+          ? last
+          : last?.querySelector(".dialogue-text") ?? null;
     (target ?? box).append(el("span", { className: "caret", ariaHidden: "true" }));
   }
   return box;
 }
 
 export function drawBlock(block: ReadableBlock, options: DrawOptions = {}): HTMLElement | undefined {
-  const { story: isStory = false, plugin, shares, nextShares, onChoose } = options;
+  const { story: isStory = false, plugin, shares, nextShares, onChoose, cast } = options;
   let node: HTMLElement;
   if (block.type === "text")
-    node = isStory ? prose(block.text) : el("p", { className: "message", textContent: block.text });
+    node = isStory ? prose(block.text, false, cast) : el("p", { className: "message", textContent: block.text });
   else if (block.type === "card")
     node = el(
       "section",
@@ -83,6 +128,8 @@ export function createStory(options: {
   /** First element of the newest answer, so a long reply pins at its first line instead of scrolling past it. */
   let anchor: HTMLElement | undefined;
   let preview = "";
+  let currentCast: readonly CastMember[] = [];
+  const proseBlocks: { node: HTMLElement; text: string }[] = [];
   const distance = () => story.scrollHeight - story.scrollTop - story.clientHeight;
   const toEnd = el("button", {
     type: "button",
@@ -119,12 +166,18 @@ export function createStory(options: {
     return bubble;
   }
 
+  function drawProseBlock(block: ReadableBlock): HTMLElement | undefined {
+    const node = drawBlock(block, { story: true, onChoose: options.onChoose, cast: currentCast });
+    if (node && block.type === "text") proseBlocks.push({ node, text: block.text });
+    return node;
+  }
+
   function drawStep(step: ShownStep, openUpdates = false): Node[] {
     options.onStepArrived(step);
     const visible = step.shows.filter((s) => s.block.type !== "sound");
     const hasStory = visible.some((s) => s.story);
     if (!hasStory) return [...(step.said ? [drawSaid(step)] : []), ...visible.flatMap(({ block, story }) => drawBlock(block, { story, onChoose: options.onChoose }) ?? [])];
-    const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawBlock(block, { story: true, onChoose: options.onChoose }) ?? []);
+    const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawProseBlock(block) ?? []);
     const updates = visible.filter((s) => !s.story).flatMap(({ block }) => drawBlock(block, { onChoose: options.onChoose }) ?? []);
     const fold = updates.length > 0
       ? [el("details", { className: "turn-updates", open: openUpdates }, el("summary", { textContent: t("turn_updates").replace("{count}", String(updates.length)) }), el("div", { className: "turn-updates-body" }, ...updates))]
@@ -138,11 +191,18 @@ export function createStory(options: {
     showScreen(steps: ShownStep[]) {
       preview = "";
       anchor = undefined;
+      proseBlocks.length = 0;
       live.replaceChildren();
       let lastStoryIndex = -1;
       for (let i = steps.length - 1; i >= 0; i--) if (steps[i]!.shows.some((s) => s.story)) { lastStoryIndex = i; break; }
       story.replaceChildren(...steps.flatMap((step, i) => drawStep(step, i === lastStoryIndex)), live);
       story.scrollTop = story.scrollHeight;
+    },
+    updateCast(nextCast: readonly CastMember[]) {
+      const hadCast = currentCast.length > 0;
+      currentCast = nextCast;
+      if (!hadCast && nextCast.length === 0) return;
+      for (const { node, text } of proseBlocks) node.replaceChildren(...prose(text, false, nextCast).childNodes);
     },
     appendStep(step: ShownStep): boolean {
       preview = "";
@@ -159,7 +219,7 @@ export function createStory(options: {
     appendPreview(text: string) {
       preview += text;
       live.querySelector(".waiting, .prose")?.remove();
-      live.append((anchor = prose(preview, true)));
+      live.append((anchor = prose(preview, true, currentCast)));
     },
     clearPreview() {
       preview = "";
