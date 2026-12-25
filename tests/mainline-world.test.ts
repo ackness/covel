@@ -139,3 +139,106 @@ test("manual value correction survives undo, restart, second route, download and
   const restored = await kernel.restore("g-copy", saved);
   assert.match(JSON.stringify(await viewsOf(restored, "en", "status")), /"20\/20".*"rising"/);
 });
+
+test("world rules and world values render as their own panels with manual actions, and stay quiet when unused", async (t) => {
+  const values: Json = [
+    { id: "hp", name: "Health", start: 20, min: 0, max: 20, health: true, rule: "Drops on harm." },
+    { id: "council", name: "Council", start: -1, min: -1, max: 1, world: true, rule: "Political standing." },
+    { id: "tide", name: "Tide", stages: ["Low", "High"], start: 0, world: true, rule: "Moves with sea." },
+    { id: "secret", name: "Hidden", start: 0, min: 0, max: 5, hidden: true, world: true, rule: "Secret." },
+  ];
+  const rules: Json = [
+    { id: "silence", name: "Silence", category: "Survival", text: "Loud noise draws fog beasts." },
+    { id: "decree", name: "Tide-Seal Decree", text: "Unpermitted entry below is forbidden." },
+  ];
+  const { game, turn, viewsOf } = await setup(t, { "official.sheet": { values, rules }, "official.plot": { points: [] } });
+
+  // World rules are told once at opening, not repeated, and not shown to the bookkeeper.
+  const openingTalk = JSON.stringify(game.steps().flatMap((step) => step.changes).filter(({ plugin, key }) => plugin === "official.narrator" && key === "talk"));
+  assert.match(openingTalk, /\[Survival\] Silence: Loud noise draws fog beasts\./);
+  assert.match(openingTalk, /Tide-Seal Decree: Unpermitted entry below is forbidden\./);
+  const firstTurn = await turn("I walk", "Quiet planks.");
+  assert.equal(firstTurn.narrator, "[player] I walk", "world rules are not repeated after opening");
+  assert.doesNotMatch(firstTurn.judge, /Loud noise draws fog beasts/);
+
+  // Status holds player values only; panel holds separate World rules, World values, and adjust choices (no hidden values).
+  const status = await viewsOf(game, "en", "status");
+  assert.deepEqual(status, [
+    { plugin: "official.sheet", place: "status", block: { type: "card", title: "State", rows: [{ name: "Health", value: "20/20", share: 1 }] } },
+  ]);
+  const panelEn = await viewsOf(game, "en", "panel");
+  assert.deepEqual(panelEn, [
+    {
+      plugin: "official.sheet",
+      place: "panel",
+      block: {
+        type: "card",
+        title: "World rules",
+        rows: [
+          { name: "[Survival] Silence", value: "Loud noise draws fog beasts." },
+          { name: "Tide-Seal Decree", value: "Unpermitted entry below is forbidden." },
+        ],
+      },
+    },
+    {
+      plugin: "official.sheet",
+      place: "panel",
+      block: {
+        type: "card",
+        title: "World values",
+        rows: [
+          { name: "Council", value: "-1 (-1..1)", share: 0 },
+          { name: "Tide", value: "Low" },
+        ],
+      },
+    },
+    {
+      plugin: "official.sheet",
+      place: "panel",
+      block: {
+        type: "choices",
+        options: [
+          { label: "Council +1 (0)", call: "sheet@1/set", input: { id: "council", value: 0 } },
+          { label: "Tide: High", call: "sheet@1/set", input: { id: "tide", value: "High" } },
+        ],
+      },
+    },
+  ]);
+
+  // Translations work for zh-CN and ja.
+  const panelZh = await viewsOf(game, "zh-CN", "panel");
+  assert.equal(panelZh[0]!.block.type === "card" && panelZh[0]!.block.title, "世界规则");
+  assert.equal(panelZh[1]!.block.type === "card" && panelZh[1]!.block.title, "世界数值");
+  const panelJa = await viewsOf(game, "ja", "panel");
+  assert.equal(panelJa[0]!.block.type === "card" && panelJa[0]!.block.title, "世界のルール");
+  assert.equal(panelJa[1]!.block.type === "card" && panelJa[1]!.block.title, "世界の数値");
+
+  // Invoking the panel choice executes sheet@1/set as a step and refreshes available bounds/stage options.
+  const choice = panelEn[2]!.block.type === "choices" ? panelEn[2]!.block.options[0]! : assert.fail("expected choices");
+  assert.ok((await game.call(choice.call, choice.input)).ok);
+  const afterAdjust = await viewsOf(game, "en", "panel");
+  const choicesAfter = afterAdjust[2]!.block;
+  assert.equal(choicesAfter.type, "choices");
+  assert.deepEqual(
+    choicesAfter.options.map((o) => o.label),
+    ["Council -1 (-1)", "Council +1 (1)", "Tide: High"],
+  );
+
+  // Quiet when unused: rules-only has no World values/status; values-without-world has no panel tab at all.
+  const rulesOnly = await setup(t, { "official.sheet": { rules: [{ id: "r1", name: "Curfew", text: "Doors shut at dusk." }] }, "official.plot": { points: [] } });
+  assert.deepEqual(await rulesOnly.viewsOf(rulesOnly.game, "en", "status"), []);
+  assert.equal((await rulesOnly.viewsOf(rulesOnly.game, "en", "panel")).length, 1);
+
+  const simple = await setup(t, { "official.sheet": { values: [sampleValues[0]!] }, "official.plot": { points: [] } });
+  assert.deepEqual(await simple.viewsOf(simple.game, "en", "panel"), []);
+
+  // Disabling official.sheet leaves the game playable and withdraws rules cleanly; undo brings them back.
+  assert.ok((await game.call("kernel@1/change", { off: ["official.sheet"] })).ok);
+  assert.deepEqual(await viewsOf(game, "en", "status", "panel"), []);
+  const withoutSheet = await turn("I continue", "Still going.");
+  assert.match(withoutSheet.narrator, /No longer true:/);
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.equal((await viewsOf(game, "en", "panel")).length, 3);
+});
+

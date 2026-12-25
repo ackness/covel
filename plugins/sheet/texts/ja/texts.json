@@ -1,5 +1,11 @@
 {
   "title": "状態",
+  "world_rules": "世界のルール",
+  "world_values": "世界の数値",
+  "rule_titled": "【{category}】{name}",
+  "adjust_down": "{name} -1（{to}）",
+  "adjust_up": "{name} +1（{to}）",
+  "adjust_stage": "{name}：{to}",
   "changed": "{name} {by, number, ::sign-always}",
   "moved": "{name}：{to}",
   "corrected": "{name}を修正：{to}"
