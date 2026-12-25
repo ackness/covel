@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { after, before, test } from "node:test";
+import type { Browser } from "playwright";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp } from "./harness.ts";
+
+let browser: Browser;
+
+before(async () => {
+  browser = await launchBrowser();
+});
+
+after(async () => {
+  await browser?.close();
+});
+
+test("first-time guide dismisses cleanly and models settings save params, prices and single-task overrides", async (t) => {
+  const { page, server, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+
+  // First-time guide appears when no model is configured, without blocking Begin.
+  const guide = page.locator(".model-guide");
+  await guide.waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Begin" }).waitFor({ state: "visible" });
+  await assertNoOverflow(page, "desktop home with first-time guide");
+
+  // Dismissing the guide persists across reloads and reveals the compact notice bar.
+  await guide.getByRole("button", { name: "Continue with demo" }).click();
+  await guide.waitFor({ state: "hidden" });
+  await page.locator(".no-model-bar").waitFor({ state: "visible" });
+  await page.reload();
+  await page.locator("main.home").waitFor({ state: "visible" });
+  assert.equal(await guide.count(), 0);
+
+  // Open Global Settings -> Models, configure provider, default + custom task + params + prices, and save.
+  await page.locator(".no-model-bar").getByRole("button", { name: "Set up models" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.waitFor({ state: "visible" });
+
+  await dialog.getByRole("textbox", { name: "API address" }).fill("https://api.example.test/v1");
+  await dialog.getByRole("textbox", { name: "Default model" }).fill("main/demo-1");
+
+  // Open Default model parameters and set reasoning effort + output limit + temperature.
+  const defaultTask = dialog.locator(".task-card").first();
+  await defaultTask.locator("details.model-extra > summary").click();
+  await defaultTask.getByRole("combobox", { name: "Reasoning effort" }).selectOption("low");
+  await defaultTask.getByRole("spinbutton", { name: "Output limit" }).fill("2048");
+  await defaultTask.getByRole("spinbutton", { name: "Temperature" }).fill("0.7");
+
+  // Add a single-task override.
+  await dialog.getByRole("button", { name: "Add task" }).click();
+  const customTask = dialog.locator(".task-card").last();
+  await customTask.getByRole("textbox", { name: "Task name" }).fill("combat");
+  await customTask.getByRole("textbox", { name: "Model" }).fill("main/tactician");
+  await customTask.locator("details.model-extra > summary").click();
+  await customTask.getByRole("combobox", { name: "Reasoning effort" }).selectOption("none");
+
+  // Add a price entry.
+  const pricesDetails = dialog.locator("details.model-extra", { hasText: "Prices" });
+  await pricesDetails.locator("> summary").click();
+  await pricesDetails.getByRole("button", { name: "Add price" }).click();
+  await pricesDetails.getByRole("textbox", { name: "Model" }).fill("main/demo-1");
+  await pricesDetails.getByRole("spinbutton", { name: "Input" }).fill("0.5");
+  await pricesDetails.getByRole("spinbutton", { name: "Cached" }).fill("0.1");
+  await pricesDetails.getByRole("spinbutton", { name: "Output" }).fill("1.5");
+
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.locator(".models-status", { hasText: "Saved" }).waitFor({ state: "visible" });
+  await assertNoOverflow(page, "desktop settings after saving models");
+
+  const saved = JSON.parse(readFileSync(server.modelsPath, "utf8"));
+  assert.equal(saved.text.default, "main/demo-1");
+  assert.equal(saved.text.combat, "main/tactician");
+  assert.equal(saved.params.default.reasoningEffort, "low");
+  assert.equal(saved.params.default.maxOutputTokens, 2048);
+  assert.equal(saved.params.default.temperature, 0.7);
+  assert.equal(saved.params.combat.reasoningEffort, "none");
+  assert.deepEqual(saved.prices["main/demo-1"], { input: 0.5, cached: 0.1, output: 1.5 });
+
+  // Reloading keeps the persisted config in the settings UI and hides the no-model banner.
+  await page.reload();
+  await page.locator("main.home").waitFor({ state: "visible" });
+  assert.equal(await page.locator(".no-model-bar").count(), 0);
+  assertNoErrors();
+});
+
+test("phone width: first-time guide and models settings render without overflow", async (t) => {
+  const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.phone });
+  await page.locator(".model-guide").waitFor({ state: "visible" });
+  await assertNoOverflow(page, "phone home with first-time guide");
+  await page.locator(".model-guide").getByRole("button", { name: "Set up models" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.waitFor({ state: "visible" });
+  await assertNoOverflow(page, "phone models settings modal");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  assertNoErrors();
+});

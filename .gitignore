@@ -3,3 +3,8 @@ node_modules/
 /progress/
 # Built documentation site output
 /site/dist/
+# Desktop build and packaging outputs
+/desktop/dist/
+/desktop/staging/
+/desktop/release/
+/desktop/node_modules/

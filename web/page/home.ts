@@ -40,6 +40,37 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
     if ("id" in result) location.hash = `/${result.id}`;
     else problem.textContent = t(result.error.code === "invalid_input" ? "invalid_save" : result.error.code);
   };
+  const showGuide = !state.info.hasModel && state.info.canEditModels && localStorage.getItem("modelGuideDismissed") !== "1";
+  const noModelBar = !state.info.hasModel
+    ? el(
+        "p",
+        { className: "problem no-model-bar", hidden: showGuide },
+        el("span", { textContent: t("no_model") }),
+        state.info.canEditModels && el("button", { type: "button", textContent: t("setup_models"), onclick: () => openSettings(world, () => {}, true) }),
+      )
+    : undefined;
+  const modelGuide = showGuide
+    ? el(
+        "div",
+        { className: "model-guide" },
+        el("strong", { textContent: t("model_guide_title") }),
+        el("p", { textContent: t("model_guide_body") }),
+        el(
+          "div",
+          { className: "save-actions" },
+          el("button", { type: "button", className: "primary", textContent: t("setup_models"), onclick: () => openSettings(world, () => {}, true) }),
+          el("button", {
+            type: "button",
+            textContent: t("model_guide_dismiss"),
+            onclick: () => {
+              localStorage.setItem("modelGuideDismissed", "1");
+              if (modelGuide) modelGuide.hidden = true;
+              if (noModelBar) noModelBar.hidden = false;
+            },
+          }),
+        ),
+      )
+    : undefined;
   const when = new Intl.DateTimeFormat(state.language, { dateStyle: "medium", timeStyle: "short" });
   frame(
     world,
@@ -52,13 +83,8 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
         { className: "hero" },
         el("h1", { textContent: world.title }),
         el("p", { textContent: world.summary }),
-        !state.info.hasModel &&
-          el(
-            "p",
-            { className: "problem no-model-bar" },
-            el("span", { textContent: t("no_model") }),
-            state.info.canEditModels && el("button", { type: "button", textContent: t("setup_models"), onclick: () => openSettings(world, () => {}, true) }),
-          ),
+        modelGuide,
+        noModelBar,
         ...world.extensions.map((item, i) => optionRow(item, extensions[i]!)),
         el("div", { className: "hero-actions" }, resume, enter, restore, file),
         problem,

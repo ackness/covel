@@ -1,0 +1,277 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createKernel, definePlugin, type Json } from "#kernel";
+import type { LoreEntryView } from "#contracts/lore";
+import { model } from "#contracts/model";
+import { checkPack } from "../cli/check.ts";
+import { findPacks } from "../cli/packs.ts";
+import { loadPlugins } from "../cli/plugins.ts";
+import { createProgram, restore, save } from "../cli/program.ts";
+import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+
+const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
+
+type Call = { name: string; input: Json };
+type SearchResult = { total: number; counts: Record<"person" | "place" | "item" | "legend", number>; entries: LoreEntryView[] };
+
+async function setup(settings: Record<string, Record<string, Json>>, without: string[] = []) {
+  const asked: { purpose: string; last: string }[] = [];
+  let next: { story: string; calls: Call[] } = { story: "It begins.", calls: [] };
+  const scripted = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
+    async text({ purpose, messages }) {
+      const last = messages.at(-1)!.text;
+      asked.push({ purpose, last });
+      const judge = purpose === "judge";
+      const toolCalls = judge ? next.calls.splice(0) : [];
+      return { model: "test", text: judge ? "none" : next.story, toolCalls, usage: { input: 0, cached: 0, output: 0 } };
+    },
+  });
+  const plugins = ["narrator", "bookkeeper", "lore"].map((n) => `official.${n}`).filter((id) => !without.includes(id));
+  const allSettings = Object.fromEntries(Object.entries({ "official.lore": { entries: [] }, ...settings }).filter(([id]) => plugins.includes(id)));
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), scripted, ...gamePlugins], texts: officialTexts, random: () => 0.5 });
+  const game = await kernel.create({ id: "g", plugins, main: "official.narrator", settings: allSettings });
+  await game.resume();
+  const panel = async (language = "en") =>
+    (await game.views()).filter((v) => v.place === "panel" && v.plugin === "official.lore").map((v) => game.render(v, language));
+  const search = async (input: Json = {}): Promise<SearchResult> => {
+    const res = await game.call("lore@1/search", input);
+    assert.ok(res.ok, JSON.stringify(res));
+    return res.value as SearchResult;
+  };
+  const turn = async (text: string, story: string, ...calls: Call[]) => {
+    next = { story, calls };
+    asked.length = 0;
+    const res = await game.call("main@1/respond", { text });
+    assert.ok(res.ok, JSON.stringify(res));
+    return {
+      narrator: asked.find((r) => r.purpose === "narrate")?.last ?? "",
+      judge: asked.find((r) => r.purpose === "judge")?.last ?? "",
+      shows: game.steps().at(-1)!.shows.map((s) => game.render(s)),
+    };
+  };
+  return { game, panel, search, turn };
+}
+
+test("unlearned and hidden entries never leak to the player until discovered", async () => {
+  const entries: Json = [
+    { id: "su", name: "Su Yao", category: "person", about: "Appraiser at the tower.", text: "SECRET_SU_TEXT", image: "w/su.webp" },
+    { id: "crypt", name: "Sunken Crypt", category: "place", hidden: true, about: "A flooded vault.", text: "SECRET_CRYPT_TEXT" },
+    { id: "narrator-only", name: "Backstage", text: "SECRET_NARRATOR_ONLY" },
+    { id: "always-secret", name: "Old Bell", category: "legend", always: true, hidden: true, about: "Rings four times.", text: "SECRET_BELL_TEXT" },
+  ];
+  const { panel, search, turn } = await setup({ "official.lore": { entries } });
+
+  // Nothing visible before learning, even when searching secret terms.
+  assert.deepEqual(await panel(), []);
+  assert.deepEqual(await search({ query: "SECRET" }), { total: 0, counts: { person: 0, place: 0, item: 0, legend: 0 }, entries: [] });
+  assert.deepEqual(await search({ query: "Crypt" }), { total: 0, counts: { person: 0, place: 0, item: 0, legend: 0 }, entries: [] });
+
+  // Mentioning a hidden entry does not reveal it; mentioning Backstage stays narrator-only.
+  const first = await turn("I ask about the Sunken Crypt and Backstage", "Only silence answers.");
+  assert.doesNotMatch(first.narrator, /SECRET_CRYPT_TEXT/);
+  assert.match(first.narrator, /SECRET_NARRATOR_ONLY/);
+  assert.match(first.judge, /- crypt: Sunken Crypt \[place\]/);
+  assert.deepEqual(await panel(), []);
+  assert.equal((await search({})).total, 0);
+
+  // Unlocking hidden entry via bookkeeper reveals ONLY player-safe about, never narrator text.
+  const unlock = await turn("We pry open the grate", "You step into the Sunken Crypt.", {
+    name: "lore@1/learn",
+    input: { id: "crypt", name: "Sunken Crypt", category: "place" },
+  });
+  assert.ok(unlock.shows.some((b) => b.type === "text" && b.text === "Almanac: Sunken Crypt"));
+  const afterUnlock = await search({});
+  assert.equal(afterUnlock.total, 1);
+  assert.equal(afterUnlock.entries[0]?.about, "A flooded vault.");
+  assert.doesNotMatch(JSON.stringify(afterUnlock) + JSON.stringify(await panel()), /SECRET_/);
+
+  // Narrator now receives Sunken Crypt's text on the next turn (cache-safe newest message).
+  const nextTurn = await turn("I look inside", "Cold water laps at the stairs.");
+  assert.match(nextTurn.narrator, /Sunken Crypt: SECRET_CRYPT_TEXT/);
+});
+
+test("bookkeeper discovers all four categories, deduplicates updates, and supports search", async () => {
+  const { game, panel, search, turn } = await setup({
+    "official.lore": {
+      entries: [{ id: "su", name: "Su", person: true, about: "Appraiser.", text: "Hidden truth.", image: "w/su.webp" }],
+    },
+  });
+
+  // Discover person (by mention), place, item, and legend (by bookkeeper).
+  await turn(
+    "I meet Su at Lantern Wharf",
+    "Su shows you a Tide Compass and speaks of the Ten-Year Ebb.",
+    { name: "lore@1/learn", input: { name: "Lantern Wharf", category: "place", about: "Collapsed dock used by smugglers.", keys: ["Old Wharf"] } },
+    { name: "lore@1/learn", input: { name: "Tide Compass", category: "item", about: "Points toward deep relics." } },
+    { name: "lore@1/learn", input: { name: "Ten-Year Ebb", category: "legend", about: "The sea draws back past the ninetieth step." } },
+  );
+
+  const all = await search({});
+  assert.equal(all.total, 4);
+  assert.deepEqual(all.counts, { person: 1, place: 1, item: 1, legend: 1 });
+
+  // Deduplication: updating by alias appends note once and ignores exact repeat.
+  const upd = await turn("What else about Old Wharf?", "Salt Fangs watch it.",
+    { name: "lore@1/learn", input: { name: "old wharf", category: "place", about: "Watched by the Salt Fangs." } },
+    { name: "lore@1/learn", input: { name: "Lantern Wharf", category: "place", about: "Watched by the Salt Fangs." } },
+  );
+  assert.equal(upd.shows.filter((b) => b.type === "text" && b.text === "Almanac updated: Lantern Wharf").length, 1);
+  const wharf = (await search({ query: "Salt Fangs" })).entries;
+  assert.equal(wharf.length, 1);
+  assert.equal(wharf[0]?.about, "Collapsed dock used by smugglers. Watched by the Salt Fangs.");
+
+  // Category search and localized panels (en, zh, ja).
+  assert.deepEqual((await search({ category: "item" })).entries.map((e) => e.name), ["Tide Compass"]);
+  assert.deepEqual((await search({ category: "legend", query: "ninetieth" })).entries.map((e) => e.name), ["Ten-Year Ebb"]);
+  assert.deepEqual((await search({ category: "item", query: "ninetieth" })).entries, []);
+
+  const enPanel = await panel("en");
+  assert.ok(enPanel.some((b) => b.type === "card" && b.title === "Su" && b.image === "w/su.webp"));
+  assert.ok(enPanel.some((b) => b.type === "card" && b.title === "Places (1)"));
+  assert.ok(enPanel.some((b) => b.type === "card" && b.title === "Items (1)"));
+  assert.ok(enPanel.some((b) => b.type === "card" && b.title === "Legends (1)"));
+  assert.ok((await panel("zh")).some((b) => b.type === "card" && b.title === "地点（1）"));
+  assert.ok((await panel("ja")).some((b) => b.type === "card" && b.title === "場所 (1)"));
+
+  // Disabling official.lore removes the tab and lets the game continue cleanly.
+  assert.ok((await game.call("kernel@1/change", { off: ["official.lore"] })).ok);
+  assert.deepEqual(await panel(), []);
+  assert.match((await turn("I walk on", "Quiet fog.")).narrator, /No longer true:/);
+});
+
+test("panel category and query filters show only non-empty categories and never leak secrets", async () => {
+  const { game, panel, turn } = await setup({
+    "official.lore": {
+      entries: [
+        { id: "vault", name: "Secret Vault", category: "place", hidden: true, about: "Locked beneath the pier.", text: "HIDDEN_VAULT_SECRET" },
+      ],
+    },
+  });
+
+  await turn(
+    "I explore the harbor",
+    "You find the Bone Arch and hear of the Tide Bell.",
+    { name: "lore@1/learn", input: { name: "Bone Arch", category: "place", about: "Megalith uncovered at ebb." } },
+    { name: "lore@1/learn", input: { name: "Tide Bell", category: "legend", about: "Strikes four times before deep ebb." } },
+  );
+
+  // Choices list ONLY non-empty categories (place, legend) — never empty person/item.
+  const initial = await panel("en");
+  const initialChoices = initial.find((b) => b.type === "choices");
+  assert.ok(initialChoices && initialChoices.type === "choices");
+  assert.deepEqual(initialChoices.options.map((o) => o.label), ["Places (1)", "Legends (1)"]);
+
+  // Filter to Places only.
+  assert.ok((await game.call("lore@1/filter", { category: "place", query: null })).ok);
+  const placesOnly = await panel("en");
+  assert.deepEqual(placesOnly.filter((b) => b.type === "card").map((b) => b.title), ["Places (1)"]);
+  const filteredChoices = placesOnly.find((b) => b.type === "choices");
+  assert.ok(filteredChoices && filteredChoices.type === "choices");
+  assert.deepEqual(filteredChoices.options.map((o) => o.label), ["All (2)", "Legends (1)"]);
+
+  // No-op filter stores no extra step.
+  const beforeNoop = game.steps().length;
+  assert.ok((await game.call("lore@1/filter", { category: "place", query: null })).ok);
+  assert.equal(game.steps().length, beforeNoop);
+
+  // Keyword query matching hidden entry returns No matching entries (never leaks).
+  assert.ok((await game.call("lore@1/filter", { category: null, query: "Vault" })).ok);
+  const emptySearch = await panel("en");
+  assert.deepEqual(emptySearch.filter((b) => b.type === "card"), [{ type: "card", title: "Search: Vault", text: "No matching entries.", rows: [] }]);
+
+  // Keyword query matching a learned entry shows it, and clearing restores all categories.
+  assert.ok((await game.call("lore@1/filter", { category: null, query: "Megalith" })).ok);
+  const hit = await panel("en");
+  assert.deepEqual(hit.filter((b) => b.type === "card"), [{ type: "card", title: "Search: Megalith", rows: [{ name: "Bone Arch", value: "Megalith uncovered at ebb." }] }]);
+
+  assert.ok((await game.call("lore@1/filter", { category: null, query: null })).ok);
+  assert.deepEqual((await panel("en")).filter((b) => b.type === "card").map((b) => b.title), ["Places (1)", "Legends (1)"]);
+});
+
+test("almanac survives undo, restart, second route, save/restore, pack check and CLI", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-b4-"));
+  t.after(() => rm(dir, { recursive: true }));
+  const packsDir = join(dir, "packs");
+  const worldDir = join(packsDir, "chronicle");
+  await mkdir(worldDir, { recursive: true });
+  const gamesDb = join(dir, "games.db");
+
+  await writeFile(join(worldDir, "world.json"), JSON.stringify({
+    title: { en: "Chronicle", zh: "编年史" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.lore"],
+    settings: {
+      "official.narrator": { world: { file: { en: "en.md", zh: "zh.md" } } },
+      "official.lore": { entries: { file: { en: "lore.en.json", zh: "lore.zh.json" } } },
+    },
+  }));
+  await writeFile(join(worldDir, "en.md"), "You stand at Lantern Pier beside the Old Bell.");
+  await writeFile(join(worldDir, "zh.md"), "你站在灯塔栈桥旁，听着古钟回响。");
+  await writeFile(join(worldDir, "lore.en.json"), JSON.stringify([
+    { id: "pier", name: "Lantern Pier", category: "place", about: "Timber dock in the fog.", text: "Pier lore." },
+    { id: "bell", name: "Old Bell", category: "legend", about: "Rings at ebb.", text: "Bell lore." },
+    { id: "vault", name: "Secret Vault", category: "place", hidden: true, about: "Flooded crypt.", text: "Vault secret." },
+  ]));
+  await writeFile(join(worldDir, "lore.zh.json"), JSON.stringify([
+    { id: "pier", name: "灯塔栈桥", category: "place", about: "雾中的木制栈桥。", text: "栈桥设定。" },
+    { id: "bell", name: "古钟", category: "legend", about: "退潮时鸣响。", text: "古钟设定。" },
+    { id: "vault", name: "密室", category: "place", hidden: true, about: "被水淹没的密室。", text: "密室秘密。" },
+  ]));
+
+  // Bilingual pack check passes.
+  const checked = await checkPack(findPacks({ packs: packsDir }), worldDir, gamesDb);
+  assert.deepEqual(checked.problems, []);
+
+  // CLI plays Chronicle: mention both entries, then pick option 1 (Places (1)) to filter panel.
+  const cli = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--packs", packsDir, "--games", gamesDb, "--world", "chronicle", "--game", "c1", "--language", "en"],
+    { input: "I walk from Lantern Pier to the Old Bell\n1\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stdout, /\[Places \(1\)\]/);
+  assert.match(cli.stdout, /1\. All \(2\)/);
+  assert.doesNotMatch(cli.stdout, /Secret Vault|Vault secret/);
+
+  // Reopen after restart: filter state persists, undo reverts filter, second route branches cleanly.
+  const prog1 = await createProgram({ packs: packsDir, games: gamesDb });
+  const reopened = await prog1.kernel.open("c1");
+  const filteredSeq = reopened.steps().at(-1)!.seq;
+  assert.deepEqual((await reopened.views()).filter((v) => v.plugin === "official.lore" && v.block.type === "card").map((v) => reopened.render(v)), [
+    { type: "card", title: "Places (1)", rows: [{ name: "Lantern Pier", value: "Timber dock in the fog." }] },
+  ]);
+
+  assert.ok((await reopened.call("kernel@1/undo", null)).ok);
+  const unfilteredSeq = reopened.steps().at(-1)!.seq;
+  assert.equal((await reopened.views()).filter((v) => v.plugin === "official.lore" && v.block.type === "card").length, 2);
+
+  // Branch 2: filter to Legends instead.
+  assert.ok((await reopened.call("lore@1/filter", { category: "legend", query: null })).ok);
+  assert.deepEqual((await reopened.views()).filter((v) => v.plugin === "official.lore" && v.block.type === "card").map((v) => reopened.render(v)), [
+    { type: "card", title: "Legends (1)", rows: [{ name: "Old Bell", value: "Rings at ebb." }] },
+  ]);
+
+  // Switch back to Branch 1 (Places filter), save and restore.
+  assert.ok((await reopened.call("kernel@1/goto", { step: filteredSeq })).ok);
+  assert.ok(filteredSeq !== unfilteredSeq);
+  const exported = await save(prog1.kernel, "c1");
+  const prog2 = await createProgram({ packs: packsDir, games: gamesDb });
+  const restored = await restore(prog2.kernel, prog2.packs, exported);
+  assert.deepEqual((await restored.views()).filter((v) => v.plugin === "official.lore" && v.block.type === "card").map((v) => restored.render(v)), [
+    { type: "card", title: "Places (1)", rows: [{ name: "Lantern Pier", value: "Timber dock in the fog." }] },
+  ]);
+});
+
+test("simple person-only worlds keep their exact portrait panel with no extra clutter", async () => {
+  const { panel, turn } = await setup({
+    "official.lore": {
+      entries: [{ id: "ann", name: "Ann", person: true, about: "Bakes bread.", text: "Secret.", image: "w/ann.webp" }],
+    },
+  });
+  await turn("Hello Ann", "She waves.");
+  assert.deepEqual(await panel(), [{ type: "card", title: "Ann", text: "Bakes bread.", image: "w/ann.webp", rows: [] }]);
+});

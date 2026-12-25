@@ -32,5 +32,12 @@ export const plot = defineContract("plot@1", {
       effect: "write",
       callers: ["plugin", "model"],
     },
+    choose: {
+      description: "Take an unlocked hidden choice offered by the plot.",
+      input: z.object({ id: z.string().min(1) }),
+      output: z.null(),
+      effect: "write",
+      callers: ["player"],
+    },
   },
 });

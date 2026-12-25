@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { describeModels, keysPathOf, readModelsConfig, readSavedKeys, saveModels, testModelConnection } from "../cli/models.ts";
@@ -24,7 +25,20 @@ test("saveModels writes models.json and 0600 keys.json, never returning keys", (
   assert.equal(view.providers[0]!.keySource, "file");
   assert.doesNotMatch(JSON.stringify(view), /fake-key-1/);
   assert.doesNotMatch(readFileSync(modelsPath, "utf8"), /fake-key-1/);
-  assert.equal(statSync(keysPathOf(modelsPath)).mode & 0o777, 0o600);
+  const keysPath = keysPathOf(modelsPath);
+  if (process.platform === "win32") {
+    const out = execFileSync("icacls", [keysPath], { encoding: "utf8" });
+    const aces = out
+      .split(/\r?\n/)
+      .map((line, i) => (i === 0 && line.toLowerCase().startsWith(keysPath.toLowerCase()) ? line.slice(keysPath.length) : line).trim())
+      .filter((line) => /:(?:\([A-Za-z,]+\))+/.test(line));
+    assert.equal(aces.length, 1, `expected owner-only ACL:\n${out}`);
+    assert.doesNotMatch(aces[0]!, /\(I\)/, `keys file must not inherit ACLs: ${aces[0]}`);
+    assert.doesNotMatch(aces[0]!, /(?:^|\\)(?:Everyone|Users|Authenticated Users):/i);
+    assert.ok(aces[0]!.toLowerCase().includes(userInfo().username.toLowerCase()), `expected owner ACL:\n${out}`);
+  } else {
+    assert.equal(statSync(keysPath).mode & 0o777, 0o600);
+  }
   assert.equal(readModelsConfig(modelsPath)?.text.narrate, "main/demo-2");
 });
 
@@ -128,4 +142,50 @@ test("testModelConnection scrubs full and partial keys and refuses saved key on 
   const diffUrl = await testModelConnection(modelsPath, { provider: "main", model: "demo-1", url: "https://attacker.example.test/v1" }, { fetch: fakeFetch });
   assert.equal(diffUrl.ok, false);
   assert.equal(seenAuth, null);
+});
+
+test("saveModels persists params, prices and single-task overrides while preserving them on partial saves", (t) => {
+  const modelsPath = join(tempDir(t), "models.json");
+  const saved = saveModels(modelsPath, {
+    providers: [{ name: "main", url: "https://api.example.test/v1" }],
+    text: { default: "main/base", combat: "main/tactician" },
+    params: {
+      default: { reasoningEffort: "low", maxOutputTokens: 2048, temperature: 0.7 },
+      combat: { reasoningEffort: "high", temperature: 0.2, stopSequences: ["DONE"] },
+    },
+    prices: {
+      "main/base": { input: 0.5, cached: 0.1, output: 1.5 },
+    },
+  });
+  assert.equal(saved.text.combat, "main/tactician");
+  assert.deepEqual(saved.params?.default, { reasoningEffort: "low", maxOutputTokens: 2048, temperature: 0.7 });
+  assert.deepEqual(saved.params?.combat, { reasoningEffort: "high", temperature: 0.2, stopSequences: ["DONE"] });
+  assert.deepEqual(saved.prices?.["main/base"], { input: 0.5, cached: 0.1, output: 1.5 });
+
+  // Partial save without params/prices preserves them
+  const partial = saveModels(modelsPath, {
+    providers: [{ name: "main", url: "https://api.example.test/v1" }],
+    text: { default: "main/base" },
+  });
+  assert.equal(partial.text.combat, "main/tactician");
+  assert.equal(partial.params?.combat?.reasoningEffort, "high");
+  assert.equal(partial.prices?.["main/base"]?.output, 1.5);
+
+  // Explicit empty params/prices and blank task clear them cleanly
+  const cleared = saveModels(modelsPath, {
+    providers: [{ name: "main", url: "https://api.example.test/v1" }],
+    text: { default: "main/base", combat: "" },
+    params: { default: {}, combat: {} },
+    prices: {},
+  });
+  assert.equal(cleared.text.combat, undefined);
+  assert.equal(cleared.params, undefined);
+  assert.equal(cleared.prices, undefined);
+  assert.throws(() =>
+    saveModels(modelsPath, {
+      providers: [{ name: "main", url: "https://api.example.test/v1" }],
+      text: { default: "main/base" },
+      params: { default: { temperature: 5 } },
+    }),
+  );
 });

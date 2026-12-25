@@ -3,75 +3,49 @@ import { definePlugin, every, fail, kernel, toFailure, type Ctx, type Text } fro
 import { check } from "#contracts/check";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
+import { modifiers } from "#contracts/modifiers";
 import { sheet } from "#contracts/sheet";
 import { readValues, values } from "#contracts/values";
+import { DEFAULT_SYSTEM, DIFFICULTIES, resolveCheck, stepDifficulty, systemSchema, type CheckSystem, type Difficulty, type Outcome } from "./rules.ts";
 
-/** What a die of twenty sides has to reach; up to COST less is a success with a price. */
-const NEEDED = { easy: 7, normal: 11, hard: 15 };
-const COST = 3;
-const STEP = 4;
-const MAX_NEEDED = 19;
 const SKIP = new Set(["not_found", "not_allowed", "invalid_input"]);
-
-const condSchema = z.union([
-  z.array(z.string()).min(1),
-  z.strictObject({ min: z.int().optional(), max: z.int().optional() }),
-]);
+const idStr = z.string().trim().min(1);
+const kindStr = idStr.max(40);
+const condSchema = z.union([z.array(z.string()).min(1), z.strictObject({ min: z.int().optional(), max: z.int().optional() })]);
 type Cond = z.infer<typeof condSchema>;
 
-const kindSchema = z.strictObject({
-  id: z.string().trim().min(1).max(40),
-  about: z.string().default("").describe("When this kind of check applies, for the bookkeeper"),
-});
-
 const costCommon = {
-  id: z.string().trim().min(1),
-  text: z.string().trim().min(1).describe("What happens when this price is paid, shown with the roll and told to the narrator"),
-  kind: z.string().trim().min(1).max(40).optional().describe("Limit this cost to one check kind"),
-  difficulty: z.enum(["easy", "normal", "hard"]).optional().describe("Limit this cost to one check difficulty"),
-  outcome: z.enum(["failure", "cost"]).optional().describe("Limit this cost to one outcome; defaults to failure"),
+  id: idStr,
+  text: idStr.describe("What happens when this price is paid, shown with the roll and told to the narrator"),
+  kind: kindStr.optional().describe("Limit this cost to one check kind"),
+  difficulty: z.enum(DIFFICULTIES).optional().describe("Limit this cost to one check difficulty"),
+  outcome: z.enum(["failure", "critical-failure", "cost"]).optional().describe("Limit this cost to one outcome; defaults to failure outcomes"),
 };
 const costSchema = z.union([
-  z.strictObject({
-    ...costCommon,
-    value: z.string().trim().min(1).describe("Sheet value id to advance or lower"),
-    by: z.int().refine((n) => n !== 0, "by cannot be 0").default(1).describe("How much to change the number"),
-  }),
-  z.strictObject({
-    ...costCommon,
-    value: z.string().trim().min(1).describe("Sheet value id to move to a stage"),
-    to: z.string().trim().min(1).describe("Stage name to move to"),
-  }),
-  z.strictObject({
-    ...costCommon,
-    item: z.string().trim().min(1).describe("Item id to lose from belongings"),
-    count: z.int().min(1).max(9999).default(1).describe("How many are lost"),
-  }),
+  z.strictObject({ ...costCommon, value: idStr.describe("Sheet value id"), by: z.int().refine((n) => n !== 0, "by cannot be 0").default(1) }),
+  z.strictObject({ ...costCommon, value: idStr.describe("Sheet value id"), to: idStr.describe("Stage name") }),
+  z.strictObject({ ...costCommon, item: idStr.describe("Item id"), count: z.int().min(1).max(9999).default(1) }),
 ]);
 type Cost = z.infer<typeof costSchema>;
 
 const harderSchema = z.strictObject({
-  id: z.string().trim().min(1),
-  if: z
-    .record(z.string(), condSchema)
-    .refine((cond) => Object.keys(cond).length > 0, "if needs at least one value condition")
-    .describe("Values that make matching checks harder, by id: allowed stage names, or numeric min/max"),
-  kinds: z.array(z.string().trim().min(1).max(40)).default([]).describe("Check kinds made harder; empty affects all checks"),
-  reason: z.string().trim().min(1).describe("Why the check is harder, shown with the roll and told to the narrator"),
-  steps: z.int().min(1).max(3).default(1).describe("How many difficulty steps harder"),
+  id: idStr,
+  if: z.record(z.string(), condSchema).refine((c) => Object.keys(c).length > 0, "if needs at least one value condition"),
+  kinds: z.array(kindStr).default([]),
+  reason: idStr,
+  steps: z.int().min(1).max(3).default(1),
 });
 
 const settings = z.strictObject({
-  kinds: z.array(kindSchema).default([]).meta({ description: "Named kinds of checks in this world, for matching failure costs and penalties", grows: true }),
+  system: systemSchema.optional().describe("Check rules of this world (d20, percentile or pool); defaults to 1d20"),
+  kinds: z.array(z.strictObject({ id: kindStr, about: z.string().default("") })).default([]).meta({ description: "Named kinds of checks in this world, for matching failure costs and penalties", grows: true }),
   costs: z.array(costSchema).default([]).meta({ description: "Prices paid on a failed check, most specific match first", grows: true }),
   harder: z.array(harderSchema).default([]).meta({ description: "Value conditions, such as full clocks, that make matching checks harder", grows: true }),
 });
 
-const uses = { kernel, values: every(values), sheet: every(sheet), items: every(items) };
-const state = {
-  /** A reported result never leads to another roll. */
-  open: z.boolean().default(false),
-};
+const uses = { kernel, values: every(values), sheet: every(sheet), items: every(items), modifiers: every(modifiers) };
+/** A reported result never leads to another roll. */
+const state = { open: z.boolean().default(false) };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -89,19 +63,15 @@ async function activeHarder(ctx: C, kind?: string) {
   return ctx.settings.harder.filter((rule) => (kind === undefined || appliesTo(rule.kinds, kind)) && holds(rule.if, current));
 }
 
-/** Lists every check kind declared in settings or referenced by a cost or penalty, for the bookkeeper. */
 function kindList(ctx: C): string[] {
   const seen = new Map(ctx.settings.kinds.map(({ id, about }) => [id.toLowerCase(), about ? `- ${id}: ${about}` : `- ${id}`]));
-  const add = (id: string) => {
-    if (!seen.has(id.toLowerCase())) seen.set(id.toLowerCase(), `- ${id}`);
-  };
+  const add = (id: string) => { if (!seen.has(id.toLowerCase())) seen.set(id.toLowerCase(), `- ${id}`); };
   for (const cost of ctx.settings.costs) if (cost.kind) add(cost.kind);
   for (const rule of ctx.settings.harder) for (const id of rule.kinds) add(id);
   return [...seen.values()];
 }
 
-const specificity = (cost: Cost) =>
-  (cost.kind ? 4 : 0) + (cost.difficulty ? 2 : 0) + (cost.outcome ? 1 : 0);
+const specificity = (cost: Cost) => (cost.kind ? 4 : 0) + (cost.difficulty ? 2 : 0) + (cost.outcome ? 1 : 0);
 
 /** Tries to apply one cost; returns false if the item is gone or the clock is already full. */
 async function applyCost(cost: Cost, ctx: C): Promise<boolean> {
@@ -125,20 +95,22 @@ async function applyCost(cost: Cost, ctx: C): Promise<boolean> {
   }
 }
 
-/** Settles at most one failure cost, choosing the most specific payable match first. */
-async function settleCost(ctx: C, kind: string, difficulty: "easy" | "normal" | "hard", outcome: "success" | "cost" | "failure"): Promise<Cost | undefined> {
-  if (outcome === "success" || ctx.settings.costs.length === 0) return undefined;
+async function settleCost(ctx: C, kind: string, difficulty: Difficulty, outcome: Outcome): Promise<Cost | undefined> {
+  const isFailure = outcome === "failure" || outcome === "critical-failure";
+  if ((!isFailure && outcome !== "cost") || ctx.settings.costs.length === 0) return undefined;
   const candidates = ctx.settings.costs
-    .filter(
-      (cost) =>
-        (!cost.kind || (kind !== "" && same(cost.kind, kind))) &&
-        (!cost.difficulty || cost.difficulty === difficulty) &&
-        (cost.outcome ? cost.outcome === outcome : outcome === "failure"),
-    )
+    .filter((c) => (!c.kind || (kind !== "" && same(c.kind, kind))) && (!c.difficulty || c.difficulty === difficulty) && (c.outcome ? c.outcome === outcome : isFailure))
     .sort((a, b) => specificity(b) - specificity(a));
   for (const cost of candidates) if (await applyCost(cost, ctx)) return cost;
   return undefined;
 }
+
+const targetText = (system: CheckSystem, needed: number): Text =>
+  system.kind === "percentile"
+    ? { key: "needed_under", values: { needed } }
+    : system.kind === "pool"
+      ? { key: "needed_pool", values: { needed, success: system.success } }
+      : { key: "needed", values: { needed } };
 
 /** Dice for what may fail. The difficulty is set before the roll, so no model decides how it goes. */
 export default definePlugin({ id: "official.checks", uses, state, settings })
@@ -147,12 +119,12 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
       await ctx.state.set("open", news.startsWith("[player]"));
       const active = (await activeHarder(ctx)).map((rule): [string, string] => [
         `dice/harder/${rule.id}`,
-        rule.kinds.length > 0
-          ? ctx.t("harder_kinds", { reason: rule.reason, kinds: rule.kinds.join(", ") })
-          : ctx.t("harder_all", { reason: rule.reason }),
+        rule.kinds.length > 0 ? ctx.t("harder_kinds", { reason: rule.reason, kinds: rule.kinds.join(", ") }) : ctx.t("harder_all", { reason: rule.reason }),
       ]);
+      const crit = ctx.settings.system?.critical;
       return {
         dice: ctx.t("rules"),
+        ...(crit && (crit.success !== undefined || crit.failure !== undefined) && { "dice/critical": ctx.t("critical_rules") }),
         ...((ctx.settings.costs.length > 0 || ctx.settings.harder.length > 0) && { "dice/costs": ctx.t("cost_rules") }),
         ...Object.fromEntries(active),
       };
@@ -163,26 +135,38 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
     },
   })
   .provide(check, {
-    async attempt({ what, difficulty, kind, helps, hinders }, ctx) {
+    async attempt({ what, difficulty, kind, person, edge, helps, hinders }, ctx) {
       if (!(await ctx.state.get("open"))) throw fail("not_allowed", "Only what the player tries is rolled for, once");
       await ctx.state.set("open", false);
-      const baseNeeded = NEEDED[difficulty];
+      const system = ctx.settings.system ?? DEFAULT_SYSTEM;
       const raised = await activeHarder(ctx, kind);
-      const needed = Math.min(MAX_NEEDED, baseNeeded + raised.reduce((sum, rule) => sum + rule.steps, 0) * STEP);
-      const reasons = raised.map((rule) => rule.reason);
-      const roll = () => 1 + Math.floor(ctx.random() * 20);
-      const dice = Boolean(helps) === Boolean(hinders) ? [roll()] : [roll(), roll()];
-      const rolled = helps ? Math.max(...dice) : Math.min(...dice);
-      const outcome = rolled >= needed ? "success" : rolled >= needed - COST ? "cost" : "failure";
-      const settled = await settleCost(ctx, kind, difficulty, outcome);
-      const row = (key: string, value: Text, values?: Record<string, string>) => ({ name: { key, values }, value });
-      const uneven = (key: string): Text => (dice.length > 1 ? { key } : "");
+      const mods = (await Promise.all(ctx.use.modifiers.map((m) => m.forCheck({ kind, what, person, system: system.kind })))).flat();
+      const modRating = mods.findLast((m) => m.rating !== undefined)?.rating;
+      const modBonus = mods.reduce((sum, m) => sum + (m.bonus ?? 0), 0);
+      const baseRating = system.kind === "percentile" ? system.base : system.kind === "pool" ? system.dice : 0;
+      const rating = modRating !== undefined ? modRating + modBonus : modBonus !== 0 ? baseRating + modBonus : undefined;
+      const extraSteps = raised.reduce((sum, rule) => sum + rule.steps, 0) + mods.reduce((sum, m) => sum + (m.steps ?? 0), 0);
+      const effective = stepDifficulty(difficulty, extraSteps);
+      const reasons = [...raised.map((rule) => rule.reason), ...mods.filter((m) => (m.steps ?? 0) > 0).map((m) => m.reason)];
+      const modReasons = mods.filter((m) => m.rating !== undefined || m.bonus !== undefined).map((m) => m.reason);
+      const [adv, dis] = [Boolean(helps) || edge === "advantage", Boolean(hinders) || edge === "disadvantage"];
+      const netEdge = adv === dis ? "none" : adv ? "advantage" : "disadvantage";
+      const result = resolveCheck(system, difficulty, effective, netEdge, ctx.random, rating);
+      const settled = await settleCost(ctx, kind, difficulty, result.outcome);
+      const isHarder = extraSteps > 0 && effective !== difficulty && result.target !== result.baseTarget;
+      const row = (key: string, value: Text, values?: Record<string, string | number>) => ({ name: { key, values }, value });
+      const hint: Text = result.edgeHint ? { key: result.edgeHint } : "";
       const rows = [
-        row(difficulty, { key: "needed", values: { needed: baseNeeded } }),
-        ...(needed > baseNeeded ? [row("harder", { key: "needed", values: { needed } }, { reason: reasons.join(", ") })] : []),
-        ...(helps ? [row("helps", uneven("higher"), { helps })] : []),
-        ...(hinders ? [row("hinders", uneven("lower"), { hinders })] : []),
-        row("rolled", { key: outcome }, { dice: dice.join(" / ") }),
+        row(difficulty, targetText(system, result.baseTarget)),
+        ...(isHarder ? [row("harder", targetText(system, result.target), { reason: reasons.join(", ") })] : []),
+        ...(modReasons.length > 0 ? [row("modifier", modReasons.join(", "))] : []),
+        ...(helps ? [row("helps", hint, { helps })] : []),
+        ...(hinders ? [row("hinders", hint, { hinders })] : []),
+        ...(!helps && edge === "advantage" ? [row("advantage", hint)] : []),
+        ...(!hinders && edge === "disadvantage" ? [row("disadvantage", hint)] : []),
+        result.hits !== undefined
+          ? row("rolled_pool", { key: result.outcome }, { dice: result.diceText, hits: result.hits })
+          : row("rolled", { key: result.outcome }, { dice: result.diceText }),
         ...(settled ? [row("price", settled.text)] : []),
       ];
       await ctx.show({ type: "card", title: { key: "title", values: { what } }, rows });
@@ -190,9 +174,10 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
         data: {
           reason: "check",
           tried: what,
-          outcome,
+          outcome: result.outcome,
           ...(kind && { kind }),
-          ...(needed > baseNeeded && { harder: reasons }),
+          ...(modReasons.length > 0 && { modifiers: modReasons }),
+          ...(isHarder && { harder: reasons }),
           ...(settled && { cost: settled.text }),
         },
       });

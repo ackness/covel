@@ -8,7 +8,7 @@ export function openSettings(world: WorldInfo | undefined, onModeChange: () => v
   const modelsSection = createModelsSection();
   const dialog: HTMLDialogElement = el(
     "dialog",
-    { className: "settings-dialog", ariaLabel: t("settings"), onclick: (e) => e.target === dialog && dialog.close(), onclose: () => dialog.remove() },
+    { className: "settings-dialog", ariaLabel: t("settings"), onclick: (e) => { if (e.target === dialog) dialog.close(); }, onclose: () => dialog.remove() },
     el(
       "div",
       { className: "adjust" },
