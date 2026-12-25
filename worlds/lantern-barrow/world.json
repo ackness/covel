@@ -21,6 +21,9 @@
     "official.plot",
     "official.items",
     "official.time",
+    "official.relations",
+    "official.scene",
+    "official.music",
     "official.journal",
     "official.guide",
     "official.checks",
@@ -52,6 +55,26 @@
     },
     "official.time": {
       "clock": { "file": { "en": "time.en.json", "zh": "time.zh.json" } }
+    },
+    "official.relations": {
+      "entities": { "file": { "en": "relations-entities.en.json", "zh": "relations-entities.zh.json" } },
+      "relations": { "file": { "en": "relations-edges.en.json", "zh": "relations-edges.zh.json" } }
+    },
+    "official.scene": {
+      "places": { "file": { "en": "scene-places.en.json", "zh": "scene-places.zh.json" } },
+      "cast": { "file": { "en": "scene-cast.en.json", "zh": "scene-cast.zh.json" } },
+      "start": {
+        "place": "crooked-antler",
+        "present": ["brannoc-hale", "sister-wren", "mirelle-voss"]
+      }
+    },
+    "official.music": {
+      "tracks": [
+        { "id": "barrow-vigil", "asset": "lantern-barrow/barrow-vigil.ogg", "loop": true },
+        { "id": "barrow-hall", "place": "hall-of-lamps", "asset": "lantern-barrow/barrow-tension.ogg", "loop": true },
+        { "id": "barrow-choir", "place": "choir-gallery", "asset": "lantern-barrow/barrow-tension.ogg", "loop": true },
+        { "id": "barrow-throne", "place": "throne-room", "asset": "lantern-barrow/barrow-tension.ogg", "loop": true }
+      ]
     },
     "official.checks": {
       "system": {

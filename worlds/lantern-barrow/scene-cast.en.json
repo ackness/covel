@@ -1,0 +1,8 @@
+[
+  { "id": "brannoc-hale", "name": "Brannoc Hale", "aliases": ["Brannoc", "veteran"], "about": "Retired soldier and sole survivor of a barrow delve twenty years ago", "image": { "image": "brannoc-hale.webp" } },
+  { "id": "sister-wren", "name": "Sister Wren", "aliases": ["Wren", "acolyte"], "about": "Young acolyte of the Order of the Dawn Lantern", "image": { "image": "sister-wren.webp" } },
+  { "id": "mirelle-voss", "name": "Mirelle Voss", "aliases": ["Mirelle", "innkeeper"], "about": "Keeper of the Crooked Antler Tavern", "image": { "image": "mirelle-voss.webp" } },
+  { "id": "aldous-penn", "name": "Reeve Aldous Penn", "aliases": ["Reeve Penn", "Penn"], "about": "Anxious village reeve of Greyreed", "image": { "image": "aldous-penn.webp" } },
+  { "id": "keeper-ysolde", "name": "Lampkeeper Ysolde", "aliases": ["Ysolde", "Lampkeeper"], "about": "Veteran keeper of Greyreed's hilltop watch-lamp", "image": { "image": "keeper-ysolde.webp" } },
+  { "id": "corvin-ashe", "name": "Corvin Ashe", "aliases": ["Corvin", "scholar"], "about": "Capital scholar pursuing old lamp-script", "image": { "image": "corvin-ashe.webp" } }
+]

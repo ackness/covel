@@ -1,0 +1,10 @@
+[
+  { "from": "greyreed-village", "to": "barrow-undead", "label": "Dread of the dark hill", "attitude": "hostile", "mutual": true },
+  { "from": "dawn-lantern-order", "to": "greyreed-village", "label": "Watch-lamp compact", "attitude": "ally", "mutual": true },
+  { "from": "sister-wren", "to": "dawn-lantern-order", "label": "Sworn acolyte", "attitude": "ally", "mutual": true },
+  { "from": "keeper-ysolde", "to": "dawn-lantern-order", "label": "Forty-year keeper", "attitude": "ally", "mutual": true },
+  { "from": "mirelle-voss", "to": "greyreed-village", "label": "Tavern hearth", "attitude": "friendly", "mutual": true },
+  { "from": "brannoc-hale", "to": "keeper-ysolde", "label": "Old debt", "attitude": "friendly", "mutual": true },
+  { "from": "aldous-penn", "to": "mirelle-voss", "label": "Guarded distrust", "attitude": "tense", "mutual": true },
+  { "from": "corvin-ashe", "to": "aldous-penn", "label": "Bribed cottage access", "attitude": "tense", "mutual": true, "hidden": true }
+]

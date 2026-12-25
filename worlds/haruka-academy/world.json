@@ -14,11 +14,13 @@
   "plugins": [
     "official.narrator-dialogue",
     "official.scene",
+    "official.music",
     "official.time",
     "official.sheet",
     "official.relations",
     "official.plot",
     "official.lore",
+    "official.items",
     "official.bookkeeper",
     "official.guide",
     "official.journal"
@@ -36,6 +38,9 @@
         "present": ["kamishiro-mio", "asakura-rin"]
       }
     },
+    "official.music": {
+      "tracks": { "file": { "en": "music.en.json", "zh": "music.zh.json" } }
+    },
     "official.time": {
       "clock": { "file": { "en": "time.en.json", "zh": "time.zh.json" } }
     },
@@ -52,6 +57,9 @@
     },
     "official.lore": {
       "entries": { "file": { "en": "lore.en.json", "zh": "lore.zh.json" } }
+    },
+    "official.items": {
+      "start": { "file": { "en": "items.en.json", "zh": "items.zh.json" } }
     }
   }
 }

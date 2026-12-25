@@ -1,0 +1,11 @@
+[
+  { "id": "greyreed-village", "name": "Greyreed Village", "kind": "faction", "aliases": ["Greyreed", "villagers"], "about": "Marsh-edge settlement living under the hilltop watch-lamp." },
+  { "id": "dawn-lantern-order", "name": "Order of the Dawn Lantern", "kind": "faction", "aliases": ["Order"], "about": "Lampkeepers sworn to keep light between the living and the dead." },
+  { "id": "barrow-undead", "name": "Barrow Choir & Undead", "kind": "faction", "aliases": ["Marsh King", "barrow dead"], "about": "Drowned voices stirring beneath the bronze tomb doors." },
+  { "id": "brannoc-hale", "name": "Brannoc Hale", "kind": "person", "aliases": ["Brannoc"], "about": "Scarred veteran drinking at the Crooked Antler." },
+  { "id": "sister-wren", "name": "Sister Wren", "kind": "person", "aliases": ["Wren"], "about": "Dawn Lantern acolyte inspecting the dead beacon." },
+  { "id": "mirelle-voss", "name": "Mirelle Voss", "kind": "person", "aliases": ["Mirelle"], "about": "Innkeeper of the Crooked Antler." },
+  { "id": "aldous-penn", "name": "Reeve Aldous Penn", "kind": "person", "aliases": ["Penn"], "about": "Greyreed's anxious village reeve." },
+  { "id": "keeper-ysolde", "name": "Lampkeeper Ysolde", "kind": "person", "aliases": ["Ysolde"], "about": "Missing keeper of the hilltop beacon." },
+  { "id": "corvin-ashe", "name": "Corvin Ashe", "kind": "person", "aliases": ["Corvin"], "about": "Capital scholar who secretly unsealed the barrow.", "hidden": true }
+]

@@ -1,0 +1,10 @@
+[
+  { "id": "upper-council", "name": "上城议会", "kind": "faction", "aliases": ["议会"], "about": "推行封潮令、收紧遗物管制与下潮区封锁的执政议会。" },
+  { "id": "tide-guild", "name": "鉴潮公会", "kind": "faction", "aliases": ["公会"], "about": "负责鉴定遗物、保管档案与敲响潮钟的专业行会。" },
+  { "id": "mid-dockhands", "name": "中港码头脚夫", "kind": "faction", "aliases": ["水手", "脚夫"], "about": "守在栈桥、船帮与无声栈之间的中港底层劳工。" },
+  { "id": "salt-fangs", "name": "盐牙帮", "kind": "faction", "aliases": ["走私帮"], "about": "掌控盐市黑市与秘密下潮暗门的下潮区走私势力。" },
+  { "id": "su-yao", "name": "苏窈", "kind": "person", "aliases": ["苏鉴潮官"], "about": "攥着齐老半封信的正式鉴潮官。" },
+  { "id": "iron-meg", "name": "铁姑", "kind": "person", "aliases": ["盐牙二当家"], "about": "重承诺却铁腕的盐牙帮二当家。" },
+  { "id": "chen-yuanshan", "name": "陈远山", "kind": "person", "aliases": ["陈议长"], "about": "手腕圆滑、力推封潮令的上城议长。" },
+  { "id": "grey-falcon", "name": "灰隼", "kind": "person", "aliases": ["灰队长"], "about": "把守封潮关的私队队长。" }
+]

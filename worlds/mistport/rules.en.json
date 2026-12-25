@@ -1,0 +1,20 @@
+[
+  {
+    "id": "tide-seal-decree",
+    "name": "Tide-Seal Decree",
+    "category": "law",
+    "text": "Passing Tide-Seal Gate into the Undertow requires a stamped Council permit; unauthorized salvage risks detention or warrant."
+  },
+  {
+    "id": "guild-appraisal",
+    "name": "Guild Appraisal Statute",
+    "category": "law",
+    "text": "Every active Undertow relic must be cataloged by a licensed Tide-Reader before sale or channeling."
+  },
+  {
+    "id": "no-open-flame",
+    "name": "Cold-Light Only Below Step Ninety",
+    "category": "taboo",
+    "text": "Never carry open flames past the Drawdown Steps—only fog-lamps drive mist back without triggering volatile tide-gas or fog beasts."
+  }
+]

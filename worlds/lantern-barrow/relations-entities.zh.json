@@ -1,0 +1,11 @@
+[
+  { "id": "greyreed-village", "name": "灰苇村村民", "kind": "faction", "aliases": ["灰苇村", "村民"], "about": "在山巅古灯庇护下讨生活的沼泽村落。" },
+  { "id": "dawn-lantern-order", "name": "黎明灯修会", "kind": "faction", "aliases": ["修会"], "about": "立誓以灯火隔绝生死的守灯修会。" },
+  { "id": "barrow-undead", "name": "古冢亡灵与咏唱者", "kind": "faction", "aliases": ["沼泽王", "古冢亡灵"], "about": "在青铜墓门之下逐渐苏醒的沉村亡魂。" },
+  { "id": "brannoc-hale", "name": "布兰诺克・黑尔", "kind": "person", "aliases": ["布兰诺克"], "about": "独坐酒馆暗角的古冢幸存老兵。" },
+  { "id": "sister-wren", "name": "雷恩修女", "kind": "person", "aliases": ["雷恩"], "about": "前来巡检古灯的黎明灯修女。" },
+  { "id": "mirelle-voss", "name": "梅瑞尔・沃斯", "kind": "person", "aliases": ["梅瑞尔"], "about": "歪角鹿酒馆老板娘。" },
+  { "id": "aldous-penn", "name": "村长阿尔多斯・潘恩", "kind": "person", "aliases": ["潘恩"], "about": "焦虑不安的灰苇村村长。" },
+  { "id": "keeper-ysolde", "name": "守灯人伊索德", "kind": "person", "aliases": ["伊索德"], "about": "提灯走入古冢的失踪守灯人。" },
+  { "id": "corvin-ashe", "name": "科尔文・艾什", "kind": "person", "aliases": ["科尔文"], "about": "暗中盗走古灯灯心的王都学者。", "hidden": true }
+]

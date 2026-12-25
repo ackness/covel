@@ -1,0 +1,50 @@
+[
+  {
+    "id": "crooked-antler",
+    "name": "The Crooked Antler Tavern",
+    "aliases": ["Crooked Antler", "tavern", "inn", "Greyreed"],
+    "about": "Warm oak hearth and hanging oil lamps where Greyreed's locals trade rumors and supplies.",
+    "image": { "image": "crooked-stag-tavern.webp" },
+    "mood": "warm"
+  },
+  {
+    "id": "lampkeepers-cottage",
+    "name": "Lampkeeper's Cottage",
+    "aliases": ["cottage", "Ysolde's cottage"],
+    "about": "Low stone house at the foot of the barrow hill, lined with lamp-oil jars and forty years of watch logs.",
+    "image": { "image": "lampkeepers-cottage.webp" },
+    "mood": "quiet"
+  },
+  {
+    "id": "bronze-doors",
+    "name": "The Bronze Tomb Doors",
+    "aliases": ["bronze doors", "tomb doors", "barrow entrance"],
+    "about": "Heavy bronze doors halfway up the marsh hill, their wax seals cracked from within.",
+    "image": { "image": "bronze-tomb-doors.webp" },
+    "mood": "ominous"
+  },
+  {
+    "id": "hall-of-lamps",
+    "name": "Hall of Lamps",
+    "aliases": ["lamp hall", "sconce gallery"],
+    "about": "First subterranean gallery lined with thirty-six pairs of cold bronze wall sconces and trimmed wick markers.",
+    "image": { "image": "hall-of-lamps.webp" },
+    "mood": "tense"
+  },
+  {
+    "id": "choir-gallery",
+    "name": "Choir Gallery",
+    "aliases": ["choir", "vaulted crypt"],
+    "about": "Vaulted limestone crypt lined with hooded stone effigies and drifting blue-tinted mist.",
+    "image": { "image": "choir-gallery.webp" },
+    "mood": "dread"
+  },
+  {
+    "id": "throne-room",
+    "name": "The Barrow King's Throne Room",
+    "aliases": ["throne", "inner chamber", "Marsh King's hall"],
+    "about": "Pillared stone sanctum centered on a smoking bronze oil brazier before the Marsh King's ancient throne.",
+    "image": { "image": "throne-room.webp" },
+    "mood": "grim"
+  }
+]
