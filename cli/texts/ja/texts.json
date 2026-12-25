@@ -166,5 +166,9 @@
   "stage_prev": "前へ",
   "stage_next": "次へ",
   "stage_skip": "すべて表示",
-  "stage_empty": "物語の始まりを待っています……"
+  "stage_empty": "物語の始まりを待っています……",
+  "auto_limit": "自動ターン数（1〜20）",
+  "auto_start": "自動進行",
+  "auto_progress": "自動進行 · 残り {count}",
+  "auto_prompt": "物語を続けてください。"
 }

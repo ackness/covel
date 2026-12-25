@@ -166,5 +166,9 @@
   "stage_prev": "上一句",
   "stage_next": "下一句",
   "stage_skip": "跳到末尾",
-  "stage_empty": "等待故事开始……"
+  "stage_empty": "等待故事开始……",
+  "auto_limit": "自动回合数（1–20）",
+  "auto_start": "自动推进",
+  "auto_progress": "自动推进 · 剩余 {count}",
+  "auto_prompt": "继续推进故事。"
 }

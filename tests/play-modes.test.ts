@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createKernel, definePlugin, type Json } from "#kernel";
 import { model, type Message } from "#contracts/model";
+import { checkPack } from "../cli/check.ts";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { restore, save } from "../cli/program.ts";
@@ -157,4 +159,90 @@ test("official.narrator-gm and official.narrator-spectator run cleanly behind ma
   assert.deepEqual(sp1.slice(0, sp0.length), sp0);
   assert.match(sp1.at(-1)!.text, /^\[spectator\] Continue the story\./);
   assert.ok((await spGame.call("kernel@1/undo", null)).ok);
+});
+
+test("CLI /auto enforces 1..20 limit, stops on focus choices, and bilingual spectator/cast/gm packs pass checkPack", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-b10-cli-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const packsDir = join(dir, "packs");
+  const root = resolve(import.meta.dirname, "..");
+
+  const specDir = join(packsDir, "spectator-port");
+  await mkdir(specDir, { recursive: true });
+  await writeFile(
+    join(specDir, "world.json"),
+    JSON.stringify({
+      title: { en: "Harbor Watch", zh: "\u6e2f\u53e3\u65c1\u89c2" },
+      summary: { en: "Watch the harbor unfold.", zh: "\u65c1\u89c2\u6e2f\u53e3\u6545\u4e8b\u3002" },
+      main: "official.narrator-spectator",
+      plugins: ["official.narrator-spectator", "official.time"],
+      settings: { "official.narrator-spectator": { world: { file: { en: "en.md", zh: "zh.md" } } } },
+    }),
+  );
+  await writeFile(join(specDir, "en.md"), "Lanterns sway above the quay.");
+  await writeFile(join(specDir, "zh.md"), "\u706f\u7b3c\u5728\u7801\u5934\u4e0a\u65b9\u6447\u66f3\u3002");
+
+  const castDir = join(packsDir, "cast-port");
+  await mkdir(castDir, { recursive: true });
+  await writeFile(
+    join(castDir, "world.json"),
+    JSON.stringify({
+      title: { en: "Harbor Voices", zh: "\u6e2f\u53e3\u7fa4\u50cf" },
+      summary: { en: "Multiple voices.", zh: "\u591a\u89d2\u8272\u5bf9\u8bdd\u3002" },
+      main: "official.narrator-cast",
+      plugins: ["official.narrator-cast"],
+      settings: {
+        "official.narrator-cast": {
+          world: { file: { en: "en.md", zh: "zh.md" } },
+          cast: { file: { en: "cast.en.json", zh: "cast.zh.json" } },
+        },
+      },
+    }),
+  );
+  await writeFile(join(castDir, "en.md"), "Evening on the dock.");
+  await writeFile(join(castDir, "zh.md"), "\u7801\u5934\u7684\u508d\u665a\u3002");
+  await writeFile(join(castDir, "cast.en.json"), JSON.stringify([{ id: "su", name: "Su Yao", voice: "Calm clerk." }]));
+  await writeFile(join(castDir, "cast.zh.json"), JSON.stringify([{ id: "su", name: "\u82cf\u7a88", voice: "\u6c89\u7740\u7684\u4e66\u8bb0\u3002" }]));
+
+  const gmDir = join(packsDir, "gm-port");
+  await mkdir(gmDir, { recursive: true });
+  await writeFile(
+    join(gmDir, "world.json"),
+    JSON.stringify({
+      title: { en: "Harbor GM", zh: "\u6e2f\u53e3\u4e3b\u6301" },
+      summary: { en: "You run the table.", zh: "\u7531\u4f60\u4e3b\u6301\u6545\u4e8b\u3002" },
+      main: "official.narrator-gm",
+      plugins: ["official.narrator-gm"],
+      settings: { "official.narrator-gm": { world: { file: { en: "en.md", zh: "zh.md" } }, party: "Mira" } },
+    }),
+  );
+  await writeFile(join(gmDir, "en.md"), "A foggy dock.");
+  await writeFile(join(gmDir, "zh.md"), "\u96fe\u4e2d\u7801\u5934\u3002");
+
+  const packs = findPacks({ packs: packsDir });
+  for (const folder of [specDir, castDir, gmDir]) {
+    const check = await checkPack(packs, folder, join(dir, "check.db"));
+    assert.deepEqual(check.problems, [], `${folder}: ${check.problems.join("\n")}`);
+  }
+
+  // CLI /auto 3 advances exactly 3 steps; /auto 0 and /auto 21 are rejected cleanly.
+  const cliDb = join(dir, "cli.db");
+  const run = spawnSync(
+    process.execPath,
+    [join(root, "cli/play.ts"), "--demo", "--packs", packsDir, "--world", "spectator-port", "--language", "en", "--games", cliDb],
+    { cwd: root, input: "/auto 0\n/auto 21\n/auto 3\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal((run.stdout.match(/That input does not fit/g) ?? []).length, 2);
+  const autoMatches = run.stdout.match(/\[spectator\] Continue the story\./g) ?? [];
+  assert.equal(autoMatches.length, 3);
+
+  // CLI /auto stops immediately when a focus choice (character creation on mist-harbour) is active.
+  const stopped = spawnSync(
+    process.execPath,
+    [join(root, "cli/play.ts"), "--demo", "--world", "mist-harbour", "--language", "en", "--games", join(dir, "mh.db")],
+    { cwd: root, input: "/auto 3\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(stopped.status, 0, stopped.stderr);
+  assert.doesNotMatch(stopped.stdout, /Continue the story/);
 });

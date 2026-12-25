@@ -166,5 +166,9 @@
   "stage_prev": "Previous",
   "stage_next": "Next",
   "stage_skip": "Show all",
-  "stage_empty": "Waiting for the story…"
+  "stage_empty": "Waiting for the story…",
+  "auto_limit": "Auto turns (1–20)",
+  "auto_start": "Auto-advance",
+  "auto_progress": "Auto · {count}",
+  "auto_prompt": "Continue the story."
 }
