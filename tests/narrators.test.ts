@@ -1,0 +1,424 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { createKernel, definePlugin, type Json } from "#kernel";
+import { facts } from "#contracts/facts";
+import { model, type Message } from "#contracts/model";
+import { storageMemory } from "../plugins/storage-memory/index.ts";
+import { castFromScene, matchDialogueLine, parseDialogue } from "../web/shared/dialogue.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
+import { createPluginHarness, official } from "./plugin-harness.ts";
+
+const usage = { input: 20, cached: 0, output: 15 };
+
+test("official.narrator-cast voices present cast with cache-safe prefixes, stop abort, exact-id/empty-scene/reserved-id safety, and undo/restore", async () => {
+  const actorCalls: { speaker: string; sys: string; messages: Message[] }[] = [];
+  const judgeInputs: string[] = [];
+  let failSpeaker: string | undefined;
+  let abortOnSpeaker: (() => void) | undefined;
+  let narratorCalls = 0;
+
+  const castModel = definePlugin({ id: "test.cast-model", scope: "host" }).provide(model, {
+    async text({ purpose, messages }, ctx) {
+      if (purpose === "judge") {
+        judgeInputs.push(messages.at(-1)!.text);
+        return { model: "test", text: "none", toolCalls: [], usage };
+      }
+      if (purpose === "actor") {
+        const sys = messages[0]!.text;
+        const speaker = /ONLY as (.+?) in/.exec(sys)?.[1] ?? "unknown";
+        actorCalls.push({ speaker, sys, messages: structuredClone(messages) });
+        if (abortOnSpeaker) { const stop = abortOnSpeaker; abortOnSpeaker = undefined; stop(); if (ctx.signal.aborted) throw new Error("aborted"); }
+        if (speaker === failSpeaker) throw new Error("actor down");
+        if (speaker === "Adam") return { model: "test", text: '"Zinnia left a lantern by the gate."', toolCalls: [], usage };
+        if (speaker === "Ben") return { model: "test", text: '"Hi."', toolCalls: [], usage };
+        return { model: "test", text: `"${speaker} responds (${messages.length})."`, toolCalls: [], usage };
+      }
+      narratorCalls += 1;
+      return { model: "test", text: "Silent courtyard.", toolCalls: [], usage };
+    },
+  });
+
+  const makeK = () => createKernel({ plugins: [storageMemory(), castModel, ...official.plugins], texts: official.texts, random: () => 0.5 });
+  const k = makeK();
+  const game = await k.create({
+    id: "cast-g", main: "official.narrator-cast", plugins: ["official.narrator-cast", "official.scene", "official.time", "official.sheet"],
+    settings: {
+      "official.narrator-cast": {
+        world: "Lantern pier.", maxSpeakers: 2, strategy: "mention",
+        cast: [
+          { id: "su", name: "Su Yao", aliases: ["Clerk"], voice: "Measured clerk." },
+          { id: "lin", name: "Captain Lin", aliases: ["Skipper"], voice: "Blunt smuggler." },
+          { id: "ge", name: "Old Ge", voice: "Cautious boatman." },
+        ],
+      },
+      "official.scene": { places: [{ id: "pier", name: "Pier" }], cast: [{ id: "su", name: "Su Yao" }, { id: "lin", name: "Captain Lin" }, { id: "ge", name: "Old Ge" }], start: { place: "pier", present: ["su", "lin"] } },
+      "official.sheet": { values: [{ id: "tide", name: "Tide", rule: "Height", start: 3, min: 0, max: 10 }] },
+    },
+  });
+  await game.resume();
+  assert.deepEqual(actorCalls.map((c) => c.speaker), ["Su Yao", "Captain Lin"]);
+  assert.match(actorCalls[0]!.messages.at(-1)!.text, /Tide/);
+  const suFirst = structuredClone(actorCalls[0]!.messages);
+
+  // Alias mention orders Captain Lin first; Su Yao preserves prefix, hears Lin's line, and formats Name: "...".
+  actorCalls.length = 0;
+  assert.ok((await game.call("main@1/respond", { text: "Skipper, is the boat ready?" })).ok);
+  assert.deepEqual(actorCalls.map((c) => c.speaker), ["Captain Lin", "Su Yao"]);
+  assert.deepEqual(actorCalls[1]!.messages.slice(0, suFirst.length), suFirst);
+  assert.doesNotMatch(actorCalls[1]!.messages.at(-1)!.text, /Tide/);
+  assert.match(actorCalls[1]!.messages.at(-1)!.text, /Captain Lin:/);
+  const shown = game.render(game.steps().at(-1)!.shows[0]!, "en");
+  assert.ok(shown.type === "text" && /^Captain Lin: "Captain Lin responds[\s\S]*\n\nSu Yao: "Su Yao responds/.test(shown.text));
+
+  // Player setting maxSpeakers=1 + round-robin rotates without repeating last speaker; partial failure degrades cleanly.
+  assert.ok((await game.call("kernel@1/change", { set: { "official.narrator-cast": { maxSpeakers: 1, strategy: "round-robin" } } })).ok);
+  actorCalls.length = 0;
+  assert.ok((await game.call("main@1/respond", { text: "Wait." })).ok);
+  assert.deepEqual(actorCalls.map((c) => c.speaker), ["Captain Lin"]);
+
+  assert.ok((await game.call("kernel@1/change", { set: { "official.narrator-cast": { maxSpeakers: 2 } } })).ok);
+  failSpeaker = "Su Yao";
+  assert.ok((await game.call("main@1/respond", { text: "Anyone?" })).ok);
+  assert.ok((game.render(game.steps().at(-1)!.shows[0]!, "en") as { text: string }).text.startsWith("Captain Lin:"));
+  failSpeaker = undefined;
+
+  // Restore & undo preserve state.
+  assert.equal((await makeK().restore("cast-copy", await k.save("cast-g"))).steps().length, game.steps().length);
+  const respondsBefore = game.steps().filter((s) => s.call.name === "main@1/respond").length;
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.equal(game.steps().filter((s) => s.call.name === "main@1/respond").length, respondsBefore - 1);
+
+  // 3rd rotating actor receives established sheet/time facts on first spoken turn; game.stop() halts mid-turn immediately.
+  const rot = await k.create({
+    id: "cast-rot", main: "official.narrator-cast", plugins: ["official.narrator-cast", "official.time", "official.sheet"],
+    settings: {
+      "official.narrator-cast": { world: "Pier.", maxSpeakers: 2, strategy: "round-robin", cast: [{ id: "su", name: "Su Yao", voice: "C." }, { id: "lin", name: "Captain Lin", voice: "S." }, { id: "ge", name: "Old Ge", voice: "B." }] },
+      "official.sheet": { values: [{ id: "tide", name: "Tide", rule: "H", start: 4, min: 0, max: 10 }] },
+    },
+  });
+  actorCalls.length = 0;
+  await rot.resume();
+  actorCalls.length = 0;
+  assert.ok((await rot.call("main@1/respond", { text: "What is the tide?" })).ok);
+  assert.equal(actorCalls[0]!.speaker, "Old Ge");
+  assert.match(actorCalls[0]!.messages.at(-1)!.text, /Tide.*4/);
+  assert.match(actorCalls[0]!.messages.at(-1)!.text, /Morning/);
+
+  actorCalls.length = 0;
+  abortOnSpeaker = () => rot.stop();
+  const aborted = await rot.call("main@1/respond", { text: "Hold." });
+  assert.equal(!aborted.ok && aborted.error.code, "cancelled");
+  assert.equal(actorCalls.length, 1);
+
+  // Empty scene falls back to narrator; exact-id beats alias & dedupes; multi-speaker before reaches lore & bookkeeper; "_narrator"/"_news" never collide.
+  actorCalls.length = 0; narratorCalls = 0;
+  const empty = await k.create({
+    id: "empty-sc", main: "official.narrator-cast", plugins: ["official.narrator-cast", "official.scene"],
+    settings: {
+      "official.narrator-cast": { world: "Yard.", cast: [{ id: "_narrator", name: "Ada", voice: "ADA_VOICE" }] },
+      "official.scene": { places: [{ id: "yard", name: "Yard" }, { id: "vault", name: "Vault" }], cast: [{ id: "_narrator", name: "Ada" }], start: { place: "yard", present: [] } },
+    },
+  });
+  await empty.resume();
+  assert.equal(actorCalls.length, 0);
+  assert.equal(narratorCalls, 1);
+
+  actorCalls.length = 0;
+  const alias = await k.create({
+    id: "alias-sc", main: "official.narrator-cast", plugins: ["official.narrator-cast", "official.scene"],
+    settings: {
+      "official.narrator-cast": { world: "Dock.", maxSpeakers: 3, strategy: "mention", cast: [{ id: "ann", name: "Ann", aliases: ["Bob"], voice: "ANN_VOICE" }, { id: "bob", name: "Bob", voice: "BOB_VOICE" }] },
+      "official.scene": { places: [{ id: "dock", name: "Dock" }], cast: [{ id: "ann", name: "Ann" }, { id: "bob", name: "Bob" }, { id: "dup", name: "Ann" }], start: { place: "dock", present: ["ann", "bob", "dup"] } },
+    },
+  });
+  await alias.resume();
+  assert.deepEqual(actorCalls.map((c) => c.speaker), ["Ann", "Bob"]);
+  assert.match(actorCalls[0]!.sys, /ANN_VOICE/);
+  assert.match(actorCalls[1]!.sys, /BOB_VOICE/);
+
+  // Actor id "_news" alongside Ben preserves full multi-speaker before for lore + bookkeeper.
+  actorCalls.length = 0; judgeInputs.length = 0;
+  const multi = await k.create({
+    id: "multi-news", main: "official.narrator-cast", plugins: ["official.narrator-cast", "official.lore", "official.bookkeeper"],
+    settings: {
+      "official.narrator-cast": { world: "Gate.", maxSpeakers: 2, cast: [{ id: "_news", name: "Adam", voice: "Talk." }, { id: "ben", name: "Ben", voice: "Terse." }] },
+      "official.lore": { entries: [{ id: "zinnia", name: "Zinnia", category: "person", about: "Keeper.", text: "ZINNIA_LORE_FACT" }] },
+    },
+  });
+  await multi.resume();
+  actorCalls.length = 0; judgeInputs.length = 0;
+  assert.ok((await multi.call("main@1/respond", { text: "What next?" })).ok);
+  assert.match(actorCalls[0]!.messages.at(-1)!.text, /ZINNIA_LORE_FACT/);
+  assert.match(judgeInputs[0]!, /Zinnia left a lantern/);
+  assert.match(judgeInputs[0]!, /Ben: "Hi\."/);
+});
+
+test("official.narrator-gm, spectator, dialogue, shared diffFacts, and web/shared/dialogue parser work cleanly", async () => {
+  // GM mode ([gm], time after@1, check@1/attempt) & Spectator mode ([spectator], Continue chip, time + undo).
+  const gm = await createPluginHarness(
+    { "official.narrator-gm": { world: "Salt crypts.", party: "Mira the scout." } },
+    { main: "official.narrator-gm", plugins: ["official.narrator-gm", "official.time", "official.checks", "official.bookkeeper"], randoms: [0.7] },
+  );
+  const gm0 = structuredClone(gm.asked.find((r) => r.purpose === "narrate")!.messages);
+  assert.match(gm0[0]!.text, /Game Master[\s\S]*Mira the scout/);
+  const gmTurn = await gm.turn("A cold draft whistles.", "Mira tests the lock.", { name: "check@1/attempt", input: { what: "Pick lock", difficulty: "normal" } });
+  assert.deepEqual(gmTurn.narrateMessages.slice(0, gm0.length), gm0);
+  assert.match(gmTurn.narrateMessages.at(-1)!.text, /^\[gm\] A cold draft whistles/);
+  assert.match(gm.asked.findLast((r) => r.purpose === "narrate")!.last, /^\[event\] .*"reason":"check".*"Pick lock"/);
+  assert.match(JSON.stringify(await gm.viewsOf(gm.game, "en", "panel")), /Afternoon/);
+
+  const sp = await createPluginHarness(
+    { "official.narrator-spectator": { world: "Quiet harbor." } },
+    { main: "official.narrator-spectator", plugins: ["official.narrator-spectator", "official.time"] },
+  );
+  assert.ok((await sp.viewsOf(sp.game, "en", "ideas")).some((v) => v.block.type === "choices" && v.block.options.some((o) => o.label === "Continue story")));
+  const sp0 = structuredClone(sp.asked.at(-1)!.messages);
+  const sp1 = await sp.turn("Continue the story.", 'Su Yao: "Tide turns."');
+  assert.deepEqual(sp1.narrateMessages.slice(0, sp0.length), sp0);
+  assert.match(sp1.narrateMessages.at(-1)!.text, /^\[spectator\] Continue the story\./);
+  assert.match(JSON.stringify(await sp.viewsOf(sp.game, "en", "panel")), /Afternoon/);
+  assert.ok((await sp.game.call("kernel@1/undo", null)).ok);
+  assert.match(JSON.stringify(await sp.viewsOf(sp.game, "en", "panel")), /Morning/);
+
+  // Dialogue narrator behind main@1 with scene+time+plot coexistence, cache-safe prefix, undo/restore, and zh rules.
+  const dlg = await createPluginHarness(
+    {
+      "official.narrator-dialogue": { world: "Mistport pier." },
+      "official.scene": { places: [{ id: "pier", name: "Mist Pier", mood: "quiet" }], cast: [{ id: "su", name: "Su Yao" }, { id: "ge", name: "Old Ge" }], start: { place: "pier", present: ["su"] } },
+      "official.time": { clock: { parts: ["Morning", "Evening"], start: 0, day: 1 } },
+      "official.plot": { points: [{ id: "bell", quest: "Harbor", goal: "Hear bell", when: "Bell strikes." }] },
+    },
+    { main: "official.narrator-dialogue", plugins: ["official.narrator-dialogue", "official.bookkeeper", "official.scene", "official.time", "official.plot"] },
+  );
+  const d0 = structuredClone(dlg.asked.find((r) => r.purpose === "narrate")!.messages);
+  assert.match(d0[0]!.text, /Name: "\.\.\."/);
+  const d1 = await dlg.turn("Step onto planks", 'Su Yao: "Old Ge is coming."', { name: "scene@1/cast", input: { enter: ["ge"] } }, { name: "plot@1/happened", input: { id: "bell" } });
+  const seq1 = dlg.game.steps().at(-1)!.seq;
+  assert.deepEqual(d1.narrateMessages.slice(0, d0.length), d0);
+  const d2 = await dlg.turn("Ask tide", 'Old Ge: "Ebb falls fast."');
+  assert.deepEqual(d2.narrateMessages.slice(0, d1.narrateMessages.length), d1.narrateMessages);
+  assert.match(d2.narrator, /Old Ge[\s\S]*Evening/);
+  assert.equal((await dlg.roundTrip("dlg-copy")).steps().length, dlg.game.steps().length);
+  assert.ok((await dlg.game.call("kernel@1/undo", null)).ok);
+  assert.equal(dlg.game.steps().at(-1)!.parent, seq1);
+  const zhDlg = await createPluginHarness({ "official.narrator-dialogue": { world: "\u96fe\u6e2f\u3002" } }, { main: "official.narrator-dialogue", plugins: ["official.narrator-dialogue"], language: "zh-CN" });
+  assert.match(zhDlg.asked[0]!.messages[0]!.text, /\u59d3\u540d\uff1a/);
+
+  // Shared diffFacts: sends revocation once, resends after undo, and queries facts@1 once per turn in narrator-cast.
+  let activeFact: string | undefined = "Lantern glows pale blue.";
+  let tellCount = 0;
+  const userPrompts: string[] = [];
+  const probeFacts = definePlugin({ id: "test.probe-facts" }).provide(facts, {
+    async tell(): Promise<Record<string, string>> { tellCount += 1; return activeFact ? { "test.probe/lantern": activeFact } : {}; },
+    async check() { return ""; },
+  });
+  const capModel = definePlugin({ id: "test.cap", scope: "host" }).provide(model, {
+    async text({ messages }) { userPrompts.push(messages.at(-1)!.text); return { model: "test", text: "Quiet night.", toolCalls: [], usage }; },
+  });
+  for (const id of ["official.narrator-dialogue", "official.narrator-gm", "official.narrator-spectator"] as const) {
+    activeFact = "Lantern glows pale blue.";
+    userPrompts.length = 0;
+    const k = createKernel({ plugins: [storageMemory(), capModel, probeFacts, ...official.plugins], texts: official.texts });
+    const g = await k.create({ id: `d-${id}`, main: id, plugins: [id, "test.probe-facts"], settings: { [id]: { world: "Dock." } } });
+    await g.resume();
+    assert.match(userPrompts.at(-1)!, /Lantern glows pale blue/);
+    activeFact = undefined;
+    await g.call("main@1/respond", { text: "Wait." });
+    assert.match(userPrompts.at(-1)!, /No longer true:.*Lantern glows pale blue/);
+    await g.call("main@1/respond", { text: "Wait again." });
+    assert.doesNotMatch(userPrompts.at(-1)!, /No longer true:/);
+    await g.call("kernel@1/undo", null);
+    await g.call("kernel@1/undo", null);
+    await g.call("main@1/respond", { text: "Retry." });
+    assert.match(userPrompts.at(-1)!, /No longer true:.*Lantern glows pale blue/);
+  }
+  activeFact = "Bell tolls twice.";
+  tellCount = 0;
+  userPrompts.length = 0;
+  const ck = createKernel({ plugins: [storageMemory(), capModel, probeFacts, ...official.plugins], texts: official.texts });
+  const cg = await ck.create({
+    id: "dc", main: "official.narrator-cast", plugins: ["official.narrator-cast", "test.probe-facts"],
+    settings: { "official.narrator-cast": { world: "Harbor.", maxSpeakers: 2, cast: [{ id: "a", name: "Ada", voice: "S." }, { id: "b", name: "Ben", voice: "C." }] } },
+  });
+  await cg.resume();
+  assert.equal(tellCount, 1);
+  activeFact = undefined;
+  await cg.call("main@1/respond", { text: "Listen." });
+  assert.equal(tellCount, 2);
+  assert.equal(userPrompts.slice(-2).filter((p) => p.includes("No longer true:")).length, 2);
+
+  // web/shared/dialogue parser against scene cast.
+  const cast = castFromScene([
+    { plugin: "official.scene", block: { type: "card", title: "Mist Pier", image: "w/pier.webp", rows: [] } },
+    { plugin: "official.scene", block: { type: "card", title: "Su Yao", image: "w/su.webp", rows: [{ name: "Expression", value: "calm" }] } },
+    { plugin: "official.scene", block: { type: "card", title: "Old Ge", rows: [] } },
+    { plugin: "official.scene", block: { type: "card", title: "\u82cf\u7a88", image: "w/su-zh.webp", rows: [] } },
+  ]);
+  assert.equal(matchDialogueLine('Su Yao: "Hi."', []), undefined);
+  assert.deepEqual(matchDialogueLine('su yao: "Take this."', cast), { speaker: "Su Yao", avatar: "w/su.webp", text: '"Take this."' });
+  assert.deepEqual(matchDialogueLine('**Old Ge** (quietly): "Four strokes."', cast), { speaker: "Old Ge", text: '"Four strokes."' });
+  assert.deepEqual(matchDialogueLine('\u82cf\u7a88\uff1a\u201c\u96fe\u9759\u3002\u201d', cast), { speaker: "\u82cf\u7a88", avatar: "w/su-zh.webp", text: "\u201c\u96fe\u9759\u3002\u201d" });
+  assert.equal(matchDialogueLine("10:30 the bell rings.", cast), undefined);
+  assert.equal(matchDialogueLine("Su Yao:", cast, false), undefined);
+  assert.deepEqual(matchDialogueLine("Su Yao:", cast, true), { speaker: "Su Yao", avatar: "w/su.webp", text: "" });
+  assert.deepEqual(parseDialogue('Fog rolls.\n---\nSu Yao: "Come."\n\n> Old Ge: "Coming."', cast), [
+    { text: "Fog rolls." },
+    { speaker: "Su Yao", avatar: "w/su.webp", text: '"Come."' },
+    { speaker: "Old Ge", text: '"Coming."' },
+  ]);
+});
+
+test("narrator style settings and author's note preserve prompt prefix, localize, validate, and revert cleanly on undo/branch", async () => {
+  const h = await createPluginHarness({ "official.narrator": { world: "Mist hangs over the harbour." } }, { plugins: ["official.narrator"] });
+  const set = (fields: Record<string, Json>) => h.game.call("kernel@1/change", { set: { "official.narrator": fields } });
+
+  // Defaults emit zero style noise.
+  assert.equal(h.asked[0]!.last, '[event] {"reason":"start"}');
+  const t1 = await h.turn("Look out to sea.");
+  assert.equal(t1.narrator, "[player] Look out to sea.");
+  const prefix1 = structuredClone(t1.narrateMessages);
+  const beforeStyle = h.game.steps().at(-1)!.seq;
+
+  // Mid-game style change preserves prefix; unchanged turn stays quiet; delta emits only changed field; reset to default emits once.
+  assert.ok((await set({ perspective: "first", length: "short", dialogue: "high" })).ok);
+  const t2 = await h.turn("Hail ferryman.");
+  assert.deepEqual(t2.narrateMessages.slice(0, prefix1.length), prefix1);
+  assert.match(t2.narrator, /first person[\s\S]*short[\s\S]*spoken dialogue/i);
+  assert.equal((await h.turn("Wait.")).narrator, "[player] Wait.");
+
+  assert.ok((await set({ perspective: "omniscient" })).ok);
+  const t4 = await h.turn("Glance lighthouse.");
+  assert.match(t4.narrator, /omniscient/i);
+  assert.doesNotMatch(t4.narrator, /Passage length:|No longer true/);
+
+  assert.ok((await set({ perspective: "default", length: "medium", dialogue: "balanced" })).ok);
+  const t5 = await h.turn("Turn back.");
+  assert.match(t5.narrator, /default style[\s\S]*medium length[\s\S]*balanced mix/i);
+  assert.doesNotMatch(t5.narrator, /No longer true/);
+  assert.equal((await h.turn("Walk home.")).narrator, "[player] Walk home.");
+
+  // Author's note: prefix-safe inject, silent when unchanged, update without "No longer true", clear once, >400 rejected.
+  const preNote = structuredClone(h.asked.at(-1)!.messages);
+  assert.ok((await set({ note: "Emphasize salt air." })).ok);
+  const n1 = await h.turn("Check moorings.");
+  assert.deepEqual(n1.narrateMessages.slice(0, preNote.length), preNote);
+  assert.match(n1.narrator, /Author's note: Emphasize salt air\./);
+  assert.equal((await h.turn("Listen ropes.")).narrator, "[player] Listen ropes.");
+  assert.ok((await set({ note: "Quiet dialogue beat." })).ok);
+  assert.doesNotMatch((await h.turn("Hail watchman.")).narrator, /No longer true/);
+  assert.ok((await set({ note: "" })).ok);
+  assert.match((await h.turn("Nod.")).narrator, /Author's note: cleared/);
+  assert.equal((await h.turn("Walk.")).narrator, "[player] Walk.");
+  const tooLong = await set({ note: "x".repeat(401) });
+  assert.equal(!tooLong.ok && tooLong.error.code, "invalid_input");
+
+  // Restore & goto branch cleanly.
+  assert.equal((await h.roundTrip("st-copy")).steps().length, h.game.steps().length);
+  assert.ok((await h.game.call("kernel@1/goto", { step: beforeStyle })).ok);
+  assert.ok((await set({ perspective: "third" })).ok);
+  assert.match((await h.turn("Branch.")).narrator, /third person/i);
+
+  // zh-CN & ja localization + non-player/invalid field refusals.
+  const zh = await createPluginHarness(
+    { "official.narrator": { world: "\u6d77\u96fe\u3002", perspective: "second", length: "short", dialogue: "high", note: "\u52a0\u5f3a\u60ac\u7591\u3002" } },
+    { plugins: ["official.narrator"], language: "zh-CN" },
+  );
+  assert.match(zh.asked[0]!.last, /\u7b2c\u4e8c\u4eba\u79f0[\s\S]*\u7b80\u77ed[\s\S]*\u5bf9\u8bdd[\s\S]*\u4f5c\u8005\u5907\u6ce8\uff1a\u52a0\u5f3a\u60ac\u7591\u3002/);
+  const ja = await createPluginHarness(
+    { "official.narrator": { world: "\u9727\u306e\u6e2f\u3002", perspective: "first", length: "long", dialogue: "low" } },
+    { plugins: ["official.narrator"], language: "ja" },
+  );
+  assert.match(ja.asked[0]!.last, /\u4e00\u4eba\u79f0[\s\S]*\u6587\u306e\u9577\u3055[\s\S]*\u4f1a\u8a71\u306e\u5272\u5408/);
+
+  assert.equal((await zh.game.call("kernel@1/change", { set: { "official.narrator": { world: "x" } } })).ok, false);
+  assert.equal((await zh.game.call("kernel@1/change", { set: { "official.narrator": { perspective: "fourth" } } })).ok, false);
+  assert.equal((await zh.game.call("kernel@1/change", { set: { "official.narrator": { extra: "x" } } })).ok, false);
+});
+
+test("CLI /auto enforces 1..20 limit, stops on active focus/character baton, and halts immediately after failed follow-up", async (t) => {
+  const clean = cleanup(t);
+  const dir = await mkdtemp(join(tmpdir(), "covel-auto-cli-"));
+  clean.dir(dir);
+  const root = resolve(import.meta.dirname, "..");
+  const packsDir = join(dir, "packs");
+  const worldDir = join(packsDir, "check-spec");
+  await mkdir(worldDir, { recursive: true });
+  await writeFile(
+    join(worldDir, "world.json"),
+    JSON.stringify({
+      title: { en: "Check Watch", zh: "\u68c0\u5b9a\u65c1\u89c2" },
+      main: "official.narrator-spectator",
+      plugins: ["official.narrator-spectator", "official.bookkeeper", "official.checks"],
+      settings: { "official.narrator-spectator": { world: "Rusted gate." } },
+    }),
+  );
+
+  // 1. /auto 0 and /auto 21 rejected; /auto 3 advances exactly 3 steps.
+  const run = spawnSync(
+    process.execPath,
+    [join(root, "cli/play.ts"), "--demo", "--packs", packsDir, "--world", "check-spec", "--language", "en", "--games", join(dir, "ok.db")],
+    { cwd: root, input: "/auto 0\n/auto 21\n/auto 3\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal((run.stdout.match(/That input does not fit/g) ?? []).length, 2);
+  assert.equal((run.stdout.match(/\[spectator\] Continue the story\./g) ?? []).length, 3);
+
+  // 2. /auto stops on active focus choice (mist-harbour character creation).
+  const stopped = spawnSync(
+    process.execPath,
+    [join(root, "cli/play.ts"), "--demo", "--world", mistHarbourFolder, "--language", "en", "--games", join(dir, "mh.db")],
+    { cwd: root, input: "/auto 3\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(stopped.status, 0, stopped.stderr);
+  assert.doesNotMatch(stopped.stdout, /Continue the story/);
+
+  // 3. /auto halts immediately after a failed follow-up step with 0 retries or extra turns.
+  const sse = (delta: object, finish: string | null = null) =>
+    `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+  let reqCount = 0;
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      reqCount += 1;
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { tools?: unknown[] };
+      if (Array.isArray(body.tools) && body.tools.length > 0) {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(sse({ tool_calls: [{ index: 0, id: "t1", type: "function", function: { name: "check_1_attempt", arguments: '{"what":"Pick lock","difficulty":"normal"}' } }] }) + sse({}, "tool_calls") + "data: [DONE]\n\n");
+        return;
+      }
+      if (reqCount <= 2) {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(sse({ content: "Mira tests the lock." }) + sse({}, "stop") + "data: [DONE]\n\n");
+        return;
+      }
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "follow-up down" } }));
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  clean.add(() => closeHttp(server));
+  const modelsPath = join(dir, "models.json");
+  await writeFile(modelsPath, JSON.stringify({ providers: { mock: { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, key: "MOCK_AUTO_KEY" } }, text: { default: "mock/m" } }));
+
+  const child = spawn(
+    process.execPath,
+    [join(root, "cli/play.ts"), "--packs", packsDir, "--world", "check-spec", "--language", "en", "--games", join(dir, "fail.db"), "--models", modelsPath],
+    { cwd: root, env: { ...process.env, MOCK_AUTO_KEY: "sk-test" }, stdio: ["pipe", "pipe", "pipe"] },
+  );
+  let stderr = "";
+  child.stderr.on("data", (d) => (stderr += String(d)));
+  child.stdin.end("/auto 3\n/quit\n");
+  const [code] = (await once(child, "close")) as [number];
+  assert.equal(code, 0, stderr);
+  assert.equal(reqCount, 4);
+});

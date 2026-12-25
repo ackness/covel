@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Game, Json } from "#kernel";
+import type { SceneState } from "#contracts/scene";
+import { createPluginHarness, type Call } from "./plugin-harness.ts";
+
+const sceneSettings: Record<string, Json> = {
+  places: [
+    {
+      id: "classroom", name: "Class 2-B", aliases: ["Homeroom"], about: "Overlooking the harbour.",
+      image: "campus/class-default.webp",
+      images: [{ id: "day", image: "campus/class-day.webp" }, { id: "night", image: "campus/class-night.webp" }],
+      mood: "calm",
+    },
+    {
+      id: "library", name: "Library", image: "campus/library-day.webp",
+      images: [
+        { id: "morning", image: "campus/library-morning.webp" },
+        { id: "evening", image: "campus/library-evening.webp" },
+        { id: "night", image: "campus/library-night.webp" },
+      ],
+      mood: "quiet",
+    },
+  ],
+  cast: [
+    { id: "mio", name: "Kamishiro Mio", aliases: ["Mio"], about: "Class representative", image: "campus/mio.webp", expressions: [{ id: "thoughtful", name: "Thoughtful", image: "campus/mio-thoughtful.webp" }] },
+    { id: "rin", name: "Asakura Rin", aliases: ["Rin"], about: "Newspaper reporter", image: "campus/rin.webp", expressions: [{ id: "serious", name: "Serious", image: "campus/rin-serious.webp" }] },
+  ],
+  start: { place: "classroom", present: ["mio"] },
+};
+
+async function currentScene(game: Game): Promise<SceneState> {
+  const res = await game.call("scene@1/current", null);
+  assert.ok(res.ok, JSON.stringify(res));
+  return res.value as SceneState;
+}
+
+test("scene tracks time-of-day backdrops, view@1 card order, bilingual parts, custom rules, and no-clock fallback", async () => {
+  const h = await createPluginHarness(
+    { "official.narrator": { world: "Spring term." }, "official.scene": sceneSettings, "official.plot": { points: [] } },
+    { plugins: ["official.narrator", "official.bookkeeper", "official.time", "official.scene", "official.plot"] },
+  );
+
+  let state = await currentScene(h.game);
+  assert.equal(state.place, "classroom");
+  assert.equal(state.timeOfDay, "Morning");
+  assert.equal(state.backdrop, "campus/class-day.webp");
+  assert.deepEqual(state.present, [{ id: "mio", name: "Kamishiro Mio", aliases: ["Mio"], image: "campus/mio.webp" }]);
+
+  // view@1 emits place: "scene" with backdrop card first and cast portraits after; zh localizes row labels.
+  const sceneViews = (await h.viewsOf(h.game, "en", "scene")).map((v) => v.block);
+  assert.equal(sceneViews.length, 2);
+  assert.equal(sceneViews[0]!.type === "card" && sceneViews[0]!.image, "campus/class-day.webp");
+  assert.equal(sceneViews[1]!.type === "card" && sceneViews[1]!.title, "Kamishiro Mio");
+  const zhCard = (await h.viewsOf(h.game, "zh", "scene"))[0]!.block;
+  assert.ok(zhCard.type === "card" && zhCard.rows[0]?.name === "\u65f6\u6bb5" && zhCard.rows[1]?.name === "\u6c1b\u56f4");
+
+  // Morning -> Afternoon (day) -> Evening (night fallback); move to library -> exact evening -> night.
+  await h.turn("Chat in class");
+  assert.equal((await currentScene(h.game)).backdrop, "campus/class-day.webp");
+  await h.turn("Stay past dusk");
+  assert.equal((await currentScene(h.game)).backdrop, "campus/class-night.webp");
+  assert.ok((await h.game.call("scene@1/move", { place: "library" })).ok);
+  state = await currentScene(h.game);
+  assert.equal(state.backdrop, "campus/library-evening.webp");
+  assert.deepEqual(state.present, []);
+  await h.turn("Read late");
+  assert.equal((await currentScene(h.game)).backdrop, "campus/library-night.webp");
+
+  // Chinese default clock parts match canonical backdrops automatically.
+  const zh = await createPluginHarness(
+    { "official.narrator": { world: "Spring." }, "official.scene": sceneSettings },
+    { language: "zh-CN", plugins: ["official.narrator", "official.time", "official.scene"] },
+  );
+  assert.equal((await currentScene(zh.game)).backdrop, "campus/class-day.webp");
+  for (let i = 0; i < 3; i++) await zh.turn("\u7ee7\u7eed");
+  assert.equal((await currentScene(zh.game)).timeOfDay, "\u6df1\u591c");
+  assert.equal((await currentScene(zh.game)).backdrop, "campus/class-night.webp");
+
+  // Custom time rules + fallback timeOfDay without official.time.
+  const custom = await createPluginHarness(
+    {
+      "official.time": { clock: { parts: ["Homeroom", "After closing"] } },
+      "official.scene": { ...sceneSettings, times: [{ id: "day", match: ["Homeroom"] }, { id: "night", match: ["After closing"] }] },
+    },
+    { plugins: ["official.narrator", "official.time", "official.scene"] },
+  );
+  assert.equal((await currentScene(custom.game)).backdrop, "campus/class-day.webp");
+  await custom.turn("Wait until closing");
+  assert.equal((await currentScene(custom.game)).backdrop, "campus/class-night.webp");
+
+  const noClock = await createPluginHarness(
+    { "official.scene": { ...sceneSettings, start: { place: "library", present: [], timeOfDay: "morning" } } },
+    { plugins: ["official.narrator", "official.scene"] },
+  );
+  assert.equal((await currentScene(noClock.game)).backdrop, "campus/library-morning.webp");
+  assert.ok((await noClock.game.call("scene@1/move", { place: "library", timeOfDay: "night" })).ok);
+  assert.equal((await currentScene(noClock.game)).backdrop, "campus/library-night.webp");
+});
+
+test("scene updates cast/expressions/mood via bookkeeper, triggers plot, prefers exact ids, validates settings, and survives undo/branch/restore", async () => {
+  const h = await createPluginHarness(
+    {
+      "official.scene": sceneSettings,
+      "official.plot": { points: [{ id: "secret-meeting", quest: "After school", goal: "Meet in tense library", if: { place: ["library"], mood: ["tense"] }, tell: "A folded note rests on the table." }] },
+    },
+    { plugins: ["official.narrator", "official.bookkeeper", "official.time", "official.scene", "official.plot"] },
+  );
+
+  const t1 = await h.turn("Look around");
+  assert.match(t1.judge, /classroom \(Class 2-B; Homeroom\)/);
+  const t2 = await h.turn(
+    "Walk to library", "You enter.",
+    { name: "scene@1/move", input: { place: "Library", present: ["Mio", "Rin"] } },
+    { name: "scene@1/cast", input: { expressions: { mio: "Thoughtful", rin: "serious" }, mood: "tense" } },
+  );
+  let state = await currentScene(h.game);
+  assert.equal(state.place, "library");
+  assert.equal(state.mood, "tense");
+  assert.deepEqual(state.present.map((p) => p.image), ["campus/mio-thoughtful.webp", "campus/rin-serious.webp"]);
+  assert.ok(h.game.steps().some((s) => s.shows.some((sh) => sh.plugin === "official.plot")));
+
+  const t3 = await h.turn("Mio leaves", "Mio steps out.", { name: "scene@1/cast", input: { leave: ["mio"], expressions: { rin: "" }, mood: "" } });
+  assert.deepEqual(t3.narrateMessages.slice(0, t2.narrateMessages.length), t2.narrateMessages);
+  state = await currentScene(h.game);
+  assert.equal(state.mood, null);
+  assert.deepEqual(state.present, [{ id: "rin", name: "Asakura Rin", aliases: ["Rin"], image: "campus/rin.webp" }]);
+
+  // Exact id beats earlier alias/name.
+  const exact = await createPluginHarness(
+    {
+      "official.scene": {
+        places: [{ id: "old-pier", name: "Old Pier", aliases: ["port"] }, { id: "port", name: "Main Port" }],
+        cast: [{ id: "maya", name: "Maya", aliases: ["May"] }, { id: "may", name: "May Lin" }],
+        start: { place: "old-pier", present: [] },
+      },
+    },
+    { plugins: ["official.narrator", "official.bookkeeper", "official.scene"] },
+  );
+  await exact.turn("Head to port", "Arrived.", { name: "scene@1/move", input: { place: "port", present: ["may"] } }, { name: "scene@1/cast", input: { enter: ["May"], leave: [], expressions: {} } });
+  const exViews = (await exact.viewsOf(exact.game, "en", "scene")).map((v) => v.block);
+  assert.equal(exViews.length, 2);
+  assert.equal(exViews[0]!.type === "card" && exViews[0]!.title, "Main Port");
+  assert.equal(exViews[1]!.type === "card" && exViews[1]!.title, "May Lin");
+
+  // Invalid settings, bad moves/cast calls roll back cleanly; runtime add, undo/goto/restore/plugin-off/quiet work.
+  for (const [badScene, re] of [
+    [{ ...sceneSettings, start: { place: "missing", present: [] } }, /start\.place/],
+    [{ ...sceneSettings, start: { place: "classroom", present: ["ghost"] } }, /start\.present/],
+    [{ places: [{ id: "a", name: "A", images: [{ id: "day", image: "x.webp" }, { id: "DAY", image: "y.webp" }] }] }, /unique ids/],
+  ] as [Record<string, Json>, RegExp][]) {
+    await assert.rejects(createPluginHarness({ "official.scene": badScene }, { plugins: ["official.narrator", "official.scene"] }), { code: "invalid_input", message: re });
+  }
+
+  const inv = await createPluginHarness({ "official.scene": sceneSettings }, { plugins: ["official.narrator", "official.bookkeeper", "official.scene"] });
+  const beforeSteps = inv.game.steps().length;
+  assert.equal((await inv.game.call("scene@1/move", { place: "nowhere" })).ok, false);
+  assert.equal((await inv.game.call("scene@1/move", { place: "library", present: ["ghost"] })).ok, false);
+  assert.equal(inv.game.steps().length, beforeSteps);
+  const badCalls: Call[] = [
+    { name: "scene@1/cast", input: { enter: ["rin"], expressions: { rin: "nonexistent" } } },
+    { name: "scene@1/cast", input: { expressions: { rin: "serious" } } },
+    { name: "scene@1/cast", input: { enter: ["ghost"] } },
+  ];
+  await inv.turn("Talk to nobody", "Silence.", ...badCalls);
+  assert.deepEqual((await currentScene(inv.game)).present.map((p) => p.id), ["mio"]);
+
+  const startSeq = inv.game.steps().at(-1)!.seq;
+  assert.ok((await inv.game.call("kernel@1/change", { add: { "official.scene": { places: [{ id: "rooftop", name: "Rooftop", image: "campus/roof.webp" }], cast: [{ id: "kaho", name: "Shiina Kaho", image: "campus/kaho.webp" }] } } })).ok);
+  assert.ok((await inv.game.call("scene@1/move", { place: "rooftop", mood: "warm", present: ["kaho"] })).ok);
+  const roofSeq = inv.game.steps().at(-1)!.seq;
+  assert.equal((await currentScene(await inv.roundTrip("sc-copy"))).backdrop, "campus/roof.webp");
+  assert.ok((await inv.game.call("kernel@1/undo", null)).ok);
+  assert.equal((await currentScene(inv.game)).place, "classroom");
+  assert.ok((await inv.game.call("kernel@1/goto", { step: roofSeq })).ok);
+  assert.equal((await currentScene(inv.game)).place, "rooftop");
+  assert.ok((await inv.game.call("kernel@1/goto", { step: startSeq })).ok);
+  assert.ok((await inv.game.call("kernel@1/change", { off: ["official.scene"] })).ok);
+  assert.equal((await inv.viewsOf(inv.game, "en", "scene")).length, 0);
+
+  const quiet = await createPluginHarness({ "official.scene": {} }, { plugins: ["official.narrator", "official.scene"] });
+  assert.deepEqual(await quiet.game.views(), []);
+});
+
+test("music selects most specific track across scene and time, validates assets, and survives undo/branch/restore/disable", async () => {
+  const h = await createPluginHarness(
+    {
+      "official.time": { clock: { parts: ["Morning", "Night"], start: 0 } },
+      "official.scene": { places: [{ id: "harbor", name: "Mist Harbor", mood: "calm" }, { id: "tavern", name: "Crooked Antler", mood: "warm" }], start: { place: "harbor" } },
+      "official.music": {
+        tracks: [
+          { id: "fallback", asset: "port/default.ogg" },
+          { id: "night-only", time: "Night", asset: "port/night.ogg" },
+          { id: "tense-only", mood: "tense", asset: "port/tense.ogg" },
+          { id: "harbor-any", place: "harbor", asset: "port/harbor.ogg" },
+          { id: "harbor-tense", place: "harbor", mood: "tense", asset: "port/harbor-tense.ogg" },
+          { id: "harbor-tense-night", place: "harbor", mood: "tense", time: "Night", asset: "port/storm.ogg" },
+          { id: "tavern-warm", place: "Crooked Antler", mood: "warm", asset: "asset-abcd1234" },
+        ],
+      },
+    },
+    { plugins: ["official.narrator", "official.scene", "official.time", "official.music"] },
+  );
+  const soundOf = async (g = h.game) => (await g.views()).find((v) => v.plugin === "official.music" && v.block.type === "sound")?.block;
+
+  assert.deepEqual(await soundOf(), { type: "sound", asset: "port/harbor.ogg", loop: true });
+  assert.ok((await h.game.call("scene@1/move", { place: "harbor", mood: "tense" })).ok);
+  assert.deepEqual(await soundOf(), { type: "sound", asset: "port/harbor-tense.ogg", loop: true });
+  await h.turn("Watch the tide.");
+  assert.deepEqual(await soundOf(), { type: "sound", asset: "port/storm.ogg", loop: true });
+  assert.ok((await h.game.call("scene@1/move", { place: "tavern" })).ok);
+  const atTavern = h.game.steps().at(-1)!.seq;
+  assert.deepEqual(await soundOf(), { type: "sound", asset: "asset-abcd1234", loop: true });
+
+  // Undo, branch, restore, mid-game add, and plugin off.
+  assert.deepEqual(await soundOf(await h.roundTrip("bgm-copy")), { type: "sound", asset: "asset-abcd1234", loop: true });
+  assert.ok((await h.game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual(await soundOf(), { type: "sound", asset: "port/storm.ogg", loop: true });
+  assert.ok((await h.game.call("kernel@1/goto", { step: atTavern })).ok);
+  assert.ok((await h.game.call("kernel@1/change", { add: { "official.music": { tracks: [{ id: "tav-night", place: "tavern", mood: "warm", time: "Night", asset: "port/tav-night.ogg" }] } } })).ok);
+  assert.deepEqual(await soundOf(), { type: "sound", asset: "port/tav-night.ogg", loop: true });
+  assert.ok((await h.game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual(await soundOf(), { type: "sound", asset: "asset-abcd1234", loop: true });
+  assert.ok((await h.game.call("kernel@1/change", { off: ["official.music"] })).ok);
+  assert.equal(await soundOf(), undefined);
+
+  // Fallback to values@1 without official.scene; reject unsafe assets.
+  const noScene = await createPluginHarness(
+    { "official.time": { clock: { parts: ["Dawn", "Dusk"], start: 0 } }, "official.music": { tracks: [{ time: "Dusk", asset: "demo/dusk.wav" }] } },
+    { plugins: ["official.narrator", "official.time", "official.music"] },
+  );
+  assert.equal((await noScene.game.views()).find((v) => v.block.type === "sound"), undefined);
+  await noScene.turn("Wait till evening.");
+  assert.deepEqual((await noScene.game.views()).find((v) => v.block.type === "sound")?.block, { type: "sound", asset: "demo/dusk.wav", loop: true });
+
+  for (const bad of ["https://evil.example/a.mp3", "../secret.wav", "port/script.js", "port/a/b.ogg"]) {
+    await assert.rejects(
+      createPluginHarness({ "official.music": { tracks: [{ asset: bad }] } }, { plugins: ["official.narrator", "official.music"] }),
+      { code: "invalid_input" },
+    );
+  }
+});
