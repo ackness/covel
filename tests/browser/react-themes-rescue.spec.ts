@@ -396,10 +396,75 @@ test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external
   assert.equal(await page.evaluate(() => localStorage.getItem("theme")), "default");
   assert.equal(await trialBanner.count(), 0);
 
-  // Reopen Settings -> Appearance for virtual-clock timeout + Layer 4 sentinel checks.
+  // Reopen Settings -> Appearance for #6c/#6d trial themeSettings & world-scope confirmation sync, plus virtual-clock & Layer 4 sentinel checks.
   await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
   await dialog.waitFor({ state: "visible" });
   await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Appearance" }).click();
+
+  // #6c (Codex R2): Editing & resetting themeSettings during a Layer-3 trial stays ephemeral until Keep theme; Revert leaves storage & DOM intact!
+  await dialog.getByRole("button", { name: "Lantern Chronicle", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "lantern-chronicle");
+  await dialog.getByLabel("Theme name").fill("Lantern Trial");
+  await dialog.getByRole("button", { name: "Add theme" }).click();
+  await trialBanner.waitFor({ state: "visible" });
+
+  const trialGlow = dialog.locator('[data-slot="theme-settings-section"]').getByRole("spinbutton", { name: /Lantern glow warmth/ });
+  await trialGlow.fill("28");
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--theme-glow") === "28%");
+  assert.equal(await page.evaluate(() => localStorage.getItem("themeSettings")), null, "trial-time themeSettings edit must not persist before Keep theme");
+
+  await trialBanner.getByRole("button", { name: "Revert now" }).click();
+  await trialBanner.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--theme-glow") === "18%");
+  assert.equal(await page.evaluate(() => localStorage.getItem("themeSettings")), null, "reverting trial must leave themeSettings untouched");
+  assert.equal(await dialog.locator('[data-slot="theme-settings-section"]').getByRole("spinbutton", { name: /Lantern glow warmth/ }).inputValue(), "18");
+
+  // Repeating the trial and clicking Keep theme persists the edited themeSettings cleanly; resetting during a second trial is also ephemeral until Keep!
+  const lanternTrialRow = dialog.locator('[data-slot="surface-card"]', { hasText: "Lantern Trial" });
+  await lanternTrialRow.getByRole("button", { name: "Use", exact: true }).click();
+  await trialBanner.waitFor({ state: "visible" });
+  await dialog.locator('[data-slot="theme-settings-section"]').getByRole("spinbutton", { name: /Lantern glow warmth/ }).fill("28");
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--theme-glow") === "28%");
+  await trialBanner.getByRole("button", { name: "Keep theme" }).click();
+  await trialBanner.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("themeSettings") ?? "{}")["lantern-chronicle"]?.lanternGlow), 28);
+
+  // Switch back to Studio, then trial Lantern Trial again and click Reset theme settings -> Revert keeps persisted 28; Keep clears it.
+  await dialog.getByRole("button", { name: "Studio", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "default");
+  await lanternTrialRow.getByRole("button", { name: "Use", exact: true }).click();
+  await trialBanner.waitFor({ state: "visible" });
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--theme-glow") === "28%");
+  await dialog.getByRole("button", { name: "Reset theme settings" }).click();
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--theme-glow") === "18%");
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("themeSettings") ?? "{}")["lantern-chronicle"]?.lanternGlow), 28, "trial-time reset must not clear persisted storage before Keep");
+  await trialBanner.getByRole("button", { name: "Revert now" }).click();
+  await trialBanner.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("themeSettings") ?? "{}")["lantern-chronicle"]?.lanternGlow), 28);
+
+  await lanternTrialRow.getByRole("button", { name: "Use", exact: true }).click();
+  await trialBanner.waitFor({ state: "visible" });
+  await dialog.getByRole("button", { name: "Reset theme settings" }).click();
+  await trialBanner.getByRole("button", { name: "Keep theme" }).click();
+  await trialBanner.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => localStorage.getItem("themeSettings")), null, "confirming trial-time reset clears persisted themeSettings");
+
+  // #6d (Codex R2): Confirming a World-scope custom theme from Studio immediately refreshes AppearanceTab selection (not stale Studio!).
+  await dialog.getByRole("button", { name: "Studio", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "default");
+  await scopeCtrl.getByRole("radio", { name: "This world" }).click();
+  const studioBtn = dialog.getByRole("button", { name: "Studio", exact: true });
+  assert.equal(await studioBtn.getAttribute("aria-pressed"), "true");
+  await lanternTrialRow.getByRole("button", { name: "Use", exact: true }).click();
+  await trialBanner.waitFor({ state: "visible" });
+  await trialBanner.getByRole("button", { name: "Keep theme" }).click();
+  await trialBanner.waitFor({ state: "detached" });
+  assert.equal(await studioBtn.getAttribute("aria-pressed"), "false", "confirming world-scope custom theme must deselect Studio immediately");
+  await lanternTrialRow.getByText("Current", { exact: true }).waitFor({ state: "visible" });
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("appearanceWorld:mistport") ?? "{}").theme), "custom:lantern-trial");
+  await dialog.getByRole("button", { name: "Reset to theme" }).click();
+  await scopeCtrl.getByRole("radio", { name: "Global" }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "default");
 
   // Install virtual clock, pick Safe External, and verify 15s auto-revert!
   await page.clock.install();

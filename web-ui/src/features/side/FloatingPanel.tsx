@@ -10,14 +10,15 @@ const MIN_W = 280;
 const MIN_H = 220;
 const MAX_W = 680;
 const MAX_H = 760;
+const MIN_FLOAT_VH = 160;
 
 type Rect = { x: number; y: number; w: number; h: number };
 
 function viewportBounds() {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  const availW = Math.max(120, vw - MARGIN * 2);
-  const availH = Math.max(120, vh - MARGIN * 2);
+  const availW = Math.max(0, vw - MARGIN * 2);
+  const availH = Math.max(0, vh - MARGIN * 2);
   const minW = Math.min(MIN_W, availW);
   const minH = Math.min(MIN_H, availH);
   const maxW = Math.max(minW, Math.min(MAX_W, availW));
@@ -95,10 +96,17 @@ export function FloatingPanel({ title, pluginId, dockedWidth = 0, onDock, childr
   }, [rect]);
 
   useEffect(() => {
-    const onResize = () => setRect((prev) => clampRect(prev));
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
+    const syncViewport = () => {
+      if (window.innerHeight < MIN_FLOAT_VH) {
+        onDock();
+        return;
+      }
+      setRect((prev) => clampRect(prev));
+    };
+    syncViewport();
+    window.addEventListener("resize", syncViewport);
+    return () => window.removeEventListener("resize", syncViewport);
+  }, [onDock]);
 
   return (
     <section

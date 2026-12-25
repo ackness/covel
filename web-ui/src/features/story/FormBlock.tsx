@@ -149,7 +149,18 @@ function verifyBudgetSolution(
   return exact ? spent === total : spent <= total;
 }
 
-/** Local balanced allocator (legal-grid round-robin greedy + pruned exact DP fallback) requiring zero server calls. */
+function gcd(a: number, b: number): number {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y !== 0) {
+    const next = x % y;
+    x = y;
+    y = next;
+  }
+  return x;
+}
+
+/** Local balanced allocator (O(n^2) linear water-fill / non-linear round-robin greedy + pruned exact DP fallback). */
 function solveBalancedBudget(form: ReadableForm): FormValues | null {
   const budget = form.budget;
   if (!budget) return initialValuesOf(form.fields);
@@ -166,23 +177,76 @@ function solveBalancedBudget(form: ReadableForm): FormValues | null {
   for (let i = 0; i < nums.length; i++) spent += fieldCost(nums[i]!, Number(out[nums[i]!.name]), costs);
   let remaining = total - spent;
 
-  // Balanced round-robin upgrades over strictly legal grid points.
-  for (let guard = 0; guard < 1000 && remaining > 0; guard++) {
-    let best: { field: NumberField; nextVal: number; delta: number; cur: number } | null = null;
-    for (let i = 0; i < nums.length; i++) {
-      const f = nums[i]!;
-      const dom = domains[i]!;
-      const cur = Number(out[f.name]);
-      const nextVal = cur + dom.step;
-      if (nextVal > dom.max) continue;
-      const delta = fieldCost(f, nextVal, costs) - fieldCost(f, cur, costs);
-      if (delta > 0 && delta <= remaining && (best === null || cur < best.cur)) {
-        best = { field: f, nextVal, delta, cur };
+  if (!costs) {
+    if (remaining < 0) {
+      spent = 0;
+      for (let i = 0; i < nums.length; i++) {
+        const f = nums[i]!;
+        const dom = domains[i]!;
+        out[f.name] = dom.min;
+        spent += fieldCost(f, dom.min, undefined);
+      }
+      remaining = total - spent;
+    }
+    // Bulk balanced water-filling in O(n^2) regardless of budget magnitude (even total = 10_000+).
+    while (remaining > 0) {
+      const active: number[] = [];
+      for (let i = 0; i < nums.length; i++) {
+        const dom = domains[i]!;
+        const cur = Number(out[nums[i]!.name]);
+        if (cur + dom.step <= dom.max && dom.step <= remaining) active.push(i);
+      }
+      if (active.length === 0) break;
+      const share = Math.floor(remaining / active.length);
+      let progressed = false;
+      for (const i of active) {
+        const f = nums[i]!;
+        const dom = domains[i]!;
+        const cur = Number(out[f.name]);
+        const maxSteps = Math.floor((dom.max - cur) / dom.step);
+        const targetSteps = Math.min(maxSteps, Math.floor(share / dom.step), Math.floor(remaining / dom.step));
+        if (targetSteps > 0) {
+          const add = targetSteps * dom.step;
+          out[f.name] = cur + add;
+          remaining -= add;
+          progressed = true;
+        }
+      }
+      if (!progressed) {
+        let bestIdx = -1;
+        for (const i of active) {
+          const dom = domains[i]!;
+          const cur = Number(out[nums[i]!.name]);
+          if (cur + dom.step <= dom.max && dom.step <= remaining) {
+            if (bestIdx < 0 || cur < Number(out[nums[bestIdx]!.name])) bestIdx = i;
+          }
+        }
+        if (bestIdx < 0) break;
+        const f = nums[bestIdx]!;
+        const dom = domains[bestIdx]!;
+        out[f.name] = Number(out[f.name]) + dom.step;
+        remaining -= dom.step;
       }
     }
-    if (!best) break;
-    out[best.field.name] = best.nextVal;
-    remaining -= best.delta;
+  } else {
+    // Balanced round-robin upgrades over strictly legal non-linear cost grid points.
+    for (let guard = 0; guard < 1000 && remaining > 0; guard++) {
+      let best: { field: NumberField; nextVal: number; delta: number; cur: number } | null = null;
+      for (let i = 0; i < nums.length; i++) {
+        const f = nums[i]!;
+        const dom = domains[i]!;
+        const cur = Number(out[f.name]);
+        const nextVal = cur + dom.step;
+        if (nextVal > dom.max) continue;
+        const delta = fieldCost(f, nextVal, costs) - fieldCost(f, cur, costs);
+        if (delta > 0 && delta <= remaining && (best === null || cur < best.cur)) {
+          best = { field: f, nextVal, delta, cur };
+        }
+      }
+      if (!best) break;
+      out[best.field.name] = best.nextVal;
+      remaining -= best.delta;
+    }
   }
 
   if (verifyBudgetSolution(nums, domains, out, total, exact, costs)) return out;
@@ -198,6 +262,11 @@ function solveBalancedBudget(form: ReadableForm): FormValues | null {
     }
     return minC;
   });
+  if (!costs && exact) {
+    const minTotal = fieldMinCost.reduce((sum, c) => sum + c, 0);
+    const stepGcd = domains.reduce((acc, dom) => (dom.max > dom.min ? gcd(acc, dom.step) : acc), 0);
+    if (total < minTotal || (stepGcd === 0 ? total !== minTotal : (total - minTotal) % stepGcd !== 0)) return null;
+  }
   const suffixMinCost = new Array<number>(nums.length).fill(0);
   for (let i = nums.length - 2; i >= 0; i--) {
     suffixMinCost[i] = suffixMinCost[i + 1]! + fieldMinCost[i + 1]!;
@@ -261,6 +330,7 @@ export function FormBlock({
     values: initialValuesOf(block.fields),
   }));
   const [submitting, setSubmitting] = useState(false);
+  const [unsolvableSig, setUnsolvableSig] = useState<string | null>(null);
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -328,8 +398,42 @@ export function FormBlock({
 
   const remaining = budget ? budget.total - spent : 0;
   const budgetValid = !budget || (allNumbersValid && (budget.exact ? remaining === 0 : remaining >= 0));
+  const autoFillFailed = unsolvableSig === baseSig;
 
-  const autoFillSolution = useMemo(() => (budget ? solveBalancedBudget(block) : null), [block, budget]);
+  /* O(n) feasibility pre-check on render; full allocation runs only when Auto-fill is clicked. */
+  const budgetFeasible = useMemo(() => {
+    if (!budget) return true;
+    if (hasEmptyDomain) return false;
+    let minSpent = 0;
+    let maxSpent = 0;
+    let stepGcd = 0;
+    for (const f of numberFields) {
+      const dom = domains.get(f.name)!;
+      if (!budget.costs) {
+        minSpent += fieldCost(f, dom.min, undefined);
+        maxSpent += fieldCost(f, dom.max, undefined);
+        if (dom.max > dom.min) stepGcd = gcd(stepGcd, dom.step);
+      } else {
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let v = dom.min; v <= dom.max; v += dom.step) {
+          const c = fieldCost(f, v, budget.costs);
+          if (c < lo) lo = c;
+          if (c > hi) hi = c;
+        }
+        minSpent += lo;
+        maxSpent += hi;
+      }
+    }
+    if (minSpent > budget.total) return false;
+    if (budget.exact) {
+      if (maxSpent < budget.total) return false;
+      if (!budget.costs && (stepGcd === 0 ? budget.total !== minSpent : (budget.total - minSpent) % stepGcd !== 0)) {
+        return false;
+      }
+    }
+    return true;
+  }, [budget, domains, hasEmptyDomain, numberFields]);
 
   const dirty = useMemo(
     () => block.fields.some((f) => String(values[f.name] ?? f.value) !== String(f.value)),
@@ -387,8 +491,14 @@ export function FormBlock({
   };
 
   const handleAutoFill = () => {
-    if (!autoFillSolution) return;
-    setDraft({ sig: baseSig, values: autoFillSolution });
+    if (!budget || !budgetFeasible) return;
+    const solved = solveBalancedBudget(block);
+    if (!solved) {
+      setUnsolvableSig(baseSig);
+      return;
+    }
+    setUnsolvableSig(null);
+    setDraft({ sig: baseSig, values: solved });
   };
 
   const handleClearFilter = () => {
@@ -587,6 +697,12 @@ export function FormBlock({
             })}
           </div>
 
+          {!budgetFeasible || autoFillFailed ? (
+            <p role="status" data-slot="form-unsolvable" className="text-xs text-destructive">
+              {t("invalid_input")}
+            </p>
+          ) : null}
+
           <ActionBar
             className="border-t border-border/70 pt-2.5"
             start={
@@ -605,7 +721,7 @@ export function FormBlock({
                   variant="secondary"
                   size="sm"
                   data-slot="form-auto-fill"
-                  disabled={disabled || submitting || !autoFillSolution}
+                  disabled={disabled || submitting || !budgetFeasible || autoFillFailed}
                   onClick={handleAutoFill}
                 >
                   <Sparkles aria-hidden="true" />
@@ -683,6 +799,12 @@ export function FormBlock({
           return renderNonNumberField(field);
         })}
       </div>
+
+      {hasEmptyDomain ? (
+        <p role="status" data-slot="form-unsolvable" className="text-xs text-destructive">
+          {t("invalid_input")}
+        </p>
+      ) : null}
 
       <div className="flex flex-wrap items-center justify-end gap-1.5 pt-0.5">
         {isFilter && hasActiveFilter ? (
