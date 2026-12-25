@@ -512,8 +512,8 @@ test("HTTPS proxy uses outer proxy SNI (never target host) and dual-cert TLS ver
   let targetCert: { key: Buffer; cert: Buffer };
   try {
     proxyCert = makeCert("proxy-dns", "localhost", "DNS:localhost");
-    ipProxyCert = makeCert("proxy-ip", "127.0.0.1", "IP:127.0.0.1");
-    targetCert = makeCert("target-ip", "127.0.0.1", "IP:127.0.0.1");
+    ipProxyCert = makeCert("proxy-ip", "proxy-ip", "IP:127.0.0.1");
+    targetCert = makeCert("target-ip", "target-ip", "IP:127.0.0.1");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
     throw err;
@@ -693,7 +693,7 @@ test("persistence guards: >256-char username rejected, corrupt creds clearable, 
 
   // 3. Two-file atomic commit & rollback on a 233-char filename (PID-independent): staging, rename, and rm failures all preserve old files.
   const longDir = tempDir(t);
-  const longModels = join(longDir, `${"m".repeat(228)}.json`); // 233-char basename, valid network & keys names
+  const longModels = join(longDir, `${"m".repeat(process.platform === "win32" ? 160 : 228)}.json`); // 233-char POSIX basename (165 on Win MAX_PATH)
   const longNet = networkPathOf(longModels);
   const longKeys = networkKeysPathOf(longModels);
   saveNetwork(longModels, { proxyUrl: "http://alice:KeepPass@127.0.0.1:7890", noProxy: ["localhost"], useEnv: true }, {});

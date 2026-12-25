@@ -78,7 +78,7 @@ test("desktop: Haruka Academy renders cover, Read dialogue portraits, Stage view
 
   // Verify Haruka Academy side panels (Time, State: Affinity + World rules/values, Relations, Tasks, Codex).
   await page.getByRole("tab", { name: "Time" }).click();
-  await page.locator(".side-body").getByText("April").waitFor({ state: "visible" });
+  await page.locator(".side-body").getByText("Campus Year 1, April").waitFor({ state: "visible" });
   await page.getByRole("tab", { name: "State" }).click();
   await page.locator(".side-body").getByRole("heading", { name: "Affinity" }).waitFor({ state: "visible" });
   await page.locator(".side-body").getByText("Mio Kamishiro").first().waitFor({ state: "visible" });
