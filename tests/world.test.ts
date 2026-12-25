@@ -19,6 +19,7 @@ import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { Start } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
 import { fixtureWorlds, mistHarbourFolder } from "./fixtures.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
 
 const { plugins: gamePlugins } = await loadPlugins();
 
@@ -115,8 +116,9 @@ test("starting with additions follows the same rules as changing a game and comm
 });
 
 test("an external extension brings a plugin only after consent to those exact files", async (t) => {
+  const clean = cleanup(t);
   const root = await mkdtemp(join(tmpdir(), "covel-"));
-  t.after(() => rm(root, { recursive: true }));
+  clean.dir(root);
   const packs = join(root, "packs");
   const folder = join(packs, "fog");
   const games = join(root, "games.db");
@@ -154,6 +156,7 @@ test("an external extension brings a plugin only after consent to those exact fi
   await writeFile(own, 'export const place: string = "panel";');
   assert.match(command(["list"]).stdout, /ann.weather.*not trusted/);
   const customRoot = await createProgram({ themes: packs, games });
+  clean.add(() => customRoot.close());
   assert.match(customRoot.packs.plugins.get(id)?.problem!, /not trusted/);
   command(["trust", id], "no\n");
   assert.ok(!existsSync(join(root, "trusted.json")));
@@ -163,6 +166,7 @@ test("an external extension brings a plugin only after consent to those exact fi
   assert.ok(refused.stderr.includes(`node cli/pack.ts trust ${id} --packs '${packs}' --games '${games}'`), refused.stderr);
   const { start } = await loadWorld(join(worldsFolder, "mistport"), "en", [folder]);
   const before = await createProgram({ packs, games });
+  clean.add(() => before.close());
   await assert.rejects(before.kernel.create({ id: "g", ...start }), /ann.weather/);
   assert.ok(!existsSync(marker));
   trust();
@@ -175,11 +179,15 @@ test("an external extension brings a plugin only after consent to those exact fi
   assert.deepEqual(await before.kernel.list(), []);
   assert.equal(command(["check", "worlds/mistport"]).status, 0);
   assert.ok(!existsSync(marker), "checking a different world does not run other packs");
-  const { kernel } = await createProgram({ packs, games });
+  const prog = await createProgram({ packs, games });
+  clean.add(() => prog.close());
+  const { kernel } = prog;
   const game = await kernel.create({ id: "g", ...start });
   await game.resume();
   assert.match(JSON.stringify(await game.views()), /Stormy/);
-  const reopened = (await createProgram({ packs, games })).kernel;
+  const reopenedProg = await createProgram({ packs, games });
+  clean.add(() => reopenedProg.close());
+  const reopened = reopenedProg.kernel;
   assert.deepEqual((await reopened.list())[0]?.origin, { world: "mistport", extensions: ["fog"] });
   assert.match(JSON.stringify(await (await reopened.open("g")).views()), /Stormy/);
   const plain = await kernel.create({ id: "plain", plugins: ["official.narrator"], main: "official.narrator" });
@@ -445,8 +453,9 @@ test("theme.json declarative settings validate types, targets, and bounds and lo
   }
 
   // End-to-end findPacks + /start localization + world.json themeSettings validation & exposure.
+  const clean = cleanup(t);
   const root = await mkdtemp(join(tmpdir(), "covel-theme-settings-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  clean.dir(root);
   const themeDir = join(root, "lantern-pack");
   await mkdir(themeDir, { recursive: true });
   await writeFile(join(themeDir, "theme.json"), JSON.stringify({
@@ -542,7 +551,7 @@ test("theme.json declarative settings validate types, targets, and bounds and lo
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...plugins], texts });
   const srv = createWeb({ kernel, hasModel: false, packs }).listen(0, "127.0.0.1");
   await once(srv, "listening");
-  t.after(() => { srv.closeAllConnections(); srv.close(); });
+  clean.add(() => closeHttp(srv));
   const baseUrl = `http://localhost:${(srv.address() as AddressInfo).port}`;
 
   const zhStart = (await (await fetch(`${baseUrl}/start?language=zh`)).json()) as Start;

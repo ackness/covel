@@ -18,6 +18,7 @@ import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ForkGameResponse, Start } from "../web/messages.ts";
 import { branchesOf, createWeb } from "../web/server.ts";
 import { createPublicVisitors, type PublicOptions } from "../web/visitors.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
 
 // Minimal valid 1x1 PNG and valid 1-sample PCM WAV buffers for asset isolation tests.
 const TINY_PNG = Buffer.from(
@@ -68,10 +69,7 @@ async function setupWeb(t: TestContext, options: { password?: string; withAssets
   });
   const server = createWeb({ kernel, assets, hasModel: false, packs, password: options.password }).listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
+  t.after(() => closeHttp(server));
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
   const postRaw = (path: string, body: Json, headers: Record<string, string> = {}) =>
     fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
@@ -79,13 +77,12 @@ async function setupWeb(t: TestContext, options: { password?: string; withAssets
 }
 
 async function setupPublic(t: TestContext, options: PublicOptions = {}) {
+  const clean = cleanup(t);
   const visitors = await createPublicVisitors({ random: () => 0.5, ...options });
+  clean.add(() => visitors.disposeAll());
   const server = createWeb({ public: visitors }).listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
+  clean.add(() => closeHttp(server));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const req = (path: string, init: RequestInit = {}) => fetch(base + path, init);
   const post = (path: string, body: Json, headers: Record<string, string> = {}) =>
@@ -451,8 +448,9 @@ test("HTTP POST /games/:id/fork works in --public mode with visitor isolation an
 });
 
 test("CLI /fork [step] forks at head or an earlier step and prints the new independent game id", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-fork-cli-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const games = join(dir, "games.db");
 
   const run = (args: string[], input: string) =>
@@ -471,7 +469,9 @@ test("CLI /fork [step] forks at head or an earlier step and prints the new indep
   assert.notEqual(headForkId, step1ForkId);
 
   // Verify both forked saves exist in SQLite with accurate forkedFrom and reopen cleanly via CLI.
-  const kernel = createKernel({ plugins: [storageSqlite(games), modelDemo(), ...officialPlugins], texts: officialTexts });
+  const store = storageSqlite(games);
+  clean.add(() => store.close());
+  const kernel = createKernel({ plugins: [store, modelDemo(), ...officialPlugins], texts: officialTexts });
   const origSteps = await kernel.save("cli-orig");
   const headForkSteps = await kernel.save(headForkId);
   const step1ForkSteps = await kernel.save(step1ForkId);
@@ -481,6 +481,7 @@ test("CLI /fork [step] forks at head or an earlier step and prints the new indep
 
   // Delete original save and verify CLI still opens and plays the forked save cleanly.
   await kernel.remove("cli-orig");
+  await store.close();
   const reopen = run(["--game", headForkId], "1\n/quit\n");
   assert.equal(reopen.status, 0, reopen.stderr);
 });

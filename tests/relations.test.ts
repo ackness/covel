@@ -13,6 +13,7 @@ import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld, restore, save } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { cleanup } from "./cleanup.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -28,7 +29,8 @@ async function setup(
     language = "en",
     plugins = ["official.narrator", "official.bookkeeper", "official.relations"],
     games = ":memory:",
-  }: { language?: string; plugins?: string[]; games?: string } = {},
+    onStore,
+  }: { language?: string; plugins?: string[]; games?: string; onStore?: (close: () => Promise<void>) => void } = {},
 ) {
   const asked: { purpose: string; messages: { role: string; text: string }[]; tools: { name: string; description: string }[] }[] = [];
   let next: { story: string; calls: Call[] } = { story: "Fog drifts across the docks.", calls: [] };
@@ -39,7 +41,11 @@ async function setup(
       return { model: "test", text: purpose === "judge" ? "none" : next.story, toolCalls, usage: { input: 0, cached: 0, output: 0 } };
     },
   });
-  const makeKernel = () => createKernel({ plugins: [storageSqlite(games), scripted, ...gamePlugins], texts: officialTexts });
+  const makeKernel = () => {
+    const store = storageSqlite(games);
+    onStore?.(() => store.close());
+    return createKernel({ plugins: [store, scripted, ...gamePlugins], texts: officialTexts });
+  };
   const kernel = makeKernel();
   const game = await kernel.create({
     id: "g",
@@ -178,8 +184,9 @@ test("people and faction relations render as localized lists, keep hidden entrie
 });
 
 test("relations survive undo, second route, restart, download/restore, plugin off, bilingual checkPack, CLI and simple worlds", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-b3-"));
-  t.after(() => rm(dir, { recursive: true }));
+  clean.dir(dir);
   const games = join(dir, "games.db");
   const { kernel, makeKernel, game, list, turn, panel } = await setup(
     {
@@ -191,7 +198,7 @@ test("relations survive undo, second route, restart, download/restore, plugin of
         relations: [],
       },
     },
-    { games },
+    { games, onStore: (c) => clean.add(c) },
   );
 
   // Entities with no relations yet show cleanly in panel.
