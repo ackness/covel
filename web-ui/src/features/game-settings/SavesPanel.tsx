@@ -15,10 +15,12 @@ type GameRow = Start["games"][number];
 
 export function SavesPanel({
   gameId,
+  onBeforeSwitch,
   onCloseSheet,
   onDirtyChange,
 }: {
   gameId: string;
+  onBeforeSwitch?: () => Promise<boolean>;
   onCloseSheet: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
@@ -157,7 +159,8 @@ export function SavesPanel({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={async () => {
+                            if (onBeforeSwitch && !(await onBeforeSwitch())) return;
                             onCloseSheet();
                             navigateGame(g.id);
                           }}

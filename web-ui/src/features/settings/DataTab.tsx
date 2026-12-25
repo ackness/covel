@@ -8,8 +8,8 @@ import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
 import {
-  MAX_SETTINGS_CHARS, applySettings, backupSettings, exportSettingsJson, formatBytes,
-  parseSettingsJson, pluginSchemasOf, readSettingsBackup, resetSettings, restoreSettingsBackup,
+  MAX_SETTINGS_CHARS, applySettings, backupSettings, formatBytes,
+  parseSettingsJson, pluginSchemasOf, prepareSettingsExport, readSettingsBackup, resetSettings, restoreSettingsBackup,
 } from "@/lib/headless.ts";
 import { downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
@@ -54,7 +54,13 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) 
   const snap = readSettingsBackup(undefined, schemas);
 
   const handleExport = () => {
-    downloadBlob(new Blob([exportSettingsJson(undefined, schemas)], { type: "application/json" }), "covel-settings.json");
+    setErrorMsg("");
+    const res = prepareSettingsExport(undefined, schemas);
+    if (!res.ok) {
+      setErrorMsg(t("unavailable"));
+      return;
+    }
+    downloadBlob(new Blob([res.json], { type: "application/json" }), "covel-settings.json");
     toast({ title: t("data_exported"), variant: "success" });
   };
 

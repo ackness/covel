@@ -8,6 +8,7 @@ import { after, before, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
 import { createProgram } from "../../cli/program.ts";
 import { createWeb } from "../../web/server.ts";
+import { createPublicVisitors } from "../../web/visitors.ts";
 import { VIEWPORTS, assertNoOverflow, launchBrowser, type Viewport } from "./harness.ts";
 
 async function openReactApp(
@@ -229,6 +230,14 @@ test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external
   }));
   await writeFile(join(packsDir, "safe-ext", "theme.css"), ":root { --accent: #38bdf8; }");
 
+  // Second benign external theme pack for cross-scope consecutive trial isolation (#6).
+  await mkdir(join(packsDir, "safe-ext-2"), { recursive: true });
+  await writeFile(join(packsDir, "safe-ext-2", "theme.json"), JSON.stringify({
+    title: { en: "Safe External Two" },
+    modes: ["dark", "light"],
+  }));
+  await writeFile(join(packsDir, "safe-ext-2", "theme.css"), ":root { --accent: #f472b6; }");
+
   // Malicious external theme pack hiding <main> and [data-slot="settings-trigger"] (triggers Layer 4 300ms sentinel).
   await mkdir(join(packsDir, "evil-blank"), { recursive: true });
   await writeFile(join(packsDir, "evil-blank", "theme.json"), JSON.stringify({
@@ -357,6 +366,40 @@ test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external
   await scopeCtrl.getByRole("radio", { name: "Global" }).click();
   await dialog.getByRole("button", { name: "Studio", exact: true }).click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "default");
+
+  // #6a: Cross-scope consecutive unconfirmed trials must NOT persist the first trial when a second trial begins!
+  await dialog.getByRole("button", { name: "Safe External", exact: true }).click();
+  await trialBanner.waitFor({ state: "visible" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "safe-ext");
+  assert.equal(await page.evaluate(() => localStorage.getItem("theme")), "default", "unconfirmed global trial must not persist to localStorage");
+
+  await scopeCtrl.getByRole("radio", { name: "This world" }).click();
+  await dialog.getByRole("button", { name: "Safe External Two", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "safe-ext-2");
+  assert.equal(await page.evaluate(() => localStorage.getItem("theme")), "default");
+  assert.equal(await page.evaluate(() => localStorage.getItem("appearanceWorld:mistport")), null);
+
+  await trialBanner.getByRole("button", { name: "Revert now" }).click();
+  await trialBanner.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "default");
+  assert.equal(await page.evaluate(() => localStorage.getItem("theme")), "default");
+  assert.equal(await page.evaluate(() => localStorage.getItem("appearanceWorld:mistport")), null);
+
+  // #6b: Reloading during an unconfirmed trial must drop the trial and return to the previously committed theme!
+  await scopeCtrl.getByRole("radio", { name: "Global" }).click();
+  await dialog.getByRole("button", { name: "Safe External", exact: true }).click();
+  await trialBanner.waitFor({ state: "visible" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "safe-ext");
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "default");
+  assert.equal(await page.evaluate(() => localStorage.getItem("theme")), "default");
+  assert.equal(await trialBanner.count(), 0);
+
+  // Reopen Settings -> Appearance for virtual-clock timeout + Layer 4 sentinel checks.
+  await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
+  await dialog.waitFor({ state: "visible" });
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Appearance" }).click();
 
   // Install virtual clock, pick Safe External, and verify 15s auto-revert!
   await page.clock.install();
@@ -528,4 +571,224 @@ test("Settings dirty close/tab guards, SecretInput visibility toggle, DataTab re
 
   assert.deepEqual(await getCsp(), []);
   assertNoErrors();
+});
+
+test("Codex cutover regressions: dirty leave guard on save/branch switch (#4), slow style.css mode toggle (#7), public-mode remap appearance migration (#8), scoped mode consistency (#14), and >64 scope export guard (#2/#10)", async (t) => {
+  // Part A (#4, #7, #14, #2/#10): private server
+  const srv = await startCustomServer(t);
+  const { page, getCsp, assertNoErrors } = await openReactApp(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
+
+  // #14: Scoped mode in AppearanceTab + GeneralTab mode switch stays aligned with active scope.
+  await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.waitFor({ state: "visible" });
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Appearance" }).click();
+  const scopeCtrl = dialog.locator('[data-slot="appearance-scope"] [data-slot="segmented-control"]');
+  await scopeCtrl.getByRole("radio", { name: "This world" }).click();
+  const modeCtrl = dialog.locator('[data-slot="appearance-mode"] [data-slot="segmented-control"]');
+  await modeCtrl.getByRole("radio", { name: "Dark mode" }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.mode === "dark");
+
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Settings" }).click();
+  const generalModeSwitch = dialog.locator("#settings-mode");
+  assert.equal(await generalModeSwitch.getAttribute("aria-checked"), "true");
+  await generalModeSwitch.click();
+  await page.waitForFunction(() => document.documentElement.dataset.mode === "light");
+  assert.equal(await generalModeSwitch.getAttribute("aria-checked"), "false");
+  const worldScopedAfterToggle = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith("appearanceWorld:"));
+    return key ? JSON.parse(localStorage.getItem(key)!) : null;
+  });
+  assert.equal(worldScopedAfterToggle?.mode, "light", "GeneralTab mode switch must update active world scope when world overrides mode");
+
+  // Restore world mode to Theme default (inherit) and verify mode key clears.
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Appearance" }).click();
+  await scopeCtrl.getByRole("radio", { name: "This world" }).click();
+  await modeCtrl.getByRole("radio", { name: "Theme default" }).click();
+  assert.equal(await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith("appearanceWorld:"));
+    return key ? (JSON.parse(localStorage.getItem(key)!).mode ?? null) : null;
+  }), null);
+
+  // #2/#10 UI: >64 scoped appearances fail export loudly in DataTab without downloading or toasting success.
+  await page.evaluate(() => {
+    for (let i = 0; i < 65; i++) localStorage.setItem(`appearanceGame:ov${100 + i}`, JSON.stringify({ theme: "ink-mist" }));
+  });
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Data" }).click();
+  let downloaded = false;
+  page.once("download", () => { downloaded = true; });
+  await dialog.getByRole("button", { name: "Export settings" }).click();
+  await dialog.locator('[data-slot="alert"][role="alert"]').waitFor({ state: "visible" });
+  await page.waitForTimeout(150);
+  assert.equal(downloaded, false, "overflow export must not trigger a download");
+  assert.equal(await page.locator('[data-slot="toast"]').filter({ hasText: "Settings exported." }).count(), 0);
+  await page.evaluate(() => {
+    for (let i = 0; i < 65; i++) localStorage.removeItem(`appearanceGame:ov${100 + i}`);
+  });
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "detached" });
+
+  // #7: Slow Haruka Academy style.css + toggling Dark/Light mid-load must keep BOTH link[data-theme] mounted!
+  await page.evaluate(() => {
+    localStorage.setItem("theme", "follow");
+    localStorage.setItem("mode", "dark");
+  });
+  let styleHit!: () => void;
+  const styleSeen = new Promise<void>((r) => { styleHit = r; });
+  let releaseStyle!: () => void;
+  const styleGate = new Promise<void>((r) => { releaseStyle = r; });
+  await page.route("**/worlds/haruka-academy/style.css", async (route) => {
+    styleHit();
+    await styleGate;
+    await route.continue();
+  }, { times: 1 });
+  const haruka = (await (await fetch(`${srv.url}/games`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ world: "haruka-academy", language: "en", gameplay: "story" }),
+  })).json()) as { id: string };
+  await page.goto("about:blank");
+  await page.goto(`${srv.url}/#/${encodeURIComponent(haruka.id)}`, { waitUntil: "domcontentloaded" });
+  await styleSeen;
+  // Toggle light mode while style.css is still pending!
+  await page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: /Light mode|Dark mode/ }).click();
+  releaseStyle();
+  await page.waitForFunction(() => document.documentElement.dataset.mode === "light" && document.documentElement.dataset.theme === "breeze-stage");
+  await page.waitForTimeout(200);
+  const mountedThemeLinks = await page.evaluate(() =>
+    [...document.head.querySelectorAll<HTMLLinkElement>("link[data-theme]")].map((l) => l.getAttribute("href")),
+  );
+  assert.deepEqual(
+    mountedThemeLinks,
+    ["/themes/breeze-stage/theme.css", "/worlds/haruka-academy/style.css"],
+    "toggling mode during slow world style.css load must keep both theme stylesheets mounted",
+  );
+
+  // #4: GameSettingsSheet dirty leave guard covers BOTH save switch and branch switch.
+  const s1 = (await (await fetch(`${srv.url}/games`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ world: "mistport", language: "en", gameplay: "story" }),
+  })).json()) as { id: string };
+  const s2 = (await (await fetch(`${srv.url}/games`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ world: "mistport", language: "en", gameplay: "story" }),
+  })).json()) as { id: string };
+  await fetch(`${srv.url}/games/${encodeURIComponent(s1.id)}/call`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "main@1/respond", input: { text: "Route A" }, request: "branch-a" }),
+  });
+  await fetch(`${srv.url}/games/${encodeURIComponent(s1.id)}/call`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "kernel@1/undo", input: null, request: "branch-undo" }),
+  });
+  await fetch(`${srv.url}/games/${encodeURIComponent(s1.id)}/call`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "main@1/respond", input: { text: "Route B" }, request: "branch-b" }),
+  });
+
+  await page.goto(`${srv.url}/#/${encodeURIComponent(s1.id)}`);
+  await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
+  await page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Plugins" }).click();
+  const sheet = page.locator('[data-slot="sheet-content"]');
+  await sheet.waitFor({ state: "visible" });
+  const confirmDlg = page.locator('[data-slot="confirm-dialog"]');
+
+  await sheet.getByRole("combobox", { name: "Passage length" }).click();
+  await page.getByRole("option", { name: "Long" }).click();
+  await sheet.locator('[data-slot="action-bar-dirty"]').waitFor({ state: "visible" });
+
+  // Attempt save switch -> ConfirmDialog must block navigation on Keep editing!
+  await sheet.getByRole("button", { name: s2.id }).click();
+  await confirmDlg.waitFor({ state: "visible" });
+  await confirmDlg.getByRole("button", { name: "Keep editing" }).click();
+  await confirmDlg.waitFor({ state: "detached" });
+  assert.ok(page.url().includes(encodeURIComponent(s1.id)), "Keep editing must stay on s1");
+  assert.equal(await sheet.getByRole("combobox", { name: "Passage length" }).textContent(), "Long");
+
+  // Attempt branch switch -> ConfirmDialog must block goto on Keep editing, and allow on Discard changes!
+  await sheet.getByRole("button", { name: "Switch" }).first().click();
+  await confirmDlg.waitFor({ state: "visible" });
+  await confirmDlg.getByRole("button", { name: "Keep editing" }).click();
+  await confirmDlg.waitFor({ state: "detached" });
+  assert.equal(await sheet.isVisible(), true);
+  assert.equal(await sheet.getByRole("combobox", { name: "Passage length" }).textContent(), "Long");
+
+  // Confirm save switch via Discard changes -> navigates cleanly to s2 and closes sheet!
+  await sheet.getByRole("button", { name: s2.id }).click();
+  await confirmDlg.waitFor({ state: "visible" });
+  await confirmDlg.getByRole("button", { name: "Discard changes" }).click();
+  await confirmDlg.waitFor({ state: "detached" });
+  await sheet.waitFor({ state: "detached" });
+  await page.waitForFunction((id) => location.hash.includes(encodeURIComponent(id)), s2.id);
+
+  assert.deepEqual(await getCsp(), []);
+  assertNoErrors();
+
+  // Part B (#8): Public-mode IDB restore remap migrates appearanceGame:<oldId> -> appearanceGame:<newId>!
+  const visitors = await createPublicVisitors();
+  const pubSrv = createWeb({ public: visitors }).listen(0, "127.0.0.1");
+  await once(pubSrv, "listening");
+  t.after(() => new Promise<void>((done) => { pubSrv.closeAllConnections(); pubSrv.close(() => done()); }));
+  const pubUrl = `http://localhost:${(pubSrv.address() as AddressInfo).port}`;
+  const pub = await openReactApp(t, { browser, url: pubUrl, viewport: VIEWPORTS.desktop });
+
+  // Start a mistport Plain Story game in public mode and wait for IDB snapshot to land.
+  await pub.page.locator('[data-slot="world-selector"] button[data-world-id="mistport"]').click();
+  await pub.page.locator('[data-slot="getting-ready"] button').first().click();
+  await pub.page.locator("#getting-ready-pack").click();
+  await pub.page.getByRole("option", { name: "Plain Story" }).click();
+  await pub.page.locator('[data-slot="home-hero"]').getByRole("button", { name: "Begin" }).click();
+  await pub.page.waitForFunction(() => location.hash.startsWith("#/mistport-") && document.documentElement.dataset.state === "idle");
+  const oldId = await pub.page.evaluate(() => decodeURIComponent(location.hash.slice(2)));
+  await pub.page.waitForFunction(async (id) => {
+    const db = await new Promise<IDBDatabase>((res, rej) => {
+      const req = indexedDB.open("covel-browser-saves", 1);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+    const rec = await new Promise<unknown>((res, rej) => {
+      const req = db.transaction("saves", "readonly").objectStore("saves").get(id);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+    db.close();
+    return Boolean(rec);
+  }, oldId);
+
+  // Set save-scoped Ink & Mist on oldId while keeping global theme as Studio.
+  await pub.page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
+  const pubDlg = pub.page.getByRole("dialog", { name: "Settings" });
+  await pubDlg.waitFor({ state: "visible" });
+  await pubDlg.locator('nav[role="tablist"]').getByRole("tab", { name: "Appearance" }).click();
+  await pubDlg.getByRole("button", { name: "Studio", exact: true }).click();
+  await pubDlg.locator('[data-slot="appearance-scope"] [data-slot="segmented-control"]').getByRole("radio", { name: "This save" }).click();
+  await pubDlg.getByRole("button", { name: "Ink & Mist", exact: true }).click();
+  await pub.page.waitForFunction(() => document.documentElement.dataset.theme === "ink-mist");
+  assert.equal(await pub.page.evaluate((id) => JSON.parse(localStorage.getItem(`appearanceGame:${id}`) ?? "{}").theme, oldId), "ink-mist");
+
+  // Evict visitor session by clearing cookies and reload -> public restore remaps oldId -> newId and migrates appearanceGame!
+  await pub.context.clearCookies();
+  // Expected 404 on first POST /events before restoreBrowserSave runs -- ignore that one expected 404.
+  pub.errors.length = 0;
+  await pub.page.reload();
+  await pub.page.waitForFunction(
+    (prev) => location.hash.startsWith("#/mistport-") && decodeURIComponent(location.hash.slice(2)) !== prev && document.documentElement.dataset.state === "idle",
+    oldId,
+  );
+  const newId = await pub.page.evaluate(() => decodeURIComponent(location.hash.slice(2)));
+  await pub.page.waitForFunction(() => document.documentElement.dataset.theme === "ink-mist");
+  const migrated = await pub.page.evaluate(([o, n]) => ({
+    oldKey: localStorage.getItem(`appearanceGame:${o}`),
+    newKey: localStorage.getItem(`appearanceGame:${n}`),
+  }), [oldId, newId] as const);
+  assert.equal(migrated.oldKey, null, "old appearanceGame key must be removed after successful migration");
+  assert.equal(JSON.parse(migrated.newKey ?? "{}").theme, "ink-mist", "new remapped game ID must inherit save-scoped ink-mist");
+  assert.deepEqual(await pub.getCsp(), []);
+  const unexpectedPubErrors = pub.errors.filter((e) => !e.includes("HTTP 404") || !e.includes(`/games/${encodeURIComponent(oldId)}/`));
+  assert.deepEqual(unexpectedPubErrors, [], `unexpected public errors:\n${unexpectedPubErrors.join("\n")}`);
 });

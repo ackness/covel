@@ -6,9 +6,10 @@ import type {
 } from "../../../web/messages.ts";
 import {
   applyAppearanceToElement, applyThemeSettingsToElement, enforceSafeModeOnDocument, isSafeMode,
-  loadAppearance, loadScopedAppearance, loadThemeSettings, pluginSchemasOf,
+  loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings, pluginSchemasOf,
   resolveEffectiveAppearance, resolveThemeSelection, sanitizePluginDefaults,
 } from "@/lib/headless.ts";
+import { applyTrialOverlay, type ThemeTrialDraft } from "@/lib/theme-rescue.ts";
 
 export type Screen = Extract<ScreenEvent, { type: "screen" }>;
 export type ViewsEvent = Extract<ScreenEvent, { type: "views" }>;
@@ -174,7 +175,9 @@ export function resolveTheme(
   return resolveThemeSelection(themes, selectedTheme, world?.theme);
 }
 
-let themeTurn = 0;
+let swapGen = 0;
+let pendingSwap: { key: string; promise: Promise<void> } | null = null;
+
 /** Applies theme dataset attributes, declarative theme settings, scoped overrides, and atomic CSS swaps (or Safe Mode unload). */
 export async function applyThemeStyles(
   themes: Start["themes"],
@@ -182,23 +185,37 @@ export async function applyThemeStyles(
   savedMode: "dark" | "light" | null,
   world: WorldInfo | undefined,
   gameId?: string | null,
+  trialDraft: ThemeTrialDraft | null = null,
 ): Promise<void> {
-  const turn = ++themeTurn;
   if (isSafeMode()) {
+    swapGen++;
+    pendingSwap = null;
     enforceSafeModeOnDocument(document);
     return;
   }
   delete document.documentElement.dataset.safeMode;
+  const overlayed = applyTrialOverlay(
+    {
+      globalTheme: selectedTheme,
+      globalOverrides: loadAppearance(),
+      worldId: world?.id,
+      worldScope: world ? loadScopedAppearance("world", world.id) : undefined,
+      gameId,
+      gameScope: gameId ? loadScopedAppearance("game", gameId) : undefined,
+    },
+    trialDraft,
+  );
   const effective = resolveEffectiveAppearance({
     themes,
-    globalTheme: selectedTheme,
+    globalTheme: overlayed.globalTheme,
     globalMode: savedMode,
-    globalOverrides: loadAppearance(),
+    globalOverrides: overlayed.globalOverrides,
     globalThemeSettings: loadThemeSettings(),
     worldTheme: world?.theme,
     worldThemeSettings: world?.themeSettings,
-    worldScope: world ? loadScopedAppearance("world", world.id) : undefined,
-    gameScope: gameId ? loadScopedAppearance("game", gameId) : undefined,
+    worldScope: overlayed.worldScope,
+    gameScope: overlayed.gameScope,
+    customThemes: loadCustomThemes(),
   });
   const { active, meta } = effective.resolution;
   if (active) document.documentElement.dataset.theme = active;
@@ -209,8 +226,15 @@ export async function applyThemeStyles(
     ...(active ? [`/themes/${active}/theme.css`] : []),
     ...(world?.style && effective.useWorldStyle ? [`/worlds/${world.id}/${world.style}`] : []),
   ];
+  const wantedKey = wanted.join("\n");
+  // Reuse identical in-flight stylesheet swap so toggling mode during a slow load neither unloads links nor arms the sentinel early.
+  if (pendingSwap && pendingSwap.key === wantedKey) {
+    await pendingSwap.promise;
+    return;
+  }
   const old = [...document.head.querySelectorAll<HTMLLinkElement>("link[data-theme]")];
-  if (old.map((link) => link.getAttribute("href")).join() === wanted.join()) return;
+  if (!pendingSwap && old.map((link) => link.getAttribute("href") ?? "").join("\n") === wantedKey) return;
+  const gen = ++swapGen;
   const links = wanted.map((href) => {
     const link = document.createElement("link");
     link.rel = "stylesheet";
@@ -218,8 +242,19 @@ export async function applyThemeStyles(
     link.dataset.theme = "";
     return link;
   });
-  await Promise.all(
+  const keep = new Set(links);
+  const promise = Promise.all(
     links.map((link) => new Promise<unknown>((done) => { link.onload = link.onerror = done; document.head.append(link); })),
-  );
-  for (const link of turn === themeTurn ? old : links) link.remove();
+  ).then(() => {
+    if (gen === swapGen) {
+      for (const existing of document.head.querySelectorAll<HTMLLinkElement>("link[data-theme]")) {
+        if (!keep.has(existing)) existing.remove();
+      }
+      if (pendingSwap?.promise === promise) pendingSwap = null;
+    } else {
+      for (const link of links) link.remove();
+    }
+  });
+  pendingSwap = { key: wantedKey, promise };
+  await promise;
 }

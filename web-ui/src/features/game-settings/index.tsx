@@ -20,7 +20,8 @@ import {
   resolveEffectiveAppearance, type AppearanceScope,
 } from "@/lib/headless.ts";
 import {
-  clearScopedThemeSettings, resolveParentThemeSettings, themeSettingsToSchema, updateScopedThemeSettings,
+  applyTrialOverlay, clearScopedThemeSettings, resolveParentThemeSettings,
+  themeSettingsToSchema, updateScopedThemeSettings,
 } from "@/lib/theme-rescue.ts";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
@@ -38,7 +39,7 @@ import { SavesPanel } from "./SavesPanel.tsx";
 export default function GameSettingsSheet() {
   const {
     info, language, theme, mode, activeWorld, encodedGameId, gameId: routeGameId,
-    gameSettingsOpen, activeGame, setGameSettingsOpen, refreshStart, reapplyAppearance, t,
+    gameSettingsOpen, activeGame, themeTrial, setGameSettingsOpen, refreshStart, reapplyAppearance, t,
   } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
@@ -174,22 +175,34 @@ export default function GameSettingsSheet() {
     themeScope === "game" && !gameId ? (activeWorld ? "world" : "global") : themeScope === "world" && !activeWorld ? "global" : themeScope;
   const activeScopeId = effectiveScope === "world" ? activeWorld?.id : effectiveScope === "game" ? gameId : undefined;
 
+  const trialDraft = themeTrial?.draft ?? null;
   const effectiveThemeState = useMemo(() => {
     void themeScopeRev;
     if (!info) return undefined;
+    const overlayed = applyTrialOverlay(
+      {
+        globalTheme: theme,
+        globalOverrides: loadAppearance(),
+        worldId: effectiveScope === "global" ? undefined : activeWorld?.id,
+        worldScope: effectiveScope === "global" || !activeWorld ? undefined : loadScopedAppearance("world", activeWorld.id),
+        gameId: effectiveScope === "game" ? gameId : undefined,
+        gameScope: effectiveScope === "game" && gameId ? loadScopedAppearance("game", gameId) : undefined,
+      },
+      trialDraft,
+    );
     return resolveEffectiveAppearance({
       themes: info.themes,
-      globalTheme: theme,
+      globalTheme: overlayed.globalTheme,
       globalMode: mode,
-      globalOverrides: loadAppearance(),
+      globalOverrides: overlayed.globalOverrides,
       globalThemeSettings: loadThemeSettings(),
       worldTheme: activeWorld?.theme,
       worldThemeSettings: activeWorld?.themeSettings,
-      worldScope: effectiveScope === "global" || !activeWorld ? undefined : loadScopedAppearance("world", activeWorld.id),
-      gameScope: effectiveScope === "game" && gameId ? loadScopedAppearance("game", gameId) : undefined,
+      worldScope: overlayed.worldScope,
+      gameScope: overlayed.gameScope,
       customThemes: loadCustomThemes(),
     });
-  }, [info, theme, mode, activeWorld, gameId, effectiveScope, themeScopeRev]);
+  }, [info, theme, mode, activeWorld, gameId, effectiveScope, themeScopeRev, trialDraft]);
 
   const themeSpecs = effectiveThemeState?.resolution.meta?.settings;
   const themeSchema = useMemo(
@@ -198,24 +211,36 @@ export default function GameSettingsSheet() {
   );
 
   const hasDirty = dirtyPlugins.size > 0 || proposalDirty || savesDirty;
+  const leavingRef = useRef(false);
 
-  const requestClose = useCallback(async () => {
-    if (savingSettings || mutatingKey !== null) return;
-    if (hasDirty) {
-      const ok = await confirm({
+  const confirmLeave = useCallback(async (): Promise<boolean> => {
+    if (savingSettings || mutatingKey !== null || leavingRef.current) return false;
+    if (!hasDirty) return true;
+    leavingRef.current = true;
+    try {
+      return await confirm({
         title: t("unsaved_changes"),
         description: t("discard_changes"),
         confirmLabel: t("discard_changes"),
         cancelLabel: t("keep_editing"),
         variant: "destructive",
       });
-      if (!ok) return;
+    } finally {
+      leavingRef.current = false;
     }
+  }, [savingSettings, mutatingKey, hasDirty, confirm, t]);
+
+  const closeConfirmed = useCallback(() => {
     setDirtyPlugins(new Set());
     setProposalDirty(false);
     setSavesDirty(false);
     setGameSettingsOpen(false);
-  }, [savingSettings, mutatingKey, hasDirty, confirm, t, setGameSettingsOpen]);
+  }, [setGameSettingsOpen]);
+
+  const requestClose = useCallback(async () => {
+    if (!(await confirmLeave())) return;
+    closeConfirmed();
+  }, [confirmLeave, closeConfirmed]);
 
   if (!info || !encodedGameId) return null;
 
@@ -303,15 +328,15 @@ export default function GameSettingsSheet() {
   };
 
   const handleGotoBranch = async (seq: number) => {
-    if (!views || mutatingKey) return;
+    if (!views || mutatingKey || savingSettings) return;
+    if (!(await confirmLeave())) return;
     setMutatingKey(`branch:${seq}`);
     setActionErr("");
     const res = await callGame("kernel@1/goto", { step: seq }, views.seen);
     setMutatingKey(null);
     if (res.ok) {
-      setDirtyPlugins(new Set());
       toast({ title: t("switch"), variant: "success", durationMs: 2200 });
-      setGameSettingsOpen(false);
+      closeConfirmed();
     } else {
       setActionErr(res.message || t(res.code));
     }
@@ -466,7 +491,8 @@ export default function GameSettingsSheet() {
             {/* Saved games (world saves + removed-world saves) */}
             <SavesPanel
               gameId={gameId}
-              onCloseSheet={() => setGameSettingsOpen(false)}
+              onBeforeSwitch={confirmLeave}
+              onCloseSheet={closeConfirmed}
               onDirtyChange={setSavesDirty}
             />
 

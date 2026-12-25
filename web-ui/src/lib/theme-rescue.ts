@@ -2,9 +2,9 @@ import type { Json } from "#kernel";
 import type { SchemaNode, ThemeSettingMeta } from "../../../web/messages.ts";
 import {
   loadScopedAppearance, loadThemeSettings, resolveThemeSettings, sanitizeThemeSettingValues,
-  saveScopedAppearance, saveThemeSettings,
+  saveScopedAppearance, saveThemeSettings, stripColorOverrides,
   type AppearanceOverrides, type AppearanceScope, type ScopedAppearance,
-  type ThemeSettingsByTheme, type ThemeSettingsMap,
+  type ThemeSettingsMap,
 } from "@/lib/headless.ts";
 
 /** Built-in theme IDs that apply immediately without requiring a 15s rescue trial. */
@@ -16,14 +16,58 @@ const ESCAPE_RESCUE_WINDOW_MS = 2000;
 
 export const isBuiltinTheme = (id: string | undefined): boolean => Boolean(id && BUILTIN_THEMES.has(id));
 
-export type ThemeTrialSnapshot = {
+export type ThemeTrialDraft = {
   scope: AppearanceScope;
   scopeId?: string;
-  prevTheme: string | undefined;
-  prevMode: "dark" | "light" | null | undefined;
-  prevOverrides: AppearanceOverrides | undefined;
-  prevThemeSettings: ThemeSettingsByTheme | undefined;
+  theme: string;
+  clearAllOverrides?: boolean;
+  overrides?: AppearanceOverrides;
 };
+
+/** Computes effective overrides for an active Layer-3 trial draft over a scope's base overrides. */
+export function resolveTrialOverrides(base: AppearanceOverrides, trial: ThemeTrialDraft): AppearanceOverrides {
+  const start = trial.clearAllOverrides ? {} : stripColorOverrides(base);
+  const merged: AppearanceOverrides = { ...start, ...trial.overrides };
+  for (const k of Object.keys(merged) as (keyof AppearanceOverrides)[]) {
+    if (merged[k] === undefined) delete merged[k];
+  }
+  return merged;
+}
+
+/** Applies an unconfirmed in-memory Layer-3 trial draft over persisted appearance inputs without writing to storage. */
+export function applyTrialOverlay(
+  input: {
+    globalTheme: string;
+    globalOverrides: AppearanceOverrides;
+    worldId?: string;
+    worldScope?: ScopedAppearance;
+    gameId?: string | null;
+    gameScope?: ScopedAppearance;
+  },
+  trial: ThemeTrialDraft | null,
+) {
+  if (!trial) return input;
+  if (trial.scope === "global") {
+    return { ...input, globalTheme: trial.theme, globalOverrides: resolveTrialOverrides(input.globalOverrides, trial) };
+  }
+  if (trial.scope === "world" && input.worldId && trial.scopeId === input.worldId) {
+    const base = input.worldScope ?? {};
+    const nextOv = resolveTrialOverrides(base.overrides ?? {}, trial);
+    const worldScope: ScopedAppearance = { ...base, theme: trial.theme };
+    if (Object.keys(nextOv).length > 0) worldScope.overrides = nextOv;
+    else delete worldScope.overrides;
+    return { ...input, worldScope };
+  }
+  if (trial.scope === "game" && input.gameId && trial.scopeId === input.gameId) {
+    const base = input.gameScope ?? {};
+    const nextOv = resolveTrialOverrides(base.overrides ?? {}, trial);
+    const gameScope: ScopedAppearance = { ...base, theme: trial.theme };
+    if (Object.keys(nextOv).length > 0) gameScope.overrides = nextOv;
+    else delete gameScope.overrides;
+    return { ...input, gameScope };
+  }
+  return input;
+}
 
 /** Removes ?safe=... from the current URL cleanly via replaceState without losing the hash route. */
 export function exitSafeModeUrl(): void {
