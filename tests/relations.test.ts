@@ -13,7 +13,6 @@ import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld, restore, save } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
-import { drawRelationsGraph } from "../web/page/relations-graph.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -311,7 +310,7 @@ test("relations survive undo, second route, restart, download/restore, plugin of
   }
 });
 
-test("revealing a hidden entity supersedes its configured mutual edge, >100 entities chunk cleanly, and dense SVG arrows never reverse", async () => {
+test("revealing a hidden entity supersedes its configured mutual edge and >100 entities chunk cleanly", async () => {
   // 1. Revealing hidden entity B via set(A -> B) supersedes configured A <-> B and undo re-hides B cleanly.
   const hiddenEdge = await setup({
     "official.relations": {
@@ -354,53 +353,4 @@ test("revealing a hidden entity supersedes its configured mutual edge, >100 enti
     cards101.map((b) => (b.type === "card" ? b.rows.length : 0)),
     [100, 1],
   );
-
-  // 3. Dense 16-node graph keeps directed edge path oriented from source toward target (never reversed).
-  type StubEl = {
-    tag: string;
-    attrs: Record<string, string>;
-    children: (StubEl | string)[];
-    className?: string;
-    setAttribute(k: string, v: string): void;
-    append(...kids: (StubEl | string)[]): void;
-    addEventListener(): void;
-  };
-  const makeStub = (tag: string): StubEl => {
-    const node: StubEl = {
-      tag,
-      attrs: {},
-      children: [],
-      setAttribute(k, v) { node.attrs[k] = v; },
-      append(...kids) { node.children.push(...kids); },
-      addEventListener() {},
-    };
-    return node;
-  };
-  const prevDoc = globalThis.document;
-  (globalThis as unknown as { document: unknown }).document = {
-    createElement: (tag: string) => makeStub(tag),
-    createElementNS: (_ns: string, tag: string) => makeStub(tag),
-  };
-  try {
-    const nodes = Array.from({ length: 16 }, (_, i) => ({ id: `n${i}`, name: `Node ${i}`, kind: "person" as const }));
-    const root = drawRelationsGraph({ nodes, edges: [{ from: "n4", to: "n5", label: "Watch", attitude: "tense", mutual: false }] }, "Relations") as unknown as StubEl;
-    const findAll = (el: StubEl, pred: (e: StubEl) => boolean): StubEl[] => [
-      ...(pred(el) ? [el] : []),
-      ...el.children.flatMap((c) => (typeof c === "string" ? [] : findAll(c, pred))),
-    ];
-    const nodePos = (id: string) => {
-      const g = findAll(root, (e) => e.attrs["data-node"] === id)[0]!;
-      const m = /translate\(([^,]+),\s*([^)]+)\)/.exec(g.attrs.transform ?? "")!;
-      return { x: Number(m[1]), y: Number(m[2]) };
-    };
-    const a = nodePos("n4");
-    const b = nodePos("n5");
-    const edgePath = findAll(root, (e) => e.tag === "path" && Boolean(e.attrs["marker-end"]))[0]!;
-    const m = /^M\s+([\d.-]+)\s+([\d.-]+)\s+L\s+([\d.-]+)\s+([\d.-]+)$/.exec(edgePath.attrs.d ?? "")!;
-    const [sx, sy, ex, ey] = m.slice(1).map(Number) as [number, number, number, number];
-    const dot = (ex - sx) * (b.x - a.x) + (ey - sy) * (b.y - a.y);
-    assert.ok(dot > 0, `expected edge n4->n5 to keep forward direction, got d="${edgePath.attrs.d}"`);
-  } finally {
-    (globalThis as unknown as { document: unknown }).document = prevDoc;
-  }
 });

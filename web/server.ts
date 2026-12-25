@@ -2,7 +2,6 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { stripTypeScriptTypes } from "node:module";
 import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
@@ -13,7 +12,7 @@ import {
   listInstalledPacks, packSlugSchema, prepareUpdatePack, prepareZipPack, readTrustedSources, removeInstalledPack, removeTrustedSource,
 } from "../cli/install.ts";
 import { describeModels, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
-import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
+import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, validateThemeSettings, type Packs, type ThemeSettingSpec } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { describeNetwork, resolveProxyFetch, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
 import { readTexts } from "../cli/texts.ts";
@@ -26,18 +25,16 @@ import { ZIP_LIMITS } from "../cli/zip.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
 import { debugRetentionSchema, type DebugStore } from "../plugins/debug-jsonl/index.ts";
 import { estimateCost } from "../plugins/models/index.ts";
-import type { Branch, ReplyVersion, ScreenEvent, ShownStep, Start } from "./messages.ts";
+import type { Branch, ReplyVersion, ScreenEvent, ShownStep, Start, ThemeSettingMeta } from "./messages.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
 const texts = readTexts(join(import.meta.dirname, "../cli/texts"));
-const page = join(import.meta.dirname, "page");
-const uiDir = join(import.meta.dirname, "../web-ui/dist");
-const files: Record<string, string> = { "/": "index.html", "/page.js": "page.ts", "/icon.png": "icon.png" };
-const PAGE_MODULE = /^\/(?:[\w-]+\/)?[\w-]+\.(?:ts|css)$/;
+const defaultUiDir = join(import.meta.dirname, "../web-ui/dist");
+const iconFile = join(import.meta.dirname, "icon.png");
 const UI_ASSET = /^\/ui\/[\w-]+(?:\.[\w-]+)*\.(?:js|css|woff2?|png|svg)$/;
 const mime: Record<string, string> = {
-  ".html": "text/html; charset=utf-8", ".ts": "text/javascript; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".svg": "image/svg+xml",
   ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
   ".ogg": "audio/ogg", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".webm": "audio/webm",
@@ -193,24 +190,15 @@ export function indexVersions(steps: readonly Step[], render: (shown: Step["show
 /** Sibling reply versions sharing the same real parent as `seq`, oldest first; undefined unless >= 2 exist. */
 export const versionsOf = (steps: readonly Step[], seq: number, render: (shown: Step["shows"][number]) => { type: string; text?: string }) => indexVersions(steps, render)(seq);
 
-export type UiMode = "legacy" | "react";
-
-export function resolveUiMode(raw?: string): UiMode {
-  const value = (raw ?? process.env.COVEL_UI ?? "").trim();
-  if (!value || value === "legacy") return "legacy";
-  if (value === "react") return "react";
-  throw new Error(`Invalid ui: ${value} (expected "legacy" or "react")`);
-}
-
 export type WebOptions =
   | {
       kernel: Kernel; assets?: AssetStore; debug?: DebugStore; hasModel: boolean; models?: Record<string, string>;
-      modelsPath?: string; gamesPath?: string; packsDir?: string; ui?: UiMode;
+      modelsPath?: string; gamesPath?: string; packsDir?: string; uiDir?: string;
       reload?: () => Promise<{ kernel: Kernel; packs: Packs }>; cancelBackground?: () => Promise<unknown>;
       packs: Packs; password?: string; testFetch?: typeof fetch; packFetch?: typeof fetch; public?: undefined;
     }
   | {
-      public: PublicVisitors; password?: string; testFetch?: typeof fetch; packFetch?: undefined; ui?: UiMode;
+      public: PublicVisitors; password?: string; testFetch?: typeof fetch; packFetch?: undefined; uiDir?: string;
       kernel?: undefined; assets?: undefined; debug?: undefined; packs?: undefined; hasModel?: undefined;
       models?: undefined; modelsPath?: undefined; gamesPath?: undefined; packsDir?: undefined; reload?: undefined; cancelBackground?: undefined;
     };
@@ -220,14 +208,11 @@ export type WebOptions =
  * Everybody plays the same games in private mode; in public mode each visitor gets an isolated in-memory kernel.
  */
 export function createWeb(options: WebOptions) {
-  const uiMode = resolveUiMode(options.ui);
+  const uiDir = options.uiDir ?? defaultUiDir;
   const reactIndex = join(uiDir, "index.html");
-  if (uiMode === "react") {
-    if (!existsSync(reactIndex)) throw new Error("React web UI is not built. Run: pnpm --dir web-ui run build");
-    const entry = readFileSync(reactIndex, "utf8").match(/\/ui\/[\w-]+(?:\.[\w-]+)*\.js/)?.[0];
-    if (!entry || !existsSync(join(uiDir, entry.slice(1)))) throw new Error("React web UI build is incomplete. Run: pnpm --dir web-ui run build");
-  }
-  const useReact = uiMode === "react";
+  if (!existsSync(reactIndex)) throw new Error("Built UI missing; run pnpm --dir web-ui run build");
+  const entry = readFileSync(reactIndex, "utf8").match(/\/ui\/[\w-]+(?:\.[\w-]+)*\.js/)?.[0];
+  if (!entry || !existsSync(join(uiDir, entry.slice(1)))) throw new Error("Built UI missing; run pnpm --dir web-ui run build");
   const visitors = options.public, assets = visitors ? undefined : options.assets, debugStore = visitors ? undefined : options.debug;
   const { password, modelsPath, gamesPath, packsDir, reload, packFetch } = options;
   let kernel = options.kernel, packs = visitors ? visitors.packs : options.packs;
@@ -270,13 +255,46 @@ export function createWeb(options: WebOptions) {
   const safeProblem = (text: string | undefined) => text?.replace(/\. Review the code first, then run:.*$/, "");
   const describeWorlds = (language: string) => {
     const all = [...packs.worlds.values()], choice = (w: typeof all[number]) => ({ ...describe(w, language), problem: safeProblem(missing(packs, w.plugins)) });
-    return all.filter((w) => !w.extends).map((w) => ({
-      ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style, main: w.main!, plugins: w.plugins,
-      ...(canAuthorWorlds && isEditableWorldPack(w.folder, packsDir) ? { editable: true } : {}),
-      extensions: all.filter((extension) => extension.extends === w.id).map(choice),
-    }));
+    return all.filter((w) => !w.extends).map((w) => {
+      const boundTheme = packs.themes.get(w.theme ?? "panel");
+      const themeSettings = w.themeSettings && boundTheme?.settings ? validateThemeSettings(boundTheme.settings, w.themeSettings).valid : undefined;
+      return {
+        ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
+        ...(themeSettings && Object.keys(themeSettings).length > 0 ? { themeSettings } : {}),
+        main: w.main!, plugins: w.plugins,
+        ...(canAuthorWorlds && isEditableWorldPack(w.folder, packsDir) ? { editable: true } : {}),
+        extensions: all.filter((extension) => extension.extends === w.id).map(choice),
+      };
+    });
   };
-  const describeThemes = (language: string) => [...packs.themes.values()].map(({ id, title, modes }) => ({ id, title: pick(title, language) ?? id, modes }));
+  const localizeThemeSettings = (settings: Record<string, ThemeSettingSpec> | undefined, language: string): Record<string, ThemeSettingMeta> | undefined => {
+    if (!settings || Object.keys(settings).length === 0) return undefined;
+    const textOf = (map: Record<string, string>, fallback: string) => pick(map, language) ?? Object.values(map)[0] ?? fallback;
+    return Object.fromEntries(
+      Object.entries(settings).map(([key, spec]) => {
+        const base = {
+          label: textOf(spec.label, key),
+          ...(spec.description ? { description: textOf(spec.description, "") } : {}),
+          ...(spec.cssVar ? { cssVar: spec.cssVar } : { attr: spec.attr! }),
+        };
+        if (spec.type === "enum") {
+          const optionLabels = spec.optionLabels
+            ? Object.fromEntries(Object.entries(spec.optionLabels).map(([opt, labels]) => [opt, textOf(labels, opt)]))
+            : undefined;
+          return [key, { ...base, type: "enum" as const, options: spec.options, default: spec.default, ...(optionLabels ? { optionLabels } : {}) }];
+        }
+        if (spec.type === "number") {
+          return [key, { ...base, type: "number" as const, default: spec.default, min: spec.min, max: spec.max, ...(spec.step !== undefined ? { step: spec.step } : {}), ...(spec.unit !== undefined ? { unit: spec.unit } : {}) }];
+        }
+        return [key, { ...base, type: spec.type, default: spec.default } as ThemeSettingMeta];
+      }),
+    );
+  };
+  const describeThemes = (language: string) =>
+    [...packs.themes.values()].map(({ id, title, modes, settings }) => {
+      const localized = localizeThemeSettings(settings, language);
+      return { id, title: pick(title, language) ?? id, modes, ...(localized ? { settings: localized } : {}) };
+    });
   const describePluginViews = (language: string) => describePlugins(packs, language).map((p) => { const slot = pluginSlot(p.id); return slot ? { ...p, slot } : p; });
   const localizePack = (record: ReturnType<typeof listInstalledPacks>[number], language: string) => {
     const title = (packs.worlds.get(record.slug)?.title && pick(packs.worlds.get(record.slug)!.title, language))
@@ -357,14 +375,9 @@ export function createWeb(options: WebOptions) {
     if (!admit(request)) { response.writeHead(password ? 401 : 403, password ? { "www-authenticate": 'Basic realm="Covel", charset="UTF-8"' } : {}).end(); return; }
     const language = canonicalLanguage(url.searchParams.get("language") ?? "en");
     if (request.method === "GET") {
-      if (useReact) {
-        if (url.pathname === "/") return sendReactHtml(response, reactIndex);
-        if (UI_ASSET.test(url.pathname)) return sendFile(response, join(uiDir, url.pathname.slice(1)), "public, max-age=31536000, immutable");
-        if (url.pathname === "/icon.png") return sendFile(response, join(page, "icon.png"));
-      } else {
-        const file = files[url.pathname] ?? (PAGE_MODULE.test(url.pathname) ? url.pathname.slice(1) : undefined);
-        if (file) return sendFile(response, join(page, file));
-      }
+      if (url.pathname === "/") return sendReactHtml(response, reactIndex);
+      if (UI_ASSET.test(url.pathname)) return sendFile(response, join(uiDir, url.pathname.slice(1)), "public, max-age=31536000, immutable");
+      if (url.pathname === "/icon.png") return sendFile(response, iconFile);
     }
     if (!["same-origin", "none", undefined].includes(request.headers["sec-fetch-site"] as string | undefined)) throw fail("not_allowed", "Not from another website");
 
@@ -815,5 +828,5 @@ async function sendFile(response: ServerResponse, path: string, cacheControl = "
   response.writeHead(200, {
     "content-type": mime[type] ?? "application/octet-stream", "x-content-type-options": "nosniff",
     "cache-control": cacheControl, "content-security-policy": "default-src 'self'",
-  }).end(type === ".ts" ? stripTypeScriptTypes(content.toString()) : content);
+  }).end(content);
 }

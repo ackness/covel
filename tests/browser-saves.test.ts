@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decideSaveWrite, type BrowserSaveRecord, type SavedFile, type SavedStep } from "../web/page/browser-saves.ts";
+import { decideSaveWrite, type BrowserSaveRecord, type SavedFile, type SavedStep } from "../web/shared/browser-saves.ts";
 
 const makeStep = (seq: number, req: string, time = `2026-01-01T00:00:0${seq}.000Z`): SavedStep => ({
   seq,

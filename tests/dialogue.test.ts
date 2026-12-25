@@ -16,7 +16,7 @@ import { loadWorld } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent } from "../web/messages.ts";
-import { castFromScene, matchDialogueLine, parseDialogue, splitDialogueParagraph, type CastMember } from "../web/page/dialogue.ts";
+import { castFromScene, matchDialogueLine, parseDialogue, splitDialogueParagraph, type CastMember } from "../web/shared/dialogue.ts";
 import { createWeb } from "../web/server.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
@@ -181,7 +181,7 @@ test("dialogue narrator pack passes checkPack, plays in CLI as plain text, and s
   assert.ok((await simple.resume())?.ok);
 });
 
-test("web/page/dialogue parses ASCII and fullwidth speaker lines strictly against scene cast", () => {
+test("web/shared/dialogue parses ASCII and fullwidth speaker lines strictly against scene cast", () => {
   const cast = castFromScene([
     { plugin: "official.scene", block: { type: "card", title: "Mist Pier", image: "w/pier.webp", rows: [] } },
     { plugin: "official.scene", block: { type: "card", title: "Su Yao", image: "w/su.webp", rows: [{ name: "Expression", value: "calm" }] } },

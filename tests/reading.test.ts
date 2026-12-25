@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { VISIBLE_LIMITS, parseVisibleMessages, readReadingPrefs, setReadingPref, visibleWindow } from "../web/page/reading.ts";
+import { VISIBLE_LIMITS, parseVisibleMessages, readReadingPrefs, setReadingPref, visibleWindow } from "../web/shared/reading.ts";
 import {
   applySettings,
   backupSettings,
@@ -10,7 +10,7 @@ import {
   resetSettings,
   restoreSettingsBackup,
   type StoreLike,
-} from "../web/page/settings-data.ts";
+} from "../web/shared/settings-data.ts";
 
 function memoryStore(initial: Record<string, string> = {}): StoreLike & { data: Map<string, string> } {
   const data = new Map(Object.entries(initial));

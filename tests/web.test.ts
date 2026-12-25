@@ -13,10 +13,10 @@ import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
-import { initialWorld, parseInline, parseProse, proposalCards } from "../web/page/format.ts";
-import { createWeb, resolveUiMode, type UiMode } from "../web/server.ts";
+import { initialWorld, parseInline, parseProse, proposalCards } from "../web/shared/format.ts";
+import { createWeb } from "../web/server.ts";
 
-async function setup(t: TestContext, password?: string, folder?: string, ui?: UiMode) {
+async function setup(t: TestContext, password?: string, folder?: string) {
   const packs = findPacks({ packs: folder });
   const { plugins, texts } = await loadPlugins(packs);
   const kernel = createKernel({
@@ -24,7 +24,7 @@ async function setup(t: TestContext, password?: string, folder?: string, ui?: Ui
     texts,
     random: () => 0.5,
   });
-  const server = createWeb({ kernel, hasModel: false, packs, password, ui }).listen(0, "127.0.0.1");
+  const server = createWeb({ kernel, hasModel: false, packs, password }).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => {
     server.closeAllConnections();
@@ -360,37 +360,28 @@ test("story formatting handles blocks, inline marks, streaming and never produce
     { type: "p", children: ["Done *open"] },
     { type: "p", children: ["Next ", { type: "em", text: "live" }] },
   ]);
-  for (const path of globSync("web/page/**/*.ts"))
-    assert.doesNotMatch(readFileSync(path, "utf8"), /\b(innerHTML|outerHTML|insertAdjacentHTML)\b/, path);
+  for (const path of [...globSync("web/shared/**/*.ts"), ...globSync("web-ui/src/**/*.{ts,tsx}")])
+    assert.doesNotMatch(readFileSync(path, "utf8"), /\b(dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)\b/, path);
 
   const { base } = await setup(t);
-  for (const [path, type] of [
-    ["/page.js", /^text\/javascript\b/],
-    ["/format.ts", /^text\/javascript\b/],
-    ["/start.ts", /^text\/javascript\b/],
-    ["/settings/models.ts", /^text\/javascript\b/],
-    ["/style.css", /^text\/css\b/],
-    ["/styles/start.css", /^text\/css\b/],
-  ] as const) {
-    const res = await fetch(base + path);
-    assert.equal(res.status, 200, path);
-    assert.match(res.headers.get("content-type") ?? "", type, path);
-    assert.equal(res.headers.get("content-security-policy"), "default-src 'self'", path);
-  }
-  for (const bad of ["/tsconfig.json", "/../server.ts", "/%2e%2e/server.ts", "/missing.ts", "/settings/missing.ts", "/a/b/c.ts"]) {
+  for (const bad of ["/page.js", "/format.ts", "/start.ts", "/settings/models.ts", "/style.css", "/styles/start.css", "/tsconfig.json", "/../server.ts", "/%2e%2e/server.ts", "/missing.ts", "/a/b/c.ts"]) {
     assert.equal((await fetch(base + bad)).status, 404, bad);
   }
 });
 
-test("react web-ui mode uses strict per-request nonce CSP, rejects invalid ui modes, and isolates /assets", async (t) => {
-  assert.equal(resolveUiMode("legacy"), "legacy");
-  assert.equal(resolveUiMode("react"), "react");
-  assert.throws(() => resolveUiMode("auto"), /Invalid ui/);
-  assert.throws(() => resolveUiMode("unknown"), /Invalid ui/);
+test("built web-ui is served unconditionally with strict per-request nonce CSP and fails loudly when missing", async (t) => {
+  const packs = findPacks();
+  const { plugins, texts } = await loadPlugins(packs);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...plugins], texts, random: () => 0.5 });
 
-  const distIndex = globSync("web-ui/dist/index.html")[0];
-  if (!distIndex) return;
-  const { base } = await setup(t, undefined, undefined, "react");
+  // Missing dist directory or incomplete index.html fails loudly on startup.
+  const missingDir = await mkdtemp(join(tmpdir(), "covel-missing-ui-"));
+  t.after(() => rm(missingDir, { recursive: true, force: true }));
+  assert.throws(() => createWeb({ kernel, hasModel: false, packs, uiDir: missingDir }), /Built UI missing; run pnpm --dir web-ui run build/);
+  await writeFile(join(missingDir, "index.html"), '<!doctype html><html><head><script src="/ui/missing.js"></script></head><body></body></html>');
+  assert.throws(() => createWeb({ kernel, hasModel: false, packs, uiDir: missingDir }), /Built UI missing; run pnpm --dir web-ui run build/);
+
+  const { base } = await setup(t);
   const root1 = await fetch(`${base}/`);
   const root2 = await fetch(`${base}/`);
   assert.equal(root1.status, 200);

@@ -79,7 +79,7 @@ test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world
   await seeded.resume();
   await prog.close();
 
-  const server = await startServer(t, { args: ["--ui", "react", "--games", gamesDb] });
+  const server = await startServer(t, { args: ["--games", gamesDb] });
   const app = await openReactApp(t, { server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
   const { page } = app;
 
@@ -171,7 +171,7 @@ test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world
 });
 
 test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Check, 409 conflict recovery, Save)", async (t) => {
-  const server = await startServer(t, { args: ["--ui", "react"] });
+  const server = await startServer(t);
   const app = await openReactApp(t, { server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
   const { page } = app;
 
@@ -346,7 +346,7 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
 });
 
 test("React Home: offline WorldAuthor chunk failure keeps Home mounted, shows focus-trapped overlay, and retries cleanly once online", async (t) => {
-  const server = await startServer(t, { args: ["--ui", "react"] });
+  const server = await startServer(t);
   const app = await openReactApp(t, { server, viewport: VIEWPORTS.desktop });
   const { page, errors } = app;
 
@@ -372,7 +372,7 @@ test("React Home: offline WorldAuthor chunk failure keeps Home mounted, shows fo
 
 test("React Home: public mode hides authoring & shows no-model banner, corrupt models.json shows alert, phone zh-CN & ru-RU 0px overflow", async (t) => {
   // 1. Public mode: authoring hidden, no-model banner shown with Set up models trigger.
-  const pubServer = await startServer(t, { args: ["--ui", "react", "--public", "--allow-model", "default"] });
+  const pubServer = await startServer(t, { args: ["--public", "--allow-model", "default"] });
   const pub = await openReactApp(t, { server: pubServer, viewport: VIEWPORTS.desktop });
   assert.equal(await pub.page.getByRole("button", { name: "Create world" }).count(), 0);
   await pub.page.locator('[data-slot="no-model-banner"]').waitFor({ state: "visible" });
@@ -380,7 +380,7 @@ test("React Home: public mode hides authoring & shows no-model banner, corrupt m
   await pub.assertClean();
 
   // 2. Corrupt models.json shows destructive Alert on Home.
-  const badServer = await startServer(t, { args: ["--ui", "react"] });
+  const badServer = await startServer(t);
   await writeFile(badServer.modelsPath, "{ broken json");
   const bad = await openReactApp(t, { server: badServer, viewport: VIEWPORTS.desktop });
   await bad.page.locator('[data-slot="model-config-error"]').waitFor({ state: "visible" });

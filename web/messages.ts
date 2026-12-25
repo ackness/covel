@@ -144,12 +144,26 @@ export type DebugReportView = {
   totals: { calls: number; failed: number; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number };
 };
 
+export type ThemeSettingTarget = { cssVar: string; attr?: undefined } | { attr: string; cssVar?: undefined };
+
+export type ThemeSettingUnit = "" | "px" | "rem" | "em" | "%";
+
+export type ThemeSettingMeta = (
+  | { type: "boolean"; default: boolean }
+  | { type: "number"; default: number; min: number; max: number; step?: number; unit?: ThemeSettingUnit }
+  | { type: "enum"; options: string[]; default: string; optionLabels?: Record<string, string> }
+  | { type: "color"; default: string }
+) & {
+  label: string;
+  description?: string;
+} & ThemeSettingTarget;
+
 export type Start = {
   texts: Record<string, string>;
   /** The languages this page is translated into; stories can be told in any other as well. */
   languages: string[];
-  themes: { id: string; title: string; modes: ("dark" | "light")[] }[];
-  worlds: (Choice & { cover?: string; theme?: string; style?: string; main?: string; plugins?: string[]; editable?: boolean; extensions: Choice[] })[];
+  themes: { id: string; title: string; modes: ("dark" | "light")[]; settings?: Record<string, ThemeSettingMeta> }[];
+  worlds: (Choice & { cover?: string; theme?: string; style?: string; themeSettings?: Record<string, string | number | boolean>; main?: string; plugins?: string[]; editable?: boolean; extensions: Choice[] })[];
   gameplayPacks: GameplayPackView[];
   /** Newest first. */
   games: { id: string; world: string | null; time: string; title?: string }[];

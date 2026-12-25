@@ -4,7 +4,7 @@ import { toFailure, translate } from "#kernel";
 import { createProgram, programOptions } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import { claimHealthFile, parseListenHost } from "./healthcheck.ts";
-import { createWeb, resolveUiMode } from "./server.ts";
+import { createWeb } from "./server.ts";
 import { createPublicVisitors } from "./visitors.ts";
 
 const { values: args } = parseArgs({
@@ -17,11 +17,8 @@ const { values: args } = parseArgs({
     public: { type: "boolean", default: false },
     "trust-proxy": { type: "boolean", default: false },
     "allow-model": { type: "string", multiple: true },
-    ui: { type: "string" },
   },
 });
-
-const uiMode = resolveUiMode(args.ui);
 
 if (!/^\d+$/.test(args.port)) throw new Error(`Invalid port: ${args.port}`);
 const port = Number(args.port);
@@ -50,9 +47,8 @@ const server = args.public
   ? createWeb({
       public: await createPublicVisitors({ worlds: args.worlds, themes: args.themes, trustProxy: args["trust-proxy"], allowedModels }),
       password: process.env.COVEL_PASSWORD,
-      ui: uiMode,
     })
-  : createWeb({ ...program!, password: process.env.COVEL_PASSWORD, ui: uiMode });
+  : createWeb({ ...program!, password: process.env.COVEL_PASSWORD });
 
 let releaseHealth: (() => void) | undefined;
 server.listen(port, rawHost, () => {

@@ -161,7 +161,7 @@ export function syncPublicModelFlag(active: boolean, explicitClear = false): boo
   return !active && !explicitClear && prev;
 }
 
-/* Theme resolution & atomic stylesheet swapping (identical semantics to legacy web/page/start.ts). */
+/* Theme resolution & atomic stylesheet swapping. */
 export function resolveTheme(
   themes: Start["themes"],
   selectedTheme: string,

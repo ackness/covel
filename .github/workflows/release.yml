@@ -79,6 +79,8 @@ jobs:
           node-version-file: mise.toml
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir web-ui install --frozen-lockfile
+      - run: pnpm run check:ui
       - run: pnpm check
 
   browser:
@@ -97,6 +99,8 @@ jobs:
           node-version-file: mise.toml
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir web-ui install --frozen-lockfile
+      - run: pnpm run build:ui
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:browser

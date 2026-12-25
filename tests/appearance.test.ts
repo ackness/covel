@@ -14,7 +14,7 @@ import {
   loadCustomThemes,
   sanitizeColor,
   validateOverrides,
-} from "../web/page/appearance.ts";
+} from "../web/shared/appearance.ts";
 
 test("Abyss, Aurora, Modern and Paper themes load cleanly via findPacks with dual modes and zero external URLs", async () => {
   const packs = findPacks();

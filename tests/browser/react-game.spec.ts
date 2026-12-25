@@ -47,7 +47,7 @@ async function openReactApp(
     path?: string;
   } = {},
 ): Promise<ReactSession> {
-  const server = options.server ?? (await startServer(t, { args: ["--ui", "react", ...(options.serverArgs ?? [])] }));
+  const server = options.server ?? (await startServer(t, { args: options.serverArgs }));
   const context = await browser.newContext({
     viewport: options.viewport ?? VIEWPORTS.desktop,
     locale: options.locale ?? "en-US",
@@ -484,7 +484,7 @@ async function startPublicModelReactFixture(t: TestContext) {
     now: () => clock,
     random: () => 0.5,
   });
-  const web = createWeb({ public: visitors, ui: "react" }).listen(0, "127.0.0.1");
+  const web = createWeb({ public: visitors }).listen(0, "127.0.0.1");
   await once(web, "listening");
   t.after(() => { web.closeAllConnections(); web.close(); });
   const port = (web.address() as AddressInfo).port;

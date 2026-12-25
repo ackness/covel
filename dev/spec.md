@@ -87,7 +87,7 @@ type Step = {
 
 ## 4. Clients
 
-Only two things; `web/server.ts` offers them to the page in `web/page`:
+Only two things; `web/server.ts` offers them to the page in `web-ui/`:
 
 - **Call**: `POST /games/:id/call` with name, input, a request id and `seen`, the newest step the page knows: a click on an old screen is refused. `POST /games/:id/stop` ends the step that is running, which leaves nothing.
 - **Receive**: `POST /games/:id/events?language=…`, a stream. It is a POST because free Cloudflare tunnels hold back the answer to a GET until it is complete. It starts with the whole screen, also when a page comes back or the player goes back; then come preview pieces, finished steps and failures. `views` comes when the game has nothing left to do: it is the player's turn.
@@ -96,7 +96,7 @@ Only two things; `web/server.ts` offers them to the page in `web/page`:
 
 Besides these the server offers `/start`, static theme and world assets (`/themes/:id/:file`, `/worlds/:id/:file`), save management (`GET /games/:id/save`, `POST /games/:id/rename`, `POST /games/:id/remove`, `POST /restore`), media (`GET /assets`, `GET /assets/:id`, `GET /assets/:id/info`, `POST /assets/upload`, `DELETE /assets/:id`, `POST /speech`, `POST /image`), settings and management in private mode (`/models`, `/models/test`, `/network`, `/packs`, `/permissions`, `/debug`, `/worlds/author/*`, `/worlds/editor/*`), and unauthenticated `GET /healthz`. By default it listens on `127.0.0.1` (`--host`, `--port`). With `COVEL_PASSWORD` everything except `/healthz` requires Basic Auth; without one it answers only under loopback names and refuses cross-site requests. Under `--public`, each visitor gets an isolated in-memory kernel backed by browser IndexedDB saves, with optional `--allow-model` (`COVEL_PUBLIC_MODEL_ORIGINS`) in-memory session model keys and `--trust-proxy` for reverse-proxy headers. Later: multi-user accounts and signed webhooks with the same content.
 
-The page is plain TypeScript without a framework or a build: the server removes the types. A plain text block is story, a text with a key is a message of the game, and they look different. Eight pure-data themes live under `themes/<id>/` (`theme.json` and `theme.css`) loaded after `web/page/style.css`, alongside browser-side Appearance token overrides and custom theme JSON import/export; a world may bind a theme and add a `style.css` of its own, while the player can override the theme in Settings. Every block in `panel` and `focus` carries `data-plugin` so themes and worlds can place or restyle plugin views while leaving unknown plugins visible and non-web clients untouched.
+The page is a built React 19 + shadcn/ui + Tailwind v4 app (`web-ui/`, sharing headless logic from `web/shared/`) served from `web-ui/dist/` under a strict per-request nonce CSP. A plain text block is story, a text with a key is a message of the game, and they look different. Eight pure-data themes live under `themes/<id>/` (`theme.json` and `theme.css`) loaded after the base theme tokens, alongside browser-side Appearance token overrides and custom theme JSON import/export; a world may bind a theme and add a `style.css` of its own, while the player can override the theme in Settings. Every block in `panel` and `focus` carries `data-plugin` so themes and worlds can place or restyle plugin views while leaving unknown plugins visible and non-web clients untouched.
 
 Both use the language of the reader, not of the game.
 

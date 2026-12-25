@@ -1,10 +1,12 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { cp, mkdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 const DESKTOP_DIR = resolve(import.meta.dirname, "..");
 const REPO_ROOT = resolve(DESKTOP_DIR, "..");
 const STAGING_DIR = join(DESKTOP_DIR, "staging", "app-server");
+const UI_DIST_DIR = join(REPO_ROOT, "web-ui", "dist");
 
 const RUNTIME_ENTRIES = [
   "package.json",
@@ -17,6 +19,11 @@ const RUNTIME_ENTRIES = [
   "themes",
 ];
 
+if (!existsSync(join(UI_DIST_DIR, "index.html"))) {
+  console.error("Built UI missing; run pnpm --dir web-ui run build");
+  process.exit(1);
+}
+
 await rm(STAGING_DIR, { recursive: true, force: true });
 await mkdir(STAGING_DIR, { recursive: true });
 
@@ -26,6 +33,9 @@ for (const entry of RUNTIME_ENTRIES) {
     filter: (src) => !src.endsWith(".test.ts") && !src.endsWith(".spec.ts"),
   });
 }
+
+await mkdir(join(STAGING_DIR, "web-ui"), { recursive: true });
+await cp(UI_DIST_DIR, join(STAGING_DIR, "web-ui", "dist"), { recursive: true });
 
 // Install production-only dependencies into staging using the root lockfile.
 await cp(join(REPO_ROOT, "pnpm-lock.yaml"), join(STAGING_DIR, "pnpm-lock.yaml"));
