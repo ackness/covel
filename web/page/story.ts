@@ -4,6 +4,7 @@ import { drawImage, imageSrc } from "./assets.ts";
 import { splitDialogueParagraph, type CastMember } from "./dialogue.ts";
 import { el } from "./dom.ts";
 import { parseInline, parseProse, type Inline } from "./format.ts";
+import { readReadingPrefs, visibleWindow, type VisibleMessages } from "./reading.ts";
 import { address, state, t } from "./start.ts";
 
 export type ChooseHandler = (option: { call: string; input: Json }) => void;
@@ -133,6 +134,11 @@ export function createStory(options: {
   let anchor: HTMLElement | undefined;
   let preview = "";
   let currentCast: readonly CastMember[] = [];
+  let allSteps: ShownStep[] = [];
+  let renderedStart = 0;
+  let extraShown = 0;
+  let lastLimit: VisibleMessages = readReadingPrefs().visibleMessages;
+  const hasVisible = (step: ShownStep) => Boolean(step.said) || step.shows.some((s) => s.block.type !== "sound");
   type ProseEntry = { node: HTMLElement; text: string; bar?: HTMLElement; asset?: string };
   const proseBlocks: ProseEntry[] = [];
   let playing: { btn: HTMLButtonElement; audio?: HTMLAudioElement; abort?: AbortController } | undefined;
@@ -307,32 +313,67 @@ export function createStory(options: {
     ];
   }
 
-  function drawStep(step: ShownStep, openUpdates = false): Node[] {
-    options.onStepArrived(step);
+  function drawStep(step: ShownStep, openUpdates = false, latest = false): Node[] {
     const visible = step.shows.filter((s) => s.block.type !== "sound");
     const hasStory = visible.some((s) => s.story);
     if (!hasStory) return [...(step.said ? [drawSaid(step)] : []), ...visible.flatMap(({ block, story }) => drawBlock(block, { story, onChoose: options.onChoose }) ?? [])];
     const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawProseBlock(block));
     const updates = visible.filter((s) => !s.story).flatMap(({ block }) => drawBlock(block, { onChoose: options.onChoose }) ?? []);
     const fold = updates.length > 0
-      ? [el("details", { className: "turn-updates", open: openUpdates }, el("summary", { textContent: t("turn_updates").replace("{count}", String(updates.length)) }), el("div", { className: "turn-updates-body" }, ...updates))]
-      : [];
-    return [...(step.said ? [drawSaid(step)] : []), ...proseNodes, ...drawVersions(step, proseNodes), ...fold];
+      ? el("details", { className: "turn-updates", open: openUpdates }, el("summary", { textContent: t("turn_updates").replace("{count}", String(updates.length)) }), el("div", { className: "turn-updates-body" }, ...updates))
+      : undefined;
+    if (fold && latest) fold.dataset.latest = "1";
+    return [...(step.said ? [drawSaid(step)] : []), ...proseNodes, ...drawVersions(step, proseNodes), ...(fold ? [fold] : [])];
   }
+
+  function renderPreview(): void {
+    if (readReadingPrefs().streamText) {
+      live.querySelector(".waiting, .prose")?.remove();
+      live.append((anchor = prose(preview, true, currentCast)));
+    } else {
+      live.querySelector(".prose")?.remove();
+      if (!live.querySelector(".waiting")) live.append(el("p", { className: "waiting", textContent: t("waiting") }));
+    }
+  }
+
+  function renderWindow(scroll: "bottom" | "preserve" | "none"): Node[] {
+    const prefs = readReadingPrefs();
+    lastLimit = prefs.visibleMessages;
+    const { start, hidden } = visibleWindow(allSteps.length, prefs.visibleMessages, extraShown);
+    renderedStart = start;
+    const fromBottom = scroll === "preserve" ? story.scrollHeight - story.scrollTop : 0;
+    stopSpeech();
+    proseBlocks.length = 0;
+    const earlier = hidden > 0 ? [el("button", { type: "button", className: "show-earlier", textContent: t("show_earlier").replace("{count}", String(hidden)), onclick: () => { extraShown += typeof lastLimit === "number" ? lastLimit : hidden; renderWindow("preserve"); } })] : [];
+    const shown = allSteps.slice(start);
+    let lastStory = -1;
+    for (let i = shown.length - 1; i >= 0; i--) if (shown[i]!.shows.some((s) => s.story)) { lastStory = i; break; }
+    let lastNodes: Node[] = [];
+    story.replaceChildren(...earlier, ...shown.flatMap((step, i) => (lastNodes = drawStep(step, prefs.updatesOpen || i === lastStory, i === lastStory))), live);
+    if (scroll === "bottom") story.scrollTop = story.scrollHeight;
+    else if (scroll === "preserve") story.scrollTop = Math.max(0, story.scrollHeight - fromBottom);
+    toEnd.hidden = distance() < 80;
+    return lastNodes;
+  }
+
+  addEventListener("covel:reading", () => {
+    const prefs = readReadingPrefs();
+    if (prefs.visibleMessages !== lastLimit) (extraShown = 0, renderWindow("preserve"));
+    else for (const node of story.querySelectorAll<HTMLDetailsElement>(".turn-updates")) node.open = prefs.updatesOpen || node.dataset.latest === "1";
+    if (preview) renderPreview();
+  }, { signal: options.signal });
 
   return {
     wrap,
     grow,
     showScreen(steps: ShownStep[]) {
-      stopSpeech();
       preview = "";
       anchor = undefined;
-      proseBlocks.length = 0;
       live.replaceChildren();
-      let lastStoryIndex = -1;
-      for (let i = steps.length - 1; i >= 0; i--) if (steps[i]!.shows.some((s) => s.story)) { lastStoryIndex = i; break; }
-      story.replaceChildren(...steps.flatMap((step, i) => drawStep(step, i === lastStoryIndex)), live);
-      story.scrollTop = story.scrollHeight;
+      for (const step of steps) options.onStepArrived(step);
+      allSteps = steps.filter(hasVisible);
+      extraShown = 0;
+      renderWindow("bottom");
     },
     updateCast(nextCast: readonly CastMember[]) {
       const hadCast = currentCast.length > 0;
@@ -341,12 +382,25 @@ export function createStory(options: {
       for (const { node, text } of proseBlocks) node.replaceChildren(...prose(text, false, nextCast).childNodes);
     },
     appendStep(step: ShownStep): boolean {
+      options.onStepArrived(step);
       preview = "";
       live.replaceChildren();
+      if (!hasVisible(step)) return false;
+      allSteps.push(step);
+      const prefs = readReadingPrefs();
       const hasStory = step.shows.some((s) => s.story);
-      if (hasStory) for (const open of story.querySelectorAll<HTMLDetailsElement>(".turn-updates[open]")) open.open = false;
-      const nodes = drawStep(step, hasStory);
-      live.before(...nodes);
+      const { start } = visibleWindow(allSteps.length, prefs.visibleMessages, extraShown);
+      let nodes: Node[];
+      if (start > renderedStart) nodes = renderWindow("none");
+      else {
+        if (hasStory) {
+          for (const node of story.querySelectorAll<HTMLDetailsElement>(".turn-updates")) {
+            delete node.dataset.latest;
+            if (!prefs.updatesOpen) node.open = false;
+          }
+        }
+        live.before(...(nodes = drawStep(step, prefs.updatesOpen || hasStory, hasStory)));
+      }
       anchor =
         nodes.find((n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains("prose")) ??
         (anchor ?? nodes.find((n): n is HTMLElement => n instanceof HTMLElement));
@@ -354,8 +408,7 @@ export function createStory(options: {
     },
     appendPreview(text: string) {
       preview += text;
-      live.querySelector(".waiting, .prose")?.remove();
-      live.append((anchor = prose(preview, true, currentCast)));
+      renderPreview();
     },
     clearPreview() {
       preview = "";

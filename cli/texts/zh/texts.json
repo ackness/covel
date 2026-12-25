@@ -319,5 +319,11 @@
   "editor_check": "校验",
   "editor_checking": "校验中……",
   "editor_ok": "校验通过，没有发现问题。",
-  "editor_saving": "保存中……"
+  "editor_saving": "保存中……",
+  "reading_settings": "阅读",
+  "reading_stream": "边写边显示正文",
+  "reading_updates_open": "保持所有回合更新展开",
+  "reading_visible": "显示消息数量",
+  "reading_visible_all": "全部",
+  "show_earlier": "显示更早的消息（{count}）"
 }

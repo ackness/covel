@@ -319,5 +319,11 @@
   "editor_check": "Check",
   "editor_checking": "Checking…",
   "editor_ok": "Check passed — 0 problems.",
-  "editor_saving": "Saving…"
+  "editor_saving": "Saving…",
+  "reading_settings": "Reading",
+  "reading_stream": "Show text while written",
+  "reading_updates_open": "Keep all turn updates open",
+  "reading_visible": "Visible messages",
+  "reading_visible_all": "All",
+  "show_earlier": "Show earlier messages ({count})"
 }

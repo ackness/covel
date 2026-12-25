@@ -2,6 +2,7 @@ import type { Failure, Json, Result } from "#kernel";
 import type { ScreenEvent, ShownStep } from "../messages.ts";
 import { castFromScene, mergeCast, type CastMember } from "./dialogue.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
+import { readReadingPrefs } from "./reading.ts";
 import { openGameSettings } from "./settings/game.ts";
 import { createSide } from "./side.ts";
 import { createSoundPlayer } from "./sound.ts";
@@ -310,7 +311,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
       case "preview":
         working = true;
         storyView.appendPreview(event.text);
-        stageView.setPreview(event.text);
+        if (readReadingPrefs().streamText) stageView.setPreview(event.text);
         break;
       case "failed":
         working = false;

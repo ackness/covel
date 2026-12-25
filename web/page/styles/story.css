@@ -49,6 +49,17 @@
   overflow-y: auto;
   padding: calc(1.75rem * var(--story-gap, 1)) clamp(1rem, 4vw, calc(2.25rem * var(--story-gap, 1)));
 }
+.show-earlier {
+  display: block;
+  margin: 0 auto 1.25rem;
+  padding: 0.34rem 0.9rem;
+  border-color: var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.8125rem;
+}
+.show-earlier:hover { border-color: var(--accent-2); }
 .to-end {
   position: absolute;
   inset-block-end: 0.75rem;

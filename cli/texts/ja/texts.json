@@ -319,5 +319,11 @@
   "editor_check": "チェック",
   "editor_checking": "チェック中…",
   "editor_ok": "チェック通過：問題はありません。",
-  "editor_saving": "保存中…"
+  "editor_saving": "保存中…",
+  "reading_settings": "閲覧",
+  "reading_stream": "生成中にテキストを表示",
+  "reading_updates_open": "すべてのターン更新を開いたままにする",
+  "reading_visible": "表示するメッセージ数",
+  "reading_visible_all": "すべて",
+  "show_earlier": "以前のメッセージを表示（{count}）"
 }
