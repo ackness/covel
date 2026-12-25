@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
-import { createProgram, freshId, loadWorld, packHelp, programOptions, restore, saidIn, save } from "./program.ts";
+import { createProgram, forkGame, formPayload, freshId, loadWorld, packHelp, programOptions, restore, saidIn, save, solveForm, type ReadableForm } from "./program.ts";
 import type { Proposal } from "#contracts/propose";
 import { proposalCards } from "../web/shared/format.ts";
 import { applyGameplaySelection } from "./gameplay.ts";
@@ -50,7 +50,30 @@ const t = (key: string) => translate(texts, args.language, key) ?? key;
 
 const out = (text: string) => process.stdout.write(stripVTControlCharacters(text));
 let options: Extract<ReadableBlock, { type: "choices" }>["options"] = [];
+let forms: ReadableForm[] = [];
+let focusForm: ReadableForm | undefined;
 let previewed = "";
+
+function parseFormArgs(form: ReadableForm, text: string): Record<string, Json> | null {
+  const trimmed = text.trim();
+  if (!trimmed) return Object.fromEntries(form.fields.map((f) => [f.name, f.value]));
+  if (trimmed.toLowerCase() === "auto") return solveForm(form);
+  const values: Record<string, Json> = Object.fromEntries(form.fields.map((f) => [f.name, f.value]));
+  const byName = new Map(form.fields.map((f) => [f.name, f]));
+  let matched = 0;
+  for (const [, key, q1, q2, bare] of trimmed.matchAll(/([^\s=]+)=(?:"([^"]*)"|'([^']*)'|(\S*))/g)) {
+    const field = byName.get(key!), rawVal = q1 ?? q2 ?? bare ?? "";
+    if (!field || (field.kind === "number" && !/^-?\d+$/.test(rawVal))) return null;
+    values[field.name] = field.kind === "number" ? Number(rawVal) : rawVal;
+    matched++;
+  }
+  return matched > 0 && trimmed.replace(/[^\s=]+=(?:"[^"]*"|'[^']*'|\S*)/g, "").trim() === "" ? values : null;
+}
+
+function printForm(block: ReadableForm, idx: number, isFocus: boolean): void {
+  const desc = block.fields.map((f) => f.kind === "number" ? `${f.name}=${f.value}(${f.min}..${f.max})` : f.kind === "select" ? `${f.name}=${f.value}` : `${f.name}=${JSON.stringify(f.value)}`).join(" ");
+  out(`\n[F${idx}] ${block.title ? `[${block.title}] ` : ""}${desc} -> ${block.submit}${isFocus ? ` (${block.budget ? "auto | " : ""}key=val | Enter)` : ""}\n`);
+}
 
 function print(game: Game, shown: Shown): void {
   const block = game.render(shown, args.language);
@@ -67,11 +90,21 @@ function print(game: Game, shown: Shown): void {
 let panel = "";
 async function printViews(game: Game): Promise<void> {
   options = [];
+  forms = [];
+  focusForm = undefined;
   const views = await game.views();
   const before = panel;
   const side = (place: string) => place === "status" || place === "panel";
   panel = JSON.stringify(views.filter((view) => side(view.place) && view.block.type !== "sound"));
-  for (const shown of views) if (shown.place !== "scene" && (!side(shown.place) || panel !== before)) print(game, shown);
+  for (const shown of views) {
+    if (shown.place === "scene") continue;
+    if (shown.block.type === "form") {
+      const rendered = game.render(shown, args.language) as ReadableForm;
+      forms.push(rendered);
+      if (shown.place === "focus" && !focusForm) focusForm = rendered;
+      if (!side(shown.place) || panel !== before) printForm(rendered, forms.length, shown.place === "focus");
+    } else if (!side(shown.place) || panel !== before) print(game, shown);
+  }
   out("\n> ");
 }
 
@@ -226,6 +259,12 @@ for await (const raw of createInterface({ input: process.stdin })) {
     const match = /^\/check\s+(?:(easy|normal|hard|extreme)\s+)?(.+)$/i.exec(line);
     if (!match) out(`${t("invalid_input")}\n`);
     else await call("check@1/start", { what: match[2]!.trim(), difficulty: (match[1]?.toLowerCase() ?? "normal") as Json });
+  } else if (line === "/form" || line.startsWith("/form ")) {
+    const match = /^\/form\s+(\d+)(?:\s+(.*))?$/.exec(line);
+    const target = match ? forms[Number(match[1]) - 1] : undefined;
+    const parsed = target ? parseFormArgs(target, match?.[2] ?? "") : null;
+    if (!target || !parsed) out(`${t("invalid_input")}\n`);
+    else await call(target.call, formPayload(target, parsed));
   } else if (line === "/auto" || line.startsWith("/auto ")) {
     const rawCount = line === "/auto" ? "3" : line.slice(6).trim();
     const count = /^\d+$/.test(rawCount) ? Number(rawCount) : 0;
@@ -235,7 +274,7 @@ for await (const raw of createInterface({ input: process.stdin })) {
       for (let i = 0; i < count && !autoStop; i++) {
         if (!game.canChange()) break;
         const views = await game.views();
-        if (autoStop || !game.canChange() || views.some((v) => v.place === "focus" && v.block.type === "choices")) break;
+        if (autoStop || !game.canChange() || views.some((v) => v.place === "focus" && (v.block.type === "choices" || v.block.type === "form"))) break;
         await call("main@1/respond", { text: t("auto_prompt") });
         if (failed || autoStop || !game.canChange()) break;
       }
@@ -246,9 +285,23 @@ for await (const raw of createInterface({ input: process.stdin })) {
       await call("kernel@1/undo", null);
       if (!failed) out(`\n${t("undone")}\n`);
     }
+  } else if (line === "/fork" || line.startsWith("/fork ")) {
+    const rest = line.slice(5).trim();
+    if (rest && !/^\d+$/.test(rest)) out(`${t("invalid_input")}\n`);
+    else {
+      try {
+        const forked = await forkGame(kernel, packs, game.id, { ...(rest ? { step: Number(rest) } : {}), assets: program.assets });
+        out(`\n--game ${forked.id}\n`);
+      } catch (error) {
+        report({ ok: false, error: toFailure(error) });
+      }
+    }
   } else if (line === "/retry") {
     if (failed) await call(failed.name, failed.input, failed.request);
     else report(await game.resume());
+  } else if (focusForm && (line === "" || parseFormArgs(focusForm, line) !== null)) {
+    const parsed = parseFormArgs(focusForm, line)!;
+    await call(focusForm.call, formPayload(focusForm, parsed));
   } else if (line) {
     const option = /^\d+$/.test(line) ? options[Number(line) - 1] : undefined;
     await (option ? call(option.call, option.input) : call("main@1/respond", { text: line }));

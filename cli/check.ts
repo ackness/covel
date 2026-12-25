@@ -9,7 +9,7 @@ import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { loadPlugins } from "./plugins.ts";
 import { checkTexts } from "./texts.ts";
 import { imageName, missing, packFile, problem, required, type Packs } from "./packs.ts";
-import { loadWorld } from "./program.ts";
+import { formPayload, loadWorld, solveForm, type ReadableForm } from "./program.ts";
 
 /** What must not differ between translations: everything but the words. */
 const shape = (value: unknown): unknown => {
@@ -134,8 +134,14 @@ async function opening(game: Game, languages: Set<string>) {
         for (const step of game.steps()) step.shows.forEach(render);
         return;
       }
+      const focusForm = views.find(({ block, place }) => block.type === "form" && place === "focus");
+      if (focusForm) {
+        const rendered = game.render(focusForm) as ReadableForm;
+        result = await game.call(rendered.call, formPayload(rendered, solveForm(rendered)));
+        continue;
+      }
       const [option] = views.flatMap(({ block, place }) =>
-        block.type === "choices" && (place === "focus" || !game.canChange()) ? block.options : [],
+        block.type === "choices" && (place === "focus" || (place === "ideas" && !game.canChange())) ? block.options : [],
       );
       played = !option;
       result = option ? await game.call(option.call, option.input) : await game.call("main@1/respond", { text: "I look around." });

@@ -1,5 +1,5 @@
 import type { Json } from "#kernel";
-import { Plus, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { SchemaNode } from "../../../web/messages.ts";
 import { SettingRow } from "@/components/patterns.tsx";
@@ -18,7 +18,7 @@ type FieldDraft =
   | { kind: "enum"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; index: number }
   | { kind: "boolean"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; value: boolean | null }
   | { kind: "number"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; text: string }
-  | { kind: "string"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; text: string; isNull: boolean; imageRef: boolean }
+  | { kind: "string"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; text: string; isNull: boolean; imageRef: boolean; multiline: boolean }
   | { kind: "object"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; fields: Record<string, FieldDraft> }
   | { kind: "array"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; rows: { rowId: number; item: FieldDraft }[] }
   | { kind: "json"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; text: string };
@@ -66,7 +66,7 @@ function defaultFor(raw: SchemaNode): Json {
 const isImageRef = (v: unknown): v is { image: string } =>
   Boolean(v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 && typeof (v as { image?: unknown }).image === "string");
 
-function buildFieldDraft(raw: SchemaNode, initial: Json | undefined, required: boolean): FieldDraft {
+function buildFieldDraft(raw: SchemaNode, initial: Json | undefined, required: boolean, key = ""): FieldDraft {
   const { node: spec, type, nullable } = unwrap(raw);
   const current = initial !== undefined ? initial : spec.default;
   const hadInitial = initial !== undefined;
@@ -93,7 +93,8 @@ function buildFieldDraft(raw: SchemaNode, initial: Json | undefined, required: b
   if (type === "string") {
     const imgRef = isImageRef(initial);
     const text = imgRef ? initial.image : typeof current === "string" ? current : "";
-    return { kind: "string", hadInitial, touched, edited: false, initialNull, text, isNull: nullable && !imgRef && current === null, imageRef: imgRef };
+    const multiline = !imgRef && (key === "world" || key === "party" || key === "text" || text.includes("\n") || text.length > 100);
+    return { kind: "string", hadInitial, touched, edited: false, initialNull, text, isNull: nullable && !imgRef && current === null, imageRef: imgRef, multiline };
   }
 
   if (type === "object" && spec.properties) {
@@ -120,7 +121,7 @@ function buildObjectFields(spec: SchemaNode, values: Record<string, Json>): Reco
   const req = new Set(spec.required ?? []);
   const out: Record<string, FieldDraft> = {};
   for (const [key, prop] of Object.entries(spec.properties ?? {})) {
-    out[key] = buildFieldDraft(prop, Object.hasOwn(values, key) ? values[key] : undefined, req.has(key));
+    out[key] = buildFieldDraft(prop, Object.hasOwn(values, key) ? values[key] : undefined, req.has(key), key);
   }
   return out;
 }
@@ -244,7 +245,7 @@ function readObjectFields(
  * Shared JSON Schema form (used by Global Plugin Defaults, Per-Game Settings Sheet, and World Editor).
  * Preserves untouched nullable fields, propagates ancestor touches synchronously, and keeps live keyed array rows.
  */
-export function SchemaForm({ schema, values, labels = {}, disabled = false, onChange, formRef }: SchemaFormProps) {
+export function SchemaForm({ schema, values, labels = {}, disabled = false, compact = false, onChange, formRef }: SchemaFormProps) {
   const { t } = useApp();
   const baseId = useId();
   const invalidMsg = t("invalid_input");
@@ -327,6 +328,7 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
       return (
         <SettingRow
           key={key}
+          compact={compact}
           label={label}
           description={desc}
           control={<span className="covel-tabular text-xs text-muted-foreground">{String(spec.const)}</span>}
@@ -340,6 +342,7 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
       return (
         <SettingRow
           key={key}
+          compact={compact}
           label={label}
           description={desc}
           htmlFor={inputId}
@@ -352,7 +355,7 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
                 touchField();
               }}
             >
-              <SelectTrigger id={inputId} aria-label={label} className="w-full sm:w-44">
+              <SelectTrigger id={inputId} aria-label={label} className={compact ? "h-8 w-full text-xs sm:w-40" : "w-full sm:w-44"}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -375,6 +378,7 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
         return (
           <SettingRow
             key={key}
+            compact={compact}
             label={label}
             description={desc}
             htmlFor={inputId}
@@ -387,7 +391,7 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
                   touchField();
                 }}
               >
-                <SelectTrigger id={inputId} aria-label={label} className="w-36">
+                <SelectTrigger id={inputId} aria-label={label} className={compact ? "h-8 w-32 text-xs" : "w-36"}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -403,6 +407,7 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
       return (
         <SettingRow
           key={key}
+          compact={compact}
           label={label}
           description={desc}
           htmlFor={inputId}
@@ -428,6 +433,7 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
       return (
         <SettingRow
           key={key}
+          compact={compact}
           label={label}
           description={desc}
           htmlFor={inputId}
@@ -435,7 +441,7 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
             <Input
               id={inputId}
               type="number"
-              className="covel-tabular w-32"
+              className={compact ? "covel-tabular h-8 w-28 text-xs" : "covel-tabular w-32"}
               value={draft.text}
               disabled={disabled}
               min={spec.minimum}
@@ -453,7 +459,6 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
     }
 
     if (draft.kind === "string") {
-      const multiline = !draft.imageRef && (key === "world" || key === "party" || key === "text" || draft.text.includes("\n") || draft.text.length > 100);
       const nullToggle = nullable && !draft.imageRef ? (
         <Button
           size="sm"
@@ -471,9 +476,9 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
         </Button>
       ) : null;
 
-      if (multiline) {
+      if (draft.multiline) {
         return (
-          <div key={key} className="space-y-1.5 py-2">
+          <div key={key} className={compact ? "space-y-1 py-1.5" : "space-y-1.5 py-2"}>
             <div className="flex items-center justify-between gap-2">
               <label htmlFor={inputId} className="text-sm font-medium text-foreground">
                 {label}
@@ -503,14 +508,16 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
       return (
         <SettingRow
           key={key}
+          compact={compact}
           label={label}
           description={desc}
           htmlFor={inputId}
           control={
-            <div className="flex w-full items-center gap-1.5 sm:w-56">
+            <div className={compact ? "flex w-full items-center gap-1.5 sm:w-44" : "flex w-full items-center gap-1.5 sm:w-56"}>
               <Input
                 id={inputId}
                 type="text"
+                className={compact ? "h-8 text-xs" : undefined}
                 value={draft.text}
                 disabled={disabled}
                 maxLength={spec.maxLength}
@@ -532,7 +539,7 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
     if (draft.kind === "object" && spec.properties) {
       const req = new Set(spec.required ?? []);
       return (
-        <fieldset key={key} className="space-y-2 rounded-md border border-border bg-secondary/40 p-3">
+        <fieldset key={key} className={compact ? "space-y-1.5 rounded-md border border-border bg-secondary/40 p-2" : "space-y-2 rounded-md border border-border bg-secondary/40 p-3"}>
           <legend className="px-1 text-xs font-semibold text-foreground">{label}</legend>
           {desc ? <p className="text-xs text-muted-foreground">{desc}</p> : null}
           <div className="divide-y divide-border/60">
@@ -557,8 +564,16 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
     if (draft.kind === "array" && spec.items) {
       const itemSpec = spec.items;
       const canAdd = spec.maxItems === undefined || draft.rows.length < spec.maxItems;
+      const moveRow = (rowId: number, delta: -1 | 1) => {
+        const pos = draft.rows.findIndex((r) => r.rowId === rowId);
+        const nextPos = pos + delta;
+        if (pos < 0 || nextPos < 0 || nextPos >= draft.rows.length) return;
+        const [item] = draft.rows.splice(pos, 1);
+        draft.rows.splice(nextPos, 0, item!);
+        touchField();
+      };
       return (
-        <fieldset key={key} className="space-y-2.5 rounded-md border border-border bg-secondary/40 p-3">
+        <fieldset key={key} className={compact ? "space-y-2 rounded-md border border-border bg-secondary/40 p-2" : "space-y-2.5 rounded-md border border-border bg-secondary/40 p-3"}>
           <legend className="px-1 text-xs font-semibold text-foreground">{label}</legend>
           {desc ? <p className="text-xs text-muted-foreground">{desc}</p> : null}
           <div className="space-y-2">
@@ -567,20 +582,44 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
                 <div className="min-w-0 flex-1">
                   {renderField(itemSpec, row.item, path, `#${idx + 1}`, true, markSelfAndAncestors, `${domPath}.r${row.rowId}`)}
                 </div>
-                <IconButton
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={disabled}
-                  aria-label={t("delete")}
-                  onClick={() => {
-                    const pos = draft.rows.findIndex((r) => r.rowId === row.rowId);
-                    if (pos < 0) return;
-                    draft.rows.splice(pos, 1);
-                    touchField();
-                  }}
-                >
-                  <Trash2 className="text-muted-foreground hover:text-destructive" aria-hidden="true" />
-                </IconButton>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  {draft.rows.length > 1 ? (
+                    <>
+                      <IconButton
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={disabled || idx === 0}
+                        aria-label={`${t("move_up")} #${idx + 1}`}
+                        onClick={() => moveRow(row.rowId, -1)}
+                      >
+                        <ChevronUp className="text-muted-foreground" aria-hidden="true" />
+                      </IconButton>
+                      <IconButton
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={disabled || idx === draft.rows.length - 1}
+                        aria-label={`${t("move_down")} #${idx + 1}`}
+                        onClick={() => moveRow(row.rowId, 1)}
+                      >
+                        <ChevronDown className="text-muted-foreground" aria-hidden="true" />
+                      </IconButton>
+                    </>
+                  ) : null}
+                  <IconButton
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={disabled}
+                    aria-label={`${t("delete")} #${idx + 1}`}
+                    onClick={() => {
+                      const pos = draft.rows.findIndex((r) => r.rowId === row.rowId);
+                      if (pos < 0) return;
+                      draft.rows.splice(pos, 1);
+                      touchField();
+                    }}
+                  >
+                    <Trash2 className="text-muted-foreground hover:text-destructive" aria-hidden="true" />
+                  </IconButton>
+                </div>
               </div>
             ))}
           </div>
@@ -605,6 +644,7 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
     return (
       <SettingRow
         key={key}
+        compact={compact}
         label={label}
         description={desc}
         htmlFor={inputId}
@@ -612,7 +652,7 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
           <Input
             id={inputId}
             type="text"
-            className="covel-tabular w-full sm:w-56"
+            className={compact ? "covel-tabular h-8 w-full text-xs sm:w-44" : "covel-tabular w-full sm:w-56"}
             value={draft.kind === "json" ? draft.text : ""}
             disabled={disabled}
             aria-label={label}
@@ -632,7 +672,7 @@ export function SchemaForm({ schema, values, labels = {}, disabled = false, onCh
   const entries = Object.entries(schema.properties ?? {});
 
   return (
-    <div data-slot="schema-form" className="divide-y divide-border/60">
+    <div data-slot="schema-form" data-compact={compact ? "true" : undefined} className="divide-y divide-border/60">
       {entries.map(([key, prop]) => {
         const draft = fields[key];
         if (!draft) return null;

@@ -1132,3 +1132,96 @@ test("sound-only focus does not hide ideas, while real focus choices still do", 
   assert.equal(choiceViews.filter((v) => v.place === "focus").length, 2);
   assert.equal(choiceViews.filter((v) => v.place === "ideas").length, 0);
 });
+
+test("form blocks enforce view-only, non-kernel call, unsafe-key rejection, focus-hides-ideas, and full i18n rendering", async () => {
+  const { blockSchema, renderBlock } = await import("#kernel");
+  // Prototype / unsafe keys rejected on nest, field name, and base input (including JSON-parsed __proto__).
+  const baseForm = { type: "form", submit: "Go", call: "a@1/run", fields: [{ kind: "text", name: "q", label: "Q" }] };
+  assert.equal(blockSchema.safeParse(baseForm).success, true);
+  assert.equal(blockSchema.safeParse({ ...baseForm, nest: "__proto__" }).success, false);
+  assert.equal(blockSchema.safeParse({ ...baseForm, nest: "constructor" }).success, false);
+  assert.equal(blockSchema.safeParse({ ...baseForm, fields: [{ kind: "text", name: "toString", label: "Q" }] }).success, false);
+  assert.equal(blockSchema.safeParse({ ...baseForm, fields: [{ kind: "text", name: "__proto__", label: "Q" }] }).success, false);
+  assert.equal(blockSchema.safeParse({ ...baseForm, input: JSON.parse('{"__proto__":1}') }).success, false);
+  assert.equal(blockSchema.safeParse({ ...baseForm, input: { constructor: 1 } }).success, false);
+  assert.equal(blockSchema.safeParse({ ...baseForm, fields: [{ kind: "number", name: "n", label: "N", value: 5, min: 10, max: 5 }] }).success, false);
+
+  // ctx.show() rejects type: "form" (views only, never narrative steps).
+  const badShow = definePlugin({ id: "test.badformshow" }).provide(main, {
+    ...idle,
+    async respond(_, ctx) {
+      await ctx.show({ type: "form", submit: "Go", call: "a@1/run", fields: [{ kind: "text", name: "q", label: "Q" }] });
+      return null;
+    },
+  });
+  const { game: showGame } = await newGame([badShow]);
+  const showRes = await showGame.call("main@1/respond", { text: "hi" });
+  assert.equal(!showRes.ok && showRes.error.code, "invalid_input");
+
+  // view@1 rejects form blocks calling kernel@1/*.
+  const badView = definePlugin({ id: "test.badformview" })
+    .provide(main, { ...idle, respond: async () => null })
+    .provide(view, {
+      async show() {
+        return [{ place: "panel" as const, block: { type: "form" as const, submit: "Hack", call: "kernel@1/change", fields: [{ kind: "text" as const, name: "q", label: "Q" }] } }];
+      },
+    });
+  const { game: viewGame } = await newGame([badView]);
+  await assert.rejects(viewGame.views(), /may not offer calls to kernel@1/);
+
+  // Focus form hides ideas and renders every localized field across languages.
+  const texts = {
+    "test.i18nform": {
+      en: { t: "Title", sub: "Submit", n_lbl: "Count", n_note: "Note", s_lbl: "Mode", o1: "One", q_lbl: "Query", q_ph: "Type here" },
+      zh: { t: "\u6807\u9898", sub: "\u63d0\u4ea4", n_lbl: "\u6570\u91cf", n_note: "\u8bf4\u660e", s_lbl: "\u6a21\u5f0f", o1: "\u9009\u9879\u4e00", q_lbl: "\u641c\u7d22", q_ph: "\u8bf7\u8f93\u5165" },
+    },
+  };
+  const i18nPlugin = definePlugin({ id: "test.i18nform" })
+    .provide(main, { ...idle, respond: async () => null })
+    .provide(view, {
+      async show() {
+        return [
+          {
+            place: "focus" as const,
+            block: {
+              type: "form" as const,
+              title: { key: "t" },
+              submit: { key: "sub" },
+              call: "main@1/respond",
+              nest: "data",
+              inline: true,
+              budget: { total: 5, exact: false },
+              fields: [
+                { kind: "number" as const, name: "count", label: { key: "n_lbl" }, value: 2, min: 0, max: 5, note: { key: "n_note" } },
+                { kind: "select" as const, name: "mode", label: { key: "s_lbl" }, value: "a", options: [{ value: "a", label: { key: "o1" } }] },
+                { kind: "text" as const, name: "q", label: { key: "q_lbl" }, placeholder: { key: "q_ph" } },
+              ],
+            },
+          },
+          { place: "ideas" as const, block: { type: "choices" as const, options: [{ label: "Idea", call: "main@1/respond", input: { text: "x" } }] } },
+        ];
+      },
+    });
+  const k = createKernel({ plugins: [memoryStorage(), i18nPlugin], texts });
+  const g = await k.create({ id: "f1", plugins: [i18nPlugin.id], main: i18nPlugin.id, language: "en" });
+  const views = await g.views();
+  assert.equal(views.some((v) => v.place === "ideas"), false, "focus form must hide ideas");
+  const en = g.render(views[0]!, "en");
+  const zh = g.render(views[0]!, "zh");
+  assert.deepEqual(en, {
+    type: "form", title: "Title", submit: "Submit", call: "main@1/respond", input: {}, nest: "data", inline: true,
+    budget: { total: 5, exact: false },
+    fields: [
+      { kind: "number", name: "count", label: "Count", value: 2, min: 0, max: 5, step: 1, note: "Note" },
+      { kind: "select", name: "mode", label: "Mode", value: "a", options: [{ value: "a", label: "One" }] },
+      { kind: "text", name: "q", label: "Query", value: "", placeholder: "Type here" },
+    ],
+  });
+  assert.equal(zh.type === "form" && zh.title, "\u6807\u9898");
+  assert.equal(zh.type === "form" && zh.submit, "\u63d0\u4ea4");
+  assert.equal(zh.type === "form" && zh.fields[0]!.kind === "number" && zh.fields[0]!.note, "\u8bf4\u660e");
+  assert.equal(zh.type === "form" && zh.fields[1]!.kind === "select" && zh.fields[1]!.options[0]!.label, "\u9009\u9879\u4e00");
+  assert.equal(zh.type === "form" && zh.fields[2]!.kind === "text" && zh.fields[2]!.placeholder, "\u8bf7\u8f93\u5165");
+  // Direct renderBlock works cleanly too.
+  assert.equal(renderBlock(views[0]!.block, (txt) => (typeof txt === "string" ? txt : txt.key)).type, "form");
+});

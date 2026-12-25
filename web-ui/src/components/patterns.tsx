@@ -9,16 +9,26 @@ export function SettingRow({
   description,
   control,
   htmlFor,
+  compact = false,
   className,
 }: {
   label: ReactNode;
   description?: ReactNode;
   control: ReactNode;
   htmlFor?: string;
+  compact?: boolean;
   className?: string;
 }) {
   return (
-    <div className={cn("flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4", className)}>
+    <div
+      data-slot="setting-row"
+      data-compact={compact ? "true" : undefined}
+      className={cn(
+        "flex flex-col sm:flex-row sm:items-center sm:justify-between",
+        compact ? "gap-1.5 py-1.5 sm:gap-3" : "gap-2 py-2.5 sm:gap-4",
+        className,
+      )}
+    >
       <div className="min-w-0 flex-1 space-y-0.5">
         {htmlFor ? (
           <label htmlFor={htmlFor} className="block text-sm font-medium text-foreground">
@@ -49,7 +59,7 @@ export function PanelSection({
   className?: string;
 }) {
   return (
-    <section className={cn("w-full min-w-0 space-y-3", className)}>
+    <section data-slot="panel-section" className={cn("w-full min-w-0 space-y-3", className)}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-0.5">
           <h3 className="text-sm font-semibold tracking-tight text-foreground">{title}</h3>
@@ -99,7 +109,7 @@ export function EmptyState({
   className?: string;
 }) {
   return (
-    <div className={cn("flex flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border px-4 py-8 text-center", className)}>
+    <div data-slot="empty-state" className={cn("flex flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border px-4 py-8 text-center", className)}>
       {icon ? <div className="text-muted-foreground [&_svg]:size-5">{icon}</div> : null}
       <p className="text-sm font-medium text-foreground">{title}</p>
       {description ? <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">{description}</p> : null}
@@ -151,7 +161,7 @@ export function MeterBar({
   className?: string;
 }) {
   return (
-    <div className={cn("space-y-1", className)} data-trend={trend}>
+    <div data-slot="meter-bar" className={cn("space-y-1", className)} data-trend={trend}>
       <div className="flex items-baseline justify-between gap-2 text-xs">
         <span className="truncate text-muted-foreground">{label}</span>
         <span

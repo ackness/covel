@@ -65,5 +65,17 @@
   "check@1/attempt.person": "这次行动需要其配合、信任或同意的具体人物名字；没有就留空",
   "check@1/attempt.edge": "场面本身是否明显带来优势或劣势；没有明显倾向就选 none",
   "check@1/attempt.helps": "角色自己身上明显让它更容易的一样东西：随身物品、长处或好的数值，用列表里的名字。玩家不知道的数值不能用；场面不算，那属于难度；没有就留空",
-  "check@1/attempt.hinders": "角色自己身上明显让它更难的一样东西：伤势、弱点、坏的数值或负担。玩家不知道的数值不能用；场面不算；没有就留空"
+  "check@1/attempt.hinders": "角色自己身上明显让它更难的一样东西：伤势、弱点、坏的数值或负担。玩家不知道的数值不能用；场面不算；没有就留空",
+  "custom_roll_title": "自定义掷骰",
+  "custom_check_title": "自定义检定",
+  "field_dice": "骰子",
+  "field_label": "备注",
+  "field_label_hint": "可选说明",
+  "field_what": "尝试动作",
+  "field_what_hint": "例如：撬开生锈的锁",
+  "field_kind": "类型",
+  "kind_any": "通用",
+  "field_difficulty": "难度",
+  "roll_submit": "掷骰",
+  "check_submit": "检定"
 }

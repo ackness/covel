@@ -57,5 +57,17 @@
   "player_roll_fact": "Player rolled {label} ({dice}): {summary}.",
   "player_check_fact": "Player started check \"{what}\" ({dice}): {outcome}.",
   "player_check_cost_fact": "Player started check \"{what}\" ({dice}): {outcome}; cost: {cost}.",
-  "rules": "Dice: when the player's character tries something hard or risky that could really fail, write only up to the moment before it is decided and stop there; do not hint how it goes. The game rolls and reports the result as [event]. Then tell it: success gives what was tried; cost gives it too, but with one real loss or trouble; failure changes the situation for the worse but leaves a way on. Whatever simply works without a real risk, or cannot work at all, needs no dice: tell it right away. Never mention dice."
+  "rules": "Dice: when the player's character tries something hard or risky that could really fail, write only up to the moment before it is decided and stop there; do not hint how it goes. The game rolls and reports the result as [event]. Then tell it: success gives what was tried; cost gives it too, but with one real loss or trouble; failure changes the situation for the worse but leaves a way on. Whatever simply works without a real risk, or cannot work at all, needs no dice: tell it right away. Never mention dice.",
+  "custom_roll_title": "Custom roll",
+  "custom_check_title": "Custom check",
+  "field_dice": "Dice",
+  "field_label": "Label",
+  "field_label_hint": "Optional note",
+  "field_what": "Action",
+  "field_what_hint": "e.g. force the lock",
+  "field_kind": "Kind",
+  "kind_any": "General",
+  "field_difficulty": "Difficulty",
+  "roll_submit": "Roll",
+  "check_submit": "Check"
 }

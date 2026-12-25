@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { definePlugin, every, fail, view, type Block, type Ctx, type Text } from "#kernel";
+import { definePlugin, every, fail, view, type Block, type BlockInput, type Ctx, type Text } from "#kernel";
 import { character } from "#contracts/character";
 import { facts } from "#contracts/facts";
 import { health } from "#contracts/health";
@@ -379,7 +379,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
         chunk(rows).map((part) => ({ place: "panel" as const, block: { type: "card" as const, title: { key }, rows: part } }));
       if (!interactive) return cards("title", list.map(row));
 
-      const blocks: { place: "panel"; block: Block }[] = [];
+      const blocks: { place: "panel"; block: BlockInput }[] = [];
       const worn = list.filter((item) => item.equipped);
       const carried = list.filter((item) => !item.equipped);
       if (worn.length) blocks.push(...cards("equipped_title", worn.map(row)));
@@ -387,16 +387,37 @@ export default definePlugin({ id: "official.items", uses, state, settings })
 
       const curLabel = currencyName(ctx, list);
       const options: Extract<Block, { type: "choices" }>["options"] = [];
+      const stackUse: Item[] = [], stackSell: Item[] = [], stackDrop: Item[] = [];
       for (const item of list) {
         if (isCurrencyItem(ctx, item)) continue;
         if (item.equipped) options.push({ label: { key: "action_unequip", values: { name: item.name } }, call: "items@1/unequip", input: { id: item.id } });
         else if (isEquippable(item)) options.push({ label: { key: "action_equip", values: { name: item.name } }, call: "items@1/equip", input: { id: item.id } });
-        if (isUsable(item)) options.push({ label: { key: "action_use", values: { name: item.name } }, call: "items@1/use", input: { id: item.id, count: 1 } });
-        if (currency && item.price !== undefined)
-          options.push({ label: priced("action_sell", { name: item.name, price: item.price }, curLabel), call: "items@1/sell", input: { id: item.id, price: item.price, count: 1 } });
-        options.push({ label: { key: "action_drop", values: { name: item.name } }, call: "items@1/drop", input: { id: item.id, count: 1 } });
+        if (item.count > 1) {
+          if (isUsable(item)) stackUse.push(item);
+          if (currency && item.price !== undefined) stackSell.push(item);
+          stackDrop.push(item);
+        } else {
+          if (isUsable(item)) options.push({ label: { key: "action_use", values: { name: item.name } }, call: "items@1/use", input: { id: item.id, count: 1 } });
+          if (currency && item.price !== undefined)
+            options.push({ label: priced("action_sell", { name: item.name, price: item.price }, curLabel), call: "items@1/sell", input: { id: item.id, price: item.price, count: 1 } });
+          options.push({ label: { key: "action_drop", values: { name: item.name } }, call: "items@1/drop", input: { id: item.id, count: 1 } });
+        }
       }
       if (options.length) blocks.push({ place: "panel", block: { type: "choices", options: options.slice(0, 100) } });
+      const qtyForm = (call: string, submitKey: string, fieldName: "id" | "name", opts: { value: string; label: Text }[], max: number) => ({
+        place: "panel" as const,
+        block: {
+          type: "form" as const, inline: true, call, submit: { key: submitKey },
+          fields: [
+            { kind: "select" as const, name: fieldName, label: { key: "field_item" }, value: opts[0]!.value, options: opts.slice(0, 100) },
+            { kind: "number" as const, name: "count", label: { key: "field_count" }, value: 1, min: 1, max },
+          ],
+        },
+      });
+      const itemOpt = (i: Item) => ({ value: i.id, label: { key: "item", values: { name: i.name, count: i.count } } });
+      if (stackUse.length) blocks.push(qtyForm("items@1/use", "use", "id", stackUse.map(itemOpt), Math.min(9999, Math.max(...stackUse.map((i) => i.count)))));
+      if (stackSell.length) blocks.push(qtyForm("items@1/sell", "sell", "id", stackSell.map((i) => ({ value: i.id, label: priced("sell_option", { name: i.name, count: i.count, price: i.price! }, curLabel) })), Math.min(9999, Math.max(...stackSell.map((i) => i.count)))));
+      if (stackDrop.length) blocks.push(qtyForm("items@1/drop", "drop", "id", stackDrop.map(itemOpt), Math.min(9999, Math.max(...stackDrop.map((i) => i.count)))));
 
       if (shop.length > 0) {
         const shopRows = shop.map((g) => ({
@@ -404,14 +425,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
           value: g.about ? priced("shop_row", { price: g.price, about: g.about }, curLabel) : priced("shop_price", { price: g.price }, curLabel),
         }));
         blocks.push(...cards("shop_title", shopRows));
-        if (currency)
-          blocks.push({
-            place: "panel",
-            block: {
-              type: "choices",
-              options: shop.slice(0, 100).map((g) => ({ label: priced("action_buy", { name: g.name, price: g.price }, curLabel), call: "items@1/buy", input: { name: g.name, price: g.price, count: 1 } })),
-            },
-          });
+        if (currency) blocks.push(qtyForm("items@1/buy", "buy", "name", shop.map((g) => ({ value: g.name, label: priced("buy_option", { name: g.name, price: g.price }, curLabel) })), 99));
       }
       return blocks;
     },

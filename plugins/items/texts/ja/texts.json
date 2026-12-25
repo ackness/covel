@@ -35,5 +35,15 @@
   "shop_list": "購入できる品：",
   "carries": "これまでに記録されたプレイヤーの持ち物：{list}",
   "list": "プレイヤーの持ち物：",
-  "nothing": "なし"
+  "nothing": "なし",
+  "field_item": "アイテム",
+  "field_count": "数量",
+  "buy": "買う",
+  "use": "使う",
+  "sell": "売る",
+  "drop": "捨てる",
+  "buy_option": "{name}（{price}）",
+  "buy_option_named": "{name}（{price} {currency}）",
+  "sell_option": "{name} ×{count}（{price}）",
+  "sell_option_named": "{name} ×{count}（{price} {currency}）"
 }

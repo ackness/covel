@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { pick, type Game, type Json, type ReadableBlock } from "#kernel";
-import { createProgram, loadWorld, programOptions } from "../cli/program.ts";
+import { createProgram, formPayload, loadWorld, programOptions, solveForm, type ReadableForm } from "../cli/program.ts";
 
 /**
  * Plays a fixed list of lines and measures speed, cost, cache and memory. Whether it is fun, a person
@@ -63,6 +63,7 @@ function readable(block: ReadableBlock): string {
   if (block.type === "text") return block.text;
   if (block.type === "card") return `[${block.title}] ${block.rows.map(({ name, value }) => `${name} ${value}`).join(" | ")}`;
   if (block.type === "choices") return block.options.map((option) => option.label).join(" / ");
+  if (block.type === "form") return `${block.title ? `[${block.title}] ` : ""}${block.submit}`;
   return "";
 }
 
@@ -89,7 +90,14 @@ async function settle(): Promise<void> {
 /** Takes the first option until the story goes on. */
 async function playOut(game: Game): Promise<void> {
   for (let i = 0; i < 40; i++) {
-    const choices = (await game.views()).filter(({ place }) => place === "focus").map(({ block }) => block).find((block) => block.type === "choices");
+    const focus = (await game.views()).filter(({ place }) => place === "focus");
+    const formView = focus.find(({ block }) => block.type === "form");
+    if (formView) {
+      const rendered = game.render(formView) as ReadableForm;
+      await call(rendered.call, formPayload(rendered, solveForm(rendered)));
+      continue;
+    }
+    const choices = focus.map(({ block }) => block).find((block) => block.type === "choices");
     if (!choices) return;
     await call(choices.options[0]!.call, choices.options[0]!.input);
   }

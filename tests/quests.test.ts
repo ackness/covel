@@ -279,26 +279,32 @@ test("plot@1/search and plot@1/filter query visible quests, hide secrets, and su
   assert.deepEqual(await byStatus("done"), ["Clocktower Watch"]);
   assert.deepEqual(await byStatus("missed"), ["Lantern Run"]);
 
-  // Panel filter bar shows status + giver buttons in en/zh-CN/ja.
+  // Panel filter form shows status + giver + keyword query in en/zh-CN/ja.
   const plotViews = async (target = game, lang = "en") =>
     (await viewsOf(target, lang, "panel")).filter((v) => v.plugin === "official.plot").map((v) => v.block);
-  const initialChoices = (await plotViews())[0]!;
-  assert.equal(initialChoices.type, "choices");
-  assert.deepEqual(
-    initialChoices.options.map((o) => o.label),
-    ["Open (2)", "Done (1)", "Missed (1)", "Giver: Su Yao", "Giver: Old Ge"],
-  );
-  const zhChoices = (await plotViews(game, "zh-CN"))[0]!;
-  assert.equal(zhChoices.type, "choices");
-  assert.deepEqual(zhChoices.options.slice(0, 4).map((o) => o.label), [
+  const initialForm = (await plotViews())[0]!;
+  assert.ok(initialForm.type === "form" && initialForm.inline && initialForm.call === "plot@1/filter");
+  const statusEn = initialForm.fields.find((f) => f.name === "status");
+  const giverEn = initialForm.fields.find((f) => f.name === "giver");
+  assert.ok(statusEn?.kind === "select" && giverEn?.kind === "select");
+  assert.deepEqual(statusEn.options.map((o) => o.label), ["All (4)", "Open (2)", "Done (1)", "Missed (1)"]);
+  assert.deepEqual(giverEn.options.map((o) => o.label), ["All givers", "Su Yao", "Old Ge"]);
+  assert.ok(initialForm.fields.some((f) => f.name === "query" && f.kind === "text"));
+
+  const zhForm = (await plotViews(game, "zh-CN"))[0]!;
+  assert.equal(zhForm.type, "form");
+  const statusZh = zhForm.fields.find((f) => f.name === "status");
+  assert.ok(statusZh?.kind === "select");
+  assert.deepEqual(statusZh.options.map((o) => o.label), [
+    "\u5168\u90e8\uff084\uff09",
     "\u8fdb\u884c\u4e2d\uff082\uff09",
     "\u5df2\u5b8c\u6210\uff081\uff09",
     "\u5df2\u843d\u7a7a\uff081\uff09",
-    "\u59d4\u6258\u4eba\uff1aSu Yao",
   ]);
-  const jaChoices = (await plotViews(game, "ja"))[0]!;
-  assert.equal(jaChoices.type, "choices");
-  assert.equal(jaChoices.options[0]!.label, "\u9032\u884c\u4e2d\uff082\uff09");
+  const jaForm = (await plotViews(game, "ja"))[0]!;
+  assert.equal(jaForm.type, "form");
+  const statusJa = jaForm.fields.find((f) => f.name === "status");
+  assert.equal(statusJa?.kind === "select" && statusJa.options[1]!.label, "\u9032\u884c\u4e2d\uff082\uff09");
 
   // Filtering updates panel cards; repeating the exact same filter commits NO extra step.
   const beforeFilterSeq = game.steps().at(-1)!.seq;
@@ -308,8 +314,8 @@ test("plot@1/search and plot@1/filter query visible quests, hide secrets, and su
   assert.equal(game.steps().length, afterFilterSteps, "no-op filter stores no step");
 
   const missedBlocks = await plotViews();
-  assert.equal(missedBlocks[0]!.type, "choices");
-  assert.equal(missedBlocks[0]!.options[0]!.label, "All (4)");
+  assert.equal(missedBlocks[0]!.type, "form");
+  assert.equal(missedBlocks[0]!.fields.find((f) => f.name === "status")?.value, "missed");
   const missedTitles = missedBlocks.filter((b) => b.type === "card").map((b) => b.title);
   assert.deepEqual(missedTitles, ["Lantern Run (0/1)"]);
 
@@ -406,15 +412,15 @@ test("quest pack passes checkPack, works in CLI and Web HTTP, and leaves mist-ha
   assert.deepEqual(checked.problems, []);
   assert.equal(checked.games.length, 2);
 
-  // CLI: pick option 1 (Giver: Su Yao), then play 2 turns so Day 2 expires Lantern Run, then undo.
+  // CLI: filter by giver via /form 1 giver="Su Yao", then play 2 turns so Day 2 expires Lantern Run, then undo.
   const cli = spawnSync(
     process.execPath,
     ["cli/play.ts", "--demo", "--new", "--world", "questport", "--packs", packsDir, "--games", gamesDb, "--language", "en"],
-    { input: "1\nLook around\nWait till dawn\n/undo\n/quit\n", encoding: "utf8" },
+    { input: '/form 1 giver="Su Yao"\nLook around\nWait till dawn\n/undo\n/quit\n', encoding: "utf8" },
   );
   assert.equal(cli.status, 0, cli.stderr);
-  assert.match(cli.stdout, /1\. Giver: Su Yao/);
-  assert.match(cli.stdout, /1\. All \(2\)/);
+  assert.match(cli.stdout, /\[F1\] giver= query="" -> Filter/);
+  assert.match(cli.stdout, /\[F1\] giver=Su Yao query="" -> Filter/);
   assert.match(cli.stdout, /Deadline passed \(Before Day 2\): Carry lamp to tower/);
 
   // Web HTTP: POST /games/:id/call supports read-only plot@1/search and write plot@1/filter.
@@ -439,11 +445,11 @@ test("quest pack passes checkPack, works in CLI and Web HTTP, and leaves mist-ha
   const webCards = (await webGame.views()).filter((v) => v.plugin === "official.plot" && v.block.type === "card");
   assert.equal(webCards.length, 1);
 
-  // Simple bundled world mist-harbour has no filter choices on its single plain quest.
+  // Simple bundled world mist-harbour has no filter form on its single plain quest.
   const harbour = await loadWorld(mistHarbourFolder, "en");
   const simple = await kernel.create({ id: "harbour", ...harbour.start, first: undefined });
   await simple.resume();
-  assert.equal((await simple.views()).some((v) => v.plugin === "official.plot" && v.block.type === "choices"), false);
+  assert.equal((await simple.views()).some((v) => v.plugin === "official.plot" && (v.block.type === "choices" || v.block.type === "form")), false);
 });
 
 test("hidden goal expiry or loss never leaks notices or deadline.missed, and cancellation/lost never emit deadline.missed", async (t) => {

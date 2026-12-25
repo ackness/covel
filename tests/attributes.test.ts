@@ -122,14 +122,24 @@ test("character point buy validates adjustments and allocation, exposes values@1
   // Trying to raise further over budget fails cleanly.
   assert.equal((await game.call("character@1/adjust", { id: "wits", by: 1 })).ok, false);
 
-  // Finish allocation is FIRST option in focus choices once budget is spent.
-  const focusChoices = (await game.views()).map((v) => game.render(v)).find((b) => b.type === "choices");
-  assert.ok(focusChoices?.type === "choices");
-  assert.equal(focusChoices.options[0]!.call, "character@1/allocate");
-  assert.equal(focusChoices.options[0]!.label, "Finish allocation");
+  // Focus view emits ONE budgeted point-buy form targeting character@1/allocate with nest: "scores".
+  const focusForm = (await game.views()).map((v) => game.render(v)).find((b) => b.type === "form");
+  assert.ok(focusForm?.type === "form");
+  assert.equal(focusForm.call, "character@1/allocate");
+  assert.equal(focusForm.nest, "scores");
+  assert.equal(focusForm.submit, "Finish allocation");
+  assert.deepEqual(focusForm.budget, { total: 10, exact: true, costs: [0, 1, 2, 3, 4, 5, 7, 9] });
+  assert.deepEqual(
+    focusForm.fields.map((f) => (f.kind === "number" ? [f.name, f.value, f.min, f.max, f.base, f.display, f.note] : null)),
+    [
+      ["might", 15, 8, 15, 8, "score", "Lifting, forcing doors"],
+      ["wits", 9, 8, 15, 8, "score", "Reading clues"],
+    ],
+  );
 
   const beforeFinish = game.steps().at(-1)!.seq;
-  assert.ok((await game.call(focusChoices.options[0]!.call, focusChoices.options[0]!.input)).ok);
+  const formScores = Object.fromEntries(focusForm.fields.map((f) => [f.name, f.value]));
+  assert.ok((await game.call(focusForm.call, { [focusForm.nest!]: formScores })).ok);
   // Undo steps back into point buy cleanly!
   assert.ok((await game.call("kernel@1/undo", null)).ok);
   assert.equal(game.steps().at(-1)!.parent, beforeFinish);
