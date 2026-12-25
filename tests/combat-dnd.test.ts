@@ -502,6 +502,7 @@ test("combat-dnd handles 0-HP downed before acting, preserves consecutive stuns 
   // 4. Present time@1/skip failure during long rest rolls back HP, hit dice, and conditions atomically!
   const brokenTime = definePlugin({ id: "test.broken-time" }).provide(time, {
     skip: async () => { throw fail("unavailable", "clock frozen"); },
+    now: async () => ({ day: 1, part: "Morning", days: 0, elapsed: 0, formatted: "Day 1, Morning", parts: ["Morning"] }),
   });
   const kTime = createKernel({ plugins: [storageSqlite(":memory:"), scripted, brokenTime, ...gamePlugins], texts: officialTexts, random: () => 0.5 });
   const gTime = await kTime.create({

@@ -1,6 +1,11 @@
 {
   "settings.entries.name": "名称",
   "settings.entries.keys": "别名",
+  "settings.entries.secondaryKeys": "次级关键词",
+  "settings.entries.caseSensitive": "区分大小写",
+  "settings.entries.priority": "优先级",
+  "settings.entries.tags": "标签",
+  "settings.entries.rarity": "稀有度",
   "settings.entries.person": "人物",
   "settings.entries.category": "分类",
   "settings.entries.hidden": "发现前隐藏",
@@ -29,5 +34,7 @@
   "filter_category": "分类",
   "filter_query": "搜索",
   "filter_query_hint": "按关键词筛选……",
-  "filter_apply": "筛选"
+  "filter_apply": "筛选",
+  "tags": "标签",
+  "rarity": "稀有度"
 }

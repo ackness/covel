@@ -400,3 +400,51 @@ test("oversized compaction prompts shrink by whole turn pairs or degrade cleanly
   const elapsedMs = performance.now() - t0;
   assert.ok(elapsedMs < 150, `expected oversized-first-pair compaction check to fail fast, took ${elapsedMs.toFixed(1)}ms`);
 });
+
+test("official.journal supports world-declared structured memory blocks alongside freeform notes", async () => {
+  const blocks: Json = [
+    { id: "clues", name: "Case Evidence", hint: "Verified physical clues found on the train." },
+    { id: "suspects", name: "Suspect Alibis", hint: "Current claims and contradictions." },
+  ];
+  const { game, requests, panel, turn } = await setup(
+    { world: "A sleeper train crosses the salt flats." },
+    { extraSettings: { "official.journal": { blocks } } },
+  );
+
+  // Panel stays quiet while all blocks are empty, while bookkeeper sees declared sections and hints.
+  assert.deepEqual(await panel("en"), []);
+  await turn(
+    "I examine berth four",
+    "You find a brass stub beneath the bunk and question Conductor Lin.",
+    { name: "journal@1/note", input: { id: "clues", text: "Brass ticket stub stamped Car 4 found under berth." } },
+    { name: "journal@1/note", input: { id: "suspects", text: "Conductor Lin claims he stayed in the dining car." } },
+    { name: "journal@1/note", input: { text: "Promised the porter not to wake Car 2.", topic: "promise" } },
+  );
+  const judgePrompt = requests.findLast((r) => r.purpose === "judge")!.messages.at(-1)!.text;
+  assert.match(judgePrompt, /- clues \[Case Evidence\] \(Verified physical clues found on the train\.\): \(empty\)/);
+  assert.match(judgePrompt, /- suspects \[Suspect Alibis\] \(Current claims and contradictions\.\): \(empty\)/);
+
+  // Panel renders structured block cards first, followed by standard topic cards.
+  const cards = (await panel("en")).map((c) => (c.block.type === "card" ? { title: c.block.title, text: c.block.text } : null));
+  assert.deepEqual(cards, [
+    { title: "Case Evidence", text: "Brass ticket stub stamped Car 4 found under berth." },
+    { title: "Suspect Alibis", text: "Conductor Lin claims he stayed in the dining car." },
+    { title: "Promises", text: "Promised the porter not to wake Car 2." },
+  ]);
+
+  // Narrator receives block labels in facts, and updating/clearing a block works cleanly.
+  const m2 = await turn("I confront Lin", "Lin hesitates.", { name: "journal@1/note", input: { id: "suspects", text: null } });
+  assert.match(m2.at(-1)!.text, /Core memory \(Case Evidence\): Brass ticket stub/);
+  assert.match(m2.at(-1)!.text, /Core memory \(Suspect Alibis\): Conductor Lin/);
+  assert.deepEqual((await panel("en")).map((c) => (c.block.type === "card" ? c.block.title : "")), ["Case Evidence", "Promises"]);
+
+  // Undo restores the cleared block cleanly.
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual((await panel("en")).map((c) => (c.block.type === "card" ? c.block.title : "")), ["Case Evidence", "Suspect Alibis", "Promises"]);
+
+  // Duplicate block ids are refused cleanly on game creation.
+  await assert.rejects(
+    setup({ world: "Dup." }, { extraSettings: { "official.journal": { blocks: [{ id: "a", name: "A" }, { id: "a", name: "B" }] } } }),
+    { code: "invalid_input" },
+  );
+});

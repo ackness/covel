@@ -176,7 +176,7 @@ test("external sandboxed plugin exposes only player: true schema fields, accepts
   const v1 = (await events()).at(-1)!;
   assert.equal(v1.type, "views");
   assert.deepEqual(v1.settings?.["ann.prefs"], { tone: "tense", pacing: 4, hints: false });
-  assert.deepEqual(v1.settings?.["official.narrator"], { perspective: "default", length: "medium", dialogue: "balanced" });
+  assert.deepEqual(v1.settings?.["official.narrator"], { perspective: "default", length: "medium", dialogue: "balanced", note: "" });
   assert.doesNotMatch(JSON.stringify(v1), /do-not-leak|secret-world-note|An island\./);
 
   // Live per-game update via kernel@1/change { set } updates views.settings and plugin view, and undo reverts it

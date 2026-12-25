@@ -407,3 +407,47 @@ test("dynamic lore entries stay isolated when a hidden preset later reuses the s
   const afterUnlock = await turn("I peer inside", "Cold stone.");
   assert.match(afterUnlock.narrator, /Vault: VAULT_SECRET_TEXT/);
 });
+
+test("lore supports secondaryKeys AND matching, caseSensitive, priority ordering, and tags/rarity search and display", async () => {
+  const entries: Json = [
+    { id: "sigil", name: "Solar Sigil", keys: ["sigil"], secondaryKeys: ["altar", "obsidian"], category: "item", about: "Warm bronze disc.", text: "SIGIL_LORE", tags: ["relic", "sun"], rarity: "rare" },
+    { id: "arc", name: "ARC", caseSensitive: true, category: "legend", about: "Exact-case beacon code.", text: "ARC_LORE", tags: ["signal"] },
+    { id: "low", name: "Pebble", keys: ["trigger"], priority: 1, category: "item", about: "Low.", text: "LOW_LORE" },
+    { id: "p2", name: "P2", keys: ["trigger"], priority: 20, category: "item", about: "P2.", text: "P2_LORE" },
+    { id: "p3", name: "P3", keys: ["trigger"], priority: 50, category: "item", about: "P3.", text: "P3_LORE" },
+    { id: "p4", name: "P4", keys: ["trigger"], priority: 30, category: "item", about: "P4.", text: "P4_LORE" },
+    { id: "top", name: "Crown", keys: ["trigger"], priority: 100, category: "item", about: "Top.", text: "TOP_LORE" },
+  ];
+  const { game, panel, search, turn } = await setup({ "official.lore": { entries } });
+
+  // 1. Primary key without secondaryKey AND wrong-case for caseSensitive do NOT trigger.
+  const miss = await turn("I see a sigil and an arc in the mist.", "Nothing stirs.");
+  assert.doesNotMatch(miss.narrator, /SIGIL_LORE|ARC_LORE/);
+  assert.equal((await search({})).total, 0);
+
+  // 2. Primary + secondaryKey AND exact-case ARC both trigger.
+  const hit = await turn("I lay the sigil on the obsidian altar while ARC pulses.", "Light flares.");
+  assert.match(hit.narrator, /Solar Sigil: SIGIL_LORE/);
+  assert.match(hit.narrator, /ARC: ARC_LORE/);
+
+  // 3. Tags and rarity are searchable via search() and lore@1/filter query, and displayed cleanly in rows.
+  assert.deepEqual((await search({ query: "relic" })).entries.map((e) => e.id), ["sigil"]);
+  assert.deepEqual((await search({ query: "rare" })).entries.map((e) => e.id), ["sigil"]);
+  assert.ok((await game.call("lore@1/filter", { category: null, query: "sun" })).ok);
+  const filtered = (await panel("en")).find((b) => b.type === "card" && b.title === "Search: sun");
+  assert.deepEqual(filtered, {
+    type: "card",
+    title: "Search: sun",
+    rows: [{ name: "Solar Sigil", value: "Warm bronze disc. ([rare] #relic #sun)" }],
+  });
+
+  // 4. Priority selects the top 4 entries when 5 match at once and injects highest priority first.
+  const burst = await turn("trigger", "Many relics respond.");
+  assert.match(burst.narrator, /Crown: TOP_LORE/);
+  assert.match(burst.narrator, /P3: P3_LORE/);
+  assert.match(burst.narrator, /P4: P4_LORE/);
+  assert.match(burst.narrator, /P2: P2_LORE/);
+  assert.doesNotMatch(burst.narrator, /LOW_LORE/, "5th lowest-priority entry waits for a later mention");
+  assert.ok(burst.narrator.indexOf("Crown: TOP_LORE") < burst.narrator.indexOf("P3: P3_LORE"));
+  assert.ok(burst.narrator.indexOf("P3: P3_LORE") < burst.narrator.indexOf("P4: P4_LORE"));
+});

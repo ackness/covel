@@ -431,6 +431,7 @@ test("multilingual calendar world passes checkPack in en and zh, and simple worl
       { name: "Date", value: "Campus year 1, April 8" },
       { name: "Weekday", value: "Monday" },
       { name: "Time of day", value: "After school" },
+      { name: "Time rules", value: "Club activities begin after school." },
     ],
   });
   assert.deepEqual(zhViews[1], {
@@ -440,6 +441,7 @@ test("multilingual calendar world passes checkPack in en and zh, and simple worl
       { name: "\u65e5\u671f", value: "\u5b66\u56ed\u5386 1 \u5e74 4\u6708 8 \u65e5" },
       { name: "\u661f\u671f", value: "\u5468\u4e00" },
       { name: "\u65f6\u6bb5", value: "\u653e\u5b66\u540e" },
+      { name: "\u65f6\u95f4\u89c4\u5219", value: "\u653e\u5b66\u540e\u5f00\u59cb\u793e\u56e2\u6d3b\u52a8\u3002" },
     ],
   });
   // Plot point triggered on the first player turn in both languages.
@@ -453,4 +455,32 @@ test("multilingual calendar world passes checkPack in en and zh, and simple worl
   const simple = await kernel.create({ id: "simple", ...start, first: undefined });
   await simple.resume();
   assert.ok(!(await simple.views()).some((v) => v.plugin === "official.time"));
+});
+
+test("player-callable time@1/now reads formatted clock and rules without creating a step", async () => {
+  const { game, turn } = await setup({
+    "official.time": {
+      clock: {
+        era: "Harbor Year", year: 2, month: 1, day: 5, weekday: 2, start: 1,
+        months: [{ name: "Frost", days: 30 }],
+        weekdays: ["Mon", "Tue", "Wed"],
+        parts: ["Dawn", "Dusk"],
+        rule: "The lighthouse lamp burns from Dusk until Dawn.",
+      },
+    },
+  });
+  const stepsBefore = game.steps().length;
+  const now1 = await game.call("time@1/now", null);
+  assert.ok(now1.ok, JSON.stringify(now1));
+  assert.equal(game.steps().length, stepsBefore, "read method must not commit a step");
+  assert.deepEqual(now1.value, {
+    day: 5, part: "Dusk", days: 0, elapsed: 0, year: 2, month: "Frost", weekday: "Wed", era: "Harbor Year",
+    formatted: "Harbor Year 2, Frost 5 (Wed), Dusk", parts: ["Dawn", "Dusk"],
+    rule: "The lighthouse lamp burns from Dusk until Dawn.",
+  });
+
+  await turn("I walk to the jetty");
+  const now2 = await game.call("time@1/now", null);
+  assert.ok(now2.ok);
+  assert.equal((now2.value as { formatted: string }).formatted, "Harbor Year 2, Frost 6 (Mon), Dawn");
 });

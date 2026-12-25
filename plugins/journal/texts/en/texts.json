@@ -7,5 +7,10 @@
   "fact": "Core memory: {text}",
   "fact_topic": "Core memory ({topic}): {text}",
   "full": "The notes are full. Something new only fits by giving the id of the note that matters least, which it then replaces.",
-  "list": "Already in the notes:"
+  "list": "Already in the notes:",
+  "settings.blocks": "Memory sections",
+  "settings.blocks.name": "Section name",
+  "settings.blocks.hint": "Guidance",
+  "blocks_list": "Structured memory sections (update by id with journal@1/note):",
+  "block_empty": "(empty)"
 }

@@ -9,6 +9,11 @@ const entrySchema = z.strictObject({
   id: z.string(),
   name: z.string(),
   keys: z.array(z.string()).default([]).describe("Other words that mean the same"),
+  secondaryKeys: z.array(z.string()).default([]).describe("Additional words required alongside a primary keyword"),
+  caseSensitive: z.boolean().default(false).describe("Match keywords with exact letter casing"),
+  priority: z.int().default(0).describe("Higher priority entries are injected first when several match"),
+  tags: z.array(z.string()).default([]).describe("Labels for filtering and grouping"),
+  rarity: z.string().trim().min(1).optional().describe("Optional rarity or tier label"),
   text: z.string().describe("For the narrator"),
   always: z.boolean().optional().describe("Tell the narrator even before the entry comes up"),
   about: z.string().optional().describe("For the player"),
@@ -53,7 +58,7 @@ function appendNote(current: string, addition: string): string {
   return current ? `${current} ${clean}` : clean;
 }
 
-type Merged = LoreEntryView & { visible: boolean; dynamic: boolean };
+type Merged = LoreEntryView & { tags: string[]; rarity?: string; visible: boolean; dynamic: boolean };
 
 async function collect(ctx: C) {
   const met = new Set(await ctx.state.get("told"));
@@ -62,8 +67,9 @@ async function collect(ctx: C) {
     const category = entryCategory(e);
     if (!category) continue;
     byKey.set(`p:${e.id}`, {
-      id: e.id, name: e.name, category, about: e.about ?? "", keys: [...e.keys],
-      ...(e.image ? { image: e.image } : {}), visible: !e.hidden && met.has(e.id), dynamic: false,
+      id: e.id, name: e.name, category, about: e.about ?? "", keys: [...e.keys], tags: [...e.tags],
+      ...(e.rarity ? { rarity: e.rarity } : {}), ...(e.image ? { image: e.image } : {}),
+      visible: !e.hidden && met.has(e.id), dynamic: false,
     });
   }
   for (const r of await ctx.state.get("found")) {
@@ -81,21 +87,22 @@ async function collect(ctx: C) {
       byKey.set(key, {
         id: r.id, name: author?.name ?? r.name, category: r.category,
         about: appendNote(author?.about ?? "", r.about), keys: mergeKeys(author?.keys ?? [], r.keys),
+        tags: [...(author?.tags ?? [])], ...(author?.rarity ? { rarity: author.rarity } : {}),
         ...(author?.image ? { image: author.image } : {}), visible: true, dynamic: !author,
       });
     }
   }
   const all = [...byKey.values()];
-  const visible: LoreEntryView[] = all
-    .filter((e) => e.visible)
-    .map(({ id, name, category, about, keys, image }) => ({ id, name, category, about, keys, ...(image ? { image } : {}) }));
+  const visibleMerged = all.filter((e) => e.visible);
+  const toView = ({ id, name, category, about, keys, image }: Merged): LoreEntryView => ({ id, name, category, about, keys, ...(image ? { image } : {}) });
+  const visible: LoreEntryView[] = visibleMerged.map(toView);
   const counts: Record<LoreCategory, number> = { person: 0, place: 0, item: 0, legend: 0 };
   for (const e of visible) counts[e.category] += 1;
-  return { all, visible, counts };
+  return { all, visible, visibleMerged, toView, counts };
 }
 
-const matchesQuery = (e: LoreEntryView, query: string) =>
-  !query.trim() || [e.name, e.about, ...e.keys].some((f) => f.toLowerCase().includes(query.trim().toLowerCase()));
+const matchesQuery = (e: Merged, query: string) =>
+  !query.trim() || [e.name, e.about, ...e.keys, ...e.tags, ...(e.rarity ? [e.rarity] : [])].some((f) => f.toLowerCase().includes(query.trim().toLowerCase()));
 
 /** Introduces lore as it comes up and keeps a player-safe almanac of discovered people, places, items and legends. */
 export default definePlugin({ id: "official.lore", state, settings })
@@ -144,11 +151,11 @@ export default definePlugin({ id: "official.lore", state, settings })
       return { id: targetId, created: !alreadyVisible };
     },
     async search({ category, query }, ctx) {
-      const { visible, counts } = await collect(ctx);
+      const { visibleMerged, toView, counts } = await collect(ctx);
       return {
-        total: visible.length,
+        total: visibleMerged.length,
         counts,
-        entries: visible.filter((e) => (!category || e.category === category) && (!query || matchesQuery(e, query))),
+        entries: visibleMerged.filter((e) => (!category || e.category === category) && (!query || matchesQuery(e, query))).map(toView),
       };
     },
     async filter({ category, query }, ctx) {
@@ -165,17 +172,26 @@ export default definePlugin({ id: "official.lore", state, settings })
       const { entries } = ctx.settings;
       const met = await ctx.state.get("told");
       const unlocked = new Set((await ctx.state.get("found")).filter((r) => !r.dynamic).map((r) => r.id));
-      const passage = `${before}\n${news}`.toLowerCase();
+      const rawPassage = `${before}\n${news}`, lowerPassage = rawPassage.toLowerCase();
+      const hasWord = (w: string, cs: boolean) => { const s = w.trim(); return Boolean(s) && (cs ? rawPassage.includes(s) : lowerPassage.includes(s.toLowerCase())); };
+      const triggers = (e: z.output<typeof entrySchema>) =>
+        [e.name, ...e.keys].some((w) => hasWord(w, e.caseSensitive)) &&
+        (e.secondaryKeys.length === 0 || e.secondaryKeys.some((w) => hasWord(w, e.caseSensitive)));
       const newlyMet = entries
-        .filter((e) => !e.hidden && !met.includes(e.id) && [e.name, ...e.keys].some((w) => passage.includes(w.toLowerCase())))
-        .slice(0, AT_ONCE);
+        .map((e, idx) => ({ e, idx }))
+        .filter(({ e }) => !e.hidden && !met.includes(e.id) && triggers(e))
+        .sort((a, b) => b.e.priority - a.e.priority || a.idx - b.idx)
+        .slice(0, AT_ONCE)
+        .map(({ e }) => e);
       for (const { id } of newlyMet) {
         met.push(id);
         await ctx.state.append("told", id);
       }
-      const out: [string, string][] = entries.flatMap(({ id, name, text, always, hidden }) =>
-        (!hidden && always) || met.includes(id) || unlocked.has(id) ? [[`lore/${id}`, `${name}: ${text}`]] : [],
-      );
+      const out: [string, string][] = entries
+        .map((e, idx) => ({ e, idx }))
+        .filter(({ e: { id, always, hidden } }) => (!hidden && always) || met.includes(id) || unlocked.has(id))
+        .sort((a, b) => b.e.priority - a.e.priority || a.idx - b.idx)
+        .map(({ e: { id, name, text } }) => [`lore/${id}`, `${name}: ${text}`]);
       for (const e of (await collect(ctx)).all) if (e.dynamic) out.push([`lore/dyn/${e.id}`, `${e.name}: ${e.about}`]);
       return Object.fromEntries(out);
     },
@@ -192,12 +208,22 @@ export default definePlugin({ id: "official.lore", state, settings })
   })
   .provide(view, {
     async show(_, ctx) {
-      const { visible, counts } = await collect(ctx);
+      const { visibleMerged: visible, counts } = await collect(ctx);
       if (visible.length === 0) return [];
       const active = await ctx.state.get("filter");
-      const portrait = (e: LoreEntryView) => ({
+      const rowOf = (e: Merged) => {
+        const meta = [...(e.rarity ? [`[${e.rarity}]`] : []), ...e.tags.map((t) => `#${t}`)].join(" ");
+        return { name: e.name, value: meta ? (e.about ? `${e.about} (${meta})` : meta) : e.about };
+      };
+      const portrait = (e: Merged) => ({
         place: "panel" as const,
-        block: { type: "card" as const, title: e.name, ...(e.about ? { text: e.about } : {}), ...(e.image ? { image: e.image } : {}), rows: [] },
+        block: {
+          type: "card" as const, title: e.name, ...(e.about ? { text: e.about } : {}), ...(e.image ? { image: e.image } : {}),
+          rows: [
+            ...(e.rarity ? [{ name: { key: "rarity" }, value: e.rarity }] : []),
+            ...(e.tags.length ? [{ name: { key: "tags" }, value: e.tags.join(", ") }] : []),
+          ],
+        },
       });
       if (!active && visible.every((e) => e.category === "person")) return visible.map(portrait);
 
@@ -210,7 +236,7 @@ export default definePlugin({ id: "official.lore", state, settings })
           for (const part of chunk(shown))
             blocks.push({
               place: "panel",
-              block: { type: "card", title: { key: "search_title", values: { query: active.query } }, rows: part.map((e) => ({ name: e.name, value: e.about })) },
+              block: { type: "card", title: { key: "search_title", values: { query: active.query } }, rows: part.map(rowOf) },
             });
         }
       } else if (shown.length === 0) {
@@ -225,7 +251,7 @@ export default definePlugin({ id: "official.lore", state, settings })
             for (const part of chunk(rows))
               blocks.push({
                 place: "panel",
-                block: { type: "card", title: { key: `group_${category}`, values: { count: rows.length } }, rows: part.map((e) => ({ name: e.name, value: e.about })) },
+                block: { type: "card", title: { key: `group_${category}`, values: { count: rows.length } }, rows: part.map(rowOf) },
               });
         }
       }

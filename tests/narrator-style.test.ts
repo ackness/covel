@@ -234,3 +234,47 @@ test("narrator style survives undo, second route, restart, download/restore, CLI
   const activeTalk = cliGame.steps().flatMap((s) => s.changes).filter((c) => c.plugin === "official.narrator" && c.key === "talk");
   assert.doesNotMatch(JSON.stringify(activeTalk), /first person/i);
 });
+
+test("narrator author's note injects only in newest message, preserves prompt prefix, resets cleanly, and validates length", async () => {
+  const { game, calls, say, set } = await setup();
+  const t1 = await say("I step onto the wharf.");
+  assert.equal(t1.at(-1)!.text, "[player] I step onto the wharf.");
+  const prefix1 = structuredClone(t1);
+
+  // Setting author's note keeps system prompt and prior turns byte-for-byte identical.
+  assert.ok((await set({ note: "Keep tension high and emphasize salt air." })).ok);
+  const t2 = await say("I check the moorings.");
+  assert.deepEqual(t2.slice(0, prefix1.length), prefix1);
+  assert.match(t2.at(-1)!.text, /Author's note: Keep tension high and emphasize salt air\./);
+
+  // Unchanged note does not repeat on the next turn.
+  const t3 = await say("I listen to the ropes.");
+  assert.equal(t3.at(-1)!.text, "[player] I listen to the ropes.");
+
+  // Updating note replaces without "No longer true" clutter; clearing emits clear notice once.
+  assert.ok((await set({ note: "Slow down for a quiet dialogue beat." })).ok);
+  const t4 = await say("I hail the watchman.");
+  assert.match(t4.at(-1)!.text, /Author's note: Slow down for a quiet dialogue beat\./);
+  assert.doesNotMatch(t4.at(-1)!.text, /No longer true/);
+
+  assert.ok((await set({ note: "" })).ok);
+  const t5 = await say("I nod and move on.");
+  assert.match(t5.at(-1)!.text, /Author's note: cleared/);
+  const t6 = await say("I keep walking.");
+  assert.equal(t6.at(-1)!.text, "[player] I keep walking.");
+
+  // Undo reverts note changes cleanly and >400 char notes are rejected.
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  const afterUndo = await say("Back before clearing.");
+  assert.equal(afterUndo.at(-1)!.text, "[player] Back before clearing.");
+  const tooLong = await set({ note: "x".repeat(401) });
+  assert.equal(tooLong.ok, false);
+  assert.equal(tooLong.error.code, "invalid_input");
+
+  // Localized author's note in zh-CN.
+  const zh = await setup({ world: "\u6d77\u96fe\u3002", note: "\u52a0\u5f3a\u60ac\u7591\u6c1b\u56f4\u3002" }, { language: "zh-CN" });
+  assert.match(zh.calls[0]![1]!.text, /\u4f5c\u8005\u5907\u6ce8\uff1a\u52a0\u5f3a\u60ac\u7591\u6c1b\u56f4\u3002/);
+  assert.ok(calls.length > 0);
+});

@@ -35,6 +35,7 @@ const settings = z.strictObject({
     .meta({ player: true }),
   length: lengthSchema.default("medium").describe("Preferred length of each story passage").meta({ player: true }),
   dialogue: dialogueSchema.default("balanced").describe("Share of character dialogue versus narration").meta({ player: true }),
+  note: z.string().max(400).default("").describe("Optional author's note guiding tone or focus for upcoming passages").meta({ player: true }),
   compactAt: z
     .int()
     .min(1000)
@@ -202,6 +203,10 @@ async function learn(ctx: C, news: string, before: string, reset = false): Promi
     const hadNonDefault = prior !== undefined && prior !== null && prior !== ctx.t(`style_${field}_${def}`);
     if (value !== def || (reset ? hadNonDefault : prev.has(id))) style.push([id, ctx.t(`style_${field}_${value}`)]);
   }
+  const noteId = "official.narrator/note", noteText = ctx.settings.note.trim(), prevNote = prev.get(noteId);
+  const hadNote = Boolean(prevNote && prevNote !== ctx.t("style_note_clear"));
+  if (noteText) style.push([noteId, ctx.t("style_note", { note: noteText })]);
+  else if (reset ? hadNote : prev.has(noteId)) style.push([noteId, ctx.t("style_note_clear")]);
   apply(style);
   for (const keeper of ctx.use.facts) apply(Object.entries(await keeper.tell({ news, before })));
   const gone: [string, string][] = [];
