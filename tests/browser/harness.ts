@@ -85,7 +85,14 @@ export async function startServer(t: TestContext, options: ServerOptions = {}): 
   const packsDir = join(dir, "packs");
   try {
     await mkdir(packsDir, { recursive: true });
-    if (options.gamesDb) await copyFile(options.gamesDb, gamesPath);
+    if (options.gamesDb) {
+      await copyFile(options.gamesDb, gamesPath);
+      for (const suffix of ["-wal", "-shm"]) {
+        await copyFile(`${options.gamesDb}${suffix}`, `${gamesPath}${suffix}`).catch((err: NodeJS.ErrnoException) => {
+          if (err.code !== "ENOENT") throw err;
+        });
+      }
+    }
     if (options.withMistHarbour) {
       const packsIdx = options.args?.indexOf("--packs") ?? -1;
       const targetPacks = packsIdx >= 0 && options.args?.[packsIdx + 1] ? options.args[packsIdx + 1]! : packsDir;
@@ -104,55 +111,57 @@ export async function startServer(t: TestContext, options: ServerOptions = {}): 
   let port = 0;
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
-    port = await freePort();
-    const expectedUrl = `http://localhost:${port}`;
-    const proc = spawn(
-      process.execPath,
-      [
-        resolve(REPO_ROOT, "web/serve.ts"),
-        "--port",
-        String(port),
-        "--games",
-        gamesPath,
-        "--models",
-        modelsPath,
-        "--packs",
-        packsDir,
-        ...(options.args ?? []),
-      ],
-      { cwd: REPO_ROOT, env, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let stdout = "";
+    let proc: ChildProcess | undefined;
     let stderr = "";
     try {
+      port = await freePort();
+      const expectedUrl = `http://localhost:${port}`;
+      const spawned = spawn(
+        process.execPath,
+        [
+          resolve(REPO_ROOT, "web/serve.ts"),
+          "--port",
+          String(port),
+          "--games",
+          gamesPath,
+          "--models",
+          modelsPath,
+          "--packs",
+          packsDir,
+          ...(options.args ?? []),
+        ],
+        { cwd: REPO_ROOT, env, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      proc = spawned;
+      let stdout = "";
       await new Promise<void>((done, fail) => {
         const timer = setTimeout(() => fail(new Error(`Server did not start on ${expectedUrl}\n${stderr}`)), 15_000);
         timer.unref();
-        proc.stdout.setEncoding("utf8");
-        proc.stderr.setEncoding("utf8");
-        proc.stdout.on("data", (chunk: string) => {
+        spawned.stdout.setEncoding("utf8");
+        spawned.stderr.setEncoding("utf8");
+        spawned.stdout.on("data", (chunk: string) => {
           stdout += chunk;
           if (stdout.split(/\r?\n/).includes(expectedUrl)) {
             clearTimeout(timer);
             done();
           }
         });
-        proc.stderr.on("data", (chunk: string) => {
+        spawned.stderr.on("data", (chunk: string) => {
           stderr += chunk;
         });
-        proc.once("error", (error) => {
+        spawned.once("error", (error) => {
           clearTimeout(timer);
           fail(error);
         });
-        proc.once("exit", (code, signal) => {
+        spawned.once("exit", (code, signal) => {
           clearTimeout(timer);
           fail(new Error(`Server exited early (code=${code}, signal=${signal}): ${stderr}`));
         });
       });
-      child = proc;
+      child = spawned;
       break;
     } catch (error) {
-      await stopChild(proc);
+      if (proc) await stopChild(proc);
       lastError = error;
       if (!stderr.includes("EADDRINUSE")) break;
     }
