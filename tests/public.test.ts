@@ -1,0 +1,715 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { createServer as createNetServer, type AddressInfo } from "node:net";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { createKernel, type Json, type Step } from "#kernel";
+import { model } from "#contracts/model";
+import { findPacks } from "../cli/packs.ts";
+import { loadPlugins } from "../cli/plugins.ts";
+import { modelDemo } from "../plugins/model-demo/index.ts";
+import { models } from "../plugins/models/index.ts";
+import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import type { Start } from "../web/messages.ts";
+import {
+  createSafeModelFetch, inferProviderType, isBlockedIp, matchAllowedModel, parseAllowedModels, scrubVisitorKey, visitorModelSaveSchema,
+} from "../web/public-models.ts";
+import { createWeb } from "../web/server.ts";
+import { createPublicVisitors, type PublicOptions } from "../web/visitors.ts";
+import { cleanup } from "./cleanup.ts";
+import { runCli, startMockHttp, startWeb, tempDir } from "./http-harness.ts";
+
+function cookiePair(response: Response): string {
+  const raw = response.headers.get("set-cookie");
+  assert.ok(raw, "expected Set-Cookie header");
+  return raw.split(";")[0]!;
+}
+
+async function setupPublic(t: TestContext, options: PublicOptions = {}, extra: { testFetch?: typeof fetch } = {}) {
+  const clean = cleanup(t);
+  const visitors = await createPublicVisitors({ random: () => 0.5, ...options });
+  clean.add(() => visitors.disposeAll());
+  const web = await startWeb(clean, { public: visitors, testFetch: extra.testFetch });
+  const base = `http://127.0.0.1:${web.port}`;
+  const req = (path: string, init: RequestInit = {}) => fetch(base + path, init);
+  const post = (path: string, body: Json, headers: Record<string, string> = {}) =>
+    req(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  return { base, visitors, req, post, clean };
+}
+
+async function startMockProvider(t: TestContext) {
+  const received: { url: string; auth?: string; model?: string; acceptEncoding?: string }[] = [];
+  let hangStarted: (() => void) | undefined;
+  let hangClosed: (() => void) | undefined;
+  const hangStartedPromise = new Promise<void>((r) => { hangStarted = r; });
+  const hangClosedPromise = new Promise<void>((r) => { hangClosed = r; });
+  const srv = await startMockHttp(t, async (req, res, body) => {
+    const parsed = body.length ? (JSON.parse(body.toString("utf8")) as { model?: string; stream?: boolean }) : {};
+    const auth = req.headers.authorization;
+    received.push({ url: req.url ?? "", auth, model: parsed.model, acceptEncoding: req.headers["accept-encoding"] });
+
+    if (req.url?.startsWith("/redirect-300")) { res.writeHead(300, { location: "http://169.254.169.254/latest/meta-data" }).end(); return; }
+    if (req.url?.startsWith("/redirect-305")) { res.writeHead(305, { location: "http://169.254.169.254/latest/meta-data" }).end(); return; }
+    if (req.url?.startsWith("/redirect")) { res.writeHead(302, { location: "http://169.254.169.254/latest/meta-data" }).end(); return; }
+    if (req.url?.startsWith("/null-205")) { res.writeHead(205).end(); return; }
+    if (req.url?.startsWith("/huge-declared")) { res.writeHead(200, { "content-type": "application/json", "content-length": String(20 * 1024 * 1024) }); res.write("x"); return; }
+    if (req.url?.startsWith("/huge-stream")) {
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      const block = Buffer.alloc(64 * 1024, 0x61);
+      let count = 0;
+      const writeMore = () => {
+        while (!res.destroyed && count < 320) {
+          count += 1;
+          if (!res.write(block)) { res.once("drain", writeMore); return; }
+        }
+        if (!res.destroyed) res.end();
+      };
+      writeMore();
+      return;
+    }
+    if (parsed.model === "hang-model") { hangStarted?.(); res.on("close", () => hangClosed?.()); return; }
+    if (parsed.model === "echo-401") {
+      res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: `Bad key: ${auth ?? "none"}` } }));
+      return;
+    }
+    if (parsed.stream) {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      res.write(`data: ${JSON.stringify({ id: "cmpl-1", object: "chat.completion.chunk", created: 1, model: parsed.model, choices: [{ index: 0, delta: { role: "assistant", content: `Harbor reply from ${parsed.model ?? "mock"}.` }, finish_reason: null }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ id: "cmpl-1", object: "chat.completion.chunk", created: 1, model: parsed.model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 6, total_tokens: 16 } })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+      id: "cmpl-ok", object: "chat.completion", created: 1, model: parsed.model ?? "mock",
+      choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 4, completion_tokens: 1, total_tokens: 5 },
+    }));
+  });
+  return { origin: srv.url, url: `${srv.url}/v1`, received, hangStartedPromise, hangClosedPromise };
+}
+
+test("public mode isolates visitors, prevents cookie fixation, strips outside plugins, and blocks host endpoints", async (t) => {
+  const dir = await tempDir(t, "covel-pub-ext-");
+  const badPlugin = join(dir, "evil");
+  await mkdir(badPlugin, { recursive: true });
+  await writeFile(join(badPlugin, "plugin.json"), JSON.stringify({ id: "ext.evil", title: { en: "Evil" }, summary: { en: "Blocked" }, uses: [] }));
+  await writeFile(join(badPlugin, "index.ts"), 'throw new Error("outside plugin must never run");\n');
+
+  let fetchCalled = false;
+  const custom = await setupPublic(t, { worlds: dir }, {
+    testFetch: async () => { fetchCalled = true; return new Response("ok"); },
+  });
+  const customStart = (await (await custom.req("/start")).json()) as Start;
+  assert.equal(customStart.plugins.some((p) => p.id === "ext.evil"), false);
+  assert.ok(customStart.plugins.some((p) => p.id === "official.narrator"));
+  assert.equal((await custom.post("/models", { providers: [{ name: "main", url: "http://169.254.169.254/latest" }], text: { default: "main/m" } })).status, 403);
+  assert.equal((await custom.post("/models/test", { provider: "main", model: "m", url: "http://169.254.169.254/latest" })).status, 403);
+  assert.equal(fetchCalled, false);
+
+  const { base, visitors, req, post } = await setupPublic(t);
+
+  // Unauthenticated /start exposes publicMode, hides models, and allocates 0 sessions.
+  const anonRes = await req("/start");
+  assert.equal(anonRes.status, 200);
+  assert.equal(anonRes.headers.get("set-cookie"), null);
+  const anon = (await anonRes.json()) as Start;
+  assert.equal(anon.publicMode, true);
+  assert.equal(anon.canEditModels, false);
+  assert.equal(anon.sharedModels, false);
+  assert.equal(anon.hasModel, false);
+  assert.equal(anon.canEditPermissions, false);
+  assert.deepEqual(anon.games, []);
+  assert.deepEqual(anon.permissions, []);
+  assert.equal(visitors.stats().visitors, 0);
+
+  // Invalid POST /games allocates 0 visitors; host permissions/assets mutations are strictly 403.
+  const badCreate = await post("/games", { world: "no-such-world", language: "en" });
+  assert.equal(badCreate.status, 404);
+  assert.equal(badCreate.headers.get("set-cookie"), null);
+  assert.equal((await req("/permissions")).status, 403);
+  assert.equal((await post("/permissions/grant", { id: "ext.evil", digest: "0".repeat(64), uses: [] })).status, 403);
+  assert.equal((await post("/permissions/revoke", { id: "ext.evil" })).status, 403);
+  assert.deepEqual(await (await req("/assets")).json(), { items: [], totalBytes: 0, maxTotalBytes: 0 });
+  assert.equal((await req("/assets/asset-deadbeef")).status, 404);
+  assert.equal((await req("/assets/upload", { method: "POST", headers: { "content-type": "image/png" }, body: new Uint8Array([1, 2, 3]) })).status, 403);
+  assert.equal((await req("/assets/asset-deadbeef", { method: "DELETE" })).status, 403);
+  assert.equal(visitors.stats().visitors, 0);
+
+  // Visitor A & B receive separate CSPRNG HttpOnly SameSite=Lax cookies and cannot access each other's games.
+  const resA = await post("/games", { world: "mistport", language: "en" });
+  assert.equal(resA.status, 200);
+  assert.match(resA.headers.get("set-cookie") ?? "", /^covel_visitor=[A-Za-z0-9_-]{40,}; HttpOnly; SameSite=Lax; Path=\/$/);
+  const cookieA = cookiePair(resA);
+  const { id: gameA } = (await resA.json()) as { id: string };
+  assert.doesNotMatch(JSON.stringify({ id: gameA }), new RegExp(cookieA.split("=")[1]!));
+
+  const resB = await post("/games", { world: "mistport", language: "en" });
+  const cookieB = cookiePair(resB);
+  assert.notEqual(cookieA, cookieB);
+  const { id: gameB } = (await resB.json()) as { id: string };
+  assert.equal(visitors.stats().visitors, 2);
+
+  assert.equal((await post(`/games/${gameA}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "a1" }, { cookie: cookieA })).status, 200);
+  assert.deepEqual(((await (await req("/start", { headers: { cookie: cookieA } })).json()) as Start).games.map((g) => g.id), [gameA]);
+  assert.deepEqual(((await (await req("/start", { headers: { cookie: cookieB } })).json()) as Start).games.map((g) => g.id), [gameB]);
+
+  for (const r of [
+    await req(`/games/${gameA}/save`, { headers: { cookie: cookieB } }),
+    await post(`/games/${gameA}/events`, null, { cookie: cookieB }),
+    await post(`/games/${gameA}/rename`, { title: "Stolen" }, { cookie: cookieB }),
+    await post(`/games/${gameA}/call`, { name: "kernel@1/undo", input: null, request: "b1" }, { cookie: cookieB }),
+    await post(`/games/${gameA}/stop`, null, { cookie: cookieB }),
+    await post(`/games/${gameA}/remove`, null, { cookie: cookieB }),
+  ]) assert.equal(r.status, 404);
+
+  // Forged cookies are rejected and never accepted for fixation; non-localhost Host works while cross-site requests fail 403.
+  const forged = "covel_visitor=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  assert.equal((await req(`/games/${gameA}/save`, { headers: { cookie: forged } })).status, 404);
+  assert.equal((await req(`/games/${gameA}/save`)).status, 404);
+  const fixRes = await post("/games", { world: "mistport", language: "en" }, { cookie: forged });
+  assert.equal(fixRes.status, 200);
+  assert.notEqual(cookiePair(fixRes), forged);
+  assert.match(await (await req(`/games/${gameA}/save`, { headers: { cookie: cookieA } })).text(), /climbing/);
+  assert.equal((await fetch(`${base}/start`, { headers: { host: "demo.example.test" } })).status, 200);
+  assert.equal((await post("/games", { world: "mistport", language: "en" }, { origin: "https://evil.test" })).status, 403);
+  assert.equal((await req("/start", { headers: { "sec-fetch-site": "cross-site" } })).status, 403);
+});
+
+test("public mode enforces maxVisitors, idle TTL eviction, memory/restore caps, exact maxBytes, and concurrent restore safety", async (t) => {
+  let clock = 1_000_000;
+  const { visitors, req, post } = await setupPublic(t, {
+    maxVisitors: 2, idleTtlMs: 5_000, storage: { maxGames: 1, maxStepsPerGame: 3, maxBytes: 120_000 }, now: () => clock,
+  });
+
+  const res1 = await post("/games", { world: "mistport", language: "en" });
+  const cookie1 = cookiePair(res1);
+  const { id: game1 } = (await res1.json()) as { id: string };
+  assert.equal((await post("/games", { world: "mistport", language: "en" })).status, 200);
+  assert.equal((await post("/games", { world: "mistport", language: "en" })).status, 503);
+  assert.equal((await post("/games", { world: "mistport", language: "en" }, { cookie: cookie1 })).status, 413);
+
+  assert.equal(((await (await post(`/games/${game1}/call`, { name: "character@1/choose", input: { option: "apprentice" }, request: "s1" }, { cookie: cookie1 })).json()) as { ok: boolean }).ok, true);
+  const overSteps = (await (await post(`/games/${game1}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "s2" }, { cookie: cookie1 })).json()) as { ok: false; error: { code: string } };
+  assert.equal(overSteps.ok, false);
+  assert.equal(overSteps.error.code, "save_too_large");
+
+  // Previous save_too_large must never contaminate subsequent invalid /restore requests.
+  for (let i = 0; i < 2; i++) {
+    const bad = await post("/restore", { covel: 99, steps: [] }, { cookie: cookie1 });
+    assert.equal(bad.status, 400);
+    assert.equal(((await bad.json()) as { error: { code: string } }).error.code, "invalid_save");
+  }
+  const saved = (await (await req(`/games/${game1}/save`, { headers: { cookie: cookie1 } })).json()) as { covel: number; steps: Step[] };
+  assert.equal((await post("/restore", saved, { cookie: cookie1 })).status, 413);
+  assert.equal(((await (await req("/start", { headers: { cookie: cookie1 } })).json()) as Start).games.length, 1);
+
+  // Idle TTL eviction ends active SSE stream and frees slot for a fresh visitor.
+  const streamRes = await post(`/games/${game1}/events`, null, { cookie: cookie1 });
+  assert.equal(streamRes.status, 200);
+  const reader = streamRes.body!.getReader();
+  assert.equal((await reader.read()).done, false);
+  clock += 6_000;
+  assert.equal(visitors.sweep(), 2);
+  assert.equal(visitors.stats().visitors, 0);
+  while (!(await reader.read()).done) {}
+  assert.equal((await req(`/games/${game1}/save`, { headers: { cookie: cookie1 } })).status, 404);
+  const restored = await post("/restore", saved);
+  assert.equal(restored.status, 200);
+  const restoredCookie = cookiePair(restored);
+  assert.notEqual(restoredCookie, cookie1);
+  assert.equal((await req(`/games/${((await restored.json()) as { id: string }).id}/save`, { headers: { cookie: restoredCookie } })).status, 200);
+
+  // Exact maxBytes vs maxBytes - 1 and corrupt UTF-8 rejection.
+  const exactBytes = saved.steps.reduce((sum, s) => sum + Buffer.byteLength(JSON.stringify(s), "utf8"), 0);
+  assert.ok(Buffer.byteLength(JSON.stringify(saved), "utf8") > exactBytes);
+  const atLimit = await setupPublic(t, { storage: { maxBytes: exactBytes } });
+  const okRestore = await atLimit.post("/restore", saved);
+  assert.equal(okRestore.status, 200);
+  const okCookie = cookiePair(okRestore);
+  const { id: restoredId } = (await okRestore.json()) as { id: string };
+  assert.equal((await atLimit.post(`/games/${restoredId}/remove`, null, { cookie: okCookie })).status, 200);
+  assert.equal((await atLimit.post("/restore", saved, { cookie: okCookie })).status, 200);
+
+  const oneShort = await setupPublic(t, { storage: { maxBytes: exactBytes - 1 } });
+  const rej = await oneShort.post("/restore", saved);
+  assert.equal(rej.status, 413);
+  assert.equal(rej.headers.get("set-cookie"), null);
+  assert.equal(oneShort.visitors.stats().visitors, 0);
+
+  const badBytes = Buffer.from(JSON.stringify(saved), "utf8");
+  const idx = badBytes.indexOf(Buffer.from("apprentice", "utf8"));
+  assert.ok(idx > 0);
+  badBytes[idx] = 0xff;
+  const corrupt = await atLimit.req("/restore", { method: "POST", headers: { "content-type": "application/json" }, body: badBytes });
+  assert.equal(corrupt.status, 400);
+  assert.equal(corrupt.headers.get("set-cookie"), null);
+  assert.equal(((await corrupt.json()) as { error: { code: string } }).error.code, "invalid_save");
+  assert.equal(atLimit.visitors.stats().visitors, 1);
+
+  // Concurrent failing restores never delete another tab's newly created game.
+  const race = await setupPublic(t, { storage: { maxGames: 4 } });
+  const seed = await race.post("/games", { world: "mistport", language: "en" });
+  const cRace = cookiePair(seed);
+  const { id: firstId } = (await seed.json()) as { id: string };
+  const [createdRes, bad1, bad2] = await Promise.all([
+    race.post("/games", { world: "mistport", language: "en" }, { cookie: cRace }),
+    race.post("/restore", { covel: 1, steps: [{ bad: true }] }, { cookie: cRace }),
+    race.post("/restore", { covel: 99, steps: [] }, { cookie: cRace }),
+  ]);
+  assert.deepEqual([createdRes.status, bad1.status, bad2.status], [200, 400, 400]);
+  const { id: secondId } = (await createdRes.json()) as { id: string };
+  assert.deepEqual(((await (await race.req("/start", { headers: { cookie: cRace } })).json()) as Start).games.map((g) => g.id).sort(), [firstId, secondId].sort());
+});
+
+test("public mode enforces IP/visitor rate limits, trustProxy, stream caps, prompt server.close() SSE shutdown, and private 500 baseline", async (t) => {
+  let clock = 2_000_000;
+  const direct = await setupPublic(t, { ipRateLimit: 3, visitorRateLimit: 10, rateWindowMs: 10_000, now: () => clock });
+  assert.equal((await direct.req("/start", { headers: { "x-forwarded-for": "1.1.1.1" } })).status, 200);
+  assert.equal((await direct.req("/start", { headers: { "x-forwarded-for": "2.2.2.2" } })).status, 200);
+  const created = await direct.post("/games", { world: "mistport", language: "en" }, { "x-forwarded-for": "3.3.3.3", "x-forwarded-proto": "https" });
+  assert.equal(created.status, 200);
+  assert.doesNotMatch(created.headers.get("set-cookie") ?? "", /;\s*Secure\b/);
+  const limited = await direct.req("/start", { headers: { "x-forwarded-for": "4.4.4.4" } });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("retry-after"), "10");
+  clock += 11_000;
+  assert.equal((await direct.req("/start")).status, 200);
+
+  const proxied = await setupPublic(t, { trustProxy: true, ipRateLimit: 30, visitorRateLimit: 5, maxStreamsPerVisitor: 1, rateWindowMs: 10_000, now: () => clock });
+  const r1 = await proxied.post("/games", { world: "mistport", language: "en" }, { "x-forwarded-for": "spoofed, 10.0.0.1", "x-forwarded-proto": "https" });
+  assert.equal(r1.status, 200);
+  assert.match(r1.headers.get("set-cookie") ?? "", /;\s*Secure\b/);
+  const c1 = cookiePair(r1);
+  const { id: g1 } = (await r1.json()) as { id: string };
+  const streamBatch = await Promise.all([1, 2, 3].map(() => proxied.post(`/games/${g1}/events`, null, { cookie: c1 })));
+  assert.deepEqual(streamBatch.map((r) => r.status).sort((a, b) => a - b), [200, 429, 429]);
+  assert.equal((await proxied.req("/start", { headers: { cookie: c1 } })).status, 200);
+  assert.equal((await proxied.req("/start", { headers: { cookie: c1 } })).status, 429);
+  assert.equal((await proxied.post("/games", { world: "mistport", language: "en" })).status, 200);
+  await Promise.all(streamBatch.map((r) => r.body?.cancel()));
+
+  // Public server.close() ends active SSE promptly without waiting for idle TTL.
+  const visitors = await createPublicVisitors({ idleTtlMs: 30 * 60_000, random: () => 0.5 });
+  const server = createWeb({ public: visitors }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const res = await fetch(`${base}/games`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ world: "mistport", language: "en" }) });
+  const cookie = cookiePair(res);
+  const { id } = (await res.json()) as { id: string };
+  const stream = await fetch(`${base}/games/${id}/events`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: "null" });
+  assert.equal(stream.status, 200);
+  const reader = stream.body!.getReader();
+  assert.equal((await reader.read()).done, false);
+  const closed = new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  const drained = (async () => { while (!(await reader.read()).done) {} })();
+  await Promise.race([Promise.all([closed, drained]), new Promise((_, rej) => setTimeout(() => rej(new Error("server.close hung")), 3_000))]);
+  assert.equal(visitors.stats().visitors, 0);
+
+  // Closing mid-guardStream refuses SSE 503 and exits promptly.
+  const racingVisitors = await createPublicVisitors({ idleTtlMs: 30 * 60_000, random: () => 0.5 });
+  const racingServer = createWeb({ public: racingVisitors }).listen(0, "127.0.0.1");
+  await once(racingServer, "listening");
+  const racingBase = `http://127.0.0.1:${(racingServer.address() as AddressInfo).port}`;
+  const rCreate = await fetch(`${racingBase}/games`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ world: "mistport", language: "en" }) });
+  const rCookie = cookiePair(rCreate);
+  const { id: rGame } = (await rCreate.json()) as { id: string };
+  let closeTriggered: Promise<void> | undefined;
+  const origGuard = racingVisitors.guardStream;
+  racingVisitors.guardStream = (s) => {
+    origGuard(s);
+    if (!closeTriggered) closeTriggered = new Promise<void>((resolve, reject) => queueMicrotask(() => racingServer.close((err) => (err ? reject(err) : resolve()))));
+  };
+  const racedStream = await fetch(`${racingBase}/games/${rGame}/events`, { method: "POST", headers: { "content-type": "application/json", cookie: rCookie, connection: "close" }, body: "null" });
+  assert.equal(racedStream.status, 503);
+  await racedStream.text();
+  await Promise.race([closeTriggered!, new Promise((_, rej) => setTimeout(() => rej(new Error("server.close hung during SSE race")), 3_000))]);
+  assert.equal(racingVisitors.stats().visitors, 0);
+
+  // Private mode preserves baseline HTTP status codes (unavailable assets -> 500).
+  const packs = findPacks();
+  const { plugins, texts } = await loadPlugins(packs);
+  const sq = storageSqlite(":memory:");
+  const clean = cleanup(t);
+  clean.add(() => sq.close());
+  const priv = await startWeb(clean, { kernel: createKernel({ plugins: [sq, modelDemo(), ...plugins], texts }), hasModel: false, packs });
+  assert.equal(((await (await fetch(`${priv.base}/start`)).json()) as Start).publicMode, undefined);
+  assert.equal((await fetch(`${priv.base}/assets/upload`, { method: "POST", headers: { "content-type": "image/png" }, body: new Uint8Array([1, 2, 3]) })).status, 500);
+});
+
+test("SSRF defense: IPv4/IPv6 blocking, allowlist + Vercel Gateway parsing, DNS rebinding, redirects, oversized bodies, and CLI HTTPS check", async (t) => {
+  for (const bad of [
+    "0.0.0.0", "10.0.0.1", "100.64.0.1", "100.127.255.254", "127.0.0.1", "127.255.0.1",
+    "169.254.169.254", "172.16.0.1", "172.31.255.254", "192.168.1.1", "192.0.0.1", "192.0.2.1", "192.88.99.1",
+    "198.18.0.1", "198.51.100.1", "203.0.113.1", "224.0.0.1", "240.0.0.1", "255.255.255.255",
+    "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1", "fe80::1%eth0", "ff02::1",
+    "::ffff:127.0.0.1", "::ffff:169.254.169.254", "::ffff:10.0.0.1", "::ffff:7f00:1", "::ffff:0:127.0.0.1", "::ffff:0:10.0.0.1", "::127.0.0.1",
+    "64:ff9b::10.0.0.1", "64:ff9b:1::1", "2002:7f00:1::1", "2001::1", "2001:db8::1", "100::1",
+  ]) assert.equal(isBlockedIp(bad), true, bad);
+  for (const good of ["93.184.216.34", "1.1.1.1", "2606:2800:220:1:248:1893:25c8:1946", "2001:4860:4860::8888", "::ffff:93.184.216.34"])
+    assert.equal(isBlockedIp(good), false, good);
+
+  assert.deepEqual(parseAllowedModels(["default"]).map((e) => e.type), ["openai", "anthropic", "google"]);
+  assert.equal(inferProviderType("ai-gateway.vercel.sh"), "vercel");
+  assert.equal(inferProviderType("AI-GATEWAY.VERCEL.SH"), "vercel");
+  const vercelAllowed = parseAllowedModels(["https://ai-gateway.vercel.sh/v4/ai"]);
+  assert.deepEqual(vercelAllowed.map((e) => [e.type, e.url]), [["vercel", "https://ai-gateway.vercel.sh/v4/ai"]]);
+
+  for (const bad of [
+    "http://api.openai.com/v1", "https://user:pass@api.openai.com/v1", "https://api.openai.com/v1?x=1",
+    "https://api.openai.com/v1/..", "https://api.openai.com/v1/.", "https://api.openai.com/v1\\foo",
+    "https://127.0.0.1/v1", "https://localhost/v1", "https://localhost./v1", "https://api.localhost/v1",
+    "https://api.localhost./v1", "https://169.254.169.254/latest", "https://10.0.0.1/v1", "https://[::1]/v1", "https://[::ffff:127.0.0.1]/v1",
+  ]) assert.throws(() => parseAllowedModels([bad]), bad);
+
+  const allowed = parseAllowedModels(["https://proxy.example.test/v1"]);
+  assert.equal(matchAllowedModel("https://proxy.example.test/v1/chat/completions", allowed).entry.origin, "https://proxy.example.test");
+  for (const bad of [
+    "https://proxy.example.test/v1beta/chat", "https://proxy.example.test/v1/../admin", "https://proxy.example.test/v1/../v1/chat",
+    "https://proxy.example.test/v1/%2e%2e/admin", "https://proxy.example.test/v1/foo%2fbar", "https://evil.example.test/v1/chat", "http://proxy.example.test/v1/chat",
+  ]) assert.throws(() => matchAllowedModel(bad, allowed), (e: { code?: string }) => e.code === "not_allowed");
+  for (const bad of [
+    { model: "../../admin", apiKey: "sk-123" }, { model: "gpt-4?x=1", apiKey: "sk-123" },
+    { model: "gpt-4o-mini", apiKey: "sk-abc\r\nX-Evil: 1" }, { model: "gpt-4o-mini", apiKey: "sk-abc\n" }, { model: "gpt-4o-mini", apiKey: "tok-\u4e2d\u6587" },
+  ]) assert.throws(() => visitorModelSaveSchema.parse(bad));
+
+  const specialKey = "tok+alpha/key==987654";
+  const scrubbed = scrubVisitorKey(`Upstream rejected ?key=${encodeURIComponent(specialKey)} and raw ${specialKey}`, specialKey);
+  assert.ok(!scrubbed.includes(specialKey) && !scrubbed.includes(encodeURIComponent(specialKey)) && !scrubbed.includes("tok%2B"));
+
+  await assert.rejects(() => createSafeModelFetch(allowed, { dnsLookup: () => new Promise(() => {}) })("https://proxy.example.test/v1/chat/completions", { signal: AbortSignal.timeout(50) }));
+  let transportCalls = 0;
+  const rebind = createSafeModelFetch(allowed, {
+    dnsLookup: async () => [{ address: "93.184.216.34", family: 4 }, { address: "169.254.169.254", family: 4 }],
+    transport: async () => { transportCalls += 1; return new Response("nope"); },
+  });
+  await assert.rejects(() => rebind("https://proxy.example.test/v1/chat/completions"), (e: { code?: string }) => e.code === "not_allowed");
+  const loopRebind = createSafeModelFetch(parseAllowedModels(["http://127.0.0.1:41001/v1", "https://proxy.example.test/v1"], true), {
+    dnsLookup: async () => [{ address: "127.0.0.1", family: 4 }],
+    transport: async () => { transportCalls += 1; return new Response("nope"); },
+  });
+  await assert.rejects(() => loopRebind("https://proxy.example.test/v1/chat/completions"), (e: { code?: string }) => e.code === "not_allowed");
+  assert.equal(transportCalls, 0);
+
+  const mock = await startMockProvider(t);
+  const safeFetch = createSafeModelFetch(parseAllowedModels([mock.origin], true));
+  for (const path of ["/redirect", "/redirect-300", "/redirect-305"])
+    await assert.rejects(() => safeFetch(`${mock.origin}${path}`, { method: "POST", body: "{}" }), (e: { code?: string }) => e.code === "not_allowed");
+  const null205 = await safeFetch(`${mock.origin}/null-205`);
+  assert.equal(null205.status, 205);
+  assert.equal(null205.body, null);
+  assert.equal(mock.received.at(-1)?.acceptEncoding, "identity");
+  await assert.rejects(() => safeFetch(`${mock.origin}/huge-declared`), (e: { code?: string }) => e.code === "save_too_large");
+  await assert.rejects(() => safeFetch(`${mock.origin}/huge-stream`).then((r) => r.arrayBuffer()), (e: { code?: string }) => e.code === "save_too_large");
+
+  const cliBad = await runCli([join(import.meta.dirname, "../web/serve.ts"), "--public", "--allow-model", "http://127.0.0.1:9999"]);
+  assert.notEqual(cliBad.status, 0);
+  assert.match(cliBad.stderr, /must use https:\/\//i);
+});
+
+test("public visitor session keys: isolation, host env safety, scrubbing, disconnect abort, clear, and eviction", async (t) => {
+  const mock = await startMockProvider(t);
+  const mock2 = await startMockProvider(t);
+  let clock = 5_000_000;
+  const prevOpenAiEnv = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "host-env-token-NEVER-LEAK-999999";
+  t.after(() => { if (prevOpenAiEnv === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = prevOpenAiEnv; });
+
+  const { base, visitors, req, post } = await setupPublic(t, { allowedModels: [mock.url, mock2.url], allowLoopback: true, idleTtlMs: 10_000, now: () => clock });
+  const anon = (await (await req("/start")).json()) as Start;
+  assert.deepEqual(anon.publicModels?.allowed.map((a) => a.url), [mock.url, mock2.url]);
+  assert.equal(anon.publicModels?.active, undefined);
+
+  // Malformed payloads return 400 invalid_input with 0 console.error logs and 0 sessions.
+  const prevErr = console.error;
+  const logged: unknown[] = [];
+  console.error = (...args: unknown[]) => { logged.push(args); };
+  t.after(() => { console.error = prevErr; });
+  for (const badBody of [
+    { type: "openai-compatible", url: mock.url, model: "../../admin", apiKey: "tok-x" },
+    { type: "openai-compatible", url: mock.url, model: "m", apiKey: "tok-abc\r\nX-Evil: 1" },
+    { type: "openai-compatible", url: mock.url, model: "m", apiKey: "tok-\u4e2d\u6587" },
+    { type: "openai-compatible", url: "not-a-url", model: "m", apiKey: "tok-x" },
+    { type: "openai-compatible", url: mock.url, model: "m", apiKey: "tok-x", extra: 1 },
+    { type: "openai-compatible", url: mock.url, model: "m" },
+    { type: "openai-compatible", url: mock.url, model: "m", apiKey: "" },
+  ] as Json[]) {
+    for (const ep of ["/models", "/models/test"]) {
+      const r = await post(ep, badBody);
+      assert.equal(r.status, 400);
+      assert.equal(((await r.json()) as { error: { code: string } }).error.code, "invalid_input");
+    }
+  }
+  assert.equal(logged.length, 0);
+  for (const badUrl of ["http://169.254.169.254/latest", "http://127.0.0.1:1/v1", "https://evil.example/v1", `${mock.url}/../secret`]) {
+    assert.equal((await post("/models", { type: "openai-compatible", url: badUrl, model: "m", apiKey: "sk-x" })).status, 403);
+    assert.equal((await post("/models/test", { type: "openai-compatible", url: badUrl, model: "m", apiKey: "sk-x" })).status, 403);
+  }
+  assert.equal((await post("/models", { clear: true })).status, 200);
+  assert.equal(visitors.stats().visitors, 0);
+  assert.equal(mock.received.length, 0);
+
+  // /models/test ok, 401 key scrub, and client disconnect abort.
+  const secretA = "tok-alpha-SuperSecret-9876543210";
+  assert.deepEqual(await (await post("/models/test", { type: "openai-compatible", url: mock.url, model: "demo-gpt", apiKey: secretA })).json(), { ok: true });
+  assert.equal(mock.received.at(-1)?.auth, `Bearer ${secretA}`);
+  const test401 = (await (await post("/models/test", { type: "openai-compatible", url: mock.url, model: "echo-401", apiKey: secretA })).json()) as { ok: false; error: string };
+  assert.equal(test401.ok, false);
+  assert.match(test401.error, /HTTP 401/);
+  assert.ok(!test401.error.includes(secretA) && !test401.error.includes(secretA.slice(0, 6)) && !test401.error.includes(secretA.slice(-4)));
+
+  const ac = new AbortController();
+  const abortReq = fetch(`${base}/models/test`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ type: "openai-compatible", url: mock.url, model: "hang-model", apiKey: "tok-hang-123" }), signal: ac.signal,
+  }).catch(() => undefined);
+  await mock.hangStartedPromise;
+  ac.abort();
+  await abortReq;
+  await Promise.race([mock.hangClosedPromise, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("upstream did not close")), 3000))]);
+  assert.equal(visitors.stats().visitors, 0);
+
+  // Visitor A sets session key, switches model on same endpoint, cannot reuse key on different endpoint, plays with visitor key.
+  const setRes = await post("/models", { type: "openai-compatible", url: mock.url, model: "visitor-a-model", apiKey: secretA });
+  assert.equal(setRes.status, 200);
+  const cookieA = cookiePair(setRes);
+  const setText = await setRes.text();
+  assert.equal(setText.includes(secretA), false);
+  const setJson = JSON.parse(setText) as { hasModel: boolean; publicModels: Start["publicModels"] };
+  assert.equal(setJson.hasModel, true);
+  assert.equal(setJson.publicModels?.active?.hasKey, true);
+  const startAText = await (await req("/start", { headers: { cookie: cookieA } })).text();
+  assert.equal(startAText.includes(secretA), false);
+  assert.equal((JSON.parse(startAText) as Start).hasModel, true);
+  assert.equal((await post("/models", { type: "openai-compatible", url: mock.url, model: "visitor-a-v2" }, { cookie: cookieA })).status, 200);
+  assert.equal((await post("/models", { type: "openai-compatible", url: mock2.url, model: "other" }, { cookie: cookieA })).status, 400);
+
+  const { id: gameA } = (await (await post("/games", { world: "mistport", language: "en" }, { cookie: cookieA })).json()) as { id: string };
+  for (const [i, opt] of ["apprentice", "climbing", "honest"].entries())
+    await post(`/games/${gameA}/call`, { name: "character@1/choose", input: { option: opt }, request: `a${i}` }, { cookie: cookieA });
+  assert.equal(((await (await post(`/games/${gameA}/call`, { name: "main@1/respond", input: { text: "Look toward the beacon" }, request: "a3" }, { cookie: cookieA })).json()) as { ok: boolean }).ok, true);
+  const saveAText = await (await req(`/games/${gameA}/save`, { headers: { cookie: cookieA } })).text();
+  assert.ok(saveAText.includes("Harbor reply from visitor-a-v2.") && !saveAText.includes(secretA));
+  assert.equal(mock.received.some((r) => r.auth?.includes("NEVER-LEAK")), false);
+
+  assert.equal((await post("/models", { type: "openai-compatible", url: mock.url, model: "echo-401" }, { cookie: cookieA })).status, 200);
+  const turnFail = await (await post(`/games/${gameA}/call`, { name: "main@1/respond", input: { text: "Test scrub" }, request: "a3b" }, { cookie: cookieA })).text();
+  assert.match(turnFail, /HTTP 401/);
+  assert.ok(!turnFail.includes(secretA) && !turnFail.includes(secretA.slice(-4)));
+
+  // Visitor B (no key) & Visitor A after clear both use modelDemo() with 0 upstream calls; Visitor C key evicted on TTL.
+  const callsBeforeB = mock.received.length;
+  const gameBRes = await post("/games", { world: "mistport", language: "en" });
+  const cookieB = cookiePair(gameBRes);
+  const { id: gameB } = (await gameBRes.json()) as { id: string };
+  for (const [i, opt] of ["apprentice", "climbing", "honest"].entries())
+    await post(`/games/${gameB}/call`, { name: "character@1/choose", input: { option: opt }, request: `b${i}` }, { cookie: cookieB });
+  await post(`/games/${gameB}/call`, { name: "main@1/respond", input: { text: "Walk the quay" }, request: "b3" }, { cookie: cookieB });
+  assert.equal(mock.received.length, callsBeforeB);
+
+  const clearA = await post("/models", { clear: true }, { cookie: cookieA });
+  assert.equal(((await clearA.json()) as { hasModel: boolean }).hasModel, false);
+  await post(`/games/${gameA}/call`, { name: "main@1/respond", input: { text: "Listen to the tide" }, request: "a4" }, { cookie: cookieA });
+  assert.equal(mock.received.length, callsBeforeB);
+
+  const cookieC = cookiePair(await post("/models", { type: "openai-compatible", url: mock.url, model: "c-model", apiKey: "visitorC-ephemeral-token-123456" }));
+  assert.equal(((await (await req("/start", { headers: { cookie: cookieC } })).json()) as Start).hasModel, true);
+  clock += 11_000;
+  assert.equal(visitors.sweep(), 3);
+  assert.equal(((await (await req("/start", { headers: { cookie: cookieC } })).json()) as Start).hasModel, false);
+});
+
+test("clear aborts in-flight turns/backoff/tests, split-chunk & tool-arg scrubbing holds, and CLI --public writes zero disk files", async (t) => {
+  const secret = "tok+alpha/key==987654";
+  const encodedSecret = encodeURIComponent(secret);
+  let mode: "hold" | "fail-503" | "leak-stream" | "hang-test" = "hold";
+  let upstreamHits = 0;
+  let onRequest: (() => void) | undefined;
+  let onClose: (() => void) | undefined;
+
+  const mockSrv = await startMockHttp(t, (_req, res, body) => {
+    const parsed = body.length ? (JSON.parse(body.toString("utf8")) as { model?: string; stream?: boolean }) : {};
+    upstreamHits += 1;
+    onRequest?.();
+    if (mode === "hold" || mode === "hang-test") { res.on("close", () => onClose?.()); return; }
+    if (mode === "fail-503") { res.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "Overloaded" } })); return; }
+    if (mode === "leak-stream" && parsed.stream) {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      for (const content of ["Peek: tok+al", "pha/key==987654 and url?k=tok%2B", "alpha%2Fkey%3D", "%3D987654 CUSTOM-MARK done."])
+        res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: parsed.model, choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] })}\n\n`);
+      if (parsed.model === "tool-leak") {
+        const args = JSON.stringify({ note: `raw ${secret} enc ${encodedSecret} CUSTOM-MARK` });
+        res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: parsed.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "log_note", arguments: args } }] }, finish_reason: null }] })}\n\n`);
+      }
+      res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: parsed.model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 } })}\n\n`);
+      res.end("data: [DONE]\n\n");
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "ok", object: "chat.completion", created: 1, model: "m", choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }] }));
+  });
+  const mockUrl = `${mockSrv.url}/v1`;
+  const { req, post } = await setupPublic(t, { allowedModels: [mockUrl], allowLoopback: true });
+
+  const gameRes = await post("/games", { world: "mistport", language: "en" });
+  const cookie = cookiePair(gameRes);
+  const { id: gameId } = (await gameRes.json()) as { id: string };
+  for (const [i, opt] of ["apprentice", "climbing", "honest"].entries())
+    await post(`/games/${gameId}/call`, { name: "character@1/choose", input: { option: opt }, request: `c${i}` }, { cookie });
+  assert.equal(((await (await post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "A quiet courier" }, request: "c3" }, { cookie })).json()) as { ok: boolean }).ok, true);
+
+  // 1a. Clear aborts in-flight turn socket immediately and never retries.
+  await post("/models", { type: "openai-compatible", url: mockUrl, model: "live-1", apiKey: secret }, { cookie });
+  mode = "hold";
+  upstreamHits = 0;
+  const hit1 = new Promise<void>((r) => { onRequest = r; });
+  const closed1 = new Promise<void>((r) => { onClose = r; });
+  const inFlight = post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "Walk to the pier" }, request: "t1" }, { cookie });
+  await hit1;
+  assert.equal(((await (await post("/models", { clear: true }, { cookie })).json()) as { hasModel: boolean }).hasModel, false);
+  await Promise.race([closed1, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("turn socket not aborted")), 2000))]);
+  assert.equal(((await (await inFlight).json()) as { ok: boolean }).ok, false);
+  assert.equal(upstreamHits, 1);
+  assert.equal(((await (await post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "Listen to the bells" }, request: "t2" }, { cookie })).json()) as { ok: boolean }).ok, true);
+  assert.equal(upstreamHits, 1);
+
+  // 1b. Clear during 503 retry backoff cancels retry immediately.
+  await post("/models", { type: "openai-compatible", url: mockUrl, model: "live-503", apiKey: secret }, { cookie });
+  mode = "fail-503";
+  upstreamHits = 0;
+  const hit503 = new Promise<void>((r) => { onRequest = r; });
+  const retryTurn = post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "Check the lantern" }, request: "t3" }, { cookie });
+  await hit503;
+  await new Promise((r) => setTimeout(r, 120));
+  const tClear = Date.now();
+  await post("/models", { clear: true }, { cookie });
+  assert.equal(((await (await retryTurn).json()) as { ok: boolean }).ok, false);
+  assert.ok(Date.now() - tClear < 700);
+  assert.equal(upstreamHits, 1);
+  assert.equal(((await (await post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "Watch the tide" }, request: "t4" }, { cookie })).json()) as { ok: boolean }).ok, true);
+  assert.equal(upstreamHits, 1);
+
+  // 1c. Clear aborts in-flight /models/test reusing active config.
+  await post("/models", { type: "openai-compatible", url: mockUrl, model: "live-test", apiKey: secret }, { cookie });
+  mode = "hang-test";
+  const hitTest = new Promise<void>((r) => { onRequest = r; });
+  const closedTest = new Promise<void>((r) => { onClose = r; });
+  const reusedTest = post("/models/test", { type: "openai-compatible", url: mockUrl, model: "live-test" }, { cookie });
+  await hitTest;
+  await post("/models", { clear: true }, { cookie });
+  await Promise.race([closedTest, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("reused test not aborted")), 2000))]);
+  assert.equal(((await (await reusedTest).json()) as { ok: boolean }).ok, false);
+
+  // 2a. Split-chunk SSE preview & exported save scrubbing (raw + URL-encoded).
+  await post("/models", { type: "openai-compatible", url: mockUrl, model: "leak-1", apiKey: secret }, { cookie });
+  mode = "leak-stream";
+  const sseRes = await post(`/games/${gameId}/events`, null, { cookie });
+  const previews: string[] = [];
+  const sseAc = new AbortController();
+  const reader = sseRes.body!.getReader();
+  const dec = new TextDecoder();
+  const sseDone = (async () => {
+    let buf = "";
+    try {
+      while (!sseAc.signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        for (const frame of buf.split("\n\n")) {
+          if (!frame.startsWith("data: ")) continue;
+          const ev = JSON.parse(frame.slice(6)) as { type?: string; text?: string };
+          if (ev.type === "preview" && typeof ev.text === "string") previews.push(ev.text);
+        }
+        buf = buf.slice(buf.lastIndexOf("\n\n") + 2);
+      }
+    } catch {}
+  })();
+  assert.equal(((await (await post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "Read the cipher" }, request: "t5" }, { cookie })).json()) as { ok: boolean }).ok, true);
+  sseAc.abort();
+  await reader.cancel().catch(() => {});
+  await sseDone;
+  const previewJoined = previews.join("");
+  const saveText = await (await req(`/games/${gameId}/save`, { headers: { cookie } })).text();
+  assert.ok(previewJoined.includes("Peek: *** and url?k=*** CUSTOM-MARK done.") && saveText.includes("Peek: *** and url?k=*** CUSTOM-MARK done."));
+  for (const leaked of [secret, encodedSecret, secret.slice(0, 6), encodedSecret.slice(0, 6), secret.slice(-6)]) {
+    assert.ok(!previewJoined.includes(leaked) && !saveText.includes(leaked), `leaked ${leaked}`);
+  }
+
+  // 2b/2c. Custom scrub callback, overlapping/symmetric keys, split scrubTerms, and sensitive tool property key rejection.
+  let scrubCalls = 0;
+  const directPlugin = models(() => ({
+    config: { providers: { p: { url: mockUrl } }, text: { default: "p/tool-leak" } },
+    keys: { p: { url: mockUrl, key: secret } },
+    scrub: (txt) => { scrubCalls += 1; return txt.replaceAll("CUSTOM-MARK", "[REDACTED]"); },
+  }));
+  const directPreviews: string[] = [];
+  const directOut = (await directPlugin.provides.get(model.name)!.methods.text!(
+    { purpose: "narrate", messages: [{ role: "user", text: "Hi" }], tools: [{ name: "log_note", description: "Log", input: { type: "object", properties: { note: { type: "string" } } } }], preview: true },
+    { signal: new AbortController().signal, preview: async (c: string) => { directPreviews.push(c); } } as never,
+  )) as { text: string; toolCalls: { input: { note?: string } }[] };
+  assert.ok(scrubCalls >= 3);
+  for (const f of [directPreviews.join(""), directOut.text, directOut.toolCalls[0]?.input.note ?? ""])
+    assert.ok(f.includes("[REDACTED]") && !f.includes("CUSTOM-MARK") && !f.includes(secret) && !f.includes(encodedSecret) && !f.includes(secret.slice(0, 6)) && !f.includes(encodedSecret.slice(0, 6)));
+
+  const runChunks = async (opts: { apiKey?: string; chunks: string[]; toolArgs?: Record<string, unknown>; scrub?: (s: string) => string; scrubTerms?: string[] }) => {
+    const streamFetch: typeof fetch = async () => {
+      const lines = opts.chunks.map((content) => `data: ${JSON.stringify({ id: "c2", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] })}\n\n`);
+      if (opts.toolArgs) lines.push(`data: ${JSON.stringify({ id: "c2", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "tc1", type: "function", function: { name: "log_note", arguments: JSON.stringify(opts.toolArgs) } }] }, finish_reason: null }] })}\n\n`);
+      lines.push(`data: ${JSON.stringify({ id: "c2", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 4, completion_tokens: 4, total_tokens: 8 } })}\n\ndata: [DONE]\n\n`);
+      return new Response(lines.join(""), { status: 200, headers: { "content-type": "text/event-stream" } });
+    };
+    const p = models(() => ({
+      config: { providers: { p: { url: "https://mock.example/v1" } }, text: { default: "p/m" } },
+      ...(opts.apiKey ? { keys: { p: { url: "https://mock.example/v1", key: opts.apiKey } } } : {}),
+      fetch: streamFetch, ...(opts.scrub ? { scrub: opts.scrub } : {}), ...(opts.scrubTerms ? { scrubTerms: opts.scrubTerms } : {}),
+    }));
+    const seen: string[] = [];
+    const out = (await p.provides.get(model.name)!.methods.text!(
+      { purpose: "narrate", messages: [{ role: "user", text: "Hi" }], tools: [{ name: "log_note", description: "Log", input: { type: "object" } }], preview: true },
+      { signal: new AbortController().signal, preview: async (c: string) => { seen.push(c); } } as never,
+    )) as { text: string };
+    return { preview: seen.join(""), text: out.text };
+  };
+
+  const overlapKey = "HEADER-mock-12345H";
+  assert.deepEqual(await runChunks({ apiKey: overlapKey, chunks: ["test HEADER-mock-", "12345H", " more"], scrub: (s) => scrubVisitorKey(s, overlapKey) }), { preview: "test *** more", text: "test *** more" });
+  assert.deepEqual(await runChunks({ apiKey: overlapKey, chunks: ["test HEADER-mock-", "12345H"], scrub: (s) => scrubVisitorKey(s, overlapKey) }), { preview: "test ***", text: "test ***" });
+  assert.deepEqual(await runChunks({ apiKey: overlapKey, chunks: ["A HEADER ", "note 12345H stays"], scrub: (s) => scrubVisitorKey(s, overlapKey) }), { preview: "A HEADER note 12345H stays", text: "A HEADER note 12345H stays" });
+  const symKey = "123451-mock-123451";
+  assert.equal((await runChunks({ apiKey: symKey, chunks: ["test 123", "451", " more"] })).preview, "test 123451 more");
+  assert.equal((await runChunks({ apiKey: symKey, chunks: ["test 123", "451", "-mock-123451!"] })).preview, "test ***!");
+  const customScrub = (s: string) => s.replaceAll("CUSTOM-MARK", "[REDACTED]").replaceAll("MARK-M", "[M]");
+  assert.deepEqual(await runChunks({ chunks: ["Hi CUSTOM-", "MARK and MARK", "-M", " end"], scrub: customScrub, scrubTerms: ["CUSTOM-MARK", "MARK-M"] }), { preview: "Hi [REDACTED] and [M] end", text: "Hi [REDACTED] and [M] end" });
+  await assert.rejects(() => runChunks({ chunks: ["ok"], toolArgs: { note: "CUSTOM-MARK", "CUSTOM-MARK": 42 }, scrub: customScrub, scrubTerms: ["CUSTOM-MARK"] }), (e: { code?: string; retryable?: boolean; message?: string }) => e.code === "not_allowed" && !e.retryable && !(e.message ?? "").includes("CUSTOM-MARK"));
+  await assert.rejects(() => runChunks({ apiKey: overlapKey, chunks: ["ok"], toolArgs: { wrap: { [overlapKey]: 1 } } }), (e: { code?: string; retryable?: boolean; message?: string }) => e.code === "not_allowed" && !e.retryable && !(e.message ?? "").includes(overlapKey));
+
+  // 3. Real CLI web/serve.ts --public --allow-model default writes ZERO files to cwd/HOME/XDG/--games/--models.
+  const workDir = await tempDir(t, "covel-pub-cli-nodisk-");
+  const probe = createNetServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const freePort = (probe.address() as AddressInfo).port;
+  await new Promise<void>((done) => probe.close(() => done()));
+  const useStdinEof = process.platform === "win32";
+  const child = spawn(
+    process.execPath,
+    [join(import.meta.dirname, "../web/serve.ts"), "--public", "--allow-model", "default", "--port", String(freePort), "--games", join(workDir, "games.db"), "--models", join(workDir, "models.json")],
+    { cwd: workDir, env: { ...process.env, HOME: workDir, XDG_CONFIG_HOME: workDir, XDG_DATA_HOME: workDir, ...(useStdinEof ? { COVEL_EXIT_ON_STDIN_EOF: "1" } : {}) }, stdio: ["pipe", "pipe", "pipe"] },
+  );
+  t.after(() => { if (child.exitCode === null) child.kill("SIGKILL"); });
+  const cliBase = `http://127.0.0.1:${freePort}`;
+  let cliStart: Start | undefined;
+  for (let i = 0; i < 60 && !cliStart; i++) {
+    try { const r = await fetch(`${cliBase}/start`); if (r.ok) cliStart = (await r.json()) as Start; } catch {}
+    if (!cliStart) await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.ok(cliStart?.publicMode && !cliStart.canEditModels && cliStart.publicModels?.allowed.length === 3);
+  assert.equal((await fetch(`${cliBase}/games`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ world: "mistport", language: "en" }) })).status, 200);
+  const cliSet = await fetch(`${cliBase}/models`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "openai", url: "https://api.openai.com/v1", model: "gpt-4o-mini", apiKey: secret }) });
+  assert.equal(cliSet.status, 200);
+  assert.equal((await fetch(`${cliBase}/models`, { method: "POST", headers: { "content-type": "application/json", cookie: cookiePair(cliSet) }, body: JSON.stringify({ clear: true }) })).status, 200);
+  const exited = once(child, "exit");
+  if (useStdinEof) child.stdin?.end(); else child.kill("SIGTERM");
+  await exited;
+  assert.deepEqual(await readdir(workDir), [], "public server must write zero files on disk");
+});

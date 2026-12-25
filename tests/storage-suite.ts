@@ -5,32 +5,19 @@ import { loadPlugins } from "../cli/plugins.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 
 export type StoragePlugin = Plugin & { close?: () => Promise<void> };
-export type StorageFixture = {
-  /** Returns a new storage@1 plugin instance connected to the same backing store. */
-  connect: () => StoragePlugin;
-  /** Removes any temporary database resources created for this test. */
-  cleanup: () => Promise<void>;
-};
+export type StorageFixture = { connect: () => StoragePlugin; cleanup: () => Promise<void> };
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
-function sampleStep(seq: number, parent: number | null, time: string, input: Json): Step {
-  return {
-    v: 1,
-    seq,
-    parent,
-    time,
-    call: {
-      name: seq === 0 ? "kernel@1/create" : "main@1/respond",
-      input,
-      from: { type: seq === 0 ? "kernel" : "player", id: seq === 0 ? "kernel" : "player" },
-      request: `req-${seq}`,
-    },
-    result: null,
-    changes: [],
-    shows: [],
-  };
-}
+export const sampleStep = (seq: number, parent: number | null, time: string, input: Json = { world: "w" }): Step => ({
+  v: 1, seq, parent, time,
+  call: {
+    name: seq === 0 ? "kernel@1/create" : "main@1/respond", input,
+    from: { type: seq === 0 ? "kernel" : "player", id: seq === 0 ? "kernel" : "player" },
+    request: `req-${seq}`,
+  },
+  result: null, changes: [], shows: [],
+});
 
 function direct(plugin: StoragePlugin) {
   const impl = plugin.provides.get(storage.name)?.methods;
@@ -44,72 +31,52 @@ function direct(plugin: StoragePlugin) {
   };
 }
 
-/** Shared storage@1 conformance suite run identically against SQLite and PostgreSQL. */
-export function runStorageSuite(label: string, setup: () => Promise<StorageFixture>): void {
-  test(`${label}: append, read, conflict, list ordering, rename, remove, and special characters`, async (t) => {
+/** Shared storage@1 conformance suite run identically against SQLite, Memory, and PostgreSQL. */
+export function runStorageSuite(label: string, setup: () => Promise<StorageFixture>, opts: { utf8TieBreak?: boolean } = {}): void {
+  test(`${label}: append, read isolation, conflict race, list ordering, rename, remove, and special chars`, async (t) => {
     const fixture = await setup();
-    const a = fixture.connect();
-    const b = fixture.connect();
-    t.after(async () => {
-      await a.close?.();
-      await b.close?.();
-      await fixture.cleanup();
-    });
-
-    const storeA = direct(a);
-    const storeB = direct(b);
+    const a = fixture.connect(), b = fixture.connect();
+    t.after(async () => { await a.close?.(); await b.close?.(); await fixture.cleanup(); });
+    const storeA = direct(a), storeB = direct(b);
 
     assert.deepEqual(await storeA.list(), []);
     assert.deepEqual(await storeA.read({ game: "missing" }), []);
 
-    // Exercise SQL-injection-like identifiers and titles plus diverse JSON origin shapes.
+    // SQL-injection-like IDs/titles + read isolation from caller mutations.
     const weirdId = "g1'; DROP TABLE steps; --";
     const s0 = sampleStep(0, null, "2026-01-01T10:00:00.000Z", { world: "mist-harbour", extensions: ["notes"] });
     const s1 = sampleStep(1, 0, "2026-01-01T10:05:00.000Z", { text: "look around" });
     await storeA.append({ game: weirdId, expected: 0, step: s0 });
     await storeA.append({ game: weirdId, expected: 1, step: s1 });
-    assert.deepEqual(await storeB.read({ game: weirdId }), [s0, s1]);
+    const readSteps = await storeB.read({ game: weirdId });
+    assert.deepEqual(readSteps, [s0, s1]);
+    (readSteps[0]!.call.input as Record<string, string>).world = "tampered";
+    assert.equal(((await storeB.read({ game: weirdId }))[0]!.call.input as Record<string, string>).world, "mist-harbour");
 
-    // Stale or gapped expected sequence fails with conflict without mutating stored steps.
-    await assert.rejects(
-      storeA.append({ game: weirdId, expected: 1, step: sampleStep(1, 0, "2026-01-01T10:06:00.000Z", null) }),
-      (err: { code?: string }) => err.code === "conflict",
-    );
-    await assert.rejects(
-      storeA.append({ game: weirdId, expected: 5, step: sampleStep(5, 1, "2026-01-01T10:06:00.000Z", null) }),
-      (err: { code?: string }) => err.code === "conflict",
-    );
-    assert.equal((await storeA.read({ game: weirdId })).length, 2);
-
-    // Concurrent writers racing on the same expected seq: exactly one wins and one gets conflict.
+    // Stale/gapped seq conflicts and concurrent write race (1 win, 1 conflict).
+    for (const expected of [1, 5]) {
+      await assert.rejects(storeA.append({ game: weirdId, expected, step: sampleStep(expected, 0, "2026-01-01T10:06:00.000Z", null) }), { code: "conflict" });
+    }
     const race = await Promise.allSettled([
       storeA.append({ game: weirdId, expected: 2, step: sampleStep(2, 1, "2026-01-01T10:10:00.000Z", { writer: "a" }) }),
       storeB.append({ game: weirdId, expected: 2, step: sampleStep(2, 1, "2026-01-01T10:10:00.000Z", { writer: "b" }) }),
     ]);
     assert.equal(race.filter((r) => r.status === "fulfilled").length, 1);
-    const rejected = race.filter((r): r is PromiseRejectedResult => r.status === "rejected");
-    assert.equal(rejected.length, 1);
-    assert.equal((rejected[0]!.reason as { code?: string }).code, "conflict");
+    const rej = race.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    assert.equal(rej.length, 1);
+    assert.equal((rej[0]!.reason as { code?: string }).code, "conflict");
     assert.equal((await storeA.read({ game: weirdId })).length, 3);
 
-    // Multiple games list newest-changed first and preserve non-object JSON origins cleanly.
+    // Ordering (newest first), non-object origins, rename trim/clear/not_found, and atomic remove.
     await storeA.append({ game: "g-string", expected: 0, step: sampleStep(0, null, "2026-01-01T10:20:00.000Z", "plain-origin") });
     await storeA.append({ game: "g-null", expected: 0, step: sampleStep(0, null, "2026-01-01T10:15:00.000Z", null) });
-    const beforeRename = await storeA.list();
-    assert.deepEqual(
-      beforeRename.map((g) => ({ game: g.game, origin: g.origin, hasTitle: "title" in g })),
-      [
-        { game: "g-string", origin: "plain-origin", hasTitle: false },
-        { game: "g-null", origin: null, hasTitle: false },
-        { game: weirdId, origin: { world: "mist-harbour", extensions: ["notes"] }, hasTitle: false },
-      ],
-    );
+    assert.deepEqual((await storeA.list()).map((g) => ({ game: g.game, origin: g.origin, hasTitle: "title" in g })), [
+      { game: "g-string", origin: "plain-origin", hasTitle: false },
+      { game: "g-null", origin: null, hasTitle: false },
+      { game: weirdId, origin: { world: "mist-harbour", extensions: ["notes"] }, hasTitle: false },
+    ]);
 
-    // Rename: not_found on missing, trims title, updates title, clears on whitespace.
-    await assert.rejects(
-      storeA.rename({ game: "missing", title: "Nope" }),
-      (err: { code?: string }) => err.code === "not_found",
-    );
+    await assert.rejects(storeA.rename({ game: "missing", title: "Nope" }), { code: "not_found" });
     await storeA.rename({ game: weirdId, title: "  Harbour'; --  " });
     assert.equal((await storeB.list()).find((g) => g.game === weirdId)?.title, "Harbour'; --");
     await storeA.rename({ game: weirdId, title: "Second Name" });
@@ -117,63 +84,47 @@ export function runStorageSuite(label: string, setup: () => Promise<StorageFixtu
     await storeA.rename({ game: weirdId, title: "   " });
     assert.equal("title" in (await storeA.list()).find((g) => g.game === weirdId)!, false);
 
-    // Remove clears both steps and titles atomically; recreating the same id starts clean.
     await storeA.rename({ game: weirdId, title: "Before Remove" });
     await storeA.remove({ game: weirdId });
+    await storeA.remove({ game: "never-existed" });
     assert.deepEqual(await storeB.read({ game: weirdId }), []);
     assert.equal((await storeB.list()).some((g) => g.game === weirdId), false);
-    await storeA.remove({ game: "never-existed" });
-
     await storeA.append({ game: weirdId, expected: 0, step: s0 });
     assert.equal("title" in (await storeA.list()).find((g) => g.game === weirdId)!, false);
+
+    if (opts.utf8TieBreak) {
+      const sameTime = "2026-01-01T10:30:00.000Z";
+      for (const id of ["z", "a", "\u{20000}", "\uFF21"]) await storeA.append({ game: id, expected: 0, step: sampleStep(0, null, sameTime, { world: "w" }) });
+      assert.deepEqual((await storeA.list()).slice(0, 4).map((g) => g.game), ["a", "z", "\uFF21", "\u{20000}"]);
+    }
   });
 
   test(`${label}: kernel lifecycle survives reopen, undo, branch, rename, save, restore, and remove`, async (t) => {
     const fixture = await setup();
-    const store1 = fixture.connect();
-    const store2 = fixture.connect();
-    t.after(async () => {
-      await store1.close?.();
-      await store2.close?.();
-      await fixture.cleanup();
+    const s1 = fixture.connect(), s2 = fixture.connect();
+    t.after(async () => { await s1.close?.(); await s2.close?.(); await fixture.cleanup(); });
+
+    const k1 = createKernel({ plugins: [s1, modelDemo(), ...gamePlugins], texts: officialTexts });
+    const k2 = createKernel({ plugins: [s2, modelDemo(), ...gamePlugins], texts: officialTexts });
+    const g1 = await k1.create({
+      id: "voyage", language: "en", main: "official.narrator", plugins: ["official.narrator"],
+      settings: { "official.narrator": { world: "A fog-wrapped pier." } }, origin: { world: "mist-harbour", extensions: [] },
     });
+    for (const text of ["Walk to the pier", "Knock on the gate"]) assert.equal((await g1.call("main@1/respond", { text })).ok, true);
+    assert.equal((await g1.call("kernel@1/undo", null)).ok, true);
+    assert.equal((await g1.call("main@1/respond", { text: "Call out from the dock" })).ok, true);
+    await k1.rename("voyage", "Pier Night");
 
-    const kernel1 = createKernel({ plugins: [store1, modelDemo(), ...gamePlugins], texts: officialTexts });
-    const kernel2 = createKernel({ plugins: [store2, modelDemo(), ...gamePlugins], texts: officialTexts });
+    const reopened = await k2.open("voyage");
+    assert.deepEqual(reopened.steps(), g1.steps());
+    assert.deepEqual(await k2.list(), [{ game: "voyage", time: g1.steps().at(-1)!.time, title: "Pier Night", origin: { world: "mist-harbour", extensions: [] } }]);
 
-    const game1 = await kernel1.create({
-      id: "voyage",
-      language: "en",
-      main: "official.narrator",
-      plugins: ["official.narrator"],
-      settings: { "official.narrator": { world: "A fog-wrapped pier." } },
-      origin: { world: "mist-harbour", extensions: [] },
-    });
-    assert.equal((await game1.call("main@1/respond", { text: "Walk to the pier" })).ok, true);
-    assert.equal((await game1.call("main@1/respond", { text: "Knock on the gate" })).ok, true);
-    assert.equal((await game1.call("kernel@1/undo", null)).ok, true);
-    assert.equal((await game1.call("main@1/respond", { text: "Call out from the dock" })).ok, true);
-    await kernel1.rename("voyage", "Pier Night");
-
-    // Reopen from a second kernel sharing the same backing store.
-    const reopened = await kernel2.open("voyage");
-    assert.deepEqual(reopened.steps(), game1.steps());
-    const listed = await kernel2.list();
-    assert.equal(listed.length, 1);
-    assert.equal(listed[0]!.game, "voyage");
-    assert.equal(listed[0]!.title, "Pier Night");
-    assert.deepEqual(listed[0]!.origin, { world: "mist-harbour", extensions: [] });
-
-    // Save and restore into an independent copy, then delete the original.
-    const saved = await kernel2.save("voyage");
-    const restored = await kernel2.restore("voyage-copy", saved);
+    const saved = await k2.save("voyage");
+    const restored = await k2.restore("voyage-copy", saved);
     assert.equal((await restored.call("main@1/respond", { text: "Board the skiff" })).ok, true);
-    await kernel2.remove("voyage");
-
-    const remaining = await kernel1.list();
-    assert.deepEqual(remaining.map((g) => g.game), ["voyage-copy"]);
-    const reopenedCopy = await kernel1.open("voyage-copy");
-    assert.deepEqual(reopenedCopy.steps(), restored.steps());
-    assert.equal((await kernel1.save("voyage-copy")).length, saved.length + 1);
+    await k2.remove("voyage");
+    assert.deepEqual((await k1.list()).map((g) => g.game), ["voyage-copy"]);
+    assert.deepEqual((await k1.open("voyage-copy")).steps(), restored.steps());
+    assert.equal((await k1.save("voyage-copy")).length, saved.length + 1);
   });
 }
