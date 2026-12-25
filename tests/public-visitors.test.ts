@@ -151,7 +151,13 @@ test("public mode blocks host models endpoints and strips outside plugins", asyn
   assert.equal(testModelRes.status, 403);
   assert.equal(fetchCalled, false, "/models/test must never make outbound requests in public mode");
 
-  // Host asset mutations are forbidden and reads return empty / 404 in public mode.
+  // Host asset mutations and permissions endpoints are forbidden in public mode.
+  assert.equal(start.canEditPermissions, false);
+  assert.deepEqual(start.permissions, []);
+  assert.equal((await req("/permissions")).status, 403);
+  assert.equal((await post("/permissions/grant", { id: "ext.evil", digest: "0".repeat(64), uses: [] })).status, 403);
+  assert.equal((await post("/permissions/revoke", { id: "ext.evil" })).status, 403);
+
   const listAssets = await req("/assets");
   assert.equal(listAssets.status, 200);
   assert.deepEqual(await listAssets.json(), { items: [], totalBytes: 0, maxTotalBytes: 0 });
@@ -239,15 +245,15 @@ test("public mode enforces per-IP rate limits, per-visitor rate limits, stream c
   assert.doesNotMatch(created.headers.get("set-cookie") ?? "", /;\s*Secure\b/, "untrusted proxy must not set Secure from header");
   const limited = await direct.req("/start", { headers: { "x-forwarded-for": "4.4.4.4" } });
   assert.equal(limited.status, 429);
-  assert.ok(limited.headers.get("retry-after"));
+  assert.equal(limited.headers.get("retry-after"), "10");
   clock += 11_000;
   assert.equal((await direct.req("/start")).status, 200);
 
   // trustProxy: true -> uses rightmost XFF hop, sets Secure cookie on X-Forwarded-Proto: https, enforces visitor rate & stream caps.
   const proxied = await setupPublic(t, {
     trustProxy: true,
-    ipRateLimit: 20,
-    visitorRateLimit: 3,
+    ipRateLimit: 30,
+    visitorRateLimit: 5,
     maxStreamsPerVisitor: 1,
     rateWindowMs: 10_000,
     now: () => clock,
@@ -262,17 +268,42 @@ test("public mode enforces per-IP rate limits, per-visitor rate limits, stream c
   const c1 = cookiePair(r1);
   const { id: g1 } = (await r1.json()) as { id: string };
 
-  // Open 1 stream (2nd request for visitor 1), then 2nd concurrent stream hits 429 (3rd request for visitor 1).
-  const s1 = await proxied.post(`/games/${g1}/events`, null, { cookie: c1 });
-  assert.equal(s1.status, 200);
-  const s2 = await proxied.post(`/games/${g1}/events`, null, { cookie: c1 });
-  assert.equal(s2.status, 429);
-  // 4th request for visitor 1 hits per-visitor rate limit, while visitor 2 on same IP still succeeds.
-  const r4 = await proxied.req("/start", { headers: { cookie: c1 } });
-  assert.equal(r4.status, 429);
+  // Concurrent POST /games/:id/events race cannot exceed maxStreamsPerVisitor = 1 (requests 2..4 of visitor 1).
+  const streamBatch = await Promise.all([
+    proxied.post(`/games/${g1}/events`, null, { cookie: c1 }),
+    proxied.post(`/games/${g1}/events`, null, { cookie: c1 }),
+    proxied.post(`/games/${g1}/events`, null, { cookie: c1 }),
+  ]);
+  const streamStatuses = streamBatch.map((r) => r.status).sort((a, b) => a - b);
+  assert.deepEqual(streamStatuses, [200, 429, 429]);
+  // 5th request succeeds; 6th request hits per-visitor rate limit, while visitor 2 on same IP still succeeds.
+  assert.equal((await proxied.req("/start", { headers: { cookie: c1 } })).status, 200);
+  const r6 = await proxied.req("/start", { headers: { cookie: c1 } });
+  assert.equal(r6.status, 429);
   const other = await proxied.post("/games", { world: "mist-harbour", language: "en" });
   assert.equal(other.status, 200);
-  await s1.body?.cancel();
+  await Promise.all(streamBatch.map((r) => r.body?.cancel()));
+});
+
+test("concurrent failing restore cannot delete another tab's created game for the same visitor", async (t) => {
+  const { req, post } = await setupPublic(t, { storage: { maxGames: 4 } });
+  const seed = await post("/games", { world: "mist-harbour", language: "en" });
+  const cookie = cookiePair(seed);
+  const { id: firstId } = (await seed.json()) as { id: string };
+
+  // Race a valid POST /games alongside failing POST /restore calls for the same visitor.
+  const [createdRes, badRestore1, badRestore2] = await Promise.all([
+    post("/games", { world: "mist-harbour", language: "en" }, { cookie }),
+    post("/restore", { covel: 1, steps: [{ bad: true }] }, { cookie }),
+    post("/restore", { covel: 99, steps: [] }, { cookie }),
+  ]);
+  assert.equal(createdRes.status, 200);
+  assert.equal(badRestore1.status, 400);
+  assert.equal(badRestore2.status, 400);
+  const { id: secondId } = (await createdRes.json()) as { id: string };
+
+  const listed = ((await (await req("/start", { headers: { cookie } })).json()) as Start).games.map((g) => g.id).sort();
+  assert.deepEqual(listed, [firstId, secondId].sort(), "concurrent failing restores must never delete a sibling tab's game");
 });
 
 test("web/serve.ts --public boots without touching disk games.db or models.json", async (t) => {

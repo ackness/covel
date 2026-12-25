@@ -18,9 +18,13 @@ export type PublicOptions = {
 
 type RateBucket = { count: number; resetAt: number };
 type MemoryStore = ReturnType<typeof createMemoryStorage>;
-type VisitorRecord = { key: string; kernel: Kernel; storage: MemoryStore; readers: Map<ServerResponse, string>; lastActive: number; inFlight: number };
+type VisitorRecord = {
+  key: string; kernel: Kernel; storage: MemoryStore; readers: Map<ServerResponse, string>;
+  lastActive: number; inFlight: number; mutateQueue: Promise<unknown>;
+};
 export type VisitorSession = {
   kernel: Kernel; storage: MemoryStore; readers: Map<ServerResponse, string>; isNew: boolean;
+  runMutation: <T>(fn: () => Promise<T>) => Promise<T>;
   release: () => void; rollbackNew: (response: ServerResponse) => void;
 };
 
@@ -110,6 +114,11 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     let released = false;
     return {
       kernel: record.kernel, storage: record.storage, readers: record.readers, isNew,
+      runMutation<T>(fn: () => Promise<T>): Promise<T> {
+        const run = record.mutateQueue.then(fn, fn);
+        record.mutateQueue = run.catch(() => {});
+        return run;
+      },
       release() {
         if (released) return;
         released = true;
@@ -156,7 +165,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     const key = hashToken(token);
     const storage = createMemoryStorage(storageLimits);
     const kernel = createKernel({ texts, plugins: [storage.plugin, modelDemo(), ...plugins], random: options.random });
-    const record: VisitorRecord = { key, kernel, storage, readers: new Map(), lastActive: now(), inFlight: 0 };
+    const record: VisitorRecord = { key, kernel, storage, readers: new Map(), lastActive: now(), inFlight: 0, mutateQueue: Promise.resolve() };
     sessions.set(key, record);
     consumeRate(visitorBuckets, key, visitorRateLimit);
     const secure = secureCookies || Boolean((request.socket as { encrypted?: boolean }).encrypted) ||
@@ -166,7 +175,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
   }
 
   return {
-    packs, maxRestoreBytes, checkRequest, lookup, acquire, sweep,
+    packs, maxRestoreBytes, retryAfterSeconds: Math.max(1, Math.ceil(rateWindowMs / 1000)), checkRequest, lookup, acquire, sweep,
     require(request: IncomingMessage) {
       const session = lookup(request);
       if (!session) throw fail("not_found", "No such game");

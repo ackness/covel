@@ -412,15 +412,18 @@ export function createWeb(options: WebOptions) {
         if (visitors) {
           session = visitors.acquire(request, response);
           try {
-            visitors.guardRestore(session, file);
-            const before = new Set((await session.kernel.list()).map((g) => g.game));
-            try {
-              const game = await restore(session.kernel, packs, file);
-              return sendJson(response, { id: game.id });
-            } catch (error) {
-              for (const g of await session.kernel.list()) if (!before.has(g.game)) await session.kernel.remove(g.game).catch(() => {});
-              throw error;
-            }
+            return sendJson(response, await session.runMutation(async () => {
+              visitors.guardRestore(session!, file);
+              const before = new Set((await session!.kernel.list()).map((g) => g.game));
+              try {
+                const game = await restore(session!.kernel, packs, file);
+                return { id: game.id };
+              } catch (error) {
+                const limitError = session!.storage.takeLimitError();
+                for (const g of await session!.kernel.list()) if (!before.has(g.game)) await session!.kernel.remove(g.game).catch(() => {});
+                throw limitError ?? error;
+              }
+            }));
           } catch (error) {
             session.rollbackNew(response);
             throw error;
@@ -444,12 +447,17 @@ export function createWeb(options: WebOptions) {
             const extra = Object.keys(set).length > 0 ? [...start.with, { on: [], add: {}, set }] : start.with;
             session = visitors.acquire(request, response);
             try {
-              const game = await session.kernel.create({ id: await freshId(session.kernel, input.world), ...start, with: extra });
+              const game = await session.runMutation(async () => {
+                try {
+                  return await session!.kernel.create({ id: await freshId(session!.kernel, input.world), ...start, with: extra });
+                } catch (error) {
+                  throw session!.storage.takeLimitError() ?? error;
+                }
+              });
               return sendJson(response, { id: game.id });
             } catch (error) {
-              const limitError = session.storage.takeLimitError();
               session.rollbackNew(response);
-              throw limitError ?? error;
+              throw error;
             }
           }
           const state = await settledState();
@@ -498,6 +506,7 @@ export function createWeb(options: WebOptions) {
             visitors.guardStream(session);
             const game = await session.kernel.open(name);
             if (response.destroyed) return;
+            visitors.guardStream(session); // Re-check synchronously after await to prevent concurrent stream TOCTOU.
             session.readers.set(response, name);
             response.on("close", () => session!.readers.delete(response));
             return follow(game, language, response, packs);
@@ -558,7 +567,7 @@ export function createWeb(options: WebOptions) {
       const safeMessage = visitors && failure.code === "internal" ? "Internal error" : (safeProblem(failure.message) ?? failure.message);
       if (response.headersSent) response.end();
       else {
-        if (failure.code === "rate_limited") response.setHeader("retry-after", "60");
+        if (failure.code === "rate_limited") response.setHeader("retry-after", String(visitors?.retryAfterSeconds ?? 60));
         sendJson(response, { ok: false, error: { ...failure, message: safeMessage } }, statuses[failure.code] ?? 500);
       }
     });
