@@ -66,14 +66,24 @@ export function checkPointBuySetup(attributes: Attribute[], pointBuy?: PointBuy)
   }
   if (pointBuy.budget === 0) return null;
   if (attributes.length === 0) return "pointBuy requires at least one attribute";
+  if (!pointBuy.costs) {
+    // Linear spend covers every integer in [minTotal, maxTotal]; base values always spend 0 <= budget.
+    const maxTotal = attributes.reduce((sum, a) => sum + (a.max - a.base), 0);
+    return pointBuy.exact && pointBuy.budget > maxTotal ? `pointBuy budget ${pointBuy.budget} cannot be reached` : null;
+  }
   let reachable = new Set([0]);
   for (const attr of attributes) {
-    const lo = pointBuy.costs ? attr.base : attr.min;
+    const stepCosts: number[] = [];
+    for (let i = 0; i <= attr.max - attr.base; i++) {
+      const cost = pointBuy.costs[i]!;
+      if (cost > pointBuy.budget) break;
+      if (stepCosts.at(-1) !== cost) stepCosts.push(cost);
+    }
     const next = new Set<number>();
     for (const prev of reachable)
-      for (let v = lo; v <= attr.max; v++) {
-        const sum = prev + scoreCost(attr, v, pointBuy);
-        if (sum <= pointBuy.budget) next.add(sum);
+      for (const cost of stepCosts) {
+        if (prev + cost > pointBuy.budget) break;
+        next.add(prev + cost);
       }
     reachable = next;
   }
