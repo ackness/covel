@@ -51,8 +51,8 @@ Four things must always hold: saves are not damaged, secrets do not leak, keys d
 | Where does a feature belong; how far are we; how is it accepted | `dev/design.md` sections 1, 2 and 10 |
 | Kernel, saves, undo; writing a plugin, contract or translation | design section 3, `dev/spec.md` section 3; spec sections 1, 2 |
 | Models, prompts, cost; worlds, extensions, packs, changing a running game | design sections 4, 5; 6 |
-| Web page, bots, panels; sandbox | spec section 4; spec section 5 and design section 7 |
-| A new idea, or "did we try this before" | `dev/later.md`, design section 9 |
+| Web page, `web-ui/`, bots, panels; sandbox | spec section 4, `web-ui/DESIGN_SYSTEM.md`; spec 5, design 7 |
+| Parallel workflow, audits, defensive discipline; future ideas | `dev/practices.md`, `.claude/skills/`; `dev/later.md`, design 9 |
 
 On GitHub (`ackness/covel`) this version is the branch `next`; V1 lives on `main`, is still updated and is never merged with it until the owner decides to switch. The V2 experiment is on `feat/core-next`. They are references only: copy no large blocks and import nothing across repositories.
 
@@ -70,7 +70,7 @@ On GitHub (`ackness/covel`) this version is the branch `next`; V1 lives on `main
 | --- | --- | --- | --- |
 | `README.md`, `docs/` | players, plugin and world authors | installing, playing, writing plugins; only for features that work | permanent |
 | `AGENTS.md` | every agent | conclusions needed often | permanent |
-| `dev/` | agents and the owner | design, spec, later: only these three, only what holds now | permanent |
+| `dev/` | agents and the owner | design, spec, practices, later: only what holds now | permanent |
 | commit messages | whoever looks into the history | why, what it replaces, playtest results (Conventional Commits) | permanent |
 | `progress/` in the main checkout, ignored by Git | the owner and every agent | what is done, in work and next; tasks, log, findings, `pr.md` | kept current, never pushed |
 | a temporary folder outside the repo | the agents on that task | `brief.md`, `report.md`, temporary scripts, configs, saves, logs, drafts | deleted after the merge |
