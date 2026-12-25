@@ -183,5 +183,10 @@
   "combat_none": "无战斗",
   "extra_plugins": "附加插件",
   "reset_world_default": "恢复世界默认",
-  "customized_badge": "已自定义"
+  "customized_badge": "已自定义",
+  "sound": "声音",
+  "sound_music": "音乐与音效",
+  "sound_volume": "音量",
+  "sound_on": "已开启",
+  "sound_off": "已关闭"
 }

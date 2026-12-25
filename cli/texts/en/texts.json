@@ -183,5 +183,10 @@
   "combat_none": "No combat",
   "extra_plugins": "Additional plugins",
   "reset_world_default": "Reset to world default",
-  "customized_badge": "Customized"
+  "customized_badge": "Customized",
+  "sound": "Sound",
+  "sound_music": "Music & sound",
+  "sound_volume": "Volume",
+  "sound_on": "On",
+  "sound_off": "Off"
 }

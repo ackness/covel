@@ -183,5 +183,10 @@
   "combat_none": "戦闘なし",
   "extra_plugins": "追加プラグイン",
   "reset_world_default": "世界の既定に戻す",
-  "customized_badge": "カスタム"
+  "customized_badge": "カスタム",
+  "sound": "サウンド",
+  "sound_music": "音楽と効果音",
+  "sound_volume": "音量",
+  "sound_on": "オン",
+  "sound_off": "オフ"
 }

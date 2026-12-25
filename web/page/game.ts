@@ -4,6 +4,7 @@ import { castFromScene, mergeCast, type CastMember } from "./dialogue.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
 import { openGameSettings } from "./settings/game.ts";
 import { createSide } from "./side.ts";
+import { createSoundPlayer } from "./sound.ts";
 import { createStage } from "./stage.ts";
 import { activeMode, address, applyTheme, askRemoval, frame, json, open, post, resolvedTheme, state, t } from "./start.ts";
 import { createStory, drawBlock } from "./story.ts";
@@ -96,6 +97,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   });
   const side = createSide({ world, onChoose: choose, signal: left.signal });
   const stageView = createStage({ world, signal: left.signal });
+  const sound = createSoundPlayer(left.signal);
   let hasScene = false;
   const readBtn = el("button", { type: "button", ariaPressed: "true", textContent: t("view_read"), onclick: () => setViewMode("read", true) });
   const stageBtn = el("button", { type: "button", ariaPressed: "false", textContent: t("view_stage"), onclick: () => setViewMode("stage", true) });
@@ -238,6 +240,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         working = true; // Until the views come: the game may go on by itself.
         const hasStory = storyView.appendStep(event.step);
         stageView.appendStep(event.step);
+        for (const s of event.step.shows) if (s.block.type === "sound" && !s.block.loop) sound.playOnce(s.block.asset);
         if (event.step.said || hasStory) {
           turnCount += 1;
           updateTurn();
@@ -267,6 +270,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
           storyView.updateCast([...knownCast.values()]);
         }
         stageView.setScene(event.scene, [...knownCast.values()]);
+        sound.setLoop([...event.scene, ...event.panel, ...event.focus]);
         hasScene = event.scene.some((v) => v.block.type === "card");
         viewToggle.hidden = !hasScene;
         if (!hasScene && stageView.isActive()) setViewMode("read");

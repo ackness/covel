@@ -36,10 +36,14 @@ const mime: Record<string, string> = {
   ".woff": "font/woff",
   ".ttf": "font/ttf",
   ".otf": "font/otf",
+  ".ogg": "audio/ogg",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".webm": "audio/webm",
 };
 const statuses: Record<string, number> = { invalid_input: 400, invalid_save: 400, missing_pack: 400, save_too_large: 413, not_allowed: 403, not_found: 404, conflict: 409 };
 const publicStatuses: Record<string, number> = { ...statuses, rate_limited: 429, unavailable: 503 };
-const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf)$/;
+const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf|ogg|mp3|wav|webm)$/;
 
 const initial = (game: Game, key: string) => game.steps()[0]!.changes.find((c) => c.key === key)!.value as string;
 function installed(game: Game) {
@@ -295,7 +299,7 @@ export function createWeb(options: WebOptions) {
 
     const [area, id, action, ...rest] = url.pathname.split("/").slice(1);
     if (rest.length > 0) throw fail("not_found", "No such address");
-    // Only pictures, styles and fonts, so a world or theme cannot serve a page or a script under this address.
+    // Only pictures, audio, styles and fonts, so a world or theme cannot serve a page or a script under this address.
     if (request.method === "GET" && (area === "themes" || area === "worlds") && id && action && ASSET.test(action)) {
       const { folder } = area === "themes" ? required(packs.themes, id) : required(packs.worlds, id);
       try {
@@ -743,6 +747,7 @@ async function sendFile(response: ServerResponse, path: string): Promise<void> {
   response
     .writeHead(200, {
       "content-type": mime[type] ?? "application/octet-stream",
+      "x-content-type-options": "nosniff",
       "cache-control": "no-cache",
       "content-security-policy": "default-src 'self'",
     })
