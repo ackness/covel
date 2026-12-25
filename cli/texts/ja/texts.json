@@ -156,6 +156,6 @@
   "proxy_auth_saved": "認証情報を保存済み（空欄で維持）",
   "proxy_clear_auth": "保存済み認証をクリア",
   "proxy_env_active": "システムプロキシを使用中",
-  "save_proxy": "プロキシを保存",
+  "save_proxy": "プロキシを適用",
   "clear_proxy": "プロキシをクリア"
 }

@@ -156,6 +156,6 @@
   "proxy_auth_saved": "已保存认证信息（留空保持不变）",
   "proxy_clear_auth": "清除已保存认证",
   "proxy_env_active": "当前使用系统代理",
-  "save_proxy": "保存代理",
+  "save_proxy": "应用代理",
   "clear_proxy": "清除代理"
 }

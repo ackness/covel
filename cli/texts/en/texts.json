@@ -156,6 +156,6 @@
   "proxy_auth_saved": "Credentials saved (leave blank to keep)",
   "proxy_clear_auth": "Clear saved credentials",
   "proxy_env_active": "Using system proxy",
-  "save_proxy": "Save proxy",
+  "save_proxy": "Apply proxy",
   "clear_proxy": "Clear proxy"
 }

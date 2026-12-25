@@ -27,7 +27,7 @@ test("desktop & phone: Network proxy settings save, scrub credentials, reload, v
   await dialog.locator("details.model-extra", { hasText: "Proxy authentication" }).locator("> summary").click();
   await dialog.getByRole("textbox", { name: "Proxy username" }).fill("alice");
   await dialog.getByRole("textbox", { name: "Proxy password" }).fill("BrowserSecret123");
-  await dialog.getByRole("button", { name: "Save proxy" }).click();
+  await dialog.getByRole("button", { name: "Apply proxy" }).click();
 
   await dialog.getByText("Credentials saved (leave blank to keep)").waitFor({ state: "visible" });
   assert.equal(await dialog.getByRole("textbox", { name: "Proxy password" }).inputValue(), "");
@@ -75,7 +75,7 @@ test("desktop & phone: Network proxy settings save, scrub credentials, reload, v
   const zhDialog = phone.page.locator("dialog.settings-dialog[open]");
   await zhDialog.waitFor({ state: "visible" });
   await zhDialog.getByRole("textbox", { name: "\u4ee3\u7406\u5730\u5740" }).fill("http://127.0.0.1:7890");
-  await zhDialog.getByRole("button", { name: "\u4fdd\u5b58\u4ee3\u7406" }).click();
+  await zhDialog.getByRole("button", { name: "\u5e94\u7528\u4ee3\u7406" }).click();
   await zhDialog.getByText("\u5df2\u4fdd\u5b58", { exact: true }).waitFor({ state: "visible" });
   await assertNoOverflow(phone.page, "phone zh network settings");
   phone.assertNoErrors();
