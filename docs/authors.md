@@ -487,3 +487,11 @@ Example `official.relations` settings:
   }
 }
 ```
+
+## Generated and uploaded assets
+
+The built-in host plugin `official.assets` provides `assets@1` for generated illustrations, speech audio, and player-uploaded portraits. Plugins do not need to list it in `world.json`, and outside plugins can request `uses: ["assets@1"]` after consent.
+
+- **Two-phase flow (`assets@1/reserve`, `put`, `fail`)**: call `assets@1/reserve` with `{ kind: "image" | "audio", label?, gameId? }` during a step to receive an opaque `asset-<id>` right away, then show a card with `image: id` (or a `sound` block with `asset: id`). Once bytes arrive later, call `assets@1/put` (base64 data) to mark the asset `ready`, or `assets@1/fail` if generation fails. Because the step already holds the id, late arrivals never land in the wrong step and undo, branches, restarts, and restores need no special handling.
+- **Type, size, and serving limits**: files are validated strictly by magic bytes (allowing only PNG, JPEG, WebP up to 5 MB and MP3, WAV, OGG, WebM up to 15 MB, within the total store quota) and served at `/assets/<id>` only as `image/*` or `audio/*` with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'`. While `pending`, the web page displays a placeholder and swaps in the image automatically once `ready`.
+- **Listing, deletion, and portrait uploads**: `assets@1/info`, `assets@1/list`, and player-only `assets@1/delete` expose stored media metadata and byte totals. In the web app, players can also upload portraits inside the Game Settings drawer (and add them to `official.scene`'s cast as an undoable step when `official.scene` is enabled).
