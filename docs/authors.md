@@ -26,7 +26,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 
 | Plugin and fields | Player | Narrator | Bookkeeper |
 | --- | --- | --- | --- |
-| `official.narrator` · `world` | Story | Background, voice, rules and opening scene | Passage |
+| `official.narrator` · `world`, plus player settings `perspective`, `length`, `dialogue` | Story; editable style controls in Settings | Background, voice, rules and opening scene; active style preferences in newest message | Passage |
 | `official.character` · optional `questions[]`, `attributes[]`, `pointBuy` | Title, choices and point-buy allocation | Answered titles and attributes | Answered titles and attribute ids |
 | Each option has an `id` unique across questions, `name`, optional `about`, `tell`, `items[]` | Name and about, items once chosen | Chosen name, about, tell and free description | Chosen name and about |
 | `official.items` · `start[]` and character items with `name`, optional `about`, positive `count` (default 1) | All held items | Same | Same plus generated ids |
@@ -487,3 +487,13 @@ Example `official.relations` settings:
   }
 }
 ```
+
+## Narrator style settings
+
+`official.narrator` exposes three optional player-editable settings (`.meta({ player: true })`) that players can adjust as browser defaults or mid-game through Settings (and `/set` in the command line), while worlds may also preset them in `world.json`:
+
+- **`perspective`**: `"default"` (world's own style), `"first"` (I), `"second"` (you), `"third"` (he / she / they), or `"omniscient"`.
+- **`length`**: `"short"`, `"medium"` (default), or `"long"`.
+- **`dialogue`**: `"low"`, `"balanced"` (default), or `"high"`.
+
+When all three stay at their defaults, nothing extra is sent to the model. When a setting is non-default or changes mid-game via `kernel@1/change`, the instruction is delivered only in the newest message's `[facts]` block so the opening prompt prefix stays stable for prompt caching, and `/undo` reverts it cleanly. The world's `world` prompt remains non-player and cannot be edited by players.
