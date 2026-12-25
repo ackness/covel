@@ -1,4 +1,4 @@
-import { ArrowRight, Languages, Pencil, Play, Sparkles, Upload, Wand2 } from "lucide-react";
+import { ArrowRight, Compass, Languages, Pencil, Play, Sparkles, Upload, Wand2 } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { playerDefaultsPayload, postApi } from "@/api/client.ts";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
@@ -204,6 +204,15 @@ export default function HomeView() {
                 <Button variant="primary" size="sm" onClick={() => openSettings(true)}>
                   {t("setup_models")}
                 </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-slot="onboarding-trigger"
+                  onClick={() => window.dispatchEvent(new Event("covel:open-onboarding"))}
+                >
+                  <Compass aria-hidden="true" />
+                  {t("onboarding_open")}
+                </Button>
                 <Button variant="ghost" size="sm" onClick={handleDismissGuide}>
                   {t("model_guide_dismiss")}
                 </Button>
@@ -323,6 +332,18 @@ export default function HomeView() {
                   <Upload aria-hidden="true" />
                   {t("open_save")}
                 </Button>
+
+                {!showModelGuide ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    data-slot="onboarding-trigger"
+                    onClick={() => window.dispatchEvent(new Event("covel:open-onboarding"))}
+                  >
+                    <Compass aria-hidden="true" />
+                    {t("onboarding_open")}
+                  </Button>
+                ) : null}
 
                 {canAuthor ? (
                   <div className="flex flex-wrap items-center gap-2">

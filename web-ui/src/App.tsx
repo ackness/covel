@@ -1,9 +1,11 @@
 import { Suspense, useEffect, useState } from "react";
+import { CommandPalette } from "@/components/CommandPalette.tsx";
 import { ConfirmProvider } from "@/components/ConfirmDialog.tsx";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
 import { ThemeRescueBanners } from "@/components/SafeModeBanner.tsx";
 import { Shell } from "@/components/Shell.tsx";
 import { Button } from "@/components/ui/button.tsx";
+import { OnboardingDialog } from "@/features/home/OnboardingDialog.tsx";
 import { useRetryableLazy } from "@/hooks/use-retryable-lazy.ts";
 import bootstrapTexts from "@/lib/bootstrap-texts.json";
 import { AppProvider, useApp } from "@/state/app.tsx";
@@ -62,6 +64,13 @@ function AppWorkspace() {
   const [gameRetry, setGameRetry] = useState(0);
   const [settingsRetry, setSettingsRetry] = useState(0);
   const [gameSettingsRetry, setGameSettingsRetry] = useState(0);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+
+  useEffect(() => {
+    const onOpenOnboarding = () => setOnboardingOpen(true);
+    window.addEventListener("covel:open-onboarding", onOpenOnboarding);
+    return () => window.removeEventListener("covel:open-onboarding", onOpenOnboarding);
+  }, []);
 
   const HomeView = useRetryableLazy(loadHome, homeRetry);
   const GameView = useRetryableLazy(loadGame, gameRetry);
@@ -95,6 +104,8 @@ function AppWorkspace() {
     <ToastProvider closeLabel={t("close")}>
       <PreloadErrorListener />
       <ConfirmProvider>
+        <CommandPalette />
+        <OnboardingDialog open={onboardingOpen} onOpenChange={setOnboardingOpen} />
         {!settingsOpen && !gameSettingsOpen ? <ThemeRescueBanners /> : null}
         <Shell>
           <ErrorBoundary
