@@ -1,0 +1,195 @@
+.side-status {
+  padding: 0.75rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.side-status:empty {
+  display: none;
+}
+.side-status .card {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.side-tabs {
+  display: flex;
+  gap: 0.2rem;
+  padding: 0.5rem 0.65rem;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: none;
+}
+.side-tabs::-webkit-scrollbar {
+  display: none;
+}
+.side-tabs button {
+  padding: 0.35rem 0.65rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+.side-tabs button:hover {
+  background: var(--hover-bg);
+  color: var(--text);
+}
+.side-tabs button[aria-selected="true"] {
+  background: var(--hover-bg);
+  color: var(--text);
+  font-weight: 600;
+}
+.side-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.85rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  scrollbar-width: thin;
+}
+.world-tab-cover {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  margin-bottom: 0.5rem;
+}
+
+dialog.drawer {
+  width: min(26rem, calc(100vw - 1.5rem));
+  max-height: 86dvh;
+}
+dialog.drawer > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-height: 86dvh;
+  padding: 1rem;
+}
+.drawer-body {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+aside {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  scrollbar-width: thin;
+}
+.game > aside,
+aside:empty {
+  display: none;
+}
+.card,
+.games {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  backdrop-filter: var(--blur);
+  box-shadow: var(--card-shadow);
+}
+.card {
+  flex: none;
+  width: 100%;
+  padding: 0.9rem 1.1rem;
+  font-size: 0.9rem;
+  overflow-wrap: break-word;
+}
+.card h2,
+.games h2 {
+  margin-bottom: 0.4rem;
+  color: var(--accent-2);
+  font-size: 0.875rem;
+  letter-spacing: 0.06em;
+}
+.card p {
+  color: var(--muted);
+  white-space: pre-line;
+}
+.card img {
+  float: inline-start;
+  width: 3.5rem;
+  height: 3.5rem;
+  margin-inline-end: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  object-position: top;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1rem;
+  padding: 0.2rem 0;
+}
+.row span {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+.row span + span {
+  flex: none; /* A long value goes below the name. */
+  max-width: 100%;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+progress {
+  appearance: none;
+  width: 100%;
+  height: 0.3rem;
+  border: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--track);
+}
+progress::-webkit-progress-bar {
+  background: none;
+}
+progress::-webkit-progress-value {
+  background: var(--fill);
+}
+progress::-moz-progress-bar {
+  background: var(--fill);
+}
+.row[data-trend="up"] span + span {
+  color: var(--good);
+}
+.row[data-trend="down"] span + span {
+  color: var(--danger);
+}
+/* Keep vendor pseudo-elements in separate rules: browsers drop a list with an unknown selector. */
+progress[data-trend="up"]::-webkit-progress-value { background: var(--good); }
+progress[data-trend="up"]::-moz-progress-bar { background: var(--good); }
+progress[data-trend="down"]::-webkit-progress-value { background: var(--danger); }
+progress[data-trend="down"]::-moz-progress-bar { background: var(--danger); }
+progress[data-trend] {
+  animation: trend-pulse 1.5s ease-out;
+}
+@keyframes trend-pulse {
+  25% {
+    filter: brightness(1.35);
+    transform: scaleY(1.6);
+  }
+}
+
+@media (min-width: 64rem) {
+  .game.panel-closed > aside {
+    display: none;
+  }
+  .game > aside {
+    display: flex;
+    gap: 0;
+    border-inline-start: 1px solid var(--line);
+    background: var(--rail-bg);
+    overflow: hidden;
+  }
+}

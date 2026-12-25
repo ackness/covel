@@ -14,7 +14,8 @@
     "play": "node cli/play.ts",
     "web": "node web/serve.ts",
     "check": "tsc && tsc -p web/page && node scripts/check.ts && node --test --test-timeout=60000",
-    "test": "node --test --test-timeout=60000"
+    "test": "node --test --test-timeout=60000",
+    "test:browser": "node --test --test-timeout=60000 \"tests/browser/**/*.spec.ts\""
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.0",
@@ -25,6 +26,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "playwright": "1.66.0",
     "typescript": "^7.0.2"
   }
 }

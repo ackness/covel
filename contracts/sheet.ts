@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { defineContract } from "#kernel";
+import { now } from "./values.ts";
 
 export const sheet = defineContract("sheet@1", {
   methods: {
@@ -22,6 +23,16 @@ export const sheet = defineContract("sheet@1", {
       output: z.null(),
       effect: "write",
       callers: ["model", "plugin"],
+    },
+    set: {
+      description: "Correct a visible value by hand to a chosen number or stage.",
+      input: z.object({
+        id: z.string(),
+        value: now,
+      }),
+      output: z.null(),
+      effect: "write",
+      callers: ["player"],
     },
   },
 });

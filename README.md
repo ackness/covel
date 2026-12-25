@@ -1,5 +1,7 @@
 # Covel V3
 
+**English** · [简体中文](README.zh-CN.md)
+
 > **In development:** This is the next version of Covel, rebuilt on a new kernel. Saved games may stop working between versions. For the stable release, use the [`main`](https://github.com/ackness/covel/tree/main) branch.
 
 A very small kernel plus plugins that can be replaced at any time. You play on a web page or in the command line: a model tells the story, rules decide the fights.
@@ -53,18 +55,11 @@ Adding a language to a plugin needs no code. Next to `en/` in its `texts/` folde
 
 ## Your own world
 
-[Turn a story into a playable world](docs/authors.md). The guide covers world files, extensions, secrets, checking a pack and writing a plugin. External plugins need your consent and run in a QuickJS sandbox. Review the requested contracts. They may spend money on model calls or reveal story secrets. The sandbox is one layer of protection: isolate a public server at the operating system level too.
+[Turn a story into a playable world](docs/authors.md), starting from [`templates/world/`](templates/world/) or [`templates/plugin/`](templates/plugin/). The guide covers world files, extensions, secrets, checking a pack and writing a plugin. External plugins need your consent and run in a QuickJS sandbox. Review the requested contracts. They may spend money on model calls or reveal story secrets. The sandbox is one layer of protection: isolate a public server at the operating system level too.
 
 ## Themes
 
-The web page supports interchangeable theme packages in `themes/<id>/`. Each theme is data only — no scripts:
-
-- `theme.json`: `{ "title": { "en": "...", "zh": "...", "ja": "..." } }`
-- `theme.css`: loaded after `web/page/style.css` (the default Panel look), so it only overrides what differs. Optional pictures and fonts placed beside it are served at `/themes/<id>/<file>`.
-
-A world can bind a theme and adapt it by adding `"theme": "stage"` and `"style": "style.css"` (file name only) to `world.json`. The world stylesheet loads after that theme and is skipped whenever the player picks a different theme from the header menu.
-
-Themes and world stylesheets style the page through its custom properties (`--ground`, `--text`, `--muted`, `--accent`, `--accent-2`, `--em-color`, `--good`, `--danger`, `--surface`, `--raised`, `--line`, `--line-strong`, `--hover-bg`, `--focus-ring`, `--card-shadow`, `--gutter`, `--radius`, `--story-width`, `--panel-width`, `--sans`, `--serif`, `--display`, and related surface/scrim tokens), its classes (`.backdrop`, `.home`, `.hero`, `.action`, `.games`, `.worlds`, `.game`, `.reading`, `.story`, `.to-end`, `.prose`, `.said`, `.editing`, `.stop`, `.message`, `.focus`, `.ideas`, `.choices`, `.card`, `.drawer`, `.row`), `data-state` on `<html>` (`working`, `choice`, `failed`, `idle`), `data-trend` on `.row` and `progress` (`up`, `down`), and `data-plugin="<id>"` on every block in the side panel and focus area (such as `official.sheet`, `official.plot`, `official.items`, `official.lore`, `official.journal`, `official.combat`, `official.guide`). Leave unknown plugins visible.
+The web page ships four data-only themes (`panel`, `book`, `stage` and `nocturne`) under `themes/<id>/`, and worlds can bind a theme and stylesheet in `world.json`. See [docs/themes.md](docs/themes.md) for package structure, CSS custom properties and selectors.
 
 The development design is in [dev/design.md](dev/design.md).
 
