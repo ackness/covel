@@ -21,6 +21,14 @@ export const choiceSchema = z.strictObject({
   rewards: z.array(rewardSchema).default([]).describe("Items or value changes granted when chosen"),
 });
 
+export const deadlineSchema = z
+  .strictObject({
+    if: conditionSchema.describe("Condition on values@1 (such as day, days, or elapsed from official.time) that expires this goal"),
+    label: z.string().trim().min(1).max(120).optional().describe("Short deadline shown to the player and narrator"),
+    missed: z.string().trim().min(1).max(300).optional().describe("What the narrator brings in once this deadline is missed"),
+  })
+  .refine((d) => Object.keys(d.if).length > 0, "a deadline needs an if condition");
+
 export const pointSchema = z
   .strictObject({
     id: z.string(),
@@ -28,6 +36,9 @@ export const pointSchema = z
     if: conditionSchema.default({}).describe("Values the point waits for, by id: allowed stage names, or a number within min/max limits"),
     quest: z.string().optional().describe("Quest name shown to the player; must be paired with goal"),
     goal: z.string().optional().describe("Goal shown under its quest; omit with quest to keep the point secret"),
+    giver: z.string().trim().min(1).max(80).optional().describe("Person or faction who gave this quest"),
+    reward: z.string().trim().min(1).max(160).optional().describe("Promised reward shown on the quest card"),
+    deadline: deadlineSchema.optional().describe("Condition on values@1 that expires this goal if still open"),
     stage: z.string().min(1).optional().describe("Main-line stage title shown to the player once reached"),
     hidden: z.boolean().default(false).describe("Keep invisible to the player until unlocked"),
     about: z.string().optional().describe("What the player knows about the quest or stage; one point is enough"),

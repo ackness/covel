@@ -123,5 +123,8 @@
   "test_connection": "Test connection",
   "testing": "Testing…",
   "test_ok": "Connected",
-  "saved": "Saved"
+  "saved": "Saved",
+  "imported_pack": "Imported {names} ({count} lore entries).",
+  "import_unsupported": "Not carried over (unsupported in Covel):",
+  "import_none_unsupported": "All fields in this input were carried over."
 }

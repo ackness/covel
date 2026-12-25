@@ -123,5 +123,8 @@
   "test_connection": "接続テスト",
   "testing": "テスト中…",
   "test_ok": "接続成功",
-  "saved": "保存しました"
+  "saved": "保存しました",
+  "imported_pack": "{names} を取り込みました（設定 {count} 件）。",
+  "import_unsupported": "引き継がれなかった項目（Covel 非対応）：",
+  "import_none_unsupported": "すべての項目を引き継ぎました。"
 }
