@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, every, fail, view, type Ctx } from "#kernel";
+import { appendOnly, definePlugin, every, fail, view, type BlockInput, type Ctx } from "#kernel";
 import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
@@ -82,16 +82,22 @@ function matches(q: Quest, f: QuestFilter): boolean {
   return [q.quest, q.about, q.giver, q.reward, ...q.deadlines, ...q.goals.map((g) => g.goal)].some((part) => part?.toLowerCase().includes(needle));
 }
 
-function filterChoices(allQuests: Quest[], active: QuestFilter, hasFilter: boolean) {
+function filterForm(allQuests: Quest[], active: QuestFilter) {
   const counts = (["open", "done", "missed"] as const).map((s) => [s, allQuests.filter((q) => q.status === s).length] as const).filter(([, n]) => n > 0);
   const givers = [...new Set(allQuests.map((q) => q.giver).filter((g): g is string => Boolean(g)))];
-  const showGivers = givers.length > 1 || (givers.length === 1 && allQuests.some((q) => !q.giver));
-  const options = [
-    ...(hasFilter ? [{ label: { key: "filter_all", values: { count: allQuests.length } }, call: "plot@1/filter", input: { status: "all", giver: "", query: "" } }] : []),
-    ...(counts.length > 1 ? counts.filter(([s]) => !(active.status === s && !active.giver && !active.query)).map(([s, count]) => ({ label: { key: `filter_${s}`, values: { count } }, call: "plot@1/filter", input: { status: s, giver: "", query: "" } })) : []),
-    ...(showGivers ? givers.filter((g) => !(active.giver.toLowerCase() === g.toLowerCase() && active.status === "all" && !active.query)).slice(0, 8).map((giver) => ({ label: { key: "filter_giver", values: { giver } }, call: "plot@1/filter", input: { status: "all", giver, query: "" } })) : []),
+  const showGivers = givers.length > 1 || (givers.length === 1 && allQuests.some((q) => !q.giver)) || active.giver !== "";
+  const statusOptions = [
+    { value: "all", label: { key: "filter_all", values: { count: allQuests.length } } },
+    ...counts.map(([s, count]) => ({ value: s, label: { key: `filter_${s}`, values: { count } } })),
+    ...(active.status !== "all" && !counts.some(([s]) => s === active.status) ? [{ value: active.status, label: { key: `filter_${active.status}`, values: { count: 0 } } }] : []),
   ];
-  return options.length > 0 ? [{ place: "panel" as const, block: { type: "choices" as const, options } }] : [];
+  const giverList = active.giver && !givers.some((g) => g.toLowerCase() === active.giver.toLowerCase()) ? [...givers, active.giver] : givers;
+  const fields: Extract<BlockInput, { type: "form" }>["fields"] = [
+    ...(counts.length > 1 || active.status !== "all" ? [{ kind: "select" as const, name: "status", label: { key: "filter_status" }, value: active.status, options: statusOptions }] : []),
+    ...(showGivers ? [{ kind: "select" as const, name: "giver", label: { key: "giver" }, value: giverList.find((g) => g.toLowerCase() === active.giver.toLowerCase()) ?? "", options: [{ value: "", label: { key: "filter_all_givers" } }, ...giverList.slice(0, 99).map((g) => ({ value: g, label: g }))] }] : []),
+    { kind: "text", name: "query", label: { key: "filter_query" }, value: active.query, placeholder: { key: "filter_query_hint" } },
+  ];
+  return [{ place: "panel" as const, block: { type: "form" as const, inline: true, call: "plot@1/filter", input: { status: "all", giver: "", query: "" }, fields, submit: { key: "filter_apply" } } }];
 }
 
 async function sheetOwners(ctx: C) {
@@ -264,7 +270,7 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       const visibleGoals = await goals(ctx, k), allQuests = collectQuests(visibleGoals, k);
       const hasFilter = active.status !== "all" || active.giver !== "" || active.query !== "";
       const filtered = allQuests.filter((q) => matches(q, active));
-      const showFilter = allQuests.length > 0 && (hasFilter || allQuests.length >= 3 || visibleGoals.some((p) => p.giver || p.reward || p.deadline));
+      const showFilter = allQuests.length > 0 && (hasFilter || allQuests.length >= 2);
       const questCards = filtered.flatMap((q) =>
         chunk([
           ...(q.giver ? [{ name: { key: "giver" }, value: q.giver }] : []),
@@ -275,6 +281,6 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       const emptyQuest = showFilter && filtered.length === 0 ? [{ place: "panel" as const, block: { type: "card" as const, title: { key: "no_quests" }, text: { key: "no_quests_hint" }, rows: [] } }] : [];
       const options = (await all(ctx)).filter((p) => statusOf(p, k) === "done").flatMap((p) => p.choices.filter((c) => !(p.dyn ? dynChosen : chosen).has(c.id))).slice(0, 100)
         .map(({ id, label }) => ({ label: { key: "choice", values: { label } }, call: "plot@1/choose", input: { id } }));
-      return [...mainline, ...(showFilter ? filterChoices(allQuests, active, hasFilter) : []), ...questCards, ...emptyQuest, ...(options.length > 0 ? [{ place: "ideas" as const, block: { type: "choices" as const, options } }] : [])];
+      return [...mainline, ...(showFilter ? filterForm(allQuests, active) : []), ...questCards, ...emptyQuest, ...(options.length > 0 ? [{ place: "ideas" as const, block: { type: "choices" as const, options } }] : [])];
     },
   });

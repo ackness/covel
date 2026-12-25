@@ -65,5 +65,15 @@
   "items@1/sell.id": "列表里的 id",
   "items@1/sell.price": "单件售价；省略时使用物品本身价值",
   "items@1/sell.count": "出售数量",
-  "items@1/sell.currency": "世界未设默认货币时，指定货币的数值 id 或物品 id/名称"
+  "items@1/sell.currency": "世界未设默认货币时，指定货币的数值 id 或物品 id/名称",
+  "field_item": "物品",
+  "field_count": "数量",
+  "buy": "购买",
+  "use": "使用",
+  "sell": "出售",
+  "drop": "丢弃",
+  "buy_option": "{name}（{price}）",
+  "buy_option_named": "{name}（{price} {currency}）",
+  "sell_option": "{name} ×{count}（{price}）",
+  "sell_option_named": "{name} ×{count}（{price} {currency}）"
 }

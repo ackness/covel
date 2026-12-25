@@ -278,7 +278,7 @@ test("points wait for values, and what needs no judgement happens by itself", as
   assert.match(judge, /- secret: Ann is alone\./);
   assert.deepEqual(messages(), ["Tide: flood", "Goal missed: Cross the bridge"]);
   assert.match((await turn("I look", "Water.")).narrator, /The bridge is gone\./);
-  assert.deepEqual((await panel()).slice(1), [
+  assert.deepEqual((await panel()).filter((b) => b.type === "card").slice(1), [
     { type: "card", title: "Over the river (0/1)", text: "The other side is safe.", rows: [{ name: "Cross the bridge", value: "missed" }] },
     { type: "card", title: "Ann (1/1)", rows: [{ name: "Win her trust", value: "done" }] },
   ]);

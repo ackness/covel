@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, fail, view, type Block, type Ctx } from "#kernel";
+import { appendOnly, definePlugin, fail, view, type BlockInput, type Ctx } from "#kernel";
 import { facts } from "#contracts/facts";
 import { lore, loreCategorySchema, type LoreCategory, type LoreEntryView } from "#contracts/lore";
 
@@ -153,7 +153,7 @@ export default definePlugin({ id: "official.lore", state, settings })
     },
     async filter({ category, query }, ctx) {
       const current = (await ctx.state.get("filter")) ?? { category: null, query: null };
-      const nextCategory = category === undefined ? current.category : category;
+      const nextCategory = category === undefined ? current.category : (category || null);
       const nextQuery = query === undefined ? current.query : (query?.trim() || null);
       if (nextCategory === current.category && nextQuery === current.query) return null;
       await ctx.state.set("filter", nextCategory === null && nextQuery === null ? null : { category: nextCategory, query: nextQuery });
@@ -202,7 +202,7 @@ export default definePlugin({ id: "official.lore", state, settings })
       if (!active && visible.every((e) => e.category === "person")) return visible.map(portrait);
 
       const shown = visible.filter((e) => (!active?.category || e.category === active.category) && (!active?.query || matchesQuery(e, active.query)));
-      const blocks: { place: "panel"; block: Block }[] = [];
+      const blocks: { place: "panel"; block: BlockInput }[] = [];
       if (active?.query) {
         if (shown.length === 0) {
           blocks.push({ place: "panel", block: { type: "card", title: { key: "search_title", values: { query: active.query } }, text: { key: "no_matches" }, rows: [] } });
@@ -231,14 +231,16 @@ export default definePlugin({ id: "official.lore", state, settings })
       }
 
       const nonEmpty = CATEGORIES.filter((c) => counts[c] > 0);
-      if (nonEmpty.length >= 2 || active !== null) {
-        const options: Extract<Block, { type: "choices" }>["options"] = [];
-        if (active !== null)
-          options.push({ label: { key: "filter_all", values: { count: visible.length } }, call: "lore@1/filter", input: { category: null, query: null } });
-        for (const cat of nonEmpty)
-          if (!(active?.category === cat && !active?.query))
-            options.push({ label: { key: `group_${cat}`, values: { count: counts[cat] } }, call: "lore@1/filter", input: { category: cat, query: null } });
-        if (options.length) blocks.push({ place: "panel", block: { type: "choices", options } });
+      if (visible.length >= 2 || active !== null) {
+        const cats = active?.category && !nonEmpty.includes(active.category) ? [...nonEmpty, active.category] : nonEmpty;
+        const fields: Extract<BlockInput, { type: "form" }>["fields"] = [
+          ...(cats.length >= 2 || active?.category ? [{
+            kind: "select" as const, name: "category", label: { key: "filter_category" }, value: active?.category ?? "",
+            options: [{ value: "", label: { key: "filter_all", values: { count: visible.length } } }, ...cats.map((c) => ({ value: c, label: { key: `group_${c}`, values: { count: counts[c] } } }))],
+          }] : []),
+          { kind: "text", name: "query", label: { key: "filter_query" }, value: active?.query ?? "", placeholder: { key: "filter_query_hint" } },
+        ];
+        blocks.push({ place: "panel", block: { type: "form", inline: true, call: "lore@1/filter", input: { category: null }, fields, submit: { key: "filter_apply" } } });
       }
       return blocks;
     },

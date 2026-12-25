@@ -3,7 +3,7 @@ import { defineContract, type Json } from "./contract.ts";
 
 /** The contracts the kernel itself relies on. */
 
-const json = z.json() as z.ZodType<Json>;
+const json = z.json() as z.ZodType<Json, Json>;
 
 /**
  * Text for players. A string is shown as it is: the story itself, or a name.
@@ -17,7 +17,15 @@ export const textSchema = z.union([
 export type Text = z.infer<typeof textSchema>;
 
 /** A call a player can make by picking an option. */
+const safeKey = z.string().min(1).refine((k) => !(k in {}), "unsafe key");
+const safeRecord = z.custom<Record<string, Json>>((v) => Boolean(v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).every((k) => !(k in {}))), "unsafe key").pipe(z.record(safeKey, json));
 const optionOf = <T extends z.ZodType>(text: T) => z.object({ label: text, call: z.string(), input: json });
+const formFieldOf = <T extends z.ZodType>(text: T) =>
+  z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("number"), name: safeKey, label: text, value: z.int(), min: z.int(), max: z.int(), step: z.int().min(1).default(1), base: z.int().optional(), display: z.enum(["score", "value", "range"]).optional(), note: text.optional() }).refine((f) => f.min <= f.max, "min must not exceed max"),
+    z.object({ kind: z.literal("select"), name: safeKey, label: text, value: z.string(), options: z.array(z.object({ value: z.string(), label: text })).min(1).max(100) }),
+    z.object({ kind: z.literal("text"), name: safeKey, label: text, value: z.string().default(""), placeholder: text.optional() }),
+  ]);
 const blockOf = <T extends z.ZodType>(text: T) =>
   z.discriminatedUnion("type", [
     z.object({ type: z.literal("text"), text }),
@@ -31,6 +39,12 @@ const blockOf = <T extends z.ZodType>(text: T) =>
       rows: z.array(z.object({ name: text, value: text, share: z.number().min(0).max(1).optional() })).max(100).default([]),
     }),
     z.object({ type: z.literal("choices"), options: z.array(optionOf(text)).max(100) }),
+    z.object({
+      type: z.literal("form"), title: text.optional(), submit: text, call: z.string(),
+      input: safeRecord.default({}), nest: safeKey.optional(), inline: z.boolean().default(false),
+      budget: z.object({ total: z.int().min(1), exact: z.boolean().default(true), costs: z.array(z.int().min(0)).min(2).optional() }).optional(),
+      fields: z.array(formFieldOf(text)).min(1).max(40),
+    }),
     z.object({
       type: z.literal("sound"),
       /** Audio as "world/file" or a stored asset id. */
@@ -62,6 +76,19 @@ export function renderBlock(block: Block, words: (text: Text) => string): Readab
     }
     case "choices":
       return { ...block, options: block.options.map((option) => ({ ...option, label: words(option.label) })) };
+    case "form": {
+      const { title, fields, ...form } = block;
+      return {
+        ...form,
+        ...(title !== undefined && { title: words(title) }),
+        submit: words(form.submit),
+        fields: fields.map((f) => {
+          if (f.kind === "number") { const { note, ...r } = f; return { ...r, label: words(f.label), ...(note !== undefined && { note: words(note) }) }; }
+          if (f.kind === "select") return { ...f, label: words(f.label), options: f.options.map((o) => ({ ...o, label: words(o.label) })) };
+          const { placeholder, ...r } = f; return { ...r, label: words(f.label), ...(placeholder !== undefined && { placeholder: words(placeholder) }) };
+        }),
+      };
+    }
     case "sound":
       return { ...block };
   }

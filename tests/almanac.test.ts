@@ -171,19 +171,25 @@ test("panel category and query filters show only non-empty categories and never 
     { name: "lore@1/learn", input: { name: "Tide Bell", category: "legend", about: "Strikes four times before deep ebb." } },
   );
 
-  // Choices list ONLY non-empty categories (place, legend) — never empty person/item.
+  // Filter form lists ONLY non-empty categories (plus All) and exposes keyword query.
   const initial = await panel("en");
-  const initialChoices = initial.find((b) => b.type === "choices");
-  assert.ok(initialChoices && initialChoices.type === "choices");
-  assert.deepEqual(initialChoices.options.map((o) => o.label), ["Places (1)", "Legends (1)"]);
+  const initialForm = initial.find((b) => b.type === "form");
+  assert.ok(initialForm && initialForm.type === "form" && initialForm.inline && initialForm.call === "lore@1/filter");
+  const catField = initialForm.fields.find((f) => f.name === "category");
+  assert.ok(catField && catField.kind === "select");
+  assert.deepEqual(catField.options.map((o) => o.label), ["All (2)", "Places (1)", "Legends (1)"]);
+  assert.ok(initialForm.fields.some((f) => f.name === "query" && f.kind === "text"));
 
-  // Filter to Places only.
-  assert.ok((await game.call("lore@1/filter", { category: "place", query: null })).ok);
+  // Filter to Places only, and confirm empty-string category "" normalizes cleanly to null (All).
+  assert.ok((await game.call("lore@1/filter", { category: "place", query: "" })).ok);
   const placesOnly = await panel("en");
   assert.deepEqual(placesOnly.filter((b) => b.type === "card").map((b) => b.title), ["Places (1)"]);
-  const filteredChoices = placesOnly.find((b) => b.type === "choices");
-  assert.ok(filteredChoices && filteredChoices.type === "choices");
-  assert.deepEqual(filteredChoices.options.map((o) => o.label), ["All (2)", "Legends (1)"]);
+  const filteredForm = placesOnly.find((b) => b.type === "form");
+  assert.ok(filteredForm && filteredForm.type === "form");
+  assert.equal(filteredForm.fields.find((f) => f.name === "category")?.value, "place");
+  assert.ok((await game.call("lore@1/filter", { category: "", query: "" })).ok);
+  assert.deepEqual((await panel("en")).filter((b) => b.type === "card").map((b) => b.title), ["Places (1)", "Legends (1)"]);
+  assert.ok((await game.call("lore@1/filter", { category: "place", query: null })).ok);
 
   // No-op filter stores no extra step.
   const beforeNoop = game.steps().length;
@@ -238,15 +244,15 @@ test("almanac survives undo, restart, second route, save/restore, pack check and
   const checked = await checkPack(findPacks({ packs: packsDir }), worldDir, gamesDb);
   assert.deepEqual(checked.problems, []);
 
-  // CLI plays Chronicle: mention both entries, then pick option 1 (Places (1)) to filter panel.
+  // CLI plays Chronicle: mention both entries, then submit filter form (/form 1 category=place).
   const cli = spawnSync(
     process.execPath,
     ["cli/play.ts", "--demo", "--packs", packsDir, "--games", gamesDb, "--world", "chronicle", "--game", "c1", "--language", "en"],
-    { input: "I walk from Lantern Pier to the Old Bell\n1\n/quit\n", encoding: "utf8" },
+    { input: "I walk from Lantern Pier to the Old Bell\n/form 1 category=place\n/quit\n", encoding: "utf8" },
   );
   assert.equal(cli.status, 0, cli.stderr);
   assert.match(cli.stdout, /\[Places \(1\)\]/);
-  assert.match(cli.stdout, /1\. All \(2\)/);
+  assert.match(cli.stdout, /\[F1\] category=place query="" -> Filter/);
   assert.doesNotMatch(cli.stdout, /Secret Vault|Vault secret/);
 
   // Reopen after restart: filter state persists, undo reverts filter, second route branches cleanly.

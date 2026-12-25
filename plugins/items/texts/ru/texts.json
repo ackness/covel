@@ -35,5 +35,15 @@
   "shop_list": "Доступно для покупки:",
   "carries": "Замеченные вещи, которые сейчас у игрока: {list}",
   "list": "Вещи игрока:",
-  "nothing": "ничего"
+  "nothing": "ничего",
+  "field_item": "Предмет",
+  "field_count": "Кол-во",
+  "buy": "Купить",
+  "use": "Использовать",
+  "sell": "Продать",
+  "drop": "Выбросить",
+  "buy_option": "{name} ({price})",
+  "buy_option_named": "{name} ({price} {currency})",
+  "sell_option": "{name} ×{count} ({price})",
+  "sell_option_named": "{name} ×{count} ({price} {currency})"
 }

@@ -180,10 +180,16 @@ test("use consumes items, applies heal and sheet effects atomically, and rejects
     "official.items": { start },
   });
 
-  const choices = (await panel()).find((b) => b.type === "choices");
+  const panelBlocks = await panel();
+  const choices = panelBlocks.find((b) => b.type === "choices");
   assert.ok(choices && choices.type === "choices");
-  assert.ok(choices.options.some((o) => o.call === "items@1/use" && JSON.stringify(o.input) === '{"id":"potion","count":1}'));
+  // Single-count items keep 1-click choices; stackable (count > 1) items use compact quantity forms.
+  assert.ok(choices.options.some((o) => o.call === "items@1/use" && JSON.stringify(o.input) === '{"id":"tonic","count":1}'));
   assert.ok(choices.options.some((o) => o.call === "items@1/drop" && JSON.stringify(o.input) === '{"id":"sword","count":1}'));
+  const useForm = panelBlocks.find((b) => b.type === "form" && b.call === "items@1/use");
+  assert.ok(useForm && useForm.type === "form" && useForm.inline);
+  assert.equal(useForm.fields[0]!.kind === "select" && useForm.fields[0]!.options.some((o) => o.value === "potion"), true);
+  assert.equal(useForm.fields[1]!.kind === "number" && useForm.fields[1]!.max, 2);
 
   const healed = await game.call("items@1/use", { id: "potion", count: 1 });
   assert.deepEqual(healed, { ok: true, value: { name: "Healing draught", healed: 8 } });
@@ -290,12 +296,19 @@ test("trading with a sheet currency is atomic and refuses unaffordable purchases
     "official.items": { start, currency: { value: "gold", name: "Gold" }, shop },
   });
 
-  // Shop card and Buy/Sell buttons appear in panel for both en and zh.
+  // Shop card and compact Buy/Sell quantity forms appear in panel for both en and zh.
   const views = await panel("en");
   assert.ok(views.some((b) => b.type === "card" && b.title === "Shop"));
-  const allOptions = views.flatMap((b) => (b.type === "choices" ? b.options : []));
-  assert.ok(allOptions.some((o) => o.call === "items@1/buy" && o.label === "Buy Iron shield (15 Gold)"));
-  assert.ok(allOptions.some((o) => o.call === "items@1/sell" && o.label === "Sell Amber shard (6 Gold)"));
+  const buyForm = views.find((b) => b.type === "form" && b.call === "items@1/buy");
+  assert.ok(buyForm && buyForm.type === "form" && buyForm.inline && buyForm.submit === "Buy");
+  assert.equal(buyForm.fields[0]!.kind === "select" && buyForm.fields[0]!.options.some((o) => o.value === "Iron shield" && o.label === "Iron shield (15 Gold)"), true);
+  assert.equal(buyForm.fields[1]!.kind === "number" && buyForm.fields[1]!.max, 99);
+  const sellForm = views.find((b) => b.type === "form" && b.call === "items@1/sell");
+  assert.ok(sellForm && sellForm.type === "form" && sellForm.inline && sellForm.submit === "Sell");
+  assert.equal(sellForm.fields[0]!.kind === "select" && sellForm.fields[0]!.options.some((o) => o.value === "gem" && o.label === "Amber shard \u00d72 (6 Gold)"), true);
+  const dropForm = views.find((b) => b.type === "form" && b.call === "items@1/drop");
+  assert.ok(dropForm && dropForm.type === "form" && dropForm.inline && dropForm.submit === "Drop");
+  assert.equal(dropForm.fields[0]!.kind === "select" && dropForm.fields[0]!.options.some((o) => o.value === "gem"), true);
   assert.ok((await panel("zh")).some((b) => b.type === "card" && b.title === "商店"));
 
   // Unaffordable purchase is refused with zero steps or mutations.
