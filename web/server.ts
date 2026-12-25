@@ -11,8 +11,8 @@ import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, 
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
 import {
-  addTrustedSource, fetchCatalog, installFromCatalog, installFromGitHub, installFromZip,
-  listInstalledPacks, packSlugSchema, readTrustedSources, removeInstalledPack, removeTrustedSource, updateInstalledPack,
+  addTrustedSource, commitPreparedPack, downloadCatalogPack, downloadGitHubPack, fetchCatalog,
+  listInstalledPacks, packSlugSchema, prepareUpdatePack, prepareZipPack, readTrustedSources, removeInstalledPack, removeTrustedSource,
 } from "../cli/install.ts";
 import { ZIP_LIMITS } from "../cli/zip.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
@@ -203,17 +203,18 @@ export function createWeb(options: {
       throw error;
     }
   };
-  const stopForPlugin = (pluginId: string) => {
-    for (const game of openGames.values()) if (game.plugins().some((p) => p.id === pluginId && p.on)) game.stop();
+  const stopForPlugins = (pluginIds: readonly string[]) => {
+    for (const id of pluginIds) for (const game of openGames.values()) if (game.plugins().some((p) => p.id === id && p.on)) game.stop();
   };
-  const refreshAfterTrust = async (revokedId?: string): Promise<void> => {
+  const refreshAfterTrust = async (revoked?: string | readonly string[]): Promise<void> => {
+    const ids = !revoked ? [] : typeof revoked === "string" ? [revoked] : revoked;
     kernelGen += 1;
-    if (revokedId) stopForPlugin(revokedId);
+    if (ids.length) stopForPlugins(ids);
     const next = await reload!();
     kernel = next.kernel;
     packs = next.packs;
     kernelGen += 1;
-    if (revokedId) stopForPlugin(revokedId);
+    if (ids.length) stopForPlugins(ids);
     openGames.clear();
     for (const [reader] of [...readers]) reader.end();
   };
@@ -226,13 +227,15 @@ export function createWeb(options: {
       extensions: all.filter((extension) => extension.extends === w.id).map(choice),
     }));
   };
+  const describeThemes = (language: string) => [...packs.themes.values()].map(({ id, title, modes }) => ({ id, title: pick(title, language) ?? id, modes }));
   const packState = (language: string) => ({
     ok: true as const,
-    installed: listInstalledPacks(packsDir, gamesPath),
-    sources: readTrustedSources(gamesPath),
+    installed: listInstalledPacks(packsDir, gamesPath, false),
+    sources: readTrustedSources(gamesPath, false),
     permissions: inspectPermissions(packs, gamesPath, language),
     plugins: describePlugins(packs, language),
     worlds: describeWorlds(language),
+    themes: describeThemes(language),
   });
 
   function admit({ headers }: IncomingMessage): boolean {
@@ -246,7 +249,7 @@ export function createWeb(options: {
 
   async function start(language: string): Promise<Start> {
     const worlds = describeWorlds(language);
-    const themes = [...packs.themes.values()].map(({ id, title, modes }) => ({ id, title: pick(title, language) ?? id, modes }));
+    const themes = describeThemes(language);
     const modelConfig = modelsPath ? describeModels(modelsPath) : { providers: [], text: options.models ?? {} };
     const hasModel = modelsPath ? Boolean(modelConfig.text.default) : options.hasModel;
     return {
@@ -256,8 +259,8 @@ export function createWeb(options: {
       plugins: describePlugins(packs, language),
       permissions: inspectPermissions(packs, gamesPath, language),
       canEditPermissions,
-      installedPacks: listInstalledPacks(packsDir, gamesPath),
-      trustedSources: readTrustedSources(gamesPath),
+      installedPacks: listInstalledPacks(packsDir, gamesPath, false),
+      trustedSources: readTrustedSources(gamesPath, false),
       canInstallPacks,
       worlds,
       games: (await kernel.list()).map(({ game, time, origin, title }) => ({
@@ -292,7 +295,7 @@ export function createWeb(options: {
         return sendJson(response, { permissions: inspectPermissions(packs, gamesPath, language), canEditPermissions });
       }
       if (area === "packs" && id === undefined) {
-        return sendJson(response, { installed: listInstalledPacks(packsDir, gamesPath), sources: readTrustedSources(gamesPath), canInstallPacks });
+        return sendJson(response, { installed: listInstalledPacks(packsDir, gamesPath, false), sources: readTrustedSources(gamesPath, false), canInstallPacks });
       }
       if (area === "games" && id && action === "save") {
         const name = decode(id);
@@ -419,41 +422,42 @@ export function createWeb(options: {
         if (!["application/zip", "application/octet-stream", "application/x-zip-compressed"].includes(rawType)) {
           throw fail("invalid_input", "Send a ZIP file");
         }
-        const zipBytes = await rawBody(request, ZIP_LIMITS.maxArchiveBytes);
-        const slug = url.searchParams.get("slug") || undefined;
-        const name = url.searchParams.get("name") || undefined;
-        const replace = url.searchParams.get("replace") === "1";
+        const zipBytes = await rawBody(request, ZIP_LIMITS.maxArchiveBytes, "pack_too_large");
+        const prepared = prepareZipPack({
+          zipBytes, slug: url.searchParams.get("slug") || undefined, name: url.searchParams.get("name") || undefined, replace: url.searchParams.get("replace") === "1",
+        });
         return sendJson(response, await serializeTrust(async () => {
-          const prev = slug ? listInstalledPacks(packsDir, gamesPath).find((p) => p.slug === slug)?.pluginId : undefined;
-          const pack = installFromZip({ zipBytes, packsDir: packsDir!, gamesPath: gamesPath!, slug, name, replace });
-          await refreshAfterTrust(replace ? (prev ?? pack.pluginId) : undefined);
-          return { ...packState(language), pack };
+          const { record, affectedPluginIds } = commitPreparedPack(prepared, { packsDir: packsDir!, gamesPath: gamesPath! });
+          await refreshAfterTrust(prepared.replace ? affectedPluginIds : undefined);
+          return { ...packState(language), pack: record };
         }));
       }
       if (id === "install" && action === undefined) {
         const input = await body(request, packInstallSchema);
+        const prepared = input.kind === "github"
+          ? await downloadGitHubPack({ ...input, gamesPath: gamesPath!, fetch: packFetch })
+          : await downloadCatalogPack({ ...input, gamesPath: gamesPath!, fetch: packFetch });
         return sendJson(response, await serializeTrust(async () => {
-          const pack = input.kind === "github"
-            ? await installFromGitHub({ ...input, packsDir: packsDir!, gamesPath: gamesPath!, fetch: packFetch })
-            : await installFromCatalog({ ...input, packsDir: packsDir!, gamesPath: gamesPath!, fetch: packFetch });
-          await refreshAfterTrust(input.replace ? pack.pluginId : undefined);
-          return { ...packState(language), pack };
+          const { record, affectedPluginIds } = commitPreparedPack(prepared, { packsDir: packsDir!, gamesPath: gamesPath! });
+          await refreshAfterTrust(input.replace ? affectedPluginIds : undefined);
+          return { ...packState(language), pack: record };
         }));
       }
       if (id === "update" && action === undefined) {
         const input = await body(request, packUpdateSchema);
+        const prepared = await prepareUpdatePack({ ...input, gamesPath: gamesPath!, fetch: packFetch });
         return sendJson(response, await serializeTrust(async () => {
-          const prev = listInstalledPacks(packsDir, gamesPath).find((p) => p.slug === input.slug)?.pluginId;
-          const pack = await updateInstalledPack({ ...input, packsDir: packsDir!, gamesPath: gamesPath!, fetch: packFetch });
-          await refreshAfterTrust(prev ?? pack.pluginId);
-          return { ...packState(language), pack };
+          if (!listInstalledPacks(packsDir, gamesPath).some((p) => p.slug === input.slug)) throw fail("not_found", `Installed pack "${input.slug}" not found`);
+          const { record, affectedPluginIds } = commitPreparedPack(prepared, { packsDir: packsDir!, gamesPath: gamesPath! });
+          await refreshAfterTrust(affectedPluginIds);
+          return { ...packState(language), pack: record };
         }));
       }
       if (id === "remove" && action === undefined) {
         const { slug } = await body(request, packRemoveSchema);
         return sendJson(response, await serializeTrust(async () => {
-          const { removedPluginId } = removeInstalledPack({ slug, packsDir: packsDir!, gamesPath: gamesPath! });
-          await refreshAfterTrust(removedPluginId);
+          const { removedPluginIds } = removeInstalledPack({ slug, packsDir: packsDir!, gamesPath: gamesPath! });
+          await refreshAfterTrust(removedPluginIds);
           return packState(language);
         }));
       }
@@ -545,7 +549,7 @@ export function createWeb(options: {
     route(request, response).catch((error) => {
       const failure = toFailure(error);
       if (failure.code === "internal") console.error(error);
-      const safeMessage = safeProblem(failure.message) ?? failure.message;
+      const safeMessage = failure.code === "internal" ? "Something went wrong" : (safeProblem(failure.message) ?? failure.message);
       if (response.headersSent) response.end();
       else sendJson(response, { ok: false, error: { ...failure, message: safeMessage } }, statuses[failure.code] ?? 500);
     });
@@ -632,15 +636,15 @@ function decode(part: string): string {
   }
 }
 
-async function rawBody(request: IncomingMessage, limit: number): Promise<Buffer> {
+async function rawBody(request: IncomingMessage, limit: number, code = "save_too_large"): Promise<Buffer> {
   const declared = Number(request.headers["content-length"]);
-  if (Number.isFinite(declared) && declared > limit) throw fail("save_too_large", "Too large");
+  if (Number.isFinite(declared) && declared > limit) throw fail(code, "Too large");
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of request) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
-    if (total > limit) throw fail("save_too_large", "Too large");
+    if (total > limit) throw fail(code, "Too large");
     chunks.push(buf);
   }
   return Buffer.concat(chunks, total);

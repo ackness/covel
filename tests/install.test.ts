@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -16,6 +16,7 @@ import {
   installFromGitHub,
   installFromZip,
   listInstalledPacks,
+  parseGitHubSpec,
   readTrustedSources,
   removeInstalledPack,
   removeTrustedSource,
@@ -23,7 +24,7 @@ import {
 } from "../cli/install.ts";
 import { createProgram } from "../cli/program.ts";
 import { findPacks } from "../cli/packs.ts";
-import { loadPlugins } from "../cli/plugins.ts";
+import { loadPlugins, trustFile } from "../cli/plugins.ts";
 import { grantPermission, inspectPermissions } from "../cli/trust.ts";
 import { extractZipToDir, parseZip } from "../cli/zip.ts";
 import type { ExternalPluginPermission, InstalledPackView, Start } from "../web/messages.ts";
@@ -474,4 +475,160 @@ test("web /packs API installs ZIP & GitHub packs, refuses V1 & untrusted sources
     (await fetch(memBase + "/packs/remove", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slug: "x" }) })).status,
     403,
   );
+});
+
+test("H1 security regressions: redirect repo check, %2e%2e catalog URL, malformed sha256, ZIP boundaries, non-blocking downloads, orphan revoke, symlinks, and resilient /start", async (t: TestContext) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-h1-sec-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsDir = join(root, "packs");
+  const gamesPath = join(root, "games.db");
+
+  // 1. ZIP: non-empty targetDir refused, exact maxTotalBytes boundary + 0-byte deflated file works, bomb at boundary fails with pack_too_large, invalid UTF-8 rejected.
+  const nonEmpty = join(root, "non-empty");
+  await writeFile(join(root, "keep"), "x");
+  assert.throws(() => extractZipToDir(makeTestZip([{ name: "a.txt", data: "1" }]), root), (e: { code?: string }) => e.code === "not_allowed");
+  assert.equal(existsSync(nonEmpty), false);
+
+  const exactOk = makeTestZip([
+    { name: "a.txt", data: "1234", deflate: true },
+    { name: "empty.txt", data: "", deflate: true },
+  ]);
+  assert.equal(parseZip(exactOk, { limits: { maxTotalBytes: 4, maxFileBytes: 4 } }).files.length, 2);
+  const boundaryBomb = makeTestZip([
+    { name: "a.txt", data: "1234", deflate: true },
+    { name: "b.txt", data: "BOOM", deflate: true, spoofUncompSize: 0 },
+  ]);
+  assert.throws(
+    () => parseZip(boundaryBomb, { limits: { maxTotalBytes: 4, maxFileBytes: 4 } }),
+    (e: { code?: string }) => e.code === "pack_too_large",
+  );
+  const badUtf8Zip = makeTestZip([{ name: "x.txt", data: "1" }]);
+  // Replace 'x' byte (0x78) in both LFH and CD with invalid UTF-8 0xff.
+  for (let i = 0; i < badUtf8Zip.length - 4; i++) {
+    if (badUtf8Zip.subarray(i, i + 5).toString("latin1") === "x.txt") badUtf8Zip[i] = 0xff;
+  }
+  assert.throws(() => parseZip(badUtf8Zip), (e: { code?: string }) => e.code === "invalid_input");
+
+  // 2. GitHub redirect to untrusted repo on codeload.github.com is refused.
+  const evilRedirectFetch: typeof fetch = async () =>
+    new Response(null, { status: 302, headers: { location: "https://codeload.github.com/attacker/evil/zip/HEAD" } });
+  await assert.rejects(
+    () => installFromGitHub({ spec: "covel-ai/good", packsDir, gamesPath, fetch: evilRedirectFetch }),
+    (e: { code?: string }) => e.code === "untrusted_source",
+  );
+
+  // 3. Malformed %ZZ in GitHub spec throws 400 invalid_input (never raw URIError).
+  assert.throws(
+    () => parseGitHubSpec("https://github.com/covel-ai/good/tree/%ZZ"),
+    (e: { code?: string }) => e.code === "invalid_input",
+  );
+
+  // 4. Catalog %2e%2e GitHub URL, port trick, and malformed non-empty sha256 are refused.
+  const catServer = createServer((req, res) => {
+    if (req.url === "/bad-sha.json") {
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entries: [{ id: "p", archiveUrl: "/p.zip", sha256: "not-hex" }] }));
+      return;
+    }
+    if (req.url === "/tricky.json") {
+      res.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          entries: [
+            { id: "dotdot", archiveUrl: "https://github.com/covel-ai/%2e%2e/attacker/evil/archive/main.zip" },
+            { id: "port", archiveUrl: "https://github.com:8443/covel-ai/good/archive/main.zip" },
+          ],
+        }),
+      );
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => catServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => catServer.close());
+  const catBase = `http://127.0.0.1:${(catServer.address() as AddressInfo).port}`;
+  addTrustedSource(gamesPath, catBase);
+
+  await assert.rejects(() => fetchCatalog(`${catBase}/bad-sha.json`, gamesPath), (e: { code?: string }) => e.code === "invalid_input");
+  await assert.rejects(
+    () => installFromCatalog({ catalogUrl: `${catBase}/tricky.json`, entryId: "dotdot", packsDir, gamesPath }),
+    (e: { code?: string }) => e.code === "untrusted_source",
+  );
+  await assert.rejects(
+    () => installFromCatalog({ catalogUrl: `${catBase}/tricky.json`, entryId: "port", packsDir, gamesPath }),
+    (e: { code?: string }) => e.code === "untrusted_source",
+  );
+
+  // 5. Case-insensitive built-in collision, non-ASCII ZIP name, symlinked packsDir on remove, orphan plugin revoke on replace!
+  assert.throws(
+    () => installFromZip({ zipBytes: makeV3PluginPackZip(), packsDir, gamesPath, slug: "Mist-Harbour" }),
+    (e: { code?: string }) => e.code === "not_allowed",
+  );
+  const nonAscii = installFromZip({ zipBytes: makeV3PluginPackZip({ id: "ann.cjk" }), packsDir, gamesPath, name: "\u706f\u7b3c\u5c9b.zip" });
+  assert.equal(nonAscii.slug, "pack");
+  const perm = inspectPermissions(findPacks({ packs: packsDir }), gamesPath, "en")[0]!;
+  grantPermission(findPacks({ packs: packsDir }), gamesPath, { id: "ann.cjk", digest: perm.digest!, uses: [] });
+  assert.ok(trustFile(gamesPath).trusted["ann.cjk"]);
+  // Replace with world-only ZIP -> revokes orphaned ann.cjk consent!
+  const worldOnlyZip = makeTestZip([
+    { name: "w/world.json", data: JSON.stringify({ title: { en: "Plain" }, summary: { en: "Plain" }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: "Plain." } } }) },
+  ]);
+  installFromZip({ zipBytes: worldOnlyZip, packsDir, gamesPath, slug: "pack", replace: true });
+  assert.equal(trustFile(gamesPath).trusted["ann.cjk"], undefined, "orphaned plugin consent must be revoked on replace");
+
+  // Symlinked packsDir refused on remove.
+  const symPacks = join(root, "sym-packs");
+  await symlink(packsDir, symPacks);
+  assert.throws(
+    () => removeInstalledPack({ slug: "pack", packsDir: symPacks, gamesPath }),
+    (e: { code?: string }) => e.code === "not_allowed",
+  );
+
+  // 6. Slow GitHub download does NOT block /games or /permissions, corrupt sources.json doesn't break /start, and oversized ZIP returns pack_too_large!
+  let releaseDownload!: () => void;
+  const slowDownload = new Promise<void>((r) => { releaseDownload = r; });
+  const slowFetch: typeof fetch = async () => {
+    await slowDownload;
+    return new Response(new Uint8Array(makeV3PluginPackZip({ id: "ann.slow" })), { status: 200 });
+  };
+  const program = await createProgram({ packs: packsDir, games: gamesPath });
+  const server = createWeb({ ...program, packFetch: slowFetch });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  const slowInstall = fetch(base + "/packs/install", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "github", spec: "covel-ai/slowpack" }),
+  });
+  // While slowInstall is waiting on remote fetch, /games and /permissions respond immediately!
+  const fastGame = await fetch(base + "/games", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+  });
+  assert.equal(fastGame.status, 200);
+  releaseDownload();
+  assert.equal((await slowInstall).status, 200);
+
+  // Oversized ZIP declared Content-Length returns 413 pack_too_large (using raw node:http so undici cannot short-circuit).
+  const huge = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const req = httpRequest(
+      `${base}/packs/install/zip?slug=huge`,
+      { method: "POST", headers: { "content-type": "application/zip", "content-length": String(25 * 1024 * 1024) } },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c) => chunks.push(Buffer.from(c)));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+  assert.equal(huge.status, 413);
+  assert.equal((JSON.parse(huge.body) as { error: { code: string } }).error.code, "pack_too_large");
+
+  // Corrupt sources.json does NOT brick GET /start.
+  await writeFile(join(root, "sources.json"), "{not-json");
+  const startRes = await fetch(base + "/start");
+  assert.equal(startRes.status, 200);
 });

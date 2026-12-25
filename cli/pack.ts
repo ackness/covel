@@ -1,11 +1,12 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { pick, translate } from "#kernel";
+import { fail, pick, translate } from "#kernel";
 import { checkPack } from "./check.ts";
 import { importSillyTavern } from "./import-st.ts";
 import { addTrustedSource, installFromCatalog, installFromGitHub, installFromZip, readTrustedSources, removeInstalledPack, removeTrustedSource, updateInstalledPack } from "./install.ts";
+import { ZIP_LIMITS } from "./zip.ts";
 import { describe, findPacks, missing, problem, required } from "./packs.ts";
 import { snapshot, trustFile, trustHint } from "./plugins.ts";
 import { packHelp, programOptions } from "./program.ts";
@@ -59,9 +60,15 @@ async function run() {
     if (target === "remove" && more) { removeTrustedSource(values.games, more); console.log("removed", more); return; }
     throw new Error(help);
   }
+  const readLocalZip = (file: string) => {
+    const full = resolve(file), st = statSync(full);
+    if (!st.isFile()) throw fail("invalid_input", "Not a regular file");
+    if (st.size > ZIP_LIMITS.maxArchiveBytes) throw fail("pack_too_large", "ZIP archive exceeds maximum size");
+    return readFileSync(full);
+  };
   if (action === "install" && target && !more) {
-    const rec = target.endsWith(".zip")
-      ? installFromZip({ zipBytes: readFileSync(resolve(target)), packsDir: values.packs, gamesPath: values.games, slug: values.id, name: basename(target), subpath: values.subpath })
+    const rec = target.toLowerCase().endsWith(".zip") && !/^https?:\/\//i.test(target)
+      ? installFromZip({ zipBytes: readLocalZip(target), packsDir: values.packs, gamesPath: values.games, slug: values.id, name: basename(target), subpath: values.subpath })
       : values.entry
         ? await installFromCatalog({ catalogUrl: target, entryId: values.entry, packsDir: values.packs, gamesPath: values.games, slug: values.id })
         : await installFromGitHub({ spec: target, packsDir: values.packs, gamesPath: values.games, slug: values.id, subpath: values.subpath });
@@ -69,7 +76,7 @@ async function run() {
     return;
   }
   if (action === "update" && target && !more) {
-    const rec = await updateInstalledPack({ slug: target, packsDir: values.packs, gamesPath: values.games, zipBytes: values.zip ? readFileSync(resolve(values.zip)) : undefined });
+    const rec = await updateInstalledPack({ slug: target, packsDir: values.packs, gamesPath: values.games, zipBytes: values.zip ? readLocalZip(values.zip) : undefined });
     console.log("updated", rec.slug, rec.pluginId ? "(re-check plugin consent if code changed)" : "");
     return;
   }

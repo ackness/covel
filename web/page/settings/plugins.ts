@@ -46,7 +46,7 @@ export function createPluginsSection(): HTMLElement {
     notices.delete(perm.id);
     render();
     const res = await post<PermissionUpdate>(
-      kind === "grant" ? "/permissions/grant" : "/permissions/revoke",
+      address(kind === "grant" ? "/permissions/grant" : "/permissions/revoke"),
       kind === "grant" ? { id: perm.id, digest: perm.digest!, uses: perm.uses } : { id: perm.id },
     );
     busyId = undefined;

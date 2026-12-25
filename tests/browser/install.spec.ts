@@ -129,9 +129,11 @@ test("pack install UI: V1 ZIP refusal, V3 ZIP install waiting for A7 consent, re
   assertNoErrors();
 });
 
-test("phone width + zh-CN: pack installer and trusted sources render without overflow", async (t: TestContext) => {
+test("phone width + zh-CN: pack installer and trusted sources render without overflow and keep zh locale", async (t: TestContext) => {
   const dir = await mkdtemp(join(tmpdir(), "covel-h1-phone-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
+  const v3Path = join(dir, "lantern.zip");
+  await writeFile(v3Path, v3Zip("v1"));
   const { page, assertNoErrors } = await openApp(t, {
     browser,
     viewport: VIEWPORTS.phone,
@@ -142,8 +144,12 @@ test("phone width + zh-CN: pack installer and trusted sources render without ove
   await page.locator("nav.rail button", { hasText: "\u8bbe\u7f6e" }).click();
   const dialog = page.locator("dialog.settings-dialog[open]");
   await dialog.getByRole("heading", { name: "\u5b89\u88c5\u6269\u5c55\u5305" }).waitFor({ state: "visible" });
+  await dialog.locator('input[type="file"][aria-label="\u5b89\u88c5 ZIP"]').setInputFiles(v3Path);
+  await dialog.locator(".perm-card", { hasText: "\u706f\u7b3c v1" }).waitFor({ state: "visible" });
   await dialog.locator(".install-card summary", { hasText: "\u53d7\u4fe1\u4efb\u6765\u6e90" }).click();
   await assertNoOverflow(page, "phone zh-CN pack installer");
+  await dialog.locator(".install-item").getByRole("button", { name: "\u79fb\u9664" }).click();
+  await dialog.locator(".install-item").waitFor({ state: "detached" });
   await dialog.locator(".drawer-head button").click();
   assertNoErrors();
 });

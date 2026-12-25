@@ -3,13 +3,8 @@ import { el } from "../dom.ts";
 import { address, post, state, t } from "../start.ts";
 
 type PackMutation = {
-  ok: true;
-  installed: InstalledPackView[];
-  sources: TrustedSourcesView;
-  permissions: ExternalPluginPermission[];
-  plugins: Start["plugins"];
-  worlds: Start["worlds"];
-  pack?: InstalledPackView;
+  ok: true; installed: InstalledPackView[]; sources: TrustedSourcesView; permissions: ExternalPluginPermission[];
+  plugins: Start["plugins"]; worlds: Start["worlds"]; themes?: Start["themes"]; pack?: InstalledPackView;
 };
 
 export function createInstallPanel(onChanged: () => void): HTMLElement {
@@ -19,20 +14,12 @@ export function createInstallPanel(onChanged: () => void): HTMLElement {
 
   const setStatus = (text: string, isError = false) => { statusText = text; statusError = isError; render(); };
   const applyState = (res: PackMutation, msg: string) => {
-    state.info.installedPacks = res.installed;
-    state.info.trustedSources = res.sources;
-    state.info.permissions = res.permissions;
-    state.info.plugins = res.plugins;
-    state.info.worlds = res.worlds;
-    statusText = msg;
-    statusError = false;
-    onChanged();
-    render();
+    Object.assign(state.info, { installedPacks: res.installed, trustedSources: res.sources, permissions: res.permissions, plugins: res.plugins, worlds: res.worlds, ...(res.themes ? { themes: res.themes } : {}) });
+    statusText = msg; statusError = false; onChanged(); render();
   };
   async function runBusy(fn: () => Promise<void>): Promise<void> {
     if (busy) return;
-    busy = true;
-    render();
+    busy = true; render();
     try { await fn(); } catch { setStatus(t("unavailable"), true); }
     finally { busy = false; render(); }
   }
@@ -59,20 +46,20 @@ export function createInstallPanel(onChanged: () => void): HTMLElement {
         catalogItems = res.entries;
         return;
       }
-      const res = await post<PackMutation>("/packs/install", { kind: "github", spec: text });
+      const res = await post<PackMutation>(address("/packs/install"), { kind: "github", spec: text });
       if ("error" in res) return setStatus(t(res.error.code), true);
       applyState(res, installMsg(res.pack, text));
     });
   };
 
   const installCatalogItem = (entry: CatalogPackView) => catalogUrl && runBusy(async () => {
-    const res = await post<PackMutation>("/packs/install", { kind: "catalog", catalogUrl, entryId: entry.id });
+    const res = await post<PackMutation>(address("/packs/install"), { kind: "catalog", catalogUrl, entryId: entry.id });
     if ("error" in res) return setStatus(t(res.error.code), true);
     applyState(res, installMsg(res.pack, entry.title));
   });
 
   const mutatePack = (path: "/packs/update" | "/packs/remove", pack: InstalledPackView, key: "pack_updated" | "pack_removed") => runBusy(async () => {
-    const res = await post<PackMutation>(path, { slug: pack.slug });
+    const res = await post<PackMutation>(address(path), { slug: pack.slug });
     if ("error" in res) return setStatus(t(res.error.code), true);
     applyState(res, t(key).replace("{names}", () => res.pack?.title ?? pack.title));
   });
