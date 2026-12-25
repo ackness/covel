@@ -356,7 +356,13 @@ function openTunnel(proxy: ParsedProxy, authority: string, targetHost: string, s
     req.once("connect", (res, socket, head) => {
       if (res.statusCode !== 200) { socket.destroy(); return reject(new Error(`Proxy CONNECT rejected with status ${res.statusCode ?? 0}`)); }
       if (head.length > 0) socket.unshift(head);
-      const tlsSock = tls.connect({ socket, servername: isIP(targetHost) === 0 ? targetHost : undefined, ...tlsOptions, rejectUnauthorized: true });
+      const tlsSock = tls.connect({
+        ...tlsOptions,
+        socket,
+        servername: isIP(targetHost) === 0 ? targetHost : undefined,
+        checkServerIdentity: (_host, cert) => tls.checkServerIdentity(targetHost, cert),
+        rejectUnauthorized: true,
+      });
       const onAbort = () => { tlsSock.destroy(); reject(signal?.reason ?? new Error("Aborted")); };
       if (signal?.aborted) return onAbort();
       signal?.addEventListener("abort", onAbort, { once: true });
@@ -397,12 +403,15 @@ async function sendProxied(
   const tlsSock = await openTunnel(proxy, authority, targetHost, signal, tlsOptions);
   return new Promise((resolve, reject) => {
     let settled = false;
+    const agent = new http.Agent({ keepAlive: false });
+    agent.createConnection = () => tlsSock;
     const req = http.request(
-      {
-        hostname: targetHost, port: targetPort, method, path: `${target.pathname}${target.search}`,
-        headers: sendHeaders, createConnection: () => tlsSock, agent: false, signal,
+      { agent, method, path: `${target.pathname}${target.search}`, headers: { ...sendHeaders, connection: "close" }, signal },
+      (res) => {
+        settled = true;
+        res.once("close", () => tlsSock.destroy());
+        resolve(toResponse(res));
       },
-      (res) => { settled = true; resolve(toResponse(res)); },
     );
     req.on("error", (err) => { tlsSock.destroy(); if (!settled) { settled = true; reject(err); } });
     req.end(body && body.byteLength > 0 ? body : undefined);
@@ -425,6 +434,7 @@ export function createProxyFetch(config: EffectiveProxy | undefined, options: Pr
     const headers = new Headers(input instanceof Request ? input.headers : undefined);
     if (init?.headers) new Headers(init.headers).forEach((v, k) => headers.set(k, v));
     const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined) ?? undefined;
+    signal?.throwIfAborted();
     const redirectMode = init?.redirect ?? (input instanceof Request ? input.redirect : "follow");
     const firstProxy = currentUrl.protocol === "https:" ? config.httpsProxy : config.httpProxy;
     if (!firstProxy || shouldBypassProxy(currentUrl, config.noProxy)) return baseFetch(input, init);
