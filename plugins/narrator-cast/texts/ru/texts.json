@@ -8,6 +8,6 @@
   "settings.maxSpeakers.description": "Максимум персонажей, озвучиваемых отдельным вызовом за ход.",
   "settings.strategy": "Кто говорит следующим",
   "settings.strategy.description": "Отвечать сначала упомянутым персонажам или чередовать по очереди.",
-  "settings.strategy.mention": "Сначала упомянутые, затем по кругу",
+  "settings.strategy.mention": "Сначала упомянутые",
   "settings.strategy.round-robin": "По очереди"
 }

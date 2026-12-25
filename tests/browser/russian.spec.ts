@@ -54,5 +54,10 @@ test("desktop & phone: Russian locale renders localized Home, Settings, and game
   await phone.page.locator("button[aria-label='\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438']").click();
   await phone.page.locator("dialog.settings-dialog").waitFor({ state: "visible" });
   await assertNoOverflow(phone.page, "phone ru settings");
+  const dlg = await phone.page.evaluate(() => {
+    const el = document.querySelector("dialog.settings-dialog > .adjust");
+    return el ? { sw: el.scrollWidth, cw: el.clientWidth } : null;
+  });
+  assert.ok(dlg && dlg.sw <= dlg.cw, `phone ru settings dialog overflow: ${JSON.stringify(dlg)}`);
   phone.assertNoErrors();
 });
