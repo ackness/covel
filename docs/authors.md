@@ -16,7 +16,7 @@ mkdir -p ~/.covel-v3/packs
 cp -R templates/world ~/.covel-v3/packs/pass
 ```
 
-Edit the copy's `world.json`. Set `title` and optional `summary` by language, e.g. `{"en":"The Pass","zh":"山口"}`. Both are public. Optional `cover` names a PNG, JPG or WebP file. See [themes](../README.md#themes) for `theme` and `style`.
+Edit the copy's `world.json`. Set `title` and optional `summary` by language, e.g. `{"en":"The Pass","zh":"山口"}`. Both are public. Optional `cover` names a PNG, JPG or WebP file. See [themes](themes.md) for `theme` and `style`.
 
 List the plugins you need in `plugins`. Set `main` to `official.narrator`. To ask character questions first, include `official.character` and set `first` to its id. Put each plugin's settings under its full id in `settings`. Remove unused settings when you remove a plugin.
 
