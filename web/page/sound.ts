@@ -1,5 +1,5 @@
 import type { ViewBlock } from "../messages.ts";
-import { isAssetId, isAssetReady, waitForAsset } from "./assets.ts";
+import { isAssetId, isAssetReady, waitForAsset } from "./assets-core.ts";
 
 const WORLD_AUDIO = /^[\w-]+\/[\w-]+(?:\.[\w-]+)*\.(?:ogg|mp3|wav|webm)$/;
 const listeners = new Set<() => void>();
@@ -17,6 +17,10 @@ export function getSoundVolume(): number {
 export const setSoundEnabled = (enabled: boolean): void => (localStorage.setItem("soundEnabled", enabled ? "1" : "0"), notify());
 export const setSoundVolume = (volume: number): void =>
   (localStorage.setItem("soundVolume", String(Math.round(Math.min(1, Math.max(0, volume)) * 100) / 100)), notify());
+export function subscribeSoundPrefs(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+}
 
 /** Manages one looping scene track and live one-shot sounds for an open game. */
 export function createSoundPlayer(signal: AbortSignal) {
