@@ -31,9 +31,9 @@ export function isPostgresUrl(value: string): boolean {
 /** Redacts passwords from PostgreSQL URLs and connection strings before logging or throwing. */
 export function scrubPostgresUrl(text: string): string {
   return text
-    .replace(/(postgres(?:ql)?:\/\/[^/\s@:?#]*):[^/\s@#]*@/gi, "$1:***@")
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^/\s@:?#]*):[^/\s@#]*@/gi, "$1:***@")
     .replace(/([?&]password)=[^&\s#]+/gi, "$1=***")
-    .replace(/\b(password)\s*=\s*(?:'[^']*'|"[^"]*"|\S+)/gi, "$1=***");
+    .replace(/(^|[\s;,])(password)\s*=\s*(?:'[^']*'|"[^"]*"|[^\s&;#]+)/gi, "$1$2=***");
 }
 
 function extractSecrets(url: string): string[] {
