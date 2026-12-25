@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, main, type Ctx } from "#kernel";
 import { after } from "#contracts/after";
-import { facts } from "#contracts/facts";
+import { diffFacts, facts } from "#contracts/facts";
 import { messageSchema, model, type Message } from "#contracts/model";
 import { plot } from "#contracts/plot";
 import { review } from "#contracts/review";
@@ -134,7 +134,7 @@ async function tell(ctx: C, news: string): Promise<null> {
     const freshSys: Message | undefined =
       msgs.length === 0 ? { role: "system", text: [ctx.t("fallback_rules", { language }), ctx.settings.world].filter(Boolean).join("\n\n") } : undefined;
     if (freshSys) msgs.push(freshSys);
-    const { text: updates, changes } = diffFacts(ctx, allTold, isNarrator, factGroups);
+    const { text: updates, changes } = speakerFacts(ctx, allTold, isNarrator, factGroups);
     const user: Message = { role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news };
     msgs.push(user);
     const { text } = await ctx.use.model.text({ purpose: "narrate", messages: msgs, preview: true });
@@ -161,7 +161,7 @@ async function tell(ctx: C, news: string): Promise<null> {
     const rules = ctx.t("rules", { language, name: actor.name, voice: actor.voice || actor.name });
     const freshSys: Message | undefined = msgs.length === 0 ? { role: "system", text: [rules, ctx.settings.world].filter(Boolean).join("\n\n") } : undefined;
     if (freshSys) msgs.push(freshSys);
-    const { text: updates, changes } = diffFacts(ctx, allTold, matchActor, factGroups);
+    const { text: updates, changes } = speakerFacts(ctx, allTold, matchActor, factGroups);
     const missed = log.slice(heard[actor.id] ?? 0).filter((e) => !matchActor(e)).map((e) => e.text).join("\n\n");
     const user: Message = { role: "user", text: updates ? `${missed || news}\n\n[facts]\n${updates}` : (missed || news) };
     msgs.push(user);
@@ -199,23 +199,14 @@ async function finishTurn(ctx: C, before: string, news: string, story: string): 
   return null;
 }
 
-function diffFacts(
+function speakerFacts(
   ctx: C,
   allTold: { kind?: "actor" | "narrator"; speaker: string; changes: Record<string, string | null> }[],
   match: (t: { kind?: "actor" | "narrator"; speaker: string }) => boolean,
   factGroups: [string, string][][],
 ): { text: string; changes: Record<string, string | null> } {
-  const told = new Map(allTold.filter(match).flatMap((t) => Object.entries<string | null>(t.changes)));
-  const changes: Record<string, string | null> = {};
-  const updates: string[] = [];
-  for (const entries of factGroups) {
-    const fresh = entries.filter(([id, text]) => told.get(id) !== text);
-    for (const [id] of entries) told.delete(id);
-    Object.assign(changes, Object.fromEntries(fresh));
-    if (fresh.length > 0) updates.push(fresh.map(([, text]) => text).join("\n"));
-  }
-  const gone = [...told].filter(([, text]) => text !== null) as [string, string][];
-  for (const [id] of gone) changes[id] = null;
+  const { groups: added, gone, changes } = diffFacts(allTold.filter(match).map((t) => t.changes), factGroups);
+  const updates = added.map((g) => g.join("\n"));
   if (gone.length > 0) updates.push(ctx.t("gone", { list: gone.map(([, t]) => (t.length > 80 ? `${t.slice(0, 80)}...` : t)).join(" / ") }));
   return { text: updates.join("\n\n"), changes };
 }

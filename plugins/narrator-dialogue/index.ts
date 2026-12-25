@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, main, type Ctx } from "#kernel";
 import { after } from "#contracts/after";
-import { facts } from "#contracts/facts";
+import { diffFacts, facts } from "#contracts/facts";
 import { messageSchema, model, type Message } from "#contracts/model";
 import { plot } from "#contracts/plot";
 import { review } from "#contracts/review";
@@ -52,20 +52,11 @@ async function tell(ctx: C, news: string): Promise<null> {
 
 /** Sends only newly added, changed, or cleared facts in the newest user message. */
 async function learn(ctx: C, news: string, before: string): Promise<string> {
-  const told = new Map((await ctx.state.get("told")).flatMap(Object.entries<string | null>));
-  const changes: Record<string, string | null> = {};
-  const updates: string[] = [];
-  for (const keeper of ctx.use.facts) {
-    const entries = Object.entries(await keeper.tell({ news, before }));
-    const fresh = entries.filter(([id, text]) => told.get(id) !== text);
-    for (const [id] of entries) told.delete(id);
-    Object.assign(changes, Object.fromEntries(fresh));
-    if (fresh.length > 0) updates.push(fresh.map(([, text]) => text).join("\n"));
-  }
-  const gone = [...told].filter(([, text]) => text !== null) as [string, string][];
-  for (const [id] of gone) changes[id] = null;
-  const short = (text: string) => (text.length > 80 ? `${text.slice(0, 80)}...` : text);
-  if (gone.length > 0) updates.push(ctx.t("gone", { list: gone.map(([, text]) => short(text)).join(" / ") }));
+  const groups: [string, string][][] = [];
+  for (const keeper of ctx.use.facts) groups.push(Object.entries(await keeper.tell({ news, before })));
+  const { groups: added, gone, changes } = diffFacts(await ctx.state.get("told"), groups);
+  const updates = added.map((g) => g.join("\n"));
+  if (gone.length > 0) updates.push(ctx.t("gone", { list: gone.map(([, t]) => (t.length > 80 ? `${t.slice(0, 80)}...` : t)).join(" / ") }));
   if (updates.length > 0) await ctx.state.append("told", changes);
   return updates.join("\n\n");
 }

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createKernel, definePlugin, type Json } from "#kernel";
+import { facts } from "#contracts/facts";
 import { model, type Message } from "#contracts/model";
 import { checkPack } from "../cli/check.ts";
 import { findPacks } from "../cli/packs.ts";
@@ -649,4 +650,84 @@ test("CLI /auto stops after a failed follow-up step without retrying or making e
   // Expect exactly 4 requests total: opening narrate (1), Turn 1 narrate (2), Turn 1 judge (3), failed follow-up narrate (4).
   // No retry and no Turn 2 or Turn 3 requests!
   assert.equal(reqCount, 4, `expected /auto to stop immediately after failed follow-up, got ${reqCount} requests:\n${stdout}`);
+});
+
+test("shared diffFacts sends revocations once, resends cleanly after undo, and queries each facts@1 provider once per turn in narrator-cast", async () => {
+  let activeFact: string | undefined = "Lantern glows pale blue at the dock.";
+  let tellCount = 0;
+  const userPrompts: string[] = [];
+
+  const probeFacts = definePlugin({ id: "test.probe-facts" }).provide(facts, {
+    async tell(): Promise<Record<string, string>> {
+      tellCount += 1;
+      return activeFact ? { "test.probe/lantern": activeFact } : {};
+    },
+    async check() {
+      return "";
+    },
+  });
+  const captureModel = definePlugin({ id: "test.capture-facts", scope: "host" }).provide(model, {
+    async text({ messages }) {
+      userPrompts.push(messages.at(-1)!.text);
+      return { model: "test", text: "Quiet harbor night.", toolCalls: [], usage };
+    },
+  });
+
+  // 1. All 3 smaller narrator variants: add -> revoke once -> stay quiet -> undo -> revoke again.
+  for (const narratorId of ["official.narrator-dialogue", "official.narrator-gm", "official.narrator-spectator"] as const) {
+    activeFact = "Lantern glows pale blue at the dock.";
+    userPrompts.length = 0;
+    const kernel = createKernel({ plugins: [storageSqlite(":memory:"), captureModel, probeFacts, ...gamePlugins], texts: officialTexts });
+    const game = await kernel.create({
+      id: `diff-${narratorId.split("-")[1]}`,
+      main: narratorId,
+      plugins: [narratorId, "test.probe-facts"],
+      language: "en",
+      settings: { [narratorId]: { world: "Mist dock." } },
+    });
+    await game.resume();
+    assert.match(userPrompts.at(-1)!, /Lantern glows pale blue/);
+
+    activeFact = undefined;
+    await game.call("main@1/respond", { text: "Wait." });
+    assert.match(userPrompts.at(-1)!, /No longer true:.*Lantern glows pale blue/);
+
+    await game.call("main@1/respond", { text: "Wait again." });
+    assert.doesNotMatch(userPrompts.at(-1)!, /No longer true:/);
+
+    await game.call("kernel@1/undo", null);
+    await game.call("kernel@1/undo", null);
+    await game.call("main@1/respond", { text: "Retry wait." });
+    assert.match(userPrompts.at(-1)!, /No longer true:.*Lantern glows pale blue/);
+  }
+
+  // 2. Dual-speaker narrator-cast: each facts@1 provider is queried strictly ONCE per turn despite 2 speakers.
+  activeFact = "Bell tolls twice in the fog.";
+  tellCount = 0;
+  userPrompts.length = 0;
+  const castKernel = createKernel({ plugins: [storageSqlite(":memory:"), captureModel, probeFacts, ...gamePlugins], texts: officialTexts });
+  const castGame = await castKernel.create({
+    id: "diff-cast",
+    main: "official.narrator-cast",
+    plugins: ["official.narrator-cast", "test.probe-facts"],
+    language: "en",
+    settings: {
+      "official.narrator-cast": {
+        world: "Harbor.",
+        maxSpeakers: 2,
+        cast: [
+          { id: "a", name: "Ada", voice: "Sharp." },
+          { id: "b", name: "Ben", voice: "Calm." },
+        ],
+      },
+    },
+  });
+  await castGame.resume();
+  assert.equal(tellCount, 1, "opening turn queries facts@1 once for both speakers");
+  assert.equal(userPrompts.filter((p) => p.includes("Bell tolls twice")).length, 2);
+
+  activeFact = undefined;
+  await castGame.call("main@1/respond", { text: "Listen." });
+  assert.equal(tellCount, 2, "second turn queries facts@1 once for both speakers");
+  assert.equal(userPrompts.slice(-2).filter((p) => p.includes("No longer true:")).length, 2);
 });

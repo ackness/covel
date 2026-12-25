@@ -23,3 +23,22 @@ export const facts = defineContract("facts@1", {
     },
   },
 });
+
+/** Computes added, changed, and cleared facts in provider order against previously told records. */
+export function diffFacts(
+  previous: readonly Record<string, string | null>[],
+  groups: readonly (readonly [string, string][])[],
+): { groups: string[][]; gone: [string, string][]; changes: Record<string, string | null> } {
+  const told = new Map(previous.flatMap(Object.entries<string | null>));
+  const changes: Record<string, string | null> = {};
+  const added: string[][] = [];
+  for (const entries of groups) {
+    const fresh = entries.filter(([id, text]) => told.get(id) !== text);
+    for (const [id] of entries) told.delete(id);
+    for (const [id, text] of fresh) changes[id] = text;
+    if (fresh.length > 0) added.push(fresh.map(([, text]) => text));
+  }
+  const gone = [...told].filter(([, text]) => text !== null) as [string, string][];
+  for (const [id] of gone) changes[id] = null;
+  return { groups: added, gone, changes };
+}
