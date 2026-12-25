@@ -1,0 +1,384 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createKernel, definePlugin, fail, main, type Json } from "#kernel";
+import { changes } from "#contracts/changes";
+import { model } from "#contracts/model";
+import { sheet } from "#contracts/sheet";
+import { values } from "#contracts/values";
+import { modelDemo } from "../plugins/model-demo/index.ts";
+import { storageMemory } from "../plugins/storage-memory/index.ts";
+import { createPluginHarness, official, type PlanReply } from "./plugin-harness.ts";
+
+const PLOT_PLUGINS = ["official.narrator", "official.bookkeeper", "official.time", "official.sheet", "official.items", "official.plot"];
+const sampleValues: Json = [
+  { id: "trust", name: "Trust", start: 2, min: 0, max: 10, rule: "Rises on help." },
+  { id: "tide", name: "Tide", stages: ["low", "rising", "flood"], start: 0, forward: true, rule: "Moves with sea." },
+];
+
+test("hidden events stay secret until unlocked, expose localized hidden choices, grant rewards, and survive undo/branch/restore", async () => {
+  const points: Json = [
+    {
+      id: "secret-drawer", hidden: true, if: { trust: { min: 5 } }, tell: "Su Yao glances at a locked drawer.",
+      rewards: [{ item: "Unlogged Lantern", about: "Cold tide-stone lamp." }, { value: "tide", to: "rising" }],
+      choices: [{
+        id: "ask-register", label: "Press Su Yao about the register", tell: "Su Yao slides a copybook across.",
+        rewards: [{ item: "Register Notes", count: 2 }, { value: "trust", by: 2 }],
+      }],
+    },
+    { id: "chained", hidden: true, if: { trust: { min: 7 } }, tell: "Su Yao hands you the back-stair key." },
+  ];
+  const { game, turn, viewsOf, roundTrip } = await createPluginHarness(
+    { "official.sheet": { values: sampleValues }, "official.plot": { points } },
+    { plugins: PLOT_PLUGINS },
+  );
+
+  // Invisible before unlock; plot@1/choose rejects early calls and is hidden from model tools.
+  assert.deepEqual(await viewsOf(game, "en", "ideas"), []);
+  const opening = JSON.stringify(game.steps().flatMap((s) => s.changes).filter((c) => c.plugin === "official.narrator"));
+  assert.doesNotMatch(opening, /locked drawer|register|Unlogged Lantern|back-stair key/);
+  const early = await game.call("plot@1/choose", { id: "ask-register" });
+  assert.equal(early.ok, false);
+  assert.equal(early.error.code, "not_found");
+
+  const first = await turn("I help Su Yao", "She nods.", { name: "sheet@1/change", input: { id: "trust", by: 3 } });
+  assert.ok(!first.tools.includes("plot@1/choose"));
+  const unlockedSeq = game.steps().at(-1)!.seq;
+  assert.match(JSON.stringify(await viewsOf(game, "en", "panel")), /Unlogged Lantern/);
+  assert.match(JSON.stringify(await viewsOf(game, "en", "status")), /"rising"/);
+  assert.match(JSON.stringify(await viewsOf(game, "en", "ideas")), /\[Hidden\] Press Su Yao/);
+  assert.match(JSON.stringify(await viewsOf(game, "zh-CN", "ideas")), /\u3010\u9690\u85cf\u3011Press Su Yao/);
+  assert.match(JSON.stringify(await viewsOf(game, "ja", "ideas")), /\u3010\u96a0\u3057\u3011Press Su Yao/);
+
+  // Taking hidden choice removes it, grants rewards, chains downstream plot point, and cannot repeat.
+  assert.ok((await game.call("plot@1/choose", { id: "ask-register" })).ok);
+  assert.deepEqual(await viewsOf(game, "en", "ideas"), []);
+  assert.equal((await game.call("plot@1/choose", { id: "ask-register" })).ok, false);
+  assert.match(JSON.stringify(await viewsOf(game, "en", "panel")), /Register Notes.*2/);
+  assert.match(JSON.stringify(await viewsOf(game, "en", "status")), /"7\/10"/);
+
+  const restored = await roundTrip("hid-copy");
+  assert.match(JSON.stringify(await viewsOf(restored, "en", "status")), /"7\/10"/);
+  assert.deepEqual(await viewsOf(restored, "en", "ideas"), []);
+
+  const after = await turn("I examine the notes", "Cold ink gleams.");
+  assert.match(after.narrator, /Su Yao glances at a locked drawer\./);
+  assert.match(after.narrator, /Su Yao slides a copybook across\./);
+  assert.match(after.narrator, /Su Yao hands you the back-stair key\./);
+
+  // Undo/goto back to unlockedSeq restores hidden choice and removes Register Notes.
+  assert.ok((await game.call("kernel@1/goto", { step: unlockedSeq })).ok);
+  assert.doesNotMatch(JSON.stringify(await viewsOf(game, "en", "panel")), /Register Notes/);
+  assert.match(JSON.stringify(await viewsOf(game, "en", "ideas")), /Press Su Yao/);
+
+  // Duplicate choice ids and duplicate point ids are rejected cleanly; degrades without items/sheet.
+  await assert.rejects(
+    createPluginHarness({ "official.plot": { points: [{ id: "e1", hidden: true, when: "A", choices: [{ id: "dup", label: "1" }] }, { id: "e2", hidden: true, when: "B", choices: [{ id: "dup", label: "2" }] }] } }),
+    { code: "invalid_input", message: /two choices have the same id/ },
+  );
+  await assert.rejects(
+    createPluginHarness({ "official.plot": { points: [{ id: "x", stage: "Start" }, { id: "x", hidden: true, when: "Never", tell: "SECRET" }] } }),
+    { code: "invalid_input", message: /two points have the same id/ },
+  );
+  const solo = await createPluginHarness(
+    { "official.plot": { points: [{ id: "s", hidden: true, when: "Bell.", rewards: [{ item: "Ghost Key" }, { value: "trust", by: 1 }], choices: [{ id: "c1", label: "Open" }] }] } },
+    { plugins: ["official.narrator", "official.bookkeeper", "official.plot"] },
+  );
+  await solo.turn("Wait", "Bell tolls.", { name: "plot@1/happened", input: { id: "s" } });
+  assert.ok((await solo.game.call("plot@1/choose", { id: "c1" })).ok);
+  assert.deepEqual(await solo.viewsOf(solo.game, "en", "ideas"), []);
+});
+
+test("planner stays off by default, schedules if-gated events concurrently with bookkeeper, preserves prefix, and handles faults", async () => {
+  // Off by default -> zero planner calls.
+  const off = await createPluginHarness({ "official.sheet": { values: sampleValues }, "official.plot": { points: [] } });
+  for (let i = 0; i < 3; i++) assert.equal((await off.turn(`T${i}`, "Fog.")).planned, 0);
+
+  const planReplies: PlanReply[] = [
+    {
+      toolCalls: [{
+        name: "plan",
+        input: {
+          points: [
+            { if: { unknown: { min: 1 } }, tell: "Ignored." },
+            {
+              if: { trust: { min: 5 } }, tell: "A dockhand slips a brass key.",
+              choices: [{ label: "Claim brass key", tell: "You pocket it.", rewards: [{ item: "Brass Key" }, { value: "trust", to: "wrong-type" }] }],
+              rewards: [{ item: "Folded Map" }],
+            },
+          ],
+        },
+      }],
+    },
+    { text: "```json\n" + JSON.stringify({ points: [{ if: { tide: ["flood"] }, tell: "Salt cellar floods." }] }) + "\n```" },
+  ];
+  const h = await createPluginHarness(
+    { "official.sheet": { values: sampleValues }, "official.plot": { points: [{ id: "dock", quest: "Pier", goal: "Meet dockhand", when: "Meet." }], planner: { enabled: true, every: 2, maxPlanned: 2 } } },
+    { plugins: PLOT_PLUGINS, planReplies },
+  );
+
+  assert.equal((await h.turn("Watch pier", "Lamps sway.")).planned, 0);
+  const beforePlan = h.game.steps().at(-1)!.seq;
+  const t2 = await h.turn(
+    "Greet dockhand", "He nods.",
+    { name: "plot@1/happened", input: { id: "dock" } },
+    { name: "plot@1/begin", input: { quest: "Rope", about: "Needs rope.", goals: ["Bring rope"] } },
+    { name: "sheet@1/change", input: { id: "trust", by: 1 } },
+  );
+  assert.equal(t2.planned, 1);
+  assert.match(JSON.stringify(await h.viewsOf(h.game, "en", "panel")), /Rope \(0\/1\).*Pier \(1\/1\)/);
+  assert.deepEqual(await h.viewsOf(h.game, "en", "ideas"), []);
+
+  // Trust hits 5 -> planned hidden event unlocks & keeps prompt prefix intact.
+  const t3 = await h.turn("Help haul", "He grins.", { name: "sheet@1/change", input: { id: "trust", by: 2 } });
+  assert.deepEqual(t3.narrateMessages.slice(0, t2.narrateMessages.length), t2.narrateMessages);
+  assert.match(JSON.stringify(await h.viewsOf(h.game, "en", "panel")), /Folded Map/);
+  const opt = ((await h.viewsOf(h.game, "en", "ideas"))[0]!.block as { options: { label: string; call: string; input: Json }[] }).options[0]!;
+  assert.equal(opt.label, "[Hidden] Claim brass key");
+  assert.ok((await h.game.call(opt.call, opt.input)).ok);
+  assert.match(JSON.stringify(await h.viewsOf(h.game, "en", "panel")), /Brass Key/);
+
+  // Turn 4 hits maxPlanned=2; Turn 6 makes 0 planner calls; restore keeps Brass Key; goto rewinds cleanly.
+  const t4 = await h.turn("Check locker", "Rusty.");
+  assert.equal(t4.planned, 1);
+  assert.match(t4.narrator, /A dockhand slips a brass key\./);
+  await h.turn("Look", "Mist.");
+  assert.equal((await h.turn("Wait", "Mist.")).planned, 0);
+  assert.match(JSON.stringify(await h.viewsOf(await h.roundTrip("plan-copy"), "en", "panel")), /Brass Key/);
+  assert.ok((await h.game.call("kernel@1/goto", { step: beforePlan })).ok);
+  assert.doesNotMatch(JSON.stringify(await h.viewsOf(h.game, "en", "panel")), /Folded Map|Brass Key/);
+
+  // Read-only time target dropped without burning maxPlanned quota; malformed/failing replies & model-free worlds don't crash.
+  const ro = await createPluginHarness(
+    {
+      "official.sheet": { values: sampleValues },
+      "official.time": { clock: { parts: ["Morning", "Evening"], start: 0, day: 1 } },
+      "official.plot": { points: [], planner: { enabled: true, every: 1, maxPlanned: 1 } },
+    },
+    {
+      plugins: PLOT_PLUGINS,
+      planReplies: [
+        { toolCalls: [{ name: "plan", input: { points: [{ if: { elapsed: { min: 1 } }, rewards: [{ value: "elapsed", by: 5 }] }] } }] },
+        { toolCalls: [{ name: "plan", input: { points: [{ if: { elapsed: { min: 2 } }, rewards: [{ value: "trust", by: 2 }] }] } }] },
+      ],
+    },
+  );
+  assert.equal((await ro.turn("Look clock", "Morning.")).planned, 1);
+  assert.equal((await ro.turn("Wait dusk", "Dusk.")).planned, 1);
+  await ro.turn("Check standing", "Warm.");
+  assert.match(JSON.stringify(await ro.viewsOf(ro.game, "en", "status")), /"4\/10"/);
+
+  const faults = await createPluginHarness(
+    { "official.sheet": { values: sampleValues }, "official.plot": { points: [], planner: { enabled: true, every: 1, maxPlanned: 4 } } },
+    { planReplies: [{ text: "not json" }, { toolCalls: [{ name: "plan", input: "{bad" }] }, { toolCalls: [{ name: "plan", input: { points: [{ if: {}, tell: "X" }] } }] }, { fail: true }] },
+  );
+  for (let i = 0; i < 4; i++) await faults.turn(`Step ${i}`, "Quiet.");
+  assert.ok((await faults.game.call("kernel@1/change", { off: ["official.plot"] })).ok);
+  assert.equal((await faults.turn("Walk", "Lamps.")).planned, 0);
+
+  const plainMain = definePlugin({ id: "test.plain" }).provide(main, {
+    respond: async (_, ctx) => (await ctx.show({ type: "text", text: "Quiet." }), null),
+    takeOver: async (_, ctx) => (await ctx.show({ type: "text", text: "Start." }), null),
+  });
+  const k0 = createKernel({ plugins: [storageMemory(), plainMain, ...official.plugins], texts: official.texts });
+  const g0 = await k0.create({ id: "m0", main: "test.plain", plugins: ["test.plain", "official.sheet", "official.plot"], settings: { "official.sheet": { values: sampleValues }, "official.plot": { points: [], planner: { enabled: true, every: 1 } } } });
+  await g0.resume();
+  assert.ok((await g0.call("main@1/respond", { text: "Hello" })).ok);
+});
+
+test("opening narrator receives post-reward facts, dynamic ids stay isolated, multi-sheet rewards route, and reward errors roll back", async () => {
+  // Opening narrator across all 5 narrator plugins sees post-reward facts even when sheet/items register before plot.
+  for (const mainId of ["official.narrator", "official.narrator-dialogue", "official.narrator-cast", "official.narrator-gm", "official.narrator-spectator"] as const) {
+    const prompts: string[] = [];
+    const spyModel = definePlugin({ id: "test.open-model", scope: "host" }).provide(model, {
+      async text({ purpose, messages }) {
+        if (purpose === "narrate" || purpose === "actor") prompts.push(messages.at(-1)!.text);
+        return { model: "test", text: "Lights flare.", toolCalls: [], usage: { input: 10, cached: 0, output: 10 } };
+      },
+    });
+    const k = createKernel({ plugins: [storageMemory(), spyModel, ...official.plugins], texts: official.texts });
+    const g = await k.create({
+      id: `open-${mainId}`, main: mainId, plugins: [mainId, "official.sheet", "official.items", "official.plot"],
+      settings: {
+        [mainId]: mainId === "official.narrator-cast" ? { world: "Pier.", cast: [{ id: "su", name: "Su", voice: "Calm." }] } : { world: "Pier." },
+        "official.sheet": { values: [{ id: "score", name: "Score", start: 0, min: 0, max: 10, rule: "Points." }] },
+        "official.items": { start: [] },
+        "official.plot": { points: [{ id: "s0", stage: "Prologue", rewards: [{ value: "score", by: 2 }, { item: "Key" }] }] },
+      },
+    });
+    await g.resume();
+    assert.match(prompts[0]!, /Score: 2\/10/);
+    assert.match(prompts[0]!, /Key/);
+  }
+
+  // Dynamic plot@1/begin id completed must NOT unlock a later hidden preset added with the exact same id.
+  const dyn = await createPluginHarness({ "official.sheet": { values: sampleValues }, "official.plot": { points: [] } });
+  await dyn.turn("Promise", "Errand.", { name: "plot@1/begin", input: { quest: "Pier", about: "Inspect.", goals: ["Check pier"] } });
+  const takenId = (dyn.game.steps().flatMap((s) => s.changes).findLast((c) => c.plugin === "official.plot" && c.key === "taken")!.value as { id: string }).id;
+  await dyn.turn("Checked", "Quiet.", { name: "plot@1/happened", input: { id: takenId } });
+  assert.ok((await dyn.game.call("kernel@1/change", { add: { "official.plot": { points: [{ id: takenId, hidden: true, quest: "Secret", goal: "SEC", when: "Never", tell: "SECRET_TELL", choices: [{ id: "sc", label: "SEC" }] }] } } })).ok);
+  assert.deepEqual(await dyn.viewsOf(dyn.game, "en", "ideas"), []);
+  const qSearch = await dyn.game.call("plot@1/search", { query: "Secret" });
+  assert.ok(qSearch.ok && (qSearch.value as unknown[]).length === 0);
+  assert.doesNotMatch((await dyn.turn("Walk", "Quiet.")).narrator, /SECRET_TELL/);
+
+  // Multi-sheet: planner and grantRewards route writes to a second sheet plugin.
+  let altVal = 0;
+  const secondSheet = definePlugin({ id: "test.alt-sheet" })
+    .provide(values, { async values() { return { alt: altVal }; } })
+    .provide(sheet, {
+      async change({ id, by }) { if (id !== "alt") throw fail("not_found", id); altVal += by; return null; },
+      async move() { throw fail("invalid_input", "no stages"); },
+      async set() { return null; },
+      async hidden() { return []; },
+      async writable() { return { alt: { kind: "number" as const, min: 0, max: 10, forward: false } }; },
+    });
+  const multi = await createPluginHarness(
+    { "official.sheet": { values: sampleValues }, "official.plot": { points: [], planner: { enabled: true, every: 1, maxPlanned: 1 } } },
+    {
+      plugins: ["official.narrator", "official.time", "official.sheet", "test.alt-sheet", "official.plot"],
+      extraPlugins: [secondSheet],
+      planReplies: [{ toolCalls: [{ name: "plan", input: { points: [{ if: { elapsed: { min: 2 } }, rewards: [{ value: "alt", by: 2 }] }] } }] }],
+    },
+  );
+  await multi.turn("Plan it.");
+  await multi.turn("Wait for dusk.");
+  assert.equal(altVal, 2);
+
+  // grantRewards skips absent/forward-locked values, surfaces invalid_input, and propagates listener not_allowed atomically.
+  const bad = await createPluginHarness({
+    "official.sheet": { values: [{ id: "trust", name: "Trust", start: 2, min: 0, max: 10, forward: true, rule: "Trust." }] },
+    "official.plot": {
+      points: [
+        { id: "ok-skip", hidden: true, when: "Skip", rewards: [{ value: "missing", by: 1 }, { value: "trust", by: -1 }] },
+        { id: "open", stage: "Start", choices: [{ id: "broken", label: "Broken", rewards: [{ value: "trust", to: "not-a-stage" }] }] },
+      ],
+    },
+  });
+  await bad.turn("Skip", "Ok.", { name: "plot@1/happened", input: { id: "ok-skip" } });
+  const broken = await bad.game.call("plot@1/choose", { id: "broken" });
+  assert.equal(broken.ok, false);
+  assert.equal(broken.error.code, "invalid_input");
+
+  const blocker = definePlugin({ id: "test.block" }).provide(changes, {
+    async changed(ev) { if (ev.id === "trust") throw fail("not_allowed", "rejected"); return null; },
+  });
+  const bk = createKernel({ plugins: [storageMemory(), modelDemo(), blocker, ...official.plugins], texts: official.texts });
+  const bg = await bk.create({
+    id: "blk", main: "official.narrator", plugins: ["official.narrator", "official.sheet", "official.plot", "test.block"],
+    settings: { "official.sheet": { values: sampleValues }, "official.plot": { points: [{ id: "s", stage: "Start", choices: [{ id: "c1", label: "Boost", rewards: [{ value: "trust", by: 1 }] }] }] } },
+  });
+  await bg.resume();
+  const beforeSteps = bg.steps().length;
+  const blocked = await bg.call("plot@1/choose", { id: "c1" });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.error.code, "not_allowed");
+  assert.equal(bg.steps().length, beforeSteps);
+});
+
+test("quests render giver/reward/deadlines, expire via official.time, support search/filter, hide secret expiry, and chunk >100 rows", async () => {
+  const points: Json = [
+    { id: "deliver-lamp", quest: "Lantern Run", about: "Carry lamp.", giver: "Su Yao", reward: "Signal Whistle", goal: "Deliver lamp before Day 2", when: "Hand lamp.", deadline: { if: { day: { min: 2 } }, label: "Before Day 2", missed: "Tower went dark." }, rewards: [{ item: "Signal Whistle" }, { value: "rep", by: 2 }] },
+    { id: "repair-bell", quest: "Clocktower Watch", giver: "Old Ge", reward: "Harbor Pass", goal: "Oil chain", when: "Oil chain.", rewards: [{ item: "Harbor Pass" }] },
+    { id: "salt", quest: "Salt Ledger", giver: "Su Yao", reward: "3 silver", goal: "Count casks", when: "Count casks." },
+    { id: "hidden-goal", quest: "Secret Vault", giver: "Iron Meg", goal: "UNSEEN_EXPIRE", hidden: true, when: "Open hatch.", deadline: { if: { elapsed: { min: 1 } }, label: "SECRET-L", missed: "SECRET_MISSED_FACT" } },
+    { id: "locked-followup", quest: "Aftermath", giver: "Su Yao", goal: "Report", after: ["repair-bell"], when: "Report." },
+    { id: "vis-cancel", quest: "Smuggler", goal: "Help smuggler", when: "Help.", deadline: { if: { elapsed: { min: 20 } }, label: "Day 10", missed: "SMUGGLER_EXPIRED" } },
+    { id: "blocker", when: "Alert guard.", cancels: ["vis-cancel"] },
+  ];
+  const h = await createPluginHarness(
+    {
+      "official.time": { clock: { parts: ["Morning", "Evening"], start: 0, day: 1 } },
+      "official.sheet": { values: [{ id: "rep", name: "Reputation", start: 0, min: 0, max: 10, rule: "Rep." }] },
+      "official.plot": { points },
+    },
+    { plugins: PLOT_PLUGINS },
+  );
+
+  // Initial card localization (en/zh-CN/ja) & read-only search hiding secret/prerequisite quests.
+  const plotCards = (await h.viewsOf(h.game, "en", "panel")).filter((v) => v.plugin === "official.plot" && v.block.type === "card");
+  assert.equal((plotCards[0]!.block as { title: string }).title, "Lantern Run (0/1)");
+  const zhRows = ((await h.viewsOf(h.game, "zh-CN", "panel")).find((v) => v.plugin === "official.plot" && v.block.type === "card")!.block as { rows: { name: string }[] }).rows;
+  assert.deepEqual(zhRows.slice(0, 2).map((r) => r.name), ["\u59d4\u6258\u4eba", "\u62a5\u916c"]);
+  const jaRows = ((await h.viewsOf(h.game, "ja", "panel")).find((v) => v.plugin === "official.plot" && v.block.type === "card")!.block as { rows: { name: string }[] }).rows;
+  assert.deepEqual(jaRows.slice(0, 2).map((r) => r.name), ["\u4f9d\u983c\u4eba", "\u5831\u916c"]);
+
+  const steps0 = h.game.steps().length;
+  const search = async (input: Json) => {
+    const r = await h.game.call("plot@1/search", input);
+    assert.ok(r.ok);
+    return (r.value as { quest: string }[]).map((q) => q.quest);
+  };
+  assert.deepEqual(await search({}), ["Lantern Run", "Clocktower Watch", "Salt Ledger", "Smuggler"]);
+  assert.equal(h.game.steps().length, steps0);
+  assert.deepEqual(await search({ giver: "su yao" }), ["Lantern Run", "Salt Ledger"]);
+  assert.deepEqual(await search({ query: "whistle" }), ["Lantern Run"]);
+  assert.deepEqual(await search({ query: "UNSEEN" }), []);
+
+  // Turn 1: complete repair-bell, begin dynamic quest with giver+reward, cancel vis-cancel; hidden-goal expires silently!
+  const t1 = await h.turn(
+    "Oil chain", "Bell rings.",
+    { name: "plot@1/happened", input: { id: "repair-bell" } },
+    { name: "plot@1/begin", input: { quest: "Salt Vault", about: "Check lock.", giver: "Iron Meg", reward: "3 silver", goals: ["Inspect lock"] } },
+    { name: "plot@1/happened", input: { id: "blocker" } },
+  );
+  const t1Text = h.game.steps().at(-1)!.shows.map((s) => h.game.render(s, "en")).map((b) => (b.type === "text" ? b.text : "")).join("\n");
+  assert.doesNotMatch(t1Text, /UNSEEN_EXPIRE|SECRET-L/);
+  assert.match(t1Text, /Goal missed: Help smuggler/);
+  assert.match(JSON.stringify(await h.viewsOf(h.game, "en", "panel")), /Harbor Pass/);
+  assert.match(JSON.stringify(await h.viewsOf(h.game, "en", "panel")), /Iron Meg.*3 silver/);
+
+  // Turn 2: Day 2 auto-expires Lantern Run with notice & cache-safe prompt prefix.
+  const beforeExpire = h.game.steps().at(-1)!.seq;
+  const t2 = await h.turn("Wander docks", "Dawn breaks.");
+  assert.deepEqual(t2.narrateMessages.slice(0, t1.narrateMessages.length), t1.narrateMessages);
+  assert.doesNotMatch(t2.narrator, /SECRET_MISSED_FACT|SMUGGLER_EXPIRED/);
+  assert.ok(h.game.steps().at(-1)!.shows.map((s) => h.game.render(s, "en")).some((b) => b.type === "text" && b.text === "Deadline passed (Before Day 2): Deliver lamp before Day 2"));
+
+  // Turn 3: deadline.missed told to narrator; expired goal cannot complete.
+  const t3 = await h.turn("Look tower", "Dark.", { name: "plot@1/happened", input: { id: "deliver-lamp" } });
+  assert.match(t3.narrator, /Tower went dark\./);
+  assert.doesNotMatch(JSON.stringify((await h.viewsOf(h.game, "en", "panel")).filter((v) => v.plugin === "official.items")), /Signal Whistle/);
+
+  // Filter form (en/zh-CN/ja), no-op zero step, empty state, restore, undo, and second-route timely completion.
+  const plotBlocks = async (target = h.game, lang = "en") => (await h.viewsOf(target, lang, "panel")).filter((v) => v.plugin === "official.plot").map((v) => v.block);
+  const zhForm = (await plotBlocks(h.game, "zh-CN"))[0]!;
+  assert.ok(zhForm.type === "form" && zhForm.fields.some((f) => f.kind === "select" && f.options[0]!.label.startsWith("\u5168\u90e8")));
+  assert.ok((await h.game.call("plot@1/filter", { status: "missed" })).ok);
+  const afterFilterSteps = h.game.steps().length;
+  assert.ok((await h.game.call("plot@1/filter", { status: "missed" })).ok);
+  assert.equal(h.game.steps().length, afterFilterSteps);
+  assert.deepEqual((await plotBlocks()).filter((b) => b.type === "card").map((b) => b.title), ["Lantern Run (0/1)", "Smuggler (0/1)"]);
+  assert.ok((await h.game.call("plot@1/filter", { query: "nonexistent" })).ok);
+  assert.equal((await plotBlocks()).filter((b) => b.type === "card")[0]?.title, "No matching quests");
+  assert.equal((await plotBlocks(await h.roundTrip("q-copy"))).filter((b) => b.type === "card")[0]?.title, "No matching quests");
+  assert.ok((await h.game.call("kernel@1/undo", null)).ok);
+  assert.equal((await plotBlocks()).filter((b) => b.type === "card").length, 2);
+
+  // Branch back before Day 2 and finish Lantern Run in time -> earns Signal Whistle + 2 Reputation.
+  assert.ok((await h.game.call("kernel@1/goto", { step: beforeExpire })).ok);
+  await h.turn("Sprint to tower", "Delivered.", { name: "plot@1/happened", input: { id: "deliver-lamp" } });
+  assert.match(JSON.stringify(await h.viewsOf(h.game, "en", "panel")), /Signal Whistle/);
+  assert.match(JSON.stringify(await h.viewsOf(h.game, "en", "status")), /"2\/10"/);
+
+  // Degrades without official.time and when official.plot is disabled.
+  const noTime = await createPluginHarness(
+    { "official.plot": { points: [{ id: "t", quest: "Tide", goal: "Dock", when: "Dock.", deadline: { if: { day: { min: 2 } }, label: "Day 2" } }] } },
+    { plugins: ["official.narrator", "official.bookkeeper", "official.plot"] },
+  );
+  await noTime.turn("Walk", "Mist.");
+  assert.match(JSON.stringify(await noTime.viewsOf(noTime.game, "en", "panel")), /open \(Day 2\)/);
+  assert.ok((await noTime.game.call("kernel@1/change", { off: ["official.plot"] })).ok);
+  assert.deepEqual(await noTime.viewsOf(noTime.game, "en", "panel"), []);
+
+  // Quest cards chunk cleanly at 100 rows (2 metadata + 98 goals = [100]; +1 dynamic -> [100, 1]).
+  const makeGoals = (n: number) => Array.from({ length: n }, (_, i) => ({
+    id: `g-${i}`, quest: "Grand Ledger", ...(i === 0 ? { about: "Audit.", giver: "Su Yao", reward: "Gold Seal" } : {}),
+    goal: `Berth #${i + 1}`, when: `Inspect #${i + 1}.`,
+  }));
+  const chunk = await createPluginHarness({ "official.plot": { points: makeGoals(98) } });
+  const c100 = (await chunk.viewsOf(chunk.game, "en", "panel")).filter((v) => v.plugin === "official.plot" && v.block.type === "card");
+  assert.deepEqual(c100.map((c) => (c.block.type === "card" ? c.block.rows.length : 0)), [100]);
+  assert.ok((await chunk.game.call("kernel@1/change", { add: { "official.plot": { points: [{ id: "g-99", quest: "Grand Ledger", goal: "Berth #99", when: "Done." }] } } })).ok);
+  const c101 = (await chunk.viewsOf(chunk.game, "en", "panel")).filter((v) => v.plugin === "official.plot" && v.block.type === "card");
+  assert.deepEqual(c101.map((c) => (c.block.type === "card" ? c.block.rows.length : 0)), [100, 1]);
+});

@@ -1,0 +1,338 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { cp, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { createKernel, type Game } from "#kernel";
+import { checkPack } from "../cli/check.ts";
+import { findPacks, worldsFolder } from "../cli/packs.ts";
+import { createProgram, loadWorld } from "../cli/program.ts";
+import type { SceneState } from "../contracts/scene.ts";
+import { modelDemo } from "../plugins/model-demo/index.ts";
+import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { cleanup } from "./cleanup.ts";
+import { faces, official } from "./plugin-harness.ts";
+
+const REPO_ROOT = resolve(import.meta.dirname, "..");
+const IMAGE_EXT = /\.(webp|png|jpe?g|gif|avif)$/i;
+const V1_LEFTOVERS = new Set(["world.yaml", "world.yml", "WORLD.md", "WORLD.en-US.md", "manifest.json"]);
+
+async function readScene(game: Game): Promise<SceneState> {
+  const res = await game.call("scene@1/current", null);
+  assert.ok(res.ok);
+  return res.value as SceneState;
+}
+
+async function viewJson(game: Game, language?: string): Promise<string> {
+  return JSON.stringify((await game.views()).map((v) => game.render(v, language)));
+}
+
+test("all 4 official worlds pass bilingual checkPack, have zero V1 leftovers, and reference 100% of disk images", async () => {
+  const packs = findPacks();
+  assert.equal(packs.errors.size, 0);
+
+  for (const slug of ["mistport", "haruka-academy", "lantern-barrow", "last-train"] as const) {
+    const dir = join(worldsFolder, slug);
+    const { games, problems } = await checkPack(packs, dir);
+    assert.deepEqual(problems, [], `${slug} checkPack problems`);
+    assert.deepEqual(games.map((g) => g.id), [`${slug}-en`, `${slug}-zh`]);
+
+    const files = await readdir(dir);
+    for (const file of files) assert.equal(V1_LEFTOVERS.has(file), false, `${slug}: unexpected V1 leftover ${file}`);
+
+    const manifest = JSON.parse(await readFile(join(dir, "world.json"), "utf8")) as { cover?: string; main?: string };
+    const diskImages = files.filter((f) => IMAGE_EXT.test(f)).sort();
+    if (slug === "haruka-academy") {
+      assert.equal(diskImages.length, 27);
+      assert.equal(manifest.main, "official.narrator-dialogue");
+    }
+
+    const referenced = new Set<string>();
+    if (manifest.cover) referenced.add(manifest.cover);
+    const pattern = new RegExp(`"image":"${slug}/([^"]+)"`, "g");
+    for (const lang of ["en", "zh"] as const) {
+      const { start } = await loadWorld(dir, lang);
+      for (const [, name] of JSON.stringify(start.settings).matchAll(pattern)) referenced.add(name!);
+    }
+    assert.deepEqual(diskImages, [...referenced].sort(), `${slug}: disk images must match referenced assets`);
+  }
+});
+
+test("Haruka Academy plays en to Festival Day with day/night backdrops, affinity, hidden choice, undo/restart/restore, and zh smoke", async (t) => {
+  const clean = cleanup(t);
+  const dir = await mkdtemp(join(tmpdir(), "covel-haruka-"));
+  clean.dir(dir);
+  const harukaDir = join(worldsFolder, "haruka-academy");
+
+  // Full English playthrough to Festival Day (120 turns = 20 days).
+  const db = join(dir, "haruka-en.db");
+  const prog = await createProgram({ games: db });
+  clean.add(() => prog.close());
+  const enStart = (await loadWorld(harukaDir, "en")).start;
+  const game = await prog.kernel.create({ id: "haruka-en", ...enStart });
+  assert.ok((await game.resume())?.ok);
+
+  const s0 = await readScene(game);
+  assert.equal(s0.place, "classroom-2b");
+  assert.equal(s0.timeOfDay, "Morning");
+  assert.equal(s0.backdrop, "haruka-academy/classroom-2b-day.webp");
+  assert.deepEqual(s0.present.map((p) => p.id), ["kamishiro-mio", "asakura-rin"]);
+
+  const rels = await game.call("relations@1/list", null);
+  assert.ok(rels.ok);
+  const graph = rels.value as { nodes: { id: string }[]; edges: { from: string; to: string }[] };
+  assert.equal(graph.nodes.length, 13);
+  assert.equal(graph.edges.length, 10);
+  assert.equal(graph.edges.some((e) => e.from === "toujou-akane" && e.to === "literature-club"), false);
+
+  const openQuests = await game.call("plot@1/search", { status: "open", giver: "", query: "" });
+  assert.ok(openQuests.ok && (openQuests.value as unknown[]).length === 4);
+  assert.ok((await viewJson(game, "en")).includes("First Week: Opening Notice"));
+
+  assert.ok((await game.call("main@1/respond", { text: "Talk to Mio Kamishiro and Rin Asakura about Spring Mint and Class 2-B." })).ok);
+  for (let i = 0; i < 3; i++) assert.ok((await game.call("main@1/respond", { text: `Prepare step ${i + 1}` })).ok);
+  const dusk = await readScene(game);
+  assert.equal(dusk.timeOfDay, "Dusk");
+  assert.equal(dusk.backdrop, "haruka-academy/classroom-2b-night.webp");
+
+  const loreRes = await game.call("lore@1/search", {});
+  assert.ok(loreRes.ok);
+  const loreIds = (loreRes.value as { entries: { id: string }[] }).entries.map((e) => e.id);
+  for (const id of ["kamishiro-mio", "asakura-rin", "item-spring-mint", "place-classroom-2b"]) assert.ok(loreIds.includes(id));
+  assert.equal(loreIds.includes("legend-founding-issue"), false);
+
+  assert.ok((await game.call("scene@1/move", { place: "sakurazaka-seawall", present: ["kamishiro-mio", "shiraishi-yuma"] })).ok);
+  const seawall = await readScene(game);
+  assert.equal(seawall.backdrop, "haruka-academy/sakurazaka-seawall-night.webp");
+  assert.deepEqual(seawall.present.map((p) => p.id), ["kamishiro-mio", "shiraishi-yuma"]);
+  assert.ok((await game.call("scene@1/move", { place: "literature-clubroom", present: ["kamishiro-mio"] })).ok);
+  assert.equal((await readScene(game)).backdrop, "haruka-academy/literature-clubroom.webp");
+
+  assert.ok((await game.call("sheet@1/set", { id: "kamishiro-mio", value: 15 })).ok);
+  assert.ok(JSON.stringify(game.steps().at(-1)!.shows.map((s) => game.render(s, "en"))).includes("Familiar"));
+  assert.ok((await game.views()).flatMap((v) => (v.block.type === "choices" ? v.block.options : [])).some((o) => o.call === "plot@1/choose" && (o.input as { id?: string }).id === "read-mio-tucked-draft"));
+  assert.ok((await game.call("plot@1/choose", { id: "read-mio-tucked-draft" })).ok);
+
+  assert.ok((await game.call("sheet@1/set", { id: "club_review", value: "Preserved" })).ok);
+  assert.ok((await viewJson(game, "en")).includes("Preserved"));
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.equal((await game.views()).filter((v) => v.block.type === "card").map((v) => JSON.stringify(game.render(v, "en"))).join("\n").includes("Preserved"), false);
+  assert.ok((await game.call("sheet@1/set", { id: "club_review", value: "Preserved" })).ok);
+
+  for (let i = 0; i < 116; i++) assert.ok((await game.call("main@1/respond", { text: `Festival prep ${i + 1}` })).ok);
+  assert.ok((await viewJson(game, "en")).includes("Festival Day"));
+
+  const saved = await prog.kernel.save("haruka-en");
+  const reopenedProg = await createProgram({ games: db });
+  clean.add(() => reopenedProg.close());
+  const reopened = await reopenedProg.kernel.open("haruka-en");
+  assert.ok((await viewJson(reopened, "en")).includes("Festival Day"));
+  assert.equal((await readScene(reopened)).place, "literature-clubroom");
+
+  const fresh = await createProgram({ games: ":memory:" });
+  clean.add(() => fresh.close());
+  const restored = await fresh.kernel.restore("restored-en", saved);
+  assert.ok((await viewJson(restored, "en")).includes("Festival Day"));
+  assert.equal((await readScene(restored)).place, "literature-clubroom");
+
+  // Bilingual zh smoke: localized day/night flip, lore discovery, affinity level, hidden choice, and undo.
+  const zhGame = await fresh.kernel.create({ id: "haruka-zh", ...(await loadWorld(harukaDir, "zh")).start });
+  assert.ok((await zhGame.resume())?.ok);
+  assert.equal((await readScene(zhGame)).timeOfDay, "\u65e9\u8bfb");
+  assert.ok((await viewJson(zhGame, "zh")).includes("\u7b2c\u4e00\u5468\uff1a\u7b79\u5907\u542f\u52a8"));
+  assert.ok((await zhGame.call("main@1/respond", { text: "\u548c\u795e\u4ee3\u6faa\u3001\u671d\u4ed3\u51db\u5728\u4e8c\u5e74 B \u7ec4\u804a\u8d77\u300a\u6625\u98ce\u8584\u8377\u300b\u3002" })).ok);
+  for (let i = 0; i < 3; i++) assert.ok((await zhGame.call("main@1/respond", { text: `step ${i}` })).ok);
+  const zhDusk = await readScene(zhGame);
+  assert.equal(zhDusk.timeOfDay, "\u9ec4\u660f");
+  assert.equal(zhDusk.backdrop, "haruka-academy/classroom-2b-night.webp");
+  assert.ok((await zhGame.call("sheet@1/set", { id: "kamishiro-mio", value: 15 })).ok);
+  assert.ok(JSON.stringify(zhGame.steps().at(-1)!.shows.map((s) => zhGame.render(s, "zh"))).includes("\u719f\u7edc"));
+  assert.ok((await zhGame.call("plot@1/choose", { id: "read-mio-tucked-draft" })).ok);
+  assert.ok((await zhGame.call("sheet@1/set", { id: "club_review", value: "\u6210\u529f\u4fdd\u7559" })).ok);
+  assert.ok((await viewJson(zhGame, "zh")).includes("\u6210\u529f\u4fdd\u7559"));
+});
+
+test("Lantern Barrow and Last Train play through point-buy, checks, combat/deadlines, endings, undo/restart/restore, and zh", async (t) => {
+  const clean = cleanup(t);
+  const dir = await mkdtemp(join(tmpdir(), "covel-worlds-play-"));
+  clean.dir(dir);
+  const queue: number[] = [];
+  const makeKernel = (dbName: string) => {
+    const store = storageSqlite(join(dir, dbName));
+    clean.add(() => store.close());
+    return createKernel({ plugins: [store, modelDemo(), ...official.plugins], texts: official.texts, random: () => queue.shift() ?? 0.5 });
+  };
+
+  // --- Lantern Barrow ---
+  const barrowDir = join(worldsFolder, "lantern-barrow");
+  const kBarrow = makeKernel("barrow.db");
+  const bStart = (await loadWorld(barrowDir, "en")).start;
+  const bg = await kBarrow.create({ id: "barrow-en", ...bStart });
+  await bg.resume();
+  assert.ok((await bg.call("character@1/choose", { option: "veteran" })).ok);
+  assert.ok((await bg.call("character@1/choose", { option: "bounty" })).ok);
+  assert.ok((await bg.call("character@1/allocate", { scores: { might: 15, agility: 14, endurance: 14, wits: 10, insight: 10, presence: 8 } })).ok);
+  assert.ok((await bg.call("main@1/respond", { text: "A quiet veteran checking the exits." })).ok);
+  const bInit = await viewJson(bg);
+  for (const needle of ["Greyreed Entry", "Find the Lampkeeper", "The Missing Lantern Heart", "Brannoc Hale", "Whetstone", "Day 1"]) {
+    assert.ok(bInit.includes(needle), `missing ${needle}`);
+  }
+  assert.ok((await bg.call("items@1/equip", { id: "rope" })).ok);
+  assert.ok((await bg.call("items@1/equip", { id: "chalk" })).ok);
+  assert.ok((await bg.call("items@1/buy", { name: "Torch", price: 2, count: 1 })).ok);
+  assert.equal((await bg.call("items@1/buy", { name: "Chain shirt", price: 16, count: 1 })).ok, false);
+  const shopIds = ((bStart.settings as Record<string, Record<string, unknown>>)["official.items"]!.shop as { id: string }[]).map((s) => s.id);
+  assert.ok(shopIds.includes("torch") && shopIds.includes("chalk"));
+
+  assert.ok((await bg.call("check@1/roll", { dice: "2d20kh1+3", label: "Scan the mist" })).ok);
+  queue.push(...faces(20, 2));
+  assert.ok((await bg.call("check@1/start", { what: "spot the tripwire", difficulty: "normal", kind: "insight" })).ok);
+  assert.match(JSON.stringify(bg.steps().at(-1)!.shows.map((s) => bg.render(s))), /snuffs your flame/);
+
+  queue.push(...faces(20, 15, 5));
+  assert.ok((await bg.call("main@1/respond", { text: "fight" })).ok);
+  const fightCard = bg.render((await bg.views()).find((v) => v.place === "focus" && v.block.type === "card")!);
+  assert.ok(fightCard.type === "card" && fightCard.title === "Encounter (Round 1)" && fightCard.rows[0]?.value === "16/16 (AC 13)");
+  queue.push(...faces(20, 15), ...faces(6, 6));
+  assert.ok((await bg.call("combat@1/attack", null)).ok);
+  assert.equal((await bg.views()).some((v) => v.place === "focus"), false);
+
+  assert.ok((await bg.call("sheet@1/set", { id: "hp", value: 8 })).ok);
+  queue.push(...faces(8, 3));
+  assert.ok((await bg.call("encounter@1/rest", { kind: "short" })).ok);
+  assert.ok((await bg.call("encounter@1/rest", { kind: "long" })).ok);
+  assert.match(await viewJson(bg), /Day 2/);
+
+  for (const [id, value] of [["delve_depth", "Hall of Lamps"], ["lantern_heart", "Traced"], ["delve_depth", "Choir Gallery"], ["delve_depth", "Throne Room"], ["keeper_status", "Found"], ["keeper_status", "Brought Home"], ["lantern_heart", "Returned"]] as const) {
+    assert.ok((await bg.call("sheet@1/set", { id, value })).ok);
+  }
+  const bEnd = await viewJson(bg);
+  assert.match(bEnd, /The Lantern's Fate/);
+  assert.match(bEnd, /40/);
+  assert.ok((await bg.call("kernel@1/undo", null)).ok);
+  assert.doesNotMatch(await viewJson(bg), /The Lantern's Fate/);
+  assert.ok((await bg.call("sheet@1/set", { id: "lantern_heart", value: "Returned" })).ok);
+
+  const bSaved = await kBarrow.save("barrow-en");
+  const kBarrow2 = makeKernel("barrow.db");
+  assert.match(await viewJson(await kBarrow2.open("barrow-en")), /The Lantern's Fate/);
+  assert.match(await viewJson(await kBarrow2.restore("barrow-copy", bSaved)), /The Lantern's Fate/);
+
+  const bZh = await kBarrow.create({ id: "barrow-zh", ...(await loadWorld(barrowDir, "zh")).start });
+  await bZh.resume();
+  assert.ok((await bZh.call("character@1/choose", { option: "scribe" })).ok);
+  assert.ok((await bZh.call("character@1/choose", { option: "order-letter" })).ok);
+  assert.ok((await bZh.call("character@1/allocate", { scores: { might: 10, agility: 14, endurance: 14, wits: 15, insight: 10, presence: 8 } })).ok);
+  assert.ok((await bZh.call("main@1/respond", { text: "\u6211\u8d70\u8fdb\u6b6a\u89d2\u9e7f\u9152\u9986\u3002" })).ok);
+  assert.ok((await bZh.call("sheet@1/set", { id: "lantern_heart", value: "\u5df2\u5f52\u4f4d\u91cd\u71c3" })).ok);
+  assert.match(await viewJson(bZh), /\u53e4\u706f\u7684\u5f52\u5904/);
+
+  // --- Last Train ---
+  const trainDir = join(worldsFolder, "last-train");
+  const kTrain = makeKernel("train.db");
+  const tg = await kTrain.create({ id: "train-en", ...(await loadWorld(trainDir, "en")).start });
+  await tg.resume();
+  assert.ok((await tg.call("character@1/choose", { option: "helped-commuter" })).ok);
+  assert.ok((await tg.call("character@1/choose", { option: "hands-on" })).ok);
+  assert.ok((await tg.call("character@1/allocate", { scores: { stamina: 2, mechanics: 3, wayfinding: 2, insight: 2, rapport: 1 } })).ok);
+  assert.ok((await tg.call("main@1/respond", { text: "I check the cab door and listen." })).ok);
+  const tInit = await viewJson(tg);
+  for (const needle of ["Choose Which Message to Trust", "Two Messages", "Foil blanket", "00:06", "Stalled Line 4 Carriage"]) {
+    assert.ok(tInit.includes(needle), `missing ${needle}`);
+  }
+  assert.ok((await tg.call("items@1/equip", { id: "track-chalk" })).ok);
+  for (const text of ["Check Kit's screenshot timestamp.", "Listen at the cab radio.", "Look down the rear steps."]) {
+    assert.ok((await tg.call("main@1/respond", { text })).ok);
+  }
+  assert.match(await viewJson(tg), /00:51/);
+  assert.match(JSON.stringify(tg.steps().at(-1)!.shows.map((s) => tg.render(s))), /missed|Get word to Theo/i);
+
+  queue.push(...faces(20, 3));
+  assert.ok((await tg.call("check@1/start", { what: "mark cross-passage two", difficulty: "normal", kind: "wayfinding" })).ok);
+  assert.match(JSON.stringify(tg.steps().at(-1)!.shows.map((s) => tg.render(s))), /stick of track chalk is worn/);
+  for (let i = 0; i < 4; i++) {
+    queue.push(...faces(20, 2));
+    assert.ok((await tg.call("check@1/start", { what: "wade cold water", difficulty: "hard", kind: "stamina" })).ok);
+  }
+  queue.push(...faces(20, 4));
+  assert.ok((await tg.call("check@1/start", { what: "reset the seat breaker", difficulty: "normal", kind: "mechanics" })).ok);
+  assert.match(JSON.stringify(tg.steps().at(-1)!.shows.map((s) => tg.render(s))), /Cold and wet hands have gone clumsy and stiff/);
+
+  assert.ok((await tg.call("sheet@1/set", { id: "messages_state", value: "Truth told" })).ok);
+  assert.ok((await tg.call("sheet@1/set", { id: "walkers", value: "At crossover" })).ok);
+  assert.match(await viewJson(tg), /Wedge the staff key and lever the contractor's chain free/);
+  assert.ok((await tg.call("plot@1/choose", { id: "force-chain-bar" })).ok);
+  assert.match(await viewJson(tg), /The Last Exit/);
+  assert.ok((await tg.call("kernel@1/undo", null)).ok);
+  assert.doesNotMatch(await viewJson(tg), /The Last Exit/);
+  assert.ok((await tg.call("plot@1/choose", { id: "force-chain-bar" })).ok);
+
+  const tSaved = await kTrain.save("train-en");
+  const kTrain2 = makeKernel("train.db");
+  assert.match(await viewJson(await kTrain2.open("train-en")), /The Last Exit/);
+  assert.match(await viewJson(await kTrain2.restore("train-copy", tSaved)), /The Last Exit/);
+
+  // zh ending + turn 10 -> turn 11 smooth rollover (02:36 -> 02:51 on Nov 16, no 21h30m jump).
+  const tZh = await kTrain.create({ id: "train-zh", ...(await loadWorld(trainDir, "zh")).start });
+  await tZh.resume();
+  assert.ok((await tZh.call("character@1/choose", { option: "late-cover" })).ok);
+  assert.ok((await tZh.call("character@1/choose", { option: "plain-spoken" })).ok);
+  assert.ok((await tZh.call("character@1/allocate", { scores: { stamina: 2, mechanics: 2, wayfinding: 2, insight: 2, rapport: 2 } })).ok);
+  assert.ok((await tZh.call("main@1/respond", { text: "\u6211\u8d70\u5411\u9a7e\u9a76\u5ba4\u3002" })).ok);
+  assert.ok((await tZh.call("sheet@1/set", { id: "walkers", value: "\u62b5\u8fbe\u6e21\u7ebf\u5ba4" })).ok);
+  assert.ok((await tZh.call("plot@1/choose", { id: "force-chain-bar" })).ok);
+  assert.match(await viewJson(tZh), /\u6700\u540e\u7684\u51fa\u53e3/);
+  for (let i = 0; i < 10; i++) assert.ok((await tZh.call("main@1/respond", { text: `\u7b2c ${i + 1} \u56de\u5408\u3002` })).ok);
+  const turn10 = await viewJson(tZh);
+  assert.ok(turn10.includes("02:36") && turn10.includes("16"));
+  assert.ok((await tZh.call("main@1/respond", { text: "\u7b2c 11 \u56de\u5408\u3002" })).ok);
+  const turn11 = await viewJson(tZh);
+  assert.ok(turn11.includes("02:51") && !turn11.includes("00:06") && turn11.includes("16"));
+});
+
+test("world and plugin templates pass pack check, bilingual CLI play, trust, and standalone type-check", async (t) => {
+  const clean = cleanup(t);
+  const root = await mkdtemp(join(tmpdir(), "covel-templates-"));
+  clean.dir(root);
+  const packs = join(root, "packs");
+  const games = join(root, "games.db");
+  const models = join(root, "models.json");
+  const worldDir = resolve(REPO_ROOT, "templates/world");
+
+  const worldCheck = spawnSync(process.execPath, ["cli/pack.ts", "--packs", packs, "--games", games, "check", worldDir], { cwd: REPO_ROOT, encoding: "utf8" });
+  assert.equal(worldCheck.status, 0, worldCheck.stderr || worldCheck.stdout);
+  assert.equal(worldCheck.stderr, "");
+
+  for (const lang of ["en", "zh"] as const) {
+    const expectedRole = (JSON.parse(readFileSync(join(worldDir, `character.${lang}.json`), "utf8")) as { options: { name: string }[] }[])[0]!.options[0]!.name;
+    const expectedUndone = (JSON.parse(readFileSync(resolve(REPO_ROOT, `cli/texts/${lang}/texts.json`), "utf8")) as Record<string, string>).undone!;
+    const play = spawnSync(
+      process.execPath,
+      ["cli/play.ts", "--packs", packs, "--games", games, "--models", models, "--demo", "--new", "--world", worldDir, "--language", lang],
+      { cwd: REPO_ROOT, input: "1\nAsh\nOpen the door\n/undo\n/quit\n", encoding: "utf8" },
+    );
+    assert.equal(play.status, 0, play.stderr);
+    assert.doesNotMatch(play.stdout, /^\s*!/m, play.stdout);
+    assert.ok(play.stdout.includes(expectedRole) && play.stdout.includes("Open the door") && play.stdout.includes(expectedUndone));
+  }
+
+  const pluginFolder = join(packs, "watch");
+  await cp(resolve(REPO_ROOT, "templates/plugin"), pluginFolder, { recursive: true });
+  const trust = spawnSync(process.execPath, ["cli/pack.ts", "--packs", packs, "--games", games, "trust", "ann.clock"], { cwd: REPO_ROOT, input: "yes\n", encoding: "utf8" });
+  assert.equal(trust.status, 0, trust.stderr);
+  const plugCheck = spawnSync(process.execPath, ["cli/pack.ts", "--packs", packs, "--games", games, "check", pluginFolder], { cwd: REPO_ROOT, encoding: "utf8" });
+  assert.equal(plugCheck.status, 0, plugCheck.stderr || plugCheck.stdout);
+  assert.equal(plugCheck.stderr, "");
+
+  await writeFile(join(pluginFolder, "tsconfig.json"), JSON.stringify({
+    compilerOptions: {
+      target: "es2024", module: "preserve", strict: true, skipLibCheck: true, allowImportingTsExtensions: true, noEmit: true, erasableSyntaxOnly: true,
+      paths: { "#kernel": [resolve(REPO_ROOT, "kernel/index.ts")], "#contracts/*": [resolve(REPO_ROOT, "contracts/*.ts")], zod: [resolve(REPO_ROOT, "node_modules/zod")] },
+    },
+    include: ["index.ts"],
+  }, null, 2));
+  const tsc = spawnSync(process.execPath, [resolve(REPO_ROOT, "node_modules/typescript/bin/tsc"), "-p", pluginFolder], { cwd: REPO_ROOT, encoding: "utf8" });
+  assert.equal(tsc.status, 0, tsc.stderr || tsc.stdout);
+});
