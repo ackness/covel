@@ -1,24 +1,33 @@
-import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { pick, translate } from "#kernel";
 import { checkPack } from "./check.ts";
 import { importSillyTavern } from "./import-st.ts";
+import { addTrustedSource, installFromCatalog, installFromGitHub, installFromZip, readTrustedSources, removeInstalledPack, removeTrustedSource, updateInstalledPack } from "./install.ts";
 import { describe, findPacks, missing, problem, required } from "./packs.ts";
 import { snapshot, trustFile, trustHint } from "./plugins.ts";
 import { packHelp, programOptions } from "./program.ts";
 import { readTexts } from "./texts.ts";
 import { grantPermission } from "./trust.ts";
 
-const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <id> | import-sillytavern <file>
+const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <id> | install <source> | update <slug> | remove <slug> | sources [add|remove <source>] | import-sillytavern <file>
   list                       List packs without running their code
   check <folder>             Check a pack with fixed answers
   trust <id>                 Allow this version of a plugin to run in the sandbox
+  install <source>           Install a V3 pack from a ZIP file, GitHub owner/repo[@ref], or trusted catalog URL
+  update <slug>              Update an installed pack (code changes require re-consent)
+  remove <slug>              Remove an installed pack and revoke its plugin consent
+  sources [add|remove <s>]   List or manage trusted GitHub and catalog sources
   import-sillytavern <file>  Convert a SillyTavern card/lorebook into a pure-data world pack
 ${packHelp}
   --out <folder>             Target folder for import-sillytavern
   --lorebook <file>          Additional SillyTavern lorebook JSON to merge on import
-  --id <slug>                Pack folder id for import-sillytavern
+  --id <slug>                Pack folder id for install or import-sillytavern
+  --entry <id>               Catalog entry id when installing from a catalog URL
+  --subpath <dir>            Subfolder inside an archive to install
+  --zip <file>               ZIP file for updating a local pack
   --language <tag>           Content language tag for import-sillytavern (default: en)`;
 
 async function run() {
@@ -30,12 +39,45 @@ async function run() {
       out: { type: "string" },
       lorebook: { type: "string" },
       id: { type: "string" },
+      entry: { type: "string" },
+      subpath: { type: "string" },
+      zip: { type: "string" },
       language: { type: "string" },
     },
     allowPositionals: true,
   });
   if (values.help) return console.log(help);
   const language = Intl.DateTimeFormat().resolvedOptions().locale;
+  if (action === "sources") {
+    if (!target) {
+      const s = readTrustedSources(values.games);
+      for (const item of s.defaults) console.log("default", item);
+      for (const item of s.custom) console.log("custom", item);
+      return;
+    }
+    if (target === "add" && more) { addTrustedSource(values.games, more); console.log("added", more); return; }
+    if (target === "remove" && more) { removeTrustedSource(values.games, more); console.log("removed", more); return; }
+    throw new Error(help);
+  }
+  if (action === "install" && target && !more) {
+    const rec = target.endsWith(".zip")
+      ? installFromZip({ zipBytes: readFileSync(resolve(target)), packsDir: values.packs, gamesPath: values.games, slug: values.id, name: basename(target), subpath: values.subpath })
+      : values.entry
+        ? await installFromCatalog({ catalogUrl: target, entryId: values.entry, packsDir: values.packs, gamesPath: values.games, slug: values.id })
+        : await installFromGitHub({ spec: target, packsDir: values.packs, gamesPath: values.games, slug: values.id, subpath: values.subpath });
+    console.log("installed", rec.slug, rec.kinds.join(","), rec.pluginId ? "(plugin untrusted until consented)" : "");
+    return;
+  }
+  if (action === "update" && target && !more) {
+    const rec = await updateInstalledPack({ slug: target, packsDir: values.packs, gamesPath: values.games, zipBytes: values.zip ? readFileSync(resolve(values.zip)) : undefined });
+    console.log("updated", rec.slug, rec.pluginId ? "(re-check plugin consent if code changed)" : "");
+    return;
+  }
+  if (action === "remove" && target && !more) {
+    removeInstalledPack({ slug: target, packsDir: values.packs, gamesPath: values.games });
+    console.log("removed", target);
+    return;
+  }
   if (action === "import-sillytavern" && target && !more) {
     const texts = readTexts(resolve(import.meta.dirname, "texts"));
     const result = importSillyTavern({

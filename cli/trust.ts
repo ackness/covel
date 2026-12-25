@@ -19,7 +19,7 @@ export const grantPermissionSchema = z.object({
 });
 export const revokePermissionSchema = z.object({ id: pluginIdSchema });
 
-function sanitizePathError(message: string, folder: string, gamesPath?: string): string {
+export function sanitizePathError(message: string, folder: string, gamesPath?: string): string {
   const packName = basename(folder);
   const normFolder = folder.replaceAll("\\", "/");
   let clean = message.replaceAll(folder, packName).replaceAll(normFolder, packName);

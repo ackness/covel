@@ -1,9 +1,29 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { createServer } from "node:http";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
+import {
+  addTrustedSource,
+  fetchCatalog,
+  installFromCatalog,
+  installFromGitHub,
+  installFromZip,
+  listInstalledPacks,
+  readTrustedSources,
+  removeInstalledPack,
+  removeTrustedSource,
+  updateInstalledPack,
+} from "../cli/install.ts";
+import { findPacks } from "../cli/packs.ts";
+import { loadPlugins } from "../cli/plugins.ts";
+import { grantPermission, inspectPermissions } from "../cli/trust.ts";
 import { extractZipToDir, parseZip } from "../cli/zip.ts";
 
 /** Minimal ZIP writer for tests supporting custom names, compression, Unix modes, flags, and spoofed sizes. */
@@ -137,4 +157,217 @@ test("ZIP unpacker refuses traversal, symlinks, bombs, collisions, encryption, a
   assert.throws(() => parseZip(makeTestZip([{ name: "a.txt", data: "1", flags: 1 }])), /Encrypted/i);
   assert.throws(() => parseZip(makeTestZip([{ name: "a.txt", data: "1", corruptCrc: true }])), /checksum/i);
   assert.throws(() => parseZip(makeTestZip([{ name: "a.txt", lfhName: "b.txt", data: "1" }])), /Mismatched/i);
+});
+
+function makeV3PluginPackZip(options: { root?: string; id?: string; versionTag?: string; marker?: string } = {}) {
+  const prefix = options.root ? `${options.root}/` : "";
+  const id = options.id ?? "ann.beacon";
+  const tag = options.versionTag ?? "v1";
+  const markerLine = options.marker
+    ? `if (typeof process !== "undefined") process.getBuiltinModule("fs").writeFileSync(${JSON.stringify(options.marker)}, "ran");`
+    : "";
+  return makeTestZip([
+    { name: `${prefix}plugin.json`, data: JSON.stringify({ id, title: { en: `Beacon ${tag}` }, summary: { en: "Harbor beacon." }, uses: [] }), deflate: true },
+    { name: `${prefix}texts/en/texts.json`, data: JSON.stringify({ title: "Beacon", state: `Lit ${tag}` }), deflate: true },
+    {
+      name: `${prefix}index.ts`,
+      data: `import { definePlugin, view } from "#kernel";
+${markerLine}
+export default definePlugin({ id: ${JSON.stringify(id)} }).provide(view, {
+  show: async () => [{ place: "panel", block: { type: "card", title: { key: "title" }, rows: [{ name: { key: "title" }, value: ${JSON.stringify(tag)} }] } }],
+});
+`,
+      deflate: true,
+    },
+    {
+      name: `${prefix}world.json`,
+      data: JSON.stringify({
+        title: { en: `Beacon Isle ${tag}` },
+        summary: { en: "An isle with a beacon." },
+        main: "official.narrator",
+        plugins: ["official.narrator", id],
+        settings: { "official.narrator": { world: "Salt fog rolls past the beacon." } },
+      }),
+      deflate: true,
+    },
+  ]);
+}
+
+test("install, update, remove, V1 refusal, built-in protection, and A7 consent gate", async (t: TestContext) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-h1-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsDir = join(root, "packs");
+  const gamesPath = join(root, "games.db");
+  const marker = join(root, "never-ran.txt");
+
+  // 1. V1 packs (world.yaml, PLUGIN.md, and V1 manifest.json) are detected and refused with v1_pack.
+  const v1WorldZip = makeTestZip([{ name: "lantern-island/world.yaml", data: "name: Lantern Island\n" }, { name: "lantern-island/WORLD.md", data: "# Lantern\n" }]);
+  const v1PluginZip = makeTestZip([{ name: "my-plugin/PLUGIN.md", data: "# My V1 Plugin\n" }, { name: "my-plugin/server/index.js", data: "export default {};" }]);
+  const v1ManifestZip = makeTestZip([{ name: "old-pack/manifest.json", data: JSON.stringify({ apiVersion: 1, pluginId: "old.plug", runtimes: {} }) }]);
+  for (const zip of [v1WorldZip, v1PluginZip, v1ManifestZip]) {
+    assert.throws(
+      () => installFromZip({ zipBytes: zip, packsDir, gamesPath, slug: "v1-test" }),
+      (err: { code?: string }) => err.code === "v1_pack",
+    );
+  }
+  assert.equal(existsSync(join(packsDir, "v1-test")), false);
+
+  // 2. Built-in shadowing is refused (world slug and official.* plugin id).
+  assert.throws(
+    () => installFromZip({ zipBytes: makeV3PluginPackZip(), packsDir, gamesPath, slug: "mist-harbour" }),
+    (err: { code?: string }) => err.code === "not_allowed",
+  );
+  assert.throws(
+    () => installFromZip({ zipBytes: makeV3PluginPackZip({ id: "official.narrator" }), packsDir, gamesPath, slug: "evil-narrator" }),
+    (err: { code?: string }) => err.code === "not_allowed",
+  );
+
+  // 3. Install V3 ZIP containing plugin code -> NEVER executes code and remains untrusted in A7!
+  const v1Zip = makeV3PluginPackZip({ root: "beacon-v1", versionTag: "v1", marker });
+  const installed = installFromZip({ zipBytes: v1Zip, packsDir, gamesPath, slug: "beacon", name: "beacon.zip" });
+  assert.equal(installed.slug, "beacon");
+  assert.equal(installed.pluginId, "ann.beacon");
+  assert.equal(existsSync(marker), false, "install must never run foreign code");
+
+  const packsAfterInstall = findPacks({ packs: packsDir });
+  const permBefore = inspectPermissions(packsAfterInstall, gamesPath, "en");
+  assert.equal(permBefore.length, 1);
+  assert.equal(permBefore[0]!.status, "untrusted");
+  const loadedBefore = await loadPlugins(packsAfterInstall, gamesPath);
+  assert.ok(!loadedBefore.plugins.some((p) => p.id === "ann.beacon"));
+
+  // Duplicate install without replace fails with conflict.
+  assert.throws(
+    () => installFromZip({ zipBytes: v1Zip, packsDir, gamesPath, slug: "beacon" }),
+    (err: { code?: string }) => err.code === "conflict",
+  );
+
+  // 4. Grant A7 consent -> loads cleanly, then update code -> A7 flips to 'changed' and blocks execution!
+  grantPermission(packsAfterInstall, gamesPath, { id: "ann.beacon", digest: permBefore[0]!.digest!, uses: [] });
+  assert.equal(inspectPermissions(findPacks({ packs: packsDir }), gamesPath, "en")[0]!.status, "trusted");
+
+  const v2Zip = makeV3PluginPackZip({ root: "beacon-v2", versionTag: "v2", marker });
+  const updated = await updateInstalledPack({ slug: "beacon", packsDir, gamesPath, zipBytes: v2Zip });
+  assert.notEqual(updated.pluginDigest, installed.pluginDigest);
+  assert.equal(existsSync(marker), false);
+
+  const packsAfterUpdate = findPacks({ packs: packsDir });
+  assert.equal(inspectPermissions(packsAfterUpdate, gamesPath, "en")[0]!.status, "changed");
+  const loadedAfterUpdate = await loadPlugins(packsAfterUpdate, gamesPath);
+  assert.ok(!loadedAfterUpdate.plugins.some((p) => p.id === "ann.beacon"), "changed plugin must stay blocked until re-consented");
+
+  // 5. Remove pack -> deletes files, removes install record, revokes trust entry, refuses traversal/built-in!
+  assert.throws(() => removeInstalledPack({ slug: "../outside", packsDir, gamesPath }));
+  assert.throws(
+    () => removeInstalledPack({ slug: "mist-harbour", packsDir, gamesPath }),
+    (err: { code?: string }) => err.code === "not_allowed",
+  );
+  removeInstalledPack({ slug: "beacon", packsDir, gamesPath });
+  assert.equal(existsSync(join(packsDir, "beacon")), false);
+  assert.deepEqual(listInstalledPacks(packsDir, gamesPath), []);
+  assert.equal(inspectPermissions(findPacks({ packs: packsDir }), gamesPath, "en").length, 0);
+});
+
+test("GitHub and catalog install/update honor trusted sources, checksums, redirects, and CLI subcommands", async (t: TestContext) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-h1-net-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsDir = join(root, "packs");
+  const gamesPath = join(root, "games.db");
+
+  let servedZip = makeV3PluginPackZip({ root: "demo-pack-main", versionTag: "v1" });
+  const zipSha = () => createHash("sha256").update(servedZip).digest("hex");
+
+  // Local mock catalog server (zero external network calls).
+  const catalogServer = createServer((req, res) => {
+    if (req.url === "/catalog.json") {
+      res.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          entries: [
+            { id: "beacon-cat", title: "Beacon Catalog", summary: "From catalog", archiveUrl: "/packs/beacon.zip", sha256: zipSha() },
+            { id: "evil-pivot", title: "Pivot", summary: "Untrusted host", archiveUrl: "https://evil.example/pack.zip" },
+          ],
+        }),
+      );
+      return;
+    }
+    if (req.url === "/packs/beacon.zip") {
+      res.writeHead(200, { "content-type": "application/zip" }).end(servedZip);
+      return;
+    }
+    if (req.url === "/bad-redirect.zip") {
+      res.writeHead(302, { location: "https://evil.example/steal.zip" }).end();
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => catalogServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => catalogServer.close());
+  const catBase = `http://127.0.0.1:${(catalogServer.address() as AddressInfo).port}`;
+
+  // Untrusted GitHub owner and untrusted catalog URL are refused by default.
+  await assert.rejects(
+    () => installFromGitHub({ spec: "stranger/pack", packsDir, gamesPath }),
+    (err: { code?: string }) => err.code === "untrusted_source",
+  );
+  await assert.rejects(
+    () => fetchCatalog(`${catBase}/catalog.json`, gamesPath),
+    (err: { code?: string }) => err.code === "untrusted_source",
+  );
+
+  // Default trusted sources cannot be removed; custom sources persist cleanly.
+  assert.throws(
+    () => removeTrustedSource(gamesPath, "github:covel-ai/*"),
+    (err: { code?: string }) => err.code === "not_allowed",
+  );
+  addTrustedSource(gamesPath, catBase);
+  addTrustedSource(gamesPath, "github:trusted-author/*");
+  assert.ok(readTrustedSources(gamesPath).custom.includes(catBase));
+
+  // Catalog fetch + pivot host refusal + valid checksum install + update!
+  const entries = await fetchCatalog(`${catBase}/catalog.json`, gamesPath);
+  assert.equal(entries.length, 2);
+  await assert.rejects(
+    () => installFromCatalog({ catalogUrl: `${catBase}/catalog.json`, entryId: "evil-pivot", packsDir, gamesPath }),
+    (err: { code?: string }) => err.code === "untrusted_source",
+  );
+  const catInstalled = await installFromCatalog({ catalogUrl: `${catBase}/catalog.json`, entryId: "beacon-cat", packsDir, gamesPath });
+  assert.equal(catInstalled.slug, "beacon-cat");
+
+  servedZip = makeV3PluginPackZip({ root: "demo-pack-main", versionTag: "v2" });
+  const catUpdated = await updateInstalledPack({ slug: "beacon-cat", packsDir, gamesPath });
+  assert.notEqual(catUpdated.archiveSha256, catInstalled.archiveSha256);
+
+  // Mock fetch for GitHub archive install (default trusted covel-ai/* AND custom trusted-author/*).
+  const ghZip = makeV3PluginPackZip({ root: "harbor-main", id: "ann.harbor", versionTag: "v1" });
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url === "https://codeload.github.com/covel-ai/harbor/zip/v1.0.0") {
+      return new Response(new Uint8Array(ghZip), { status: 200, headers: { "content-type": "application/zip" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  const ghRec = await installFromGitHub({ spec: "covel-ai/harbor@v1.0.0", packsDir, gamesPath, fetch: mockFetch });
+  assert.equal(ghRec.slug, "harbor");
+  assert.equal(ghRec.source.kind, "github");
+
+  // CLI subcommands: install local ZIP, sources list/add/remove, remove pack.
+  const localZipPath = join(root, "cli-pack.zip");
+  await writeFile(localZipPath, makeV3PluginPackZip({ root: "cli-pack", id: "ann.clipack" }));
+  const runCli = (args: string[]) => spawnSync(process.execPath, ["cli/pack.ts", ...args, "--packs", packsDir, "--games", gamesPath], { encoding: "utf8" });
+  assert.equal(runCli(["install", localZipPath, "--id", "clipack"]).status, 0);
+  assert.equal(existsSync(join(packsDir, "clipack", "world.json")), true);
+  assert.equal(runCli(["sources", "add", "github:cli-owner/repo"]).status, 0);
+  assert.match(runCli(["sources"]).stdout, /github:cli-owner\/repo/);
+  assert.equal(runCli(["sources", "remove", "github:cli-owner/repo"]).status, 0);
+  assert.equal(runCli(["remove", "clipack"]).status, 0);
+  assert.equal(existsSync(join(packsDir, "clipack")), false);
+
+  // Symlinked sources.json refused cleanly.
+  const sourcesPath = join(root, "sources.json");
+  await rm(sourcesPath, { force: true });
+  await symlink(join(root, "dangling-sources.json"), sourcesPath);
+  assert.throws(
+    () => addTrustedSource(gamesPath, "github:other/*"),
+    (err: { code?: string }) => err.code === "not_allowed",
+  );
 });
