@@ -104,7 +104,7 @@ export function GeneralTab({
                     prevThemeSettings: prevSettings,
                   });
                 } else {
-                  keepThemeTrial();
+                  keepThemeTrial({ scope: "global" });
                 }
                 saveAppearance(stripColorOverrides(prevOverrides));
                 setTheme(next);

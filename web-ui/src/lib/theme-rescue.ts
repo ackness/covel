@@ -1,13 +1,18 @@
 import type { Json } from "#kernel";
 import type { SchemaNode, ThemeSettingMeta } from "../../../web/messages.ts";
-import type { AppearanceOverrides, AppearanceScope, ThemeSettingsByTheme } from "@/lib/headless.ts";
+import {
+  loadScopedAppearance, loadThemeSettings, resolveThemeSettings, sanitizeThemeSettingValues,
+  saveScopedAppearance, saveThemeSettings,
+  type AppearanceOverrides, type AppearanceScope, type ScopedAppearance,
+  type ThemeSettingsByTheme, type ThemeSettingsMap,
+} from "@/lib/headless.ts";
 
 /** Built-in theme IDs that apply immediately without requiring a 15s rescue trial. */
-export const BUILTIN_THEMES = new Set(["default", "ink-mist", "lantern-chronicle", "midnight-dossier", "breeze-stage"]);
+const BUILTIN_THEMES = new Set(["default", "ink-mist", "lantern-chronicle", "midnight-dossier", "breeze-stage"]);
 export const THEME_TRIAL_SECONDS = 15;
 export const SENTINEL_DELAY_MS = 300;
-export const ESCAPE_RESCUE_COUNT = 5;
-export const ESCAPE_RESCUE_WINDOW_MS = 2000;
+const ESCAPE_RESCUE_COUNT = 5;
+const ESCAPE_RESCUE_WINDOW_MS = 2000;
 
 export const isBuiltinTheme = (id: string | undefined): boolean => Boolean(id && BUILTIN_THEMES.has(id));
 
@@ -62,10 +67,17 @@ export function createEscapeRescueDetector(
 }
 
 function isElementVisiblyHealthy(el: Element, win: Window): boolean {
-  const cs = win.getComputedStyle(el);
-  if (cs.display === "none" || cs.visibility === "hidden" || cs.visibility === "collapse") return false;
-  const opacity = Number.parseFloat(cs.opacity);
-  if (Number.isFinite(opacity) && opacity < 0.05) return false;
+  let effectiveOpacity = 1;
+  for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+    const cs = win.getComputedStyle(cur);
+    if (cs.display === "none") return false;
+    if (cur === el && (cs.visibility === "hidden" || cs.visibility === "collapse")) return false;
+    const opacity = Number.parseFloat(cs.opacity);
+    if (Number.isFinite(opacity)) {
+      effectiveOpacity *= opacity;
+      if (effectiveOpacity < 0.05) return false;
+    }
+  }
   const rect = el.getBoundingClientRect();
   if (rect.width < 8 || rect.height < 8) return false;
   if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= win.innerWidth || rect.top >= win.innerHeight) return false;
@@ -128,4 +140,90 @@ export function themeSettingsToSchema(specs: Record<string, ThemeSettingMeta>): 
     }
   }
   return { schema: { type: "object", properties }, labels };
+}
+
+/** Resolves the inherited parent layer of declarative themeSettings for a given scope so child writes store deltas only. */
+export function resolveParentThemeSettings(options: {
+  scope: AppearanceScope;
+  themeId: string;
+  specs: Record<string, ThemeSettingMeta>;
+  useWorldStyle: boolean;
+  worldThemeSettings?: ThemeSettingsMap;
+  worldId?: string;
+}): ThemeSettingsMap {
+  const { scope, themeId, specs, useWorldStyle, worldThemeSettings, worldId } = options;
+  const worldDefaults = useWorldStyle ? worldThemeSettings : undefined;
+  if (scope === "global") return resolveThemeSettings(specs, { worldDefaults });
+  const global = loadThemeSettings()[themeId];
+  if (scope === "world") return resolveThemeSettings(specs, { worldDefaults, global });
+  const world = worldId ? loadScopedAppearance("world", worldId)?.themeSettings?.[themeId] : undefined;
+  return resolveThemeSettings(specs, { worldDefaults, global, world });
+}
+
+/** Persists only keys differing from the resolved parent layer into the active Global/World/Game scope. */
+export function updateScopedThemeSettings(options: {
+  scope: AppearanceScope;
+  scopeId?: string;
+  themeId: string;
+  specs: Record<string, ThemeSettingMeta>;
+  nextValues: Record<string, Json>;
+  parentValues: ThemeSettingsMap;
+}): void {
+  const { scope, scopeId, themeId, specs, nextValues, parentValues } = options;
+  const clean = sanitizeThemeSettingValues(specs, nextValues);
+  const prevOwn =
+    scope === "global"
+      ? (loadThemeSettings()[themeId] ?? {})
+      : scopeId
+        ? (loadScopedAppearance(scope, scopeId)?.themeSettings?.[themeId] ?? {})
+        : {};
+  const delta: ThemeSettingsMap = {};
+  for (const [key, val] of Object.entries(clean)) {
+    const parentVal = parentValues[key];
+    const specDefault = specs[key]?.default;
+    if (val !== parentVal) {
+      delta[key] = val;
+    } else if (
+      scope === "global" &&
+      Object.prototype.hasOwnProperty.call(prevOwn, key) &&
+      prevOwn[key] === val &&
+      val !== specDefault
+    ) {
+      delta[key] = val;
+    }
+  }
+  if (scope === "global") {
+    const all = loadThemeSettings();
+    const nextAll = { ...all, [themeId]: delta };
+    if (Object.keys(delta).length === 0) delete nextAll[themeId];
+    saveThemeSettings(nextAll);
+    return;
+  }
+  if (!scopeId) return;
+  const cur = loadScopedAppearance(scope, scopeId) ?? {};
+  const map = { ...(cur.themeSettings ?? {}), [themeId]: delta };
+  if (Object.keys(delta).length === 0) delete map[themeId];
+  const next: ScopedAppearance = { ...cur };
+  if (Object.keys(map).length > 0) next.themeSettings = map;
+  else delete next.themeSettings;
+  saveScopedAppearance(scope, scopeId, Object.keys(next).length > 0 ? next : undefined);
+}
+
+/** Clears declarative themeSettings overrides for a single theme in the given Global/World/Game scope. */
+export function clearScopedThemeSettings(scope: AppearanceScope, scopeId: string | undefined, themeId: string): void {
+  if (scope === "global") {
+    const all = loadThemeSettings();
+    delete all[themeId];
+    saveThemeSettings(all);
+    return;
+  }
+  if (!scopeId) return;
+  const cur = loadScopedAppearance(scope, scopeId);
+  if (!cur?.themeSettings) return;
+  const map = { ...cur.themeSettings };
+  delete map[themeId];
+  const next: ScopedAppearance = { ...cur };
+  if (Object.keys(map).length > 0) next.themeSettings = map;
+  else delete next.themeSettings;
+  saveScopedAppearance(scope, scopeId, Object.keys(next).length > 0 ? next : undefined);
 }

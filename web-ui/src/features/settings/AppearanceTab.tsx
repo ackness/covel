@@ -16,11 +16,14 @@ import {
   APPEARANCE_LIMITS, CUSTOM_PREFIX, DEFAULT_THEME_ID, FONT_PRESETS,
   applyAppearanceToElement, colorToHex, contrastRatio, exportCustomThemeJson, hasDangerousCss,
   importCustomThemeJson, loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings,
-  resolveEffectiveAppearance, sanitizeThemeSettingValues, saveAppearance, saveCustomThemes,
-  saveScopedAppearance, saveThemeSettings, slugThemeId, stripColorOverrides,
+  resolveEffectiveAppearance, saveAppearance, saveCustomThemes, saveScopedAppearance,
+  slugThemeId, stripColorOverrides,
   type AppearanceOverrides, type AppearanceScope, type CustomTheme, type FontPreset, type ScopedAppearance,
 } from "@/lib/headless.ts";
-import { isBuiltinTheme, themeSettingsToSchema } from "@/lib/theme-rescue.ts";
+import {
+  clearScopedThemeSettings, isBuiltinTheme, resolveParentThemeSettings,
+  themeSettingsToSchema, updateScopedThemeSettings,
+} from "@/lib/theme-rescue.ts";
 import { cn, downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -202,11 +205,11 @@ export function AppearanceTab({
     reapplyAppearance();
   };
 
-  const selectTheme = (nextTheme: string, opts?: { forceTrial?: boolean; clearAllOverrides?: boolean }) => {
+  const selectTheme = (nextTheme: string, opts?: { clearAllOverrides?: boolean }) => {
     setErrorMsg("");
     const snapshot = captureTrialSnapshot();
     const resolved = resolveTheme(info.themes, nextTheme, activeWorld);
-    const shouldTrial = Boolean(opts?.forceTrial || (resolved.active && !isBuiltinTheme(resolved.active)));
+    const shouldTrial = Boolean(nextTheme.startsWith(CUSTOM_PREFIX) || (resolved.active && !isBuiltinTheme(resolved.active)));
 
     if (effectiveScope === "global") {
       saveAppearance(opts?.clearAllOverrides ? {} : stripColorOverrides(loadAppearance()));
@@ -222,7 +225,7 @@ export function AppearanceTab({
     }
 
     if (shouldTrial) startThemeTrial(snapshot);
-    else keepThemeTrial();
+    else keepThemeTrial({ scope: effectiveScope, scopeId });
 
     setLocalRev((n) => n + 1);
     setSettingsResetRev((n) => n + 1);
@@ -236,6 +239,7 @@ export function AppearanceTab({
       selectTheme(base, { clearAllOverrides: true });
     } else if (scopeId) {
       saveScopedAppearance(effectiveScope, scopeId, undefined);
+      keepThemeTrial({ scope: effectiveScope, scopeId });
       setLocalRev((n) => n + 1);
       setSettingsResetRev((n) => n + 1);
       reapplyAppearance();
@@ -244,42 +248,29 @@ export function AppearanceTab({
   };
 
   const handleThemeSettingsChange = (nextValues: Record<string, Json>) => {
-    if (!activeSettingsSpecs) return;
-    const clean = sanitizeThemeSettingValues(activeSettingsSpecs, nextValues);
-    if (effectiveScope === "global") {
-      const all = loadThemeSettings();
-      const nextAll = { ...all, [activeThemeId]: clean };
-      if (Object.keys(clean).length === 0) delete nextAll[activeThemeId];
-      saveThemeSettings(nextAll);
-    } else {
-      writeScoped((cur) => {
-        const map = { ...(cur.themeSettings ?? {}), [activeThemeId]: clean };
-        if (Object.keys(clean).length === 0) delete map[activeThemeId];
-        const next = { ...cur };
-        if (Object.keys(map).length > 0) next.themeSettings = map;
-        else delete next.themeSettings;
-        return next;
-      });
-    }
+    if (!activeSettingsSpecs || !effective) return;
+    const parentValues = resolveParentThemeSettings({
+      scope: effectiveScope,
+      themeId: activeThemeId,
+      specs: activeSettingsSpecs,
+      useWorldStyle: effective.useWorldStyle,
+      worldThemeSettings: activeWorld?.themeSettings,
+      worldId: activeWorld?.id,
+    });
+    updateScopedThemeSettings({
+      scope: effectiveScope,
+      scopeId,
+      themeId: activeThemeId,
+      specs: activeSettingsSpecs,
+      nextValues,
+      parentValues,
+    });
     setLocalRev((n) => n + 1);
     reapplyAppearance();
   };
 
   const handleResetThemeSettings = () => {
-    if (effectiveScope === "global") {
-      const all = loadThemeSettings();
-      delete all[activeThemeId];
-      saveThemeSettings(all);
-    } else {
-      writeScoped((cur) => {
-        const map = { ...(cur.themeSettings ?? {}) };
-        delete map[activeThemeId];
-        const next = { ...cur };
-        if (Object.keys(map).length > 0) next.themeSettings = map;
-        else delete next.themeSettings;
-        return next;
-      });
-    }
+    clearScopedThemeSettings(effectiveScope, scopeId, activeThemeId);
     setLocalRev((n) => n + 1);
     setSettingsResetRev((n) => n + 1);
     reapplyAppearance();
@@ -309,7 +300,7 @@ export function AppearanceTab({
     saveCustomThemes([created, ...list]);
     setThemeName("");
     setErrorMsg("");
-    selectTheme(`${CUSTOM_PREFIX}${created.id}`, { forceTrial: true, clearAllOverrides: true });
+    selectTheme(`${CUSTOM_PREFIX}${created.id}`, { clearAllOverrides: true });
     toast({ title: t("theme_saved"), variant: "success" });
   };
 
@@ -331,7 +322,7 @@ export function AppearanceTab({
       return;
     }
     saveCustomThemes([res.theme, ...list]);
-    selectTheme(`${CUSTOM_PREFIX}${res.theme.id}`, { forceTrial: true, clearAllOverrides: true });
+    selectTheme(`${CUSTOM_PREFIX}${res.theme.id}`, { clearAllOverrides: true });
     toast({ title: t("theme_imported"), variant: "success" });
   };
 

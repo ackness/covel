@@ -76,7 +76,7 @@ export function ThemeRescueBanners({ inline = false }: { inline?: boolean }) {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button variant="primary" size="xs" onClick={keepThemeTrial}>
+            <Button variant="primary" size="xs" onClick={() => keepThemeTrial()}>
               <Check aria-hidden="true" />
               {t("theme_trial_keep")}
             </Button>

@@ -9,6 +9,7 @@ import {
   DEFAULT_THEME_ID, enforceSafeModeOnDocument, initialWorld, isSafeMode, loadAppearance, loadCustomThemes,
   loadScopedAppearance, loadThemeSettings, resolveEffectiveAppearance, saveAppearance, saveScopedAppearance,
   saveThemeSettings, setSafeMode, subscribeBrowserSaves, syncBrowserGames,
+  type AppearanceScope,
 } from "@/lib/headless.ts";
 import {
   SENTINEL_DELAY_MS, THEME_TRIAL_SECONDS, checkUiVisibilityHealth, createEscapeRescueDetector,
@@ -73,7 +74,6 @@ export type AppContextValue = {
   modelLost: boolean;
   settingsOpen: boolean;
   settingsTab: string;
-  settingsFocusModels: boolean;
   gameSettingsOpen: boolean;
   openOverlays: number;
   activeGame: ActiveGameBridge | null;
@@ -89,7 +89,7 @@ export type AppContextValue = {
   exitSafeMode: () => void;
   resetAppearanceSafe: () => void;
   startThemeTrial: (snapshot: ThemeTrialSnapshot) => void;
-  keepThemeTrial: () => void;
+  keepThemeTrial: (match?: { scope: AppearanceScope; scopeId?: string }) => void;
   revertThemeTrial: (auto?: boolean) => void;
   refreshStart: () => Promise<Start | null>;
   openSettings: (target?: boolean | string) => void;
@@ -318,8 +318,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setThemeTrial({ remaining: THEME_TRIAL_SECONDS, snapshot });
   }, []);
 
-  const keepThemeTrial = useCallback(() => {
-    setThemeTrial(null);
+  const keepThemeTrial = useCallback((match?: { scope: AppearanceScope; scopeId?: string }) => {
+    setThemeTrial((prev) => {
+      if (!prev) return null;
+      if (!match) return null;
+      if (prev.snapshot.scope === match.scope && prev.snapshot.scopeId === match.scopeId) return null;
+      return prev;
+    });
   }, []);
 
   const revertThemeTrial = useCallback((auto = false) => {
@@ -385,7 +390,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     let sentinelTimer: ReturnType<typeof setTimeout> | null = null;
     const activeId = effectiveAppearance?.resolution.active;
-    const isRiskyTheme = Boolean(!safeMode && (effectiveAppearance?.resolution.custom || (activeId && !isBuiltinTheme(activeId))));
+    const isRiskyTheme = Boolean(
+      !safeMode &&
+        (effectiveAppearance?.resolution.custom ||
+          (activeId && !isBuiltinTheme(activeId)) ||
+          (activeWorld?.style && effectiveAppearance?.useWorldStyle)),
+    );
 
     void applyThemeStyles(info.themes, theme, mode, activeWorld, gameId).then(() => {
       if (cancelled || !isRiskyTheme || isSafeMode()) return;
@@ -516,7 +526,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     modelLost,
     settingsOpen,
     settingsTab,
-    settingsFocusModels: settingsTab === "models",
     gameSettingsOpen,
     openOverlays,
     activeGame,
