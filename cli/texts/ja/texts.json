@@ -277,5 +277,13 @@
   "version_prev": "前のバージョン",
   "version_next": "次のバージョン",
   "version_compare": "並べて比較",
-  "version_use": "このバージョンを使う"
+  "version_use": "このバージョンを使う",
+  "public_model_note": "このセッション限定でご自身のモデルキーを使用できます。メモリ内のみに保持され、ディスクには保存されません。",
+  "public_model_placeholder": "gpt-4o-mini",
+  "public_key_placeholder": "API キーを入力",
+  "public_key_active_hint": "セッションキー有効（空欄で維持）",
+  "public_model_apply": "このセッションで使う",
+  "public_model_clear": "キーを消去",
+  "public_model_active": "セッションモデルを有効にしました（メモリのみ）。",
+  "public_model_cleared": "セッションキーを消去し、デモモードに戻しました。"
 }

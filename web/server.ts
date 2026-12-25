@@ -333,11 +333,15 @@ export function createWeb(options: WebOptions) {
     return timingSafeEqual(hash(given), hash(password));
   }
 
-  async function start(language: string, activeKernel?: Kernel): Promise<Start> {
+  async function start(language: string, activeKernel?: Kernel, activeSession?: VisitorSession): Promise<Start> {
     const worlds = describeWorlds(language);
     const themes = describeThemes(language);
     const modelConfig = !visitors && modelsPath ? describeModels(modelsPath) : { providers: [], text: visitors ? {} : (options.models ?? {}) };
-    const hasModel = visitors ? false : modelsPath ? Boolean(modelConfig.text.default) : Boolean(options.hasModel);
+    const visitorModel = activeSession?.getModelView();
+    const publicModels = visitors && visitors.allowedModels.length > 0
+      ? { allowed: visitors.allowedModels, ...(visitorModel ? { active: visitorModel } : {}) }
+      : undefined;
+    const hasModel = visitors ? Boolean(visitorModel) : modelsPath ? Boolean(modelConfig.text.default) : Boolean(options.hasModel);
     const games = activeKernel
       ? (await activeKernel.list()).map(({ game, time, origin, title }) => ({
           id: game, time, world: originSchema.safeParse(origin).data?.world ?? null, ...(title ? { title } : {}),
@@ -366,6 +370,7 @@ export function createWeb(options: WebOptions) {
       canEditModels: !visitors && Boolean(modelsPath),
       sharedModels: !visitors && Boolean(password),
       ...(visitors ? { publicMode: true } : {}),
+      ...(publicModels ? { publicModels } : {}),
     };
   }
 
@@ -400,7 +405,7 @@ export function createWeb(options: WebOptions) {
       if (request.method === "GET") {
         if (area === "start" && id === undefined) {
           if (visitors) session = visitors.lookup(request);
-          return sendJson(response, await start(language, visitors ? session?.kernel : kernel));
+          return sendJson(response, await start(language, visitors ? session?.kernel : kernel, session));
         }
         if (area === "packs" && id === undefined) {
           if (visitors) throw fail("not_allowed", "Disabled on a public server");
@@ -471,7 +476,21 @@ export function createWeb(options: WebOptions) {
         return sendJson(response, null);
       }
       if (request.method === "POST" && (url.pathname === "/models" || url.pathname === "/models/test")) {
-        if (visitors) throw fail("not_allowed", "Disabled on a public server");
+        if (visitors) {
+          if (visitors.allowedModels.length === 0) throw fail("not_allowed", "Disabled on a public server");
+          const raw = await body(request, z.unknown());
+          session = visitors.lookup(request);
+          if (url.pathname === "/models/test") return sendJson(response, await visitors.testVisitorModel(raw, session));
+          const parsed = visitors.parseVisitorModel(raw, session);
+          if (!parsed) {
+            session?.setModel(undefined);
+            return sendJson(response, { ok: true, publicModels: { allowed: visitors.allowedModels }, hasModel: false });
+          }
+          if (!session) session = visitors.acquire(request, response);
+          session.setModel(parsed);
+          const active = session.getModelView();
+          return sendJson(response, { ok: true, publicModels: { allowed: visitors.allowedModels, ...(active ? { active } : {}) }, hasModel: Boolean(active) });
+        }
         if (url.pathname === "/models") {
           if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
           const input = await body(request, saveModelsSchema);

@@ -1,4 +1,4 @@
-import type { ModelParamsView, ModelPriceView, ProviderType, ReasoningEffort, Start } from "../../messages.ts";
+import type { ModelParamsView, ModelPriceView, ProviderType, PublicModelsView, ReasoningEffort, Start } from "../../messages.ts";
 import { el } from "../dom.ts";
 import { post, state, t } from "../start.ts";
 
@@ -118,9 +118,100 @@ function renderParamsDetails(task: DraftTask): HTMLElement {
   );
 }
 
+function renderPublicModels(section: HTMLElement, pm: PublicModelsView): HTMLElement {
+  const initial = pm.active ?? { type: pm.allowed[0]!.type, url: pm.allowed[0]!.url, model: "", hasKey: false };
+  let url = pm.allowed.some((a) => a.url === initial.url) ? initial.url : pm.allowed[0]!.url;
+  let type: ProviderType = initial.type;
+  let model = initial.model;
+  let apiKey = "";
+  let hasActive = Boolean(pm.active?.hasKey);
+
+  const sameActive = () => Boolean(hasActive && state.info.publicModels?.active?.url === url && state.info.publicModels?.active?.type === type);
+  const syncKeyPlaceholder = () => { keyInput.placeholder = sameActive() ? t("public_key_active_hint") : t("public_key_placeholder"); };
+  const typeSelect = el(
+    "select", { ariaLabel: t("provider_type"), onchange: () => { type = typeSelect.value as ProviderType; syncKeyPlaceholder(); } },
+    ...PROVIDER_TYPES.map(([value, labelKey]) => el("option", { value, selected: type === value }, t(labelKey))),
+  );
+  const urlSelect = el(
+    "select",
+    {
+      ariaLabel: t("provider_url"),
+      onchange: () => {
+        url = urlSelect.value;
+        const match = pm.allowed.find((a) => a.url === url);
+        if (match) { type = match.type; typeSelect.value = type; }
+        syncKeyPlaceholder();
+      },
+    },
+    ...pm.allowed.map((a) => el("option", { value: a.url, selected: a.url === url }, a.url)),
+  );
+  const modelInput = el("input", { type: "text", value: model, placeholder: t("public_model_placeholder"), ariaLabel: t("price_model"), oninput: () => { model = modelInput.value; } });
+  const keyInput = el("input", {
+    type: "password", value: "", autocomplete: "off", ariaLabel: t("api_key"),
+    placeholder: hasActive ? t("public_key_active_hint") : t("public_key_placeholder"),
+    oninput: () => { apiKey = keyInput.value; },
+  });
+  const statusMsg = el("small", { className: "models-status", ariaLive: "polite" });
+  const setStatus = (msg: string, err = false) => { statusMsg.className = err ? "models-status problem" : "models-status"; statusMsg.textContent = msg; };
+
+  const syncUi = (next: PublicModelsView, hasModel: boolean) => {
+    state.info.publicModels = next;
+    state.info.hasModel = hasModel;
+    hasActive = Boolean(next.active?.hasKey);
+    apiKey = "";
+    keyInput.value = "";
+    syncKeyPlaceholder();
+    clearBtn.hidden = !hasActive;
+    document.querySelector(".no-model-bar")?.toggleAttribute("hidden", hasModel);
+  };
+  const testBtn = el("button", {
+    type: "button", textContent: t("test_connection"),
+    onclick: async () => {
+      if (!model.trim()) return setStatus(t("invalid_input"), true);
+      testBtn.disabled = true; setStatus(t("testing"));
+      const res = await post<{ ok: true } | { ok: false; error: string }>("/models/test", { type, url, model: model.trim(), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) });
+      testBtn.disabled = false;
+      if ("ok" in res && res.ok) setStatus(t("test_ok"));
+      else setStatus("error" in res ? (typeof res.error === "string" ? res.error : res.error.message) : t("unavailable"), true);
+    },
+  });
+  const applyBtn = el("button", {
+    type: "button", className: "primary", textContent: t("public_model_apply"),
+    onclick: async () => {
+      if (!model.trim() || (!apiKey.trim() && !sameActive())) return setStatus(t("invalid_input"), true);
+      applyBtn.disabled = true; setStatus("");
+      const res = await post<{ ok: true; publicModels: PublicModelsView; hasModel: boolean }>("/models", { type, url, model: model.trim(), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) });
+      applyBtn.disabled = false;
+      if ("ok" in res && res.ok) { syncUi(res.publicModels, res.hasModel); setStatus(t("public_model_active")); }
+      else setStatus(res.error.message || t(res.error.code), true);
+    },
+  });
+  const clearBtn = el("button", {
+    type: "button", className: "problem", hidden: !hasActive, textContent: t("public_model_clear"),
+    onclick: async () => {
+      clearBtn.disabled = true;
+      const res = await post<{ ok: true; publicModels: PublicModelsView; hasModel: boolean }>("/models", { clear: true });
+      clearBtn.disabled = false;
+      if ("ok" in res && res.ok) { syncUi(res.publicModels, false); setStatus(t("public_model_cleared")); }
+      else setStatus(res.error.message || t(res.error.code), true);
+    },
+  });
+
+  section.append(
+    el("small", { textContent: t("public_model_note") }),
+    el("div", { className: "provider-card" }, field(t("provider_url"), urlSelect), field(t("provider_type"), typeSelect), field(t("price_model"), modelInput), field(t("api_key"), keyInput)),
+    el("div", { className: "save-actions" }, testBtn, applyBtn, clearBtn),
+    statusMsg,
+  );
+  return section;
+}
+
 export function createModelsSection(): HTMLElement {
   const modelsSection = el("section", { className: "settings-section" }, el("h3", { textContent: t("models") }));
   if (!state.info.canEditModels) {
+    if (state.info.publicMode && state.info.publicModels && state.info.publicModels.allowed.length > 0) {
+      return renderPublicModels(modelsSection, state.info.publicModels);
+    }
     const modelEntries = Object.entries(state.info.models);
     modelsSection.append(
       modelEntries.length > 0

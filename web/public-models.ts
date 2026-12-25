@@ -108,7 +108,7 @@ const visitorEndpoint = {
   type: z.enum(providerTypes).default("openai-compatible"),
   url: z.union([z.url(), z.literal("")]).optional(),
   model: modelIdSchema,
-  apiKey: z.string().trim().max(512).optional(),
+  apiKey: z.string().trim().max(512).refine((k) => !/[\x00-\x1f\x7f]/.test(k), "Invalid API key").optional(),
 };
 export const visitorModelTestSchema = z.strictObject(visitorEndpoint);
 export const visitorModelSaveSchema = z.union([
@@ -194,33 +194,38 @@ export function createSafeModelFetch(
       if (signal?.aborted) return rejectResponse(signal.reason ?? new Error("Aborted"));
       const lookup = (_h: string, opts: { all?: boolean } | ((e: Error | null, a: string, f: number) => void), cb?: (e: Error | null, a: unknown, f?: number) => void) =>
         typeof opts === "function" ? opts(null, pinned.address, pinned.family) : opts?.all ? cb?.(null, [{ address: pinned.address, family: pinned.family }]) : cb?.(null, pinned.address, pinned.family);
+      let activeRes: { destroy: () => void } | undefined;
+      const onAbort = () => {
+        const err = signal?.reason instanceof Error ? signal.reason : new Error("Aborted");
+        activeRes?.destroy();
+        clientReq.destroy(err);
+      };
       const clientReq = reqFn(
         {
           protocol: url.protocol, hostname: host, port, path: `${url.pathname}${url.search}`, method, headers: nodeHeaders,
           agent: false, lookup: lookup as never, ...(url.protocol === "https:" ? { servername: isIP(host) ? "" : host, rejectUnauthorized: true } : {}),
         },
         (res) => {
+          activeRes = res;
           const status = res.statusCode ?? 500;
-          if ([301, 302, 303, 307, 308].includes(status)) { res.destroy(); const err = fail("not_allowed", "Redirects are not allowed"); options.onBlocked?.(err); return rejectResponse(err); }
+          if ([301, 302, 303, 307, 308].includes(status)) { res.destroy(); signal?.removeEventListener("abort", onAbort); const err = fail("not_allowed", "Redirects are not allowed"); options.onBlocked?.(err); return rejectResponse(err); }
           const outHeaders = new Headers();
           for (const [k, v] of Object.entries(res.headers)) if (v !== undefined) for (const item of Array.isArray(v) ? v : [v]) outHeaders.append(k, item);
           let closed = false;
           const stream = new ReadableStream<Uint8Array>({
             start(c) {
               res.on("data", (chunk: Buffer) => { if (!closed) c.enqueue(new Uint8Array(chunk)); });
-              res.on("end", () => { if (!closed) { closed = true; c.close(); } });
-              res.on("error", (e) => { if (!closed) { closed = true; c.error(e); } });
-              res.on("close", () => { if (!closed && !res.complete) { closed = true; c.error(new Error("Upstream connection closed")); } });
+              res.on("end", () => { signal?.removeEventListener("abort", onAbort); if (!closed) { closed = true; c.close(); } });
+              res.on("error", (e) => { signal?.removeEventListener("abort", onAbort); if (!closed) { closed = true; c.error(e); } });
+              res.on("close", () => { signal?.removeEventListener("abort", onAbort); if (!closed && !res.complete) { closed = true; c.error(new Error("Upstream connection closed")); } });
             },
-            cancel() { closed = true; res.destroy(); },
+            cancel() { closed = true; signal?.removeEventListener("abort", onAbort); res.destroy(); },
           });
           resolveResponse(new Response(status === 204 || status === 304 ? null : stream, { status, statusText: res.statusMessage, headers: outHeaders }));
         },
       );
-      const onAbort = () => clientReq.destroy(signal?.reason instanceof Error ? signal.reason : new Error("Aborted"));
       signal?.addEventListener("abort", onAbort, { once: true });
-      clientReq.on("close", () => signal?.removeEventListener("abort", onAbort));
-      clientReq.on("error", (err) => rejectResponse(new Error(options.scrub ? options.scrub(err instanceof Error ? err.message : String(err)) : (err instanceof Error ? err.message : String(err)))));
+      clientReq.on("error", (err) => { signal?.removeEventListener("abort", onAbort); rejectResponse(new Error(options.scrub ? options.scrub(err instanceof Error ? err.message : String(err)) : (err instanceof Error ? err.message : String(err)))); });
       clientReq.end(bodyBuf);
     });
   };

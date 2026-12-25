@@ -112,6 +112,11 @@ export type NetworkView = {
   envWarning?: string;
 };
 
+export type PublicModelsView = {
+  allowed: { url: string; type: ProviderType }[];
+  active?: { type: ProviderType; url: string; model: string; hasKey: boolean; params?: ModelParamsView };
+};
+
 export type Start = {
   texts: Record<string, string>;
   /** The languages this page is translated into; stories can be told in any other as well. */
@@ -129,6 +134,7 @@ export type Start = {
   canEditModels: boolean;
   sharedModels: boolean;
   publicMode?: boolean;
+  publicModels?: PublicModelsView;
   plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode; slot?: "main" | "combat" })[];
   permissions: ExternalPluginPermission[];
   canEditPermissions: boolean;

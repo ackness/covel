@@ -277,5 +277,13 @@
   "version_prev": "Previous version",
   "version_next": "Next version",
   "version_compare": "Compare",
-  "version_use": "Use this version"
+  "version_use": "Use this version",
+  "public_model_note": "Use your own model key for this session. Held in server memory only — never saved to disk.",
+  "public_model_placeholder": "gpt-4o-mini",
+  "public_key_placeholder": "Enter your API key",
+  "public_key_active_hint": "Key active in session (leave blank to keep)",
+  "public_model_apply": "Use for session",
+  "public_model_clear": "Clear key",
+  "public_model_active": "Session model active (memory only).",
+  "public_model_cleared": "Session key cleared; using demo mode."
 }
