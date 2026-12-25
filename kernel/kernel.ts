@@ -686,7 +686,7 @@ export function createKernel(options: {
             for (const item of views) for (const reader of [language(), "en"]) render(item, reader);
             all.push(...views);
           }
-          return all.some(({ place }) => place === "focus") ? all.filter(({ place }) => place !== "ideas") : all;
+          return all.some(({ place, block }) => place === "focus" && block.type !== "sound") ? all.filter(({ place }) => place !== "ideas") : all;
         }),
       plugins: () => {
         const on = history.get(KERNEL, "plugins") as string[];
@@ -751,10 +751,11 @@ export function createKernel(options: {
   };
 }
 
-/** Checks a boolean metadata flag on a settings field, whether placed before or after default/optional. */
+/** Checks a boolean metadata flag on a settings field, stopping at the outermost explicit declaration. */
 function hasMeta(field: z.ZodType, key: string): boolean {
   for (let at: z.ZodType = field; ; at = (at as z.ZodDefault<z.ZodType>).unwrap()) {
-    if (at.meta()?.[key] === true) return true;
+    const meta = at.meta();
+    if (meta && Object.hasOwn(meta, key)) return meta[key] === true;
     if (!(at instanceof z.ZodDefault || at instanceof z.ZodOptional)) return false;
   }
 }

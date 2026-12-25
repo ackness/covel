@@ -1047,3 +1047,83 @@ test("sound blocks validate asset and loop, render unchanged, and survive undo, 
   assert.deepEqual(restored.steps().find((s) => s.seq === stormSeq)!.shows.map((s) => s.block), shown);
   assert.deepEqual((await restored.views()).map((v) => v.block), [{ type: "sound", asset: "w/storm.ogg", loop: true }]);
 });
+
+test("outer false metadata overrides inner true for both player settings and growing lists", async () => {
+  const inspect = defineContract("inspect@1", {
+    methods: {
+      lists: { input: z.null(), output: z.array(z.string()), effect: "read", callers: ["player"] },
+      settings: { input: z.null(), output: z.json(), effect: "read", callers: ["player"] },
+    },
+  });
+  const plugin = definePlugin({
+    id: "test.meta",
+    uses: { kernel: kernelContract },
+    settings: z.strictObject({
+      lockedDefault: z.string().meta({ player: true }).default("fixed").meta({ player: false }),
+      lockedOpt: z.string().meta({ player: true }).optional().meta({ player: false }),
+      inherited: z.string().meta({ player: true }).default("ok").describe("Label"),
+      closedList: z.array(z.string()).meta({ grows: true }).default([]).meta({ grows: false }),
+      openList: z.array(z.string()).meta({ grows: true }).default([]),
+    }),
+  }).provide(inspect, {
+    lists: async (_, ctx) => (await ctx.use.kernel.additions(null)).map((item) => item.list),
+    settings: async (_, ctx) => ctx.settings,
+  });
+  const { game } = await newGame([echo, plugin]);
+  assert.deepEqual(await game.call("inspect@1/lists", null), { ok: true, value: ["openList"] });
+
+  for (const input of [
+    { set: { [plugin.id]: { lockedDefault: "changed" } } },
+    { set: { [plugin.id]: { lockedOpt: "changed" } } },
+    { add: { [plugin.id]: { closedList: ["x"] } } },
+  ] as const) {
+    const before = game.steps().length;
+    const res = await game.call("kernel@1/change", input as never);
+    assert.equal(!res.ok && res.error.code, "not_allowed", JSON.stringify(res));
+    assert.equal(game.steps().length, before, "rejected override leaves no step");
+  }
+
+  assert.ok((await game.call("kernel@1/change", {
+    set: { [plugin.id]: { inherited: "yes" } },
+    add: { [plugin.id]: { openList: ["ok"] } },
+  })).ok);
+  assert.deepEqual(await game.call("inspect@1/settings", null), {
+    ok: true,
+    value: { lockedDefault: "fixed", inherited: "yes", closedList: [], openList: ["ok"] },
+  });
+});
+
+test("sound-only focus does not hide ideas, while real focus choices still do", async () => {
+  const plugin = definePlugin({
+    id: "test.soundfocus",
+    state: { choosing: z.boolean().default(false) },
+  })
+    .provide(main, {
+      ...idle,
+      async respond({ text }, ctx) {
+        await ctx.state.set("choosing", text === "choose");
+        return null;
+      },
+    })
+    .provide(view, {
+      async show(_, ctx) {
+        const choosing = await ctx.state.get("choosing");
+        return [
+          { place: "focus" as const, block: { type: "sound" as const, asset: "w/bgm.ogg", loop: true } },
+          ...(choosing
+            ? [{ place: "focus" as const, block: { type: "choices" as const, options: [{ label: "Act", call: "main@1/respond", input: { text: "done" } }] } }]
+            : []),
+          { place: "ideas" as const, block: { type: "choices" as const, options: [{ label: "Look", call: "main@1/respond", input: { text: "look" } }] } },
+        ];
+      },
+    });
+  const { game } = await newGame([plugin]);
+  const initialViews = await game.views();
+  assert.equal(initialViews.filter((v) => v.place === "focus").length, 1);
+  assert.equal(initialViews.filter((v) => v.place === "ideas").length, 1);
+
+  assert.ok((await game.call("main@1/respond", { text: "choose" })).ok);
+  const choiceViews = await game.views();
+  assert.equal(choiceViews.filter((v) => v.place === "focus").length, 2);
+  assert.equal(choiceViews.filter((v) => v.place === "ideas").length, 0);
+});

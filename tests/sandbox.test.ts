@@ -523,3 +523,71 @@ test("sandboxed settings refinements and string rules reject before committing c
   assert.ok((await game.call("kernel@1/undo", null)).ok);
   assert.equal(await viewText(), "2:ok");
 });
+
+test("sandboxed plugins also respect outer false metadata overrides and inherited inner true", async () => {
+  const plugin = await load(`
+    const read = defineContract("meta@1", {
+      methods: {
+        settings: {
+          input: z.null(),
+          output: z.object({
+            lockedDefault: z.string(),
+            inherited: z.string(),
+            closedList: z.array(z.string()),
+            openList: z.array(z.string()),
+          }),
+          effect: "read",
+          callers: ["player"],
+        },
+      },
+    });
+    export default definePlugin({
+      id: "test.first",
+      settings: z.strictObject({
+        lockedDefault: z.string().meta({ player: true }).default("fixed").meta({ player: false }),
+        lockedOpt: z.string().meta({ player: true }).optional().meta({ player: false }),
+        inherited: z.string().meta({ player: true }).default("ok").describe("Label"),
+        closedList: z.array(z.string()).meta({ grows: true }).default([]).meta({ grows: false }),
+        openList: z.array(z.string()).meta({ grows: true }).default([]),
+      }),
+    })
+      .provide(main, { takeOver: async () => null, respond: async () => null })
+      .provide(read, {
+        settings: async (_, ctx) => ({
+          lockedDefault: ctx.settings.lockedDefault,
+          inherited: ctx.settings.inherited,
+          closedList: ctx.settings.closedList,
+          openList: ctx.settings.openList,
+        }),
+      });
+  `);
+  const probeContract = defineContract("probe@1", {
+    methods: { lists: { input: z.null(), output: z.array(z.string()), effect: "read", callers: ["player"] } },
+  });
+  const probe = definePlugin({ id: "test.probe", uses: { kernel: (await import("#kernel")).kernel } })
+    .provide(probeContract, { lists: async (_, ctx) => (await ctx.use.kernel.additions(null)).map((item) => item.list) });
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), plugin, probe] });
+  const game = await kernel.create({ id: "m", plugins: [plugin.id, probe.id], main: plugin.id });
+  await game.resume();
+  assert.deepEqual(await game.call("probe@1/lists", null), { ok: true, value: ["openList"] });
+
+  for (const input of [
+    { set: { [plugin.id]: { lockedDefault: "changed" } } },
+    { set: { [plugin.id]: { lockedOpt: "changed" } } },
+    { add: { [plugin.id]: { closedList: ["x"] } } },
+  ] as const) {
+    const before = game.steps().length;
+    const res = await game.call("kernel@1/change", input as never);
+    assert.equal(!res.ok && res.error.code, "not_allowed", JSON.stringify(res));
+    assert.equal(game.steps().length, before);
+  }
+
+  assert.ok((await game.call("kernel@1/change", {
+    set: { [plugin.id]: { inherited: "yes" } },
+    add: { [plugin.id]: { openList: ["ok"] } },
+  })).ok);
+  assert.deepEqual(await game.call("meta@1/settings", null), {
+    ok: true,
+    value: { lockedDefault: "fixed", inherited: "yes", closedList: [], openList: ["ok"] },
+  });
+});
