@@ -1,5 +1,7 @@
 # Covel V3
 
+> **In development:** This is the `v3` branch of Covel. Saved games may stop working between versions. For the stable release, use the [`main`](https://github.com/ackness/covel/tree/main) branch.
+
 A very small kernel plus plugins that can be replaced at any time. You play on a web page or in the command line: a model tells the story, rules decide the fights.
 
 You need Node 26 and pnpm.
@@ -65,3 +67,7 @@ A world can bind a theme and adapt it by adding `"theme": "stage"` and `"style":
 Themes and world stylesheets style the page through its custom properties (`--ground`, `--text`, `--muted`, `--accent`, `--accent-2`, `--em-color`, `--good`, `--danger`, `--surface`, `--raised`, `--line`, `--line-strong`, `--hover-bg`, `--focus-ring`, `--card-shadow`, `--gutter`, `--radius`, `--story-width`, `--panel-width`, `--sans`, `--serif`, `--display`, and related surface/scrim tokens), its classes (`.backdrop`, `.home`, `.hero`, `.action`, `.games`, `.worlds`, `.game`, `.reading`, `.story`, `.to-end`, `.prose`, `.said`, `.editing`, `.stop`, `.message`, `.focus`, `.ideas`, `.choices`, `.card`, `.more`, `.group`, `.drawer`, `.row`), `data-state` on `<html>` (`working`, `choice`, `failed`, `idle`), `data-trend` on `.row` and `progress` (`up`, `down`), and `data-plugin="<id>"` on every block and folded group in the side panel and focus area (such as `official.sheet`, `official.plot`, `official.items`, `official.lore`, `official.journal`, `official.combat`, `official.guide`). Leave unknown plugins visible.
 
 The development design is in [dev/design.md](dev/design.md).
+
+## License
+
+[MIT](LICENSE). Bundled fonts keep their own SIL Open Font License (OFL) files in `themes/`.

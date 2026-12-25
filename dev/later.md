@@ -35,4 +35,3 @@ One line each. Work out how to express it with the three concepts before startin
 - [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): interface, provider and user kept apart; everything the model saw is recorded
 - Minecraft: content packs separate from code, layered on top of each other; VS Code: read the manifest before loading code
 - Anthropic engineering: [Managed Agents](https://www.anthropic.com/research/managed-agents) (stable interfaces, replaceable implementations), [long-running harnesses](https://www.anthropic.com/research/harness-design-long-running-apps) (every part is an assumption that will expire), [agent memory](https://www.anthropic.com/research/components-of-agent-memory), [containment](https://www.anthropic.com/research/how-we-contain-claude)
-- Older drafts and reviews: `../../wt/core-next/devs/docs/core-next/kernel/` (local files)
