@@ -28,7 +28,6 @@ export function WorldSelector({
                 key={item.id}
                 type="button"
                 aria-pressed={selected}
-                aria-current={selected ? "true" : undefined}
                 data-slot="world-card"
                 data-world-id={item.id}
                 onClick={() => onSelect(item.id)}
@@ -45,7 +44,7 @@ export function WorldSelector({
                       src={`/worlds/${item.cover}`}
                       alt=""
                       loading="lazy"
-                      className="size-full object-cover transition-transform duration-300 ease-[var(--ease-out)] group-hover/card:scale-[1.03]"
+                      className="size-full object-cover transition-transform duration-[var(--dur-slow)] ease-[var(--ease-out)] group-hover/card:scale-[1.03]"
                     />
                   ) : (
                     <div
