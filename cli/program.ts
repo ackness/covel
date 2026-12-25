@@ -3,12 +3,13 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
-import { canonicalLanguage, createKernel, fail, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Json, type Kernel, type NewGame, type Step } from "#kernel";
+import { canonicalLanguage, createKernel, fail, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Json, type Kernel, type NewGame, type ReadableBlock, type Step } from "#kernel";
 import { inspectModelsConfig, readModelsConfig, readSavedKeys } from "./models.ts";
 import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
 import { createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
-import { assetsPlugin, createAssetStore } from "../plugins/assets/index.ts";
+import { assetIdSchema } from "#contracts/assets";
+import { assetsPlugin, createAssetStore, type AssetStore } from "../plugins/assets/index.ts";
 import { createDebugStore, debugPlugin } from "../plugins/debug-jsonl/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
@@ -125,7 +126,9 @@ export async function createProgram(options: { games: string; models?: string; d
 const fileSetting = z.strictObject({ file: z.record(z.string(), fileName) });
 const imageSetting = z.strictObject({ image: imageName });
 
-export const originSchema = z.object({ world: z.string(), extensions: z.array(z.string()).default([]) });
+export const forkedFromSchema = z.strictObject({ game: z.string().min(1), step: z.int().min(0) });
+export type ForkedFrom = z.infer<typeof forkedFromSchema>;
+export const originSchema = z.object({ world: z.string(), extensions: z.array(z.string()).default([]), forkedFrom: forkedFromSchema.optional() });
 export const extensionOf = ({ call }: Step) => call.name === "kernel@1/change" && (call.input as { extension?: string }).extension;
 export const save = async (kernel: Kernel, id: string) => ({ covel: 1, steps: await kernel.save(id) });
 export async function freshId(kernel: Kernel, world: string) {
@@ -160,7 +163,7 @@ export function isV1Save(file: unknown): boolean {
   return hasItem("turnResults", hasV1Result) && hasItem("messages", hasV1Msg);
 }
 
-export async function restore(kernel: Kernel, packs: Packs, file: unknown) {
+export async function restore(kernel: Kernel, packs: Packs, file: unknown, id?: string) {
   if (isV1Save(file)) throw fail("v1_save", "This is a Covel V1 save and cannot be converted. Play it in Covel V1, or start a new game in V3.");
   let steps: Step[];
   let world: string;
@@ -183,7 +186,7 @@ export async function restore(kernel: Kernel, packs: Packs, file: unknown) {
         else if (key === "plugins") plugins.push(...z.array(z.string()).parse(value));
       }
       if (missing(packs, plugins)) throw fail("not_found", "Missing plugin");
-      if (step.shows.some(({ block }) => block.type === "choices")) throw fail("invalid_input", "Choices belong in views");
+      if (step.shows.some(({ block }) => block.type === "choices" || block.type === "form")) throw fail("invalid_input", "Choices and forms belong in views");
     }
     const pack = packs.worlds.get(world);
     if (!pack || pack.extends || extensions.some((id) => packs.worlds.get(id)?.extends !== world))
@@ -193,9 +196,9 @@ export async function restore(kernel: Kernel, packs: Packs, file: unknown) {
     if (code === "not_found" || code === "unavailable") throw fail("missing_pack", "Missing world, extension or plugin");
     throw fail("invalid_save", "Invalid saved game");
   }
-  const id = await freshId(kernel, world);
+  const gameId = id ?? await freshId(kernel, world);
   try {
-    return await kernel.restore(id, steps);
+    return await kernel.restore(gameId, steps);
   } catch (error) {
     const { code, message } = toFailure(error);
     if (code === "not_found" && message.startsWith("Plugin ")) throw fail("missing_pack", "Missing world, extension or plugin");
@@ -205,8 +208,129 @@ export async function restore(kernel: Kernel, packs: Packs, file: unknown) {
   }
 }
 
+function collectAssetIds(value: unknown, out: Set<string>): void {
+  if (typeof value === "string") { if (assetIdSchema.safeParse(value).success) out.add(value); return; }
+  if (!value || typeof value !== "object") return;
+  if (Array.isArray(value)) { for (const item of value) collectAssetIds(item, out); return; }
+  for (const [k, v] of Object.entries(value)) { if (assetIdSchema.safeParse(k).success) out.add(k); collectAssetIds(v, out); }
+}
+
+function rewriteStrings<T>(value: T, map: ReadonlyMap<string, string>): T {
+  if (typeof value === "string") return (map.get(value) ?? value) as T;
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => rewriteStrings(item, map)) as T;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [map.get(k) ?? k, rewriteStrings(v, map)])) as T;
+}
+
+export type ForkGameOptions = { step?: number; mode?: "line" | "all"; assets?: AssetStore; beforeRestore?: (saved: { covel: 1; steps: Step[] }) => void };
+
+/** Forks an existing save into a new independent save, cloning any stored assets so neither save can break the other. */
+export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opts: ForkGameOptions = {}) {
+  const allSteps = await kernel.save(gameId), mode = opts.mode ?? "line", step = opts.step ?? allSteps.length - 1;
+  if (mode !== "line" && mode !== "all") throw fail("invalid_input", "Mode must be line or all");
+  if (!Number.isInteger(step) || step < 0 || step >= allSteps.length) throw fail("invalid_input", `Step must be between 0 and ${allSteps.length - 1}`);
+  const parsedOrigin = originSchema.safeParse(allSteps[0]?.call.input);
+  if (!parsedOrigin.success) throw fail("invalid_save", "Cannot fork a game without world origin");
+  const origin = parsedOrigin.data, title = (await kernel.list()).find((g) => g.game === gameId)?.title ?? "";
+  const cloneStep = (s: Step, seq: number, parent: number | null): Step => {
+    const c = structuredClone(s);
+    c.seq = seq; c.parent = parent; c.call.request = crypto.randomUUID();
+    return c;
+  };
+  let forkedSteps: Step[];
+  if (mode === "line") {
+    const rawLine: Step[] = [];
+    for (let at: number | null = step; at !== null; ) {
+      const cur: Step | undefined = allSteps[at];
+      if (!cur || (cur.parent !== null && cur.parent >= at)) throw fail("invalid_save", `Invalid step ${at}`);
+      rawLine.push(cur); at = cur.parent;
+    }
+    const kept = rawLine.reverse().filter(
+      (s) => !((s.call.name === "kernel@1/goto" || s.call.name === "kernel@1/undo") && s.changes.length === 0 && s.shows.length === 0),
+    );
+    const oldToNew = new Map(kept.map((s, i) => [s.seq, i]));
+    forkedSteps = kept.map((s, i) => {
+      const c = cloneStep(s, i, i === 0 ? null : i - 1);
+      if (c.call.name === "kernel@1/goto" && c.call.input && typeof c.call.input === "object" && !Array.isArray(c.call.input)) {
+        const target = (c.call.input as { step?: unknown }).step;
+        c.call.input = { step: (typeof target === "number" ? oldToNew.get(target) : undefined) ?? Math.max(0, i - 1) };
+      }
+      return c;
+    });
+  } else {
+    forkedSteps = allSteps.map((s) => cloneStep(s, s.seq, s.parent));
+    if (step !== allSteps.length - 1)
+      forkedSteps.push({
+        v: 1, seq: forkedSteps.length, parent: step, time: new Date().toISOString(),
+        call: { name: "kernel@1/goto", input: { step }, from: { type: "player", id: "local" }, request: crypto.randomUUID() },
+        result: null, changes: [], shows: [],
+      });
+  }
+  const forkedFrom: ForkedFrom = { game: gameId, step }, newId = await freshId(kernel, origin.world), clonedAssets: string[] = [];
+  let restoredId: string | undefined;
+  try {
+    if (opts.assets) {
+      const forkRefs = new Set<string>(), allRefs = new Set<string>(), rewrite = new Map<string, string>();
+      collectAssetIds(forkedSteps, forkRefs); collectAssetIds(allSteps, allRefs);
+      const cloneAsset = (oldId: string) => {
+        const blob = opts.assets!.read(oldId);
+        if (!blob) return undefined;
+        const created = opts.assets!.put({ kind: blob.info.kind, mime: blob.info.mime, data: blob.bytes, label: blob.info.label, gameId: newId });
+        clonedAssets.push(created.id);
+        return created.id;
+      };
+      for (const oldId of forkRefs) { const nextId = cloneAsset(oldId); if (nextId) rewrite.set(oldId, nextId); }
+      for (const item of opts.assets.list({ gameId, status: "ready" }).items)
+        if (!rewrite.has(item.id) && !(allRefs.has(item.id) && !forkRefs.has(item.id))) cloneAsset(item.id);
+      if (rewrite.size > 0) forkedSteps = rewriteStrings(forkedSteps, rewrite);
+    }
+    const baseInput = forkedSteps[0]!.call.input;
+    const originInput = baseInput && typeof baseInput === "object" && !Array.isArray(baseInput) ? baseInput : {};
+    forkedSteps[0]!.call.input = { ...originInput, world: origin.world, extensions: origin.extensions, forkedFrom };
+    const payload = { covel: 1 as const, steps: forkedSteps };
+    opts.beforeRestore?.(payload);
+    const game = await restore(kernel, packs, payload, newId);
+    restoredId = game.id;
+    if (title) await kernel.rename(game.id, title);
+    return { game, id: game.id, world: origin.world, title, forkedFrom, clonedAssets };
+  } catch (error) {
+    if (restoredId) await kernel.remove(restoredId).catch(() => {});
+    for (const assetId of clonedAssets) try { opts.assets?.delete(assetId); } catch {}
+    throw error;
+  }
+}
+
 /** What the player typed in this step, if they did. */
 export const saidIn = ({ call }: Step): string | undefined => (call.name === "main@1/respond" ? (call.input as { text: string }).text : undefined);
+
+export type ReadableForm = Extract<ReadableBlock, { type: "form" }>;
+export const formPayload = (form: ReadableForm, values: Record<string, Json>): Json =>
+  form.nest ? { ...form.input, [form.nest]: values } : { ...form.input, ...values };
+
+/** Computes a valid field value map for a form block, solving any shared point-buy budget. */
+export function solveForm(form: ReadableForm): Record<string, Json> {
+  const out: Record<string, Json> = Object.fromEntries(form.fields.map((f) => [f.name, f.value]));
+  if (!form.budget) return out;
+  const { total, exact, costs } = form.budget;
+  const nums = form.fields.filter((f): f is Extract<ReadableForm["fields"][number], { kind: "number" }> => f.kind === "number");
+  const costOf = (f: (typeof nums)[number], v: number) => (costs ? costs[v - (f.base ?? f.min)]! : v - (f.base ?? f.min));
+  const cur = nums.reduce((s, f) => s + costOf(f, f.value), 0);
+  if (cur <= total && (!exact || cur === total)) return out;
+  const maxDrop = nums.reduce((s, f) => s + (costs ? 0 : Math.max(0, (f.base ?? f.min) - f.min)), 0);
+  let dp = new Map<number, number[]>([[0, []]]);
+  for (const f of nums) {
+    const base = f.base ?? f.min, lo = costs ? base : f.min, hi = costs ? Math.min(f.max, base + costs.length - 1) : f.max;
+    const next = new Map<number, number[]>();
+    for (const [spent, chosen] of dp) for (let v = lo; v <= hi; v += f.step) {
+      const sum = spent + costOf(f, v);
+      if (sum <= total + maxDrop && !next.has(sum)) next.set(sum, [...chosen, v]);
+    }
+    dp = next;
+  }
+  const hit = dp.get(total) ?? (!exact ? [...dp.entries()].filter(([k]) => k <= total).sort((a, b) => b[0] - a[0])[0]?.[1] : undefined);
+  if (hit) nums.forEach((f, i) => { out[f.name] = hit[i]!; });
+  return out;
+}
 
 async function content(folder: string, language: string) {
   const world = readWorld(folder);

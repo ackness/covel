@@ -13,7 +13,7 @@ import {
 } from "../cli/install.ts";
 import { describeModels, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, validateThemeSettings, type Packs, type ThemeSettingSpec } from "../cli/packs.ts";
-import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
+import { extensionOf, forkGame, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { describeNetwork, resolveProxyFetch, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
@@ -72,6 +72,7 @@ const packRemoveSchema = z.object({ slug: packSlugSchema });
 const packSourceSchema = z.object({ action: z.enum(["add", "remove"]), source: z.string().min(1) });
 const packCatalogSchema = z.object({ url: z.string().min(1) });
 const renameGame = z.object({ title: z.string().max(120) });
+const forkGameReq = z.strictObject({ step: z.int().min(0).optional(), mode: z.enum(["line", "all"]).optional() }).nullable().transform((v) => v ?? {});
 const debugClearSchema = z.strictObject({ game: z.string().trim().min(1).max(120).optional() });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
 
@@ -256,7 +257,7 @@ export function createWeb(options: WebOptions) {
   const describeWorlds = (language: string) => {
     const all = [...packs.worlds.values()], choice = (w: typeof all[number]) => ({ ...describe(w, language), problem: safeProblem(missing(packs, w.plugins)) });
     return all.filter((w) => !w.extends).map((w) => {
-      const boundTheme = packs.themes.get(w.theme ?? "panel");
+      const boundTheme = packs.themes.get(w.theme ?? "default");
       const themeSettings = w.themeSettings && boundTheme?.settings ? validateThemeSettings(boundTheme.settings, w.themeSettings).valid : undefined;
       return {
         ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
@@ -342,7 +343,10 @@ export function createWeb(options: WebOptions) {
     const publicModels = visitors && visitors.allowedModels.length > 0 ? { allowed: visitors.allowedModels, ...(visitorModel ? { active: visitorModel } : {}) } : undefined;
     const hasModel = visitors ? Boolean(visitorModel) : modelConfigError ? false : modelsPath ? Boolean(modelConfig.text.default) : Boolean(options.hasModel);
     const games = activeKernel
-      ? (await activeKernel.list()).map(({ game, time, origin, title }) => ({ id: game, time, world: originSchema.safeParse(origin).data?.world ?? null, ...(title ? { title } : {}) }))
+      ? (await activeKernel.list()).map(({ game, time, origin, title }) => {
+          const parsed = originSchema.safeParse(origin).data;
+          return { id: game, time, world: parsed?.world ?? null, ...(title ? { title } : {}), ...(parsed?.forkedFrom ? { forkedFrom: parsed.forkedFrom } : {}) };
+        })
       : [];
     const defaultSources = [...DEFAULT_TRUSTED_SOURCES];
     return {
@@ -384,8 +388,11 @@ export function createWeb(options: WebOptions) {
     const [area, id, action, ...rest] = url.pathname.split("/").slice(1);
     if (rest.length > 0 && !(area === "worlds" && id === "editor" && rest.length === 1)) throw fail("not_found", "No such address");
     if (request.method === "GET" && (area === "themes" || area === "worlds") && id && action && ASSET.test(action)) {
-      const { folder } = area === "themes" ? required(packs.themes, id) : required(packs.worlds, id);
-      try { return sendFile(response, packFile(folder, action)); } catch { throw fail("not_found", "No such file"); }
+      const pack = area === "themes"
+        ? (packs.themes.get(id) ?? (action.endsWith(".woff2") ? packs.themes.get("default") : undefined))
+        : packs.worlds.get(id);
+      if (!pack) throw fail("not_found", `No pack ${id}`);
+      try { return sendFile(response, packFile(pack.folder, action)); } catch { throw fail("not_found", "No such file"); }
     }
 
     let session: VisitorSession | undefined;
@@ -632,6 +639,25 @@ export function createWeb(options: WebOptions) {
           const active = visitors ? (session = visitors.require(request)).kernel : (await settledState()).kernel;
           await active.rename(name, title);
           return sendJson(response, null);
+        }
+        if (action === "fork") {
+          const input = await body(request, forkGameReq);
+          const reply = ({ id: fid, world, title, forkedFrom }: Awaited<ReturnType<typeof forkGame>>) => ({ id: fid, world, title, forkedFrom });
+          if (visitors) {
+            session = visitors.require(request);
+            return sendJson(response, await session.runMutation(async () => {
+              if (!session!.storage.has(name)) throw fail("not_found", `No game ${name}`);
+              return reply(await forkGame(session!.kernel, packs, name, { ...input, beforeRestore: (saved) => visitors.guardRestore(session!, saved) }));
+            }), 201);
+          }
+          const state = await settledState(), forked = await forkGame(state.kernel, state.packs, name, { ...input, assets });
+          if (state.gen !== kernelGen) {
+            await state.kernel.remove(forked.id).catch(() => {});
+            for (const assetId of forked.clonedAssets) try { assets?.delete(assetId); } catch {}
+            throw fail("conflict", "Plugin permissions changed; try again");
+          }
+          openGames.set(forked.id, forked.game);
+          return sendJson(response, reply(forked), 201);
         }
         if (action === "remove") {
           await body(request, z.null());

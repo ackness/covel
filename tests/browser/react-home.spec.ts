@@ -77,6 +77,9 @@ test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world
   const { start } = await loadWorld(mistHarbourFolder, "en");
   const seeded = await prog.kernel.create({ id: "mist-harbour-old1", ...start, first: undefined });
   await seeded.resume();
+  // Also seed a world-less save (world: null) to verify it NEVER falsely attaches to Mistport's "Continue latest".
+  const orphan = await prog.kernel.create({ id: "orphan-manual-1", main: "official.narrator", plugins: ["official.narrator"] });
+  await orphan.resume();
   await prog.close();
 
   const server = await startServer(t, { args: ["--games", gamesDb] });
@@ -90,14 +93,21 @@ test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world
   assert.equal(await worldButtons.count(), 4);
   const worldIds = (await worldButtons.evaluateAll((els) => els.map((e) => e.getAttribute("data-world-id")))).sort();
   assert.deepEqual(worldIds, ["haruka-academy", "lantern-barrow", "last-train", "mistport"]);
+  // WorldSelector uses aria-pressed only (no duplicate aria-current).
+  assert.equal(await worldButtons.first().getAttribute("aria-current"), null);
 
   const loadedCovers = await worldButtons.locator("img").evaluateAll((imgs) =>
     imgs.every((img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0),
   );
   assert.equal(loadedCovers, true, "all 4 official world covers must load cleanly");
 
-  // Getting Ready stays collapsed by default, opens cleanly, sets gameplay pack, and re-clicking the active world card preserves customization in both UI and POST /games!
+  // Null-world & removed-world saves stay visible in SavesSection, but Mistport hero MUST still show "Begin" (not "Continue latest")!
   await page.locator('[data-slot="world-selector"] button[data-world-id="mistport"]').click();
+  assert.equal(await page.locator('[data-slot="home-hero"]').getByRole("button", { name: "Continue latest" }).count(), 0, "null-world save must not hijack Continue latest");
+  await page.locator('[data-slot="home-hero"]').getByRole("button", { name: "Begin" }).waitFor({ state: "visible" });
+  await page.locator('[data-slot="saves-list"] [data-slot="save-row"][data-game-id="orphan-manual-1"]').waitFor({ state: "visible" });
+
+  // Getting Ready stays collapsed by default, opens cleanly, sets gameplay pack, supports WAI-ARIA radio arrow keys, and updates pack select to "Customized" on manual override!
   const readyTrigger = page.locator('[data-slot="getting-ready"] button').first();
   assert.equal(await readyTrigger.getAttribute("aria-expanded"), "false");
   await readyTrigger.click();
@@ -105,7 +115,19 @@ test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world
   await page.locator("#getting-ready-pack").click();
   await page.getByRole("option", { name: "Stage & Romance" }).click();
   await page.locator('[data-slot="getting-ready"]').getByText("Customized").waitFor({ state: "visible" });
-  // Re-click already-selected Mistport card: customization must NOT be silently dropped!
+  // Roving radio keyboard navigation in Narrator radiogroup moves focus & selection and flips pack select to "Customized" (not "Default for this world")!
+  const narratorGroup = page.locator('[data-slot="getting-ready"] [role="radiogroup"]').first();
+  const checkedNarrator = narratorGroup.locator('[role="radio"][aria-checked="true"]');
+  assert.equal(await checkedNarrator.getAttribute("tabindex"), "0");
+  const beforeNarrator = (await checkedNarrator.textContent())?.trim();
+  await checkedNarrator.focus();
+  await page.keyboard.press("ArrowRight");
+  const afterNarrator = (await narratorGroup.locator('[role="radio"][aria-checked="true"]').textContent())?.trim();
+  assert.notEqual(afterNarrator, beforeNarrator, "ArrowRight must move radio selection in GettingReady");
+  assert.equal(await page.locator("#getting-ready-pack").textContent(), "Customized", "manual plugin override must show Customized in pack select");
+  // Restore Stage & Romance pack, then re-click already-selected Mistport card: customization must NOT be silently dropped!
+  await page.locator("#getting-ready-pack").click();
+  await page.getByRole("option", { name: "Stage & Romance" }).click();
   await page.locator('[data-slot="world-selector"] button[data-world-id="mistport"]').click();
   await page.locator('[data-slot="getting-ready"]').getByText("Customized").waitFor({ state: "visible" });
   // Switching to a different world DOES reset customization cleanly, and switching back starts from default.
@@ -255,7 +277,27 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
   await editorDlg.waitFor({ state: "visible" });
   await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
   assert.equal(await worldField.inputValue(), persistedPluginWorld, "reopened World Editor must display saved plugin value");
+
+  // Dirty close guard + auto-reveal validation error + clean close:
+  await editorDlg.getByRole("tab", { name: "World" }).click();
+  await editorDlg.locator("#editor-title").fill("");
+  await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
+  await editorDlg.getByRole("button", { name: "Check" }).click();
+  // Auto-reveal switches back to World tab and focuses #editor-title on empty title validation error!
+  await editorDlg.locator("#editor-title").waitFor({ state: "visible" });
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "editor-title", "validation error must auto-reveal and focus failing field");
+  await editorDlg.locator("#editor-title").fill("Unsaved Draft Title");
+  await editorDlg.locator('[data-slot="action-bar-dirty"]').waitFor({ state: "visible" });
   await editorDlg.getByRole("button", { name: "Cancel" }).click();
+  const confirmDiscard = page.locator('[data-slot="confirm-dialog"]');
+  await confirmDiscard.waitFor({ state: "visible" });
+  await confirmDiscard.getByRole("button", { name: "Keep editing" }).click();
+  await confirmDiscard.waitFor({ state: "detached" });
+  assert.equal(await editorDlg.locator("#editor-title").inputValue(), "Unsaved Draft Title", "Keep editing must preserve unsaved title");
+  await editorDlg.getByRole("button", { name: "Cancel" }).click();
+  await confirmDiscard.waitFor({ state: "visible" });
+  await confirmDiscard.getByRole("button", { name: "Discard changes" }).click();
+  await confirmDiscard.waitFor({ state: "detached" });
   await editorDlg.waitFor({ state: "detached" });
 
   // Translate world -> clearing optional English `world` string must submit "" and preserve Chinese file ref!
@@ -267,17 +309,16 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
 
   await page.getByRole("button", { name: "Edit world" }).click();
   await editorDlg.waitFor({ state: "visible" });
-  await editorDlg.locator("#editor-lang").waitFor({ state: "visible" });
-  // Read original non-empty Chinese world text first (clean draft switches without discard prompt).
-  await editorDlg.locator("#editor-lang").click();
-  await page.getByRole("option", { name: /^zh/ }).click();
+  const langControl = editorDlg.locator("#editor-lang");
+  await langControl.waitFor({ state: "visible" });
+  // Read original non-empty Chinese world text first via SegmentedControl (clean draft switches without discard prompt).
+  await langControl.getByRole("radio", { name: /^zh/ }).click();
   await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
   const zhWorldBefore = await worldField.inputValue();
   assert.ok(zhWorldBefore.trim().length > 0, "translated world must have non-empty Chinese world text");
 
   // Switch back to English, clear optional `world` field to "", Check + Save, and confirm Chinese file ref survives intact!
-  await editorDlg.locator("#editor-lang").click();
-  await page.getByRole("option", { name: "en", exact: true }).click();
+  await langControl.getByRole("radio", { name: "en", exact: true }).click();
   await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
   await worldField.fill("");
   const [checkReq] = await Promise.all([
@@ -293,10 +334,16 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
   // Reopen World Editor in Chinese -> Chinese world text is completely preserved!
   await page.getByRole("button", { name: "Edit world" }).click();
   await editorDlg.waitFor({ state: "visible" });
-  await editorDlg.locator("#editor-lang").click();
-  await page.getByRole("option", { name: /^zh/ }).click();
+  await langControl.getByRole("radio", { name: /^zh/ }).click();
   await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
   assert.equal(await worldField.inputValue(), zhWorldBefore, "clearing English world field must preserve Chinese world file ref");
+
+  // Track editor GET count during slow save + onSaved() /start refresh: /start refresh MUST NOT trigger a redundant editor reload!
+  let editorGetCount = 0;
+  const onEditorReq = (req: { url: () => string; method: () => string }) => {
+    if (req.method() === "GET" && req.url().includes("/worlds/editor/cloud-lens")) editorGetCount++;
+  };
+  page.on("request", onEditorReq);
 
   // Slow-save lock regression: entire plugin form stays disabled through BOTH POST /save AND the post-save onSaved() /start refresh!
   let releaseSave!: () => void;
@@ -341,7 +388,25 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
 
   releaseStart();
   await editorDlg.waitFor({ state: "detached" });
+  page.off("request", onEditorReq);
+  assert.equal(editorGetCount, 0, "background /start refresh must not re-fetch WorldEditor and wipe edits");
   await page.unroute("**/start*");
+
+  // WorldAuthor dirty close guard: typing a prompt and clicking Cancel asks confirmation; Keep editing preserves prompt.
+  await page.getByRole("button", { name: "Create world" }).click();
+  const authorDlg = page.locator('[data-slot="world-author"]');
+  await authorDlg.waitFor({ state: "visible" });
+  await authorDlg.locator("#author-prompt").fill("Draft harbor prompt");
+  await authorDlg.getByRole("button", { name: "Cancel" }).click();
+  await confirmDiscard.waitFor({ state: "visible" });
+  await confirmDiscard.getByRole("button", { name: "Keep editing" }).click();
+  await confirmDiscard.waitFor({ state: "detached" });
+  assert.equal(await authorDlg.locator("#author-prompt").inputValue(), "Draft harbor prompt");
+  await authorDlg.getByRole("button", { name: "Cancel" }).click();
+  await confirmDiscard.waitFor({ state: "visible" });
+  await confirmDiscard.getByRole("button", { name: "Discard changes" }).click();
+  await authorDlg.waitFor({ state: "detached" });
+
   await app.assertClean();
 });
 
@@ -398,4 +463,21 @@ test("React Home: public mode hides authoring & shows no-model banner, corrupt m
   await ruPhone.page.locator('[data-slot="home-hero"]').getByRole("button", { name: "\u041d\u0430\u0447\u0430\u0442\u044c" }).waitFor({ state: "visible" });
   await assertNoOverflow(ruPhone.page, "react home phone ru-RU");
   await ruPhone.assertClean();
+
+  // 5. Fork lineage badge renders cleanly on save rows when forkedFrom metadata is present on /start.
+  const forkApp = await openReactApp(t, { server: badServer, viewport: VIEWPORTS.desktop });
+  await forkApp.page.route("**/start*", async (route) => {
+    const resp = await route.fetch();
+    const data = (await resp.json()) as { games: unknown[] };
+    data.games = [
+      { id: "mistport-root", world: "mistport", time: "2026-12-25T10:00:00.000Z", title: "Harbor Run" },
+      { id: "mistport-fork", world: "mistport", time: "2026-12-25T11:00:00.000Z", forkedFrom: { game: "mistport-root", step: 4 } },
+    ];
+    await route.fulfill({ response: resp, body: JSON.stringify(data) });
+  });
+  await forkApp.page.reload({ waitUntil: "domcontentloaded" });
+  const lineage = forkApp.page.locator('[data-slot="save-row"][data-game-id="mistport-fork"] [data-slot="fork-lineage"]');
+  await lineage.waitFor({ state: "visible" });
+  assert.match((await lineage.textContent()) ?? "", /Forked from Harbor Run.*step 4/);
+  await forkApp.assertClean();
 });

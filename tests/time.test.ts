@@ -134,7 +134,7 @@ test("after@1 runs sequentially after reviewers without conflicting with bookkee
   assert.ok((await game.call("main@1/respond", { text: "Hello" })).ok);
   assert.deepEqual(seen, ['[event] {"reason":"start"}|You speak.', "[player] Hello|You speak."]);
   const panel = (await game.views()).map((view) => game.render(view));
-  assert.deepEqual(panel, [
+  assert.deepEqual(panel.filter((b) => b.type === "card"), [
     { type: "card", title: "Talk (1/1)", rows: [{ name: "Speak once", value: "done" }] },
     { type: "card", title: "Wait (1/1)", rows: [{ name: "Let a turn pass", value: "done" }] },
   ]);

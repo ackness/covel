@@ -1,0 +1,47 @@
+/* Lantern Chronicle: dark marsh oak & copper torchlight / sunlit parchment tabletop RPG chronicle with double-rule framing. */
+:root {
+  --theme-glow: 18%;
+  --ground: #0c0a08; --surface: #17130f; --raised: #221c16; --dialog-bg: #1a1510;
+  --rail-bg: #100d0a; --header-bg: #120f0c; --input-bg: #14100d; --hover-bg: rgb(226 174 87 / 0.13);
+  --text: #efe7d8; --muted: #aba08e; --accent: #e2ae57; --accent-2: #86b29a; --em-color: #f4d28f;
+  --good: #7ec79b; --warn: #eba84c; --danger: #e47b6e; --on-accent: #151009;
+  --accent-bg: linear-gradient(100deg, #c98c36, #e2ae57 62%, #f0cd82);
+  --said-bg: #261e15; --said-line: #54422c; --track: rgb(239 231 216 / 0.12);
+  --fill: linear-gradient(90deg, #b57b36, #e2ae57 70%, #f3d594); --line: #342b21; --line-strong: #6e5940;
+  --page-bg: radial-gradient(ellipse 65% 48% at 18% -6%, color-mix(in srgb, var(--accent) var(--theme-glow), transparent), transparent 64%), radial-gradient(ellipse 52% 40% at 88% 108%, color-mix(in srgb, var(--accent-2) calc(var(--theme-glow) * 0.7), transparent), transparent 60%), var(--ground);
+  --card-shadow: 0 10px 26px -16px rgb(0 0 0 / 0.75), inset 0 1px 0 rgb(255 235 200 / 0.06);
+  --hero-shadow: 0 10px 26px -12px rgb(226 174 87 / 0.45);
+  --radius-sm: 0.25rem; --radius: 0.35rem; --radius-lg: 0.45rem; --story-width: 44rem; --panel-width: 21rem;
+  --serif: "Fraunces", "Newsreader", Georgia, ui-serif, serif; --display: "Fraunces", ui-serif, Georgia, serif;
+  --stage-box-bg: rgb(20 16 12 / 0.92); --stage-box-border: var(--line-strong); --stage-box-blur: blur(12px);
+  --stage-hud-bg: rgb(22 18 14 / 0.86); --stage-hud-border: rgb(226 174 87 / 0.32); --stage-box-radius: 0.3rem;
+}
+
+html[data-mode="light"] {
+  color-scheme: light;
+  --ground: #f5efe2; --surface: #fbf7ee; --raised: #ece3d1; --dialog-bg: #fcf9f2;
+  --rail-bg: #eee6d6; --header-bg: #f5efe2; --input-bg: #fdfaf3; --hover-bg: rgb(156 82 33 / 0.1);
+  --text: #251e16; --muted: #685c4c; --accent: #9c5221; --accent-2: #4c6b53; --em-color: #7c3d15; --on-accent: #fdfaf4;
+  --accent-bg: linear-gradient(100deg, #8b451a, #a85c27 65%, #be7436);
+  --said-bg: #f0e4d0; --said-line: #d4bc98; --track: rgb(37 30 22 / 0.12);
+  --fill: linear-gradient(90deg, #8c4b1e, #b86c2f); --line: #dad0bc; --line-strong: #9e8b70;
+  --card-shadow: 0 2px 8px -4px rgb(37 30 22 / 0.14); --stage-box-bg: rgb(251 247 238 / 0.95); --stage-hud-bg: rgb(251 247 238 / 0.92);
+}
+html[data-mode="light"] .home, html[data-mode="light"] .game { background: transparent; }
+html[data-mode="light"] .hero h1 { text-shadow: none; }
+
+/* Declarative setting: chronicle palette */
+html[data-theme-tone="oak"] { --accent: #d8ad62; --accent-bg: linear-gradient(100deg, #a87e34, var(--accent)); }
+html[data-mode="light"][data-theme-tone="oak"] { --accent: #8b5a1b; --accent-bg: linear-gradient(100deg, #784b14, var(--accent)); }
+html[data-theme-tone="moss"] { --accent: #88c29d; --accent-2: #d8ae6e; --accent-bg: linear-gradient(100deg, #5b9672, var(--accent)); --fill: var(--accent-bg); }
+html[data-mode="light"][data-theme-tone="moss"] { --accent: #3b6b4c; --accent-2: #8a5e2b; --accent-bg: linear-gradient(100deg, #2e583d, var(--accent)); --fill: var(--accent-bg); }
+
+/* Chronicle structure: double-ruled headings & RPG panels */
+body:has(.game) [data-slot="backdrop"] { display: none; }
+body:not(:has(.game)) .covel-backdrop-img { opacity: 0.3; }
+[data-slot="home-hero"] h1, [data-slot="side-card"] h2, [data-slot="relations-graph"] h2 { font-family: var(--display); letter-spacing: 0.02em; }
+[data-slot="said-block"] { border-inline-start: 3px solid var(--accent); border-radius: var(--radius-sm); }
+[data-slot="focus-area"] [data-slot="side-card"], [data-slot="form-block"] { border-top: 2px solid var(--accent); }
+html:not([data-theme-rules="false"]) [data-slot="home-hero"] { border-block: 3px double var(--line-strong); }
+html:not([data-theme-rules="false"]) [data-slot="side-card"] h2 { padding-bottom: 0.35rem; border-bottom: 3px double var(--line); }
+html:not([data-theme-rules="false"]) [data-slot="stage-dialogue"], html:not([data-theme-rules="false"]) [data-slot="floating-panel"] { border: 3px double var(--line-strong); }

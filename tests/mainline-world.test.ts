@@ -205,11 +205,24 @@ test("world rules and world values render as their own panels with manual action
       plugin: "official.sheet",
       place: "panel",
       block: {
-        type: "choices",
-        options: [
-          { label: "Council +1 (0)", call: "sheet@1/set", input: { id: "council", value: 0 } },
-          { label: "Tide: High", call: "sheet@1/set", input: { id: "tide", value: "High" } },
-        ],
+        type: "form",
+        inline: true,
+        call: "sheet@1/set",
+        input: { id: "council" },
+        fields: [{ kind: "number", name: "value", label: "Council", value: -1, min: -1, max: 1, step: 1 }],
+        submit: "Apply",
+      },
+    },
+    {
+      plugin: "official.sheet",
+      place: "panel",
+      block: {
+        type: "form",
+        inline: true,
+        call: "sheet@1/set",
+        input: { id: "tide" },
+        fields: [{ kind: "select", name: "value", label: "Tide", value: "Low", options: [{ value: "Low", label: "Low" }, { value: "High", label: "High" }] }],
+        submit: "Apply",
       },
     },
   ]);
@@ -218,20 +231,19 @@ test("world rules and world values render as their own panels with manual action
   const panelZh = await viewsOf(game, "zh-CN", "panel");
   assert.equal(panelZh[0]!.block.type === "card" && panelZh[0]!.block.title, "\u4e16\u754c\u89c4\u5219");
   assert.equal(panelZh[1]!.block.type === "card" && panelZh[1]!.block.title, "\u4e16\u754c\u6570\u503c");
+  assert.equal(panelZh[2]!.block.type === "form" && panelZh[2]!.block.submit, "\u5e94\u7528");
   const panelJa = await viewsOf(game, "ja", "panel");
   assert.equal(panelJa[0]!.block.type === "card" && panelJa[0]!.block.title, "\u4e16\u754c\u306e\u30eb\u30fc\u30eb");
   assert.equal(panelJa[1]!.block.type === "card" && panelJa[1]!.block.title, "\u4e16\u754c\u306e\u6570\u5024");
+  assert.equal(panelJa[2]!.block.type === "form" && panelJa[2]!.block.submit, "\u9069\u7528");
 
-  // Invoking the panel choice executes sheet@1/set as a step and refreshes available bounds/stage options.
-  const choice = panelEn[2]!.block.type === "choices" ? panelEn[2]!.block.options[0]! : assert.fail("expected choices");
-  assert.ok((await game.call(choice.call, choice.input)).ok);
+  // Invoking the panel form executes sheet@1/set as a step and updates the form's current value cleanly.
+  const councilForm = panelEn[2]!.block.type === "form" ? panelEn[2]!.block : assert.fail("expected form");
+  assert.ok((await game.call(councilForm.call, { ...councilForm.input, value: 0 })).ok);
   const afterAdjust = await viewsOf(game, "en", "panel");
-  const choicesAfter = afterAdjust[2]!.block;
-  assert.equal(choicesAfter.type, "choices");
-  assert.deepEqual(
-    choicesAfter.options.map((o) => o.label),
-    ["Council -1 (-1)", "Council +1 (1)", "Tide: High"],
-  );
+  const formAfter = afterAdjust[2]!.block;
+  assert.equal(formAfter.type, "form");
+  assert.equal(formAfter.fields[0]!.kind === "number" && formAfter.fields[0]!.value, 0);
 
   // Quiet when unused: rules-only has no World values/status; values-without-world has no panel tab at all.
   const rulesOnly = await setup(t, { "official.sheet": { rules: [{ id: "r1", name: "Curfew", text: "Doors shut at dusk." }] }, "official.plot": { points: [] } });
@@ -248,7 +260,7 @@ test("world rules and world values render as their own panels with manual action
   assert.match(withoutSheet.narrator, /No longer true:/);
   assert.ok((await game.call("kernel@1/undo", null)).ok);
   assert.ok((await game.call("kernel@1/undo", null)).ok);
-  assert.equal((await viewsOf(game, "en", "panel")).length, 3);
+  assert.equal((await viewsOf(game, "en", "panel")).length, 4);
 });
 
 test("plot shows the current main-line stage, advances cleanly, stays quiet without stages, and handles undo/disable", async (t) => {
@@ -417,16 +429,16 @@ test("pack check, CLI and web work end-to-end with main line, world rules, world
   assert.deepEqual(checked.problems, []);
   assert.equal(checked.games.length, 2);
 
-  // CLI: option 1 adjusts Tide -> Exposed, advancing main line to stage 2/2; /undo rewinds back to 1/2.
+  // CLI: /form 1 adjusts Tide -> Exposed, advancing main line to stage 2/2; /undo rewinds back to 1/2.
   const cli = spawnSync(
     process.execPath,
     ["cli/play.ts", "--demo", "--new", "--world", "tidewatch", "--packs", packsDir, "--games", gamesDb, "--language", "en"],
-    { input: "1\n/undo\n/quit\n", encoding: "utf8" },
+    { input: "/form 1 value=Exposed\n/undo\n/quit\n", encoding: "utf8" },
   );
   assert.equal(cli.status, 0, cli.stderr);
   assert.match(cli.stdout, /\[World rules\] \[Law\] Bell Law/);
   assert.match(cli.stdout, /\[World values\] Tide Warning/);
-  assert.match(cli.stdout, /1\. Tide: Exposed/);
+  assert.match(cli.stdout, /\[F1\] value=Warning -> Apply/);
   assert.match(cli.stdout, /Corrected Tide: Exposed/);
   assert.match(cli.stdout, /Main line: Exposed Ruins/);
   assert.match(cli.stdout, /\[Main line \(2\/2\)\]/);

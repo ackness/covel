@@ -35,5 +35,15 @@
   "shop_list": "Available to buy:",
   "carries": "Noted so far among what the player carries: {list}",
   "list": "The player's belongings:",
-  "nothing": "nothing"
+  "nothing": "nothing",
+  "field_item": "Item",
+  "field_count": "Qty",
+  "buy": "Buy",
+  "use": "Use",
+  "sell": "Sell",
+  "drop": "Drop",
+  "buy_option": "{name} ({price})",
+  "buy_option_named": "{name} ({price} {currency})",
+  "sell_option": "{name} ×{count} ({price})",
+  "sell_option_named": "{name} ×{count} ({price} {currency})"
 }

@@ -19,5 +19,9 @@
   "discovered": "辞典に登録：{name}",
   "updated": "辞典を更新：{name}",
   "known_list": "プレイヤーがすでに知っている辞典の項目：",
-  "locked_list": "未解放の辞典の項目（物語で明かされたら id で解放可能）："
+  "locked_list": "未解放の辞典の項目（物語で明かされたら id で解放可能）：",
+  "filter_category": "カテゴリ",
+  "filter_query": "検索",
+  "filter_query_hint": "キーワードで絞り込み…",
+  "filter_apply": "絞り込む"
 }

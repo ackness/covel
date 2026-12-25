@@ -4,29 +4,56 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { findPacks } from "../cli/packs.ts";
 import {
+  DEFAULT_THEME_ID,
   appearanceCssVars,
   applyAppearanceToElement,
+  applyThemeSettingsToElement,
+  clearThemeSettingsFromElement,
   colorToHex,
   contrastRatio,
+  enforceSafeModeOnDocument,
   exportCustomThemeJson,
   importCustomThemeJson,
+  isSafeMode,
+  isSafeModeUrl,
+  listScopedAppearances,
   loadAppearance,
   loadCustomThemes,
+  loadScopedAppearance,
+  loadThemeSettings,
+  resolveEffectiveAppearance,
+  resolveThemeSelection,
+  resolveThemeSettings,
   sanitizeColor,
+  saveScopedAppearance,
+  saveThemeSettings,
+  setSafeMode,
+  stripColorOverrides,
   validateOverrides,
+  type KnownThemeInfo,
+  type StorageLike,
+  type ThemeSettingTargetElement,
 } from "../web/shared/appearance.ts";
 
-test("Abyss, Aurora, Modern and Paper themes load cleanly via findPacks with dual modes and zero external URLs", async () => {
+test("all 5 handcrafted themes load cleanly via findPacks with 4 languages, dual modes, declarative settings, and zero external URLs", async () => {
   const packs = findPacks();
   assert.equal(packs.errors.size, 0);
-  for (const id of ["abyss", "aurora", "modern", "paper"]) {
+  const expected = ["breeze-stage", "default", "ink-mist", "lantern-chronicle", "midnight-dossier"];
+  assert.deepEqual([...packs.themes.keys()].sort(), expected);
+  for (const id of expected) {
     const theme = packs.themes.get(id);
     assert.ok(theme, `missing theme ${id}`);
-    assert.ok(theme.title.en && theme.title.zh && theme.title.ja, `${id} should have en/zh/ja titles`);
+    assert.ok(theme.title.en && theme.title.zh && theme.title.ja && theme.title.ru, `${id} should have en/zh/ja/ru titles`);
     assert.deepEqual([...theme.modes].sort(), ["dark", "light"], `${id} should support light and dark modes`);
+    assert.ok(theme.settings && Object.keys(theme.settings).length >= 2, `${id} should declare >= 2 theme settings`);
     const css = await readFile(join(theme.folder, "theme.css"), "utf8");
     assert.doesNotMatch(css, /url\s*\(|@import|https?:\/\//i, `${id} theme.css must not load external resources`);
+    assert.doesNotMatch(css, /!important/i, `${id} theme.css must not use !important`);
   }
+  assert.equal(packs.worlds.get("mistport")?.theme, "ink-mist");
+  assert.equal(packs.worlds.get("lantern-barrow")?.theme, "lantern-chronicle");
+  assert.equal(packs.worlds.get("last-train")?.theme, "midnight-dossier");
+  assert.equal(packs.worlds.get("haruka-academy")?.theme, "breeze-stage");
 });
 
 test("sanitizeColor and validateOverrides allow only safe tokens and bounded numeric values", () => {
@@ -206,4 +233,175 @@ test("localStorage theme and appearance reads enforce strict schema and size cap
   // Oversized localStorage customThemes payload is ignored cleanly.
   data.set("customThemes", JSON.stringify([{ id: "huge", name: "Huge", base: "panel", overrides: {}, pad: "x".repeat(70_000) }]));
   assert.deepEqual(loadCustomThemes(), []);
+});
+
+function makeMemStore(): StorageLike & { data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return {
+    data,
+    get length() { return data.size; },
+    key: (i) => [...data.keys()][i] ?? null,
+    getItem: (k) => data.get(k) ?? null,
+    setItem: (k, v) => void data.set(k, v),
+    removeItem: (k) => void data.delete(k),
+  };
+}
+
+function makeFakeElement(): ThemeSettingTargetElement & {
+  attrs: Map<string, string>;
+  vars: Map<string, string>;
+  dataset: Record<string, string | undefined>;
+} {
+  const attrs = new Map<string, string>();
+  const vars = new Map<string, string>();
+  return {
+    attrs,
+    vars,
+    dataset: {},
+    setAttribute: (k, v) => void attrs.set(k, v),
+    removeAttribute: (k) => void attrs.delete(k),
+    getAttributeNames: () => [...attrs.keys()],
+    style: {
+      get length() { return vars.size; },
+      item: (i) => [...vars.keys()][i] ?? "",
+      setProperty: (k, v) => void vars.set(k, v),
+      removeProperty: (k) => (vars.delete(k), ""),
+    },
+  };
+}
+
+test("resolveThemeSelection gracefully falls back to default, preserves typography via stripColorOverrides, and layers declarative settings + scopes", () => {
+  const themes: KnownThemeInfo[] = [
+    {
+      id: "default",
+      modes: ["dark", "light"],
+      settings: { accent: { type: "enum", label: "Accent", options: ["violet", "ocean"], default: "violet", attr: "data-theme-accent" } },
+    },
+    {
+      id: "lantern-chronicle",
+      modes: ["dark", "light"],
+      settings: {
+        chronicleRules: { type: "boolean", label: "Rules", default: true, attr: "data-theme-rules" },
+        lanternGlow: { type: "number", label: "Glow", default: 18, min: 0, max: 35, unit: "%", cssVar: "--theme-glow" },
+        tint: { type: "color", label: "Tint", default: "#e2ae57", cssVar: "--theme-tint" },
+      },
+    },
+  ];
+
+  // Legacy removed theme falls back cleanly to `default` and reports fellBackFrom.
+  const legacy = resolveThemeSelection(themes, "book", "lantern-chronicle", []);
+  assert.equal(legacy.active, DEFAULT_THEME_ID);
+  assert.equal(legacy.fellBackFrom, "book");
+
+  // Missing custom theme and custom theme with removed base both fall back cleanly.
+  const missingCustom = resolveThemeSelection(themes, "custom:gone", "lantern-chronicle", []);
+  assert.equal(missingCustom.active, DEFAULT_THEME_ID);
+  assert.equal(missingCustom.fellBackFrom, "custom:gone");
+
+  const customOldBase = resolveThemeSelection(themes, "custom:dusk", "lantern-chronicle", [
+    { id: "dusk", name: "Dusk", base: "paper", overrides: { accent: "#e2ae57" } },
+  ]);
+  assert.equal(customOldBase.active, DEFAULT_THEME_ID);
+  assert.equal(customOldBase.custom?.id, "dusk");
+  assert.equal(customOldBase.fellBackFrom, "paper");
+
+  // Follow mode with unknown world theme falls back to `default` and reports fellBackFrom.
+  const missingWorldTheme = resolveThemeSelection(themes, "follow", "uninstalled-pack", []);
+  assert.equal(missingWorldTheme.active, DEFAULT_THEME_ID);
+  assert.equal(missingWorldTheme.fellBackFrom, "uninstalled-pack");
+
+  // stripColorOverrides preserves typography while clearing colors.
+  assert.deepEqual(
+    stripColorOverrides({ font: "serif", fontSize: 19, lineHeight: 1.8, spacing: 1.2, ground: "#111", surface: "#222", text: "#eee", accent: "#fa0" }),
+    { font: "serif", fontSize: 19, lineHeight: 1.8, spacing: 1.2 },
+  );
+
+  // 5-layer declarative themeSettings precedence: spec default <- world.themeSettings <- global <- world scope <- game scope.
+  const specs = themes[1]!.settings!;
+  const resolved = resolveThemeSettings(specs, {
+    worldDefaults: { lanternGlow: 20, chronicleRules: true },
+    global: { lanternGlow: 24, tint: "#336699" },
+    world: { chronicleRules: false },
+    game: { lanternGlow: 30, tint: "url(https://evil.example/a)" },
+  });
+  assert.deepEqual(resolved, { chronicleRules: false, lanternGlow: 30, tint: "#336699" });
+
+  // DOM apply writes only whitelisted --theme-* / data-theme-* and cleans stale theme attrs/vars on theme switch.
+  const el = makeFakeElement();
+  el.attrs.set("data-user-keep", "yes");
+  el.vars.set("--story-size", "18px");
+  applyThemeSettingsToElement(el, specs, resolved);
+  assert.equal(el.attrs.get("data-theme-rules"), "false");
+  assert.equal(el.vars.get("--theme-glow"), "30%");
+  assert.equal(el.vars.get("--theme-tint"), "#336699");
+
+  // Switching to `default` removes lantern-chronicle's stale attrs/vars while preserving non-theme attrs/vars.
+  applyThemeSettingsToElement(el, themes[0]!.settings, { accent: "ocean" });
+  assert.equal(el.attrs.get("data-theme-rules"), undefined);
+  assert.equal(el.vars.get("--theme-glow"), undefined);
+  assert.equal(el.attrs.get("data-theme-accent"), "ocean");
+  assert.equal(el.attrs.get("data-user-keep"), "yes");
+  assert.equal(el.vars.get("--story-size"), "18px");
+
+  clearThemeSettingsFromElement(el);
+  assert.equal(el.attrs.get("data-theme-accent"), undefined);
+  assert.equal(el.attrs.get("data-user-keep"), "yes");
+
+  // Scoped storage persistence & resolveEffectiveAppearance across Global / World / Game.
+  const store = makeMemStore();
+  saveThemeSettings({ "lantern-chronicle": { lanternGlow: 22 } }, store);
+  saveScopedAppearance("world", "lantern-barrow", { mode: "light", overrides: { fontSize: 18 }, themeSettings: { "lantern-chronicle": { chronicleRules: false } } }, store);
+  saveScopedAppearance("game", "save-1", { overrides: { lineHeight: 1.9 }, themeSettings: { "lantern-chronicle": { lanternGlow: 32 } } }, store);
+  saveScopedAppearance("world", "../evil", { mode: "dark" }, store);
+  assert.equal(loadScopedAppearance("world", "../evil", store), undefined);
+  assert.deepEqual(Object.keys(listScopedAppearances("world", store)), ["lantern-barrow"]);
+
+  const eff = resolveEffectiveAppearance({
+    themes,
+    globalTheme: "follow",
+    globalMode: "dark",
+    globalOverrides: { font: "serif", fontSize: 16 },
+    globalThemeSettings: loadThemeSettings(store),
+    worldTheme: "lantern-chronicle",
+    worldThemeSettings: { lanternGlow: 20 },
+    worldScope: loadScopedAppearance("world", "lantern-barrow", store),
+    gameScope: loadScopedAppearance("game", "save-1", store),
+    customThemes: [],
+  });
+  assert.equal(eff.resolution.active, "lantern-chronicle");
+  assert.equal(eff.mode, "light");
+  assert.deepEqual(eff.overrides, { font: "serif", fontSize: 18, lineHeight: 1.9 });
+  assert.deepEqual(eff.themeSettings, { chronicleRules: false, lanternGlow: 32, tint: "#e2ae57" });
+  assert.equal(eff.useWorldStyle, true);
+});
+
+test("Safe Mode helpers detect ?safe=1 or session flag and physically unload theme stylesheets and overrides", () => {
+  assert.equal(isSafeModeUrl("?safe=1"), true);
+  assert.equal(isSafeModeUrl("?foo=bar&safe=true"), true);
+  assert.equal(isSafeModeUrl("?safe=0"), false);
+  assert.equal(isSafeModeUrl(""), false);
+
+  const session = makeMemStore();
+  assert.equal(isSafeMode({ search: "", store: session }), false);
+  setSafeMode(true, session);
+  assert.equal(isSafeMode({ search: "", store: session }), true);
+  setSafeMode(false, session);
+  assert.equal(isSafeMode({ search: "", store: session }), false);
+  assert.equal(isSafeMode({ search: "?safe=1", store: session }), true);
+
+  const el = makeFakeElement();
+  el.dataset.theme = "lantern-chronicle";
+  el.dataset.mode = "light";
+  el.attrs.set("data-theme-rules", "true");
+  el.vars.set("--theme-glow", "20%");
+  el.vars.set("--ground", "#000000");
+  let removed = 0;
+  const links = [{ remove: () => void removed++ }, { remove: () => void removed++ }];
+  enforceSafeModeOnDocument({ documentElement: el, head: { querySelectorAll: () => links } });
+  assert.equal(removed, 2);
+  assert.equal(el.dataset.theme, undefined);
+  assert.equal(el.dataset.safeMode, "1");
+  assert.equal(el.dataset.mode, "light");
+  assert.equal(el.attrs.size, 0);
+  assert.equal(el.vars.size, 0);
 });

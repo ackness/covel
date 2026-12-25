@@ -457,15 +457,15 @@ test("bilingual pack check, CLI, web HTTP work with hidden choices/rewards and m
   assert.deepEqual(checked.problems, []);
   assert.equal(checked.games.length, 2);
 
-  // CLI: option 1 raises Trust to 1 (unlocking hidden-door + Rusty Token + hidden choice); then pick hidden choice (option 3) -> grants Cellar Note.
+  // CLI: /form 1 raises Trust to 1 (unlocking hidden-door + Rusty Token + hidden choice); then pick hidden choice (option 1) -> grants Cellar Note.
   const cli = spawnSync(
     process.execPath,
     ["cli/play.ts", "--demo", "--new", "--world", "secretport", "--packs", packsDir, "--games", gamesDb, "--language", "en"],
-    { input: "1\n3\n/undo\n/quit\n", encoding: "utf8" },
+    { input: "/form 1 value=1\n1\n/undo\n/quit\n", encoding: "utf8" },
   );
   assert.equal(cli.status, 0, cli.stderr);
   assert.match(cli.stdout, /Received: Rusty Token/);
-  assert.match(cli.stdout, /3\. \[Hidden\] Slip into the cellar/);
+  assert.match(cli.stdout, /1\. \[Hidden\] Slip into the cellar/);
   assert.match(cli.stdout, /Hidden action: Slip into the cellar/);
   assert.match(cli.stdout, /Received: Cellar Note/);
 

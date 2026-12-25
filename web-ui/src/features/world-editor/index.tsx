@@ -1,10 +1,12 @@
 import type { Json } from "#kernel";
 import { CheckCircle2, ChevronDown, Pencil, RefreshCw, Save, ShieldCheck } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { postApi, statusOf, withLanguage, type Start, type WorldEditorState, type WorldInfo } from "@/api/client.ts";
+import { ActionBar } from "@/components/ActionBar.tsx";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { SchemaForm } from "@/components/SchemaForm.tsx";
 import type { SchemaFormHandle } from "@/components/schema-form-types.ts";
+import { SegmentedControl } from "@/components/SegmentedControl.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
@@ -28,6 +30,7 @@ const NO_COMBAT = "__no_combat__";
 type CheckRes = { ok: boolean; problems: string[] };
 type SaveRes = { ok: true; id: string; worlds: Start["worlds"] };
 type EditorBanner = { tone: "success" | "destructive"; items: string[]; conflict?: boolean };
+type RevealTarget = { tab: "basics" | "plugins"; pluginId?: string; focusId?: string };
 
 function sameJson(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -49,6 +52,7 @@ function PluginSchemaCard({
   values,
   labels,
   defaultOpen,
+  revealCount,
   disabled,
   onChange,
   registerRef,
@@ -59,12 +63,22 @@ function PluginSchemaCard({
   values: Record<string, Json>;
   labels?: Record<string, string>;
   defaultOpen: boolean;
+  revealCount: number;
   disabled: boolean;
   onChange: (next: Record<string, Json>) => void;
   registerRef: (id: string, handle: SchemaFormHandle | null) => void;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const localRef = useRef<SchemaFormHandle | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (revealCount <= 0) return;
+    setOpen(true);
+    requestAnimationFrame(() => {
+      cardRef.current?.scrollIntoView({ block: "nearest" });
+    });
+  }, [revealCount]);
 
   const formRefAdapter = useMemo(
     () => ({
@@ -83,6 +97,7 @@ function PluginSchemaCard({
 
   return (
     <Collapsible
+      ref={cardRef}
       open={open}
       onOpenChange={setOpen}
       data-plugin={pluginId}
@@ -147,11 +162,22 @@ export default function WorldEditorDialog({
   const [chosenPlugins, setChosenPlugins] = useState<Set<string>>(() => new Set());
   const [banner, setBanner] = useState<EditorBanner | null>(null);
   const [busyAction, setBusyAction] = useState<"check" | "save" | null>(null);
+  const [revealCounts, setRevealCounts] = useState<Record<string, number>>({});
+  const [pendingFocus, setPendingFocus] = useState<{ id: string; seq: number } | null>(null);
+  const [, setFormTick] = useState(0);
 
   const cachedRef = useRef<Record<string, Record<string, Json>>>({});
   const formRefs = useRef<Map<string, SchemaFormHandle>>(new Map());
   const loadAbortRef = useRef<AbortController | null>(null);
   const reqAbortRef = useRef<AbortController | null>(null);
+  const statusRef = useRef<HTMLDivElement | null>(null);
+  const lastFocusSeqRef = useRef(0);
+  const busyRef = useRef<"check" | "save" | null>(null);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const languageRef = useRef(language);
+  languageRef.current = language;
+  busyRef.current = busyAction;
 
   const registerRef = useCallback((id: string, handle: SchemaFormHandle | null) => {
     if (handle) formRefs.current.set(id, handle);
@@ -182,7 +208,7 @@ export default function WorldEditorDialog({
       if (ac.signal.aborted) return;
       if (!res.ok || "error" in data) {
         const err = "error" in data ? data.error : { code: "internal", message: "" };
-        setLoadError(err.message || t(err.code));
+        setLoadError(err.message || tRef.current(err.code));
         setLoading(false);
         return;
       }
@@ -198,19 +224,34 @@ export default function WorldEditorDialog({
       setLoading(false);
     } catch {
       if (ac.signal.aborted) return;
-      setLoadError(t("unavailable"));
+      setLoadError(tRef.current("unavailable"));
       setLoading(false);
     }
-  }, [world.id, t]);
+  }, [world.id]);
 
   useEffect(() => {
     if (!open) return;
-    void loadEditor(language);
+    void loadEditor(languageRef.current);
     return () => {
       loadAbortRef.current?.abort();
       reqAbortRef.current?.abort();
     };
-  }, [open, language, loadEditor]);
+  }, [open, world.id, loadEditor]);
+
+  useLayoutEffect(() => {
+    if (!pendingFocus || lastFocusSeqRef.current === pendingFocus.seq) return;
+    const el = document.getElementById(pendingFocus.id);
+    if (el) {
+      lastFocusSeqRef.current = pendingFocus.seq;
+      el.focus();
+    }
+  }, [pendingFocus, tab]);
+
+  useEffect(() => {
+    if (banner?.tone === "destructive") {
+      statusRef.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [banner]);
 
   if (!info) return null;
 
@@ -256,17 +297,21 @@ export default function WorldEditorDialog({
     setChosenPlugins(next);
   };
 
-  const collect = (): { ok: true; payload: Record<string, Json> } | { ok: false; message: string } => {
+  const collect = ():
+    | { ok: true; payload: Record<string, Json> }
+    | { ok: false; message: string; target?: RevealTarget } => {
     if (!editorState) return { ok: false, message: t("unavailable") };
     const cleanTitle = title.trim();
-    if (!cleanTitle) return { ok: false, message: `${t("editor_title")}: ${t("invalid_input")}` };
+    if (!cleanTitle) {
+      return { ok: false, message: `${t("editor_title")}: ${t("invalid_input")}`, target: { tab: "basics", focusId: "editor-title" } };
+    }
 
     const settings: Record<string, Record<string, Json>> = {};
     for (const id of orderedSchemaPlugins) {
       const handle = formRefs.current.get(id);
       if (handle) {
         const read = handle.read();
-        if (!read.ok) return read;
+        if (!read.ok) return { ok: false, message: read.message, target: { tab: "plugins", pluginId: id } };
         cachedRef.current[id] = read.value;
       }
       const val = cachedRef.current[id];
@@ -289,16 +334,38 @@ export default function WorldEditorDialog({
     };
   };
 
+  const revealError = (target?: RevealTarget, problems?: readonly string[]) => {
+    let resolved = target;
+    if (!resolved && problems?.length) {
+      const matched = orderedSchemaPlugins.find((id) => problems.some((msg) => msg.includes(id)));
+      if (matched) resolved = { tab: "plugins", pluginId: matched };
+    }
+    if (resolved) {
+      snapshotForms();
+      setTab(resolved.tab);
+      if (resolved.pluginId) {
+        const pid = resolved.pluginId;
+        setRevealCounts((prev) => ({ ...prev, [pid]: (prev[pid] ?? 0) + 1 }));
+      }
+      if (resolved.focusId) {
+        const focusId = resolved.focusId;
+        setPendingFocus((prev) => ({ id: focusId, seq: (prev?.seq ?? 0) + 1 }));
+      }
+    }
+  };
+
   const handleCheck = async () => {
-    if (busyAction) return;
+    if (busyRef.current) return;
     const built = collect();
     if (!built.ok) {
       setBanner({ tone: "destructive", items: [built.message] });
+      revealError(built.target);
       return;
     }
     reqAbortRef.current?.abort();
     const ac = new AbortController();
     reqAbortRef.current = ac;
+    busyRef.current = "check";
     setBusyAction("check");
     setBanner(null);
 
@@ -308,13 +375,19 @@ export default function WorldEditorDialog({
       ac.signal,
     );
     if (ac.signal.aborted) return;
+    busyRef.current = null;
     setBusyAction(null);
 
     if ("problems" in res) {
       if (res.ok) setBanner({ tone: "success", items: [t("editor_ok")] });
-      else setBanner({ tone: "destructive", items: res.problems });
+      else {
+        setBanner({ tone: "destructive", items: res.problems });
+        revealError(undefined, res.problems);
+      }
     } else {
-      setBanner({ tone: "destructive", items: [res.error.message || t(res.error.code)] });
+      const items = [res.error.message || t(res.error.code)];
+      setBanner({ tone: "destructive", items });
+      revealError(undefined, items);
     }
   };
 
@@ -337,7 +410,27 @@ export default function WorldEditorDialog({
     return false;
   };
 
+  const dirty = isDirty();
+
+  const requestClose = async () => {
+    if (busyRef.current === "save") return;
+    if (isDirty()) {
+      const discard = await confirm({
+        title: t("unsaved_changes"),
+        description: t("editor_discard_title"),
+        confirmLabel: t("discard_changes"),
+        cancelLabel: t("keep_editing"),
+        variant: "destructive",
+      });
+      if (!discard) return;
+    }
+    loadAbortRef.current?.abort();
+    reqAbortRef.current?.abort();
+    onOpenChange(false);
+  };
+
   const requestReload = async (targetLang: string) => {
+    if (targetLang === editorState?.language && !banner?.conflict) return;
     if (isDirty()) {
       const ok = await confirm({
         title: t("editor_discard_title"),
@@ -352,15 +445,17 @@ export default function WorldEditorDialog({
   };
 
   const handleSave = async () => {
-    if (busyAction) return;
+    if (busyRef.current) return;
     const built = collect();
     if (!built.ok) {
       setBanner({ tone: "destructive", items: [built.message] });
+      revealError(built.target);
       return;
     }
     reqAbortRef.current?.abort();
     const ac = new AbortController();
     reqAbortRef.current = ac;
+    busyRef.current = "save";
     setBusyAction("save");
     setBanner(null);
 
@@ -375,18 +470,32 @@ export default function WorldEditorDialog({
       try {
         await onSaved(res.id);
       } catch {
-        if (!ac.signal.aborted) setBusyAction(null);
+        if (!ac.signal.aborted) {
+          busyRef.current = null;
+          setBusyAction(null);
+        }
         return;
       }
       if (ac.signal.aborted) return;
       toast({ title: t("saved"), description: title.trim(), variant: "success" });
+      busyRef.current = null;
       onOpenChange(false);
     } else {
+      busyRef.current = null;
       setBusyAction(null);
       const code = "error" in res ? res.error.code : "internal";
       const isConflict = statusOf(res) === 409 || code === "conflict";
       const items = "error" in res && res.error.message ? res.error.message.split("\n") : [t(code)];
       setBanner({ tone: "destructive", items, conflict: isConflict });
+      revealError(undefined, items);
+    }
+  };
+
+  const handleEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      void handleSave();
     }
   };
 
@@ -394,8 +503,7 @@ export default function WorldEditorDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next && busyAction === "save") return;
-        onOpenChange(next);
+        if (!next) void requestClose();
       }}
     >
       <DialogContent
@@ -403,6 +511,7 @@ export default function WorldEditorDialog({
         closeLabel={t("close")}
         className="h-[min(88dvh,48rem)] w-[min(96vw,52rem)]"
         data-slot="world-editor-dialog"
+        onKeyDown={handleEditorKeyDown}
       >
         <DialogHeader>
           <DialogTitle className="flex flex-wrap items-center gap-2">
@@ -436,6 +545,7 @@ export default function WorldEditorDialog({
           </div>
         ) : (
           <Tabs
+            data-slot="world-editor"
             value={tab}
             onValueChange={(next) => {
               snapshotForms();
@@ -455,30 +565,41 @@ export default function WorldEditorDialog({
               </TabsList>
 
               {editorState.languages.length > 1 ? (
-                <div className="flex items-center gap-2">
-                  <Label htmlFor="editor-lang">{t("language")}</Label>
-                  <Select
-                    value={editorState.language}
-                    onValueChange={(nextLang) => void requestReload(nextLang)}
-                    disabled={busyAction !== null}
-                  >
-                    <SelectTrigger id="editor-lang" aria-label={t("language")} className="h-8 w-28 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {editorState.languages.map((code) => (
-                        <SelectItem key={code} value={code}>
-                          {code}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                <div id="editor-lang" data-slot="editor-language" className="flex items-center gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">{t("language")}</span>
+                  {editorState.languages.length <= 4 ? (
+                    <SegmentedControl
+                      size="sm"
+                      aria-label={t("language")}
+                      disabled={busyAction !== null}
+                      value={editorState.language}
+                      options={editorState.languages.map((code) => ({ value: code, label: code }))}
+                      onValueChange={(nextLang) => void requestReload(nextLang)}
+                    />
+                  ) : (
+                    <Select
+                      value={editorState.language}
+                      onValueChange={(nextLang) => void requestReload(nextLang)}
+                      disabled={busyAction !== null}
+                    >
+                      <SelectTrigger aria-label={t("language")} className="h-8 w-28 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {editorState.languages.map((code) => (
+                          <SelectItem key={code} value={code}>
+                            {code}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
                 </div>
               ) : null}
             </div>
 
             <div className="covel-scroll flex-1 px-5 py-4">
-              <TabsContent value="basics" className="mt-0 space-y-5">
+              <TabsContent value="basics" forceMount className={cn("mt-0 space-y-5", tab !== "basics" && "hidden")}>
                 <div className="space-y-1.5">
                   <Label htmlFor="editor-title">{t("editor_title")}</Label>
                   <Input
@@ -488,6 +609,12 @@ export default function WorldEditorDialog({
                     disabled={busyAction !== null}
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                        e.preventDefault();
+                        void handleSave();
+                      }
+                    }}
                   />
                 </div>
 
@@ -605,9 +732,11 @@ export default function WorldEditorDialog({
                       values={values}
                       labels={pluginInfo?.labels}
                       defaultOpen={pluginId === chosenMain || Object.keys(values).length > 0}
+                      revealCount={revealCounts[pluginId] ?? 0}
                       disabled={busyAction !== null}
                       onChange={(next) => {
                         cachedRef.current[pluginId] = next;
+                        setFormTick((n) => n + 1);
                       }}
                       registerRef={registerRef}
                     />
@@ -617,7 +746,7 @@ export default function WorldEditorDialog({
             </div>
 
             {banner ? (
-              <div className="border-t border-border px-5 py-2.5">
+              <div ref={statusRef} className="border-t border-border px-5 py-2.5">
                 <Alert
                   variant={banner.tone}
                   data-slot="editor-status"
@@ -643,34 +772,43 @@ export default function WorldEditorDialog({
               </div>
             ) : null}
 
-            <DialogFooter className="justify-between">
-              <Button
-                variant="outline"
-                loading={busyAction === "check"}
-                disabled={busyAction !== null}
-                onClick={() => void handleCheck()}
-              >
-                {banner?.tone === "success" ? (
-                  <CheckCircle2 className="text-success" aria-hidden="true" />
-                ) : (
-                  <ShieldCheck aria-hidden="true" />
-                )}
-                {busyAction === "check" ? t("editor_checking") : t("editor_check")}
-              </Button>
-              <div className="flex items-center gap-2">
-                <Button variant="ghost" disabled={busyAction === "save"} onClick={() => onOpenChange(false)}>
-                  {t("cancel")}
-                </Button>
-                <Button
-                  variant="primary"
-                  loading={busyAction === "save"}
-                  disabled={busyAction !== null}
-                  onClick={() => void handleSave()}
-                >
-                  <Save aria-hidden="true" />
-                  {busyAction === "save" ? t("editor_saving") : t("save")}
-                </Button>
-              </div>
+            <DialogFooter>
+              <ActionBar
+                className="w-full"
+                dirty={dirty}
+                dirtyLabel={t("unsaved_changes")}
+                start={
+                  <Button
+                    variant="outline"
+                    loading={busyAction === "check"}
+                    disabled={busyAction !== null}
+                    onClick={() => void handleCheck()}
+                  >
+                    {banner?.tone === "success" ? (
+                      <CheckCircle2 className="text-success" aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck aria-hidden="true" />
+                    )}
+                    {busyAction === "check" ? t("editor_checking") : t("editor_check")}
+                  </Button>
+                }
+                end={
+                  <>
+                    <Button variant="ghost" disabled={busyAction === "save"} onClick={() => void requestClose()}>
+                      {t("cancel")}
+                    </Button>
+                    <Button
+                      variant="primary"
+                      loading={busyAction === "save"}
+                      disabled={busyAction !== null}
+                      onClick={() => void handleSave()}
+                    >
+                      <Save aria-hidden="true" />
+                      {busyAction === "save" ? t("editor_saving") : t("save")}
+                    </Button>
+                  </>
+                }
+              />
             </DialogFooter>
           </Tabs>
         )}

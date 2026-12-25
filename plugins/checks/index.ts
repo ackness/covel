@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, every, fail, kernel, toFailure, view, type Block, type Ctx, type Text } from "#kernel";
+import { appendOnly, definePlugin, every, fail, kernel, toFailure, view, type Block, type BlockInput, type Ctx, type Text } from "#kernel";
 import { check } from "#contracts/check";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
@@ -226,7 +226,7 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
       const log = await ctx.state.get("log");
       const { system, kinds, costs, harder } = ctx.settings;
       if (log.length === 0 && !system && kinds.length === 0 && costs.length === 0 && harder.length === 0) return [];
-      const blocks: { place: "panel"; block: Block }[] = [];
+      const blocks: { place: "panel"; block: BlockInput }[] = [];
       if (log.length > 0) {
         blocks.push({
           place: "panel",
@@ -245,6 +245,21 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
           ? kinds.slice(0, 4).map((k) => { const about = k.about.trim(); return { label: { key: "quick_check_kind", values: { kind: k.id } }, call: "check@1/start", input: { what: about && about.length <= 80 ? about : k.id, kind: k.id, difficulty: "normal" } }; })
           : [{ label: { key: "quick_check" }, call: "check@1/start", input: { what: ctx.t("quick_check_what"), difficulty: "normal" } }]),
       ];
-      return [...blocks, { place: "panel" as const, block: { type: "choices" as const, options } }];
+      const rollForm: BlockInput = {
+        type: "form", title: { key: "custom_roll_title" }, inline: true, call: "check@1/roll", submit: { key: "roll_submit" },
+        fields: [
+          { kind: "text", name: "dice", label: { key: "field_dice" }, value: def, placeholder: def },
+          { kind: "text", name: "label", label: { key: "field_label" }, value: "", placeholder: { key: "field_label_hint" } },
+        ],
+      };
+      const checkForm: BlockInput = {
+        type: "form", title: { key: "custom_check_title" }, inline: true, call: "check@1/start", submit: { key: "check_submit" },
+        fields: [
+          { kind: "text", name: "what", label: { key: "field_what" }, value: "", placeholder: { key: "field_what_hint" } },
+          ...(kinds.length > 0 ? [{ kind: "select" as const, name: "kind", label: { key: "field_kind" }, value: "", options: [{ value: "", label: { key: "kind_any" } }, ...kinds.slice(0, 99).map((k) => ({ value: k.id, label: k.about.trim() ? `${k.id} (${k.about.trim().slice(0, 32)})` : k.id }))] }] : []),
+          { kind: "select", name: "difficulty", label: { key: "field_difficulty" }, value: "normal", options: DIFFICULTIES.map((d) => ({ value: d, label: { key: d } })) },
+        ],
+      };
+      return [...blocks, { place: "panel" as const, block: { type: "choices" as const, options } }, { place: "panel" as const, block: rollForm }, { place: "panel" as const, block: checkForm }];
     },
   });

@@ -81,9 +81,11 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [options, setOptions] = useState<ConfirmOptions | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const busyRef = useRef(false);
   const resolver = useRef<((confirmed: boolean) => void) | null>(null);
 
   const settle = useCallback((confirmed: boolean) => {
+    busyRef.current = false;
     const done = resolver.current;
     resolver.current = null;
     setOptions(null);
@@ -93,6 +95,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const confirm = useCallback((next: ConfirmOptions) => {
+    if (busyRef.current) return Promise.resolve(false);
     resolver.current?.(false);
     setOptions(next);
     setBusy(false);
@@ -101,19 +104,22 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const handleConfirm = useCallback(async () => {
-    if (!options) return;
+    if (!options || busyRef.current) return;
     if (!options.onConfirm) return settle(true);
+    busyRef.current = true;
     setBusy(true);
     setError("");
     try {
       const err = await options.onConfirm();
       if (typeof err === "string" && err) {
+        busyRef.current = false;
         setError(err);
         setBusy(false);
         return;
       }
       settle(true);
     } catch (e) {
+      busyRef.current = false;
       setError(e instanceof Error ? e.message : String(e));
       setBusy(false);
     }
@@ -128,7 +134,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         options={options}
         busy={busy}
         error={error}
-        onCancel={() => settle(false)}
+        onCancel={() => { if (!busyRef.current) settle(false); }}
         onConfirm={() => void handleConfirm()}
       />
     </ConfirmContext.Provider>

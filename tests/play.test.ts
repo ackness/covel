@@ -418,3 +418,41 @@ test("CLI supports bare /roll (defaults to 1d20) and /r alias", async (t) => {
   assert.equal((res.stdout.match(/\[Roll 1d20\]/g) ?? []).length, 2, `expected two 1d20 rolls from /roll and /r:\n${res.stdout}`);
   assert.match(res.stdout, /\[Roll: Stealth\] Rolled \d+ \(\d+\+\d+\+1\)/);
 });
+
+test("CLI submits budgeted focus form via auto, pauses /auto on focus form, and restore rejects form in step.shows", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-form-cli-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const games = join(root, "games.db");
+  const saveFile = join(root, "barrow.json");
+
+  // Lantern Barrow has 2 setup questions (option 1 each), then a budgeted 27-point-buy focus form, then intro!
+  // /auto during focus form must pause cleanly; typing `auto` submits the full 27-pt allocation in one step!
+  const playRes = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--games", games, "--language", "en", "--world", "lantern-barrow", "--game", "b1"],
+    { input: "1\n1\n/auto 2\nauto\nI am Rowan.\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(playRes.status, 0, playRes.stderr);
+  assert.match(playRes.stdout, /\[F1\] \[Attributes \(27\/27 points left\)\].*\(auto \| key=val \| Enter\)/);
+  assert.match(playRes.stdout, /Attributes set:/);
+  assert.match(playRes.stdout, /\(demo\) You are heard:/);
+
+  // Save the game, inject a forbidden type: "form" block into step.shows, and verify restore refuses it cleanly!
+  assert.equal(
+    spawnSync(process.execPath, ["cli/play.ts", "--demo", "--games", games, "--game", "b1", "--save", saveFile], { encoding: "utf8" }).status,
+    0,
+  );
+  const tampered = JSON.parse(await readFile(saveFile, "utf8")) as { covel: number; steps: { shows: unknown[] }[] };
+  tampered.steps.at(-1)!.shows.push({
+    plugin: "official.character",
+    block: { type: "form", submit: "Go", call: "character@1/allocate", fields: [{ kind: "text", name: "x", label: "X" }] },
+  });
+  await writeFile(saveFile, JSON.stringify(tampered));
+  const restoreRes = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--games", games, "--language", "en", "--restore", saveFile],
+    { encoding: "utf8" },
+  );
+  assert.notEqual(restoreRes.status, 0);
+  assert.match(restoreRes.stderr, /valid Covel saved game/i);
+});
