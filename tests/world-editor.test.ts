@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -490,4 +490,56 @@ test("editor splits shared file refs, preserves nested file refs and JSON string
   const pgRm = runPack("remove", "pg-world");
   assert.equal(pgRm.status, 0, pgRm.stderr || pgRm.stdout);
   assert.equal(listInstalledPacks(pgPacks, pgStateGames).length, 0);
+
+  // Self-audit Must-fix #2: omitting optional min(1) bilingual { file } fields (nested object or plugin-level) fails closed (409 conflict) and preserves other-language files!
+  const biTimeDir = join(packsDir, "bilingual-time");
+  await mkdir(biTimeDir, { recursive: true });
+  await writeFile(join(biTimeDir, "world.en.md"), "# Harbor\n");
+  await writeFile(join(biTimeDir, "world.zh.md"), "# \u6e2f\u53e3\n");
+  await writeFile(join(biTimeDir, "rule.en.md"), "Advance by one watch per scene.\n");
+  await writeFile(join(biTimeDir, "rule.zh.md"), "\u6bcf\u573a\u63a8\u8fdb\u4e00\u66f4\u3002\n");
+  await writeFile(join(biTimeDir, "months.en.json"), JSON.stringify(["Frost"]));
+  await writeFile(join(biTimeDir, "months.zh.json"), JSON.stringify(["\u971c\u6708"]));
+  await writeFile(join(biTimeDir, "world.json"), JSON.stringify({
+    title: { en: "Harbor", zh: "\u6e2f\u53e3" },
+    summary: { en: "Time test.", zh: "\u65f6\u95f4\u6d4b\u8bd5\u3002" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.time"],
+    settings: {
+      "official.narrator": { world: { file: { en: "world.en.md", zh: "world.zh.md" } } },
+      "official.time": {
+        clock: {
+          rule: { file: { en: "rule.en.md", zh: "rule.zh.md" } },
+          months: { file: { en: "months.en.json", zh: "months.zh.json" } },
+        },
+      },
+    },
+  }));
+  const biEd = await readWorldEditorState(packsDir, "bilingual-time", "en", gamesDb);
+  const clearNestedPayload = {
+    version: biEd.version, language: "en", title: "Harbor", summary: "Time test.",
+    main: "official.narrator", plugins: ["official.narrator", "official.time"],
+    settings: { ...biEd.settings, "official.time": { clock: {} } },
+  };
+  assert.equal((await checkWorldEditorData(packsDir, "bilingual-time", clearNestedPayload, gamesDb)).ok, false);
+  await assert.rejects(saveWorldEditorData(packsDir, "bilingual-time", clearNestedPayload, { gamesFile: gamesDb }), { code: "conflict" });
+
+  const omitPluginFieldPayload = {
+    version: biEd.version, language: "en", title: "Harbor", summary: "Time test.",
+    main: "official.narrator", plugins: ["official.narrator", "official.time"],
+    settings: { "official.narrator": biEd.settings["official.narrator"]!, "official.time": {} },
+  };
+  assert.equal((await checkWorldEditorData(packsDir, "bilingual-time", omitPluginFieldPayload, gamesDb)).ok, false);
+  await assert.rejects(saveWorldEditorData(packsDir, "bilingual-time", omitPluginFieldPayload, { gamesFile: gamesDb }), { code: "conflict" });
+
+  const zhTimeAfter = await readWorldEditorState(packsDir, "bilingual-time", "zh", gamesDb);
+  const zhClock = zhTimeAfter.settings["official.time"]?.clock as { rule?: string; months?: string[] } | undefined;
+  assert.equal(zhClock?.rule, "\u6bcf\u573a\u63a8\u8fdb\u4e00\u66f4\u3002\n");
+  assert.deepEqual(zhClock?.months, ["\u971c\u6708"]);
+
+  // Self-audit S7: broken-symlink packsDir fails closed with not_allowed (never misreported as not_found or raw EEXIST).
+  const brokenPacks = join(dir, "broken-packs");
+  await symlink(join(dir, "missing-target"), brokenPacks);
+  await assert.rejects(readWorldEditorState(brokenPacks, "bilingual-time", "en", gamesDb), { code: "not_allowed" });
+  await assert.rejects(authorCreateWorld({ packsDir: brokenPacks, gamesFile: gamesDb, prompt: "Test", slug: "broken-test", language: "en" }), { code: "not_allowed" });
 });

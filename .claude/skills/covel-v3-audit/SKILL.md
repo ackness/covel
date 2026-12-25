@@ -10,7 +10,7 @@ Conduct an independent, read-only audit of Covel V3 code, docs, or tests. Ground
 ## Guardrails
 
 - **Strictly read-only**: modify zero tracked repository files and leave the working tree clean. Write long reports only to a temporary path outside the repository when asked.
-- **Protect user data and secrets**: never read live `~/.covel-v3/games.db` directly (copy to a temp directory outside the repo if live save probing is needed); never read, echo, or commit real API keys; never make paid model calls.
+- **Protect user data and secrets**: never read live `~/.covel-v3/games.db` directly (copy `games.db` together with any `-wal` and `-shm` sidecars to a temp directory outside the repo when probing live saves, and delete the temp directory afterward); never read, echo, or commit real API keys; never make paid model calls.
 - **Evidence first**: empirically reproduce runtime bugs with isolated probes (temporary DBs, mocked providers, isolated Chromium) before elevating them to blockers.
 
 ## Workflow
@@ -27,11 +27,12 @@ Conduct an independent, read-only audit of Covel V3 code, docs, or tests. Ground
    - *Done when*: each promise in scope is explicitly verified or has a reproducible finding.
 3. **Audit subsystem boundaries and runtime invariants.**
    - **Kernel & plugins**: three-concept discipline, import borders and line limits (`scripts/check.ts`), re-entrant `changes@1` atomicity, cache prefix stability (fixed system prompt/tools; dynamic facts only in newest message), pure-ASCII source + complete `texts/` keys.
-   - **CLI, host & network**: SSRF/DNS-pinning/no-redirect/TLS proxy checks, byte-bounded body reads (rejecting oversized bodies *before* allocating/copying), ZIP/PNG/V1 import validation, dead-PID lock safety, Docker `.dockerignore`/BuildKit and Electron staging parity.
-   - **Web & `web-ui/`**: strict per-request nonce CSP (`securitypolicyviolation === 0`, zero `'unsafe-inline'`, zero raw HTML sinks), POST fetch SSE event ordering and single-subscription lifecycle, 8-theme CSSOM & WCAG 2.2 AA contrast (including `rgb()`/`hsl()`), 100% 4-locale i18n, keyboard/focus restoration, portal-scoped `openOverlays` hotkey gating, and 390px mobile `0px` overflow.
+   - **CLI, host & network**: SSRF/DNS-pinning/no-redirect/TLS proxy checks, byte-bounded body reads (rejecting oversized bodies *before* allocating/copying), ZIP/PNG/V1 import validation, dead-PID lock safety, World Editor bilingual `{ file }` preservation when optional `min(1)` fields are omitted in one language (`applyEditorPatch` / `patchValueWithRefs`), and Docker `.dockerignore`/BuildKit and Electron staging parity.
+   - **Web & `web-ui/`**: strict per-request nonce CSP (`securitypolicyviolation === 0`, zero `'unsafe-inline'`, zero raw HTML sinks), POST fetch SSE event ordering and single-subscription lifecycle, 8-theme CSSOM & WCAG 2.2 AA contrast (including `rgb()`/`hsl()`), 100% 4-locale i18n, keyboard/focus restoration across `Dialog`, `Sheet`, AND `AlertDialog`/`ConfirmDialog`, overlay `<ErrorBoundary>` fallback placement inside the viewport with a dismissible Close control (never trapped below an `h-dvh overflow-hidden` shell), `React.lazy` rejection reset on route return/close, portal-scoped `openOverlays` hotkey gating, and 390px mobile `0px` overflow.
    - *Done when*: every touched subsystem has been inspected and probed against failure/concurrency paths.
 4. **Run verification checks and targeted probes.**
    - Run applicable static, unit, and browser checks (`pnpm check`, `pnpm --dir web-ui run check`, targeted `tests/browser/*.spec.ts`, `pnpm --dir site run check`) and isolated inline probes for subtle races (concurrent edits, `409` conflicts, simulated 401 key echoes, cookie/idle eviction, offline chunk retry).
+   - For Playwright/Chromium probes on game routes (`/#/<id>`), wait with `waitUntil: "domcontentloaded"` and `document.documentElement.dataset.state` (`idle`/`choice`/`failed`) rather than `networkidle`, since POST SSE streams intentionally stay open.
    - *Done when*: every reported defect has concrete reproduction output and every skipped check is recorded.
 5. **Write the triage report.**
    - Classify strictly: only broken promises, data loss, unplayable flows, or failing checks belong in `Must fix`.
