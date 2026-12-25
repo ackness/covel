@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { after, before, test, type TestContext } from "node:test";
-import type { Browser, Page } from "playwright";
+import { after, before, test } from "node:test";
+import type { Browser } from "playwright";
 import {
   VIEWPORTS,
   assertNoOverflow,
+  createAndOpenGame,
   launchBrowser,
-  startServer,
+  openApp,
+  sendAnswer,
   waitForState,
-  type Viewport,
 } from "./harness.ts";
 
 let browser: Browser;
@@ -20,86 +21,11 @@ after(async () => {
   await browser?.close();
 });
 
-async function openReact(t: TestContext, options: { viewport?: Viewport; locale?: string; args?: string[] } = {}) {
-  const server = await startServer(t, { args: options.args });
-  const context = await browser.newContext({
-    viewport: options.viewport ?? VIEWPORTS.desktop,
-    locale: options.locale ?? "en-US",
-  });
-  t.after(() => context.close());
-
-  const page = await context.newPage();
-  const errors: string[] = [];
-  await page.addInitScript(() => {
-    const win = window as unknown as { __csp: string[] };
-    win.__csp = [];
-    document.addEventListener("securitypolicyviolation", (event) => {
-      win.__csp.push(`${event.violatedDirective}: ${event.blockedURI || event.sample || "inline"}`);
-    });
-  });
-  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
-  page.on("console", (m) => {
-    if (m.type() === "error") errors.push(`console.error: ${m.text()}`);
-  });
-  page.on("response", (r) => {
-    if (r.status() >= 400) errors.push(`HTTP ${r.status()} ${r.url()}`);
-  });
-
-  await page.goto(server.url);
-  await page.locator("main#main-content").waitFor({ state: "visible" });
-
-  return {
-    page,
-    context,
-    server,
-    assertClean: async () => {
-      const csp = await page.evaluate(() => (window as unknown as { __csp?: string[] }).__csp ?? []);
-      assert.deepEqual(csp, [], `unexpected CSP violations:\n${csp.join("\n")}`);
-      assert.deepEqual(errors, [], `unexpected browser errors:\n${errors.join("\n")}`);
-    },
-  };
-}
-
-async function createAndOpen(page: Page, world: string, language = "en"): Promise<string> {
-  const id = await page.evaluate(
-    async ({ w, l }: { w: string; l: string }) => {
-      const res = await fetch("/games", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ world: w, language: l, extensions: [] }),
-      });
-      if (!res.ok) throw new Error(`POST /games failed: ${res.status}`);
-      return ((await res.json()) as { id: string }).id;
-    },
-    { w: world, l: language },
-  );
-  await page.evaluate((gameId: string) => {
-    location.hash = `#/${encodeURIComponent(gameId)}`;
-  }, id);
-  await page.locator(".game").waitFor({ state: "visible" });
-  return id;
-}
-
-async function sendTurn(page: Page, text: string): Promise<void> {
-  const before = await page.locator(".story .prose").count();
-  await page.locator(".game form[data-slot='composer'] textarea").fill(text);
-  await page.locator(".game form[data-slot='composer'] button[type='submit']").click();
-  await page.waitForFunction(
-    ({ p, txt }: { p: number; txt: string }) => {
-      if (document.documentElement.dataset.state !== "idle") return false;
-      if (document.querySelectorAll(".story .prose").length <= p) return false;
-      const said = [...document.querySelectorAll(".story .said-text")].map((n) => n.textContent ?? "");
-      return said.at(-1) === txt;
-    },
-    { p: before, txt: text },
-  );
-}
-
 test("lantern-barrow: 27-pt FormBlock allocator (KeyCap, modifiers, next-cost, Reset, Auto-fill, single-submit) & 240px inline forms + unread dot", async (t) => {
-  const { page, assertClean } = await openReact(t, { viewport: VIEWPORTS.desktop });
+  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
   await page.evaluate(() => localStorage.setItem("panelWidth", "240"));
 
-  await createAndOpen(page, "lantern-barrow", "en");
+  await createAndOpenGame(page, "lantern-barrow");
   await waitForState(page, "choice");
 
   // Desktop focus choices display subtle 1-9 KeyCap hints.
@@ -151,8 +77,8 @@ test("lantern-barrow: 27-pt FormBlock allocator (KeyCap, modifiers, next-cost, R
   assert.equal(allocateCalls, 1, "point-buy form must submit exactly once");
 
   // Complete character description handoff, then mention multiple lore entries so Codex (official.lore) unlocks with >=2 entries at 240px width.
-  await sendTurn(page, "I am Rowan.");
-  await sendTurn(page, "I ask Brannoc Hale and Sister Wren about Sunken Old Greyreed and The Bronze Doors.");
+  await sendAnswer(page, "I am Rowan.");
+  await sendAnswer(page, "I ask Brannoc Hale and Sister Wren about Sunken Old Greyreed and The Bronze Doors.");
   await assertNoOverflow(page, "lantern-barrow 240px sidebar");
 
   const aside = page.locator("[data-slot='side-panel']");
@@ -205,7 +131,7 @@ test("lantern-barrow: 27-pt FormBlock allocator (KeyCap, modifiers, next-cost, R
   }
   await aside.getByRole("tab", { name: "World" }).click();
   assert.equal(await aside.locator("[data-slot='tab-unread']").count(), 0);
-  await sendTurn(page, "Ask Mirelle Voss about Lampkeeper Ysolde and head toward the Hall of Lamps.");
+  await sendAnswer(page, "Ask Mirelle Voss about Lampkeeper Ysolde and head toward the Hall of Lamps.");
   const unreadDot = aside.locator("[data-slot='tab-unread']").first();
   await unreadDot.waitFor({ state: "visible" });
   assert.equal(await unreadDot.getAttribute("aria-label"), "New updates");
@@ -219,8 +145,8 @@ test("lantern-barrow: 27-pt FormBlock allocator (KeyCap, modifiers, next-cost, R
 });
 
 test("desktop: FloatingPanel pop-out, pointer/keyboard drag, corner resize, viewport clamp, reset, and dock back (0 CSP)", async (t) => {
-  const { page, assertClean } = await openReact(t, { viewport: VIEWPORTS.desktop });
-  await createAndOpen(page, "haruka-academy", "en");
+  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  await createAndOpenGame(page, "haruka-academy");
   await waitForState(page, "idle");
 
   const aside = page.locator("[data-slot='side-panel']");
@@ -316,8 +242,8 @@ test("desktop: FloatingPanel pop-out, pointer/keyboard drag, corner resize, view
 
 test("Stage selection & focus preservation, Relations expand label & Escape, RTL resize & aria-valuenow, Edit draft restore, Fork buttons, mobile tab persistence", async (t) => {
   // Part A: Haruka Academy desktop checks (Stage selection + focus at end, Relations a11y, RTL keyboard resize).
-  const d = await openReact(t, { viewport: VIEWPORTS.desktop });
-  await createAndOpen(d.page, "haruka-academy", "en");
+  const d = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  await createAndOpenGame(d.page, "haruka-academy");
   await waitForState(d.page, "idle");
 
   // SidePanel resize handle always exposes numeric aria-valuenow & flips Arrow keys in RTL.
@@ -356,7 +282,7 @@ test("Stage selection & focus preservation, Relations expand label & Escape, RTL
   assert.equal(await firstNode.getAttribute("aria-pressed"), "false");
 
   // Send a multi-line turn, switch to Stage, verify text selection blocks click-to-advance & focus stays off BODY at atEnd.
-  await sendTurn(
+  await sendAnswer(
     d.page,
     'Sea breeze fills Classroom 2-B.\nMio Kamishiro: "Read this line carefully."\nRin Asakura: "And the final line too."',
   );
@@ -415,8 +341,8 @@ test("Stage selection & focus preservation, Relations expand label & Escape, RTL
   await d.assertClean();
 
   // Part B: 390px phone checks (mobile Sheet preserves selected tab across reopen; no duplicate Adjust button in topbar).
-  const m = await openReact(t, { viewport: VIEWPORTS.phone });
-  await createAndOpen(m.page, "haruka-academy", "en");
+  const m = await openApp(t, { browser, viewport: VIEWPORTS.phone });
+  await createAndOpenGame(m.page, "haruka-academy");
   await waitForState(m.page, "idle");
 
   assert.equal(
@@ -445,13 +371,13 @@ test("Stage selection & focus preservation, Relations expand label & Escape, RTL
 });
 
 test("desktop: Fork as new save forks from an earlier step, displays lineage on Home, and survives deleting the original save", async (t) => {
-  const { page, assertClean } = await openReact(t, { viewport: VIEWPORTS.desktop });
-  const origId = await createAndOpen(page, "haruka-academy", "en");
+  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const origId = await createAndOpenGame(page, "haruka-academy");
   await waitForState(page, "idle");
 
   // Play two turns so we can fork mid-story from Turn 1.
-  await sendTurn(page, "Meet Mio on the rooftop.");
-  await sendTurn(page, "Walk down to the courtyard.");
+  await sendAnswer(page, "Meet Mio on the rooftop.");
+  await sendAnswer(page, "Walk down to the courtyard.");
 
   const turn1Article = page.locator("article[data-seq]", { hasText: "Meet Mio on the rooftop." }).first();
   const turn1Seq = Number(await turn1Article.getAttribute("data-seq"));
@@ -494,7 +420,7 @@ test("desktop: Fork as new save forks from an earlier step, displays lineage on 
   await forkRow.getByRole("button", { name: "Continue" }).click();
   await page.locator(".game").waitFor({ state: "visible" });
   await waitForState(page, "idle");
-  await sendTurn(page, "Head to the library instead.");
+  await sendAnswer(page, "Head to the library instead.");
   const continuedStory = (await page.locator(".story").textContent()) ?? "";
   assert.match(continuedStory, /Meet Mio on the rooftop\./);
   assert.match(continuedStory, /Head to the library instead\./);
@@ -531,8 +457,8 @@ test("desktop: Fork as new save forks from an earlier step, displays lineage on 
 });
 
 test("FormBlock edge cases (#9 off-grid base / empty costs intersection, #20 large-range linear early-stop)", async (t) => {
-  const { page, assertClean } = await openReact(t, { viewport: VIEWPORTS.desktop });
-  const id = await createAndOpen(page, "haruka-academy", "en");
+  const { page, assertClean } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const id = await createAndOpenGame(page, "haruka-academy");
   await waitForState(page, "idle");
 
   // Helper to serve synthetic SSE screen+views events with custom focus FormBlocks and inspect real Chromium FormBlock + HTML5 validity.

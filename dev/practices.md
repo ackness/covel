@@ -69,6 +69,11 @@ Keep defenses crisp at real untrusted boundaries and prune redundant internal sc
 - **Security, CSP & 4-Layer Safe Mode**: strict per-request nonce CSP (zero `'unsafe-inline'`, zero `dangerouslySetInnerHTML`/`innerHTML`, zero AI SDK imports, `assetsInlineLimit: 0`), pure ASCII in `.ts`/`.tsx` (`scripts/check.ts`), zero client persistence of API keys, and full preservation of 4-layer zero-code Safe Mode (`?safe=1`, 5× quick `Escape`, 15s external/custom theme trial, 300ms `<main>`/`settings-trigger` visibility sentinel).
 - **i18n & accessibility**: 100% localized UI copy via `useApp().t()` across `en`/`zh`/`ja`/`ru` (0 hardcoded strings, 0 missing keys); WCAG 2.2 AA contrast across `#hex`/`rgb()`/`hsl()`; keyboard roving focus, accessible names on custom controls, modal trigger focus restoration, and portal-scoped `openOverlays` hotkey gating.
 - **Verification**: run `pnpm --dir web-ui run check`, root `pnpm check`, relevant `tests/browser/react-*.spec.ts` against a real `web/serve.ts` server (0 CSP/console/page/HTTP errors), and visual checks across desktop (dark + light) and 390px phone (`zh-CN` or long-label locale) with `0px` horizontal overflow.
+- **Lean testing discipline**:
+  - **Test once at the lowest layer**: test plugin rules, schemas, parsers, and protocol invariants in fast `tests/*.test.ts` unit tests—never spin up Chromium for plugin logic rendered via the generic 5-block UI.
+  - **One spec per UI domain, zero duplicate specs**: add new UI assertions to the matching domain spec (`react-home`, `react-settings`, `react-themes-rescue`, `react-game`, `react-forms-float`, `react-shell-ux`, `react-media-stage`, `official-worlds`, `packs-permissions`, `reading`, `browser-saves`, etc.); delete superseded legacy specs in the same PR.
+  - **Share `tests/browser/harness.ts` & reuse browsers/servers**: reuse `openApp`/`openPage`, `createAndOpenGame`, `finishSetupChoices`, `startMockAiServer`, and `makeTestPng`/`makeTestWav` instead of copy-pasting mock servers or CSP traps; keep 1 Chromium launch per file and share 1 server across compatible tests.
+  - **No tautological or copy-paste boilerplate**: cover regressions (including audit fixes) with focused assertions inside an existing flow rather than spawning a standalone file or extra server.
 
 ## 5. Docs Sync & Anti-Bloat Discipline
 

@@ -2,11 +2,18 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test, type TestContext } from "node:test";
-import type { Browser, Page } from "playwright";
+import { after, before, test } from "node:test";
+import type { Browser } from "playwright";
 import { createProgram, loadWorld } from "../../cli/program.ts";
 import { mistHarbourFolder } from "../fixtures.ts";
-import { assertNoOverflow, launchBrowser, startServer, VIEWPORTS, type DemoServer, type Viewport } from "./harness.ts";
+import {
+  VIEWPORTS,
+  assertNoOverflow,
+  launchBrowser,
+  openApp,
+  selectRadixOption,
+  startServer,
+} from "./harness.ts";
 
 let browser: Browser;
 
@@ -17,57 +24,6 @@ before(async () => {
 after(async () => {
   await browser?.close();
 });
-
-async function openReactApp(
-  t: TestContext,
-  options: { server: DemoServer; viewport?: Viewport; locale?: string; allowHttpErrors?: boolean },
-): Promise<{ page: Page; cspViolations: string[]; errors: string[]; assertClean: () => Promise<void> }> {
-  const context = await browser.newContext({
-    viewport: options.viewport ?? VIEWPORTS.desktop,
-    locale: options.locale ?? "en-US",
-  });
-  t.after(() => context.close());
-  const page = await context.newPage();
-  const errors: string[] = [];
-  const cspViolations: string[] = [];
-  await page.addInitScript(() => {
-    (window as unknown as { __cspViolations: string[] }).__cspViolations = [];
-    document.addEventListener("securitypolicyviolation", (event) => {
-      (window as unknown as { __cspViolations: string[] }).__cspViolations.push(
-        `${event.violatedDirective}: ${event.blockedURI || "inline"}`,
-      );
-    });
-  });
-  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
-  page.on("console", (msg) => {
-    if (msg.type() === "error") {
-      if (options.allowHttpErrors && msg.text().startsWith("Failed to load resource: the server responded with a status of")) return;
-      errors.push(`console.error: ${msg.text()}`);
-    }
-  });
-  if (!options.allowHttpErrors) {
-    page.on("response", (res) => {
-      if (res.status() >= 400) errors.push(`HTTP ${res.status()} ${res.url()}`);
-    });
-  }
-  await page.goto(options.server.url, { waitUntil: "domcontentloaded" });
-  await page.locator('[data-slot="home-view"][data-ui="react"]').waitFor({ state: "visible" });
-  const collectCsp = async () => {
-    const found = await page.evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []);
-    cspViolations.length = 0;
-    cspViolations.push(...found);
-  };
-  return {
-    page,
-    cspViolations,
-    errors,
-    assertClean: async () => {
-      await collectCsp();
-      assert.deepEqual(cspViolations, [], `CSP violations:\n${cspViolations.join("\n")}`);
-      assert.deepEqual(errors, [], `Browser errors:\n${errors.join("\n")}`);
-    },
-  };
-}
 
 test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world save, V1 notice, light mode & 0 CSP violations", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "covel-react-home-"));
@@ -83,7 +39,7 @@ test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world
   await prog.close();
 
   const server = await startServer(t, { args: ["--games", gamesDb] });
-  const app = await openReactApp(t, { server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
+  const app = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
   const { page } = app;
 
   // Verify React shell + nonce CSP meta + 4 official worlds with loaded cover art.
@@ -194,7 +150,7 @@ test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world
 
 test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Check, 409 conflict recovery, Save)", async (t) => {
   const server = await startServer(t);
-  const app = await openReactApp(t, { server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
+  const app = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
   const { page } = app;
 
   // Built-in world hides Edit/Revise/Translate buttons.
@@ -412,7 +368,7 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
 
 test("React Home: offline WorldAuthor chunk failure keeps Home mounted, shows focus-trapped overlay, and retries cleanly once online", async (t) => {
   const server = await startServer(t);
-  const app = await openReactApp(t, { server, viewport: VIEWPORTS.desktop });
+  const app = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
   const { page, errors } = app;
 
   await page.route("**/ui/world-author-*.js", (route) => route.abort("failed"));
@@ -438,7 +394,7 @@ test("React Home: offline WorldAuthor chunk failure keeps Home mounted, shows fo
 test("React Home: public mode hides authoring & shows no-model banner, corrupt models.json shows alert, phone zh-CN & ru-RU 0px overflow", async (t) => {
   // 1. Public mode: authoring hidden, no-model banner shown with Set up models trigger.
   const pubServer = await startServer(t, { args: ["--public", "--allow-model", "default"] });
-  const pub = await openReactApp(t, { server: pubServer, viewport: VIEWPORTS.desktop });
+  const pub = await openApp(t, { browser, server: pubServer, viewport: VIEWPORTS.desktop });
   assert.equal(await pub.page.getByRole("button", { name: "Create world" }).count(), 0);
   await pub.page.locator('[data-slot="no-model-banner"]').waitFor({ state: "visible" });
   await pub.page.locator('[data-slot="no-model-banner"]').getByRole("button", { name: "Set up models" }).waitFor({ state: "visible" });
@@ -447,25 +403,36 @@ test("React Home: public mode hides authoring & shows no-model banner, corrupt m
   // 2. Corrupt models.json shows destructive Alert on Home.
   const badServer = await startServer(t);
   await writeFile(badServer.modelsPath, "{ broken json");
-  const bad = await openReactApp(t, { server: badServer, viewport: VIEWPORTS.desktop });
+  const bad = await openApp(t, { browser, server: badServer, viewport: VIEWPORTS.desktop });
   await bad.page.locator('[data-slot="model-config-error"]').waitFor({ state: "visible" });
   await bad.assertClean();
 
-  // 3. Phone 390x844 in zh-CN: 0px overflow on Home + expanded Getting Ready + World Author dialog.
-  const zhPhone = await openReactApp(t, { server: pubServer, viewport: VIEWPORTS.phone, locale: "zh-CN" });
+  // 3. Phone 390x844 in zh-CN: 0px overflow on Home + Getting Ready pack selection + localized V1 save notice.
+  const zhPhone = await openApp(t, { browser, server: pubServer, viewport: VIEWPORTS.phone, locale: "zh-CN", allowHttpErrors: true });
   await assertNoOverflow(zhPhone.page, "react home phone zh-CN");
-  await zhPhone.page.locator('[data-slot="getting-ready"] button').first().click();
+  await zhPhone.page.locator('[data-slot="world-selector"] button', { hasText: "\u96fe\u6e2f\uff1a\u96fe\u9759\u4e4b\u65f6" }).click();
+  const zhReady = zhPhone.page.locator('[data-slot="getting-ready"]');
+  await zhReady.locator("button").first().click();
+  await selectRadixOption(zhPhone.page, zhReady.getByRole("combobox").first(), "\u821e\u53f0\u4e0e\u5267\u60c5");
+  await zhReady.locator('[data-slot="badge"]').waitFor({ state: "visible" });
   await assertNoOverflow(zhPhone.page, "react home phone zh-CN getting ready open");
+  await zhPhone.page.locator('[data-slot="home-view"] input[type="file"]').setInputFiles({
+    name: "v1-zh.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ format: "covel-player-archive", session: { id: "s1", worldId: "haruka" }, messages: [] })),
+  });
+  await zhPhone.page.locator('[data-slot="restore-error"]').getByText(/Covel V1/).waitFor({ state: "visible" });
+  await assertNoOverflow(zhPhone.page, "react home phone zh-CN v1 notice");
   await zhPhone.assertClean();
 
   // 4. Phone 390x844 in ru-RU: 0px overflow & Russian strings rendered.
-  const ruPhone = await openReactApp(t, { server: pubServer, viewport: VIEWPORTS.phone, locale: "ru-RU" });
+  const ruPhone = await openApp(t, { browser, server: pubServer, viewport: VIEWPORTS.phone, locale: "ru-RU" });
   await ruPhone.page.locator('[data-slot="home-hero"]').getByRole("button", { name: "\u041d\u0430\u0447\u0430\u0442\u044c" }).waitFor({ state: "visible" });
   await assertNoOverflow(ruPhone.page, "react home phone ru-RU");
   await ruPhone.assertClean();
 
   // 5. Fork lineage badge renders cleanly on save rows when forkedFrom metadata is present on /start.
-  const forkApp = await openReactApp(t, { server: badServer, viewport: VIEWPORTS.desktop });
+  const forkApp = await openApp(t, { browser, server: badServer, viewport: VIEWPORTS.desktop });
   await forkApp.page.route("**/start*", async (route) => {
     const resp = await route.fetch();
     const data = (await resp.json()) as { games: unknown[] };

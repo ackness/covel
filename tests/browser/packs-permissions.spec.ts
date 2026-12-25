@@ -31,25 +31,26 @@ function makeTestZip(entries: { name: string; data: string; deflate?: boolean }[
   return Buffer.concat([...locals, cdBuf, eocd]);
 }
 
-let browser: Browser;
-
-before(async () => {
-  browser = await launchBrowser();
-});
-
-after(async () => {
-  await browser?.close();
-});
-
 function v3Zip(tag: string) {
   return makeTestZip([
-    { name: "pack/plugin.json", data: JSON.stringify({ id: "ann.lantern", title: { en: `Lantern ${tag}`, zh: `\u706f\u7b3c ${tag}` }, summary: { en: "Harbor lantern." }, uses: [] }), deflate: true },
+    {
+      name: "pack/plugin.json",
+      data: JSON.stringify({
+        id: "ann.lantern",
+        title: { en: `Lantern ${tag}`, zh: `\u706f\u7b3c ${tag}` },
+        summary: { en: "Harbor lantern." },
+        uses: ["facts@1", "model@1"],
+      }),
+      deflate: true,
+    },
     { name: "pack/texts/en/texts.json", data: JSON.stringify({ title: "Lantern", glow: "Glow" }), deflate: true },
     { name: "pack/texts/zh/texts.json", data: JSON.stringify({ title: "\u706f\u7b3c", glow: "\u5149\u8292" }), deflate: true },
     {
       name: "pack/index.ts",
-      data: `import { definePlugin, view } from "#kernel";
-export default definePlugin({ id: "ann.lantern" }).provide(view, {
+      data: `import { definePlugin, view, every } from "#kernel";
+import { facts } from "#contracts/facts";
+import { model } from "#contracts/model";
+export default definePlugin({ id: "ann.lantern", uses: { facts: every(facts), model } }).provide(view, {
   show: async () => [{ place: "panel", block: { type: "card", title: { key: "title" }, rows: [{ name: { key: "glow" }, value: ${JSON.stringify(tag)} }] } }],
 });`,
       deflate: true,
@@ -68,11 +69,19 @@ export default definePlugin({ id: "ann.lantern" }).provide(view, {
   ]);
 }
 
-test("pack install UI: V1 ZIP refusal, V3 ZIP install waiting for A7 consent, replace ZIP, trusted sources, and remove", async (t: TestContext) => {
-  const dir = await mkdtemp(join(tmpdir(), "covel-h1-browser-"));
+let browser: Browser;
+
+before(async () => {
+  browser = await launchBrowser();
+});
+
+after(async () => {
+  await browser?.close();
+});
+
+test("desktop: V1 ZIP refusal, V3 ZIP install, A7 permissions/digest/changed-confirm/revoke, replace ZIP, trusted sources, catalog refusal, and remove", async (t: TestContext) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-packs-perms-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const gamesDb = join(dir, "games.db");
-  const packsDir = join(dir, "packs");
   const v1Path = join(dir, "old-v1.zip");
   const v3Path1 = join(dir, "lantern.zip");
   const v3Path2 = join(dir, "lantern-v2.zip");
@@ -80,40 +89,45 @@ test("pack install UI: V1 ZIP refusal, V3 ZIP install waiting for A7 consent, re
   await writeFile(v3Path1, v3Zip("v1"));
   await writeFile(v3Path2, v3Zip("v2"));
 
-  const server = await startServer(t, { args: ["--games", gamesDb, "--packs", packsDir] });
+  const server = await startServer(t, { args: ["--games", join(dir, "games.db"), "--packs", join(dir, "packs")] });
 
-  // 1. V1 ZIP upload shows clear V1 refusal notice and installs nothing.
+  // 1. Default empty Permissions state + V1 ZIP refusal.
   const v1 = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
-  const v1Dialog = await openGlobalSettings(v1.page, "Install packs");
-  await v1Dialog.getByRole("heading", { name: "Install packs" }).waitFor({ state: "visible" });
+  const v1Dialog = await openGlobalSettings(v1.page, "Permissions");
+  assert.equal(await v1Dialog.locator('[data-slot="surface-card"]').count(), 0);
+  await v1Dialog.getByRole("tab", { name: "Install packs" }).click();
   await v1Dialog.locator('input[type="file"][aria-label="Install ZIP"]').setInputFiles(v1Path);
   await v1Dialog.getByText(/Covel V1 pack/i).waitFor({ state: "visible" });
   assert.equal(await v1Dialog.locator("section", { hasText: "Installed packs" }).locator('[data-slot="surface-card"]').count(), 0);
   await v1Dialog.getByRole("button", { name: "Close" }).click();
-  await v1Dialog.waitFor({ state: "hidden" });
 
-  // 2. Clean session with strict zero-error assertion: V3 ZIP install -> A7 consent -> play -> replace ZIP -> trusted sources -> remove.
-  const { page, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
+  // 2. V3 ZIP install -> inspect A7 contracts, risk notices & 64-hex SHA-256 digest -> grant consent -> persists across reload -> play.
+  const { page, assertClean } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
   const dialog = await openGlobalSettings(page, "Install packs");
-  await dialog.getByRole("heading", { name: "Install packs" }).waitFor({ state: "visible" });
   await dialog.locator('input[type="file"][aria-label="Install ZIP"]').setInputFiles(v3Path1);
-  const installedSection = dialog.locator("section", { hasText: "Installed packs" });
-  await installedSection.locator('[data-slot="surface-card"]', { hasText: "Lantern Cove v1" }).waitFor({ state: "visible" });
+  const installed = dialog.locator("section", { hasText: "Installed packs" });
+  await installed.locator('[data-slot="surface-card"]', { hasText: "Lantern Cove v1" }).waitFor({ state: "visible" });
 
-  // 3. Switch to Permissions tab, inspect Untrusted, grant consent -> close Settings -> world is playable!
   await dialog.getByRole("tab", { name: "Permissions" }).click();
   const permCard = dialog.locator('[data-slot="surface-card"]', { hasText: "Lantern v1" });
   await permCard.getByText("Untrusted", { exact: true }).waitFor({ state: "visible" });
+  await permCard.getByText("facts@1", { exact: true }).waitFor({ state: "visible" });
+  await permCard.getByText("model@1", { exact: true }).waitFor({ state: "visible" });
+  await permCard.getByText(/spend money/i).waitFor({ state: "visible" });
+  await permCard.getByText(/story secrets/i).waitFor({ state: "visible" });
+  await permCard.getByRole("button", { name: /Digest:/ }).click();
+  assert.match((await permCard.locator("code").textContent()) ?? "", /^[a-f0-9]{64}$/);
   await permCard.getByRole("button", { name: "Grant consent" }).click();
   await permCard.getByText("Trusted", { exact: true }).waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Close" }).click();
   await dialog.waitFor({ state: "hidden" });
 
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   await startDemoGame(page, { world: "Lantern Cove v1", intro: "Walk the pier" });
-  const sideText = (await page.locator(".side-body").textContent()) ?? "";
-  assert.ok(sideText.includes("v1"), `expected lantern v1 panel: ${sideText}`);
+  assert.ok(((await page.locator(".side-body").textContent()) ?? "").includes("v1"));
 
-  // 4. Return home, replace ZIP with v2 -> A7 flips to Changed, add trusted sources, check V1 catalog refusal, then remove pack!
+  // 3. Replace ZIP with v2 -> Permissions flips to Changed -> confirm re-grant -> revoke & verify persistence across reload.
   await page.locator(".game header .back-link").click();
   await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   const dialog2 = await openGlobalSettings(page, "Install packs");
@@ -126,15 +140,27 @@ test("pack install UI: V1 ZIP refusal, V3 ZIP install waiting for A7 consent, re
   await installed2.locator('[data-slot="surface-card"]', { hasText: "Lantern Cove v2" }).waitFor({ state: "visible" });
 
   await dialog2.getByRole("tab", { name: "Permissions" }).click();
-  await dialog2.locator('[data-slot="surface-card"]', { hasText: "Lantern v2" }).getByText("Changed", { exact: true }).waitFor({ state: "visible" });
-  await dialog2.getByRole("tab", { name: "Install packs" }).click();
+  const changedCard = dialog2.locator('[data-slot="surface-card"]', { hasText: "Lantern v2" });
+  await changedCard.getByText("Changed", { exact: true }).waitFor({ state: "visible" });
+  await changedCard.getByText(/changed since last consent/i).waitFor({ state: "visible" });
+  await changedCard.getByRole("button", { name: "Grant consent" }).click();
+  const confirm = page.locator('[data-slot="confirm-dialog"]');
+  await confirm.getByText("Allow this changed version?").waitFor({ state: "visible" });
+  await confirm.getByRole("button", { name: "Confirm" }).click();
+  await changedCard.getByText("Trusted", { exact: true }).waitFor({ state: "visible" });
 
+  await changedCard.getByRole("button", { name: "Revoke" }).click();
+  await confirm.waitFor({ state: "visible" });
+  await confirm.getByRole("button", { name: "Revoke" }).click();
+  await changedCard.getByText("Untrusted", { exact: true }).waitFor({ state: "visible" });
+
+  // 4. Trusted sources + V1 catalog refusal + Remove pack + background ZIP install refresh after Settings close.
+  await dialog2.getByRole("tab", { name: "Install packs" }).click();
   await dialog2.getByRole("button", { name: "Trusted sources" }).click();
   await dialog2.getByRole("textbox", { name: "github:owner/* or https://..." }).fill("github:demo-author/*");
   await dialog2.getByRole("button", { name: "Add" }).click();
   await dialog2.getByText("github:demo-author/*").waitFor({ state: "visible" });
 
-  // V1 catalog without archiveUrl/github renders incompatible badge and NO Install button!
   const v1CatSrv = createServer((_, res) => {
     res.writeHead(200, { "content-type": "application/json" }).end(
       JSON.stringify({ entries: [{ id: "clockwork-market", title: "Clockwork Market", repository: "covel-ai/covel-worlds", sourceRef: "main" }] }),
@@ -145,7 +171,6 @@ test("pack install UI: V1 ZIP refusal, V3 ZIP install waiting for A7 consent, re
   const v1CatBase = `http://127.0.0.1:${(v1CatSrv.address() as AddressInfo).port}`;
   await dialog2.getByRole("textbox", { name: "github:owner/* or https://..." }).fill(v1CatBase);
   await dialog2.getByRole("button", { name: "Add" }).click();
-  await dialog2.getByText(v1CatBase).waitFor({ state: "visible" });
   await dialog2.getByRole("textbox", { name: /owner\/repo/i }).fill(`${v1CatBase}/catalog.json`);
   await dialog2.getByRole("button", { name: "Install", exact: true }).click();
   const catRow = dialog2.locator("div", { hasText: "Clockwork Market" }).filter({ hasText: "Not a V3 archive" }).last();
@@ -153,15 +178,13 @@ test("pack install UI: V1 ZIP refusal, V3 ZIP install waiting for A7 consent, re
   assert.equal(await catRow.getByRole("button", { name: "Install" }).count(), 0);
 
   await installed2.getByRole("button", { name: "Remove" }).click();
-  const confirmRemove = page.locator('[data-slot="confirm-dialog"]');
-  await confirmRemove.waitFor({ state: "visible" });
-  await confirmRemove.getByRole("button", { name: "Remove" }).click();
+  await confirm.waitFor({ state: "visible" });
+  await confirm.getByRole("button", { name: "Remove" }).click();
   await installed2.locator('[data-slot="surface-card"]').waitFor({ state: "detached" });
   await dialog2.getByRole("tab", { name: "Permissions" }).click();
   assert.equal(await dialog2.locator('[data-slot="surface-card"]').count(), 0);
   await dialog2.getByRole("tab", { name: "Install packs" }).click();
 
-  // Closing Settings while an install is in flight still refreshes Home once the install completes!
   let releaseZip!: () => void;
   const zipGate = new Promise<void>((r) => { releaseZip = r; });
   await page.route("**/packs/install/zip*", async (route) => {
@@ -175,15 +198,15 @@ test("pack install UI: V1 ZIP refusal, V3 ZIP install waiting for A7 consent, re
   releaseZip();
   await page.locator('[data-slot="world-selector"] button', { hasText: /Lantern Cove v1/ }).waitFor({ state: "visible" });
   await page.unroute("**/packs/install/zip*");
-  assertNoErrors();
+  await assertClean();
 });
 
-test("phone width + zh-CN: pack installer and trusted sources render without overflow and keep zh locale", async (t: TestContext) => {
-  const dir = await mkdtemp(join(tmpdir(), "covel-h1-phone-"));
+test("phone 390px zh-CN: localized pack installer, permissions digest, trusted sources, and remove fit with 0px overflow", async (t: TestContext) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-packs-phone-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const v3Path = join(dir, "lantern.zip");
   await writeFile(v3Path, v3Zip("v1"));
-  const { page, assertNoErrors } = await openApp(t, {
+  const { page, assertClean } = await openApp(t, {
     browser,
     viewport: VIEWPORTS.phone,
     locale: "zh-CN",
@@ -191,12 +214,14 @@ test("phone width + zh-CN: pack installer and trusted sources render without ove
   });
 
   const dialog = await openGlobalSettings(page, "\u5b89\u88c5\u6269\u5c55\u5305");
-  await dialog.getByRole("heading", { name: "\u5b89\u88c5\u6269\u5c55\u5305" }).waitFor({ state: "visible" });
   await dialog.locator('input[type="file"][aria-label="\u5b89\u88c5 ZIP"]').setInputFiles(v3Path);
   const installed = dialog.locator("section", { hasText: "\u5df2\u5b89\u88c5\u7684\u6269\u5c55\u5305" });
   await installed.locator('[data-slot="surface-card"]', { hasText: "\u706f\u7b3c\u6e7e v1" }).waitFor({ state: "visible" });
   await dialog.getByRole("tab", { name: "\u6743\u9650" }).click();
-  await dialog.locator('[data-slot="surface-card"]', { hasText: "\u706f\u7b3c v1" }).waitFor({ state: "visible" });
+  const card = dialog.locator('[data-slot="surface-card"]', { hasText: "\u706f\u7b3c v1" });
+  await card.getByText("\u672a\u4fe1\u4efb", { exact: true }).waitFor({ state: "visible" });
+  await card.getByRole("button", { name: /\u6458\u8981/ }).click();
+  await assertNoOverflow(page, "phone zh-CN permissions");
   await dialog.getByRole("tab", { name: "\u5b89\u88c5\u6269\u5c55\u5305" }).click();
   await dialog.getByRole("button", { name: "\u53d7\u4fe1\u4efb\u6765\u6e90" }).click();
   await assertNoOverflow(page, "phone zh-CN pack installer");
@@ -207,5 +232,5 @@ test("phone width + zh-CN: pack installer and trusted sources render without ove
   await installed.locator('[data-slot="surface-card"]').waitFor({ state: "detached" });
   await dialog.getByRole("button", { name: "\u5173\u95ed" }).click();
   await dialog.waitFor({ state: "hidden" });
-  assertNoErrors();
+  await assertClean();
 });

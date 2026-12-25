@@ -37,5 +37,6 @@ description: Build, modify, or verify Covel V3 React 19, shadcn/ui, and Tailwind
      node --test --test-timeout=60000 tests/browser/react-home.spec.ts tests/browser/react-game.spec.ts tests/browser/react-settings.spec.ts
      ```
    - Assert `0` `securitypolicyviolation` CSP events, `0` `pageerror`, `0` `console.error`, and `0` unexpected `HTTP >= 400`.
+   - Keep browser tests lean: test plugin/protocol logic in fast `tests/*.test.ts`, add UI/regression assertions to the matching existing domain spec using shared `tests/browser/harness.ts` helpers (1 Chromium launch per file, zero duplicated mock servers or CSP wrappers), and delete superseded specs in the same PR.
    - Visually inspect real Chromium renders across desktop dark, desktop light, and 390px phone (`zh-CN` or long-label locale); copy `~/.covel-v3/games.db*` to a temporary folder outside the repo when testing real saves and delete the copy afterward.
    - *Done when*: all checks pass on clean HEAD and visual checks confirm crisp layout and contrast.

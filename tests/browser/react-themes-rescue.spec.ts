@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,36 +9,7 @@ import type { Browser } from "playwright";
 import { createProgram } from "../../cli/program.ts";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, type Viewport } from "./harness.ts";
-
-async function openReactApp(
-  t: TestContext,
-  options: { browser: Browser; url: string; viewport: Viewport; locale?: string },
-) {
-  const context = await options.browser.newContext({
-    viewport: options.viewport,
-    locale: options.locale ?? "en-US",
-  });
-  const page = await context.newPage();
-  const errors: string[] = [];
-  await page.addInitScript(() => {
-    const w = window as unknown as { __cspViolations?: string[] };
-    w.__cspViolations = [];
-    window.addEventListener("securitypolicyviolation", (e) => {
-      w.__cspViolations!.push(`${e.violatedDirective}:${e.blockedURI}`);
-    });
-  });
-  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
-  page.on("console", (m) => { if (m.type() === "error") errors.push(`console: ${m.text()}`); });
-  page.on("response", (r) => { if (r.status() >= 400) errors.push(`HTTP ${r.status()} ${r.url()}`); });
-  t.after(() => context.close());
-
-  await page.goto(options.url);
-  await page.locator("#main-content").waitFor({ state: "visible" });
-  const getCsp = () => page.evaluate(() => ((window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []));
-  const assertNoErrors = () => assert.deepEqual(errors, [], `unexpected browser errors:\n${errors.join("\n")}`);
-  return { page, context, errors, getCsp, assertNoErrors };
-}
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openPage } from "./harness.ts";
 
 let browser: Browser;
 
@@ -68,7 +39,7 @@ async function startCustomServer(t: TestContext, opts?: { packsDir?: string }) {
 
 test("5 themes declarative SchemaForm settings, typography preservation, legacy fallback notice, and Global/World/Save scope isolation", async (t) => {
   const srv = await startCustomServer(t);
-  const { page, getCsp, assertNoErrors } = await openReactApp(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
+  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
 
   // 1. Legacy removed theme ("book") falls back cleanly to "default" with a one-time notice toast.
   await page.evaluate(() => {
@@ -119,6 +90,30 @@ test("5 themes declarative SchemaForm settings, typography preservation, legacy 
     document.documentElement.style.getPropertyValue("--theme-glow") === "18%" &&
     document.documentElement.getAttribute("data-theme-rules") === "true",
   );
+
+  // Custom theme JSON import, export round-trip, and Tier-3 ConfirmDialog delete (folded from appearance.spec.ts).
+  await dialog.locator('input[type="file"][aria-label="Import JSON"]').setInputFiles({
+    name: "imported-dawn.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ covelTheme: 1, name: "Imported Dawn", base: "breeze-stage", mode: "light", overrides: { font: "classic", fontSize: 19, accent: "#2a8a7e" } })),
+  });
+  await dialog.locator('[data-slot="theme-trial-banner"]').getByRole("button", { name: "Keep theme" }).click();
+  const dawnCard = dialog.locator('[data-slot="surface-card"]', { hasText: "Imported Dawn" });
+  await dawnCard.waitFor({ state: "visible" });
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--accent")), "#2a8a7e");
+  const [themeDl] = await Promise.all([page.waitForEvent("download"), dawnCard.getByRole("button", { name: "Export" }).click()]);
+  const exportedTheme = JSON.parse(await readFile((await themeDl.path())!, "utf8")) as { covelTheme: number; name: string; overrides: { accent: string } };
+  assert.equal(exportedTheme.covelTheme, 1);
+  assert.equal(exportedTheme.name, "Imported Dawn");
+  assert.equal(exportedTheme.overrides.accent, "#2a8a7e");
+  await dawnCard.getByRole("button", { name: "Delete" }).click();
+  const confirmDel = page.locator('[data-slot="confirm-dialog"]');
+  await confirmDel.waitFor({ state: "visible" });
+  await confirmDel.getByRole("button", { name: "Delete" }).click();
+  await confirmDel.waitFor({ state: "detached" });
+  assert.equal(await dialog.locator('[data-slot="surface-card"]', { hasText: "Imported Dawn" }).count(), 0);
+  await dialog.getByRole("button", { name: "Lantern Chronicle", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "lantern-chronicle");
 
   // Close Settings cleanly.
   await dialog.getByRole("button", { name: "Close" }).click();
@@ -271,7 +266,7 @@ test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external
   await writeFile(join(packsDir, "zz-evil-world", "style.css"), "body { opacity: 0 !important; }");
 
   const srv = await startCustomServer(t, { packsDir });
-  const { page, getCsp, assertNoErrors } = await openReactApp(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
+  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
 
   // Layer 1: ?safe=1 URL physically unloads theme stylesheets, shows SafeModeBanner with 3 actions, and supports Reset + Exit.
   await page.evaluate(() => {
@@ -524,7 +519,7 @@ test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external
 
 test("Settings dirty close/tab guards, SecretInput visibility toggle, DataTab restore confirm, and GameSettingsSheet SSE + plugin toggle stability", async (t) => {
   const srv = await startCustomServer(t);
-  const { page, getCsp, assertNoErrors } = await openReactApp(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
+  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
 
   // 1. Settings -> Models: SecretInput show/hide toggle + dirty tab-switch & close ConfirmDialog guards.
   await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
@@ -641,7 +636,7 @@ test("Settings dirty close/tab guards, SecretInput visibility toggle, DataTab re
 test("Codex cutover regressions: dirty leave guard on save/branch switch (#4), slow style.css mode toggle (#7), public-mode remap appearance migration (#8), scoped mode consistency (#14), and >64 scope export guard (#2/#10)", async (t) => {
   // Part A (#4, #7, #14, #2/#10): private server
   const srv = await startCustomServer(t);
-  const { page, getCsp, assertNoErrors } = await openReactApp(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
+  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
 
   // #14: Scoped mode in AppearanceTab + GeneralTab mode switch stays aligned with active scope.
   await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
@@ -800,7 +795,7 @@ test("Codex cutover regressions: dirty leave guard on save/branch switch (#4), s
   await once(pubSrv, "listening");
   t.after(() => new Promise<void>((done) => { pubSrv.closeAllConnections(); pubSrv.close(() => done()); }));
   const pubUrl = `http://localhost:${(pubSrv.address() as AddressInfo).port}`;
-  const pub = await openReactApp(t, { browser, url: pubUrl, viewport: VIEWPORTS.desktop });
+  const pub = await openPage(t, { browser, url: pubUrl, viewport: VIEWPORTS.desktop });
 
   // Start a mistport Plain Story game in public mode and wait for IDB snapshot to land.
   await pub.page.locator('[data-slot="world-selector"] button[data-world-id="mistport"]').click();
