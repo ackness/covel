@@ -1,9 +1,15 @@
 {
   "id": "official.relations",
-  "title": { "en": "Relations", "zh": "关系", "ja": "関係" },
+  "title": {
+    "en": "Relations",
+    "zh": "关系",
+    "ja": "関係",
+    "ru": "Отношения"
+  },
   "summary": {
     "en": "Records relationships between people and factions.",
     "zh": "记录人物与派系之间的关系网络。",
-    "ja": "人物や派閥同士の関係を記録します。"
+    "ja": "人物や派閥同士の関係を記録します。",
+    "ru": "Отслеживает связи между людьми и фракциями."
   }
 }

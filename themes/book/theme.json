@@ -2,7 +2,11 @@
   "title": {
     "en": "Book",
     "zh": "书卷",
-    "ja": "書物"
+    "ja": "書物",
+    "ru": "Книга"
   },
-  "modes": ["light", "dark"]
+  "modes": [
+    "light",
+    "dark"
+  ]
 }
