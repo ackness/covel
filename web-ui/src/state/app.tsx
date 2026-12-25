@@ -6,14 +6,16 @@ import {
 } from "@/api/client.ts";
 import { useRouteHash } from "@/hooks/use-route-hash.ts";
 import {
-  DEFAULT_THEME_ID, enforceSafeModeOnDocument, initialWorld, isSafeMode, loadAppearance, loadCustomThemes,
-  loadScopedAppearance, loadThemeSettings, resolveEffectiveAppearance, saveAppearance, saveScopedAppearance,
-  saveThemeSettings, setSafeMode, subscribeBrowserSaves, syncBrowserGames,
+  DEFAULT_THEME_ID, applyThemeSettingsToElement, enforceSafeModeOnDocument, initialWorld, isSafeMode,
+  loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings, resolveEffectiveAppearance,
+  saveAppearance, saveScopedAppearance, saveThemeSettings, setSafeMode, subscribeBrowserSaves, syncBrowserGames,
   type AppearanceOverrides, type AppearanceScope, type ScopedAppearance,
+  type ThemeSettingsByTheme, type ThemeSettingsMap,
 } from "@/lib/headless.ts";
 import {
   SENTINEL_DELAY_MS, THEME_TRIAL_SECONDS, applyTrialOverlay, checkUiVisibilityHealth,
-  createEscapeRescueDetector, exitSafeModeUrl, isBuiltinTheme, resolveTrialOverrides, type ThemeTrialDraft,
+  createEscapeRescueDetector, exitSafeModeUrl, isBuiltinTheme, resolveTrialOverrides,
+  resolveTrialThemeSettings, type ThemeTrialDraft,
 } from "@/lib/theme-rescue.ts";
 import { useOverlayCount } from "@/state/overlays.tsx";
 
@@ -66,6 +68,7 @@ export type AppContextValue = {
   fellBackFrom: string | undefined;
   safeMode: boolean;
   themeTrial: ThemeTrialState | null;
+  appearanceRev: number;
   readingWidth: ReadingWidth;
   lookingAt: string | undefined;
   activeWorld: WorldInfo | undefined;
@@ -91,6 +94,8 @@ export type AppContextValue = {
   resetAppearanceSafe: () => void;
   startThemeTrial: (draft: ThemeTrialDraft) => void;
   updateThemeTrialOverrides: (patch: Partial<AppearanceOverrides>) => void;
+  updateThemeTrialSettings: (themeId: string, delta: ThemeSettingsMap) => void;
+  clearThemeTrialSettings: (themeId: string) => void;
   keepThemeTrial: () => void;
   cancelThemeTrial: (match?: { scope: AppearanceScope; scopeId?: string }) => void;
   revertThemeTrial: (auto?: boolean) => void;
@@ -247,6 +252,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       {
         globalTheme: theme,
         globalOverrides: loadAppearance(),
+        globalThemeSettings: loadThemeSettings(),
         worldId: activeWorld?.id,
         worldScope: activeWorld ? loadScopedAppearance("world", activeWorld.id) : undefined,
         gameId,
@@ -259,7 +265,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       globalTheme: overlayed.globalTheme,
       globalMode: mode,
       globalOverrides: overlayed.globalOverrides,
-      globalThemeSettings: loadThemeSettings(),
+      globalThemeSettings: overlayed.globalThemeSettings,
       worldTheme: activeWorld?.theme,
       worldThemeSettings: activeWorld?.themeSettings,
       worldScope: overlayed.worldScope,
@@ -353,20 +359,51 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const updateThemeTrialSettings = useCallback((themeId: string, delta: ThemeSettingsMap) => {
+    setThemeTrial((prev) => {
+      if (!prev) return null;
+      const nextSettings: ThemeSettingsByTheme = { ...(prev.draft.themeSettings ?? {}), [themeId]: delta };
+      const nextReset = (prev.draft.resetThemeSettings ?? []).filter((id) => id !== themeId);
+      const nextDraft: ThemeTrialDraft = { ...prev.draft, themeSettings: nextSettings };
+      if (nextReset.length > 0) nextDraft.resetThemeSettings = nextReset;
+      else delete nextDraft.resetThemeSettings;
+      return { ...prev, draft: nextDraft };
+    });
+  }, []);
+
+  const clearThemeTrialSettings = useCallback((themeId: string) => {
+    setThemeTrial((prev) => {
+      if (!prev) return null;
+      const nextSettings: ThemeSettingsByTheme = { ...(prev.draft.themeSettings ?? {}) };
+      delete nextSettings[themeId];
+      const nextReset = [...new Set([...(prev.draft.resetThemeSettings ?? []), themeId])];
+      const nextDraft: ThemeTrialDraft = { ...prev.draft, resetThemeSettings: nextReset };
+      if (Object.keys(nextSettings).length > 0) nextDraft.themeSettings = nextSettings;
+      else delete nextDraft.themeSettings;
+      return { ...prev, draft: nextDraft };
+    });
+  }, []);
+
   const keepThemeTrial = useCallback(() => {
     const current = themeTrialRef.current;
     if (!current) return;
     const { draft } = current;
     if (draft.scope === "global") {
       saveAppearance(resolveTrialOverrides(loadAppearance(), draft));
+      if (draft.themeSettings || draft.resetThemeSettings?.length) {
+        saveThemeSettings(resolveTrialThemeSettings(loadThemeSettings(), draft));
+      }
       localStorage.setItem("theme", draft.theme);
       setThemeState(draft.theme);
     } else if (draft.scopeId) {
       const cur = loadScopedAppearance(draft.scope, draft.scopeId) ?? {};
       const nextOv = resolveTrialOverrides(cur.overrides ?? {}, draft);
+      const nextTs = resolveTrialThemeSettings(cur.themeSettings, draft);
       const next: ScopedAppearance = { ...cur, theme: draft.theme };
       if (Object.keys(nextOv).length > 0) next.overrides = nextOv;
       else delete next.overrides;
+      if (Object.keys(nextTs).length > 0) next.themeSettings = nextTs;
+      else delete next.themeSettings;
       saveScopedAppearance(draft.scope, draft.scopeId, next);
     }
     setThemeTrial(null);
@@ -426,7 +463,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
           (activeWorld?.style && effectiveAppearance?.useWorldStyle)),
     );
 
-    void applyThemeStyles(info.themes, theme, mode, activeWorld, gameId, trialDraft).then(() => {
+    const swap = applyThemeStyles(info.themes, theme, mode, activeWorld, gameId, trialDraft);
+    if (!safeMode && !isSafeMode() && trialDraft?.scope === "global" && effectiveAppearance) {
+      applyThemeSettingsToElement(
+        document.documentElement,
+        effectiveAppearance.resolution.meta?.settings,
+        effectiveAppearance.themeSettings,
+      );
+    }
+    void swap.then(() => {
       if (cancelled || !isRiskyTheme || isSafeMode()) return;
       sentinelTimer = setTimeout(() => {
         if (cancelled || isSafeMode()) return;
@@ -550,6 +595,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     fellBackFrom,
     safeMode,
     themeTrial,
+    appearanceRev,
     readingWidth,
     lookingAt,
     activeWorld,
@@ -575,6 +621,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     resetAppearanceSafe,
     startThemeTrial,
     updateThemeTrialOverrides,
+    updateThemeTrialSettings,
+    clearThemeTrialSettings,
     keepThemeTrial,
     cancelThemeTrial,
     revertThemeTrial,
@@ -589,10 +637,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     clearModelLost,
   }), [
     info, offline, language, theme, activeTheme, mode, activeMode, dualMode, fellBackFrom, safeMode, themeTrial,
-    readingWidth, lookingAt, activeWorld, encodedGameId, gameId, modelLost, settingsOpen, settingsTab,
+    appearanceRev, readingWidth, lookingAt, activeWorld, encodedGameId, gameId, modelLost, settingsOpen, settingsTab,
     gameSettingsOpen, openOverlays, activeGame, t, setLanguage, setTheme, setMode, setEffectiveMode, toggleMode, setReadingWidth,
     setLookingAt, reapplyAppearance, enterSafeMode, exitSafeMode, resetAppearanceSafe, startThemeTrial,
-    updateThemeTrialOverrides, keepThemeTrial, cancelThemeTrial, revertThemeTrial, refreshStart, openSettings,
+    updateThemeTrialOverrides, updateThemeTrialSettings, clearThemeTrialSettings, keepThemeTrial, cancelThemeTrial,
+    revertThemeTrial, refreshStart, openSettings,
     closeSettings, setGameSettingsOpen, navigateHome, navigateGame, consumeHandoff, clearModelLost,
   ]);
 

@@ -275,7 +275,8 @@ test("desktop: FloatingPanel pop-out, pointer/keyboard drag, corner resize, view
   const resetBox = await floating.boundingBox();
   assert.ok(resetBox && Math.abs(resetBox.x - initialBox.x) <= 2 && Math.abs(resetBox.width - initialBox.width) <= 2);
 
-  // Regression #19: short desktop viewport (1200x200) clamps panel height so bottom resize handle stays reachable inside viewport.
+  // Regression #19: short desktop viewport (1200x200) clamps panel height so bottom resize handle stays reachable inside viewport,
+  // while an ultra-short viewport (1200x120) auto-docks cleanly instead of clipping the handle off-screen!
   await page.setViewportSize({ width: 1200, height: 200 });
   await page.waitForFunction(() => {
     const el = document.querySelector("[data-slot='floating-panel']");
@@ -285,8 +286,14 @@ test("desktop: FloatingPanel pop-out, pointer/keyboard drag, corner resize, view
   const shortResizeBox = await resizeHandle.boundingBox();
   assert.ok(shortFloatBox && shortFloatBox.y >= 0 && shortFloatBox.y + shortFloatBox.height <= 200, `short viewport clipped floating panel: ${JSON.stringify(shortFloatBox)}`);
   assert.ok(shortResizeBox && shortResizeBox.y + shortResizeBox.height <= 200, `short viewport clipped resize handle: ${JSON.stringify(shortResizeBox)}`);
+
+  await page.setViewportSize({ width: 1200, height: 120 });
+  await floating.waitFor({ state: "detached" });
+  await aside.locator("[data-slot='relations-graph']").waitFor({ state: "visible" });
+
   await page.setViewportSize(VIEWPORTS.desktop);
-  await floating.locator("[data-slot='floating-panel-reset']").click();
+  await aside.locator("[data-slot='panel-pop-out']").click();
+  await floating.waitFor({ state: "visible" });
 
   // Pressing Escape on drag handle docks the panel cleanly back to the docked sidebar.
   await dragHandle.focus();
@@ -597,7 +604,7 @@ test("FormBlock edge cases (#9 off-grid base / empty costs intersection, #20 lar
   assert.equal((validity[0]!.value - 1) + validity[1]!.value, 2);
   await page.unroute("**/games/*/events*");
 
-  // Case #9b: empty intersection (base=0, min=2, max=3, costs=[0,1]) must disable Auto-fill, stepper, and Submit.
+  // Case #9b: empty intersection (base=0, min=2, max=3, costs=[0,1]) must disable Auto-fill, stepper, and Submit AND show an accessible explanation.
   await openSyntheticForm({
     type: "form",
     title: "Empty intersection",
@@ -614,9 +621,13 @@ test("FormBlock edge cases (#9 off-grid base / empty costs intersection, #20 lar
   assert.equal(await pb.locator("[data-slot='form-auto-fill']").isDisabled(), true, "empty intersection disables Auto-fill");
   assert.equal(await pb.locator("[data-slot='form-submit']").isDisabled(), true, "empty intersection disables Submit");
   assert.equal(await pb.locator("[data-slot='number-stepper-input']").isDisabled(), true, "empty intersection disables stepper input");
+  const unsolvableHint = pb.locator("[data-slot='form-unsolvable'][role='status']");
+  await unsolvableHint.waitFor({ state: "visible" });
+  assert.ok(((await unsolvableHint.textContent()) ?? "").trim().length > 0, "unsolvable form must display a localized explanation");
   await page.unroute("**/games/*/events*");
 
-  // Case #20: large linear range (0..50000, exact budget 500) resolves immediately via monotonic early-stop.
+  // Case #20 (Codex R2): large linear range (0..50000 x2, exact budget 10000) renders fast without render-time DP AND auto-fills instantly via O(n) linear allocation.
+  const tRender0 = Date.now();
   await openSyntheticForm({
     type: "form",
     title: "Large range",
@@ -625,18 +636,29 @@ test("FormBlock edge cases (#9 off-grid base / empty costs intersection, #20 lar
     input: {},
     nest: "scores",
     inline: false,
-    budget: { total: 500, exact: true },
+    budget: { total: 10000, exact: true },
     fields: [
       { kind: "number", name: "a", label: "A", value: 0, min: 0, max: 50000, step: 1, base: 0 },
       { kind: "number", name: "b", label: "B", value: 0, min: 0, max: 50000, step: 1, base: 0 },
     ],
   });
-  const t0 = Date.now();
+  const renderElapsedMs = Date.now() - tRender0;
+  assert.ok(renderElapsedMs < 2000, `large-range initial render should not run DP, took ${renderElapsedMs}ms`);
+  assert.equal(await pb.locator("[data-slot='form-unsolvable']").count(), 0);
+  const tFill0 = Date.now();
   await pb.locator("[data-slot='form-auto-fill']").click();
-  const elapsedMs = Date.now() - t0;
-  assert.match((await pb.locator("[data-slot='budget-badge']").textContent()) ?? "", /0 remaining/);
+  await page.waitForFunction(() => {
+    const badge = (document.querySelector("[data-slot='budget-badge']")?.textContent ?? "").trim();
+    const inputs = [...document.querySelectorAll<HTMLInputElement>("[data-slot='point-buy'] input[type='number']")];
+    return /^0 remaining/.test(badge) && inputs.length === 2 && Number(inputs[0]!.value) + Number(inputs[1]!.value) === 10000;
+  });
+  const fillElapsedMs = Date.now() - tFill0;
   assert.equal(await pb.locator("[data-slot='form-submit']").isDisabled(), false);
-  assert.ok(elapsedMs < 1000, `large-range auto-fill should finish fast, took ${elapsedMs}ms`);
+  assert.ok(fillElapsedMs < 500, `large-range auto-fill should finish fast, took ${fillElapsedMs}ms`);
+  const largeVals = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLInputElement>("[data-slot='point-buy'] input[type='number']")].map((el) => Number(el.value)),
+  );
+  assert.deepEqual(largeVals, [5000, 5000]);
   await page.unroute("**/games/*/events*");
 
   await assertClean();

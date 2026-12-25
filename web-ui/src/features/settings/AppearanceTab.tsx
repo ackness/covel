@@ -21,8 +21,8 @@ import {
   type AppearanceOverrides, type AppearanceScope, type CustomTheme, type FontPreset, type ScopedAppearance,
 } from "@/lib/headless.ts";
 import {
-  applyTrialOverlay, clearScopedThemeSettings, isBuiltinTheme, resolveParentThemeSettings,
-  themeSettingsToSchema, updateScopedThemeSettings,
+  applyTrialOverlay, clearScopedThemeSettings, computeThemeSettingDelta, isBuiltinTheme,
+  resolveParentThemeSettings, themeSettingsToSchema, updateScopedThemeSettings,
 } from "@/lib/theme-rescue.ts";
 import { cn, downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
@@ -68,8 +68,9 @@ export function AppearanceTab({
   onThemesChanged: () => void;
 }) {
   const {
-    info, theme, mode, activeMode, activeWorld, gameId, themeTrial,
-    setTheme, setMode, reapplyAppearance, startThemeTrial, updateThemeTrialOverrides, cancelThemeTrial, t,
+    info, theme, mode, activeMode, activeWorld, gameId, themeTrial, appearanceRev,
+    setTheme, setMode, reapplyAppearance, startThemeTrial, updateThemeTrialOverrides,
+    updateThemeTrialSettings, clearThemeTrialSettings, cancelThemeTrial, t,
   } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
@@ -97,44 +98,52 @@ export function AppearanceTab({
   const scopeData = useMemo(() => {
     void syncRev;
     void localRev;
+    void appearanceRev;
     const globalOverrides = loadAppearance();
     const globalThemeSettings = loadThemeSettings();
     const worldScope = activeWorld ? loadScopedAppearance("world", activeWorld.id) : undefined;
     const gameScope = gameId ? loadScopedAppearance("game", gameId) : undefined;
     return { globalOverrides, globalThemeSettings, worldScope, gameScope };
-  }, [syncRev, localRev, activeWorld, gameId]);
+  }, [syncRev, localRev, appearanceRev, activeWorld, gameId]);
 
   const trialDraft = themeTrial?.draft ?? null;
   const trialMatchesScope = Boolean(
     trialDraft && trialDraft.scope === effectiveScope && trialDraft.scopeId === scopeId,
   );
+  const trialKey = trialDraft ? `${trialDraft.scope}:${trialDraft.scopeId ?? ""}:${trialDraft.theme}` : "none";
+
+  const overlayedScope = useMemo(
+    () =>
+      applyTrialOverlay(
+        {
+          globalTheme: theme,
+          globalOverrides: scopeData.globalOverrides,
+          globalThemeSettings: scopeData.globalThemeSettings,
+          worldId: effectiveScope === "global" ? undefined : activeWorld?.id,
+          worldScope: effectiveScope === "global" ? undefined : scopeData.worldScope,
+          gameId: effectiveScope === "game" ? gameId : undefined,
+          gameScope: effectiveScope === "game" ? scopeData.gameScope : undefined,
+        },
+        trialDraft,
+      ),
+    [theme, scopeData, activeWorld, gameId, effectiveScope, trialDraft],
+  );
 
   const effective = useMemo(() => {
     if (!info) return undefined;
-    const overlayed = applyTrialOverlay(
-      {
-        globalTheme: theme,
-        globalOverrides: scopeData.globalOverrides,
-        worldId: effectiveScope === "global" ? undefined : activeWorld?.id,
-        worldScope: effectiveScope === "global" ? undefined : scopeData.worldScope,
-        gameId: effectiveScope === "game" ? gameId : undefined,
-        gameScope: effectiveScope === "game" ? scopeData.gameScope : undefined,
-      },
-      trialDraft,
-    );
     return resolveEffectiveAppearance({
       themes: info.themes,
-      globalTheme: overlayed.globalTheme,
+      globalTheme: overlayedScope.globalTheme,
       globalMode: mode,
-      globalOverrides: overlayed.globalOverrides,
-      globalThemeSettings: scopeData.globalThemeSettings,
+      globalOverrides: overlayedScope.globalOverrides,
+      globalThemeSettings: overlayedScope.globalThemeSettings,
       worldTheme: activeWorld?.theme,
       worldThemeSettings: activeWorld?.themeSettings,
-      worldScope: overlayed.worldScope,
-      gameScope: overlayed.gameScope,
+      worldScope: overlayedScope.worldScope,
+      gameScope: overlayedScope.gameScope,
       customThemes,
     });
-  }, [info, theme, mode, scopeData, activeWorld, gameId, effectiveScope, customThemes, trialDraft]);
+  }, [info, mode, overlayedScope, activeWorld, customThemes]);
 
   const activeOverrides = effective?.overrides ?? {};
   const resolution = effective?.resolution ?? { active: DEFAULT_THEME_ID, own: DEFAULT_THEME_ID, meta: undefined, custom: undefined };
@@ -285,7 +294,26 @@ export function AppearanceTab({
       useWorldStyle: effective.useWorldStyle,
       worldThemeSettings: activeWorld?.themeSettings,
       worldId: activeWorld?.id,
+      trial: trialDraft,
     });
+    if (trialMatchesScope) {
+      const prevOwn =
+        effectiveScope === "global"
+          ? (overlayedScope.globalThemeSettings?.[activeThemeId] ?? {})
+          : effectiveScope === "world"
+            ? (overlayedScope.worldScope?.themeSettings?.[activeThemeId] ?? {})
+            : (overlayedScope.gameScope?.themeSettings?.[activeThemeId] ?? {});
+      const delta = computeThemeSettingDelta({
+        scope: effectiveScope,
+        specs: activeSettingsSpecs,
+        nextValues,
+        parentValues,
+        prevOwn,
+      });
+      updateThemeTrialSettings(activeThemeId, delta);
+      setLocalRev((n) => n + 1);
+      return;
+    }
     updateScopedThemeSettings({
       scope: effectiveScope,
       scopeId,
@@ -299,6 +327,13 @@ export function AppearanceTab({
   };
 
   const handleResetThemeSettings = () => {
+    if (trialMatchesScope) {
+      clearThemeTrialSettings(activeThemeId);
+      setLocalRev((n) => n + 1);
+      setSettingsResetRev((n) => n + 1);
+      toast({ title: t("theme_settings_reset"), variant: "success", durationMs: 2200 });
+      return;
+    }
     clearScopedThemeSettings(effectiveScope, scopeId, activeThemeId);
     setLocalRev((n) => n + 1);
     setSettingsResetRev((n) => n + 1);
@@ -519,7 +554,7 @@ export function AppearanceTab({
           <SurfaceCard data-slot="theme-settings-section" className="py-1">
             <SchemaForm
               compact
-              key={`${effectiveScope}:${scopeId ?? ""}:${activeThemeId}:${syncRev}:${settingsResetRev}`}
+              key={`${effectiveScope}:${scopeId ?? ""}:${activeThemeId}:${trialKey}:${syncRev}:${settingsResetRev}`}
               schema={themeSchema.schema}
               values={(effective?.themeSettings ?? {}) as Record<string, Json>}
               labels={themeSchema.labels}

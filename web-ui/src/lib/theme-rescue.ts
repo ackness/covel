@@ -4,7 +4,7 @@ import {
   loadScopedAppearance, loadThemeSettings, resolveThemeSettings, sanitizeThemeSettingValues,
   saveScopedAppearance, saveThemeSettings, stripColorOverrides,
   type AppearanceOverrides, type AppearanceScope, type ScopedAppearance,
-  type ThemeSettingsMap,
+  type ThemeSettingsByTheme, type ThemeSettingsMap,
 } from "@/lib/headless.ts";
 
 /** Built-in theme IDs that apply immediately without requiring a 15s rescue trial. */
@@ -22,6 +22,8 @@ export type ThemeTrialDraft = {
   theme: string;
   clearAllOverrides?: boolean;
   overrides?: AppearanceOverrides;
+  themeSettings?: ThemeSettingsByTheme;
+  resetThemeSettings?: string[];
 };
 
 /** Computes effective overrides for an active Layer-3 trial draft over a scope's base overrides. */
@@ -34,11 +36,29 @@ export function resolveTrialOverrides(base: AppearanceOverrides, trial: ThemeTri
   return merged;
 }
 
+/** Computes effective declarative themeSettings for an active Layer-3 trial draft over a scope's persisted map. */
+export function resolveTrialThemeSettings(
+  base: ThemeSettingsByTheme | undefined,
+  trial: ThemeTrialDraft,
+): ThemeSettingsByTheme {
+  const out: ThemeSettingsByTheme = {};
+  const reset = new Set(trial.resetThemeSettings ?? []);
+  for (const [id, vals] of Object.entries(base ?? {})) {
+    if (!reset.has(id) && Object.keys(vals).length > 0) out[id] = { ...vals };
+  }
+  for (const [id, vals] of Object.entries(trial.themeSettings ?? {})) {
+    if (Object.keys(vals).length > 0) out[id] = { ...vals };
+    else delete out[id];
+  }
+  return out;
+}
+
 /** Applies an unconfirmed in-memory Layer-3 trial draft over persisted appearance inputs without writing to storage. */
 export function applyTrialOverlay(
   input: {
     globalTheme: string;
     globalOverrides: AppearanceOverrides;
+    globalThemeSettings?: ThemeSettingsByTheme;
     worldId?: string;
     worldScope?: ScopedAppearance;
     gameId?: string | null;
@@ -48,22 +68,37 @@ export function applyTrialOverlay(
 ) {
   if (!trial) return input;
   if (trial.scope === "global") {
-    return { ...input, globalTheme: trial.theme, globalOverrides: resolveTrialOverrides(input.globalOverrides, trial) };
+    const globalThemeSettings =
+      input.globalThemeSettings !== undefined
+        ? resolveTrialThemeSettings(input.globalThemeSettings, trial)
+        : undefined;
+    return {
+      ...input,
+      globalTheme: trial.theme,
+      globalOverrides: resolveTrialOverrides(input.globalOverrides, trial),
+      ...(globalThemeSettings !== undefined ? { globalThemeSettings } : {}),
+    };
   }
   if (trial.scope === "world" && input.worldId && trial.scopeId === input.worldId) {
     const base = input.worldScope ?? {};
     const nextOv = resolveTrialOverrides(base.overrides ?? {}, trial);
+    const nextTs = resolveTrialThemeSettings(base.themeSettings, trial);
     const worldScope: ScopedAppearance = { ...base, theme: trial.theme };
     if (Object.keys(nextOv).length > 0) worldScope.overrides = nextOv;
     else delete worldScope.overrides;
+    if (Object.keys(nextTs).length > 0) worldScope.themeSettings = nextTs;
+    else delete worldScope.themeSettings;
     return { ...input, worldScope };
   }
   if (trial.scope === "game" && input.gameId && trial.scopeId === input.gameId) {
     const base = input.gameScope ?? {};
     const nextOv = resolveTrialOverrides(base.overrides ?? {}, trial);
+    const nextTs = resolveTrialThemeSettings(base.themeSettings, trial);
     const gameScope: ScopedAppearance = { ...base, theme: trial.theme };
     if (Object.keys(nextOv).length > 0) gameScope.overrides = nextOv;
     else delete gameScope.overrides;
+    if (Object.keys(nextTs).length > 0) gameScope.themeSettings = nextTs;
+    else delete gameScope.themeSettings;
     return { ...input, gameScope };
   }
   return input;
@@ -194,33 +229,32 @@ export function resolveParentThemeSettings(options: {
   useWorldStyle: boolean;
   worldThemeSettings?: ThemeSettingsMap;
   worldId?: string;
+  trial?: ThemeTrialDraft | null;
 }): ThemeSettingsMap {
-  const { scope, themeId, specs, useWorldStyle, worldThemeSettings, worldId } = options;
+  const { scope, themeId, specs, useWorldStyle, worldThemeSettings, worldId, trial } = options;
   const worldDefaults = useWorldStyle ? worldThemeSettings : undefined;
   if (scope === "global") return resolveThemeSettings(specs, { worldDefaults });
-  const global = loadThemeSettings()[themeId];
+  const rawGlobal = loadThemeSettings();
+  const global = (trial?.scope === "global" ? resolveTrialThemeSettings(rawGlobal, trial) : rawGlobal)[themeId];
   if (scope === "world") return resolveThemeSettings(specs, { worldDefaults, global });
-  const world = worldId ? loadScopedAppearance("world", worldId)?.themeSettings?.[themeId] : undefined;
+  const rawWorld = worldId ? loadScopedAppearance("world", worldId)?.themeSettings : undefined;
+  const world =
+    worldId && trial?.scope === "world" && trial.scopeId === worldId
+      ? resolveTrialThemeSettings(rawWorld, trial)[themeId]
+      : rawWorld?.[themeId];
   return resolveThemeSettings(specs, { worldDefaults, global, world });
 }
 
-/** Persists only keys differing from the resolved parent layer into the active Global/World/Game scope. */
-export function updateScopedThemeSettings(options: {
+/** Computes only the keys differing from the resolved parent layer for the given scope. */
+export function computeThemeSettingDelta(options: {
   scope: AppearanceScope;
-  scopeId?: string;
-  themeId: string;
   specs: Record<string, ThemeSettingMeta>;
   nextValues: Record<string, Json>;
   parentValues: ThemeSettingsMap;
-}): void {
-  const { scope, scopeId, themeId, specs, nextValues, parentValues } = options;
+  prevOwn?: ThemeSettingsMap;
+}): ThemeSettingsMap {
+  const { scope, specs, nextValues, parentValues, prevOwn = {} } = options;
   const clean = sanitizeThemeSettingValues(specs, nextValues);
-  const prevOwn =
-    scope === "global"
-      ? (loadThemeSettings()[themeId] ?? {})
-      : scopeId
-        ? (loadScopedAppearance(scope, scopeId)?.themeSettings?.[themeId] ?? {})
-        : {};
   const delta: ThemeSettingsMap = {};
   for (const [key, val] of Object.entries(clean)) {
     const parentVal = parentValues[key];
@@ -236,6 +270,26 @@ export function updateScopedThemeSettings(options: {
       delta[key] = val;
     }
   }
+  return delta;
+}
+
+/** Persists only keys differing from the resolved parent layer into the active Global/World/Game scope. */
+export function updateScopedThemeSettings(options: {
+  scope: AppearanceScope;
+  scopeId?: string;
+  themeId: string;
+  specs: Record<string, ThemeSettingMeta>;
+  nextValues: Record<string, Json>;
+  parentValues: ThemeSettingsMap;
+}): void {
+  const { scope, scopeId, themeId, specs, nextValues, parentValues } = options;
+  const prevOwn =
+    scope === "global"
+      ? (loadThemeSettings()[themeId] ?? {})
+      : scopeId
+        ? (loadScopedAppearance(scope, scopeId)?.themeSettings?.[themeId] ?? {})
+        : {};
+  const delta = computeThemeSettingDelta({ scope, specs, nextValues, parentValues, prevOwn });
   if (scope === "global") {
     const all = loadThemeSettings();
     const nextAll = { ...all, [themeId]: delta };
