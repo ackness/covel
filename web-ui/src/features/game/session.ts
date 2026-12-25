@@ -1,7 +1,7 @@
 import type { Failure, Json, Result } from "#kernel";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import {
-  fetchStart, hasPublicModelFlag, postApi, statusOf, streamGameEvents, syncPublicModelFlag,
+  fetchStart, hasPublicModelFlag, postApi, statusOf, streamGameEvents, syncPublicModelFlag, withLanguage,
   type OpenHandoff, type PendingEdit, type ScreenEvent, type ShownStep, type Start, type ViewBlock, type ViewsEvent,
 } from "@/api/client.ts";
 import {
@@ -557,6 +557,38 @@ export class GameSession {
       this.emit({ sending: false });
     }
     return false;
+  };
+
+  /** Invokes a game contract from Game Settings, returning structured Result while sharing public-mode restore. */
+  callDirect = async (
+    name: string,
+    input: Json,
+    at = this.snap.seen,
+  ): Promise<{ ok: true; value: Json } | { ok: false; code: string; message: string }> => {
+    const info = this.host.getInfo();
+    const request = crypto.randomUUID();
+    const send = (targetEncoded: string) =>
+      postApi<Result>(withLanguage(`/games/${targetEncoded}/call`, this.host.language), {
+        name,
+        input,
+        request,
+        ...(at !== undefined ? { seen: at } : {}),
+      });
+    let res = await send(this.host.encodedId);
+    if (this.ac.signal.aborted) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
+    if (!res.ok && info?.publicMode && res.error.code === "not_found" && statusOf(res) === 404) {
+      const targetId = this.pendingRemap ?? (await restoreBrowserSave(this.host.gameId));
+      const restored = typeof targetId === "string" ? { ok: true as const, id: targetId } : targetId;
+      this.pendingRemap = undefined;
+      if (this.ac.signal.aborted) return { ok: false, code: "cancelled", message: this.host.t("cancelled") };
+      if (!restored.ok) return { ok: false, code: restored.code, message: this.host.t(restored.code) };
+      res = await send(encodeURIComponent(restored.id));
+      if (res.ok) await persistLiveSave(restored.id, this.host.worldId, this.host.gameTitle);
+      this.host.navigateGame(restored.id);
+    }
+    if ("ok" in res && res.ok) return { ok: true, value: res.value };
+    const err = "error" in res ? res.error : { code: "unavailable", message: this.host.t("unavailable") };
+    return { ok: false, code: err.code, message: err.message || this.host.t(err.code) };
   };
 
   rewrite = async (parent: number, text: string): Promise<void> => {

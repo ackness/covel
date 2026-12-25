@@ -338,9 +338,19 @@ test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and 
   })).json()) as { id: string };
 
   await page.goto(`${server.url}/#/${encodeURIComponent(g1.id)}`);
+  await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
+  assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "0", "closed controlled overlays must not pin openOverlays");
+
+  let extraEventsRequests = 0;
+  page.on("request", (req) => {
+    if (req.url().includes("/events")) extraEventsRequests++;
+  });
+
   await page.locator("header").getByRole("button", { name: "Adjust" }).click();
   const sheet = page.locator('[data-slot="sheet-content"]');
   await sheet.waitFor({ state: "visible" });
+  assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "1");
+  assert.equal(extraEventsRequests, 0, "GameSettingsSheet must reuse GameView live views without opening a redundant SSE stream");
 
   // 1. Per-game plugin settings via SchemaForm -> kernel@1/change.set persists cleanly!
   await sheet.getByRole("combobox", { name: "Passage length" }).waitFor({ state: "visible" });
@@ -348,10 +358,13 @@ test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and 
   await page.getByRole("option", { name: "Short" }).click();
   await sheet.getByRole("button", { name: "Save" }).click();
   await sheet.waitFor({ state: "detached" });
+  assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "0");
 
-  // Re-open Sheet and confirm "Short" persisted via kernel@1/change.set!
+  // Re-open Sheet and confirm "Short" persisted via kernel@1/change.set (still 0 extra SSE streams)!
+  await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
   await page.locator("header").getByRole("button", { name: "Adjust" }).click();
   await sheet.waitFor({ state: "visible" });
+  assert.equal(extraEventsRequests, 0, "re-opening GameSettingsSheet must reuse GameView live views");
   assert.equal(await sheet.getByRole("combobox", { name: "Passage length" }).textContent(), "Short");
 
   // 2. Rename secondary save g2 inline!
@@ -361,11 +374,12 @@ test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and 
   await sheet.locator("form").getByRole("button", { name: "Save" }).click();
   await sheet.getByText("Harbor Backup").waitFor({ state: "visible" });
 
-  // 3. Nested Sheet -> ConfirmDialog overlay dimming (z-index confirm 65 > sheet 50)!
+  // 3. Nested Sheet -> ConfirmDialog overlay dimming (z-index confirm 65 > sheet 50) and openOverlays stack 1 -> 2 -> 1 -> 0!
   const renamedCard = sheet.locator('[data-slot="surface-card"]', { hasText: "Harbor Backup" });
   await renamedCard.getByRole("button", { name: "Delete" }).click();
   const confirmDlg = page.locator('[data-slot="confirm-dialog"]');
   await confirmDlg.waitFor({ state: "visible" });
+  assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "2");
   const zOrder = await page.evaluate(() => {
     const s = document.querySelector('[data-slot="sheet-content"]')!;
     const co = document.querySelector('[data-slot="confirm-overlay"]')!;
@@ -384,7 +398,11 @@ test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and 
   await confirmDlg.getByRole("button", { name: "Delete" }).click();
   await confirmDlg.waitFor({ state: "detached" });
   await sheet.getByText("Harbor Backup").waitFor({ state: "detached" });
+  assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "1");
   await assertNoOverflow(page, "desktop game settings sheet");
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await sheet.waitFor({ state: "detached" });
+  assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "0");
   assert.deepEqual(await getCsp(), []);
   assertNoErrors();
 });

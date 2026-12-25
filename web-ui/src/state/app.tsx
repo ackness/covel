@@ -1,7 +1,8 @@
+import type { Json } from "#kernel";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   applyThemeStyles, fetchStart, resolveMode, resolveTheme, syncPublicModelFlag,
-  type OpenHandoff, type Start, type WorldInfo,
+  type OpenHandoff, type Start, type ViewsEvent, type WorldInfo,
 } from "@/api/client.ts";
 import { useRouteHash } from "@/hooks/use-route-hash.ts";
 import { initialWorld, subscribeBrowserSaves, syncBrowserGames } from "@/lib/headless.ts";
@@ -9,6 +10,13 @@ import { useOverlayCount } from "@/state/overlays.tsx";
 
 export type Mode = "dark" | "light";
 export type ReadingWidth = "narrow" | "normal" | "wide";
+export type GameCallResult = { ok: true; value: Json } | { ok: false; code: string; message: string };
+export type ActiveGameBridge = {
+  encodedId: string;
+  views: ViewsEvent | null;
+  error: string;
+  call: (name: string, input: Json, at?: number) => Promise<GameCallResult>;
+};
 
 function readStoredMode(): Mode | null {
   const v = localStorage.getItem("mode");
@@ -49,6 +57,7 @@ export type AppContextValue = {
   settingsFocusModels: boolean;
   gameSettingsOpen: boolean;
   openOverlays: number;
+  activeGame: ActiveGameBridge | null;
   t: (key: string, values?: Record<string, string | number>) => string;
   setLanguage: (next: string) => void;
   setTheme: (next: string) => void;
@@ -61,6 +70,7 @@ export type AppContextValue = {
   openSettings: (focusModels?: boolean) => void;
   closeSettings: () => void;
   setGameSettingsOpen: (open: boolean) => void;
+  setActiveGame: (next: ActiveGameBridge | null) => void;
   navigateHome: () => void;
   navigateGame: (gameId: string, handoff?: OpenHandoff) => void;
   consumeHandoff: () => OpenHandoff | undefined;
@@ -85,6 +95,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsFocusModels, setSettingsFocusModels] = useState(false);
   const [gameSettingsRequested, setGameSettingsRequested] = useState(false);
+  const [activeGame, setActiveGame] = useState<ActiveGameBridge | null>(null);
   const [appearanceRev, setAppearanceRev] = useState(0);
 
   const loadSeq = useRef(0);
@@ -288,6 +299,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     settingsFocusModels,
     gameSettingsOpen,
     openOverlays,
+    activeGame,
     t,
     setLanguage,
     setTheme,
@@ -300,13 +312,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     openSettings,
     closeSettings,
     setGameSettingsOpen,
+    setActiveGame,
     navigateHome,
     navigateGame,
     consumeHandoff,
     clearModelLost,
   }), [
     info, offline, language, theme, mode, activeMode, dualMode, readingWidth, lookingAt, activeWorld,
-    encodedGameId, modelLost, settingsOpen, settingsFocusModels, gameSettingsOpen, openOverlays, t, setLanguage,
+    encodedGameId, modelLost, settingsOpen, settingsFocusModels, gameSettingsOpen, openOverlays, activeGame, t, setLanguage,
     setTheme, setMode, toggleMode, setReadingWidth, setLookingAt, reapplyAppearance, refreshStart,
     openSettings, closeSettings, setGameSettingsOpen, navigateHome, navigateGame, consumeHandoff, clearModelLost,
   ]);

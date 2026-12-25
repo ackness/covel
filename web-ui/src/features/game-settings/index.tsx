@@ -24,16 +24,20 @@ import { SavesPanel } from "./SavesPanel.tsx";
  * saved games (download/rename/delete via Tier 3 ConfirmDialog), portraits, proposals, and extensions/plugins.
  */
 export default function GameSettingsSheet() {
-  const { info, language, activeWorld, encodedGameId, gameSettingsOpen, setGameSettingsOpen, refreshStart, t } = useApp();
+  const { info, language, activeWorld, encodedGameId, gameSettingsOpen, activeGame, setGameSettingsOpen, refreshStart, t } = useApp();
   const { toast } = useToast();
 
-  const [views, setViews] = useState<ViewsEvent | null>(null);
-  const [viewsError, setViewsError] = useState("");
+  const shared = activeGame && activeGame.encodedId === encodedGameId ? activeGame : null;
+  const [fallbackViews, setFallbackViews] = useState<ViewsEvent | null>(null);
+  const [fallbackError, setFallbackError] = useState("");
   const [viewsRev, setViewsRev] = useState(0);
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsMsg, setSettingsMsg] = useState<{ text: string; problem?: boolean } | null>(null);
   const [mutatingKey, setMutatingKey] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState("");
+
+  const views = shared ? shared.views : fallbackViews;
+  const viewsError = shared ? shared.error : fallbackError;
 
   const formRefs = useRef(new Map<string, { current: SchemaFormHandle | null }>());
   const refFor = (id: string) => {
@@ -59,31 +63,31 @@ export default function GameSettingsSheet() {
     if (gameSettingsOpen) void refreshStart();
   }, [gameSettingsOpen, refreshStart]);
 
-  // Open a short-lived SSE read to capture the authoritative views snapshot, aborting immediately once received.
+  // Reuse GameView's live views snapshot when available; fall back to a short-lived SSE read only if opened standalone.
   useEffect(() => {
-    if (!gameSettingsOpen || !encodedGameId) return;
+    if (!gameSettingsOpen || !encodedGameId || shared) return;
     const ac = new AbortController();
-    setViewsError("");
+    setFallbackError("");
     void streamGameEvents(
       encodedGameId,
       language,
       {
         onEvent(event: ScreenEvent) {
           if (event.type === "views") {
-            setViews(event);
+            setFallbackViews(event);
             ac.abort();
           } else if (event.type === "failed") {
-            setViewsError(event.error.message || t(event.error.code));
+            setFallbackError(event.error.message || t(event.error.code));
           }
         },
         onHttpError(err) {
-          setViewsError(err.failure.message || t(err.failure.code));
+          setFallbackError(err.failure.message || t(err.failure.code));
         },
       },
       ac.signal,
     );
     return () => ac.abort();
-  }, [gameSettingsOpen, encodedGameId, language, viewsRev, t]);
+  }, [gameSettingsOpen, encodedGameId, language, viewsRev, shared, t]);
 
   const callGame = useCallback(
     async (
@@ -91,6 +95,7 @@ export default function GameSettingsSheet() {
       input: Json,
       at?: number,
     ): Promise<{ ok: true; value: Json } | { ok: false; code: string; message: string }> => {
+      if (shared) return shared.call(name, input, at);
       if (!encodedGameId) return { ok: false, code: "not_found", message: t("not_found") };
       const res = await postApi<Result>(withLanguage(`/games/${encodedGameId}/call`, language), {
         name,
@@ -105,7 +110,7 @@ export default function GameSettingsSheet() {
       const err = "error" in res ? res.error : { code: "unavailable", message: t("unavailable") };
       return { ok: false, code: err.code, message: err.message || t(err.code) };
     },
-    [encodedGameId, language, t],
+    [shared, encodedGameId, language, t],
   );
 
   if (!info || !encodedGameId) return null;
