@@ -142,5 +142,13 @@
   "portrait_name": "キャラクター名",
   "upload_portrait": "画像をアップロード",
   "add_to_cast": "登場人物に追加",
-  "portrait_invalid": "PNG・JPEG・WebP 形式の画像（5 MB 以下）を選んでください。"
+  "portrait_invalid": "PNG・JPEG・WebP 形式の画像（5 MB 以下）を選んでください。",
+  "view_read": "テキスト",
+  "view_stage": "ステージ",
+  "stage_auto": "オート",
+  "stage_history": "履歴",
+  "stage_prev": "前へ",
+  "stage_next": "次へ",
+  "stage_skip": "すべて表示",
+  "stage_empty": "物語の始まりを待っています……"
 }

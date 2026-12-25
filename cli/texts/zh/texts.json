@@ -142,5 +142,13 @@
   "portrait_name": "角色名称",
   "upload_portrait": "上传立绘",
   "add_to_cast": "加入登场人物",
-  "portrait_invalid": "请选择 PNG、JPEG 或 WebP 格式的图片（不超过 5 MB）。"
+  "portrait_invalid": "请选择 PNG、JPEG 或 WebP 格式的图片（不超过 5 MB）。",
+  "view_read": "阅读",
+  "view_stage": "舞台",
+  "stage_auto": "自动",
+  "stage_history": "历史",
+  "stage_prev": "上一句",
+  "stage_next": "下一句",
+  "stage_skip": "跳到末尾",
+  "stage_empty": "等待故事开始……"
 }

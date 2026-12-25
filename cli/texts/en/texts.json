@@ -142,5 +142,13 @@
   "portrait_name": "Character name",
   "upload_portrait": "Upload portrait",
   "add_to_cast": "Add to cast",
-  "portrait_invalid": "Choose a PNG, JPEG or WebP image (up to 5 MB)."
+  "portrait_invalid": "Choose a PNG, JPEG or WebP image (up to 5 MB).",
+  "view_read": "Read",
+  "view_stage": "Stage",
+  "stage_auto": "Auto",
+  "stage_history": "History",
+  "stage_prev": "Previous",
+  "stage_next": "Next",
+  "stage_skip": "Show all",
+  "stage_empty": "Waiting for the story…"
 }
