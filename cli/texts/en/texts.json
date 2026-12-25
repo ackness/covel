@@ -217,5 +217,12 @@
   "author_target_lang": "Target language",
   "author_working": "Working…",
   "author_pure_note": "Creates a pure-data world pack checked by Covel (no code generated).",
-  "author_submit": "Apply"
+  "author_submit": "Apply",
+  "editor_open": "Edit world",
+  "editor_title": "World title",
+  "editor_summary": "Summary",
+  "editor_check": "Check",
+  "editor_checking": "Checking…",
+  "editor_ok": "Check passed — 0 problems.",
+  "editor_saving": "Saving…"
 }

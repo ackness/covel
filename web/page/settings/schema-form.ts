@@ -11,9 +11,9 @@ function unwrap(raw: SchemaNode): { node: SchemaNode; type?: string; nullable: b
   if (Array.isArray(raw.type)) return { node: raw, type: raw.type.find((item) => item !== "null"), nullable: raw.type.includes("null") };
   if (raw.anyOf?.length) {
     const nullable = raw.anyOf.some((branch) => branch.type === "null");
-    const first = raw.anyOf.find((branch) => branch.type !== "null");
-    if (first) {
-      const inner = unwrap({ ...raw, ...first, anyOf: undefined });
+    const branches = raw.anyOf.filter((branch) => branch.type !== "null");
+    if (branches.length === 1) {
+      const inner = unwrap({ ...raw, ...branches[0]!, anyOf: undefined });
       return { ...inner, nullable: nullable || inner.nullable };
     }
   }
@@ -29,7 +29,10 @@ function defaultFor(raw: SchemaNode): Json {
   if (type === "number" || type === "integer") return node.minimum ?? 0;
   if (type === "string") return "";
   if (type === "array") return [];
-  if (type === "object" && node.properties) return Object.fromEntries(Object.entries(node.properties).map(([k, p]) => [k, defaultFor(p)]));
+  if (type === "object" && node.properties) {
+    const req = new Set(node.required ?? []);
+    return Object.fromEntries(Object.entries(node.properties).filter(([k, p]) => req.has(k) || p.default !== undefined).map(([k, p]) => [k, defaultFor(p)]));
+  }
   return null;
 }
 
@@ -104,10 +107,14 @@ export function createSchemaForm(options: {
     }
 
     if (type === "string") {
-      const input = el("input", { type: "text", value: typeof current === "string" ? current : "", ariaLabel: label, oninput: emitChange });
+      const val = typeof current === "string" ? current : "";
+      const multiline = key === "world" || key === "party" || key === "text" || val.includes("\n") || val.length > 100;
+      const input = multiline
+        ? el("textarea", { rows: 4, value: val, ariaLabel: label, oninput: emitChange })
+        : el("input", { type: "text", value: val, ariaLabel: label, oninput: emitChange });
       if (spec.maxLength !== undefined) input.maxLength = spec.maxLength;
       return {
-        node: row(input),
+        node: multiline ? el("label", { className: "author-field" }, el("span", { textContent: label }), desc && el("small", { textContent: desc }), input) : row(input),
         read: () => {
           const text = input.value;
           if (!text) return nullable ? { ok: true, value: null } : !required && spec.default === undefined ? { ok: true, value: undefined } : spec.minLength ? bad() : { ok: true, value: "" };
@@ -118,8 +125,10 @@ export function createSchemaForm(options: {
     }
 
     if (type === "object" && spec.properties) {
+      let touched = initial !== undefined;
       const obj = buildObject(spec, path, current && typeof current === "object" && !Array.isArray(current) ? (current as Record<string, Json>) : {});
-      return { node: el("fieldset", { className: "schema-group" }, el("legend", { textContent: label }), desc && el("small", { textContent: desc }), obj.node), read: obj.read };
+      const group = el("fieldset", { className: "schema-group", oninput: () => { touched = true; }, onchange: () => { touched = true; } }, el("legend", { textContent: label }), desc && el("small", { textContent: desc }), obj.node);
+      return { node: group, read: () => (!required && !touched ? { ok: true, value: undefined } : obj.read()) };
     }
 
     if (type === "array" && spec.items) {

@@ -217,5 +217,12 @@
   "author_target_lang": "目标语言",
   "author_working": "处理中……",
   "author_pure_note": "生成经 Covel 校验的纯数据世界包（不会生成代码）。",
-  "author_submit": "生成并校验"
+  "author_submit": "生成并校验",
+  "editor_open": "编辑世界",
+  "editor_title": "世界标题",
+  "editor_summary": "简介",
+  "editor_check": "校验",
+  "editor_checking": "校验中……",
+  "editor_ok": "校验通过，没有发现问题。",
+  "editor_saving": "保存中……"
 }

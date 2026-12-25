@@ -217,5 +217,12 @@
   "author_target_lang": "翻訳先の言語",
   "author_working": "処理中…",
   "author_pure_note": "Covel の検証を通る純データ世界パックを作成します（コードは生成しません）。",
-  "author_submit": "作成・適用"
+  "author_submit": "作成・適用",
+  "editor_open": "世界を編集",
+  "editor_title": "世界のタイトル",
+  "editor_summary": "概要",
+  "editor_check": "チェック",
+  "editor_checking": "チェック中…",
+  "editor_ok": "チェック通過：問題はありません。",
+  "editor_saving": "保存中…"
 }
