@@ -4,17 +4,13 @@ import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { CovelError, fail, pick } from "#kernel";
 import { isPostgresUrl } from "../plugins/storage-postgres/index.ts";
+import { commitFilePair, safeDecode, type FileCommitOp } from "./host-io.ts";
 import { findPacks, packFile, parseJson, problem, readJson, readPluginManifest, readWorld, themeManifest } from "./packs.ts";
 import { snapshot } from "./plugins.ts";
 import { planRevocations, sanitizePathError } from "./trust.ts";
 import { extractZipToDir, normalizeArchivePath, ZIP_LIMITS } from "./zip.ts";
 
-export const DEFAULT_TRUSTED_SOURCES = [
-  "github:covel-ai/*",
-  "https://api.covel.cc",
-  "https://plugins.covel.cc",
-  "https://worlds.covel.cc",
-] as const;
+export const DEFAULT_TRUSTED_SOURCES = ["github:covel-ai/*", "https://api.covel.cc", "https://plugins.covel.cc", "https://worlds.covel.cc"] as const;
 
 const GH_CDN_HOSTS = new Set(["objects.githubusercontent.com", "release-assets.githubusercontent.com"]);
 const MAX_CATALOG_BYTES = 2 * 1024 * 1024;
@@ -48,33 +44,27 @@ export type CatalogPackEntry = {
 };
 export type PreparedPack = {
   zipBytes: Buffer; slug: string; source: PackSource; subpath?: string; replace?: boolean;
-  expectedRecord?: InstalledPackRecord;
-  verifySource?: (sources: readonly string[]) => void;
+  expectedRecord?: InstalledPackRecord; verifySource?: (sources: readonly string[]) => void;
 };
-export type CommitHooks = {
-  writeFd?: (fd: number, data: Buffer | string) => void;
-  rename?: typeof renameSync;
-  beforeJsonCommit?: () => void;
-};
+export type CommitHooks = { writeFd?: (fd: number, data: Buffer | string) => void; rename?: typeof renameSync; beforeJsonCommit?: () => void };
 
 const installedStoreSchema = z.record(z.string(), installedRecordSchema);
 const sourcesStoreSchema = z.object({ sources: z.array(z.string()).default([]) });
 const isLoopback = (host: string) => host === "127.0.0.1" || host === "localhost" || host === "[::1]";
 const ghZipUrl = (owner: string, repo: string, ref?: string) =>
   `https://codeload.github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/zip/${(ref ?? "HEAD").split("/").map(encodeURIComponent).join("/")}`;
-const safeDecode = (s: string) => { try { return decodeURIComponent(s); } catch { throw fail("invalid_input", "Malformed URL encoding"); } };
 const validateGitHubRef = (ref: string) => {
   if (!GH_REF_RE.test(ref) || ref.includes("..") || ref.startsWith("/") || ref.endsWith("/") || ref.includes("//")) throw fail("invalid_input", "Invalid GitHub ref");
   return ref;
 };
 const normalizeSubpath = (raw?: string) => (raw ? normalizeArchivePath(raw.replace(/\/+$/, "")).path : undefined);
 const wrapFs = <T>(fn: () => T, label: string): T => {
-  try { return fn(); }
-  catch (error) { if (error instanceof CovelError) throw error; throw fail("unavailable", `Could not access ${label}`); }
+  try { return fn(); } catch (error) { if (error instanceof CovelError) throw error; throw fail("unavailable", `Could not access ${label}`); }
 };
+const hasFileGames = (gamesPath?: string): gamesPath is string => Boolean(gamesPath && gamesPath !== ":memory:" && !isPostgresUrl(gamesPath));
 
 function configDir(gamesPath: string): string {
-  if (!gamesPath || gamesPath === ":memory:" || isPostgresUrl(gamesPath)) throw fail("not_allowed", "Pack installation is not configured here");
+  if (!hasFileGames(gamesPath)) throw fail("not_allowed", "Pack installation is not configured here");
   return dirname(resolve(gamesPath));
 }
 
@@ -114,23 +104,19 @@ function canonicalPath(target: string): string {
 }
 
 export function dirIdentity(target: string): string | undefined {
-  try {
-    const st = lstatSync(target, { bigint: true });
-    return st.isDirectory() ? `${st.dev}:${st.ino}` : undefined;
-  } catch { return undefined; }
+  try { const st = lstatSync(target, { bigint: true }); return st.isDirectory() ? `${st.dev}:${st.ino}` : undefined; } catch { return undefined; }
 }
 
 export function withPackLock<T>(packsDir: string, gamesPath: string | undefined, fn: () => T): T {
   const packsParent = dirname(resolve(packsDir));
   wrapFs(() => mkdirSync(packsParent, { recursive: true }), "packs parent folder");
   statKind(packsParent, "dir", "Packs parent folder");
-  const hasCfg = Boolean(gamesPath && gamesPath !== ":memory:" && !isPostgresUrl(gamesPath));
   const dirs = [packsParent];
-  if (hasCfg) {
-    const cfgDir = assertConfigDir(gamesPath!);
+  if (hasFileGames(gamesPath)) {
+    const cfgDir = assertConfigDir(gamesPath);
     if (canonicalPath(cfgDir) !== canonicalPath(packsParent)) dirs.push(cfgDir);
   }
-  // Always lock packsParent (plus cfgDir when distinct, in sorted canonical order to avoid deadlocks).
+  // Lock packsParent (plus distinct cfgDir) in sorted canonical order to avoid deadlocks.
   dirs.sort((a, b) => canonicalPath(a).localeCompare(canonicalPath(b)));
   return dirs.length === 2 ? withInstallLock(dirs[0]!, () => withInstallLock(dirs[1]!, fn)) : withInstallLock(dirs[0]!, fn);
 }
@@ -157,67 +143,13 @@ function withInstallLock<T>(dir: string, fn: () => T): T {
     }
   }
   try { return fn(); }
-  finally {
-    try { const st = lstatSync(lockPath, { bigint: true }); if (`${st.dev}:${st.ino}` === lockId) rmSync(lockPath, { force: true }); } catch {}
-  }
+  finally { try { const st = lstatSync(lockPath, { bigint: true }); if (`${st.dev}:${st.ino}` === lockId) rmSync(lockPath, { force: true }); } catch {} }
 }
 
-type JsonFileOp = { path: string; content: string; label: string };
-function commitJsonFiles(ops: readonly JsonFileOp[], hooks?: CommitHooks): void {
-  const doWrite = hooks?.writeFd ?? ((fd: number, data: Buffer | string) => writeFileSync(fd, data));
-  const doRename = hooks?.rename ?? renameSync;
-  const backups: { path: string; existed: boolean; bak?: string }[] = [];
-  const staged: { path: string; tmp?: string; label: string }[] = [];
-  const writeExcl = (file: string, data: Buffer | string, onCreated: () => void, label: string) => {
-    const fd = wrapFs(() => openSync(file, "wx", 0o600), label);
-    onCreated();
-    try { wrapFs(() => doWrite(fd, data), label); } finally { try { closeSync(fd); } catch {} }
-  };
-  try {
-    for (const op of ops) {
-      const dir = dirname(op.path);
-      wrapFs(() => mkdirSync(dir, { recursive: true }), op.label);
-      statKind(dir, "dir", "Config folder");
-      const existed = statKind(op.path, "file", op.label);
-      if (existed) {
-        const prev = wrapFs(() => readFileSync(op.path), op.label);
-        const bak = join(dir, `.covel-bak-${randomBytes(6).toString("hex")}`);
-        writeExcl(bak, prev, () => backups.push({ path: op.path, existed: true, bak }), op.label);
-      } else backups.push({ path: op.path, existed: false });
-      const tmp = join(dir, `.covel-tmp-${randomBytes(6).toString("hex")}`);
-      writeExcl(tmp, op.content, () => staged.push({ path: op.path, tmp, label: op.label }), op.label);
-    }
-  } catch (error) {
-    for (const s of staged) if (s.tmp) try { rmSync(s.tmp, { force: true }); } catch {}
-    for (const b of backups) if (b.bak) try { rmSync(b.bak, { force: true }); } catch {}
-    throw error;
-  }
-  let applied = 0;
-  try {
-    for (let i = 0; i < staged.length; i++) {
-      wrapFs(() => doRename(staged[i]!.tmp!, staged[i]!.path), staged[i]!.label);
-      staged[i]!.tmp = undefined;
-      applied = i + 1;
-    }
-  } catch (error) {
-    for (const s of staged) if (s.tmp) try { rmSync(s.tmp, { force: true }); } catch {}
-    let rollbackFailed = false;
-    for (let i = applied - 1; i >= 0; i--) {
-      const b = backups[i]!;
-      try {
-        if (!b.existed) rmSync(b.path, { force: true });
-        else if (b.bak) { renameSync(b.bak, b.path); b.bak = undefined; }
-      } catch { rollbackFailed = true; }
-    }
-    if (!rollbackFailed) for (const b of backups) if (b.bak) try { rmSync(b.bak, { force: true }); } catch {}
-    throw error;
-  }
-  for (const b of backups) if (b.bak) try { rmSync(b.bak, { force: true }); } catch {}
-}
-
-function writeSafeJson(path: string, data: unknown, label: string): void {
-  commitJsonFiles([{ path, content: JSON.stringify(data, null, 2) + "\n", label }]);
-}
+const commitJsonFiles = (ops: readonly FileCommitOp[], hooks?: CommitHooks) =>
+  commitFilePair(ops, { ...hooks, nonFileCode: "not_allowed", fsErrorCode: "unavailable", folderLabel: "Config folder", defaultMode: 0o600 });
+const writeSafeJson = (path: string, data: unknown, label: string) =>
+  commitJsonFiles([{ path, content: `${JSON.stringify(data, null, 2)}\n`, label }]);
 
 /** Validates a trusted source (`github:owner/*`, `github:owner/repo`, `https://host`, or loopback `http://`). */
 export function normalizeTrustedSource(raw: string): string {
@@ -232,17 +164,17 @@ export function normalizeTrustedSource(raw: string): string {
     return `github:${owner.toLowerCase()}/${repo.toLowerCase()}`;
   }
   const url = URL.parse(trimmed);
-  if (!url || url.username || url.password || (url.pathname !== "/" && url.pathname !== "") || url.search || url.hash) {
+  if (!url || url.username || url.password || (url.pathname !== "/" && url.pathname !== "") || url.search || url.hash)
     throw fail("invalid_input", "Trusted URL source must be a plain origin without credentials or path");
-  }
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url.hostname))) throw fail("invalid_input", "Trusted URL source must use https:// (or loopback http://)");
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url.hostname)))
+    throw fail("invalid_input", "Trusted URL source must use https:// (or loopback http://)");
   if (url.hostname === "169.254.169.254") throw fail("not_allowed", "Metadata host is not allowed");
   return url.origin;
 }
 
 export function readTrustedSources(gamesPath?: string, strict = true): { defaults: string[]; custom: string[]; all: string[] } {
   const defaults = [...DEFAULT_TRUSTED_SOURCES];
-  if (!gamesPath || gamesPath === ":memory:" || isPostgresUrl(gamesPath)) return { defaults, custom: [], all: defaults };
+  if (!hasFileGames(gamesPath)) return { defaults, custom: [], all: defaults };
   try {
     const { sources } = readSafeJson(join(dirname(resolve(gamesPath)), "sources.json"), sourcesStoreSchema, { sources: [] }, "sources.json");
     const custom = [...new Set(sources.flatMap((s) => { try { return [normalizeTrustedSource(s)]; } catch { return []; } }))].filter(
@@ -279,16 +211,13 @@ const isTrustedGitHub = (owner: string, repo: string, sources: readonly string[]
 
 function parseTrustedGitHubUrl(u: URL, sources: readonly string[], pinned?: { owner: string; repo: string }): { owner: string; repo: string } | null {
   const host = u.hostname.toLowerCase();
-  if (u.protocol !== "https:" || u.port !== "" || u.username || u.password) return null;
-  if (host !== "github.com" && host !== "codeload.github.com") return null;
+  if (u.protocol !== "https:" || u.port !== "" || u.username || u.password || (host !== "github.com" && host !== "codeload.github.com")) return null;
   if (/(?:^|\/)(?:\.\.?|%2e)/i.test(u.pathname)) return null;
-  const segs = u.pathname.replace(/^\/+/, "").split("/");
-  const [owner, repo] = segs;
+  const [owner, repo] = u.pathname.replace(/^\/+/, "").split("/");
   if (!owner || !repo || owner.includes("%") || repo.includes("%")) return null;
   if (!GH_PART_RE.test(owner) || owner.includes("..") || !GH_PART_RE.test(repo) || repo.includes("..")) return null;
   if (pinned && (owner.toLowerCase() !== pinned.owner.toLowerCase() || repo.toLowerCase() !== pinned.repo.toLowerCase())) return null;
-  if (!isTrustedGitHub(owner, repo, sources)) return null;
-  return { owner, repo };
+  return isTrustedGitHub(owner, repo, sources) ? { owner, repo } : null;
 }
 
 const ghRedirectCheck = (sources: readonly string[], pinned: { owner: string; repo: string }) => (next: URL) =>
@@ -309,25 +238,21 @@ export function parseGitHubSpec(raw: string): { owner: string; repo: string; ref
   let owner: string, repo: string, ref: string | undefined, subpath: string | undefined;
   if (/^https?:\/\//i.test(trimmed)) {
     const url = URL.parse(trimmed);
-    if (!url || url.protocol !== "https:" || url.port !== "" || url.hostname.toLowerCase() !== "github.com" || url.username || url.password) {
+    if (!url || url.protocol !== "https:" || url.port !== "" || url.hostname.toLowerCase() !== "github.com" || url.username || url.password)
       throw fail("invalid_input", "Only https://github.com/owner/repo URLs are supported");
-    }
     const segs = url.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
     if (segs.length < 2) throw fail("invalid_input", "Invalid GitHub repository URL");
     owner = segs[0]!;
     repo = segs[1]!.replace(/\.git$/i, "");
     if (segs[2] === "tree" && segs[3]) {
       ref = safeDecode(segs[3]);
-      if (segs.length > 4) subpath = segs.slice(4).map(safeDecode).join("/");
+      if (segs.length > 4) subpath = segs.slice(4).map((s) => safeDecode(s)).join("/");
     } else if (segs.length > 2) throw fail("invalid_input", "Unsupported GitHub URL path");
     if (url.hash.length > 1) subpath = safeDecode(url.hash.slice(1));
   } else {
-    const hashIdx = trimmed.indexOf("#");
-    const beforeHash = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+    const hashIdx = trimmed.indexOf("#"), beforeHash = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
     if (hashIdx >= 0 && hashIdx < trimmed.length - 1) subpath = trimmed.slice(hashIdx + 1);
-    const atIdx = beforeHash.indexOf("@");
-    const repoPart = atIdx >= 0 ? beforeHash.slice(0, atIdx) : beforeHash;
-    const parts = repoPart.split("/");
+    const atIdx = beforeHash.indexOf("@"), parts = (atIdx >= 0 ? beforeHash.slice(0, atIdx) : beforeHash).split("/");
     if (parts.length !== 2) throw fail("invalid_input", "Expected owner/repo[@ref][#subpath]");
     [owner, repo] = parts as [string, string];
     if (atIdx >= 0) ref = beforeHash.slice(atIdx + 1);
@@ -383,22 +308,20 @@ export async function fetchCatalog(catalogUrl: string, gamesPath?: string, optio
   return list.flatMap((item): CatalogPackEntry[] => {
     if (!item || typeof item !== "object") return [];
     const r = item as Record<string, unknown>;
-    const str = (...keys: string[]) => keys.map((k) => r[k]).find((v): v is string => typeof v === "string");
-    const id = str("id", "key", "slug");
+    const pickStr = (...keys: string[]) => keys.map((k) => r[k]).find((v): v is string => typeof v === "string");
+    const id = pickStr("id", "key", "slug");
     if (!id) return [];
-    const title = str("title", "name") ?? (r.title && typeof r.title === "object" ? (pick(r.title as Record<string, string>, "en") ?? id) : id);
+    const title = pickStr("title", "name") ?? (r.title && typeof r.title === "object" ? (pick(r.title as Record<string, string>, "en") ?? id) : id);
     const rawSha = r.sha256 ?? r.zipSha256;
-    if (rawSha !== undefined && rawSha !== null && rawSha !== "" && (typeof rawSha !== "string" || !SHA256_RE.test(rawSha))) {
+    if (rawSha !== undefined && rawSha !== null && rawSha !== "" && (typeof rawSha !== "string" || !SHA256_RE.test(rawSha)))
       throw fail("invalid_input", "Malformed checksum in catalog entry");
-    }
     const sha = typeof rawSha === "string" && rawSha ? rawSha.toLowerCase() : undefined;
-    const archiveUrl = str("archiveUrl", "downloadUrl", "url");
-    const github = str("github", "repo");
+    const archiveUrl = pickStr("archiveUrl", "downloadUrl", "url"), github = pickStr("github", "repo");
     return [{
-      id, title, summary: str("summary", "description") ?? "", installable: Boolean(archiveUrl || github),
-      ...(str("version") ? { version: str("version") } : {}), ...(str("kind") ? { kind: str("kind") } : {}),
+      id, title, summary: pickStr("summary", "description") ?? "", installable: Boolean(archiveUrl || github),
+      ...(pickStr("version") ? { version: pickStr("version") } : {}), ...(pickStr("kind") ? { kind: pickStr("kind") } : {}),
       ...(archiveUrl ? { archiveUrl } : {}), ...(github ? { github } : {}),
-      ...(str("ref") ? { ref: str("ref") } : {}), ...(str("path", "subpath") ? { subpath: str("path", "subpath") } : {}),
+      ...(pickStr("ref") ? { ref: pickStr("ref") } : {}), ...(pickStr("path", "subpath") ? { subpath: pickStr("path", "subpath") } : {}),
       ...(sha ? { sha256: sha } : {}),
     }];
   });
@@ -418,10 +341,8 @@ const requireSlug = (raw: string) => { if (!SLUG_RE.test(raw)) throw fail("inval
 const sanitizeSlug = (raw: string) => requireSlug(raw.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[_-]+|[-]+$/g, "").slice(0, 64) || "pack");
 const isBuiltinSlug = (builtin: ReturnType<typeof findPacks>, slug: string) =>
   [...builtin.worlds.keys(), ...builtin.themes.keys()].some((k) => k.toLowerCase() === slug.toLowerCase());
-
-function recordsMatch(a: InstalledPackRecord, b: InstalledPackRecord): boolean {
-  return a.slug === b.slug && a.installedAt === b.installedAt && a.updatedAt === b.updatedAt && a.archiveSha256 === b.archiveSha256 && JSON.stringify(a.source) === JSON.stringify(b.source);
-}
+const recordsMatch = (a: InstalledPackRecord, b: InstalledPackRecord) =>
+  a.slug === b.slug && a.installedAt === b.installedAt && a.updatedAt === b.updatedAt && a.archiveSha256 === b.archiveSha256 && JSON.stringify(a.source) === JSON.stringify(b.source);
 
 function validateStagePack(stageDir: string, packsDir: string, slug: string, allowReplace: boolean) {
   const has = (name: string) => existsSync(join(stageDir, name));
@@ -451,8 +372,7 @@ function validateStagePack(stageDir: string, packsDir: string, slug: string, all
     throw fail("invalid_input", sanitizePathError(problem(error), stageDir));
   }
   if (existsSync(packsDir)) {
-    const dirNames = readdirSync(packsDir);
-    if (dirNames.some((n) => n.toLowerCase() === slugLower && (!allowReplace || n !== slug))) throw fail("conflict", `Pack "${slug}" is already installed`);
+    if (readdirSync(packsDir).some((n) => n.toLowerCase() === slugLower && (!allowReplace || n !== slug))) throw fail("conflict", `Pack "${slug}" is already installed`);
     if (pluginId) {
       const clash = findPacks({ packs: packsDir }).plugins.get(pluginId);
       if (clash && clash.external && basename(clash.folder).toLowerCase() !== slugLower) throw fail("conflict", `Plugin "${pluginId}" is already installed in another pack`);
@@ -462,17 +382,15 @@ function validateStagePack(stageDir: string, packsDir: string, slug: string, all
 }
 
 function readInstalledStore(gamesPath?: string, strict = true): Record<string, InstalledPackRecord> {
-  if (!gamesPath || gamesPath === ":memory:" || isPostgresUrl(gamesPath)) return {};
+  if (!hasFileGames(gamesPath)) return {};
   try { return readSafeJson(join(dirname(resolve(gamesPath)), "installed.json"), installedStoreSchema, {}, "installed.json"); }
   catch (error) { if (strict) throw error; return {}; }
 }
 
 function matchesPacksDir(record: InstalledPackRecord, packsDir: string, targetDir: string, requireTarget: boolean): boolean {
-  const canon = canonicalPath(packsDir);
-  if (!record.packsDir || canonicalPath(record.packsDir) !== canon) return false;
+  if (!record.packsDir || canonicalPath(record.packsDir) !== canonicalPath(packsDir)) return false;
   const liveId = dirIdentity(targetDir);
-  if (!liveId) return !requireTarget;
-  return !record.dirId || record.dirId === liveId;
+  return liveId ? !record.dirId || record.dirId === liveId : !requireTarget;
 }
 
 export const listInstalledPacks = (packsDir?: string, gamesPath?: string, strict = true): InstalledPackRecord[] =>
@@ -482,59 +400,35 @@ export const listInstalledPacks = (packsDir?: string, gamesPath?: string, strict
     .sort((a, b) => a.slug.localeCompare(b.slug));
 
 /** Updates a managed pack's dirId (and optional title) inside installed.json. Caller must hold withPackLock. */
-export function updateManagedPackDirId(opts: {
-  packsDir: string;
-  slug: string;
-  gamesPath?: string;
-  prevDirId?: string;
-  nextDirId: string;
-  title?: string;
-  hooks?: CommitHooks;
-}): void {
-  if (!opts.gamesPath || opts.gamesPath === ":memory:" || isPostgresUrl(opts.gamesPath)) return;
-  const cfgDir = assertConfigDir(opts.gamesPath);
-  const storePath = join(cfgDir, "installed.json");
+export function updateManagedPackDirId(opts: { packsDir: string; slug: string; gamesPath?: string; prevDirId?: string; nextDirId: string; title?: string; hooks?: CommitHooks }): void {
+  if (!hasFileGames(opts.gamesPath)) return;
+  const storePath = join(assertConfigDir(opts.gamesPath), "installed.json");
   if (!statKind(storePath, "file", "installed.json")) return;
   const store = readInstalledStore(opts.gamesPath);
   const rawRec = Object.hasOwn(store, opts.slug) && store[opts.slug]!.slug === opts.slug ? store[opts.slug]! : undefined;
-  if (!rawRec || !rawRec.packsDir || canonicalPath(rawRec.packsDir) !== canonicalPath(opts.packsDir)) return;
+  if (!rawRec?.packsDir || canonicalPath(rawRec.packsDir) !== canonicalPath(opts.packsDir)) return;
   if (rawRec.dirId && opts.prevDirId && rawRec.dirId !== opts.prevDirId) return;
-  const nextRec: InstalledPackRecord = {
-    ...rawRec,
-    ...(opts.title ? { title: opts.title } : {}),
-    dirId: opts.nextDirId,
-    updatedAt: new Date().toISOString(),
-  };
-  commitJsonFiles(
-    [{ path: storePath, content: JSON.stringify({ ...store, [opts.slug]: nextRec }, null, 2) + "\n", label: "installed.json" }],
-    opts.hooks,
-  );
+  const nextRec: InstalledPackRecord = { ...rawRec, ...(opts.title ? { title: opts.title } : {}), dirId: opts.nextDirId, updatedAt: new Date().toISOString() };
+  commitJsonFiles([{ path: storePath, content: `${JSON.stringify({ ...store, [opts.slug]: nextRec }, null, 2)}\n`, label: "installed.json" }], opts.hooks);
 }
 
 function linkedPlugins(packsDir: string, slug: string, store: Record<string, InstalledPackRecord>): string[] {
-  const ids = new Set<string>();
-  if (store[slug]?.pluginId) ids.add(store[slug]!.pluginId!);
+  const ids = new Set<string>(store[slug]?.pluginId ? [store[slug]!.pluginId!] : []);
   const slugLower = slug.toLowerCase(), targetDir = join(packsDir, slug);
-  if (existsSync(packsDir)) {
-    for (const p of findPacks({ packs: packsDir }).plugins.values()) if (p.external && basename(p.folder).toLowerCase() === slugLower) ids.add(p.id);
-  }
+  if (existsSync(packsDir)) for (const p of findPacks({ packs: packsDir }).plugins.values()) if (p.external && basename(p.folder).toLowerCase() === slugLower) ids.add(p.id);
   if (existsSync(join(targetDir, "plugin.json"))) try { ids.add(readPluginManifest(targetDir).id); } catch {}
   return [...ids];
 }
 
 export function commitPreparedPack(prepared: PreparedPack, opts: { packsDir: string; gamesPath: string; hooks?: CommitHooks }): { record: InstalledPackRecord; affectedPluginIds: string[] } {
-  const slug = requireSlug(prepared.slug), packsDir = resolve(opts.packsDir);
-  const cfgDir = assertConfigDir(opts.gamesPath);
+  const slug = requireSlug(prepared.slug), packsDir = resolve(opts.packsDir), cfgDir = assertConfigDir(opts.gamesPath);
   return withPackLock(packsDir, opts.gamesPath, () => {
     const storePath = join(cfgDir, "installed.json");
     statKind(storePath, "file", "installed.json");
-    if (prepared.verifySource) prepared.verifySource(readTrustedSources(opts.gamesPath).all);
+    prepared.verifySource?.(readTrustedSources(opts.gamesPath).all);
     wrapFs(() => mkdirSync(packsDir, { recursive: true }), "packs folder");
     statKind(packsDir, "dir", "packs folder");
-    const canonPacks = canonicalPath(packsDir);
-
-    const store = readInstalledStore(opts.gamesPath);
-    const targetDir = join(packsDir, slug);
+    const canonPacks = canonicalPath(packsDir), store = readInstalledStore(opts.gamesPath), targetDir = join(packsDir, slug);
     const exists = statKind(targetDir, "dir", "pack folder", "Existing pack path is not a regular directory");
     const rawRec = Object.hasOwn(store, slug) && store[slug]!.slug === slug ? store[slug]! : undefined;
     const managed = rawRec && matchesPacksDir(rawRec, packsDir, targetDir, false) ? rawRec : undefined;
@@ -565,13 +459,12 @@ export function commitPreparedPack(prepared: PreparedPack, opts: { packsDir: str
       if (!movedDirId) throw fail("unavailable", "Could not access staging folder");
       const record: InstalledPackRecord = {
         slug, title: meta.title, kinds: meta.kinds, ...(meta.pluginId ? { pluginId: meta.pluginId } : {}),
-        packsDir: canonPacks, dirId: movedDirId,
-        source: effectiveSource, installedAt: managed?.installedAt ?? now, updatedAt: now,
+        packsDir: canonPacks, dirId: movedDirId, source: effectiveSource, installedAt: managed?.installedAt ?? now, updatedAt: now,
         archiveSha256: createHash("sha256").update(prepared.zipBytes).digest("hex"), ...(meta.pluginDigest ? { pluginDigest: meta.pluginDigest } : {}),
       };
-      const fileOps: JsonFileOp[] = [
-        { path: storePath, content: JSON.stringify({ ...store, [slug]: record }, null, 2) + "\n", label: "installed.json" },
-        ...(trustPlan?.next ? [{ path: trustPlan.path, content: JSON.stringify(trustPlan.next, null, 2) + "\n", label: "trusted.json" }] : []),
+      const fileOps: FileCommitOp[] = [
+        { path: storePath, content: `${JSON.stringify({ ...store, [slug]: record }, null, 2)}\n`, label: "installed.json" },
+        ...(trustPlan?.next ? [{ path: trustPlan.path, content: `${JSON.stringify(trustPlan.next, null, 2)}\n`, label: "trusted.json" }] : []),
       ];
       try {
         if (exists) { backupDir = join(dirname(packsDir), `.covel-backup-${process.pid}-${randomBytes(4).toString("hex")}`); wrapFs(() => renameSync(targetDir, backupDir!), "pack folder"); }
@@ -582,9 +475,7 @@ export function commitPreparedPack(prepared: PreparedPack, opts: { packsDir: str
       } catch (error) {
         if (movedNewIn) {
           const liveId = dirIdentity(targetDir);
-          if ((liveId && liveId !== movedDirId) || (!liveId && existsSync(targetDir))) {
-            throw fail("conflict", `Pack "${slug}" changed on disk during rollback; preserved live directory and backup`);
-          }
+          if ((liveId && liveId !== movedDirId) || (!liveId && existsSync(targetDir))) throw fail("conflict", `Pack "${slug}" changed on disk during rollback; preserved live directory and backup`);
           if (liveId === movedDirId) try { rmSync(targetDir, { recursive: true, force: true }); } catch {}
         }
         if (backupDir && existsSync(backupDir)) {
@@ -595,29 +486,21 @@ export function commitPreparedPack(prepared: PreparedPack, opts: { packsDir: str
       }
       if (backupDir) try { rmSync(backupDir, { recursive: true, force: true }); } catch {}
       return { record, affectedPluginIds: [...new Set([...prevPluginIds, ...(meta.pluginId ? [meta.pluginId] : [])])] };
-    } finally {
-      if (existsSync(stageDir)) try { rmSync(stageDir, { recursive: true, force: true }); } catch {}
-    }
+    } finally { if (existsSync(stageDir)) try { rmSync(stageDir, { recursive: true, force: true }); } catch {} }
   });
 }
 
 export function prepareZipPack(opts: { zipBytes: Buffer; slug?: string; name?: string; subpath?: string; replace?: boolean; expectedRecord?: InstalledPackRecord }): PreparedPack {
-  const cleanName = opts.name?.split(/[/\\]/).pop() || undefined;
-  const subpath = normalizeSubpath(opts.subpath);
+  const cleanName = opts.name?.split(/[/\\]/).pop() || undefined, subpath = normalizeSubpath(opts.subpath);
   const slug = opts.slug !== undefined ? requireSlug(opts.slug) : sanitizeSlug(cleanName ? cleanName.replace(/\.zip$/i, "") : "pack");
-  return {
-    zipBytes: opts.zipBytes, slug,
-    source: { kind: "zip", ...(cleanName ? { name: cleanName } : {}), ...(subpath ? { subpath } : {}) },
-    subpath, replace: opts.replace, expectedRecord: opts.expectedRecord,
-  };
+  return { zipBytes: opts.zipBytes, slug, source: { kind: "zip", ...(cleanName ? { name: cleanName } : {}), ...(subpath ? { subpath } : {}) }, subpath, replace: opts.replace, expectedRecord: opts.expectedRecord };
 }
 
 export const installFromZip = (opts: { zipBytes: Buffer; packsDir: string; gamesPath: string; slug?: string; name?: string; subpath?: string; replace?: boolean }): InstalledPackRecord =>
   commitPreparedPack(prepareZipPack(opts), opts).record;
 
 export async function downloadGitHubPack(opts: { spec: string; gamesPath: string; slug?: string; subpath?: string; replace?: boolean; expectedRecord?: InstalledPackRecord; fetch?: typeof fetch }): Promise<PreparedPack> {
-  const parsed = parseGitHubSpec(opts.spec);
-  const subpath = normalizeSubpath(opts.subpath) ?? parsed.subpath;
+  const parsed = parseGitHubSpec(opts.spec), subpath = normalizeSubpath(opts.subpath) ?? parsed.subpath;
   const verify = (sources: readonly string[]) => { if (!isTrustedGitHub(parsed.owner, parsed.repo, sources)) throw fail("untrusted_source", `Untrusted source: github:${parsed.owner}/${parsed.repo}`); };
   const sources = readTrustedSources(opts.gamesPath).all;
   verify(sources);
@@ -642,10 +525,7 @@ export async function downloadCatalogPack(opts: { catalogUrl: string; entryId: s
     if (!trustedOrigin && !gh) throw fail("untrusted_source", `Untrusted archive source: ${resolved.hostname}`);
     if (catalog.protocol === "https:" && resolved.protocol !== "https:") throw fail("untrusted_source", "Refused insecure archive URL");
     verify = (s) => { isTrustedOrigin(catalog.href, s); if (gh ? !isTrustedGitHub(gh.owner, gh.repo, s) : resolved.origin !== catalog.origin && !s.includes(resolved.origin)) throw fail("untrusted_source", "Untrusted source"); };
-    zipBytes = await safeFetchBytes(resolved.href, {
-      fetch: opts.fetch, maxBytes: ZIP_LIMITS.maxArchiveBytes,
-      allowRedirect: gh ? ghRedirectCheck(sources, gh) : (n) => n.origin === catalog.origin || n.origin === resolved.origin,
-    });
+    zipBytes = await safeFetchBytes(resolved.href, { fetch: opts.fetch, maxBytes: ZIP_LIMITS.maxArchiveBytes, allowRedirect: gh ? ghRedirectCheck(sources, gh) : (n) => n.origin === catalog.origin || n.origin === resolved.origin });
   } else if (entry.github) {
     const gh = parseGitHubSpec(entry.github);
     subpath = subpath ?? gh.subpath;
@@ -671,34 +551,20 @@ export async function prepareUpdatePack(opts: { slug: string; packsDir?: string;
   const rawRec = Object.hasOwn(store, slug) && store[slug]!.slug === slug ? store[slug]! : undefined;
   const existing = rawRec && (!opts.packsDir || matchesPacksDir(rawRec, resolve(opts.packsDir), join(resolve(opts.packsDir), slug), true)) ? rawRec : undefined;
   if (!existing) throw fail("not_found", `Installed pack "${slug}" not found`);
-  if (opts.zipBytes) {
-    return prepareZipPack({
-      zipBytes: opts.zipBytes, slug, name: existing.source.kind === "zip" ? existing.source.name : `${slug}.zip`,
-      subpath: opts.subpath ?? existing.source.subpath, replace: true, expectedRecord: existing,
-    });
-  }
+  if (opts.zipBytes)
+    return prepareZipPack({ zipBytes: opts.zipBytes, slug, name: existing.source.kind === "zip" ? existing.source.name : `${slug}.zip`, subpath: opts.subpath ?? existing.source.subpath, replace: true, expectedRecord: existing });
   if (existing.source.kind === "github") {
     const ref = opts.ref !== undefined ? validateGitHubRef(opts.ref) : existing.source.ref;
-    const subpath = opts.subpath ?? existing.source.subpath;
-    return downloadGitHubPack({
-      spec: `${existing.source.owner}/${existing.source.repo}${ref ? `@${ref}` : ""}`,
-      gamesPath: opts.gamesPath, slug, subpath, replace: true, expectedRecord: existing, fetch: opts.fetch,
-    });
+    return downloadGitHubPack({ spec: `${existing.source.owner}/${existing.source.repo}${ref ? `@${ref}` : ""}`, gamesPath: opts.gamesPath, slug, subpath: opts.subpath ?? existing.source.subpath, replace: true, expectedRecord: existing, fetch: opts.fetch });
   }
-  if (existing.source.kind === "catalog") {
+  if (existing.source.kind === "catalog")
     return downloadCatalogPack({ catalogUrl: existing.source.catalogUrl, entryId: existing.source.entryId, gamesPath: opts.gamesPath, slug, replace: true, expectedRecord: existing, fetch: opts.fetch });
-  }
   throw fail("invalid_input", "Local ZIP packs require a new ZIP file to update");
 }
 
-export const installFromGitHub = async (opts: { spec: string; packsDir: string; gamesPath: string; slug?: string; subpath?: string; replace?: boolean; fetch?: typeof fetch }) =>
-  commitPreparedPack(await downloadGitHubPack(opts), opts).record;
-
-export const installFromCatalog = async (opts: { catalogUrl: string; entryId: string; packsDir: string; gamesPath: string; slug?: string; replace?: boolean; fetch?: typeof fetch }) =>
-  commitPreparedPack(await downloadCatalogPack(opts), opts).record;
-
-export const updateInstalledPack = async (opts: { slug: string; packsDir: string; gamesPath: string; zipBytes?: Buffer; ref?: string; subpath?: string; fetch?: typeof fetch; hooks?: CommitHooks }) =>
-  commitPreparedPack(await prepareUpdatePack(opts), opts).record;
+export const installFromGitHub = async (opts: { spec: string; packsDir: string; gamesPath: string; slug?: string; subpath?: string; replace?: boolean; fetch?: typeof fetch }) => commitPreparedPack(await downloadGitHubPack(opts), opts).record;
+export const installFromCatalog = async (opts: { catalogUrl: string; entryId: string; packsDir: string; gamesPath: string; slug?: string; replace?: boolean; fetch?: typeof fetch }) => commitPreparedPack(await downloadCatalogPack(opts), opts).record;
+export const updateInstalledPack = async (opts: { slug: string; packsDir: string; gamesPath: string; zipBytes?: Buffer; ref?: string; subpath?: string; fetch?: typeof fetch; hooks?: CommitHooks }) => commitPreparedPack(await prepareUpdatePack(opts), opts).record;
 
 export function removeInstalledPack(opts: { slug: string; packsDir: string; gamesPath: string; hooks?: CommitHooks }): { removedPluginIds: string[] } {
   const slug = requireSlug(opts.slug), packsDir = resolve(opts.packsDir);
@@ -707,22 +573,18 @@ export function removeInstalledPack(opts: { slug: string; packsDir: string; game
   return withPackLock(packsDir, opts.gamesPath, () => {
     const storePath = join(cfgDir, "installed.json");
     statKind(storePath, "file", "installed.json");
-    const store = readInstalledStore(opts.gamesPath);
-    const targetDir = join(packsDir, slug);
+    const store = readInstalledStore(opts.gamesPath), targetDir = join(packsDir, slug);
     const isDir = statKind(packsDir, "dir", "packs folder") && statKind(targetDir, "dir", "pack folder", "Pack path is not a regular directory");
     const rawRec = Object.hasOwn(store, slug) && store[slug]!.slug === slug ? store[slug]! : undefined;
     const managed = rawRec && matchesPacksDir(rawRec, packsDir, targetDir, false) ? rawRec : undefined;
-    if (!managed) {
-      if (isDir) throw fail("not_allowed", `Directory "${slug}" is not managed by the pack installer`);
-      throw fail("not_found", `Pack "${slug}" is not installed`);
-    }
+    if (!managed) throw isDir ? fail("not_allowed", `Directory "${slug}" is not managed by the pack installer`) : fail("not_found", `Pack "${slug}" is not installed`);
     const removedPluginIds = linkedPlugins(packsDir, slug, store);
     const trustPlan = removedPluginIds.length > 0 ? planRevocations(opts.gamesPath, removedPluginIds) : undefined;
     if (trustPlan?.next) statKind(trustPlan.path, "file", "trusted.json");
     const nextStore = Object.fromEntries(Object.entries(store).filter(([k]) => k !== slug));
-    const fileOps: JsonFileOp[] = [
-      { path: storePath, content: JSON.stringify(nextStore, null, 2) + "\n", label: "installed.json" },
-      ...(trustPlan?.next ? [{ path: trustPlan.path, content: JSON.stringify(trustPlan.next, null, 2) + "\n", label: "trusted.json" }] : []),
+    const fileOps: FileCommitOp[] = [
+      { path: storePath, content: `${JSON.stringify(nextStore, null, 2)}\n`, label: "installed.json" },
+      ...(trustPlan?.next ? [{ path: trustPlan.path, content: `${JSON.stringify(trustPlan.next, null, 2)}\n`, label: "trusted.json" }] : []),
     ];
     let backupDir: string | undefined;
     try {
