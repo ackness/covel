@@ -36,6 +36,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | `official.plot` · `points[]` with `id`, `when` and/or `if`, optional `after[]`, `cancels[]`, `tell` | — | Tell once reached | Eligible ids and when clauses |
 | Optional `quest` and `goal` together, optional `about` | All three and status once prerequisites hold | Outstanding quest names and goals | Quest names |
 | `official.time` · `clock` with optional `parts[]`, `start`, `day`, `year`, `month`, `weekday`, `era`, `months[]`, `weekdays[]`, `rule` | Date, weekday and part of day | Current time | Parts, rule, current time and skip tool |
+| `official.scene` · optional `places[]`, `cast[]`, `times[]`, `start` | Current place/backdrop and present cast portraits in stage clients | Current place, mood, present cast and expressions | Listed place/cast ids, aliases, expressions, current scene and `move`/`cast` tools |
 | `official.bookkeeper` · no settings | Results of tools | Updated facts next passage | Passage, facts and tools |
 | `official.journal` · no settings | Notes | — | Notes and ids |
 | `official.guide` · no settings | Suggestions from one extra request per passage | — | — |
@@ -242,3 +243,43 @@ Plain worlds only need `official.items.start[]` entries with `name`, optional `a
 - **Consumables**: items with `usable: true` or `effects.heal` (integer or dice such as `2d4+2`, applied through `health@1`), `effects.change` (sheet value deltas by id), or `effects.move` (sheet stage moves by id) can be consumed via `items@1/use`. If any sheet effect is refused, the whole step rolls back and the item is not spent.
 - **Dropping**: `items@1/drop` removes a validated quantity of a carried item.
 - **Trading**: set `currency` to `{ "value": "<sheet value id>", "name": "..." }` (checked via `values@1` and updated via `sheet@1`) or `{ "item": "<bag item id or name>", "name": "..." }`. `items@1/buy` refuses unaffordable purchases with no partial state change; affordable buys and `items@1/sell` settle currency and items in one atomic step.
+
+## Scene and cast
+
+Include `official.scene` when a world tracks the current place, time-of-day backdrops, mood, and which characters are present on stage. Worlds without `official.scene` (or with empty settings) stay quiet, and clients without a stage (such as the command line) ignore `scene` views cleanly.
+
+```json
+{
+  "official.scene": {
+    "places": [
+      {
+        "id": "classroom",
+        "name": "Class 2-B",
+        "aliases": ["Homeroom"],
+        "image": { "image": "class-day.webp" },
+        "images": [
+          { "id": "day", "image": { "image": "class-day.webp" } },
+          { "id": "night", "image": { "image": "class-night.webp" } }
+        ],
+        "mood": "calm"
+      }
+    ],
+    "cast": [
+      {
+        "id": "mio",
+        "name": "Kamishiro Mio",
+        "aliases": ["Mio"],
+        "image": { "image": "mio.webp" },
+        "expressions": [
+          { "id": "thoughtful", "name": "Thoughtful", "image": { "image": "mio-thoughtful.webp" } }
+        ]
+      }
+    ],
+    "start": { "place": "classroom", "present": ["mio"] }
+  }
+}
+```
+
+- **Time-of-day backdrops:** when `official.time` is active, `official.scene` reads its `part` value through `values@1` and picks a matching backdrop from `places[].images[]` (exact match, custom `times[]` rule `{ "id": "night", "match": ["After closing"] }`, built-in `morning`/`afternoon`/`evening`/`night` match in the game's language, `day`/`night` fallback, then default `place.image`). When `official.time` is off, `start.timeOfDay` and `scene@1/move.timeOfDay` supply the fallback time of day.
+- **Stage views and contracts:** `view@1` emits `place: "scene"` cards with the current place and backdrop first, followed by one card per present character with their active portrait and expression. The bookkeeper updates the stage through `scene@1/move` and `scene@1/cast`, and other plugins can read `scene@1/current` or react to `place` and `mood` via `values@1` and `changes@1` (including `official.plot` `if` conditions). Both `places` and `cast` grow in extensions and running games.
+- **Translations and image checks:** wrap every image filename in `{"image":"file.webp"}` so `node cli/pack.ts check` verifies every backdrop and expression portrait exists on disk and stays identical across translations. Keep `id`s and `image` filenames identical across languages while translating `name`, `aliases`, `about`, `expressions[].name`, and `times[].match`.
