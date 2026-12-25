@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import type { AddressInfo } from "node:net";
@@ -10,8 +10,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { createKernel } from "#kernel";
 import { saveModels, testModelConnection } from "../cli/models.ts";
+import { createProgram, loadWorld } from "../cli/program.ts";
 import {
+  commitFilePair,
   createProxyFetch,
+  createProxyScrubber,
   describeNetwork,
   networkKeysPathOf,
   networkPathOf,
@@ -667,7 +670,7 @@ test("persistence guards: >256-char username rejected, corrupt creds clearable, 
   assert.equal(describeNetwork(modelsPath, {}).proxyUrl, "http://127.0.0.1:7890");
   assert.equal(describeNetwork(modelsPath, {}).hasAuth, true);
 
-  // 2. Corrupt network.keys.json still allows describeNetwork (warning) and explicit Clear.
+  // 2. Corrupt network.json, legacy invalid noProxy, and corrupt network.keys.json still allow describeNetwork (warning) and Clear.
   writeFileSync(networkKeysPathOf(modelsPath), "{corrupt json");
   const warnView = describeNetwork(modelsPath, {});
   assert.equal(warnView.hasAuth, false);
@@ -676,16 +679,65 @@ test("persistence guards: >256-char username rejected, corrupt creds clearable, 
   assert.equal(cleared.proxyUrl, "");
   assert.equal(existsSync(networkKeysPathOf(modelsPath)), false);
 
-  // 3. Two-file atomic rollback: long basename where network.json temp <=255 bytes but network.keys.json temp >255 bytes (ENAMETOOLONG).
+  writeFileSync(networkPathOf(modelsPath), JSON.stringify({ proxyUrl: "http://127.0.0.1:7890", noProxy: ["[::1]:"], useEnv: true }));
+  assert.match(describeNetwork(modelsPath, {}).envWarning ?? "", /invalid/i);
+  assert.throws(() => readEffectiveProxy(modelsPath, {}));
+  assert.equal(saveNetwork(modelsPath, { proxyUrl: "", noProxy: [], useEnv: true, clearAuth: true }, {}).proxyUrl, "");
+
+  writeFileSync(networkPathOf(modelsPath), "{not valid json");
+  assert.match(describeNetwork(modelsPath, {}).envWarning ?? "", /invalid/i);
+  assert.throws(() => readEffectiveProxy(modelsPath, {}));
+  assert.equal(saveNetwork(modelsPath, { proxyUrl: "", noProxy: [], useEnv: true, clearAuth: true }, {}).proxyUrl, "");
+
+  // 3. Two-file atomic commit & rollback on a 233-char filename (PID-independent): staging, rename, and rm failures all preserve old files.
   const longDir = tempDir(t);
-  const longModels = join(longDir, `${"m".repeat(210)}.json`);
-  saveNetwork(longModels, { proxyUrl: "http://127.0.0.1:7890", noProxy: ["localhost"], useEnv: true }, {});
+  const longModels = join(longDir, `${"m".repeat(228)}.json`); // 233-char basename, valid network & keys names
+  const longNet = networkPathOf(longModels);
+  const longKeys = networkKeysPathOf(longModels);
+  saveNetwork(longModels, { proxyUrl: "http://alice:KeepPass@127.0.0.1:7890", noProxy: ["localhost"], useEnv: true }, {});
+  const beforeNet = readFileSync(longNet, "utf8");
+  const beforeKeys = readFileSync(longKeys, "utf8");
+
+  // Commit-phase 2nd rename failure rolls back 1st file atomically.
+  let renameCount = 0;
   assert.throws(
-    () => saveNetwork(longModels, { proxyUrl: "http://u:Secret99@127.0.0.1:9000", noProxy: [], useEnv: false }, {}),
-    (err: Error) => !err.message.includes(longDir) && !err.message.includes("Secret99"),
+    () =>
+      commitFilePair(
+        [
+          { path: longNet, content: '{"proxyUrl":"http://127.0.0.1:9000","noProxy":[],"useEnv":false}\n' },
+          { path: longKeys, content: '{"url":"http://127.0.0.1:9000","username":"b","password":"p"}\n', mode: 0o600 },
+        ],
+        {
+          rename(src, dst) {
+            if (++renameCount === 2) throw Object.assign(new Error("boom"), { code: "EIO" });
+            renameSync(src, dst);
+          },
+        },
+      ),
+    (err: Error) => !err.message.includes(longDir),
   );
-  // Old config remains intact (never half-switched to 127.0.0.1:9000).
-  assert.equal(describeNetwork(longModels, {}).proxyUrl, "http://127.0.0.1:7890");
+  assert.equal(readFileSync(longNet, "utf8"), beforeNet);
+  assert.equal(readFileSync(longKeys, "utf8"), beforeKeys);
+
+  // Commit-phase 2nd rm failure during Clear restores 1st deleted file cleanly even on 233-char basename.
+  let rmCount = 0;
+  assert.throws(() =>
+    commitFilePair(
+      [
+        { path: longNet, content: undefined },
+        { path: longKeys, content: undefined },
+      ],
+      {
+        rm(target, opts) {
+          if (++rmCount === 2) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          rmSync(target, opts);
+        },
+      },
+    ),
+  );
+  assert.equal(readFileSync(longNet, "utf8"), beforeNet);
+  assert.equal(readFileSync(longKeys, "utf8"), beforeKeys);
+  assert.equal(readdirSync(longDir).some((f) => f.startsWith(".covel-bak-") || f.startsWith(".covel-tmp-")), false);
 
   // 4. Parent path is a regular file -> path-free error (no absolute path in HTTP response).
   const fileParentDir = tempDir(t);
@@ -736,37 +788,103 @@ test("407 proxy body and provider error scrubbing, invalid env proxy, NO_PROXY r
   assert.equal(conn401.ok, false);
   if (!conn401.ok) assert.doesNotMatch(conn401.error, /SecretProxyUser99|SecretProxyPass88/);
 
-  // 2. Per-entry NO_PROXY keeps valid entries when one entry is malformed, reports invalid env proxy, and caps merged rules cleanly.
+  // 2. Per-entry NO_PROXY handles scoped IPv6 (fe80::1%eth0) without throwing, warns on truncation, and fails closed on invalid env proxy.
   const mixedEnv = {
     HTTP_PROXY: "http://127.0.0.1:7890",
-    NO_PROXY: "localhost,127.0.0.1,10.0.0.0/8,bad host",
+    NO_PROXY: "localhost,fe80::1%eth0,127.0.0.1,10.0.0.0/8,bad host",
   };
   const parsedEnv = readEnvProxy(mixedEnv);
   assert.deepEqual(parsedEnv?.noProxy, ["localhost", "127.0.0.1", "10.0.0.0/8"]);
+  saveNetwork(modelsPath, { proxyUrl: "", noProxy: [], useEnv: true }, mixedEnv);
+  assert.match(describeNetwork(modelsPath, mixedEnv).envWarning ?? "", /Ignored 2/);
+  assert.equal(createProxyScrubber(modelsPath, mixedEnv)("ok"), "ok");
+
   const badEnv = { HTTPS_PROXY: "http://proxy.test:99999", NO_PROXY: "localhost" };
   saveNetwork(modelsPath, { proxyUrl: "", noProxy: [], useEnv: true }, badEnv);
   assert.match(describeNetwork(modelsPath, badEnv).envWarning ?? "", /HTTPS_PROXY/);
   assert.throws(() => readEffectiveProxy(modelsPath, badEnv), /HTTPS_PROXY/);
 
-  // 64 env rules + 2 saved rules merge cleanly up to MAX_NO_PROXY without throwing.
+  // 64 env rules + 2 saved rules merge cleanly up to MAX_NO_PROXY and report truncated count in envWarning.
   const manyEnv = {
     HTTP_PROXY: "http://127.0.0.1:7890",
-    NO_PROXY: Array.from({ length: 64 }, (_, i) => `h${i}.example.test`).join(","),
+    NO_PROXY: [...Array.from({ length: 64 }, (_, i) => `h${i}.example.test`), "extra.example.test"].join(","),
   };
   saveNetwork(modelsPath, { proxyUrl: "", noProxy: ["custom1.test", "custom2.test"], useEnv: true }, manyEnv);
   const merged = readEffectiveProxy(modelsPath, manyEnv);
   assert.equal(merged?.noProxy.length, 64);
   assert.equal(merged?.noProxy[0], "custom1.test");
+  assert.match(describeNetwork(modelsPath, manyEnv).envWarning ?? "", /Truncated 3/);
 
-  // 3. AbortSignal cancels stalled ReadableStream POST body promptly (< 200ms).
+  // 3. AbortSignal cancels stalled ReadableStream & AsyncIterable promptly, handles rejecting/hanging cancel, and caps Blob/Buffer at 32 MiB.
   const proxyCfg = parseProxyUrl(`http://127.0.0.1:${leakyPort}`);
   const pFetch = createProxyFetch({ httpProxy: proxyCfg, httpsProxy: proxyCfg, noProxy: [] });
-  const ac = new AbortController();
-  const stalledBody = new ReadableStream<Uint8Array>({ start() {} });
+
+  let unhandled = 0;
+  const onUnhandled = () => { unhandled++; };
+  process.on("unhandledRejection", onUnhandled);
+  t.after(() => process.off("unhandledRejection", onUnhandled));
+
+  const ac1 = new AbortController();
+  const rejectCancelStream = new ReadableStream<Uint8Array>({
+    start() {},
+    cancel() { return Promise.reject(new Error("cancel-boom")); },
+  });
   const startMs = Date.now();
-  setTimeout(() => ac.abort(new Error("user-cancelled")), 25);
-  await assert.rejects(pFetch("http://127.0.0.1:9/upload", { method: "POST", body: stalledBody, signal: ac.signal }));
-  assert.ok(Date.now() - startMs < 500, "abort during ReadableStream read should return promptly");
+  setTimeout(() => ac1.abort(new Error("user-cancelled")), 20);
+  await assert.rejects(pFetch("http://127.0.0.1:9/upload", { method: "POST", body: rejectCancelStream, signal: ac1.signal }));
+  assert.ok(Date.now() - startMs < 500);
+
+  // Oversized stream with hung cancel() rejects promptly without hanging.
+  const hungCancelStream = new ReadableStream<Uint8Array>({
+    pull(ctrl) { ctrl.enqueue(new Uint8Array(17 * 1024 * 1024)); },
+    cancel() { return new Promise(() => {}); },
+  });
+  const overStart = Date.now();
+  await assert.rejects(pFetch("http://127.0.0.1:9/upload", { method: "POST", body: hungCancelStream }), /buffer limit/);
+  assert.ok(Date.now() - overStart < 500);
+
+  // Stalled AsyncIterable aborts promptly.
+  const ac2 = new AbortController();
+  const stalledIter = { [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<Uint8Array>>(() => {}), return: () => Promise.reject(new Error("iter-boom")) }) };
+  const iterStart = Date.now();
+  setTimeout(() => ac2.abort(new Error("iter-abort")), 20);
+  await assert.rejects(pFetch("http://127.0.0.1:9/upload", { method: "POST", body: stalledIter as unknown as BodyInit, signal: ac2.signal }));
+  assert.ok(Date.now() - iterStart < 500);
+
+  // Uniform 32 MiB cap enforced on Blob and TypedArray before buffering.
+  const bigBlob = new Blob([new Uint8Array(32 * 1024 * 1024 + 1)]);
+  await assert.rejects(pFetch("http://127.0.0.1:9/upload", { method: "POST", body: bigBlob }), /buffer limit/);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(unhandled, 0, "cancel() rejections must never trigger unhandledRejection");
+
+  // 3b. HTTP 303 preserves HEAD method on directOnly transport.
+  const methodsSeen: string[] = [];
+  const headSrv = http.createServer((req, res) => {
+    methodsSeen.push(`${req.method}:${req.url}`);
+    if (req.url === "/jump") { res.writeHead(303, { location: "/land" }).end(); return; }
+    res.writeHead(200).end();
+  });
+  const headPort = await listen(headSrv);
+  t.after(() => closeServer(headSrv));
+  const directOnlyFetch = createProxyFetch({ noProxy: [], directOnly: true });
+  const headRes = await directOnlyFetch(`http://127.0.0.1:${headPort}/jump`, { method: "HEAD" });
+  assert.equal(headRes.status, 200);
+  assert.deepEqual(methodsSeen, ["HEAD:/jump", "HEAD:/land"]);
+
+  // 3c. Demo/model-free createProgram works even when HTTPS_PROXY env var is invalid.
+  const demoDir = tempDir(t);
+  const prevHttps = process.env.HTTPS_PROXY;
+  process.env.HTTPS_PROXY = "http://proxy.test:99999";
+  try {
+    const prog = await createProgram({ games: ":memory:", packs: join(demoDir, "packs"), models: join(demoDir, "missing-models.json") });
+    t.after(() => prog.close());
+    const world = await loadWorld(join(import.meta.dirname, "../worlds/mist-harbour"), "en");
+    const g = await prog.kernel.create({ id: "demo-env", ...world.start, first: undefined });
+    assert.equal((await g.call("main@1/respond", { text: "Look at the dock" })).ok, true);
+  } finally {
+    if (prevHttps === undefined) delete process.env.HTTPS_PROXY;
+    else process.env.HTTPS_PROXY = prevHttps;
+  }
 
   // 4. Clean socket close mid-TLS handshake fast-fails via tlsSock.once("close") guard.
   const dropSockets = new Set<net.Socket>();

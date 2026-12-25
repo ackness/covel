@@ -78,8 +78,10 @@ const ipv4ToInt = (ip: string) => ip.split(".").reduce((acc, part) => ((acc << 8
 
 function canonicalIp(raw: string): string | undefined {
   const family = isIP(raw);
-  if (family === 4) return new URL(`http://${raw}`).hostname;
-  if (family === 6) return unbracket(new URL(`http://[${raw}]`).hostname).toLowerCase();
+  try {
+    if (family === 4) return new URL(`http://${raw}`).hostname;
+    if (family === 6) return unbracket(new URL(`http://[${raw}]`).hostname).toLowerCase();
+  } catch {}
   return undefined;
 }
 
@@ -186,19 +188,20 @@ export function parseNoProxy(entries: readonly string[]): string[] {
   return out;
 }
 
-function mergeNoProxy(primary: readonly string[], secondary: readonly string[]): string[] {
-  const out: string[] = [];
+function mergeNoProxy(primary: readonly string[], secondary: readonly string[]): { list: string[]; dropped: number } {
+  const list: string[] = [];
   const seen = new Set<string>();
-  for (const list of [primary, secondary]) {
-    for (const entry of list) {
+  let dropped = 0;
+  for (const group of [primary, secondary]) {
+    for (const entry of group) {
       const key = entry.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push(entry);
-      if (out.length >= MAX_NO_PROXY) return out;
+      if (list.length < MAX_NO_PROXY) list.push(entry);
+      else dropped++;
     }
   }
-  return out;
+  return { list, dropped };
 }
 
 /** Matches a target URL against NO_PROXY entries with canonical IPs, strict ports, and IPv4 CIDR. */
@@ -254,11 +257,14 @@ function restrictOwnerOnly(path: string, mode: number): void {
 }
 
 export type FileCommitOp = { path: string; content?: string; mode?: number };
+export type FileCommitHooks = { rename?: typeof renameSync; rm?: typeof rmSync };
 
-/** Stages all file writes first, commits them, and rolls back on partial failure with path-free errors. */
-export function commitFilePair(ops: readonly FileCommitOp[]): void {
-  const backups: { path: string; existed: boolean; content?: Buffer; mode?: number }[] = [];
-  const staged: { path: string; tmp?: string; mode?: number }[] = [];
+/** Stages temp files and short-named backups first, commits all ops, and restores backups on failure. */
+export function commitFilePair(ops: readonly FileCommitOp[], hooks: FileCommitHooks = {}): void {
+  const doRename = hooks.rename ?? renameSync;
+  const doRm = hooks.rm ?? rmSync;
+  const backups: { path: string; existed: boolean; bakPath?: string }[] = [];
+  const staged: { path: string; tmp?: string }[] = [];
 
   try {
     for (const op of ops) {
@@ -268,19 +274,25 @@ export function commitFilePair(ops: readonly FileCommitOp[]): void {
       if (!folderStat) mkdirSync(folder, { recursive: true });
       const existing = statNoFollow(op.path, "Settings file");
       if (existing && !existing.isFile()) throw fail("internal", "Settings file must be a regular file");
-      backups.push({
-        path: op.path,
-        existed: Boolean(existing),
-        ...(existing ? { content: readFileSync(op.path), mode: existing.mode & 0o777 } : {}),
-      });
+      if (existing) {
+        const bakPath = join(folder, `.covel-bak-${randomBytes(8).toString("hex")}`);
+        const mode = existing.mode & 0o777;
+        const bytes = readFileSync(op.path);
+        writeFileSync(bakPath, "", { mode, flag: "wx" });
+        if (mode === 0o600) restrictOwnerOnly(bakPath, 0o600);
+        writeFileSync(bakPath, bytes);
+        backups.push({ path: op.path, existed: true, bakPath });
+      } else {
+        backups.push({ path: op.path, existed: false });
+      }
     }
     for (const op of ops) {
       if (op.content === undefined) {
         staged.push({ path: op.path });
         continue;
       }
-      const tmp = `${op.path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-      staged.push({ path: op.path, tmp, mode: op.mode });
+      const tmp = join(dirname(op.path), `.covel-tmp-${randomBytes(8).toString("hex")}`);
+      staged.push({ path: op.path, tmp });
       if (op.mode !== undefined) {
         writeFileSync(tmp, "", { encoding: "utf8", mode: op.mode, flag: "wx" });
         restrictOwnerOnly(tmp, op.mode);
@@ -291,6 +303,7 @@ export function commitFilePair(ops: readonly FileCommitOp[]): void {
     }
   } catch (error) {
     for (const s of staged) if (s.tmp) try { rmSync(s.tmp, { force: true }); } catch {}
+    for (const b of backups) if (b.bakPath) try { rmSync(b.bakPath, { force: true }); } catch {}
     if (error instanceof CovelError) throw error;
     throw fail("internal", "Could not save settings");
   }
@@ -299,26 +312,26 @@ export function commitFilePair(ops: readonly FileCommitOp[]): void {
   try {
     for (let i = 0; i < staged.length; i++) {
       const s = staged[i]!;
-      if (s.tmp) { renameSync(s.tmp, s.path); s.tmp = undefined; }
-      else if (backups[i]!.existed) rmSync(s.path, { force: true });
+      if (s.tmp) { doRename(s.tmp, s.path); s.tmp = undefined; }
+      else if (backups[i]!.existed) doRm(s.path, { force: true });
       applied = i + 1;
     }
   } catch {
     for (const s of staged) if (s.tmp) try { rmSync(s.tmp, { force: true }); } catch {}
+    let rollbackFailed = false;
     for (let i = applied - 1; i >= 0; i--) {
       const b = backups[i]!;
       try {
         if (!b.existed) rmSync(b.path, { force: true });
-        else if (b.content !== undefined) {
-          const restoreTmp = `${b.path}.${process.pid}.${randomBytes(4).toString("hex")}.bak`;
-          writeFileSync(restoreTmp, b.content, { flag: "wx", ...(b.mode !== undefined ? { mode: b.mode } : {}) });
-          if (b.mode === 0o600) restrictOwnerOnly(restoreTmp, 0o600);
-          renameSync(restoreTmp, b.path);
-        }
-      } catch {}
+        else if (b.bakPath) { renameSync(b.bakPath, b.path); b.bakPath = undefined; }
+      } catch {
+        rollbackFailed = true;
+      }
     }
-    throw fail("internal", "Could not save settings");
+    if (!rollbackFailed) for (const b of backups) if (b.bakPath) try { rmSync(b.bakPath, { force: true }); } catch {}
+    throw fail("internal", rollbackFailed ? "Could not restore previous settings after failed save" : "Could not save settings");
   }
+  for (const b of backups) if (b.bakPath) try { rmSync(b.bakPath, { force: true }); } catch {}
 }
 
 export function readNetworkConfig(modelsPath?: string): NetworkConfig | undefined {
@@ -342,6 +355,7 @@ type EnvProxyReport = {
   effective?: EffectiveProxy;
   invalidProxy?: string;
   ignoredNoProxy: number;
+  truncatedNoProxy: number;
 };
 
 function inspectEnvProxy(env: NodeJS.ProcessEnv = process.env): EnvProxyReport {
@@ -357,6 +371,7 @@ function inspectEnvProxy(env: NodeJS.ProcessEnv = process.env): EnvProxyReport {
   const noProxy: string[] = [];
   const seen = new Set<string>();
   let ignoredNoProxy = 0;
+  let truncatedNoProxy = 0;
   for (const raw of (env.no_proxy || env.NO_PROXY || "").split(",")) {
     const entry = raw.trim();
     if (!entry) continue;
@@ -365,10 +380,11 @@ function inspectEnvProxy(env: NodeJS.ProcessEnv = process.env): EnvProxyReport {
     if (seen.has(key)) continue;
     seen.add(key);
     if (noProxy.length < MAX_NO_PROXY) noProxy.push(entry);
+    else truncatedNoProxy++;
   }
   const invalidProxy = warnings.length > 0 ? `Invalid environment proxy URL (${warnings.join(", ")})` : undefined;
   const effective = httpProxy || httpsProxy ? { ...(httpProxy ? { httpProxy } : {}), ...(httpsProxy ? { httpsProxy } : {}), noProxy } : undefined;
-  return { effective, invalidProxy, ignoredNoProxy };
+  return { effective, invalidProxy, ignoredNoProxy, truncatedNoProxy };
 }
 
 /** Reads HTTP(S)_PROXY and NO_PROXY from environment variables, parsing entries individually. */
@@ -390,12 +406,14 @@ export function readEffectiveProxy(modelsPath?: string, env: NodeJS.ProcessEnv =
   const report = inspectEnvProxy(env);
   if (report.invalidProxy) throw fail("invalid_input", report.invalidProxy);
   if (!report.effective) return undefined;
-  return { ...report.effective, noProxy: mergeNoProxy(config?.noProxy ?? [], report.effective.noProxy) };
+  return { ...report.effective, noProxy: mergeNoProxy(config?.noProxy ?? [], report.effective.noProxy).list };
 }
 
 /** Credential-free view of network settings safe to send to web clients. */
 export function describeNetwork(modelsPath?: string, env: NodeJS.ProcessEnv = process.env): NetworkView {
-  const config = readNetworkConfig(modelsPath);
+  let config: NetworkConfig | undefined;
+  let configInvalid = false;
+  try { config = readNetworkConfig(modelsPath); } catch { configInvalid = true; }
   let auth: NetworkAuth | undefined;
   let authInvalid = false;
   try { auth = readNetworkAuth(modelsPath); } catch { authInvalid = true; }
@@ -406,10 +424,15 @@ export function describeNetwork(modelsPath?: string, env: NodeJS.ProcessEnv = pr
   const envReport = inspectEnvProxy(env);
   const envProxy = envReport.effective?.httpsProxy?.origin ?? envReport.effective?.httpProxy?.origin;
   const effectiveSource = proxyUrl ? "config" : useEnv && envProxy ? "env" : "none";
+  const mergedDropped = !proxyUrl && useEnv && envReport.effective
+    ? envReport.truncatedNoProxy + mergeNoProxy(noProxy, envReport.effective.noProxy).dropped
+    : 0;
   const warnings: string[] = [];
+  if (configInvalid) warnings.push("Saved network config is invalid; clear or re-enter it");
   if (authInvalid) warnings.push("Saved proxy credentials are invalid; clear or re-enter them");
   if (!proxyUrl && useEnv && envReport.invalidProxy) warnings.push(envReport.invalidProxy);
   if (useEnv && envReport.ignoredNoProxy > 0) warnings.push(`Ignored ${envReport.ignoredNoProxy} unsupported NO_PROXY entries`);
+  if (mergedDropped > 0) warnings.push(`Truncated ${mergedDropped} NO_PROXY entries past limit (${MAX_NO_PROXY})`);
   return {
     proxyUrl, noProxy, useEnv, hasAuth, effectiveSource,
     ...(envProxy ? { envProxy } : {}),
@@ -526,47 +549,73 @@ async function readBody(input: RequestInfo | URL, init: RequestInit | undefined,
   const raw = init?.body !== undefined ? init.body : input instanceof Request ? input.body : undefined;
   if (raw === null || raw === undefined) return undefined;
   signal?.throwIfAborted();
-  if (typeof raw === "string") return Buffer.from(raw);
-  if (raw instanceof URLSearchParams) return Buffer.from(raw.toString());
-  if (raw instanceof ArrayBuffer) return Buffer.from(raw);
-  if (ArrayBuffer.isView(raw)) return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
-  if (raw instanceof Blob) return Buffer.from(await raw.arrayBuffer());
+  const limitErr = () => new TypeError("Request body exceeds buffer limit");
+  if (typeof raw === "string") {
+    if (Buffer.byteLength(raw) > MAX_BODY_BYTES) throw limitErr();
+    return Buffer.from(raw);
+  }
+  if (raw instanceof URLSearchParams) {
+    const str = raw.toString();
+    if (Buffer.byteLength(str) > MAX_BODY_BYTES) throw limitErr();
+    return Buffer.from(str);
+  }
+  if (raw instanceof ArrayBuffer) {
+    if (raw.byteLength > MAX_BODY_BYTES) throw limitErr();
+    return Buffer.from(raw);
+  }
+  if (ArrayBuffer.isView(raw)) {
+    if (raw.byteLength > MAX_BODY_BYTES) throw limitErr();
+    return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
+  }
+  if (raw instanceof Blob) {
+    if (raw.size > MAX_BODY_BYTES) throw limitErr();
+    return Buffer.from(await raw.arrayBuffer());
+  }
   const chunks: Uint8Array[] = [];
   let total = 0;
-  if (typeof (raw as ReadableStream<Uint8Array>).getReader === "function") {
-    const reader = (raw as ReadableStream<Uint8Array>).getReader();
-    let onAbort: (() => void) | undefined;
-    const aborted = signal
+  let onAbort: (() => void) | undefined;
+  const makeAbortRace = (cancel: () => void) =>
+    signal
       ? new Promise<never>((_, reject) => {
-          onAbort = () => { void reader.cancel(signal.reason); reject(signal.reason ?? new Error("Aborted")); };
+          onAbort = () => { cancel(); reject(signal.reason ?? new Error("Aborted")); };
           if (signal.aborted) onAbort();
           else signal.addEventListener("abort", onAbort, { once: true });
         })
       : undefined;
+
+  if (typeof (raw as ReadableStream<Uint8Array>).getReader === "function") {
+    const reader = (raw as ReadableStream<Uint8Array>).getReader();
+    const stop = (reason?: unknown) => { void reader.cancel(reason).catch(() => {}); };
+    const aborted = makeAbortRace(() => stop(signal?.reason));
     try {
       while (true) {
         const step = aborted ? await Promise.race([reader.read(), aborted]) : await reader.read();
         if (step.done) break;
         total += step.value.byteLength;
-        if (total > MAX_BODY_BYTES) { await reader.cancel(); throw new TypeError("Request body exceeds buffer limit"); }
+        if (total > MAX_BODY_BYTES) { stop(limitErr()); throw limitErr(); }
         chunks.push(step.value);
       }
       return Buffer.concat(chunks, total);
     } finally {
       if (onAbort) signal?.removeEventListener("abort", onAbort);
-      reader.releaseLock();
+      try { reader.releaseLock(); } catch {}
     }
   }
   const iter = (raw as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]();
-  while (true) {
-    signal?.throwIfAborted();
-    const step = await iter.next();
-    if (step.done) break;
-    total += step.value.byteLength;
-    if (total > MAX_BODY_BYTES) { await iter.return?.(); throw new TypeError("Request body exceeds buffer limit"); }
-    chunks.push(step.value);
+  const stopIter = () => { void Promise.resolve().then(() => iter.return?.()).catch(() => {}); };
+  const aborted = makeAbortRace(stopIter);
+  try {
+    while (true) {
+      const step = aborted ? await Promise.race([iter.next(), aborted]) : await iter.next();
+      if (step.done) break;
+      total += step.value.byteLength;
+      if (total > MAX_BODY_BYTES) { stopIter(); throw limitErr(); }
+      chunks.push(step.value);
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
   }
-  return Buffer.concat(chunks, total);
 }
 
 const outerProxyTls = (proxy: ParsedProxy, tlsOptions?: tls.ConnectionOptions) =>
@@ -752,7 +801,7 @@ export function createProxyFetch(config: EffectiveProxy | undefined, options: Pr
       const nextUrl = new URL(location, currentUrl);
       if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") throw new TypeError("Redirect to unsupported protocol");
       if (nextUrl.origin !== currentUrl.origin) for (const h of SENSITIVE_ON_REDIRECT) headers.delete(h);
-      if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+      if ((res.status === 303 && method !== "GET" && method !== "HEAD") || ((res.status === 301 || res.status === 302) && method === "POST")) {
         method = "GET"; body = undefined; headers.delete("content-length"); headers.delete("content-type");
       }
       currentUrl = nextUrl;

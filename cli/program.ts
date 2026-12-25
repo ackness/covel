@@ -71,12 +71,16 @@ export async function createProgram(options: { games: string; models?: string; d
       assetsPlugin(assets),
       ...(options.debug ? [debugJsonl(options.debug)] : []),
       models(
-        () => ({
-          config: readModelsConfig(options.models),
-          keys: options.models ? readSavedKeys(options.models) : {},
-          fetch: resolveProxyFetch(options.models),
-          scrub: createProxyScrubber(options.models),
-        }),
+        () => {
+          const current = readModelsConfig(options.models);
+          if (!current) return {};
+          return {
+            config: current,
+            keys: options.models ? readSavedKeys(options.models) : {},
+            fetch: resolveProxyFetch(options.models),
+            scrub: createProxyScrubber(options.models),
+          };
+        },
         { fallback: modelDemo() },
       ),
       ...plugins,
