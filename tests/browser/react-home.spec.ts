@@ -1,0 +1,253 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test, type TestContext } from "node:test";
+import type { Browser, Page } from "playwright";
+import { createProgram, loadWorld } from "../../cli/program.ts";
+import { mistHarbourFolder } from "../fixtures.ts";
+import { assertNoOverflow, launchBrowser, startServer, VIEWPORTS, type DemoServer, type Viewport } from "./harness.ts";
+
+let browser: Browser;
+
+before(async () => {
+  browser = await launchBrowser();
+});
+
+after(async () => {
+  await browser?.close();
+});
+
+async function openReactApp(
+  t: TestContext,
+  options: { server: DemoServer; viewport?: Viewport; locale?: string; allowHttpErrors?: boolean },
+): Promise<{ page: Page; cspViolations: string[]; errors: string[]; assertClean: () => void }> {
+  const context = await browser.newContext({
+    viewport: options.viewport ?? VIEWPORTS.desktop,
+    locale: options.locale ?? "en-US",
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const errors: string[] = [];
+  const cspViolations: string[] = [];
+  await page.addInitScript(() => {
+    (window as unknown as { __cspViolations: string[] }).__cspViolations = [];
+    document.addEventListener("securitypolicyviolation", (event) => {
+      (window as unknown as { __cspViolations: string[] }).__cspViolations.push(
+        `${event.violatedDirective}: ${event.blockedURI || "inline"}`,
+      );
+    });
+  });
+  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      if (options.allowHttpErrors && msg.text().startsWith("Failed to load resource: the server responded with a status of")) return;
+      errors.push(`console.error: ${msg.text()}`);
+    }
+  });
+  if (!options.allowHttpErrors) {
+    page.on("response", (res) => {
+      if (res.status() >= 400) errors.push(`HTTP ${res.status()} ${res.url()}`);
+    });
+  }
+  await page.goto(options.server.url, { waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="home-view"][data-ui="react"]').waitFor({ state: "visible" });
+  const collectCsp = async () => {
+    const found = await page.evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []);
+    cspViolations.push(...found);
+  };
+  return {
+    page,
+    cspViolations,
+    errors,
+    assertClean: () => {
+      assert.deepEqual(cspViolations, [], `CSP violations:\n${cspViolations.join("\n")}`);
+      assert.deepEqual(errors, [], `Browser errors:\n${errors.join("\n")}`);
+    },
+  };
+}
+
+test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world save, V1 notice, light mode & 0 CSP violations", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-react-home-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const gamesDb = join(dir, "games.db");
+  const prog = await createProgram({ games: gamesDb, models: join(dir, "none.json") });
+  const { start } = await loadWorld(mistHarbourFolder, "en");
+  const seeded = await prog.kernel.create({ id: "mist-harbour-old1", ...start, first: undefined });
+  await seeded.resume();
+  await prog.close();
+
+  const server = await startServer(t, { args: ["--ui", "react", "--games", gamesDb] });
+  const app = await openReactApp(t, { server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
+  const { page } = app;
+
+  // Verify React shell + nonce CSP meta + 4 official worlds with loaded cover art.
+  const hasNonce = await page.evaluate(() => Boolean(document.querySelector('meta[name="csp-nonce"]')?.getAttribute("content")));
+  assert.equal(hasNonce, true, "CSP nonce meta must be injected");
+  const worldButtons = page.locator('[data-slot="world-selector"] button[data-world-id]');
+  assert.equal(await worldButtons.count(), 4);
+  const worldIds = (await worldButtons.evaluateAll((els) => els.map((e) => e.getAttribute("data-world-id")))).sort();
+  assert.deepEqual(worldIds, ["haruka-academy", "lantern-barrow", "last-train", "mistport"]);
+
+  const loadedCovers = await worldButtons.locator("img").evaluateAll((imgs) =>
+    imgs.every((img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0),
+  );
+  assert.equal(loadedCovers, true, "all 4 official world covers must load cleanly");
+
+  // Getting Ready stays collapsed by default, opens cleanly, sets gameplay pack, and resets cleanly.
+  await page.locator('[data-slot="world-selector"] button[data-world-id="mistport"]').click();
+  const readyTrigger = page.locator('[data-slot="getting-ready"] button').first();
+  assert.equal(await readyTrigger.getAttribute("aria-expanded"), "false");
+  await readyTrigger.click();
+  assert.equal(await readyTrigger.getAttribute("aria-expanded"), "true");
+  await page.locator("#getting-ready-pack").click();
+  await page.getByRole("option", { name: "Stage & Romance" }).click();
+  await page.locator('[data-slot="getting-ready"]').getByText("Customized").waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Reset to world default" }).click();
+  assert.equal(await page.locator('[data-slot="getting-ready"]').getByText("Customized").count(), 0);
+  await readyTrigger.click();
+  assert.equal(await readyTrigger.getAttribute("aria-expanded"), "false");
+
+  // Removed-world save (mist-harbour-old1) is visible, downloadable, and deletable via ConfirmDialog (not window.confirm).
+  const oldSaveCard = page.locator('[data-slot="saves-list"] [data-game-id="mist-harbour-old1"]');
+  await oldSaveCard.waitFor({ state: "visible" });
+  assert.equal(await oldSaveCard.locator('a[download="mist-harbour-old1.json"]').count(), 1);
+
+  // V1 save upload triggers localized v1_save Alert cleanly without creating a game.
+  const v1File = join(dir, "v1-export.json");
+  await writeFile(v1File, JSON.stringify({ format: "covel-player-archive", session: { id: "s1", worldId: "haruka" }, messages: [] }));
+  await page.locator('[data-slot="home-view"] input[type="file"]').setInputFiles(v1File);
+  await page.locator('[data-slot="restore-error"]').getByText(/Covel V1/).waitFor({ state: "visible" });
+
+  // Delete removed-world save through Tier 3 ConfirmDialog and verify removal + Toast.
+  let nativeDialogFired = false;
+  page.on("dialog", () => { nativeDialogFired = true; });
+  await oldSaveCard.getByRole("button", { name: "Delete" }).click();
+  const confirmDlg = page.getByRole("alertdialog");
+  await confirmDlg.waitFor({ state: "visible" });
+  await confirmDlg.getByRole("button", { name: "Delete" }).click();
+  await oldSaveCard.waitFor({ state: "detached" });
+  assert.equal(nativeDialogFired, false, "must never call window.confirm()");
+
+  // 2-click start: pick Mistport + click Begin -> opens game route; return Home -> Continue latest appears.
+  await page.locator('[data-slot="world-selector"] button[data-world-id="mistport"]').click();
+  await page.locator('[data-slot="home-hero"]').getByRole("button", { name: "Begin" }).click();
+  await page.waitForFunction(() => location.hash.startsWith("#/mistport-"));
+  await page.goto(server.url, { waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="home-view"][data-ui="react"]').waitFor({ state: "visible" });
+  await page.locator('[data-slot="home-hero"]').getByRole("button", { name: "Continue latest" }).waitFor({ state: "visible" });
+
+  // Dark <-> Light mode toggle works cleanly with zero overflow.
+  const initialMode = await page.evaluate(() => document.documentElement.dataset.mode);
+  const toggleName = initialMode === "dark" ? "Light mode" : "Dark mode";
+  await page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: toggleName }).click();
+  assert.notEqual(await page.evaluate(() => document.documentElement.dataset.mode), initialMode);
+  await assertNoOverflow(page, "react home desktop toggled mode");
+
+  const csp = await page.evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []);
+  assert.deepEqual(csp, [], `unexpected CSP violations: ${csp.join("; ")}`);
+  assert.deepEqual(app.errors, [], `unexpected browser errors: ${app.errors.join("; ")}`);
+});
+
+test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Check, 409 conflict recovery, Save)", async (t) => {
+  const server = await startServer(t, { args: ["--ui", "react"] });
+  const app = await openReactApp(t, { server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
+  const { page } = app;
+
+  // Built-in world hides Edit/Revise/Translate buttons.
+  await page.locator('[data-slot="world-selector"] button[data-world-id="mistport"]').click();
+  assert.equal(await page.getByRole("button", { name: "Edit world" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Revise world" }).count(), 0);
+
+  // Create pure-data world via WorldAuthorDialog.
+  await page.getByRole("button", { name: "Create world" }).click();
+  const createDlg = page.getByRole("dialog");
+  await createDlg.waitFor({ state: "visible" });
+  await createDlg.locator("#author-prompt").fill("A brass observatory hanging above a canyon of clouds.");
+  await createDlg.locator("#author-slug").fill("cloud-lens");
+  await createDlg.getByRole("button", { name: "Apply" }).click();
+  await createDlg.waitFor({ state: "detached" });
+
+  // Newly created world is selected and editable.
+  await page.locator('[data-slot="home-hero"] h1', { hasText: "A brass observatory" }).waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Edit world" }).waitFor({ state: "visible" });
+
+  // Open World Editor, edit title/summary, run Check (0 problems).
+  await page.getByRole("button", { name: "Edit world" }).click();
+  const editorDlg = page.locator('[data-slot="world-editor-dialog"]');
+  await editorDlg.waitFor({ state: "visible" });
+  await editorDlg.locator("#editor-title").fill("Cloud Lens Revised");
+  await editorDlg.locator("#editor-summary").fill("Edited cleanly in React World Editor.");
+  await editorDlg.getByRole("button", { name: "Check" }).click();
+  await editorDlg.locator('[data-slot="editor-status"]').getByText(/0 problems/i).waitFor({ state: "visible" });
+
+  // Simulate concurrent disk change to trigger 409 optimistic-concurrency conflict, then recover via Try again!
+  const worldJsonPath = join(server.packsDir, "cloud-lens", "world.json");
+  const raw = JSON.parse(await readFile(worldJsonPath, "utf8")) as Record<string, unknown>;
+  raw.summary = { en: "Concurrent external edit." };
+  await writeFile(worldJsonPath, JSON.stringify(raw, null, 2));
+
+  await editorDlg.getByRole("button", { name: "Save" }).click();
+  await editorDlg.locator('[data-slot="editor-status"]').getByRole("button", { name: "Try again" }).waitFor({ state: "visible" });
+  await editorDlg.locator('[data-slot="editor-status"]').getByRole("button", { name: "Try again" }).click();
+  await page.waitForFunction(
+    () => (document.querySelector("#editor-summary") as HTMLTextAreaElement | null)?.value === "Concurrent external edit.",
+  );
+
+  // Save cleanly with refreshed version -> dialog closes and updated title renders on Home.
+  await editorDlg.locator("#editor-title").fill("Cloud Lens Final");
+  await editorDlg.getByRole("button", { name: "Save" }).click();
+  await editorDlg.waitFor({ state: "detached" });
+  await page.locator('[data-slot="home-hero"] h1', { hasText: "Cloud Lens Final" }).waitFor({ state: "visible" });
+
+  // Translate world -> bilingual language selector appears in World Editor.
+  await page.getByRole("button", { name: "Translate world" }).click();
+  const transDlg = page.getByRole("dialog");
+  await transDlg.waitFor({ state: "visible" });
+  await transDlg.getByRole("button", { name: "Apply" }).click();
+  await transDlg.waitFor({ state: "detached" });
+
+  await page.getByRole("button", { name: "Edit world" }).click();
+  await editorDlg.waitFor({ state: "visible" });
+  await editorDlg.locator("#editor-lang").waitFor({ state: "visible" });
+  await editorDlg.getByRole("button", { name: "Cancel" }).click();
+  await editorDlg.waitFor({ state: "detached" });
+
+  const csp = await page.evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []);
+  assert.deepEqual(csp, []);
+  assert.deepEqual(app.errors, []);
+});
+
+test("React Home: public mode hides authoring & shows no-model banner, corrupt models.json shows alert, phone zh-CN & ru-RU 0px overflow", async (t) => {
+  // 1. Public mode: authoring hidden, no-model banner shown with Set up models trigger.
+  const pubServer = await startServer(t, { args: ["--ui", "react", "--public", "--allow-model", "default"] });
+  const pub = await openReactApp(t, { server: pubServer, viewport: VIEWPORTS.desktop });
+  assert.equal(await pub.page.getByRole("button", { name: "Create world" }).count(), 0);
+  await pub.page.locator('[data-slot="no-model-banner"]').waitFor({ state: "visible" });
+  await pub.page.locator('[data-slot="no-model-banner"]').getByRole("button", { name: "Set up models" }).waitFor({ state: "visible" });
+  assert.deepEqual(
+    await pub.page.evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []),
+    [],
+  );
+  pub.assertClean();
+
+  // 2. Corrupt models.json shows destructive Alert on Home.
+  const badServer = await startServer(t, { args: ["--ui", "react"] });
+  await writeFile(badServer.modelsPath, "{ broken json");
+  const bad = await openReactApp(t, { server: badServer, viewport: VIEWPORTS.desktop });
+  await bad.page.locator('[data-slot="model-config-error"]').waitFor({ state: "visible" });
+  bad.assertClean();
+
+  // 3. Phone 390x844 in zh-CN: 0px overflow on Home + expanded Getting Ready + World Author dialog.
+  const zhPhone = await openReactApp(t, { server: pubServer, viewport: VIEWPORTS.phone, locale: "zh-CN" });
+  await assertNoOverflow(zhPhone.page, "react home phone zh-CN");
+  await zhPhone.page.locator('[data-slot="getting-ready"] button').first().click();
+  await assertNoOverflow(zhPhone.page, "react home phone zh-CN getting ready open");
+  zhPhone.assertClean();
+
+  // 4. Phone 390x844 in ru-RU: 0px overflow & Russian strings rendered.
+  const ruPhone = await openReactApp(t, { server: pubServer, viewport: VIEWPORTS.phone, locale: "ru-RU" });
+  await ruPhone.page.locator('[data-slot="home-hero"]').getByRole("button", { name: "\u041d\u0430\u0447\u0430\u0442\u044c" }).waitFor({ state: "visible" });
+  await assertNoOverflow(ruPhone.page, "react home phone ru-RU");
+  ruPhone.assertClean();
+});

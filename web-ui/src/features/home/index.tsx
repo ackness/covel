@@ -1,183 +1,364 @@
-import { ArrowRight, BookOpen, Play, Settings, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { ArrowRight, Languages, Pencil, Play, Sparkles, Upload, Wand2 } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { playerDefaultsPayload, postApi } from "@/api/client.ts";
-import { EmptyState, PanelSection, StatusBadge, SurfaceCard } from "@/components/patterns.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
-import { Button, IconButton } from "@/components/ui/button.tsx";
+import { Button } from "@/components/ui/button.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
-import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
-import { cn } from "@/lib/utils";
+import { GettingReady, readyOverrides, type ReadySelection } from "./GettingReady.tsx";
+import { SavesSection } from "./SavesSection.tsx";
+import { WorldSelector } from "./WorldSelector.tsx";
+import type { AuthorMode } from "@/features/world-author/index.tsx";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 
-/**
- * Slice 1 Home feature mount.
- * Slice 2 owns `src/features/home/*` and expands this with Getting Ready (gameplay/plugin presets),
- * Save Upload/Download, World Authoring, World Editor, and Pack Installation.
- */
+const WorldAuthorDialog = lazy(() => import("@/features/world-author/index.tsx"));
+const WorldEditorDialog = lazy(() => import("@/features/world-editor/index.tsx"));
+
+function readGuideDismissed(): boolean {
+  try {
+    return localStorage.getItem("modelGuideDismissed") === "1";
+  } catch {
+    return false;
+  }
+}
+
 export default function HomeView() {
-  const { info, language, activeWorld, setLookingAt, openSettings, navigateGame, refreshStart, t } = useApp();
-  const deleteGame = useDeleteGame();
+  const { info, language, activeWorld, modelLost, setLookingAt, openSettings, navigateGame, refreshStart, t } = useApp();
   const { toast } = useToast();
+
   const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [guideDismissed, setGuideDismissed] = useState<boolean>(readGuideDismissed);
+  const [authorMode, setAuthorMode] = useState<AuthorMode | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+
+  const readyRef = useRef<ReadySelection>({ extensions: [], customized: false });
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const world = activeWorld ?? info?.worlds[0];
+  const worldId = world?.id;
+
+  useEffect(() => {
+    delete document.documentElement.dataset.state;
+  }, []);
+
+  const knownWorlds = useMemo(() => new Set(info?.worlds.map((w) => w.id) ?? []), [info?.worlds]);
+
+  const visibleGames = useMemo(() => {
+    if (!info) return [];
+    if (!world) return info.games;
+    return info.games.filter((g) => g.world === world.id || g.world === null || !knownWorlds.has(g.world));
+  }, [info, world, knownWorlds]);
+
+  const latestForWorld = useMemo(
+    () => (world ? visibleGames.find((g) => g.world === world.id || g.world === null) : undefined),
+    [visibleGames, world],
+  );
 
   if (!info) return null;
 
-  const world = activeWorld ?? info.worlds[0];
-  const worldGames = world ? info.games.filter((g) => g.world === world.id) : info.games;
-  const latestGame = worldGames[0];
+  const canSetupModels = info.canEditModels || (info.publicModels?.allowed.length ?? 0) > 0;
+  const showModelGuide = !info.modelConfigError && !info.hasModel && info.canEditModels && !guideDismissed;
+  const showNoModelBar = !info.modelConfigError && !info.hasModel && !showModelGuide;
+  const canAuthor = Boolean(info.canAuthorWorlds && !info.publicMode);
+  const canEditWorld = Boolean(canAuthor && world?.editable);
+
+  const handleSelectWorld = (nextId: string) => {
+    readyRef.current = { extensions: [], customized: false };
+    setStartError(null);
+    setLookingAt(nextId);
+  };
+
+  const handleDismissGuide = () => {
+    try {
+      localStorage.setItem("modelGuideDismissed", "1");
+    } catch {}
+    setGuideDismissed(true);
+  };
 
   const handleStartNew = async () => {
-    if (!world || starting) return;
+    if (!world || world.problem || starting) return;
     setStarting(true);
+    setStartError(null);
     const defaults = playerDefaultsPayload(info.plugins);
+    const ready = readyRef.current;
     const res = await postApi<{ id: string }>("/games", {
       world: world.id,
       language,
-      extensions: [],
+      extensions: ready.extensions,
+      ...readyOverrides(ready),
       ...(defaults ? { settings: defaults } : {}),
     });
     setStarting(false);
     if ("ok" in res && !res.ok) {
-      toast({ title: t(res.error.code), description: res.error.message, variant: "destructive" });
+      const msg = t(res.error.code);
+      setStartError(msg);
+      toast({ title: msg, description: res.error.message, variant: "destructive" });
       return;
     }
     await refreshStart();
     navigateGame((res as { id: string }).id);
   };
 
+  const handleFileSelected = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || restoring) return;
+    setRestoring(true);
+    setRestoreError(null);
+    const result = await postApi<{ id: string }>("/restore", file);
+    setRestoring(false);
+    if ("id" in result) {
+      toast({ title: t("open_save"), variant: "success" });
+      await refreshStart();
+      navigateGame(result.id);
+    } else {
+      const code = result.error.code === "invalid_input" ? "invalid_save" : result.error.code;
+      setRestoreError(t(code));
+    }
+  };
+
+  const handleWorldMutated = async (targetId: string) => {
+    readyRef.current = { extensions: [], customized: false };
+    await refreshStart();
+    setLookingAt(targetId);
+  };
+
   return (
     <ScrollArea className="anim-view-swap flex-1">
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-8 px-4 py-6 sm:px-8 sm:py-10">
-        {!info.hasModel ? (
+      <div
+        data-slot="home-view"
+        data-ui="react"
+        className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-5 sm:px-8 sm:py-7"
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          className="sr-only"
+          aria-label={t("open_save")}
+          onChange={(e) => void handleFileSelected(e)}
+        />
+
+        {/* Contextual Model / Configuration Status Banners */}
+        {info.modelConfigError ? (
           <Alert
-            variant="info"
-            title={t("model_guide_title")}
+            variant="destructive"
+            data-slot="model-config-error"
+            className="flex-col bg-card/92 backdrop-blur-md sm:flex-row sm:items-center"
+            title={t("models")}
             action={
               <Button variant="secondary" size="sm" onClick={() => openSettings(true)}>
-                <Settings aria-hidden="true" />
-                {t("setup_models")}
+                {t("settings")}
               </Button>
+            }
+          >
+            {info.modelConfigError}
+          </Alert>
+        ) : showModelGuide ? (
+          <Alert
+            variant="info"
+            data-slot="model-guide"
+            className="flex-col bg-card/90 backdrop-blur-md sm:flex-row sm:items-center"
+            title={t("model_guide_title")}
+            action={
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 sm:pt-0">
+                <Button variant="primary" size="sm" onClick={() => openSettings(true)}>
+                  {t("setup_models")}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={handleDismissGuide}>
+                  {t("model_guide_dismiss")}
+                </Button>
+              </div>
             }
           >
             {t("model_guide_body")}
           </Alert>
+        ) : showNoModelBar ? (
+          <Alert
+            variant={modelLost ? "warning" : "info"}
+            data-slot="no-model-banner"
+            className="flex-col bg-card/90 backdrop-blur-md sm:flex-row sm:items-center"
+            action={
+              canSetupModels ? (
+                <Button variant="secondary" size="sm" onClick={() => openSettings(true)}>
+                  {t("setup_models")}
+                </Button>
+              ) : undefined
+            }
+          >
+            {t(modelLost ? "session_model_lost" : "no_model")}
+          </Alert>
         ) : null}
 
+        {/* Editorial Hero Showcase */}
         {world ? (
           <section
             aria-labelledby="home-world-heading"
-            className="relative overflow-hidden rounded-lg border border-border bg-card/92 p-6 shadow-[var(--shadow-md)] backdrop-blur-md sm:p-8"
+            data-slot="home-hero"
+            className="relative overflow-hidden rounded-lg border border-border bg-card/90 shadow-[var(--shadow-md)] backdrop-blur-md"
           >
-            {world.cover ? (
-              <div aria-hidden="true" className="covel-backdrop-layer pointer-events-none absolute inset-0 overflow-hidden">
-                <img
-                  src={`/worlds/${world.cover}`}
-                  alt=""
-                  className="covel-backdrop-img size-full object-cover"
-                />
-                <div className="covel-backdrop-scrim absolute inset-0" />
-              </div>
-            ) : null}
-            <div className="relative flex max-w-2xl flex-col gap-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <StatusBadge tone={info.hasModel ? "success" : "info"}>{world.id}</StatusBadge>
-              </div>
-              <h1 id="home-world-heading" className="font-display text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-                {world.title}
-              </h1>
-              {world.summary ? (
-                <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">{world.summary}</p>
-              ) : null}
-              <div className="flex flex-wrap items-center gap-2.5 pt-2">
-                <Button variant="primary" size="lg" loading={starting} onClick={() => void handleStartNew()}>
-                  <Play aria-hidden="true" />
-                  {t("enter")}
-                </Button>
-                {latestGame ? (
-                  <Button variant="secondary" size="lg" onClick={() => navigateGame(latestGame.id)}>
-                    <ArrowRight aria-hidden="true" />
-                    {t("continue_latest")}
-                  </Button>
+            <div className="relative flex flex-col gap-4 p-5 sm:p-6">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between lg:gap-7">
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  <h1
+                    id="home-world-heading"
+                    className="font-display text-2xl font-semibold tracking-tight text-foreground sm:text-3xl"
+                  >
+                    {world.title}
+                  </h1>
+                  {world.summary ? (
+                    <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-[0.9375rem]">
+                      {world.summary}
+                    </p>
+                  ) : null}
+                </div>
+
+                {world.cover ? (
+                  <div className="hidden aspect-[16/10] w-64 shrink-0 overflow-hidden rounded-md border border-border bg-secondary shadow-[var(--shadow-md)] lg:block">
+                    <img
+                      key={`card-${world.cover}`}
+                      src={`/worlds/${world.cover}`}
+                      alt=""
+                      className="anim-backdrop size-full object-cover"
+                    />
+                  </div>
                 ) : null}
               </div>
+
+              {world.problem ? (
+                <Alert variant="destructive" data-slot="world-problem">
+                  {world.problem}
+                </Alert>
+              ) : null}
+
+              {startError ? (
+                <Alert variant="destructive" data-slot="start-error">
+                  {startError}
+                </Alert>
+              ) : null}
+
+              {/* Primary 2-click CTAs + secondary pack actions */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                {latestForWorld ? (
+                  <>
+                    <Button variant="primary" size="lg" onClick={() => navigateGame(latestForWorld.id)}>
+                      <ArrowRight aria-hidden="true" />
+                      {t("continue_latest")}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      disabled={Boolean(world.problem)}
+                      loading={starting}
+                      onClick={() => void handleStartNew()}
+                    >
+                      <Play aria-hidden="true" />
+                      {t("new_game")}
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    disabled={Boolean(world.problem)}
+                    loading={starting}
+                    onClick={() => void handleStartNew()}
+                  >
+                    <Play aria-hidden="true" />
+                    {t("enter")}
+                  </Button>
+                )}
+
+                <Button
+                  variant="outline"
+                  size="md"
+                  loading={restoring}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload aria-hidden="true" />
+                  {t("open_save")}
+                </Button>
+
+                {canAuthor ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button variant="outline" size="md" onClick={() => setAuthorMode("create")}>
+                      <Sparkles aria-hidden="true" />
+                      {t("author_create")}
+                    </Button>
+                    {canEditWorld ? (
+                      <>
+                        <Button variant="outline" size="md" onClick={() => setEditorOpen(true)}>
+                          <Pencil aria-hidden="true" />
+                          {t("editor_open")}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setAuthorMode("revise")}>
+                          <Wand2 aria-hidden="true" />
+                          {t("author_revise")}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setAuthorMode("translate")}>
+                          <Languages aria-hidden="true" />
+                          {t("author_translate")}
+                        </Button>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Collapsed Getting Ready customizer */}
+              <GettingReady
+                key={worldId}
+                world={world}
+                info={info}
+                onChange={(next) => {
+                  readyRef.current = next;
+                }}
+              />
             </div>
           </section>
         ) : null}
 
-        <PanelSection title={t("worlds")}>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {info.worlds.map((item) => {
-              const selected = item.id === world?.id;
-              return (
-                <SurfaceCard
-                  key={item.id}
-                  interactive
-                  role="button"
-                  tabIndex={0}
-                  aria-pressed={selected}
-                  onClick={() => setLookingAt(item.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setLookingAt(item.id);
-                    }
-                  }}
-                  className={cn(
-                    "flex flex-col gap-1.5 text-start",
-                    selected && "border-primary/70 ring-1 ring-primary/30",
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-semibold text-foreground">{item.title}</span>
-                    {selected ? <StatusBadge tone="active">{t("current")}</StatusBadge> : null}
-                  </div>
-                  {item.summary ? (
-                    <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{item.summary}</p>
-                  ) : null}
-                </SurfaceCard>
-              );
-            })}
-          </div>
-        </PanelSection>
+        {/* World Selector Cards */}
+        <WorldSelector worlds={info.worlds} selectedId={worldId} onSelect={handleSelectWorld} />
 
-        <PanelSection title={t("saves")}>
-          {info.games.length === 0 ? (
-            <EmptyState
-              icon={<BookOpen aria-hidden="true" />}
-              title={t("new_game")}
-              description={world?.summary}
+        {/* Saved Games + Removed-world Saves + Restore */}
+        <SavesSection
+          games={visibleGames}
+          knownWorlds={knownWorlds}
+          publicMode={Boolean(info.publicMode)}
+          restoring={restoring}
+          restoreError={restoreError}
+          onOpenRestore={() => fileInputRef.current?.click()}
+        />
+
+        {/* Lazy-loaded Author & Editor Dialogs */}
+        {authorMode ? (
+          <Suspense fallback={null}>
+            <WorldAuthorDialog
+              open
+              mode={authorMode}
+              world={world}
+              onOpenChange={(nextOpen) => {
+                if (!nextOpen) setAuthorMode(null);
+              }}
+              onDone={handleWorldMutated}
             />
-          ) : (
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {info.games.map((game) => (
-                <SurfaceCard key={game.id} className="flex items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => navigateGame(game.id)}
-                    className="flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 text-start"
-                  >
-                    <span className="w-full truncate text-sm font-medium text-foreground">{game.title || game.id}</span>
-                    <span className="text-xs text-muted-foreground">{game.world}</span>
-                  </button>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button variant="secondary" size="sm" onClick={() => navigateGame(game.id)}>
-                      {t("continue")}
-                    </Button>
-                    <IconButton
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t("delete")}
-                      onClick={() => void deleteGame(game.id)}
-                    >
-                      <Trash2 className="text-muted-foreground hover:text-destructive" aria-hidden="true" />
-                    </IconButton>
-                  </div>
-                </SurfaceCard>
-              ))}
-            </div>
-          )}
-        </PanelSection>
+          </Suspense>
+        ) : null}
+
+        {editorOpen && world ? (
+          <Suspense fallback={null}>
+            <WorldEditorDialog
+              open
+              world={world}
+              onOpenChange={setEditorOpen}
+              onSaved={handleWorldMutated}
+            />
+          </Suspense>
+        ) : null}
       </div>
     </ScrollArea>
   );

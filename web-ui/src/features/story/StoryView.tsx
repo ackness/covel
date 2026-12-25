@@ -1,0 +1,662 @@
+import {
+  ArrowDown, ChevronDown, ChevronLeft, ChevronRight, Columns2, ImagePlus, Loader2, Pencil, Square, Volume2,
+} from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ShownStep } from "@/api/client.ts";
+import { withLanguage } from "@/api/client.ts";
+import { AssetImage } from "@/components/AssetImage.tsx";
+import { Badge } from "@/components/ui/badge.tsx";
+import { Button } from "@/components/ui/button.tsx";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
+import { visibleWindow, type CastMember } from "@/lib/headless.ts";
+import { getSoundVolume } from "@/lib/sound.ts";
+import { cn } from "@/lib/utils";
+import { useReadingPrefs } from "@/hooks/use-reading-prefs.ts";
+import { useApp } from "@/state/app.tsx";
+import { BlockView, Prose, type ChooseHandler } from "./Prose.tsx";
+
+const hasVisibleContent = (step: ShownStep) => Boolean(step.said) || step.shows.some((s) => s.block.type !== "sound");
+
+export type StoryViewProps = {
+  gameId: string;
+  steps: readonly ShownStep[];
+  screenGen: number;
+  pendingSaid: string | null;
+  preview: string;
+  busy: boolean;
+  editingSeq?: number;
+  cast: readonly CastMember[];
+  onEdit: (step: ShownStep) => void;
+  onChoose: ChooseHandler;
+  onSwitchVersion: (target: number) => void;
+};
+
+type SpeechState = { key: string; status: "loading" | "playing" };
+
+export function StoryView({
+  gameId,
+  steps,
+  screenGen,
+  pendingSaid,
+  preview,
+  busy,
+  editingSeq,
+  cast,
+  onEdit,
+  onChoose,
+  onSwitchVersion,
+}: StoryViewProps) {
+  const { info, language, t } = useApp();
+  const { prefs } = useReadingPrefs();
+
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const anchorRef = useRef<HTMLElement | null>(null);
+  const preserveRef = useRef<{ fromBottom: number } | null>(null);
+  const followingRef = useRef(true);
+  const prevStepCountRef = useRef(0);
+  const prevAnchoredGenRef = useRef(screenGen);
+  const prevLimitRef = useRef(prefs.visibleMessages);
+
+  const [extraShown, setExtraShown] = useState(0);
+  const [showToEnd, setShowToEnd] = useState(false);
+  const [comparingSeqs, setComparingSeqs] = useState<ReadonlySet<number>>(() => new Set());
+  const [openUpdateMap, setOpenUpdateMap] = useState<Record<number, boolean>>({});
+  const [illustrations, setIllustrations] = useState<Record<string, string>>({});
+  const [drawingKeys, setDrawingKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [entryErrors, setEntryErrors] = useState<Record<string, string>>({});
+  const [speech, setSpeech] = useState<SpeechState | null>(null);
+
+  const speechCacheRef = useRef(new Map<string, string>());
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const speechAbortRef = useRef<AbortController | null>(null);
+  const speechKeyRef = useRef<string | null>(null);
+  const imageAbortRef = useRef<AbortController | null>(null);
+
+  const stopSpeech = useCallback(() => {
+    speechKeyRef.current = null;
+    speechAbortRef.current?.abort();
+    speechAbortRef.current = null;
+    if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current.pause();
+      audioRef.current.removeAttribute("src");
+      audioRef.current.load();
+      audioRef.current = null;
+    }
+    setSpeech(null);
+  }, []);
+
+  /* Reset speech & image requests cleanly on unmount or when models config changes. */
+  useEffect(() => {
+    const onModels = () => {
+      speechCacheRef.current.clear();
+      stopSpeech();
+    };
+    window.addEventListener("covel:models", onModels);
+    return () => {
+      window.removeEventListener("covel:models", onModels);
+      stopSpeech();
+      imageAbortRef.current?.abort();
+      speechCacheRef.current.clear();
+    };
+  }, [stopSpeech]);
+
+  /* Reset transient compare panels on full screen resets (undo / branch switch). */
+  const prevScreenGenRef = useRef(screenGen);
+  useEffect(() => {
+    if (prevScreenGenRef.current !== screenGen) {
+      prevScreenGenRef.current = screenGen;
+      setComparingSeqs(new Set());
+    }
+  }, [screenGen]);
+
+  /* Reset extraShown when user changes visibleMessages limit in Reading settings. */
+  const visibleSteps = useMemo(() => steps.filter(hasVisibleContent), [steps]);
+  const effectiveExtra = prevLimitRef.current === prefs.visibleMessages ? extraShown : 0;
+  useEffect(() => {
+    if (prevLimitRef.current !== prefs.visibleMessages) {
+      prevLimitRef.current = prefs.visibleMessages;
+      setExtraShown(0);
+    }
+  }, [prefs.visibleMessages]);
+
+  const { start, hidden } = visibleWindow(visibleSteps.length, prefs.visibleMessages, effectiveExtra);
+  const shown = useMemo(() => visibleSteps.slice(start), [visibleSteps, start]);
+
+  const latestStorySeq = useMemo(() => {
+    for (let i = shown.length - 1; i >= 0; i--) {
+      if (shown[i]!.shows.some((s) => s.story)) return shown[i]!.seq;
+    }
+    return -1;
+  }, [shown]);
+
+  /* Preserve scroll position on Show Earlier, follow bottom on full screen load, or anchor live replies at their opening line. */
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (preserveRef.current) {
+      el.scrollTop = Math.max(0, el.scrollHeight - preserveRef.current.fromBottom);
+      preserveRef.current = null;
+    } else if (followingRef.current) {
+      const bottom = Math.max(0, el.scrollHeight - el.clientHeight);
+      const anchor = anchorRef.current;
+      const isIncrementalLiveStep =
+        prevStepCountRef.current > 0 &&
+        prevAnchoredGenRef.current === screenGen &&
+        visibleSteps.length > prevStepCountRef.current;
+      if (anchor && anchor.isConnected && isIncrementalLiveStep) {
+        const top = Math.max(0, el.scrollTop + anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - 24);
+        el.scrollTop = Math.min(bottom, top);
+      } else {
+        el.scrollTop = bottom;
+      }
+    }
+    prevStepCountRef.current = visibleSteps.length;
+    prevAnchoredGenRef.current = screenGen;
+    setShowToEnd(el.scrollHeight - el.scrollTop - el.clientHeight >= 80);
+  }, [shown, preview, pendingSaid, busy, visibleSteps.length, screenGen]);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    followingRef.current = dist < 120;
+    setShowToEnd(dist >= 80);
+  }, []);
+
+  const jumpToEnd = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    anchorRef.current = null;
+    followingRef.current = true;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ top: el.scrollHeight, behavior: reduced ? "instant" : "smooth" });
+  }, []);
+
+  const handleShowEarlier = useCallback(() => {
+    const el = scrollRef.current;
+    if (el) preserveRef.current = { fromBottom: el.scrollHeight - el.scrollTop };
+    const inc = typeof prefs.visibleMessages === "number" ? prefs.visibleMessages : hidden;
+    setExtraShown((n) => n + inc);
+  }, [prefs.visibleMessages, hidden]);
+
+  const toggleCompare = useCallback((seq: number) => {
+    setComparingSeqs((prev) => {
+      const next = new Set(prev);
+      if (next.has(seq)) next.delete(seq);
+      else next.add(seq);
+      return next;
+    });
+  }, []);
+
+  const handleListen = useCallback(
+    async (entryKey: string, text: string) => {
+      if (speechKeyRef.current === entryKey) {
+        stopSpeech();
+        return;
+      }
+      stopSpeech();
+      setEntryErrors((prev) => {
+        if (!(entryKey in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[entryKey];
+        return copy;
+      });
+      let asset = speechCacheRef.current.get(entryKey);
+      if (!asset) {
+        const clean = text.trim().slice(0, 4000);
+        if (!clean) return;
+        const ac = new AbortController();
+        speechAbortRef.current = ac;
+        speechKeyRef.current = entryKey;
+        setSpeech({ key: entryKey, status: "loading" });
+        try {
+          const response = await fetch(withLanguage("/speech", language), {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ text: clean, ...(gameId ? { gameId } : {}) }),
+            signal: ac.signal,
+          });
+          const data = (await response.json()) as { ok?: boolean; asset?: string; error?: { message?: string } };
+          if (speechKeyRef.current !== entryKey || ac.signal.aborted) return;
+          if (!response.ok || !data.ok || !data.asset) {
+            stopSpeech();
+            setEntryErrors((prev) => ({ ...prev, [entryKey]: data.error?.message || t("speech_failed") }));
+            return;
+          }
+          asset = data.asset;
+          speechCacheRef.current.set(entryKey, asset);
+        } catch {
+          if (speechKeyRef.current === entryKey && !ac.signal.aborted) {
+            stopSpeech();
+            setEntryErrors((prev) => ({ ...prev, [entryKey]: t("speech_failed") }));
+          }
+          return;
+        }
+      }
+      const audio = Object.assign(new Audio(`/assets/${encodeURIComponent(asset)}`), { volume: getSoundVolume() });
+      audioRef.current = audio;
+      speechKeyRef.current = entryKey;
+      setSpeech({ key: entryKey, status: "playing" });
+      audio.onended = () => {
+        if (audioRef.current === audio) stopSpeech();
+      };
+      audio.onerror = () => {
+        if (audioRef.current !== audio) return;
+        speechCacheRef.current.delete(entryKey);
+        stopSpeech();
+        setEntryErrors((prev) => ({ ...prev, [entryKey]: t("speech_failed") }));
+      };
+      try {
+        await audio.play();
+      } catch {
+        if (audioRef.current === audio) {
+          stopSpeech();
+          setEntryErrors((prev) => ({ ...prev, [entryKey]: t("speech_failed") }));
+        }
+      }
+    },
+    [gameId, language, stopSpeech, t],
+  );
+
+  const handleIllustrate = useCallback(
+    async (entryKey: string, text: string) => {
+      const prompt = text.trim().slice(0, 2000);
+      if (!prompt) return;
+      setEntryErrors((prev) => {
+        if (!(entryKey in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[entryKey];
+        return copy;
+      });
+      setDrawingKeys((prev) => new Set(prev).add(entryKey));
+      if (!imageAbortRef.current || imageAbortRef.current.signal.aborted) {
+        imageAbortRef.current = new AbortController();
+      }
+      const signal = imageAbortRef.current.signal;
+      try {
+        const response = await fetch(withLanguage("/image", language), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ prompt, ...(gameId ? { gameId } : {}) }),
+          signal,
+        });
+        const data = (await response.json()) as { ok?: boolean; asset?: string; error?: { message?: string } };
+        if (signal.aborted) return;
+        if (!response.ok || !data.ok || !data.asset) {
+          setEntryErrors((prev) => ({ ...prev, [entryKey]: data.error?.message || t("asset_failed") }));
+          return;
+        }
+        setIllustrations((prev) => ({ ...prev, [entryKey]: data.asset! }));
+      } catch {
+        if (!signal.aborted) {
+          setEntryErrors((prev) => ({ ...prev, [entryKey]: t("asset_failed") }));
+        }
+      } finally {
+        setDrawingKeys((prev) => {
+          const next = new Set(prev);
+          next.delete(entryKey);
+          return next;
+        });
+      }
+    },
+    [gameId, language, t],
+  );
+
+  const hasSpeech = Boolean(info?.hasSpeech);
+  const hasImage = Boolean(info?.hasImage);
+  const loadingLabel = t("asset_loading");
+  const failedLabel = t("asset_failed");
+
+  return (
+    <div className="story-wrap relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        aria-live="polite"
+        className="story covel-scroll min-h-0 flex-1"
+      >
+        <div className="mx-auto flex w-full max-w-[var(--measure)] flex-col gap-5 px-4 py-6 sm:px-6">
+          {hidden > 0 ? (
+            <div className="flex justify-center">
+              <Button variant="outline" size="sm" onClick={handleShowEarlier} className="show-earlier rounded-full px-4">
+                {t("show_earlier", { count: hidden })}
+              </Button>
+            </div>
+          ) : null}
+
+          {shown.map((step, idx) => {
+            const visible = step.shows.filter((s) => s.block.type !== "sound");
+            const storyShows = visible.filter((s) => s.story);
+            const updateShows = visible.filter((s) => !s.story);
+            const hasStory = storyShows.length > 0;
+            const isLatestStep = idx === shown.length - 1;
+            const isLatestStory = step.seq === latestStorySeq;
+            const versions = step.versions && step.versions.length > 1 ? step.versions : undefined;
+            const versionIndex = versions ? versions.findIndex((v) => v.seq === step.seq) : -1;
+            const comparing = comparingSeqs.has(step.seq) && versionIndex >= 0;
+            const updatesDefaultOpen = prefs.updatesOpen || isLatestStory;
+            const updatesOpen = step.seq in openUpdateMap ? openUpdateMap[step.seq]! : updatesDefaultOpen;
+
+            return (
+              <article
+                key={step.seq}
+                data-seq={step.seq}
+                ref={(node) => {
+                  if (isLatestStep && hasStory) anchorRef.current = node;
+                }}
+                className="anim-prose-in space-y-3"
+              >
+                {step.said ? (
+                  <div className="flex justify-end">
+                    <div
+                      data-seq={step.seq}
+                      className={cn(
+                        "said group/said relative flex max-w-[85%] items-start gap-2 rounded-lg border px-3.5 py-2.5 text-sm leading-relaxed shadow-[var(--shadow-sm)]",
+                        editingSeq === step.seq
+                          ? "editing-target border-primary bg-[var(--said-bg)] ring-2 ring-primary/25"
+                          : "border-[var(--said-line)] bg-[var(--said-bg)] text-foreground",
+                      )}
+                    >
+                      <span className="said-text whitespace-pre-wrap break-words">{step.said}</span>
+                      {step.parent !== null ? (
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          disabled={busy}
+                          onClick={() => onEdit(step)}
+                          aria-label={t("edit")}
+                          className="said-edit -me-1 -mt-0.5 h-6 shrink-0 px-1.5 text-[11px] text-muted-foreground opacity-80 transition-opacity hover:text-foreground group-hover/said:opacity-100"
+                        >
+                          <Pencil className="size-3" aria-hidden="true" />
+                          <span>{t("edit")}</span>
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+
+                {hasStory ? (
+                  <>
+                    {!comparing
+                      ? storyShows.map((item, sIdx) => {
+                          const entryKey = `${gameId}:${step.seq}:${sIdx}:${item.block.type === "text" ? item.block.text : ""}`;
+                          const text = item.block.type === "text" ? item.block.text : "";
+                          const picAsset = illustrations[entryKey];
+                          const isDrawing = drawingKeys.has(entryKey);
+                          const speechState = speech?.key === entryKey ? speech.status : null;
+                          const err = entryErrors[entryKey];
+
+                          return (
+                            <div key={sIdx} className="space-y-2.5">
+                              <BlockView
+                                block={item.block}
+                                isStory
+                                cast={cast}
+                                disabled={busy}
+                                onChoose={onChoose}
+                                loadingLabel={loadingLabel}
+                                failedLabel={failedLabel}
+                              />
+
+                              {(hasSpeech || hasImage) && text.trim() ? (
+                                <div className="prose-actions flex flex-wrap items-center gap-1.5">
+                                  {hasSpeech ? (
+                                    <Button
+                                      variant="ghost"
+                                      size="xs"
+                                      aria-pressed={speechState !== null}
+                                      onClick={() => void handleListen(entryKey, text)}
+                                      className="prose-listen text-muted-foreground hover:text-foreground"
+                                    >
+                                      {speechState === "loading" ? (
+                                        <Loader2 className="animate-spin" aria-hidden="true" />
+                                      ) : speechState === "playing" ? (
+                                        <Square aria-hidden="true" />
+                                      ) : (
+                                        <Volume2 aria-hidden="true" />
+                                      )}
+                                      {speechState === "loading"
+                                        ? t("listen_loading")
+                                        : speechState === "playing"
+                                          ? t("listen_stop")
+                                          : t("listen")}
+                                    </Button>
+                                  ) : null}
+                                  {hasImage ? (
+                                    <Button
+                                      variant="ghost"
+                                      size="xs"
+                                      disabled={isDrawing}
+                                      onClick={() => void handleIllustrate(entryKey, text)}
+                                      className="prose-illustrate text-muted-foreground hover:text-foreground"
+                                    >
+                                      {isDrawing ? (
+                                        <Loader2 className="animate-spin" aria-hidden="true" />
+                                      ) : (
+                                        <ImagePlus aria-hidden="true" />
+                                      )}
+                                      {isDrawing ? t("illustrate_loading") : t("illustrate")}
+                                    </Button>
+                                  ) : null}
+                                  {err ? (
+                                    <small role="alert" className="speech-error text-xs text-destructive">
+                                      {err}
+                                    </small>
+                                  ) : null}
+                                </div>
+                              ) : null}
+
+                              {picAsset ? (
+                                <div className="prose-picture overflow-hidden rounded-md border border-border bg-secondary/40 shadow-[var(--shadow-sm)]">
+                                  <AssetImage
+                                    assetRef={picAsset}
+                                    alt=""
+                                    loadingLabel={loadingLabel}
+                                    failedLabel={failedLabel}
+                                    className="aspect-[16/10] w-full object-cover"
+                                  />
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })
+                      : null}
+
+                    {versions && versionIndex >= 0 ? (
+                      <div className="space-y-2.5">
+                        <div className="reply-versions flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            aria-label={t("version_prev")}
+                            title={t("version_prev")}
+                            disabled={busy || versionIndex === 0}
+                            onClick={() => {
+                              const target = versions[versionIndex - 1]?.target;
+                              if (target !== undefined) onSwitchVersion(target);
+                            }}
+                            className="h-7 px-1.5"
+                          >
+                            <ChevronLeft aria-hidden="true" />
+                          </Button>
+                          <span className="version-count covel-tabular px-1">
+                            {versionIndex + 1} / {versions.length}
+                          </span>
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            aria-label={t("version_next")}
+                            title={t("version_next")}
+                            disabled={busy || versionIndex === versions.length - 1}
+                            onClick={() => {
+                              const target = versions[versionIndex + 1]?.target;
+                              if (target !== undefined) onSwitchVersion(target);
+                            }}
+                            className="h-7 px-1.5"
+                          >
+                            <ChevronRight aria-hidden="true" />
+                          </Button>
+                          <Button
+                            variant={comparing ? "secondary" : "ghost"}
+                            size="xs"
+                            aria-pressed={comparing}
+                            onClick={() => toggleCompare(step.seq)}
+                            className="version-compare-toggle"
+                          >
+                            <Columns2 aria-hidden="true" />
+                            {t("version_compare")}
+                          </Button>
+                        </div>
+
+                        {comparing ? (
+                          <div className="version-compare grid grid-cols-1 gap-3 md:grid-cols-2">
+                            {versions.map((v, vIdx) => {
+                              const active = v.seq === step.seq;
+                              const showSaid = new Set(versions.map((item) => item.said ?? "")).size > 1;
+                              return (
+                                <div
+                                  key={v.seq}
+                                  className={cn(
+                                    "version-card flex flex-col gap-2.5 rounded-md border p-3.5 shadow-[var(--shadow-sm)]",
+                                    active ? "active border-primary/60 bg-card" : "border-border bg-secondary/50",
+                                  )}
+                                >
+                                  <div className="version-card-head flex items-center justify-between gap-2 border-b border-border pb-2">
+                                    <strong className="text-xs font-semibold text-foreground">
+                                      {t("version_label", { count: vIdx + 1 })}
+                                    </strong>
+                                    {active ? (
+                                      <Badge variant="default">{t("current")}</Badge>
+                                    ) : (
+                                      <Button
+                                        variant="secondary"
+                                        size="xs"
+                                        disabled={busy}
+                                        onClick={() => onSwitchVersion(v.target)}
+                                      >
+                                        {t("version_use")}
+                                      </Button>
+                                    )}
+                                  </div>
+                                  {showSaid && v.said ? (
+                                    <p className="version-said rounded-sm bg-[var(--said-bg)] px-2.5 py-1.5 text-xs text-foreground">
+                                      {v.said}
+                                    </p>
+                                  ) : null}
+                                  <div className="version-card-body space-y-2.5">
+                                    {v.texts.map((txt, ti) => (
+                                      <Prose
+                                        key={ti}
+                                        text={txt}
+                                        cast={cast}
+                                        loadingLabel={loadingLabel}
+                                        failedLabel={failedLabel}
+                                      />
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {updateShows.length > 0 ? (
+                      <Collapsible
+                        open={updatesOpen}
+                        onOpenChange={(open) => setOpenUpdateMap((prev) => ({ ...prev, [step.seq]: open }))}
+                        className="turn-updates rounded-md border border-border/80 bg-secondary/35"
+                      >
+                        <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+                          <span>{t("turn_updates", { count: updateShows.length })}</span>
+                          <ChevronDown
+                            className={cn(
+                              "size-3.5 transition-transform duration-[var(--dur-fast)]",
+                              updatesOpen && "rotate-180",
+                            )}
+                            aria-hidden="true"
+                          />
+                        </CollapsibleTrigger>
+                        <CollapsibleContent>
+                          <div className="turn-updates-body space-y-2.5 border-t border-border/70 px-3 py-2.5">
+                            {updateShows.map((u, ui) => (
+                              <BlockView
+                                key={ui}
+                                block={u.block}
+                                disabled={busy}
+                                onChoose={onChoose}
+                                loadingLabel={loadingLabel}
+                                failedLabel={failedLabel}
+                              />
+                            ))}
+                          </div>
+                        </CollapsibleContent>
+                      </Collapsible>
+                    ) : null}
+                  </>
+                ) : (
+                  <div className="space-y-2.5">
+                    {visible.map((item, vi) => (
+                      <BlockView
+                        key={vi}
+                        block={item.block}
+                        isStory={item.story}
+                        cast={cast}
+                        disabled={busy}
+                        onChoose={onChoose}
+                        loadingLabel={loadingLabel}
+                        failedLabel={failedLabel}
+                      />
+                    ))}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+
+          {/* Live area: aria-live="off" so screen readers announce finished replies once instead of every chunk. */}
+          <div className="live space-y-3" aria-live="off">
+            {pendingSaid ? (
+              <div className="flex justify-end">
+                <p className="said said-text max-w-[85%] rounded-lg border border-[var(--said-line)] bg-[var(--said-bg)] px-3.5 py-2.5 text-sm leading-relaxed text-foreground opacity-85">
+                  {pendingSaid}
+                </p>
+              </div>
+            ) : null}
+            {busy ? (
+              preview && prefs.streamText ? (
+                <Prose
+                  text={preview}
+                  streaming
+                  cast={cast}
+                  loadingLabel={loadingLabel}
+                  failedLabel={failedLabel}
+                />
+              ) : (
+                <div className="waiting flex items-center gap-2.5 py-1 text-xs text-muted-foreground">
+                  <div className="covel-working-bar h-0.5 w-16 rounded-full" aria-hidden="true" />
+                  <span>{t("waiting")}</span>
+                </div>
+              )
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      {showToEnd ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={jumpToEnd}
+          className="to-end absolute bottom-3 left-1/2 z-[var(--z-sticky)] -translate-x-1/2 rounded-full border-border bg-popover/95 px-3.5 shadow-[var(--shadow-md)] backdrop-blur-sm"
+        >
+          <ArrowDown aria-hidden="true" />
+          {t("to_end")}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
