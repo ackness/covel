@@ -1,0 +1,315 @@
+import type { Failure, Json, Result } from "#kernel";
+import type { ScreenEvent, ShownStep } from "../messages.ts";
+import { el, ICONS, svgIcon } from "./dom.ts";
+import { openGameSettings } from "./settings/game.ts";
+import { createSide } from "./side.ts";
+import { activeMode, address, applyTheme, askRemoval, frame, json, open, post, resolvedTheme, state, t } from "./start.ts";
+import { createStory, drawBlock } from "./story.ts";
+
+/** `encoded` is the id as it stands in an address: the browser encodes it there. */
+export async function openGame(encoded: string, draft: string, turn: number): Promise<void> {
+  state.lookingAt = undefined;
+  const game = state.info.games.find((game) => encodeURIComponent(game.id) === encoded);
+  const world = state.info.worlds.find((world) => world.id === game?.world);
+  await applyTheme(world);
+  if (turn !== state.opening) return;
+  const path = `/games/${encoded}`;
+  const left = new AbortController();
+  const notice = el("div", { className: "notice", role: "alert" });
+  const focus = el("div", { className: "focus" });
+  const input = el("textarea", {
+    value: draft,
+    rows: 1,
+    placeholder: t("say"),
+    ariaLabel: t("say"),
+    onkeydown: (event: KeyboardEvent) => {
+      if (event.key === "Escape" && editing) return (event.preventDefault(), edit(undefined, true));
+      // While an input method is open, Enter picks a word.
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      composer.requestSubmit();
+    },
+  });
+  const send = el("button", { className: "primary", textContent: t("send") });
+  const stopRequest = () => void post(`${path}/stop`, null);
+  const stop = el("button", { className: "stop", hidden: true, textContent: t("stop"), onclick: stopRequest });
+  const editBanner = el(
+    "div",
+    { className: "editing", hidden: true },
+    el("span", { textContent: t("editing") }),
+    el("button", { textContent: t("cancel"), onclick: () => edit(undefined, true) }),
+  );
+  const composer = el(
+    "form",
+    {
+      onsubmit: (event: SubmitEvent) => {
+        event.preventDefault();
+        const text = input.value.trim();
+        if (!text) return;
+        if (editing) void rewrite(editing.parent, text);
+        else void call("main@1/respond", { text });
+      },
+    },
+    input,
+    send,
+  );
+  const details = el("dialog", { onclick: (event) => { if (event.target === details) details.close(); }, onclose: () => details.classList.remove("side-drawer") });
+
+  /** The newest step this page has seen, and whether there is one to take back. */
+  let seen = 0;
+  let undoable = false;
+  let turnCount = 0;
+  let editing: { seq: number; parent: number } | undefined;
+  let afterViews: (() => void) | undefined;
+  /** This page waits for the answer to its own request. */
+  let sending = false;
+  /** The game has not said yet that it is the player's turn; another page may have made it work. */
+  let working = true;
+  const busy = () => sending || working;
+  /** The last call. Until it is known to have arrived, perhaps only its answer got lost, so trying again must use the same request id. */
+  let last: { what: string; request: string; text?: string; arrived: boolean } | undefined;
+  /** Last seen bar fractions, so a rise or fall can be highlighted briefly on the next update. */
+  let shares: Map<string, number> | undefined;
+
+  /** What to say is only proposed: it goes into the box, where it can still be changed. */
+  function choose({ call: name, input: value }: { call: string; input: Json }): void {
+    if (name !== "main@1/respond") return void call(name, value);
+    input.value = (value as { text: string }).text;
+    input.focus();
+  }
+
+  const storyView = createStory({
+    isBusy: busy,
+    editingSeq: () => editing?.seq,
+    onEdit: (step) => edit(step),
+    onChoose: choose,
+    onStepArrived: (step) => {
+      if (last && !last.arrived && step.request === last.request) {
+        last.arrived = true;
+        if (!sending && input.value === last.text) input.value = "";
+      }
+    },
+  });
+  const side = createSide({ world, onChoose: choose, signal: left.signal });
+  const main = el("main", { className: "game" }, el("section", { className: "reading" }, storyView.wrap, notice, focus, editBanner, stop, composer), side.panel, details, side.drawer);
+  side.bindMain(main);
+
+  const turnBadge = el("span", { className: "turn-badge" });
+  const updateTurn = (steps?: ShownStep[]) => {
+    if (steps) turnCount = steps.filter((s) => s.said || s.shows.some((x) => x.story)).length;
+    turnBadge.textContent = turnCount > 0 ? t("turn").replace("{count}", String(turnCount)) : "";
+  };
+  const adjust = el("button", { type: "button", className: "icon-btn", ariaLabel: t("adjust"), title: t("adjust"), ariaHasPopup: "dialog" }, svgIcon(ICONS.settings));
+  const undo = el("button", { type: "button", textContent: t("undo"), onclick: () => { moreMenu.open = false; void call("kernel@1/undo", null); } });
+  const gameId = game?.id ?? decodeURIComponent(encoded);
+  const mobilePlugins = el("button", { type: "button", className: "menu-mobile-only", textContent: t("plugins"), onclick: () => { moreMenu.open = false; adjust.click(); } });
+  const mobileMode = el("button", { type: "button", className: "menu-mobile-only", onclick: () => { moreMenu.open = false; shellControls.toggleMode(); syncMobileMode(); } });
+  const mobileSettings = el("button", { type: "button", className: "menu-mobile-only", textContent: t("settings"), onclick: () => { moreMenu.open = false; shellControls.openSettings(); } });
+  const moreMenu = el(
+    "details",
+    { className: "menu" },
+    el("summary", { ariaLabel: t("more"), title: t("more") }, svgIcon(ICONS.more)),
+    el(
+      "div",
+      { className: "menu-list" },
+      undo,
+      el("a", { href: `/games/${encoded}/save`, download: `${gameId}.json`, textContent: t("download"), onclick: () => { moreMenu.open = false; } }),
+      el("button", { type: "button", className: "problem", textContent: t("delete"), onclick: () => { moreMenu.open = false; askRemoval(gameId); } }),
+      mobilePlugins,
+      mobileMode,
+      mobileSettings,
+    ),
+  );
+  const syncMobileMode = () => {
+    const meta = resolvedTheme(world).meta;
+    mobileMode.hidden = (meta?.modes.length ?? 1) <= 1;
+    mobileMode.textContent = activeMode(meta) === "dark" ? t("light_mode") : t("dark_mode");
+  };
+  syncMobileMode();
+  const needsChoice = () => !focus.classList.contains("ideas") && focus.childElementCount > 0;
+
+  function edit(step?: ShownStep, clear = false): void {
+    editing = step && step.parent !== null ? { seq: step.seq, parent: step.parent } : undefined;
+    storyView.markEditing(editing?.seq);
+    editBanner.hidden = !editing;
+    composer.hidden = needsChoice() && !editing;
+    if (editing && step?.said) {
+      input.value = step.said;
+      input.focus();
+      input.setSelectionRange(step.said.length, step.said.length);
+    } else if (clear) input.value = "";
+    update();
+  }
+
+  function update(): void {
+    main.ariaBusy = String(busy());
+    document.documentElement.dataset.state = busy() ? "working" : notice.childNodes.length ? "failed" : composer.hidden ? "choice" : "idle";
+    for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button, .said-edit")) button.disabled = busy();
+    send.hidden = busy();
+    stop.hidden = !busy();
+    adjust.disabled = busy() || !adjust.onclick;
+    undo.disabled = busy() || !undoable;
+    storyView.syncBusy(busy());
+  }
+
+  async function call(name: string, value: Json, retry?: () => void, at = seen) {
+    if (busy()) return false;
+    const what = JSON.stringify([name, value]);
+    const text = name === "main@1/respond" ? (value as { text: string }).text : undefined;
+    if (!last || last.arrived || last.what !== what) last = { what, request: `${Date.now()}-${Math.random()}`, text, arrived: false };
+    const mine = last;
+    storyView.clearAnchor();
+    if (text) {
+      if (input.value.trim() === text) input.value = ""; // When trying again they may be writing the next one already.
+      storyView.showSaid(text);
+    }
+    notice.replaceChildren();
+    sending = true;
+    update();
+    const result = await post<Result>(`${path}/call`, { name, input: value, request: mine.request, seen: at });
+    sending = false;
+    if (result.ok) mine.arrived = true;
+    else if (!mine.arrived) {
+      report(result.error, retry ?? (() => void call(name, value, undefined, at)));
+      if (name === "kernel@1/change" && result.error.code === "unavailable") notice.append(result.error.message);
+      if (text) input.value ||= text;
+    }
+    update();
+    return result.ok && result;
+  }
+
+  /** Rewinds to before an earlier utterance, waits for the new head `seen`, then sends the replacement. */
+  async function rewrite(parent: number, text: string): Promise<void> {
+    const before = seen;
+    if (!(await call("kernel@1/goto", { step: parent }, () => void rewrite(parent, text)))) return;
+    edit();
+    const sendNext = () => void call("main@1/respond", { text });
+    if (seen !== before) sendNext();
+    else afterViews = sendNext;
+  }
+
+  function report(error: Failure, again: () => void): void {
+    notice.replaceChildren(
+      el("span", { textContent: t(error.code), title: error.message }),
+      error.retryable && el("button", { textContent: t("retry"), onclick: again }) || "",
+    );
+  }
+
+  function receive(event: ScreenEvent): void {
+    switch (event.type) {
+      case "removed":
+        state.leave();
+        return void frame(world, {}, el("p", { className: "notice", role: "alert", textContent: t("removed") }));
+      case "screen": {
+        details.close(); // What it shows may have been undone.
+        side.closeDrawer();
+        if (editing && !event.steps.some((step) => step.seq === editing!.seq)) edit();
+        notice.replaceChildren();
+        working = true;
+        storyView.showScreen(event.steps);
+        updateTurn(event.steps);
+        break;
+      }
+      case "step": {
+        if (details.querySelector(".adjust")) details.close();
+        notice.replaceChildren();
+        working = true; // Until the views come: the game may go on by itself.
+        const hasStory = storyView.appendStep(event.step);
+        if (event.step.said || hasStory) {
+          turnCount += 1;
+          updateTurn();
+        }
+        break;
+      }
+      case "preview":
+        working = true;
+        storyView.appendPreview(event.text);
+        break;
+      case "failed":
+        working = false;
+        report(event.error, () => void open(input.value)); // Whoever opens a game sets it going again.
+        break;
+      case "views": {
+        storyView.clearPreview();
+        working = false;
+        seen = event.seen;
+        adjust.onclick = event.main ? () => openGameSettings({ details, view: event, world, gameId, call, onStop: stopRequest, onRetry: () => adjust.click(), onChoose: choose }) : null;
+        undoable = event.undo;
+        const nextShares = new Map<string, number>();
+        side.render(event.status, event.panel, shares, nextShares);
+        const focusBlocks = event.focus.filter((item) => item.block.type !== "sound");
+        focus.replaceChildren(...[...focusBlocks, ...event.ideas].flatMap(({ plugin, block }) => drawBlock(block, { plugin, shares, nextShares, onChoose: choose }) ?? []));
+        shares = nextShares;
+        // Who has to choose cannot type; who only gets ideas can.
+        focus.classList.toggle("ideas", focusBlocks.length === 0);
+        composer.hidden = focusBlocks.length > 0 && !editing;
+        if (composer.hidden) {
+          if (document.activeElement === document.body) focus.querySelector("button")?.focus(); // The one just used is gone.
+        } else if (matchMedia("(hover: hover)").matches) input.focus();
+        break;
+      }
+    }
+    update();
+    if (event.type === "views" && afterViews) {
+      const next = afterViews;
+      afterViews = undefined;
+      next();
+    }
+  }
+
+  state.leave = () => {
+    left.abort();
+    delete document.documentElement.dataset.state;
+  };
+  addEventListener(
+    "keydown",
+    (event) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+      if (!/^[1-9]$/.test(event.key) || busy() || document.querySelector("dialog[open]")) return;
+      if (document.activeElement?.matches("input, textarea, select, [contenteditable]")) return;
+      const button = focus.querySelectorAll<HTMLButtonElement>(".choices button")[Number(event.key) - 1];
+      if (button && !button.disabled) (event.preventDefault(), button.click());
+    },
+    { signal: left.signal },
+  );
+  /** Like an EventSource, which can only GET, see the server. */
+  async function listen(): Promise<void> {
+    const response = await fetch(address(`${path}/events`), { ...json, body: "null", signal: left.signal });
+    if (!response.ok) {
+      const { error } = (await response.json()) as Extract<Result, { ok: false }>; // Fails for the page of a broken proxy, which is worth another try.
+      if (error.code === "not_found") return receive({ type: "removed" });
+      working = false;
+      report(error, () => void open(input.value));
+      return update();
+    }
+    let buffer = "";
+    for (const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader(); ; ) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const events = (buffer + value).split("\n\n");
+      buffer = events.pop()!;
+      for (const event of events) if (event.startsWith("data: ")) storyView.grow(() => receive(JSON.parse(event.slice("data: ".length))));
+    }
+    throw new Error("The connection ended");
+  }
+  const connect = (): void =>
+    void listen().catch(() => {
+      if (left.signal.aborted) return;
+      notice.replaceChildren(t("offline"));
+      update();
+      setTimeout(() => left.signal.aborted || connect(), 2000);
+    });
+  connect();
+
+  const topbar = el(
+    "header",
+    { className: "topbar" },
+    el("a", { className: "back-link", href: "#" }, svgIcon(ICONS.back), el("span", { textContent: t("worlds") })),
+    world?.cover && el("img", { className: "session-thumb", src: `/worlds/${world.cover}`, alt: "" }),
+    el("h1", { textContent: world?.title ?? game?.id ?? "" }),
+    turnBadge,
+    el("div", { className: "topbar-actions" }, adjust, moreMenu, side.button),
+  );
+  const shellControls = frame(world, { inGame: true, gameId, topbar, onPlugins: () => adjust.click() }, main);
+  update();
+}

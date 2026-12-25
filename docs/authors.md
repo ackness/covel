@@ -8,15 +8,15 @@ Read the prose once for what the player knows at the start. Write down where the
 
 Read it again for things that can change. Give each one a single owner. A bag of coins belongs in items. Trust that rises after a kindness belongs on the sheet. A road that reopens on day six is a plot point. Keep the reasons behind a betrayal aside until you know what should reveal them.
 
-Start with [mist-harbour](../worlds/mist-harbour/world.json) or see [mistport](../worlds/mistport/world.json) for a larger example. The folder name is the pack id. Use letters, digits, hyphens and underscores.
+Start from [templates/world](../templates/world/world.json), or see [mist-harbour](../worlds/mist-harbour/world.json) and [mistport](../worlds/mistport/world.json) for full bundled examples. The folder name is the pack id. Use letters, digits, hyphens and underscores.
 
 ```sh
 pnpm install --frozen-lockfile
 mkdir -p ~/.covel-v3/packs
-cp -R worlds/mist-harbour ~/.covel-v3/packs/pass
+cp -R templates/world ~/.covel-v3/packs/pass
 ```
 
-Edit the copy's `world.json`. Set `title` and optional `summary` by language, e.g. `{"en":"The Pass","zh":"山口"}`. Both are public. Optional `cover` names a PNG, JPG or WebP file. See [themes](../README.md#themes) for `theme` and `style`.
+Edit the copy's `world.json`. Set `title` and optional `summary` by language, e.g. `{"en":"The Pass","zh":"山口"}`. Both are public. Optional `cover` names a PNG, JPG or WebP file. See [themes](themes.md) for `theme` and `style`.
 
 List the plugins you need in `plugins`. Set `main` to `official.narrator`. To ask character questions first, include `official.character` and set `first` to its id. Put each plugin's settings under its full id in `settings`. Remove unused settings when you remove a plugin.
 
@@ -82,74 +82,16 @@ Use the sheet if a model can judge when to change a value. Write a plugin for ex
 
 Do not leave a clock to the model alone. In a real game of 45 turns a method "time passes" was called four times and only a day and a half went by. Count the player's passages as below, and let a method only add to that.
 
-Make `~/.covel-v3/packs/watch/` and put these five files inside it. A world and plugin can share a folder.
+Copy [templates/plugin](../templates/plugin/) to `~/.covel-v3/packs/watch/` and inspect its five files (a world and a plugin can share a folder):
 
-`world.json`
-```json
-{
-  "title": { "en": "The Watch", "zh": "守夜" },
-  "main": "official.narrator",
-  "plugins": ["official.narrator", "ann.clock", "official.plot"],
-  "settings": {
-    "official.narrator": { "world": "You keep watch at a snowbound pass. Each action takes a day." },
-    "official.plot": { "points": [
-      { "id": "relief", "quest": "The Watch", "goal": "Stay until dawn",
-        "if": { "day": { "min": 2 } }, "tell": "The relief party arrives." }
-    ] }
-  }
-}
+```sh
+cp -R templates/plugin ~/.covel-v3/packs/watch
 ```
 
-`plugin.json`
-```json
-{ "id": "ann.clock", "uses": ["changes@1"], "title": { "en": "Clock", "zh": "时钟" },
-  "summary": { "en": "One day per turn.", "zh": "每回合过一天。" } }
-```
-
-`index.ts`
-```ts
-import { z } from "zod";
-import { definePlugin, every, view } from "#kernel";
-import { changes } from "#contracts/changes";
-import { review } from "#contracts/review";
-import { values } from "#contracts/values";
-
-export default definePlugin({
-  id: "ann.clock",
-  state: { day: z.int().default(1) },
-  uses: { listeners: every(changes) },
-})
-  .provide(values, {
-    values: async (_, ctx) => ({ day: await ctx.state.get("day") }),
-  })
-  .provide(review, {
-    async review({ news }, ctx) {
-      if (!news.startsWith("[player]")) return null;
-      const before = await ctx.state.get("day");
-      const now = before + 1;
-      await ctx.state.set("day", now);
-      for (const listener of ctx.use.listeners)
-        await listener.changed({ id: "day", before, now });
-      return null;
-    },
-  })
-  .provide(view, {
-    async show(_, ctx) {
-      const text = { key: "today", values: { day: await ctx.state.get("day") } };
-      return [{ place: "panel" as const, block: { type: "text" as const, text } }];
-    },
-  });
-```
-
-`texts/en/texts.json`
-```json
-{ "today": "Day {day}" }
-```
-
-`texts/zh/texts.json`
-```json
-{ "today": "第 {day} 天" }
-```
+- [`world.json`](../templates/plugin/world.json): enables `ann.clock` beside `official.narrator` and `official.plot`, with a quest that completes when `day >= 2`.
+- [`plugin.json`](../templates/plugin/plugin.json): declares the plugin id (`ann.clock`), the contracts it calls (`uses: ["changes@1"]`), and localized titles/summaries.
+- [`index.ts`](../templates/plugin/index.ts): holds `day` in plugin state, exposes it via `values@1`, advances it on each `[player]` passage via `review@1` while notifying `changes@1` listeners, and renders a `view@1` panel block.
+- [`texts/en/texts.json`](../templates/plugin/texts/en/texts.json) and [`texts/zh/texts.json`](../templates/plugin/texts/zh/texts.json): player-visible strings with matching `{day}` ICU placeholders.
 
 Import only `#kernel`, `#contracts/*`, `zod` and relative modules inside your folder. Await every call. Write only your own state. Return all tracked integers and stage names by unique id from `values@1/values(null)`. After writing, notify every `changes@1` listener. Use `facts@1/tell` for facts the narrator needs and `facts@1/check` for bookkeeper rules. Use `ctx.t` for model text, keys and values for players. Keep the same ICU placeholders in translations.
 

@@ -18,10 +18,9 @@ const page = join(import.meta.dirname, "page");
 const files: Record<string, string> = {
   "/": "index.html",
   "/page.js": "page.ts",
-  "/format.ts": "format.ts",
-  "/style.css": "style.css",
   "/icon.png": "icon.png",
 };
+const PAGE_MODULE = /^\/(?:[\w-]+\/)?[\w-]+\.(?:ts|css)$/;
 const mime: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".ts": "text/javascript; charset=utf-8",
@@ -138,7 +137,7 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
     const url = URL.parse(request.url ?? "/", "http://localhost");
     if (!url) throw fail("invalid_input", "Bad address");
     const language = canonicalLanguage(url.searchParams.get("language") ?? "en");
-    const file = files[url.pathname];
+    const file = files[url.pathname] ?? (PAGE_MODULE.test(url.pathname) ? url.pathname.slice(1) : undefined);
     if (request.method === "GET" && file) return sendFile(response, join(page, file));
     if (!["same-origin", "none", undefined].includes(request.headers["sec-fetch-site"] as string | undefined))
       throw fail("not_allowed", "Not from another website");
