@@ -60,9 +60,10 @@ function inspect(value: unknown, depth = 0) {
   }
 }
 
-async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin: Plugin }): Promise<any> {
+async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin: Plugin }, signal?: AbortSignal): Promise<any> {
   const { ctx, plugin } = context ?? {};
-  if (ctx?.signal.aborted) throw fail("cancelled", "Stopped", { retryable: true });
+  const abort = ctx?.signal ?? signal;
+  if (abort?.aborted) throw fail("cancelled", "Stopped", { retryable: true });
   if (calls.size >= limit.vms) throw unavailable("Too many sandbox calls");
   const id = ++serial, post = child ??= launch();
   // Only indices into this call cross the boundary. Never serialize a live client.
@@ -92,7 +93,7 @@ async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin:
   }
   const stop = () => reject(fail("cancelled", "Stopped", { retryable: true }));
   const timer = setTimeout(() => reject(unavailable("Sandbox timed out")), limit.total);
-  ctx?.signal.addEventListener("abort", stop);
+  abort?.addEventListener("abort", stop);
   function receive(raw: string) {
     try {
       outstanding--;
@@ -125,7 +126,7 @@ async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin:
   } finally {
     if (calls.delete(id)) post(id);
     clearTimeout(timer);
-    ctx?.signal.removeEventListener("abort", stop);
+    abort?.removeEventListener("abort", stop);
   }
 }
 
@@ -210,7 +211,7 @@ export async function sandbox(id: string, digest: string, modules: Map<string, B
   }
   const plugin: Plugin = {
     id, scope: "game", state, settings,
-    ...(settings ? { checkSettings: async (value: Json) => { await invoke(pack, { checkSettings: true, settings: value }); } } : {}),
+    ...(settings ? { checkSettings: async (value: Json, signal?: AbortSignal) => { await invoke(pack, { checkSettings: true, settings: value }, undefined, signal); } } : {}),
     uses: Object.fromEntries(Object.entries(data.uses).map(([k,u]) => [k, { contract: lookup(u.name), every: u.every }])),
     provides: new Map(data.provides.map(name => {
       const contract = lookup(name);

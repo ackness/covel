@@ -591,3 +591,61 @@ test("sandboxed plugins also respect outer false metadata overrides and inherite
     value: { lockedDefault: "fixed", inherited: "yes", closedList: [], openList: ["ok"] },
   });
 });
+
+test("undo and goto reject tightened sandboxed settings before committing and still allow valid history", async () => {
+  const makePlugin = (cap: number) => load(`
+    export default definePlugin({
+      id: "test.first",
+      settings: z.strictObject({
+        level: z.int().min(1).max(5).default(2).meta({ player: true }),
+      }).refine((v) => v.level <= ${cap}, "level exceeds ${cap}"),
+    })
+      .provide(main, { takeOver: async () => null, respond: async () => null })
+      .provide(view, {
+        show: async (_, ctx) => [{ place: "panel", block: { type: "text", text: "level=" + ctx.settings.level } }],
+      });
+  `);
+  const viewText = async (game: Game) => {
+    const first = (await game.views())[0]?.block;
+    return first?.type === "text" ? first.text : "";
+  };
+
+  // Save created under v1 (cap 5): 2 -> 4 -> 3.
+  const v1 = await makePlugin(5);
+  const k1 = createKernel({ plugins: [storageSqlite(":memory:"), v1] });
+  const g1 = await k1.create({ id: "g1", plugins: [v1.id], main: v1.id });
+  await g1.resume();
+  const validStep = g1.steps().at(-1)!.seq;
+  assert.ok((await g1.call("kernel@1/change", { set: { [v1.id]: { level: 4 } } })).ok);
+  const invalidStep = g1.steps().at(-1)!.seq;
+  assert.ok((await g1.call("kernel@1/change", { set: { [v1.id]: { level: 3 } } })).ok);
+  const saved = await k1.save("g1");
+
+  // Restored under v2 (cap 3): head (3) opens cleanly, undo and goto(invalidStep) reject without committing.
+  const v2 = await makePlugin(3);
+  const k2 = createKernel({ plugins: [storageSqlite(":memory:"), v2] });
+  const g2 = await k2.restore("g2", saved);
+  assert.equal(await viewText(g2), "level=3");
+  const stepsBefore = g2.steps().length;
+
+  const undone = await g2.call("kernel@1/undo", null);
+  assert.equal(!undone.ok && undone.error.code, "invalid_input");
+  assert.match(!undone.ok ? undone.error.message : "", /level exceeds 3/);
+  assert.equal(g2.steps().length, stepsBefore);
+  assert.equal(await viewText(g2), "level=3");
+
+  const jumpedBad = await g2.call("kernel@1/goto", { step: invalidStep });
+  assert.equal(!jumpedBad.ok && jumpedBad.error.code, "invalid_input");
+  assert.equal(g2.steps().length, stepsBefore);
+  assert.equal(await viewText(g2), "level=3");
+
+  // Game remains playable and jumping to a valid historical step (level=2) still succeeds.
+  assert.ok((await g2.call("main@1/respond", { text: "still works" })).ok);
+  assert.ok((await g2.call("kernel@1/goto", { step: validStep })).ok);
+  assert.equal(await viewText(g2), "level=2");
+
+  // Aborted signal cancels checkSettings immediately.
+  const ac = new AbortController();
+  ac.abort();
+  await assert.rejects(v2.checkSettings!({ level: 2 }, ac.signal), { code: "cancelled" });
+});

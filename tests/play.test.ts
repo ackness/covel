@@ -357,3 +357,49 @@ test("the command line stays playable when /set violates a sandboxed Zod refinem
   assert.match(res.stdout, /level exceeds ceiling/);
   assert.deepEqual([...res.stdout.matchAll(/state=(\d+\/\w+)/g)].map((m) => m[1]), ["2/ok", "3/ok", "2/ok"]);
 });
+
+test("the command line stays playable when /undo targets a historical setting rejected by a tighter plugin version", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const packs = join(root, "packs");
+  const folder = join(packs, "tight");
+  const games = join(root, "games.db");
+  const saveFile = join(root, "v1.json");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.tight", title: { en: "Tight" }, summary: { en: "Tightened" } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Tight World" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "ann.tight"],
+    settings: { "official.narrator": { world: "A quiet hall." } },
+  }));
+  const writePlugin = async (cap: number) => {
+    await writeFile(join(folder, "index.ts"), `
+      import { definePlugin, view } from "#kernel";
+      import { z } from "zod";
+      export default definePlugin({
+        id: "ann.tight",
+        settings: z.strictObject({
+          level: z.int().min(1).max(5).default(2).meta({ player: true }),
+        }).refine((v) => v.level <= ${cap}, "level exceeds ${cap}"),
+      }).provide(view, {
+        show: async (_, ctx) => [{ place: "panel", block: { type: "text", text: "cap=" + ctx.settings.level } }],
+      });
+    `);
+    await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.tight": consent(snapshot(folder).digest, []) }));
+  };
+  const run = (args: string[], input = "") =>
+    spawnSync(process.execPath, ["cli/play.ts", "--demo", "--games", games, "--packs", packs, "--language", "en", ...args], { input, encoding: "utf8" });
+
+  // Play under v1 (cap 5): 2 -> 4 -> 3, then save.
+  await writePlugin(5);
+  assert.equal(run(["--world", "tight", "--game", "g"], "/set ann.tight level 4\n/set ann.tight level 3\n/quit\n").status, 0);
+  assert.equal(run(["--game", "g", "--save", saveFile]).status, 0);
+
+  // Tighten plugin to cap 3, restore, try /undo (must fail cleanly), then set level 1 and quit.
+  await writePlugin(3);
+  const restored = run(["--restore", saveFile], "/undo\n/set ann.tight level 1\n/quit\n");
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.match(restored.stdout, /level exceeds 3/);
+  assert.deepEqual([...restored.stdout.matchAll(/cap=(\d+)/g)].map((m) => m[1]), ["3", "1"]);
+});

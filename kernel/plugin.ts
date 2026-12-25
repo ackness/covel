@@ -67,7 +67,7 @@ export type Plugin = {
   state: StateSpec;
   settings?: SettingsSpec;
   /** Optional full settings check (used by sandboxed plugins whose Zod refinements live in the guest VM). */
-  checkSettings?: (settings: Json) => Promise<void>;
+  checkSettings?: (settings: Json, signal?: AbortSignal) => Promise<void>;
   provides: ReadonlyMap<
     string,
     { contract: Contract; methods: Record<string, (input: any, ctx: any) => Promise<unknown>> }

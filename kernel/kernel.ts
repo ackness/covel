@@ -396,9 +396,11 @@ export function createKernel(options: {
     const canChange = () => holder() === history.get(KERNEL, "main") && !history.get(KERNEL, "waiting");
 
     /** Goes back in this step. A plugin of that time may be gone by now, and then nobody could open the game again. */
-    function goBack(frame: Frame, step: number): null {
+    async function goBack(frame: Frame, step: number): Promise<null> {
       if (!history.steps[step]) throw fail("not_found", `No step ${step}`);
-      checkSetup(history.at(step));
+      const at = history.at(step);
+      checkSetup(at);
+      await verifySettings(at(KERNEL, "plugins") as string[], at(KERNEL, "settings") as Settings, frame.signal);
       frame.step.continueFrom = step;
       return null;
     }
@@ -425,12 +427,12 @@ export function createKernel(options: {
               },
               change: async (input: Update, frame: Frame) => {
                 if (!canChange()) throw fail("conflict", `${holder()} has to finish first`);
-                const next = await checkedChange(input);
+                const next = await checkedChange(input, frame.signal);
                 for (const [key, value] of Object.entries(next)) frame.draft.changes.push({ plugin: KERNEL, key, op: "set", value });
                 return null;
               },
               additions: async (add: Update["add"] | null, frame: Frame) => {
-                if (add) await checkedChange({ on: [], off: [], add, set: {} });
+                if (add) await checkedChange({ on: [], off: [], add, set: {} }, frame.signal);
                 return active().flatMap((p) => {
                   if (p.scope !== "game" || !p.settings) return [];
                   const settings = settingsOf(p, frame) as Record<string, Json[]>;
@@ -534,21 +536,22 @@ export function createKernel(options: {
       if (result && !result.ok) publish({ type: "failed", error: result.error });
     }
 
-    async function verifySettings(ids: readonly string[], settings: Settings): Promise<void> {
+    async function verifySettings(ids: readonly string[], settings: Settings, signal?: AbortSignal): Promise<void> {
       for (const id of ids) {
+        if (signal?.aborted) throw fail("cancelled", "The player stopped it", { retryable: true });
         const plugin = find(id);
         if (!plugin.checkSettings) continue;
         const parsed = parse(plugin.settings ?? noSettings, Object.hasOwn(settings, id) ? settings[id] : {}, `settings of ${id}`);
-        await plugin.checkSettings(parsed);
+        await plugin.checkSettings(parsed, signal);
       }
     }
 
-    async function checkedChange(input: Update) {
+    async function checkedChange(input: Update, signal?: AbortSignal) {
       const next: Record<string, Json> = changed(lookup, input);
       checkSetup((plugin, key) => next[key] ?? history.get(plugin, key));
       const activeIds = new Set(next.plugins as string[]);
       const touched = [...new Set([...input.on, ...Object.keys(input.add), ...Object.keys(input.set)])].filter((id) => activeIds.has(id));
-      await verifySettings(touched, next.settings as Settings);
+      await verifySettings(touched, next.settings as Settings, signal);
       return next;
     }
 
