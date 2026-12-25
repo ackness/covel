@@ -501,6 +501,75 @@ test("official.narrator-cast handles explicit empty scenes, exact-id priority an
   assert.ok(judgeInputs.length >= 1);
   assert.match(judgeInputs[0]!, /Zinnia left a lantern/);
   assert.match(judgeInputs[0]!, /Ben: "Hi\."/);
+
+  // 4. Character ids "_narrator" and "_news" never collide with fallback narrator history or news turn boundaries.
+  const sysPrompts: { purpose: string; sys: string }[] = [];
+  const specialJudge: string[] = [];
+  const specialModel = definePlugin({ id: "test.cast-special", scope: "host" }).provide(model, {
+    async text({ purpose, messages }) {
+      if (purpose === "judge") {
+        specialJudge.push(messages.at(-1)!.text);
+        return { model: "test", text: "none", toolCalls: [], usage };
+      }
+      sysPrompts.push({ purpose, sys: messages[0]!.text });
+      if (purpose === "actor") {
+        const who = /ONLY as (.+?) in/.exec(messages[0]!.text)?.[1] ?? "";
+        return { model: "test", text: who === "Adam" ? '"Zinnia left a note."' : '"Hi."', toolCalls: [], usage };
+      }
+      return { model: "test", text: "Silent room.", toolCalls: [], usage };
+    },
+  });
+  const specialKernel = createKernel({ plugins: [storageSqlite(":memory:"), specialModel, ...gamePlugins], texts: officialTexts });
+  // 4a. Actor with id "_narrator" leaves scene -> empty-scene fallback uses narrator fallback prompt, NOT "ONLY as Ada".
+  const gNarr = await specialKernel.create({
+    id: "id-narrator",
+    main: "official.narrator-cast",
+    plugins: ["official.narrator-cast", "official.scene", "official.bookkeeper"],
+    settings: {
+      "official.narrator-cast": { world: "Hall.", cast: [{ id: "_narrator", name: "Ada", voice: "ADA_VOICE" }] },
+      "official.scene": {
+        places: [{ id: "hall", name: "Hall" }, { id: "vault", name: "Vault" }],
+        cast: [{ id: "_narrator", name: "Ada" }],
+        start: { place: "hall", present: ["_narrator"] },
+      },
+    },
+  });
+  await gNarr.resume();
+  assert.equal(sysPrompts.filter((s) => s.purpose === "actor").length, 1);
+  assert.match(sysPrompts[0]!.sys, /ONLY as Ada/);
+  // Clear scene via scene@1/move -> fallback narrator MUST start fresh with narrator rules, never inheriting "ONLY as Ada".
+  assert.ok((await gNarr.call("scene@1/move", { place: "vault", present: [] })).ok);
+  sysPrompts.length = 0;
+  assert.ok((await gNarr.call("main@1/respond", { text: "Look around." })).ok);
+  assert.equal(sysPrompts.length, 1);
+  assert.equal(sysPrompts[0]!.purpose, "narrate");
+  assert.doesNotMatch(sysPrompts[0]!.sys, /ONLY as Ada|ADA_VOICE/);
+
+  // 4b. Actor with id "_news" alongside Ben -> full multi-speaker before includes Adam's line on next turn!
+  const gNews = await specialKernel.create({
+    id: "id-news",
+    main: "official.narrator-cast",
+    plugins: ["official.narrator-cast", "official.lore", "official.bookkeeper"],
+    settings: {
+      "official.narrator-cast": {
+        world: "Gate.",
+        maxSpeakers: 2,
+        cast: [
+          { id: "_news", name: "Adam", voice: "Talkative." },
+          { id: "ben", name: "Ben", voice: "Terse." },
+        ],
+      },
+      "official.lore": {
+        entries: [{ id: "zinnia", name: "Zinnia", category: "person", about: "Gate keeper.", text: "ZINNIA_SECRET" }],
+      },
+    },
+  });
+  await gNews.resume();
+  specialJudge.length = 0;
+  assert.ok((await gNews.call("main@1/respond", { text: "What happened?" })).ok);
+  assert.ok(specialJudge.length >= 1);
+  assert.match(specialJudge[0]!, /Zinnia left a note/, 'actor id "_news" must not truncate before');
+  assert.match(specialJudge[0]!, /Ben: "Hi\."/);
 });
 
 test("CLI /auto stops after a failed follow-up step without retrying or making extra paid calls", async (t) => {
