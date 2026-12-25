@@ -1,5 +1,5 @@
-import { createHash, timingSafeEqual } from "node:crypto";
-import { existsSync } from "node:fs";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
@@ -193,7 +193,14 @@ export function indexVersions(steps: readonly Step[], render: (shown: Step["show
 /** Sibling reply versions sharing the same real parent as `seq`, oldest first; undefined unless >= 2 exist. */
 export const versionsOf = (steps: readonly Step[], seq: number, render: (shown: Step["shows"][number]) => { type: string; text?: string }) => indexVersions(steps, render)(seq);
 
-export type UiMode = "auto" | "react" | "legacy";
+export type UiMode = "legacy" | "react";
+
+export function resolveUiMode(raw?: string): UiMode {
+  const value = (raw ?? process.env.COVEL_UI ?? "").trim();
+  if (!value || value === "legacy") return "legacy";
+  if (value === "react") return "react";
+  throw new Error(`Invalid ui: ${value} (expected "legacy" or "react")`);
+}
 
 export type WebOptions =
   | {
@@ -213,11 +220,14 @@ export type WebOptions =
  * Everybody plays the same games in private mode; in public mode each visitor gets an isolated in-memory kernel.
  */
 export function createWeb(options: WebOptions) {
-  const uiMode: UiMode = options.ui ?? (process.env.COVEL_UI === "legacy" || process.env.COVEL_UI === "react" ? process.env.COVEL_UI : "auto");
+  const uiMode = resolveUiMode(options.ui);
   const reactIndex = join(uiDir, "index.html");
-  const hasReact = existsSync(reactIndex);
-  if (uiMode === "react" && !hasReact) throw new Error("React web UI is not built. Run: pnpm --dir web-ui run build");
-  const useReact = uiMode !== "legacy" && hasReact;
+  if (uiMode === "react") {
+    if (!existsSync(reactIndex)) throw new Error("React web UI is not built. Run: pnpm --dir web-ui run build");
+    const entry = readFileSync(reactIndex, "utf8").match(/\/ui\/[\w-]+(?:\.[\w-]+)*\.js/)?.[0];
+    if (!entry || !existsSync(join(uiDir, entry.slice(1)))) throw new Error("React web UI build is incomplete. Run: pnpm --dir web-ui run build");
+  }
+  const useReact = uiMode === "react";
   const visitors = options.public, assets = visitors ? undefined : options.assets, debugStore = visitors ? undefined : options.debug;
   const { password, modelsPath, gamesPath, packsDir, reload, packFetch } = options;
   let kernel = options.kernel, packs = visitors ? visitors.packs : options.packs;
@@ -348,7 +358,7 @@ export function createWeb(options: WebOptions) {
     const language = canonicalLanguage(url.searchParams.get("language") ?? "en");
     if (request.method === "GET") {
       if (useReact) {
-        if (url.pathname === "/") return sendFile(response, reactIndex, "no-cache", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'");
+        if (url.pathname === "/") return sendReactHtml(response, reactIndex);
         if (UI_ASSET.test(url.pathname)) return sendFile(response, join(uiDir, url.pathname.slice(1)), "public, max-age=31536000, immutable");
         if (url.pathname === "/icon.png") return sendFile(response, join(page, "icon.png"));
       } else {
@@ -808,11 +818,23 @@ function sendJson(response: ServerResponse, value: unknown, status = 200): void 
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(value));
 }
 
-async function sendFile(response: ServerResponse, path: string, cacheControl = "no-cache", csp = "default-src 'self'"): Promise<void> {
+async function sendReactHtml(response: ServerResponse, path: string): Promise<void> {
+  const html = await readFile(path, "utf8").catch(() => { throw fail("not_found", "No such file"); });
+  const nonce = randomBytes(16).toString("base64url");
+  const injected = html.replace("</head>", `  <meta name="csp-nonce" content="${nonce}" />\n  </head>`);
+  response.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+    "x-content-type-options": "nosniff",
+    "cache-control": "no-cache",
+    "content-security-policy": `default-src 'self'; script-src 'self'; style-src 'self' 'nonce-${nonce}'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`,
+  }).end(injected);
+}
+
+async function sendFile(response: ServerResponse, path: string, cacheControl = "no-cache"): Promise<void> {
   const type = extname(path);
   const content = await readFile(path).catch(() => { throw fail("not_found", "No such file"); });
   response.writeHead(200, {
     "content-type": mime[type] ?? "application/octet-stream", "x-content-type-options": "nosniff",
-    "cache-control": cacheControl, "content-security-policy": csp,
+    "cache-control": cacheControl, "content-security-policy": "default-src 'self'",
   }).end(type === ".ts" ? stripTypeScriptTypes(content.toString()) : content);
 }

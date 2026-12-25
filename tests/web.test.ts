@@ -14,7 +14,7 @@ import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
 import { initialWorld, parseInline, parseProse, proposalCards } from "../web/page/format.ts";
-import { createWeb, type UiMode } from "../web/server.ts";
+import { createWeb, resolveUiMode, type UiMode } from "../web/server.ts";
 
 async function setup(t: TestContext, password?: string, folder?: string, ui?: UiMode) {
   const packs = findPacks({ packs: folder });
@@ -363,7 +363,7 @@ test("story formatting handles blocks, inline marks, streaming and never produce
   for (const path of globSync("web/page/**/*.ts"))
     assert.doesNotMatch(readFileSync(path, "utf8"), /\b(innerHTML|outerHTML|insertAdjacentHTML)\b/, path);
 
-  const { base } = await setup(t, undefined, undefined, "legacy");
+  const { base } = await setup(t);
   for (const [path, type] of [
     ["/page.js", /^text\/javascript\b/],
     ["/format.ts", /^text\/javascript\b/],
@@ -382,17 +382,33 @@ test("story formatting handles blocks, inline marks, streaming and never produce
   }
 });
 
-test("react web-ui mode serves built index and /ui assets safely while isolating /assets", async (t) => {
+test("react web-ui mode uses strict per-request nonce CSP, rejects invalid ui modes, and isolates /assets", async (t) => {
+  assert.equal(resolveUiMode("legacy"), "legacy");
+  assert.equal(resolveUiMode("react"), "react");
+  assert.throws(() => resolveUiMode("auto"), /Invalid ui/);
+  assert.throws(() => resolveUiMode("unknown"), /Invalid ui/);
+
   const distIndex = globSync("web-ui/dist/index.html")[0];
   if (!distIndex) return;
   const { base } = await setup(t, undefined, undefined, "react");
-  const root = await fetch(`${base}/`);
-  assert.equal(root.status, 200);
-  assert.match(root.headers.get("content-type") ?? "", /^text\/html\b/);
-  assert.equal(root.headers.get("x-content-type-options"), "nosniff");
-  assert.match(root.headers.get("content-security-policy") ?? "", /script-src 'self'/);
-  const html = await root.text();
-  const assetMatch = html.match(/\/ui\/[\w.-]+\.(?:js|css)/);
+  const root1 = await fetch(`${base}/`);
+  const root2 = await fetch(`${base}/`);
+  assert.equal(root1.status, 200);
+  assert.match(root1.headers.get("content-type") ?? "", /^text\/html\b/);
+  assert.equal(root1.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(root1.headers.get("cache-control"), "no-cache");
+  const csp1 = root1.headers.get("content-security-policy") ?? "";
+  const csp2 = root2.headers.get("content-security-policy") ?? "";
+  assert.match(csp1, /script-src 'self'/);
+  assert.match(csp1, /frame-ancestors 'none'/);
+  assert.match(csp1, /object-src 'none'/);
+  assert.doesNotMatch(csp1, /unsafe-inline/);
+  const nonce1 = csp1.match(/style-src 'self' 'nonce-([\w-]+)'/)?.[1];
+  const nonce2 = csp2.match(/style-src 'self' 'nonce-([\w-]+)'/)?.[1];
+  assert.ok(nonce1 && nonce2 && nonce1 !== nonce2, "per-request unique CSP nonces");
+  const html = await root1.text();
+  assert.ok(html.includes(`<meta name="csp-nonce" content="${nonce1}" />`), "meta csp-nonce matches header");
+  const assetMatch = html.match(/\/ui\/[\w-]+(?:\.[\w-]+)*\.(?:js|css)/);
   assert.ok(assetMatch, "built index.html references /ui/* bundle");
   const bundle = await fetch(`${base}${assetMatch[0]}`);
   assert.equal(bundle.status, 200);

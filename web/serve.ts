@@ -4,7 +4,7 @@ import { toFailure, translate } from "#kernel";
 import { createProgram, programOptions } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import { claimHealthFile, parseListenHost } from "./healthcheck.ts";
-import { createWeb } from "./server.ts";
+import { createWeb, resolveUiMode } from "./server.ts";
 import { createPublicVisitors } from "./visitors.ts";
 
 const { values: args } = parseArgs({
@@ -17,11 +17,11 @@ const { values: args } = parseArgs({
     public: { type: "boolean", default: false },
     "trust-proxy": { type: "boolean", default: false },
     "allow-model": { type: "string", multiple: true },
-    ui: { type: "string", default: process.env.COVEL_UI ?? "auto" },
+    ui: { type: "string" },
   },
 });
 
-if (args.ui !== "auto" && args.ui !== "react" && args.ui !== "legacy") throw new Error(`Invalid ui: ${args.ui}`);
+const uiMode = resolveUiMode(args.ui);
 
 if (!/^\d+$/.test(args.port)) throw new Error(`Invalid port: ${args.port}`);
 const port = Number(args.port);
@@ -50,9 +50,9 @@ const server = args.public
   ? createWeb({
       public: await createPublicVisitors({ worlds: args.worlds, themes: args.themes, trustProxy: args["trust-proxy"], allowedModels }),
       password: process.env.COVEL_PASSWORD,
-      ui: args.ui,
+      ui: uiMode,
     })
-  : createWeb({ ...program!, password: process.env.COVEL_PASSWORD, ui: args.ui });
+  : createWeb({ ...program!, password: process.env.COVEL_PASSWORD, ui: uiMode });
 
 let releaseHealth: (() => void) | undefined;
 server.listen(port, rawHost, () => {

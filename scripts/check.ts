@@ -136,6 +136,13 @@ async function main(): Promise<void> {
   limit("all code", globSync("{kernel,contracts,plugins,cli,web,scripts,themes}/**/*.{ts,css}"), 23000);
   for (const path of [...kernel, ...globSync("{plugins,contracts,cli,web}/**/*.ts")])
     if (/[^\x00-\x7F]/.test(read(path))) problems.push(`${path} has text that belongs in a texts folder`);
+  const htmlSink = /\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)\b/;
+  for (const path of globSync("web-ui/src/**/*.{ts,tsx}")) {
+    const src = read(path);
+    if (/[^\x00-\x7F]/.test(src)) problems.push(`${path} has non-ASCII text that belongs in a texts folder`);
+    if (htmlSink.test(src)) problems.push(`${path} uses a raw HTML sink`);
+    for (const name of imports(path)) if (isAiSdkSpecifier(name)) problems.push(`${path} may not import ${name}; only plugins/models may use the AI SDK`);
+  }
 
   const tools = new Set<string>();
   for (const path of globSync("contracts/*.ts"))
