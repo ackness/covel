@@ -419,8 +419,8 @@ test("quest pack passes checkPack, works in CLI and Web HTTP, and leaves mist-ha
     { input: '/form 1 giver="Su Yao"\nLook around\nWait till dawn\n/undo\n/quit\n', encoding: "utf8" },
   );
   assert.equal(cli.status, 0, cli.stderr);
-  assert.match(cli.stdout, /\[F1\] giver= query="" -> Filter/);
-  assert.match(cli.stdout, /\[F1\] giver=Su Yao query="" -> Filter/);
+  assert.match(cli.stdout, /\[F1\] giver\(Giver\)=\{[^}]*Su Yao[^}]*\} query\(Search\)="" -> Filter/);
+  assert.match(cli.stdout, /\[F1\] giver\(Giver\)=Su Yao\{[^}]*Su Yao[^}]*\} query\(Search\)="" -> Filter/);
   assert.match(cli.stdout, /Deadline passed \(Before Day 2\): Carry lamp to tower/);
 
   // Web HTTP: POST /games/:id/call supports read-only plot@1/search and write plot@1/filter.

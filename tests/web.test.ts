@@ -379,6 +379,16 @@ test("built web-ui is served unconditionally with strict per-request nonce CSP a
   assert.throws(() => createWeb({ kernel, hasModel: false, packs, uiDir: missingDir }), /Built UI missing; run pnpm --dir web-ui run build/);
   await writeFile(join(missingDir, "index.html"), '<!doctype html><html><head><script src="/ui/missing.js"></script></head><body></body></html>');
   assert.throws(() => createWeb({ kernel, hasModel: false, packs, uiDir: missingDir }), /Built UI missing; run pnpm --dir web-ui run build/);
+  // Codex #15: missing modulepreload JS chunk or CSS stylesheet referenced in index.html must also fail loudly.
+  await mkdir(join(missingDir, "ui"), { recursive: true });
+  await writeFile(join(missingDir, "ui", "entry.js"), "console.log(1);\n");
+  await writeFile(join(missingDir, "index.html"), '<!doctype html><html><head><script type="module" src="/ui/entry.js"></script><link rel="modulepreload" href="/ui/runtime.js"><link rel="stylesheet" href="/ui/app.css"></head><body></body></html>');
+  assert.throws(() => createWeb({ kernel, hasModel: false, packs, uiDir: missingDir }), /runtime\.js/);
+  await writeFile(join(missingDir, "ui", "runtime.js"), "export {};\n");
+  assert.throws(() => createWeb({ kernel, hasModel: false, packs, uiDir: missingDir }), /app\.css/);
+  await writeFile(join(missingDir, "ui", "app.css"), "body{}\n");
+  const okSrv = createWeb({ kernel, hasModel: false, packs, uiDir: missingDir });
+  okSrv.close();
 
   const { base } = await setup(t);
   const root1 = await fetch(`${base}/`);

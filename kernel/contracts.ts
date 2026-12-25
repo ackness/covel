@@ -17,8 +17,9 @@ export const textSchema = z.union([
 export type Text = z.infer<typeof textSchema>;
 
 /** A call a player can make by picking an option. */
-const safeKey = z.string().min(1).refine((k) => !(k in {}), "unsafe key");
-const safeRecord = z.custom<Record<string, Json>>((v) => Boolean(v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).every((k) => !(k in {}))), "unsafe key").pipe(z.record(safeKey, json));
+const safeProp = (k: string) => !(k in {}) && k !== "prototype";
+const safeKey = z.string().min(1).refine(safeProp, "unsafe key");
+const safeRecord = z.custom<Record<string, Json>>((v) => Boolean(v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).every(safeProp)), "unsafe key").pipe(z.record(safeKey, json));
 const optionOf = <T extends z.ZodType>(text: T) => z.object({ label: text, call: z.string(), input: json });
 const formFieldOf = <T extends z.ZodType>(text: T) =>
   z.discriminatedUnion("kind", [
@@ -215,7 +216,7 @@ export const stepSchema = z.object({
   changes: z.array(
     z.object({ plugin: z.string(), key: z.string(), op: z.enum(["set", "append"]), value: json }),
   ),
-  shows: z.array(shownSchema),
+  shows: z.array(shownSchema).refine((xs) => xs.every(({ block }) => block.type !== "choices" && block.type !== "form"), "choices and forms belong in views"),
 });
 export type Step = z.infer<typeof stepSchema>;
 export type Change = Step["changes"][number];

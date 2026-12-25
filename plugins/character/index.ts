@@ -152,9 +152,8 @@ export default definePlugin({ id: "official.character", uses, state, settings })
         at("focus", { type: "choices", options: open.options.map(({ id, name }) => ({ label: name, call: "character@1/choose", input: { option: id } })) }),
       ];
       if (buying && pointBuy) {
-        const left = pointBuy.budget - totalSpent(attributes, scores, pointBuy);
         return [at("focus", {
-          type: "form", title: { key: "allocate_title", values: { left, budget: pointBuy.budget } }, call: "character@1/allocate", nest: "scores",
+          type: "form", title: { key: "allocate_title" }, call: "character@1/allocate", nest: "scores",
           budget: { total: pointBuy.budget, exact: pointBuy.exact, ...(pointBuy.costs ? { costs: pointBuy.costs } : {}) },
           fields: attributes.map((a) => ({ kind: "number" as const, name: a.id, label: a.name, value: scores[a.id]!, min: pointBuy.costs ? a.base : a.min, max: a.max, base: a.base, display: a.formula, ...(a.about ? { note: a.about } : {}) })),
           submit: { key: "finish_allocate" },

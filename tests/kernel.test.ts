@@ -1140,10 +1140,13 @@ test("form blocks enforce view-only, non-kernel call, unsafe-key rejection, focu
   assert.equal(blockSchema.safeParse(baseForm).success, true);
   assert.equal(blockSchema.safeParse({ ...baseForm, nest: "__proto__" }).success, false);
   assert.equal(blockSchema.safeParse({ ...baseForm, nest: "constructor" }).success, false);
+  assert.equal(blockSchema.safeParse({ ...baseForm, nest: "prototype" }).success, false);
   assert.equal(blockSchema.safeParse({ ...baseForm, fields: [{ kind: "text", name: "toString", label: "Q" }] }).success, false);
   assert.equal(blockSchema.safeParse({ ...baseForm, fields: [{ kind: "text", name: "__proto__", label: "Q" }] }).success, false);
+  assert.equal(blockSchema.safeParse({ ...baseForm, fields: [{ kind: "text", name: "prototype", label: "Q" }] }).success, false);
   assert.equal(blockSchema.safeParse({ ...baseForm, input: JSON.parse('{"__proto__":1}') }).success, false);
   assert.equal(blockSchema.safeParse({ ...baseForm, input: { constructor: 1 } }).success, false);
+  assert.equal(blockSchema.safeParse({ ...baseForm, input: { prototype: 1 } }).success, false);
   assert.equal(blockSchema.safeParse({ ...baseForm, fields: [{ kind: "number", name: "n", label: "N", value: 5, min: 10, max: 5 }] }).success, false);
   assert.equal(blockSchema.safeParse({ ...baseForm, fields: [{ kind: "text", name: "dup", label: "A" }, { kind: "text", name: "dup", label: "B" }] }).success, false);
 
@@ -1225,4 +1228,15 @@ test("form blocks enforce view-only, non-kernel call, unsafe-key rejection, focu
   assert.equal(zh.type === "form" && zh.fields[2]!.kind === "text" && zh.fields[2]!.placeholder, "\u8bf7\u8f93\u5165");
   // Direct renderBlock works cleanly too.
   assert.equal(renderBlock(views[0]!.block, (txt) => (typeof txt === "string" ? txt : txt.key)).type, "form");
+
+  // Direct kernel.restore rejects choices and form blocks in step.shows.
+  const baseSteps = await k.save("f1");
+  for (const forbidden of [
+    { type: "form" as const, submit: "Go", call: "main@1/respond", input: {}, inline: false, fields: [{ kind: "text" as const, name: "q", label: "Q", value: "" }] },
+    { type: "choices" as const, options: [{ label: "Pick", call: "main@1/respond", input: { text: "x" } }] },
+  ]) {
+    const tampered = structuredClone(baseSteps);
+    tampered[0]!.shows.push({ plugin: i18nPlugin.id, block: forbidden });
+    await assert.rejects(() => k.restore("bad-shows", tampered), { code: "invalid_input" });
+  }
 });

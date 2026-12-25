@@ -252,7 +252,7 @@ test("almanac survives undo, restart, second route, save/restore, pack check and
   );
   assert.equal(cli.status, 0, cli.stderr);
   assert.match(cli.stdout, /\[Places \(1\)\]/);
-  assert.match(cli.stdout, /\[F1\] category=place query="" -> Filter/);
+  assert.match(cli.stdout, /\[F1\] category\([^)]+\)=place\{[^}]*place:[^}]*\} query\([^)]+\)="" -> Filter/);
   assert.doesNotMatch(cli.stdout, /Secret Vault|Vault secret/);
 
   // Reopen after restart: filter state persists, undo reverts filter, second route branches cleanly.

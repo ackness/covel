@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import { cp, mkdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { assertBuiltUi } from "../../web/server.ts";
 
 const DESKTOP_DIR = resolve(import.meta.dirname, "..");
 const REPO_ROOT = resolve(DESKTOP_DIR, "..");
@@ -19,8 +19,10 @@ const RUNTIME_ENTRIES = [
   "themes",
 ];
 
-if (!existsSync(join(UI_DIST_DIR, "index.html"))) {
-  console.error("Built UI missing; run pnpm --dir web-ui run build");
+try {
+  assertBuiltUi(UI_DIST_DIR);
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
   process.exit(1);
 }
 

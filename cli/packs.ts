@@ -11,13 +11,14 @@ const pluginsFolder = join(import.meta.dirname, "../plugins");
 
 // Only names, never paths: a world must not be able to read other files of this computer.
 const idName = z.string().regex(/^[\w-]+$/);
+const themeId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/, "Theme id must be 1-32 lowercase letters, digits, or hyphens").refine((k) => !(k in {}) && k !== "prototype" && k !== "follow", "Reserved theme id");
 export const fileName = z.string().regex(/^[\w-]+(\.[\w-]+)*$/);
 export const imageName = fileName.regex(/\.(webp|png|jpg)$/);
 const localized = z.record(z.string(), z.string());
 const nonEmptyLocalized = localized.refine((t) => Object.keys(t).length > 0, "Expected localized text");
 const named = z.object({ title: localized.refine((t) => Object.keys(t).length > 0, "Expected a title") });
 const alignedStep = (v: number, step: number) => { const q = v / step; return Number.isFinite(q) && Math.abs(q - Math.round(q)) <= 1e-9; };
-const settingKey = z.string().regex(/^[a-z][a-zA-Z0-9-]{0,31}$/).refine((k) => !(k in {}), "Reserved setting key");
+const settingKey = z.string().regex(/^[a-z][a-zA-Z0-9-]{0,31}$/).refine((k) => !(k in {}) && k !== "prototype", "Reserved setting key");
 const enumOption = z.string().regex(/^[a-z0-9-]{1,32}$/);
 const safeColor = z.string().refine((v) => sanitizeColor(v) !== undefined, "Expected a safe CSS color").transform((v) => sanitizeColor(v)!);
 const settingBase = {
@@ -92,7 +93,7 @@ export const pluginManifest = description.extend({ uses: z.array(z.string().rege
 const world = description.extend({
   extends: idName.optional(),
   cover: imageName.optional(),
-  theme: idName.optional(),
+  theme: themeId.optional(),
   style: fileName.regex(/\.css$/).optional(),
   themeSettings: worldThemeSettings.optional(),
   main: z.string().optional(),
@@ -210,7 +211,8 @@ export function findPacks(options: { worlds?: string; themes?: string; packs?: s
         hosts.add(`official.${id}`);
         return;
       }
-      if (w || t) idName.parse(id);
+      if (w) idName.parse(id);
+      if (t) themeId.parse(id);
       if (w && worlds.has(id)) throw new Error(`Duplicate world or extension ${id}`);
       if (t && themes.has(id)) throw new Error(`Duplicate theme ${id}`);
       if (w && w.cover) packFile(folder, w.cover);

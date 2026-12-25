@@ -208,12 +208,19 @@ export type WebOptions =
  * A client like the command line: it only calls contracts and passes on what the game reports.
  * Everybody plays the same games in private mode; in public mode each visitor gets an isolated in-memory kernel.
  */
+/** Verifies built web-ui/dist contains index.html, an entry script, and every local /ui/* asset it references. */
+export function assertBuiltUi(uiDir: string): void {
+  const indexPath = join(uiDir, "index.html");
+  if (!existsSync(indexPath)) throw new Error("Built UI missing; run pnpm --dir web-ui run build");
+  const refs = new Set([...readFileSync(indexPath, "utf8").matchAll(/(?:src|href)=["'](\/ui\/[^"'?#]+)["']/gi)].map((m) => m[1]!));
+  if (![...refs].some((r) => r.endsWith(".js"))) throw new Error("Built UI missing; run pnpm --dir web-ui run build");
+  for (const ref of refs) if (!UI_ASSET.test(ref) || !existsSync(join(uiDir, ref.slice(1)))) throw new Error(`Built UI missing; run pnpm --dir web-ui run build (${ref})`);
+}
+
 export function createWeb(options: WebOptions) {
   const uiDir = options.uiDir ?? defaultUiDir;
   const reactIndex = join(uiDir, "index.html");
-  if (!existsSync(reactIndex)) throw new Error("Built UI missing; run pnpm --dir web-ui run build");
-  const entry = readFileSync(reactIndex, "utf8").match(/\/ui\/[\w-]+(?:\.[\w-]+)*\.js/)?.[0];
-  if (!entry || !existsSync(join(uiDir, entry.slice(1)))) throw new Error("Built UI missing; run pnpm --dir web-ui run build");
+  assertBuiltUi(uiDir);
   const visitors = options.public, assets = visitors ? undefined : options.assets, debugStore = visitors ? undefined : options.debug;
   const { password, modelsPath, gamesPath, packsDir, reload, packFetch } = options;
   let kernel = options.kernel, packs = visitors ? visitors.packs : options.packs;

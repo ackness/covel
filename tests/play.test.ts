@@ -8,7 +8,7 @@ import { createKernel, type Game } from "#kernel";
 import bookkeeper from "../plugins/bookkeeper/index.ts";
 import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
-import { loadWorld, solveForm, type ReadableForm } from "../cli/program.ts";
+import { loadWorld, solveForm, trySolveForm, type ReadableForm } from "../cli/program.ts";
 import { fixtureWorlds, mistHarbourFolder } from "./fixtures.ts";
 import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 
@@ -433,7 +433,7 @@ test("CLI submits budgeted focus form via auto, pauses /auto on focus form, and 
     { input: "1\n1\n/auto 2\nauto\nI am Rowan.\n/quit\n", encoding: "utf8" },
   );
   assert.equal(playRes.status, 0, playRes.stderr);
-  assert.match(playRes.stdout, /\[F1\] \[Attributes \(27\/27 points left\)\].*\(auto \| key=val \| Enter\)/);
+  assert.match(playRes.stdout, /\[F1\] \[Attributes\] \[budget 27 exact\].*\(auto \| key=val \| Enter\)/);
   assert.match(playRes.stdout, /Attributes set:/);
   assert.match(playRes.stdout, /\(demo\) You are heard:/);
 
@@ -456,13 +456,103 @@ test("CLI submits budgeted focus form via auto, pauses /auto on focus form, and 
   assert.notEqual(restoreRes.status, 0);
   assert.match(restoreRes.stderr, /valid Covel saved game/i);
 
-  // solveForm respects field.min when budget.costs is set and base < min (never drops below min).
+  // solveForm / trySolveForm enforce legal grid, bounds, empty intersections, non-monotonic costs, and linear early-stop.
   const makeForm = (value: number, total: number, exact: boolean): ReadableForm => ({
     type: "form", submit: "Go", call: "character@1/allocate", input: {}, inline: false,
     budget: { total, exact, costs: [0, 1, 2, 3, 4] },
     fields: [{ kind: "number", name: "a", label: "A", value, min: 10, max: 12, step: 1, base: 8 }],
   });
   assert.deepEqual(solveForm(makeForm(10, 3, true)), { a: 11 });
-  assert.deepEqual(solveForm(makeForm(10, 1, false)), { a: 10 });
+  assert.equal(trySolveForm(makeForm(10, 1, false)), null);
+  assert.throws(() => solveForm(makeForm(10, 1, false)), { code: "invalid_input" });
   assert.deepEqual(solveForm(makeForm(8, 2, false)), { a: 10 });
+
+  // Off-grid base with step=2 returns an on-grid legal allocation (no stepMismatch).
+  const offGrid: ReadableForm = {
+    type: "form", submit: "Go", call: "character@1/allocate", input: {}, inline: false,
+    budget: { total: 2, exact: true },
+    fields: [
+      { kind: "number", name: "x", label: "X", value: 2, min: 0, max: 6, step: 2, base: 1 },
+      { kind: "number", name: "y", label: "Y", value: 0, min: 0, max: 3, step: 1, base: 0 },
+    ],
+  };
+  const solvedGrid = solveForm(offGrid) as { x: number; y: number };
+  assert.equal((solvedGrid.x - 0) % 2, 0);
+  assert.equal((solvedGrid.x - 1) + solvedGrid.y, 2);
+
+  // Empty intersection (base=0, min=2, costs=[0,1]) fails explicitly instead of clamping out of table.
+  const emptyInter: ReadableForm = {
+    type: "form", submit: "Go", call: "character@1/allocate", input: {}, inline: false,
+    budget: { total: 1, exact: false, costs: [0, 1] },
+    fields: [{ kind: "number", name: "a", label: "A", value: 2, min: 2, max: 3, step: 1, base: 0 }],
+  };
+  assert.equal(trySolveForm(emptyInter), null);
+  assert.throws(() => solveForm(emptyInter), { code: "invalid_input" });
+
+  // Non-monotonic cost table is not cut short prematurely.
+  const nonMono: ReadableForm = {
+    type: "form", submit: "Go", call: "character@1/allocate", input: {}, inline: false,
+    budget: { total: 1, exact: true, costs: [0, 10, 1] },
+    fields: [{ kind: "number", name: "a", label: "A", value: 0, min: 0, max: 2, step: 1, base: 0 }],
+  };
+  assert.deepEqual(solveForm(nonMono), { a: 2 });
+
+  // Monotonic linear early-stop solves huge ranges (0..100,000, budget 500) rapidly.
+  const hugeLinear: ReadableForm = {
+    type: "form", submit: "Go", call: "character@1/allocate", input: {}, inline: false,
+    budget: { total: 500, exact: true },
+    fields: [
+      { kind: "number", name: "a", label: "A", value: 0, min: 0, max: 100_000, step: 1, base: 0 },
+      { kind: "number", name: "b", label: "B", value: 0, min: 0, max: 100_000, step: 1, base: 0 },
+    ],
+  };
+  const t0 = performance.now();
+  const hugeRes = solveForm(hugeLinear) as { a: number; b: number };
+  assert.equal(hugeRes.a + hugeRes.b, 500);
+  assert.ok(performance.now() - t0 < 200, "linear early-stop should avoid scanning 100,000 values");
+});
+
+test("CLI /form prints field labels and select options, parses quoted keys, and validates options/range/step locally", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-cli-form-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsDir = join(root, "packs"), folder = join(packsDir, "formtest"), games = join(root, "games.db");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.formtest", title: { en: "FormTest" }, summary: { en: "Tests CLI forms." } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Form World" }, main: "official.narrator", plugins: ["official.narrator", "ann.formtest"],
+    settings: { "official.narrator": { world: "A testing room." } },
+  }));
+  await writeFile(join(folder, "index.ts"), `
+    import { defineContract, definePlugin, view } from "#kernel";
+    import { z } from "zod";
+    const c = defineContract("formtest@1", {
+      methods: { apply: { input: z.object({ "two words": z.int(), q: z.string(), note: z.string() }), output: z.null(), effect: "write", callers: ["player"] } },
+    });
+    export default definePlugin({ id: "ann.formtest" })
+      .provide(c, { apply: async (input, ctx) => { await ctx.show({ type: "text", text: "APPLIED:" + JSON.stringify(input) }); return null; } })
+      .provide(view, {
+        show: async () => [{
+          place: "panel",
+          block: {
+            type: "form", title: "Custom", submit: "Apply", call: "formtest@1/apply",
+            fields: [
+              { kind: "number", name: "two words", label: "Even Count", value: 0, min: 0, max: 6, step: 2 },
+              { kind: "select", name: "q", label: "Choice", value: "first", options: [{ value: "first", label: "First Opt" }, { value: "second", label: "Second Opt" }] },
+              { kind: "text", name: "note", label: "Note", value: "" },
+            ],
+          },
+        }],
+      });
+  `);
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.formtest": consent(snapshot(folder).digest, []) }));
+  const res = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--games", games, "--packs", packsDir, "--language", "en", "--world", "formtest", "--game", "f"],
+    { input: '/form 1 q=absent\n/form 1 "two words"=3\n/form 1 "two words"=8\n/form 1 "two words"=4 q=second note="hi there"\n/quit\n', encoding: "utf8" },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /"two words"\(Even Count\)=0\[0\.\.6 step 2\]/);
+  assert.match(res.stdout, /q\(Choice\)=first\{first:First Opt\|second:Second Opt\}/);
+  assert.equal((res.stdout.match(/APPLIED:/g) ?? []).length, 1, `invalid attempts must be rejected before calling plugin:\n${res.stdout}`);
+  assert.match(res.stdout, /APPLIED:\{"two words":4,"q":"second","note":"hi there"\}/);
 });

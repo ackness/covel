@@ -8,6 +8,7 @@ import { model } from "#contracts/model";
 import { checkPack } from "../cli/check.ts";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
+import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import {
   attributeMod,
@@ -364,4 +365,61 @@ test("low affinity on sheet makes checks harder via modifiers@1, keeps hidden af
   await writeFile(join(folder, "values.zh.json"), JSON.stringify([{ id: "graham", name: "格雷厄姆", start: 0, min: -100, max: 100, person: true, rule: "信任。" }]));
   const { problems } = await checkPack(findPacks({ packs: root }), folder);
   assert.deepEqual(problems, []);
+});
+
+test("point-buy enforces 40-attribute cap and static form title, and sheet world values with >100 stages fall back cleanly to text input", async () => {
+  const makeAttrs = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `a${i}`, name: `Attr ${i}`, base: 1, min: 1, max: 5, formula: "value" as const, about: "", kinds: [] }));
+  assert.equal(checkPointBuySetup(makeAttrs(40), { budget: 10, exact: true }), null);
+  assert.match(checkPointBuySetup(makeAttrs(41), { budget: 10, exact: true }) ?? "", /at most 40/);
+
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins], texts: officialTexts });
+  // 41 attributes rejected at creation instead of failing later in views().
+  await assert.rejects(
+    kernel.create({
+      id: "too-many", main: "official.narrator", first: "official.character", plugins: ["official.character", "official.narrator"],
+      settings: { "official.character": { attributes: makeAttrs(41), pointBuy: { budget: 10 } } },
+    }),
+    /at most 40/,
+  );
+
+  // 40 attributes creates and renders static title without stale remaining-points text.
+  const g40 = await kernel.create({
+    id: "ok40", main: "official.narrator", first: "official.character", plugins: ["official.character", "official.narrator"],
+    settings: { "official.character": { attributes: makeAttrs(40), pointBuy: { budget: 10 } } },
+  });
+  await g40.resume();
+  const pbForm = (await g40.views()).find((v) => v.block.type === "form")!;
+  assert.ok(pbForm);
+  const renderedEn = g40.render(pbForm, "en");
+  assert.equal(renderedEn.type, "form");
+  if (renderedEn.type === "form") {
+    assert.equal(renderedEn.title, "Attributes");
+    assert.equal(renderedEn.fields.length, 40);
+  }
+  assert.equal(g40.render(pbForm, "zh").type === "form" && (g40.render(pbForm, "zh") as { title?: string }).title, "\u5206\u914d\u5c5e\u6027");
+
+  // Sheet world values: 100 stages uses select, 101 stages falls back to text input and still updates & restores cleanly.
+  const stages100 = Array.from({ length: 100 }, (_, i) => `Stage ${i}`);
+  const stages101 = Array.from({ length: 101 }, (_, i) => `Stage ${i}`);
+  const gSheet = await kernel.create({
+    id: "big-stages", main: "official.narrator", plugins: ["official.narrator", "official.sheet"],
+    settings: {
+      "official.sheet": {
+        values: [
+          { id: "s100", name: "Hundred", start: 0, stages: stages100, world: true, rule: "Moves." },
+          { id: "s101", name: "HundredOne", start: 0, stages: stages101, world: true, rule: "Moves." },
+        ],
+      },
+    },
+  });
+  await gSheet.resume();
+  const sheetForms = (await gSheet.views()).filter((v) => v.plugin === "official.sheet" && v.block.type === "form").map((v) => gSheet.render(v, "en"));
+  const f100 = sheetForms.find((f) => f.type === "form" && f.input.id === "s100");
+  const f101 = sheetForms.find((f) => f.type === "form" && f.input.id === "s101");
+  assert.equal(f100?.type === "form" && f100.fields[0]?.kind, "select");
+  assert.equal(f101?.type === "form" && f101.fields[0]?.kind, "text");
+  assert.ok((await gSheet.call("sheet@1/set", { id: "s101", value: "Stage 100" })).ok);
+  const restored = await kernel.restore("big-stages-old", await kernel.save("big-stages"));
+  const rViews = await restored.views();
+  assert.ok(rViews.some((v) => v.plugin === "official.sheet" && v.block.type === "form" && v.block.fields[0]?.kind === "text" && v.block.fields[0].value === "Stage 100"));
 });

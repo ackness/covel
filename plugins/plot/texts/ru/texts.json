@@ -37,7 +37,6 @@
   "filter_open": "Активные ({count})",
   "filter_done": "Выполненные ({count})",
   "filter_missed": "Упущенные ({count})",
-  "filter_giver": "Заказчик: {giver}",
   "no_quests": "Подходящих заданий нет",
   "no_quests_hint": "Переключите или сбросьте фильтр, чтобы увидеть все задания.",
   "stage_fact": "Текущий этап основной линии: {stage}.",

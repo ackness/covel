@@ -438,7 +438,7 @@ test("pack check, CLI and web work end-to-end with main line, world rules, world
   assert.equal(cli.status, 0, cli.stderr);
   assert.match(cli.stdout, /\[World rules\] \[Law\] Bell Law/);
   assert.match(cli.stdout, /\[World values\] Tide Warning/);
-  assert.match(cli.stdout, /\[F1\] value=Warning -> Apply/);
+  assert.match(cli.stdout, /\[F1\] value\(Tide\)=Warning\{Warning\|Exposed\} -> Apply/);
   assert.match(cli.stdout, /Corrected Tide: Exposed/);
   assert.match(cli.stdout, /Main line: Exposed Ruins/);
   assert.match(cli.stdout, /\[Main line \(2\/2\)\]/);

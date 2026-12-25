@@ -248,6 +248,21 @@ test("forkGame isolates assets so deleting original or fork never breaks the oth
   assert.deepEqual(assets.read(clonedTrack.id)?.bytes, TINY_WAV);
   assert.deepEqual(assets.read(clonedGallery.id)?.bytes, TINY_PNG);
   await callOk(reopenedFork, "main@1/respond", { text: "Still sailing after original deleted" });
+
+  // Codex #1: when the exact same asset ID appears BOTH as a real image reference AND verbatim in player text,
+  // forkGame rewrites ONLY the contract image reference and preserves the player's original text untouched!
+  const textGame = await makeGame(kernel, "same-id-text", ["official.lore"]);
+  const dualImg = assets.put({ kind: "image", mime: "image/png", data: TINY_PNG, label: "Dual", gameId: textGame.id });
+  await callOk(textGame, "kernel@1/change", { add: { "official.lore": { entries: [{ id: "sketch", name: "Sketch", text: "A sketch", image: dualImg.id }] } } });
+  await callOk(textGame, "main@1/respond", { text: dualImg.id });
+  const textFork = await forkGame(kernel, packs, textGame.id, { assets });
+  const clonedDual = assets.list({ gameId: textFork.id }).items.find((a) => a.label === "Dual")!;
+  assert.ok(clonedDual && clonedDual.id !== dualImg.id);
+  const respondStep = textFork.game.allSteps().find((s) => s.call.name === "main@1/respond")!;
+  assert.deepEqual(respondStep.call.input, { text: dualImg.id }, "player input text must stay verbatim");
+  const settingsStep = textFork.game.allSteps().find((s) => s.call.name === "kernel@1/change")!;
+  assert.ok(JSON.stringify(settingsStep.changes).includes(clonedDual.id), "contract image ref must be rewritten to cloned asset");
+  assert.ok(!JSON.stringify(settingsStep.changes).includes(dualImg.id), "old image ref must not remain in forked settings");
 });
 
 test("HTTP POST /games/:id/fork works in local mode, exposes forkedFrom on /start, isolates assets, and enforces auth/validation", async (t) => {

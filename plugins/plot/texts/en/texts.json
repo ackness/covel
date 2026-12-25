@@ -37,7 +37,6 @@
   "filter_open": "Open ({count})",
   "filter_done": "Done ({count})",
   "filter_missed": "Missed ({count})",
-  "filter_giver": "Giver: {giver}",
   "no_quests": "No matching quests",
   "no_quests_hint": "Switch or clear the filter to view all quests.",
   "stage_fact": "Current main-line stage: {stage}.",

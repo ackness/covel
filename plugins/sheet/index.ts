@@ -303,7 +303,9 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
       const forms = worldValues.map((v) => {
         const at = now[v.id] ?? v.start;
         const field = "stages" in v
-          ? { kind: "select" as const, name: "value", label: v.name, value: v.stages[at]!, options: v.stages.map((s) => ({ value: s, label: s })) }
+          ? v.stages.length <= 100
+            ? { kind: "select" as const, name: "value", label: v.name, value: v.stages[at]!, options: v.stages.map((s) => ({ value: s, label: s })) }
+            : { kind: "text" as const, name: "value", label: v.name, value: v.stages[at]! }
           : { kind: "number" as const, name: "value", label: v.name, value: at, min: v.min, max: v.max };
         return { place: "panel" as const, block: { type: "form" as const, inline: true, call: "sheet@1/set", input: { id: v.id }, fields: [field], submit: { key: "apply" } } };
       });

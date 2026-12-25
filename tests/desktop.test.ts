@@ -186,6 +186,7 @@ test("desktop packaging config keeps publishing disabled and configures win/mac 
 
   const stageScript = readFileSync(resolve(REPO_ROOT, "desktop/scripts/stage.ts"), "utf8");
   assert.match(stageScript, /"web-ui",\s*"dist"/, "desktop stage script must copy web-ui/dist");
+  assert.match(stageScript, /assertBuiltUi\(UI_DIST_DIR\)/, "desktop stage script must validate all built /ui/* assets");
 });
 
 test("desktop server bounds startup logs, drains post-ready stdio, reports unexpected exit, and gracefully cancels pending image jobs on stop", async (t) => {

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { fail } from "#kernel";
 import type { CheckModifier } from "#contracts/modifiers";
 
-const idStr = z.string().trim().min(1).max(40).refine((id) => !(id in {}), "this word means something else in the program");
+const idStr = z.string().trim().min(1).max(40).refine((id) => !(id in {}) && id !== "prototype", "this word means something else in the program");
 
 export const attributeSchema = z.strictObject({
   id: idStr, name: z.string().trim().min(1),
@@ -56,6 +56,7 @@ export function checkPointBuySetup(attributes: Attribute[], pointBuy?: PointBuy)
   }
   if (pointBuy.budget === 0) return null;
   if (attributes.length === 0) return "pointBuy requires at least one attribute";
+  if (attributes.length > 40) return "pointBuy supports at most 40 attributes";
   if (!pointBuy.costs) {
     // Linear spend covers every integer in [minTotal, maxTotal]; base values always spend 0 <= budget.
     const maxTotal = attributes.reduce((sum, a) => sum + (a.max - a.base), 0);

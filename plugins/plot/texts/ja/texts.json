@@ -37,7 +37,6 @@
   "filter_open": "進行中（{count}）",
   "filter_done": "完了（{count}）",
   "filter_missed": "逃した（{count}）",
-  "filter_giver": "依頼人：{giver}",
   "no_quests": "一致するクエストがありません",
   "no_quests_hint": "絞り込みを切り替えるか解除すると、すべてのクエストが表示されます。",
   "stage_fact": "現在のメインライン段階：{stage}。",

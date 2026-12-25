@@ -501,9 +501,23 @@ test("theme.json declarative settings validate types, targets, and bounds and lo
   await writeFile(join(plainThemeDir, "theme.json"), JSON.stringify({ title: { en: "Plain" } }));
   await writeFile(join(plainThemeDir, "theme.css"), ":root {}");
 
+  // Codex #13: theme directories must match the lowercase slug rule used by web/shared/appearance.ts.
+  const badThemeDir = join(root, "Extra_Theme");
+  await mkdir(badThemeDir, { recursive: true });
+  await writeFile(join(badThemeDir, "theme.json"), JSON.stringify({ title: { en: "Extra" } }));
+  await writeFile(join(badThemeDir, "theme.css"), ":root {}");
+  const reservedThemeDir = join(root, "follow");
+  await mkdir(reservedThemeDir, { recursive: true });
+  await writeFile(join(reservedThemeDir, "theme.json"), JSON.stringify({ title: { en: "Follow" } }));
+  await writeFile(join(reservedThemeDir, "theme.css"), ":root {}");
+
   const packs = findPacks({ packs: root });
   assert.ok(packs.themes.has("lantern-pack"));
   assert.ok(packs.worlds.has("lantern-pack"));
+  assert.equal(packs.themes.has("Extra_Theme"), false);
+  assert.match(packs.errors.get(badThemeDir) ?? "", /lowercase/);
+  assert.equal(packs.themes.has("follow"), false);
+  assert.match(packs.errors.get(reservedThemeDir) ?? "", /Reserved theme id/);
   assert.match(packs.errors.get(badRangeDir) ?? "", /columnWidth.*between 52 and 84/);
   assert.ok(packs.errors.has(badCssDir), "unsafe CSS in world themeSettings must be rejected");
   assert.equal(validateThemeSettings(validManifest.settings, { unknownKey: true }).errors.length, 1);

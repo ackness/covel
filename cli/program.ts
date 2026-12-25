@@ -186,7 +186,6 @@ async function restoreGame(kernel: Kernel, packs: Packs, file: unknown, opts?: {
         else if (key === "plugins") plugins.push(...z.array(z.string()).parse(value));
       }
       if (missing(packs, plugins)) throw fail("not_found", "Missing plugin");
-      if (step.shows.some(({ block }) => block.type === "choices" || block.type === "form")) throw fail("invalid_input", "Choices and forms belong in views");
     }
     const pack = !opts?.allowMissingWorld ? packs.worlds.get(world) : undefined;
     if (!opts?.allowMissingWorld && (!pack || pack.extends || extensions.some((ext) => packs.worlds.get(ext)?.extends !== world)))
@@ -210,19 +209,22 @@ async function restoreGame(kernel: Kernel, packs: Packs, file: unknown, opts?: {
 
 export const restore = (kernel: Kernel, packs: Packs, file: unknown) => restoreGame(kernel, packs, file);
 
-function collectAssetIds(value: unknown, out: Set<string>): void {
-  if (typeof value === "string") { if (assetIdSchema.safeParse(value).success) out.add(value); return; }
-  if (!value || typeof value !== "object") return;
-  if (Array.isArray(value)) { for (const item of value) collectAssetIds(item, out); return; }
-  for (const [k, v] of Object.entries(value)) { if (assetIdSchema.safeParse(k).success) out.add(k); collectAssetIds(v, out); }
-}
-
-function rewriteStrings<T>(value: T, map: ReadonlyMap<string, string>): T {
-  if (typeof value === "string") return (map.get(value) ?? value) as T;
-  if (!value || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map((item) => rewriteStrings(item, map)) as T;
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [map.get(k) ?? k, rewriteStrings(v, map)])) as T;
-}
+const ASSET_REF_KEYS = new Set(["image", "asset", "backdrop"]);
+const isAssetRef = (v: unknown): v is string => typeof v === "string" && assetIdSchema.safeParse(v).success;
+const mapAssetFields = (value: unknown, fn: (id: string) => string): unknown =>
+  !value || typeof value !== "object" ? value : Array.isArray(value) ? value.map((item) => mapAssetFields(item, fn))
+    : Object.fromEntries(Object.entries(value).map(([k, v]) => [k, ASSET_REF_KEYS.has(k) && isAssetRef(v) ? fn(v) : mapAssetFields(v, fn)]));
+const mapStepAssets = (steps: Step[], fn: (id: string) => string): Step[] => steps.map((step) => ({
+  ...step,
+  call: step.call.name === "kernel@1/change" ? { ...step.call, input: mapAssetFields(step.call.input, fn) as Json } : step.call,
+  result: mapAssetFields(step.result, fn) as Json,
+  changes: step.changes.map((c) => ({ ...c, value: (ASSET_REF_KEYS.has(c.key) && isAssetRef(c.value) ? fn(c.value) : mapAssetFields(c.value, fn)) as Json })),
+  shows: step.shows.map((shown) => {
+    const b = shown.block;
+    if (b.type === "card" && isAssetRef(b.image)) return { ...shown, block: { ...b, image: fn(b.image) } };
+    return b.type === "sound" && isAssetRef(b.asset) ? { ...shown, block: { ...b, asset: fn(b.asset) } } : shown;
+  }),
+}));
 
 export type ForkGameOptions = { step?: number; mode?: "line" | "all"; assets?: AssetStore; beforeRestore?: (saved: { covel: 1; steps: Step[] }) => void };
 
@@ -273,7 +275,8 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
   try {
     if (opts.assets) {
       const forkRefs = new Set<string>(), allRefs = new Set<string>(), rewrite = new Map<string, string>();
-      collectAssetIds(forkedSteps, forkRefs); collectAssetIds(allSteps, allRefs);
+      mapStepAssets(forkedSteps, (id) => (forkRefs.add(id), id));
+      mapStepAssets(allSteps, (id) => (allRefs.add(id), id));
       const cloneAsset = (oldId: string) => {
         const blob = opts.assets!.read(oldId);
         if (!blob) return undefined;
@@ -284,7 +287,7 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
       for (const oldId of forkRefs) { const nextId = cloneAsset(oldId); if (nextId) rewrite.set(oldId, nextId); }
       for (const item of opts.assets.list({ gameId, status: "ready" }).items)
         if (!rewrite.has(item.id) && !(allRefs.has(item.id) && !forkRefs.has(item.id))) cloneAsset(item.id);
-      if (rewrite.size > 0) forkedSteps = rewriteStrings(forkedSteps, rewrite);
+      if (rewrite.size > 0) forkedSteps = mapStepAssets(forkedSteps, (id) => rewrite.get(id) ?? id);
     }
     const baseInput = forkedSteps[0]!.call.input;
     const originInput = baseInput && typeof baseInput === "object" && !Array.isArray(baseInput) ? baseInput : {};
@@ -309,30 +312,46 @@ export type ReadableForm = Extract<ReadableBlock, { type: "form" }>;
 export const formPayload = (form: ReadableForm, values: Record<string, Json>): Json =>
   form.nest ? { ...form.input, [form.nest]: values } : { ...form.input, ...values };
 
-/** Computes a valid field value map for a form block, solving any shared point-buy budget. */
-export function solveForm(form: ReadableForm): Record<string, Json> {
+/** Computes a verified legal field value map for a form block, returning null when no valid budget allocation exists. */
+export function trySolveForm(form: ReadableForm): Record<string, Json> | null {
   const out: Record<string, Json> = Object.fromEntries(form.fields.map((f) => [f.name, f.value]));
   if (!form.budget) return out;
   const { total, exact, costs } = form.budget;
   const nums = form.fields.filter((f): f is Extract<ReadableForm["fields"][number], { kind: "number" }> => f.kind === "number");
-  const range = (f: (typeof nums)[number]): [number, number] => [costs ? Math.max(f.min, f.base ?? f.min) : f.min, costs ? Math.min(f.max, (f.base ?? f.min) + costs.length - 1) : f.max];
-  const costOf = (f: (typeof nums)[number], v: number) => (costs ? (costs[Math.max(0, Math.min(costs.length - 1, v - (f.base ?? f.min)))] ?? 0) : v - (f.base ?? f.min));
-  const validCur = nums.every((f) => { const [lo, hi] = range(f); return f.value >= lo && f.value <= hi; });
-  const cur = validCur ? nums.reduce((s, f) => s + costOf(f, f.value), 0) : NaN;
-  if (validCur && cur <= total && (!exact || cur === total)) return out;
-  const maxDrop = nums.reduce((s, f) => s + (costs ? 0 : Math.max(0, (f.base ?? f.min) - f.min)), 0);
-  let dp = new Map<number, number[]>([[0, []]]);
+  const valid: { first: number; hi: number; base: number }[] = [];
   for (const f of nums) {
-    const [lo, hi] = range(f), next = new Map<number, number[]>();
-    for (const [spent, chosen] of dp) for (let v = lo; v <= hi; v += f.step) {
-      const sum = spent + costOf(f, v);
-      if (sum <= total + maxDrop && !next.has(sum)) next.set(sum, [...chosen, v]);
+    const base = f.base ?? f.min, first = f.min + Math.ceil((Math.max(f.min, costs ? base : f.min) - f.min) / f.step) * f.step;
+    const hi = costs ? Math.min(f.max, base + costs.length - 1) : f.max;
+    if (first > hi) return null;
+    valid.push({ first, hi, base });
+  }
+  const costOf = (i: number, v: number) => (costs ? costs[v - valid[i]!.base]! : v - valid[i]!.base);
+  const verify = (vals: readonly number[]) =>
+    vals.length === nums.length && vals.every((v, i) => Number.isInteger(v) && v >= valid[i]!.first && v <= valid[i]!.hi && (v - nums[i]!.min) % nums[i]!.step === 0) &&
+    ((spent) => spent <= total && (!exact || spent === total))(vals.reduce((acc, v, i) => acc + costOf(i, v), 0));
+  if (verify(nums.map((f) => f.value))) return out;
+  const remDrop = new Array<number>(nums.length).fill(0);
+  if (!costs) for (let i = nums.length - 2; i >= 0; i--) remDrop[i] = remDrop[i + 1]! + Math.max(0, valid[i + 1]!.base - valid[i + 1]!.first);
+  let dp = new Map<number, number[]>([[0, []]]);
+  for (let i = 0; i < nums.length; i++) {
+    const f = nums[i]!, { first, hi } = valid[i]!, cap = total + remDrop[i]!, next = new Map<number, number[]>();
+    for (const [spent, chosen] of dp) for (let v = first; v <= hi; v += f.step) {
+      const sum = spent + costOf(i, v);
+      if (sum > cap) { if (!costs) break; continue; }
+      if (!next.has(sum)) next.set(sum, [...chosen, v]);
     }
-    dp = next;
+    if ((dp = next).size === 0) return null;
   }
   const hit = dp.get(total) ?? (!exact ? [...dp.entries()].filter(([k]) => k <= total).sort((a, b) => b[0] - a[0])[0]?.[1] : undefined);
-  if (hit) nums.forEach((f, i) => { out[f.name] = hit[i]!; });
+  if (!hit || !verify(hit)) return null;
+  nums.forEach((f, i) => { out[f.name] = hit[i]!; });
   return out;
+}
+
+export function solveForm(form: ReadableForm): Record<string, Json> {
+  const solved = trySolveForm(form);
+  if (!solved) throw fail("invalid_input", "No valid budget allocation exists for this form");
+  return solved;
 }
 
 async function content(folder: string, language: string) {

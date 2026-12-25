@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import { toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
-import { createProgram, forkGame, formPayload, freshId, loadWorld, packHelp, programOptions, restore, saidIn, save, solveForm, type ReadableForm } from "./program.ts";
+import { createProgram, forkGame, formPayload, freshId, loadWorld, packHelp, programOptions, restore, saidIn, save, trySolveForm, type ReadableForm } from "./program.ts";
 import type { Proposal } from "#contracts/propose";
 import { proposalCards } from "../web/shared/format.ts";
 import { applyGameplaySelection } from "./gameplay.ts";
@@ -54,25 +54,37 @@ let forms: ReadableForm[] = [];
 let focusForm: ReadableForm | undefined;
 let previewed = "";
 
+const FORM_PAIR = /(?:"([^"]+)"|'([^']+)'|([^\s=]+))=(?:"([^"]*)"|'([^']*)'|(\S*))/g;
+
 function parseFormArgs(form: ReadableForm, text: string): Record<string, Json> | null {
   const trimmed = text.trim();
   if (!trimmed) return Object.fromEntries(form.fields.map((f) => [f.name, f.value]));
-  if (trimmed.toLowerCase() === "auto") return solveForm(form);
-  const values: Record<string, Json> = Object.fromEntries(form.fields.map((f) => [f.name, f.value]));
-  const byName = new Map(form.fields.map((f) => [f.name, f]));
+  if (trimmed.toLowerCase() === "auto") return trySolveForm(form);
+  const values: Record<string, Json> = Object.fromEntries(form.fields.map((f) => [f.name, f.value])), byName = new Map(form.fields.map((f) => [f.name, f]));
   let matched = 0;
-  for (const [, key, q1, q2, bare] of trimmed.matchAll(/([^\s=]+)=(?:"([^"]*)"|'([^']*)'|(\S*))/g)) {
-    const field = byName.get(key!), rawVal = q1 ?? q2 ?? bare ?? "";
-    if (!field || (field.kind === "number" && !/^-?\d+$/.test(rawVal))) return null;
-    values[field.name] = field.kind === "number" ? Number(rawVal) : rawVal;
+  for (const [, k1, k2, kb, q1, q2, bare] of trimmed.matchAll(FORM_PAIR)) {
+    const field = byName.get((k1 ?? k2 ?? kb)!), rawVal = q1 ?? q2 ?? bare ?? "";
+    if (!field) return null;
+    if (field.kind === "number") {
+      const n = /^-?\d+$/.test(rawVal) ? Number(rawVal) : NaN, base = field.base ?? field.min, costs = form.budget?.costs;
+      if (!Number.isInteger(n) || n < field.min || n > field.max || (n - field.min) % field.step !== 0 || (costs && (n < base || n - base >= costs.length))) return null;
+      values[field.name] = n;
+    } else if (field.kind === "select" && !field.options.some((o) => o.value === rawVal)) return null;
+    else values[field.name] = rawVal;
     matched++;
   }
-  return matched > 0 && trimmed.replace(/[^\s=]+=(?:"[^"]*"|'[^']*'|\S*)/g, "").trim() === "" ? values : null;
+  return matched > 0 && trimmed.replace(FORM_PAIR, "").trim() === "" ? values : null;
 }
 
 function printForm(block: ReadableForm, idx: number, isFocus: boolean): void {
-  const desc = block.fields.map((f) => f.kind === "number" ? `${f.name}=${f.value}(${f.min}..${f.max})` : f.kind === "select" ? `${f.name}=${f.value}` : `${f.name}=${JSON.stringify(f.value)}`).join(" ");
-  out(`\n[F${idx}] ${block.title ? `[${block.title}] ` : ""}${desc} -> ${block.submit}${isFocus ? ` (${block.budget ? "auto | " : ""}key=val | Enter)` : ""}\n`);
+  const key = (n: string) => (/\s/.test(n) ? JSON.stringify(n) : n);
+  const desc = block.fields.map((f) => {
+    const head = f.label && f.label !== f.name ? `${key(f.name)}(${f.label})` : key(f.name);
+    if (f.kind === "number") return `${head}=${f.value}[${f.min}..${f.max}${f.step > 1 ? ` step ${f.step}` : ""}]`;
+    return f.kind === "select" ? `${head}=${f.value}{${f.options.map((o) => (o.label === o.value ? o.value : `${o.value}:${o.label}`)).join("|")}}` : `${head}=${JSON.stringify(f.value)}`;
+  }).join(" ");
+  const budget = block.budget ? `[budget ${block.budget.total}${block.budget.exact ? " exact" : " max"}] ` : "";
+  out(`\n[F${idx}] ${block.title ? `[${block.title}] ` : ""}${budget}${desc} -> ${block.submit}${isFocus ? ` (${block.budget ? "auto | " : ""}key=val | Enter)` : ""}\n`);
 }
 
 function print(game: Game, shown: Shown): void {
