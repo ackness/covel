@@ -1,0 +1,19 @@
+{
+  "title": { "en": "The Watch", "zh": "守夜" },
+  "main": "official.narrator",
+  "plugins": ["official.narrator", "ann.clock", "official.plot"],
+  "settings": {
+    "official.narrator": { "world": "You keep watch at a snowbound pass. Each action takes a day." },
+    "official.plot": {
+      "points": [
+        {
+          "id": "relief",
+          "quest": "The Watch",
+          "goal": "Stay until dawn",
+          "if": { "day": { "min": 2 } },
+          "tell": "The relief party arrives."
+        }
+      ]
+    }
+  }
+}
