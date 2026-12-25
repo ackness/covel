@@ -209,7 +209,7 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   const stopInputs = dialog.getByRole("textbox", { name: "Stop sequences" });
   await stopInputs.nth(0).fill("\\n\\n");
   await stopInputs.nth(1).fill("E,N,D");
-  await dialog.getByRole("button", { name: "Test connection" }).click();
+  await dialog.locator('[data-slot="action-bar"]').getByRole("button", { name: "Test connection" }).click();
   await dialog.getByText("Connected").waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Save" }).click();
   await page.waitForFunction(async () => {
