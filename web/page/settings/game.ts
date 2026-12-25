@@ -1,6 +1,7 @@
 import type { Json, Result } from "#kernel";
 import type { Proposal } from "#contracts/propose";
 import type { ScreenEvent } from "../../messages.ts";
+import { portraitsSection } from "../assets.ts";
 import { el, optionRow } from "../dom.ts";
 import { proposalCards } from "../format.ts";
 import { askRemoval, post, state, t, type WorldInfo } from "../start.ts";
@@ -201,7 +202,7 @@ export function openGameSettings(options: {
     const cards = proposalCards(add, state.info.plugins, state.language);
     if (!cards.length) {
       result.textContent = note ?? t("invalid_input");
-      body.replaceChildren(head, branchesSection, savesSection, pluginSettingsSection ?? "", form, result, choices);
+      body.replaceChildren(head, branchesSection, savesSection, pluginSettingsSection ?? "", portraits, form, result, choices);
     } else body.replaceChildren(head, ...cards.flatMap((card) => drawBlock(card, { onChoose }) ?? []),
       el("div", { className: "choices" }, el("button", { textContent: t("cancel"), onclick: () => details.close() }),
         el("button", { className: "primary", textContent: t("confirm"), onclick: () => change({ add }) })));
@@ -215,8 +216,9 @@ export function openGameSettings(options: {
       const checked = on.includes(p.id);
       return optionRow(p, el("input", { type: "checkbox", role: "switch", checked, onchange: () => change({ [checked ? "off" : "on"]: [p.id] }) }));
     }));
+  const portraits = portraitsSection({ gameId, hasScene: on.includes("official.scene"), seen, call, onDone: () => details.close() });
   const offer = state.info.hasModel ? canPropose && form : el("small", { textContent: t("no_model") });
-  const body = el("div", { className: "adjust" }, head, branchesSection, savesSection, pluginSettingsSection, offer, result, choices);
+  const body = el("div", { className: "adjust" }, head, branchesSection, savesSection, pluginSettingsSection, portraits, offer, result, choices);
   details.classList.add("side-drawer");
   details.ariaLabel = t("adjust");
   details.replaceChildren(body);

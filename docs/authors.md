@@ -26,7 +26,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 
 | Plugin and fields | Player | Narrator | Bookkeeper |
 | --- | --- | --- | --- |
-| `official.narrator` · `world` | Story | Background, voice, rules and opening scene | Passage |
+| `official.narrator` · `world`, `compactAt`, plus player settings `perspective`, `length`, `dialogue` | Story, editable style controls in Settings, and condensed story summary once compacted | Background, voice, rules, opening scene, condensed summary and active style preferences in newest message | Passage |
 | `official.character` · optional `questions[]`, `attributes[]`, `pointBuy` | Title, choices and point-buy allocation | Answered titles and attributes | Answered titles and attribute ids |
 | Each option has an `id` unique across questions, `name`, optional `about`, `tell`, `items[]` | Name and about, items once chosen | Chosen name, about, tell and free description | Chosen name and about |
 | `official.items` · `start[]` and character items with `name`, optional `about`, positive `count` (default 1) | All held items | Same | Same plus generated ids |
@@ -39,7 +39,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | `official.scene` · optional `places[]`, `cast[]`, `times[]`, `start` | Current place/backdrop and present cast portraits in stage clients | Current place, mood, present cast and expressions | Listed place/cast ids, aliases, expressions, current scene and `move`/`cast` tools |
 | `official.relations` · `entities[]` (`id`, `name`, `kind`, `aliases[]`, `about`, `hidden`) and `relations[]` (`from`, `to`, `label`, `attitude`, `mutual`, `note`, `hidden`) | Visible people, factions and relationships as graph and list | Visible relationships in latest message | Visible entities, relationships, `set` and `remove` tools |
 | `official.bookkeeper` · no settings | Results of tools | Updated facts next passage | Passage, facts and tools |
-| `official.journal` · no settings | Notes | — | Notes and ids |
+| `official.journal` · no settings | Core memory notes (grouped by topic when tagged) | Core memory notes in newest message | Notes, topics and ids |
 | `official.guide` · no settings | Suggestions from one extra request per passage | — | — |
 | `official.checks` · optional `system`, `kinds[]`, `costs[]`, `harder[]` | Roll, modifiers, harder reason, result and cost | Dice rules, critical rules, active penalties, outcome and settled cost | Attempt tool and check kinds |
 | `official.combat` · no settings | Enemy, health and actions | Fight result | Start tool |
@@ -527,3 +527,51 @@ Use `official.combat-dnd` instead of `official.combat` for tactical multi-enemy 
 - **Saving throws & conditions**: foes with `onHit: { condition, save, dc }` trigger a d20 saving throw on hit for `prone` (foes attack with advantage until you stand up on your turn), `poisoned` / `frightened` (your attacks have disadvantage), or `stunned` (lose your action for one round). Natural 20 rolls double weapon dice; natural 1 always misses; `Defend` imposes disadvantage on foe attacks.
 - **Morale & parley**: living foes with `morale` bolt once hit to or below that HP threshold; foes without `morale` fight to 0 HP. When any standing foe allows `parley`, `encounter@1/parley` resolves in initiative order (faster foes strike first) against DC 12 (DC 10 once any foe is hurt or down).
 - **Short & long rests (`encounter@1/rest`)**: outside combat, the Recovery panel stays hidden while at full HP, full hit dice, and free of lingering conditions. A **short rest** spends one hit die (`hitDie + restAttr mod`) to heal and clear non-poison conditions; a **long rest** restores full HP, recovers half of max hit dice (at least 1), clears all conditions including `poisoned`, and advances one day via `time@1/skip` when `official.time` is active.
+
+## Narrator style settings
+
+`official.narrator` exposes three optional player-editable settings (`.meta({ player: true })`) that players can adjust as browser defaults or mid-game through Settings (and `/set` in the command line), while worlds may also preset them in `world.json`:
+
+- **`perspective`**: `"default"` (world's own style), `"first"` (I), `"second"` (you), `"third"` (he / she / they), or `"omniscient"`.
+- **`length`**: `"short"`, `"medium"` (default), or `"long"`.
+- **`dialogue`**: `"low"`, `"balanced"` (default), or `"high"`.
+
+When all three stay at their defaults, nothing extra is sent to the model. When a setting is non-default or changes mid-game via `kernel@1/change`, the instruction is delivered only in the newest message's `[facts]` block so the opening prompt prefix stays stable for prompt caching, and `/undo` reverts it cleanly. The world's `world` prompt remains non-player and cannot be edited by players.
+
+## Generated and uploaded assets
+
+The built-in host plugin `official.assets` provides `assets@1` for generated illustrations, speech audio, and player-uploaded portraits. Plugins do not need to list it in `world.json`, and outside plugins can request `uses: ["assets@1"]` after consent.
+
+- **Two-phase flow (`assets@1/reserve`, `put`, `fail`)**: call `assets@1/reserve` with `{ kind: "image" | "audio", label?, gameId? }` during a step to receive an opaque `asset-<id>` right away, then show a card with `image: id` (or a `sound` block with `asset: id`). Once bytes arrive later, call `assets@1/put` (base64 data) to mark the asset `ready`, or `assets@1/fail` if generation fails. Because the step already holds the id, late arrivals never land in the wrong step and undo, branches, restarts, and restores need no special handling.
+- **Type, size, and serving limits**: files are validated strictly by magic bytes (allowing only PNG, JPEG, WebP up to 5 MB and MP3, WAV, OGG, WebM up to 15 MB, within the total store quota) and served at `/assets/<id>` only as `image/*` or `audio/*` with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'`. While `pending`, the web page displays a placeholder and swaps in the image automatically once `ready`.
+- **Listing, deletion, and portrait uploads**: `assets@1/info`, `assets@1/list`, and player-only `assets@1/delete` expose stored media metadata and byte totals. In the web app, players can also upload portraits inside the Game Settings drawer (and add them to `official.scene`'s cast as an undoable step when `official.scene` is enabled).
+
+## Dialogue narrator and Read nameplates
+
+Worlds that play like a dialogue or visual novel can swap `main` from `official.narrator` to `official.narrator-dialogue` (a separate plugin behind `main@1` with the same `world` setting, prompt-cache-safe conversation prefix, and full `facts@1`/`review@1`/`after@1` support):
+
+- **Plain-text dialogue lines**: `official.narrator-dialogue` instructs the model to write spoken lines as `Name: "..."` (one speaker per line) and narration on plain lines with no speaker prefix, so the command line and any other client read the story directly without special markup.
+- **Nameplates and avatars in Read**: when `official.scene` (or any plugin emitting `view@1` `place: "scene"` cards) is active, the web page matches leading `Name:` / `Name:`-fullwidth lines against the present cast (`views.scene` cards after the backdrop card) and displays a speaker nameplate plus circular portrait avatar when an image is configured. Plain prose, unknown labels, and worlds without `scene` cast stay untouched.
+
+Example world switching `main` to `official.narrator-dialogue` alongside `official.scene`:
+
+```json
+{
+  "main": "official.narrator-dialogue",
+  "plugins": ["official.narrator-dialogue", "official.bookkeeper", "official.scene"],
+  "settings": {
+    "official.narrator-dialogue": { "world": { "file": { "en": "world.en.md", "zh": "world.zh.md" } } },
+    "official.scene": {
+      "places": [{ "id": "pier", "name": "Mist Pier", "image": "myworld/pier.webp" }],
+      "cast": [{ "id": "su", "name": "Su Yao", "image": "myworld/su.webp" }],
+      "start": { "place": "pier", "present": ["su"] }
+    }
+  }
+}
+```
+
+## Core memory and long-story compaction
+
+- **Core memory (`official.journal`)**: the bookkeeper records durable facts, clues, and promises via `journal@1/note` with an optional `topic` (`"plot"`, `"people"`, `"world"`, or `"promise"`). Notes are readable by the player in the Memory panel (grouped by topic when tagged, or a plain Notes card when untagged) and reach the narrator through `facts@1`. The panel stays hidden when no notes exist.
+- **Chunked compaction (`official.narrator`)**: the full `talk` history in saved steps is always append-only and never truncated. When uncompacted conversation length reaches `compactAt` (default `24000` characters, at least 6 turn pairs), `official.narrator` condenses roughly 60% of the oldest uncompacted turn pairs in one `model@1` call (`purpose: "compact"`), keeping the most recent turns verbatim and refreshing live facts and core memories once right after compaction. Prompt prefixes stay cache-stable across turns between compactions, compaction failures degrade cleanly without losing the turn, undo reverts compaction atomically, and the condensed summary becomes readable in the Narrator panel only after compaction occurs.
+- **Measuring compaction (`scripts/playtest.ts`)**: pass optional `--compact-at <chars>` to test long-story compaction; `summary.json` reports `compaction.events` (before/after prompt tokens, characters, message count, live facts, and notes) alongside `brokenPrefixes` and `forgottenBefore` / `forgottenAfter`.

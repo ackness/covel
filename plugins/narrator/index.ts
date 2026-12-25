@@ -1,9 +1,21 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, every, fail, main, type Ctx } from "#kernel";
+import { appendOnly, definePlugin, every, fail, main, view, type Ctx } from "#kernel";
 import { after } from "#contracts/after";
 import { facts } from "#contracts/facts";
 import { messageSchema, model, type Message } from "#contracts/model";
 import { review } from "#contracts/review";
+
+const perspectiveSchema = z.enum(["default", "first", "second", "third", "omniscient"]);
+const lengthSchema = z.enum(["short", "medium", "long"]);
+const dialogueSchema = z.enum(["low", "balanced", "high"]);
+const summarySchema = z.object({ upTo: z.int().min(1), text: z.string() });
+type Summary = z.infer<typeof summarySchema>;
+
+const STYLE_DEFAULTS = { perspective: "default", length: "medium", dialogue: "balanced" } as const;
+const STYLE_FIELDS = ["perspective", "length", "dialogue"] as const;
+/** Keep at least the two most recent turn pairs verbatim, and wait until a large chunk has accumulated. */
+const KEEP_RECENT_PAIRS = 2;
+const MIN_COMPACT_PAIRS = 6;
 
 const uses = { model, facts: every(facts), reviewers: every(review), after: every(after) };
 const state = {
@@ -11,16 +23,51 @@ const state = {
   talk: appendOnly(messageSchema),
   // What it was told, by id, as the conversation says it: only what changed, null for what is gone.
   told: appendOnly(z.record(z.string(), z.string().nullable())),
+  // Chunked compaction snapshots: append-only so undo restores earlier summaries cleanly while talk stays complete.
+  summary: appendOnly(summarySchema),
 };
-const settings = z.strictObject({ world: z.string().optional().describe("Background and rules of the world, sent to the narrator at the start") });
+const settings = z.strictObject({
+  world: z.string().optional().describe("Background and rules of the world, sent to the narrator at the start"),
+  perspective: perspectiveSchema
+    .default("default")
+    .describe("Narrative point of view; default keeps the world's own style")
+    .meta({ player: true }),
+  length: lengthSchema.default("medium").describe("Preferred length of each story passage").meta({ player: true }),
+  dialogue: dialogueSchema.default("balanced").describe("Share of character dialogue versus narration").meta({ player: true }),
+  compactAt: z
+    .int()
+    .min(1000)
+    .max(500_000)
+    .default(24_000)
+    .describe("Compact older passages once uncompacted conversation length reaches this many characters"),
+});
 
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 /** Only tells the story. What it means for the game is somebody else's work, once it is told. */
-export default definePlugin({ id: "official.narrator", uses, state, settings }).provide(main, {
-  respond: ({ text }, ctx) => tell(ctx, `[player] ${text}`),
-  takeOver: ({ data }, ctx) => tell(ctx, `[event] ${JSON.stringify(data)}`),
-});
+export default definePlugin({ id: "official.narrator", uses, state, settings })
+  .provide(main, {
+    respond: ({ text }, ctx) => tell(ctx, `[player] ${text}`),
+    takeOver: ({ data }, ctx) => tell(ctx, `[event] ${JSON.stringify(data)}`),
+  })
+  .provide(view, {
+    async show(_, ctx) {
+      const latest = (await ctx.state.get("summary")).at(-1);
+      if (!latest) return [];
+      const turns = Math.floor((latest.upTo - 1) / 2);
+      return [
+        {
+          place: "panel" as const,
+          block: {
+            type: "card" as const,
+            title: { key: "summary_title" },
+            text: latest.text,
+            rows: [{ name: { key: "summary_covered" }, value: { key: "summary_turns", values: { count: turns } } }],
+          },
+        },
+      ];
+    },
+  });
 
 async function tell(ctx: C, news: string): Promise<null> {
   const talk = await ctx.state.get("talk");
@@ -36,10 +83,22 @@ async function tell(ctx: C, news: string): Promise<null> {
     const rules = ctx.t("rules", { language });
     await add({ role: "system", text: world ? `${rules}\n\n${world}` : rules });
   }
-  const updates = await learn(ctx, news, before);
+  const latestSummary = (await ctx.state.get("summary")).at(-1);
+  const compacted = await maybeCompact(ctx, talk, latestSummary);
+  const activeSummary = compacted ?? latestSummary;
+  const updates = await learn(ctx, news, before, compacted !== undefined);
   await add({ role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news });
 
-  const { text } = await ctx.use.model.text({ purpose: "narrate", messages: talk, preview: true });
+  const sent: Message[] = activeSummary
+    ? [
+        talk[0]!,
+        { role: "user", text: ctx.t("summary_prefix", { summary: activeSummary.text }) },
+        { role: "assistant", text: ctx.t("summary_ack") },
+        ...talk.slice(activeSummary.upTo),
+      ]
+    : talk;
+
+  const { text } = await ctx.use.model.text({ purpose: "narrate", messages: sent, preview: true });
   if (!text.trim()) throw fail("unavailable", "The model answered nothing", { retryable: true });
   await add({ role: "assistant", text });
   await ctx.show({ type: "text", text });
@@ -50,22 +109,82 @@ async function tell(ctx: C, news: string): Promise<null> {
   return null;
 }
 
+const stripFacts = (text: string) => {
+  const cut = text.indexOf("\n\n[facts]\n");
+  return cut < 0 ? text : text.slice(0, cut);
+};
+
+/** Compacts ~60% of older uncompacted turn pairs at once so prompt prefixes stay cache-stable between compactions. */
+async function maybeCompact(ctx: C, talk: Message[], latest: Summary | undefined): Promise<Summary | undefined> {
+  const upTo = latest?.upTo ?? 1;
+  const uncompacted = talk.slice(upTo);
+  const pairs = Math.floor(uncompacted.length / 2);
+  if (pairs < MIN_COMPACT_PAIRS) return undefined;
+  const chars = uncompacted.reduce((total, message) => total + message.text.length, 0);
+  if (chars < ctx.settings.compactAt) return undefined;
+  const takePairs = Math.max(1, Math.min(pairs - KEEP_RECENT_PAIRS, Math.ceil(pairs * 0.6)));
+  const nextUpTo = upTo + takePairs * 2;
+  // Strip narrator-only [facts] blocks so hidden values/secrets never enter the player-visible summary.
+  const excerpt = talk
+    .slice(upTo, nextUpTo)
+    .map((m) => `${m.role === "user" ? "Player" : "Story"}: ${m.role === "user" ? stripFacts(m.text) : m.text}`)
+    .join("\n\n");
+  const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
+  const prompt = latest ? ctx.t("compact_update", { previous: latest.text, excerpt }) : ctx.t("compact_first", { excerpt });
+  try {
+    const { text } = await ctx.use.model.text({
+      purpose: "compact",
+      preview: false,
+      messages: [
+        { role: "system", text: ctx.t("compact_rules", { language }) },
+        { role: "user", text: prompt },
+      ],
+    });
+    const clean = text.trim();
+    if (!clean) return undefined;
+    const next: Summary = { upTo: nextUpTo, text: clean };
+    await ctx.state.append("summary", next);
+    return next;
+  } catch {
+    // A failed compaction never blocks or loses the story turn.
+    return undefined;
+  }
+}
+
 /** What is new, different or gone since the narrator was last told, whoever keeps it. */
-async function learn(ctx: C, news: string, before: string): Promise<string> {
-  const told = new Map((await ctx.state.get("told")).flatMap(Object.entries<string | null>));
+async function learn(ctx: C, news: string, before: string, reset = false): Promise<string> {
+  const prev = new Map((await ctx.state.get("told")).flatMap(Object.entries<string | null>));
+  const told = reset ? new Map<string, string | null>() : new Map(prev);
   const changes: Record<string, string | null> = {};
   const updates: string[] = [];
-  for (const keeper of ctx.use.facts) {
-    const facts = Object.entries(await keeper.tell({ news, before }));
-    const fresh = facts.filter(([id, text]) => told.get(id) !== text);
-    for (const [id] of facts) told.delete(id);
+  const apply = (entries: [string, string][]) => {
+    const fresh = entries.filter(([id, text]) => told.get(id) !== text);
+    for (const [id] of entries) {
+      told.delete(id);
+      prev.delete(id);
+    }
     Object.assign(changes, Object.fromEntries(fresh));
     if (fresh.length > 0) updates.push(fresh.map(([, text]) => text).join("\n"));
+  };
+  const style: [string, string][] = [];
+  for (const field of STYLE_FIELDS) {
+    const id = `official.narrator/${field}`;
+    const value = ctx.settings[field];
+    const def = STYLE_DEFAULTS[field];
+    const prior = prev.get(id);
+    const hadNonDefault = prior !== undefined && prior !== null && prior !== ctx.t(`style_${field}_${def}`);
+    if (value !== def || (reset ? hadNonDefault : prev.has(id))) style.push([id, ctx.t(`style_${field}_${value}`)]);
   }
-  const gone = [...told].filter(([, text]) => text !== null) as [string, string][];
-  for (const [id] of gone) changes[id] = null;
+  apply(style);
+  for (const keeper of ctx.use.facts) apply(Object.entries(await keeper.tell({ news, before })));
+  const gone: [string, string][] = [];
+  for (const [id, text] of reset ? prev : told) {
+    if (text === null) continue;
+    changes[id] = null;
+    if (!id.startsWith("official.narrator/")) gone.push([id, text]);
+  }
   const short = (text: string) => (text.length > 80 ? `${text.slice(0, 80)}...` : text);
   if (gone.length > 0) updates.push(ctx.t("gone", { list: gone.map(([, text]) => short(text)).join(" / ") }));
-  if (updates.length > 0) await ctx.state.append("told", changes);
+  if (Object.keys(changes).length > 0) await ctx.state.append("told", changes);
   return updates.join("\n\n");
 }

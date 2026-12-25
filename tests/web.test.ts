@@ -525,7 +525,7 @@ test("the web handles kernel@1/change set notices, undo and restore cleanly", as
   assert.ok(undoneViews.type === "views" && undoneViews.panel.some((v) => v.block.type === "text" && v.block.text === "calm"));
 });
 
-test("the web server ignores scene views cleanly when the client has no stage", async (t) => {
+test("the web server routes scene views to views.scene without leaking into panels", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "covel-"));
   t.after(() => rm(root, { recursive: true }));
   const packsDir = join(root, "packs");
@@ -572,7 +572,8 @@ test("the web server ignores scene views cleanly when the client has no stage", 
     else { views = JSON.parse(buf.slice("data: ".length, end)); buf = buf.slice(end + 2); }
   }
   assert.ok(views.panel.some((v) => v.block.type === "text" && v.block.text === "Visible"));
-  assert.doesNotMatch(JSON.stringify(views), /Harbour/);
+  assert.ok(views.scene.some((v) => v.block.type === "card" && v.block.title === "Harbour"));
+  assert.doesNotMatch(JSON.stringify([views.status, views.panel, views.focus, views.ideas]), /Harbour/);
 });
 
 test("the web server streams and restores sound blocks without breaking clients", async (t) => {

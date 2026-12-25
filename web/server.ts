@@ -9,6 +9,8 @@ import { describeModels, saveModels, saveModelsSchema, testModelConnection, test
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
+import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
+import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
 import type { Branch, ScreenEvent, ShownStep, Start } from "./messages.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
@@ -141,9 +143,70 @@ export function branchesOf(steps: readonly Step[]): Branch[] {
  * A client like the command line: it only calls contracts and passes on what the game reports.
  * Everybody plays the same games: one password for all, or none and then only under this computer's own names.
  */
-export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?: Record<string, string>; modelsPath?: string; packs: Packs; password?: string; testFetch?: typeof fetch }) {
-  const { kernel, password, packs, modelsPath } = options;
-  const readers = new Map<ServerResponse, string>();
+export function createWeb(options: {
+  kernel: Kernel;
+  assets?: AssetStore;
+  hasModel: boolean;
+  models?: Record<string, string>;
+  modelsPath?: string;
+  gamesPath?: string;
+  reload?: () => Promise<{ kernel: Kernel; packs: Packs }>;
+  packs: Packs;
+  password?: string;
+  testFetch?: typeof fetch;
+}) {
+  const { assets, password, modelsPath, gamesPath, reload } = options;
+  let { kernel, packs } = options;
+  const readers = new Map<ServerResponse, { id: string; game: Game }>();
+  const openGames = new Map<string, Game>();
+  const canEditPermissions = Boolean(gamesPath && gamesPath !== ":memory:" && reload);
+  let trustQueue: Promise<unknown> = Promise.resolve();
+  let kernelGen = 0;
+  const serializeTrust = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = trustQueue.then(fn, fn);
+    trustQueue = run.catch(() => {});
+    return run;
+  };
+  const settledState = async () => {
+    await trustQueue;
+    return { kernel, packs, gen: kernelGen };
+  };
+  const openGame = async (name: string): Promise<{ game: Game; gen: number; packs: Packs }> => {
+    const state = await settledState();
+    try {
+      const game = await state.kernel.open(name);
+      if (state.gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again");
+      openGames.set(name, game);
+      return { game, gen: state.gen, packs: state.packs };
+    } catch (error) {
+      const failure = toFailure(error);
+      if (failure.code === "not_found" && failure.message.startsWith("Plugin ")) throw fail("missing_pack", failure.message);
+      throw error;
+    }
+  };
+  const stopForPlugin = (pluginId: string) => {
+    for (const game of openGames.values()) if (game.plugins().some((p) => p.id === pluginId && p.on)) game.stop();
+  };
+  const refreshAfterTrust = async (revokedId?: string): Promise<void> => {
+    kernelGen += 1;
+    if (revokedId) stopForPlugin(revokedId);
+    const next = await reload!();
+    kernel = next.kernel;
+    packs = next.packs;
+    kernelGen += 1;
+    if (revokedId) stopForPlugin(revokedId);
+    openGames.clear();
+    for (const [reader] of [...readers]) reader.end();
+  };
+  const safeProblem = (text: string | undefined) => text?.replace(/\. Review the code first, then run:.*$/, "");
+  const describeWorlds = (language: string) => {
+    const all = [...packs.worlds.values()];
+    const choice = (w: typeof all[number]) => ({ ...describe(w, language), problem: safeProblem(missing(packs, w.plugins)) });
+    return all.filter((w) => !w.extends).map((w) => ({
+      ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
+      extensions: all.filter((extension) => extension.extends === w.id).map(choice),
+    }));
+  };
 
   function admit({ headers }: IncomingMessage): boolean {
     // Without a password, another website could rename its own host to reach the games through this browser.
@@ -155,12 +218,7 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
   }
 
   async function start(language: string): Promise<Start> {
-    const all = [...packs.worlds.values()];
-    const choice = (w: typeof all[number]) => ({ ...describe(w, language), problem: missing(packs, w.plugins) });
-    const worlds = all.filter((w) => !w.extends).map((w) => ({
-      ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
-      extensions: all.filter((extension) => extension.extends === w.id).map(choice),
-    }));
+    const worlds = describeWorlds(language);
     const themes = [...packs.themes.values()].map(({ id, title, modes }) => ({ id, title: pick(title, language) ?? id, modes }));
     const modelConfig = modelsPath ? describeModels(modelsPath) : { providers: [], text: options.models ?? {} };
     const hasModel = modelsPath ? Boolean(modelConfig.text.default) : options.hasModel;
@@ -169,6 +227,8 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
       languages: Object.keys(texts),
       themes,
       plugins: describePlugins(packs, language),
+      permissions: inspectPermissions(packs, gamesPath, language),
+      canEditPermissions,
       worlds,
       games: (await kernel.list()).map(({ game, time, origin, title }) => ({
         id: game, time, world: originSchema.safeParse(origin).data?.world ?? null, ...(title ? { title } : {}),
@@ -198,12 +258,45 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
     if (rest.length > 0) throw fail("not_found", "No such address");
     if (request.method === "GET") {
       if (area === "start" && id === undefined) return sendJson(response, await start(language));
+      if (area === "permissions" && id === undefined) {
+        return sendJson(response, { permissions: inspectPermissions(packs, gamesPath, language), canEditPermissions });
+      }
       if (area === "games" && id && action === "save") {
         const name = decode(id);
         const file = await save(kernel, name);
         const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16));
         response.setHeader("content-disposition", `attachment; filename*=UTF-8''${encoded}.json`);
         return sendJson(response, file);
+      }
+      if (area === "assets") {
+        if (id === undefined) {
+          const kind = url.searchParams.get("kind");
+          const status = url.searchParams.get("status");
+          return sendJson(response, assets ? assets.list({
+            gameId: url.searchParams.get("game") ?? undefined,
+            kind: kind === "image" || kind === "audio" ? kind : undefined,
+            status: status === "pending" || status === "ready" || status === "failed" ? status : undefined,
+          }) : { items: [], totalBytes: 0, maxTotalBytes: 0 });
+        }
+        if (!assets) throw fail("not_found", "Assets are not enabled");
+        const assetId = decode(id);
+        const info = assets.info(assetId);
+        if (!info) throw fail("not_found", "No such asset");
+        if (action === "info") return sendJson(response, info);
+        if (action !== undefined) throw fail("not_found", "No such address");
+        if (info.status === "pending") return sendJson(response, info, 202);
+        if (info.status === "failed") return sendJson(response, { ok: false, error: { code: "unavailable", message: info.reason ?? "Asset failed", retryable: false } }, 409);
+        const blob = assets.read(assetId);
+        if (!blob) throw fail("not_found", "No such asset");
+        response.writeHead(200, {
+          "content-type": blob.info.mime!,
+          "content-length": String(blob.bytes.length),
+          "x-content-type-options": "nosniff",
+          "content-disposition": "inline",
+          "content-security-policy": "default-src 'none'",
+          "cache-control": "private, max-age=3600",
+        }).end(blob.bytes);
+        return;
       }
       // Only pictures, styles and fonts, so a world or theme cannot serve a page or a script under this address.
       if ((area === "themes" || area === "worlds") && id && action && ASSET.test(action)) {
@@ -214,6 +307,21 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
           throw fail("not_found", "No such file");
         }
       }
+    }
+    if (request.method === "POST" && area === "assets" && id === "upload" && action === undefined) {
+      if (!assets) throw fail("unavailable", "Assets are not enabled");
+      const rawType = (request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+      if (rawType && !["image/png", "image/jpeg", "image/webp", "application/octet-stream"].includes(rawType))
+        throw fail("invalid_input", "Only PNG, JPEG or WebP images may be uploaded");
+      const bytes = await rawBody(request, MAX_IMAGE_BYTES);
+      const label = url.searchParams.get("label")?.trim().slice(0, 120) || undefined;
+      const gameId = url.searchParams.get("game")?.trim().slice(0, 120) || undefined;
+      return sendJson(response, assets.put({ kind: "image", mime: rawType && rawType !== "application/octet-stream" ? rawType : undefined, data: bytes, label, gameId }));
+    }
+    if (request.method === "DELETE" && area === "assets" && id && action === undefined) {
+      if (!assets) throw fail("unavailable", "Assets are not enabled");
+      assets.delete(decode(id));
+      return sendJson(response, null);
     }
     if (request.method === "POST" && url.pathname === "/models") {
       if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
@@ -226,62 +334,116 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
       const result = await testModelConnection(modelsPath, input, { fetch: options.testFetch });
       return sendJson(response, result);
     }
+    if (request.method === "POST" && url.pathname === "/permissions/grant") {
+      if (!canEditPermissions) throw fail("not_allowed", "Permissions cannot be changed here");
+      const input = await body(request, grantPermissionSchema);
+      return sendJson(
+        response,
+        await serializeTrust(async () => {
+          grantPermission(packs, gamesPath!, input);
+          await refreshAfterTrust();
+          return {
+            ok: true,
+            permissions: inspectPermissions(packs, gamesPath, language),
+            plugins: describePlugins(packs, language),
+            worlds: describeWorlds(language),
+          };
+        }),
+      );
+    }
+    if (request.method === "POST" && url.pathname === "/permissions/revoke") {
+      if (!canEditPermissions) throw fail("not_allowed", "Permissions cannot be changed here");
+      const input = await body(request, revokePermissionSchema);
+      return sendJson(
+        response,
+        await serializeTrust(async () => {
+          revokePermission(packs, gamesPath!, input.id);
+          await refreshAfterTrust(input.id);
+          return {
+            ok: true,
+            permissions: inspectPermissions(packs, gamesPath, language),
+            plugins: describePlugins(packs, language),
+            worlds: describeWorlds(language),
+          };
+        }),
+      );
+    }
     if (request.method === "POST" && url.pathname === "/restore") {
       // Leave room for several MB of history while bounding the JSON we hold in memory.
       const file = await body(request, z.unknown(), 16_000_000);
-      const game = await restore(kernel, packs, file);
+      const state = await settledState();
+      const game = await restore(state.kernel, state.packs, file);
+      if (state.gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again");
+      openGames.set(game.id, game);
       return sendJson(response, { id: game.id });
     }
     if (request.method === "POST" && area === "games") {
       if (id === undefined) {
         const input = await body(request, newGame);
-        const world = required(packs.worlds, input.world);
-        const extensions = input.extensions.map((id) => required(packs.worlds, id).folder);
-        const { start } = await loadWorld(world.folder, input.language, extensions, packs);
+        const state = await settledState();
+        const world = required(state.packs.worlds, input.world);
+        const extensions = input.extensions.map((id) => required(state.packs.worlds, id).folder);
+        const { start } = await loadWorld(world.folder, input.language, extensions, state.packs);
         const activeIds = new Set([...start.plugins, ...start.with.flatMap((w) => w.on)]);
-        const set = playerDefaultsFor(input.settings, activeIds, packs);
+        const set = playerDefaultsFor(input.settings, activeIds, state.packs);
         const extra = Object.keys(set).length > 0 ? [...start.with, { on: [], add: {}, set }] : start.with;
-        const game = await kernel.create({ id: await freshId(kernel, input.world), ...start, with: extra });
+        await trustQueue;
+        if (state.gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again");
+        const game = await state.kernel.create({ id: await freshId(state.kernel, input.world), ...start, with: extra });
+        if (state.gen !== kernelGen) {
+          game.stop();
+          throw fail("conflict", "Plugin permissions changed; try again");
+        }
+        openGames.set(game.id, game);
         return sendJson(response, { id: game.id });
       }
       const name = decode(id);
       if (action === "rename") {
         const { title } = await body(request, renameGame);
-        await kernel.rename(name, title);
+        const state = await settledState();
+        await state.kernel.rename(name, title);
         return sendJson(response, null);
       }
       if (action === "remove") {
         await body(request, z.null());
-        await kernel.remove(name);
-        for (const [reader, game] of readers) if (game === name) reader.end(streamEvent({ type: "removed" }));
+        const state = await settledState();
+        await state.kernel.remove(name);
+        openGames.delete(name);
+        for (const [reader, open] of readers) if (open.id === name) reader.end(streamEvent({ type: "removed" }));
         return sendJson(response, null);
       }
       if (action === "events") {
         await body(request, z.null());
-        const game = await kernel.open(name);
+        const { game, gen, packs: snapPacks } = await openGame(name);
         if (response.destroyed) return;
-        readers.set(response, name);
+        if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again");
+        readers.set(response, { id: name, game });
         response.on("close", () => readers.delete(response));
-        return follow(game, language, response, packs);
+        return follow(game, language, response, snapPacks);
       }
-      const game = await kernel.open(name);
       if (action === "call") {
-        const { name, input, request: requestId, seen } = await body(request, playerCall);
-        if (name === "kernel@1/change" && input && typeof input === "object" && "extension" in input) {
+        const { name: method, input, request: requestId, seen } = await body(request, playerCall);
+        const { game, gen, packs: snapPacks } = await openGame(name);
+        if (method === "kernel@1/change" && input && typeof input === "object" && "extension" in input) {
           const { extension } = input;
           if (typeof extension !== "string") throw fail("invalid_input", "Expected an extension id");
           const { world, extensions } = installed(game);
-          const pack = required(packs.worlds, extension);
+          const pack = required(snapPacks.worlds, extension);
           if (!world || pack.extends !== world) throw fail("invalid_input", "Wrong world");
           const head = game.steps().at(-1)!;
           if (extensions.includes(extension) && (seen ?? head.seq) === head.seq && head.call.request !== requestId) throw fail("conflict", "Already installed");
           const extra = await loadExtension(pack.folder, initial(game, "language"), world);
-          return sendJson(response, await game.call(name, { extension, ...extra }, requestId, seen ?? head.seq));
+          await trustQueue;
+          if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again");
+          return sendJson(response, await game.call(method, { extension, ...extra }, requestId, seen ?? head.seq));
         }
-        return sendJson(response, await game.call(name, input as Json, requestId, seen));
+        await trustQueue;
+        if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again");
+        return sendJson(response, await game.call(method, input as Json, requestId, seen));
       }
       if (action === "stop") {
         await body(request, z.null());
+        const { game } = await openGame(name);
         game.stop();
         return sendJson(response, null);
       }
@@ -293,8 +455,9 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
     route(request, response).catch((error) => {
       const failure = toFailure(error);
       if (failure.code === "internal") console.error(error);
+      const safeMessage = safeProblem(failure.message) ?? failure.message;
       if (response.headersSent) response.end();
-      else sendJson(response, { ok: false, error: failure }, statuses[failure.code] ?? 500);
+      else sendJson(response, { ok: false, error: { ...failure, message: safeMessage } }, statuses[failure.code] ?? 500);
     });
   });
 }
@@ -345,7 +508,7 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
     const settings = activePlayerSettings(game, on, packs);
     send({ type: "views", main, canPropose, on, extensions: installed(game).extensions,
       ...(settings ? { settings } : {}),
-      status: at("status"), panel: at("panel"), focus: at("focus"), ideas: at("ideas"), undo: game.canUndo(),
+      status: at("status"), panel: at("panel"), focus: at("focus"), ideas: at("ideas"), scene: at("scene"), undo: game.canUndo(),
       branches: branchesOf(game.allSteps()), seen: game.steps().at(-1)!.seq });
   };
   const refresh = () => void sendViews().catch((error) => send({ type: "failed", error: toFailure(error) }));
@@ -377,6 +540,20 @@ function decode(part: string): string {
   } catch {
     throw fail("not_found", "Bad address");
   }
+}
+
+async function rawBody(request: IncomingMessage, limit: number): Promise<Buffer> {
+  const declared = Number(request.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > limit) throw fail("save_too_large", "Too large");
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of request) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > limit) throw fail("save_too_large", "Too large");
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks, total);
 }
 
 async function body<T>(request: IncomingMessage, schema: z.ZodType<T>, saveLimit?: number): Promise<T> {
