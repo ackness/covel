@@ -263,6 +263,10 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
       },
     })),
   });
+  const importConfirm = page.locator('[data-slot="confirm-dialog"]');
+  await importConfirm.waitFor({ state: "visible" });
+  await importConfirm.getByRole("button", { name: "Confirm" }).click();
+  await importConfirm.waitFor({ state: "detached" });
   await clickTab("Plugins");
   assert.equal(await dialog.getByRole("combobox", { name: "Passage length" }).textContent(), "Short");
   await dialog.getByRole("combobox", { name: "Perspective" }).click();
