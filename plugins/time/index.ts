@@ -32,10 +32,7 @@ const clockSchema = z
   .refine(({ months, month, day }) => !months || day <= (months[month - 1]?.days ?? Infinity), "day must lie within the starting month")
   .refine(({ weekdays, weekday }) => !weekdays || weekday < weekdays.length, "weekday must be a position in weekdays");
 
-const settings = z.strictObject({
-  clock: clockSchema.default({ start: 0, day: 1, year: 1, month: 1, weekday: 0 }),
-});
-
+const settings = z.strictObject({ clock: clockSchema.default({ start: 0, day: 1, year: 1, month: 1, weekday: 0 }) });
 const uses = { listeners: every(changes) };
 const state = {
   /** Parts of the day elapsed since the game began. */
@@ -45,29 +42,21 @@ const state = {
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
-function partsOf(ctx: C): string[] {
-  return ctx.settings.clock.parts ?? DEFAULT_PARTS.map((key) => ctx.t(key));
-}
+const partsOf = (ctx: C) => ctx.settings.clock.parts ?? DEFAULT_PARTS.map((key) => ctx.t(key));
 
-function calendarDate(months: { name: string; days: number }[], startYear: number, startMonth: number, startDay: number, daysPassed: number) {
+function calendarDate(months: { name: string; days: number }[], year: number, month: number, day: number, daysPassed: number) {
   const yearDays = months.reduce((sum, m) => sum + m.days, 0);
-  let year = startYear + Math.floor(daysPassed / yearDays);
+  year += Math.floor(daysPassed / yearDays);
   let left = daysPassed % yearDays;
-  let index = startMonth - 1;
-  let day = startDay;
+  let index = month - 1;
   while (left > 0) {
     const rest = months[index]!.days - day;
-    if (left <= rest) {
-      day += left;
-      left = 0;
-    } else {
-      left -= rest + 1;
-      day = 1;
-      index++;
-      if (index >= months.length) {
-        index = 0;
-        year++;
-      }
+    if (left <= rest) return { year, month: months[index]!.name, day: day + left };
+    left -= rest + 1;
+    day = 1;
+    if (++index >= months.length) {
+      index = 0;
+      year++;
     }
   }
   return { year, month: months[index]!.name, day };
@@ -81,29 +70,12 @@ function at(ctx: C, elapsed: number) {
   const partIndex = total % parts.length;
   const cal = clock.months ? calendarDate(clock.months, clock.year, clock.month, clock.day, days) : undefined;
   const weekday = clock.weekdays ? clock.weekdays[(clock.weekday + days) % clock.weekdays.length]! : undefined;
-  return {
-    elapsed,
-    days,
-    day: cal?.day ?? clock.day + days,
-    year: cal?.year,
-    month: cal?.month,
-    weekday,
-    partIndex,
-    part: parts[partIndex]!,
-  };
+  return { elapsed, days, day: cal?.day ?? clock.day + days, year: cal?.year, month: cal?.month, weekday, partIndex, part: parts[partIndex]! };
 }
 
 function snapshot(ctx: C, elapsed: number): Record<string, number | string> {
   const { day, part, days, year, month, weekday } = at(ctx, elapsed);
-  return {
-    day,
-    part,
-    days,
-    elapsed,
-    ...(weekday !== undefined && { weekday }),
-    ...(month !== undefined && { month }),
-    ...(year !== undefined && { year }),
-  };
+  return { day, part, days, elapsed, ...(weekday !== undefined && { weekday }), ...(month !== undefined && { month }), ...(year !== undefined && { year }) };
 }
 
 function dateText(ctx: C, snap: ReturnType<typeof at>): { key: string; values: Record<string, string | number> } {
@@ -133,10 +105,9 @@ async function move(ctx: C, delta: number): Promise<void> {
   const prev = snapshot(ctx, before);
   const next = snapshot(ctx, now);
   await ctx.state.set("elapsed", now);
-  for (const [id, value] of Object.entries(next)) {
+  for (const [id, value] of Object.entries(next))
     if (prev[id] !== value)
       for (const listener of ctx.use.listeners) await listener.changed({ id, before: prev[id]!, now: value });
-  }
 }
 
 /** Keeps the story's date and time of day, counting player passages automatically. */
