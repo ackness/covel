@@ -840,3 +840,206 @@ test("desktop: edit target and draft survive both same-game language switch and 
   assert.equal(await s2.page.locator(".reply-versions .version-count").textContent(), "2 / 2");
   await s2.assertClean({ allowHttp404: true });
 });
+
+test("public mode model-loss race: concurrent /start during /call 404 blocks demo replay, and kernel@1/undo keeps needsModelConfirm active", async (t) => {
+  const { server, mockUrl } = await startPublicModelReactFixture(t);
+  const { page, context, assertClean } = await openReactApp(t, { server, viewport: VIEWPORTS.desktop });
+
+  // Apply visitor model and play two turns so an IndexedDB snapshot exists.
+  const status = await page.evaluate(async (url: string) => {
+    const r = await fetch("/models", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "openai-compatible", url, model: "demo-live", apiKey: "visitor-secret-race" }),
+    });
+    return r.status;
+  }, mockUrl);
+  assert.equal(status, 200);
+  await page.reload();
+  await page.locator("main#main-content").waitFor({ state: "visible" });
+
+  await createAndOpenGame(page, "mistport", "en");
+  await finishSetupChoices(page);
+  await sendTurn(page, "I am Ash");
+  await sendTurn(page, "Inspect the harbor lanterns");
+  await page.locator(".story").getByText("Mock prose from demo-live.").first().waitFor({ state: "visible" });
+  await waitForIdbSave(page, 6);
+
+  // Evict cookies, then hold the first /call 404 while opening Adjust triggers a concurrent /start that clears hasModel.
+  await context.clearCookies();
+  const textarea = page.locator(".game form textarea");
+  await textarea.fill("Draft during concurrent start");
+  const urlBeforeRace = page.url();
+
+  let callCount = 0;
+  let held404 = false;
+  let release404!: () => void;
+  const gate404 = new Promise<void>((r) => { release404 = r; });
+  let on404Held!: () => void;
+  const waited404 = new Promise<void>((r) => { on404Held = r; });
+
+  await page.route("**/games/*/call", async (route) => {
+    callCount++;
+    if (!held404) {
+      held404 = true;
+      const resp = await route.fetch();
+      assert.equal(resp.status(), 404, "evicted /call must return 404");
+      const body = await resp.text();
+      on404Held();
+      await gate404;
+      await route.fulfill({ response: resp, body });
+      return;
+    }
+    await route.continue();
+  });
+
+  const submitPromise = page.locator(".game form button[type='submit']").click();
+  await waited404;
+
+  // Trigger a concurrent /start refresh via the left-rail Plugins button while /call 404 is still in flight; this clears info.hasModel and sessionStorage flag.
+  const startRefresh = page.waitForResponse((res) => res.url().includes("/start") && res.status() === 200);
+  await page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Plugins" }).click();
+  const adjustSheet = page.getByRole("dialog", { name: "Adjust this game" });
+  await adjustSheet.waitFor({ state: "visible" });
+  await startRefresh;
+  await page.keyboard.press("Escape");
+  await adjustSheet.waitFor({ state: "detached" });
+  await page.waitForTimeout(80);
+
+  // Release the 404 response; pre-request hadModel must still catch model loss and block any demo replay.
+  release404();
+  await submitPromise;
+  await page.waitForFunction(
+    (oldUrl: string) => location.href !== oldUrl && document.documentElement.dataset.state === "idle",
+    urlBeforeRace,
+  );
+  await page.unroute("**/games/*/call");
+
+  const lostAlert = page.locator("[data-slot='alert']", { hasText: /session model key was cleared/i });
+  await lostAlert.waitFor({ state: "visible" });
+  assert.equal(callCount, 1, "must NOT fire a second demo /call after concurrent /start race");
+  assert.equal(await textarea.inputValue(), "Draft during concurrent start", "draft must be preserved");
+  assert.equal(await page.locator(".story .said-text", { hasText: "Draft during concurrent start" }).count(), 0);
+
+  // Part 2: Pure history navigation (kernel@1/undo) must keep needsModelConfirm & warning active.
+  const proseBeforeUndo = await page.locator(".story .prose").count();
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Undo" }).click();
+  await page.waitForFunction(
+    (expected: number) =>
+      document.documentElement.dataset.state === "idle" &&
+      document.querySelectorAll(".story .prose").length < expected,
+    proseBeforeUndo,
+  );
+  await lostAlert.waitFor({ state: "visible" });
+  await waitForIdbSave(page, 4);
+
+  // Evict cookies again while info.hasModel and sessionStorage flag are already false: needsModelConfirm alone must still block demo replay!
+  const urlAfterUndo = page.url();
+  await context.clearCookies();
+  await textarea.fill("Draft after undo eviction");
+  await page.locator(".game form button[type='submit']").click();
+  await page.waitForFunction(
+    (oldUrl: string) => location.href !== oldUrl && document.documentElement.dataset.state === "idle",
+    urlAfterUndo,
+  );
+  await lostAlert.waitFor({ state: "visible" });
+  assert.equal(await textarea.inputValue(), "Draft after undo eviction", "draft must stay protected after undo");
+  assert.equal(await page.locator(".story .said-text", { hasText: "Draft after undo eviction" }).count(), 0);
+
+  await assertClean({ allowHttp404: true });
+});
+
+test("desktop: onEdit preserves immediate user selection, More->Delete->Cancel never drops focus to BODY, and offline Game chunk auto-retries on route return", async (t) => {
+  const { page, errors, httpErrors } = await openReactApp(t, { viewport: VIEWPORTS.desktop });
+
+  // Part 1: Offline Game lazy-chunk failure -> Home -> regain network -> return to game auto-retries without clicking Reload view.
+  const gameId = await page.evaluate(async () => {
+    const res = await fetch("/games", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ world: "mistport", language: "en", extensions: [] }),
+    });
+    if (!res.ok) throw new Error(`POST /games failed: ${res.status}`);
+    return ((await res.json()) as { id: string }).id;
+  });
+
+  await page.route("**/ui/game-*.js", (route) => route.abort("failed"));
+  await page.evaluate((id: string) => {
+    location.hash = `#/${encodeURIComponent(id)}`;
+  }, gameId);
+  await page.locator('[role="alert"]').getByRole("button", { name: "Reload view" }).waitFor({ state: "visible" });
+
+  // Restore network, return Home, then navigate back to the same game without clicking Reload view.
+  await page.unroute("**/ui/game-*.js");
+  await page.evaluate(() => {
+    location.hash = "#";
+  });
+  await page.locator('[data-slot="home-view"][data-ui="react"]').waitFor({ state: "visible" });
+  await page.evaluate((id: string) => {
+    location.hash = `#/${encodeURIComponent(id)}`;
+  }, gameId);
+  await page.locator(".game").waitFor({ state: "visible" });
+  await finishSetupChoices(page);
+
+  // Clear intentional offline chunk console errors before asserting clean gameplay afterwards.
+  errors.length = 0;
+  httpErrors.length = 0;
+
+  // Part 2: Entering edit mode focuses & places caret synchronously in useLayoutEffect so immediate selection [0, 5] is never clobbered.
+  await sendTurn(page, "I am Ash");
+  await sendTurn(page, "Inspect the foggy pier");
+
+  const selectionResult = await page.evaluate(async () => {
+    const gameEl = document.querySelector(".game")!;
+    const initialPromise = new Promise<{ focused: boolean; start: number; end: number; len: number }>((resolve) => {
+      const obs = new MutationObserver(() => {
+        if (!gameEl.querySelector(".editing")) return;
+        obs.disconnect();
+        const ta = document.querySelector<HTMLTextAreaElement>(".game form textarea")!;
+        const initial = {
+          focused: document.activeElement === ta,
+          start: ta.selectionStart,
+          end: ta.selectionEnd,
+          len: ta.value.length,
+        };
+        // Immediately select [0, 5] in the commit microtask (strictly before any requestAnimationFrame).
+        ta.setSelectionRange(0, 5);
+        resolve(initial);
+      });
+      obs.observe(gameEl, { childList: true, subtree: true });
+    });
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>(".story .said-edit")];
+    buttons.at(-1)!.click();
+    const initial = await initialPromise;
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const ta = document.querySelector<HTMLTextAreaElement>(".game form textarea")!;
+    return {
+      initial,
+      after: { start: ta.selectionStart, end: ta.selectionEnd },
+    };
+  });
+  assert.equal(selectionResult.initial.focused, true, "entering edit mode should focus composer synchronously");
+  assert.equal(selectionResult.initial.start, selectionResult.initial.len);
+  assert.equal(selectionResult.initial.end, selectionResult.initial.len);
+  assert.deepEqual(selectionResult.after, { start: 0, end: 5 }, "immediate user selection must survive subsequent animation frames");
+
+  // Part 3: More -> Delete -> Cancel restores focus off BODY even though the DropdownMenuItem unmounted.
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  const confirmDlg = page.locator('[data-slot="confirm-dialog"]');
+  await confirmDlg.waitFor({ state: "visible" });
+  await confirmDlg.getByRole("button", { name: "Cancel" }).click();
+  await confirmDlg.waitFor({ state: "detached" });
+  const activeTagAfterCancel = await page.evaluate(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const active = document.activeElement as HTMLElement | null;
+    return { tag: active?.tagName ?? "", id: active?.id ?? "" };
+  });
+  assert.notEqual(activeTagAfterCancel.tag, "BODY", `Cancel from More->Delete must not drop focus to BODY, got ${JSON.stringify(activeTagAfterCancel)}`);
+
+  const csp = await page.evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []);
+  assert.deepEqual(csp, [], `unexpected CSP violations:\n${csp.join("\n")}`);
+  assert.deepEqual(errors, [], `unexpected browser errors:\n${errors.join("\n")}`);
+  assert.deepEqual(httpErrors, [], `unexpected HTTP errors:\n${httpErrors.join("\n")}`);
+});

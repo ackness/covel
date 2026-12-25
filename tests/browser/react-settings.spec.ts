@@ -10,7 +10,7 @@ import type { Browser } from "playwright";
 import { consent, snapshot } from "../../cli/plugins.ts";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, startServer, type Viewport } from "./harness.ts";
+import { VIEWPORTS, assertInViewport, assertNoOverflow, launchBrowser, startServer, type Viewport } from "./harness.ts";
 
 const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
@@ -726,4 +726,87 @@ test("SchemaForm handles nullable string ('' vs null), 3-way nullable boolean, n
 
   assert.deepEqual(await getCsp(), []);
   assertNoErrors();
+});
+
+test("offline Settings & GameSettings overlay ErrorBoundary renders in viewport with Close button, recovers online, and ConfirmDialog Cancel restores focus inside Settings", async (t) => {
+  const server = await startServer(t, { args: ["--ui", "react"] });
+  const { page, errors, getCsp } = await openReactApp(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
+
+  // Part 1: Offline Settings lazy chunk renders a centered viewport overlay with Close button, tracks overlays, and recovers online.
+  await page.route("**/ui/settings-*.js", (route) => route.abort("failed"));
+  const settingsBtn = page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Settings" });
+  await settingsBtn.click();
+
+  const errorOverlay = page.locator('[data-slot="error-overlay"]');
+  await errorOverlay.waitFor({ state: "visible" });
+  await assertInViewport(page, errorOverlay.locator('[role="alert"]'), "offline settings error overlay");
+  assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "1");
+  const focusInOverlay = await page.evaluate(() => Boolean(document.activeElement?.closest('[data-slot="error-overlay"]')));
+  assert.equal(focusInOverlay, true, "overlay ErrorBoundary should move focus inside the modal alert");
+
+  await errorOverlay.getByRole("button", { name: "Close" }).click();
+  await errorOverlay.waitFor({ state: "detached" });
+  assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "0");
+  const returnedToSettingsBtn = await page.evaluate(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    return document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim() ?? "";
+  });
+  assert.equal(returnedToSettingsBtn, "Settings", "closing overlay ErrorBoundary must restore focus to Settings trigger");
+
+  await page.unroute("**/ui/settings-*.js");
+  await settingsBtn.click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.waitFor({ state: "visible" });
+
+  // Part 2: ConfirmDialog Cancel inside Settings -> Data -> Reset settings restores focus inside Settings Dialog (never BODY).
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Data" }).click();
+  const resetBtn = dialog.getByRole("button", { name: "Reset settings" });
+  await resetBtn.click();
+  const confirmDlg = page.locator('[data-slot="confirm-dialog"]');
+  await confirmDlg.waitFor({ state: "visible" });
+  await confirmDlg.getByRole("button", { name: "Cancel" }).click();
+  await confirmDlg.waitFor({ state: "detached" });
+  const focusAfterCancel = await page.evaluate(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const active = document.activeElement as HTMLElement | null;
+    return {
+      tag: active?.tagName ?? "",
+      text: active?.textContent?.trim() ?? "",
+      inSettings: Boolean(active?.closest('[data-slot="dialog-content"]')),
+    };
+  });
+  assert.notEqual(focusAfterCancel.tag, "BODY", "ConfirmDialog Cancel must never drop focus to BODY");
+  assert.equal(focusAfterCancel.inSettings, true, `focus must remain inside Settings dialog, got ${JSON.stringify(focusAfterCancel)}`);
+  assert.equal(focusAfterCancel.text, "Reset settings");
+
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "detached" });
+
+  // Part 3: Offline GameSettingsSheet lazy chunk renders in viewport, dismisses via Escape, and recovers online.
+  const created = (await (await fetch(`${server.url}/games`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ world: "mistport", language: "en", gameplay: "story", extensions: [] }),
+  })).json()) as { id: string };
+  await page.goto(`${server.url}/#/${encodeURIComponent(created.id)}`);
+  await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
+
+  await page.route("**/ui/game-settings-*.js", (route) => route.abort("failed"));
+  await page.locator("header").getByRole("button", { name: "Adjust" }).click();
+  await errorOverlay.waitFor({ state: "visible" });
+  await assertInViewport(page, errorOverlay.locator('[role="alert"]'), "offline game settings error overlay");
+  await page.keyboard.press("Escape");
+  await errorOverlay.waitFor({ state: "detached" });
+  assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "0");
+
+  await page.unroute("**/ui/game-settings-*.js");
+  errors.length = 0;
+  await page.locator("header").getByRole("button", { name: "Adjust" }).click();
+  const sheet = page.locator('[data-slot="sheet-content"]');
+  await sheet.waitFor({ state: "visible" });
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await sheet.waitFor({ state: "detached" });
+
+  assert.deepEqual(await getCsp(), [], "zero CSP violations allowed");
+  assert.deepEqual(errors, [], `unexpected browser errors after recovery:\n${errors.join("\n")}`);
 });
