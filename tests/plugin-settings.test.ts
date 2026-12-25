@@ -384,4 +384,31 @@ test("schema-form preserves untouched nullable booleans, propagates first nested
   row0Id.value = "new-harbor";
   row0Id.oninput?.();
   assert.deepEqual(placesForm.read(), { ok: true, value: { places: [{ id: "new-harbor", name: "New Harbor" }] } });
+
+  // #6: Nullable string preserves untouched "" vs null and explicitly toggles between them!
+  const nullableStrSchema = {
+    type: "object",
+    properties: {
+      note: { type: ["string", "null"] },
+      alias: { type: ["string", "null"] },
+    },
+  };
+  const strForm = createSchemaForm({
+    schema: nullableStrSchema,
+    values: { note: "", alias: null },
+  });
+  assert.deepEqual(strForm.read(), { ok: true, value: { note: "", alias: null } });
+  const strRoot = strForm.element as unknown as FakeEl;
+  const noteNullBtn = walk(strRoot, (n) => n.tagName === "BUTTON" && n.ariaLabel === "note: null")[0]!;
+  const aliasInput = walk(strRoot, (n) => n.tagName === "INPUT" && n.ariaLabel === "alias")[0]!;
+  // Toggle note to null, type into alias -> explicit distinction between null and string / ""!
+  noteNullBtn.onclick?.();
+  aliasInput.value = "Harbour";
+  aliasInput.oninput?.();
+  assert.deepEqual(strForm.read(), { ok: true, value: { note: null, alias: "Harbour" } });
+  // Clear alias input back to "" (non-null empty string) and toggle note back from null to ""!
+  aliasInput.value = "";
+  aliasInput.oninput?.();
+  noteNullBtn.onclick?.();
+  assert.deepEqual(strForm.read(), { ok: true, value: { note: "", alias: "" } });
 });

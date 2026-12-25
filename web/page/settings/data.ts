@@ -14,6 +14,7 @@ export function createDataSection(
   world: WorldInfo | undefined,
   onSync: () => void,
   onClose: () => void,
+  onThemeApplied?: () => void,
 ): HTMLElement {
   const status = el("small", { className: "models-status", role: "status" });
   const backupNote = el("small", { className: "models-status" });
@@ -32,8 +33,10 @@ export function createDataSection(
     setSoundVolume(getSoundVolume());
     if (!hadSound) localStorage.removeItem("soundEnabled");
     if (!hadVol) localStorage.removeItem("soundVolume");
-    await applyTheme(world);
+    // Rebind all open forms synchronously before awaiting theme CSS so edits cannot write back stale pre-import values.
     onSync();
+    await applyTheme(world);
+    (onThemeApplied ?? onSync)();
     if (state.language !== prevLang) {
       onClose();
       void open(document.querySelector("textarea")?.value);
