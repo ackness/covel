@@ -130,5 +130,21 @@
   "plugin_settings": "插件设置",
   "plugin_defaults": "新局默认设置",
   "reset_defaults": "恢复默认",
-  "no_changes": "没有需要保存的改动。"
+  "no_changes": "没有需要保存的改动。",
+  "permissions": "权限",
+  "perm_trusted": "已信任",
+  "perm_untrusted": "未信任",
+  "perm_changed": "已变更",
+  "perm_contracts": "请求的契约",
+  "perm_no_contracts": "未请求额外契约",
+  "perm_risk_model": "model@1 可调用 AI 模型并产生费用。",
+  "perm_risk_kernel": "kernel@1 可接管对话流程并触发模型调用。",
+  "perm_risk_facts": "facts@1 可读取并暴露故事机密。",
+  "perm_risk_values": "values@1 可读取隐藏的世界数值。",
+  "perm_changed_warning": "自上次授权以来，代码、文本或请求的契约已发生变化。再次允许前请仔细核对。",
+  "perm_changed_retry": "磁盘上的文件或权限声明已变化，请核对更新后的信息再重试。",
+  "perm_confirm_changed": "确认允许这个变更后的版本？",
+  "perm_grant": "授予许可",
+  "perm_revoke": "撤销许可",
+  "perm_digest": "摘要"
 }

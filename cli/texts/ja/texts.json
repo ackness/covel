@@ -130,5 +130,21 @@
   "plugin_settings": "プラグイン設定",
   "plugin_defaults": "新しいゲームの既定値",
   "reset_defaults": "リセット",
-  "no_changes": "変更はありません。"
+  "no_changes": "変更はありません。",
+  "permissions": "権限",
+  "perm_trusted": "信頼済み",
+  "perm_untrusted": "未信頼",
+  "perm_changed": "変更あり",
+  "perm_contracts": "要求するコントラクト",
+  "perm_no_contracts": "追加コントラクトなし",
+  "perm_risk_model": "model@1 は AI モデルを呼び出し、費用が発生します。",
+  "perm_risk_kernel": "kernel@1 は会話の制御権を取り、モデル呼び出しを発生させます。",
+  "perm_risk_facts": "facts@1 は物語の秘密を読み取り、露出させることがあります。",
+  "perm_risk_values": "values@1 は隠された世界の値を読み取ることができます。",
+  "perm_changed_warning": "前回の同意以降にコード・テキスト・要求コントラクトが変更されました。再許可の前に確認してください。",
+  "perm_changed_retry": "ファイルまたは要求権限が変更されました。更新内容を確認してからやり直してください。",
+  "perm_confirm_changed": "この変更後のバージョンを許可しますか？",
+  "perm_grant": "許可する",
+  "perm_revoke": "取り消す",
+  "perm_digest": "ダイジェスト"
 }
