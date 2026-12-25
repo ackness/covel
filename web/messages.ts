@@ -111,6 +111,8 @@ export type ScreenEvent =
       focus: ViewBlock[];
       /** What they could say, never together with a focus. */
       ideas: ViewBlock[];
+      /** Current scene backdrop and present cast cards from `view@1` `place: "scene"`. */
+      scene: ViewBlock[];
       undo: boolean;
       branches: Branch[];
       main: string | null;

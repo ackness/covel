@@ -135,5 +135,12 @@
   "provider_openai_compatible": "OpenAI 兼容",
   "provider_anthropic": "Anthropic",
   "provider_google": "Google (Gemini)",
-  "provider_url_default": "可选 · 默认"
+  "provider_url_default": "可选 · 默认",
+  "asset_loading": "图片生成中…",
+  "asset_failed": "图片暂不可用",
+  "portraits": "立绘与头像",
+  "portrait_name": "角色名称",
+  "upload_portrait": "上传立绘",
+  "add_to_cast": "加入登场人物",
+  "portrait_invalid": "请选择 PNG、JPEG 或 WebP 格式的图片（不超过 5 MB）。"
 }

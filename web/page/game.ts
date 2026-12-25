@@ -1,5 +1,6 @@
 import type { Failure, Json, Result } from "#kernel";
 import type { ScreenEvent, ShownStep } from "../messages.ts";
+import { castFromScene, mergeCast, type CastMember } from "./dialogue.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
 import { openGameSettings } from "./settings/game.ts";
 import { createSide } from "./side.ts";
@@ -70,6 +71,8 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   let last: { what: string; request: string; text?: string; arrived: boolean } | undefined;
   /** Last seen bar fractions, so a rise or fall can be highlighted briefly on the next update. */
   let shares: Map<string, number> | undefined;
+  /** Cast members seen in `views.scene` so Read mode keeps speaker nameplates across turns. */
+  const knownCast = new Map<string, CastMember>();
 
   /** What to say is only proposed: it goes into the box, where it can still be changed. */
   function choose({ call: name, input: value }: { call: string; input: Json }): void {
@@ -206,6 +209,8 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         if (editing && !event.steps.some((step) => step.seq === editing!.seq)) edit();
         notice.replaceChildren();
         working = true;
+        knownCast.clear();
+        storyView.updateCast([]);
         storyView.showScreen(event.steps);
         updateTurn(event.steps);
         break;
@@ -233,6 +238,14 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         storyView.clearPreview();
         working = false;
         seen = event.seen;
+        if (event.scene.length === 0) {
+          if (knownCast.size > 0) {
+            knownCast.clear();
+            storyView.updateCast([]);
+          }
+        } else if (mergeCast(knownCast, castFromScene(event.scene))) {
+          storyView.updateCast([...knownCast.values()]);
+        }
         adjust.onclick = event.main ? () => openGameSettings({ details, view: event, world, gameId, call, onStop: stopRequest, onRetry: () => adjust.click(), onChoose: choose }) : null;
         undoable = event.undo;
         const nextShares = new Map<string, number>();

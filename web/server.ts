@@ -9,6 +9,7 @@ import { describeModels, saveModels, saveModelsSchema, testModelConnection, test
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
+import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
 import type { Branch, ScreenEvent, ShownStep, Start } from "./messages.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
@@ -142,8 +143,8 @@ export function branchesOf(steps: readonly Step[]): Branch[] {
 }
 
 export type WebOptions =
-  | { kernel: Kernel; hasModel: boolean; models?: Record<string, string>; modelsPath?: string; packs: Packs; password?: string; testFetch?: typeof fetch; public?: undefined }
-  | { public: PublicVisitors; password?: string; testFetch?: typeof fetch; kernel?: undefined; packs?: undefined; hasModel?: undefined; models?: undefined; modelsPath?: undefined };
+  | { kernel: Kernel; assets?: AssetStore; hasModel: boolean; models?: Record<string, string>; modelsPath?: string; packs: Packs; password?: string; testFetch?: typeof fetch; public?: undefined }
+  | { public: PublicVisitors; password?: string; testFetch?: typeof fetch; kernel?: undefined; assets?: undefined; packs?: undefined; hasModel?: undefined; models?: undefined; modelsPath?: undefined };
 
 /**
  * A client like the command line: it only calls contracts and passes on what the game reports.
@@ -151,6 +152,7 @@ export type WebOptions =
  */
 export function createWeb(options: WebOptions) {
   const visitors = options.public;
+  const assets = visitors ? undefined : options.assets;
   const packs = visitors ? visitors.packs : options.packs;
   const { password, modelsPath } = options;
   const sharedReaders = new Map<ServerResponse, string>();
@@ -236,6 +238,53 @@ export function createWeb(options: WebOptions) {
           response.setHeader("content-disposition", `attachment; filename*=UTF-8''${encoded}.json`);
           return sendJson(response, file);
         }
+        if (area === "assets") {
+          if (id === undefined) {
+            const kind = url.searchParams.get("kind");
+            const status = url.searchParams.get("status");
+            return sendJson(response, assets ? assets.list({
+              gameId: url.searchParams.get("game") ?? undefined,
+              kind: kind === "image" || kind === "audio" ? kind : undefined,
+              status: status === "pending" || status === "ready" || status === "failed" ? status : undefined,
+            }) : { items: [], totalBytes: 0, maxTotalBytes: 0 });
+          }
+          if (!assets) throw fail("not_found", "Assets are not enabled");
+          const assetId = decode(id);
+          const info = assets.info(assetId);
+          if (!info) throw fail("not_found", "No such asset");
+          if (action === "info") return sendJson(response, info);
+          if (action !== undefined) throw fail("not_found", "No such address");
+          if (info.status === "pending") return sendJson(response, info, 202);
+          if (info.status === "failed") return sendJson(response, { ok: false, error: { code: "unavailable", message: info.reason ?? "Asset failed", retryable: false } }, 409);
+          const blob = assets.read(assetId);
+          if (!blob) throw fail("not_found", "No such asset");
+          response.writeHead(200, {
+            "content-type": blob.info.mime!,
+            "content-length": String(blob.bytes.length),
+            "x-content-type-options": "nosniff",
+            "content-disposition": "inline",
+            "content-security-policy": "default-src 'none'",
+            "cache-control": "private, max-age=3600",
+          }).end(blob.bytes);
+          return;
+        }
+      }
+      if (request.method === "POST" && area === "assets" && id === "upload" && action === undefined) {
+        if (visitors) throw fail("not_allowed", "Disabled on a public server");
+        if (!assets) throw fail("unavailable", "Assets are not enabled");
+        const rawType = (request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+        if (rawType && !["image/png", "image/jpeg", "image/webp", "application/octet-stream"].includes(rawType))
+          throw fail("invalid_input", "Only PNG, JPEG or WebP images may be uploaded");
+        const bytes = await rawBody(request, MAX_IMAGE_BYTES);
+        const label = url.searchParams.get("label")?.trim().slice(0, 120) || undefined;
+        const gameId = url.searchParams.get("game")?.trim().slice(0, 120) || undefined;
+        return sendJson(response, assets.put({ kind: "image", mime: rawType && rawType !== "application/octet-stream" ? rawType : undefined, data: bytes, label, gameId }));
+      }
+      if (request.method === "DELETE" && area === "assets" && id && action === undefined) {
+        if (visitors) throw fail("not_allowed", "Disabled on a public server");
+        if (!assets) throw fail("unavailable", "Assets are not enabled");
+        assets.delete(decode(id));
+        return sendJson(response, null);
       }
       if (request.method === "POST" && (url.pathname === "/models" || url.pathname === "/models/test")) {
         if (visitors) throw fail("not_allowed", "Disabled on a public server");
@@ -402,7 +451,7 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
     const settings = activePlayerSettings(game, on, packs);
     send({ type: "views", main, canPropose, on, extensions: installed(game).extensions,
       ...(settings ? { settings } : {}),
-      status: at("status"), panel: at("panel"), focus: at("focus"), ideas: at("ideas"), undo: game.canUndo(),
+      status: at("status"), panel: at("panel"), focus: at("focus"), ideas: at("ideas"), scene: at("scene"), undo: game.canUndo(),
       branches: branchesOf(game.allSteps()), seen: game.steps().at(-1)!.seq });
   };
   const refresh = () => void sendViews().catch((error) => send({ type: "failed", error: toFailure(error) }));
@@ -434,6 +483,20 @@ function decode(part: string): string {
   } catch {
     throw fail("not_found", "Bad address");
   }
+}
+
+async function rawBody(request: IncomingMessage, limit: number): Promise<Buffer> {
+  const declared = Number(request.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > limit) throw fail("save_too_large", "Too large");
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of request) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > limit) throw fail("save_too_large", "Too large");
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks, total);
 }
 
 async function body<T>(request: IncomingMessage, schema: z.ZodType<T>, saveLimit?: number): Promise<T> {

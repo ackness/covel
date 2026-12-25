@@ -1,12 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
 import { canonicalLanguage, createKernel, fail, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Json, type Kernel, type NewGame, type Step } from "#kernel";
 import { readModelsConfig, readSavedKeys } from "./models.ts";
 import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
+import { assetsPlugin, createAssetStore } from "../plugins/assets/index.ts";
 import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
@@ -33,16 +34,18 @@ export async function createProgram(options: { games: string; models?: string; d
   for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
   for (const { id, problem } of packs.plugins.values()) if (problem) console.error(`${id}: ${problem}`);
   const config = readModelsConfig(options.models);
+  const assets = createAssetStore(options.games === ":memory:" ? ":memory:" : join(dirname(options.games), "assets"));
   const kernel = createKernel({
     texts,
     plugins: [
       storageSqlite(options.games),
+      assetsPlugin(assets),
       ...(options.debug ? [debugJsonl(options.debug)] : []),
       models(() => ({ config: readModelsConfig(options.models), keys: options.models ? readSavedKeys(options.models) : {} }), { fallback: modelDemo() }),
       ...plugins,
     ],
   });
-  return { kernel, packs, hasModel: config !== undefined, models: config?.text ?? {}, modelsPath: options.models };
+  return { kernel, packs, assets, hasModel: config !== undefined, models: config?.text ?? {}, modelsPath: options.models };
 }
 
 const fileSetting = z.strictObject({ file: z.record(z.string(), fileName) });
