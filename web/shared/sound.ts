@@ -2,9 +2,43 @@ import type { ViewBlock } from "../messages.ts";
 import { isAssetId, isAssetReady, waitForAsset } from "./assets-core.ts";
 
 const WORLD_AUDIO = /^[\w-]+\/[\w-]+(?:\.[\w-]+)*\.(?:ogg|mp3|wav|webm)$/;
+const FADE_MS = 300;
+const FADE_STEP_MS = 30;
+const DUCK_FACTOR = 0.25;
 const listeners = new Set<() => void>();
+const fadeTimers = new WeakMap<HTMLAudioElement, ReturnType<typeof setInterval>>();
 const notify = () => { for (const fn of listeners) fn(); };
-const halt = (audio: HTMLAudioElement) => (audio.pause(), audio.removeAttribute("src"), audio.load());
+const clampVol = (v: number) => Math.min(1, Math.max(0, v));
+const reducedMotion = () =>
+  typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const clearFade = (audio: HTMLAudioElement) => {
+  const id = fadeTimers.get(audio);
+  if (id !== undefined) (clearInterval(id), fadeTimers.delete(audio));
+};
+const halt = (audio: HTMLAudioElement) => (clearFade(audio), audio.pause(), audio.removeAttribute("src"), audio.load());
+function rampVolume(audio: HTMLAudioElement, target: number, ms: number, onDone?: () => void): void {
+  clearFade(audio);
+  const to = clampVol(target);
+  const from = clampVol(audio.volume);
+  if (ms <= 0 || reducedMotion() || Math.abs(to - from) < 0.005) {
+    audio.volume = to;
+    onDone?.();
+    return;
+  }
+  const steps = Math.max(1, Math.round(ms / FADE_STEP_MS));
+  let step = 0;
+  const id = setInterval(() => {
+    step += 1;
+    if (step >= steps) {
+      clearFade(audio);
+      audio.volume = to;
+      onDone?.();
+      return;
+    }
+    audio.volume = clampVol(from + ((to - from) * step) / steps);
+  }, FADE_STEP_MS);
+  fadeTimers.set(audio, id);
+}
 /** Resolves a safe same-origin audio URL for a world file or stored asset id. */
 export const soundSrc = (ref: string): string | null =>
   isAssetId(ref) ? `/assets/${encodeURIComponent(ref)}` : WORLD_AUDIO.test(ref) ? `/worlds/${ref}` : null;
@@ -30,31 +64,52 @@ export function createSoundPlayer(signal: AbortSignal) {
   let loopAudio: HTMLAudioElement | undefined;
   let loopUrl = "";
   let retryPending = false;
+  let speechActive = false;
   let loopWait: AbortController | undefined;
   let sceneOnceWait: AbortController | undefined;
   const onceWaits = new Set<AbortController>();
   const oneshots = new Set<HTMLAudioElement>();
+  const fadingOut = new Set<HTMLAudioElement>();
 
+  const targetLoopVol = () => clampVol(getSoundVolume() * (speechActive ? DUCK_FACTOR : 1));
+  const haltFading = () => { for (const a of fadingOut) halt(a); fadingOut.clear(); };
   const abortLoopWait = () => { if (loopWait) (loopWait.abort(), loopWait = undefined, waitingRef = null); };
   const abortSceneOnceWait = () => { if (sceneOnceWait) (sceneOnceWait.abort(), sceneOnceWait = undefined); };
   const abortOnceWaits = () => { abortSceneOnceWait(); for (const ac of onceWaits) ac.abort(); onceWaits.clear(); };
   const syncDataset = () => {
     const data = document.documentElement.dataset;
-    if (signal.aborted) return (delete data.sound, delete data.musicTrack);
+    if (signal.aborted) return (delete data.sound, delete data.musicTrack, delete data.soundDucked);
     const enabled = isSoundEnabled();
     const url = desiredLoopRef ? soundSrc(desiredLoopRef) : null;
     data.sound = !enabled ? "off" : loopAudio && loopUrl && !loopAudio.paused ? "playing" : "on";
     if (enabled && url) data.musicTrack = url;
     else delete data.musicTrack;
+    if (enabled && speechActive && loopAudio) data.soundDucked = "1";
+    else delete data.soundDucked;
   };
-  const stopLoop = () => {
+  const stopLoop = (fade = false) => {
     abortLoopWait();
-    if (loopAudio) (halt(loopAudio), loopAudio = undefined, loopUrl = "");
+    if (loopAudio) {
+      const old = loopAudio;
+      loopAudio = undefined;
+      loopUrl = "";
+      if (fade && !old.paused) {
+        fadingOut.add(old);
+        rampVolume(old, 0, FADE_MS, () => { fadingOut.delete(old); halt(old); });
+      } else {
+        halt(old);
+      }
+    }
     retryPending = false;
   };
-  const tryPlay = (audio: HTMLAudioElement) =>
+  const tryPlay = (audio: HTMLAudioElement, fadeIn = false) =>
     void audio.play().then(
-      () => { if (audio === loopAudio) (retryPending = false, syncDataset()); },
+      () => {
+        if (audio !== loopAudio) return;
+        retryPending = false;
+        if (fadeIn) rampVolume(audio, targetLoopVol(), FADE_MS);
+        syncDataset();
+      },
       () => { if (audio === loopAudio && !signal.aborted && isSoundEnabled() && !audio.error) (retryPending = true, syncDataset()); },
     );
   const startOnce = (src: string) => {
@@ -96,19 +151,19 @@ export function createSoundPlayer(signal: AbortSignal) {
   };
   const applyLoop = () => {
     if (signal.aborted) return;
-    if (!isSoundEnabled()) return (stopLoop(), abortOnceWaits(), oneshots.forEach(halt), oneshots.clear(), syncDataset());
+    if (!isSoundEnabled()) return (haltFading(), stopLoop(false), abortOnceWaits(), oneshots.forEach(halt), oneshots.clear(), syncDataset());
     const vol = getSoundVolume();
     for (const a of oneshots) a.volume = vol;
     const url = desiredLoopRef ? soundSrc(desiredLoopRef) : null;
-    if (!desiredLoopRef || !url) return (stopLoop(), syncDataset());
+    if (!desiredLoopRef || !url) return (stopLoop(true), syncDataset());
     if (loopAudio && loopUrl === url) {
-      loopAudio.volume = vol;
+      rampVolume(loopAudio, targetLoopVol(), 0);
       if (loopAudio.paused && !retryPending && !loopAudio.error) tryPlay(loopAudio);
       return syncDataset();
     }
     if (isAssetId(desiredLoopRef) && !isAssetReady(desiredLoopRef)) {
       if (waitingRef === desiredLoopRef) return syncDataset();
-      stopLoop();
+      stopLoop(true);
       const ref = desiredLoopRef;
       const ac = new AbortController();
       loopWait = ac;
@@ -121,21 +176,21 @@ export function createSoundPlayer(signal: AbortSignal) {
       });
       return;
     }
-    stopLoop();
-    const audio = Object.assign(new Audio(), { loop: true, preload: "auto", volume: vol });
+    stopLoop(true);
+    const audio = Object.assign(new Audio(), { loop: true, preload: "auto", volume: reducedMotion() ? targetLoopVol() : 0 });
     audio.onerror = () => { if (audio === loopAudio) syncDataset(); };
     audio.src = url;
     loopAudio = audio;
     loopUrl = url;
     syncDataset();
-    tryPlay(audio);
+    tryPlay(audio, true);
   };
 
-  const resume = () => { if (retryPending && loopAudio && isSoundEnabled()) tryPlay(loopAudio); };
+  const resume = () => { if (retryPending && loopAudio && isSoundEnabled()) tryPlay(loopAudio, true); };
   addEventListener("pointerdown", resume, { signal });
   addEventListener("keydown", resume, { signal });
   listeners.add(applyLoop);
-  signal.addEventListener("abort", () => (listeners.delete(applyLoop), stopLoop(), abortOnceWaits(), oneshots.forEach(halt), oneshots.clear(), syncDataset()), { once: true });
+  signal.addEventListener("abort", () => (listeners.delete(applyLoop), haltFading(), stopLoop(false), abortOnceWaits(), oneshots.forEach(halt), oneshots.clear(), syncDataset()), { once: true });
   syncDataset();
 
   return {
@@ -149,6 +204,12 @@ export function createSoundPlayer(signal: AbortSignal) {
       lastOnceKey = nextOnce;
       applyLoop();
       if (playNow) playSceneOnce(nextOnce);
+    },
+    setSpeechActive(active: boolean) {
+      if (speechActive === active || signal.aborted) return;
+      speechActive = active;
+      if (loopAudio && isSoundEnabled()) rampVolume(loopAudio, targetLoopVol(), FADE_MS);
+      syncDataset();
     },
     resetScreen: abortOnceWaits,
     playOnce,
