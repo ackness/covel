@@ -14,10 +14,16 @@ import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, openGameSettings, 
 const BROWSER_SAVES_JS = stripTypeScriptTypes(
   readFileSync(resolve(import.meta.dirname, "../../web/shared/browser-saves.ts"), "utf8"),
 );
+const APPEARANCE_JS = stripTypeScriptTypes(
+  readFileSync(resolve(import.meta.dirname, "../../web/shared/appearance.ts"), "utf8"),
+);
 
 async function mountBrowserSavesModule(context: BrowserContext): Promise<void> {
   await context.route("**/__test/browser-saves.js", (route) =>
     route.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: BROWSER_SAVES_JS }),
+  );
+  await context.route("**/__test/appearance.ts", (route) =>
+    route.fulfill({ status: 200, contentType: "text/javascript; charset=utf-8", body: APPEARANCE_JS }),
   );
 }
 
