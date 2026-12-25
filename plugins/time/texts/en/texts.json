@@ -13,6 +13,7 @@
   "date": "Date",
   "weekday": "Weekday",
   "part": "Time of day",
+  "rule": "Time rules",
   "day_num": "Day {day}",
   "calendar": "Year {year}, {month} {day}",
   "calendar_era": "{era} {year}, {month} {day}",

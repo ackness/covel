@@ -1,6 +1,11 @@
 {
   "settings.entries.name": "Name",
   "settings.entries.keys": "Also known as",
+  "settings.entries.secondaryKeys": "Secondary keywords",
+  "settings.entries.caseSensitive": "Case sensitive",
+  "settings.entries.priority": "Priority",
+  "settings.entries.tags": "Tags",
+  "settings.entries.rarity": "Rarity",
   "settings.entries.person": "Character",
   "settings.entries.category": "Category",
   "settings.entries.hidden": "Hidden until learned",
@@ -23,5 +28,7 @@
   "filter_category": "Category",
   "filter_query": "Search",
   "filter_query_hint": "Filter entries...",
-  "filter_apply": "Filter"
+  "filter_apply": "Filter",
+  "tags": "Tags",
+  "rarity": "Rarity"
 }

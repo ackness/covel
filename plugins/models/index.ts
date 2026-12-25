@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as wait } from "node:timers/promises";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
@@ -89,8 +90,10 @@ export function estimateCost(config: Pick<ModelsConfig, "prices"> | undefined, m
   return (Math.max(0, usage.input - cached) * price.input + cached * (price.cached ?? price.input) + Math.max(0, usage.output) * price.output) / 1_000_000;
 }
 
-const TIMEOUT = 180_000, SPEECH_TIMEOUT = 60_000, IMAGE_TIMEOUT = 120_000;
+const TIMEOUT = 180_000, SPEECH_TIMEOUT = 60_000, IMAGE_TIMEOUT = 120_000, MAX_REASONING_CHARS = 16_384;
 const MAX_SPEECH_BYTES = 15 * 1024 * 1024, MAX_IMAGE_BYTES = 5 * 1024 * 1024, MAX_IMAGE_HTTP_BYTES = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 256 * 1024;
+const reasoningSink = new AsyncLocalStorage<(text: string) => void>();
+export const withReasoningSink = <T>(fn: (text: string) => void, run: () => T): T => reasoningSink.run(fn, run);
 
 const cappedFetch = (base: typeof fetch | undefined, limit: number): typeof fetch => async (input, init) => {
   const res = await (base ?? fetch)(input, init);
@@ -391,7 +394,7 @@ export async function testConnection(options: {
 /** Finds the model for a purpose and asks it, through the Vercel AI SDK. */
 export function models(
   source: ModelsSource,
-  options: { fetch?: typeof fetch; timeout?: number; fallback?: Plugin; assets?: MediaAssetSink; shutdownSignal?: AbortSignal; trackJob?: (done: Promise<unknown>) => void } = {},
+  options: { fetch?: typeof fetch; timeout?: number; fallback?: Plugin; assets?: MediaAssetSink; shutdownSignal?: AbortSignal; trackJob?: (done: Promise<unknown>) => void; onReasoning?: (text: string) => void } = {},
 ) {
   const demo = options.fallback?.provides.get(model.name)?.methods.text;
   if (typeof source !== "function") {
@@ -419,35 +422,39 @@ export function models(
         messages: messages.map(({ role, text }) => ({ role, content: text })), allowSystemInMessages: true,
         tools: Object.fromEntries(tools.map((t) => [encode(t.name), tool({ description: t.description, inputSchema: jsonSchema(t.input as JSONSchema7) })])),
       };
+      const emitReasoning = (c: string) => { if (c) { reasoningSink.getStore()?.(c); options.onReasoning?.(c); } };
+      const makeStream = (send: (s: string) => Promise<void> | void) => {
+        let pending = "";
+        const flush = async (all = false) => {
+          if (!pending) return;
+          let cut = all ? pending.length : pending.length - suffixPrefixLen(pending, allNeedles);
+          for (let hit = !all; hit && cut > 0;) { hit = false; for (const n of allNeedles) { const idx = pending.indexOf(n, Math.max(0, cut - n.length + 1)); if (idx >= 0 && idx < cut && idx + n.length > cut) { cut = idx; hit = true; break; } } }
+          if (cut > 0) { const piece = clean(pending.slice(0, cut)); pending = pending.slice(cut); if (piece) await send(piece); }
+        };
+        return { push: async (t: string) => { if (!allNeedles.length && !scrub) await send(t); else { pending += t; await flush(false); } }, end: () => flush(true) };
+      };
       let output = false;
       const attempt = async () => {
-        let failure: unknown;
+        let failure: unknown, reasoning = "", reasoningFull = false;
         const result = streamText({ ...request, onError: ({ error }) => { failure = error; } });
-        let pending = "";
+        const textOut = preview ? makeStream((s) => ctx.preview(s)) : undefined;
+        const thinkOut = makeStream((s) => {
+          const left = MAX_REASONING_CHARS - reasoning.length;
+          if (left <= 0) { reasoningFull = true; return; }
+          const piece = s.length > left ? (reasoningFull = true, s.slice(0, left)) : s;
+          reasoning += piece; if (preview) emitReasoning(piece);
+        });
         for await (const part of result.stream) {
           if (part.type === "text-delta" || part.type === "reasoning-delta" || part.type.startsWith("tool-")) output = true;
-          if (part.type === "text-delta" && preview) {
-            if (!allNeedles.length && !scrub) await ctx.preview(part.text);
-            else {
-              pending += part.text;
-              let cut = pending.length - suffixPrefixLen(pending, allNeedles);
-              for (let hit = true; hit && cut > 0;) {
-                hit = false;
-                for (const n of allNeedles) {
-                  const idx = pending.indexOf(n, Math.max(0, cut - n.length + 1));
-                  if (idx >= 0 && idx < cut && idx + n.length > cut) { cut = idx; hit = true; break; }
-                }
-              }
-              if (cut > 0) { await ctx.preview(clean(pending.slice(0, cut))); pending = pending.slice(cut); }
-            }
-          }
+          if (part.type === "text-delta") await textOut?.push(part.text);
+          else if (part.type === "reasoning-delta" && !reasoningFull && part.text) await thinkOut.push(part.text);
         }
-        if (preview && pending) await ctx.preview(clean(pending));
+        await textOut?.end(); await thinkOut.end();
         if (failure) throw failure;
         const [text, toolCalls, usage, reason] = await Promise.all([result.text, result.toolCalls, result.usage, result.finishReason]);
         if (reason === "length" || reason === "content-filter" || reason === "error") throw fail("unavailable", `stopped in the middle: ${reason}`);
         return {
-          model: name, text: clean(text),
+          model: name, text: clean(text), ...(reasoning.trim() ? { reasoning } : {}),
           toolCalls: toolCalls.map((call) => ({ name: names.get(call.toolName) ?? call.toolName, input: apiKey || scrub ? scrubJson(call.input as Json, clean) : (call.input as Json) })),
           usage: { input: usage.inputTokens ?? 0, cached: usage.inputTokenDetails.cacheReadTokens ?? 0, output: usage.outputTokens ?? 0 },
         };

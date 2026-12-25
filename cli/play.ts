@@ -277,6 +277,12 @@ for await (const raw of createInterface({ input: process.stdin })) {
     const match = /^\/check\s+(?:(easy|normal|hard|extreme)\s+)?(.+)$/i.exec(line);
     if (!match) out(`${t("invalid_input")}\n`);
     else await call("check@1/start", { what: match[2]!.trim(), difficulty: (match[1]?.toLowerCase() ?? "normal") as Json });
+  } else if (line === "/time") {
+    const res = await game.call("time@1/now", null);
+    if (res.ok) {
+      const info = res.value as { formatted: string; rule?: string };
+      out(`\n${info.formatted}${info.rule ? ` | ${info.rule}` : ""}\n`);
+    } else report(res);
   } else if (line === "/form" || line.startsWith("/form ")) {
     const match = /^\/form\s+(\d+)(?:\s+(.*))?$/.exec(line);
     const target = match ? forms[Number(match[1]) - 1] : undefined;

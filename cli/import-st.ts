@@ -6,6 +6,7 @@ import { extractPngCard, isPngBuffer } from "./st-png.ts";
 
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 export const MAX_LORE_ENTRIES = 500;
+const MAX_GREETINGS = 100;
 const PACK_ID = /^[\w-]+$/;
 const REGEX_KEY = /^\/.+\/[a-z]*$/i;
 const UTF8_FATAL = new TextDecoder("utf-8", { fatal: true });
@@ -14,11 +15,24 @@ export type ImportOptions = { input: string; out?: string; packsDir?: string; lo
 export type ImportResult = { id: string; title: string; outDir: string; loreCount: number; hasCover: boolean; files: string[]; unsupported: string[] };
 
 type Rec = Record<string, unknown>;
-type LoreEntry = { id: string; name: string; keys: string[]; text: string; always?: boolean; about?: string; person?: boolean; category: "person" | "legend" };
+type LoreEntry = {
+  id: string; name: string; keys: string[]; secondaryKeys?: string[]; caseSensitive?: boolean;
+  priority?: number; tags?: string[]; text: string; always?: boolean; about?: string;
+  person?: boolean; category: "person" | "legend"; image?: { image: string };
+};
 
 const isRec = (value: unknown): value is Rec => typeof value === "object" && value !== null && !Array.isArray(value);
 const str = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 const strList = (value: unknown): string[] => (Array.isArray(value) ? value.map(str).filter(Boolean) : []);
+const dedupeText = (items: readonly string[], charName: string | undefined, unsupported: Set<string>, skipRegex?: () => void) => {
+  const out: string[] = [];
+  for (const raw of items) {
+    if (skipRegex && REGEX_KEY.test(raw)) { skipRegex(); continue; }
+    const val = applyMacros(raw, charName, unsupported);
+    if (val && !out.some((k) => k.toLowerCase() === val.toLowerCase())) out.push(val);
+  }
+  return out;
+};
 const slugify = (raw: string, fallback: string) =>
   raw.normalize("NFKD").replace(/[^\x00-\x7F]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || fallback;
 const summarize = (text: string, max = 180) => {
@@ -104,18 +118,15 @@ function collectLore(source: { book?: Rec; entries: Rec[] }, charName: string | 
     if (entry.enabled === false || entry.disable === true) { disabledCount++; continue; }
     const content = applyMacros(str(entry.content), charName, unsupported);
     if (!content) { emptyCount++; continue; }
-    const literalKeys: string[] = [];
-    for (const rawKey of [...strList(entry.keys), ...strList(entry.key)]) {
-      if (REGEX_KEY.test(rawKey)) { regexCount++; continue; }
-      const key = applyMacros(rawKey, charName, unsupported);
-      if (key && !literalKeys.some((k) => k.toLowerCase() === key.toLowerCase())) literalKeys.push(key);
-    }
+    const literalKeys = dedupeText([...strList(entry.keys), ...strList(entry.key)], charName, unsupported, () => { regexCount++; });
+    const secondaryKeys = dedupeText([...strList(entry.secondary_keys), ...strList(entry.keysecondary)], charName, unsupported, () => { regexCount++; });
+    const caseSensitive = entry.case_sensitive === true || entry.caseSensitive === true;
+    const priority = typeof entry.priority === "number" && Number.isFinite(entry.priority) ? Math.trunc(entry.priority) : undefined;
+    const tags = dedupeText(strList(entry.tags), charName, unsupported);
     const always = entry.constant === true;
     if (!always && literalKeys.length === 0) { keylessCount++; continue; }
     const loreChecks: [boolean, string][] = [
-      [strList(entry.secondary_keys).length > 0 || strList(entry.keysecondary).length > 0, "lorebook secondary_keys / selective matching"],
       [entry.use_regex === true || entry.useRegex === true, "lorebook use_regex"],
-      [entry.priority !== undefined && entry.priority !== null, "lorebook priority"],
       [entry.position !== undefined || entry.depth !== undefined || entry.role !== undefined, "lorebook prompt position / depth"],
       [entry.insertion_order !== undefined || entry.order !== undefined, "lorebook insertion_order"],
       [entry.useProbability === true || (typeof entry.probability === "number" && entry.probability < 100), "lorebook probability"],
@@ -123,7 +134,7 @@ function collectLore(source: { book?: Rec; entries: Rec[] }, charName: string | 
       [Boolean(entry.group || entry.groupOverride || entry.useGroupScoring), "lorebook entry groups"],
       [Boolean(entry.preventRecursion || entry.excludeRecursion || entry.delayUntilRecursion), "lorebook recursion controls"],
       [Boolean(entry.vectorized), "lorebook vectorized matching"],
-      [entry.case_sensitive === true || entry.caseSensitive === true || entry.matchWholeWords === true, "lorebook case_sensitive / matchWholeWords"],
+      [entry.matchWholeWords === true, "lorebook matchWholeWords"],
       [Array.isArray(entry.triggers) && entry.triggers.length > 0, "lorebook triggers"],
       [isRec(entry.characterFilter), "lorebook characterFilter"],
     ];
@@ -134,7 +145,14 @@ function collectLore(source: { book?: Rec; entries: Rec[] }, charName: string | 
     let id = baseId;
     for (let n = 2; usedIds.has(id); n++) id = `${baseId}-${n}`;
     usedIds.add(id);
-    result.push({ id, name: rawName, keys: literalKeys.filter((k) => k.toLowerCase() !== rawName.toLowerCase()), text: content, ...(always ? { always: true } : {}), about: summarize(content, 160), category: "legend" });
+    result.push({
+      id, name: rawName, keys: literalKeys.filter((k) => k.toLowerCase() !== rawName.toLowerCase()),
+      ...(secondaryKeys.length > 0 ? { secondaryKeys } : {}),
+      ...(caseSensitive ? { caseSensitive: true } : {}),
+      ...(priority !== undefined && priority !== 0 ? { priority } : {}),
+      ...(tags.length > 0 ? { tags } : {}),
+      text: content, ...(always ? { always: true } : {}), about: summarize(content, 160), category: "legend",
+    });
   }
   if (disabledCount > 0) unsupported.add(`disabled lorebook entries (${disabledCount} skipped)`);
   if (emptyCount > 0) unsupported.add(`empty lorebook entries (${emptyCount} skipped)`);
@@ -170,6 +188,8 @@ export function importSillyTavern(options: ImportOptions): ImportResult {
 
   const usedIds = new Set<string>(), loreEntries: LoreEntry[] = [], worldSections: string[] = [];
   let title = "", summary = "", charName: string | undefined;
+  let openingQuestions: { id: string; title: string; options: { id: string; name: string; about: string; tell: string }[] }[] | undefined;
+  let sceneSettings: { cast: { id: string; name: string; aliases?: string[]; about?: string; image: { image: string } }[]; start: { present: string[] } } | undefined;
 
   if (card) {
     charName = str(card.name);
@@ -187,22 +207,37 @@ export function importSillyTavern(options: ImportOptions): ImportResult {
       worldSections.push(`## Narration Notes\n\n${[systemPrompt, postHistory].filter(Boolean).join("\n\n")}`);
       unsupported.add("system_prompt / post_history_instructions (merged as plain world notes)");
     }
-    if (firstMes) worldSections.push(`Opening: ${firstMes}`);
+    const alt = strList(card.alternate_greetings).map((g) => applyMacros(g, charName, unsupported)).filter(Boolean);
+    const allGreetings = [...(firstMes ? [firstMes] : []), ...alt];
+    if (allGreetings.length > MAX_GREETINGS) unsupported.add(`alternate_greetings beyond ${MAX_GREETINGS} limit (truncated)`);
+    const greetings = allGreetings.slice(0, MAX_GREETINGS);
+    if (greetings.length >= 2) {
+      openingQuestions = [{
+        id: "opening", title: "Opening greeting",
+        options: greetings.map((g, i) => ({ id: `greeting-${i + 1}`, name: `Greeting ${i + 1}`, about: summarize(g, 140), tell: `Opening scene: ${g}` })),
+      }];
+      if (worldSections.length === 0) worldSections.push(`Setting: Story featuring ${charName}.`);
+    } else if (greetings.length === 1) {
+      worldSections.push(`Opening: ${greetings[0]}`);
+    }
     if (worldSections.length === 0) throw new Error("Character card has no usable text content");
     const charId = slugify(charName, "character");
+    const charAliases = nickname && nickname.toLowerCase() !== charName.toLowerCase() ? [nickname] : [];
+    const charAbout = summarize(description || personality || charName, 160);
+    const cardTags = dedupeText(strList(card.tags), charName, unsupported);
     usedIds.add(charId);
     loreEntries.push({
-      id: charId, name: charName, keys: nickname && nickname.toLowerCase() !== charName.toLowerCase() ? [nickname] : [],
-      text: bio || charName, always: true, about: summarize(description || personality || charName, 160), person: true, category: "person",
+      id: charId, name: charName, keys: charAliases, ...(cardTags.length > 0 ? { tags: cardTags } : {}),
+      text: bio || charName, always: true, about: charAbout, person: true, category: "person",
+      ...(coverPng ? { image: { image: "cover.png" } } : {}),
     });
-    const alt = strList(card.alternate_greetings), grp = strList(card.group_only_greetings);
+    if (coverPng) sceneSettings = { cast: [{ id: charId, name: charName, ...(charAliases.length > 0 ? { aliases: charAliases } : {}), about: charAbout, image: { image: "cover.png" } }], start: { present: [charId] } };
+    const grp = strList(card.group_only_greetings);
     const cardNotes: [boolean, string][] = [
       [Boolean(str(card.creator_notes)), "creator_notes (omitted from prompts)"],
       [isRec(card.creator_notes_multilingual) && Object.keys(card.creator_notes_multilingual).length > 0, "creator_notes_multilingual (omitted from prompts)"],
-      [alt.length > 0, `alternate_greetings (${alt.length} omitted)`],
       [grp.length > 0, `group_only_greetings (${grp.length} omitted)`],
       [Array.isArray(card.assets) && card.assets.length > 0, `v3 assets (${Array.isArray(card.assets) ? card.assets.length : 0} omitted)`],
-      [strList(card.tags).length > 0, "tags"],
       [Boolean(str(card.creator)), "creator"],
       [Boolean(str(card.character_version)), "character_version"],
       [Array.isArray(card.source) && card.source.length > 0, "source links"],
@@ -238,7 +273,8 @@ export function importSillyTavern(options: ImportOptions): ImportResult {
   } else if (options.packsDir) {
     const base = slugify(title, "imported-world"), root = resolve(options.packsDir);
     id = base;
-    if (builtins.has(id.toLowerCase())) for (let n = 2; ; n++) { const c = `${base}-${n}`; if (!builtins.has(c.toLowerCase()) && !existsSync(join(root, c))) { id = c; break; } }
+    if (builtins.has(id.toLowerCase()) || existsSync(join(root, id)))
+      for (let n = 2; ; n++) { const c = `${base}-${n}`; if (!builtins.has(c.toLowerCase()) && !existsSync(join(root, c))) { id = c; break; } }
     outDir = join(root, id);
   } else throw new Error("Expected --out <dir> or --packs <dir>");
 
@@ -250,8 +286,18 @@ export function importSillyTavern(options: ImportOptions): ImportResult {
   const worldFile = language === "en" ? "world.md" : `world.${language}.md`, loreFile = language === "en" ? "lore.json" : `lore.${language}.json`;
   const manifest = {
     title: { [language]: title }, summary: { [language]: summary }, ...(coverPng ? { cover: "cover.png" } : {}),
-    main: "official.narrator", plugins: ["official.narrator", "official.bookkeeper", "official.lore"],
-    settings: { "official.narrator": { world: { file: { [language]: worldFile } } }, "official.lore": { entries: { file: { [language]: loreFile } } } },
+    main: "official.narrator", ...(openingQuestions ? { first: "official.character" } : {}),
+    plugins: [
+      "official.narrator", "official.bookkeeper", "official.lore",
+      ...(openingQuestions ? ["official.character"] : []),
+      ...(sceneSettings ? ["official.scene"] : []),
+    ],
+    settings: {
+      "official.narrator": { world: { file: { [language]: worldFile } } },
+      "official.lore": { entries: { file: { [language]: loreFile } } },
+      ...(openingQuestions ? { "official.character": { questions: openingQuestions } } : {}),
+      ...(sceneSettings ? { "official.scene": sceneSettings } : {}),
+    },
   };
   const parentDir = dirname(outDir);
   mkdirSync(parentDir, { recursive: true });

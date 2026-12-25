@@ -14,5 +14,16 @@ export const time = defineContract("time@1", {
       effect: "write",
       callers: ["model", "plugin"],
     },
+    now: {
+      description: "Read the current world date, time of day, elapsed turns, and clock rules.",
+      input: z.null(),
+      output: z.object({
+        day: z.int().min(1), part: z.string(), days: z.int().min(0), elapsed: z.int().min(0),
+        year: z.int().min(1).optional(), month: z.string().optional(), weekday: z.string().optional(), era: z.string().optional(),
+        formatted: z.string(), parts: z.array(z.string()), rule: z.string().optional(),
+      }),
+      effect: "read",
+      callers: ["player", "plugin"],
+    },
   },
 });

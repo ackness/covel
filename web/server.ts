@@ -1,20 +1,22 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { extname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, extname, join, resolve } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
 import { applyGameplaySelection, describeGameplayPacks, pluginSlot } from "../cli/gameplay.ts";
 import { readBodyBuffer, safeDecode } from "../cli/host-io.ts";
+import { MAX_IMPORT_BYTES, importSillyTavern } from "../cli/import-st.ts";
 import {
   DEFAULT_TRUSTED_SOURCES, addTrustedSource, commitPreparedPack, downloadCatalogPack, downloadGitHubPack, fetchCatalog,
   listInstalledPacks, packSlugSchema, prepareUpdatePack, prepareZipPack, readTrustedSources, removeInstalledPack, removeTrustedSource,
 } from "../cli/install.ts";
-import { describeModels, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
+import { describeModels, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, readSavedKeys, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, validateThemeSettings, type Packs, type ThemeSettingSpec } from "../cli/packs.ts";
 import { extensionOf, forkGame, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
-import { describeNetwork, resolveProxyFetch, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
+import { createProxyScrubber, describeNetwork, resolveProxyFetch, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
 import {
@@ -24,7 +26,7 @@ import {
 import { ZIP_LIMITS } from "../cli/zip.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
 import { debugRetentionSchema, type DebugStore } from "../plugins/debug-jsonl/index.ts";
-import { estimateCost } from "../plugins/models/index.ts";
+import { estimateCost, scrubKey, withReasoningSink } from "../plugins/models/index.ts";
 import type { Branch, ReplyVersion, ScreenEvent, ShownStep, Start, ThemeSettingMeta } from "./messages.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
@@ -71,7 +73,49 @@ const packUpdateSchema = z.object({ slug: packSlugSchema, ref: z.string().option
 const packRemoveSchema = z.object({ slug: packSlugSchema });
 const packSourceSchema = z.object({ action: z.enum(["add", "remove"]), source: z.string().min(1) });
 const packCatalogSchema = z.object({ url: z.string().min(1) });
+const MAX_ST_HTTP_BYTES = Math.ceil((MAX_IMPORT_BYTES * 4) / 3) * 2 + 65_536;
+const importStSchema = z.strictObject({
+  filename: z.string().trim().min(1).max(200), contentBase64: z.string().min(1),
+  lorebookFilename: z.string().trim().min(1).max(200).optional(), lorebookBase64: z.string().min(1).optional(),
+  id: z.string().trim().min(1).max(64).optional(), language: z.string().trim().min(1).max(32).optional(),
+});
 const renameGame = z.object({ title: z.string().max(120) });
+
+type ReasoningHub = { listeners: Set<(text: string) => void>; pending: string; tag?: symbol; byStep: Map<number, string> };
+const reasoningHubs = new WeakMap<Game, ReasoningHub>();
+function hubOf(game: Game): ReasoningHub {
+  let hub = reasoningHubs.get(game);
+  if (!hub) {
+    hub = { listeners: new Set(), pending: "", byStep: new Map() };
+    reasoningHubs.set(game, hub);
+    game.subscribe((event) => {
+      if (event.type === "step" && hub!.pending.trim() && event.shows.some((s) => s.block.type === "text" && typeof s.block.text === "string")) {
+        hub!.byStep.set(event.seq, hub!.pending);
+        if (hub!.byStep.size > 50) hub!.byStep.delete(hub!.byStep.keys().next().value!);
+        hub!.pending = "";
+      } else if (event.type === "failed") hub!.pending = "";
+    });
+  }
+  return hub;
+}
+const runWithReasoning = <T>(game: Game, fn: () => Promise<T>): Promise<T> => {
+  const hub = hubOf(game), tag = Symbol();
+  return withReasoningSink((chunk) => {
+    if (hub.tag !== tag) { hub.tag = tag; hub.pending = ""; }
+    const left = 16_384 - hub.pending.length;
+    if (left > 0) hub.pending += chunk.slice(0, left);
+    for (const listener of hub.listeners) listener(chunk);
+  }, () => fn().finally(() => { if (hub.tag === tag) { hub.pending = ""; hub.tag = undefined; } }));
+};
+function decodeBase64Bounded(raw: string, label: string): Buffer {
+  const clean = raw.replace(/\s+/g, "");
+  if (!clean || clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) throw fail("invalid_input", `Invalid base64 in ${label}`);
+  if ((clean.length / 4) * 3 - (clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0) > MAX_IMPORT_BYTES) throw fail("pack_too_large", `${label} exceeds ${MAX_IMPORT_BYTES} byte limit`);
+  const buf = Buffer.from(clean, "base64");
+  if (buf.length > MAX_IMPORT_BYTES) throw fail("pack_too_large", `${label} exceeds ${MAX_IMPORT_BYTES} byte limit`);
+  return buf;
+}
+const safeUploadName = (raw: string, fallback: string) => { const b = basename(raw.replaceAll("\\", "/")).replace(/[^\w.-]/g, "_").replace(/^\.+/, ""); return b && b !== "." && b !== ".." ? b.slice(0, 120) : fallback; };
 const forkGameReq = z.strictObject({ step: z.int().min(0).optional(), mode: z.enum(["line", "all"]).optional() }).nullable().transform((v) => v ?? {});
 const debugClearSchema = z.strictObject({ game: z.string().trim().min(1).max(120).optional() });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
@@ -418,9 +462,17 @@ export function createWeb(options: WebOptions) {
         if (area === "debug" && id === undefined) {
           denyPublic();
           if (!debugStore) throw fail("unavailable", "Debug log is not enabled");
-          let cfg;
+          let cfg, proxyScrub: ((text: string) => string) | undefined;
+          const secrets = new Set<string>();
           try { cfg = readModelsConfig(modelsPath); } catch {}
-          return sendJson(response, debugStore.report({ game: url.searchParams.get("game")?.trim() || undefined, costOf: cfg ? (m, u) => estimateCost(cfg, m, u) : undefined }));
+          if (modelsPath) {
+            try { for (const s of Object.values(readSavedKeys(modelsPath))) if (s.key) secrets.add(s.key); } catch {}
+            if (cfg) for (const p of Object.values(cfg.providers)) if (p.key && process.env[p.key]) secrets.add(process.env[p.key]!);
+            try { proxyScrub = createProxyScrubber(modelsPath); } catch {}
+          }
+          const secretList = [...secrets];
+          const scrub = (text: string) => { const s = secretList.reduce((acc, k) => scrubKey(acc, k), text); return proxyScrub ? proxyScrub(s) : s; };
+          return sendJson(response, debugStore.report({ game: url.searchParams.get("game")?.trim() || undefined, costOf: cfg ? (m, u) => estimateCost(cfg, m, u) : undefined, includeDetail: true, scrub }));
         }
         if (area === "games" && id && action === "save") {
           const name = decode(id), active = visitors ? (session = visitors.require(request)).kernel : kernel!;
@@ -591,6 +643,32 @@ export function createWeb(options: WebOptions) {
             return packState(language);
           }));
         }
+        if (id === "import-sillytavern" && action === undefined) {
+          const input = await body(request, importStSchema, MAX_ST_HTTP_BYTES);
+          const primaryBuf = decodeBase64Bounded(input.contentBase64, "card");
+          const loreBuf = input.lorebookBase64 ? decodeBase64Bounded(input.lorebookBase64, "lorebook") : undefined;
+          const tmpDir = mkdtempSync(join(tmpdir(), "covel-web-st-"));
+          try {
+            const writeTmp = (sub: string, name: string, fallback: string, buf: Buffer) => {
+              const dir = join(tmpDir, sub), file = join(dir, safeUploadName(name, fallback));
+              mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(file, buf, { mode: 0o600, flag: "wx" }); return file;
+            };
+            const primaryPath = writeTmp("in", input.filename, "card.json", primaryBuf);
+            const lorePath = loreBuf ? writeTmp("lore", input.lorebookFilename ?? "lorebook.json", "lorebook.json", loreBuf) : undefined;
+            const imported = await serializeTrust(async () => {
+              let res;
+              try {
+                res = importSillyTavern({ input: primaryPath, ...(lorePath && { lorebook: lorePath }), packsDir: packsDir!, ...(input.id && { id: input.id }), ...(input.language && { language: input.language }) });
+              } catch (error) {
+                const msg = (error instanceof Error ? error.message : "Failed to import SillyTavern pack").replaceAll(tmpDir, "<upload>").replaceAll(resolve(packsDir!), "<packs>").replaceAll(packsDir!, "<packs>");
+                throw fail(/already contains|not empty|conflicts with/i.test(msg) ? "conflict" : /byte limit/i.test(msg) ? "pack_too_large" : "invalid_input", msg);
+              }
+              await refreshAfterTrust();
+              return { id: res.id, title: res.title, loreCount: res.loreCount, hasCover: res.hasCover, unsupported: res.unsupported };
+            });
+            return sendJson(response, imported, 201);
+          } finally { rmSync(tmpDir, { recursive: true, force: true }); }
+        }
       }
       if (request.method === "POST" && area === "worlds" && id === "author" && action && ["create", "revise", "translate"].includes(action)) {
         requireFeature(canAuthorWorlds, "World authoring is not enabled here");
@@ -719,7 +797,7 @@ export function createWeb(options: WebOptions) {
             targetSeen = seen ?? head.seq;
           }
           if (!visitors) { await trustQueue; if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again"); }
-          return sendJson(response, await game.call(method, payload, requestId, targetSeen));
+          return sendJson(response, await runWithReasoning(game, () => game.call(method, payload, requestId, targetSeen)));
         }
         if (action === "stop") {
           await body(request, z.null());
@@ -779,14 +857,17 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
     const describeChange = (key: string, ids: string[]) => ids.length && translate(texts, language, key, { names: new Intl.ListFormat(language).format(ids.map(title)) });
     return [describeChange("added", Object.keys(add)), describeChange("enabled", on), describeChange("disabled", off), describeChange("updated", Object.keys(set))].filter(Boolean).join(" ");
   };
+  const hub = hubOf(game);
   const renderText = (shown: Step["shows"][number]) => game.render(shown, language);
   const show = (step: Step, versionsAt?: (seq: number) => ReplyVersion[] | undefined): ShownStep => {
     const note = step.call.name === "kernel@1/change" ? change(step) : undefined;
     const versions = note === undefined ? (versionsAt ? versionsAt(step.seq) : versionsOf(game.allSteps(), step.seq, renderText)) : undefined;
+    const reasoning = note === undefined ? hub.byStep.get(step.seq) : undefined;
     return {
       seq: step.seq, parent: step.parent, request: step.call.request, said: saidIn(step),
       shows: note !== undefined ? (note ? [{ block: { type: "text", text: note }, story: false }] : [])
         : step.shows.map((shown) => ({ block: game.render(shown, language), story: shown.block.type === "text" && typeof shown.block.text === "string" })),
+      ...(reasoning ? { reasoning } : {}),
       ...(versions ? { versions } : {}),
     };
   };
@@ -810,6 +891,8 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
   const first = screen();
   response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
   send(first);
+  const onReasoning = (text: string) => send({ type: "reasoning", text });
+  hub.listeners.add(onReasoning);
   const leave = game.subscribe((event) => {
     if (event.type === "preview" || event.type === "failed") send(event);
     else if (event.type === "step" && event.parent === event.seq - 1) send({ type: "step", step: show(game.steps().at(-1)!) });
@@ -817,8 +900,8 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
     refresh();
   });
   const alive = setInterval(() => response.write(":\n\n"), 25_000);
-  response.on("close", () => { leave(); clearInterval(alive); });
-  void game.resume().then((result) => { if (result && !result.ok) send({ type: "failed", error: result.error }); });
+  response.on("close", () => { hub.listeners.delete(onReasoning); leave(); clearInterval(alive); });
+  void runWithReasoning(game, () => game.resume()).then((result) => { if (result && !result.ok) send({ type: "failed", error: result.error }); });
   refresh();
 }
 

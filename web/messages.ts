@@ -135,9 +135,11 @@ export type PublicModelsView = {
 };
 
 export type DebugRetentionView = { days: number; maxRecords: number };
+export type DebugCallDetailView = { messages?: { role: string; text: string }[]; tools?: string[]; reasoning?: string; output?: string };
 export type DebugCallView = {
   id: number; time: string; game: string; step: number; purpose: string; model: string;
   ok: boolean; error?: string; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number;
+  detail?: DebugCallDetailView;
 };
 export type DebugReportView = {
   calls: DebugCallView[]; games: string[]; retention: DebugRetentionView; file: boolean;
@@ -214,6 +216,8 @@ export type ShownStep = {
   said?: string;
   /** `story` is prose; everything else is a message of the game. */
   shows: { block: ReadableBlock; story: boolean }[];
+  /** Optional scrubbed narrator reasoning captured for this step. */
+  reasoning?: string;
   /** Present only when this reply has sibling versions sharing the same parent turn. */
   versions?: ReplyVersion[];
 };
@@ -225,6 +229,7 @@ export type ScreenEvent =
   | { type: "screen"; steps: ShownStep[] }
   | { type: "step"; step: ShownStep }
   | { type: "preview"; text: string }
+  | { type: "reasoning"; text: string }
   | { type: "failed"; error: Failure }
   /** Comes when the game has nothing left to do, so it is the player's turn. */
   | {

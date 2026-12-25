@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createKernel } from "#kernel";
 import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
-import { defaultProviderUrls, estimateCost, models, modelsSchema, resolvePrice, testConnection } from "../plugins/models/index.ts";
+import { defaultProviderUrls, estimateCost, models, modelsSchema, resolvePrice, testConnection, withReasoningSink } from "../plugins/models/index.ts";
 import narrator from "../plugins/narrator/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { readTexts } from "../cli/texts.ts";
@@ -593,4 +593,59 @@ test("google provider routes to native Gemini API, streams text/tools/cache, and
   // Schema validation: openai-compatible still requires url; anthropic and google allow omitting url.
   assert.equal(modelsSchema.safeParse({ providers: { o: { type: "openai-compatible" } }, text: { default: "o/m" } }).success, false);
   assert.equal(modelsSchema.safeParse({ providers: { a: { type: "anthropic" }, g: { type: "google" } }, text: { default: "a/m" } }).success, true);
+});
+
+test("reasoning-delta streams via sink/onReasoning only when preview=true, scrubs keys, caps at 16KB, and never pollutes text", async (t) => {
+  const key = "reason-secret-key-554433";
+  process.env.COVEL_TEST_REASON_KEY = key;
+  t.after(() => { delete process.env.COVEL_TEST_REASON_KEY; });
+
+  const streamedHook: string[] = [];
+  const streamedSink: string[] = [];
+  const plugin = models(
+    { providers: { one: { url: "http://one.test/v1", key: "COVEL_TEST_REASON_KEY" } }, text: { default: "one/m" } },
+    {
+      onReasoning: (part) => streamedHook.push(part),
+      fetch: async () => new Response(
+        chunk({ role: "assistant", reasoning_content: "Plan: check reason-sec" }) +
+          chunk({ reasoning_content: "ret-key-554433 then act. " }) +
+          chunk({ reasoning_content: "x".repeat(20_000) }) +
+          chunk({ content: "The door opens." }, "stop") +
+          "data: [DONE]\n\n",
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      ),
+    },
+  );
+  const textFn = plugin.provides.get("model@1")!.methods.text!;
+  const previews: string[] = [];
+  const res = (await withReasoningSink(
+    (part) => streamedSink.push(part),
+    () => textFn(
+      { purpose: "narrate", preview: true, messages: [{ role: "user", text: "Open it" }], tools: [] },
+      { preview: async (p: string) => void previews.push(p), signal: new AbortController().signal },
+    ),
+  )) as { text: string; reasoning?: string };
+
+  assert.equal(res.text, "The door opens.");
+  assert.deepEqual(previews, ["The door opens."]);
+  assert.ok(res.reasoning && res.reasoning.length === 16_384, `expected 16384 cap, got ${res.reasoning?.length}`);
+  assert.ok(res.reasoning.startsWith("Plan: check *** then act. "));
+  assert.equal(res.reasoning.includes(key), false);
+  assert.equal(streamedSink.join(""), res.reasoning);
+  assert.equal(streamedHook.join(""), res.reasoning);
+
+  // When preview=false (e.g. judge), reasoning is captured on output but NEVER streamed to sink/onReasoning.
+  streamedHook.length = 0;
+  streamedSink.length = 0;
+  const silent = (await withReasoningSink(
+    (part) => streamedSink.push(part),
+    () => textFn(
+      { purpose: "judge", preview: false, messages: [{ role: "user", text: "Judge" }], tools: [] },
+      { preview: async () => {}, signal: new AbortController().signal },
+    ),
+  )) as { text: string; reasoning?: string };
+  assert.equal(silent.text, "The door opens.");
+  assert.ok(silent.reasoning && silent.reasoning.length === 16_384);
+  assert.deepEqual(streamedSink, []);
+  assert.deepEqual(streamedHook, []);
 });

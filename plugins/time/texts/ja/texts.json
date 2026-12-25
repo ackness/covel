@@ -13,6 +13,7 @@
   "date": "日付",
   "weekday": "曜日",
   "part": "時間帯",
+  "rule": "時間ルール",
   "day_num": "{day}日目",
   "calendar": "{year}年{month}{day}日",
   "calendar_era": "{era}{year}年{month}{day}日",

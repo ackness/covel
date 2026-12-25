@@ -598,3 +598,26 @@ test("CLI /form prints field labels and select options, parses quoted keys, and 
   assert.equal((defRes.stdout.match(/SUBMITTED:/g) ?? []).length, 1, `invalid default must block all paths until fixed:\n${defRes.stdout}`);
   assert.match(defRes.stdout, /SUBMITTED:\{"q":"first","note":"ok"\}/);
 });
+
+test("CLI /time prints formatted date and rules when official.time is active and reports cleanly when absent", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-cli-time-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const games = join(root, "games.db");
+
+  const withTime = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--games", games, "--language", "en", "--world", "last-train", "--game", "t1"],
+    { input: "/time\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(withTime.status, 0, withTime.stderr);
+  assert.doesNotMatch(withTime.stdout, /^\s*!/m);
+  assert.match(withTime.stdout, /Year 2026, November 16 \(Monday\), 00:06 \| Each slot is fifteen minutes/);
+
+  const withoutTime = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--games", games, "--language", "en", "--world", mistHarbourFolder, "--plugins", "official.narrator", "--game", "t2"],
+    { input: "/time\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(withoutTime.status, 0, withoutTime.stderr);
+  assert.match(withoutTime.stdout, /Nothing provides time@1\/now/);
+});

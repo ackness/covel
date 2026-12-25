@@ -13,6 +13,7 @@
   "date": "Дата",
   "weekday": "День недели",
   "part": "Время суток",
+  "rule": "Правила времени",
   "day_num": "День {day}",
   "calendar": "Год {year}, {month} {day}",
   "calendar_era": "{era} {year}, {month} {day}",

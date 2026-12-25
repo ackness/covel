@@ -1,6 +1,11 @@
 {
   "settings.entries.name": "Название",
   "settings.entries.keys": "Другие имена",
+  "settings.entries.secondaryKeys": "Дополнительные ключи",
+  "settings.entries.caseSensitive": "Учитывать регистр",
+  "settings.entries.priority": "Приоритет",
+  "settings.entries.tags": "Теги",
+  "settings.entries.rarity": "Редкость",
   "settings.entries.person": "Персонаж",
   "settings.entries.category": "Категория",
   "settings.entries.hidden": "Скрыто до открытия",
@@ -23,5 +28,7 @@
   "filter_category": "Категория",
   "filter_query": "Поиск",
   "filter_query_hint": "Поиск по записям…",
-  "filter_apply": "Фильтр"
+  "filter_apply": "Фильтр",
+  "tags": "Теги",
+  "rarity": "Редкость"
 }

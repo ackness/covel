@@ -136,6 +136,15 @@ export default definePlugin({ id: "official.time", uses, state, settings })
       await move(ctx, delta);
       return null;
     },
+    async now(_, ctx) {
+      const elapsed = await ctx.state.get("elapsed"), snap = at(ctx, elapsed), { era, rule } = ctx.settings.clock;
+      return {
+        day: snap.day, part: snap.part, days: snap.days, elapsed,
+        ...(snap.year !== undefined && { year: snap.year }), ...(snap.month !== undefined && { month: snap.month }),
+        ...(snap.weekday !== undefined && { weekday: snap.weekday }), ...(era && { era }),
+        formatted: describeTime(ctx, elapsed), parts: partsOf(ctx), ...(rule && { rule }),
+      };
+    },
   })
   .provide(facts, {
     async tell(_, ctx) {
@@ -165,10 +174,12 @@ export default definePlugin({ id: "official.time", uses, state, settings })
     async show(_, ctx) {
       const snap = at(ctx, await ctx.state.get("elapsed"));
       const partValue: Text = ctx.settings.clock.parts ? snap.part : { key: DEFAULT_PARTS[snap.partIndex]! };
+      const { rule } = ctx.settings.clock;
       const rows: { name: Text; value: Text }[] = [
         { name: { key: "date" }, value: dateText(ctx, snap) },
         ...(snap.weekday !== undefined ? [{ name: { key: "weekday" }, value: snap.weekday }] : []),
         { name: { key: "part" }, value: partValue },
+        ...(rule ? [{ name: { key: "rule" }, value: rule }] : []),
       ];
       return [{ place: "panel" as const, block: { type: "card" as const, title: { key: "title" }, rows } }];
     },

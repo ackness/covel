@@ -22,6 +22,7 @@ export const model = defineContract("model@1", {
         /** The model that answered. */
         model: z.string(),
         text: z.string(),
+        reasoning: z.string().optional(),
         toolCalls: z.array(z.object({ name: z.string(), input: json })),
         usage: z.object({ input: z.number(), cached: z.number(), output: z.number() }),
       }),

@@ -1,6 +1,11 @@
 {
   "settings.entries.name": "名前",
   "settings.entries.keys": "別名",
+  "settings.entries.secondaryKeys": "補助キーワード",
+  "settings.entries.caseSensitive": "大文字小文字を区別",
+  "settings.entries.priority": "優先度",
+  "settings.entries.tags": "タグ",
+  "settings.entries.rarity": "レア度",
   "settings.entries.person": "人物",
   "settings.entries.category": "分類",
   "settings.entries.hidden": "判明するまで隠す",
@@ -23,5 +28,7 @@
   "filter_category": "カテゴリ",
   "filter_query": "検索",
   "filter_query_hint": "キーワードで絞り込み…",
-  "filter_apply": "絞り込む"
+  "filter_apply": "絞り込む",
+  "tags": "タグ",
+  "rarity": "レア度"
 }
