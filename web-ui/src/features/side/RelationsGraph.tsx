@@ -261,10 +261,14 @@ function GraphSvg({
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   onToggleFocus(node.id);
+                } else if (e.key === "Escape" && focused !== undefined) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onClearFocus();
                 }
               }}
               className={cn(
-                `rel-node rel-node--${node.kind} cursor-pointer outline-none transition-opacity duration-[var(--dur-fast)]`,
+                `rel-node rel-node--${node.kind} cursor-pointer transition-opacity duration-[var(--dur-fast)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary [&:focus-visible_.rel-shape]:stroke-[var(--accent)] [&:focus-visible_.rel-shape]:stroke-[2.6]`,
                 isFocused && "is-focus",
                 dim && "is-dim opacity-30",
               )}
@@ -417,7 +421,7 @@ export function RelationsGraph({ data, title }: { data: RelationsGraphData; titl
           <IconButton
             variant="ghost"
             size="icon-sm"
-            aria-label={`${title}: ${t("stage_skip")}`}
+            aria-label={`${title}: ${t("expand")}`}
             data-slot="relations-expand"
             onClick={() => setExpanded(true)}
           >
