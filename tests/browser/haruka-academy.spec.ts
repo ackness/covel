@@ -6,9 +6,25 @@ import {
   assertNoOverflow,
   launchBrowser,
   openApp,
-  sendAnswer,
   startDemoGame,
+  toggleColorMode,
 } from "./harness.ts";
+
+async function sendComposer(page: Page, text: string): Promise<void> {
+  const beforeProse = await page.locator(".story .prose").count();
+  const form = page.locator('form[data-slot="composer"]');
+  await form.getByRole("textbox").fill(text);
+  await form.locator('button[type="submit"]').click();
+  await page.waitForFunction(
+    ({ expectedProse, expectedText }: { expectedProse: number; expectedText: string }) => {
+      if (document.documentElement.dataset.state !== "idle") return false;
+      if (document.querySelectorAll(".story .prose").length <= expectedProse) return false;
+      const said = [...document.querySelectorAll(".story .said-text")].map((node) => node.textContent ?? "");
+      return said.at(-1) === expectedText;
+    },
+    { expectedProse: beforeProse, expectedText: text },
+  );
+}
 
 let browser: Browser;
 
@@ -36,7 +52,7 @@ test("desktop: Haruka Academy renders cover, Read dialogue portraits, Stage view
   const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
 
   // Home page cover and world selection.
-  await page.locator("nav.worlds button", { hasText: "Haruka Academy" }).click();
+  await page.locator('[data-slot="world-selector"] button', { hasText: "Haruka Academy" }).click();
   await page.getByRole("heading", { name: "Haruka Academy: Sea Breeze Festival" }).waitFor({ state: "visible" });
   await assertAllImagesLoaded(page, "home cover");
   await assertNoOverflow(page, "desktop home");
@@ -47,7 +63,7 @@ test("desktop: Haruka Academy renders cover, Read dialogue portraits, Stage view
   await page.locator(".view-toggle").waitFor({ state: "visible" });
 
   // Send multi-line dialogue turn so Read mode renders circular portrait avatars & nameplates.
-  await sendAnswer(
+  await sendComposer(
     page,
     [
       "Check the Class 2-B notice with Mio and Rin.",
@@ -69,26 +85,27 @@ test("desktop: Haruka Academy renders cover, Read dialogue portraits, Stage view
   await page.locator(".side-body").getByRole("heading", { name: "World rules" }).waitFor({ state: "visible" });
   await page.locator(".side-body").getByRole("heading", { name: "World values" }).waitFor({ state: "visible" });
   await page.getByRole("tab", { name: "Relations" }).click();
-  await page.locator(".side-body svg").waitFor({ state: "visible" });
-  await page.locator(".side-body .row", { hasText: "Merger review" }).waitFor({ state: "visible" });
+  await page.locator(".side-body svg.rel-graph").waitFor({ state: "visible" });
+  await page.locator('[data-slot="relations-graph"] [data-slot="badge"]', { hasText: "Merger review" }).waitFor({ state: "visible" });
   await page.getByRole("tab", { name: "Tasks" }).click();
   await page.locator(".side-body").getByText("First Week: Opening Notice").waitFor({ state: "visible" });
   await page.getByRole("tab", { name: "Codex" }).click();
   await page.locator(".side-body").getByText("Mio Kamishiro").first().waitFor({ state: "visible" });
 
   // Light mode check in Read view.
-  await page.locator(".rail-foot button").first().click();
+  await toggleColorMode(page);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.mode), "light");
   await assertAllImagesLoaded(page, "desktop read light");
   await assertNoOverflow(page, "desktop read light");
-  await page.locator(".rail-foot button").first().click();
+  await toggleColorMode(page);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.mode), "dark");
 
   // Switch to Stage view: verify daytime Class 2-B backdrop, cast sprites, speaker highlighting, and History.
   await page.locator(".view-toggle button").nth(1).click();
-  await page.locator("main.game.in-stage").waitFor({ state: "visible" });
-  await page.locator(".stage-bg").waitFor({ state: "visible" });
-  const daySrc = (await page.locator(".stage-bg").getAttribute("src")) ?? "";
+  await page.locator(".game.in-stage").waitFor({ state: "visible" });
+  const backdrop = page.locator('[data-slot="stage-backdrop"]');
+  await backdrop.waitFor({ state: "visible" });
+  const daySrc = (await backdrop.getAttribute("src")) ?? "";
   assert.ok(daySrc.includes("classroom-2b-day.webp"), `expected daytime backdrop, got ${daySrc}`);
   assert.equal(await page.locator(".stage-actor").count(), 2, "Mio and Rin should stand on stage");
   await assertAllImagesLoaded(page, "desktop stage dark");
@@ -104,16 +121,16 @@ test("desktop: Haruka Academy renders cover, Read dialogue portraits, Stage view
 
   // Open History modal from Stage view.
   await page.locator('button[data-action="history"]').click();
-  const historyDialog = page.locator("dialog.stage-history");
+  const historyDialog = page.locator('[data-slot="dialog-content"].stage-history');
   await historyDialog.waitFor({ state: "visible" });
   await historyDialog.getByText("Mio Kamishiro").first().waitFor({ state: "visible" });
   await historyDialog.getByRole("button", { name: "Close" }).click();
   await historyDialog.waitFor({ state: "hidden" });
 
   // Advance 3 more turns to Dusk -> Stage backdrop switches automatically to classroom-2b-night.webp.
-  for (let i = 0; i < 3; i++) await sendAnswer(page, `Continue class prep ${i + 1}`);
+  for (let i = 0; i < 3; i++) await sendComposer(page, `Continue class prep ${i + 1}`);
   await page.waitForFunction(() =>
-    (document.querySelector<HTMLImageElement>(".stage-bg")?.getAttribute("src") ?? "").includes("classroom-2b-night.webp"),
+    (document.querySelector<HTMLImageElement>('[data-slot="stage-backdrop"]')?.getAttribute("src") ?? "").includes("classroom-2b-night.webp"),
   );
   await assertAllImagesLoaded(page, "desktop stage night");
   await assertNoOverflow(page, "desktop stage night");
@@ -130,7 +147,7 @@ test("phone & zh-CN: Haruka Academy renders localized dialogue, Stage view, and 
   await startDemoGame(page, { world: "\u9065\u98ce\u5b66\u56ed" });
   await assertNoOverflow(page, "phone zh-CN haruka start");
 
-  await sendAnswer(
+  await sendComposer(
     page,
     [
       "\u548c\u795e\u4ee3\u6faa\u3001\u671d\u4ed3\u51db\u5546\u91cf\u6587\u5b66\u90e8\u5ba1\u67e5\u3002",
@@ -143,7 +160,7 @@ test("phone & zh-CN: Haruka Academy renders localized dialogue, Stage view, and 
 
   // Open mobile side panel drawer and verify localized tabs.
   await page.locator("button.panel-toggle").click();
-  const drawer = page.locator("dialog.drawer");
+  const drawer = page.locator('[data-slot="sheet-content"]');
   await drawer.waitFor({ state: "visible" });
   for (const tabName of ["\u65f6\u95f4", "\u72b6\u6001", "\u4efb\u52a1", "\u5173\u7cfb"]) {
     await drawer.getByRole("tab", { name: tabName }).waitFor({ state: "visible" });
@@ -152,13 +169,13 @@ test("phone & zh-CN: Haruka Academy renders localized dialogue, Stage view, and 
   await drawer.getByRole("heading", { name: "\u597d\u611f" }).waitFor({ state: "visible" });
   await drawer.getByText("\u795e\u4ee3\u6faa").first().waitFor({ state: "visible" });
   await assertNoOverflow(page, "phone zh-CN drawer");
-  await drawer.locator(".drawer-head button").click();
+  await drawer.getByRole("button", { name: "\u5173\u95ed" }).click();
   await drawer.waitFor({ state: "hidden" });
 
   // Switch to Stage view on phone and verify zero overflow + loaded images.
   await page.locator(".view-toggle button").nth(1).click();
-  await page.locator("main.game.in-stage").waitFor({ state: "visible" });
-  await page.locator(".stage-bg").waitFor({ state: "visible" });
+  await page.locator(".game.in-stage").waitFor({ state: "visible" });
+  await page.locator('[data-slot="stage-backdrop"]').waitFor({ state: "visible" });
   await assertAllImagesLoaded(page, "phone zh-CN stage");
   await assertNoOverflow(page, "phone zh-CN stage");
   assertNoErrors();

@@ -9,8 +9,10 @@ import {
   assertNoOverflow,
   launchBrowser,
   openApp,
+  selectRadixOption,
   sendAnswer,
   startDemoGame,
+  toggleColorMode,
   waitForState,
 } from "./harness.ts";
 
@@ -85,19 +87,23 @@ test("desktop: almanac hides unlearned entries, groups categories, filters and u
   assert.match(bodyText ?? "", /Old Bell/);
   assert.doesNotMatch(bodyText ?? "", /Secret Vault|SECRET_/);
 
-  // Click category filter button -> Places only, then undo -> both categories return.
-  await page.locator(".side-body").getByRole("button", { name: "Places (1)" }).click();
+  // Filter category via lore@1/filter FormBlock -> Places only, then undo -> both categories return.
+  const loreForm = page.locator('.side-body [data-slot="form-block"][data-plugin="official.lore"]');
+  await loreForm.waitFor({ state: "visible" });
+  await selectRadixOption(page, loreForm.locator('[data-field="category"] [role="combobox"]'), "Places (1)");
+  await loreForm.locator('[data-slot="form-submit"]').click();
   await waitForState(page, "idle");
   assert.equal(await page.locator(".side-body").getByRole("heading", { name: "Legends (1)" }).count(), 0);
-  await page.locator(".side-body").getByRole("button", { name: "All (2)" }).waitFor({ state: "visible" });
+  await loreForm.locator('[data-slot="form-clear"]').waitFor({ state: "visible" });
 
-  await page.locator("details.menu > summary").click();
-  await page.getByRole("button", { name: "Undo" }).click();
+  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await page.getByRole("menuitem", { name: "Undo" }).click();
+  await page.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
   await waitForState(page, "idle");
   await page.locator(".side-body").getByRole("heading", { name: "Legends (1)" }).waitFor({ state: "visible" });
 
   // Light mode check.
-  await page.locator(".rail-foot button").first().click();
+  await toggleColorMode(page);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.mode), "light");
   await assertNoOverflow(page, "desktop chronicle light");
   assertNoErrors();
@@ -116,17 +122,19 @@ test("phone & zh-CN: almanac categories and filtering work in drawer", async (t)
   await sendAnswer(page, "\u6211\u8d70\u8fc7\u706f\u5854\u6808\u6865\u548c\u53e4\u949f\uff0c\u542c\u8bf4\u4e86\u5bc6\u5ba4\u3002");
 
   await page.locator("button.panel-toggle").click();
-  const drawer = page.locator("dialog.drawer");
+  const drawer = page.locator('[data-slot="sheet-content"]');
   await drawer.waitFor({ state: "visible" });
   await drawer.getByRole("tab", { name: "\u56fe\u9274" }).click();
   await drawer.getByRole("heading", { name: "\u5730\u70b9\uff081\uff09" }).waitFor({ state: "visible" });
   await drawer.getByRole("heading", { name: "\u4f20\u8bf4\uff081\uff09" }).waitFor({ state: "visible" });
   assert.equal(await drawer.getByText("\u5bc6\u5ba4").count(), 0);
 
-  await drawer.getByRole("button", { name: "\u4f20\u8bf4\uff081\uff09" }).click();
+  const zhForm = drawer.locator('[data-slot="form-block"][data-plugin="official.lore"]');
+  await selectRadixOption(page, zhForm.locator('[data-field="category"] [role="combobox"]'), "\u4f20\u8bf4\uff081\uff09");
+  await zhForm.locator('[data-slot="form-submit"]').click();
   await waitForState(page, "idle");
   assert.equal(await drawer.getByRole("heading", { name: "\u5730\u70b9\uff081\uff09" }).count(), 0);
-  await drawer.getByRole("button", { name: "\u5168\u90e8\uff082\uff09" }).waitFor({ state: "visible" });
+  await zhForm.locator('[data-slot="form-clear"]').waitFor({ state: "visible" });
   await assertNoOverflow(page, "phone zh-CN almanac drawer");
   assertNoErrors();
 });

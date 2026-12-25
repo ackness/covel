@@ -78,15 +78,17 @@ Every visible UI primitive and feature container carries a semantic `data-slot="
 - **Stage tokens (`--stage-*`)**: `--stage-radius`, `--stage-border`, `--stage-scrim`, `--stage-hud-bg`, `--stage-hud-border`, `--stage-hud-text`, `--stage-hud-blur`, `--stage-box-bg`, `--stage-box-border`, `--stage-box-blur`, `--stage-box-text`, `--stage-box-radius`, `--stage-box-shadow`, `--stage-speaker-bg`, `--stage-speaker-text`.
 - **Document & state attributes**: `html[data-mode="dark"|"light"]`, `html[data-theme="<id>"]`, `html[data-state="working"|"choice"|"failed"|"idle"]`, `html[data-width="narrow"|"normal"|"wide"]`, `html[data-safe-mode="1"]`, `html[data-theme-*]`, `[data-trend="up"|"down"]`, and `[data-plugin="<id>"]` (keep unknown plugins visible and preserve native `<progress>` inside meters).
 
-| Area | Key `data-slot` Hooks |
+| Area | `data-slot` Hooks (verified against `web-ui/src/`) |
 | --- | --- |
 | **Shell & Navigation** | `shell`, `backdrop`, `desktop-rail`, `mobile-nav`, `topbar` |
-| **Home & Worlds** | `home-view`, `home-hero`, `world-selector`, `world-card`, `saves-list`, `save-row`, `fork-lineage`, `getting-ready` |
-| **Game, Story & Forms** | `game-layout`, `reading-column`, `story-feed`, `prose-block`, `said-block`, `composer`, `composer-input`, `composer-send`, `form-block`, `point-buy`, `choices`, `card`, `card-row` |
+| **Home & Worlds** | `home`, `home-view`, `home-hero`, `world-selector`, `world-card`, `world-problem`, `getting-ready`, `ready-radiogroup`, `saves-list`, `save-row`, `fork-lineage`, `model-guide`, `model-config-error`, `no-model-banner`, `start-error`, `restore-error` |
+| **Game, Story & Forks** | `game-layout`, `reading-column`, `story-feed`, `book-frontispiece`, `prose-block`, `said-block`, `turn-actions`, `fork-step-btn`, `fork-save-item`, `focus-area`, `ideas-bar`, `choice-list`, `choice-btn`, `editing-banner`, `draft-undo-bar`, `composer`, `composer-input`, `composer-send` |
+| **Plugin Forms (`FormBlock`)** | `form-block`, `point-buy`, `point-buy-row`, `budget-badge`, `score-modifier`, `form-field`, `form-reset`, `form-auto-fill`, `form-clear`, `form-submit` |
 | **Visual-Novel Stage** | `stage`, `stage-viewport`, `stage-backdrop`, `stage-cast`, `stage-actor`, `stage-portrait`, `stage-dialogue`, `stage-nameplate`, `stage-speaker`, `stage-topbar`, `stage-controls` |
-| **Side & Floating Panel** | `side-panel`, `side-resize-handle`, `side-tabs`, `tab-unread`, `side-card`, `floating-panel`, `relations-graph`, `relations-dialog` |
-| **World Author & Editor** | `world-author`, `world-editor`, `world-editor-dialog`, `editor-language`, `editor-status` |
-| **Settings, Packs & UI Kit** | `appearance-preview`, `pack-installer`, `schema-form`, `number-stepper`, `segmented-control`, `action-bar`, `secret-input`, `search-field`, `keycap`, `setting-row`, `panel-section`, `surface-card`, `meter-bar`, `empty-state`, `confirm-dialog`, `dialog-content`, `sheet-content`, `toast` |
+| **Side & Floating Panel** | `side-panel`, `side-resize-handle`, `side-tabs`, `tab-unread`, `side-card`, `card-row`, `panel-pop-out`, `floating-panel`, `floating-panel-header`, `floating-panel-drag`, `floating-panel-body`, `floating-panel-reset`, `floating-panel-dock`, `floating-panel-resize`, `floating-placeholder`, `relations-graph`, `relations-expand`, `relations-dialog`, `relations-loading`, `relations-error` |
+| **World Author & Editor** | `world-author`, `author-error`, `world-editor`, `world-editor-dialog`, `editor-language`, `editor-status` |
+| **Settings & Game Settings** | `appearance-tab`, `appearance-scope`, `appearance-preview`, `theme-settings-section`, `game-theme-settings`, `provider-presets`, `schema-form` |
+| **UI Kit & Overlays** | `number-stepper`, `number-stepper-input`, `number-stepper-hint`, `segmented-control`, `segmented-control-item`, `action-bar`, `action-bar-start`, `action-bar-dirty`, `action-bar-end`, `secret-input`, `search-field`, `keycap`, `setting-row`, `panel-section`, `surface-card`, `meter-bar`, `empty-state`, `confirm-dialog`, `confirm-overlay`, `dialog-content`, `sheet-content`, `toast`, `toast-viewport`, `error-overlay` |
 | **Safe Mode & Rescue** | `safe-mode-banner`, `theme-trial-banner`, `settings-trigger` |
 
 ## Four-Layer Zero-Code Theme Safe Mode & Rescue

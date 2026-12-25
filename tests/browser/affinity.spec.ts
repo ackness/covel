@@ -10,6 +10,7 @@ import {
   launchBrowser,
   openApp,
   startDemoGame,
+  toggleColorMode,
   waitForState,
 } from "./harness.ts";
 
@@ -113,14 +114,15 @@ test("desktop: unified Affinity panel, level transition notice, plot trigger, un
   await page.locator(".side-body").getByText("Friendly (25)").waitFor({ state: "visible" });
 
   // Undo reverts Haruka back to Neutral (15) and removes the notice.
-  await page.locator("details.menu > summary").click();
-  await page.getByRole("button", { name: "Undo" }).click();
+  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await page.getByRole("menuitem", { name: "Undo" }).click();
+  await page.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
   await waitForState(page, "idle");
   await page.locator(".side-body").getByText("Neutral (15)").waitFor({ state: "visible" });
   assert.equal(await page.locator(".story").getByText("Neutral \u2192 Friendly").count(), 0);
 
   // Light mode check.
-  await page.locator(".rail-foot button").first().click();
+  await toggleColorMode(page);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.mode), "light");
   await assertNoOverflow(page, "desktop affinity light");
   assertNoErrors();
@@ -139,7 +141,7 @@ test("phone & zh-CN: Affinity card works in mobile drawer and simple world stays
   await assertNoOverflow(page, "phone zh-CN affinity");
 
   await page.locator("button.panel-toggle").click();
-  const drawer = page.locator("dialog.drawer");
+  const drawer = page.locator('[data-slot="sheet-content"]');
   await drawer.waitFor({ state: "visible" });
   await drawer.getByRole("tab", { name: "\u72b6\u6001" }).click();
   await drawer.getByRole("heading", { name: "\u597d\u611f" }).waitFor({ state: "visible" });
