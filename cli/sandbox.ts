@@ -30,7 +30,8 @@ function launch() {
   };
   function post(id: number, message?: string, pack?: Pack) {
     if (!message && retire && !calls.size) return lost();
-    if (message && queued++ === 0) timer = setTimeout(lost, limit.cpu + limit.grace);
+    // The first message also waits for the process to start.
+    if (message && queued++ === 0) timer = setTimeout(lost, sent.size ? limit.cpu + limit.grace : limit.start);
     const digest = pack?.digest;
     worker.send({ id, message, digest, pack: digest && !sent.has(digest) ? pack : undefined });
     if (digest) sent.add(digest);
