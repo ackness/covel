@@ -6,6 +6,7 @@ import { toFailure, translate, type Game, type Json, type ReadableBlock, type Re
 import { createProgram, freshId, loadWorld, packHelp, programOptions, restore, saidIn, save } from "./program.ts";
 import type { Proposal } from "#contracts/propose";
 import { proposalCards } from "../web/page/format.ts";
+import { applyGameplaySelection } from "./gameplay.ts";
 import { describePlugins } from "./packs.ts";
 import { readTexts } from "./texts.ts";
 
@@ -19,6 +20,9 @@ const { values: args } = parseArgs({
     demo: { type: "boolean" },
     new: { type: "boolean", default: false },
     with: { type: "string", multiple: true },
+    gameplay: { type: "string" },
+    plugins: { type: "string", multiple: true },
+    without: { type: "string", multiple: true },
     world: { type: "string", default: "mist-harbour" },
     language: { type: "string", default: Intl.DateTimeFormat().resolvedOptions().locale },
   },
@@ -27,6 +31,9 @@ if (args.help) {
   console.log(`Usage: node cli/play.ts [options]
   --world <id|folder>  Start in this world (default mist-harbour)
   --with <id|folder>   Add an extension at the start (repeatable)
+  --gameplay <pack>    Start with a named gameplay pack (story, tabletop-rpg, visual-novel, chronicle)
+  --plugins <ids>      Override enabled plugins (comma-separated or repeatable)
+  --without <ids>      Remove plugins from the starting set (comma-separated or repeatable)
   --game <name>        Open or create a named game (default "default")
   --save <file>        Write this game to a new file and exit
   --restore <file>     Play a new copy of a saved game
@@ -110,7 +117,13 @@ async function start(): Promise<Game> {
     }
   }
   const folder = (name: string) => packs.worlds.get(name)?.folder ?? name;
-  const { title, start } = await loadWorld(folder(args.world), args.language, args.with?.map(folder), packs);
+  const splitList = (items?: string[]) => items?.flatMap((s) => s.split(",").map((x) => x.trim()).filter(Boolean));
+  const { title, start: loaded } = await loadWorld(folder(args.world), args.language, args.with?.map(folder), packs);
+  const start = applyGameplaySelection(loaded, packs, {
+    gameplay: args.gameplay,
+    plugins: splitList(args.plugins),
+    without: splitList(args.without),
+  });
   const id = args.new ? await freshId(kernel, basename(args.world)) : args.game;
   out(`${title} (--game ${id})\n`);
   return kernel.create({ id, ...start });

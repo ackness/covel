@@ -579,6 +579,14 @@ Example world switching `main` to `official.narrator-dialogue` alongside `offici
 - **Chunked compaction (`official.narrator`)**: the full `talk` history in saved steps is always append-only and never truncated. When uncompacted conversation length reaches `compactAt` (default `24000` characters, at least 6 turn pairs), `official.narrator` condenses roughly 60% of the oldest uncompacted turn pairs in one `model@1` call (`purpose: "compact"`), keeping the most recent turns verbatim and refreshing live facts and core memories once right after compaction. Prompt prefixes stay cache-stable across turns between compactions, compaction failures degrade cleanly without losing the turn, undo reverts compaction atomically, and the condensed summary becomes readable in the Narrator panel only after compaction occurs.
 - **Measuring compaction (`scripts/playtest.ts`)**: pass optional `--compact-at <chars>` to test long-story compaction; `summary.json` reports `compaction.events` (before/after prompt tokens, characters, message count, live facts, and notes) alongside `brokenPrefixes` and `forgottenBefore` / `forgottenAfter`.
 
+## Gameplay packs and choosing plugins before start
+
+Players can play any world with its own defaults in two clicks, or expand **Customize gameplay & plugins** on the home screen (or pass CLI flags) to start a world with a different gameplay preset or plugin combination:
+
+- **Pure-data presets (`cli/gameplay.json`)**: defines named gameplay packs (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`), each specifying `main` and `plugins[]` with localized titles and summaries in `cli/texts/`.
+- **Exclusive slots**: narrator (`official.narrator`, `official.narrator-dialogue`, `official.narrator-cast`, `official.narrator-gm`, `official.narrator-spectator`) and combat (`official.combat` vs `official.combat-dnd`) are mutually exclusive; the UI shows them as radio groups and the server and CLI refuse conflicting pairs, untrusted external plugins, or empty plugin sets. Switching between official narrators automatically carries over the world's `world` prompt and strips unused plugin settings cleanly.
+- **Command-line flags (`cli/play.ts`)**: use `--gameplay <pack>` (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`), `--plugins <ids>` (comma-separated or repeatable), and `--without <ids>` when starting a new game. Extensions whose target plugins are turned off are filtered cleanly instead of failing startup.
+
 ## Other ways of playing
 
 Three official narrator plugins sit behind the same `main@1` contract as `official.narrator`, keeping `official.time`, `official.sheet`, `official.plot`, `official.bookkeeper`, `official.scene`, undo, branches, and saves working unchanged:
@@ -606,4 +614,3 @@ Example `world.json` swapping `main` to `official.narrator-cast`:
   }
 }
 ```
-

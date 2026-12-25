@@ -1,0 +1,70 @@
+[
+  {
+    "id": "classroom-2b",
+    "name": "二年 B 组",
+    "aliases": ["2-B", "教室", "二年B组"],
+    "about": "面向港湾的二楼教室，早读时的海风常吹动白帘，把粉笔灰拂过靠窗课桌。",
+    "image": "haruka-academy/classroom-2b-day.webp",
+    "images": [
+      { "id": "day", "image": "haruka-academy/classroom-2b-day.webp" },
+      { "id": "night", "image": "haruka-academy/classroom-2b-night.webp" }
+    ],
+    "mood": "海风轻拂的清晨"
+  },
+  {
+    "id": "literature-clubroom",
+    "name": "文学部部室",
+    "aliases": ["部室", "文学部"],
+    "about": "洒满阳光的角落木屋，长桌上堆着历年《春风薄荷》合订本，推窗就能望见樱花坡与蔚蓝海湾。",
+    "image": "haruka-academy/literature-clubroom.webp",
+    "mood": "安静明亮的午后光"
+  },
+  {
+    "id": "club-building",
+    "name": "社团楼",
+    "aliases": ["旧社团楼", "排练室"],
+    "about": "饱经海风的两层旧建筑，吉他音箱试音、军鼓节拍与手绘文化祭海报挤满了走廊。",
+    "image": "haruka-academy/club-building-day.webp",
+    "images": [
+      { "id": "day", "image": "haruka-academy/club-building-day.webp" },
+      { "id": "night", "image": "haruka-academy/club-building-night.webp" }
+    ],
+    "mood": "热闹的放学后余响"
+  },
+  {
+    "id": "library",
+    "name": "图书馆",
+    "aliases": ["校图书馆", "书库"],
+    "about": "高大杉木书架与安静阅览桌之间，锁着一只保存数十年社团刊物与文化祭档案的玻璃柜。",
+    "image": "haruka-academy/library-day.webp",
+    "images": [
+      { "id": "day", "image": "haruka-academy/library-day.webp" },
+      { "id": "night", "image": "haruka-academy/library-night.webp" }
+    ],
+    "mood": "纸香与静谧"
+  },
+  {
+    "id": "sakurazaka-seawall",
+    "name": "樱坂海堤",
+    "aliases": ["海堤", "樱坂", "堤岸"],
+    "about": "樱花坡下的混凝土防波堤，放学后总有学生并肩坐在这里，看渡轮缓缓穿过青砾湾。",
+    "image": "haruka-academy/sakurazaka-seawall-day.webp",
+    "images": [
+      { "id": "day", "image": "haruka-academy/sakurazaka-seawall-day.webp" },
+      { "id": "night", "image": "haruka-academy/sakurazaka-seawall-night.webp" }
+    ],
+    "mood": "咸涩海风与浪声"
+  },
+  {
+    "id": "shopping-street",
+    "name": "青砾町商店街",
+    "aliases": ["商店街", "青砾町", "镇上"],
+    "about": "海滨老街的拱廊下挤着印刷店、文具铺和现炸可乐饼小摊，是各社团筹备文化祭的补给站。",
+    "image": "haruka-academy/shopping-street-day.webp",
+    "images": [
+      { "id": "day", "image": "haruka-academy/shopping-street-day.webp" },
+      { "id": "night", "image": "haruka-academy/shopping-street-night.webp" }
+    ],
+    "mood": "温暖烟火气"
+  }
+]

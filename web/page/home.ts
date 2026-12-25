@@ -1,6 +1,134 @@
+import type { Json } from "#kernel";
 import { el, optionRow } from "./dom.ts";
 import { openSettings } from "./settings/index.ts";
 import { applyTheme, askRemoval, download, frame, playerDefaultsPayload, post, state, t, type WorldInfo } from "./start.ts";
+
+function gettingReady(world: WorldInfo) {
+  const defaultMain = world.main ?? "official.narrator";
+  const defaultPlugins = world.plugins ?? [defaultMain];
+  const defaultSet = new Set(defaultPlugins);
+  let chosenMain = defaultMain;
+  let chosen = new Set(defaultPlugins);
+  let chosenPack = "";
+
+  const allPlugins = state.info.plugins;
+  const mainPlugins = allPlugins.filter((p) => p.slot === "main" || p.id === defaultMain);
+  const combatPlugins = allPlugins.filter((p) => p.slot === "combat");
+  const extraPlugins = allPlugins.filter((p) => !p.slot && p.id !== defaultMain);
+
+  const isCustomized = () =>
+    chosenMain !== defaultMain || chosen.size !== defaultSet.size || [...chosen].some((id) => !defaultSet.has(id));
+
+  const badge = el("span", { className: "badge", hidden: true, textContent: t("customized_badge") });
+  const packSelect = el(
+    "select",
+    { ariaLabel: t("gameplay_pack") },
+    el("option", { value: "", textContent: t("gameplay_default") }),
+    ...state.info.gameplayPacks.map((p) => el("option", { value: p.id, textContent: p.title })),
+  );
+  const packSummary = el("small", { className: "ready-summary" });
+  const mainRadios = mainPlugins.map((p) => el("input", { type: "radio", name: "ready-main", value: p.id }));
+  const combatRadios = [
+    { id: "", title: t("combat_none") },
+    ...combatPlugins.map((p) => ({ id: p.id, title: p.title })),
+  ].map((entry) => ({ ...entry, input: el("input", { type: "radio", name: "ready-combat", value: entry.id }) }));
+  const extraBoxes = extraPlugins.map((p) => ({ plugin: p, input: el("input", { type: "checkbox", value: p.id }) }));
+  const resetBtn = el("button", { type: "button", className: "ready-reset", hidden: true, textContent: t("reset_world_default") });
+
+  const sync = () => {
+    const custom = isCustomized();
+    badge.hidden = !custom;
+    resetBtn.hidden = !custom;
+    const pack = state.info.gameplayPacks.find((p) => p.id === chosenPack);
+    packSelect.value = pack ? pack.id : "";
+    packSummary.textContent = pack ? pack.summary : "";
+    for (const r of mainRadios) r.checked = r.value === chosenMain;
+    const activeCombat = combatPlugins.find((p) => chosen.has(p.id))?.id ?? "";
+    for (const c of combatRadios) c.input.checked = c.id === activeCombat;
+    for (const b of extraBoxes) b.input.checked = chosen.has(b.plugin.id);
+  };
+
+  packSelect.onchange = () => {
+    chosenPack = packSelect.value;
+    const pack = state.info.gameplayPacks.find((p) => p.id === chosenPack);
+    chosenMain = pack ? pack.main : defaultMain;
+    chosen = new Set(pack ? pack.plugins : defaultPlugins);
+    sync();
+  };
+  for (const r of mainRadios) {
+    r.onchange = () => {
+      if (!r.checked) return;
+      chosenPack = "";
+      for (const m of mainPlugins) chosen.delete(m.id);
+      chosenMain = r.value;
+      chosen.add(chosenMain);
+      sync();
+    };
+  }
+  for (const c of combatRadios) {
+    c.input.onchange = () => {
+      if (!c.input.checked) return;
+      chosenPack = "";
+      for (const p of combatPlugins) chosen.delete(p.id);
+      if (c.id) chosen.add(c.id);
+      sync();
+    };
+  }
+  for (const b of extraBoxes) {
+    b.input.onchange = () => {
+      chosenPack = "";
+      if (b.input.checked) chosen.add(b.plugin.id);
+      else chosen.delete(b.plugin.id);
+      sync();
+    };
+  }
+  resetBtn.onclick = () => {
+    chosenPack = "";
+    chosenMain = defaultMain;
+    chosen = new Set(defaultPlugins);
+    sync();
+  };
+  sync();
+
+  const details = el(
+    "details",
+    { className: "getting-ready" },
+    el("summary", {}, el("span", { textContent: t("customize_gameplay") }), badge),
+    el(
+      "div",
+      { className: "ready-body" },
+      el("label", { className: "ready-pack" }, el("span", { textContent: t("gameplay_pack") }), packSelect),
+      packSummary,
+      mainPlugins.length > 1 &&
+        el(
+          "fieldset",
+          { className: "ready-group" },
+          el("legend", { textContent: t("narrator_slot") }),
+          el("div", { className: "ready-radios" }, ...mainPlugins.map((p, i) => el("label", { title: p.summary }, mainRadios[i]!, el("span", { textContent: p.title })))),
+        ),
+      combatPlugins.length > 0 &&
+        el(
+          "fieldset",
+          { className: "ready-group" },
+          el("legend", { textContent: t("combat_slot") }),
+          el("div", { className: "ready-radios" }, ...combatRadios.map((c) => el("label", {}, c.input, el("span", { textContent: c.title })))),
+        ),
+      extraBoxes.length > 0 &&
+        el(
+          "fieldset",
+          { className: "ready-group" },
+          el("legend", { textContent: t("extra_plugins") }),
+          el("div", { className: "ready-grid" }, ...extraBoxes.map(({ plugin: p, input }) => el("label", { title: p.summary }, input, el("span", { textContent: p.title })))),
+        ),
+      resetBtn,
+    ),
+  );
+
+  return {
+    element: details,
+    payload: (): Record<string, Json> => (isCustomized() ? { main: chosenMain, plugins: [...chosen] } : {}),
+  };
+}
 
 export async function openHome(world: WorldInfo | undefined, turn = ++state.opening): Promise<void> {
   state.lookingAt = world?.id;
@@ -12,6 +140,7 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
   const latest = games[0];
   const resume = latest && el("a", { className: "action primary", href: `#/${encodeURIComponent(latest.id)}`, textContent: t("continue_latest") });
   const extensions = world.extensions.map((item) => el("input", { type: "checkbox", value: item.id, disabled: !!item.problem }));
+  const ready = gettingReady(world);
   const enter = el("button", {
     disabled: !!world.problem,
     className: latest ? "action" : "action primary",
@@ -23,6 +152,7 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
         world: world.id,
         language: state.language,
         extensions: extensions.filter((e) => e.checked).map((e) => e.value),
+        ...ready.payload(),
         ...(settings ? { settings } : {}),
       });
       if ("id" in made) location.hash = `/${made.id}`;
@@ -92,6 +222,7 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
         modelGuide,
         noModelBar,
         ...world.extensions.map((item, i) => optionRow(item, extensions[i]!)),
+        ready.element,
         el("div", { className: "hero-actions" }, resume, enter, restore, file),
         problem,
       ),

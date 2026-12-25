@@ -1,0 +1,5 @@
+[
+  { "id": "carriage", "name": "Stalled Line 4 Carriage", "aliases": ["the car", "cab", "carriage"], "about": "Emergency yellow lights over two damp cars stopped at the bottom of the river dip.", "image": { "image": "stalled-carriage-interior.webp" }, "mood": "tense" },
+  { "id": "walkway", "name": "Tunnel Walkway", "aliases": ["ledge", "tunnel", "cross-passage"], "about": "Narrow concrete ledge along the wet bore wall above gleaming floodwater.", "image": { "image": "tunnel-walkway-cross-passage.webp" }, "mood": "cold" },
+  { "id": "crossover", "name": "Crossover Chamber & Stair", "aliases": ["stair", "crossover chamber"], "about": "Wide junction four hundred meters ahead where the emergency stair climbs toward the street.", "image": { "image": "tunnel-walkway-cross-passage.webp" }, "mood": "urgent" }
+]

@@ -1,0 +1,13 @@
+[
+  { "from": "kamishiro-mio", "to": "literature-club", "label": "Club president", "attitude": "ally", "mutual": false, "note": "Carries Spring Mint almost single-handedly this term." },
+  { "from": "onodera-chihiro", "to": "literature-club", "label": "Faculty advisor", "attitude": "friendly", "mutual": false, "note": "Quietly buys the club breathing room during reviews." },
+  { "from": "student-council", "to": "literature-club", "label": "Merger review", "attitude": "tense", "mutual": true, "note": "Issued a mid-month notice questioning clubroom use and membership." },
+  { "from": "mikoeda-haruka", "to": "student-council", "label": "President", "attitude": "ally", "mutual": false, "note": "Balancing festival grants against an old-wing repair budget." },
+  { "from": "asakura-rin", "to": "newspaper-club", "label": "Lead reporter", "attitude": "ally", "mutual": false, "note": "Cross-checks campus gossip before printing the festival special." },
+  { "from": "kamishiro-mio", "to": "asakura-rin", "label": "Class 2-B classmates", "attitude": "friendly", "mutual": true, "note": "Desk neighbors trading manuscript notes and corridor tips." },
+  { "from": "shiina-kaho", "to": "morikawa-souta", "label": "Bandmates", "attitude": "ally", "mutual": true, "note": "Anchor the Light Music Club's festival closing set together." },
+  { "from": "shiina-kaho", "to": "light-music-club", "label": "Vocalist & guitarist", "attitude": "ally", "mutual": false, "note": "Writing the finale song under a tight stage-preview deadline." },
+  { "from": "toujou-akane", "to": "library-committee", "label": "Archive custodian", "attitude": "ally", "mutual": false, "note": "Holds the key to the closed glass cabinet of old student zines." },
+  { "from": "shiraishi-yuma", "to": "asakura-rin", "label": "Quiet source", "attitude": "neutral", "mutual": true, "note": "Shares anonymous Sea Breeze Post cues without breaking listener trust." },
+  { "from": "toujou-akane", "to": "literature-club", "label": "Sister's founding issue", "attitude": "friendly", "mutual": false, "note": "Her older sister co-founded Spring Mint seven years ago.", "hidden": true }
+]

@@ -1,0 +1,8 @@
+[
+  { "id": "staff-jacket", "name": "Staff jacket", "about": "Reflective Calder Transit jacket; half the car looks to you while you wear it", "count": 1, "slot": "coat", "equipped": true, "effects": { "check": { "attribute": "rapport", "modifier": 1 } } },
+  { "id": "staff-key", "name": "Staff key", "about": "Triangular carriage key on a lanyard for end doors, hatches, and seat panels", "count": 1, "equippable": true, "equipped": true, "effects": { "check": { "attribute": "mechanics", "modifier": 2 } } },
+  { "id": "pocket-torch", "name": "Pocket torch", "about": "Small LED torch at half charge; difference between reading tunnel marks and guessing", "count": 1, "slot": "light", "equipped": true, "effects": { "check": { "attribute": "wayfinding", "modifier": 2 } } },
+  { "id": "phone", "name": "Phone", "about": "12% battery, catches one bar held near the doors; group chat keeps buzzing", "count": 1 },
+  { "id": "water-bottle", "name": "Half a bottle of water", "about": "Clean still water with a chewed cap", "count": 1, "usable": true },
+  { "id": "track-chalk", "name": "Track chalk", "about": "Yellow transit marking crayons for labeling cross-passages and turns", "count": 2, "equippable": true, "effects": { "check": { "attribute": "wayfinding", "modifier": 1 } } }
+]

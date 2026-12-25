@@ -1,0 +1,163 @@
+[
+  {
+    "id": "festival_readiness",
+    "name": "文化祭筹备度",
+    "world": true,
+    "start": 10,
+    "min": 0,
+    "max": 100,
+    "rule": "每完成一项文稿编校、乐队排练、真相专栏或商店街采买时上升（+5 至 +20）。"
+  },
+  {
+    "id": "club_review",
+    "name": "文学部审查进度",
+    "world": true,
+    "start": 0,
+    "stages": ["面临合并", "收集材料", "获得声援", "成功保留"],
+    "rule": "随着文学部筹集文化祭人手、读者证明与学生会认可而逐步推进。"
+  },
+  {
+    "id": "rumor_heat",
+    "name": "校园流言热度",
+    "world": true,
+    "start": 1,
+    "stages": ["平静", "窃窃私语", "扩散", "升温"],
+    "rule": "未经核实的传闻在流言墙发酵时上升；朝仓凛刊登核查专栏后回落。"
+  },
+  {
+    "id": "kamishiro-mio",
+    "name": "神代澪",
+    "person": true,
+    "start": 8,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "疏离" },
+      { "min": 0, "name": "初识" },
+      { "min": 15, "name": "熟络" },
+      { "min": 35, "name": "信赖" },
+      { "min": 60, "name": "亲近" },
+      { "min": 80, "name": "深交" }
+    ],
+    "rule": "协助校对《春风薄荷》、认真倾听她的顾虑或站出来守护文学部时上升；轻慢她的心血时下降。"
+  },
+  {
+    "id": "asakura-rin",
+    "name": "朝仓凛",
+    "person": true,
+    "start": 10,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "疏离" },
+      { "min": 0, "name": "初识" },
+      { "min": 15, "name": "熟络" },
+      { "min": 35, "name": "信赖" },
+      { "min": 60, "name": "亲近" },
+      { "min": 80, "name": "深交" }
+    ],
+    "rule": "与她并肩核实线索、分享可靠消息或信守约定时上升；散播无根据流言时下降。"
+  },
+  {
+    "id": "shiina-kaho",
+    "name": "椎名果穗",
+    "person": true,
+    "start": 6,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "疏离" },
+      { "min": 0, "name": "初识" },
+      { "min": 15, "name": "熟络" },
+      { "min": 35, "name": "信赖" },
+      { "min": 60, "name": "亲近" },
+      { "min": 80, "name": "深交" }
+    ],
+    "rule": "去听排练、给出真诚的歌词建议并提醒她别硬撑时上升；敷衍她的音乐时下降。"
+  },
+  {
+    "id": "shiraishi-yuma",
+    "name": "白石悠真",
+    "person": true,
+    "start": 0,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "疏离" },
+      { "min": 0, "name": "初识" },
+      { "min": 15, "name": "熟络" },
+      { "min": 35, "name": "信赖" },
+      { "min": 60, "name": "亲近" },
+      { "min": 80, "name": "深交" }
+    ],
+    "rule": "尊重他的安静节奏、帮忙整理海风来信或在黄昏并肩坐海堤时上升；粗鲁追问私事时下降。"
+  },
+  {
+    "id": "toujou-akane",
+    "name": "东条茜",
+    "person": true,
+    "start": 0,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "疏离" },
+      { "min": 0, "name": "初识" },
+      { "min": 15, "name": "熟络" },
+      { "min": 35, "name": "信赖" },
+      { "min": 60, "name": "亲近" },
+      { "min": 80, "name": "深交" }
+    ],
+    "rule": "爱惜图书馆藏书、耐心循线查证旧刊时上升；在书库喧哗失礼时下降。"
+  },
+  {
+    "id": "mikoeda-haruka",
+    "name": "神子枝遥",
+    "person": true,
+    "start": 5,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "疏离" },
+      { "min": 0, "name": "初识" },
+      { "min": 15, "name": "熟络" },
+      { "min": 35, "name": "信赖" },
+      { "min": 60, "name": "亲近" },
+      { "min": 80, "name": "深交" }
+    ],
+    "rule": "递交条理清晰的方案、提出务实折衷并体谅学生会处境时上升。"
+  },
+  {
+    "id": "onodera-chihiro",
+    "name": "小野寺千寻",
+    "person": true,
+    "start": 4,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "疏离" },
+      { "min": 0, "name": "初识" },
+      { "min": 15, "name": "熟络" },
+      { "min": 35, "name": "信赖" },
+      { "min": 60, "name": "亲近" },
+      { "min": 80, "name": "深交" }
+    ],
+    "rule": "照顾同学情绪、在难题失控前及时向顾问老师沟通求助时上升。"
+  },
+  {
+    "id": "morikawa-souta",
+    "name": "森川奏太",
+    "person": true,
+    "start": 6,
+    "min": -20,
+    "max": 100,
+    "levels": [
+      { "min": -20, "name": "疏离" },
+      { "min": 0, "name": "初识" },
+      { "min": 15, "name": "熟络" },
+      { "min": 35, "name": "信赖" },
+      { "min": 60, "name": "亲近" },
+      { "min": 80, "name": "深交" }
+    ],
+    "rule": "帮轻音部搭手搬器材、认真听排练并坦率交流意见时上升。"
+  }
+]

@@ -1,0 +1,56 @@
+[
+  {
+    "id": "story",
+    "main": "official.narrator",
+    "plugins": ["official.narrator", "official.journal", "official.guide"]
+  },
+  {
+    "id": "tabletop-rpg",
+    "main": "official.narrator",
+    "plugins": [
+      "official.narrator",
+      "official.bookkeeper",
+      "official.character",
+      "official.sheet",
+      "official.items",
+      "official.checks",
+      "official.combat-dnd",
+      "official.plot",
+      "official.lore",
+      "official.time",
+      "official.journal",
+      "official.guide"
+    ]
+  },
+  {
+    "id": "visual-novel",
+    "main": "official.narrator-dialogue",
+    "plugins": [
+      "official.narrator-dialogue",
+      "official.bookkeeper",
+      "official.scene",
+      "official.time",
+      "official.sheet",
+      "official.relations",
+      "official.plot",
+      "official.lore",
+      "official.journal",
+      "official.guide"
+    ]
+  },
+  {
+    "id": "chronicle",
+    "main": "official.narrator",
+    "plugins": [
+      "official.narrator",
+      "official.bookkeeper",
+      "official.time",
+      "official.sheet",
+      "official.lore",
+      "official.relations",
+      "official.plot",
+      "official.journal",
+      "official.guide"
+    ]
+  }
+]
