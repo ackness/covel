@@ -94,3 +94,56 @@ test("phone width: first-time guide and models settings render without overflow"
   await dialog.getByRole("button", { name: "Close" }).click();
   assertNoErrors();
 });
+
+test("models settings save Anthropic without url and Google with custom url and reload cleanly", async (t) => {
+  const { page, server, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  await page.locator(".model-guide").getByRole("button", { name: "Set up models" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.waitFor({ state: "visible" });
+
+  // Configure first provider as native Anthropic with blank URL (official default).
+  const firstCard = dialog.locator(".provider-card").first();
+  await firstCard.getByRole("textbox", { name: "Name" }).fill("claude");
+  await firstCard.getByRole("combobox", { name: "API type" }).selectOption("anthropic");
+  const claudeUrl = firstCard.getByRole("textbox", { name: "API address" });
+  assert.match((await claudeUrl.getAttribute("placeholder")) ?? "", /api\.anthropic\.com/);
+
+  // Add a second provider as native Google with a custom proxy URL.
+  await dialog.getByRole("button", { name: "Add provider" }).click();
+  const secondCard = dialog.locator(".provider-card:not(.task-card)").nth(1);
+  await secondCard.getByRole("textbox", { name: "Name" }).fill("gemini");
+  await secondCard.getByRole("combobox", { name: "API type" }).selectOption("google");
+  const geminiUrl = secondCard.getByRole("textbox", { name: "API address" });
+  assert.match((await geminiUrl.getAttribute("placeholder")) ?? "", /generativelanguage\.googleapis\.com/);
+  await geminiUrl.fill("https://gemini-proxy.example.test/v1beta");
+
+  await dialog.getByRole("textbox", { name: "Default model" }).fill("claude/claude-sonnet-4-5");
+  await dialog.getByRole("textbox", { name: "Bookkeeping & rules (judge)" }).fill("gemini/gemini-2.5-flash");
+
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.locator(".models-status", { hasText: "Saved" }).waitFor({ state: "visible" });
+  await assertNoOverflow(page, "desktop settings after saving native providers");
+
+  const saved = JSON.parse(readFileSync(server.modelsPath, "utf8"));
+  assert.deepEqual(saved.providers.claude, { type: "anthropic" });
+  assert.deepEqual(saved.providers.gemini, { type: "google", url: "https://gemini-proxy.example.test/v1beta" });
+  assert.equal(saved.text.default, "claude/claude-sonnet-4-5");
+  assert.equal(saved.text.judge, "gemini/gemini-2.5-flash");
+
+  // Reload and verify provider types and URLs persist cleanly in the UI.
+  await page.reload();
+  await page.locator("main.home").waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Settings" }).click();
+  const reloaded = page.getByRole("dialog", { name: "Settings" });
+  await reloaded.waitFor({ state: "visible" });
+  const providerCards = reloaded.locator(".provider-card:not(.task-card)");
+  assert.equal(await providerCards.nth(0).getByRole("combobox", { name: "API type" }).inputValue(), "anthropic");
+  assert.equal(await providerCards.nth(0).getByRole("textbox", { name: "API address" }).inputValue(), "");
+  assert.equal(await providerCards.nth(1).getByRole("combobox", { name: "API type" }).inputValue(), "google");
+  assert.equal(
+    await providerCards.nth(1).getByRole("textbox", { name: "API address" }).inputValue(),
+    "https://gemini-proxy.example.test/v1beta",
+  );
+  await assertNoOverflow(page, "desktop settings reloaded with native providers");
+  assertNoErrors();
+});

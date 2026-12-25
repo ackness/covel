@@ -36,6 +36,8 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | `official.plot` · `points[]` with `id`, `when` and/or `if`, optional `after[]`, `cancels[]`, `tell` | — | Tell once reached | Eligible ids and when clauses |
 | Optional `quest` and `goal` together, optional `about` | All three and status once prerequisites hold | Outstanding quest names and goals | Quest names |
 | `official.time` · `clock` with optional `parts[]`, `start`, `day`, `year`, `month`, `weekday`, `era`, `months[]`, `weekdays[]`, `rule` | Date, weekday and part of day | Current time | Parts, rule, current time and skip tool |
+| `official.scene` · optional `places[]`, `cast[]`, `times[]`, `start` | Current place/backdrop and present cast portraits in stage clients | Current place, mood, present cast and expressions | Listed place/cast ids, aliases, expressions, current scene and `move`/`cast` tools |
+| `official.relations` · `entities[]` (`id`, `name`, `kind`, `aliases[]`, `about`, `hidden`) and `relations[]` (`from`, `to`, `label`, `attitude`, `mutual`, `note`, `hidden`) | Visible people, factions and relationships as graph and list | Visible relationships in latest message | Visible entities, relationships, `set` and `remove` tools |
 | `official.bookkeeper` · no settings | Results of tools | Updated facts next passage | Passage, facts and tools |
 | `official.journal` · no settings | Notes | — | Notes and ids |
 | `official.guide` · no settings | Suggestions from one extra request per passage | — | — |
@@ -381,6 +383,110 @@ node cli/pack.ts check ~/.covel-v3/packs/my-world
 
 - **Pure data only**: outputs `world.json`, `world.md`, `lore.json` (for `official.lore`), and a metadata-stripped `cover.png` when imported from a PNG card. `creator_notes` are omitted so hidden author remarks do not enter model prompts.
 - **Explicit unsupported report**: lists every SillyTavern feature that cannot be carried over (such as `extensions`, regex keys, secondary keyword matching, prompt depth/position, probabilities, sticky/cooldown/recursion flags, `alternate_greetings`, `group_only_greetings`, and executable `{{...}}` macros).
+
+## Scene and cast
+
+Include `official.scene` when a world tracks the current place, time-of-day backdrops, mood, and which characters are present on stage. Worlds without `official.scene` (or with empty settings) stay quiet, and clients without a stage (such as the command line) ignore `scene` views cleanly.
+
+```json
+{
+  "official.scene": {
+    "places": [
+      {
+        "id": "classroom",
+        "name": "Class 2-B",
+        "aliases": ["Homeroom"],
+        "image": { "image": "class-day.webp" },
+        "images": [
+          { "id": "day", "image": { "image": "class-day.webp" } },
+          { "id": "night", "image": { "image": "class-night.webp" } }
+        ],
+        "mood": "calm"
+      }
+    ],
+    "cast": [
+      {
+        "id": "mio",
+        "name": "Kamishiro Mio",
+        "aliases": ["Mio"],
+        "image": { "image": "mio.webp" },
+        "expressions": [
+          { "id": "thoughtful", "name": "Thoughtful", "image": { "image": "mio-thoughtful.webp" } }
+        ]
+      }
+    ],
+    "start": { "place": "classroom", "present": ["mio"] }
+  }
+}
+```
+
+- **Time-of-day backdrops:** when `official.time` is active, `official.scene` reads its `part` value through `values@1` and picks a matching backdrop from `places[].images[]` (exact match, custom `times[]` rule `{ "id": "night", "match": ["After closing"] }`, built-in `morning`/`afternoon`/`evening`/`night` match in the game's language, `day`/`night` fallback, then default `place.image`). When `official.time` is off, `start.timeOfDay` and `scene@1/move.timeOfDay` supply the fallback time of day.
+- **Stage views and contracts:** `view@1` emits `place: "scene"` cards with the current place and backdrop first, followed by one card per present character with their active portrait and expression. The bookkeeper updates the stage through `scene@1/move` and `scene@1/cast`, and other plugins can read `scene@1/current` or react to `place` and `mood` via `values@1` and `changes@1` (including `official.plot` `if` conditions). Both `places` and `cast` grow in extensions and running games.
+- **Translations and image checks:** wrap every image filename in `{"image":"file.webp"}` so `node cli/pack.ts check` verifies every backdrop and expression portrait exists on disk and stays identical across translations. Keep `id`s and `image` filenames identical across languages while translating `name`, `aliases`, `about`, `expressions[].name`, and `times[].match`.
+
+## Quests: giver, reward, deadlines, search and filtering
+
+Quest points on `official.plot` can carry optional metadata and value-driven deadlines without changing plain worlds:
+
+- **Giver and reward (`giver`, `reward`)**: optional strings shown on the quest card in `view@1` and accepted on dynamic quests created by `plot@1/begin`. Pair `reward` with structured `rewards[]` when reaching a goal should automatically grant items or sheet changes.
+- **Value-driven deadlines (`deadline`)**: `{ if, label?, missed? }` where `if` checks live `values@1` (for example `day`, `days`, or `elapsed` from `official.time`, or a world tide stage from `official.sheet`). Open goals show `open (label)` in the panel and narrator facts; as soon as `deadline.if` holds while the goal is still open, `official.plot` automatically marks it `missed`, emits a deadline-passed notice, and sends `deadline.missed` to the narrator on the next passage. If `official.time` is absent or switched off, deadlines simply remain open without failing.
+- **Search and panel filtering (`plot@1/search`, `plot@1/filter`)**: `plot@1/search` is a read-only player/plugin method filtering visible quests by `status` (`all` / `open` / `done` / `missed`), `giver`, and keyword `query` (never exposing hidden or locked points). `plot@1/filter` sets the active panel filter as an undoable step (skipping no-ops), and `official.plot` renders compact status and giver filter buttons in the panel whenever a world has multiple quests or quest metadata while leaving simple worlds untouched.
+
+Example timed quest with giver, reward and structured payout:
+
+```json
+{
+  "official.time": {
+    "clock": { "parts": ["Morning", "Evening"], "start": 0, "day": 1 }
+  },
+  "official.plot": {
+    "points": [
+      {
+        "id": "deliver-lamp",
+        "quest": "Lantern Run",
+        "about": "Carry a cold-light lamp to the tower.",
+        "giver": "Su Yao",
+        "reward": "Signal Whistle",
+        "goal": "Deliver the lamp before Day 2",
+        "when": "The player hands the lamp to the keeper.",
+        "deadline": {
+          "if": { "day": { "min": 2 } },
+          "label": "Before Day 2",
+          "missed": "The fog closed in and the tower went dark."
+        },
+        "rewards": [{ "item": "Signal Whistle", "about": "Calls the ferry." }]
+      }
+    ]
+  }
+}
+```
+
+## People and faction relations
+
+Enable `official.relations` when a world tracks alliances, rivalries, debts, or shifting faction ties. Worlds without `official.relations` (or with no visible entries) show no Relations tab.
+
+- **Entities (`entities[]`)**: declare starting people (`kind: "person"`, default) and factions (`kind: "faction"`) with distinct `id`s, `name`, optional `aliases[]`, optional `about`, and optional `hidden: true`. Both `entities[]` and `relations[]` support mid-game growth via `kernel@1/change`.
+- **Relationships (`relations[]`)**: connect two sides (`from`, `to` by id, name, or alias) with a short `label`, `attitude` (`"ally"`, `"friendly"`, `"neutral"`, `"tense"`, or `"hostile"`), `mutual` (`true` for two-way ties, `false` for one-way ties), optional `note`, and optional `hidden: true`. Opposite one-way relations between the same pair can coexist cleanly.
+- **Bookkeeper updates (`relations@1/set`, `relations@1/remove`)**: when a passage clearly establishes, changes, or ends a tie, the bookkeeper updates the graph (introducing new people or factions as needed or revealing a hidden configured entity) and posts a short story notice.
+- **Secrecy & display**: entities or relations marked `hidden: true` never appear in the panel, graph, `relations@1/list`, or `facts@1` until revealed. Visible ties appear as a localized list in both CLI and web, and the web Relations tab renders an interactive SVG network (circles for people, rounded rectangles for factions, attitude-colored edges, and click-to-focus).
+
+Example `official.relations` settings:
+
+```json
+{
+  "official.relations": {
+    "entities": [
+      { "id": "su-yao", "name": "Su Yao", "kind": "person", "about": "Harbor clerk" },
+      { "id": "guild", "name": "Tide Guild", "kind": "faction", "about": "Dockside merchants" },
+      { "id": "fangs", "name": "Salt Fangs", "kind": "faction", "about": "Rival smugglers" }
+    ],
+    "relations": [
+      { "from": "su-yao", "to": "guild", "label": "Clerk", "attitude": "ally", "mutual": true },
+      { "from": "guild", "to": "fangs", "label": "Blood feud", "attitude": "hostile", "mutual": true, "note": "Pier arson" }
+    ]
+  }
+}
+```
 
 ## Rolling oneself and check log
 
