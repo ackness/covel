@@ -8,6 +8,8 @@ export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 export const MAX_LORE_ENTRIES = 500;
 const MAX_GREETINGS = 100;
 const PACK_ID = /^[\w-]+$/;
+const FORBIDDEN_IDS = new Set(["__proto__", "constructor", "prototype"]);
+const validPackId = (id: string) => PACK_ID.test(id) && !FORBIDDEN_IDS.has(id.toLowerCase());
 const REGEX_KEY = /^\/.+\/[a-z]*$/i;
 const UTF8_FATAL = new TextDecoder("utf-8", { fatal: true });
 
@@ -42,8 +44,11 @@ const summarize = (text: string, max = 180) => {
 
 function readSafeFile(filePath: string): Buffer {
   const full = resolve(filePath);
-  if (!existsSync(full)) throw new Error(`File not found: ${filePath}`);
-  const stat = lstatSync(full);
+  let stat: ReturnType<typeof lstatSync>;
+  try { stat = lstatSync(full); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`File not found: ${filePath}`);
+    throw error;
+  }
   if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`Expected a regular file: ${filePath}`);
   if (stat.size > MAX_IMPORT_BYTES) throw new Error(`File exceeds ${MAX_IMPORT_BYTES} byte limit: ${filePath}`);
   return readFileSync(full);
@@ -262,7 +267,7 @@ export function importSillyTavern(options: ImportOptions): ImportResult {
   let id: string, outDir: string;
   if (options.id) {
     id = options.id.trim();
-    if (!PACK_ID.test(id)) throw new Error(`Invalid pack id "${id}"; use letters, digits, hyphens and underscores`);
+    if (!validPackId(id)) throw new Error(`Invalid pack id "${id}"; use letters, digits, hyphens and underscores`);
     if (builtins.has(id.toLowerCase())) throw new Error(`Pack id "${id}" conflicts with a built-in world; choose a different --id`);
     if (options.out) outDir = join(resolve(options.out), id);
     else if (options.packsDir) outDir = join(resolve(options.packsDir), id);
@@ -273,13 +278,13 @@ export function importSillyTavern(options: ImportOptions): ImportResult {
   } else if (options.packsDir) {
     const base = slugify(title, "imported-world"), root = resolve(options.packsDir);
     id = base;
-    if (builtins.has(id.toLowerCase()) || existsSync(join(root, id)))
+    if (builtins.has(id.toLowerCase()) || FORBIDDEN_IDS.has(id.toLowerCase()) || existsSync(join(root, id)))
       for (let n = 2; ; n++) { const c = `${base}-${n}`; if (!builtins.has(c.toLowerCase()) && !existsSync(join(root, c))) { id = c; break; } }
     outDir = join(root, id);
   } else throw new Error("Expected --out <dir> or --packs <dir>");
 
   const folderId = basename(outDir);
-  if (!PACK_ID.test(folderId)) throw new Error(`Output folder name "${folderId}" must match /^[\\w-]+$/`);
+  if (!validPackId(folderId)) throw new Error(`Output folder name "${folderId}" must be a valid pack id`);
   if (builtins.has(folderId.toLowerCase())) throw new Error(`Pack id "${folderId}" conflicts with a built-in world; choose a different --id or folder name`);
   assertSafeOutDir(outDir, options.out ?? options.packsDir);
 

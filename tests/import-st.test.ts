@@ -573,6 +573,23 @@ test("refuses non-empty targets without partial writes, resolves built-in collis
   const emptyRes = importSillyTavern({ input: zhCard, out: emptyDir, language: "en" });
   assert.equal(emptyRes.id, "empty-target");
   assert.ok(existsSync(join(emptyDir, "world.json")));
+
+  // Prototype-pollution pack IDs are rejected both via --id and --out folder name, and auto-id suffixes past them.
+  const protoPacks = join(root, "packs-proto");
+  for (const badId of ["__proto__", "constructor", "prototype", "CONSTRUCTOR"]) {
+    assert.throws(() => importSillyTavern({ input: zhCard, packsDir: protoPacks, id: badId }), /Invalid pack id/);
+    assert.throws(() => importSillyTavern({ input: zhCard, out: join(protoPacks, badId) }), /valid pack id/);
+    assert.equal(existsSync(join(protoPacks, badId)), false);
+  }
+  const ctorCard = join(root, "ctor.json");
+  await writeFile(ctorCard, JSON.stringify({ name: "Constructor", description: "Builds stone arches." }));
+  const ctorAuto = importSillyTavern({ input: ctorCard, packsDir: protoPacks });
+  assert.equal(ctorAuto.id, "constructor-2");
+
+  // Broken symlink input fails with regular-file error (single lstatSync, never misreported as missing file).
+  const brokenLink = join(root, "dangling-card.json");
+  await symlink(join(root, "does-not-exist.json"), brokenLink);
+  assert.throws(() => importSillyTavern({ input: brokenLink, out: join(root, "broken-out") }), /regular file/);
 });
 
 test("POST /packs/import-sillytavern imports PNG card + lorebook in private mode and enforces auth, CSRF, bounds, and public 403", async (t) => {
@@ -584,7 +601,9 @@ test("POST /packs/import-sillytavern imports PNG card + lorebook in private mode
   const prog = await createProgram({ games: join(root, "games.db"), packs: packsDir, models: join(root, "missing.json") });
   clean.add(() => prog.close());
   const privServer = createWeb({ ...prog, password: "secret" });
-  const pubServer = createWeb({ public: await createPublicVisitors({}) });
+  const pubVisitors = await createPublicVisitors({});
+  clean.add(() => pubVisitors.disposeAll());
+  const pubServer = createWeb({ public: pubVisitors });
   await new Promise<void>((r) => privServer.listen(0, "127.0.0.1", () => r()));
   await new Promise<void>((r) => pubServer.listen(0, "127.0.0.1", () => r()));
   clean.add(() => Promise.all([closeHttp(privServer), closeHttp(pubServer)]));
