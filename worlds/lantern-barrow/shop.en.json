@@ -1,8 +1,8 @@
 [
-  { "id": "shop-torch", "name": "Torch", "about": "Fresh pine-pitch torch from Mirelle's cellar", "slot": "light", "price": 2, "effects": { "check": { "attribute": "insight", "modifier": 2 } } },
-  { "id": "shop-chalk", "name": "Chalk", "about": "Bundle of marking chalk", "price": 1, "effects": { "check": { "attribute": "wits", "modifier": 2 } } },
-  { "id": "shop-rations", "name": "Rations", "about": "Hot loaf and salted pork wrapped for the road", "usable": true, "price": 2, "effects": { "heal": 2 } },
-  { "id": "shop-draught", "name": "Healing draught", "about": "Bitter herbal restorative brewed by Sister Wren (2d4+2 HP)", "usable": true, "price": 8, "effects": { "heal": "2d4+2" } },
-  { "id": "shop-mail", "name": "Chain shirt", "about": "Rusted but sound borderland links (+3 AC)", "slot": "armor", "price": 16, "effects": { "armor": 3 } },
-  { "id": "shop-blade", "name": "Barrow-iron longsword", "about": "Heavy balanced blade forged to turn cold iron (1d8)", "slot": "weapon", "price": 14, "effects": { "damage": "1d8", "check": { "attribute": "might", "modifier": 2 } } }
+  { "id": "torch", "name": "Torch", "about": "Fresh pine-pitch torch from Mirelle's cellar", "slot": "light", "price": 2, "effects": { "check": { "attribute": "insight", "modifier": 2 } } },
+  { "id": "chalk", "name": "Chalk", "about": "Bundle of marking chalk", "equippable": true, "price": 1, "effects": { "check": { "attribute": "wits", "modifier": 2 } } },
+  { "id": "rations", "name": "Rations", "about": "Hot loaf and salted pork wrapped for the road", "usable": true, "price": 2, "effects": { "heal": 2 } },
+  { "id": "healing-draught", "name": "Healing draught", "about": "Bitter herbal restorative brewed by Sister Wren (2d4+2 HP)", "usable": true, "price": 8, "effects": { "heal": "2d4+2" } },
+  { "id": "chain-shirt", "name": "Chain shirt", "about": "Rusted but sound borderland links (+3 AC)", "slot": "armor", "price": 16, "effects": { "armor": 3 } },
+  { "id": "barrow-longsword", "name": "Barrow-iron longsword", "about": "Heavy balanced blade forged to turn cold iron (1d8)", "slot": "weapon", "price": 14, "effects": { "damage": "1d8", "check": { "attribute": "might", "modifier": 2 } } }
 ]

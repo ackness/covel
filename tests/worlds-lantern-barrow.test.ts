@@ -70,9 +70,16 @@ test("Lantern Barrow plays from point-buy creation through checks, combat-dnd, r
     assert.match(initialViews, /Whetstone/);
     assert.match(initialViews, /Day 1/);
 
-    // 2. Tavern camp shop: buy a torch (2 silver -> 10 left); unaffordable chain shirt (16) refused.
+    // 2. Equip check-bonus tools (rope & chalk), test tavern camp shop (matching IDs after depletion).
+    assert.ok((await game.call("items@1/equip", { id: "rope" })).ok);
+    assert.ok((await game.call("items@1/equip", { id: "chalk" })).ok);
     assert.ok((await game.call("items@1/buy", { name: "Torch", price: 2, count: 1 })).ok);
     assert.equal((await game.call("items@1/buy", { name: "Chain shirt", price: 16, count: 1 })).ok, false);
+
+    // Verify shop IDs align with check-costs: every shop item carrying a failure-cost ID matches start IDs.
+    const enSettings = start.settings as Record<string, Record<string, unknown>>;
+    const shopIds = (enSettings["official.items"]!.shop as { id: string }[]).map((s) => s.id);
+    assert.ok(shopIds.includes("torch") && shopIds.includes("chalk"));
 
     // 3. Free dice roll + player-started check triggering failure cost (insight failure snuffs 1 torch).
     assert.ok((await game.call("check@1/roll", { dice: "2d20kh1+3", label: "Scan the mist" })).ok);

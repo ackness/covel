@@ -2,8 +2,8 @@
   { "id": "shortsword", "name": "随身短剑", "about": "趁手的短剑，适合窄道搏斗与撬开卡死的铜栓", "count": 1, "slot": "武器", "equipped": true, "price": 6, "effects": { "damage": "1d6", "check": { "attribute": "might", "modifier": 2 } } },
   { "id": "leather-jerkin", "name": "旧皮甲", "about": "打过补丁的硬皮短甲，挡得住犬牙与刀口（护甲 +1）", "count": 1, "slot": "护甲", "equipped": true, "price": 8, "effects": { "armor": 1 } },
   { "id": "torch", "name": "火把", "about": "松脂火把，每支约烧一个时辰，照亮暗门与陷阱", "count": 3, "slot": "照明", "equipped": true, "price": 1, "effects": { "check": { "attribute": "insight", "modifier": 2 } } },
-  { "id": "rope", "name": "麻绳（十五米）", "about": "结实的麻绳，适合攀降竖井、过断桥与稳住身形", "count": 1, "price": 3, "effects": { "check": { "attribute": "agility", "modifier": 2 } } },
+  { "id": "rope", "name": "麻绳（十五米）", "about": "结实的麻绳，适合攀降竖井、过断桥与稳住身形", "count": 1, "equippable": true, "price": 3, "effects": { "check": { "attribute": "agility", "modifier": 2 } } },
   { "id": "healing-draught", "name": "治疗药水", "about": "苦涩的草药水，喝下恢复 2d4+2 点生命", "count": 2, "usable": true, "price": 8, "effects": { "heal": "2d4+2" } },
   { "id": "rations", "name": "干粮", "about": "黑面包、硬奶酪与咸肉", "count": 3, "usable": true, "price": 1, "effects": { "heal": 2 } },
-  { "id": "chalk", "name": "石膏粉笔", "about": "白粉笔，用来在岔路留回程记号或临摹古灯铭文", "count": 2, "price": 1, "effects": { "check": { "attribute": "wits", "modifier": 2 } } }
+  { "id": "chalk", "name": "石膏粉笔", "about": "白粉笔，用来在岔路留回程记号或临摹古灯铭文", "count": 2, "equippable": true, "price": 1, "effects": { "check": { "attribute": "wits", "modifier": 2 } } }
 ]
