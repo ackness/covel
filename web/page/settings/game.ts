@@ -143,7 +143,7 @@ export function openGameSettings(options: {
     if (!cards.length) {
       result.textContent = note ?? t("invalid_input");
       body.replaceChildren(head, branchesSection, savesSection, form, result, choices);
-    } else body.replaceChildren(head, ...cards.map((card) => drawBlock(card, { onChoose })),
+    } else body.replaceChildren(head, ...cards.flatMap((card) => drawBlock(card, { onChoose }) ?? []),
       el("div", { className: "choices" }, el("button", { textContent: t("cancel"), onclick: () => details.close() }),
         el("button", { className: "primary", textContent: t("confirm"), onclick: () => change({ add }) })));
   };

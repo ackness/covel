@@ -338,3 +338,314 @@ test("stop cancels one call, a lost child fails all in flight and is replaced", 
   }
   assert.deepEqual(await read(game),initial);
 });
+
+test("sandboxed plugins support player settings through kernel@1/change and undo", async () => {
+  const plugin = await load(`
+    const cfg = defineContract("cfg@1", {
+      methods: {
+        read: {
+          input: z.null(),
+          output: z.object({ tone: z.string(), level: z.int(), locked: z.string() }),
+          effect: "read",
+          callers: ["player"],
+        },
+      },
+    });
+    export default definePlugin({
+      id: "test.first",
+      settings: z.strictObject({
+        tone: z.enum(["calm", "tense"]).default("calm").describe("Tone").meta({ player: true }),
+        level: z.int().min(1).max(3).meta({ player: true }).default(2),
+        locked: z.string().default("fixed"),
+      }),
+    })
+      .provide(main, { takeOver: async () => null, respond: async () => null })
+      .provide(cfg, { read: async (_, ctx) => ctx.settings });
+  `);
+  const schema = z.toJSONSchema(plugin.settings!, { io: "input" }) as { properties: Record<string, { player?: boolean; description?: string }> };
+  assert.equal(schema.properties.tone?.player, true);
+  assert.equal(schema.properties.tone?.description, "Tone");
+  assert.equal(schema.properties.level?.player, true);
+  assert.equal(schema.properties.locked?.player, undefined);
+
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), plugin] });
+  const game = await kernel.create({ id: "s", plugins: [plugin.id], main: plugin.id });
+  await game.resume();
+  const current = () => game.call("cfg@1/read", null);
+  assert.deepEqual(await current(), { ok: true, value: { tone: "calm", level: 2, locked: "fixed" } });
+
+  const denied = await game.call("kernel@1/change", { set: { [plugin.id]: { locked: "nope" } } });
+  assert.equal(!denied.ok && denied.error.code, "not_allowed");
+  const bad = await game.call("kernel@1/change", { set: { [plugin.id]: { tone: "loud" } } });
+  assert.equal(!bad.ok && bad.error.code, "invalid_input");
+  const outOfRange = await game.call("kernel@1/change", { set: { [plugin.id]: { level: 9 } } });
+  assert.equal(!outOfRange.ok && outOfRange.error.code, "invalid_input");
+  assert.deepEqual(await current(), { ok: true, value: { tone: "calm", level: 2, locked: "fixed" } });
+
+  assert.ok((await game.call("kernel@1/change", { set: { [plugin.id]: { tone: "tense", level: 3 } } })).ok);
+  assert.deepEqual(await current(), { ok: true, value: { tone: "tense", level: 3, locked: "fixed" } });
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual(await current(), { ok: true, value: { tone: "calm", level: 2, locked: "fixed" } });
+});
+
+test("sandboxed plugins can return scene views", async () => {
+  const plugin = await load(`
+    export default definePlugin({
+      id: "test.first",
+      state: { where: z.string().default("Harbour") },
+    })
+      .provide(main, {
+        takeOver: async () => null,
+        async respond({ text }, ctx) { await ctx.state.set("where", text); return null; },
+      })
+      .provide(view, {
+        async show(_, ctx) {
+          const where = await ctx.state.get("where");
+          return [
+            { place: "scene", block: { type: "card", title: where, image: "w/bg.webp" } },
+            { place: "scene", block: { type: "card", title: "Ada", image: "w/ada.webp" } },
+          ];
+        },
+      });
+  `);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), plugin] });
+  const game = await kernel.create({ id: "sc", plugins: [plugin.id], main: plugin.id });
+  await game.resume();
+  assert.deepEqual(
+    (await game.views()).map((v) => [v.place, v.block]),
+    [
+      ["scene", { type: "card", title: "Harbour", image: "w/bg.webp", rows: [] }],
+      ["scene", { type: "card", title: "Ada", image: "w/ada.webp", rows: [] }],
+    ],
+  );
+  assert.ok((await game.call("main@1/respond", { text: "Tavern" })).ok);
+  const moved = (await game.views())[0]?.block;
+  assert.equal(moved?.type === "card" && moved.title, "Tavern");
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  const back = (await game.views())[0]?.block;
+  assert.equal(back?.type === "card" && back.title, "Harbour");
+});
+
+test("sandboxed plugins can combine player settings, scene views and sound blocks", async () => {
+  const plugin = await load(`
+    export default definePlugin({
+      id: "test.first",
+      settings: z.strictObject({
+        bgm: z.string().default("w/calm.ogg").meta({ player: true }),
+      }),
+    })
+      .provide(main, {
+        takeOver: async () => null,
+        async respond({ text }, ctx) {
+          await ctx.show({ type: "text", text });
+          await ctx.show({ type: "sound", asset: "w/chime.ogg" });
+          return null;
+        },
+      })
+      .provide(view, {
+        async show(_, ctx) {
+          return [
+            { place: "scene", block: { type: "card", title: "Dock", image: "w/dock.webp" } },
+            { place: "scene", block: { type: "sound", asset: ctx.settings.bgm, loop: true } },
+          ];
+        },
+      });
+  `);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), plugin] });
+  const game = await kernel.create({ id: "all", plugins: [plugin.id], main: plugin.id });
+  await game.resume();
+  assert.ok((await game.call("main@1/respond", { text: "Listen" })).ok);
+  assert.deepEqual(game.steps().at(-1)!.shows.map((s) => s.block), [
+    { type: "text", text: "Listen" },
+    { type: "sound", asset: "w/chime.ogg", loop: false },
+  ]);
+  assert.ok((await game.call("kernel@1/change", { set: { [plugin.id]: { bgm: "w/storm.ogg" } } })).ok);
+  assert.deepEqual((await game.views()).map((v) => [v.place, v.block]), [
+    ["scene", { type: "card", title: "Dock", image: "w/dock.webp", rows: [] }],
+    ["scene", { type: "sound", asset: "w/storm.ogg", loop: true }],
+  ]);
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual((await game.views())[1]?.block, { type: "sound", asset: "w/calm.ogg", loop: true });
+});
+
+test("sandboxed settings refinements and string rules reject before committing change.set or NewGame.with", async () => {
+  const plugin = await load(`
+    export default definePlugin({
+      id: "test.first",
+      settings: z.strictObject({
+        level: z.int().min(1).max(5).default(2).meta({ player: true }),
+        ceiling: z.int().default(3),
+        title: z.string().min(1).default("ok").meta({ player: true }),
+      }).refine((v) => v.level <= v.ceiling, "level exceeds ceiling"),
+    })
+      .provide(main, { takeOver: async () => null, respond: async () => null })
+      .provide(view, {
+        show: async (_, ctx) => [{ place: "panel", block: { type: "text", text: ctx.settings.level + ":" + ctx.settings.title } }],
+      });
+  `);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), plugin] });
+
+  // Invalid NewGame.with and initial settings leave no saved game.
+  await assert.rejects(
+    kernel.create({ id: "bad-with", plugins: [plugin.id], main: plugin.id, with: [{ set: { [plugin.id]: { level: 4 } } }] }),
+    { code: "invalid_input", message: /level exceeds ceiling/ },
+  );
+  await assert.rejects(
+    kernel.create({ id: "bad-title", plugins: [plugin.id], main: plugin.id, with: [{ set: { [plugin.id]: { title: "" } } }] }),
+    { code: "invalid_input" },
+  );
+  assert.deepEqual(await kernel.list(), [], "failed creation leaves no stored game");
+
+  const game = await kernel.create({ id: "ok", plugins: [plugin.id], main: plugin.id });
+  await game.resume();
+  const initialSteps = game.steps().length;
+  const viewText = async () => {
+    const first = (await game.views())[0]?.block;
+    return first?.type === "text" ? first.text : "";
+  };
+  assert.equal(await viewText(), "2:ok");
+
+  // Refined and min-length failures commit no step and leave views & subsequent calls healthy.
+  const tooHigh = await game.call("kernel@1/change", { set: { [plugin.id]: { level: 4 } } });
+  assert.equal(!tooHigh.ok && tooHigh.error.code, "invalid_input");
+  assert.match(!tooHigh.ok ? tooHigh.error.message : "", /level exceeds ceiling/);
+  assert.equal(game.steps().length, initialSteps);
+  assert.equal(await viewText(), "2:ok");
+
+  const emptyTitle = await game.call("kernel@1/change", { set: { [plugin.id]: { title: "" } } });
+  assert.equal(!emptyTitle.ok && emptyTitle.error.code, "invalid_input");
+  assert.equal(game.steps().length, initialSteps);
+  assert.equal(await viewText(), "2:ok");
+
+  assert.ok((await game.call("kernel@1/change", { set: { [plugin.id]: { level: 3, title: "good" } } })).ok);
+  assert.equal(game.steps().length, initialSteps + 1);
+  assert.equal(await viewText(), "3:good");
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.equal(await viewText(), "2:ok");
+});
+
+test("sandboxed plugins also respect outer false metadata overrides and inherited inner true", async () => {
+  const plugin = await load(`
+    const read = defineContract("meta@1", {
+      methods: {
+        settings: {
+          input: z.null(),
+          output: z.object({
+            lockedDefault: z.string(),
+            inherited: z.string(),
+            closedList: z.array(z.string()),
+            openList: z.array(z.string()),
+          }),
+          effect: "read",
+          callers: ["player"],
+        },
+      },
+    });
+    export default definePlugin({
+      id: "test.first",
+      settings: z.strictObject({
+        lockedDefault: z.string().meta({ player: true }).default("fixed").meta({ player: false }),
+        lockedOpt: z.string().meta({ player: true }).optional().meta({ player: false }),
+        inherited: z.string().meta({ player: true }).default("ok").describe("Label"),
+        closedList: z.array(z.string()).meta({ grows: true }).default([]).meta({ grows: false }),
+        openList: z.array(z.string()).meta({ grows: true }).default([]),
+      }),
+    })
+      .provide(main, { takeOver: async () => null, respond: async () => null })
+      .provide(read, {
+        settings: async (_, ctx) => ({
+          lockedDefault: ctx.settings.lockedDefault,
+          inherited: ctx.settings.inherited,
+          closedList: ctx.settings.closedList,
+          openList: ctx.settings.openList,
+        }),
+      });
+  `);
+  const probeContract = defineContract("probe@1", {
+    methods: { lists: { input: z.null(), output: z.array(z.string()), effect: "read", callers: ["player"] } },
+  });
+  const probe = definePlugin({ id: "test.probe", uses: { kernel: (await import("#kernel")).kernel } })
+    .provide(probeContract, { lists: async (_, ctx) => (await ctx.use.kernel.additions(null)).map((item) => item.list) });
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), plugin, probe] });
+  const game = await kernel.create({ id: "m", plugins: [plugin.id, probe.id], main: plugin.id });
+  await game.resume();
+  assert.deepEqual(await game.call("probe@1/lists", null), { ok: true, value: ["openList"] });
+
+  for (const input of [
+    { set: { [plugin.id]: { lockedDefault: "changed" } } },
+    { set: { [plugin.id]: { lockedOpt: "changed" } } },
+    { add: { [plugin.id]: { closedList: ["x"] } } },
+  ] as const) {
+    const before = game.steps().length;
+    const res = await game.call("kernel@1/change", input as never);
+    assert.equal(!res.ok && res.error.code, "not_allowed", JSON.stringify(res));
+    assert.equal(game.steps().length, before);
+  }
+
+  assert.ok((await game.call("kernel@1/change", {
+    set: { [plugin.id]: { inherited: "yes" } },
+    add: { [plugin.id]: { openList: ["ok"] } },
+  })).ok);
+  assert.deepEqual(await game.call("meta@1/settings", null), {
+    ok: true,
+    value: { lockedDefault: "fixed", inherited: "yes", closedList: [], openList: ["ok"] },
+  });
+});
+
+test("undo and goto reject tightened sandboxed settings before committing and still allow valid history", async () => {
+  const makePlugin = (cap: number) => load(`
+    export default definePlugin({
+      id: "test.first",
+      settings: z.strictObject({
+        level: z.int().min(1).max(5).default(2).meta({ player: true }),
+      }).refine((v) => v.level <= ${cap}, "level exceeds ${cap}"),
+    })
+      .provide(main, { takeOver: async () => null, respond: async () => null })
+      .provide(view, {
+        show: async (_, ctx) => [{ place: "panel", block: { type: "text", text: "level=" + ctx.settings.level } }],
+      });
+  `);
+  const viewText = async (game: Game) => {
+    const first = (await game.views())[0]?.block;
+    return first?.type === "text" ? first.text : "";
+  };
+
+  // Save created under v1 (cap 5): 2 -> 4 -> 3.
+  const v1 = await makePlugin(5);
+  const k1 = createKernel({ plugins: [storageSqlite(":memory:"), v1] });
+  const g1 = await k1.create({ id: "g1", plugins: [v1.id], main: v1.id });
+  await g1.resume();
+  const validStep = g1.steps().at(-1)!.seq;
+  assert.ok((await g1.call("kernel@1/change", { set: { [v1.id]: { level: 4 } } })).ok);
+  const invalidStep = g1.steps().at(-1)!.seq;
+  assert.ok((await g1.call("kernel@1/change", { set: { [v1.id]: { level: 3 } } })).ok);
+  const saved = await k1.save("g1");
+
+  // Restored under v2 (cap 3): head (3) opens cleanly, undo and goto(invalidStep) reject without committing.
+  const v2 = await makePlugin(3);
+  const k2 = createKernel({ plugins: [storageSqlite(":memory:"), v2] });
+  const g2 = await k2.restore("g2", saved);
+  assert.equal(await viewText(g2), "level=3");
+  const stepsBefore = g2.steps().length;
+
+  const undone = await g2.call("kernel@1/undo", null);
+  assert.equal(!undone.ok && undone.error.code, "invalid_input");
+  assert.match(!undone.ok ? undone.error.message : "", /level exceeds 3/);
+  assert.equal(g2.steps().length, stepsBefore);
+  assert.equal(await viewText(g2), "level=3");
+
+  const jumpedBad = await g2.call("kernel@1/goto", { step: invalidStep });
+  assert.equal(!jumpedBad.ok && jumpedBad.error.code, "invalid_input");
+  assert.equal(g2.steps().length, stepsBefore);
+  assert.equal(await viewText(g2), "level=3");
+
+  // Game remains playable and jumping to a valid historical step (level=2) still succeeds.
+  assert.ok((await g2.call("main@1/respond", { text: "still works" })).ok);
+  assert.ok((await g2.call("kernel@1/goto", { step: validStep })).ok);
+  assert.equal(await viewText(g2), "level=2");
+
+  // Aborted signal cancels checkSettings immediately.
+  const ac = new AbortController();
+  ac.abort();
+  await assert.rejects(v2.checkSettings!({ level: 2 }, ac.signal), { code: "cancelled" });
+});

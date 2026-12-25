@@ -2,7 +2,7 @@ import { fork } from "node:child_process";
 import { globSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { appendOnly, defineContract, fail, toFailure, type Contract, type Ctx, type Plugin, type Texts } from "#kernel";
+import { appendOnly, defineContract, fail, toFailure, type Contract, type Ctx, type Json, type Plugin, type Texts } from "#kernel";
 import { limit, wire } from "./sandbox/limits.ts";
 
 const known = new Map<string, Contract>();
@@ -60,9 +60,10 @@ function inspect(value: unknown, depth = 0) {
   }
 }
 
-async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin: Plugin }): Promise<any> {
+async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin: Plugin }, signal?: AbortSignal): Promise<any> {
   const { ctx, plugin } = context ?? {};
-  if (ctx?.signal.aborted) throw fail("cancelled", "Stopped", { retryable: true });
+  const abort = ctx?.signal ?? signal;
+  if (abort?.aborted) throw fail("cancelled", "Stopped", { retryable: true });
   if (calls.size >= limit.vms) throw unavailable("Too many sandbox calls");
   const id = ++serial, post = child ??= launch();
   // Only indices into this call cross the boundary. Never serialize a live client.
@@ -92,7 +93,7 @@ async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin:
   }
   const stop = () => reject(fail("cancelled", "Stopped", { retryable: true }));
   const timer = setTimeout(() => reject(unavailable("Sandbox timed out")), limit.total);
-  ctx?.signal.addEventListener("abort", stop);
+  abort?.addEventListener("abort", stop);
   function receive(raw: string) {
     try {
       outstanding--;
@@ -120,12 +121,12 @@ async function invoke(pack: Pack, message: object, context?: { ctx: Ctx; plugin:
   }
   calls.set(id, { reject, receive });
   try {
-    send({ ...message, api, language: ctx?.language, settings: ctx?.settings }, pack);
+    send({ ...message, ...(ctx ? { api, language: ctx.language, settings: ctx.settings } : {}) }, pack);
     return await promise;
   } finally {
     if (calls.delete(id)) post(id);
     clearTimeout(timer);
-    ctx?.signal.removeEventListener("abort", stop);
+    abort?.removeEventListener("abort", stop);
   }
 }
 
@@ -188,15 +189,20 @@ export async function sandbox(id: string, digest: string, modules: Map<string, B
   }
   const settings = data.settings && schema(data.settings, "settings");
   if (settings !== undefined && !(settings instanceof z.ZodObject)) throw Error("Expected object schema for settings");
-  if (settings) for (const [k, v] of Object.entries(settings.shape))
-    if (data.settings!.properties?.[k]?.grows === true) {
-      const fallback = data.settings!.properties[k].default;
+  if (settings) for (const [k, v] of Object.entries(settings.shape)) {
+    const prop = data.settings!.properties?.[k];
+    const meta: Record<string, unknown> = { ...(v as z.ZodType).meta() };
+    if (prop?.grows === true) {
+      const fallback = prop.default;
       let inner = v;
       while (inner instanceof z.ZodDefault || inner instanceof z.ZodOptional) inner = inner.unwrap();
       if (!(inner instanceof z.ZodArray) || (fallback !== undefined && !Array.isArray(fallback)))
         throw Error("Only lists can grow: " + k);
-      (v as z.ZodType).register(z.globalRegistry, { grows: true });
+      meta.grows = true;
     }
+    if (prop?.player === true) meta.player = true;
+    if (meta.grows || meta.player) (v as z.ZodType).register(z.globalRegistry, meta);
+  }
   const state: Plugin["state"] = Object.create(null);
   for (const [k, s] of Object.entries(data.state)) {
     const value = schema(s.schema, "state." + k);
@@ -205,6 +211,7 @@ export async function sandbox(id: string, digest: string, modules: Map<string, B
   }
   const plugin: Plugin = {
     id, scope: "game", state, settings,
+    ...(settings ? { checkSettings: async (value: Json, signal?: AbortSignal) => { await invoke(pack, { checkSettings: true, settings: value }, undefined, signal); } } : {}),
     uses: Object.fromEntries(Object.entries(data.uses).map(([k,u]) => [k, { contract: lookup(u.name), every: u.every }])),
     provides: new Map(data.provides.map(name => {
       const contract = lookup(name);

@@ -21,9 +21,12 @@ Turn the user's concept into a playable world pack (or extension of an existing 
    node cli/pack.ts check <folder>
    ```
    Pass `--packs <parent> --games <temp-db>` when testing outside `~/.covel-v3/packs`. Fix every diagnostic until the command exits `0` with no output.
-5. **Play once with fixed answers.** Verify the opening, character setup (if enabled), one player action, and `/undo` in each supported language:
+5. **Play once with fixed answers.** Always pass a temporary `--games <temp-db>` path so trial runs never touch the user's default saves database. Verify the opening, character setup (if enabled), one player action, and `/undo` in each supported language:
    ```sh
-   node cli/play.ts --demo --new --world <folder> --language en
+   # Standalone world:
+   node cli/play.ts --demo --new --world <folder> --games <temp-db> --language en
+   # Extension pack (pass the base world id and --with <extension-folder>):
+   node cli/play.ts --demo --new --world <base-world> --with <folder> --games <temp-db> --language en
    ```
-   (Repeat with `--language zh` or any other translation you wrote, passing `--packs` and a temporary `--games` path when testing outside `~/.covel-v3`.)
+   (Repeat with `--language zh` or any other translation you wrote, adding `--packs <parent>` when testing outside `~/.covel-v3/packs`.)
 6. **Summarize.** Report the world location, enabled plugins, languages included, and the check/play results, and ask what the user wants to adjust.

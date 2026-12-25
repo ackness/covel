@@ -1,148 +1,285 @@
-import type { Start } from "../../messages.ts";
+import type { ModelParamsView, ModelPriceView, ReasoningEffort, Start } from "../../messages.ts";
 import { el } from "../dom.ts";
 import { post, state, t } from "../start.ts";
 
+const BUILTIN_TASKS: [string, string, boolean][] = [
+  ["default", "role_default", true],
+  ["narrate", "role_narrate", false],
+  ["judge", "role_judge", false],
+  ["suggest", "role_suggest", false],
+  ["author", "role_author", false],
+];
+const EFFORTS: ReasoningEffort[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+const NUM_PARAMS: [keyof Omit<ModelParamsView, "reasoningEffort" | "stopSequences">, string, { min?: string; max?: string; step: string; int?: boolean }][] = [
+  ["maxOutputTokens", "max_output_tokens", { min: "1", step: "1", int: true }],
+  ["temperature", "temperature", { min: "0", max: "2", step: "0.05" }],
+  ["topP", "top_p", { min: "0", max: "1", step: "0.05" }],
+  ["topK", "top_k", { min: "1", step: "1", int: true }],
+  ["presencePenalty", "presence_penalty", { min: "-2", max: "2", step: "0.1" }],
+  ["frequencyPenalty", "frequency_penalty", { min: "-2", max: "2", step: "0.1" }],
+  ["seed", "seed", { step: "1", int: true }],
+];
+
+type DraftProvider = { name: string; url: string; apiKey: string; hasKey: boolean; keySource: "env" | "file" | "none" };
+type DraftParams = Record<string, string>;
+type DraftTask = { key: string; origKey?: string; builtin: boolean; labelKey?: string; required?: boolean; model: string; params: DraftParams };
+type DraftPrice = { model: string; input: string; cached: string; output: string };
+
+const field = (label: string, control: HTMLElement, extra = "") =>
+  el("label", { className: extra ? `param-field ${extra}` : "param-field" }, el("small", { textContent: label }), control);
+const delBtn = (onclick: () => void) => el("button", { type: "button", className: "problem", textContent: t("delete"), onclick });
+
+function toDraftParams(params?: ModelParamsView): DraftParams {
+  if (!params) return {};
+  const out: DraftParams = {};
+  if (params.reasoningEffort) out.reasoningEffort = params.reasoningEffort;
+  for (const [k] of NUM_PARAMS) if (params[k] !== undefined) out[k] = String(params[k]);
+  if (params.stopSequences?.length) out.stopSequences = params.stopSequences.join(", ");
+  return out;
+}
+
+function parseDraftParams(draft: DraftParams): ModelParamsView | null {
+  const out: ModelParamsView = {};
+  const effort = (draft.reasoningEffort ?? "").trim();
+  if (effort) out.reasoningEffort = effort as ReasoningEffort;
+  for (const [k, , meta] of NUM_PARAMS) {
+    const raw = (draft[k] ?? "").trim();
+    if (!raw) continue;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || (meta.int && !Number.isInteger(value))) return null;
+    out[k] = value;
+  }
+  const stops = (draft.stopSequences ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (stops.length > 0) out.stopSequences = stops;
+  return out;
+}
+
+function buildTasks(config: Start["modelConfig"]): DraftTask[] {
+  const seen = new Set(BUILTIN_TASKS.map(([key]) => key));
+  const extras = [...new Set([...Object.keys(config.text), ...Object.keys(config.params ?? {})])].filter((k) => !seen.has(k));
+  return [
+    ...BUILTIN_TASKS.map(([key, labelKey, required]) => ({
+      key, builtin: true, labelKey, required, model: config.text[key] ?? "", params: toDraftParams(config.params?.[key]),
+    })),
+    ...extras.map((key) => ({ key, origKey: key, builtin: false, model: config.text[key] ?? "", params: toDraftParams(config.params?.[key]) })),
+  ];
+}
+
+function buildPrices(config: Start["modelConfig"]): DraftPrice[] {
+  return Object.entries(config.prices ?? {}).map(([model, p]) => ({
+    model, input: String(p.input), cached: p.cached !== undefined ? String(p.cached) : "", output: String(p.output),
+  }));
+}
+
+function renderParamsDetails(task: DraftTask): HTMLElement {
+  const summary = el("summary");
+  const sync = () => {
+    const n = Object.values(task.params).filter((v) => v.trim()).length;
+    summary.textContent = n > 0 ? `${t("model_params")} (${n})` : t("model_params");
+  };
+  sync();
+  const effortChoices: [string, string][] = [
+    ["", task.key === "default" ? t("reasoning_default") : "-"],
+    ...(task.key === "default" ? [] : ([["provider-default", t("reasoning_default")]] as [string, string][])),
+    ...EFFORTS.map((level): [string, string] => [level, level]),
+  ];
+  const reasoningSelect = el(
+    "select",
+    { ariaLabel: t("reasoning_effort"), onchange: () => { task.params.reasoningEffort = reasoningSelect.value; sync(); } },
+    ...effortChoices.map(([value, label]) => el("option", { value, selected: (task.params.reasoningEffort ?? "") === value }, label)),
+  );
+  const stopInput = el("input", {
+    type: "text", value: task.params.stopSequences ?? "", placeholder: t("stop_sequences_hint"), ariaLabel: t("stop_sequences"),
+    oninput: () => { task.params.stopSequences = stopInput.value; sync(); },
+  });
+  return el(
+    "details", { className: "model-extra" }, summary,
+    el(
+      "div", { className: "param-grid" },
+      field(t("reasoning_effort"), reasoningSelect),
+      ...NUM_PARAMS.map(([k, labelKey, meta]) => {
+        const input = el("input", {
+          type: "number", value: task.params[k] ?? "", step: meta.step, ariaLabel: t(labelKey),
+          oninput: () => { task.params[k] = input.value; sync(); },
+        });
+        if (meta.min !== undefined) input.min = meta.min;
+        if (meta.max !== undefined) input.max = meta.max;
+        return field(t(labelKey), input);
+      }),
+      field(t("stop_sequences"), stopInput, "param-wide"),
+    ),
+  );
+}
+
 export function createModelsSection(): HTMLElement {
   const modelsSection = el("section", { className: "settings-section" }, el("h3", { textContent: t("models") }));
-  if (state.info.canEditModels) {
-    modelsSection.append(el("small", { textContent: t("models_shared_note") }));
-    type DraftProvider = { name: string; url: string; apiKey: string; hasKey: boolean; keySource: "env" | "file" | "none" };
-    const draftProviders: DraftProvider[] = state.info.modelConfig.providers.map((p) => ({ ...p, apiKey: "" }));
-    if (draftProviders.length === 0) draftProviders.push({ name: "main", url: "", apiKey: "", hasKey: false, keySource: "none" });
-    const providersBox = el("div", { className: "provider-list" });
-    const renderProviders = () => {
-      providersBox.replaceChildren(
-        ...draftProviders.map((p, idx) => {
-          const nameInput = el("input", { type: "text", value: p.name, placeholder: t("provider_name"), ariaLabel: t("provider_name"), oninput: () => { p.name = nameInput.value; } });
-          const urlInput = el("input", { type: "url", value: p.url, placeholder: "https://api.example.com/v1", ariaLabel: t("provider_url"), oninput: () => { p.url = urlInput.value; } });
-          const keyHint = p.keySource === "env" ? t("key_env_hint") : p.hasKey ? t("key_saved_hint") : t("key_none_hint");
-          const keyInput = el("input", { type: "password", value: p.apiKey, placeholder: keyHint, ariaLabel: t("api_key"), autocomplete: "off", oninput: () => { p.apiKey = keyInput.value; } });
-          const removeBtn = el("button", {
-            type: "button",
-            className: "problem",
-            textContent: t("delete"),
-            onclick: () => { draftProviders.splice(idx, 1); renderProviders(); },
-          });
-          return el(
-            "div",
-            { className: "provider-card" },
-            el("div", { className: "provider-row" }, nameInput, removeBtn),
-            urlInput,
-            keyInput,
-          );
-        }),
-      );
-    };
-    renderProviders();
-    const addProviderBtn = el("button", {
-      type: "button",
-      textContent: t("add_provider"),
-      onclick: () => { draftProviders.push({ name: "", url: "", apiKey: "", hasKey: false, keySource: "none" }); renderProviders(); },
-    });
-    const roles: [string, string, boolean][] = [
-      ["default", "role_default", true],
-      ["narrate", "role_narrate", false],
-      ["judge", "role_judge", false],
-      ["suggest", "role_suggest", false],
-    ];
-    const roleInputs = new Map<string, HTMLInputElement>();
-    const rolesBox = el(
-      "div",
-      { className: "settings-grid" },
-      ...roles.map(([key, labelKey, required]) => {
-        const input = el("input", {
-          type: "text",
-          value: state.info.modelConfig.text[key] ?? "",
-          placeholder: required ? t("role_placeholder") : t("role_optional"),
-          ariaLabel: t(labelKey),
-        });
-        roleInputs.set(key, input);
-        return el("div", { className: "settings-row" }, el("span", { textContent: t(labelKey) }), input);
-      }),
-    );
-    const statusMsg = el("small", { className: "models-status", ariaLive: "polite" });
-    const testBtn = el("button", {
-      type: "button",
-      textContent: t("test_connection"),
-      onclick: async () => {
-        const target = (roleInputs.get("default")?.value ?? "").trim();
-        const slash = target.indexOf("/");
-        const provName = slash > 0 ? target.slice(0, slash) : draftProviders[0]?.name.trim() ?? "";
-        const modelName = slash > 0 ? target.slice(slash + 1) : "";
-        const draft = draftProviders.find((p) => p.name.trim() === provName);
-        if (!provName || !modelName || !draft?.url.trim()) {
-          statusMsg.className = "models-status problem";
-          statusMsg.textContent = t("invalid_input");
-          return;
-        }
-        testBtn.disabled = true;
-        statusMsg.className = "models-status";
-        statusMsg.textContent = t("testing");
-        const res = await post<{ ok: true } | { ok: false; error: string }>("/models/test", {
-          provider: provName,
-          model: modelName,
-          url: draft.url.trim(),
-          ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
-        });
-        testBtn.disabled = false;
-        if ("ok" in res && res.ok) {
-          statusMsg.className = "models-status";
-          statusMsg.textContent = t("test_ok");
-        } else {
-          statusMsg.className = "models-status problem";
-          const errText = "error" in res ? (typeof res.error === "string" ? res.error : res.error.message) : t("unavailable");
-          statusMsg.textContent = errText;
-        }
-      },
-    });
-    const saveBtn = el("button", {
-      type: "button",
-      className: "primary",
-      textContent: t("save"),
-      onclick: async () => {
-        saveBtn.disabled = true;
-        statusMsg.className = "models-status";
-        statusMsg.textContent = "";
-        const providers = draftProviders
-          .filter((p) => p.name.trim() || p.url.trim())
-          .map((p) => ({
-            name: p.name.trim(),
-            url: p.url.trim(),
-            ...(p.apiKey.trim() ? { apiKey: p.apiKey.trim() } : {}),
-          }));
-        const text: Record<string, string> = {};
-        for (const [k, inp] of roleInputs) text[k] = inp.value.trim();
-        const res = await post<{ ok: true; modelConfig: Start["modelConfig"] }>("/models", { providers, text });
-        saveBtn.disabled = false;
-        if ("ok" in res && res.ok) {
-          state.info.modelConfig = res.modelConfig;
-          state.info.models = res.modelConfig.text;
-          state.info.hasModel = Boolean(res.modelConfig.text.default);
-          document.querySelector(".no-model-bar")?.toggleAttribute("hidden", state.info.hasModel);
-          draftProviders.splice(0, draftProviders.length, ...res.modelConfig.providers.map((p) => ({ ...p, apiKey: "" })));
-          renderProviders();
-          statusMsg.textContent = t("saved");
-        } else {
-          statusMsg.className = "models-status problem";
-          statusMsg.textContent = res.error.message || t(res.error.code);
-        }
-      },
-    });
-    modelsSection.append(
-      el("h4", { textContent: t("providers") }),
-      providersBox,
-      addProviderBtn,
-      rolesBox,
-      el("div", { className: "save-actions" }, testBtn, saveBtn),
-      statusMsg,
-    );
-  } else {
+  if (!state.info.canEditModels) {
     const modelEntries = Object.entries(state.info.models);
     modelsSection.append(
       modelEntries.length > 0
         ? el("dl", { className: "readonly-list" }, ...modelEntries.flatMap(([role, name]) => [el("dt", { textContent: role }), el("dd", { textContent: name })]))
         : el("small", { textContent: t("no_model") }),
     );
+    return modelsSection;
   }
+
+  modelsSection.append(el("small", { textContent: t("models_shared_note") }));
+  const draftProviders: DraftProvider[] = state.info.modelConfig.providers.map((p) => ({ ...p, apiKey: "" }));
+  if (draftProviders.length === 0) draftProviders.push({ name: "main", url: "", apiKey: "", hasKey: false, keySource: "none" });
+  const draftTasks = buildTasks(state.info.modelConfig);
+  const removedTasks = new Set<string>();
+  const draftPrices = buildPrices(state.info.modelConfig);
+
+  const providersBox = el("div", { className: "provider-list" });
+  const renderProviders = () => {
+    providersBox.replaceChildren(
+      ...draftProviders.map((p, idx) => {
+        const nameInput = el("input", { type: "text", value: p.name, placeholder: t("provider_name"), ariaLabel: t("provider_name"), oninput: () => { p.name = nameInput.value; } });
+        const urlInput = el("input", { type: "url", value: p.url, placeholder: "https://api.example.com/v1", ariaLabel: t("provider_url"), oninput: () => { p.url = urlInput.value; } });
+        const keyHint = p.keySource === "env" ? t("key_env_hint") : p.hasKey ? t("key_saved_hint") : t("key_none_hint");
+        const keyInput = el("input", { type: "password", value: p.apiKey, placeholder: keyHint, ariaLabel: t("api_key"), autocomplete: "off", oninput: () => { p.apiKey = keyInput.value; } });
+        return el("div", { className: "provider-card" }, el("div", { className: "provider-row" }, nameInput, delBtn(() => { draftProviders.splice(idx, 1); renderProviders(); })), urlInput, keyInput);
+      }),
+    );
+  };
+  renderProviders();
+
+  const tasksBox = el("div", { className: "provider-list" });
+  const renderTasks = () => {
+    tasksBox.replaceChildren(
+      ...draftTasks.map((task, idx) => {
+        const modelInput = el("input", {
+          type: "text", value: task.model, placeholder: task.required ? t("role_placeholder") : t("role_optional"),
+          ariaLabel: task.labelKey ? t(task.labelKey) : t("price_model"), oninput: () => { task.model = modelInput.value; },
+        });
+        if (task.builtin) {
+          return el("div", { className: "provider-card task-card" }, el("div", { className: "settings-row" }, el("span", { textContent: t(task.labelKey!) }), modelInput), renderParamsDetails(task));
+        }
+        const keyInput = el("input", { type: "text", value: task.key, placeholder: t("task_name"), ariaLabel: t("task_name"), oninput: () => { task.key = keyInput.value; } });
+        const remove = delBtn(() => { if (task.origKey) removedTasks.add(task.origKey); draftTasks.splice(idx, 1); renderTasks(); });
+        return el("div", { className: "provider-card task-card" }, el("div", { className: "provider-row" }, keyInput, remove), modelInput, renderParamsDetails(task));
+      }),
+    );
+  };
+  renderTasks();
+
+  const pricesSummary = el("summary");
+  const pricesList = el("div", { className: "provider-list" });
+  const renderPrices = () => {
+    pricesSummary.textContent = draftPrices.length > 0 ? `${t("model_prices")} (${draftPrices.length})` : t("model_prices");
+    pricesList.replaceChildren(
+      ...draftPrices.map((p, idx) => {
+        const modelInput = el("input", { type: "text", value: p.model, placeholder: t("role_placeholder"), ariaLabel: t("price_model"), oninput: () => { p.model = modelInput.value; } });
+        const num = (key: "input" | "cached" | "output", labelKey: string, placeholder: string) => {
+          const inp = el("input", { type: "number", value: p[key], min: "0", step: "0.01", placeholder, ariaLabel: t(labelKey), oninput: () => { p[key] = inp.value; } });
+          return field(t(labelKey), inp);
+        };
+        return el(
+          "div", { className: "provider-card" },
+          el("div", { className: "provider-row" }, modelInput, delBtn(() => { draftPrices.splice(idx, 1); renderPrices(); })),
+          el("div", { className: "price-grid" }, num("input", "price_input", "0"), num("cached", "price_cached", "-"), num("output", "price_output", "0")),
+        );
+      }),
+    );
+  };
+  renderPrices();
+
+  const statusMsg = el("small", { className: "models-status", ariaLive: "polite" });
+  const setProblem = (message: string) => { statusMsg.className = "models-status problem"; statusMsg.textContent = message; };
+  const testBtn = el("button", {
+    type: "button",
+    textContent: t("test_connection"),
+    onclick: async () => {
+      const target = (draftTasks.find((task) => task.key === "default")?.model ?? "").trim();
+      const slash = target.indexOf("/");
+      const provName = slash > 0 ? target.slice(0, slash) : draftProviders[0]?.name.trim() ?? "";
+      const modelName = slash > 0 ? target.slice(slash + 1) : "";
+      const draft = draftProviders.find((p) => p.name.trim() === provName);
+      if (!provName || !modelName || !draft?.url.trim()) return setProblem(t("invalid_input"));
+      testBtn.disabled = true;
+      statusMsg.className = "models-status";
+      statusMsg.textContent = t("testing");
+      const res = await post<{ ok: true } | { ok: false; error: string }>("/models/test", {
+        provider: provName, model: modelName, url: draft.url.trim(), ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
+      });
+      testBtn.disabled = false;
+      if ("ok" in res && res.ok) { statusMsg.className = "models-status"; statusMsg.textContent = t("test_ok"); }
+      else setProblem("error" in res ? (typeof res.error === "string" ? res.error : res.error.message) : t("unavailable"));
+    },
+  });
+  const saveBtn = el("button", {
+    type: "button",
+    className: "primary",
+    textContent: t("save"),
+    onclick: async () => {
+      const providers = draftProviders
+        .filter((p) => p.name.trim() || p.url.trim())
+        .map((p) => ({ name: p.name.trim(), url: p.url.trim(), ...(p.apiKey.trim() ? { apiKey: p.apiKey.trim() } : {}) }));
+      const text: Record<string, string> = {};
+      const params: Record<string, ModelParamsView> = {};
+      const seenKeys = new Set<string>();
+      for (const k of removedTasks) { text[k] = ""; params[k] = {}; }
+      for (const task of draftTasks) {
+        const key = task.key.trim();
+        const parsed = parseDraftParams(task.params);
+        if (!parsed) return setProblem(t("invalid_input"));
+        const hasData = Boolean(task.model.trim()) || Object.keys(parsed).length > 0;
+        if (!key) {
+          if (hasData) return setProblem(t("invalid_input"));
+          if (task.origKey) { text[task.origKey] = ""; params[task.origKey] = {}; }
+          continue;
+        }
+        if (seenKeys.has(key)) return setProblem(t("invalid_input"));
+        seenKeys.add(key);
+        if (task.origKey && task.origKey !== key && !seenKeys.has(task.origKey)) { text[task.origKey] = ""; params[task.origKey] = {}; }
+        text[key] = task.model.trim();
+        params[key] = parsed;
+      }
+      const prices: Record<string, ModelPriceView> = {};
+      for (const p of draftPrices) {
+        const model = p.model.trim();
+        if (!model && !p.input.trim() && !p.cached.trim() && !p.output.trim()) continue;
+        const input = Number(p.input.trim());
+        const output = Number(p.output.trim());
+        const cached = p.cached.trim() ? Number(p.cached.trim()) : undefined;
+        if (!model || !p.input.trim() || !p.output.trim() || !Number.isFinite(input) || !Number.isFinite(output) || input < 0 || output < 0 || (cached !== undefined && (!Number.isFinite(cached) || cached < 0))) {
+          return setProblem(t("invalid_input"));
+        }
+        prices[model] = { input, output, ...(cached !== undefined ? { cached } : {}) };
+      }
+      saveBtn.disabled = true;
+      statusMsg.className = "models-status";
+      statusMsg.textContent = "";
+      const res = await post<{ ok: true; modelConfig: Start["modelConfig"] }>("/models", { providers, text, params, prices });
+      saveBtn.disabled = false;
+      if ("ok" in res && res.ok) {
+        state.info.modelConfig = res.modelConfig;
+        state.info.models = res.modelConfig.text;
+        state.info.hasModel = Boolean(res.modelConfig.text.default);
+        document.querySelector(".no-model-bar")?.toggleAttribute("hidden", state.info.hasModel);
+        document.querySelector(".model-guide")?.toggleAttribute("hidden", state.info.hasModel);
+        removedTasks.clear();
+        draftProviders.splice(0, draftProviders.length, ...res.modelConfig.providers.map((p) => ({ ...p, apiKey: "" })));
+        if (draftProviders.length === 0) draftProviders.push({ name: "main", url: "", apiKey: "", hasKey: false, keySource: "none" });
+        draftTasks.splice(0, draftTasks.length, ...buildTasks(res.modelConfig));
+        draftPrices.splice(0, draftPrices.length, ...buildPrices(res.modelConfig));
+        renderProviders();
+        renderTasks();
+        renderPrices();
+        statusMsg.textContent = t("saved");
+      } else {
+        setProblem(res.error.message || t(res.error.code));
+      }
+    },
+  });
+  const addProviderBtn = el("button", { type: "button", textContent: t("add_provider"), onclick: () => { draftProviders.push({ name: "", url: "", apiKey: "", hasKey: false, keySource: "none" }); renderProviders(); } });
+  const addTaskBtn = el("button", { type: "button", textContent: t("add_task"), onclick: () => { draftTasks.push({ key: "", builtin: false, model: "", params: {} }); renderTasks(); } });
+  const addPriceBtn = el("button", { type: "button", textContent: t("add_price"), onclick: () => { draftPrices.push({ model: "", input: "", cached: "", output: "" }); renderPrices(); } });
+  modelsSection.append(
+    el("h4", { textContent: t("providers") }), providersBox, addProviderBtn,
+    el("h4", { textContent: t("task_models") }), tasksBox, addTaskBtn,
+    el("details", { className: "model-extra" }, pricesSummary, pricesList, addPriceBtn),
+    el("div", { className: "save-actions" }, testBtn, saveBtn), statusMsg,
+  );
   return modelsSection;
 }

@@ -19,7 +19,7 @@ One line each. Work out how to express it with the three concepts before startin
 
 ## To measure
 - Cache hit rates of the different providers and relays
-- How well the Vercel AI SDK supports decisions, speech and the like; write own provider plugins where it does not
+- How well the Vercel AI SDK supports decisions, speech and pictures inside `plugins/models`; leave out what it cannot do
 - After a won fight a narrator sometimes brings more enemies at once (seen in several games with swe-2-flash); since health lasts, this now costs something
 - Whether the notes of the journal help: a judge writes one in two of three passages, though told that most need none
 - The speed of QuickJS

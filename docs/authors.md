@@ -35,10 +35,11 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | Number fields `min`, `max`, optional `health`, or ordered `stages[]` | Range or current stage if visible | Range or current stage | Range or all stages and current one |
 | `official.plot` · `points[]` with `id`, `when` and/or `if`, optional `after[]`, `cancels[]`, `tell` | — | Tell once reached | Eligible ids and when clauses |
 | Optional `quest` and `goal` together, optional `about` | All three and status once prerequisites hold | Outstanding quest names and goals | Quest names |
+| `official.time` · `clock` with optional `parts[]`, `start`, `day`, `year`, `month`, `weekday`, `era`, `months[]`, `weekdays[]`, `rule` | Date, weekday and part of day | Current time | Parts, rule, current time and skip tool |
 | `official.bookkeeper` · no settings | Results of tools | Updated facts next passage | Passage, facts and tools |
 | `official.journal` · no settings | Notes | — | Notes and ids |
 | `official.guide` · no settings | Suggestions from one extra request per passage | — | — |
-| `official.checks` · optional `kinds[]`, `costs[]`, `harder[]` | Roll, modifiers, harder reason, result and cost | Dice rules, active penalties, outcome and settled cost | Attempt tool and check kinds |
+| `official.checks` · optional `system`, `kinds[]`, `costs[]`, `harder[]` | Roll, modifiers, harder reason, result and cost | Dice rules, critical rules, active penalties, outcome and settled cost | Attempt tool and check kinds |
 | `official.combat` · no settings | Enemy, health and actions | Fight result | Start tool |
 | `official.author` · no settings | Proposed additions for approval | Accepted content follows its plugin | Same |
 
@@ -75,6 +76,31 @@ To extend an existing world, create another folder such as `visitors` containing
 ```
 
 Extensions can enable additional plugins and append fresh ids to growing lists (lore entries, sheet values and plot points). A save keeps the settings it started with. Start fresh after editing.
+
+## World time
+
+Include `official.time` when the story tracks dates and parts of the day. Without settings, it starts at Day 1 with four parts of the day (Morning, Afternoon, Evening, Night) in the game's language. To define a calendar or custom parts, put a `clock` object under `official.time` — or point it at localized JSON files with `{"file":{"en":"time.en.json","zh":"time.zh.json"}}`:
+
+```json
+{
+  "official.time": {
+    "clock": {
+      "era": "Campus year",
+      "year": 1,
+      "month": 4,
+      "day": 8,
+      "weekday": 0,
+      "start": 0,
+      "months": [{ "name": "January", "days": 31 }, { "name": "February", "days": 28 }, { "name": "March", "days": 31 }, { "name": "April", "days": 30 }],
+      "weekdays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+      "parts": ["Morning", "Midday", "After school", "Evening"],
+      "rule": "Sleep or an explicit cut to the next day skips to Morning."
+    }
+  }
+}
+```
+
+Each player passage advances one part of the day automatically, and the bookkeeper can call `time@1/skip` when the story explicitly skips ahead (such as sleeping until morning or travelling for whole days). Plot points can trigger on time through `if` using `day`, `part`, `days` (whole days elapsed since start), `elapsed` (parts elapsed since start), and—when declared—`weekday`, `month` and `year`. Keep `months` lengths and numeric start values identical across translations while translating `era`, `months[].name`, `weekdays`, `parts` and `rule`.
 
 ## When a rule needs code
 
@@ -160,7 +186,34 @@ Failure clocks need no extra plugin: define each clock on `official.sheet` as a 
 
 - **Specificity and fallback:** a failed check settles at most one cost, trying the most specific match first (`kind`, then `difficulty`, then `outcome`, then list order). Partial successes (`cost`) pay no default failure cost unless a rule explicitly sets `"outcome": "cost"`. If a lost item is already gone or a clock is already full, `checks` skips it and tries the next matching cost.
 - **Value and item targets:** a cost changes a numeric sheet value with `value` and `by` (default `1`), moves a staged sheet value with `value` and `to`, or removes an item with `item` and `count` (default `1`, matching `items@1/lose` ids such as `item-1`). Write the clock's sheet `rule` so the bookkeeper does not advance it again after a check event has already settled it.
-- **Harder checks:** each `harder` entry uses the same `if` conditions as `official.plot` against `values@1`. Active entries add `steps` difficulty steps (`+4` target per step, capped at `19`) to matching `kinds` (or all checks when `kinds` is empty), show the reason on the roll card, and report it to the narrator once while active. All three lists (`kinds`, `costs`, `harder`) can grow in extensions and running games.
+- **Harder checks:** each `harder` entry uses the same `if` conditions as `official.plot` against `values@1`. Active entries step matching `kinds` (or all checks when `kinds` is empty) up by `steps` difficulty levels (up to `extreme`), show the reason on the roll card, and report it to the narrator once while active. All three lists (`kinds`, `costs`, `harder`) can grow in extensions and running games.
+
+## Check rule systems
+
+Without `system`, `official.checks` rolls `1d20` against `7 / 11 / 15 / 19` with partial success within `3` and advantage/disadvantage enabled. Add `system` to `official.checks` settings to use a world's own check rules:
+
+- **`d20` (roll over):** `"kind": "d20"` with optional `dice` (default `"1d20"`; accepts `NdS[khK|klK][+/-B]` such as `"2d6+1"` or `"2d20kh1"`), `targets` (`easy`, `normal`, `hard`, optional `extreme`), `edge` (default `true`), `partial` (default `0`, falling short by at most `partial` gives `cost`), and `critical` (`{ "success": 20, "failure": 1 }` on the natural kept dice before bonuses).
+- **`percentile` (roll under):** `"kind": "percentile"` with optional `dice` (default `"1d100"`), `base` (default `50`), `targets` (fixed numbers or `{"percent":50,"shift":0}` scaled from `base`, where harder targets are lower), `edge` (default `true`, keeping the lower roll on advantage and higher on disadvantage), `partial` (exceeding target by at most `partial`), and `critical` (`success` at or below, `failure` at or above on the natural roll).
+- **`pool` (dice pool):** `"kind": "pool"` with `dice` (pool size, default `3`), `sides` (default `10`), `success` (minimum face for one success, default `8`), `targets` (successes needed), `edge` (`"dice"` adds/removes one die with minimum 1, `"reroll"` rolls the pool twice, `"off"` disables edge), `partial` (shortfall with at least 1 success), and `critical` (`success` minimum successes when meeting the target; `failure` minimum `1`s when rolling zero successes).
+
+```json
+{
+  "system": {
+    "kind": "percentile",
+    "base": 60,
+    "targets": { "easy": { "percent": 150 }, "normal": {}, "hard": { "percent": 50 }, "extreme": { "percent": 20 } },
+    "partial": 10,
+    "critical": { "success": 5, "failure": 96 }
+  },
+  "costs": [
+    { "id": "crit-loss", "outcome": "critical-failure", "text": "Your lantern shatters.", "item": "item-1" },
+    { "id": "fallback", "text": "Panic rises.", "value": "panic" }
+  ]
+}
+```
+
+Costs without `outcome` apply to both `failure` and `critical-failure`; a cost with `"outcome": "critical-failure"` takes priority on critical failures.
+
 
 ## Main-line stages, world rules and world values
 
@@ -191,6 +244,31 @@ Example `official.sheet` and `official.plot` settings:
   }
 }
 ```
+
+## Equipment, consumables and trading
+
+Plain worlds only need `official.items.start[]` entries with `name`, optional `about`, and `count`; their bag stays a simple list. When a world uses equipment, consumables or trading, `official.items` also accepts optional `currency`, `shop[]`, and item fields `id`, `slot`, `equipped`, `equippable`, `usable`, `price`, and `effects`:
+
+```json
+{
+  "currency": { "value": "gold", "name": "Gold" },
+  "start": [
+    { "id": "blade", "name": "Short sword", "slot": "weapon", "equipped": true, "price": 6,
+      "effects": { "damage": "1d6", "check": { "attribute": "might", "modifier": 2 } } },
+    { "id": "potion", "name": "Healing draught", "count": 2, "price": 8,
+      "effects": { "heal": "2d4+2" } }
+  ],
+  "shop": [
+    { "id": "shield", "name": "Iron shield", "slot": "armor", "price": 15,
+      "effects": { "armor": 2 }, "about": "Sturdy wooden core with iron rim" }
+  ]
+}
+```
+
+- **Equipment**: items with `slot`, `equipped`, `equippable`, `effects.damage`, or `effects.armor` can be equipped and unequipped (`items@1/equip`, `items@1/unequip`). Equipping into an occupied `slot` replaces the previous item in that slot. Other plugins (such as combat) read equipped gear and effects through `items@1/list`.
+- **Consumables**: items with `usable: true` or `effects.heal` (integer or dice such as `2d4+2`, applied through `health@1`), `effects.change` (sheet value deltas by id), or `effects.move` (sheet stage moves by id) can be consumed via `items@1/use`. If any sheet effect is refused, the whole step rolls back and the item is not spent.
+- **Dropping**: `items@1/drop` removes a validated quantity of a carried item.
+- **Trading**: set `currency` to `{ "value": "<sheet value id>", "name": "..." }` (checked via `values@1` and updated via `sheet@1`) or `{ "item": "<bag item id or name>", "name": "..." }`. `items@1/buy` refuses unaffordable purchases with no partial state change; affordable buys and `items@1/sell` settle currency and items in one atomic step.
 
 ## Hidden events, hidden choices, rewards and periodic planning
 

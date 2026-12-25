@@ -1,20 +1,97 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { APICallError, jsonSchema, streamText, tool, type JSONSchema7 } from "ai";
+import { APICallError, generateText, jsonSchema, streamText, tool, type JSONSchema7 } from "ai";
 import { z } from "zod";
 import { definePlugin, fail, type Json, type Plugin } from "#kernel";
 import { model } from "#contracts/model";
+
+export const reasoningEfforts = ["provider-default", "none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type ReasoningEffort = (typeof reasoningEfforts)[number];
+
+export const modelParamsSchema = z.strictObject({
+  reasoningEffort: z.enum(reasoningEfforts).optional(),
+  maxOutputTokens: z.int().min(1).max(1_000_000).optional(),
+  temperature: z.number().min(0).max(2).optional(),
+  topP: z.number().min(0).max(1).optional(),
+  topK: z.int().min(1).optional(),
+  presencePenalty: z.number().min(-2).max(2).optional(),
+  frequencyPenalty: z.number().min(-2).max(2).optional(),
+  seed: z.int().optional(),
+  stopSequences: z.array(z.string().min(1)).max(16).optional(),
+});
+export type ModelParams = z.infer<typeof modelParamsSchema>;
+
+export const modelPriceSchema = z.strictObject({
+  /** USD per 1M uncached input tokens. */
+  input: z.number().min(0),
+  /** USD per 1M output tokens. */
+  output: z.number().min(0),
+  /** USD per 1M cached input tokens (defaults to `input` when omitted). */
+  cached: z.number().min(0).optional(),
+});
+export type ModelPrice = z.infer<typeof modelPriceSchema>;
 
 export const modelsSchema = z.strictObject({
   /** Servers with an OpenAI-compatible API. `key` names an environment variable; a key itself never goes into a file. */
   providers: z.record(z.string(), z.strictObject({ url: z.url(), key: z.string().optional() })),
   /** Which model does what, as "provider/model". Purposes that are not listed use the default. */
   text: z.object({ default: z.string() }).catchall(z.string()),
+  /** Optional generation parameters per purpose ("default", "narrate", "judge", ...). Purpose fields override "default". */
+  params: z.record(z.string(), modelParamsSchema).optional(),
+  /** Optional USD prices per 1M tokens, keyed by "provider/model" or bare "model". */
+  prices: z.record(z.string(), modelPriceSchema).optional(),
 });
 export type ModelsConfig = z.infer<typeof modelsSchema>;
 export type SavedKey = { url: string; key: string };
 export type ModelsSource = ModelsConfig | (() => { config?: ModelsConfig; keys?: Record<string, SavedKey> });
 type TextOutput = z.output<typeof model.methods.text.output>;
+
+/** Drops unset fields and empty stop lists from a parameter block. */
+export function cleanParams(params?: ModelParams): ModelParams {
+  if (!params) return {};
+  const out: ModelParams = {};
+  if (params.reasoningEffort !== undefined) out.reasoningEffort = params.reasoningEffort;
+  if (params.maxOutputTokens !== undefined) out.maxOutputTokens = params.maxOutputTokens;
+  if (params.temperature !== undefined) out.temperature = params.temperature;
+  if (params.topP !== undefined) out.topP = params.topP;
+  if (params.topK !== undefined) out.topK = params.topK;
+  if (params.presencePenalty !== undefined) out.presencePenalty = params.presencePenalty;
+  if (params.frequencyPenalty !== undefined) out.frequencyPenalty = params.frequencyPenalty;
+  if (params.seed !== undefined) out.seed = params.seed;
+  if (params.stopSequences && params.stopSequences.length > 0) out.stopSequences = params.stopSequences;
+  return out;
+}
+
+/** Merges default parameters with any override for one purpose. */
+export function resolveParams(config: Pick<ModelsConfig, "params">, purpose: string): ModelParams {
+  const base = config.params && Object.hasOwn(config.params, "default") ? config.params.default : undefined;
+  const own = purpose !== "default" && config.params && Object.hasOwn(config.params, purpose) ? config.params[purpose] : undefined;
+  return cleanParams({ ...base, ...own });
+}
+
+/** Finds configured per-1M-token prices by exact "provider/model" or bare "model" name. */
+export function resolvePrice(config: Pick<ModelsConfig, "prices"> | undefined, modelName: string): ModelPrice | undefined {
+  const prices = config?.prices;
+  if (!prices) return undefined;
+  if (Object.hasOwn(prices, modelName)) return prices[modelName];
+  const slash = modelName.indexOf("/");
+  const bare = slash > 0 ? modelName.slice(slash + 1) : "";
+  return bare && Object.hasOwn(prices, bare) ? prices[bare] : undefined;
+}
+
+/** Computes USD cost from token usage and configured prices, or undefined when unpriced. */
+export function estimateCost(
+  config: Pick<ModelsConfig, "prices"> | undefined,
+  modelName: string,
+  usage: { input: number; cached: number; output: number },
+): number | undefined {
+  const price = resolvePrice(config, modelName);
+  if (!price) return undefined;
+  const cached = Math.min(Math.max(0, usage.cached), Math.max(0, usage.input));
+  const uncached = Math.max(0, usage.input - cached);
+  const output = Math.max(0, usage.output);
+  return (uncached * price.input + cached * (price.cached ?? price.input) + output * price.output) / 1_000_000;
+}
 
 /** A silent provider must not hold up a game for ever. */
 const TIMEOUT = 180_000;
@@ -65,7 +142,32 @@ function resolveTarget(
   const apiKey = fromEnv ?? fromFile;
   if (provider.key !== undefined && !apiKey) throw new Error(`The provider "${providerName}" needs the environment variable ${provider.key}`);
   const open = createOpenAICompatible({ name: providerName, baseURL: provider.url, apiKey, fetch: fetchImpl, includeUsage: true });
-  return { name, apiKey, model: open(name.slice(slash + 1)) };
+  return { name, apiKey, model: open(name.slice(slash + 1)), params: resolveParams(config, purpose) };
+}
+
+/** Tests reachability and credentials for one provider/model through the Vercel AI SDK. */
+export async function testConnection(options: {
+  provider: string;
+  model: string;
+  url: string;
+  apiKey?: string;
+  fetch?: typeof fetch;
+  timeout?: number;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const client = createOpenAICompatible({ name: options.provider, baseURL: options.url, apiKey: options.apiKey, fetch: options.fetch });
+    await generateText({
+      model: client(options.model),
+      prompt: "Reply with OK.",
+      maxOutputTokens: 8,
+      maxRetries: 0,
+      abortSignal: AbortSignal.timeout(options.timeout ?? 20_000),
+    });
+    return { ok: true };
+  } catch (error) {
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: scrubKey(rawMessage, options.apiKey) };
+  }
 }
 
 /** Finds the model for a purpose and asks it, through the Vercel AI SDK. */
@@ -83,13 +185,16 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
         return (await demo(input, ctx)) as TextOutput;
       }
       const { purpose, messages, tools, preview } = input;
-      const { name, apiKey, model } = resolveTarget(config, keys, purpose, options.fetch);
+      const { name, apiKey, model, params } = resolveTarget(config, keys, purpose, options.fetch);
+      const { reasoningEffort, ...callParams } = params;
       const names = new Map(tools.map((t) => [encode(t.name), t.name]));
       const abortSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT)]);
       const request = {
         model,
         abortSignal,
         maxRetries: 0,
+        ...callParams,
+        ...(reasoningEffort && reasoningEffort !== "provider-default" ? { reasoning: reasoningEffort } : {}),
         messages: messages.map(({ role, text }) => ({ role, content: text })),
         allowSystemInMessages: true,
         tools: Object.fromEntries(

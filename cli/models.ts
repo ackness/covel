@@ -1,12 +1,25 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { generateText } from "ai";
 import { z } from "zod";
 import { fail } from "#kernel";
-import { modelsSchema, scrubKey, type ModelsConfig, type SavedKey } from "../plugins/models/index.ts";
+import {
+  cleanParams,
+  modelParamsSchema,
+  modelPriceSchema,
+  modelsSchema,
+  testConnection,
+  type ModelParams,
+  type ModelPrice,
+  type ModelsConfig,
+  type SavedKey,
+} from "../plugins/models/index.ts";
 
 const savedKeysSchema = z.record(z.string(), z.strictObject({ url: z.url(), key: z.string().min(1) }));
+const safeKey = (schema: z.ZodString) => schema.refine((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype");
+const purposeKey = safeKey(z.string().trim().min(1).max(64).regex(/^[\w.-]+$/));
+const priceKey = safeKey(z.string().trim().min(1).max(200));
 
 export type ModelProviderView = {
   name: string;
@@ -18,17 +31,21 @@ export type ModelProviderView = {
 export type ModelsView = {
   providers: ModelProviderView[];
   text: Record<string, string>;
+  params?: Record<string, ModelParams>;
+  prices?: Record<string, ModelPrice>;
 };
 
 export const saveModelsSchema = z.strictObject({
   providers: z.array(
     z.strictObject({
-      name: z.string().trim().min(1).max(64).regex(/^[\w.-]+$/),
+      name: purposeKey,
       url: z.url(),
       apiKey: z.string().max(512).optional(),
     }),
   ),
-  text: z.record(z.string().trim().min(1), z.string().trim()),
+  text: z.record(purposeKey, z.string().trim()),
+  params: z.record(purposeKey, modelParamsSchema).optional(),
+  prices: z.record(priceKey, modelPriceSchema).optional(),
 });
 
 export const testModelSchema = z.strictObject({
@@ -84,15 +101,48 @@ export function describeModels(modelsPath?: string): ModelsView {
       keySource: source,
     };
   });
-  return { providers, text: { ...config.text } };
+  return {
+    providers,
+    text: { ...config.text },
+    ...(config.params && Object.keys(config.params).length > 0 ? { params: config.params } : {}),
+    ...(config.prices && Object.keys(config.prices).length > 0 ? { prices: config.prices } : {}),
+  };
+}
+
+function windowsPrincipal(): string {
+  try {
+    const out = execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" });
+    const sid = /S-\d+(?:-\d+)+/.exec(out)?.[0];
+    if (sid) return `*${sid}`;
+  } catch {}
+  return userInfo().username;
+}
+
+function restrictOwnerOnly(path: string, mode: number): void {
+  if (process.platform === "win32") {
+    execFileSync("icacls", [path, "/inheritance:r", "/grant:r", `${windowsPrincipal()}:(F)`], { stdio: "ignore" });
+  } else {
+    chmodSync(path, mode);
+  }
 }
 
 function writeAtomic(path: string, content: string, mode?: number): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, content, mode === undefined ? "utf8" : { encoding: "utf8", mode });
-  if (mode !== undefined) chmodSync(tmp, mode);
-  renameSync(tmp, path);
+  try {
+    if (mode !== undefined) {
+      // Lock down permissions on an empty file before writing secret bytes.
+      writeFileSync(tmp, "", { encoding: "utf8", mode });
+      restrictOwnerOnly(tmp, mode);
+      writeFileSync(tmp, content, "utf8");
+    } else {
+      writeFileSync(tmp, content, "utf8");
+    }
+    renameSync(tmp, path);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
 }
 
 export function saveModels(modelsPath: string, raw: z.infer<typeof saveModelsSchema>): ModelsView {
@@ -136,7 +186,29 @@ export function saveModels(modelsPath: string, raw: z.infer<typeof saveModelsSch
   }
   if (!text.default) throw fail("invalid_input", 'A "default" model is required');
 
-  const config = modelsSchema.parse({ providers, text });
+  // Merge optional generation params; an empty object clears one purpose, omitting `params` preserves existing ones.
+  const mergedParams: Record<string, ModelParams> = { ...(oldConfig?.params ?? {}) };
+  if (input.params !== undefined) {
+    for (const [purpose, value] of Object.entries(input.params)) {
+      const cleaned = cleanParams(value);
+      if (Object.keys(cleaned).length > 0) mergedParams[purpose] = cleaned;
+      else delete mergedParams[purpose];
+    }
+  }
+  const params = Object.keys(mergedParams).length > 0 ? mergedParams : undefined;
+
+  let prices: Record<string, ModelPrice> | undefined = oldConfig?.prices;
+  if (input.prices !== undefined) {
+    const cleaned: Record<string, ModelPrice> = {};
+    for (const [key, value] of Object.entries(input.prices)) {
+      const name = key.trim();
+      if (!name) continue;
+      cleaned[name] = { input: value.input, output: value.output, ...(value.cached !== undefined ? { cached: value.cached } : {}) };
+    }
+    prices = Object.keys(cleaned).length > 0 ? cleaned : undefined;
+  }
+
+  const config = modelsSchema.parse({ providers, text, ...(params ? { params } : {}), ...(prices ? { prices } : {}) });
   writeAtomic(modelsPath, `${JSON.stringify(config, null, 2)}\n`);
   writeAtomic(keysPathOf(modelsPath), `${JSON.stringify(nextKeys, null, 2)}\n`, 0o600);
   return describeModels(modelsPath);
@@ -157,18 +229,12 @@ export async function testModelConnection(
   const sameUrl = Boolean(existing && existing.url === url);
   const resolved = sameUrl && existing ? resolveProviderKey(input.provider, existing, saved) : { apiKey: undefined, source: "none" as const };
   const apiKey = resolved.source === "env" ? resolved.apiKey : input.apiKey?.trim() || resolved.apiKey;
-  try {
-    const client = createOpenAICompatible({ name: input.provider, baseURL: url, apiKey, fetch: options.fetch });
-    await generateText({
-      model: client(input.model),
-      prompt: "Reply with OK.",
-      maxOutputTokens: 8,
-      maxRetries: 0,
-      abortSignal: AbortSignal.timeout(options.timeout ?? 20_000),
-    });
-    return { ok: true };
-  } catch (error) {
-    const rawMessage = error instanceof Error ? error.message : String(error);
-    return { ok: false, error: scrubKey(rawMessage, apiKey) };
-  }
+  return testConnection({
+    provider: input.provider,
+    model: input.model,
+    url,
+    apiKey,
+    fetch: options.fetch,
+    timeout: options.timeout,
+  });
 }
