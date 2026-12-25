@@ -6,6 +6,7 @@ import { Button, IconButton } from "@/components/ui/button.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs.tsx";
+import { viewBlockKeys } from "@/features/story/FormBlock.tsx";
 import { BlockView, type ChooseHandler } from "@/features/story/Prose.tsx";
 import { cn } from "@/lib/utils";
 import { useApp, type GameCallResult } from "@/state/app.tsx";
@@ -116,6 +117,8 @@ function SideTabContent({
 
   const graphMatches = graphState.key === graphKey;
   const graphData = graphMatches ? graphState.data : null;
+  const items = grouped.get(id) ?? [];
+  const keys = viewBlockKeys(items, `panel:${id}:`);
 
   return (
     <>
@@ -141,9 +144,9 @@ function SideTabContent({
           />
         ) : null
       ) : null}
-      {(grouped.get(id) ?? []).map((item, idx) => (
+      {items.map((item, idx) => (
         <BlockView
-          key={`${item.plugin}-${idx}`}
+          key={keys[idx]!}
           block={item.block}
           plugin={item.plugin}
           trends={trends}
@@ -370,13 +373,15 @@ export function SidePanel({
   const failedLabel = t("asset_failed");
   const relationsTitle = tabTitle("official.relations");
 
+  const statusKeys = useMemo(() => viewBlockKeys(status, "status:"), [status]);
+
   const renderSideBody = (allowPopOut: boolean) => (
     <div className="@container/side flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden">
       {status.length > 0 ? (
         <div className="side-status min-w-0 space-y-2.5 border-b border-border p-3.5">
           {status.map((item, i) => (
             <BlockView
-              key={`${item.plugin}-${i}`}
+              key={statusKeys[i]!}
               block={item.block}
               plugin={item.plugin}
               trends={trends}

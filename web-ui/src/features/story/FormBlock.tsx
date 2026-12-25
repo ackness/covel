@@ -19,6 +19,31 @@ type FormValues = Record<string, string | number>;
 
 const EMPTY_SELECT = "__covel_empty__";
 
+/** Deterministic JSON serialization with sorted object keys for stable React keys and baseline signatures. */
+export function stableJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(",")}}`;
+}
+
+/**
+ * Generates stable React keys for a ViewBlock list so prepending cards/text on SSE never shifts FormBlock keys
+ * and wipes in-progress user drafts.
+ */
+export function viewBlockKeys(items: readonly { plugin: string; block: ReadableBlock }[], prefix = ""): string[] {
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const base =
+      item.block.type === "form"
+        ? `${prefix}form:${item.plugin}:${item.block.call}:${item.block.nest ?? ""}:${stableJson(item.block.input)}`
+        : `${prefix}${item.block.type}:${item.plugin}`;
+    const ord = seen.get(base) ?? 0;
+    seen.set(base, ord + 1);
+    return `${base}#${ord}`;
+  });
+}
+
 function formPayload(form: ReadableForm, values: FormValues): Json {
   const out: Record<string, Json> = {};
   for (const field of form.fields) {
@@ -37,7 +62,7 @@ function baselineSignature(form: ReadableForm): string {
   return JSON.stringify([
     form.call,
     form.nest ?? "",
-    form.input,
+    stableJson(form.input),
     form.budget ?? null,
     form.fields.map((f) =>
       f.kind === "number"
@@ -49,23 +74,53 @@ function baselineSignature(form: ReadableForm): string {
   ]);
 }
 
-function effectiveBounds(field: NumberField, costs?: readonly number[]): { min: number; max: number; start: number } {
+type FieldDomain = {
+  empty: boolean;
+  min: number;
+  max: number;
+  start: number;
+  step: number;
+};
+
+/**
+ * Computes the exact legal integer grid for a number field intersecting `[field.min, field.max]`,
+ * the native HTML step grid `field.min + k * step`, and (when `costs` is set) `[base, base + costs.length - 1]`.
+ */
+function legalFieldDomain(field: NumberField, costs?: readonly number[]): FieldDomain {
+  const step = Math.max(1, Math.trunc(field.step));
   const base = field.base ?? field.min;
-  if (!costs) {
-    const start = Math.max(field.min, Math.min(field.max, base));
-    return { min: field.min, max: field.max, start };
+  if (costs && costs.length === 0) {
+    return { empty: true, min: field.min, max: field.max, start: field.min, step };
   }
-  const min = Math.max(field.min, base);
-  const max = Math.max(min, Math.min(field.max, base + costs.length - 1));
-  return { min, max, start: min };
+  const rawLo = costs ? Math.max(field.min, base) : field.min;
+  const rawHi = costs ? Math.min(field.max, base + costs.length - 1) : field.max;
+  const gridMin = field.min + Math.max(0, Math.ceil((rawLo - field.min) / step)) * step;
+  const gridMax = field.min + Math.floor((rawHi - field.min) / step) * step;
+  if (rawLo > rawHi || gridMin > gridMax) {
+    return { empty: true, min: field.min, max: field.max, start: field.min, step };
+  }
+  if (costs) return { empty: false, min: gridMin, max: gridMax, start: gridMin, step };
+  const clampedBase = Math.max(gridMin, Math.min(gridMax, base));
+  const start = gridMin + Math.floor((clampedBase - gridMin) / step) * step;
+  return { empty: false, min: gridMin, max: gridMax, start, step };
+}
+
+function isLegalFieldValue(field: NumberField, value: number, domain: FieldDomain): boolean {
+  return (
+    !domain.empty &&
+    Number.isInteger(value) &&
+    value >= domain.min &&
+    value <= domain.max &&
+    (value - field.min) % domain.step === 0
+  );
 }
 
 function fieldCost(field: NumberField, value: number, costs?: readonly number[]): number {
   const base = field.base ?? field.min;
   if (!costs) return value - base;
-  if (costs.length === 0) return 0;
-  const idx = Math.max(0, Math.min(costs.length - 1, value - base));
-  return costs[idx] ?? 0;
+  const idx = value - base;
+  if (idx < 0 || idx >= costs.length) return Number.NaN;
+  return costs[idx]!;
 }
 
 function formatModifier(score: number): string {
@@ -73,32 +128,55 @@ function formatModifier(score: number): string {
   return mod >= 0 ? `+${mod}` : String(mod);
 }
 
-/** Local balanced allocator (round-robin greedy + exact DP fallback) requiring zero server calls. */
-function solveBalancedBudget(form: ReadableForm): FormValues {
-  const out = initialValuesOf(form.fields);
+function verifyBudgetSolution(
+  nums: readonly NumberField[],
+  domains: readonly FieldDomain[],
+  values: FormValues,
+  total: number,
+  exact: boolean,
+  costs?: readonly number[],
+): boolean {
+  let spent = 0;
+  for (let i = 0; i < nums.length; i++) {
+    const f = nums[i]!;
+    const dom = domains[i]!;
+    const val = Number(values[f.name]);
+    if (!isLegalFieldValue(f, val, dom)) return false;
+    const cost = fieldCost(f, val, costs);
+    if (!Number.isFinite(cost)) return false;
+    spent += cost;
+  }
+  return exact ? spent === total : spent <= total;
+}
+
+/** Local balanced allocator (legal-grid round-robin greedy + pruned exact DP fallback) requiring zero server calls. */
+function solveBalancedBudget(form: ReadableForm): FormValues | null {
   const budget = form.budget;
-  if (!budget) return out;
+  if (!budget) return initialValuesOf(form.fields);
 
   const { total, exact, costs } = budget;
   const nums = form.fields.filter((f): f is NumberField => f.kind === "number");
-  for (const f of nums) {
-    const { start } = effectiveBounds(f, costs);
-    out[f.name] = start;
-  }
+  const domains = nums.map((f) => legalFieldDomain(f, costs));
+  if (domains.some((d) => d.empty)) return null;
 
-  let spent = nums.reduce((sum, f) => sum + fieldCost(f, Number(out[f.name]), costs), 0);
+  const out = initialValuesOf(form.fields);
+  for (let i = 0; i < nums.length; i++) out[nums[i]!.name] = domains[i]!.start;
+
+  let spent = 0;
+  for (let i = 0; i < nums.length; i++) spent += fieldCost(nums[i]!, Number(out[nums[i]!.name]), costs);
   let remaining = total - spent;
 
-  // Balanced round-robin upgrades (always raises the lowest attribute whose next step fits).
+  // Balanced round-robin upgrades over strictly legal grid points.
   for (let guard = 0; guard < 1000 && remaining > 0; guard++) {
     let best: { field: NumberField; nextVal: number; delta: number; cur: number } | null = null;
-    for (const f of nums) {
-      const { max } = effectiveBounds(f, costs);
+    for (let i = 0; i < nums.length; i++) {
+      const f = nums[i]!;
+      const dom = domains[i]!;
       const cur = Number(out[f.name]);
-      const nextVal = cur + f.step;
-      if (nextVal > max) continue;
+      const nextVal = cur + dom.step;
+      if (nextVal > dom.max) continue;
       const delta = fieldCost(f, nextVal, costs) - fieldCost(f, cur, costs);
-      if (delta <= remaining && (best === null || cur < best.cur)) {
+      if (delta > 0 && delta <= remaining && (best === null || cur < best.cur)) {
         best = { field: f, nextVal, delta, cur };
       }
     }
@@ -107,31 +185,53 @@ function solveBalancedBudget(form: ReadableForm): FormValues {
     remaining -= best.delta;
   }
 
-  if (remaining === 0 || (!exact && remaining >= 0)) return out;
+  if (verifyBudgetSolution(nums, domains, out, total, exact, costs)) return out;
 
-  // Exact DP fallback for non-linear cost tables where greedy leaves a remainder.
-  const maxDrop = nums.reduce((s, f) => s + (costs ? 0 : Math.max(0, (f.base ?? f.min) - f.min)), 0);
+  // Compute exact suffix minimum reachable cost so linear scans stop monotonically instead of scanning O(max).
+  const fieldMinCost = nums.map((f, i) => {
+    const dom = domains[i]!;
+    if (!costs) return fieldCost(f, dom.min, undefined);
+    let minC = Infinity;
+    for (let v = dom.min; v <= dom.max; v += dom.step) {
+      const c = fieldCost(f, v, costs);
+      if (c < minC) minC = c;
+    }
+    return minC;
+  });
+  const suffixMinCost = new Array<number>(nums.length).fill(0);
+  for (let i = nums.length - 2; i >= 0; i--) {
+    suffixMinCost[i] = suffixMinCost[i + 1]! + fieldMinCost[i + 1]!;
+  }
+
   let dp = new Map<number, number[]>([[0, []]]);
-  for (const f of nums) {
-    const { min, max } = effectiveBounds(f, costs);
+  for (let i = 0; i < nums.length; i++) {
+    const f = nums[i]!;
+    const dom = domains[i]!;
+    const tailMin = suffixMinCost[i]!;
     const next = new Map<number, number[]>();
     for (const [acc, chosen] of dp) {
-      for (let v = min; v <= max; v += f.step) {
+      for (let v = dom.min; v <= dom.max; v += dom.step) {
         const sum = acc + fieldCost(f, v, costs);
-        if (sum <= total + maxDrop && !next.has(sum)) next.set(sum, [...chosen, v]);
+        if (sum + tailMin > total) {
+          if (!costs) break;
+          continue;
+        }
+        if (!next.has(sum)) next.set(sum, [...chosen, v]);
       }
     }
     dp = next;
+    if (dp.size === 0) return null;
   }
+
   const hit =
     dp.get(total) ??
     (!exact ? [...dp.entries()].filter(([k]) => k <= total).sort((a, b) => b[0] - a[0])[0]?.[1] : undefined);
-  if (hit) {
-    nums.forEach((f, idx) => {
-      out[f.name] = hit[idx]!;
-    });
-  }
-  return out;
+  if (!hit) return null;
+  const solved = initialValuesOf(form.fields);
+  nums.forEach((f, idx) => {
+    solved[f.name] = hit[idx]!;
+  });
+  return verifyBudgetSolution(nums, domains, solved, total, exact, costs) ? solved : null;
 }
 
 /**
@@ -195,16 +295,41 @@ export function FormBlock({
     [block.fields],
   );
 
+  const domains = useMemo(() => {
+    const map = new Map<string, FieldDomain>();
+    for (const f of numberFields) map.set(f.name, legalFieldDomain(f, budget?.costs));
+    return map;
+  }, [budget?.costs, numberFields]);
+
+  const hasEmptyDomain = useMemo(() => {
+    for (const dom of domains.values()) {
+      if (dom.empty) return true;
+    }
+    return false;
+  }, [domains]);
+
+  const allNumbersValid = useMemo(
+    () =>
+      numberFields.every((f) => {
+        const dom = domains.get(f.name)!;
+        return isLegalFieldValue(f, Number(values[f.name] ?? f.value), dom);
+      }),
+    [domains, numberFields, values],
+  );
+
   const spent = useMemo(() => {
-    if (!budget) return 0;
+    if (!budget || !allNumbersValid) return 0;
     return numberFields.reduce((sum, f) => {
       const val = Number(values[f.name] ?? f.value);
-      return sum + fieldCost(f, val, budget.costs);
+      const cost = fieldCost(f, val, budget.costs);
+      return Number.isFinite(cost) ? sum + cost : sum;
     }, 0);
-  }, [budget, numberFields, values]);
+  }, [allNumbersValid, budget, numberFields, values]);
 
   const remaining = budget ? budget.total - spent : 0;
-  const budgetValid = !budget || (budget.exact ? remaining === 0 : remaining >= 0);
+  const budgetValid = !budget || (allNumbersValid && (budget.exact ? remaining === 0 : remaining >= 0));
+
+  const autoFillSolution = useMemo(() => (budget ? solveBalancedBudget(block) : null), [block, budget]);
 
   const dirty = useMemo(
     () => block.fields.some((f) => String(values[f.name] ?? f.value) !== String(f.value)),
@@ -213,12 +338,13 @@ export function FormBlock({
 
   const atBudgetBase = useMemo(() => {
     if (!budget) return !dirty;
+    if (hasEmptyDomain) return true;
     return block.fields.every((f) =>
       f.kind === "number"
-        ? Number(values[f.name] ?? f.value) === effectiveBounds(f, budget.costs).start
+        ? Number(values[f.name] ?? f.value) === domains.get(f.name)!.start
         : String(values[f.name] ?? f.value) === String(f.value),
     );
-  }, [block.fields, budget, dirty, values]);
+  }, [block.fields, budget, dirty, domains, hasEmptyDomain, values]);
 
   const hasActiveFilter = useMemo(() => {
     if (!isFilter) return false;
@@ -245,14 +371,15 @@ export function FormBlock({
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!budgetValid || (isValueOnly && !dirty)) return;
+    if (!allNumbersValid || !budgetValid || (isValueOnly && !dirty)) return;
     submitValues(values);
   };
 
   const handleReset = () => {
     if (budget) {
+      if (hasEmptyDomain) return;
       const reset: FormValues = initialValuesOf(block.fields);
-      for (const f of numberFields) reset[f.name] = effectiveBounds(f, budget.costs).start;
+      for (const f of numberFields) reset[f.name] = domains.get(f.name)!.start;
       setDraft({ sig: baseSig, values: reset });
     } else {
       setDraft({ sig: baseSig, values: initialValuesOf(block.fields) });
@@ -260,7 +387,8 @@ export function FormBlock({
   };
 
   const handleAutoFill = () => {
-    setDraft({ sig: baseSig, values: solveBalancedBudget(block) });
+    if (!autoFillSolution) return;
+    setDraft({ sig: baseSig, values: autoFillSolution });
   };
 
   const handleClearFilter = () => {
@@ -274,7 +402,7 @@ export function FormBlock({
     submitValues(cleared);
   };
 
-  const canSubmit = !disabled && !submitting && budgetValid && (!isValueOnly || dirty);
+  const canSubmit = !disabled && !submitting && allNumbersValid && budgetValid && (!isValueOnly || dirty);
   const submitLabel = block.submit || t("form_apply");
 
   const renderNonNumberField = (field: Exclude<FormField, NumberField>) => {
@@ -400,13 +528,15 @@ export function FormBlock({
                   </div>
                 );
               }
-              const { min, max } = effectiveBounds(field, budget.costs);
+              const dom = domains.get(field.name)!;
               const val = Number(values[field.name] ?? field.value);
-              const canStepUp = val + field.step <= max;
-              const nextCost = canStepUp
-                ? fieldCost(field, val + field.step, budget.costs) - fieldCost(field, val, budget.costs)
-                : 0;
-              const incBlocked = !canStepUp || nextCost > remaining;
+              const valLegal = isLegalFieldValue(field, val, dom);
+              const canStepUp = !dom.empty && val + dom.step <= dom.max;
+              const nextCost =
+                valLegal && canStepUp
+                  ? fieldCost(field, val + dom.step, budget.costs) - fieldCost(field, val, budget.costs)
+                  : Number.NaN;
+              const incBlocked = dom.empty || !canStepUp || (Number.isFinite(nextCost) && nextCost > remaining);
               const hintNode = (
                 <span className="inline-flex items-center gap-1.5">
                   {field.display === "score" ? (
@@ -414,7 +544,7 @@ export function FormBlock({
                       {formatModifier(val)}
                     </Badge>
                   ) : null}
-                  {budget.costs && canStepUp ? (
+                  {budget.costs && canStepUp && Number.isFinite(nextCost) ? (
                     <span className="text-[11px] text-muted-foreground">
                       {t("form_next_cost", { count: nextCost })}
                     </span>
@@ -438,15 +568,17 @@ export function FormBlock({
                   <NumberStepper
                     size="sm"
                     value={val}
-                    min={min}
-                    max={max}
-                    step={field.step}
-                    disabled={disabled || submitting}
+                    min={dom.min}
+                    max={dom.max}
+                    step={dom.step}
+                    disabled={disabled || submitting || dom.empty}
                     incrementDisabled={incBlocked}
                     aria-label={field.label}
-                    hint={field.display === "score" || (budget.costs && canStepUp) ? hintNode : undefined}
+                    hint={field.display === "score" || (budget.costs && canStepUp && Number.isFinite(nextCost)) ? hintNode : undefined}
                     onChange={(next) => {
-                      const clamped = Math.max(min, Math.min(max, Math.round(next)));
+                      if (dom.empty) return;
+                      const snapped = dom.min + Math.round((next - dom.min) / dom.step) * dom.step;
+                      const clamped = Math.max(dom.min, Math.min(dom.max, snapped));
                       setFieldValue(field.name, clamped);
                     }}
                   />
@@ -473,7 +605,7 @@ export function FormBlock({
                   variant="secondary"
                   size="sm"
                   data-slot="form-auto-fill"
-                  disabled={disabled || submitting}
+                  disabled={disabled || submitting || !autoFillSolution}
                   onClick={handleAutoFill}
                 >
                   <Sparkles aria-hidden="true" />
@@ -517,6 +649,7 @@ export function FormBlock({
       <div className="flex min-w-0 flex-col gap-2">
         {block.fields.map((field) => {
           if (field.kind === "number") {
+            const dom = domains.get(field.name)!;
             const val = Number(values[field.name] ?? field.value);
             return (
               <div
@@ -532,12 +665,16 @@ export function FormBlock({
                   inline={block.inline}
                   size="sm"
                   value={val}
-                  min={field.min}
-                  max={field.max}
-                  step={field.step}
-                  disabled={disabled || submitting}
+                  min={dom.min}
+                  max={dom.max}
+                  step={dom.step}
+                  disabled={disabled || submitting || dom.empty}
                   aria-label={field.label}
-                  onChange={(next) => setFieldValue(field.name, Math.round(next))}
+                  onChange={(next) => {
+                    if (dom.empty) return;
+                    const snapped = dom.min + Math.round((next - dom.min) / dom.step) * dom.step;
+                    setFieldValue(field.name, Math.max(dom.min, Math.min(dom.max, snapped)));
+                  }}
                 />
               </div>
             );

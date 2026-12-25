@@ -187,6 +187,18 @@ test("lantern-barrow: 27-pt FormBlock allocator (KeyCap, modifiers, next-cost, R
   await aside.locator("[data-slot='form-block'][data-plugin='official.checks']").first().waitFor({ state: "visible" });
   await assertNoOverflow(page, "lantern-barrow 240px checks forms");
 
+  // Regression #5: typing a draft in Custom check Action survives SSE prepending the first Check log card.
+  const actionInput = aside.locator("[data-slot='form-block'][data-plugin='official.checks'] [data-field='what'] input");
+  await actionInput.fill("Force the bronze lock");
+  await aside.getByRole("button", { name: "Roll 1d20" }).click();
+  await waitForState(page, "idle");
+  await aside.getByRole("heading", { name: "Check log (1)" }).waitFor({ state: "visible" });
+  assert.equal(
+    await actionInput.inputValue(),
+    "Force the bronze lock",
+    "SSE prepending a card must not shift FormBlock keys and wipe an in-progress draft",
+  );
+
   // Clear any unread indicators accumulated from earlier setup/lore turns, then verify fresh background tab updates trigger tab-unread dots.
   while ((await aside.locator("[data-slot='tab-unread']").count()) > 0) {
     await aside.locator("[data-slot='tab-unread']").first().locator("xpath=ancestor::button[1]").click();
@@ -262,6 +274,19 @@ test("desktop: FloatingPanel pop-out, pointer/keyboard drag, corner resize, view
   await floating.locator("[data-slot='floating-panel-reset']").click();
   const resetBox = await floating.boundingBox();
   assert.ok(resetBox && Math.abs(resetBox.x - initialBox.x) <= 2 && Math.abs(resetBox.width - initialBox.width) <= 2);
+
+  // Regression #19: short desktop viewport (1200x200) clamps panel height so bottom resize handle stays reachable inside viewport.
+  await page.setViewportSize({ width: 1200, height: 200 });
+  await page.waitForFunction(() => {
+    const el = document.querySelector("[data-slot='floating-panel']");
+    return Boolean(el && el.getBoundingClientRect().bottom <= 200);
+  });
+  const shortFloatBox = await floating.boundingBox();
+  const shortResizeBox = await resizeHandle.boundingBox();
+  assert.ok(shortFloatBox && shortFloatBox.y >= 0 && shortFloatBox.y + shortFloatBox.height <= 200, `short viewport clipped floating panel: ${JSON.stringify(shortFloatBox)}`);
+  assert.ok(shortResizeBox && shortResizeBox.y + shortResizeBox.height <= 200, `short viewport clipped resize handle: ${JSON.stringify(shortResizeBox)}`);
+  await page.setViewportSize(VIEWPORTS.desktop);
+  await floating.locator("[data-slot='floating-panel-reset']").click();
 
   // Pressing Escape on drag handle docks the panel cleanly back to the docked sidebar.
   await dragHandle.focus();
@@ -467,7 +492,152 @@ test("desktop: Fork as new save forks from an earlier step, displays lineage on 
   assert.match(continuedStory, /Meet Mio on the rooftop\./);
   assert.match(continuedStory, /Head to the library instead\./);
   assert.doesNotMatch(continuedStory, /Walk down to the courtyard\./);
-
   await assertNoOverflow(page, "desktop forked save continue");
+
+  // Regression #11: navigating back to Home while /fork is in flight must NOT yank the player into the new fork.
+  let releaseFork: (() => void) | null = null;
+  let forkContinued!: () => void;
+  const forkDone = new Promise<void>((resolve) => { forkContinued = resolve; });
+  const forkIntercepted = new Promise<void>((resolve) => {
+    void page.route(
+      "**/games/*/fork",
+      async (route) => {
+        resolve();
+        await new Promise<void>((go) => { releaseFork = go; });
+        await route.continue();
+        forkContinued();
+      },
+      { times: 1 },
+    );
+  });
+  await page.locator("[data-slot='fork-step-btn']").last().click();
+  await forkIntercepted;
+  await page.locator(".game header button.back-link").click();
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  releaseFork!();
+  await forkDone;
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="saves-list"] [data-slot="save-row"]').length >= 2);
+  assert.equal(await page.locator('[data-slot="home-view"]').isVisible(), true, "delayed /fork must keep user on Home after navigating back");
+  assert.equal(await page.evaluate(() => location.hash === "" || location.hash === "#/"), true);
+
+  await assertClean();
+});
+
+test("FormBlock edge cases (#9 off-grid base / empty costs intersection, #20 large-range linear early-stop)", async (t) => {
+  const { page, assertClean } = await openReact(t, { viewport: VIEWPORTS.desktop });
+  const id = await createAndOpen(page, "haruka-academy", "en");
+  await waitForState(page, "idle");
+
+  // Helper to serve synthetic SSE screen+views events with custom focus FormBlocks and inspect real Chromium FormBlock + HTML5 validity.
+  async function openSyntheticForm(block: Record<string, unknown>) {
+    await page.evaluate(() => { location.hash = "#/"; });
+    await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+    const screen = { type: "screen", steps: [] };
+    const views = {
+      type: "views",
+      status: [],
+      panel: [],
+      focus: [{ plugin: "official.character", block }],
+      ideas: [],
+      scene: [],
+      undo: false,
+      branches: [],
+      main: "official.character",
+      canPropose: false,
+      on: ["official.character"],
+      extensions: [],
+      seen: 1,
+    };
+    const sseBody = `data: ${JSON.stringify(screen)}\n\ndata: ${JSON.stringify(views)}\n\n`;
+    await page.route("**/games/*/events*", async (route) => {
+      await route.fulfill({
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
+        body: sseBody,
+      });
+    });
+    await page.evaluate((gid: string) => {
+      location.hash = `#/${encodeURIComponent(gid)}`;
+    }, id);
+    await page.locator("[data-slot='point-buy']").waitFor({ state: "visible" });
+  }
+
+  // Case #9a: off-grid base (X: min=0, max=6, base=1, step=2, value=2; Y: min=0, max=3, base=0, step=1, value=0; exact budget=2).
+  await openSyntheticForm({
+    type: "form",
+    title: "Off-grid allocation",
+    submit: "Confirm",
+    call: "character@1/allocate",
+    input: {},
+    nest: "scores",
+    inline: false,
+    budget: { total: 2, exact: true },
+    fields: [
+      { kind: "number", name: "x", label: "X", value: 2, min: 0, max: 6, step: 2, base: 1 },
+      { kind: "number", name: "y", label: "Y", value: 0, min: 0, max: 3, step: 1, base: 0 },
+    ],
+  });
+  const pb = page.locator("[data-slot='point-buy']");
+  await pb.locator("[data-slot='form-auto-fill']").click();
+  await page.waitForFunction(() => {
+    const inputs = [...document.querySelectorAll<HTMLInputElement>("[data-slot='point-buy'] input[type='number']")];
+    return inputs.length === 2 && (Number(inputs[0]!.value) - 1) + Number(inputs[1]!.value) === 2;
+  });
+  assert.match((await pb.locator("[data-slot='budget-badge']").textContent()) ?? "", /0 remaining/);
+  assert.equal(await pb.locator("[data-slot='form-submit']").isDisabled(), false);
+  const validity = await page.evaluate(() => {
+    const inputs = [...document.querySelectorAll<HTMLInputElement>("[data-slot='point-buy'] input[type='number']")];
+    return inputs.map((el) => ({ value: Number(el.value), valid: el.validity.valid, stepMismatch: el.validity.stepMismatch }));
+  });
+  assert.equal(validity.length, 2);
+  for (const item of validity) {
+    assert.equal(item.valid, true, `expected valid native input, got ${JSON.stringify(item)}`);
+    assert.equal(item.stepMismatch, false, `must not produce stepMismatch: ${JSON.stringify(item)}`);
+  }
+  assert.equal((validity[0]!.value - 1) + validity[1]!.value, 2);
+  await page.unroute("**/games/*/events*");
+
+  // Case #9b: empty intersection (base=0, min=2, max=3, costs=[0,1]) must disable Auto-fill, stepper, and Submit.
+  await openSyntheticForm({
+    type: "form",
+    title: "Empty intersection",
+    submit: "Confirm",
+    call: "character@1/allocate",
+    input: {},
+    nest: "scores",
+    inline: false,
+    budget: { total: 1, exact: true, costs: [0, 1] },
+    fields: [
+      { kind: "number", name: "a", label: "A", value: 2, min: 2, max: 3, step: 1, base: 0 },
+    ],
+  });
+  assert.equal(await pb.locator("[data-slot='form-auto-fill']").isDisabled(), true, "empty intersection disables Auto-fill");
+  assert.equal(await pb.locator("[data-slot='form-submit']").isDisabled(), true, "empty intersection disables Submit");
+  assert.equal(await pb.locator("[data-slot='number-stepper-input']").isDisabled(), true, "empty intersection disables stepper input");
+  await page.unroute("**/games/*/events*");
+
+  // Case #20: large linear range (0..50000, exact budget 500) resolves immediately via monotonic early-stop.
+  await openSyntheticForm({
+    type: "form",
+    title: "Large range",
+    submit: "Confirm",
+    call: "character@1/allocate",
+    input: {},
+    nest: "scores",
+    inline: false,
+    budget: { total: 500, exact: true },
+    fields: [
+      { kind: "number", name: "a", label: "A", value: 0, min: 0, max: 50000, step: 1, base: 0 },
+      { kind: "number", name: "b", label: "B", value: 0, min: 0, max: 50000, step: 1, base: 0 },
+    ],
+  });
+  const t0 = Date.now();
+  await pb.locator("[data-slot='form-auto-fill']").click();
+  const elapsedMs = Date.now() - t0;
+  assert.match((await pb.locator("[data-slot='budget-badge']").textContent()) ?? "", /0 remaining/);
+  assert.equal(await pb.locator("[data-slot='form-submit']").isDisabled(), false);
+  assert.ok(elapsedMs < 1000, `large-range auto-fill should finish fast, took ${elapsedMs}ms`);
+  await page.unroute("**/games/*/events*");
+
   await assertClean();
 });
