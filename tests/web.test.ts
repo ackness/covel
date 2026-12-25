@@ -14,9 +14,9 @@ import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
 import { initialWorld, parseInline, parseProse, proposalCards } from "../web/page/format.ts";
-import { createWeb } from "../web/server.ts";
+import { createWeb, type UiMode } from "../web/server.ts";
 
-async function setup(t: TestContext, password?: string, folder?: string) {
+async function setup(t: TestContext, password?: string, folder?: string, ui?: UiMode) {
   const packs = findPacks({ packs: folder });
   const { plugins, texts } = await loadPlugins(packs);
   const kernel = createKernel({
@@ -24,7 +24,7 @@ async function setup(t: TestContext, password?: string, folder?: string) {
     texts,
     random: () => 0.5,
   });
-  const server = createWeb({ kernel, hasModel: false, packs, password }).listen(0, "127.0.0.1");
+  const server = createWeb({ kernel, hasModel: false, packs, password, ui }).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => {
     server.closeAllConnections();
@@ -363,7 +363,7 @@ test("story formatting handles blocks, inline marks, streaming and never produce
   for (const path of globSync("web/page/**/*.ts"))
     assert.doesNotMatch(readFileSync(path, "utf8"), /\b(innerHTML|outerHTML|insertAdjacentHTML)\b/, path);
 
-  const { base } = await setup(t);
+  const { base } = await setup(t, undefined, undefined, "legacy");
   for (const [path, type] of [
     ["/page.js", /^text\/javascript\b/],
     ["/format.ts", /^text\/javascript\b/],
@@ -378,6 +378,30 @@ test("story formatting handles blocks, inline marks, streaming and never produce
     assert.equal(res.headers.get("content-security-policy"), "default-src 'self'", path);
   }
   for (const bad of ["/tsconfig.json", "/../server.ts", "/%2e%2e/server.ts", "/missing.ts", "/settings/missing.ts", "/a/b/c.ts"]) {
+    assert.equal((await fetch(base + bad)).status, 404, bad);
+  }
+});
+
+test("react web-ui mode serves built index and /ui assets safely while isolating /assets", async (t) => {
+  const distIndex = globSync("web-ui/dist/index.html")[0];
+  if (!distIndex) return;
+  const { base } = await setup(t, undefined, undefined, "react");
+  const root = await fetch(`${base}/`);
+  assert.equal(root.status, 200);
+  assert.match(root.headers.get("content-type") ?? "", /^text\/html\b/);
+  assert.equal(root.headers.get("x-content-type-options"), "nosniff");
+  assert.match(root.headers.get("content-security-policy") ?? "", /script-src 'self'/);
+  const html = await root.text();
+  const assetMatch = html.match(/\/ui\/[\w.-]+\.(?:js|css)/);
+  assert.ok(assetMatch, "built index.html references /ui/* bundle");
+  const bundle = await fetch(`${base}${assetMatch[0]}`);
+  assert.equal(bundle.status, 200);
+  assert.equal(bundle.headers.get("x-content-type-options"), "nosniff");
+  assert.match(bundle.headers.get("cache-control") ?? "", /immutable/);
+  assert.equal(bundle.headers.get("content-security-policy"), "default-src 'self'");
+  assert.equal((await fetch(`${base}/icon.png`)).status, 200);
+  assert.equal((await fetch(`${base}/assets`)).status, 200);
+  for (const bad of ["/page.js", "/ui/../index.html", "/ui/%2e%2e/index.html", "/ui/missing.js", "/ui/sub/a.js"]) {
     assert.equal((await fetch(base + bad)).status, 404, bad);
   }
 });

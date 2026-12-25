@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
@@ -31,11 +32,13 @@ import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 /** The command line and the page say many of the same things, so they share their words. */
 const texts = readTexts(join(import.meta.dirname, "../cli/texts"));
 const page = join(import.meta.dirname, "page");
+const uiDir = join(import.meta.dirname, "../web-ui/dist");
 const files: Record<string, string> = { "/": "index.html", "/page.js": "page.ts", "/icon.png": "icon.png" };
 const PAGE_MODULE = /^\/(?:[\w-]+\/)?[\w-]+\.(?:ts|css)$/;
+const UI_ASSET = /^\/ui\/[\w-]+(?:\.[\w-]+)*\.(?:js|css|woff2?|png|svg)$/;
 const mime: Record<string, string> = {
-  ".html": "text/html; charset=utf-8", ".ts": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
-  ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg",
+  ".html": "text/html; charset=utf-8", ".ts": "text/javascript; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".svg": "image/svg+xml",
   ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
   ".ogg": "audio/ogg", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".webm": "audio/webm",
 };
@@ -190,15 +193,17 @@ export function indexVersions(steps: readonly Step[], render: (shown: Step["show
 /** Sibling reply versions sharing the same real parent as `seq`, oldest first; undefined unless >= 2 exist. */
 export const versionsOf = (steps: readonly Step[], seq: number, render: (shown: Step["shows"][number]) => { type: string; text?: string }) => indexVersions(steps, render)(seq);
 
+export type UiMode = "auto" | "react" | "legacy";
+
 export type WebOptions =
   | {
       kernel: Kernel; assets?: AssetStore; debug?: DebugStore; hasModel: boolean; models?: Record<string, string>;
-      modelsPath?: string; gamesPath?: string; packsDir?: string;
+      modelsPath?: string; gamesPath?: string; packsDir?: string; ui?: UiMode;
       reload?: () => Promise<{ kernel: Kernel; packs: Packs }>; cancelBackground?: () => Promise<unknown>;
       packs: Packs; password?: string; testFetch?: typeof fetch; packFetch?: typeof fetch; public?: undefined;
     }
   | {
-      public: PublicVisitors; password?: string; testFetch?: typeof fetch; packFetch?: undefined;
+      public: PublicVisitors; password?: string; testFetch?: typeof fetch; packFetch?: undefined; ui?: UiMode;
       kernel?: undefined; assets?: undefined; debug?: undefined; packs?: undefined; hasModel?: undefined;
       models?: undefined; modelsPath?: undefined; gamesPath?: undefined; packsDir?: undefined; reload?: undefined; cancelBackground?: undefined;
     };
@@ -208,6 +213,11 @@ export type WebOptions =
  * Everybody plays the same games in private mode; in public mode each visitor gets an isolated in-memory kernel.
  */
 export function createWeb(options: WebOptions) {
+  const uiMode: UiMode = options.ui ?? (process.env.COVEL_UI === "legacy" || process.env.COVEL_UI === "react" ? process.env.COVEL_UI : "auto");
+  const reactIndex = join(uiDir, "index.html");
+  const hasReact = existsSync(reactIndex);
+  if (uiMode === "react" && !hasReact) throw new Error("React web UI is not built. Run: pnpm --dir web-ui run build");
+  const useReact = uiMode !== "legacy" && hasReact;
   const visitors = options.public, assets = visitors ? undefined : options.assets, debugStore = visitors ? undefined : options.debug;
   const { password, modelsPath, gamesPath, packsDir, reload, packFetch } = options;
   let kernel = options.kernel, packs = visitors ? visitors.packs : options.packs;
@@ -336,8 +346,16 @@ export function createWeb(options: WebOptions) {
     if (closing) throw fail("unavailable", "Server is shutting down", { retryable: true });
     if (!admit(request)) { response.writeHead(password ? 401 : 403, password ? { "www-authenticate": 'Basic realm="Covel", charset="UTF-8"' } : {}).end(); return; }
     const language = canonicalLanguage(url.searchParams.get("language") ?? "en");
-    const file = files[url.pathname] ?? (PAGE_MODULE.test(url.pathname) ? url.pathname.slice(1) : undefined);
-    if (request.method === "GET" && file) return sendFile(response, join(page, file));
+    if (request.method === "GET") {
+      if (useReact) {
+        if (url.pathname === "/") return sendFile(response, reactIndex, "no-cache", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'");
+        if (UI_ASSET.test(url.pathname)) return sendFile(response, join(uiDir, url.pathname.slice(1)), "public, max-age=31536000, immutable");
+        if (url.pathname === "/icon.png") return sendFile(response, join(page, "icon.png"));
+      } else {
+        const file = files[url.pathname] ?? (PAGE_MODULE.test(url.pathname) ? url.pathname.slice(1) : undefined);
+        if (file) return sendFile(response, join(page, file));
+      }
+    }
     if (!["same-origin", "none", undefined].includes(request.headers["sec-fetch-site"] as string | undefined)) throw fail("not_allowed", "Not from another website");
 
     const [area, id, action, ...rest] = url.pathname.split("/").slice(1);
@@ -790,11 +808,11 @@ function sendJson(response: ServerResponse, value: unknown, status = 200): void 
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(value));
 }
 
-async function sendFile(response: ServerResponse, path: string): Promise<void> {
+async function sendFile(response: ServerResponse, path: string, cacheControl = "no-cache", csp = "default-src 'self'"): Promise<void> {
   const type = extname(path);
   const content = await readFile(path).catch(() => { throw fail("not_found", "No such file"); });
   response.writeHead(200, {
     "content-type": mime[type] ?? "application/octet-stream", "x-content-type-options": "nosniff",
-    "cache-control": "no-cache", "content-security-policy": "default-src 'self'",
+    "cache-control": cacheControl, "content-security-policy": csp,
   }).end(type === ".ts" ? stripTypeScriptTypes(content.toString()) : content);
 }

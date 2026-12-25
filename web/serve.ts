@@ -17,8 +17,11 @@ const { values: args } = parseArgs({
     public: { type: "boolean", default: false },
     "trust-proxy": { type: "boolean", default: false },
     "allow-model": { type: "string", multiple: true },
+    ui: { type: "string", default: process.env.COVEL_UI ?? "auto" },
   },
 });
+
+if (args.ui !== "auto" && args.ui !== "react" && args.ui !== "legacy") throw new Error(`Invalid ui: ${args.ui}`);
 
 if (!/^\d+$/.test(args.port)) throw new Error(`Invalid port: ${args.port}`);
 const port = Number(args.port);
@@ -47,8 +50,9 @@ const server = args.public
   ? createWeb({
       public: await createPublicVisitors({ worlds: args.worlds, themes: args.themes, trustProxy: args["trust-proxy"], allowedModels }),
       password: process.env.COVEL_PASSWORD,
+      ui: args.ui,
     })
-  : createWeb({ ...program!, password: process.env.COVEL_PASSWORD });
+  : createWeb({ ...program!, password: process.env.COVEL_PASSWORD, ui: args.ui });
 
 let releaseHealth: (() => void) | undefined;
 server.listen(port, rawHost, () => {
