@@ -8,6 +8,13 @@ import { cn } from "@/lib/utils";
 
 export type ChooseHandler = (option: { call: string; input: Json }) => void;
 
+/** Counts visual character units (CJK/fullwidth = 2) so descriptive Chinese or English card values stack cleanly. */
+function visualLength(text: string): number {
+  let n = 0;
+  for (const ch of text) n += ch.charCodeAt(0) > 0x2e7f ? 2 : 1;
+  return n;
+}
+
 export function renderInline(nodes: Inline[]): ReactNode {
   return nodes.map((node, i) => {
     if (typeof node === "string") return <Fragment key={i}>{node}</Fragment>;
@@ -39,7 +46,7 @@ export function Prose({
   if (cast.length === 0) {
     const blocks = parseProse(text, streaming);
     return (
-      <div className={cn("prose covel-prose", className)}>
+      <div data-slot="prose-block" className={cn("prose covel-prose", className)}>
         {blocks.map((block, i) => {
           const isLast = i === blocks.length - 1;
           if (block.type === "hr") return <hr key={i} className="my-5 border-border" />;
@@ -70,7 +77,7 @@ export function Prose({
   const { blocks: kept, tailLive } = splitProseBlocks(text, streaming);
 
   return (
-    <div className={cn("prose covel-prose space-y-3", className)}>
+    <div data-slot="prose-block" className={cn("prose covel-prose space-y-3", className)}>
       {kept.map((b, i) => {
         const isLastBlock = i === kept.length - 1;
         const live = tailLive && isLastBlock;
@@ -112,7 +119,7 @@ export function Prose({
               return (
                 <div
                   key={j}
-                  className="dialogue-line flex items-start gap-3 rounded-md border border-border/70 bg-card/65 px-3.5 py-2.5 shadow-[var(--shadow-sm)]"
+                  className="dialogue-line flex items-start gap-3 rounded-md border border-border/70 bg-card/65 px-3.5 py-2.5 shadow-[var(--card-shadow)]"
                 >
                   {avatar !== undefined ? (
                     <AssetImage
@@ -203,9 +210,10 @@ export function BlockView({
   if (block.type === "card") {
     return (
       <section
+        data-slot="side-card"
         data-plugin={plugin}
         className={cn(
-          "card rounded-md border border-border bg-card p-3.5 shadow-[var(--shadow-sm)] space-y-2.5",
+          "card min-w-0 overflow-hidden rounded-md border border-border bg-card p-3.5 shadow-[var(--card-shadow)] space-y-2.5",
           className,
         )}
       >
@@ -220,28 +228,49 @@ export function BlockView({
             />
           </div>
         ) : null}
-        <h2 className="text-sm font-semibold tracking-tight text-foreground">{block.title}</h2>
+        <h2 className="break-words text-sm font-semibold tracking-tight text-foreground">{block.title}</h2>
         {block.text !== undefined ? (
-          <p className="text-xs leading-relaxed text-muted-foreground whitespace-pre-line">{block.text}</p>
+          <p className="break-words text-xs leading-relaxed text-muted-foreground whitespace-pre-line">{block.text}</p>
         ) : null}
         {block.rows.length > 0 ? (
-          <div className="space-y-2 pt-0.5">
+          <div className="min-w-0 space-y-1.5 pt-0.5">
             {block.rows.map((row, i) => {
               const key = plugin ? `${plugin}\0${block.title}\0${row.name}` : "";
               const trend = key ? trends?.get(key) : undefined;
               if (row.share !== undefined) {
                 return (
-                  <div key={`${row.name}-${i}`} className="row" data-trend={trend}>
+                  <div key={`${row.name}-${i}`} data-slot="card-row" className="row min-w-0" data-trend={trend}>
                     <MeterBar label={row.name} valueText={row.value} share={row.share} trend={trend} />
+                  </div>
+                );
+              }
+              const stacked =
+                row.value.includes("\n") ||
+                visualLength(row.value) > 14 ||
+                visualLength(row.name) + visualLength(row.value) > 24;
+              if (stacked) {
+                return (
+                  <div
+                    key={`${row.name}-${i}`}
+                    data-slot="card-row"
+                    data-row-layout="stacked"
+                    className="row flex min-w-0 flex-col gap-1 border-b border-border/45 py-1.5 text-xs last:border-b-0 last:pb-0"
+                  >
+                    <span className="min-w-0 break-words font-medium text-foreground">{row.name}</span>
+                    <span className="min-w-0 break-words whitespace-pre-line leading-relaxed text-muted-foreground">
+                      {row.value}
+                    </span>
                   </div>
                 );
               }
               return (
                 <div
                   key={`${row.name}-${i}`}
-                  className="row flex items-baseline justify-between gap-3 text-xs"
+                  data-slot="card-row"
+                  data-row-layout="inline"
+                  className="row flex min-w-0 items-baseline justify-between gap-3 py-0.5 text-xs"
                 >
-                  <span className="min-w-0 shrink text-muted-foreground">{row.name}</span>
+                  <span className="min-w-0 break-words text-muted-foreground">{row.name}</span>
                   <span className="covel-tabular shrink-0 text-end font-medium text-foreground">{row.value}</span>
                 </div>
               );
