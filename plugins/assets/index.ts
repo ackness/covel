@@ -86,34 +86,46 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
   let lastStat = "";
 
   const assertSafeDir = () => {
-    if (memory || !fs.existsSync(dir)) return;
-    const stat = fs.lstatSync(dir);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) throw fail("not_allowed", "Asset storage directory is invalid");
+    if (memory) return;
+    try {
+      const stat = fs.lstatSync(dir);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) throw fail("not_allowed", "Asset storage directory is invalid");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  };
+  const statRegular = (target: string, message: string) => {
+    try {
+      const st = fs.lstatSync(target);
+      if (st.isSymbolicLink() || !st.isFile()) throw fail("not_allowed", message);
+      return st;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
   };
   const safeFile = (name: string) => {
     const target = resolve(dir, name);
     if (!target.startsWith(`${dir}${sep}`)) throw fail("not_allowed", "Invalid asset path");
-    if (fs.existsSync(target) && (fs.lstatSync(target).isSymbolicLink() || !fs.lstatSync(target).isFile()))
-      throw fail("not_allowed", "Invalid asset file");
+    statRegular(target, "Invalid asset file");
     return target;
   };
   const statSig = (): string => {
-    if (memory || !fs.existsSync(indexPath)) return "";
-    const st = fs.lstatSync(safeFile("index.json"));
-    return `${st.mtimeMs}:${st.size}:${st.ino}`;
+    if (memory) return "";
+    const st = statRegular(indexPath, "Invalid asset file");
+    return st ? `${st.mtimeMs}:${st.size}:${st.ino}` : "";
   };
   const reloadIndex = (force = false) => {
     if (memory) return;
     assertSafeDir();
-    if (!fs.existsSync(indexPath)) {
+    const st = statRegular(indexPath, "Invalid asset file");
+    if (!st) {
       if (force || lastStat !== "") (records.clear(), (lastStat = ""));
       return;
     }
-    const path = safeFile("index.json");
-    const st = fs.lstatSync(path);
     const sig = `${st.mtimeMs}:${st.size}:${st.ino}`;
     if (!force && sig === lastStat) return;
-    const parsed = indexSchema.safeParse(JSON.parse(fs.readFileSync(path, "utf8")));
+    const parsed = indexSchema.safeParse(JSON.parse(fs.readFileSync(indexPath, "utf8")));
     if (!parsed.success) throw fail("internal", "Corrupt asset index");
     const fresh = new Map<string, AssetInfo>();
     for (const item of parsed.data) {
@@ -131,10 +143,7 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
     const deadline = Date.now() + lockTimeoutMs;
     let lockId: { dev: number; ino: number } | undefined;
     for (;;) {
-      if (fs.existsSync(lockPath)) {
-        const st = fs.lstatSync(lockPath);
-        if (st.isSymbolicLink() || !st.isFile()) throw fail("not_allowed", "Invalid asset lock file");
-      }
+      statRegular(lockPath, "Invalid asset lock file");
       try {
         const fd = fs.openSync(lockPath, "wx", 0o600);
         try {
@@ -145,14 +154,8 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
         break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        try {
-          const st = fs.lstatSync(lockPath);
-          if (st.isSymbolicLink() || !st.isFile()) throw fail("not_allowed", "Invalid asset lock file");
-          if (isDeadLockHolder(fs, lockPath)) { fs.rmSync(lockPath, { force: true }); continue; }
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
-          throw err;
-        }
+        if (!statRegular(lockPath, "Invalid asset lock file")) continue;
+        if (isDeadLockHolder(fs, lockPath)) { fs.rmSync(lockPath, { force: true }); continue; }
         if (Date.now() >= deadline) throw fail("conflict", "Asset storage is busy", { retryable: true });
         Atomics.wait(waitBuf, 0, 0, 10);
       }
@@ -169,8 +172,6 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
   };
   const persistIndex = () => {
     if (memory) return;
-    assertSafeDir();
-    fs.mkdirSync(dir, { recursive: true });
     writeAtomic(fs, dir, safeFile("index.json"), JSON.stringify([...records.values()]));
     // Index rename above is the commit point: never roll back committed data if post-commit stat fails.
     try { lastStat = statSig(); } catch { lastStat = ""; }
@@ -225,7 +226,7 @@ export function createAssetStore(root: string | ":memory:", options: AssetStoreO
         };
         const blobFile = memory ? "" : safeFile(`${finalId}.${detected.ext}`);
         if (memory) blobs.set(finalId, Buffer.from(bytes));
-        else { assertSafeDir(); fs.mkdirSync(dir, { recursive: true }); writeAtomic(fs, dir, blobFile, bytes); }
+        else writeAtomic(fs, dir, blobFile, bytes);
         records.set(finalId, info);
         try { persistIndex(); }
         catch (error) {
