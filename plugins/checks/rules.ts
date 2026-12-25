@@ -120,7 +120,7 @@ export type ResolvedCheck = {
   edgeHint: "" | "higher" | "lower" | "plus_die" | "minus_die";
 };
 
-function formatRoll(rolls: number[], total: number, bonus: number, rating: number): string {
+export function formatRoll(rolls: number[], total: number, bonus: number, rating: number): string {
   if (rolls.length === 1 && bonus === 0 && rating === 0) return String(total);
   const signed = (n: number) => (n > 0 ? `+${n}` : `${n}`);
   return `${total} (${rolls.join("+")}${bonus ? signed(bonus) : ""}${rating ? signed(rating) : ""})`;
