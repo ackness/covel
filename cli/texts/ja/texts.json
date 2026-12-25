@@ -123,5 +123,10 @@
   "test_connection": "接続テスト",
   "testing": "テスト中…",
   "test_ok": "接続成功",
-  "saved": "保存しました"
+  "saved": "保存しました",
+  "provider_type": "API 種別",
+  "provider_openai_compatible": "OpenAI 互換",
+  "provider_anthropic": "Anthropic",
+  "provider_google": "Google (Gemini)",
+  "provider_url_default": "任意 · 既定"
 }

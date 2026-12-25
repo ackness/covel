@@ -123,5 +123,10 @@
   "test_connection": "测试连接",
   "testing": "测试中…",
   "test_ok": "连接成功",
-  "saved": "已保存"
+  "saved": "已保存",
+  "provider_type": "接口类型",
+  "provider_openai_compatible": "OpenAI 兼容",
+  "provider_anthropic": "Anthropic",
+  "provider_google": "Google (Gemini)",
+  "provider_url_default": "可选 · 默认"
 }

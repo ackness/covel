@@ -123,5 +123,10 @@
   "test_connection": "Test connection",
   "testing": "Testing…",
   "test_ok": "Connected",
-  "saved": "Saved"
+  "saved": "Saved",
+  "provider_type": "API type",
+  "provider_openai_compatible": "OpenAI-compatible",
+  "provider_anthropic": "Anthropic",
+  "provider_google": "Google (Gemini)",
+  "provider_url_default": "Optional · default"
 }
