@@ -38,7 +38,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | `official.bookkeeper` · no settings | Results of tools | Updated facts next passage | Passage, facts and tools |
 | `official.journal` · no settings | Notes | — | Notes and ids |
 | `official.guide` · no settings | Suggestions from one extra request per passage | — | — |
-| `official.checks` · optional `kinds[]`, `costs[]`, `harder[]` | Roll, modifiers, harder reason, result and cost | Dice rules, active penalties, outcome and settled cost | Attempt tool and check kinds |
+| `official.checks` · optional `system`, `kinds[]`, `costs[]`, `harder[]` | Roll, modifiers, harder reason, result and cost | Dice rules, critical rules, active penalties, outcome and settled cost | Attempt tool and check kinds |
 | `official.combat` · no settings | Enemy, health and actions | Fight result | Start tool |
 | `official.author` · no settings | Proposed additions for approval | Accepted content follows its plugin | Same |
 
@@ -160,5 +160,32 @@ Failure clocks need no extra plugin: define each clock on `official.sheet` as a 
 
 - **Specificity and fallback:** a failed check settles at most one cost, trying the most specific match first (`kind`, then `difficulty`, then `outcome`, then list order). Partial successes (`cost`) pay no default failure cost unless a rule explicitly sets `"outcome": "cost"`. If a lost item is already gone or a clock is already full, `checks` skips it and tries the next matching cost.
 - **Value and item targets:** a cost changes a numeric sheet value with `value` and `by` (default `1`), moves a staged sheet value with `value` and `to`, or removes an item with `item` and `count` (default `1`, matching `items@1/lose` ids such as `item-1`). Write the clock's sheet `rule` so the bookkeeper does not advance it again after a check event has already settled it.
-- **Harder checks:** each `harder` entry uses the same `if` conditions as `official.plot` against `values@1`. Active entries add `steps` difficulty steps (`+4` target per step, capped at `19`) to matching `kinds` (or all checks when `kinds` is empty), show the reason on the roll card, and report it to the narrator once while active. All three lists (`kinds`, `costs`, `harder`) can grow in extensions and running games.
+- **Harder checks:** each `harder` entry uses the same `if` conditions as `official.plot` against `values@1`. Active entries step matching `kinds` (or all checks when `kinds` is empty) up by `steps` difficulty levels (up to `extreme`), show the reason on the roll card, and report it to the narrator once while active. All three lists (`kinds`, `costs`, `harder`) can grow in extensions and running games.
+
+## Check rule systems
+
+Without `system`, `official.checks` rolls `1d20` against `7 / 11 / 15 / 19` with partial success within `3` and advantage/disadvantage enabled. Add `system` to `official.checks` settings to use a world's own check rules:
+
+- **`d20` (roll over):** `"kind": "d20"` with optional `dice` (default `"1d20"`; accepts `NdS[khK|klK][+/-B]` such as `"2d6+1"` or `"2d20kh1"`), `targets` (`easy`, `normal`, `hard`, optional `extreme`), `edge` (default `true`), `partial` (default `0`, falling short by at most `partial` gives `cost`), and `critical` (`{ "success": 20, "failure": 1 }` on the natural kept dice before bonuses).
+- **`percentile` (roll under):** `"kind": "percentile"` with optional `dice` (default `"1d100"`), `base` (default `50`), `targets` (fixed numbers or `{"percent":50,"shift":0}` scaled from `base`, where harder targets are lower), `edge` (default `true`, keeping the lower roll on advantage and higher on disadvantage), `partial` (exceeding target by at most `partial`), and `critical` (`success` at or below, `failure` at or above on the natural roll).
+- **`pool` (dice pool):** `"kind": "pool"` with `dice` (pool size, default `3`), `sides` (default `10`), `success` (minimum face for one success, default `8`), `targets` (successes needed), `edge` (`"dice"` adds/removes one die with minimum 1, `"reroll"` rolls the pool twice, `"off"` disables edge), `partial` (shortfall with at least 1 success), and `critical` (`success` minimum successes when meeting the target; `failure` minimum `1`s when rolling zero successes).
+
+```json
+{
+  "system": {
+    "kind": "percentile",
+    "base": 60,
+    "targets": { "easy": { "percent": 150 }, "normal": {}, "hard": { "percent": 50 }, "extreme": { "percent": 20 } },
+    "partial": 10,
+    "critical": { "success": 5, "failure": 96 }
+  },
+  "costs": [
+    { "id": "crit-loss", "outcome": "critical-failure", "text": "Your lantern shatters.", "item": "item-1" },
+    { "id": "fallback", "text": "Panic rises.", "value": "panic" }
+  ]
+}
+```
+
+Costs without `outcome` apply to both `failure` and `critical-failure`; a cost with `"outcome": "critical-failure"` takes priority on critical failures.
+
 
