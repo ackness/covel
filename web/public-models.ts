@@ -88,7 +88,7 @@ export function isBlockedIp(raw: string, allowLoopback = false): boolean {
 
 export function inferProviderType(hostname: string): ProviderType {
   const h = bareHost(hostname).toLowerCase();
-  return h === "api.openai.com" ? "openai" : h === "api.anthropic.com" ? "anthropic" : h === "generativelanguage.googleapis.com" ? "google" : "openai-compatible";
+  return h === "api.openai.com" ? "openai" : h === "api.anthropic.com" ? "anthropic" : h === "generativelanguage.googleapis.com" ? "google" : h === "ai-gateway.vercel.sh" ? "vercel" : "openai-compatible";
 }
 
 /** Parses operator-configured `--allow-model` / `COVEL_PUBLIC_MODEL_ORIGINS` entries strictly. */
