@@ -84,7 +84,7 @@ async function startMockMediaServer(t: TestContext) {
 
 test("demo mode (mist-harbour) hides Listen buttons completely when speech is unconfigured", async (t) => {
   const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
-  await startDemoGame(page, { world: "A Letter for the Lighthouse" });
+  await startDemoGame(page, { world: "Mistport: Quiet Fog" });
   assert.ok((await page.locator(".story .prose").count()) >= 1);
   assert.equal(await page.locator(".prose-listen").count(), 0);
   assert.equal(await page.locator(".prose-actions").count(), 0);
@@ -117,7 +117,7 @@ test("desktop dark & light: configuring speech shows Listen button, plays cached
   await dialog.getByRole("button", { name: "Close" }).click();
 
   // Start Mist Harbour and send a turn; zero automatic speech calls should happen.
-  await startDemoGame(page, { world: "A Letter for the Lighthouse" });
+  await startDemoGame(page, { world: "Mistport: Quiet Fog" });
   await sendAnswer(page, "Walk down to the jetty.");
   assert.equal(mock.speechCalls, 0);
 

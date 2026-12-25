@@ -151,8 +151,8 @@ test("desktop & phone: dialogue lines render nameplates and avatars in Read, sur
   await assertNoOverflow(phone.page, "phone zh-CN talkport");
   phone.assertNoErrors();
 
-  // Plain bundled world mist-harbour never renders dialogue nameplates.
-  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  // Plain fixture world mist-harbour never renders dialogue nameplates.
+  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { withMistHarbour: true } });
   await startDemoGame(simple.page, { world: "A Letter for the Lighthouse", intro: 'Harbourmaster: "Keep moving."' });
   assert.equal(await simple.page.locator(".story .dialogue-line").count(), 0);
   await sendAnswer(simple.page, "I walk toward the lamp.");

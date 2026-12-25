@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { createKernel, definePlugin, type Json } from "#kernel";
 import { model, type Message } from "#contracts/model";
 import { findPacks } from "../cli/packs.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld, restore, save } from "../cli/program.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
@@ -59,7 +60,7 @@ async function setup(
     plugins: options.plugins ?? ["official.narrator", "official.bookkeeper", "official.journal"],
     main: "official.narrator",
     language: options.language ?? "en",
-    origin: { world: "mist-harbour", extensions: [] },
+    origin: { world: "mistport", extensions: [] },
     settings: { "official.narrator": narratorSettings, ...options.extraSettings },
   });
   await game.resume();
@@ -257,7 +258,7 @@ test("long talks compact a large chunk at once while keeping talk complete, shri
 
   // Normal bundled simple world (mist-harbour) triggers zero compactions and keeps Narrator tab hidden.
   const packs = findPacks();
-  const { start } = await loadWorld(packs.worlds.get("mist-harbour")!.folder, "en", [], packs);
+  const { start } = await loadWorld(mistHarbourFolder, "en", [], packs);
   const simpleRequests: string[] = [];
   const simpleKernel = createKernel({
     plugins: [
@@ -291,7 +292,7 @@ test("scripts/playtest.ts reports prompt size and remembered facts before and af
   await writeFile(
     playtestPath,
     JSON.stringify({
-      world: join(root, "worlds/mist-harbour"),
+      world: mistHarbourFolder,
       turns: Array.from({ length: 8 }, (_, i) => ({ say: { en: `Step ${i + 1}: ${longLine}` } })),
     }),
   );

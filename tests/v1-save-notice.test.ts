@@ -88,7 +88,7 @@ test("isV1Save and program.restore return v1_save for V1 shapes, invalid_save fo
   }
 
   // Valid V3 save still restores cleanly.
-  const world = await loadWorld(prog.packs.worlds.get("mist-harbour")!.folder, "en");
+  const world = await loadWorld(prog.packs.worlds.get("mistport")!.folder, "en");
   const g = await prog.kernel.create({ id: "v3-orig", ...world.start });
   const exported = await save(prog.kernel, g.id);
   const restored = await restore(prog.kernel, prog.packs, exported);

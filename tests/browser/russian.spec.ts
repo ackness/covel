@@ -40,7 +40,7 @@ test("desktop & phone: Russian locale renders localized Home, Settings, and game
   await ruDialog.locator(".drawer-head button").click();
 
   // Start a demo game in Russian and verify Russian gameplay UI.
-  await startDemoGame(desk.page, { world: "A Letter for the Lighthouse" });
+  await startDemoGame(desk.page, { world: "Mistport: Quiet Fog" });
   assert.equal(await desk.page.locator("main.game form button.primary").textContent(), "\u041e\u0442\u043f\u0440\u0430\u0432\u0438\u0442\u044c");
   const tabs = await desk.page.locator(".side-tabs [role=tab]").allTextContents();
   assert.ok(tabs.includes("\u0417\u0430\u0434\u0430\u043d\u0438\u044f"), `tabs=${tabs.join(",")}`);

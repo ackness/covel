@@ -30,7 +30,7 @@ test("getting ready keeps 2-click default start collapsed and supports choosing 
   assert.equal(await readyDetails.getAttribute("open"), null, "getting-ready starts collapsed");
   await assertNoOverflow(def.page, "desktop home collapsed");
 
-  await startDemoGame(def.page, { world: "A Letter for the Lighthouse" });
+  await startDemoGame(def.page, { world: "Mistport: Quiet Fog" });
   await def.page.locator("nav.rail button.rail-item", { hasText: "Plugins" }).click();
   const drawer = def.page.locator("dialog.side-drawer[open]");
   await drawer.waitFor({ state: "visible" });
@@ -40,7 +40,7 @@ test("getting ready keeps 2-click default start collapsed and supports choosing 
 
   // 2. Desktop: open disclosure, pick Tabletop RPG pack, test Reset to world default, re-pick pack & toggle Guide off, verify active plugins in started game.
   const custom = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
-  await custom.page.locator("nav.worlds button", { hasText: "A Letter for the Lighthouse" }).click();
+  await custom.page.locator("nav.worlds button", { hasText: "Mistport: Quiet Fog" }).click();
   await custom.page.locator("details.getting-ready > summary").click();
   await custom.page.locator("details.getting-ready select").selectOption("tabletop-rpg");
   await custom.page.locator("details.getting-ready .badge").waitFor({ state: "visible" });
@@ -65,7 +65,7 @@ test("getting ready keeps 2-click default start collapsed and supports choosing 
 
   // 3. Phone zh-CN: localized disclosure & gameplay pack chooser render cleanly with zero overflow.
   const phone = await openApp(t, { browser, server, viewport: VIEWPORTS.phone, locale: "zh-CN" });
-  await phone.page.locator("nav.worlds button", { hasText: "\u7ed9\u706f\u5854\u7684\u4fe1" }).click();
+  await phone.page.locator("nav.worlds button", { hasText: "\u96fe\u6e2f\uff1a\u96fe\u9759\u4e4b\u65f6" }).click();
   await phone.page.locator("details.getting-ready > summary").click();
   await phone.page.locator("details.getting-ready select").selectOption("visual-novel");
   await phone.page.locator("details.getting-ready .badge").waitFor({ state: "visible" });

@@ -86,7 +86,7 @@ test("public demo session key UI: test, apply, play turn, reload without leaking
   await dialog.getByRole("button", { name: "Close" }).click();
 
   // Start mist-harbour, complete setup, and play a turn served by Visitor A's key.
-  await startDemoGame(a.page, { world: "A Letter for the Lighthouse" });
+  await startDemoGame(a.page, { world: "Mistport: Quiet Fog" });
   await sendAnswer(a.page, "Listen at the quay");
   await a.page.locator(".story").getByText("Mock prose from demo-live.").first().waitFor({ state: "visible" });
   assert.ok(auths.includes(`Bearer ${secret}`));
@@ -175,7 +175,7 @@ test("session model loss after idle eviction or server restart warns without sil
   await dialog.getByText(/Session model active/i).waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Close" }).click();
 
-  await startDemoGame(a.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await startDemoGame(a.page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   await sendAnswer(a.page, "Check the signal lamp");
   await a.page.locator(".story").getByText("Mock prose from demo-live.").first().waitFor({ state: "visible" });
   const idBeforeIdle = a.page.url().split("#/")[1]!;
@@ -276,7 +276,7 @@ test("rewrite (editing) across model loss preserves and verifies edit target ins
   await dialog.getByText(/Session model active/i).waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Close" }).click();
 
-  await startDemoGame(a.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await startDemoGame(a.page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   await sendAnswer(a.page, "Old line");
   await a.page.locator(".story").getByText("Mock prose from demo-live.").first().waitFor({ state: "visible" });
   const idBeforeIdle = a.page.url().split("#/")[1]!;

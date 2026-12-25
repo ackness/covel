@@ -9,7 +9,8 @@ import { test, type TestContext } from "node:test";
 import { createKernel, definePlugin, type Json } from "#kernel";
 import { model, type Message } from "#contracts/model";
 import { checkPack } from "../cli/check.ts";
-import { findPacks, worldsFolder } from "../cli/packs.ts";
+import { findPacks } from "../cli/packs.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
@@ -173,7 +174,7 @@ test("dialogue narrator pack passes checkPack, plays in CLI as plain text, and s
   assert.match(cli.stdout, /Back to before your last action\./);
 
   // Bundled mist-harbour still uses official.narrator and is unaffected.
-  const harbour = await loadWorld(join(worldsFolder, "mist-harbour"), "en");
+  const harbour = await loadWorld(mistHarbourFolder, "en");
   assert.equal(harbour.start.main, "official.narrator");
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins], texts: officialTexts });
   const simple = await kernel.create({ id: "harbour", ...harbour.start, first: undefined });

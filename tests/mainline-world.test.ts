@@ -9,7 +9,8 @@ import { test, type TestContext } from "node:test";
 import { createKernel, definePlugin, type Json } from "#kernel";
 import { model } from "#contracts/model";
 import { checkPack } from "../cli/check.ts";
-import { findPacks, worldsFolder } from "../cli/packs.ts";
+import { findPacks } from "../cli/packs.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
@@ -453,7 +454,7 @@ test("pack check, CLI and web work end-to-end with main line, world rules, world
   assert.ok(zhViews.some((v) => v.plugin === "official.sheet" && v.place === "panel" && v.block.type === "card" && v.block.title === "\u4e16\u754c\u6570\u503c"));
 
   // Simple bundled world mist-harbour remains completely unchanged: no sheet panel tab and no main-line card.
-  const harbour = await loadWorld(join(worldsFolder, "mist-harbour"), "en");
+  const harbour = await loadWorld(mistHarbourFolder, "en");
   const simple = await kernel.create({ id: "simple-harbour", ...harbour.start, first: undefined });
   await simple.resume();
   const simpleViews = (await simple.views()).map((v) => ({ plugin: v.plugin, place: v.place, block: simple.render(v, "en") }));

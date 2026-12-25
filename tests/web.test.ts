@@ -58,8 +58,8 @@ async function setup(t: TestContext, password?: string, folder?: string) {
 
 test("two pages follow one game, each in its own language", async (t) => {
   const { base, post, watch } = await setup(t);
-  const { id } = await post("/games", { world: "mist-harbour", language: "en" });
-  for (const option of ["climbing", "honest"]) await post(`/games/${id}/call`, { name: "character@1/choose", input: { option }, request: option });
+  const { id } = await post("/games", { world: "mistport", language: "en" });
+  for (const option of ["apprentice", "climbing", "honest"]) await post(`/games/${id}/call`, { name: "character@1/choose", input: { option }, request: option });
   await post(`/games/${id}/call`, { name: "main@1/respond", input: { text: "I am Ash" }, request: "r0" });
   const english = await watch(id, "en");
   await english();
@@ -85,7 +85,7 @@ test("two pages follow one game, each in its own language", async (t) => {
   assert.ok(screen && !JSON.stringify(screen).includes("I start a fight"));
 
   const start = (await (await fetch(`${base}/start?language=ja`)).json()) as Start;
-  assert.deepEqual(start.games.map((game) => [game.id, game.world]), [[id, "mist-harbour"]]);
+  assert.deepEqual(start.games.map((game) => [game.id, game.world]), [[id, "mistport"]]);
   assert.equal(start.texts.undo, "元に戻す");
   assert.equal(start.texts.follow_world, "世界に合わせる");
   assert.deepEqual(start.themes.map((theme) => [theme.id, theme.title]), [
@@ -100,16 +100,15 @@ test("two pages follow one game, each in its own language", async (t) => {
     ],);
   const mistport = start.worlds.find((world) => world.id === "mistport");
   assert.deepEqual([mistport?.theme, mistport?.style], ["stage", "style.css"]);
-  const harbour = start.worlds.find((world) => world.id === "mist-harbour");
-  assert.deepEqual([harbour?.theme, harbour?.style], [undefined, undefined]);
+  assert.deepEqual(start.worlds.map((w) => w.id).sort(), ["haruka-academy", "lantern-barrow", "last-train", "mistport"]);
 });
 
 test("downloads include undone steps, restores are independent and deletion ends every open page", async (t) => {
   const { base, post, watch, kernel } = await setup(t);
-  const { id } = await post("/games", { world: "mist-harbour", language: "en" });
+  const { id } = await post("/games", { world: "mistport", language: "en" });
   const pages = await Promise.all(["en", "ja"].map((language) => watch(id, language)));
   await Promise.all(pages.map((read) => read()));
-  await post(`/games/${id}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "one" });
+  await post(`/games/${id}/call`, { name: "character@1/choose", input: { option: "apprentice" }, request: "one" });
   await post(`/games/${id}/call`, { name: "kernel@1/undo", input: null, request: "undo" });
   const download = await fetch(`${base}/games/${id}/save`);
   assert.equal(download.status, 200);
@@ -133,7 +132,7 @@ test("downloads include undone steps, restores are independent and deletion ends
 
 test("only restores accept long games and bad files or missing packs leave no game", async (t) => {
   const { base, post, kernel } = await setup(t);
-  const { id } = await post("/games", { world: "mist-harbour", language: "en" });
+  const { id } = await post("/games", { world: "mistport", language: "en" });
   const file = await (await fetch(`${base}/games/${id}/save`)).json();
   const first = file.steps[0];
   const extra = { ...first, seq: 1, parent: 0, changes: [], call: { ...first.call, name: "kernel@1/change", input: { extension: "missing" } } };
@@ -149,7 +148,7 @@ test("only restores accept long games and bad files or missing packs leave no ga
   }
   first.call.input.world = "missing";
   assert.equal((await post("/restore", file)).error.code, "missing_pack");
-  first.call.input.world = "mist-harbour";
+  first.call.input.world = "mistport";
   first.call.input.extensions = ["missing"];
   assert.equal((await post("/restore", file)).error.code, "missing_pack");
   first.call.input.extensions = [];
@@ -217,7 +216,7 @@ test("theme and world stylesheets are served safely and path tricks are refused"
     "/themes/stage/sub/a.css",
     "/worlds/mistport/world.json",
     "/worlds/mistport/world.en.md",
-    "/worlds/mistport/..%2Fmist-harbour/en.md",
+    "/worlds/mistport/..%2Flantern-barrow/world.en.md",
   ]) {
     assert.equal((await fetch(base + bad)).status, 404, bad);
   }
@@ -227,13 +226,13 @@ test("theme and world stylesheets are served safely and path tricks are refused"
 
 test("other websites and strange paths are turned away", async (t) => {
   const { base, post } = await setup(t);
-  assert.equal((await post("/games", { world: "mist-harbour", language: "en" }, "text/plain")).error.code, "invalid_input");
-  assert.equal((await post("/games", { world: "../worlds/mist-harbour", language: "en" })).error.code, "not_found");
+  assert.equal((await post("/games", { world: "mistport", language: "en" }, "text/plain")).error.code, "invalid_input");
+  assert.equal((await post("/games", { world: "../worlds/mistport", language: "en" })).error.code, "not_found");
   assert.equal((await post("/games/..%2F..%2Fsecret/events", null)).ok, false);
-  assert.equal((await fetch(`${base}/worlds/mist-harbour/..%2Fworld.json`)).status, 404);
+  assert.equal((await fetch(`${base}/worlds/mistport/..%2Fworld.json`)).status, 404);
   const foreign = await fetch(`${base}/start`, { headers: { "sec-fetch-site": "cross-site" } });
   assert.equal(foreign.status, 403);
-  assert.equal((await post("/games//call", { world: "mist-harbour", language: "en" })).ok, false);
+  assert.equal((await post("/games//call", { world: "mistport", language: "en" })).ok, false);
   assert.equal((await fetch(`${base}/worlds/%ZZ/cover.webp`)).status, 404);
   const rebound = request(base, { headers: { host: "evil.example" } }).end();
   const [response] = await once(rebound, "response");
@@ -245,12 +244,12 @@ test("with a password nothing is given away without it", async (t) => {
   const { base } = await setup(t, "open sesame");
   const get = (path: string, password?: string) =>
     fetch(base + path, { headers: password === undefined ? {} : { authorization: `Basic ${btoa(`me:${password}`)}` } });
-  for (const path of ["/", "/start", "/worlds/mist-harbour/cover.webp", "/themes/stage/theme.css", "/worlds/mistport/style.css"]) {
+  for (const path of ["/", "/start", "/worlds/mistport/cover.webp", "/themes/stage/theme.css", "/worlds/mistport/style.css"]) {
     assert.equal((await get(path)).status, 401);
     assert.equal((await get(path, "open")).status, 401);
     assert.equal((await get(path, "open sesame")).status, 200);
   }
-  assert.equal((await get("/worlds/mist-harbour/world.json", "open sesame")).status, 404, "only pictures, fonts and styles are served");
+  assert.equal((await get("/worlds/mistport/world.json", "open sesame")).status, 404, "only pictures, fonts and styles are served");
 });
 
 test("the web offers packs, applies matching extensions and reads the saved origin", async (t) => {
@@ -405,8 +404,8 @@ test("start page chooses the world played last, falling back cleanly", () => {
 
 test("ShownStep exposes seq and parent so any player utterance can be rewritten via goto", async (t) => {
   const { post, watch } = await setup(t);
-  const { id } = await post("/games", { world: "mist-harbour", language: "en" });
-  for (const option of ["climbing", "honest"]) await post(`/games/${id}/call`, { name: "character@1/choose", input: { option }, request: option });
+  const { id } = await post("/games", { world: "mistport", language: "en" });
+  for (const option of ["apprentice", "climbing", "honest"]) await post(`/games/${id}/call`, { name: "character@1/choose", input: { option }, request: option });
   await post(`/games/${id}/call`, { name: "main@1/respond", input: { text: "I am Ash" }, request: "r0" });
   const page = await watch(id, "en");
   await page();
@@ -451,7 +450,7 @@ test("ShownStep exposes seq and parent so any player utterance can be rewritten 
 
 test("games can be renamed and cleared, and start reports titles", async (t) => {
   const { base, post } = await setup(t);
-  const { id } = await post("/games", { world: "mist-harbour", language: "en" });
+  const { id } = await post("/games", { world: "mistport", language: "en" });
   await post(`/games/${id}/rename`, { title: "Night Watch" });
   const renamed = await (await fetch(`${base}/start`)).json();
   assert.equal(renamed.games.find((g: { id: string }) => g.id === id)?.title, "Night Watch");

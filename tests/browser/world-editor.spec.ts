@@ -17,7 +17,7 @@ test("schema-driven world editor checks valid/invalid edits, saves atomically, p
 
   // 1. Desktop: built-in world hides Edit world; create a world, open Edit world, edit metadata + schema form, test Check (bad & good), Save, reload & play!
   const desk = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
-  await desk.page.locator("nav.worlds button", { hasText: "A Letter for the Lighthouse" }).click();
+  await desk.page.locator("nav.worlds button", { hasText: "Mistport: Quiet Fog" }).click();
   assert.equal(await desk.page.getByRole("button", { name: "Edit world" }).count(), 0);
 
   await desk.page.getByRole("button", { name: "Create world" }).click();

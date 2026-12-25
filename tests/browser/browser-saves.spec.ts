@@ -69,7 +69,7 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
   const server = await startServer(t, { args: ["--public"] });
   const { page, context, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US" });
 
-  await startDemoGame(page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await startDemoGame(page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   const firstId = page.url().split("#/")[1]!;
   await waitForIdb(page, 2);
   const startSteps = (await readIdbSaves(page))[0]!.stepCount;
@@ -99,7 +99,7 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
   await context.clearCookies();
   await page.goto(server.url);
   await page.locator("main.home").waitFor({ state: "visible" });
-  await page.locator("nav.worlds button", { hasText: "A Letter for the Lighthouse" }).click();
+  await page.locator("nav.worlds button", { hasText: "Mistport: Quiet Fog" }).click();
   await page.locator("nav.games").getByText("Harbour Run").waitFor({ state: "visible" });
   await assertNoOverflow(page, "public home with evicted browser save");
 
@@ -134,7 +134,7 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
 
   // HTTP 503 + not_found on SSE /events must NOT trigger auto-restore either!
   const sse503 = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
-  await startDemoGame(sse503.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await startDemoGame(sse503.page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   const sseId = sse503.page.url().split("#/")[1]!;
   await waitForIdb(sse503.page, 2);
   let sseRestoreCount = 0;
@@ -153,7 +153,7 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
 
   // #7 / R2 #6: Mid-rewrite eviction carries goto request/parent -> sends replacement on matching head, AND refuses wrong branch!
   const mid = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
-  await startDemoGame(mid.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await startDemoGame(mid.page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   await sendAnswer(mid.page, "Original line to edit");
   await waitForIdb(mid.page, 3);
   const idBeforeRewrite = mid.page.url().split("#/")[1]!;
@@ -240,7 +240,7 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
   const server = await startServer(t, { args: ["--public"] });
   const { page: tabA, context, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US" });
 
-  await startDemoGame(tabA, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await startDemoGame(tabA, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   const gameId = tabA.url().split("#/")[1]!;
   await waitForIdb(tabA, 2);
   const snapshotOld = await tabA.evaluate(async (id) => (await fetch(`/games/${encodeURIComponent(id)}/save`)).json(), gameId);
@@ -255,7 +255,7 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
 
   // Stale write & divergent fork conflict guard.
   await tabA.route(`**/games/${gameId}/save`, (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(snapshotOld) }));
-  const staleRes = await tabA.evaluate(async (id) => (await import("/browser-saves.ts" as string)).persistLiveSave(id, "mist-harbour"), gameId);
+  const staleRes = await tabA.evaluate(async (id) => (await import("/browser-saves.ts" as string)).persistLiveSave(id, "mistport"), gameId);
   assert.equal(staleRes.saved, true);
   await tabA.unroute(`**/games/${gameId}/save`);
   assert.equal((await readIdbSaves(tabB))[0]!.stepCount, newerSteps);
@@ -266,7 +266,7 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
     diverged.steps.push({ ...prev, seq: prev.seq + 1, parent: prev.seq, call: { ...prev.call, request: `fork-${prev.seq + 1}` } });
   }
   await tabA.route(`**/games/${gameId}/save`, (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(diverged) }));
-  const conflictRes = await tabA.evaluate(async (id) => (await import("/browser-saves.ts" as string)).persistLiveSave(id, "mist-harbour"), gameId);
+  const conflictRes = await tabA.evaluate(async (id) => (await import("/browser-saves.ts" as string)).persistLiveSave(id, "mistport"), gameId);
   await tabA.unroute(`**/games/${gameId}/save`);
   assert.deepEqual(conflictRes, { saved: false, issue: "conflict" });
 
@@ -297,7 +297,7 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
   );
   await tabB.goto(server.url);
   await tabB.locator("main.home").waitFor({ state: "visible" });
-  await tabB.locator("nav.worlds button", { hasText: "A Letter for the Lighthouse" }).click();
+  await tabB.locator("nav.worlds button", { hasText: "Mistport: Quiet Fog" }).click();
   await tabB.locator("nav.games").getByRole("button", { name: "Delete" }).click();
   await tabB.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   const delIds = await deletedBroadcast;
@@ -311,14 +311,14 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
   await tabB.evaluate(async (id) => {
     const mod = await import("/browser-saves.ts" as string);
     await mod.renameBrowserSave(id, "");
-    await mod.persistLiveSave(id, "mist-harbour", "StaleInitialTitle");
+    await mod.persistLiveSave(id, "mistport", "StaleInitialTitle");
   }, clearId);
   await tabB.unroute(`**/games/${clearId}/save`);
   assert.equal((await readIdbSaves(tabB)).find((r) => r.id === clearId)?.title, undefined);
 
   // #6 / R2 #5: Concurrent remapped broadcast before 404 keeps exact request ID, locks sending during slow /start, & preserves draft typed DURING /start!
   const raceApp = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
-  await startDemoGame(raceApp.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await startDemoGame(raceApp.page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   const rOldId = raceApp.page.url().split("#/")[1]!;
   await waitForIdb(raceApp.page, 2);
   const raceTabB = await raceApp.context.newPage();
@@ -379,7 +379,7 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
   // R2 #8: Home dialog-open broadcast refreshes on Cancel + Adjust drawer close/reopen keeps shared state.info.games synced!
   await raceTabB.goto(server.url);
   await raceTabB.locator("main.home").waitFor({ state: "visible" });
-  await raceTabB.locator("nav.worlds button", { hasText: "A Letter for the Lighthouse" }).click();
+  await raceTabB.locator("nav.worlds button", { hasText: "Mistport: Quiet Fog" }).click();
   await raceTabB.locator("nav.games").getByRole("button", { name: "Delete" }).first().click();
   const homeDelDlg = raceTabB.getByRole("dialog");
   await homeDelDlg.waitFor({ state: "visible" });
@@ -397,7 +397,7 @@ test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, conc
 
   // Create a 2nd game in raceApp's context, open Adjust drawer on Tab A, delete the 2nd game from Tab B, close & reopen Adjust drawer -> deleted game stays gone from shared state.info.games!
   const secondId = await raceTabB.evaluate(async () => {
-    const r = await fetch("/games", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ world: "mist-harbour", language: "en" }) });
+    const r = await fetch("/games", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ world: "mistport", language: "en" }) });
     return ((await r.json()) as { id: string }).id;
   });
   await raceApp.page.reload();
@@ -461,7 +461,7 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   const nlB = await nlCtx.newPage();
   await nlA.goto(pubServer.url);
   await nlA.locator("main.home").waitFor({ state: "visible" });
-  await startDemoGame(nlA, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await startDemoGame(nlA, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   const nlId = nlA.url().split("#/")[1]!;
   await waitForIdb(nlA, 2);
   await nlB.goto(pubServer.url);
@@ -559,7 +559,7 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   const qErrors: string[] = [];
   qPage.on("pageerror", (e) => qErrors.push(e.message));
   await qPage.goto(pubServer.url);
-  await startDemoGame(qPage, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await startDemoGame(qPage, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   const qId = qPage.url().split("#/")[1]!;
   await waitForIdb(qPage, 2);
 
@@ -599,7 +599,7 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
 
   // R2 #4 + #5: Stale step N-1 delayed 200 GET /save MUST NOT clear step N's exhausted-retry warning!
   const retryApp = await openApp(t, { browser, server: pubServer, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
-  await startDemoGame(retryApp.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await startDemoGame(retryApp.page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   await waitForIdb(retryApp.page, 2);
   let releaseOldSave!: () => void;
   const oldSaveGate = new Promise<void>((res) => { releaseOldSave = res; });
@@ -636,20 +636,20 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   const throwErrors: string[] = [];
   throwPage.on("pageerror", (e) => throwErrors.push(e.message));
   await throwPage.goto(pubServer.url);
-  await startDemoGame(throwPage, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await startDemoGame(throwPage, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   await throwPage.getByText("Browser storage is unavailable here. Download your game to keep it.").waitFor({ state: "visible" });
   assert.deepEqual(throwErrors, []);
 
   // Phone 390x844 zh-CN public mode auto-save & restore with zero overflow.
   const phone = await openApp(t, { browser, server: pubServer, viewport: VIEWPORTS.phone, locale: "zh-CN" });
-  await phone.page.locator("nav.worlds button", { hasText: /灯塔/ }).click();
+  await phone.page.locator("nav.worlds button", { hasText: /\u96fe\u6e2f/ }).click();
   await phone.page.locator(".hero-actions button.action").first().click();
   await phone.page.locator("main.game").waitFor({ state: "visible" });
   await waitForIdb(phone.page, 1);
   await phone.context.clearCookies();
   await phone.page.goto(pubServer.url);
   await phone.page.locator("main.home").waitFor({ state: "visible" });
-  await phone.page.locator("nav.worlds button", { hasText: /灯塔/ }).click();
+  await phone.page.locator("nav.worlds button", { hasText: /\u96fe\u6e2f/ }).click();
   await phone.page.locator("nav.games a").first().click();
   await phone.page.locator("main.game").waitFor({ state: "visible" });
   await assertNoOverflow(phone.page, "phone zh-CN restored public game");
@@ -673,7 +673,7 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   const privErrors: string[] = [];
   privPage.on("pageerror", (e) => privErrors.push(e.message));
   await privPage.goto(privServer.url);
-  await startDemoGame(privPage, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await startDemoGame(privPage, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   await sendAnswer(privPage, "Walk to the pier");
   await undo(privPage);
   await privPage.getByRole("button", { name: "Adjust this game" }).click();
@@ -687,7 +687,7 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   assert.deepEqual(await privPage.evaluate(() => (window as any).__privApiCounts), { idb: 0, channel: 0, locks: 0 });
   await privPage.goto(privServer.url);
   await privPage.locator("main.home").waitFor({ state: "visible" });
-  await privPage.locator("nav.worlds button", { hasText: "A Letter for the Lighthouse" }).click();
+  await privPage.locator("nav.worlds button", { hasText: "Mistport: Quiet Fog" }).click();
   await privPage.locator("nav.games").getByRole("button", { name: "Delete" }).click();
   await privPage.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await privPage.waitForTimeout(150);
@@ -707,7 +707,7 @@ test("public idle eviction pauses SSE without reclaiming visitor slot (maxVisito
   const a = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
   const aPageErrors: string[] = [];
   a.page.on("pageerror", (e) => aPageErrors.push(e.message));
-  await startDemoGame(a.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await startDemoGame(a.page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   const firstId = a.page.url().split("#/")[1]!;
   await waitForIdb(a.page, 2);
   assert.equal(visitors.stats().visitors, 1);
@@ -730,7 +730,7 @@ test("public idle eviction pauses SSE without reclaiming visitor slot (maxVisito
 
   // With maxVisitors: 1, Visitor B can start and play without being blocked by idle Tab A.
   const b = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US" });
-  await startDemoGame(b.page, { world: "A Letter for the Lighthouse", intro: "I am Visitor B" });
+  await startDemoGame(b.page, { world: "Mistport: Quiet Fog", intro: "I am Visitor B" });
   assert.equal(visitors.stats().visitors, 1);
   b.assertNoErrors();
 

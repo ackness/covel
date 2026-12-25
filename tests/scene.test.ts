@@ -10,7 +10,8 @@ import { createKernel, definePlugin, type Game, type Json } from "#kernel";
 import { model } from "#contracts/model";
 import type { SceneState } from "#contracts/scene";
 import { checkPack } from "../cli/check.ts";
-import { findPacks, worldsFolder } from "../cli/packs.ts";
+import { findPacks } from "../cli/packs.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld } from "../cli/program.ts";
 import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
@@ -409,7 +410,7 @@ test("scene survives undo, branches, restart, download/restore, plugin off, and 
   assert.deepEqual(await quiet.game.views(), []);
 
   // Simple bundled world mist-harbour stays completely untouched.
-  const { start } = await loadWorld(join(worldsFolder, "mist-harbour"), "en");
+  const { start } = await loadWorld(mistHarbourFolder, "en");
   const simple = await makeKernel().create({ id: "simple", ...start });
   await simple.resume();
   assert.equal((await simple.views()).filter((v) => v.place === "scene").length, 0);

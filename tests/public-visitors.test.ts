@@ -59,7 +59,7 @@ test("public mode isolates concurrent visitors, enforces HttpOnly SameSite cooki
   assert.equal(visitors.stats().visitors, 0);
 
   // Visitor A creates a game -> receives HttpOnly SameSite=Lax cookie with strong CSPRNG token.
-  const resA = await post("/games", { world: "mist-harbour", language: "en" });
+  const resA = await post("/games", { world: "mistport", language: "en" });
   assert.equal(resA.status, 200);
   const rawCookieA = resA.headers.get("set-cookie") ?? "";
   assert.match(rawCookieA, /^covel_visitor=[A-Za-z0-9_-]{40,}; HttpOnly; SameSite=Lax; Path=\/$/);
@@ -68,7 +68,7 @@ test("public mode isolates concurrent visitors, enforces HttpOnly SameSite cooki
   assert.doesNotMatch(JSON.stringify({ id: gameA }), new RegExp(cookieA.split("=")[1]!));
 
   // Visitor B creates a separate game -> separate token & kernel.
-  const resB = await post("/games", { world: "mist-harbour", language: "en" });
+  const resB = await post("/games", { world: "mistport", language: "en" });
   assert.equal(resB.status, 200);
   const cookieB = cookiePair(resB);
   assert.notEqual(cookieA, cookieB);
@@ -95,7 +95,7 @@ test("public mode isolates concurrent visitors, enforces HttpOnly SameSite cooki
   const forged = "covel_visitor=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
   assert.equal((await req(`/games/${gameA}/save`, { headers: { cookie: forged } })).status, 404);
   assert.equal((await req(`/games/${gameA}/save`)).status, 404);
-  const fixRes = await post("/games", { world: "mist-harbour", language: "en" }, { cookie: forged });
+  const fixRes = await post("/games", { world: "mistport", language: "en" }, { cookie: forged });
   assert.equal(fixRes.status, 200);
   assert.notEqual(cookiePair(fixRes), forged, "must mint fresh token rather than accepting client-chosen token");
 
@@ -107,7 +107,7 @@ test("public mode isolates concurrent visitors, enforces HttpOnly SameSite cooki
   // Public mode accepts non-localhost Host header (no Basic Auth) while still blocking cross-site Origin / Sec-Fetch-Site.
   const publicHost = await fetch(`${base}/start`, { headers: { host: "demo.example.test" } });
   assert.equal(publicHost.status, 200);
-  const crossOrigin = await post("/games", { world: "mist-harbour", language: "en" }, { origin: "https://evil.test" });
+  const crossOrigin = await post("/games", { world: "mistport", language: "en" }, { origin: "https://evil.test" });
   assert.equal(crossOrigin.status, 403);
   const crossSite = await req("/start", { headers: { "sec-fetch-site": "cross-site" } });
   assert.equal(crossSite.status, 403);
@@ -175,28 +175,28 @@ test("public mode enforces maxVisitors, idle TTL eviction (ending SSE streams), 
   const { visitors, req, post } = await setupPublic(t, {
     maxVisitors: 2,
     idleTtlMs: 5_000,
-    storage: { maxGames: 1, maxStepsPerGame: 3, maxBytes: 40_000 },
+    storage: { maxGames: 1, maxStepsPerGame: 3, maxBytes: 120_000 },
     now: () => clock,
   });
 
   // Fill up to maxVisitors = 2; 3rd visitor gets 503 cleanly.
-  const res1 = await post("/games", { world: "mist-harbour", language: "en" });
+  const res1 = await post("/games", { world: "mistport", language: "en" });
   const cookie1 = cookiePair(res1);
   const { id: game1 } = (await res1.json()) as { id: string };
-  const res2 = await post("/games", { world: "mist-harbour", language: "en" });
+  const res2 = await post("/games", { world: "mistport", language: "en" });
   assert.equal(res2.status, 200);
-  const full = await post("/games", { world: "mist-harbour", language: "en" });
+  const full = await post("/games", { world: "mistport", language: "en" });
   assert.equal(full.status, 503);
   assert.equal(visitors.stats().visitors, 2);
 
   // Per-visitor maxGames = 1 refuses a 2nd game with 413 without losing the 1st game.
-  const secondGame = await post("/games", { world: "mist-harbour", language: "en" }, { cookie: cookie1 });
+  const secondGame = await post("/games", { world: "mistport", language: "en" }, { cookie: cookie1 });
   assert.equal(secondGame.status, 413);
 
   // Per-visitor maxStepsPerGame = 3 caps gameplay calls cleanly without corrupting stored steps (create + takeOver = 2 steps).
-  const step1 = await (await post(`/games/${game1}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "s1" }, { cookie: cookie1 })).json();
+  const step1 = await (await post(`/games/${game1}/call`, { name: "character@1/choose", input: { option: "apprentice" }, request: "s1" }, { cookie: cookie1 })).json();
   assert.equal(step1.ok, true);
-  const overSteps = await (await post(`/games/${game1}/call`, { name: "character@1/choose", input: { option: "honest" }, request: "s2" }, { cookie: cookie1 })).json();
+  const overSteps = await (await post(`/games/${game1}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "s2" }, { cookie: cookie1 })).json();
   assert.equal(overSteps.ok, false);
   assert.equal(overSteps.error.code, "save_too_large");
 
@@ -250,7 +250,7 @@ test("public mode enforces per-IP rate limits, per-visitor rate limits, stream c
   assert.equal((await direct.req("/start", { headers: { "x-forwarded-for": "2.2.2.2" } })).status, 200);
   const created = await direct.post(
     "/games",
-    { world: "mist-harbour", language: "en" },
+    { world: "mistport", language: "en" },
     { "x-forwarded-for": "3.3.3.3", "x-forwarded-proto": "https" },
   );
   assert.equal(created.status, 200);
@@ -272,7 +272,7 @@ test("public mode enforces per-IP rate limits, per-visitor rate limits, stream c
   });
   const r1 = await proxied.post(
     "/games",
-    { world: "mist-harbour", language: "en" },
+    { world: "mistport", language: "en" },
     { "x-forwarded-for": "spoofed, 10.0.0.1", "x-forwarded-proto": "https" },
   );
   assert.equal(r1.status, 200);
@@ -292,20 +292,20 @@ test("public mode enforces per-IP rate limits, per-visitor rate limits, stream c
   assert.equal((await proxied.req("/start", { headers: { cookie: c1 } })).status, 200);
   const r6 = await proxied.req("/start", { headers: { cookie: c1 } });
   assert.equal(r6.status, 429);
-  const other = await proxied.post("/games", { world: "mist-harbour", language: "en" });
+  const other = await proxied.post("/games", { world: "mistport", language: "en" });
   assert.equal(other.status, 200);
   await Promise.all(streamBatch.map((r) => r.body?.cancel()));
 });
 
 test("concurrent failing restore cannot delete another tab's created game for the same visitor", async (t) => {
   const { req, post } = await setupPublic(t, { storage: { maxGames: 4 } });
-  const seed = await post("/games", { world: "mist-harbour", language: "en" });
+  const seed = await post("/games", { world: "mistport", language: "en" });
   const cookie = cookiePair(seed);
   const { id: firstId } = (await seed.json()) as { id: string };
 
   // Race a valid POST /games alongside failing POST /restore calls for the same visitor.
   const [createdRes, badRestore1, badRestore2] = await Promise.all([
-    post("/games", { world: "mist-harbour", language: "en" }, { cookie }),
+    post("/games", { world: "mistport", language: "en" }, { cookie }),
     post("/restore", { covel: 1, steps: [{ bad: true }] }, { cookie }),
     post("/restore", { covel: 99, steps: [] }, { cookie }),
   ]);
@@ -321,7 +321,7 @@ test("concurrent failing restore cannot delete another tab's created game for th
 test("save at exact maxBytes exports and restores cleanly; maxBytes - 1 rejects with zero leaked games or sessions", async (t) => {
   // Measure exact stored step bytes for a 3-step game.
   const measure = await setupPublic(t);
-  const created = await measure.post("/games", { world: "mist-harbour", language: "en" });
+  const created = await measure.post("/games", { world: "mistport", language: "en" });
   const c0 = cookiePair(created);
   const { id: g0 } = (await created.json()) as { id: string };
   assert.equal((await measure.post(`/games/${g0}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "1" }, { cookie: c0 })).status, 200);
@@ -371,7 +371,7 @@ test("public server.close() ends active SSE streams promptly without waiting for
   const res = await fetch(`${base}/games`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+    body: JSON.stringify({ world: "mistport", language: "en" }),
   });
   const cookie = cookiePair(res);
   const { id } = (await res.json()) as { id: string };
@@ -401,7 +401,7 @@ test("public server.close() ends active SSE streams promptly without waiting for
   const rCreate = await fetch(`${racingBase}/games`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+    body: JSON.stringify({ world: "mistport", language: "en" }),
   });
   const rCookie = cookiePair(rCreate);
   const { id: rGame } = (await rCreate.json()) as { id: string };
@@ -482,7 +482,7 @@ test("web/serve.ts --public boots without touching disk games.db or models.json"
   const created = await fetch(`${url}/games`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+    body: JSON.stringify({ world: "mistport", language: "en" }),
   });
   assert.equal(created.status, 200);
   assert.equal(existsSync(gamesFile), false, "public server must never create a SQLite database on disk");

@@ -238,7 +238,7 @@ test("install, update, remove, V1 refusal, built-in protection, and A7 consent g
 
   // 2. Built-in shadowing is refused (world slug and official.* plugin id).
   assert.throws(
-    () => installFromZip({ zipBytes: makeV3PluginPackZip(), packsDir, gamesPath, slug: "mist-harbour" }),
+    () => installFromZip({ zipBytes: makeV3PluginPackZip(), packsDir, gamesPath, slug: "mistport" }),
     (err: { code?: string }) => err.code === "not_allowed",
   );
   assert.throws(
@@ -283,7 +283,7 @@ test("install, update, remove, V1 refusal, built-in protection, and A7 consent g
   // 5. Remove pack -> deletes files, removes install record, revokes trust entry, refuses traversal/built-in!
   assert.throws(() => removeInstalledPack({ slug: "../outside", packsDir, gamesPath }));
   assert.throws(
-    () => removeInstalledPack({ slug: "mist-harbour", packsDir, gamesPath }),
+    () => removeInstalledPack({ slug: "mistport", packsDir, gamesPath }),
     (err: { code?: string }) => err.code === "not_allowed",
   );
   removeInstalledPack({ slug: "beacon", packsDir, gamesPath });
@@ -579,7 +579,7 @@ test("H1 security regressions: redirect repo check, %2e%2e catalog URL, malforme
 
   // 5. Case-insensitive built-in collision, non-ASCII ZIP name, symlinked packsDir on remove, orphan plugin revoke on replace!
   assert.throws(
-    () => installFromZip({ zipBytes: makeV3PluginPackZip(), packsDir, gamesPath, slug: "Mist-Harbour" }),
+    () => installFromZip({ zipBytes: makeV3PluginPackZip(), packsDir, gamesPath, slug: "MistPort" }),
     (e: { code?: string }) => e.code === "not_allowed",
   );
   const nonAscii = installFromZip({ zipBytes: makeV3PluginPackZip({ id: "ann.cjk" }), packsDir, gamesPath, name: "\u706f\u7b3c\u5c9b.zip" });
@@ -624,7 +624,7 @@ test("H1 security regressions: redirect repo check, %2e%2e catalog URL, malforme
   const fastGame = await fetch(base + "/games", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+    body: JSON.stringify({ world: "mistport", language: "en" }),
   });
   assert.equal(fastGame.status, 200);
   releaseDownload();

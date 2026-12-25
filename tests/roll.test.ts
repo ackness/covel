@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createKernel, type Json } from "#kernel";
 import { loadPlugins } from "../cli/plugins.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
 import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
@@ -212,7 +213,7 @@ test("CLI /roll and /check commands roll dice, start checks, reject bad input, a
       "--demo",
       "--new",
       "--world",
-      "mist-harbour",
+      mistHarbourFolder,
       "--language",
       "en",
     ],

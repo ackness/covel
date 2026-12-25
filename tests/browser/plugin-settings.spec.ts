@@ -110,7 +110,7 @@ test("schema-driven plugin settings: global defaults, live per-game updates, und
   const { page, assertNoErrors } = await openApp(t, {
     browser,
     viewport: VIEWPORTS.desktop,
-    serverOptions: { args: ["--games", gamesDb, "--packs", packsDir] },
+    serverOptions: { args: ["--games", gamesDb, "--packs", packsDir], withMistHarbour: true },
   });
 
   // Set global defaults for external sandboxed plugin in Settings -> Defaults for new games.
@@ -191,7 +191,7 @@ test("phone width + zh-CN: localized schema plugin settings render cleanly witho
     browser,
     viewport: VIEWPORTS.phone,
     locale: "zh-CN",
-    serverOptions: { args: ["--games", gamesDb, "--packs", packsDir] },
+    serverOptions: { args: ["--games", gamesDb, "--packs", packsDir], withMistHarbour: true },
   });
 
   await startDemoGame(page, { world: "\u98ce\u683c\u5c9b", intro: "\u67e5\u770b\u56db\u5468" });
@@ -273,7 +273,7 @@ export default definePlugin({
   const { page, assertNoErrors } = await openApp(t, {
     browser,
     viewport: VIEWPORTS.desktop,
-    serverOptions: { args: ["--games", gamesDb, "--packs", packsDir] },
+    serverOptions: { args: ["--games", gamesDb, "--packs", packsDir], withMistHarbour: true },
   });
 
   // Global Settings: first single input into optional preferences.volume saves immediately via onChange.

@@ -162,7 +162,7 @@ test("phone & zh-CN: world panels work in mobile drawer and simple world stays q
   assertNoErrors();
 
   // Simple world mist-harbour stays quiet: no State tab and no Main line card.
-  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { withMistHarbour: true } });
   await startDemoGame(simple.page, { world: "A Letter for the Lighthouse" });
   assert.equal(await simple.page.getByRole("tab", { name: "State" }).count(), 0);
   await simple.page.getByRole("tab", { name: "Tasks" }).click();

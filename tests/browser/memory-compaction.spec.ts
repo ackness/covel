@@ -126,7 +126,7 @@ test("desktop & phone: readable core memory topics and story summary panel after
   assertNoErrors();
 
   // Simple world mist-harbour stays quiet: no Narrator summary tab and no Memory tab.
-  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { withMistHarbour: true } });
   await startDemoGame(simple.page, { world: "A Letter for the Lighthouse" });
   assert.equal(await simple.page.getByRole("tab", { name: "Narrator" }).count(), 0);
   assert.equal(await simple.page.getByRole("tab", { name: "Memory" }).count(), 0);

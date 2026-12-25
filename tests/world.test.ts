@@ -11,6 +11,7 @@ import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 import { readTexts } from "../cli/texts.ts";
 import { describePlugins, findPacks, worldsFolder } from "../cli/packs.ts";
 import { checkPack } from "../cli/check.ts";
+import { fixtureWorlds, mistHarbourFolder } from "./fixtures.ts";
 
 const { plugins: gamePlugins } = await loadPlugins();
 
@@ -44,7 +45,9 @@ test("files of a world cannot point at each other in circles", async (t) => {
 test("every world can be played, and is the same in its languages", async () => {
   const packs = findPacks();
   assert.equal(packs.errors.size, 0);
-  for (const world of await readdir(worldsFolder)) {
+  const bundled = (await readdir(worldsFolder)).sort();
+  assert.deepEqual(bundled, ["haruka-academy", "lantern-barrow", "last-train", "mistport"]);
+  for (const world of bundled) {
     assert.ok(packs.worlds.get(world)?.cover);
     const { games, problems } = await checkPack(packs, join(worldsFolder, world));
     assert.deepEqual(problems, []);
@@ -57,6 +60,10 @@ test("every world can be played, and is the same in its languages", async () => 
       assert.doesNotMatch(JSON.stringify(game.steps().map((step) => step.shows)), /\[facts\]/, "secrets are only for the narrator");
     }
   }
+  // Test fixture mist-harbour also stays bilingual and passes checkPack cleanly.
+  const fixturePacks = findPacks({ worlds: fixtureWorlds });
+  assert.equal(fixturePacks.errors.size, 0);
+  assert.deepEqual((await checkPack(fixturePacks, mistHarbourFolder)).problems, []);
 });
 
 test("every game plugin's settings schema converts to JSON Schema", () => {
@@ -75,7 +82,7 @@ test("every game plugin's settings schema converts to JSON Schema", () => {
 
 test("a world with bad settings is refused at creation and stores nothing", async () => {
   const { kernel } = await createProgram({ games: ":memory:" });
-  const { start } = await loadWorld(join(worldsFolder, "mist-harbour"), "en");
+  const { start } = await loadWorld(mistHarbourFolder, "en");
   const badSheet = { ...start.settings, "official.sheet": { values: [{ id: "hp", name: "HP", rule: "r", start: 99, min: 0, max: 10 }] } };
   await assert.rejects(
     kernel.create({ id: "bad", ...start, settings: badSheet }),
@@ -86,7 +93,7 @@ test("a world with bad settings is refused at creation and stores nothing", asyn
 
 test("starting with additions follows the same rules as changing a game and commits once", async () => {
   const { kernel } = await createProgram({ games: ":memory:" });
-  const { start } = await loadWorld(join(worldsFolder, "mist-harbour"), "en");
+  const { start } = await loadWorld(mistHarbourFolder, "en");
   const extra = { on: ["official.lore"], add: { "official.lore": { entries: [{ id: "fox", name: "Fox", text: "Red" }] } } };
   await assert.rejects(kernel.create({ id: "g", ...start, with: [extra, extra] }), /already has fox/);
   await assert.rejects(kernel.create({ id: "g", ...start, with: [{ add: { "official.character": { questions: [] } } }] }), /cannot grow/);

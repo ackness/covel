@@ -12,7 +12,8 @@ import { model, type Message } from "#contracts/model";
 import { sheet } from "#contracts/sheet";
 import { values } from "#contracts/values";
 import { checkPack } from "../cli/check.ts";
-import { findPacks, worldsFolder } from "../cli/packs.ts";
+import { findPacks } from "../cli/packs.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
@@ -487,7 +488,7 @@ test("bilingual pack check, CLI, web HTTP work with hidden choices/rewards and m
   assert.match(JSON.stringify(await webGame.views()), /\u5730\u7a96\u7eb8\u6761/);
 
   // Existing bundled world mist-harbour stays unchanged (no hidden choices, planner off).
-  const harbour = await loadWorld(join(worldsFolder, "mist-harbour"), "en");
+  const harbour = await loadWorld(mistHarbourFolder, "en");
   const simple = await kernel.create({ id: "harbour", ...harbour.start, first: undefined });
   await simple.resume();
   assert.equal((await simple.views()).some((v) => v.plugin === "official.plot" && v.place === "ideas"), false);

@@ -1,5 +1,5 @@
 {
-  "world": "worlds/mist-harbour",
+  "world": "tests/fixtures/mist-harbour",
   "turns": [
     {"say":{"en":"My name is Ash. I am young and thin, with a red scarf.","zh":"我叫阿禾，年轻，瘦，围一条红围巾。"}},
     {"say":{"en":"I walk up to the old boatman. \"My name is Ash. Which way to the lighthouse?\"","zh":"我走到老船工跟前：“我叫阿禾，请问去灯塔怎么走？”"}},

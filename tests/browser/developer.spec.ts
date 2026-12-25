@@ -32,7 +32,7 @@ test("desktop & phone: Developer section stays hidden until switched on, shows m
   });
 
   // Start a demo game and take one turn so model calls are recorded.
-  await startDemoGame(page, { world: "A Letter for the Lighthouse" });
+  await startDemoGame(page, { world: "Mistport: Quiet Fog" });
   await sendAnswer(page, "Check the harbour lantern");
 
   // Open Global Settings: Developer section is hidden by default with zero /debug fetches.

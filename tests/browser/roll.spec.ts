@@ -53,7 +53,7 @@ async function makeCheckWorldPack(t: TestContext): Promise<string> {
 
 test("desktop & phone: Checks tab rolls dice, starts checks, logs results, undoes, and simple world stays quiet", async (t) => {
   const packsDir = await makeCheckWorldPack(t);
-  const server = await startServer(t, { args: ["--packs", packsDir] });
+  const server = await startServer(t, { args: ["--packs", packsDir], withMistHarbour: true });
 
   // Desktop: Checks tab quick roll, quick check, log update, light mode, and undo.
   const desktop = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });

@@ -23,13 +23,13 @@ const { values: args } = parseArgs({
     gameplay: { type: "string" },
     plugins: { type: "string", multiple: true },
     without: { type: "string", multiple: true },
-    world: { type: "string", default: "mist-harbour" },
+    world: { type: "string", default: "mistport" },
     language: { type: "string", default: Intl.DateTimeFormat().resolvedOptions().locale },
   },
 });
 if (args.help) {
   console.log(`Usage: node cli/play.ts [options]
-  --world <id|folder>  Start in this world (default mist-harbour)
+  --world <id|folder>  Start in this world (default mistport)
   --with <id|folder>   Add an extension at the start (repeatable)
   --gameplay <pack>    Start with a named gameplay pack (story, tabletop-rpg, visual-novel, chronicle)
   --plugins <ids>      Override enabled plugins (comma-separated or repeatable)

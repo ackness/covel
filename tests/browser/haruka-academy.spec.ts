@@ -164,7 +164,7 @@ test("phone & zh-CN: Haruka Academy renders localized dialogue, Stage view, and 
   assertNoErrors();
 
   // Simple world mist-harbour stays plain (no Stage toggle, no dialogue cards, no Haruka panels).
-  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { withMistHarbour: true } });
   await startDemoGame(simple.page, { world: "A Letter for the Lighthouse" });
   assert.equal(await simple.page.locator(".view-toggle").isVisible(), false);
   assert.equal(await simple.page.locator(".dialogue-line").count(), 0);

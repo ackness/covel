@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
+import { createProgram, loadWorld } from "../../cli/program.ts";
+import { mistHarbourFolder } from "../fixtures.ts";
 import {
   VIEWPORTS,
   assertInViewport,
@@ -28,12 +32,12 @@ after(async () => {
 test("desktop: start demo game, send answer, and undo reverts story", async (t) => {
   const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
 
-  await page.locator("nav.worlds button", { hasText: "A Letter for the Lighthouse" }).click();
-  await page.getByRole("heading", { name: "A Letter for the Lighthouse" }).waitFor({ state: "visible" });
+  await page.locator("nav.worlds button", { hasText: "Mistport: Quiet Fog" }).click();
+  await page.getByRole("heading", { name: "Mistport: Quiet Fog" }).waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Begin" }).waitFor({ state: "visible" });
   await assertNoOverflow(page, "desktop home");
 
-  await startDemoGame(page, { world: "A Letter for the Lighthouse" });
+  await startDemoGame(page, { world: "Mistport: Quiet Fog" });
   await assertNoOverflow(page, "desktop game");
   assert.equal(await page.locator("main.game > aside").isVisible(), true);
 
@@ -158,5 +162,30 @@ test("zh-CN locale renders localized UI and starts demo game without errors", as
   await page.getByRole("button", { name: zhTexts.enter! }).waitFor({ state: "visible" });
   await startDemoGame(page, { intro: "Ash" });
   await assertNoOverflow(page, "zh-CN game");
+  assertNoErrors();
+});
+
+test("desktop: existing save from a removed world stays visible on Home, opens, plays, and appears in Adjust", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-old-save-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const gamesDb = join(dir, "games.db");
+  const prog = await createProgram({ games: gamesDb, models: join(dir, "none.json") });
+  const { start } = await loadWorld(mistHarbourFolder, "en");
+  const created = await prog.kernel.create({ id: "mist-harbour-old1", ...start, first: undefined });
+  await created.resume();
+  await prog.close();
+
+  const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { gamesDb } });
+  assert.equal(await page.locator("nav.worlds button").count(), 4);
+  const oldLink = page.locator("nav.games a", { hasText: "mist-harbour-old1" });
+  await oldLink.waitFor({ state: "visible" });
+  await oldLink.click();
+  await page.locator("main.game .story .prose").first().waitFor({ state: "visible" });
+  await waitForState(page, "idle");
+  await sendAnswer(page, "Check the harbor lantern");
+  await undo(page);
+  await page.getByRole("button", { name: "Adjust this game" }).click();
+  const drawer = page.getByRole("dialog", { name: "Adjust this game" });
+  await drawer.locator(".save-list", { hasText: "mist-harbour-old1" }).waitFor({ state: "visible" });
   assertNoErrors();
 });

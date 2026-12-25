@@ -170,7 +170,7 @@ test("phone & zh-CN: Relations SVG graph works in mobile drawer and simple world
   assertNoErrors();
 
   // Simple world mist-harbour has no Relations tab and no graph SVG.
-  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { withMistHarbour: true } });
   await startDemoGame(simple.page, { world: "A Letter for the Lighthouse" });
   assert.equal(await simple.page.getByRole("tab", { name: "Relations" }).count(), 0);
   assert.equal(await simple.page.locator("svg.rel-graph").count(), 0);

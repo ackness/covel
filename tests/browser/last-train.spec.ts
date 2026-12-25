@@ -88,7 +88,7 @@ test("phone & zh-CN: Last Train renders localized clocks, time and tasks cleanly
   assertNoErrors();
 
   // Simple world mist-harbour stays plain (no Stage toggle).
-  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { withMistHarbour: true } });
   await startDemoGame(simple.page, { world: "A Letter for the Lighthouse" });
   assert.equal(await simple.page.getByRole("button", { name: "Stage" }).count(), 0);
   simple.assertNoErrors();

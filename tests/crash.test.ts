@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { createProgram, loadWorld } from "../cli/program.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
 
-const world = join(import.meta.dirname, "../worlds/mist-harbour");
+const world = mistHarbourFolder;
 
 /** Plays as fast as it can and prints the request id of every step it was told is stored. */
 const player = `

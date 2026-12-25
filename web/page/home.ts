@@ -75,8 +75,9 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
   await applyTheme(world);
   if (turn !== state.opening) return;
   if (!world) return void frame(undefined, {});
-  const games = state.info.games.filter((game) => game.world === world.id || game.world === null);
-  const latest = games[0];
+  const known = new Set(state.info.worlds.map((w) => w.id));
+  const games = state.info.games.filter((game) => game.world === world.id || game.world === null || !known.has(game.world));
+  const latest = games.find((game) => game.world === world.id || game.world === null);
   const resume = latest && el("a", { className: "action primary", href: `#/${encodeURIComponent(latest.id)}`, textContent: t("continue_latest") });
   const extensions = world.extensions.map((item) => el("input", { type: "checkbox", value: item.id, disabled: !!item.problem }));
   const ready = gettingReady(world);

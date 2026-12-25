@@ -10,7 +10,8 @@ import { changes } from "#contracts/changes";
 import { model } from "#contracts/model";
 import { readValues, values } from "#contracts/values";
 import { checkPack } from "../cli/check.ts";
-import { findPacks, worldsFolder } from "../cli/packs.ts";
+import { findPacks } from "../cli/packs.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld, restore, save } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
@@ -60,7 +61,7 @@ async function setup(
     main: "official.narrator",
     language,
     plugins,
-    origin: { world: "mist-harbour", extensions: [] },
+    origin: { world: "mistport", extensions: [] },
     settings: { ...(plugins.includes("official.plot") ? { "official.plot": { points: [] } } : {}), ...settings },
   });
   await game.resume();
@@ -446,7 +447,7 @@ test("multilingual calendar world passes checkPack in en and zh, and simple worl
   assert.deepEqual(zhViews[0], { type: "card", title: "\u6821\u56ed\uff081/1\uff09", rows: [{ name: "\u7b49\u5230\u653e\u5b66\u540e", value: "\u5b8c\u6210" }] });
 
   // Bundled simple world does not enable official.time and shows no time panel.
-  const { start } = await loadWorld(join(worldsFolder, "mist-harbour"), "en");
+  const { start } = await loadWorld(mistHarbourFolder, "en");
   assert.ok(!start.plugins.includes("official.time"));
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins], texts: officialTexts });
   const simple = await kernel.create({ id: "simple", ...start, first: undefined });

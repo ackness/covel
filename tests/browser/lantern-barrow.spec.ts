@@ -85,7 +85,7 @@ test("phone & zh-CN: Lantern Barrow renders localized panels without overflow an
   assertNoErrors();
 
   // Simple world mist-harbour remains untouched.
-  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { withMistHarbour: true } });
   await startDemoGame(simple.page, { world: "A Letter for the Lighthouse" });
   assert.equal(await simple.page.getByRole("tab", { name: "Encounter" }).count(), 0);
   simple.assertNoErrors();

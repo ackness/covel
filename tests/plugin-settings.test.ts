@@ -149,7 +149,7 @@ test("external sandboxed plugin exposes only player: true schema fields, accepts
   const bad1 = await post("/games", { world: "prefs-world", language: "en", settings: { "ann.prefs": { locked: "hacked" } } });
   assert.equal(bad1.status, 403);
   assert.equal(bad1.body.error.code, "not_allowed");
-  const bad2 = await post("/games", { world: "mist-harbour", language: "en", settings: { "official.lore": { entries: [] } } });
+  const bad2 = await post("/games", { world: "mistport", language: "en", settings: { "official.lore": { entries: [] } } });
   assert.equal(bad2.status, 403);
   assert.equal(bad2.body.error.code, "not_allowed");
 
@@ -159,7 +159,7 @@ test("external sandboxed plugin exposes only player: true schema fields, accepts
 
   // Valid browser defaults for an unrelated/uninstalled plugin are ignored cleanly when starting mist-harbour
   const harbour = await post("/games", {
-    world: "mist-harbour",
+    world: "mistport",
     language: "en",
     settings: { "ann.prefs": { tone: "tense" }, "ghost.removed": { x: 1 } },
   });

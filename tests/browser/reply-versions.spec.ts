@@ -15,7 +15,7 @@ after(async () => {
 
 test("desktop & phone: reply version switcher and side-by-side compare appear only on branched replies", async (t) => {
   const { page, server, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
-  await startDemoGame(page, { world: "A Letter for the Lighthouse" });
+  await startDemoGame(page, { world: "Mistport: Quiet Fog" });
 
   // Linear story has zero version switchers.
   assert.equal(await page.locator(".reply-versions").count(), 0);

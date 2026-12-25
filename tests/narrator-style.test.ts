@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { createKernel, definePlugin, type Json } from "#kernel";
 import { model, type Message } from "#contracts/model";
 import { findPacks } from "../cli/packs.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld, restore, save } from "../cli/program.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
@@ -38,7 +39,7 @@ function setup(
       plugins: ["official.narrator"],
       main: "official.narrator",
       language: options.language ?? "en",
-      origin: { world: "mist-harbour", extensions: [] },
+      origin: { world: "mistport", extensions: [] },
       settings: { "official.narrator": narratorSettings },
     })
     .then(async (game) => {
@@ -185,7 +186,7 @@ test("narrator style survives undo, second route, restart, download/restore, CLI
 
   // Bundled mist-harbour stays quiet with default settings.
   const packs = findPacks();
-  const { start } = await loadWorld(packs.worlds.get("mist-harbour")!.folder, "en", [], packs);
+  const { start } = await loadWorld(mistHarbourFolder, "en", [], packs);
   const simpleCalls: Message[][] = [];
   const simpleKernel = createKernel({
     plugins: [
@@ -213,7 +214,7 @@ test("narrator style survives undo, second route, restart, download/restore, CLI
   const cliDb = join(dir, "cli.db");
   const cli = spawnSync(
     process.execPath,
-    [join(root, "cli/play.ts"), "--demo", "--world", "mist-harbour", "--language", "en", "--games", cliDb],
+    [join(root, "cli/play.ts"), "--demo", "--world", mistHarbourFolder, "--language", "en", "--games", cliDb],
     {
       cwd: root,
       input: "1\n1\nI am Ash\n/set official.narrator perspective first\nI open the satchel.\n/undo\n/undo\n/quit\n",

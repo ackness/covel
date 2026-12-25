@@ -356,9 +356,10 @@ test("E3 public visitor session keys: per-visitor isolation, host env isolation,
   assert.equal((await post("/models", { type: "openai-compatible", url: mock2.url, model: "other" }, { cookie: cookieA })).status, 400);
 
   // Visitor A starts a game and sends a turn -> calls mock provider with Visitor A's key (NEVER host env key)!
-  const gameARes = await post("/games", { world: "mist-harbour", language: "en" }, { cookie: cookieA });
+  const gameARes = await post("/games", { world: "mistport", language: "en" }, { cookie: cookieA });
   assert.equal(gameARes.status, 200);
   const { id: gameA } = (await gameARes.json()) as { id: string };
+  assert.equal((await post(`/games/${gameA}/call`, { name: "character@1/choose", input: { option: "apprentice" }, request: "a0" }, { cookie: cookieA })).status, 200);
   assert.equal((await post(`/games/${gameA}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "a1" }, { cookie: cookieA })).status, 200);
   assert.equal((await post(`/games/${gameA}/call`, { name: "character@1/choose", input: { option: "honest" }, request: "a2" }, { cookie: cookieA })).status, 200);
   const turnA = await post(`/games/${gameA}/call`, { name: "main@1/respond", input: { text: "Look toward the beacon" }, request: "a3" }, { cookie: cookieA });
@@ -379,9 +380,10 @@ test("E3 public visitor session keys: per-visitor isolation, host env isolation,
   const callsBeforeB = mock.received.length;
   const startB = (await (await req("/start")).json()) as Start;
   assert.equal(startB.hasModel, false);
-  const gameBRes = await post("/games", { world: "mist-harbour", language: "en" });
+  const gameBRes = await post("/games", { world: "mistport", language: "en" });
   const cookieB = cookiePair(gameBRes);
   const { id: gameB } = (await gameBRes.json()) as { id: string };
+  await post(`/games/${gameB}/call`, { name: "character@1/choose", input: { option: "apprentice" }, request: "b0" }, { cookie: cookieB });
   await post(`/games/${gameB}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "b1" }, { cookie: cookieB });
   await post(`/games/${gameB}/call`, { name: "character@1/choose", input: { option: "honest" }, request: "b2" }, { cookie: cookieB });
   await post(`/games/${gameB}/call`, { name: "main@1/respond", input: { text: "Walk the quay" }, request: "b3" }, { cookie: cookieB });
@@ -464,11 +466,12 @@ test("E3 Codex R1 regressions: clear aborts in-flight turns & retry backoff, act
   const post = (path: string, body: Json, headers: Record<string, string> = {}) =>
     req(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
 
-  // Setup Visitor A with a mist-harbour game past character creation (demo opening), then attach Visitor A's live session key.
-  const gameRes = await post("/games", { world: "mist-harbour", language: "en" });
+  // Setup Visitor A with a mistport game past character creation (demo opening), then attach Visitor A's live session key.
+  const gameRes = await post("/games", { world: "mistport", language: "en" });
   assert.equal(gameRes.status, 200);
   const cookie = cookiePair(gameRes);
   const { id: gameId } = (await gameRes.json()) as { id: string };
+  await post(`/games/${gameId}/call`, { name: "character@1/choose", input: { option: "apprentice" }, request: "c0" }, { cookie });
   await post(`/games/${gameId}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "c1" }, { cookie });
   await post(`/games/${gameId}/call`, { name: "character@1/choose", input: { option: "honest" }, request: "c2" }, { cookie });
   assert.equal(((await (await post(`/games/${gameId}/call`, { name: "main@1/respond", input: { text: "A quiet courier" }, request: "c3" }, { cookie })).json()) as { ok: boolean }).ok, true);

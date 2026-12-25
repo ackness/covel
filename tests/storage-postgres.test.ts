@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import pg from "pg";
 import { createKernel, definePlugin, fail, storage, toFailure, type Step } from "#kernel";
-import { findPacks, worldsFolder } from "../cli/packs.ts";
+import { findPacks } from "../cli/packs.ts";
+import { fixtureWorlds, mistHarbourFolder } from "./fixtures.ts";
 import { createProgram, loadWorld, resolveStorageTarget, restore, save } from "../cli/program.ts";
 import { createMemoryStorage } from "../plugins/storage-memory/index.ts";
 import {
@@ -458,9 +459,9 @@ test("storage-postgres handles checked-out client disconnect via pg.Pool without
 });
 
 test("restore writes atomically across postgres, sqlite, memory and fallback stores while preserving real storage errors", async (t) => {
-  const packs = findPacks({});
-  const world = await loadWorld(join(worldsFolder, "mist-harbour"), "en");
-  const srcProg = await createProgram({ games: ":memory:", models: join(tmpdir(), "covel-no-models.json") });
+  const packs = findPacks({ worlds: fixtureWorlds });
+  const world = await loadWorld(mistHarbourFolder, "en");
+  const srcProg = await createProgram({ games: ":memory:", packs: fixtureWorlds, models: join(tmpdir(), "covel-no-models.json") });
   const srcGame = await srcProg.kernel.create({ id: "orig", ...world.start });
   assert.equal((await srcGame.call("main@1/respond", { text: "Walk the pier" })).ok, true);
   const exported = await save(srcProg.kernel, srcGame.id);
@@ -486,7 +487,7 @@ test("restore writes atomically across postgres, sqlite, memory and fallback sto
     },
   };
   const pgStore = storagePostgres("postgres://u:p@127.0.0.1:5432/db", { pool: failSecondPool });
-  const fullProg = await createProgram({ games: ":memory:", models: join(tmpdir(), "covel-no-models.json") });
+  const fullProg = await createProgram({ games: ":memory:", packs: fixtureWorlds, models: join(tmpdir(), "covel-no-models.json") });
   const { loadPlugins } = await import("../cli/plugins.ts");
   const loaded = await loadPlugins(fullProg.packs);
   const { modelDemo } = await import("../plugins/model-demo/index.ts");
@@ -702,7 +703,7 @@ if (liveUrl) {
     await sentinelPool.query("CREATE TABLE steps (sentinel TEXT)");
     await sentinelPool.query("INSERT INTO steps (sentinel) VALUES ('keep-me')");
 
-    const worldFolder = join(import.meta.dirname, "../worlds/mist-harbour");
+    const worldFolder = mistHarbourFolder;
     const prog1 = await createProgram({ games: iso.url, packs: join(dir, "packs"), models: join(dir, "models.json") });
     t.after(() => prog1.close());
     const world = await loadWorld(worldFolder, "en");

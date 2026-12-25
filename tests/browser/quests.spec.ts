@@ -172,8 +172,8 @@ test("desktop & phone: quests show giver, reward, deadline, auto-expire via time
   await assertNoOverflow(phone.page, "phone zh-CN questport");
   phone.assertNoErrors();
 
-  // Simple bundled world mist-harbour has zero quest filter buttons.
-  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  // Simple fixture world mist-harbour has zero quest filter buttons.
+  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { withMistHarbour: true } });
   await startDemoGame(simple.page, { world: "A Letter for the Lighthouse", intro: "I look around." });
   await simple.page.getByRole("tab", { name: "Tasks" }).click();
   assert.equal(await simple.page.locator(".side-body .choices").count(), 0);

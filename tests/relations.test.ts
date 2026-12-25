@@ -8,6 +8,7 @@ import { createKernel, definePlugin, type Json } from "#kernel";
 import { model } from "#contracts/model";
 import { checkPack } from "../cli/check.ts";
 import { findPacks, worldsFolder } from "../cli/packs.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld, restore, save } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
@@ -46,7 +47,7 @@ async function setup(
     main: "official.narrator",
     language,
     plugins,
-    origin: { world: "mist-harbour", extensions: [] },
+    origin: { world: "mistport", extensions: [] },
     settings,
   });
   await game.resume();
@@ -299,9 +300,9 @@ test("relations survive undo, second route, restart, download/restore, plugin of
   assert.equal(cli.status, 0, cli.stderr);
   assert.match(cli.stdout, /\[Relations\] Su Yao \u2192 Tide Guild Archivist \(Ally\)/);
 
-  // Simple worlds mist-harbour & mistport stay completely unchanged (no Relations tab/card).
-  for (const name of ["mist-harbour", "mistport"]) {
-    const { start } = await loadWorld(join(worldsFolder, name), "en");
+  // Simple fixture mist-harbour & mistport stay completely unchanged (no Relations tab/card).
+  for (const [name, folder] of [["mist-harbour", mistHarbourFolder], ["mistport", join(worldsFolder, "mistport")]] as const) {
+    const { start } = await loadWorld(folder, "en");
     assert.ok(!start.plugins.includes("official.relations"));
     const app = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins], texts: officialTexts });
     const w = await app.create({ id: name, ...start, first: undefined });

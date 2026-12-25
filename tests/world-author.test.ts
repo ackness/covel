@@ -151,8 +151,8 @@ test("invalid drafts write nothing, existing packs stay untouched, and code/trav
   // Direct saveWorldPackData refuses code files, path traversal, and built-in world collisions.
   const valid = readWorldPackData(packsDir, "raft-market");
   await assert.rejects(saveWorldPackData(packsDir, "../escape", valid, { mode: "create" }), { code: "invalid_input" });
-  await assert.rejects(saveWorldPackData(packsDir, "mist-harbour", valid, { mode: "create" }), { code: "not_allowed" });
-  await assert.rejects(saveWorldPackData(packsDir, "MIST-HARBOUR", valid, { mode: "create" }), { code: "not_allowed" });
+  await assert.rejects(saveWorldPackData(packsDir, "mistport", valid, { mode: "create" }), { code: "not_allowed" });
+  await assert.rejects(saveWorldPackData(packsDir, "MISTPORT", valid, { mode: "create" }), { code: "not_allowed" });
   await assert.rejects(
     saveWorldPackData(packsDir, "code-pack", { ...valid, files: { ...valid.files, "hack.js": "1" } }, { mode: "create" }),
     /ZodError|Only pure-data/,
@@ -249,11 +249,11 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
 
   const start = (await (await fetch(`${base}/start?language=en`, { headers: { authorization: auth } })).json()) as Start;
   assert.equal(start.canAuthorWorlds, true);
-  assert.equal(start.worlds.find((w) => w.id === "mist-harbour")?.editable, undefined);
+  assert.equal(start.worlds.find((w) => w.id === "mistport")?.editable, undefined);
   assert.equal(start.worlds.find((w) => w.id === "glass-lake")?.editable, true);
 
   // Built-in world overwrite rejected with 403.
-  assert.equal((await post("/worlds/author/revise", { slug: "mist-harbour", request: "edit" })).status, 403);
+  assert.equal((await post("/worlds/author/revise", { slug: "mistport", request: "edit" })).status, 403);
 
   // Create -> revise -> translate via HTTP API.
   const cRes = await post("/worlds/author/create?language=en", { prompt: "A clockwork train crossing red sand", slug: "red-sand", language: "en", gameplay: "chronicle" });

@@ -12,6 +12,7 @@ import { facts } from "#contracts/facts";
 import { model, type Message } from "#contracts/model";
 import { checkPack } from "../cli/check.ts";
 import { findPacks } from "../cli/packs.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { restore, save } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
@@ -56,7 +57,7 @@ test("official.narrator-cast voices addressed and rotating characters with per-a
     main: "official.narrator-cast",
     plugins: ["official.narrator-cast", "official.scene", "official.time", "official.sheet"],
     language: "en",
-    origin: { world: "mist-harbour", extensions: [] },
+    origin: { world: "mistport", extensions: [] },
     settings: {
       "official.narrator-cast": {
         world: "Lantern pier at dusk.",
@@ -323,7 +324,7 @@ test("CLI /auto enforces 1..20 limit, stops on focus choices, and bilingual spec
   // CLI /auto stops immediately when a focus choice (character creation on mist-harbour) is active.
   const stopped = spawnSync(
     process.execPath,
-    [join(root, "cli/play.ts"), "--demo", "--world", "mist-harbour", "--language", "en", "--games", join(dir, "mh.db")],
+    [join(root, "cli/play.ts"), "--demo", "--world", mistHarbourFolder, "--language", "en", "--games", join(dir, "mh.db")],
     { cwd: root, input: "/auto 3\n/quit\n", encoding: "utf8" },
   );
   assert.equal(stopped.status, 0, stopped.stderr);
@@ -337,7 +338,7 @@ test("CLI /auto enforces 1..20 limit, stops on focus choices, and bilingual spec
       join(root, "cli/play.ts"),
       "--demo",
       "--world",
-      "mist-harbour",
+      mistHarbourFolder,
       "--plugins",
       "official.character,official.narrator-spectator",
       "--language",

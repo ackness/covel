@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { TestContext } from "node:test";
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright";
+import { mistHarbourFolder } from "../fixtures.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 
@@ -21,6 +22,7 @@ export type ServerOptions = {
   args?: string[];
   env?: Record<string, string | undefined>;
   gamesDb?: string;
+  withMistHarbour?: boolean;
 };
 
 export type DemoServer = {
@@ -84,6 +86,12 @@ export async function startServer(t: TestContext, options: ServerOptions = {}): 
   try {
     await mkdir(packsDir, { recursive: true });
     if (options.gamesDb) await copyFile(options.gamesDb, gamesPath);
+    if (options.withMistHarbour) {
+      const packsIdx = options.args?.indexOf("--packs") ?? -1;
+      const targetPacks = packsIdx >= 0 && options.args?.[packsIdx + 1] ? options.args[packsIdx + 1]! : packsDir;
+      await mkdir(targetPacks, { recursive: true });
+      await cp(mistHarbourFolder, join(targetPacks, "mist-harbour"), { recursive: true });
+    }
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
     throw error;

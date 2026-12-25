@@ -150,7 +150,7 @@ test("phone & zh-CN: Affinity card works in mobile drawer and simple world stays
   assertNoErrors();
 
   // Simple world mist-harbour stays quiet: no State tab and no Affinity card.
-  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { withMistHarbour: true } });
   await startDemoGame(simple.page, { world: "A Letter for the Lighthouse" });
   assert.equal(await simple.page.getByRole("tab", { name: "State" }).count(), 0);
   simple.assertNoErrors();

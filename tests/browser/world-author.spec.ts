@@ -13,7 +13,7 @@ test("create, revise, translate and play a world pack by talking on desktop and 
 
   // 1. Desktop: built-in world shows Create world only (not Revise/Translate); create -> revise -> translate -> play!
   const desk = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
-  await desk.page.locator("nav.worlds button", { hasText: "A Letter for the Lighthouse" }).click();
+  await desk.page.locator("nav.worlds button", { hasText: "Mistport: Quiet Fog" }).click();
   assert.equal(await desk.page.getByRole("button", { name: "Revise world" }).count(), 0);
   await desk.page.getByRole("button", { name: "Create world" }).click();
   const dlg = desk.page.locator("dialog.settings-dialog[open]");

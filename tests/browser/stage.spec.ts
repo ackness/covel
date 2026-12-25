@@ -217,8 +217,8 @@ test("desktop & phone: Stage view renders backdrop, portraits, speaker highlight
   await assertNoOverflow(phone.page, "phone zh-CN stage");
   phone.assertNoErrors();
 
-  // Plain bundled world mist-harbour never shows the Stage toggle.
-  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
+  // Plain fixture world mist-harbour never shows the Stage toggle.
+  const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { withMistHarbour: true } });
   await startDemoGame(simple.page, { world: "A Letter for the Lighthouse", intro: "I look at the sea." });
   assert.equal(await simple.page.locator(".view-toggle").isVisible(), false);
   simple.assertNoErrors();

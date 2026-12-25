@@ -175,7 +175,7 @@ test("Web /worlds/editor API enforces auth, CSRF, publicMode, :memory:, built-in
   // Auth, CSRF, built-in, code-pack, and traversal refusals.
   assert.equal((await fetch(`${base}/worlds/editor/clock-harbor`)).status, 401);
   assert.equal((await req("GET", "/worlds/editor/clock-harbor", undefined, { "sec-fetch-site": "cross-site" })).status, 403);
-  assert.equal((await req("GET", "/worlds/editor/mist-harbour")).status, 403);
+  assert.equal((await req("GET", "/worlds/editor/mistport")).status, 403);
   assert.equal((await req("GET", "/worlds/editor/code-pack")).status, 403);
   assert.equal((await req("GET", "/worlds/editor/..%2Fetc")).status, 400);
 

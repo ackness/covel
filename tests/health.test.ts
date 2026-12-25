@@ -111,7 +111,7 @@ test("public mode /healthz allocates no visitor session, sets no cookie, and con
   const created = await fetch(`${url}/games`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+    body: JSON.stringify({ world: "mistport", language: "en" }),
   });
   assert.equal(created.status, 200);
   assert.equal(visitors.stats().visitors, 1);
@@ -322,7 +322,7 @@ test("container ENTRYPOINT args (--public + --allow-model + --port) stay in publ
   const created = await fetch(`http://127.0.0.1:${port}/games`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+    body: JSON.stringify({ world: "mistport", language: "en" }),
   });
   assert.equal(created.status, 200);
   const homeEntries = (await readdir(home)).filter((n) => n !== "health.json");
@@ -473,7 +473,7 @@ test("graceful shutdown during multi-step PostgreSQL POST /restore completes one
   t.after(() => rm(seedDir, { recursive: true, force: true }));
   const seedProg = await createProgram({ games: join(seedDir, "seed.db"), models: join(seedDir, "models.json"), packs: join(seedDir, "packs") });
   t.after(() => seedProg.close());
-  const world = packs.worlds.get("mist-harbour")!;
+  const world = packs.worlds.get("mistport")!;
   const loaded = await loadWorld(world.folder, "en", [], packs);
   const seedGame = await seedProg.kernel.create({ id: "seed-pg", ...loaded.start });
   await seedGame.call("main@1/respond", { text: "Step one" }, "r1", 0);

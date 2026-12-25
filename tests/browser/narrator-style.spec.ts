@@ -28,7 +28,7 @@ test("desktop: Narrator perspective, length and dialogue render in A1 schema for
   await defaultsCard.getByRole("combobox", { name: "Share of dialogue" }).selectOption({ label: "Mostly dialogue" });
   await settingsDialog.getByRole("button", { name: "Close" }).click();
 
-  await startDemoGame(page, { world: "A Letter for the Lighthouse" });
+  await startDemoGame(page, { world: "Mistport: Quiet Fog" });
   await assertNoOverflow(page, "desktop narrator style");
 
   // Per-game Adjust drawer inherits defaults and saves live updates via kernel@1/change { set }.
@@ -79,7 +79,7 @@ test("desktop: Narrator perspective, length and dialogue render in A1 schema for
 
 test("phone & zh-CN: localized Narrator style dropdowns render cleanly without overflow", async (t) => {
   const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.phone, locale: "zh-CN" });
-  await startDemoGame(page, { world: "\u7ed9\u706f\u5854\u7684\u4fe1", intro: "\u6211\u662f\u963f\u7070" });
+  await startDemoGame(page, { world: "\u96fe\u6e2f\uff1a\u96fe\u9759\u4e4b\u65f6", intro: "\u6211\u662f\u963f\u7070" });
   await assertNoOverflow(page, "phone zh-CN narrator");
 
   await page.locator('header.topbar button[aria-haspopup="dialog"]').click();

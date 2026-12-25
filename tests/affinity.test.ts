@@ -11,6 +11,7 @@ import { sheet } from "#contracts/sheet";
 import { readValues, values } from "#contracts/values";
 import { checkPack } from "../cli/check.ts";
 import { findPacks, worldsFolder } from "../cli/packs.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld, restore, save } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
@@ -60,7 +61,7 @@ async function setup(
     main: "official.narrator",
     language,
     plugins,
-    origin: { world: "mist-harbour", extensions: [] },
+    origin: { world: "mistport", extensions: [] },
     settings: {
       ...(plugins.includes("official.plot") ? { "official.plot": { points: [] } } : {}),
       ...settings,
@@ -363,9 +364,9 @@ test("affinity survives undo, second route, restart, download/restore, plugin of
   assert.deepEqual(checked.problems, []);
   assert.deepEqual(checked.games.map((g) => g.id), ["academy-en", "academy-zh"]);
 
-  // Bundled simple worlds mist-harbour and mistport remain completely unchanged (no Affinity card).
-  for (const name of ["mist-harbour", "mistport"]) {
-    const { start } = await loadWorld(join(worldsFolder, name), "en");
+  // Simple fixture mist-harbour and mistport remain completely unchanged (no Affinity card).
+  for (const [name, folder] of [["mist-harbour", mistHarbourFolder], ["mistport", join(worldsFolder, "mistport")]] as const) {
+    const { start } = await loadWorld(folder, "en");
     const app = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins], texts: officialTexts });
     const w = await app.create({ id: name, ...start, first: undefined });
     await w.resume();

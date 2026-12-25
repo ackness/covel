@@ -43,7 +43,8 @@ export function openGameSettings(options: {
   );
 
   // Saves (switch, rename, delete)
-  const worldGames = state.info.games.filter((g) => g.world === (world?.id ?? null) || g.world === null);
+  const known = new Set(state.info.worlds.map((w) => w.id));
+  const worldGames = state.info.games.filter((g) => g.world === (world?.id ?? null) || g.world === null || !known.has(g.world));
   const savesList = el("div", { className: "save-list" });
   const renderSaves = () => {
     savesList.replaceChildren(...worldGames.map((g) => {

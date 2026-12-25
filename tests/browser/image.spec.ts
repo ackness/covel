@@ -103,7 +103,7 @@ async function startMockImageMediaServer(t: TestContext, delayMs = 220) {
 
 test("demo mode (mist-harbour) hides Illustrate buttons completely when image is unconfigured", async (t) => {
   const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
-  await startDemoGame(page, { world: "A Letter for the Lighthouse" });
+  await startDemoGame(page, { world: "Mistport: Quiet Fog" });
   assert.ok((await page.locator(".story .prose").count()) >= 1);
   assert.equal(await page.locator(".prose-illustrate").count(), 0);
   assert.equal(await page.locator(".prose-actions").count(), 0);
@@ -127,7 +127,7 @@ test("desktop dark & light: configuring image shows Illustrate button, renders l
   await dialog.getByRole("button", { name: "Close" }).click();
 
   // Start Mist Harbour and send a turn; zero automatic image calls should occur.
-  await startDemoGame(page, { world: "A Letter for the Lighthouse" });
+  await startDemoGame(page, { world: "Mistport: Quiet Fog" });
   await sendAnswer(page, "Walk toward the lighthouse.");
   assert.equal(mock.imageCalls, 0);
 
@@ -209,7 +209,7 @@ test("generated illustrations survive reading-window redraws when new turns shif
   const { page, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
   // Cap visible window to 10 steps so turn 11 forces renderWindow() to rebuild visible step 10.
   await page.evaluate(() => localStorage.setItem("visibleMessages", "10"));
-  await startDemoGame(page, { world: "A Letter for the Lighthouse" });
+  await startDemoGame(page, { world: "Mistport: Quiet Fog" });
 
   // Reach 10 visible steps (opening step + 9 answers = 10 visible steps).
   for (let i = 1; i <= 9; i++) await sendAnswer(page, `Walk step ${i}`);
@@ -252,7 +252,7 @@ test("version compare hides dynamically added illustrations and covel:models-rep
   );
 
   const { page, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
-  await startDemoGame(page, { world: "A Letter for the Lighthouse" });
+  await startDemoGame(page, { world: "Mistport: Quiet Fog" });
   await sendAnswer(page, "Check the harbour wall");
 
   // Rewrite to create 2 sibling reply versions.

@@ -127,7 +127,7 @@ async function callGameMethod(page: Page, name: string, input: unknown): Promise
 
 test("desktop & phone: audio MIME serving, Sound settings persistence, live track switching, one-shot cue, undo and mist-harbour silence", async (t) => {
   const { packsDir, gamesPath } = await makeMusicPack(t);
-  const server = await startServer(t, { args: ["--packs", packsDir, "--games", gamesPath] });
+  const server = await startServer(t, { args: ["--packs", packsDir, "--games", gamesPath], withMistHarbour: true });
 
   // Verify HTTP MIME type, nosniff header, and rejection of non-audio world files.
   const wavRes = await fetch(`${server.url}/worlds/musicdemo/calm.wav`);

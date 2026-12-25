@@ -85,7 +85,7 @@ test("desktop & phone: spectator bounded auto-advance with Stop button, characte
   const { page, server, assertNoErrors } = await openApp(t, {
     browser,
     viewport: VIEWPORTS.desktop,
-    serverOptions: { args: ["--packs", packsDir] },
+    serverOptions: { args: ["--packs", packsDir], withMistHarbour: true },
   });
 
   // 1. Spectator mode: bounded Auto-advance runs exact N steps, and Stop halts cleanly mid-run.
@@ -157,7 +157,7 @@ test("auto-bar stays hidden when spectator is enabled on a normal narrator, and 
   const { page, server, assertNoErrors } = await openApp(t, {
     browser,
     viewport: VIEWPORTS.desktop,
-    serverOptions: { args: ["--packs", packsDir] },
+    serverOptions: { args: ["--packs", packsDir], withMistHarbour: true },
   });
 
   // 1. Start Spectator Harbor, run 1 step, then start Auto-advance 6 and trigger a cross-tab goto during the 220ms delay.

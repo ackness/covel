@@ -11,6 +11,7 @@ import test from "node:test";
 import { createKernel } from "#kernel";
 import { saveModels, testModelConnection } from "../cli/models.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
 import {
   commitFilePair,
   createProxyFetch,
@@ -878,7 +879,7 @@ test("407 proxy body and provider error scrubbing, invalid env proxy, NO_PROXY r
   try {
     const prog = await createProgram({ games: ":memory:", packs: join(demoDir, "packs"), models: join(demoDir, "missing-models.json") });
     t.after(() => prog.close());
-    const world = await loadWorld(join(import.meta.dirname, "../worlds/mist-harbour"), "en");
+    const world = await loadWorld(mistHarbourFolder, "en");
     const g = await prog.kernel.create({ id: "demo-env", ...world.start, first: undefined });
     assert.equal((await g.call("main@1/respond", { text: "Look at the dock" })).ok, true);
   } finally {

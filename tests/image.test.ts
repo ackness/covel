@@ -11,7 +11,8 @@ import { z } from "zod";
 import { createKernel, defineContract, definePlugin } from "#kernel";
 import { MAX_IMAGE_PROMPT, image } from "#contracts/image";
 import { generateImageAsset, saveModels } from "../cli/models.ts";
-import { findPacks, worldsFolder } from "../cli/packs.ts";
+import { findPacks } from "../cli/packs.ts";
+import { mistHarbourFolder } from "./fixtures.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
 import { saveNetwork } from "../cli/proxy.ts";
 import { readTexts } from "../cli/texts.ts";
@@ -594,7 +595,7 @@ test("createProgram wires assets into models for true in-kernel async image gene
 
   const prog = await createProgram({ games: join(dir, "games.db"), models: modelsPath, packs: join(dir, "packs") });
   t.after(() => prog.close());
-  const world = await loadWorld(join(worldsFolder, "mist-harbour"), "en");
+  const world = await loadWorld(mistHarbourFolder, "en");
   const game = await prog.kernel.create({ id: "prog-img", ...world.start });
   assert.equal((await game.call("main@1/respond", { text: "Look out over the docks." })).ok, true);
 
@@ -699,7 +700,7 @@ test("server.close cancels in-flight sync /image and async 202 /image with open 
   const gRes = await fetch(`${asyncBase}/games`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+    body: JSON.stringify({ world: "mistport", language: "en" }),
   });
   const { id: gameId } = (await gRes.json()) as { id: string };
   const sseRes = await fetch(`${asyncBase}/games/${gameId}/events?language=en`, {

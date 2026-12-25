@@ -132,7 +132,7 @@ test("CLI --gameplay, --plugins and --without start customized games cleanly", a
 
   const ok = spawnSync(
     process.execPath,
-    ["cli/play.ts", "--demo", "--games", db, "--world", "mist-harbour", "--game", "g-rpg", "--language", "en", "--gameplay", "tabletop-rpg", "--without", "official.guide"],
+    ["cli/play.ts", "--demo", "--games", db, "--world", "mistport", "--game", "g-rpg", "--language", "en", "--gameplay", "tabletop-rpg", "--without", "official.guide"],
     { input: "/roll 1d20\n/undo\n/quit\n", encoding: "utf8" },
   );
   assert.equal(ok.status, 0, ok.stderr);
@@ -147,7 +147,7 @@ test("CLI --gameplay, --plugins and --without start customized games cleanly", a
   // Conflicting CLI plugins fail cleanly before creating a game.
   const bad = spawnSync(
     process.execPath,
-    ["cli/play.ts", "--demo", "--games", db, "--world", "mist-harbour", "--game", "g-bad", "--plugins", "official.narrator,official.combat,official.combat-dnd"],
+    ["cli/play.ts", "--demo", "--games", db, "--world", "mistport", "--game", "g-bad", "--plugins", "official.narrator,official.combat,official.combat-dnd"],
     { input: "/quit\n", encoding: "utf8" },
   );
   assert.notEqual(bad.status, 0);
@@ -180,7 +180,7 @@ test("Web /start exposes gameplayPacks and plugin slots, and POST /games validat
   const postJson = (body: unknown) =>
     fetch(`${base}/games`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-  const vnRes = await postJson({ world: "mist-harbour", language: "en", gameplay: "visual-novel" });
+  const vnRes = await postJson({ world: "mistport", language: "en", gameplay: "visual-novel" });
   assert.equal(vnRes.status, 200);
   const { id: vnId } = (await vnRes.json()) as { id: string };
   const vnGame = await prog.kernel.open(vnId);
@@ -188,10 +188,10 @@ test("Web /start exposes gameplayPacks and plugin slots, and POST /games validat
   assert.ok(vnGame.plugins().some((p) => p.id === "official.scene" && p.on));
 
   // Conflicting slots, empty plugin lists and untrusted plugins are rejected server-side.
-  assert.equal((await postJson({ world: "mist-harbour", language: "en", plugins: [] })).status, 400);
-  assert.equal((await postJson({ world: "mist-harbour", language: "en", plugins: ["official.narrator", "official.narrator-dialogue"] })).status, 400);
-  assert.equal((await postJson({ world: "mist-harbour", language: "en", plugins: ["official.narrator", "official.combat", "official.combat-dnd"] })).status, 400);
-  assert.equal((await postJson({ world: "mist-harbour", language: "en", plugins: ["official.narrator", "ann.rogue"] })).status, 403);
+  assert.equal((await postJson({ world: "mistport", language: "en", plugins: [] })).status, 400);
+  assert.equal((await postJson({ world: "mistport", language: "en", plugins: ["official.narrator", "official.narrator-dialogue"] })).status, 400);
+  assert.equal((await postJson({ world: "mistport", language: "en", plugins: ["official.narrator", "official.combat", "official.combat-dnd"] })).status, 400);
+  assert.equal((await postJson({ world: "mistport", language: "en", plugins: ["official.narrator", "ann.rogue"] })).status, 403);
 
   // R2 #6: Default uncustomized start preserves non-slot invalid extension `add` entries so kernel rejects with invalid_input!
   const defaultBadExt = applyGameplaySelection(

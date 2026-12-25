@@ -151,12 +151,12 @@ test("desktop server bridge boots V3 on loopback with per-run auth and isolated 
   const startRes = await fetch(`${server.url}/start?language=en`, { headers: authHeaders });
   assert.equal(startRes.status, 200);
   const start = (await startRes.json()) as { worlds: { id: string }[] };
-  assert.ok(start.worlds.some((w) => w.id === "mist-harbour"));
+  assert.deepEqual(start.worlds.map((w) => w.id).sort(), ["haruka-academy", "lantern-barrow", "last-train", "mistport"]);
 
   const createRes = await fetch(`${server.url}/games`, {
     method: "POST",
     headers: { ...authHeaders, "content-type": "application/json" },
-    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+    body: JSON.stringify({ world: "mistport", language: "en" }),
   });
   assert.equal(createRes.status, 200);
   assert.ok(existsSync(join(dataDir, "games.db")), "games.db created inside isolated dataDir");
@@ -269,7 +269,7 @@ server.listen(port, "127.0.0.1", () => {
   const gRes = await fetch(`${srv.url}/games`, {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+    body: JSON.stringify({ world: "mistport", language: "en" }),
   });
   assert.equal(gRes.status, 200);
   const { id: gameId } = (await gRes.json()) as { id: string };

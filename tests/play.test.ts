@@ -9,6 +9,7 @@ import bookkeeper from "../plugins/bookkeeper/index.ts";
 import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { loadWorld } from "../cli/program.ts";
+import { fixtureWorlds, mistHarbourFolder } from "./fixtures.ts";
 import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
@@ -26,7 +27,7 @@ async function setup(t: TestContext) {
       random: () => 0.5, // attack 5, enemy hits for 2, fleeing works
     });
   const create = async (language = "en", without?: string): Promise<Game> => {
-    const { start } = await loadWorld(join(import.meta.dirname, "../worlds/mist-harbour"), language);
+    const { start } = await loadWorld(mistHarbourFolder, language);
     const plugins = start.plugins.filter((id) => id !== without && id !== "official.character");
     const settings = Object.fromEntries(Object.entries(start.settings ?? {}).filter(([id]) => plugins.includes(id)));
     const game = await createProgram().create({
@@ -134,7 +135,7 @@ test("the command line saves without playing and restores into a new playable ga
   await play(game, "main@1/respond", { text: "I start a fight" });
   const file = join(directory, "g.json");
   const run = (...args: string[]) => spawnSync(process.execPath,
-    ["cli/play.ts", "--demo", "--games", games, "--packs", directory, "--language", "zh", "--game", "g", ...args],
+    ["cli/play.ts", "--demo", "--games", games, "--packs", fixtureWorlds, "--language", "zh", "--game", "g", ...args],
     { input: "1\n/quit\n", encoding: "utf8" });
   const saved = run("--save", file);
   assert.equal(saved.status, 0, saved.stderr);
@@ -410,7 +411,7 @@ test("CLI supports bare /roll (defaults to 1d20) and /r alias", async (t) => {
   const games = join(root, "games.db");
   const res = spawnSync(
     process.execPath,
-    ["cli/play.ts", "--demo", "--games", games, "--language", "en", "--world", "mist-harbour", "--plugins", "official.narrator,official.checks", "--game", "r"],
+    ["cli/play.ts", "--demo", "--games", games, "--language", "en", "--world", mistHarbourFolder, "--plugins", "official.narrator,official.checks", "--game", "r"],
     { input: "/roll\n/r\n/r 2d6+1 Stealth\n/quit\n", encoding: "utf8" },
   );
   assert.equal(res.status, 0, res.stderr);
