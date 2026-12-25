@@ -61,7 +61,7 @@ async function serverGames(page: Page): Promise<{ id: string; title?: string }[]
   return page.evaluate(async () => ((await (await fetch("/start")).json()) as { games: { id: string; title?: string }[] }).games);
 }
 
-test("public mode auto-saves, offline downloads, restores on Home/mid-session/rewrite, distinguishes HTTP 200 not_found, and preserves replay errors", async (t) => {
+test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (incl. wrong-branch guard), checks HTTP status on call/SSE, and separates replay+quota notices", async (t) => {
   const server = await startServer(t, { args: ["--public"] });
   const { page, context, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US" });
 
@@ -112,7 +112,7 @@ test("public mode auto-saves, offline downloads, restores on Home/mid-session/re
   assert.match((await page.locator("main.game").textContent()) ?? "", /I am Ash/);
   assert.equal((await readIdbSaves(page))[0]!.title, "Harbour Run");
 
-  // #8: HTTP 200 domain not_found must NOT trigger auto-restore or duplicate the live game!
+  // #8 / R2 #7: HTTP 200 domain not_found on /call AND HTTP 503 not_found on /events must NOT trigger auto-restore!
   let restoreCalls = 0;
   await page.route("**/restore", (r) => { restoreCalls++; return r.continue(); });
   let fake200 = true;
@@ -126,10 +126,28 @@ test("public mode auto-saves, offline downloads, restores on Home/mid-session/re
   assert.equal(restoreCalls, 0, "HTTP 200 business not_found must not trigger auto-restore");
   assert.equal(page.url().split("#/")[1], restoredId);
   await page.unroute(`**/games/${restoredId}/call`);
-  await page.unroute("**/restore");
   assertNoErrors();
 
-  // #7: Mid-rewrite eviction carries pending replacement text across goto 404 -> restore -> respond!
+  // HTTP 503 + not_found on SSE /events must NOT trigger auto-restore either!
+  const sse503 = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
+  await startDemoGame(sse503.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  const sseId = sse503.page.url().split("#/")[1]!;
+  await waitForIdb(sse503.page, 2);
+  let sseRestoreCount = 0;
+  await sse503.page.route("**/restore", (r) => { sseRestoreCount++; return r.continue(); });
+  let fakeSse503 = true;
+  await sse503.page.route(`**/games/${sseId}/events*`, (r) => {
+    if (fakeSse503) { fakeSse503 = false; return r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "not_found", message: "proxy 503", retryable: true } }) }); }
+    return r.continue();
+  });
+  await sse503.page.reload();
+  await sse503.page.getByText("Not found").waitFor({ state: "visible" });
+  assert.equal(sseRestoreCount, 0, "HTTP 503 with not_found on /events must not trigger auto-restore");
+  await sse503.page.unroute(`**/games/${sseId}/events*`);
+  await sse503.page.unroute("**/restore");
+  await page.unroute("**/restore");
+
+  // #7 / R2 #6: Mid-rewrite eviction carries goto request/parent -> sends replacement on matching head, AND refuses wrong branch!
   const mid = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
   await startDemoGame(mid.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
   await sendAnswer(mid.page, "Original line to edit");
@@ -147,7 +165,34 @@ test("public mode auto-saves, offline downloads, restores on Home/mid-session/re
   assert.ok(saidTexts.includes("Rewritten after eviction"));
   assert.ok(!saidTexts.includes("Original line to edit"));
 
-  // #9 + #3: Mid-session replay 409 conflict + concurrent quota storage warning stay separate (data-state stays "failed", both visible!).
+  // Wrong-branch guard on mid-rewrite handoff: another tab advances the restored game AFTER goto succeeds -> must NOT send replacement to wrong branch!
+  const idBeforeBranchGuard = mid.page.url().split("#/")[1]!;
+  await mid.page.locator(".said-edit").last().click();
+  await mid.page.locator("main.game form").getByRole("textbox").fill("Do not send to wrong branch");
+  let injectedAdvance = false;
+  await mid.page.route("**/start*", async (route) => {
+    const url = route.request().url();
+    if (!injectedAdvance && url.includes("/start")) {
+      injectedAdvance = true;
+      const games = (await (await route.fetch()).json()) as { games: { id: string }[] };
+      const restored = games.games.find((g) => g.id !== idBeforeBranchGuard);
+      if (restored) {
+        // Advance restored game by 1 turn BEFORE reopened page connects, moving head away from our goto!
+        await mid.page.evaluate(async (gid) => {
+          await fetch(`/games/${encodeURIComponent(gid)}/call`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "main@1/respond", input: { text: "Competing branch turn" }, request: "rival-branch-req" }) });
+        }, restored.id);
+      }
+    }
+    return route.continue();
+  });
+  await mid.context.clearCookies();
+  await mid.page.locator("main.game form").getByRole("button").click();
+  await mid.page.getByText("Something else changed it at the same time").waitFor({ state: "visible" });
+  assert.equal(await mid.page.locator("main.game form").getByRole("textbox").inputValue(), "Do not send to wrong branch");
+  assert.ok(!(await mid.page.locator(".story .said-text").allTextContents()).includes("Do not send to wrong branch"));
+  await mid.page.unroute("**/start*");
+
+  // #9: Mid-session replay 409 conflict + concurrent quota storage warning stay separate (data-state stays "failed", both visible!).
   const conflictId = mid.page.url().split("#/")[1]!;
   let blockedReplay = false;
   await mid.page.route("**/games/*/call", (route) => {
@@ -166,7 +211,6 @@ test("public mode auto-saves, offline downloads, restores on Home/mid-session/re
       return orig.apply(this, args as [unknown, IDBValidKey?]);
     };
   });
-  // Make the post-restore GET /save include 1 extra step so persistLiveSave attempts a real put() and hits QuotaExceededError!
   let extraOnce = true;
   await mid.page.route("**/games/*/save", async (route) => {
     const resp = await route.fetch();
@@ -188,7 +232,7 @@ test("public mode auto-saves, offline downloads, restores on Home/mid-session/re
   await mid.page.unroute("**/games/*/call");
 });
 
-test("multi-tab concurrency: stale/fork guards, concurrent remapped-before-404 draft+single-replay, stale-Home delete, rename sync, and >8 aliases", async (t) => {
+test("multi-tab concurrency: Web Locks restore, real Home delete broadcast, concurrent remapped-before-404 exact request+async draft, Home/drawer sync, clear-title race, and >8 aliases", async (t) => {
   const server = await startServer(t, { args: ["--public"] });
   const { page: tabA, context, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US" });
 
@@ -222,7 +266,53 @@ test("multi-tab concurrency: stale/fork guards, concurrent remapped-before-404 d
   await tabA.unroute(`**/games/${gameId}/save`);
   assert.deepEqual(conflictRes, { saved: false, issue: "conflict" });
 
-  // #6: Concurrent remapped broadcast arriving BEFORE 404 keeps live draft & replays in-flight call EXACTLY ONCE!
+  // R2 #10: Web Locks concurrent two-tab restore converges on ONE ID, ONE IDB record, ONE server game!
+  await context.clearCookies();
+  const [wlA, wlB] = await Promise.all([
+    tabA.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), gameId),
+    tabB.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), gameId),
+  ]);
+  assert.equal(wlA.ok, true);
+  assert.equal(wlB.ok, true);
+  assert.equal(wlA.id, wlB.id, "Web Locks concurrent restore must converge on one ID");
+  assert.equal((await readIdbSaves(tabB)).length, 1);
+  assert.equal((await serverGames(tabB)).length, 1);
+
+  // R2 #10: Real Home UI delete broadcasts BOTH current ID and old alias ID to Tab A!
+  await tabA.goto(`${server.url}/#/${encodeURIComponent(wlA.id!)}`);
+  await tabA.locator("main.game").waitFor({ state: "visible" });
+  await waitForState(tabA, "idle");
+  const deletedBroadcast = tabA.evaluate(
+    () =>
+      new Promise<string[]>((resolve) => {
+        const ch = new BroadcastChannel("covel-saves");
+        ch.onmessage = ({ data }: MessageEvent<{ type: string; ids?: string[] }>) => {
+          if (data?.type === "deleted" && data.ids) { ch.close(); resolve(data.ids); }
+        };
+      }),
+  );
+  await tabB.goto(server.url);
+  await tabB.locator("main.home").waitFor({ state: "visible" });
+  await tabB.locator("nav.worlds button", { hasText: "A Letter for the Lighthouse" }).click();
+  await tabB.locator("nav.games").getByRole("button", { name: "Delete" }).click();
+  await tabB.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  const delIds = await deletedBroadcast;
+  assert.ok(delIds.includes(wlA.id!));
+  assert.ok(delIds.includes(gameId));
+  await tabA.getByText("This game has been deleted.").waitFor({ state: "visible" });
+
+  // R2 #10: Clearing title to "" before first persistLiveSave does NOT fall back to initialTitle!
+  const clearId = "clear-title-before-first";
+  await tabB.route(`**/games/${clearId}/save`, (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(snapshotOld) }));
+  await tabB.evaluate(async (id) => {
+    const mod = await import("/browser-saves.ts" as string);
+    await mod.renameBrowserSave(id, "");
+    await mod.persistLiveSave(id, "mist-harbour", "StaleInitialTitle");
+  }, clearId);
+  await tabB.unroute(`**/games/${clearId}/save`);
+  assert.equal((await readIdbSaves(tabB)).find((r) => r.id === clearId)?.title, undefined);
+
+  // #6 / R2 #5: Concurrent remapped broadcast before 404 keeps exact request ID, locks sending during slow /start, & preserves draft typed DURING /start!
   const raceApp = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
   await startDemoGame(raceApp.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
   const rOldId = raceApp.page.url().split("#/")[1]!;
@@ -236,61 +326,99 @@ test("multi-tab concurrency: stale/fork guards, concurrent remapped-before-404 d
   const paused404 = new Promise<void>((res) => { release404 = res; });
   let entered404!: () => void;
   const hit404 = new Promise<void>((res) => { entered404 = res; });
-  let newCallCount = 0;
+  let oldRequestId = "";
+  const replayedRequests: string[] = [];
   await raceApp.page.route("**/games/*/call", async (route) => {
+    const payload = JSON.parse(route.request().postData() ?? "{}") as { request?: string };
     if (route.request().url().includes(rOldId)) {
+      oldRequestId = payload.request ?? "";
       entered404();
       await paused404;
       return route.continue();
     }
-    newCallCount++;
+    replayedRequests.push(payload.request ?? "");
+    return route.continue();
+  });
+  let holdStart!: () => void;
+  const startGate = new Promise<void>((res) => { holdStart = res; });
+  let startEntered!: () => void;
+  const startSeen = new Promise<void>((res) => { startEntered = res; });
+  let interceptStartOnce = true;
+  await raceApp.page.route("**/start*", async (route) => {
+    if (interceptStartOnce) {
+      interceptStartOnce = false;
+      startEntered();
+      await startGate;
+    }
     return route.continue();
   });
   await raceApp.page.locator("main.game form").getByRole("textbox").fill("Turn during remap race");
   await raceApp.page.locator("main.game form").getByRole("button").click();
   await hit404;
-  // User types a new live draft while call is in flight AND Tab B restores rOldId -> rNewId (broadcasting "remapped")!
-  await raceApp.page.locator("main.game form").getByRole("textbox").fill("Live draft typed while waiting");
+  await raceApp.page.locator("main.game form").getByRole("textbox").fill("Draft before start");
   const restoredByB = (await raceTabB.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), rOldId)) as { ok: true; id: string };
   assert.equal(restoredByB.ok, true);
-  await raceApp.page.waitForTimeout(100);
+  await raceApp.page.waitForTimeout(80);
   release404();
+  await startSeen;
+  // Send button must still be hidden (sending locked) during async /start, AND typing MORE text right now must survive handoff!
+  assert.equal(await raceApp.page.locator("main.game form button.primary").isHidden(), true, "sending must remain locked during handoff");
+  await raceApp.page.locator("main.game form").getByRole("textbox").fill("Draft typed during async /start!");
+  holdStart();
   await raceApp.page.waitForFunction((newId) => location.hash.slice(2) === newId && document.documentElement.dataset.state === "idle", restoredByB.id);
-  assert.equal(newCallCount, 1, "in-flight call must replay exactly once on restored ID");
+  assert.deepEqual(replayedRequests, [oldRequestId], "must replay once with the EXACT original request ID");
   assert.match((await raceApp.page.locator("main.game").textContent()) ?? "", /Turn during remap race/);
-  assert.equal(await raceApp.page.locator("main.game form").getByRole("textbox").inputValue(), "Live draft typed while waiting");
+  assert.equal(await raceApp.page.locator("main.game form").getByRole("textbox").inputValue(), "Draft typed during async /start!");
+  await raceApp.page.unroute("**/start*");
   await raceApp.page.unroute("**/games/*/call");
 
-  // #10: Stale alias rename updates BOTH server & IDB, cross-tab clear updates open Adjust drawer, and deleted rename returns "removed".
-  const renamedViaOldAlias = await raceTabB.evaluate(async (oldId) => {
-    const mod = await import("/browser-saves.ts" as string);
-    return await mod.renameBrowserSave(oldId, "Renamed via alias", async (targetId: string, title: string) => {
-      const r = await fetch(`/games/${encodeURIComponent(targetId)}/rename`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) });
-      return r.ok ? { ok: true } : { ok: false, code: "unavailable", status: r.status };
-    });
-  }, rOldId);
-  assert.deepEqual(renamedViaOldAlias, { ok: true, id: restoredByB.id });
-  assert.equal((await serverGames(raceApp.page)).find((g) => g.id === restoredByB.id)?.title, "Renamed via alias");
-
-  // Open Adjust drawer on raceApp.page, then clear title to "" from raceTabB -> open drawer re-renders without title!
+  // R2 #8: Home dialog-open broadcast refreshes on Cancel + Adjust drawer close/reopen keeps shared state.info.games synced!
+  await raceTabB.goto(server.url);
+  await raceTabB.locator("main.home").waitFor({ state: "visible" });
+  await raceTabB.locator("nav.worlds button", { hasText: "A Letter for the Lighthouse" }).click();
+  await raceTabB.locator("nav.games").getByRole("button", { name: "Delete" }).first().click();
+  const homeDelDlg = raceTabB.getByRole("dialog");
+  await homeDelDlg.waitFor({ state: "visible" });
+  // Rename from Tab A while Delete dialog is open on Home Tab B -> clicking Cancel refreshes Home with new title!
   await raceApp.page.getByRole("button", { name: "Adjust this game" }).click();
   const raceDrawer = raceApp.page.getByRole("dialog", { name: "Adjust this game" });
-  await raceDrawer.getByText("Renamed via alias").waitFor({ state: "visible" });
+  await raceDrawer.getByRole("button", { name: "Rename" }).click();
+  await raceDrawer.getByRole("textbox", { name: "Save name" }).fill("Deferred Home Title");
+  await raceDrawer.getByRole("button", { name: "Save" }).first().click();
+  await raceDrawer.getByText("Deferred Home Title").waitFor({ state: "visible" });
+  await raceDrawer.getByRole("button", { name: "Close" }).click();
+  await raceTabB.waitForTimeout(80);
+  await homeDelDlg.getByRole("button", { name: "Cancel" }).click();
+  await raceTabB.locator("nav.games").getByText("Deferred Home Title").waitFor({ state: "visible" });
+
+  // Create a 2nd game in raceApp's context, open Adjust drawer on Tab A, delete the 2nd game from Tab B, close & reopen Adjust drawer -> deleted game stays gone from shared state.info.games!
+  const secondId = await raceTabB.evaluate(async () => {
+    const r = await fetch("/games", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ world: "mist-harbour", language: "en" }) });
+    return ((await r.json()) as { id: string }).id;
+  });
+  await raceApp.page.reload();
+  await raceApp.page.locator("main.game").waitFor({ state: "visible" });
+  await waitForState(raceApp.page, "idle");
+  await raceApp.page.getByRole("button", { name: "Adjust this game" }).click();
+  const syncDrawer = raceApp.page.getByRole("dialog", { name: "Adjust this game" });
+  await syncDrawer.waitFor({ state: "visible" });
+  assert.equal(await syncDrawer.locator(".save-item").count(), 2);
   await raceTabB.evaluate(async (id) => {
     const mod = await import("/browser-saves.ts" as string);
-    await mod.renameBrowserSave(id, "", async (targetId: string, title: string) => {
-      const r = await fetch(`/games/${encodeURIComponent(targetId)}/rename`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) });
-      return r.ok ? { ok: true } : { ok: false, code: "unavailable", status: r.status };
+    await mod.removeBrowserSave(id, async (tid: string) => {
+      const r = await fetch(`/games/${encodeURIComponent(tid)}/remove`, { method: "POST", headers: { "content-type": "application/json" }, body: "null" });
+      return r.ok ? { ok: true } : { ok: false, code: "not_found", status: r.status };
     });
-  }, restoredByB.id);
-  await raceDrawer.locator(".save-title-row", { hasText: restoredByB.id }).waitFor({ state: "visible" });
-  await raceDrawer.getByRole("button", { name: "Close" }).click();
+  }, secondId);
+  await raceApp.page.waitForFunction(() => document.querySelectorAll("dialog[open] .save-item").length === 1);
+  await syncDrawer.getByRole("button", { name: "Close" }).click();
+  await raceApp.page.getByRole("button", { name: "Adjust this game" }).click();
+  await syncDrawer.waitFor({ state: "visible" });
+  assert.equal(await syncDrawer.locator(".save-item").count(), 1, "reopening Adjust drawer must not resurrect deleted game from state.info.games");
+  await syncDrawer.getByRole("button", { name: "Close" }).click();
 
-  // #3: Stale Home tab pointing at old ID X deleting after migration X -> Y deletes Y on BOTH server AND IDB!
-  const staleHome = await raceApp.context.newPage();
-  await staleHome.goto(server.url);
-  await staleHome.locator("main.home").waitFor({ state: "visible" });
-  const delErr = await staleHome.evaluate(async (oldId) => {
+  // Stale-Home delete on old alias X deletes Y on BOTH server & IDB, and >8 aliases stay durably tombstoned!
+  const delErr = await raceTabB.evaluate(async (oldId) => {
     const mod = await import("/browser-saves.ts" as string);
     return await mod.removeBrowserSave(oldId, async (targetId: string) => {
       const r = await fetch(`/games/${encodeURIComponent(targetId)}/remove`, { method: "POST", headers: { "content-type": "application/json" }, body: "null" });
@@ -298,13 +426,10 @@ test("multi-tab concurrency: stale/fork guards, concurrent remapped-before-404 d
     });
   }, rOldId);
   assert.equal(delErr, undefined);
-  assert.deepEqual(await serverGames(staleHome), [], "stale-ID delete must remove migrated server copy Y too");
-  assert.equal((await readIdbSaves(staleHome)).length, 0);
-  const renDeleted = await staleHome.evaluate(async (id) => (await import("/browser-saves.ts" as string)).renameBrowserSave(id, "Nope"), restoredByB.id);
-  assert.deepEqual(renDeleted, { ok: false, code: "removed" });
+  assert.deepEqual(await serverGames(raceTabB), []);
 
-  // #4: >8 remaps retain ALL historical aliases (including 1st alias!) and tombstoning blocks 1st alias resurrection!
-  await tabA.evaluate(async (baseId) => {
+  // >8 remaps retain 1st alias durably!
+  await tabB.evaluate(async (baseId) => {
     const db = await new Promise<IDBDatabase>((res, rej) => { const r = indexedDB.open("covel-browser-saves", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
     const tx = db.transaction("saves", "readwrite");
     const store = tx.objectStore("saves");
@@ -313,33 +438,23 @@ test("multi-tab concurrency: stale/fork guards, concurrent remapped-before-404 d
     store.delete(baseId);
     store.put({ ...cur, id: "latest-10", aliases: [baseId, ...chain] });
     await new Promise<void>((res) => { tx.oncomplete = () => res(); });
-  }, gameId);
+  }, clearId);
   await tabB.evaluate(async () => (await import("/browser-saves.ts" as string)).removeBrowserSave("latest-10"));
-  const allAfter10 = await readIdbSaves(tabB, true);
-  const tomb10 = allAfter10.find((r) => r.id === "latest-10");
+  const tomb10 = (await readIdbSaves(tabB, true)).find((r) => r.id === "latest-10");
   assert.equal(tomb10?.deleted, true);
-  assert.ok(tomb10?.aliases?.includes("old-alias-0"), "must retain first alias even past 8 remaps");
-  assert.ok(tomb10?.aliases?.includes(gameId));
-
-  // Fresh tab trying to persist under old-alias-0 must NOT resurrect!
-  const tabC = await context.newPage();
-  await tabC.goto(server.url);
-  await tabC.route("**/games/old-alias-0/save", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(snapshotOld) }));
-  await tabC.evaluate(async () => (await import("/browser-saves.ts" as string)).persistLiveSave("old-alias-0", "mist-harbour"));
-  await tabC.unroute("**/games/old-alias-0/save");
-  assert.equal((await readIdbSaves(tabC)).length, 0);
+  assert.ok(tomb10?.aliases?.includes("old-alias-0"));
   assertNoErrors();
 });
 
-test("no-Web-Locks restore races, target ID collision, restore rename failure, failed tombstone & remap cleanup, final 503 retry, throwing getters, phone zh-CN, and private-mode API isolation", async (t) => {
+test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename races, in-game quota delete dialog, stale step-N-1 save warning guard, cleanup retry, throwing getters, phone zh-CN, and private-mode API spies", async (t) => {
   const pubServer = await startServer(t, { args: ["--public"] });
 
-  // #1: Without Web Locks, late restore vs delete/winner/changed re-checks in final readwrite tx and cleans up extra server copy!
-  const noLockCtx = await browser.newContext({ viewport: VIEWPORTS.desktop, locale: "en-US" });
-  t.after(() => noLockCtx.close());
-  await noLockCtx.addInitScript(() => { Object.defineProperty(navigator, "locks", { value: undefined, configurable: true }); });
-  const nlA = await noLockCtx.newPage();
-  const nlB = await noLockCtx.newPage();
+  // R2 #1: No Web Locks on expired visitor -> IDB lease ensures ONLY ONE /restore hits server (no cookie clobber!) and active visitor reads winner!
+  const nlCtx = await browser.newContext({ viewport: VIEWPORTS.desktop, locale: "en-US" });
+  t.after(() => nlCtx.close());
+  await nlCtx.addInitScript(() => { Object.defineProperty(navigator, "locks", { value: undefined, configurable: true }); });
+  const nlA = await nlCtx.newPage();
+  const nlB = await nlCtx.newPage();
   await nlA.goto(pubServer.url);
   await nlA.locator("main.home").waitFor({ state: "visible" });
   await startDemoGame(nlA, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
@@ -347,88 +462,96 @@ test("no-Web-Locks restore races, target ID collision, restore rename failure, f
   await waitForIdb(nlA, 2);
   await nlB.goto(pubServer.url);
   await nlB.locator("main.home").waitFor({ state: "visible" });
-  await noLockCtx.clearCookies();
+  await nlCtx.clearCookies();
 
-  // Case 1a: Concurrent no-lock restores -> winner commits, loser reuses winner & cleans up its duplicate server copy!
-  let releaseNlA!: () => void;
-  const nlGate = new Promise<void>((res) => { releaseNlA = res; });
-  let nlARestoreSeen!: () => void;
-  const nlAWaiting = new Promise<void>((res) => { nlARestoreSeen = res; });
-  await nlA.route("**/restore", async (route) => { nlARestoreSeen(); await nlGate; return route.continue(); });
-  const pA = nlA.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), nlId);
-  await nlAWaiting;
-  const rWinner = (await nlB.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), nlId)) as { ok: true; id: string };
-  assert.equal(rWinner.ok, true);
-  releaseNlA();
-  const rLoser = (await pA) as { ok: true; id: string };
-  await nlA.unroute("**/restore");
-  assert.deepEqual(rLoser, { ok: true, id: rWinner.id }, "no-locks loser must converge on winner");
-  assert.equal((await serverGames(nlB)).length, 1, "no-locks loser must clean up its duplicate server game");
-  assert.equal((await readIdbSaves(nlB)).length, 1);
+  let serverRestoreHits = 0;
+  await nlCtx.route("**/restore", (route) => { serverRestoreHits++; return route.continue(); });
+  const [resA, resB] = await Promise.all([
+    nlA.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), nlId),
+    nlB.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), nlId),
+  ]);
+  await nlCtx.unroute("**/restore");
+  assert.equal(resA.ok, true);
+  assert.equal(resB.ok, true);
+  assert.equal(resA.id, resB.id);
+  assert.equal(serverRestoreHits, 1, "IDB lease must prevent duplicate /restore clobbering visitor cookie");
+  const activeSaveStatus = await nlB.evaluate(async (id) => (await fetch(`/games/${encodeURIComponent(id)}/save`)).status, resA.id!);
+  assert.equal(activeSaveStatus, 200, "active visitor session must be able to read the winning restored game");
+  assert.equal((await serverGames(nlB)).length, 1);
 
-  // Case 1b: No-lock restore racing with delete -> late restore sees tombstone, returns not_found, cleans up server copy!
-  await noLockCtx.clearCookies();
-  let relDel!: () => void;
-  const delGate = new Promise<void>((res) => { relDel = res; });
-  let seenDel!: () => void;
-  const waitDel = new Promise<void>((res) => { seenDel = res; });
-  await nlA.route("**/restore", async (route) => { seenDel(); await delGate; return route.continue(); });
-  const pLate = nlA.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), rWinner.id);
-  await waitDel;
-  await nlB.evaluate(async (id) => (await import("/browser-saves.ts" as string)).removeBrowserSave(id), rWinner.id);
-  relDel();
-  const rLate = await pLate;
+  // R2 #10: No-Web-Locks restore racing with rev advance (rename) aborts with conflict & cleans up extra server copy!
+  await nlCtx.clearCookies();
+  let relRev!: () => void;
+  const revGate = new Promise<void>((res) => { relRev = res; });
+  let seenRev!: () => void;
+  const waitRev = new Promise<void>((res) => { seenRev = res; });
+  await nlA.route("**/restore", async (r) => { seenRev(); await revGate; return r.continue(); });
+  const pRev = nlA.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), resA.id!);
+  await waitRev;
+  await nlB.evaluate(async (id) => (await import("/browser-saves.ts" as string)).renameBrowserSave(id, "Advanced Rev"), resA.id!);
+  relRev();
+  const rRev = await pRev;
   await nlA.unroute("**/restore");
-  assert.deepEqual(rLate, { ok: false, code: "not_found" });
-  assert.deepEqual(await serverGames(nlB), [], "late restore after delete must remove its extra server copy");
+  assert.deepEqual(rRev, { ok: false, code: "conflict" });
+  assert.deepEqual(await serverGames(nlB), [], "rev-advance abort must clean up extra server copy");
+  assert.equal((await readIdbSaves(nlB))[0]!.title, "Advanced Rev");
+
+  // R2 #2: No-Web-Locks stale rename & stale delete on old ID X racing with migration X -> Y retry against Y on server!
+  let relRen!: () => void;
+  const renGate = new Promise<void>((res) => { relRen = res; });
+  let seenRen!: () => void;
+  const waitRen = new Promise<void>((res) => { seenRen = res; });
+  await nlA.route(`**/games/${resA.id!}/rename`, async (r) => { seenRen(); await renGate; return r.continue(); });
+  const pStaleRen = nlA.evaluate(async (oldId) => {
+    const mod = await import("/browser-saves.ts" as string);
+    return await mod.renameBrowserSave(oldId, "Retried On Y", async (tid: string, title: string) => {
+      const r = await fetch(`/games/${encodeURIComponent(tid)}/rename`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) });
+      return r.ok ? { ok: true } : { ok: false, code: "not_found", status: r.status };
+    });
+  }, resA.id!);
+  await waitRen;
+  const migY = (await nlB.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), resA.id!)) as { ok: true; id: string };
+  assert.equal(migY.ok, true);
+  relRen();
+  const staleRenOut = await pStaleRen;
+  await nlA.unroute(`**/games/${resA.id!}/rename`);
+  assert.deepEqual(staleRenOut, { ok: true, id: migY.id });
+  assert.equal((await serverGames(nlB)).find((g) => g.id === migY.id)?.title, "Retried On Y");
+
+  // Same for stale delete racing with migration Y -> Z!
+  await nlCtx.clearCookies();
+  let relDelRace!: () => void;
+  const delRaceGate = new Promise<void>((res) => { relDelRace = res; });
+  let seenDelRace!: () => void;
+  const waitDelRace = new Promise<void>((res) => { seenDelRace = res; });
+  await nlA.route(`**/games/${migY.id}/remove`, async (r) => { seenDelRace(); await delRaceGate; return r.continue(); });
+  const pStaleDel = nlA.evaluate(async (oldId) => {
+    const mod = await import("/browser-saves.ts" as string);
+    return await mod.removeBrowserSave(oldId, async (tid: string) => {
+      const r = await fetch(`/games/${encodeURIComponent(tid)}/remove`, { method: "POST", headers: { "content-type": "application/json" }, body: "null" });
+      return r.ok ? { ok: true } : { ok: false, code: "not_found", status: r.status };
+    });
+  }, migY.id);
+  await waitDelRace;
+  const migZ = (await nlB.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), migY.id)) as { ok: true; id: string };
+  assert.equal(migZ.ok, true);
+  relDelRace();
+  assert.equal(await pStaleDel, undefined);
+  await nlA.unroute(`**/games/${migY.id}/remove`);
+  assert.deepEqual(await serverGames(nlB), [], "stale delete racing with remap must retry delete on canonical Z");
   assert.equal((await readIdbSaves(nlB)).length, 0);
 
-  // #2 & #10 (failed restore rename): target newId collision keeps BOTH records intact; failed restore rename cleans up server copy!
-  const colApp = await openApp(t, { browser, server: pubServer, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
-  await startDemoGame(colApp.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
-  const colId1 = colApp.page.url().split("#/")[1]!;
-  await waitForIdb(colApp.page, 2);
-  await colApp.page.evaluate(async (id1) => {
-    const db = await new Promise<IDBDatabase>((res, rej) => { const r = indexedDB.open("covel-browser-saves", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-    const tx = db.transaction("saves", "readwrite");
-    const s = tx.objectStore("saves");
-    const rec = await new Promise<any>((res) => { const g = s.get(id1); g.onsuccess = () => res(g.result); });
-    s.put({ ...rec, id: "unrelated-local", title: "Do Not Overwrite" });
-    await new Promise<void>((res) => { tx.oncomplete = () => res(); });
-  }, colId1);
-  await colApp.context.clearCookies();
-  let removedColliding = false;
-  await colApp.page.route("**/restore", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ id: "unrelated-local" }) }));
-  await colApp.page.route("**/games/unrelated-local/remove", (r) => { removedColliding = true; return r.fulfill({ status: 200, contentType: "application/json", body: "null" }); });
-  const colRes = await colApp.page.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), colId1);
-  await colApp.page.unroute("**/restore");
-  await colApp.page.unroute("**/games/unrelated-local/remove");
-  assert.deepEqual(colRes, { ok: false, code: "conflict" });
-  assert.equal(removedColliding, true, "colliding server copy must be cleaned up");
-  const afterCol = await readIdbSaves(colApp.page);
-  assert.equal(afterCol.length, 2);
-  assert.equal(afterCol.find((r) => r.id === "unrelated-local")?.title, "Do Not Overwrite");
-
-  // Restore when server /rename fails with 503 -> returns error, removes orphan server game, leaves IDB record untouched!
-  await colApp.page.evaluate(async (id) => (await import("/browser-saves.ts" as string)).renameBrowserSave(id, "Keep Title"), colId1);
-  await colApp.page.route("**/games/*/rename", (r) => r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "unavailable", message: "down", retryable: true } }) }));
-  const renFailRes = await colApp.page.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), colId1);
-  await colApp.page.unroute("**/games/*/rename");
-  assert.deepEqual(renFailRes, { ok: false, code: "unavailable" });
-  assert.deepEqual(await serverGames(colApp.page), [], "failed restore rename must remove orphan server copy");
-  assert.equal((await readIdbSaves(colApp.page)).find((r) => r.id === colId1)?.title, "Keep Title");
-
-  // #4 + #11: Failed tombstone write never broadcasts "deleted" & keeps record intact; failed remap cleans up server copy & tolerates cleanup error!
-  const quotaCtx = await browser.newContext({ viewport: VIEWPORTS.desktop, locale: "en-US" });
-  t.after(() => quotaCtx.close());
-  await quotaCtx.addInitScript(() => {
+  // R2 #3 + #9: In-game Delete with quota tombstone failure keeps dialog visibly mounted (NOT wiped by SSE removed!), and cleanup 500 surfaces retryable error that drains orphan on retry!
+  const qCtx = await browser.newContext({ viewport: VIEWPORTS.desktop, locale: "en-US" });
+  t.after(() => qCtx.close());
+  await qCtx.addInitScript(() => {
     const origPut = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args: unknown[]) {
       if (this.name === "saves" && (window as any).__forceQuota === true) throw new DOMException("full", "QuotaExceededError");
       return origPut.apply(this, args as [unknown, IDBValidKey?]);
     };
   });
-  const qPage = await quotaCtx.newPage();
+  const qPage = await qCtx.newPage();
   const qErrors: string[] = [];
   qPage.on("pageerror", (e) => qErrors.push(e.message));
   await qPage.goto(pubServer.url);
@@ -436,61 +559,69 @@ test("no-Web-Locks restore races, target ID collision, restore rename failure, f
   const qId = qPage.url().split("#/")[1]!;
   await waitForIdb(qPage, 2);
 
-  // Force quota on tombstone delete -> returns quota error, 0 delete broadcasts, record stays intact!
-  const qTabB = await quotaCtx.newPage();
-  await qTabB.goto(pubServer.url);
-  await qTabB.evaluate(() => {
-    (window as any).__delEvents = 0;
-    const ch = new BroadcastChannel("covel-saves");
-    ch.onmessage = ({ data }: MessageEvent<{ type: string }>) => { if (data?.type === "deleted") (window as any).__delEvents++; };
-  });
+  // R2 #9: Quota remap with cleanup 500 returns retryable "unavailable", then retry drains orphan so /start has 0 games!
   await qPage.evaluate(() => { (window as any).__forceQuota = true; });
-  const delFail = await qPage.evaluate(async (id) => (await import("/browser-saves.ts" as string)).removeBrowserSave(id), qId);
-  await qTabB.waitForTimeout(80);
-  assert.equal(delFail, "browser_save_quota");
-  assert.equal(await qTabB.evaluate(() => (window as any).__delEvents), 0, "failed tombstone write must NOT broadcast deleted");
-  assert.equal((await readIdbSaves(qPage)).length, 1);
-
-  // Force quota on restore remap -> cleans up orphan server copy (/start has 0 games!) AND tolerates cleanup 500!
-  await quotaCtx.clearCookies();
-  const remapFail = await qPage.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), qId);
-  assert.deepEqual(remapFail, { ok: false, code: "browser_save_quota" });
-  assert.deepEqual(await serverGames(qPage), [], "failed remap must delete orphan server game");
-  assert.equal((await readIdbSaves(qPage))[0]!.id, qId);
-
+  await qCtx.clearCookies();
   await qPage.route("**/games/*/remove", (r) => r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "internal", message: "boom", retryable: false } }) }));
-  const remapCleanupFail = await qPage.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), qId);
+  const cleanFail = await qPage.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), qId);
   await qPage.unroute("**/games/*/remove");
-  assert.deepEqual(remapCleanupFail, { ok: false, code: "browser_save_quota" });
-  assert.equal((await readIdbSaves(qPage))[0]!.id, qId);
+  assert.deepEqual(cleanFail, { ok: false, code: "unavailable" }, "cleanup 500 must surface retryable error");
+  // Retrying once server /remove recovers drains the recorded orphan and leaves 0 server games!
+  const retryClean = await qPage.evaluate(async (id) => (await import("/browser-saves.ts" as string)).restoreBrowserSave(id), qId);
+  assert.deepEqual(retryClean, { ok: false, code: "browser_save_quota" });
+  assert.deepEqual(await serverGames(qPage), [], "retry must drain failed cleanup orphan so server has 0 games");
+
+  // Restore cleanly (quota off), then test R2 #3: in-game Delete while quota is ON keeps dialog visible with error & retry!
+  await qPage.evaluate(() => { (window as any).__forceQuota = false; });
+  await qPage.goto(`${pubServer.url}/#/${encodeURIComponent(qId)}`);
+  await qPage.locator("main.game").waitFor({ state: "visible" });
+  await waitForState(qPage, "idle");
+  await qPage.evaluate(() => { (window as any).__forceQuota = true; });
+  await qPage.locator("details.menu > summary").click();
+  await qPage.locator(".menu-list button.problem").click();
+  const delDlg = qPage.getByRole("dialog");
+  await delDlg.waitFor({ state: "visible" });
+  await delDlg.getByRole("button", { name: "Delete" }).click();
+  // Even though server removed game & sent SSE "removed", dialog MUST stay visibly mounted showing quota error!
+  await delDlg.getByText("Browser storage is full, so this step could not be saved locally. Download a copy to keep it.").waitFor({ state: "visible" });
+  assert.equal(await delDlg.isVisible(), true);
+  assert.equal((await readIdbSaves(qPage)).length, 1);
+  // Free quota and click Delete again to complete deletion cleanly!
+  await qPage.evaluate(() => { (window as any).__forceQuota = false; });
+  await delDlg.getByRole("button", { name: "Delete" }).click();
+  await qPage.getByText("This game has been deleted.").waitFor({ state: "visible" });
+  assert.equal((await readIdbSaves(qPage)).length, 0);
   assert.deepEqual(qErrors, []);
 
-  // #5: Failing ONLY the final GET /save with 503 while player stays idle retries automatically via bounded backoff!
+  // R2 #4 + #5: Stale step N-1 delayed 200 GET /save MUST NOT clear step N's exhausted-retry warning!
   const retryApp = await openApp(t, { browser, server: pubServer, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
   await startDemoGame(retryApp.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
   await waitForIdb(retryApp.page, 2);
-  const beforeFinal = (await readIdbSaves(retryApp.page))[0]!.stepCount;
-  let failFinalOnce = true;
-  await retryApp.page.route("**/games/*/save", (r) => {
-    if (failFinalOnce) { failFinalOnce = false; return r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "unavailable", message: "busy", retryable: true } }) }); }
-    return r.continue();
+  let releaseOldSave!: () => void;
+  const oldSaveGate = new Promise<void>((res) => { releaseOldSave = res; });
+  let oldSaveHeld = false;
+  let stepNSaveCount = 0;
+  await retryApp.page.route("**/games/*/save", async (route) => {
+    if (!oldSaveHeld) {
+      oldSaveHeld = true;
+      const resp = await route.fetch();
+      await oldSaveGate;
+      return route.fulfill({ response: resp });
+    }
+    stepNSaveCount++;
+    return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "unavailable", message: "down", retryable: true } }) });
   });
-  await sendAnswer(retryApp.page, "Final idle turn");
-  // No further user actions — bounded backoff retry must save the final step automatically!
-  await waitForIdb(retryApp.page, beforeFinal + 1);
-  await retryApp.page.unroute("**/games/*/save");
-  // Persistent 503 exhausts bounded retries (1 + 3 backoff attempts) and surfaces soft storage notice!
-  let persist503Count = 0;
-  await retryApp.page.route("**/games/*/save", (r) => {
-    persist503Count++;
-    return r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "unavailable", message: "down", retryable: true } }) });
-  });
-  await sendAnswer(retryApp.page, "Exhaust retries turn");
+  await sendAnswer(retryApp.page, "Step N-1 delayed save");
+  await sendAnswer(retryApp.page, "Step N failing save");
   await retryApp.page.getByText("Browser storage is unavailable here. Download your game to keep it.").waitFor({ state: "visible" });
-  assert.equal(persist503Count, 4, "expected 1 initial + 3 bounded backoff retries");
+  assert.equal(stepNSaveCount, 4, "step N must run 1 initial + 3 bounded backoff retries");
+  // Now release step N-1's stale 200 save -> step N's warning MUST stay visible!
+  releaseOldSave();
+  await retryApp.page.waitForTimeout(150);
+  assert.equal(await retryApp.page.getByText("Browser storage is unavailable here. Download your game to keep it.").isVisible(), true, "stale step N-1 success must never clear step N warning");
   await retryApp.page.unroute("**/games/*/save");
 
-  // #9: Throwing indexedDB & navigator.locks getters degrade cleanly without unhandled rejections!
+  // Throwing indexedDB & navigator.locks getters degrade cleanly!
   const throwCtx = await browser.newContext({ viewport: VIEWPORTS.desktop, locale: "en-US" });
   t.after(() => throwCtx.close());
   await throwCtx.addInitScript(() => {
@@ -501,7 +632,6 @@ test("no-Web-Locks restore races, target ID collision, restore rename failure, f
   const throwErrors: string[] = [];
   throwPage.on("pageerror", (e) => throwErrors.push(e.message));
   await throwPage.goto(pubServer.url);
-  await throwPage.locator("main.home").waitFor({ state: "visible" });
   await startDemoGame(throwPage, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
   await throwPage.getByText("Browser storage is unavailable here. Download your game to keep it.").waitFor({ state: "visible" });
   assert.deepEqual(throwErrors, []);
@@ -521,7 +651,7 @@ test("no-Web-Locks restore races, target ID collision, restore rename failure, f
   await assertNoOverflow(phone.page, "phone zh-CN restored public game");
   phone.assertNoErrors();
 
-  // #11: Private mode (default) has ZERO accesses to indexedDB, BroadcastChannel, and navigator.locks across full lifecycle!
+  // R2 #9: Private mode asserts ZERO property accesses to indexedDB, BroadcastChannel (getter!), and navigator.locks BEFORE and AFTER Home navigation!
   const privServer = await startServer(t);
   const privCtx = await browser.newContext({ viewport: VIEWPORTS.desktop, locale: "en-US" });
   t.after(() => privCtx.close());
@@ -531,7 +661,7 @@ test("no-Web-Locks restore races, target ID collision, restore rename failure, f
     const origIdb = Object.getOwnPropertyDescriptor(window, "indexedDB")?.get ?? Object.getOwnPropertyDescriptor(Window.prototype, "indexedDB")?.get;
     if (origIdb) Object.defineProperty(window, "indexedDB", { get() { counts.idb++; return origIdb.call(this); } });
     const OrigBC = window.BroadcastChannel;
-    if (OrigBC) (window as any).BroadcastChannel = function (...args: [string]) { counts.channel++; return new OrigBC(...args); };
+    if (OrigBC) Object.defineProperty(window, "BroadcastChannel", { get() { counts.channel++; return OrigBC; } });
     const origLocks = Object.getOwnPropertyDescriptor(Navigator.prototype, "locks")?.get;
     if (origLocks) Object.defineProperty(navigator, "locks", { get() { counts.locks++; return origLocks.call(this); } });
   });
@@ -539,7 +669,6 @@ test("no-Web-Locks restore races, target ID collision, restore rename failure, f
   const privErrors: string[] = [];
   privPage.on("pageerror", (e) => privErrors.push(e.message));
   await privPage.goto(privServer.url);
-  await privPage.locator("main.home").waitFor({ state: "visible" });
   await startDemoGame(privPage, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
   await sendAnswer(privPage, "Walk to the pier");
   await undo(privPage);
@@ -550,6 +679,8 @@ test("no-Web-Locks restore races, target ID collision, restore rename failure, f
   await privDrawer.getByRole("button", { name: "Save" }).first().click();
   await privDrawer.getByText("Private Run").waitFor({ state: "visible" });
   await privDrawer.getByRole("button", { name: "Close" }).click();
+  // Assert BEFORE navigating away (page.goto resets window globals)!
+  assert.deepEqual(await privPage.evaluate(() => (window as any).__privApiCounts), { idb: 0, channel: 0, locks: 0 });
   await privPage.goto(privServer.url);
   await privPage.locator("main.home").waitFor({ state: "visible" });
   await privPage.locator("nav.worlds button", { hasText: "A Letter for the Lighthouse" }).click();

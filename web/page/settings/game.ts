@@ -139,9 +139,17 @@ export function openGameSettings(options: {
     const drawerAbort = new AbortController();
     details.addEventListener("close", () => drawerAbort.abort(), { once: true });
     subscribeBrowserSaves((msg) => {
-      if (msg.type === "deleted") { for (let i = worldGames.length - 1; i >= 0; i--) if (msg.ids.includes(worldGames[i]!.id)) worldGames.splice(i, 1); renderSaves(); }
-      else if (msg.type === "renamed") { const hit = worldGames.find((x) => x.id === msg.id); if (hit) { if (msg.title) hit.title = msg.title; else delete hit.title; renderSaves(); } }
-      else if (msg.type === "remapped") { const hit = worldGames.find((x) => x.id === msg.oldId); if (hit) { hit.id = msg.newId; renderSaves(); } }
+      if (msg.type === "deleted") {
+        state.info.games = state.info.games.filter((x) => !msg.ids.includes(x.id));
+        for (let i = worldGames.length - 1; i >= 0; i--) if (msg.ids.includes(worldGames[i]!.id)) worldGames.splice(i, 1);
+        renderSaves();
+      } else if (msg.type === "renamed") {
+        const hit = worldGames.find((x) => x.id === msg.id) ?? state.info.games.find((x) => x.id === msg.id);
+        if (hit) { if (msg.title) hit.title = msg.title; else delete hit.title; renderSaves(); }
+      } else if (msg.type === "remapped") {
+        const hit = worldGames.find((x) => x.id === msg.oldId) ?? state.info.games.find((x) => x.id === msg.oldId);
+        if (hit) { hit.id = msg.newId; renderSaves(); }
+      }
     }, drawerAbort.signal);
   }
   const savesSection = el("section", { className: "drawer-section" }, el("h3", { textContent: t("saves") }), savesList);

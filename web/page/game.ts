@@ -6,11 +6,11 @@ import { el, ICONS, svgIcon } from "./dom.ts";
 import { openGameSettings } from "./settings/game.ts";
 import { createSide } from "./side.ts";
 import { createStage } from "./stage.ts";
-import { activeMode, address, applyTheme, askRemoval, frame, json, open, post, resolvedTheme, state, statusOf, t, type OpenHandoff } from "./start.ts";
+import { activeMode, address, applyTheme, askRemoval, frame, isRemovingGame, json, open, post, resolvedTheme, state, statusOf, t, type DraftSource, type OpenHandoff } from "./start.ts";
 import { createStory, drawBlock } from "./story.ts";
 
 /** `encoded` is the id as it stands in an address: the browser encodes it there. */
-export async function openGame(encoded: string, draft: string, turn: number, handoff?: OpenHandoff): Promise<void> {
+export async function openGame(encoded: string, draft: DraftSource, turn: number, handoff?: OpenHandoff): Promise<void> {
   state.lookingAt = undefined;
   let decodedId = encoded, initRestoreError: string | undefined;
   try { decodedId = decodeURIComponent(encoded); } catch {}
@@ -24,13 +24,14 @@ export async function openGame(encoded: string, draft: string, turn: number, han
   const world = state.info.worlds.find((world) => world.id === game?.world);
   await applyTheme(world);
   if (turn !== state.opening) return;
+  const resolvedDraft = typeof draft === "function" ? draft() : draft;
   const path = `/games/${encoded}`;
   const left = new AbortController();
   const notice = el("div", { className: "notice", role: "alert" });
   const saveNotice = el("div", { className: "notice", role: "status", hidden: true });
   const focus = el("div", { className: "focus" });
   const input = el("textarea", {
-    value: draft,
+    value: resolvedDraft,
     rows: 1,
     placeholder: t("say"),
     ariaLabel: t("say"),
@@ -69,8 +70,8 @@ export async function openGame(encoded: string, draft: string, turn: number, han
 
   /** The newest step this page has seen, and whether there is one to take back. */
   let seen = 0, savedMark = "", savingMark = "", latestMark = "", saveAttempts = 0, restoring = false;
-  let saveTimer: ReturnType<typeof setTimeout> | undefined, pendingRemap: string | undefined;
-  let pendingError = handoff?.error, pendingRewrite = handoff?.rewriteText;
+  let saveTimer: ReturnType<typeof setTimeout> | undefined, pendingRemap: string | undefined, screenHead: ShownStep | undefined;
+  let pendingError = handoff?.error, pendingRewrite = handoff?.rewrite;
   let undoable = false;
   let turnCount = 0;
   let editing: { seq: number; parent: number } | undefined;
@@ -198,6 +199,7 @@ export async function openGame(encoded: string, draft: string, turn: number, han
     sending = true;
     update();
     const result = await post<Result>(`${path}/call`, { name, input: value, request: mine.request, seen: at });
+    if (left.signal.aborted) return false;
     if (!result.ok && state.info.publicMode && result.error.code === "not_found" && statusOf(result) === 404) {
       const targetId = pendingRemap ?? (await restoreBrowserSave(gameId));
       const restored = typeof targetId === "string" ? { ok: true as const, id: targetId } : targetId;
@@ -205,11 +207,13 @@ export async function openGame(encoded: string, draft: string, turn: number, han
       if (left.signal.aborted) return false;
       if (restored.ok) {
         const again = await post<Result>(`/games/${encodeURIComponent(restored.id)}/call`, { name, input: value, request: mine.request, seen: at });
-        sending = false;
+        if (left.signal.aborted) return false;
         if (again.ok) { mine.arrived = true; await persistLiveSave(restored.id, world?.id ?? game?.world ?? null, game?.title); }
-        const nextDraft = again.ok ? (rewriteText && input.value.trim() === rewriteText ? "" : input.value) : (input.value || text || rewriteText || "");
-        const nextHandoff: OpenHandoff | undefined = again.ok ? (rewriteText ? { rewriteText } : undefined) : { error: again.error };
-        return (goToRestored(restored.id, nextDraft, nextHandoff), again.ok && again);
+        if (left.signal.aborted) return false;
+        const readDraft = () => (again.ok ? (rewriteText && input.value.trim() === rewriteText ? "" : input.value) : (input.value || text || rewriteText || ""));
+        const rewriteParent = name === "kernel@1/goto" && value && typeof value === "object" && "step" in value ? Number((value as { step: number }).step) : -1;
+        const nextHandoff: OpenHandoff | undefined = again.ok ? (rewriteText ? { rewrite: { text: rewriteText, request: mine.request, parent: rewriteParent } } : undefined) : { error: again.error };
+        return (goToRestored(restored.id, readDraft, nextHandoff), again.ok && again);
       }
       if (restored.code !== "not_found") {
         sending = false;
@@ -218,6 +222,7 @@ export async function openGame(encoded: string, draft: string, turn: number, han
         return (update(), false);
       }
     }
+    if (pendingRemap && !left.signal.aborted) { const nextId = pendingRemap; pendingRemap = undefined; return (goToRestored(nextId, () => input.value), result.ok && result); }
     sending = false;
     if (result.ok) mine.arrived = true;
     else if (!mine.arrived) {
@@ -225,7 +230,6 @@ export async function openGame(encoded: string, draft: string, turn: number, han
       if (name === "kernel@1/change" && result.error.code === "unavailable") notice.append(result.error.message);
       if (text || rewriteText) input.value ||= text ?? rewriteText!;
     }
-    if (pendingRemap && !left.signal.aborted) { const nextId = pendingRemap; pendingRemap = undefined; return (goToRestored(nextId, input.value), result.ok && result); }
     update();
     return result.ok && result;
   }
@@ -247,19 +251,18 @@ export async function openGame(encoded: string, draft: string, turn: number, han
       error.retryable && el("button", { textContent: t("retry"), onclick: again }) || "",
     );
   }
-  const goToRestored = (nextId: string, nextDraft: string, nextHandoff?: OpenHandoff) => { history.replaceState(null, "", `#/${encodeURIComponent(nextId)}`); void open(nextDraft, nextHandoff); };
+  const goToRestored = (nextId: string, nextDraft: DraftSource, nextHandoff?: OpenHandoff) => { history.replaceState(null, "", `#/${encodeURIComponent(nextId)}`); void open(nextDraft, nextHandoff); };
   const reportRestoreError = (code: string, again: () => void) => report({ code, message: code, retryable: code === "unavailable" || code === "rate_limited" || code === "conflict" }, again);
-  const reportSaveIssue = (issue: SaveIssue) => { saveNotice.hidden = false; saveNotice.replaceChildren(el("span", { textContent: t(saveIssueKey(issue)) }), issue === "conflict" ? el("button", { textContent: t("retry"), onclick: () => void open(input.value) }) : ""); };
+  const reportSaveIssue = (issue: SaveIssue) => { saveNotice.hidden = false; saveNotice.replaceChildren(el("span", { textContent: t(saveIssueKey(issue)) }), issue === "conflict" ? el("button", { textContent: t("retry"), onclick: () => void open(() => input.value) }) : ""); };
   const scheduleSave = (mark: string) => {
     if (!state.info.publicMode || left.signal.aborted || mark === savedMark || mark === savingMark) return;
     clearTimeout(saveTimer);
     savingMark = mark;
     void persistLiveSave(gameId, world?.id ?? game?.world ?? null, game?.title).then((r) => {
       if (savingMark === mark) savingMark = "";
-      if (left.signal.aborted) return;
+      if (left.signal.aborted || mark !== latestMark) return;
       if (r.saved) { savedMark = mark; saveAttempts = 0; saveNotice.hidden = true; saveNotice.replaceChildren(); return; }
       if (r.issue) { saveAttempts = 0; return reportSaveIssue(r.issue); }
-      if (mark !== latestMark) return;
       const delay = [400, 1000, 2000][saveAttempts++];
       if (delay !== undefined) saveTimer = setTimeout(() => { if (!left.signal.aborted && latestMark === mark) scheduleSave(mark); }, delay);
       else { saveAttempts = 0; reportSaveIssue("unavailable"); }
@@ -269,9 +272,11 @@ export async function openGame(encoded: string, draft: string, turn: number, han
   function receive(event: ScreenEvent): void {
     switch (event.type) {
       case "removed":
+        if (state.info.publicMode && isRemovingGame(gameId)) return;
         state.leave();
         return void frame(world, {}, el("p", { className: "notice", role: "alert", textContent: t("removed") }));
       case "screen": {
+        screenHead = event.steps.at(-1);
         details.close(); // What it shows may have been undone.
         side.closeDrawer();
         if (editing && !event.steps.some((step) => step.seq === editing!.seq)) edit();
@@ -285,6 +290,7 @@ export async function openGame(encoded: string, draft: string, turn: number, han
         break;
       }
       case "step": {
+        screenHead = event.step;
         if (details.querySelector(".adjust")) details.close();
         notice.replaceChildren();
         working = true; // Until the views come: the game may go on by itself.
@@ -343,8 +349,17 @@ export async function openGame(encoded: string, draft: string, turn: number, han
       }
     }
     update();
-    if (event.type === "views" && pendingRewrite) { const nextText = pendingRewrite; pendingRewrite = undefined; void call("main@1/respond", { text: nextText }); }
-    else if (event.type === "views" && afterViews) {
+    if (event.type === "views" && pendingRewrite) {
+      const rw = pendingRewrite;
+      pendingRewrite = undefined;
+      if (screenHead && screenHead.request === rw.request && screenHead.parent === rw.parent && seen === screenHead.seq) {
+        void call("main@1/respond", { text: rw.text });
+      } else {
+        input.value ||= rw.text;
+        report({ code: "conflict", message: "The game moved to another step before the edit was sent", retryable: false }, () => void open(() => input.value));
+        update();
+      }
+    } else if (event.type === "views" && afterViews) {
       const next = afterViews;
       afterViews = undefined;
       next();
@@ -369,9 +384,14 @@ export async function openGame(encoded: string, draft: string, turn: number, han
   );
   if (state.info.publicMode) subscribeBrowserSaves((msg) => {
     if (left.signal.aborted) return;
-    if (msg.type === "deleted" && msg.ids.includes(gameId)) receive({ type: "removed" });
-    else if (msg.type === "remapped" && (msg.oldId === gameId || msg.oldId === pendingRemap)) { if (sending) pendingRemap = msg.newId; else goToRestored(msg.newId, input.value); }
-    else if (msg.type === "renamed") {
+    if (msg.type === "deleted") {
+      state.info.games = state.info.games.filter((g) => !msg.ids.includes(g.id));
+      if (msg.ids.includes(gameId)) receive({ type: "removed" });
+    } else if (msg.type === "remapped") {
+      const entry = state.info.games.find((g) => g.id === msg.oldId);
+      if (entry) entry.id = msg.newId;
+      if (msg.oldId === gameId || msg.oldId === pendingRemap) { if (sending) pendingRemap = msg.newId; else goToRestored(msg.newId, () => input.value); }
+    } else if (msg.type === "renamed") {
       const entry = state.info.games.find((g) => g.id === msg.id);
       if (entry) { if (msg.title) entry.title = msg.title; else delete entry.title; }
     }
@@ -381,19 +401,19 @@ export async function openGame(encoded: string, draft: string, turn: number, han
     const response = await fetch(address(`${path}/events`), { ...json, body: "null", signal: left.signal });
     if (!response.ok) {
       const { error } = (await response.json()) as Extract<Result, { ok: false }>; // Fails for the page of a broken proxy, which is worth another try.
-      if (error.code === "not_found") {
+      if (response.status === 404 && error.code === "not_found") {
         if (state.info.publicMode && !restoring) {
           restoring = true;
           const restored = await restoreBrowserSave(gameId);
           restoring = false;
           if (left.signal.aborted) return;
-          if (restored.ok) { if (sending) { pendingRemap = restored.id; return; } return goToRestored(restored.id, input.value); }
-          if (restored.code !== "not_found") return (working = false, reportRestoreError(restored.code, () => void open(input.value)), update());
+          if (restored.ok) { if (sending) { pendingRemap = restored.id; return; } return goToRestored(restored.id, () => input.value); }
+          if (restored.code !== "not_found") return (working = false, reportRestoreError(restored.code, () => void open(() => input.value)), update());
         }
         return receive({ type: "removed" });
       }
       working = false;
-      report(error, () => void open(input.value));
+      report(error, () => void open(() => input.value));
       return update();
     }
     let buffer = "";

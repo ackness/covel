@@ -117,20 +117,26 @@ export const download = (id: string) =>
   el("a", { className: "action", href: `/games/${encodeURIComponent(id)}/save`, download: `${id}.json`, textContent: t("download"),
     onclick: (e: MouseEvent) => { if (state.info.publicMode && !isLiveOnServer(id)) { e.preventDefault(); void downloadBrowserSave(id); } } });
 
+const removingGames = new Set<string>();
+export const isRemovingGame = (id: string) => removingGames.has(id);
+
 export function askRemoval(id: string) {
   const problem = el("p", { className: "problem", role: "alert" });
   const remove = el("button", { className: "problem", textContent: t("delete") });
   remove.onclick = async () => {
     remove.disabled = true;
     if (state.info.publicMode) {
-      const err = await removeBrowserSave(id, async (targetId) => {
-        const res = await post<null>(`/games/${encodeURIComponent(targetId)}/remove`, null);
-        return res && !res.ok ? { ok: false, code: res.error.code, status: statusOf(res) } : { ok: true };
-      });
-      if (!err) return (dialog.close(), open());
-      problem.textContent = t(err);
-      remove.disabled = false;
-      return;
+      removingGames.add(id);
+      try {
+        const err = await removeBrowserSave(id, async (targetId) => {
+          const res = await post<null>(`/games/${encodeURIComponent(targetId)}/remove`, null);
+          return res && !res.ok ? { ok: false, code: res.error.code, status: statusOf(res) } : { ok: true };
+        });
+        if (!err) return (dialog.close(), open());
+        problem.textContent = t(err);
+        remove.disabled = false;
+        return;
+      } finally { removingGames.delete(id); }
     }
     const result = await post<null>(`/games/${encodeURIComponent(id)}/remove`, null);
     if (!result) return (dialog.close(), open());
@@ -146,15 +152,16 @@ export function askRemoval(id: string) {
   dialog.showModal();
 }
 
-export type OpenHandoff = { error?: Failure; rewriteText?: string };
+export type OpenHandoff = { error?: Failure; rewrite?: { text: string; request: string; parent: number } };
+export type DraftSource = string | (() => string);
 type Routes = {
   openHome: (world: WorldInfo | undefined, turn?: number) => Promise<void>;
-  openGame: (encoded: string, draft: string, turn: number, handoff?: OpenHandoff) => Promise<void>;
+  openGame: (encoded: string, draft: DraftSource, turn: number, handoff?: OpenHandoff) => Promise<void>;
   openSettings: (world: WorldInfo | undefined, onModeChange: () => void, focusModels?: boolean) => void;
 };
 let routes: Routes;
 
-export async function open(draft = "", handoff?: OpenHandoff): Promise<void> {
+export async function open(draft: DraftSource = "", handoff?: OpenHandoff): Promise<void> {
   const turn = ++state.opening;
   const response = await fetch(address("/start")).catch(() => undefined);
   if (turn !== state.opening) return; // Something else was opened in the meantime.
@@ -176,8 +183,15 @@ export async function open(draft = "", handoff?: OpenHandoff): Promise<void> {
   else {
     if (state.info.publicMode) {
       const homeAbort = new AbortController();
+      let staleHome = false;
       state.leave = () => homeAbort.abort();
-      subscribeBrowserSaves((msg) => { if ((msg.type !== "saved" || msg.rev === 1) && !document.querySelector("dialog[open]")) void open(); }, homeAbort.signal);
+      subscribeBrowserSaves((msg) => {
+        if (msg.type === "saved" && msg.rev !== 1) return;
+        const dlg = document.querySelector<HTMLDialogElement>("dialog[open]");
+        if (dlg) {
+          if (!staleHome) { staleHome = true; dlg.addEventListener("close", () => { if (!homeAbort.signal.aborted && staleHome) { staleHome = false; void open(); } }, { once: true }); }
+        } else void open();
+      }, homeAbort.signal);
     }
     await routes.openHome(initialWorld(state.info, state.lookingAt), turn);
   }
