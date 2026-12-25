@@ -8,5 +8,11 @@
   "adjust_stage": "{name}：{to}",
   "changed": "{name} {by, number, ::sign-always}",
   "moved": "{name}：{to}",
-  "corrected": "{name}を修正：{to}"
+  "corrected": "{name}を修正：{to}",
+  "level_0": "敵対",
+  "level_1": "冷淡",
+  "level_2": "中立",
+  "level_3": "友好",
+  "level_4": "親密",
+  "level_5": "献身"
 }
