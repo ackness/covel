@@ -88,9 +88,22 @@ test("desktop: switch Abyss/Aurora/Modern/Paper, live-preview edits, save/export
   assert.equal(persisted.size, "20px");
   assert.equal(persisted.accent, "#ff7a59");
 
-  // 4. Reject malicious theme import containing external URL; accept valid theme JSON; then delete.
+  // 4. Switching a custom theme's font back to "default" clears --story-font and survives saving + reload (#16).
   await page.getByRole("button", { name: "Settings" }).click();
   await dialog.waitFor({ state: "visible" });
+  await dialog.getByRole("combobox", { name: "Font" }).selectOption("default");
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--story-font")), "");
+  await dialog.getByRole("textbox", { name: "Theme name" }).fill("Seaside Default");
+  await dialog.getByRole("button", { name: "Add theme" }).click();
+  await dialog.locator(".save-item", { hasText: "Seaside Default" }).waitFor({ state: "visible" });
+  await page.reload();
+  await page.locator("main.home").waitFor({ state: "visible" });
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--story-font")), "");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await dialog.waitFor({ state: "visible" });
+  assert.equal(await dialog.getByRole("combobox", { name: "Font" }).inputValue(), "default");
+
+  // 5. Reject malicious theme import containing external URL; accept valid theme JSON; then delete.
   const fileInput = dialog.locator('input[type="file"][accept*=".json"]');
   await fileInput.setInputFiles({
     name: "malicious.json",

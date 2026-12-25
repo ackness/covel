@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, startDemoGame, waitForState } from "./harness.ts";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, startServer, waitForState } from "./harness.ts";
+import { createAssetStore } from "../../plugins/assets/index.ts";
 
 // Valid 4x4 RGBA PNG fixtures (self-contained, pure ASCII).
 const BG_PNG = Buffer.from(
@@ -221,4 +222,108 @@ test("desktop & phone: Stage view renders backdrop, portraits, speaker highlight
   await startDemoGame(simple.page, { world: "A Letter for the Lighthouse", intro: "I look at the sea." });
   assert.equal(await simple.page.locator(".view-toggle").isVisible(), false);
   simple.assertNoErrors();
+});
+
+test("Stage & Read auto-swap pending asset-... images without a new turn, and Stage resets auto-play timer & open History on reset", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-d2-pending-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsDir = join(root, "packs");
+  const worldDir = join(packsDir, "pendingstage");
+  const gamesPath = join(root, "games.db");
+  await mkdir(worldDir, { recursive: true });
+
+  const store = createAssetStore(join(root, "assets"));
+  const bgPending = store.reserve({ kind: "image", label: "Pending pier" });
+  const suPending = store.reserve({ kind: "image", label: "Pending Su Yao" });
+  await writeFile(join(worldDir, "world.json"), JSON.stringify({
+    title: { en: "Pending Stage", zh: "\u5f85\u5c31\u7eea\u821e\u53f0" },
+    summary: { en: "Stage with pending assets.", zh: "\u5e26\u5ef6\u8fdf\u7d20\u6750\u7684\u821e\u53f0\u3002" },
+    main: "official.narrator-dialogue",
+    plugins: ["official.narrator-dialogue", "official.scene"],
+    settings: {
+      "official.narrator-dialogue": { world: "Mist gathers." },
+      "official.scene": {
+        places: [{ id: "pier", name: "Mist Pier", image: bgPending.id }],
+        cast: [{ id: "su", name: "Su Yao", image: suPending.id }],
+        start: { place: "pier", present: ["su"] },
+      },
+    },
+  }));
+
+  const server = await startServer(t, { args: ["--packs", packsDir, "--games", gamesPath] });
+  const { page, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
+  await page.locator("nav.worlds button", { hasText: "Pending Stage" }).click();
+  await page.locator(".hero-actions button.action").first().click();
+  await page.locator("main.game").waitFor({ state: "visible" });
+  assert.equal(await waitForState(page, "idle"), "idle");
+
+  // Send a dialogue line in Read mode: avatar starts pending (hidden) without broken-image 202 errors.
+  await sendAnswer(page, 'Cold mist.\nSu Yao: "Wait for the tide."\nSecond line follows.');
+  const readAvatar = page.locator(`.dialogue-avatar[data-asset-id="${suPending.id}"]`).first();
+  await readAvatar.waitFor({ state: "attached" });
+  assert.equal(await readAvatar.getAttribute("data-state"), "pending");
+
+  // Switch to Stage view: pending backdrop & portrait show monogram fallback until ready.
+  await page.locator(".view-toggle").getByRole("button", { name: "Stage" }).click();
+  await page.locator(".stage-view").waitFor({ state: "visible" });
+  await page.locator(".stage-monogram").waitFor({ state: "visible" });
+
+  // Finalize both pending assets out-of-band with NO new turn -> Stage backdrop & portrait AND Read avatar auto-swap in!
+  store.put({ id: bgPending.id, data: BG_PNG });
+  store.put({ id: suPending.id, data: PORTRAIT_PNG });
+  await page.waitForFunction(
+    ({ bgId, suId }: { bgId: string; suId: string }) => {
+      const bg = document.querySelector<HTMLImageElement>(`.stage-bg[data-asset-id="${bgId}"]`);
+      const su = document.querySelector<HTMLImageElement>(`.stage-portrait[data-asset-id="${suId}"]`);
+      const av = document.querySelector<HTMLImageElement>(`.dialogue-avatar[data-asset-id="${suId}"]`);
+      return Boolean(
+        bg && !bg.hidden && bg.complete && bg.naturalWidth > 0 &&
+        su && !su.hidden && su.complete && su.naturalWidth > 0 &&
+        av && !av.hidden && av.dataset.state === "ready" && av.src.endsWith(`/assets/${suId}`),
+      );
+    },
+    { bgId: bgPending.id, suId: suPending.id },
+  );
+
+  // Open History modal, then trigger kernel@1/undo (screen -> setSteps) -> History modal closes cleanly.
+  await page.locator('.stage-head button[data-action="history"]').click();
+  const history = page.locator("dialog.stage-history");
+  await history.waitFor({ state: "visible" });
+  await page.evaluate(async () => {
+    const encoded = location.hash.slice(2);
+    await fetch(`/games/${encoded}/call`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "kernel@1/undo", input: null, request: "d2-undo-history" }),
+    });
+  });
+  await page.waitForFunction(() => !(document.querySelector("dialog.stage-history") as HTMLDialogElement | null)?.open);
+
+  // Switch back to Read and confirm Read avatar also swapped cleanly to ready.
+  await page.locator(".view-toggle").getByRole("button", { name: "Read" }).click();
+  await sendAnswer(page, 'Lantern gleams.\nSu Yao: "Ready now."');
+  const readyAvatar = page.locator(`.dialogue-avatar[data-asset-id="${suPending.id}"]`).first();
+  await readyAvatar.waitFor({ state: "visible" });
+  assert.equal(await readyAvatar.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0), true);
+
+  // Direct module check for #10: clearPreview cancels armed auto-play timer so old lines never jump.
+  const stayedAtFirst = await page.evaluate(async () => {
+    const modUrl = "/stage.ts";
+    const { createStage } = (await import(modUrl)) as { createStage: typeof import("../../web/page/stage.ts").createStage };
+    const ac = new AbortController();
+    const stage = createStage({ world: undefined, signal: ac.signal });
+    document.body.append(stage.root);
+    stage.setActive(true);
+    stage.setSteps([{ seq: 1, parent: 0, shows: [{ story: true, block: { type: "text", text: "Line A.\nLine B." } }] }]);
+    stage.setPreview("Preview 1.\nPreview 2.");
+    stage.root.querySelector<HTMLButtonElement>('button[data-action="auto"]')?.click();
+    stage.clearPreview();
+    await new Promise((r) => setTimeout(r, 1300));
+    const progress = stage.root.querySelector(".stage-progress")?.textContent;
+    ac.abort();
+    stage.root.remove();
+    return progress;
+  });
+  assert.equal(stayedAtFirst, "1 / 2", "clearPreview must stop armed auto-play timer");
+  assertNoErrors();
 });

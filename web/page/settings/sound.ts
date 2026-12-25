@@ -2,7 +2,7 @@ import { el } from "../dom.ts";
 import { getSoundVolume, isSoundEnabled, setSoundEnabled, setSoundVolume } from "../sound.ts";
 import { t } from "../start.ts";
 
-export function createSoundSection(): HTMLElement {
+export function createSoundSection(): { element: HTMLElement; sync: () => void } {
   const pct = () => `${Math.round(getSoundVolume() * 100)}%`;
   const toggle = el("button", {
     type: "button",
@@ -32,13 +32,18 @@ export function createSoundSection(): HTMLElement {
     const on = isSoundEnabled();
     toggle.ariaPressed = String(on);
     toggle.textContent = on ? t("sound_on") : t("sound_off");
+    slider.value = String(Math.round(getSoundVolume() * 100));
+    readout.textContent = pct();
   };
   sync();
-  return el(
-    "section",
-    { className: "drawer-section sound-section" },
-    el("h3", { textContent: t("sound") }),
-    el("div", { className: "settings-row" }, el("span", { textContent: t("sound_music") }), toggle),
-    el("div", { className: "settings-row" }, el("span", { textContent: t("sound_volume") }), el("div", { className: "branch-meta" }, slider, readout)),
-  );
+  return {
+    element: el(
+      "section",
+      { className: "drawer-section sound-section" },
+      el("h3", { textContent: t("sound") }),
+      el("div", { className: "settings-row" }, el("span", { textContent: t("sound_music") }), toggle),
+      el("div", { className: "settings-row" }, el("span", { textContent: t("sound_volume") }), el("div", { className: "branch-meta" }, slider, readout)),
+    ),
+    sync,
+  };
 }

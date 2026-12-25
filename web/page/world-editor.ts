@@ -138,7 +138,7 @@ export function openWorldEditor(world: WorldInfo, onSaved: (id: string, worlds: 
       return {
         ok: true,
         payload: {
-          language: data.language, title, summary: summaryInput.value.trim(), main: chosenMain,
+          version: data.version, language: data.language, title, summary: summaryInput.value.trim(), main: chosenMain,
           ...(data.first && chosen.has(data.first) ? { first: data.first } : {}),
           ...(themeSelect.value ? { theme: themeSelect.value } : {}),
           plugins: [...chosen], settings,

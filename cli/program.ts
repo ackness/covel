@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import type { ParseArgsOptionsConfig } from "node:util";
 import { z } from "zod";
 import { canonicalLanguage, createKernel, fail, kernel as contract, main, pick, shortId, stepSchema, toFailure, type Json, type Kernel, type NewGame, type Step } from "#kernel";
-import { readModelsConfig, readSavedKeys } from "./models.ts";
+import { inspectModelsConfig, readModelsConfig, readSavedKeys } from "./models.ts";
 import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
 import { createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
@@ -64,8 +64,19 @@ export async function createProgram(options: { games: string; models?: string; d
   const store = target.kind === "postgres" ? storagePostgres(target.url) : storageSqlite(target.path);
   const assets = createAssetStore(trustGames === ":memory:" ? ":memory:" : join(dirname(trustGames), "assets"));
   const assetsHost = assetsPlugin(assets);
-  const debug = createDebugStore({ path: options.debug });
+  const debug = createDebugStore(options.debug ? { tracePath: options.debug, path: `${options.debug}.summary.json` } : {});
   const debugHost = debugPlugin(debug);
+  const shutdown = new AbortController();
+  const bgJobs = new Set<Promise<unknown>>();
+  const trackJob = (done: Promise<unknown>) => {
+    bgJobs.add(done);
+    void done.finally(() => bgJobs.delete(done));
+  };
+  const cancelBackground = async () => {
+    shutdown.abort();
+    while (bgJobs.size > 0) await Promise.allSettled([...bgJobs]);
+  };
+  let closePromise: Promise<void> | undefined;
   const modelPlugin = models(
     () => {
       const current = readModelsConfig(options.models);
@@ -77,7 +88,7 @@ export async function createProgram(options: { games: string; models?: string; d
         scrub: createProxyScrubber(options.models),
       };
     },
-    { fallback: modelDemo() },
+    { fallback: modelDemo(), assets, shutdownSignal: shutdown.signal, trackJob },
   );
   const assemble = async () => {
     const packs = findPacks(options);
@@ -88,7 +99,8 @@ export async function createProgram(options: { games: string; models?: string; d
     return { kernel, packs };
   };
   const { kernel, packs } = await assemble();
-  const config = readModelsConfig(options.models);
+  const { config, error: modelError } = inspectModelsConfig(options.models);
+  if (modelError) console.error(modelError);
   return {
     kernel,
     packs,
@@ -99,8 +111,14 @@ export async function createProgram(options: { games: string; models?: string; d
     reload: assemble,
     hasModel: config !== undefined,
     models: config?.text ?? {},
+    ...(modelError ? { modelConfigError: modelError } : {}),
     modelsPath: options.models,
-    close: () => ("close" in store ? store.close() : Promise.resolve()),
+    cancelBackground,
+    close: () =>
+      (closePromise ??= (async () => {
+        await cancelBackground();
+        if ("close" in store) await store.close();
+      })()),
   };
 }
 
@@ -123,19 +141,34 @@ export function isV1Save(file: unknown): boolean {
   if (!file || typeof file !== "object" || Array.isArray(file) || "covel" in file) return false;
   const v = file as Record<string, unknown>;
   if (v.format === "covel-player-archive") return true;
+  const isObj = (x: unknown): x is Record<string, unknown> => Boolean(x && typeof x === "object" && !Array.isArray(x));
   const arr = (k: string) => Array.isArray(v[k]);
-  const obj = (k: string) => Boolean(v[k] && typeof v[k] === "object" && !Array.isArray(v[k]));
-  if (typeof v.schemaVersion === "number" && typeof v.sessionId === "string" && (obj("session") || arr("turnResults") || arr("turnMessages") || arr("pluginData"))) return true;
-  if (obj("session") && (arr("messages") || arr("turns") || arr("turnResults") || arr("turnMessages") || arr("pluginState") || arr("pluginData") || arr("snapshots") || typeof v.schemaVersion === "number")) return true;
-  if (typeof v.worldId === "string" && (arr("turns") || arr("messages") || arr("turnResults") || arr("snapshots") || obj("state"))) return true;
-  return arr("turnResults") && arr("messages");
+  const obj = (k: string) => isObj(v[k]);
+  const str = (rec: Record<string, unknown>, k: string) => typeof rec[k] === "string" && rec[k].length > 0;
+  const hasItem = (k: string, pred: (item: Record<string, unknown>) => boolean) =>
+    Array.isArray(v[k]) && (v[k] as unknown[]).some((item) => isObj(item) && pred(item));
+  const hasV1Session = (s: Record<string, unknown>) =>
+    (str(s, "id") && str(s, "worldId")) || (str(s, "sessionId") && str(s, "worldId"));
+  const hasV1Turn = (t: Record<string, unknown>) => str(t, "id");
+  const hasV1Result = (r: Record<string, unknown>) => str(r, "id") || str(r, "sessionId") || typeof r.turnNumber === "number";
+  const hasV1Msg = (m: Record<string, unknown>) => str(m, "role") && typeof m.content === "string";
+  const hasV1Snap = (s: Record<string, unknown>) => str(s, "id") || str(s, "sessionId") || typeof s.turnNumber === "number";
+  const hasV1Plugin = (p: Record<string, unknown>) => str(p, "pluginId") || str(p, "id");
+  if (typeof v.schemaVersion === "number" && str(v, "sessionId") && (obj("session") || arr("turnResults") || arr("turnMessages") || arr("pluginData"))) return true;
+  if (obj("session") && hasV1Session(v.session as Record<string, unknown>) && (arr("messages") || arr("turns") || arr("turnResults") || arr("turnMessages") || arr("pluginState") || arr("pluginData") || arr("snapshots") || typeof v.schemaVersion === "number")) return true;
+  if (str(v, "worldId") && (hasItem("turnResults", hasV1Result) || hasItem("turnMessages", hasV1Msg) || hasItem("pluginData", hasV1Plugin) || hasItem("snapshots", hasV1Snap) || hasItem("turns", hasV1Turn))) return true;
+  return hasItem("turnResults", hasV1Result) && hasItem("messages", hasV1Msg);
 }
 
 export async function restore(kernel: Kernel, packs: Packs, file: unknown) {
   if (isV1Save(file)) throw fail("v1_save", "This is a Covel V1 save and cannot be converted. Play it in Covel V1, or start a new game in V3.");
+  let steps: Step[];
+  let world: string;
   try {
-    const { steps } = savedGame.parse(file);
-    const { world, extensions } = originSchema.parse(steps[0]!.call.input);
+    steps = savedGame.parse(file).steps;
+    const origin = originSchema.parse(steps[0]!.call.input);
+    world = origin.world;
+    const extensions = [...origin.extensions];
     const language = steps[0]!.changes.find((c) => c.plugin === "kernel" && c.key === "language");
     canonicalLanguage(z.string().parse(language?.value));
     // Also check branches the player could return to and the fields the clients display.
@@ -155,12 +188,20 @@ export async function restore(kernel: Kernel, packs: Packs, file: unknown) {
     const pack = packs.worlds.get(world);
     if (!pack || pack.extends || extensions.some((id) => packs.worlds.get(id)?.extends !== world))
       throw fail("not_found", "Missing world or extension");
-    return await kernel.restore(await freshId(kernel, world), steps);
   } catch (error) {
     const { code } = toFailure(error);
-    if (code === "conflict") throw error;
     if (code === "not_found" || code === "unavailable") throw fail("missing_pack", "Missing world, extension or plugin");
     throw fail("invalid_save", "Invalid saved game");
+  }
+  const id = await freshId(kernel, world);
+  try {
+    return await kernel.restore(id, steps);
+  } catch (error) {
+    const { code, message } = toFailure(error);
+    if (code === "not_found" && message.startsWith("Plugin ")) throw fail("missing_pack", "Missing world, extension or plugin");
+    if (code === "unavailable" && message.includes(" needs a plugin that provides ")) throw fail("missing_pack", "Missing world, extension or plugin");
+    if (code === "invalid_input" || (code === "internal" && message.startsWith("The save is damaged"))) throw fail("invalid_save", "Invalid saved game");
+    throw error;
   }
 }
 
@@ -175,8 +216,9 @@ async function content(folder: string, language: string) {
     if ("image" in value && Object.keys(value).length === 1) return `${basename(folder)}/${imageSetting.parse(value).image}`;
     if ("file" in value) {
       if (inFile) throw new Error(`${folder}: a file cannot stand for another file`); // They could go round in circles.
-      const name = pick(fileSetting.parse(value).file, language);
-      if (!name) throw new Error(`${folder}: no file for "${language}" or "en"`);
+      const files = fileSetting.parse(value).file;
+      const name = pick(files, language) ?? Object.values(files)[0];
+      if (!name) throw new Error(`${folder}: no file for "${language}"`);
       const text = await readFile(packFile(folder, name), "utf8");
       return name.endsWith(".json") ? resolve(parseJson(text, name), true) : text;
     }
@@ -203,5 +245,5 @@ export async function loadWorld(folder: string, language: string, extensions: st
     if (problem) throw fail("not_allowed", problem);
   }
   const origin = { world, extensions: extensions.map((path) => basename(path)) };
-  return { title: pick(title, language) ?? world, start: { main, first, plugins, language, settings, with: additions, origin } };
+  return { title: pick(title, language) ?? Object.values(title)[0] ?? world, start: { main, first, plugins, language, settings, with: additions, origin } };
 }

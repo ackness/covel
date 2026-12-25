@@ -1,27 +1,39 @@
 import type { Failure, Json, Result } from "#kernel";
-import type { ScreenEvent, ShownStep } from "../messages.ts";
-import { castFromScene, mergeCast, type CastMember } from "./dialogue.ts";
+import type { ScreenEvent, ShownStep, Start } from "../messages.ts";
+import { isLiveOnServer, persistLiveSave, restoreBrowserSave, saveIssueKey, subscribeBrowserSaves, type SaveIssue } from "./browser-saves.ts";
+import { castFromScene } from "./dialogue.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
+import { readReadingPrefs } from "./reading.ts";
 import { openGameSettings } from "./settings/game.ts";
 import { createSide } from "./side.ts";
 import { createSoundPlayer } from "./sound.ts";
 import { createStage } from "./stage.ts";
-import { activeMode, address, applyTheme, askRemoval, frame, json, open, post, resolvedTheme, state, t } from "./start.ts";
+import { activeMode, address, applyTheme, askRemoval, frame, hasPublicModelFlag, isRemovingGame, json, open, post, resolvedTheme, state, statusOf, syncPublicModelFlag, t, type DraftSource, type OpenHandoff } from "./start.ts";
 import { createStory, drawBlock } from "./story.ts";
 
 /** `encoded` is the id as it stands in an address: the browser encodes it there. */
-export async function openGame(encoded: string, draft: string, turn: number): Promise<void> {
+export async function openGame(encoded: string, draft: DraftSource, turn: number, handoff?: OpenHandoff): Promise<void> {
   state.lookingAt = undefined;
+  let decodedId = encoded, initRestoreError: string | undefined;
+  try { decodedId = decodeURIComponent(encoded); } catch {}
+  if (state.info.publicMode && !isLiveOnServer(decodedId)) {
+    const restored = await restoreBrowserSave(decodedId);
+    if (turn !== state.opening) return;
+    if (restored.ok) return (history.replaceState(null, "", `#/${encodeURIComponent(restored.id)}`), void open(draft, handoff));
+    if (restored.code !== "not_found") initRestoreError = restored.code;
+  }
   const game = state.info.games.find((game) => encodeURIComponent(game.id) === encoded);
   const world = state.info.worlds.find((world) => world.id === game?.world);
   await applyTheme(world);
   if (turn !== state.opening) return;
+  const resolvedDraft = typeof draft === "function" ? draft() : draft;
   const path = `/games/${encoded}`;
   const left = new AbortController();
   const notice = el("div", { className: "notice", role: "alert" });
+  const saveNotice = el("div", { className: "notice", role: "status", hidden: true });
   const focus = el("div", { className: "focus" });
   const input = el("textarea", {
-    value: draft,
+    value: resolvedDraft,
     rows: 1,
     placeholder: t("say"),
     ariaLabel: t("say"),
@@ -37,9 +49,13 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   const stopRequest = () => void post(`${path}/stop`, null);
   let isSpectator = false;
   let autoLeft = 0;
+  let autoGen = 0;
   let autoTimer: ReturnType<typeof setTimeout> | undefined;
+  let afterAuto: (() => void) | undefined;
   const stopAuto = (abort = false) => {
+    autoGen += 1;
     autoLeft = 0;
+    afterAuto = undefined;
     if (autoTimer) (clearTimeout(autoTimer), (autoTimer = undefined));
     if (abort && busy()) stopRequest();
     update();
@@ -75,7 +91,11 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   const details = el("dialog", { onclick: (event) => { if (event.target === details) details.close(); }, onclose: () => details.classList.remove("side-drawer") });
 
   /** The newest step this page has seen, and whether there is one to take back. */
-  let seen = 0;
+  let seen = 0, savedMark = "", savingMark = "", latestMark = "", saveAttempts = 0, restoring = false, idlePaused = false;
+  let saveTimer: ReturnType<typeof setTimeout> | undefined, pendingRemap: string | undefined, screenHead: ShownStep | undefined;
+  let pendingError = handoff?.error, pendingRewrite = handoff?.rewrite;
+  let pendingModelLost = Boolean(handoff?.modelLost || state.modelLost);
+  state.modelLost = false;
   let undoable = false;
   let turnCount = 0;
   let editing: { seq: number; parent: number } | undefined;
@@ -89,8 +109,9 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   let last: { what: string; request: string; text?: string; arrived: boolean } | undefined;
   /** Last seen bar fractions, so a rise or fall can be highlighted briefly on the next update. */
   let shares: Map<string, number> | undefined;
-  /** Cast members seen in `views.scene` so Read mode keeps speaker nameplates across turns. */
-  const knownCast = new Map<string, CastMember>();
+  /** True only between a live `step` event and its trailing `views` (not on screen/reload/undo). */
+  let liveStepPending = false;
+  let turnPreview = "";
 
   /** What to say is only proposed: it goes into the box, where it can still be changed. */
   function choose({ call: name, input: value }: { call: string; input: Json }): void {
@@ -125,7 +146,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   const readBtn = el("button", { type: "button", ariaPressed: "true", textContent: t("view_read"), onclick: () => setViewMode("read", true) });
   const stageBtn = el("button", { type: "button", ariaPressed: "false", textContent: t("view_stage"), onclick: () => setViewMode("stage", true) });
   const viewToggle = el("div", { className: "view-toggle", role: "group", hidden: true }, readBtn, stageBtn);
-  const main = el("main", { className: "game" }, el("section", { className: "reading" }, storyView.wrap, stageView.root, notice, focus, editBanner, autoBar, stop, composer), side.panel, details, side.drawer, stageView.historyDialog);
+  const main = el("main", { className: "game" }, el("section", { className: "reading" }, storyView.wrap, stageView.root, notice, saveNotice, focus, editBanner, autoBar, stop, composer), side.panel, details, side.drawer, stageView.historyDialog);
   side.bindMain(main);
 
   function setViewMode(mode: "read" | "stage", savePref = false): void {
@@ -137,6 +158,10 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
     readBtn.ariaPressed = String(!inStage);
     stageBtn.ariaPressed = String(inStage);
   }
+  addEventListener("covel:settings", () => {
+    side.syncPanel();
+    setViewMode(localStorage.getItem("viewMode") === "stage" ? "stage" : "read", false);
+  }, { signal: left.signal });
 
   const turnBadge = el("span", { className: "turn-badge" });
   const updateTurn = (steps?: ShownStep[]) => {
@@ -172,28 +197,33 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   const needsChoice = () => !focus.classList.contains("ideas") && focus.childElementCount > 0;
 
   function startAuto(): void {
+    if (!isSpectator || needsChoice() || busy()) return;
     const n = Math.min(20, Math.max(1, Math.trunc(Number(autoLimit.value) || 3)));
     autoLimit.value = String(n);
+    autoGen += 1;
     autoLeft = n;
-    void stepAuto();
+    void stepAuto(autoGen, seen);
   }
 
-  async function stepAuto(): Promise<void> {
-    if (autoLeft <= 0 || left.signal.aborted || needsChoice() || busy()) return;
+  async function stepAuto(gen: number, expectedSeen: number): Promise<void> {
+    if (gen !== autoGen || autoLeft <= 0 || !isSpectator || left.signal.aborted || needsChoice() || busy()) return;
+    if (seen !== expectedSeen) return stopAuto(false);
     const before = seen;
-    if (!(await call("main@1/respond", { text: t("auto_prompt") }))) return;
+    if (!(await call("main@1/respond", { text: t("auto_prompt") }, undefined, expectedSeen))) return;
+    if (gen !== autoGen) return;
     if (autoLeft > 0) autoLeft -= 1;
     update();
     const schedule = () => {
-      if (autoLeft <= 0 || autoTimer !== undefined || left.signal.aborted || needsChoice() || notice.childNodes.length || busy()) return;
+      if (gen !== autoGen || autoLeft <= 0 || autoTimer !== undefined || !isSpectator || left.signal.aborted || needsChoice() || notice.childNodes.length || busy()) return;
+      const nextExpected = seen;
       autoTimer = setTimeout(() => {
         autoTimer = undefined;
-        void stepAuto();
+        void stepAuto(gen, nextExpected);
       }, 220);
       update();
     };
     if (seen !== before) schedule();
-    else afterViews = schedule;
+    else afterAuto = schedule;
   }
 
   function edit(step?: ShownStep, clear = false): void {
@@ -212,8 +242,9 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
 
   function update(): void {
     const runningAuto = autoLeft > 0 || autoTimer !== undefined;
+    const hasError = notice.childNodes.length > 0 && !notice.dataset.kind;
     main.ariaBusy = String(busy());
-    document.documentElement.dataset.state = busy() ? "working" : notice.childNodes.length ? "failed" : composer.hidden ? "choice" : "idle";
+    document.documentElement.dataset.state = busy() ? "working" : hasError ? "failed" : composer.hidden ? "choice" : "idle";
     for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button, .said-edit, .reply-versions button, .version-compare button"))
       button.disabled = busy() || button.dataset.edge === "1";
     send.hidden = busy();
@@ -232,7 +263,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
     storyView.syncBusy(busy());
   }
 
-  async function call(name: string, value: Json, retry?: () => void, at = seen) {
+  async function call(name: string, value: Json, retry?: () => void, at = seen, rewriteText?: string) {
     if (busy()) return false;
     const what = JSON.stringify([name, value]);
     const text = name === "main@1/respond" ? (value as { text: string }).text : undefined;
@@ -243,17 +274,53 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
       if (input.value.trim() === text) input.value = ""; // When trying again they may be writing the next one already.
       storyView.showSaid(text);
     }
-    notice.replaceChildren();
+    clearNotice();
     sending = true;
     update();
+    const hadModel = Boolean(state.info.publicMode && (state.info.hasModel || hasPublicModelFlag()));
     const result = await post<Result>(`${path}/call`, { name, input: value, request: mine.request, seen: at });
+    if (left.signal.aborted) return false;
+    if (!result.ok && state.info.publicMode && result.error.code === "not_found" && statusOf(result) === 404) {
+      const targetId = pendingRemap ?? (await restoreBrowserSave(gameId));
+      const restored = typeof targetId === "string" ? { ok: true as const, id: targetId } : targetId;
+      pendingRemap = undefined;
+      if (left.signal.aborted) return false;
+      if (restored.ok) {
+        if (hadModel) {
+          const fresh = await fetch(address("/start"), { signal: left.signal })
+            .then((r) => (r.ok ? (r.json() as Promise<Start>) : undefined))
+            .catch(() => undefined);
+          if (left.signal.aborted) return false;
+          if (!fresh?.hasModel) {
+            if (fresh) syncPublicModelFlag(false);
+            goToRestored(restored.id, () => input.value || text || rewriteText || "", fresh ? { modelLost: true } : undefined);
+            return false;
+          }
+        }
+        const again = await post<Result>(`/games/${encodeURIComponent(restored.id)}/call`, { name, input: value, request: mine.request, seen: at });
+        if (left.signal.aborted) return false;
+        if (again.ok) { mine.arrived = true; await persistLiveSave(restored.id, world?.id ?? game?.world ?? null, game?.title); }
+        if (left.signal.aborted) return false;
+        const readDraft = () => (again.ok ? (rewriteText && input.value.trim() === rewriteText ? "" : input.value) : (input.value || text || rewriteText || ""));
+        const rewriteParent = name === "kernel@1/goto" && value && typeof value === "object" && "step" in value ? Number((value as { step: number }).step) : -1;
+        const nextHandoff: OpenHandoff | undefined = again.ok ? (rewriteText ? { rewrite: { text: rewriteText, request: mine.request, parent: rewriteParent } } : undefined) : { error: again.error };
+        return (goToRestored(restored.id, readDraft, nextHandoff), again.ok && again);
+      }
+      if (restored.code !== "not_found") {
+        sending = false;
+        reportRestoreError(restored.code, retry ?? (() => void call(name, value, undefined, at, rewriteText)));
+        if (text || rewriteText) input.value ||= text ?? rewriteText!;
+        return (update(), false);
+      }
+    }
+    if (pendingRemap && !left.signal.aborted) { const nextId = pendingRemap; pendingRemap = undefined; return (goToRestored(nextId, () => input.value), result.ok && result); }
     sending = false;
     if (result.ok) mine.arrived = true;
     else if (!mine.arrived) {
       stopAuto(false);
-      report(result.error, retry ?? (() => void call(name, value, undefined, at)));
+      report(result.error, retry ?? (() => void call(name, value, undefined, at, rewriteText)));
       if (name === "kernel@1/change" && result.error.code === "unavailable") notice.append(result.error.message);
-      if (text) input.value ||= text;
+      if (text || rewriteText) input.value ||= text ?? rewriteText!;
     }
     update();
     return result.ok && result;
@@ -262,42 +329,101 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   /** Rewinds to before an earlier utterance, waits for the new head `seen`, then sends the replacement. */
   async function rewrite(parent: number, text: string): Promise<void> {
     const before = seen;
-    if (!(await call("kernel@1/goto", { step: parent }, () => void rewrite(parent, text)))) return;
+    if (!(await call("kernel@1/goto", { step: parent }, () => void rewrite(parent, text), seen, text))) return;
+    if (left.signal.aborted) return;
     edit();
     const sendNext = () => void call("main@1/respond", { text });
     if (seen !== before) sendNext();
     else afterViews = sendNext;
   }
 
+  const clearNotice = () => { delete notice.dataset.kind; notice.replaceChildren(); };
+  function showModelLostNotice(withContinue = false): void {
+    notice.dataset.kind = "model_lost";
+    notice.replaceChildren(
+      el("span", { textContent: t("session_model_lost") }),
+      (state.info.publicModels?.allowed.length ?? 0) > 0
+        ? el("button", { type: "button", textContent: t("settings"), onclick: () => shellControls.openSettings(true) })
+        : "",
+      withContinue ? el("button", { type: "button", textContent: t("continue"), onclick: () => void open(() => input.value) }) : "",
+    );
+  }
+  function showIdleNotice(): void {
+    notice.dataset.kind = "idle";
+    notice.replaceChildren(
+      el("span", { textContent: t("session_idle") }),
+      el("button", { type: "button", textContent: t("continue"), onclick: () => void open(() => input.value) }),
+    );
+  }
   function report(error: Failure, again: () => void): void {
+    delete notice.dataset.kind;
     notice.replaceChildren(
       el("span", { textContent: t(error.code), title: error.message }),
       error.retryable && el("button", { textContent: t("retry"), onclick: again }) || "",
     );
   }
+  const goToRestored = (nextId: string, nextDraft: DraftSource, nextHandoff?: OpenHandoff) => { history.replaceState(null, "", `#/${encodeURIComponent(nextId)}`); void open(nextDraft, nextHandoff); };
+  const reportRestoreError = (code: string, again: () => void) => report({ code, message: code, retryable: code === "unavailable" || code === "rate_limited" || code === "conflict" }, again);
+  const reportSaveIssue = (issue: SaveIssue) => { saveNotice.hidden = false; saveNotice.replaceChildren(el("span", { textContent: t(saveIssueKey(issue)) }), issue === "conflict" ? el("button", { textContent: t("retry"), onclick: () => void open(() => input.value) }) : ""); };
+  const scheduleSave = (mark: string) => {
+    if (!state.info.publicMode || left.signal.aborted || mark === savedMark || mark === savingMark) return;
+    clearTimeout(saveTimer);
+    savingMark = mark;
+    void persistLiveSave(gameId, world?.id ?? game?.world ?? null, game?.title).then((r) => {
+      if (savingMark === mark) savingMark = "";
+      if (left.signal.aborted || mark !== latestMark) return;
+      if (r.saved) { savedMark = mark; saveAttempts = 0; saveNotice.hidden = true; saveNotice.replaceChildren(); return; }
+      if (r.issue) { saveAttempts = 0; return reportSaveIssue(r.issue); }
+      const delay = [400, 1000, 2000][saveAttempts++];
+      if (delay !== undefined) saveTimer = setTimeout(() => { if (!left.signal.aborted && latestMark === mark) scheduleSave(mark); }, delay);
+      else { saveAttempts = 0; reportSaveIssue("unavailable"); }
+    });
+  };
 
   function receive(event: ScreenEvent): void {
     switch (event.type) {
       case "removed":
+        if (state.info.publicMode && isRemovingGame(gameId)) return;
         state.leave();
         return void frame(world, {}, el("p", { className: "notice", role: "alert", textContent: t("removed") }));
+      case "idle": {
+        idlePaused = true;
+        working = false;
+        liveStepPending = false;
+        storyView.clearPreview();
+        stageView.clearPreview();
+        stopAuto(false);
+        const lostModel = Boolean(state.info.publicMode && state.info.hasModel);
+        if (lostModel) {
+          state.info.hasModel = false;
+          if (state.info.publicModels) state.info.publicModels = { ...state.info.publicModels, active: undefined };
+          showModelLostNotice(true);
+        } else showIdleNotice();
+        break;
+      }
       case "screen": {
+        stopAuto(false);
+        screenHead = event.steps.at(-1);
         details.close(); // What it shows may have been undone.
         side.closeDrawer();
         if (editing && !event.steps.some((step) => step.seq === editing!.seq)) edit();
-        notice.replaceChildren();
+        clearNotice();
         working = true;
-        knownCast.clear();
-        storyView.updateCast([]);
+        liveStepPending = false;
+        turnPreview = "";
+        sound.resetScreen();
         storyView.showScreen(event.steps);
         stageView.setSteps(event.steps);
         updateTurn(event.steps);
         break;
       }
       case "step": {
+        screenHead = event.step;
         if (details.querySelector(".adjust")) details.close();
-        notice.replaceChildren();
+        clearNotice();
         working = true; // Until the views come: the game may go on by itself.
+        liveStepPending = true;
+        turnPreview = "";
         const hasStory = storyView.appendStep(event.step);
         stageView.appendStep(event.step);
         for (const s of event.step.shows) if (s.block.type === "sound" && !s.block.loop) sound.playOnce(s.block.asset);
@@ -309,30 +435,31 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
       }
       case "preview":
         working = true;
-        storyView.appendPreview(event.text);
-        stageView.setPreview(event.text);
+        turnPreview += event.text;
+        storyView.setPreview(turnPreview);
+        stageView.setPreview(turnPreview);
         break;
       case "failed":
         working = false;
+        liveStepPending = false;
+        turnPreview = "";
+        storyView.clearPreview();
+        stageView.clearPreview();
         stopAuto(false);
         report(event.error, () => void open(input.value)); // Whoever opens a game sets it going again.
         break;
       case "views": {
+        turnPreview = "";
         storyView.clearPreview();
         stageView.clearPreview();
         working = false;
         seen = event.seen;
-        isSpectator = event.on.includes("official.narrator-spectator");
-        if (event.scene.length === 0) {
-          if (knownCast.size > 0) {
-            knownCast.clear();
-            storyView.updateCast([]);
-          }
-        } else if (mergeCast(knownCast, castFromScene(event.scene))) {
-          storyView.updateCast([...knownCast.values()]);
-        }
-        stageView.setScene(event.scene, [...knownCast.values()]);
-        sound.setLoop([...event.scene, ...event.panel, ...event.focus]);
+        isSpectator = event.main === "official.narrator-spectator";
+        const fromLiveStep = liveStepPending;
+        liveStepPending = false;
+        storyView.updateCast(castFromScene(event.scene));
+        stageView.setScene(event.scene);
+        sound.syncViews([...event.scene, ...event.panel, ...event.focus], fromLiveStep);
         hasScene = event.scene.some((v) => v.block.type === "card");
         viewToggle.hidden = !hasScene;
         if (!hasScene && stageView.isActive()) setViewMode("read");
@@ -351,22 +478,55 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         if (composer.hidden) {
           if (document.activeElement === document.body) focus.querySelector("button")?.focus(); // The one just used is gone.
         } else if (matchMedia("(hover: hover)").matches) input.focus();
+        if (pendingError) { report(pendingError, () => void open(input.value)); pendingError = undefined; }
+        else if (pendingModelLost) {
+          pendingModelLost = false;
+          if (state.info.publicMode && !state.info.hasModel) showModelLostNotice();
+        }
+        const saveMark = `${event.seen}:${event.branches.map((b) => `${b.seq}@${b.time}`).join(",")}`;
+        if (state.info.publicMode && saveMark !== latestMark) { latestMark = saveMark; saveAttempts = 0; scheduleSave(saveMark); }
         break;
       }
     }
     update();
-    if (event.type === "views" && afterViews) {
-      const next = afterViews;
-      afterViews = undefined;
-      next();
+    if (event.type === "views") {
+      if (pendingRewrite) {
+        const rw = pendingRewrite;
+        pendingRewrite = undefined;
+        if (screenHead && screenHead.request === rw.request && screenHead.parent === rw.parent && seen === screenHead.seq) {
+          void call("main@1/respond", { text: rw.text });
+        } else {
+          input.value ||= rw.text;
+          report({ code: "conflict", message: "The game moved to another step before the edit was sent", retryable: false }, () => void open(() => input.value));
+          update();
+        }
+      } else {
+        if (afterViews) {
+          const next = afterViews;
+          afterViews = undefined;
+          next();
+        }
+        if (afterAuto) {
+          const next = afterAuto;
+          afterAuto = undefined;
+          next();
+        }
+      }
     }
   }
 
   state.leave = () => {
+    clearTimeout(saveTimer);
     stopAuto(false);
     left.abort();
     delete document.documentElement.dataset.state;
   };
+  addEventListener("covel:models", () => {
+    if (!state.info.hasModel || notice.dataset.kind !== "model_lost") return;
+    if (idlePaused) showIdleNotice();
+    else clearNotice();
+    update();
+  }, { signal: left.signal });
   addEventListener(
     "keydown",
     (event) => {
@@ -378,14 +538,38 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
     },
     { signal: left.signal },
   );
+  if (state.info.publicMode) subscribeBrowserSaves((msg) => {
+    if (left.signal.aborted) return;
+    if (msg.type === "deleted") {
+      state.info.games = state.info.games.filter((g) => !msg.ids.includes(g.id));
+      if (msg.ids.includes(gameId)) receive({ type: "removed" });
+    } else if (msg.type === "remapped") {
+      const entry = state.info.games.find((g) => g.id === msg.oldId);
+      if (entry) entry.id = msg.newId;
+      if (msg.oldId === gameId || msg.oldId === pendingRemap) { if (sending) pendingRemap = msg.newId; else goToRestored(msg.newId, () => input.value); }
+    } else if (msg.type === "renamed") {
+      const entry = state.info.games.find((g) => g.id === msg.id);
+      if (entry) { if (msg.title) entry.title = msg.title; else delete entry.title; }
+    }
+  }, left.signal);
   /** Like an EventSource, which can only GET, see the server. */
   async function listen(): Promise<void> {
     const response = await fetch(address(`${path}/events`), { ...json, body: "null", signal: left.signal });
     if (!response.ok) {
       const { error } = (await response.json()) as Extract<Result, { ok: false }>; // Fails for the page of a broken proxy, which is worth another try.
-      if (error.code === "not_found") return receive({ type: "removed" });
+      if (response.status === 404 && error.code === "not_found") {
+        if (state.info.publicMode && !restoring) {
+          restoring = true;
+          const restored = await restoreBrowserSave(gameId);
+          restoring = false;
+          if (left.signal.aborted) return;
+          if (restored.ok) { if (sending) { pendingRemap = restored.id; return; } return goToRestored(restored.id, () => input.value); }
+          if (restored.code !== "not_found") return (working = false, reportRestoreError(restored.code, () => void open(() => input.value)), update());
+        }
+        return receive({ type: "removed" });
+      }
       working = false;
-      report(error, () => void open(input.value));
+      report(error, () => void open(() => input.value));
       return update();
     }
     let buffer = "";
@@ -396,16 +580,19 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
       buffer = events.pop()!;
       for (const event of events) if (event.startsWith("data: ")) storyView.grow(() => receive(JSON.parse(event.slice("data: ".length))));
     }
+    if (idlePaused) return;
     throw new Error("The connection ended");
   }
   const connect = (): void =>
     void listen().catch(() => {
-      if (left.signal.aborted) return;
+      if (left.signal.aborted || idlePaused) return;
+      delete notice.dataset.kind;
       notice.replaceChildren(t("offline"));
       update();
-      setTimeout(() => left.signal.aborted || connect(), 2000);
+      setTimeout(() => left.signal.aborted || idlePaused || connect(), 2000);
     });
-  connect();
+  if (initRestoreError) { working = false; reportRestoreError(initRestoreError, () => void open(draft)); }
+  else connect();
 
   const topbar = el(
     "header",

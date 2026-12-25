@@ -24,7 +24,7 @@ const STATUS_CLASS: Record<ExternalPluginPermission["status"], string> = {
   changed: "badge perm-danger",
 };
 
-export function createPluginsSection(): HTMLElement {
+export function createPluginsSection(): { element: HTMLElement; sync: () => void } {
   const section = el("section", { className: "settings-section" });
   const notices = new Map<string, string>();
   let confirmingId: string | undefined;
@@ -223,5 +223,5 @@ export function createPluginsSection(): HTMLElement {
   }
 
   render();
-  return section;
+  return { element: section, sync: render };
 }

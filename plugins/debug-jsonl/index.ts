@@ -3,118 +3,135 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import { debug, definePlugin, type Json } from "#kernel";
 
-const DAY_MS = 86_400_000;
+const DAY_MS = 86_400_000, SAFE_ID = /^[\w.-]{1,64}$/, SAFE_SEG = /^[\w.:@-]{1,120}$/, SAFE_GAME = /^[^\r\n\0/\\]{1,120}$/;
 const int = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
 const sharePct = (cached: number, input: number) => (input > 0 ? Math.round((Math.min(cached, input) / input) * 1000) / 10 : 0);
 const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, Json>) : undefined);
+const safePurpose = (v: unknown) => (typeof v === "string" && v.trim() ? (SAFE_ID.test(v.trim()) ? v.trim() : "[custom]") : "default");
+const isSafeModel = (v: string): boolean => {
+  if (v === "demo") return true;
+  const parts = v.split("/");
+  if (parts.length < 2 || !SAFE_ID.test(parts[0]!) || parts[0] === "." || parts[0] === "..") return false;
+  return parts.slice(1).every((s) => SAFE_SEG.test(s) && s !== "." && s !== ".." && !/^[A-Za-z]:/.test(s));
+};
+const safeModel = (v: unknown, plugin?: unknown) => (typeof v === "string" && v ? (isSafeModel(v) ? v : "[model]") : plugin === "official.model-demo" ? "demo" : "");
+const safePriceModel = (v: unknown, shown: string) =>
+  typeof v === "string" && v.length > 0 && v.length <= 240 && !/[\r\n\0]/.test(v) && v !== shown && v !== "[model]" ? v : undefined;
+const safeError = (v: unknown) => (typeof v === "string" && SAFE_ID.test(v) ? v : "unavailable");
 
 export const debugRetentionSchema = z.strictObject({ days: z.int().min(1).max(365), maxRecords: z.int().min(10).max(5000) });
 export type DebugRetention = z.infer<typeof debugRetentionSchema>;
 export type CostFn = (model: string, usage: { input: number; cached: number; output: number }) => number | undefined;
 type RawDebugCall = z.output<typeof debug.methods.record.input>;
+export type ModelCallSummary = { id: number; time: string; game: string; step: number; purpose: string; model: string; ok: boolean; error?: string; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number };
+type StoredCall = ModelCallSummary & { priceModel?: string };
+export type DebugReport = { calls: ModelCallSummary[]; games: string[]; retention: DebugRetention; file: boolean; totals: { calls: number; failed: number; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number } };
+export type DebugStore = { record(call: RawDebugCall): void; report(options?: { game?: string; costOf?: CostFn }): DebugReport; getRetention(): DebugRetention; setRetention(next: DebugRetention): DebugRetention; clear(game?: string): void };
 
-export type ModelCallSummary = {
-  id: number; time: string; game: string; step: number; purpose: string; model: string;
-  ok: boolean; error?: string; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number;
-};
-export type DebugReport = {
-  calls: ModelCallSummary[]; games: string[]; retention: DebugRetention; file: boolean;
-  totals: { calls: number; failed: number; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number };
-};
-export type DebugStore = {
-  record(call: RawDebugCall): void;
-  report(options?: { game?: string; costOf?: CostFn }): DebugReport;
-  getRetention(): DebugRetention;
-  setRetention(next: DebugRetention): DebugRetention;
-  clear(game?: string): void;
+const buildSummary = (id: unknown, time: unknown, game: unknown, step: unknown, purpose: unknown, model: unknown, ok: unknown, error: unknown, rawIn: unknown, rawCached: unknown, rawOut: unknown, ms: unknown, plugin?: unknown, priceModel?: unknown): StoredCall | null => {
+  if (typeof time !== "string" || !Number.isFinite(Date.parse(time)) || typeof game !== "string" || !SAFE_GAME.test(game) || typeof ok !== "boolean") return null;
+  const input = int(rawIn), cached = Math.min(input, int(rawCached)), output = int(rawOut);
+  const shown = safeModel(model, plugin), pm = safePriceModel(priceModel ?? model, shown);
+  return { id: int(id), time, game, step: int(step), purpose: safePurpose(purpose), model: shown, ...(pm ? { priceModel: pm } : {}), ok, ...(!ok ? { error: safeError(error) } : {}), input, cached, output, cacheShare: sharePct(cached, input), ms: int(Math.round(Number(ms))) };
 };
 
-function summarize(call: RawDebugCall): ModelCallSummary | null {
-  if (!call.name.startsWith("model@1/")) return null;
+const validateSummary = (raw: unknown) => {
+  const r = obj(raw);
+  return r ? buildSummary(r.id, r.time, r.game, r.step, r.purpose, r.model, r.ok, r.error, r.input, r.cached, r.output, r.ms, undefined, r.priceModel) : null;
+};
+
+function summarize(raw: unknown): StoredCall | null {
+  const call = obj(raw);
+  if (!call || typeof call.name !== "string" || !call.name.startsWith("model@1/")) return null;
   const rawIn = obj(call.input), res = obj(call.result), ok = res?.ok === true;
   const val = ok ? obj(res?.value) : undefined, usage = obj(val?.usage), err = !ok ? obj(res?.error) : undefined;
-  const purpose = typeof rawIn?.purpose === "string" && rawIn.purpose.trim() ? rawIn.purpose.trim().slice(0, 64) : "default";
-  const input = int(usage?.input), cached = Math.min(input, int(usage?.cached)), output = int(usage?.output);
-  const model = typeof val?.model === "string" ? val.model.slice(0, 200) : call.plugin === "official.model-demo" ? "demo" : "";
-  const error = !ok ? (typeof err?.code === "string" ? err.code.slice(0, 64) : "unavailable") : undefined;
-  return {
-    id: call.id, time: call.time, game: call.game, step: call.step, purpose, model, ok, ...(error ? { error } : {}),
-    input, cached, output, cacheShare: sharePct(cached, input), ms: int(Math.round(call.ms)),
-  };
+  return buildSummary(call.id, call.time, call.game, call.step, rawIn?.purpose, val?.model, ok, err?.code, usage?.input, usage?.cached, usage?.output, call.ms, call.plugin, val?.model);
 }
 
-/** Keeps bounded, key-free model-call metrics with retention pruning, and optionally mirrors every call to JSONL. */
-export function createDebugStore(options: { path?: string; retention?: Partial<DebugRetention>; now?: () => number } = {}): DebugStore {
-  const { path, now = Date.now } = options;
+/** Keeps bounded, key-free model-call metrics with atomic persisted retention, isolated from optional raw JSONL traces. */
+export function createDebugStore(options: { path?: string; tracePath?: string; retention?: Partial<DebugRetention>; now?: () => number; rename?: typeof renameSync } = {}): DebugStore {
+  const { path, tracePath, now = Date.now, rename = renameSync } = options;
   let retention = debugRetentionSchema.parse({ days: options.retention?.days ?? 7, maxRecords: options.retention?.maxRecords ?? 500 });
-  let records: ModelCallSummary[] = [];
+  let records: StoredCall[] = [];
 
-  const keepTime = (time: string) => { const t = Date.parse(time); return Number.isFinite(t) && t >= now() - retention.days * DAY_MS; };
-  const prune = () => {
-    records = records.filter((r) => keepTime(r.time));
-    if (records.length > retention.maxRecords) records = records.slice(-retention.maxRecords);
+  const pruneList = (items: StoredCall[], ret: DebugRetention) => {
+    const cutoff = now() - ret.days * DAY_MS;
+    const fresh = items.filter((r) => { const t = Date.parse(r.time); return Number.isFinite(t) && t >= cutoff; });
+    return fresh.length > ret.maxRecords ? fresh.slice(-ret.maxRecords) : fresh;
   };
-  const rewriteFile = (keep: (entry: RawDebugCall) => boolean) => {
-    if (!path || !existsSync(path)) return;
-    const kept: string[] = [];
-    for (const line of readFileSync(path, "utf8").split("\n")) {
-      if (!line.trim()) continue;
-      try { if (keep(JSON.parse(line) as RawDebugCall)) kept.push(line); } catch {}
-    }
+  const persist = (nextRet: DebugRetention, nextRecs: StoredCall[]) => {
+    if (!path) return;
+    mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
-    try {
-      writeFileSync(tmp, kept.length ? `${kept.join("\n")}\n` : "", { mode: 0o600 });
-      renameSync(tmp, path);
-    } catch (error) {
-      try { unlinkSync(tmp); } catch {}
-      throw error;
-    }
+    try { writeFileSync(tmp, `${JSON.stringify({ version: 1, retention: nextRet, calls: nextRecs })}\n`, { mode: 0o600 }); rename(tmp, path); }
+    catch (error) { try { unlinkSync(tmp); } catch {} throw error; }
   };
 
+  if (tracePath) mkdirSync(dirname(tracePath), { recursive: true });
   if (path) {
     mkdirSync(dirname(path), { recursive: true });
     if (existsSync(path)) {
-      for (const line of readFileSync(path, "utf8").split("\n")) {
-        if (!line.trim()) continue;
-        try { const item = summarize(JSON.parse(line) as RawDebugCall); if (item) records.push(item); } catch {}
-      }
-      prune();
+      const rawText = readFileSync(path, "utf8");
+      let loaded = false;
+      try {
+        const parsed = obj(JSON.parse(rawText));
+        if (parsed?.version === 1 && Array.isArray(parsed.calls)) {
+          const parsedRet = debugRetentionSchema.safeParse(parsed.retention);
+          if (!options.retention && parsedRet.success) retention = parsedRet.data;
+          for (const entry of parsed.calls) { const item = validateSummary(entry); if (item) records.push(item); }
+          loaded = true;
+        }
+      } catch {}
+      if (!loaded) for (const line of rawText.split("\n")) if (line.trim()) try { const item = summarize(JSON.parse(line)); if (item) records.push(item); } catch {}
+      const before = records.length;
+      records = pruneList(records, retention);
+      if (!loaded || records.length !== before) persist(retention, records);
     }
   }
 
   return {
     record(call) {
-      if (path) appendFileSync(path, `${JSON.stringify(call)}\n`);
+      if (tracePath) appendFileSync(tracePath, `${JSON.stringify(call)}\n`);
       const item = summarize(call);
-      if (item) (records.push(item), prune());
+      if (!item) return;
+      const next = pruneList([...records, item], retention);
+      persist(retention, next);
+      records = next;
     },
     report({ game, costOf } = {}) {
-      prune();
+      const next = pruneList(records, retention);
+      if (next.length !== records.length) {
+        persist(retention, next);
+        records = next;
+      }
       const games: string[] = [];
       for (let i = records.length - 1; i >= 0; i--) if (!games.includes(records[i]!.game)) games.push(records[i]!.game);
       let failed = 0, input = 0, cached = 0, output = 0, ms = 0, costSum = 0, priced = 0;
       const calls = (game ? records.filter((r) => r.game === game) : records).slice().reverse().map((r) => {
-        if (!r.ok) failed++;
-        input += r.input; cached += r.cached; output += r.output; ms += r.ms;
-        const cost = r.ok && r.model && costOf ? costOf(r.model, { input: r.input, cached: r.cached, output: r.output }) : undefined;
+        const { priceModel, ...pub } = r;
+        if (!pub.ok) failed++;
+        input += pub.input; cached += pub.cached; output += pub.output; ms += pub.ms;
+        const priceTarget = priceModel ?? (pub.model && pub.model !== "[model]" ? pub.model : "");
+        const cost = pub.ok && priceTarget && costOf ? costOf(priceTarget, { input: pub.input, cached: pub.cached, output: pub.output }) : undefined;
         if (cost !== undefined) (costSum += cost, priced++);
-        return cost !== undefined ? { ...r, cost } : { ...r };
+        return cost !== undefined ? { ...pub, cost } : pub;
       });
-      return {
-        calls, games, retention: { ...retention }, file: Boolean(path),
-        totals: { calls: calls.length, failed, input, cached, output, cacheShare: sharePct(cached, input), ms, ...(priced > 0 ? { cost: costSum } : {}) },
-      };
+      return { calls, games, retention: { ...retention }, file: Boolean(path || tracePath), totals: { calls: calls.length, failed, input, cached, output, cacheShare: sharePct(cached, input), ms, ...(priced > 0 ? { cost: costSum } : {}) } };
     },
     getRetention: () => ({ ...retention }),
     setRetention(next) {
-      retention = debugRetentionSchema.parse(next);
-      prune();
-      rewriteFile((entry) => keepTime(entry.time));
+      const nextRet = debugRetentionSchema.parse(next);
+      // Enforce the current expiry rule before applying a looser policy so expired records are never resurrected.
+      const nextRecs = pruneList(pruneList(records, retention), nextRet);
+      persist(nextRet, nextRecs);
+      retention = nextRet; records = nextRecs;
       return { ...retention };
     },
     clear(game) {
-      records = game ? records.filter((r) => r.game !== game) : [];
-      rewriteFile((entry) => Boolean(game) && entry.game !== game);
+      const live = pruneList(records, retention);
+      const nextRecs = game ? live.filter((r) => r.game !== game) : [];
+      persist(retention, nextRecs);
+      records = nextRecs;
     },
   };
 }
@@ -123,5 +140,5 @@ export function createDebugStore(options: { path?: string; retention?: Partial<D
 export const debugPlugin = (store: DebugStore) =>
   definePlugin({ id: "official.debug-jsonl", scope: "host" }).provide(debug, { async record(call) { store.record(call); return null; } });
 
-/** Writes every call to a file, one per line. It holds the whole story, so only use it to look for problems. */
-export const debugJsonl = (path: string) => debugPlugin(createDebugStore({ path }));
+/** Writes every call to a raw JSONL trace file, one per line. */
+export const debugJsonl = (path: string) => debugPlugin(createDebugStore({ tracePath: path }));

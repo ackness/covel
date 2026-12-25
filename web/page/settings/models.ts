@@ -1,6 +1,6 @@
-import type { ModelParamsView, ModelPriceView, ProviderType, ReasoningEffort, Start } from "../../messages.ts";
+import type { ModelParamsView, ModelPriceView, ProviderType, PublicModelsView, ReasoningEffort, Start } from "../../messages.ts";
 import { el } from "../dom.ts";
-import { post, state, t } from "../start.ts";
+import { post, state, syncPublicModelFlag, t } from "../start.ts";
 
 const BUILTIN_TASKS: [string, string, boolean][] = [
   ["default", "role_default", true],
@@ -9,6 +9,7 @@ const BUILTIN_TASKS: [string, string, boolean][] = [
   ["suggest", "role_suggest", false],
   ["author", "role_author", false],
   ["speech", "role_speech", false],
+  ["image", "role_image", false],
 ];
 const PROVIDER_TYPES: [ProviderType, string, string][] = [
   ["openai-compatible", "provider_openai_compatible", "https://api.example.com/v1"],
@@ -29,23 +30,24 @@ const NUM_PARAMS: [keyof Omit<ModelParamsView, "reasoningEffort" | "stopSequence
 
 type DraftProvider = { name: string; type: ProviderType; url: string; apiKey: string; hasKey: boolean; keySource: "env" | "file" | "none" };
 type DraftParams = Record<string, string>;
-type DraftTask = { key: string; origKey?: string; builtin: boolean; labelKey?: string; required?: boolean; model: string; params: DraftParams };
+type DraftTask = { key: string; origKey?: string; builtin: boolean; labelKey?: string; required?: boolean; model: string; params: DraftParams; stops: string[] };
 type DraftPrice = { model: string; input: string; cached: string; output: string };
 
 const field = (label: string, control: HTMLElement, extra = "") =>
   el("label", { className: extra ? `param-field ${extra}` : "param-field" }, el("small", { textContent: label }), control);
 const delBtn = (onclick: () => void) => el("button", { type: "button", className: "problem", textContent: t("delete"), onclick });
+export const encodeStop = (s: string) => s.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
+export const decodeStop = (s: string) => s.replace(/\\([\\nrt])/g, (_, c: string) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : "\\"));
 
 function toDraftParams(params?: ModelParamsView): DraftParams {
   if (!params) return {};
   const out: DraftParams = {};
   if (params.reasoningEffort) out.reasoningEffort = params.reasoningEffort;
   for (const [k] of NUM_PARAMS) if (params[k] !== undefined) out[k] = String(params[k]);
-  if (params.stopSequences?.length) out.stopSequences = params.stopSequences.join(", ");
   return out;
 }
 
-function parseDraftParams(draft: DraftParams): ModelParamsView | null {
+function parseDraftParams(draft: DraftParams, stops: string[]): ModelParamsView | null {
   const out: ModelParamsView = {};
   const effort = (draft.reasoningEffort ?? "").trim();
   if (effort) out.reasoningEffort = effort as ReasoningEffort;
@@ -56,8 +58,8 @@ function parseDraftParams(draft: DraftParams): ModelParamsView | null {
     if (!Number.isFinite(value) || (meta.int && !Number.isInteger(value))) return null;
     out[k] = value;
   }
-  const stops = (draft.stopSequences ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (stops.length > 0) out.stopSequences = stops;
+  const cleanStops = stops.map(decodeStop).filter((s) => s.length > 0);
+  if (cleanStops.length > 0) out.stopSequences = cleanStops;
   return out;
 }
 
@@ -66,9 +68,9 @@ function buildTasks(config: Start["modelConfig"]): DraftTask[] {
   const extras = [...new Set([...Object.keys(config.text), ...Object.keys(config.params ?? {})])].filter((k) => !seen.has(k));
   return [
     ...BUILTIN_TASKS.map(([key, labelKey, required]) => ({
-      key, builtin: true, labelKey, required, model: config.text[key] ?? "", params: toDraftParams(config.params?.[key]),
+      key, builtin: true, labelKey, required, model: config.text[key] ?? "", params: toDraftParams(config.params?.[key]), stops: (config.params?.[key]?.stopSequences ?? []).map(encodeStop),
     })),
-    ...extras.map((key) => ({ key, origKey: key, builtin: false, model: config.text[key] ?? "", params: toDraftParams(config.params?.[key]) })),
+    ...extras.map((key) => ({ key, origKey: key, builtin: false, model: config.text[key] ?? "", params: toDraftParams(config.params?.[key]), stops: (config.params?.[key]?.stopSequences ?? []).map(encodeStop) })),
   ];
 }
 
@@ -81,7 +83,7 @@ function buildPrices(config: Start["modelConfig"]): DraftPrice[] {
 function renderParamsDetails(task: DraftTask): HTMLElement {
   const summary = el("summary");
   const sync = () => {
-    const n = Object.values(task.params).filter((v) => v.trim()).length;
+    const n = Object.values(task.params).filter((v) => v.trim()).length + (task.stops.some((s) => s.length > 0) ? 1 : 0);
     summary.textContent = n > 0 ? `${t("model_params")} (${n})` : t("model_params");
   };
   sync();
@@ -95,10 +97,17 @@ function renderParamsDetails(task: DraftTask): HTMLElement {
     { ariaLabel: t("reasoning_effort"), onchange: () => { task.params.reasoningEffort = reasoningSelect.value; sync(); } },
     ...effortChoices.map(([value, label]) => el("option", { value, selected: (task.params.reasoningEffort ?? "") === value }, label)),
   );
-  const stopInput = el("input", {
-    type: "text", value: task.params.stopSequences ?? "", placeholder: t("stop_sequences_hint"), ariaLabel: t("stop_sequences"),
-    oninput: () => { task.params.stopSequences = stopInput.value; sync(); },
-  });
+  const stopsList = el("div", { className: "provider-list" });
+  const renderStops = () => {
+    stopsList.replaceChildren(
+      ...task.stops.map((val, idx) => {
+        const inp = el("input", { type: "text", value: val, placeholder: t("stop_sequences_hint"), ariaLabel: t("stop_sequences"), oninput: () => { task.stops[idx] = inp.value; sync(); } });
+        return el("div", { className: "provider-row" }, inp, delBtn(() => { task.stops.splice(idx, 1); renderStops(); sync(); }));
+      }),
+    );
+  };
+  renderStops();
+  const addStop = el("button", { type: "button", textContent: t("add"), onclick: () => { task.stops.push(""); renderStops(); sync(); } });
   return el(
     "details", { className: "model-extra" }, summary,
     el(
@@ -113,14 +122,119 @@ function renderParamsDetails(task: DraftTask): HTMLElement {
         if (meta.max !== undefined) input.max = meta.max;
         return field(t(labelKey), input);
       }),
-      field(t("stop_sequences"), stopInput, "param-wide"),
+      el("div", { className: "param-field param-wide" }, el("small", { textContent: t("stop_sequences") }), stopsList, addStop),
     ),
   );
 }
 
+function renderPublicModels(section: HTMLElement, pm: PublicModelsView): HTMLElement {
+  const choices = pm.active && !pm.allowed.some((a) => a.url === pm.active!.url)
+    ? [...pm.allowed, { url: pm.active.url, type: pm.active.type }]
+    : pm.allowed;
+  const initial = pm.active ?? { type: choices[0]!.type, url: choices[0]!.url, model: "", hasKey: false };
+  let url = initial.url;
+  let type: ProviderType = initial.type;
+  let model = initial.model;
+  let apiKey = "";
+  let hasActive = Boolean(pm.active?.hasKey);
+
+  const sameActive = () => Boolean(hasActive && state.info.publicModels?.active?.url === url && state.info.publicModels?.active?.type === type);
+  const syncKeyPlaceholder = () => { keyInput.placeholder = sameActive() ? t("public_key_active_hint") : t("public_key_placeholder"); };
+  const typeSelect = el(
+    "select", { ariaLabel: t("provider_type"), onchange: () => { type = typeSelect.value as ProviderType; syncKeyPlaceholder(); } },
+    ...PROVIDER_TYPES.map(([value, labelKey]) => el("option", { value, selected: type === value }, t(labelKey))),
+  );
+  const urlSelect = el(
+    "select",
+    {
+      ariaLabel: t("provider_url"),
+      onchange: () => {
+        url = urlSelect.value;
+        const match = choices.find((a) => a.url === url);
+        if (match) { type = match.type; typeSelect.value = type; }
+        syncKeyPlaceholder();
+      },
+    },
+    ...choices.map((a) => el("option", { value: a.url, selected: a.url === url }, a.url)),
+  );
+  const modelInput = el("input", { type: "text", value: model, placeholder: t("public_model_placeholder"), ariaLabel: t("price_model"), oninput: () => { model = modelInput.value; } });
+  const keyInput = el("input", {
+    type: "password", value: "", autocomplete: "off", ariaLabel: t("api_key"),
+    oninput: () => { apiKey = keyInput.value; },
+  });
+  syncKeyPlaceholder();
+  const statusMsg = el("small", { className: "models-status", ariaLive: "polite" });
+  const setStatus = (msg: string, err = false) => { statusMsg.className = err ? "models-status problem" : "models-status"; statusMsg.textContent = msg; };
+
+  const syncUi = (next: PublicModelsView, hasModel: boolean) => {
+    state.info.publicModels = next;
+    state.info.hasModel = hasModel;
+    syncPublicModelFlag(hasModel, !hasModel);
+    hasActive = Boolean(next.active?.hasKey);
+    apiKey = "";
+    keyInput.value = "";
+    syncKeyPlaceholder();
+    clearBtn.hidden = !hasActive;
+    const bar = document.querySelector(".no-model-bar");
+    if (bar) {
+      bar.toggleAttribute("hidden", hasModel);
+      const span = bar.querySelector("span");
+      if (span && !hasModel) span.textContent = t("no_model");
+    }
+    dispatchEvent(new Event("covel:models"));
+  };
+  const testBtn = el("button", {
+    type: "button", textContent: t("test_connection"),
+    onclick: async () => {
+      if (!model.trim()) return setStatus(t("invalid_input"), true);
+      testBtn.disabled = true; setStatus(t("testing"));
+      const res = await post<{ ok: true } | { ok: false; error: string }>("/models/test", { type, url, model: model.trim(), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) });
+      testBtn.disabled = false;
+      if ("ok" in res && res.ok) setStatus(t("test_ok"));
+      else setStatus("error" in res ? (typeof res.error === "string" ? res.error : res.error.message) : t("unavailable"), true);
+    },
+  });
+  const applyBtn = el("button", {
+    type: "button", className: "primary", textContent: t("public_model_apply"),
+    onclick: async () => {
+      if (!model.trim() || (!apiKey.trim() && !sameActive())) return setStatus(t("invalid_input"), true);
+      applyBtn.disabled = true; setStatus("");
+      const res = await post<{ ok: true; publicModels: PublicModelsView; hasModel: boolean }>("/models", { type, url, model: model.trim(), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) });
+      applyBtn.disabled = false;
+      if ("ok" in res && res.ok) { syncUi(res.publicModels, res.hasModel); setStatus(t("public_model_active")); }
+      else setStatus(res.error.message || t(res.error.code), true);
+    },
+  });
+  const clearBtn = el("button", {
+    type: "button", className: "problem", hidden: !hasActive, textContent: t("public_model_clear"),
+    onclick: async () => {
+      clearBtn.disabled = true;
+      const res = await post<{ ok: true; publicModels: PublicModelsView; hasModel: boolean }>("/models", { clear: true });
+      clearBtn.disabled = false;
+      if ("ok" in res && res.ok) { syncUi(res.publicModels, false); setStatus(t("public_model_cleared")); }
+      else setStatus(res.error.message || t(res.error.code), true);
+    },
+  });
+
+  section.append(
+    el("small", { textContent: t("public_model_note") }),
+    el("div", { className: "provider-card" }, field(t("provider_url"), urlSelect), field(t("provider_type"), typeSelect), field(t("price_model"), modelInput), field(t("api_key"), keyInput)),
+    el("div", { className: "save-actions" }, testBtn, applyBtn, clearBtn),
+    statusMsg,
+  );
+  return section;
+}
+
 export function createModelsSection(): HTMLElement {
   const modelsSection = el("section", { className: "settings-section" }, el("h3", { textContent: t("models") }));
+  if (state.info.modelConfigError) {
+    modelsSection.append(el("p", { className: "problem", role: "alert", textContent: state.info.modelConfigError }));
+    return modelsSection;
+  }
   if (!state.info.canEditModels) {
+    if (state.info.publicMode && state.info.publicModels && state.info.publicModels.allowed.length > 0) {
+      return renderPublicModels(modelsSection, state.info.publicModels);
+    }
     const modelEntries = Object.entries(state.info.models);
     modelsSection.append(
       modelEntries.length > 0
@@ -179,14 +293,21 @@ export function createModelsSection(): HTMLElement {
       ...draftTasks.map((task, idx) => {
         const modelInput = el("input", {
           type: "text", value: task.model,
-          placeholder: task.key === "speech" ? t("role_speech_optional") : task.required ? t("role_placeholder") : t("role_optional"),
+          placeholder:
+            task.key === "speech"
+              ? t("role_speech_optional")
+              : task.key === "image"
+                ? t("role_image_optional")
+                : task.required
+                  ? t("role_placeholder")
+                  : t("role_optional"),
           ariaLabel: task.labelKey ? t(task.labelKey) : t("price_model"), oninput: () => { task.model = modelInput.value; },
         });
         if (task.builtin) {
           return el(
             "div", { className: "provider-card task-card" },
             el("div", { className: "settings-row" }, el("span", { textContent: t(task.labelKey!) }), modelInput),
-            task.key !== "speech" && renderParamsDetails(task),
+            task.key !== "speech" && task.key !== "image" && renderParamsDetails(task),
           );
         }
         const keyInput = el("input", { type: "text", value: task.key, placeholder: t("task_name"), ariaLabel: t("task_name"), oninput: () => { task.key = keyInput.value; } });
@@ -261,7 +382,7 @@ export function createModelsSection(): HTMLElement {
       for (const k of removedTasks) { text[k] = ""; params[k] = {}; }
       for (const task of draftTasks) {
         const key = task.key.trim();
-        const parsed = parseDraftParams(task.params);
+        const parsed = parseDraftParams(task.params, task.stops);
         if (!parsed) return setProblem(t("invalid_input"));
         const hasData = Boolean(task.model.trim()) || Object.keys(parsed).length > 0;
         if (!key) {
@@ -290,13 +411,14 @@ export function createModelsSection(): HTMLElement {
       saveBtn.disabled = true;
       statusMsg.className = "models-status";
       statusMsg.textContent = "";
-      const res = await post<{ ok: true; modelConfig: Start["modelConfig"]; hasSpeech?: boolean }>("/models", { providers, text, params, prices });
+      const res = await post<{ ok: true; modelConfig: Start["modelConfig"]; hasSpeech?: boolean; hasImage?: boolean }>("/models", { providers, text, params, prices });
       saveBtn.disabled = false;
       if ("ok" in res && res.ok) {
         state.info.modelConfig = res.modelConfig;
         state.info.models = res.modelConfig.text;
         state.info.hasModel = Boolean(res.modelConfig.text.default);
         state.info.hasSpeech = res.hasSpeech ?? Boolean(res.modelConfig.text.speech);
+        state.info.hasImage = res.hasImage ?? Boolean(res.modelConfig.text.image);
         dispatchEvent(new Event("covel:models"));
         document.querySelector(".no-model-bar")?.toggleAttribute("hidden", state.info.hasModel);
         document.querySelector(".model-guide")?.toggleAttribute("hidden", state.info.hasModel);
@@ -315,7 +437,7 @@ export function createModelsSection(): HTMLElement {
     },
   });
   const addProviderBtn = el("button", { type: "button", textContent: t("add_provider"), onclick: () => { draftProviders.push({ name: "", type: "openai-compatible", url: "", apiKey: "", hasKey: false, keySource: "none" }); renderProviders(); } });
-  const addTaskBtn = el("button", { type: "button", textContent: t("add_task"), onclick: () => { draftTasks.push({ key: "", builtin: false, model: "", params: {} }); renderTasks(); } });
+  const addTaskBtn = el("button", { type: "button", textContent: t("add_task"), onclick: () => { draftTasks.push({ key: "", builtin: false, model: "", params: {}, stops: [] }); renderTasks(); } });
   const addPriceBtn = el("button", { type: "button", textContent: t("add_price"), onclick: () => { draftPrices.push({ model: "", input: "", cached: "", output: "" }); renderPrices(); } });
   modelsSection.append(
     el("h4", { textContent: t("providers") }), providersBox, addProviderBtn,

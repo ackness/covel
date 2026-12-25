@@ -3,6 +3,7 @@ import { appendOnly, definePlugin, every, fail, main, view, type Ctx } from "#ke
 import { after } from "#contracts/after";
 import { facts } from "#contracts/facts";
 import { messageSchema, model, type Message } from "#contracts/model";
+import { plot } from "#contracts/plot";
 import { review } from "#contracts/review";
 
 const perspectiveSchema = z.enum(["default", "first", "second", "third", "omniscient"]);
@@ -17,7 +18,7 @@ const STYLE_FIELDS = ["perspective", "length", "dialogue"] as const;
 const KEEP_RECENT_PAIRS = 2;
 const MIN_COMPACT_PAIRS = 6;
 
-const uses = { model, facts: every(facts), reviewers: every(review), after: every(after) };
+const uses = { model, facts: every(facts), reviewers: every(review), after: every(after), plots: every(plot) };
 const state = {
   // Sent to the model as it is and only ever added to, so the provider can reuse what it has read.
   talk: appendOnly(messageSchema),
@@ -86,6 +87,7 @@ async function tell(ctx: C, news: string): Promise<null> {
   const latestSummary = (await ctx.state.get("summary")).at(-1);
   const compacted = await maybeCompact(ctx, talk, latestSummary);
   const activeSummary = compacted ?? latestSummary;
+  for (const keeper of ctx.use.plots) await keeper.settle(null);
   const updates = await learn(ctx, news, before, compacted !== undefined);
   await add({ role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news });
 
@@ -122,16 +124,41 @@ async function maybeCompact(ctx: C, talk: Message[], latest: Summary | undefined
   if (pairs < MIN_COMPACT_PAIRS) return undefined;
   const chars = uncompacted.reduce((total, message) => total + message.text.length, 0);
   if (chars < ctx.settings.compactAt) return undefined;
-  const takePairs = Math.max(1, Math.min(pairs - KEEP_RECENT_PAIRS, Math.ceil(pairs * 0.6)));
-  const nextUpTo = upTo + takePairs * 2;
-  // Strip narrator-only [facts] blocks so hidden values/secrets never enter the player-visible summary.
-  const excerpt = talk
-    .slice(upTo, nextUpTo)
-    .map((m) => `${m.role === "user" ? "Player" : "Story"}: ${m.role === "user" ? stripFacts(m.text) : m.text}`)
-    .join("\n\n");
+  const maxTake = Math.max(1, Math.min(pairs - KEEP_RECENT_PAIRS, Math.ceil(pairs * 0.6)));
   const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
-  const prompt = latest ? ctx.t("compact_update", { previous: latest.text, excerpt }) : ctx.t("compact_first", { excerpt });
+  const formatExcerpt = (count: number) =>
+    talk
+      .slice(upTo, upTo + count * 2)
+      .map((m) => `${m.role === "user" ? "Player" : "Story"}: ${m.role === "user" ? stripFacts(m.text) : m.text}`)
+      .join("\n\n");
   try {
+    // Strip narrator-only [facts] blocks; fast-fail if one pair cannot fit, otherwise binary-search largest fitting prefix.
+    const buildPrompt = (count: number): string | undefined => {
+      const excerpt = formatExcerpt(count);
+      try {
+        return latest ? ctx.t("compact_update", { previous: latest.text, excerpt }) : ctx.t("compact_first", { excerpt });
+      } catch {
+        return undefined;
+      }
+    };
+    const sliceChars = talk.slice(upTo, upTo + maxTake * 2).reduce((n, m) => n + m.text.length, 0);
+    let takePairs = maxTake;
+    let prompt = sliceChars <= 400_000 ? buildPrompt(takePairs) : undefined;
+    if (!prompt) {
+      const one = buildPrompt(1);
+      if (!one) return undefined;
+      let lo = 1;
+      let hi = maxTake;
+      prompt = one;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        const candidate = buildPrompt(mid);
+        if (candidate) ((lo = mid), (prompt = candidate));
+        else hi = mid - 1;
+      }
+      takePairs = lo;
+    }
+    const nextUpTo = upTo + takePairs * 2;
     const { text } = await ctx.use.model.text({
       purpose: "compact",
       preview: false,

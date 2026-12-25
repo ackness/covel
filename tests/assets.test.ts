@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { lstatSync, renameSync, rmSync, utimesSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +25,8 @@ const WAV = Buffer.concat([Buffer.from("RIFF"), Buffer.from([12, 0, 0, 0]), Buff
 const OGG = Buffer.concat([Buffer.from("OggS"), Buffer.from([0, 2, 0, 0])]);
 const WEBM = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x93, 0x42, 0x82, 0x84]), Buffer.from("webm")]);
 const MP3_ID3 = Buffer.concat([Buffer.from("ID3"), Buffer.from([3, 0, 0, 0, 0, 0, 0, 0xff, 0xfb, 0x90, 0x00])]);
+const MP3_ID3_BODY = Buffer.concat([Buffer.from("ID3"), Buffer.from([3, 0, 0, 0, 0, 0, 16]), Buffer.alloc(16), Buffer.from([0xff, 0xfb, 0x90, 0x00])]);
+const MP3_ID3V24_FOOTER = Buffer.concat([Buffer.from("ID3"), Buffer.from([4, 0, 0x10, 0, 0, 0, 0]), Buffer.alloc(10), Buffer.from([0xff, 0xfb, 0x90, 0x00])]);
 const MP3_SYNC = Buffer.from([0xff, 0xfb, 0x90, 0x64, 0x00, 0x00]);
 
 test("detectAssetMime accepts allowlisted image and audio formats and rejects unsafe files", () => {
@@ -33,6 +37,8 @@ test("detectAssetMime accepts allowlisted image and audio formats and rejects un
   assert.equal(detectAssetMime(OGG)?.mime, "audio/ogg");
   assert.equal(detectAssetMime(WEBM)?.mime, "audio/webm");
   assert.equal(detectAssetMime(MP3_ID3)?.mime, "audio/mpeg");
+  assert.equal(detectAssetMime(MP3_ID3_BODY)?.mime, "audio/mpeg");
+  assert.equal(detectAssetMime(MP3_ID3V24_FOOTER)?.mime, "audio/mpeg");
   assert.equal(detectAssetMime(MP3_SYNC)?.mime, "audio/mpeg");
 
   for (const unsafe of [
@@ -41,6 +47,14 @@ test("detectAssetMime accepts allowlisted image and audio formats and rejects un
     Buffer.from("export default function evil() {}"),
     Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00]), // ELF binary
     Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x93, 0x42, 0x82, 0x88]), Buffer.from("matroska")]),
+    Buffer.alloc(64, 0xff), // All-0xFF fake MPEG sync with reserved bitrate/sample rate
+    Buffer.from([0xff, 0xfb, 0x00, 0x00]), // MPEG free bitrate 0000
+    Buffer.from([0xff, 0xfb, 0x9c, 0x00]), // MPEG reserved sample rate 11
+    Buffer.from([0xff, 0xfb, 0x90, 0x02]), // MPEG reserved emphasis 10
+    Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), // Bare empty ID3v2 header
+    Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), Buffer.alloc(16, 0xff)]), // ID3 + all-0xFF
+    Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), Buffer.from([0xff, 0xfb, 0x90, 0x02])]), // ID3 + reserved emphasis
+    Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00]), Buffer.from([0xff, 0xfb, 0x90, 0x00])]), // ID3 tag size past EOF
     Buffer.alloc(0),
   ]) {
     assert.equal(detectAssetMime(unsafe), null);
@@ -86,13 +100,17 @@ test("AssetStore handles reserve, put, fail, persistence, filters, quotas, MIME/
   assert.equal(failed.status, "failed");
   assert.equal(failed.reason, "provider timeout");
 
-  // Direct put for audio + size and total quota enforcement.
+  // Direct put for audio + per-file size limit AND cumulative total quota enforcement.
   const audio = store.put({ kind: "audio", mime: "audio/webm; codecs=opus", data: WEBM, gameId: "g2" });
   assert.equal(audio.status, "ready");
   assert.equal(audio.mime, "audio/webm");
   assert.throws(() => store.put({ kind: "image", data: Buffer.concat([PNG, Buffer.alloc(300)]) }), { code: "save_too_large" });
-  assert.throws(() => store.put({ kind: "audio", data: Buffer.concat([OGG, Buffer.alloc(508)]) }), { code: "save_too_large" });
-  assert.throws(() => store.put({ kind: "audio", data: Buffer.concat([OGG, Buffer.alloc(540)]) }), { code: "save_too_large" });
+  assert.throws(() => store.put({ kind: "audio", data: Buffer.concat([OGG, Buffer.alloc(508)]) }), /512 byte limit/);
+  // Fill 400 B (< 512 B per-file cap) then try another 200 B (< 512 B per-file cap) to hit cumulative 600 B total quota.
+  const oggPart = store.put({ kind: "audio", data: Buffer.concat([OGG, Buffer.alloc(392)]), gameId: "g2" });
+  assert.equal(oggPart.bytes, 400);
+  assert.throws(() => store.put({ kind: "audio", data: Buffer.concat([OGG, Buffer.alloc(192)]) }), /Asset storage limit reached/);
+  store.delete(oggPart.id);
 
   // Path traversal & invalid ids rejected.
   for (const badId of ["../secret", "asset-a/b", "asset-..", "/etc/passwd", "plain"]) {
@@ -118,6 +136,148 @@ test("AssetStore handles reserve, put, fail, persistence, filters, quotas, MIME/
   assert.equal(reloaded.read(ready.id), null);
   assert.equal(reloaded.list().totalBytes, WEBM.length);
   assert.throws(() => reloaded.delete(ready.id), { code: "not_found" });
+});
+
+test("AssetStore guards live locks, keeps rename as commit point, and rolls back index/blob faults cleanly", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-assets-lock-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  // 1. Two instances sharing one folder with quota == 1 PNG: paused live holder with 60s-old lock mtime is NEVER stolen!
+  const shared = join(dir, "shared");
+  const lockFile = join(shared, ".covel-assets.lock");
+  const sharedIndex = join(shared, "index.json");
+  let enteredRename = false;
+  const storeB = createAssetStore(shared, { maxTotalBytes: PNG.length, lockTimeoutMs: 80 });
+  const storeA = createAssetStore(shared, {
+    maxTotalBytes: PNG.length,
+    fs: {
+      renameSync(from, to) {
+        if (String(to) === sharedIndex && !enteredRename) {
+          enteredRename = true;
+          // Backdate A's live lock by 60s and attempt concurrent write from B while A still holds the lock.
+          const stale = new Date(Date.now() - 60_000);
+          utimesSync(lockFile, stale, stale);
+          assert.throws(() => storeB.put({ kind: "image", data: PNG, label: "second-while-locked" }), { code: "conflict" });
+        }
+        return renameSync(from, to);
+      },
+    },
+  });
+  const first = storeA.put({ kind: "image", data: PNG, label: "first" });
+  assert.equal(enteredRename, true);
+  assert.throws(() => storeB.put({ kind: "image", data: PNG, label: "second-after-commit" }), /Asset storage limit reached/);
+  assert.deepEqual(storeB.read(first.id)?.bytes, PNG);
+  const reopened = createAssetStore(shared, { maxTotalBytes: PNG.length });
+  assert.deepEqual(reopened.read(first.id)?.bytes, PNG);
+  assert.equal(reopened.list().totalBytes, PNG.length);
+  assert.equal((await readdir(shared)).filter((name) => name.endsWith(".png")).length, 1);
+
+  // Confirmed dead PID lock IS recovered cleanly.
+  const dead = spawnSync(process.execPath, ["-e", ""]);
+  assert.ok(dead.pid && dead.pid > 0);
+  await writeFile(lockFile, `${dead.pid}:${Date.now()}:dead`);
+  const afterDead = createAssetStore(shared, { maxTotalBytes: PNG.length * 4 }).reserve({ kind: "image", label: "recovered" });
+  assert.equal(afterDead.status, "pending");
+
+  // 2. Targeted index.json renameSync fault (reaching the exact commit point) rolls back memory AND disk for put/reserve/fail/delete.
+  const txDir = join(dir, "tx");
+  const txIndex = join(txDir, "index.json");
+  let failIndexRename = false;
+  let failPostRenameLstat = false;
+  let failBlobDelete = false;
+  const txStore = createAssetStore(txDir, {
+    fs: {
+      renameSync(from, to) {
+        if (failIndexRename && String(to) === txIndex) {
+          const err = new Error("EIO on index rename") as NodeJS.ErrnoException;
+          err.code = "EIO";
+          throw err;
+        }
+        return renameSync(from, to);
+      },
+      lstatSync(path) {
+        if (failPostRenameLstat && path === txIndex) {
+          failPostRenameLstat = false;
+          const err = new Error("EIO on post-commit lstat") as NodeJS.ErrnoException;
+          err.code = "EIO";
+          throw err;
+        }
+        return lstatSync(path);
+      },
+      rmSync(path, opts) {
+        if (failBlobDelete && String(path).endsWith(".png")) {
+          const err = new Error("EIO on blob rm") as NodeJS.ErrnoException;
+          err.code = "EIO";
+          throw err;
+        }
+        return rmSync(path, opts);
+      },
+    },
+  });
+  const saved = txStore.put({ kind: "image", data: PNG, label: "keep-me" });
+  const pending = txStore.reserve({ kind: "audio", label: "pending-line" });
+
+  failIndexRename = true;
+  assert.throws(() => txStore.put({ kind: "image", data: PNG, label: "rollback-put" }), /EIO on index rename/);
+  assert.equal(txStore.list().items.length, 2);
+  assert.equal((await readdir(txDir)).filter((n) => n.endsWith(".png")).length, 1);
+
+  assert.throws(() => txStore.reserve({ kind: "image", label: "rollback-reserve" }), /EIO on index rename/);
+  assert.equal(txStore.list().items.length, 2);
+
+  assert.throws(() => txStore.fail({ id: pending.id, reason: "boom" }), /EIO on index rename/);
+  assert.equal(txStore.info(pending.id)?.status, "pending");
+
+  assert.throws(() => txStore.delete(saved.id), /EIO on index rename/);
+  assert.equal(txStore.info(saved.id)?.status, "ready");
+  assert.deepEqual(txStore.read(saved.id)?.bytes, PNG);
+  failIndexRename = false;
+
+  const afterRenameFault = createAssetStore(txDir);
+  assert.equal(afterRenameFault.list().items.length, 2);
+  assert.deepEqual(afterRenameFault.read(saved.id)?.bytes, PNG);
+  assert.equal(afterRenameFault.info(pending.id)?.status, "pending");
+
+  // 3. Post-rename lstat EIO must NOT roll back or delete the committed blob!
+  let renameCount = 0;
+  const postStatDir = join(dir, "post-stat");
+  const postStatIndex = join(postStatDir, "index.json");
+  let triggerLstat = false;
+  const postStore = createAssetStore(postStatDir, {
+    fs: {
+      renameSync(from, to) {
+        const res = renameSync(from, to);
+        if (String(to) === postStatIndex) { renameCount++; triggerLstat = true; }
+        return res;
+      },
+      lstatSync(path) {
+        if (triggerLstat && path === postStatIndex) {
+          triggerLstat = false;
+          const err = new Error("EIO after commit") as NodeJS.ErrnoException;
+          err.code = "EIO";
+          throw err;
+        }
+        return lstatSync(path);
+      },
+    },
+  });
+  const committed = postStore.put({ kind: "image", data: PNG, label: "post-stat-ok" });
+  assert.equal(renameCount, 1);
+  assert.equal(committed.status, "ready");
+  assert.deepEqual(postStore.read(committed.id)?.bytes, PNG);
+  assert.deepEqual(createAssetStore(postStatDir).read(committed.id)?.bytes, PNG);
+
+  // 4. Delete blob rmSync failure restores index AND quota cleanly on both live and reopened stores!
+  failBlobDelete = true;
+  assert.throws(() => txStore.delete(saved.id), /EIO on blob rm/);
+  failBlobDelete = false;
+  assert.equal(txStore.info(saved.id)?.status, "ready");
+  assert.equal(txStore.list().totalBytes, PNG.length);
+  assert.deepEqual(txStore.read(saved.id)?.bytes, PNG);
+  const reopenedTx = createAssetStore(txDir);
+  assert.equal(reopenedTx.info(saved.id)?.status, "ready");
+  assert.equal(reopenedTx.list().totalBytes, PNG.length);
+  assert.deepEqual(reopenedTx.read(saved.id)?.bytes, PNG);
 });
 
 test("late-arriving assets stay bound to their original step across turns, undo, branches, restart and restore", async (t) => {

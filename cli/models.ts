@@ -2,26 +2,31 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { fail } from "#kernel";
+import { MAX_IMAGE_PROMPT, aspectRatioSchema, imageSizeSchema } from "#contracts/image";
 import { MAX_SPEECH_TEXT, speechFormats } from "#contracts/speech";
 import {
   cleanParams,
   effectiveProviderUrl,
+  generatePicture,
   modelParamsSchema,
   modelPriceSchema,
   modelsSchema,
+  parseModelRef,
   providerTypes,
+  providerUrlSchema,
+  resolveProviderAuth,
   synthesizeSpeech,
   testConnection,
+  type MediaAssetSink,
   type ModelParams,
   type ModelPrice,
   type ModelsConfig,
   type ProviderType,
   type SavedKey,
-  type SpeechAssetSink,
 } from "../plugins/models/index.ts";
 import { commitFilePair, createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 
-const savedKeysSchema = z.record(z.string(), z.strictObject({ url: z.url(), key: z.string().min(1), type: z.enum(providerTypes).optional() }));
+const savedKeysSchema = z.record(z.string(), z.strictObject({ url: providerUrlSchema, key: z.string().min(1), type: z.enum(providerTypes).optional() }));
 const safeKey = (schema: z.ZodString) => schema.refine((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype");
 const purposeKey = safeKey(z.string().trim().min(1).max(64).regex(/^[\w.-]+$/));
 const priceKey = safeKey(z.string().trim().min(1).max(200));
@@ -47,7 +52,7 @@ export const saveModelsSchema = z.strictObject({
       .strictObject({
         name: purposeKey,
         type: z.enum(providerTypes).default("openai-compatible"),
-        url: z.url().optional(),
+        url: providerUrlSchema.optional(),
         apiKey: z.string().max(512).optional(),
       })
       .refine((p) => p.type !== "openai-compatible" || Boolean(p.url), "OpenAI-compatible providers require a url"),
@@ -61,7 +66,7 @@ export const testModelSchema = z.strictObject({
   provider: z.string().trim().min(1).max(64),
   model: z.string().trim().min(1).max(200),
   type: z.enum(providerTypes).optional(),
-  url: z.union([z.url(), z.literal("")]).optional(),
+  url: z.union([providerUrlSchema, z.literal("")]).optional(),
   apiKey: z.string().max(512).optional(),
 });
 
@@ -72,6 +77,16 @@ export const speakSchema = z.strictObject({
   purpose: purposeKey.default("speech"),
   gameId: z.string().trim().min(1).max(120).optional(),
   label: z.string().trim().min(1).max(120).optional(),
+});
+
+export const imageRequestSchema = z.strictObject({
+  prompt: z.string().trim().min(1).max(MAX_IMAGE_PROMPT),
+  size: imageSizeSchema.optional(),
+  aspectRatio: aspectRatioSchema.optional(),
+  purpose: purposeKey.default("image"),
+  gameId: z.string().trim().min(1).max(120).optional(),
+  label: z.string().trim().min(1).max(120).optional(),
+  async: z.boolean().default(true),
 });
 
 export function keysPathOf(modelsPath: string): string {
@@ -99,21 +114,17 @@ export function readModelsConfig(modelsPath?: string): ModelsConfig | undefined 
   }
 }
 
-export function resolveProviderKey(
-  name: string,
-  provider: { type?: ProviderType; url?: string; key?: string },
-  saved: Record<string, SavedKey>,
-): { apiKey?: string; source: "env" | "file" | "none" } {
-  const fromEnv = provider.key ? process.env[provider.key] : undefined;
-  if (fromEnv) return { apiKey: fromEnv, source: "env" };
-  const type = provider.type ?? "openai-compatible";
-  const targetUrl = effectiveProviderUrl(provider);
-  const fromFile = saved[name];
-  if (fromFile && targetUrl && fromFile.url === targetUrl && (fromFile.type ?? "openai-compatible") === type) {
-    return { apiKey: fromFile.key, source: "file" };
+export function inspectModelsConfig(modelsPath?: string): { config?: ModelsConfig; error?: string } {
+  try {
+    const config = readModelsConfig(modelsPath);
+    if (config && modelsPath) readSavedKeys(modelsPath);
+    return { config };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Models config file is invalid" };
   }
-  return { apiKey: undefined, source: "none" };
 }
+
+export const resolveProviderKey = resolveProviderAuth;
 
 export function describeModels(modelsPath?: string): ModelsView {
   const config = readModelsConfig(modelsPath);
@@ -153,10 +164,10 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
   const providers: ModelsConfig["providers"] = {};
   const nextKeys: Record<string, SavedKey> = {};
   for (const item of input.providers) {
-    if (item.name in providers) throw fail("invalid_input", `Duplicate provider "${item.name}"`);
+    if (Object.hasOwn(providers, item.name)) throw fail("invalid_input", `Duplicate provider "${item.name}"`);
     const targetUrl = effectiveProviderUrl({ type: item.type, url: item.url });
     if (!targetUrl) throw fail("invalid_input", `Provider "${item.name}" requires a url`);
-    const prev = oldConfig?.providers[item.name];
+    const prev = oldConfig && Object.hasOwn(oldConfig.providers, item.name) ? oldConfig.providers[item.name] : undefined;
     // Preserve env var reference and saved key only when provider name, type and effective URL are unchanged.
     const sameTarget = Boolean(prev && (prev.type ?? "openai-compatible") === item.type && effectiveProviderUrl(prev) === targetUrl);
     const keepEnv = sameTarget && prev?.key ? prev.key : undefined;
@@ -166,9 +177,10 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
       ...(keepEnv ? { key: keepEnv } : {}),
     };
     const entered = item.apiKey?.trim();
+    const oldSaved = Object.hasOwn(oldKeys, item.name) ? oldKeys[item.name] : undefined;
     if (entered) nextKeys[item.name] = { url: targetUrl, key: entered, ...(item.type !== "openai-compatible" ? { type: item.type } : {}) };
-    else if (sameTarget && oldKeys[item.name]?.url === targetUrl && (oldKeys[item.name]!.type ?? "openai-compatible") === item.type) {
-      nextKeys[item.name] = oldKeys[item.name]!;
+    else if (sameTarget && oldSaved?.url === targetUrl && (oldSaved.type ?? "openai-compatible") === item.type) {
+      nextKeys[item.name] = oldSaved;
     }
   }
 
@@ -181,9 +193,7 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
 
   const text: Record<string, string> = {};
   for (const [purpose, value] of Object.entries(mergedText)) {
-    const slash = value.indexOf("/");
-    const providerName = slash > 0 ? value.slice(0, slash) : "";
-    if (!providerName || !(providerName in providers) || !value.slice(slash + 1))
+    if (!parseModelRef(value, providers))
       throw fail("invalid_input", `"${value}" for "${purpose}" must be provider/model`);
     text[purpose] = value;
   }
@@ -227,7 +237,7 @@ export async function testModelConnection(
   const input = testModelSchema.parse(raw);
   const config = readModelsConfig(modelsPath);
   const saved = modelsPath ? readSavedKeys(modelsPath) : {};
-  const existing = config?.providers[input.provider];
+  const existing = config && Object.hasOwn(config.providers, input.provider) ? config.providers[input.provider] : undefined;
   const type = input.type ?? existing?.type ?? "openai-compatible";
   const existingSameType = existing && (existing.type ?? "openai-compatible") === type ? existing : undefined;
   const url =
@@ -237,10 +247,16 @@ export async function testModelConnection(
         : input.url
       : effectiveProviderUrl({ type, url: existingSameType?.url });
   if (!url) return { ok: false, error: existing ? `Provider "${input.provider}" requires a url` : `Unknown provider "${input.provider}"` };
-  // Match game runtime key precedence: env wins for matching type + URL, then entered key, then saved key for matching type + URL.
+  // Match game runtime key precedence and required-env checks: env wins for matching type + URL, then entered key, then saved key.
   const sameTarget = Boolean(existingSameType && effectiveProviderUrl(existingSameType) === url);
-  const resolved = sameTarget && existingSameType ? resolveProviderKey(input.provider, existingSameType, saved) : { apiKey: undefined, source: "none" as const };
-  const apiKey = resolved.source === "env" ? resolved.apiKey : input.apiKey?.trim() || resolved.apiKey;
+  const entered = input.apiKey?.trim() || undefined;
+  const resolved = sameTarget && existingSameType
+    ? resolveProviderKey(input.provider, existingSameType, saved, entered)
+    : { apiKey: entered, source: "none" as const };
+  if (resolved.missingEnv !== undefined) {
+    return { ok: false, error: `The provider "${input.provider}" needs the environment variable ${resolved.missingEnv}` };
+  }
+  const apiKey = resolved.apiKey;
   const scrub = createProxyScrubber(modelsPath);
   let proxyFetch: typeof fetch | undefined;
   if (!options.fetch) {
@@ -262,29 +278,37 @@ export async function testModelConnection(
   });
 }
 
+function mediaContext(modelsPath: string | undefined, emptyMessage: string, fetchOverride?: typeof fetch) {
+  const config = readModelsConfig(modelsPath);
+  if (!config) throw fail("unavailable", emptyMessage);
+  const keys = modelsPath ? readSavedKeys(modelsPath) : {};
+  const scrub = createProxyScrubber(modelsPath);
+  let proxyFetch: typeof fetch | undefined;
+  if (!fetchOverride) {
+    try { proxyFetch = resolveProxyFetch(modelsPath); }
+    catch (error) { throw fail("unavailable", scrub(error instanceof Error ? error.message : String(error))); }
+  }
+  return () => ({ config, keys, fetch: proxyFetch, scrub });
+}
+
 /** Synthesizes speech for an explicit player request using configured models, keys, proxy and asset store. */
 export async function generateSpeechAsset(
   modelsPath: string | undefined,
   raw: z.input<typeof speakSchema>,
-  options: { assets?: SpeechAssetSink; fetch?: typeof fetch; timeout?: number; signal?: AbortSignal } = {},
+  options: { assets?: MediaAssetSink; fetch?: typeof fetch; timeout?: number; signal?: AbortSignal } = {},
 ) {
   const input = speakSchema.parse(raw);
-  const config = readModelsConfig(modelsPath);
-  if (!config) throw fail("unavailable", "No speech model is configured");
-  const keys = modelsPath ? readSavedKeys(modelsPath) : {};
-  const scrub = createProxyScrubber(modelsPath);
-  let proxyFetch: typeof fetch | undefined;
-  if (!options.fetch) {
-    try {
-      proxyFetch = resolveProxyFetch(modelsPath);
-    } catch (error) {
-      throw fail("unavailable", scrub(error instanceof Error ? error.message : String(error)));
-    }
-  }
-  return synthesizeSpeech(() => ({ config, keys, fetch: proxyFetch, scrub }), input, {
-    fetch: options.fetch,
-    timeout: options.timeout,
-    signal: options.signal,
-    assets: options.assets,
-  });
+  const source = mediaContext(modelsPath, "No speech model is configured", options.fetch);
+  return synthesizeSpeech(source, input, options);
+}
+
+/** Generates one image for an explicit player request using configured models, keys, proxy and asset store. */
+export async function generateImageAsset(
+  modelsPath: string | undefined,
+  raw: z.input<typeof imageRequestSchema>,
+  options: { assets?: MediaAssetSink; fetch?: typeof fetch; timeout?: number; signal?: AbortSignal } = {},
+) {
+  const input = imageRequestSchema.parse(raw);
+  const source = mediaContext(modelsPath, "No image model is configured", options.fetch);
+  return generatePicture(source, input, { ...options, allowAsync: true });
 }

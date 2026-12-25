@@ -41,6 +41,25 @@ cloudflared tunnel --url http://127.0.0.1:3300
 
 The browser asks for a name and the password; any name will do. Everybody with the password sees and plays the same games.
 
+For a public demo server (isolated in-memory visitors, browser IndexedDB saves, `GET /healthz` probe):
+
+```sh
+docker build -t covel-v3 .
+docker run --rm -p 127.0.0.1:3300:3300 covel-v3
+```
+
+The container runs as non-root `node`, pins `--public` in its `ENTRYPOINT` (so appended flags such as `--allow-model` or `--port` never fall back to private disk storage), listens on `0.0.0.0:$PORT` (default `3300`), and exposes `GET /healthz` without authentication.
+
+To let public visitors supply their own in-memory session model keys, set `COVEL_PUBLIC_MODEL_ORIGINS` (comma-separated HTTPS base URLs, preferred so the default `CMD` stays intact) or append `--allow-model <url>`:
+
+```sh
+docker run --rm -p 127.0.0.1:3300:3300 \
+  -e COVEL_PUBLIC_MODEL_ORIGINS=https://api.openai.com/v1 \
+  covel-v3
+```
+
+The default `CMD` enables `--trust-proxy` for deployments behind a trusted reverse proxy (such as Cloudflare, Caddy, or nginx) that sets `X-Forwarded-For`, `X-Forwarded-Host`, and `X-Forwarded-Proto`. When exposing the container directly without a reverse proxy, override `CMD` without `--trust-proxy` (for example, `docker run --rm -p 3300:3300 covel-v3 --port 3300`) so clients cannot spoof forwarded headers.
+
 ## In the command line
 
 `node cli/play.ts` needs no browser. Type what you say or do. When numbered options appear, enter a number. `/undo` goes back, `/retry` tries again, `/quit` leaves.

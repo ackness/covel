@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import { createDebugStore, debugPlugin } from "../plugins/debug-jsonl/index.ts";
 import { estimateCost } from "../plugins/models/index.ts";
 import narrator from "../plugins/narrator/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
+import { findModuleSpecifiers, isAiSdkSpecifier } from "../scripts/check.ts";
 import { createWeb } from "../web/server.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
 
@@ -101,18 +102,173 @@ test("debug store records model calls with cache share, cost, retention pruning,
     store.setRetention({ days: 1, maxRecords: 10 });
     assert.deepEqual(store.getRetention(), { days: 1, maxRecords: 10 });
 
-    // Reopening from JSONL preserves retained calls and excludes pruned ones.
-    const reopened = createDebugStore({ path: jsonl, retention: { days: 1, maxRecords: 10 }, now: () => clock });
+    // Reopening from persisted summary without passing retention restores saved policy and retained calls.
+    const reopened = createDebugStore({ path: jsonl, now: () => clock });
+    assert.deepEqual(reopened.getRetention(), { days: 1, maxRecords: 10 });
     assert.equal(reopened.report({ game: "g1" }).calls.length, 2);
     assert.equal(reopened.report({ game: "old-game" }).calls.length, 0);
 
-    // Clearing one game leaves other games intact; clearing all empties file cleanly.
+    // Clearing one game leaves other games intact; clearing all keeps persisted retention with 0 calls.
     reopened.clear("g2");
     assert.equal(reopened.report({ game: "g2" }).calls.length, 0);
     assert.equal(reopened.report({ game: "g1" }).calls.length, 2);
     reopened.clear();
     assert.equal(reopened.report().calls.length, 0);
-    assert.equal(readFileSync(jsonl, "utf8"), "");
+    const afterClearReopen = createDebugStore({ path: jsonl, now: () => clock });
+    assert.deepEqual(afterClearReopen.getRetention(), { days: 1, maxRecords: 10 });
+    assert.equal(afterClearReopen.report().calls.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("debug store sanitizes free-text purpose & path-like model, isolates raw trace, persists maxRecords/days, and preserves memory on rename failure", () => {
+  const dir = mkdtempSync(join(tmpdir(), "covel-a9-r1-"));
+  try {
+    const clock = Date.parse("2026-12-25T12:00:00.000Z");
+    const summaryPath = join(dir, "debug.summary.json");
+    const tracePath = join(dir, "debug.trace.jsonl");
+    let failRename = false;
+    const store = createDebugStore({
+      path: summaryPath,
+      tracePath,
+      now: () => clock,
+      rename: (a, b) => {
+        if (failRename) throw new Error("EACCES");
+        return renameSync(a, b);
+      },
+    });
+
+    // #9: Free-text purpose and path-like model with "//" are replaced with safe placeholders on live AND replayed reads!
+    for (let i = 1; i <= 12; i++) {
+      store.record({
+        time: new Date(clock + i * 1000).toISOString(),
+        game: "g1",
+        step: i,
+        id: i,
+        parent: null,
+        plugin: "official.models",
+        name: "model@1/text",
+        input: { purpose: i === 12 ? "A story sentence with spaces" : "narrate" },
+        result: { ok: true, value: { model: i === 12 ? "local//example/model.gguf" : "main/story-1", text: "prose", toolCalls: [], usage: { input: 10, cached: 0, output: 5 } } },
+        ms: 10,
+      });
+    }
+    const latest = store.report().calls[0]!;
+    assert.equal(latest.purpose, "[custom]");
+    assert.equal(latest.model, "[model]");
+
+    // #10: Setting maxRecords=10 trims BOTH memory and summary file immediately, persists across default reopen, and NEVER touches raw tracePath!
+    store.setRetention({ days: 7, maxRecords: 10 });
+    assert.equal(store.report().calls.length, 10);
+    const reopened = createDebugStore({ path: summaryPath, now: () => clock });
+    assert.deepEqual(reopened.getRetention(), { days: 7, maxRecords: 10 });
+    assert.equal(reopened.report().calls.length, 10);
+    assert.equal(readFileSync(tracePath, "utf8").trim().split("\n").length, 12, "raw trace file must remain untouched by setRetention");
+
+    // Failed rename during clear() or setRetention() leaves memory unchanged!
+    failRename = true;
+    assert.throws(() => store.clear(), /EACCES/);
+    assert.equal(store.report().calls.length, 10, "memory must stay intact when rename fails");
+    assert.throws(() => store.setRetention({ days: 1, maxRecords: 20 }), /EACCES/);
+    assert.deepEqual(store.getRetention(), { days: 7, maxRecords: 10 });
+
+    // Succeeding clear() clears summary store while raw tracePath stays intact!
+    failRename = false;
+    store.clear();
+    assert.equal(store.report().calls.length, 0);
+    assert.equal(readFileSync(tracePath, "utf8").trim().split("\n").length, 12, "raw trace file must remain untouched by clear()");
+
+    // #15 & #16: AI SDK boundary catches parenthesized/concatenated/template dynamic imports, require, and createRequire while ignoring strings/comments/regexes.
+    const hits = (code: string) => findModuleSpecifiers(code).filter(isAiSdkSpecifier);
+    assert.deepEqual(
+      hits(
+        'import("ai"); import(("ai")); import((("ai/rsc"))); import(/* c */ (`@ai-sdk/openai`)); ' +
+        'import((`@ai-sdk/${p}`)); import(("a") + ("i")); require(("ai/rsc")); require(`@ai-sdk/google`); ' +
+        'createRequire(import.meta.url)(("@ai-sdk/anthropic"));',
+      ),
+      ["ai", "ai", "ai/rsc", "@ai-sdk/openai", "@ai-sdk/", "ai", "ai/rsc", "@ai-sdk/google", "@ai-sdk/anthropic"],
+    );
+    assert.deepEqual(
+      hits(
+        '// import(("ai"))\n/* require(("ai")) */\nconst s = \'import(("ai"))\';\n' +
+        'const r = /import\\(\\("ai"\\)\\)/;\nconst fn = (x: string) => x; fn(("ai"));\nimport { z } from "zod"; import(("zod"));',
+      ),
+      [],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("debug store redacts Windows drive & traversal paths while preserving multi-segment names and pricing, and persists idle expiry", () => {
+  const dir = mkdtempSync(join(tmpdir(), "covel-a9-r2-"));
+  try {
+    let clock = Date.parse("2026-12-25T12:00:00.000Z");
+    const summaryPath = join(dir, "debug.summary.json");
+    const store = createDebugStore({ path: summaryPath, retention: { days: 1, maxRecords: 50 }, now: () => clock });
+    const recordModel = (id: number, modelName: string) =>
+      store.record({
+        time: new Date(clock + id * 1000).toISOString(),
+        game: "g-path",
+        step: id,
+        id,
+        parent: null,
+        plugin: "official.models",
+        name: "model@1/text",
+        input: { purpose: "narrate" },
+        result: { ok: true, value: { model: modelName, text: "ok", toolCalls: [], usage: { input: 1_000_000, cached: 0, output: 0 } } },
+        ms: 10,
+      });
+
+    // #9: Windows drive letters, ".." traversal, and "//" paths are redacted in report, while multi-segment names and tags stay intact.
+    recordModel(1, "local/C:/models/voice.gguf");
+    recordModel(2, "local/../models/example.gguf");
+    recordModel(3, "local//example/model.gguf");
+    recordModel(4, "openrouter/anthropic/claude-3.5-sonnet");
+    recordModel(5, "ollama/llama3:8b");
+
+    const prices = {
+      prices: {
+        "local/C:/models/voice.gguf": { input: 1, output: 0 },
+        "local//example/model.gguf": { input: 2, output: 0 },
+        "openrouter/anthropic/claude-3.5-sonnet": { input: 3, output: 0 },
+      },
+    };
+    const rep = store.report({ costOf: (m, u) => estimateCost(prices, m, u) });
+    const byId = new Map(rep.calls.map((c) => [c.id, c]));
+    assert.equal(byId.get(1)!.model, "[model]");
+    assert.equal(byId.get(2)!.model, "[model]");
+    assert.equal(byId.get(3)!.model, "[model]");
+    assert.equal(byId.get(4)!.model, "openrouter/anthropic/claude-3.5-sonnet");
+    assert.equal(byId.get(5)!.model, "ollama/llama3:8b");
+    assert.equal(JSON.stringify(rep).includes("C:/models"), false);
+    assert.equal(JSON.stringify(rep).includes(".."), false);
+    assert.equal(JSON.stringify(rep).includes("model.gguf"), false);
+    // Pricing STILL works for redacted display aliases via server-side priceModel (including after reopen)!
+    assert.equal(byId.get(1)!.cost, 1);
+    assert.equal(byId.get(3)!.cost, 2);
+    assert.equal(byId.get(4)!.cost, 3);
+    assert.equal(rep.totals.cost, 6);
+    const reopenedPriced = createDebugStore({ path: summaryPath, now: () => clock });
+    assert.equal(reopenedPriced.report({ costOf: (m, u) => estimateCost(prices, m, u) }).totals.cost, 6);
+
+    // #10a: Idle expiration on report() persists pruned state to summary file on disk.
+    clock += 2 * 86_400_000;
+    const afterExpiry = store.report();
+    assert.equal(afterExpiry.calls.length, 0);
+    const diskAfterReport = JSON.parse(readFileSync(summaryPath, "utf8")) as { calls: unknown[] };
+    assert.equal(diskAfterReport.calls.length, 0, "report() must persist idle expiry to disk");
+
+    // #10b: Extending retention days AFTER records have already expired under the old policy must NOT resurrect them!
+    recordModel(6, "main/fresh");
+    assert.equal(store.report().calls.length, 1);
+    clock += 2 * 86_400_000;
+    store.setRetention({ days: 30, maxRecords: 500 });
+    assert.equal(store.report().calls.length, 0, "expired record must not be resurrected by extending retention days");
+    const diskAfterExtend = JSON.parse(readFileSync(summaryPath, "utf8")) as { calls: unknown[]; retention: { days: number } };
+    assert.equal(diskAfterExtend.calls.length, 0);
+    assert.equal(diskAfterExtend.retention.days, 30);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

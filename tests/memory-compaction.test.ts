@@ -152,6 +152,15 @@ test("core memories group by optional topic, reach narrator via facts@1, and sta
     .value as { id: string; text: string; topic?: string }[];
   assert.equal(afterRetag.find((n) => n.text === "Paid Old Ge the two coppers owed.")?.id, promiseId);
   assert.equal(afterRetag.find((n) => n.text === "Paid Old Ge the two coppers owed.")?.topic, "people");
+
+  // Re-recording duplicate text while omitting both id and topic preserves its existing topic with no extra state write.
+  await turn("Old Ge nods again", "Still remembered.", {
+    name: "journal@1/note",
+    input: { text: "Paid Old Ge the two coppers owed." },
+  });
+  const afterDup = await panel("en");
+  assert.ok(afterDup.some((c) => c.block.type === "card" && c.block.title === "People & ties" && c.block.text?.includes("Paid Old Ge the two coppers owed.")));
+  assert.equal(afterDup.some((c) => c.block.type === "card" && c.block.title === "Notes"), false);
 });
 
 test("long talks compact a large chunk at once while keeping talk complete, shrinking prompts, preserving prefixes, and refreshing core memories", async (t) => {
@@ -350,4 +359,43 @@ test("compaction strips hidden [facts] from summary prompts and preserves facts/
   const nextTurn = await turn("I wait inside the doorway.", "The lamp steadies.");
   assert.deepEqual(nextTurn.slice(0, compactTurn.length), compactTurn);
   assert.equal(nextTurn.at(-1)!.text, "[player] I wait inside the doorway.");
+});
+
+test("oversized compaction prompts shrink by whole turn pairs or degrade cleanly without wedging later turns", async () => {
+  // 1. Reproduce 9 x 65,000-char turns + Turn 10 "go": second compaction shrinks batch to fit 1M guard instead of throwing Message too long.
+  const { game, requests, turn } = await setup({ world: "Harbor.", compactAt: 24_000 });
+  const big = "x".repeat(65_000);
+  for (let i = 1; i <= 9; i++) await turn(big, `Reply ${i}: ${big}`);
+  const afterGo = await turn("go", "The fog lifts cleanly.");
+  assert.ok(afterGo.length > 0);
+  assert.ok(requests.filter((r) => r.purpose === "compact").length >= 2, "chained compaction still succeeded by shrinking turn pairs");
+  // Full talk log stays intact (1 system + 1 opening pair + 10 turn pairs = 23 messages).
+  const talkWrites = game.steps().flatMap((s) => s.changes).filter((c) => c.plugin === "official.narrator" && c.key === "talk");
+  assert.equal(talkWrites.length, 23);
+
+  // 2. Even when a single pair alone exceeds compact_update's translation guard (>550k chars), compaction degrades cleanly and play continues.
+  const huge = await setup({ world: "Harbor.", compactAt: 24_000 });
+  const giant = "y".repeat(600_000);
+  for (let i = 1; i <= 6; i++) await huge.turn(`Turn ${i}`, `Short reply ${i}`);
+  // First compaction succeeds on normal turns, then 6 giant turns push even a single pair past compact_update's 1M guard.
+  for (let i = 7; i <= 12; i++) await huge.turn(giant, "ok");
+  const afterGiant = await huge.turn("still playing", "Still alive.");
+  assert.ok(afterGiant.length > 0);
+  const giantTalk = huge.game.steps().flatMap((s) => s.changes).filter((c) => c.plugin === "official.narrator" && c.key === "talk");
+  assert.equal(giantTalk.length, 1 + 14 * 2);
+
+  // 3. Oversized first pair followed by many normal pairs fails fast in O(1) without O(N^2) string rebuilding.
+  const fastFail = await setup({ world: "Harbor.", compactAt: 24_000 });
+  for (let i = 1; i <= 6; i++) await fastFail.turn(`Warmup ${i}`, `Reply ${i}: ${"w".repeat(5000)}`);
+  assert.equal(fastFail.requests.filter((r) => r.purpose === "compact").length, 1);
+  // Two uncompacted normal turns remain after first compaction (upTo=9, pairs=2), then add giant pair + 100 normal pairs.
+  await fastFail.turn("pad1", "p1");
+  await fastFail.turn(giant, "ok");
+  for (let i = 1; i <= 100; i++) await fastFail.turn(`Step ${i}`, `Note ${i}: ${"z".repeat(4000)}`);
+  // Second compaction trims up to the giant pair, leaving the giant pair as the first uncompacted pair.
+  await fastFail.turn("advance", "adv");
+  const t0 = performance.now();
+  await fastFail.turn("quick check", "Fast reply.");
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 150, `expected oversized-first-pair compaction check to fail fast, took ${elapsedMs.toFixed(1)}ms`);
 });

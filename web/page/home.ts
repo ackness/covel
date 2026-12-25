@@ -189,13 +189,17 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
     if ("id" in result) location.hash = `/${result.id}`;
     else problem.textContent = t(result.error.code === "invalid_input" ? "invalid_save" : result.error.code);
   };
-  const showGuide = !state.info.hasModel && state.info.canEditModels && localStorage.getItem("modelGuideDismissed") !== "1";
-  const noModelBar = !state.info.hasModel
+  const cfgError = state.info.modelConfigError;
+  const showGuide = !cfgError && !state.info.hasModel && state.info.canEditModels && localStorage.getItem("modelGuideDismissed") !== "1";
+  const canSetupModels = state.info.canEditModels || (state.info.publicModels?.allowed.length ?? 0) > 0;
+  const noModelBar = cfgError
+    ? el("p", { className: "problem no-model-bar", role: "alert" }, el("span", { textContent: cfgError }), el("button", { type: "button", textContent: t("settings"), onclick: () => openSettings(world, () => {}, true) }))
+    : !state.info.hasModel || state.info.publicModels
     ? el(
         "p",
-        { className: "problem no-model-bar", hidden: showGuide },
-        el("span", { textContent: t("no_model") }),
-        state.info.canEditModels && el("button", { type: "button", textContent: t("setup_models"), onclick: () => openSettings(world, () => {}, true) }),
+        { className: "problem no-model-bar", hidden: state.info.hasModel || showGuide },
+        el("span", { textContent: t(state.modelLost ? "session_model_lost" : "no_model") }),
+        canSetupModels && el("button", { type: "button", textContent: t("setup_models"), onclick: () => openSettings(world, () => {}, true) }),
       )
     : undefined;
   const modelGuide = showGuide

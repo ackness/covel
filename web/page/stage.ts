@@ -1,8 +1,9 @@
 import type { ShownStep, ViewBlock } from "../messages.ts";
-import { imageSrc } from "./assets.ts";
-import { castFromScene, parseDialogue, type CastMember, type DialogueLine } from "./dialogue.ts";
+import { attachAssetImage, isAssetId } from "./assets.ts";
+import { castFromScene, parseDialogue, type DialogueLine } from "./dialogue.ts";
 import { el } from "./dom.ts";
 import { parseInline, type Inline } from "./format.ts";
+import { readReadingPrefs } from "./reading.ts";
 import { t, type WorldInfo } from "./start.ts";
 
 type CardBlock = Extract<ViewBlock["block"], { type: "card" }>;
@@ -32,7 +33,6 @@ export function createStage(options: { world: WorldInfo | undefined; signal: Abo
 
   let active = false;
   let sceneCards: CardBlock[] = [];
-  let knownCast: readonly CastMember[] = [];
   let steps: ShownStep[] = [];
   let preview = "";
   let lines: DialogueLine[] = [];
@@ -40,29 +40,32 @@ export function createStage(options: { world: WorldInfo | undefined; signal: Abo
   let lastStorySeq = -1;
   let auto = false;
   let autoTimer: ReturnType<typeof setTimeout> | undefined;
+  let renderAbort: AbortController | undefined;
 
-  const currentCast = () => (knownCast.length > 0 ? knownCast : castFromScene(sceneCards.map((block) => ({ plugin: "", block }))));
+  const currentCast = () => castFromScene(sceneCards.map((block) => ({ plugin: "", block })));
   const clearAutoTimer = () => { if (autoTimer !== undefined) (clearTimeout(autoTimer), autoTimer = undefined); };
   const stopAuto = () => (clearAutoTimer(), auto = false);
+  const resetRenderAbort = () => { renderAbort?.abort(); renderAbort = undefined; };
 
+  const showPreview = () => Boolean(preview && readReadingPrefs().streamText);
   const scheduleAuto = () => {
     clearAutoTimer();
     if (!active || !auto) return;
-    if (lineIndex >= lines.length - 1) return void (!preview && (auto = false));
+    if (lineIndex >= lines.length - 1) return void (!showPreview() && (auto = false));
     const line = lines[lineIndex];
     if (!line) return;
     autoTimer = setTimeout(() => {
       autoTimer = undefined;
       if (!active || !auto || lineIndex >= lines.length - 1) return;
       lineIndex += 1;
-      if (lineIndex >= lines.length - 1 && !preview) auto = false;
+      if (lineIndex >= lines.length - 1 && !showPreview()) auto = false;
       render();
       scheduleAuto();
     }, autoDelayMs(line));
   };
 
   const latestText = (): { seq: number; text: string; streaming: boolean } => {
-    if (preview) return { seq: -2, text: preview, streaming: true };
+    if (showPreview()) return { seq: -2, text: preview, streaming: true };
     for (let i = steps.length - 1; i >= 0; i--) {
       const text = storyTextOf(steps[i]!);
       if (text) return { seq: steps[i]!.seq, text, streaming: false };
@@ -116,8 +119,11 @@ export function createStage(options: { world: WorldInfo | undefined; signal: Abo
   };
 
   function render(): void {
+    resetRenderAbort();
     if (!active) return (root.hidden = true, root.replaceChildren());
     root.hidden = false;
+    renderAbort = new AbortController();
+    const assetSignal = renderAbort.signal;
     const placeCard = sceneCards[0];
     const castCards = sceneCards.slice(1);
     const current = lines[lineIndex];
@@ -131,19 +137,31 @@ export function createStage(options: { world: WorldInfo | undefined; signal: Abo
       node.dataset.action = action;
       return node;
     };
-    const backdrop = el("div", { className: "stage-backdrop" }, bgRef && el("img", { className: "stage-bg", src: imageSrc(bgRef), alt: "" }), el("div", { className: "stage-scrim" }));
+    let bgImg: HTMLImageElement | false = false;
+    if (bgRef) {
+      bgImg = el("img", { className: "stage-bg", alt: "" });
+      attachAssetImage(bgImg, bgRef, { signal: assetSignal });
+    }
+    const backdrop = el("div", { className: "stage-backdrop" }, bgImg, el("div", { className: "stage-scrim" }));
     const head = el("div", { className: "stage-head" }, meta && el("span", { className: "stage-meta", textContent: meta }), el("div", { className: "stage-head-actions" }, btn("auto", t("stage_auto"), toggleAuto, { ariaPressed: String(auto) }), btn("history", t("stage_history"), openHistory)));
     const actors = el(
       "div",
       { className: "stage-cast" },
       ...castCards.map((card) => {
         const expr = card.rows[0]?.value;
+        const monogram = el("div", { className: "stage-monogram", ariaHidden: "true", textContent: card.title.slice(0, 1).toUpperCase() });
+        let portrait: HTMLElement[];
+        if (!card.image) portrait = [monogram];
+        else if (!isAssetId(card.image)) portrait = [el("img", { className: "stage-portrait", src: `/worlds/${card.image}`, alt: card.title })];
+        else {
+          const img = el("img", { className: "stage-portrait", alt: card.title });
+          attachAssetImage(img, card.image, { signal: assetSignal, fallback: monogram });
+          portrait = [img, monogram];
+        }
         const figure = el(
           "figure",
           { className: "stage-actor" },
-          card.image
-            ? el("img", { className: "stage-portrait", src: imageSrc(card.image), alt: card.title })
-            : el("div", { className: "stage-monogram", ariaHidden: "true", textContent: card.title.slice(0, 1).toUpperCase() }),
+          ...portrait,
           el("figcaption", { className: "stage-actor-tag" }, el("span", { className: "stage-actor-name", textContent: card.title }), expr && el("span", { className: "stage-actor-expr", textContent: expr })),
         );
         figure.dataset.speaker = hasMatch ? (norm(card.title) === activeSpeaker ? "active" : "dim") : "idle";
@@ -153,11 +171,12 @@ export function createStage(options: { world: WorldInfo | undefined; signal: Abo
 
     const atStart = lineIndex <= 0;
     const atEnd = lines.length === 0 || lineIndex >= lines.length - 1;
+    const livePreview = showPreview();
     const lineEl = el(
       "p",
       { className: "stage-line-text" },
-      ...(current ? inlineNodes(parseInline(current.text, Boolean(preview) && atEnd)) : [t("stage_empty")]),
-      Boolean(preview) && atEnd && el("span", { className: "caret", ariaHidden: "true" }),
+      ...(current ? inlineNodes(parseInline(current.text, livePreview && atEnd)) : [t("stage_empty")]),
+      livePreview && atEnd && el("span", { className: "caret", ariaHidden: "true" }),
     );
     const reader = el(
       "div",
@@ -182,7 +201,12 @@ export function createStage(options: { world: WorldInfo | undefined; signal: Abo
     },
     { signal },
   );
-  signal.addEventListener("abort", () => (stopAuto(), historyDialog.open && historyDialog.close()));
+  addEventListener("covel:reading", () => {
+    if (!preview) return;
+    recomputeLines(false);
+    if (active) (render(), scheduleAuto());
+  }, { signal });
+  signal.addEventListener("abort", () => (preview = "", stopAuto(), resetRenderAbort(), historyDialog.open && historyDialog.close()));
 
   return {
     root,
@@ -191,13 +215,14 @@ export function createStage(options: { world: WorldInfo | undefined; signal: Abo
     setActive(next: boolean) {
       if (active === next) return;
       active = next;
-      if (!next) (stopAuto(), historyDialog.open && historyDialog.close());
+      if (!next) (stopAuto(), resetRenderAbort(), historyDialog.open && historyDialog.close());
       else recomputeLines(false);
       render();
       if (active) scheduleAuto();
     },
     setSteps(nextSteps: ShownStep[]) {
       stopAuto();
+      if (historyDialog.open) historyDialog.close();
       preview = "";
       steps = [...nextSteps];
       lastStorySeq = -1;
@@ -205,25 +230,34 @@ export function createStage(options: { world: WorldInfo | undefined; signal: Abo
       render();
     },
     appendStep(step: ShownStep) {
-      const hadPreview = preview.length > 0;
+      const hadVisiblePreview = showPreview();
       preview = "";
       steps.push(step);
-      if (storyTextOf(step).length > 0) (recomputeLines(!hadPreview), active && (render(), scheduleAuto()));
+      const hasStory = storyTextOf(step).length > 0;
+      if (hasStory || hadVisiblePreview) {
+        if (!hasStory) stopAuto();
+        recomputeLines(!hadVisiblePreview);
+        if (active) (render(), scheduleAuto());
+      }
     },
     setPreview(text: string) {
-      preview += text;
+      const wasVisible = showPreview();
+      preview = text;
+      if (!wasVisible && !showPreview()) return;
       recomputeLines(false);
       if (active) (render(), scheduleAuto());
     },
     clearPreview() {
       if (!preview) return;
+      const wasVisible = showPreview();
       preview = "";
+      if (!wasVisible) return;
+      stopAuto();
       recomputeLines(false);
       if (active) render();
     },
-    setScene(scene: readonly ViewBlock[], cast: readonly CastMember[]) {
+    setScene(scene: readonly ViewBlock[]) {
       sceneCards = scene.filter((v): v is ViewBlock & { block: CardBlock } => v.block.type === "card").map((v) => v.block);
-      knownCast = cast;
       recomputeLines(false);
       if (active) render();
     },

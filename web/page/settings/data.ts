@@ -2,7 +2,7 @@ import { imageSrc } from "../assets.ts";
 import { el } from "../dom.ts";
 import {
   MAX_SETTINGS_CHARS, applySettings, backupSettings, exportSettingsJson, formatBytes,
-  parseSettingsJson, readSettingsBackup, resetSettings, restoreSettingsBackup,
+  parseSettingsJson, pluginSchemasOf, readSettingsBackup, resetSettings, restoreSettingsBackup,
 } from "../settings-data.ts";
 import { getSoundVolume, isSoundEnabled, setSoundEnabled, setSoundVolume } from "../sound.ts";
 import { applyTheme, open, state, t, type WorldInfo } from "../start.ts";
@@ -14,6 +14,7 @@ export function createDataSection(
   world: WorldInfo | undefined,
   onSync: () => void,
   onClose: () => void,
+  onThemeApplied?: () => void,
 ): HTMLElement {
   const status = el("small", { className: "models-status", role: "status" });
   const backupNote = el("small", { className: "models-status" });
@@ -32,19 +33,22 @@ export function createDataSection(
     setSoundVolume(getSoundVolume());
     if (!hadSound) localStorage.removeItem("soundEnabled");
     if (!hadVol) localStorage.removeItem("soundVolume");
-    await applyTheme(world);
+    // Rebind all open forms synchronously before awaiting theme CSS so edits cannot write back stale pre-import values.
     onSync();
+    await applyTheme(world);
+    (onThemeApplied ?? onSync)();
     if (state.language !== prevLang) {
       onClose();
       void open(document.querySelector("textarea")?.value);
     }
   };
 
+  const schemas = () => pluginSchemasOf(state.info.plugins);
   const restoreBtn = el("button", {
     type: "button", textContent: t("data_restore_backup"),
     onclick: async () => {
-      const res = restoreSettingsBackup();
-      if (!res.ok) return setStatus(t("data_no_backup"), true);
+      const res = restoreSettingsBackup(undefined, schemas());
+      if (!res.ok) return setStatus(t(res.reason === "storage_failed" ? "unavailable" : "data_no_backup"), true);
       await applyLiveState();
       syncBackup();
       setStatus(t("data_restored"));
@@ -52,7 +56,7 @@ export function createDataSection(
   });
 
   const syncBackup = () => {
-    const snap = readSettingsBackup();
+    const snap = readSettingsBackup(undefined, schemas());
     restoreBtn.disabled = !snap;
     backupNote.textContent = snap ? `${t("data_backup_at")}: ${new Date(snap.savedAt).toLocaleString(state.language)}` : t("data_no_backup");
   };
@@ -60,7 +64,7 @@ export function createDataSection(
   const exportBtn = el("button", {
     type: "button", textContent: t("data_export"),
     onclick: () => {
-      const url = URL.createObjectURL(new Blob([exportSettingsJson()], { type: "application/json" }));
+      const url = URL.createObjectURL(new Blob([exportSettingsJson(undefined, schemas())], { type: "application/json" }));
       el("a", { href: url, download: "covel-settings.json" }).click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setStatus(t("data_exported"));
@@ -74,9 +78,10 @@ export function createDataSection(
       fileInput.value = "";
       if (!file) return;
       if (file.size > MAX_SETTINGS_CHARS) return setStatus(t("data_import_rejected"), true);
-      const res = parseSettingsJson(await file.text());
+      const res = parseSettingsJson(await file.text(), schemas());
       if (!res.ok) return setStatus(t("data_import_rejected"), true);
-      applySettings(res.settings);
+      const applied = applySettings(res.settings);
+      if (!applied.ok) return setStatus(t("unavailable"), true);
       await applyLiveState();
       syncBackup();
       setStatus(t("data_imported"));
@@ -85,7 +90,11 @@ export function createDataSection(
 
   const backupBtn = el("button", {
     type: "button", textContent: t("data_backup"),
-    onclick: () => (backupSettings(), syncBackup(), setStatus(t("data_backed_up"))),
+    onclick: () => {
+      const res = backupSettings(undefined, new Date(), schemas());
+      syncBackup();
+      setStatus(t(res.ok ? "data_backed_up" : "unavailable"), !res.ok);
+    },
   });
 
   let confirmingReset = false;
@@ -102,9 +111,10 @@ export function createDataSection(
         type: "button", className: "problem", textContent: t("data_reset_confirm"),
         onclick: async () => {
           confirmingReset = false;
-          resetSettings();
-          await applyLiveState();
+          const res = resetSettings();
           renderReset();
+          if (!res.ok) return setStatus(t("unavailable"), true);
+          await applyLiveState();
           setStatus(t("data_reset_done"));
         },
       }),

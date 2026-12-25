@@ -41,6 +41,25 @@ cloudflared tunnel --url http://127.0.0.1:3300
 
 浏览器会弹出用户名与密码框（用户名任意）。知道密码的人共用同一批存档与模型设置。
 
+如需运行公开试玩服务（按访客内存隔离、浏览器 IndexedDB 存档、提供 `GET /healthz` 健康检查）：
+
+```sh
+docker build -t covel-v3 .
+docker run --rm -p 127.0.0.1:3300:3300 covel-v3
+```
+
+容器以非 root 用户 `node` 运行，并在 `ENTRYPOINT` 中固定了 `--public`（追加 `--allow-model`、`--port` 等参数不会退回私有磁盘模式），监听 `0.0.0.0:$PORT`（默认 `3300`），`GET /healthz` 无需认证即可探测。
+
+如需允许公开访客在当前会话内存中使用自己的模型密钥，推荐通过环境变量 `COVEL_PUBLIC_MODEL_ORIGINS`（逗号分隔的 HTTPS 接口白名单，不覆盖默认 `CMD`）或追加 `--allow-model <url>` 启用：
+
+```sh
+docker run --rm -p 127.0.0.1:3300:3300 \
+  -e COVEL_PUBLIC_MODEL_ORIGINS=https://api.openai.com/v1 \
+  covel-v3
+```
+
+默认 `CMD` 附带 `--trust-proxy`，仅适用于前置了可信反向代理（如 Cloudflare、Caddy 或 nginx）并由代理写入 `X-Forwarded-For` / `X-Forwarded-Host` / `X-Forwarded-Proto` 的部署；若直接对外暴露容器而无反向代理，请覆盖 `CMD` 去掉 `--trust-proxy`（例如 `docker run --rm -p 3300:3300 covel-v3 --port 3300`），避免客户端伪造代理头。
+
 ## 命令行游玩
 
 `node cli/play.ts` 无需浏览器即可游玩：直接输入你的行动，遇到编号选项输入数字即可。支持 `/undo` 撤销、`/retry` 重试、`/quit` 退出。

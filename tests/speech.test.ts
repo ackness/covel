@@ -209,15 +209,17 @@ test("speech rejects missing speech role, unsupported providers, bogus audio byt
   let hits = 0;
   const store = createAssetStore(":memory:");
 
-  // Missing speech role refuses cleanly without falling back to default or reserving an asset.
-  await assert.rejects(
-    synthesizeSpeech(
-      { providers: { oai: { type: "openai", url: "http://127.0.0.1:1/v1" } }, text: { default: "oai/gpt-4o-mini" } },
-      { text: "Should not run." },
-      { assets: store, fetch: async () => { hits++; return new Response(); } },
-    ),
-    (error: { code?: string; message?: string }) => error.code === "unavailable" && /No model is configured for "speech"/.test(error.message ?? ""),
-  );
+  // Missing speech role refuses cleanly (even with explicit purpose: "default") without falling back or reserving an asset.
+  for (const purpose of ["speech", "default"]) {
+    await assert.rejects(
+      synthesizeSpeech(
+        { providers: { oai: { type: "openai", url: "http://127.0.0.1:1/v1" } }, text: { default: "oai/gpt-4o-mini" } },
+        { text: "Should not run.", purpose },
+        { assets: store, fetch: async () => { hits++; return new Response(); } },
+      ),
+      (error: { code?: string; message?: string }) => error.code === "unavailable" && /No model is configured for "speech"/.test(error.message ?? ""),
+    );
+  }
   assert.equal(hits, 0);
   assert.equal(store.list().items.length, 0);
 
@@ -235,20 +237,52 @@ test("speech rejects missing speech role, unsupported providers, bogus audio byt
   assert.equal(hits, 0);
   assert.equal(store.list().items.length, 0);
 
-  // Non-audio bytes are rejected and the reserved asset is marked failed (never ready).
-  const badMock = await startMockOpenAI(t, () => ({ contentType: "audio/mpeg", body: "<html>not audio</html>" }));
-  await assert.rejects(
-    synthesizeSpeech(
+  // Non-audio bytes, fake all-0xFF MP3, bare ID3, ID3+0xFF, ID3+truncated, and reserved emphasis are all rejected (with & without AssetStore).
+  const mp3Fixtures: Record<string, Buffer | string> = {
+    html: "<html>not audio</html>",
+    "fake-ff": Buffer.alloc(64, 0xff),
+    "empty-id3": Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+    "id3-ff": Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), Buffer.alloc(16, 0xff)]),
+    "id3-eof": Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00]), Buffer.from([0xff, 0xfb, 0x90, 0x00])]),
+    "reserved-emph": Buffer.from([0xff, 0xfb, 0x90, 0x02]),
+    "id3-reserved-emph": Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), Buffer.from([0xff, 0xfb, 0x90, 0x02])]),
+    "valid-id3": Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), Buffer.from([0xff, 0xfb, 0x90, 0x00])]),
+    "valid-id3-v24": Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00]), Buffer.alloc(10), Buffer.from([0xff, 0xfb, 0x90, 0x00])]),
+  };
+  const badMock = await startMockOpenAI(t, ({ body }) => ({
+    contentType: "audio/mpeg",
+    body: mp3Fixtures[String(body.input)] ?? "<html>not audio</html>",
+  }));
+  const badKeys = ["html", "fake-ff", "empty-id3", "id3-ff", "id3-eof", "reserved-emph", "id3-reserved-emph"];
+  for (const text of badKeys) {
+    await assert.rejects(
+      synthesizeSpeech(
+        { providers: { oai: { type: "openai", url: badMock.baseUrl } }, text: { default: "oai/m", speech: "oai/tts-1" } },
+        { text },
+        { assets: store },
+      ),
+      /unsupported audio/,
+    );
+    await assert.rejects(
+      synthesizeSpeech(
+        { providers: { oai: { type: "openai", url: badMock.baseUrl } }, text: { default: "oai/m", speech: "oai/tts-1" } },
+        { text },
+      ),
+      /unsupported audio/,
+    );
+  }
+  assert.equal(store.list().items.length, badKeys.length);
+  assert.equal(store.list().items.every((i) => i.status === "failed"), true);
+  // Valid ID3v2.3 and ID3v2.4+footer followed by a valid MPEG frame ARE accepted.
+  for (const validKey of ["valid-id3", "valid-id3-v24"]) {
+    const ok = await synthesizeSpeech(
       { providers: { oai: { type: "openai", url: badMock.baseUrl } }, text: { default: "oai/m", speech: "oai/tts-1" } },
-      { text: "Check magic bytes" },
-      { assets: store },
-    ),
-    /unsupported audio/,
-  );
-  assert.equal(store.list().items.length, 1);
-  assert.equal(store.list().items[0]!.status, "failed");
+      { text: validKey },
+    );
+    assert.equal(ok.mime, "audio/mpeg");
+  }
 
-  // Provider 401 echoing API key + proxy secret is scrubbed in both error and failed asset reason.
+  // Provider 401 echoing API key + proxy secret is scrubbed in both error and failed asset reason (located by exact label).
   const secretKey = "tts-secret-key-9876543210";
   const proxySecret = "proxy-pass-xyz789";
   process.env.TEST_SPEECH_SECRET_KEY = secretKey;
@@ -263,7 +297,7 @@ test("speech rejects missing speech role, unsupported providers, bogus audio byt
         config: { providers: { oai: { type: "openai", url: errMock.baseUrl, key: "TEST_SPEECH_SECRET_KEY" } }, text: { default: "oai/m", speech: "oai/tts-1" } },
         scrub: (text) => text.replaceAll(proxySecret, "***"),
       }),
-      { text: "Scrub test" },
+      { text: "Scrub test", label: "scrub-target" },
       { assets: store },
     ),
     (error: { message?: string }) => {
@@ -271,9 +305,112 @@ test("speech rejects missing speech role, unsupported providers, bogus audio byt
       return !msg.includes(secretKey) && !msg.includes("tts-se") && !msg.includes("543210") && !msg.includes(proxySecret);
     },
   );
-  const failed = store.list().items[1]!;
+  const failed = store.list().items.find((i) => i.label === "scrub-target");
+  assert.ok(failed);
   assert.equal(failed.status, "failed");
+  assert.match(failed.reason ?? "", /\*\*\*/);
   assert.doesNotMatch(failed.reason ?? "", /tts-se|543210|proxy-pass-xyz789/);
+
+  // Streaming response exceeding 15 MiB is aborted mid-stream with save_too_large without buffering the whole payload.
+  let chunksPulled = 0;
+  const chunkBytes = Buffer.alloc(1024 * 1024, 0x11);
+  await assert.rejects(
+    synthesizeSpeech(
+      { providers: { oai: { type: "openai", url: "http://stream.test/v1" } }, text: { default: "oai/m", speech: "oai/tts-1" } },
+      { text: "Oversized stream" },
+      {
+        fetch: async () => new Response(new ReadableStream({
+          pull(controller) {
+            chunksPulled++;
+            if (chunksPulled > 20) return controller.close();
+            controller.enqueue(chunkBytes);
+          },
+        }), { status: 200, headers: { "content-type": "audio/mpeg" } }),
+      },
+    ),
+    (error: { code?: string }) => error.code === "save_too_large",
+  );
+  assert.ok(chunksPulled <= 17, `expected stream abort near 15 MiB, pulled ${chunksPulled} MiB`);
+});
+
+test("game.stop() mid-speech@1/speak leaves zero pending assets, and POST /speech refuses purpose:default when speech is off", async (t) => {
+  let arrived!: () => void;
+  const hit = new Promise<void>((r) => { arrived = r; });
+  const slowServer = createServer((req, res) => {
+    req.resume();
+    if (req.url?.endsWith("/chat/completions")) {
+      res.writeHead(200, { "content-type": "text/event-stream" }).end(sseChunk("Opening.", "stop") + "data: [DONE]\n\n");
+      return;
+    }
+    arrived();
+    res.on("close", () => { if (!res.writableEnded) res.destroy(); });
+  });
+  slowServer.listen(0, "127.0.0.1");
+  await once(slowServer, "listening");
+  t.after(() => new Promise<void>((done) => { slowServer.closeAllConnections(); slowServer.close(() => done()); }));
+  const slowUrl = `http://127.0.0.1:${(slowServer.address() as AddressInfo).port}/v1`;
+
+  const store = createAssetStore(":memory:");
+  const kernel = createKernel({
+    texts: { "official.narrator": readTexts(join(import.meta.dirname, "../plugins/narrator/texts")) },
+    plugins: [
+      storageMemory(),
+      assetsPlugin(store),
+      models({
+        providers: {
+          chat: { type: "openai-compatible", url: slowUrl },
+          oai: { type: "openai", url: slowUrl },
+        },
+        text: { default: "chat/m", speech: "oai/tts-1" },
+      }),
+      narrator,
+    ],
+  });
+  const game = await kernel.create({
+    id: "speech-cancel-test",
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    language: "en",
+    settings: { "official.narrator": { world: "Test." } },
+    origin: { world: "test" },
+  });
+  const pendingCall = game.call("speech@1/speak", { text: "Cancel me mid-flight" });
+  await hit;
+  game.stop();
+  const res = await pendingCall;
+  assert.equal(res.ok, false);
+  assert.equal(store.list({ status: "pending" }).items.length, 0);
+
+  // Also check POST /speech refuses explicit purpose:"default" when text.speech is unset (0 upstream hits, 0 assets).
+  let webHits = 0;
+  const dir = mkdtempSync(join(tmpdir(), "covel-speech-off-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const modelsPath = join(dir, "models.json");
+  saveModels(modelsPath, {
+    providers: [{ name: "oai", type: "openai", url: "http://127.0.0.1:1/v1" }],
+    text: { default: "oai/gpt-4o-mini" },
+  });
+  const webStore = createAssetStore(":memory:");
+  const web = createWeb({
+    kernel,
+    assets: webStore,
+    packs: findPacks({}),
+    hasModel: true,
+    modelsPath,
+    testFetch: async () => { webHits++; return new Response(); },
+  });
+  web.listen(0, "127.0.0.1");
+  await once(web, "listening");
+  t.after(() => new Promise<void>((done) => { web.closeAllConnections(); web.close(() => done()); }));
+  const base = `http://127.0.0.1:${(web.address() as AddressInfo).port}`;
+  const resp = await fetch(`${base}/speech`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: "Must be blocked", purpose: "default" }),
+  });
+  assert.equal(resp.ok, false);
+  assert.equal(webHits, 0);
+  assert.equal(webStore.list().items.length, 0);
 });
 
 test("generateSpeechAsset routes through configured A10 HTTP proxy and scrubs proxy auth failures", async (t) => {

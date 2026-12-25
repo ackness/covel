@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import {
@@ -107,4 +108,18 @@ test("desktop & phone: Developer section stays hidden until switched on, shows m
   assert.equal(await pub.page.locator("dialog.settings-dialog .settings-row", { hasText: "Developer mode" }).count(), 0);
   assert.equal((await fetch(`${pubServer.url}/debug`)).status, 403);
   pub.assertNoErrors();
+
+  // #14: Corrupt models.json surfaces explicit error banner on Home + Settings while keeping Developer /debug accessible!
+  writeFileSync(server.modelsPath, "{corrupt json");
+  const broken = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
+  await broken.page.locator('.no-model-bar[role="alert"]', { hasText: "Models config file is invalid" }).waitFor({ state: "visible" });
+  await broken.page.locator("button[aria-label='Settings']").click();
+  const bDlg = broken.page.locator("dialog.settings-dialog");
+  await bDlg.waitFor({ state: "visible" });
+  await bDlg.locator('[role="alert"].problem', { hasText: "Models config file is invalid" }).waitFor({ state: "visible" });
+  await bDlg.locator(".settings-grid .settings-row", { hasText: "Developer mode" }).locator("button").click();
+  await bDlg.locator(".dev-section").waitFor({ state: "visible" });
+  await broken.page.waitForFunction(() => (document.querySelector(".dev-section")?.textContent ?? "").includes("No model calls recorded yet."));
+  assert.equal(readFileSync(server.modelsPath, "utf8"), "{corrupt json");
+  broken.assertNoErrors();
 });

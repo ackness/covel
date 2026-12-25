@@ -1,62 +1,154 @@
 import type { Json } from "#kernel";
-import {
-  APPEARANCE_LIMITS, CUSTOM_PREFIX, validateCustomTheme, validateOverrides,
-  type AppearanceOverrides, type CustomTheme,
-} from "./appearance.ts";
+import type { SchemaNode } from "../messages.ts";
+import { APPEARANCE_LIMITS, CUSTOM_PREFIX, validateCustomTheme, validateOverrides, type AppearanceOverrides, type CustomTheme } from "./appearance.ts";
+import { parseVisibleMessages, type VisibleMessages } from "./reading.ts";
 
 export type StoreLike = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
+export type PluginSchemas = Record<string, SchemaNode>;
 export type SettingsBundle = {
   language?: string; theme?: string; mode?: "dark" | "light"; readingWidth?: "narrow" | "normal" | "wide";
   appearance?: AppearanceOverrides; customThemes?: CustomTheme[]; pluginDefaults?: Record<string, Record<string, Json>>;
   soundEnabled?: boolean; soundVolume?: number; viewMode?: "read" | "stage"; panelClosed?: boolean; developerMode?: boolean;
+  streamText?: boolean; updatesOpen?: boolean; visibleMessages?: VisibleMessages;
 };
 export type SettingsBackup = { savedAt: string; settings: SettingsBundle };
+export type StorageResult<T = undefined> = ({ ok: true } & (T extends undefined ? object : T)) | { ok: false; reason: string };
 
 export const BACKUP_KEY = "settingsBackup";
 export const MAX_SETTINGS_CHARS = 65_536;
 const STR_KEYS = ["language", "theme", "mode", "readingWidth", "viewMode"] as const;
-const BOOL_KEYS = ["soundEnabled", "panelClosed", "developerMode"] as const;
+const BOOL_KEYS = ["soundEnabled", "panelClosed", "developerMode", "streamText", "updatesOpen"] as const;
 const JSON_KEYS = ["appearance", "customThemes", "pluginDefaults"] as const;
-const PREF_KEYS = [...STR_KEYS, ...BOOL_KEYS, ...JSON_KEYS, "soundVolume"] as const;
+const PREF_KEYS = [...STR_KEYS, ...BOOL_KEYS, ...JSON_KEYS, "soundVolume", "visibleMessages"] as const;
 
 const LANG_RE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i;
 const THEME_RE = /^(?:follow|(?:custom:)?[a-z0-9][a-z0-9-]{0,31})$/;
 const PLUGIN_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const REMOTE_RE = /url\s*\(|@import|https?:|data:|javascript:|expression\s*\(/i;
-const SECRET_RE = /(?:api[_-]?key|secret|pass(?:word|wd)?|token|cred(?:ential)?|auth|cookie|^keys?$)/i;
+const SENSITIVE_WORDS = new Set([
+  "secret", "secrets", "password", "passwd", "passphrase", "token", "tokens",
+  "cred", "creds", "credential", "credentials", "auth", "authorization",
+  "cookie", "cookies", "key", "keys", "apikey", "accesskey", "privatekey", "bearer",
+]);
 const PROTO = new Set(["__proto__", "constructor", "prototype"]);
 
 const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const isSensitiveKey = (key: string): boolean =>
+  key
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .some((w) => SENSITIVE_WORDS.has(w));
 const defStore = (): StoreLike | undefined => (typeof localStorage !== "undefined" ? localStorage : undefined);
 const readJson = (s: StoreLike | undefined, k: string): unknown => {
-  try { const r = s?.getItem(k); return r ? JSON.parse(r) : undefined; } catch { return undefined; }
+  try { const r = s?.getItem(k); return r && r.length <= MAX_SETTINGS_CHARS ? JSON.parse(r) : undefined; } catch { return undefined; }
 };
 
-function cleanJson(val: unknown, depth = 0): Json | undefined {
-  if (depth > 4) return undefined;
-  if (val === null || typeof val === "boolean") return val;
-  if (typeof val === "number") return Number.isFinite(val) ? val : undefined;
-  if (typeof val === "string") return val.length <= 2000 ? val : undefined;
-  if (Array.isArray(val)) return val.slice(0, 64).map((x) => cleanJson(x, depth + 1)).filter((x): x is Json => x !== undefined);
-  if (!isObj(val)) return undefined;
-  const out: Record<string, Json> = {};
-  for (const k of Object.keys(val)) {
-    if (PROTO.has(k) || SECRET_RE.test(k)) continue;
-    const c = cleanJson(val[k], depth + 1);
-    if (c !== undefined) out[k] = c;
-  }
+export function pluginSchemasOf(plugins: readonly { id: string; playerSettings?: SchemaNode }[]): PluginSchemas {
+  const out: PluginSchemas = {};
+  for (const p of plugins) if (p.playerSettings?.properties && Object.keys(p.playerSettings.properties).length > 0) out[p.id] = p.playerSettings;
   return out;
 }
 
-export function validateSettingsBundle(raw: unknown, strict = false): { ok: true; settings: SettingsBundle } | { ok: false; reason: string } {
+function checkSchemaValue(s: SchemaNode, val: unknown, depth = 0): { ok: true; value: Json } | { ok: false } {
+  if (depth > 8) return { ok: false };
+  if (s.anyOf?.length) {
+    for (const branch of s.anyOf) {
+      const res = checkSchemaValue({ ...s, ...branch, anyOf: undefined }, val, depth + 1);
+      if (res.ok) return res;
+    }
+    return { ok: false };
+  }
+  if (s.oneOf?.length) {
+    let matched: { ok: true; value: Json } | undefined;
+    for (const branch of s.oneOf) {
+      const res = checkSchemaValue({ ...s, ...branch, oneOf: undefined }, val, depth + 1);
+      if (res.ok) {
+        if (matched) return { ok: false };
+        matched = res;
+      }
+    }
+    return matched ?? { ok: false };
+  }
+  if (Array.isArray(s.type)) {
+    for (const t of s.type) {
+      const res = checkSchemaValue({ ...s, type: t }, val, depth + 1);
+      if (res.ok) return res;
+    }
+    return { ok: false };
+  }
+  const type = typeof s.type === "string" ? s.type : undefined;
+  if (s.const !== undefined) return JSON.stringify(val) === JSON.stringify(s.const) ? { ok: true, value: s.const } : { ok: false };
+  if (s.enum?.length) return s.enum.some((e) => JSON.stringify(e) === JSON.stringify(val)) ? { ok: true, value: val as Json } : { ok: false };
+  if (type === "null") return val === null ? { ok: true, value: null } : { ok: false };
+  if (val === null) return { ok: false };
+  if (type === "boolean") return typeof val === "boolean" ? { ok: true, value: val } : { ok: false };
+  if (type === "number" || type === "integer") {
+    if (typeof val !== "number" || !Number.isFinite(val) || (type === "integer" && !Number.isInteger(val))) return { ok: false };
+    if ((s.minimum !== undefined && val < s.minimum) || (s.maximum !== undefined && val > s.maximum) || (s.exclusiveMinimum !== undefined && val <= s.exclusiveMinimum) || (s.exclusiveMaximum !== undefined && val >= s.exclusiveMaximum)) return { ok: false };
+    if (s.multipleOf !== undefined && s.multipleOf > 0) {
+      const q = val / s.multipleOf;
+      if (!Number.isFinite(q) || Math.abs(q - Math.round(q)) > 1e-9) return { ok: false };
+    }
+    return { ok: true, value: val };
+  }
+  if (type === "string") {
+    if (typeof val !== "string" || val.length > 2000 || (s.minLength !== undefined && val.length < s.minLength) || (s.maxLength !== undefined && val.length > s.maxLength)) return { ok: false };
+    return { ok: true, value: val };
+  }
+  if (type === "array" && s.items) {
+    const maxItems = s.maxItems !== undefined ? Math.min(64, s.maxItems) : 64;
+    if (!Array.isArray(val) || val.length > maxItems || (s.minItems !== undefined && val.length < s.minItems)) return { ok: false };
+    const out: Json[] = [];
+    for (const item of val) { const c = checkSchemaValue(s.items, item, depth + 1); if (!c.ok) return c; out.push(c.value); }
+    return { ok: true, value: out };
+  }
+  if (type === "object" && (s.properties || isObj(s.additionalProperties)) && isObj(val)) {
+    const keys = Object.keys(val);
+    if (keys.length > 64) return { ok: false };
+    const out: Record<string, Json> = {};
+    for (const k of keys) {
+      if (PROTO.has(k) || isSensitiveKey(k)) return { ok: false };
+      const prop = s.properties && Object.hasOwn(s.properties, k) ? s.properties[k] : (isObj(s.additionalProperties) ? (s.additionalProperties as SchemaNode) : undefined);
+      const c = prop ? checkSchemaValue(prop, val[k], depth + 1) : { ok: false as const };
+      if (!c.ok) return c;
+      out[k] = c.value;
+    }
+    return (s.required ?? []).every((req) => Object.hasOwn(out, req)) ? { ok: true, value: out } : { ok: false };
+  }
+  return { ok: false };
+}
+
+/** Validates plugin defaults recursively against installed plugins' player-editable schemas. */
+export function sanitizePluginDefaults(raw: unknown, schemas: PluginSchemas | undefined, strict = false): { ok: true; value: Record<string, Record<string, Json>> } | { ok: false; reason: string } {
+  if (!isObj(raw)) return strict ? { ok: false, reason: "invalid_plugin_defaults" } : { ok: true, value: {} };
+  const pluginIds = Object.keys(raw);
+  if (pluginIds.length > 64 && strict) return { ok: false, reason: "invalid_plugin_defaults" };
+  const defs: Record<string, Record<string, Json>> = {};
+  for (const p of pluginIds.slice(0, 64)) {
+    const props = !PROTO.has(p) && !isSensitiveKey(p) && PLUGIN_RE.test(p) && schemas && Object.hasOwn(schemas, p) ? schemas[p]?.properties : undefined;
+    const rawFields = raw[p];
+    if (!props || !isObj(rawFields)) { if (strict) return { ok: false, reason: "invalid_plugin_defaults" }; continue; }
+    const fieldKeys = Object.keys(rawFields);
+    if (fieldKeys.length > 64 && strict) return { ok: false, reason: "invalid_plugin_defaults" };
+    const fields: Record<string, Json> = {};
+    for (const k of fieldKeys.slice(0, 64)) {
+      const checked = !PROTO.has(k) && !isSensitiveKey(k) && Object.hasOwn(props, k) ? checkSchemaValue(props[k]!, rawFields[k], 1) : { ok: false as const };
+      if (checked.ok) fields[k] = checked.value;
+      else if (strict) return { ok: false, reason: "invalid_plugin_defaults" };
+    }
+    if (Object.keys(fields).length > 0) defs[p] = fields;
+  }
+  return { ok: true, value: defs };
+}
+
+export function validateSettingsBundle(raw: unknown, strict = false, schemas?: PluginSchemas): { ok: true; settings: SettingsBundle } | { ok: false; reason: string } {
   if (!isObj(raw)) return { ok: false, reason: "invalid_settings" };
   const out: SettingsBundle = {};
   const strRules: Record<(typeof STR_KEYS)[number], (v: string) => boolean> = {
-    language: (v) => v.length <= 24 && LANG_RE.test(v),
-    theme: (v) => THEME_RE.test(v),
-    mode: (v) => v === "dark" || v === "light",
-    readingWidth: (v) => v === "narrow" || v === "normal" || v === "wide",
-    viewMode: (v) => v === "read" || v === "stage",
+    language: (v) => v.length <= 24 && LANG_RE.test(v), theme: (v) => THEME_RE.test(v),
+    mode: (v) => v === "dark" || v === "light", readingWidth: (v) => v === "narrow" || v === "normal" || v === "wide", viewMode: (v) => v === "read" || v === "stage",
   };
   for (const k of STR_KEYS) {
     if (raw[k] === undefined) continue;
@@ -73,99 +165,139 @@ export function validateSettingsBundle(raw: unknown, strict = false): { ok: true
     if (typeof raw.soundVolume === "number" && Number.isFinite(raw.soundVolume) && raw.soundVolume >= 0 && raw.soundVolume <= 1) out.soundVolume = Math.round(raw.soundVolume * 100) / 100;
     else if (strict) return { ok: false, reason: "invalid_volume" };
   }
+  if (raw.visibleMessages !== undefined) {
+    const limit = raw.visibleMessages === "all" || typeof raw.visibleMessages === "number" ? parseVisibleMessages(raw.visibleMessages) : undefined;
+    if (limit !== undefined) out.visibleMessages = limit;
+    else if (strict) return { ok: false, reason: "invalid_visible_messages" };
+  }
   if (raw.appearance !== undefined) {
-    if (strict && REMOTE_RE.test(JSON.stringify(raw.appearance))) return { ok: false, reason: "unsafe_appearance" };
-    const checked = validateOverrides(raw.appearance, strict);
-    if (!checked.ok) return checked;
-    if (Object.keys(checked.value).length > 0) out.appearance = checked.value;
+    if (REMOTE_RE.test(JSON.stringify(raw.appearance))) { if (strict) return { ok: false, reason: "unsafe_appearance" }; }
+    else {
+      const checked = validateOverrides(raw.appearance, true);
+      if (checked.ok && Object.keys(checked.value).length > 0) out.appearance = checked.value;
+      else if (!checked.ok && strict) return checked;
+    }
   }
   if (raw.customThemes !== undefined) {
-    if (!Array.isArray(raw.customThemes) || raw.customThemes.length > APPEARANCE_LIMITS.maxThemes) { if (strict) return { ok: false, reason: "invalid_custom_themes" }; }
-    else {
-      if (strict && REMOTE_RE.test(JSON.stringify(raw.customThemes))) return { ok: false, reason: "unsafe_custom_themes" };
-      const seen = new Set<string>();
-      const themes: CustomTheme[] = [];
+    if (!Array.isArray(raw.customThemes) || (strict && raw.customThemes.length > APPEARANCE_LIMITS.maxThemes)) {
+      if (strict) return { ok: false, reason: "invalid_custom_themes" };
+    } else if (strict && REMOTE_RE.test(JSON.stringify(raw.customThemes))) {
+      return { ok: false, reason: "unsafe_custom_themes" };
+    } else {
+      const seen = new Set<string>(), themes: CustomTheme[] = [];
       for (const item of raw.customThemes) {
-        const checked = validateCustomTheme(item, strict);
+        if (!strict && REMOTE_RE.test(JSON.stringify(item))) continue;
+        const checked = validateCustomTheme(item, true);
         if (!checked.ok) { if (strict) return checked; continue; }
-        if (!seen.has(checked.theme.id)) (seen.add(checked.theme.id), themes.push(checked.theme));
+        if (!seen.has(checked.theme.id)) {
+          seen.add(checked.theme.id);
+          themes.push(checked.theme);
+          if (themes.length >= APPEARANCE_LIMITS.maxThemes) break;
+        }
       }
       if (themes.length > 0) out.customThemes = themes;
     }
   }
   if (raw.pluginDefaults !== undefined) {
-    if (strict && !isObj(raw.pluginDefaults)) return { ok: false, reason: "invalid_plugin_defaults" };
-    if (isObj(raw.pluginDefaults)) {
-      const defs: Record<string, Record<string, Json>> = {};
-      for (const p of Object.keys(raw.pluginDefaults).slice(0, 64)) {
-        if (PROTO.has(p) || SECRET_RE.test(p) || !PLUGIN_RE.test(p)) continue;
-        const fields = cleanJson(raw.pluginDefaults[p], 1);
-        if (isObj(fields) && Object.keys(fields).length > 0) defs[p] = fields as Record<string, Json>;
-      }
-      if (Object.keys(defs).length > 0) out.pluginDefaults = defs;
-    }
+    const checked = sanitizePluginDefaults(raw.pluginDefaults, schemas, strict);
+    if (!checked.ok) return checked;
+    if (Object.keys(checked.value).length > 0) out.pluginDefaults = checked.value;
   }
   if (out.theme?.startsWith(CUSTOM_PREFIX) && !(out.customThemes ?? []).some((t) => `${CUSTOM_PREFIX}${t.id}` === out.theme)) delete out.theme;
   return { ok: true, settings: out };
 }
 
-/** Collects ONLY allowlisted non-secret browser preferences; never reads API keys or credentials. */
-export function collectSettings(store: StoreLike | undefined = defStore()): SettingsBundle {
+/** Collects ONLY allowlisted non-secret browser preferences; isolates any single corrupt key. */
+export function collectSettings(store: StoreLike | undefined = defStore(), schemas?: PluginSchemas): SettingsBundle {
   if (!store) return {};
   const raw: Record<string, unknown> = {};
   for (const k of STR_KEYS) { const v = store.getItem(k); if (v) raw[k] = v; }
-  for (const k of BOOL_KEYS) { const v = store.getItem(k); if (v !== null) raw[k] = v === "1"; }
+  for (const k of BOOL_KEYS) { const v = store.getItem(k); if (v === "1" || v === "0") raw[k] = v === "1"; }
   for (const k of JSON_KEYS) { const v = readJson(store, k); if (v !== undefined) raw[k] = v; }
   const vol = Number(store.getItem("soundVolume")?.trim() || NaN);
   if (Number.isFinite(vol)) raw.soundVolume = vol;
-  const checked = validateSettingsBundle(raw, false);
+  const vis = parseVisibleMessages(store.getItem("visibleMessages"));
+  if (vis !== undefined) raw.visibleMessages = vis;
+  const checked = validateSettingsBundle(raw, false, schemas);
   return checked.ok ? checked.settings : {};
 }
 
-export const exportSettingsJson = (store: StoreLike | undefined = defStore()): string =>
-  JSON.stringify({ covelSettings: 1, settings: collectSettings(store) }, null, 2);
+export const exportSettingsJson = (store: StoreLike | undefined = defStore(), schemas?: PluginSchemas): string =>
+  JSON.stringify({ covelSettings: 1, settings: collectSettings(store, schemas) }, null, 2);
 
-export function parseSettingsJson(raw: string): { ok: true; settings: SettingsBundle } | { ok: false; reason: string } {
+export function parseSettingsJson(raw: string, schemas?: PluginSchemas): { ok: true; settings: SettingsBundle } | { ok: false; reason: string } {
   if (typeof raw !== "string" || !raw.trim() || raw.length > MAX_SETTINGS_CHARS) return { ok: false, reason: "invalid_size" };
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { return { ok: false, reason: "invalid_json" }; }
   if (!isObj(parsed) || parsed.covelSettings !== 1 || !isObj(parsed.settings)) return { ok: false, reason: "invalid_envelope" };
-  return validateSettingsBundle(parsed.settings, true);
+  return validateSettingsBundle(parsed.settings, true, schemas);
 }
 
-export function applySettings(s: SettingsBundle, store: StoreLike | undefined = defStore()): void {
-  if (!store) return;
-  const put = (k: string, v: string | undefined) => (v !== undefined ? store.setItem(k, v) : store.removeItem(k));
-  for (const k of STR_KEYS) put(k, s[k]);
-  for (const k of BOOL_KEYS) put(k, s[k] !== undefined ? (s[k] ? "1" : "0") : undefined);
-  put("soundVolume", s.soundVolume !== undefined ? String(s.soundVolume) : undefined);
-  put("appearance", s.appearance && Object.keys(s.appearance).length ? JSON.stringify(s.appearance) : undefined);
-  put("customThemes", s.customThemes?.length ? JSON.stringify(s.customThemes) : undefined);
-  put("pluginDefaults", s.pluginDefaults && Object.keys(s.pluginDefaults).length ? JSON.stringify(s.pluginDefaults) : undefined);
+function writePrefTransaction(store: StoreLike, writes: readonly [string, string | undefined][]): StorageResult {
+  const applied: [string, string | null][] = [];
+  try {
+    for (const [k, v] of writes) {
+      const prev = store.getItem(k);
+      if (prev === (v ?? null)) continue;
+      if (v !== undefined) store.setItem(k, v);
+      else store.removeItem(k);
+      applied.push([k, prev]);
+    }
+    return { ok: true };
+  } catch {
+    for (let i = applied.length - 1; i >= 0; i--) {
+      const [k, prev] = applied[i]!;
+      try { if (prev !== null) store.setItem(k, prev); else store.removeItem(k); } catch {}
+    }
+    return { ok: false, reason: "storage_failed" };
+  }
 }
 
-export function resetSettings(store: StoreLike | undefined = defStore()): void {
-  if (store) for (const k of PREF_KEYS) store.removeItem(k);
+export function applySettings(s: SettingsBundle, store: StoreLike | undefined = defStore()): StorageResult {
+  if (!store) return { ok: true };
+  return writePrefTransaction(store, [
+    ...STR_KEYS.map((k): [string, string | undefined] => [k, s[k]]),
+    ...BOOL_KEYS.map((k): [string, string | undefined] => [k, s[k] !== undefined ? (s[k] ? "1" : "0") : undefined]),
+    ["soundVolume", s.soundVolume !== undefined ? String(s.soundVolume) : undefined],
+    ["visibleMessages", s.visibleMessages !== undefined ? String(s.visibleMessages) : undefined],
+    ["appearance", s.appearance && Object.keys(s.appearance).length ? JSON.stringify(s.appearance) : undefined],
+    ["customThemes", s.customThemes?.length ? JSON.stringify(s.customThemes) : undefined],
+    ["pluginDefaults", s.pluginDefaults && Object.keys(s.pluginDefaults).length ? JSON.stringify(s.pluginDefaults) : undefined],
+  ]);
 }
 
-export function backupSettings(store: StoreLike | undefined = defStore(), now = new Date()): SettingsBackup {
-  const backup: SettingsBackup = { savedAt: now.toISOString(), settings: collectSettings(store) };
-  store?.setItem(BACKUP_KEY, JSON.stringify({ covelSettings: 1, ...backup }));
-  return backup;
+export const resetSettings = (store: StoreLike | undefined = defStore()): StorageResult =>
+  store ? writePrefTransaction(store, PREF_KEYS.map((k) => [k, undefined] as const)) : { ok: true };
+
+export function backupSettings(store: StoreLike | undefined = defStore(), now = new Date(), schemas?: PluginSchemas): StorageResult<{ backup: SettingsBackup }> {
+  const collected = collectSettings(store, schemas);
+  if (store && Object.keys(collected).length === 0 && PREF_KEYS.some((k) => store.getItem(k) !== null)) {
+    return { ok: false, reason: "corrupt_settings" };
+  }
+  const checked = validateSettingsBundle(collected, true, schemas);
+  if (!checked.ok) return checked;
+  const backup: SettingsBackup = { savedAt: now.toISOString(), settings: checked.settings };
+  const payload = JSON.stringify({ covelSettings: 1, ...backup });
+  if (payload.length > MAX_SETTINGS_CHARS) return { ok: false, reason: "invalid_size" };
+  if (store) {
+    const res = writePrefTransaction(store, [[BACKUP_KEY, payload]]);
+    if (!res.ok) return res;
+  }
+  return { ok: true, backup };
 }
 
-export function readSettingsBackup(store: StoreLike | undefined = defStore()): SettingsBackup | undefined {
+export function readSettingsBackup(store: StoreLike | undefined = defStore(), schemas?: PluginSchemas): SettingsBackup | undefined {
   const raw = readJson(store, BACKUP_KEY);
   if (!isObj(raw) || raw.covelSettings !== 1 || typeof raw.savedAt !== "string") return undefined;
-  const checked = validateSettingsBundle(raw.settings, false);
+  const checked = validateSettingsBundle(raw.settings, true, schemas);
   return checked.ok ? { savedAt: raw.savedAt, settings: checked.settings } : undefined;
 }
 
-export function restoreSettingsBackup(store: StoreLike | undefined = defStore()): { ok: true; settings: SettingsBundle } | { ok: false; reason: string } {
-  const backup = readSettingsBackup(store);
+export function restoreSettingsBackup(store: StoreLike | undefined = defStore(), schemas?: PluginSchemas): StorageResult<{ settings: SettingsBundle }> {
+  const backup = readSettingsBackup(store, schemas);
   if (!backup) return { ok: false, reason: "no_backup" };
-  applySettings(backup.settings, store);
-  return { ok: true, settings: backup.settings };
+  const applied = applySettings(backup.settings, store);
+  return applied.ok ? { ok: true, settings: backup.settings } : applied;
 }
 
 export function formatBytes(bytes: number): string {

@@ -203,3 +203,212 @@ test("external sandboxed plugin exposes only player: true schema fields, accepts
   assert.equal(v3.type, "views");
   assert.deepEqual(v3.settings?.["ann.prefs"], { tone: "tense", pacing: 4, hints: false });
 });
+
+test("schema-form preserves untouched nullable booleans, propagates first nested-object edits before onChange, and keeps unfinished array edits on Add/Delete", async (t) => {
+  type FakeEl = {
+    tagName: string;
+    className: string;
+    textContent: string;
+    value: string;
+    checked: boolean;
+    ariaLabel?: string;
+    children: FakeEl[];
+    parent?: FakeEl;
+    oninput?: () => void;
+    onchange?: () => void;
+    onclick?: () => void;
+    append: (...nodes: (FakeEl | string)[]) => void;
+    replaceChildren: (...nodes: (FakeEl | string)[]) => void;
+    remove: () => void;
+    removeChild: (child: FakeEl) => void;
+  };
+  const makeEl = (tag: string): FakeEl => {
+    const node: FakeEl = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      textContent: "",
+      value: "",
+      checked: false,
+      children: [],
+      append(...nodes) {
+        for (const n of nodes) {
+          if (typeof n === "string") continue;
+          n.parent = node;
+          node.children.push(n);
+        }
+      },
+      replaceChildren(...nodes) {
+        for (const c of node.children) c.parent = undefined;
+        node.children = [];
+        node.append(...nodes);
+      },
+      remove() {
+        node.parent?.removeChild(node);
+      },
+      removeChild(child) {
+        const idx = node.children.indexOf(child);
+        if (idx >= 0) {
+          node.children.splice(idx, 1);
+          child.parent = undefined;
+        }
+      },
+    };
+    return node;
+  };
+  const walk = (root: FakeEl, pred: (n: FakeEl) => boolean): FakeEl[] => {
+    const out: FakeEl[] = [];
+    const visit = (n: FakeEl) => {
+      if (pred(n)) out.push(n);
+      for (const c of n.children) visit(c);
+    };
+    visit(root);
+    return out;
+  };
+
+  const savedDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const savedStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const store = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) },
+  });
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: { createElement: (tag: string) => makeEl(tag) },
+  });
+  t.after(() => {
+    if (savedDoc) Object.defineProperty(globalThis, "document", savedDoc);
+    else delete (globalThis as Record<string, unknown>).document;
+    if (savedStorage) Object.defineProperty(globalThis, "localStorage", savedStorage);
+    else delete (globalThis as Record<string, unknown>).localStorage;
+  });
+
+  const { state } = await import("../web/page/start.ts");
+  const prevInfo = state.info;
+  state.info = { texts: { add: "Add", delete: "Delete", invalid_input: "Invalid" } } as unknown as typeof state.info;
+  t.after(() => { state.info = prevInfo; });
+
+  const { createSchemaForm } = await import("../web/page/settings/schema-form.ts");
+
+  // #10: Nullable boolean initial null stays null (no spurious diff in per-game save),
+  // AND first input inside optional nested object preferences.volume fires global onChange with preferences!
+  const schema = {
+    type: "object",
+    properties: {
+      hints: { anyOf: [{ type: "boolean" }, { type: "null" }], default: null },
+      preferences: {
+        type: "object",
+        properties: {
+          volume: { type: "integer", minimum: 0, maximum: 10 },
+        },
+      },
+    },
+  };
+  const observed: Record<string, Json>[] = [];
+  const form = createSchemaForm({
+    schema,
+    values: { hints: null },
+    onChange: (vals) => observed.push(structuredClone(vals)),
+  });
+
+  // Per-game read() without touching hints keeps null (so game.ts diff produces zero changes).
+  const initialRead = form.read();
+  assert.deepEqual(initialRead, { ok: true, value: { hints: null } });
+
+  // Global onChange on the VERY FIRST input into optional preferences.volume includes preferences!
+  const rootEl = form.element as unknown as FakeEl;
+  const volInput = walk(rootEl, (n) => n.tagName === "INPUT" && n.ariaLabel === "volume")[0]!;
+  volInput.value = "3";
+  volInput.oninput?.();
+  assert.equal(observed.length, 1);
+  assert.deepEqual(observed[0], { hints: null, preferences: { volume: 3 } });
+  assert.deepEqual(form.read(), { ok: true, value: { hints: null, preferences: { volume: 3 } } });
+
+  // Explicitly selecting true, false, and null on nullable boolean select works cleanly.
+  const hintsSelect = walk(rootEl, (n) => n.tagName === "SELECT" && n.ariaLabel === "hints")[0]!;
+  hintsSelect.value = "true";
+  hintsSelect.onchange?.();
+  assert.deepEqual(form.read(), { ok: true, value: { hints: true, preferences: { volume: 3 } } });
+  hintsSelect.value = "false";
+  hintsSelect.onchange?.();
+  assert.deepEqual(form.read(), { ok: true, value: { hints: false, preferences: { volume: 3 } } });
+  hintsSelect.value = "";
+  hintsSelect.onchange?.();
+  assert.deepEqual(form.read(), { ok: true, value: { hints: null, preferences: { volume: 3 } } });
+
+  // #13: Editing scene.places[0].name while clearing required id and clicking Add/Delete preserves unfinished edits!
+  const placesSchema = {
+    type: "object",
+    properties: {
+      places: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["id", "name"],
+          properties: {
+            id: { type: "string", minLength: 1 },
+            name: { type: "string", minLength: 1 },
+          },
+        },
+      },
+    },
+  };
+  const placesForm = createSchemaForm({
+    schema: placesSchema,
+    values: { places: [{ id: "dock", name: "Old Dock" }] },
+  });
+  const placesRoot = placesForm.element as unknown as FakeEl;
+  const row0Id = walk(placesRoot, (n) => n.tagName === "INPUT" && n.ariaLabel === "id")[0]!;
+  const row0Name = walk(placesRoot, (n) => n.tagName === "INPUT" && n.ariaLabel === "name")[0]!;
+  row0Name.value = "New Harbor";
+  row0Name.oninput?.();
+  row0Id.value = "";
+  row0Id.oninput?.();
+
+  // Clicking Add must NOT revert row 0 back to "Old Dock" / "dock"!
+  const addBtn = walk(placesRoot, (n) => n.tagName === "BUTTON" && n.textContent === "Add")[0]!;
+  addBtn.onclick?.();
+  const idInputsAfterAdd = walk(placesRoot, (n) => n.tagName === "INPUT" && n.ariaLabel === "id");
+  const nameInputsAfterAdd = walk(placesRoot, (n) => n.tagName === "INPUT" && n.ariaLabel === "name");
+  assert.equal(idInputsAfterAdd.length, 2);
+  assert.equal(nameInputsAfterAdd[0]!.value, "New Harbor");
+  assert.equal(idInputsAfterAdd[0]!.value, "");
+
+  // Deleting row 1 also keeps row 0's unfinished edits intact!
+  const delBtns = walk(placesRoot, (n) => n.tagName === "BUTTON" && n.textContent === "Delete");
+  delBtns[1]!.onclick?.();
+  assert.equal(walk(placesRoot, (n) => n.tagName === "INPUT" && n.ariaLabel === "name")[0]!.value, "New Harbor");
+  assert.equal(walk(placesRoot, (n) => n.tagName === "INPUT" && n.ariaLabel === "id")[0]!.value, "");
+
+  // Completing row 0's id produces a valid read with the preserved name!
+  row0Id.value = "new-harbor";
+  row0Id.oninput?.();
+  assert.deepEqual(placesForm.read(), { ok: true, value: { places: [{ id: "new-harbor", name: "New Harbor" }] } });
+
+  // #6: Nullable string preserves untouched "" vs null and explicitly toggles between them!
+  const nullableStrSchema = {
+    type: "object",
+    properties: {
+      note: { type: ["string", "null"] },
+      alias: { type: ["string", "null"] },
+    },
+  };
+  const strForm = createSchemaForm({
+    schema: nullableStrSchema,
+    values: { note: "", alias: null },
+  });
+  assert.deepEqual(strForm.read(), { ok: true, value: { note: "", alias: null } });
+  const strRoot = strForm.element as unknown as FakeEl;
+  const noteNullBtn = walk(strRoot, (n) => n.tagName === "BUTTON" && n.ariaLabel === "note: null")[0]!;
+  const aliasInput = walk(strRoot, (n) => n.tagName === "INPUT" && n.ariaLabel === "alias")[0]!;
+  // Toggle note to null, type into alias -> explicit distinction between null and string / ""!
+  noteNullBtn.onclick?.();
+  aliasInput.value = "Harbour";
+  aliasInput.oninput?.();
+  assert.deepEqual(strForm.read(), { ok: true, value: { note: null, alias: "Harbour" } });
+  // Clear alias input back to "" (non-null empty string) and toggle note back from null to ""!
+  aliasInput.value = "";
+  aliasInput.oninput?.();
+  noteNullBtn.onclick?.();
+  assert.deepEqual(strForm.read(), { ok: true, value: { note: "", alias: "" } });
+});

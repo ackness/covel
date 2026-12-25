@@ -4,8 +4,10 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { createProgram } from "../cli/program.ts";
 import { describeModels, keysPathOf, readModelsConfig, readSavedKeys, saveModels, testModelConnection } from "../cli/models.ts";
-import { scrubKey } from "../plugins/models/index.ts";
+import { models, parseModelRef, resolveProviderAuth, scrubKey } from "../plugins/models/index.ts";
+import { createWeb } from "../web/server.ts";
 
 function tempDir(t: test.TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), "covel-models-"));
@@ -279,4 +281,137 @@ test("saveModels and testModelConnection support anthropic and google without ur
     },
   );
   assert.equal(seenAuth, null);
+});
+
+test("empty env var matches runtime & CLI key resolution, credentials/secret URLs and bad refs are rejected, and corrupt models.json degrades safely", async (t) => {
+  const dir = tempDir(t);
+  const modelsPath = join(dir, "models.json");
+  const envName = "COVEL_EMPTY_ENV_TEST";
+  process.env[envName] = "";
+  t.after(() => delete process.env[envName]);
+
+  // #6: empty env var "" falls back identically to saved file key in BOTH CLI and runtime models plugin!
+  const url = "https://api.example.test/v1";
+  writeFileSync(modelsPath, JSON.stringify({ providers: { main: { url, key: envName } }, text: { default: "main/demo-1" } }));
+  writeFileSync(keysPathOf(modelsPath), JSON.stringify({ main: { url, key: "saved-file-secret" } }));
+  assert.deepEqual(resolveProviderAuth("main", { url, key: envName }, readSavedKeys(modelsPath)), { apiKey: "saved-file-secret", source: "file" });
+  let runtimeAuth: string | null = null;
+  const plugin = models(() => ({ config: readModelsConfig(modelsPath), keys: readSavedKeys(modelsPath) }), {
+    fetch: async (_u, init) => {
+      runtimeAuth = new Headers(init?.headers).get("authorization");
+      return new Response(
+        `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta: { content: "hi" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    },
+  });
+  const textMethod = plugin.provides.get("model@1")!.methods.text;
+  await textMethod!({ purpose: "default", messages: [{ role: "user", text: "hi" }], tools: [], preview: false }, { signal: AbortSignal.timeout(5000), preview: async () => {} } as never);
+  assert.equal(runtimeAuth, "Bearer saved-file-secret");
+
+  // #7 & #1: Reject embedded user:pass@ credentials, ANY query string or fragment, and non-http(s) provider URLs across read, save, and test.
+  for (const badUrl of [
+    "https://user:pass@api.example.test/v1",
+    "https://user@api.example.test/v1",
+    "https://api.example.test/v1?api_key=sk-123",
+    "https://api.example.test/v1?token=secret",
+    "https://api.example.test/v1?accessToken=fictional",
+    "https://api.example.test/v1?Authorization=Bearer+x",
+    "https://api.example.test/v1?clientSecret=s",
+    "https://api.example.test/v1?foo=bar",
+    "https://api.example.test/v1?",
+    "https://api.example.test/v1#frag",
+    "ftp://api.example.test/v1",
+  ]) {
+    assert.throws(() => saveModels(modelsPath, { providers: [{ name: "main", url: badUrl }], text: { default: "main/m" } }), `save must reject ${badUrl}`);
+    await assert.rejects(() => testModelConnection(modelsPath, { provider: "main", model: "m", url: badUrl }), `test must reject ${badUrl}`);
+    const badPath = join(dir, "bad-url.json");
+    writeFileSync(badPath, JSON.stringify({ providers: { main: { url: badUrl } }, text: { default: "main/m" } }));
+    assert.throws(() => readModelsConfig(badPath), `read must reject ${badUrl}`);
+  }
+
+  // #8: Provider declaring an empty env key with NO saved/entered fallback MUST fail BEFORE making any fetch call!
+  const missingEnvName = "COVEL_EMPTY_ENV_NO_FALLBACK";
+  process.env[missingEnvName] = "";
+  t.after(() => delete process.env[missingEnvName]);
+  const missingKeyPath = join(dir, "missing-key-models.json");
+  writeFileSync(missingKeyPath, JSON.stringify({ providers: { main: { url, key: missingEnvName } }, text: { default: "main/demo-1" } }));
+  let fetchCalls = 0;
+  const noKeyRes = await testModelConnection(
+    missingKeyPath,
+    { provider: "main", model: "demo-1", url },
+    { fetch: async () => { fetchCalls++; return new Response("{}", { status: 200 }); } },
+  );
+  assert.equal(noKeyRes.ok, false);
+  assert.equal(fetchCalls, 0, "testModelConnection must fail before making a network request when required env key is missing");
+  if (!noKeyRes.ok) assert.match(noKeyRes.error, new RegExp(missingEnvName));
+
+  // #13: Reject prototype keys, slashless refs, and whitespace-only/padded model ids on BOTH read and save, while preserving extra slashes.
+  assert.equal(parseModelRef("toString/m", { demo: {} }), undefined);
+  assert.equal(parseModelRef("demox", { demo: {} }), undefined);
+  assert.equal(parseModelRef("demo/", { demo: {} }), undefined);
+  assert.equal(parseModelRef("demo/   ", { demo: {} }), undefined);
+  assert.equal(parseModelRef("demo/ m", { demo: {} }), undefined);
+  assert.deepEqual(parseModelRef("openrouter/anthropic/claude-3", { openrouter: {} }), { providerName: "openrouter", modelId: "anthropic/claude-3" });
+  assert.throws(() => saveModels(modelsPath, { providers: [{ name: "main", url }], text: { default: "toString/m" } }));
+  assert.throws(() => saveModels(modelsPath, { providers: [{ name: "demo", url }], text: { default: "demox" } }));
+  const badRefPath = join(dir, "bad-ref-models.json");
+  for (const badText of [{ default: "demox", speech: "demox" }, { default: "demo/   " }, { default: "toString/m" }]) {
+    writeFileSync(badRefPath, JSON.stringify({ providers: { demo: { url } }, text: badText }));
+    assert.throws(() => readModelsConfig(badRefPath), `readModelsConfig must reject ${JSON.stringify(badText)}`);
+  }
+
+  // #13 & #14: Corrupt or invalid-ref models.json (including one that broke AFTER valid startup!) clears stale startup models on /start and never silently uses demo!
+  const corruptPath = join(dir, "corrupt-models.json");
+  writeFileSync(corruptPath, JSON.stringify({ providers: { main: { url } }, text: { default: "main/startup-model", speech: "main/tts-1" } }));
+  const prog = await createProgram({ games: join(dir, "games.db"), models: corruptPath });
+  const srv = createWeb(prog);
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  try {
+    const port = (srv.address() as { port: number }).port;
+    // Break models.json AFTER startup with invalid semantic refs ("demox") first, then broken JSON!
+    writeFileSync(corruptPath, JSON.stringify({ providers: { demo: { url } }, text: { default: "demox", speech: "demox" } }));
+    const badRefStart = (await (await fetch(`http://127.0.0.1:${port}/start`)).json()) as {
+      hasModel: boolean; hasSpeech: boolean; models: Record<string, string>; modelConfig: { providers: unknown[]; text: Record<string, string> }; modelConfigError?: string;
+    };
+    assert.equal(badRefStart.hasModel, false);
+    assert.equal(badRefStart.hasSpeech, false);
+    assert.deepEqual(badRefStart.models, {});
+    assert.deepEqual(badRefStart.modelConfig, { providers: [], text: {} });
+    assert.ok(badRefStart.modelConfigError);
+
+    writeFileSync(corruptPath, "{ broken json");
+    const startRes = await fetch(`http://127.0.0.1:${port}/start`);
+    assert.equal(startRes.status, 200);
+    const start = (await startRes.json()) as {
+      hasModel: boolean; hasSpeech: boolean; models: Record<string, string>; modelConfig: { providers: unknown[]; text: Record<string, string> }; modelConfigError?: string; canDebug?: boolean;
+    };
+    assert.equal(start.hasModel, false);
+    assert.equal(start.hasSpeech, false);
+    assert.deepEqual(start.models, {}, "stale startup options.models must not leak on corrupt config");
+    assert.deepEqual(start.modelConfig, { providers: [], text: {} });
+    assert.ok(start.modelConfigError, "GET /start must surface modelConfigError");
+    assert.equal(start.canDebug, true);
+    const debugRes = await fetch(`http://127.0.0.1:${port}/debug`);
+    assert.equal(debugRes.status, 200);
+    // Corrupt models.json stays untouched on disk and POST /models refuses to overwrite it.
+    const saveRes = await fetch(`http://127.0.0.1:${port}/models`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ providers: [{ name: "main", url }], text: { default: "main/m" } }),
+    });
+    assert.equal(saveRes.status >= 400, true);
+    assert.equal(readFileSync(corruptPath, "utf8"), "{ broken json");
+
+    // #13 CLI: cli/play.ts with corrupt models.json prints config error and does NOT claim fixed demo answers ("no_model").
+    const cliOut = execFileSync(
+      process.execPath,
+      ["cli/play.ts", "--packs", join(dir, "packs"), "--games", join(dir, "cli-games.db"), "--models", corruptPath, "--language", "en", "--game", "g-corrupt"],
+      { input: "/quit\n", encoding: "utf8" },
+    );
+    assert.match(cliOut, /Models config file is invalid/);
+    assert.doesNotMatch(cliOut, /fixed answers/i);
+  } finally {
+    srv.close();
+  }
 });

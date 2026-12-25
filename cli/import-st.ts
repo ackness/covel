@@ -1,12 +1,14 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { canonicalLanguage } from "#kernel";
+import { packFile, readWorld, worldsFolder } from "./packs.ts";
 import { extractPngCard, isPngBuffer } from "./st-png.ts";
 
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 export const MAX_LORE_ENTRIES = 500;
 const PACK_ID = /^[\w-]+$/;
 const REGEX_KEY = /^\/.+\/[a-z]*$/i;
+const UTF8_FATAL = new TextDecoder("utf-8", { fatal: true });
 
 export type ImportOptions = {
   input: string;
@@ -70,21 +72,50 @@ function readSafeFile(filePath: string): Buffer {
   return readFileSync(full);
 }
 
+function decodeUtf8(buf: Buffer, label: string): string {
+  try {
+    return UTF8_FATAL.decode(buf);
+  } catch {
+    throw new Error(`Invalid UTF-8 in ${label}`);
+  }
+}
+
+function builtinWorldIds(): Set<string> {
+  const ids = new Set<string>();
+  if (!existsSync(worldsFolder)) return ids;
+  for (const dir of readdirSync(worldsFolder, { withFileTypes: true })) {
+    if (dir.isDirectory() && existsSync(join(worldsFolder, dir.name, "world.json"))) {
+      ids.add(dir.name.toLowerCase());
+    }
+  }
+  return ids;
+}
+
 function assertSafeOutDir(target: string, stopAt?: string): void {
   const full = resolve(target);
-  if (existsSync(full)) {
+  try {
     const stat = lstatSync(full);
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`Output path is not a regular directory: ${target}`);
-    if (existsSync(join(full, "world.json"))) throw new Error(`Target already contains world.json: ${target}`);
+    const entries = readdirSync(full);
+    if (entries.length > 0) {
+      if (entries.includes("world.json")) throw new Error(`Target already contains world.json: ${target}`);
+      throw new Error(`Target directory is not empty: ${target}`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   const bound = stopAt ? dirname(resolve(stopAt)) : undefined;
   let parent = dirname(full);
   while (parent && parent !== dirname(parent)) {
-    if (existsSync(parent) && lstatSync(parent).isSymbolicLink()) {
-      throw new Error(`Refusing to write through symbolic link: ${parent}`);
+    try {
+      const stat = lstatSync(parent);
+      if (stat.isSymbolicLink()) throw new Error(`Refusing to write through symbolic link: ${parent}`);
+      if (!stat.isDirectory()) throw new Error(`Output parent is not a directory: ${parent}`);
+      if (!bound) break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     if (bound && parent === bound) break;
-    if (!bound && existsSync(parent)) break;
     parent = dirname(parent);
   }
 }
@@ -184,6 +215,8 @@ function collectLore(
 
     const loreChecks: [boolean, string][] = [
       [strList(entry.secondary_keys).length > 0 || strList(entry.keysecondary).length > 0, "lorebook secondary_keys / selective matching"],
+      [entry.use_regex === true || entry.useRegex === true, "lorebook use_regex"],
+      [entry.priority !== undefined && entry.priority !== null, "lorebook priority"],
       [entry.position !== undefined || entry.depth !== undefined || entry.role !== undefined, "lorebook prompt position / depth"],
       [entry.insertion_order !== undefined || entry.order !== undefined, "lorebook insertion_order"],
       [entry.useProbability === true || (typeof entry.probability === "number" && entry.probability < 100), "lorebook probability"],
@@ -239,8 +272,9 @@ export function importSillyTavern(options: ImportOptions): ImportResult {
     coverPng = extracted.sanitizedPng;
     for (const note of extracted.unsupported) unsupported.add(note);
   } else {
+    const text = decodeUtf8(primaryBuf, options.input);
     try {
-      primaryJson = JSON.parse(primaryBuf.toString("utf8"));
+      primaryJson = JSON.parse(text);
     } catch {
       throw new Error(`Expected a valid JSON or PNG SillyTavern file: ${options.input}`);
     }
@@ -255,9 +289,10 @@ export function importSillyTavern(options: ImportOptions): ImportResult {
   let extraLore: { name?: string; book?: Rec; entries: Rec[] } | null = null;
   if (options.lorebook) {
     const loreBuf = readSafeFile(options.lorebook);
+    const loreText = decodeUtf8(loreBuf, options.lorebook);
     let parsed: unknown;
     try {
-      parsed = JSON.parse(loreBuf.toString("utf8"));
+      parsed = JSON.parse(loreText);
     } catch {
       throw new Error(`Invalid lorebook JSON: ${options.lorebook}`);
     }
@@ -345,40 +380,77 @@ export function importSillyTavern(options: ImportOptions): ImportResult {
 
   if (extraLore) loreEntries.push(...collectLore(extraLore, charName, usedIds, unsupported));
 
-  const id = options.id ? options.id.trim() : slugify(title, "imported-world");
-  if (!PACK_ID.test(id)) throw new Error(`Invalid pack id "${id}"; use letters, digits, hyphens and underscores`);
-
+  const builtins = builtinWorldIds();
+  let id: string;
   let outDir: string;
-  if (options.out) outDir = options.id ? join(resolve(options.out), id) : resolve(options.out);
-  else if (options.packsDir) outDir = join(resolve(options.packsDir), id);
-  else throw new Error("Expected --out <dir> or --packs <dir>");
+  if (options.id) {
+    id = options.id.trim();
+    if (!PACK_ID.test(id)) throw new Error(`Invalid pack id "${id}"; use letters, digits, hyphens and underscores`);
+    if (builtins.has(id.toLowerCase())) throw new Error(`Pack id "${id}" conflicts with a built-in world; choose a different --id`);
+    if (options.out) outDir = join(resolve(options.out), id);
+    else if (options.packsDir) outDir = join(resolve(options.packsDir), id);
+    else throw new Error("Expected --out <dir> or --packs <dir>");
+  } else if (options.out) {
+    outDir = resolve(options.out);
+    id = basename(outDir);
+  } else if (options.packsDir) {
+    const base = slugify(title, "imported-world");
+    const root = resolve(options.packsDir);
+    id = base;
+    if (builtins.has(id.toLowerCase())) {
+      for (let n = 2; ; n++) {
+        const candidate = `${base}-${n}`;
+        if (!builtins.has(candidate.toLowerCase()) && !existsSync(join(root, candidate))) {
+          id = candidate;
+          break;
+        }
+      }
+    }
+    outDir = join(root, id);
+  } else {
+    throw new Error("Expected --out <dir> or --packs <dir>");
+  }
+
   const folderId = basename(outDir);
   if (!PACK_ID.test(folderId)) throw new Error(`Output folder name "${folderId}" must match /^[\\w-]+$/`);
+  if (builtins.has(folderId.toLowerCase())) {
+    throw new Error(`Pack id "${folderId}" conflicts with a built-in world; choose a different --id or folder name`);
+  }
   assertSafeOutDir(outDir, options.out ?? options.packsDir);
 
-  const fileMap = (name: string) => (language === "en" ? { en: name } : { en: name, [language]: name });
-  const textMap = (value: string) => (language === "en" ? { en: value } : { en: value, [language]: value });
+  const worldFile = language === "en" ? "world.md" : `world.${language}.md`;
+  const loreFile = language === "en" ? "lore.json" : `lore.${language}.json`;
 
   const manifest = {
-    title: textMap(title),
-    summary: textMap(summary),
+    title: { [language]: title },
+    summary: { [language]: summary },
     ...(coverPng ? { cover: "cover.png" } : {}),
     main: "official.narrator",
     plugins: ["official.narrator", "official.bookkeeper", "official.lore"],
     settings: {
-      "official.narrator": { world: { file: fileMap("world.md") } },
-      "official.lore": { entries: { file: fileMap("lore.json") } },
+      "official.narrator": { world: { file: { [language]: worldFile } } },
+      "official.lore": { entries: { file: { [language]: loreFile } } },
     },
   };
 
-  mkdirSync(outDir, { recursive: true });
-  const files = ["world.json", "world.md", "lore.json"];
-  writeFileSync(join(outDir, "world.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
-  writeFileSync(join(outDir, "world.md"), worldSections.join("\n\n") + "\n", "utf8");
-  writeFileSync(join(outDir, "lore.json"), JSON.stringify(loreEntries, null, 2) + "\n", "utf8");
-  if (coverPng) {
-    writeFileSync(join(outDir, "cover.png"), coverPng);
-    files.push("cover.png");
+  const parentDir = dirname(outDir);
+  mkdirSync(parentDir, { recursive: true });
+  const stageDir = mkdtempSync(join(parentDir, ".covel-import-"));
+  const files = ["world.json", worldFile, loreFile];
+  try {
+    writeFileSync(join(stageDir, "world.json"), JSON.stringify(manifest, null, 2) + "\n", { encoding: "utf8", flag: "wx" });
+    writeFileSync(join(stageDir, worldFile), worldSections.join("\n\n") + "\n", { encoding: "utf8", flag: "wx" });
+    writeFileSync(join(stageDir, loreFile), JSON.stringify(loreEntries, null, 2) + "\n", { encoding: "utf8", flag: "wx" });
+    if (coverPng) {
+      writeFileSync(join(stageDir, "cover.png"), coverPng, { flag: "wx" });
+      files.push("cover.png");
+    }
+    readWorld(stageDir);
+    for (const name of files) packFile(stageDir, name);
+    renameSync(stageDir, outDir);
+  } catch (error) {
+    rmSync(stageDir, { recursive: true, force: true });
+    throw error;
   }
 
   return {
