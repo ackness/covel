@@ -183,5 +183,15 @@
   "combat_none": "戦闘なし",
   "extra_plugins": "追加プラグイン",
   "reset_world_default": "世界の既定に戻す",
-  "customized_badge": "カスタム"
+  "customized_badge": "カスタム",
+  "author_create": "新しい世界を作る",
+  "author_revise": "世界を修正",
+  "author_translate": "世界を翻訳",
+  "author_prompt": "遊びたい世界のアイデアを入力",
+  "author_request": "何を変更・追加しますか？",
+  "author_slug": "世界 ID（任意）",
+  "author_target_lang": "翻訳先の言語",
+  "author_working": "処理中…",
+  "author_pure_note": "Covel の検証を通る純データ世界パックを作成します（コードは生成しません）。",
+  "author_submit": "作成・適用"
 }

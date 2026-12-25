@@ -183,5 +183,15 @@
   "combat_none": "无战斗",
   "extra_plugins": "附加插件",
   "reset_world_default": "恢复世界默认",
-  "customized_badge": "已自定义"
+  "customized_badge": "已自定义",
+  "author_create": "创作新世界",
+  "author_revise": "修改世界",
+  "author_translate": "翻译世界",
+  "author_prompt": "描述你想游玩的世界设定",
+  "author_request": "你想修改或补充什么？",
+  "author_slug": "世界 ID（可选）",
+  "author_target_lang": "目标语言",
+  "author_working": "处理中……",
+  "author_pure_note": "生成经 Covel 校验的纯数据世界包（不会生成代码）。",
+  "author_submit": "生成并校验"
 }

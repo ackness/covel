@@ -183,5 +183,15 @@
   "combat_none": "No combat",
   "extra_plugins": "Additional plugins",
   "reset_world_default": "Reset to world default",
-  "customized_badge": "Customized"
+  "customized_badge": "Customized",
+  "author_create": "Create world",
+  "author_revise": "Revise world",
+  "author_translate": "Translate world",
+  "author_prompt": "Describe the world you want to play",
+  "author_request": "What would you like to change?",
+  "author_slug": "World ID (optional)",
+  "author_target_lang": "Target language",
+  "author_working": "Working…",
+  "author_pure_note": "Creates a pure-data world pack checked by Covel (no code generated).",
+  "author_submit": "Apply"
 }
