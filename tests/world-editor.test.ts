@@ -554,4 +554,45 @@ test("editor splits shared file refs, preserves nested file refs and JSON string
   await symlink(join(dir, "missing-target"), brokenPacks);
   await assert.rejects(readWorldEditorState(brokenPacks, "bilingual-time", "en", gamesDb), { code: "not_allowed" });
   await assert.rejects(authorCreateWorld({ packsDir: brokenPacks, gamesFile: gamesDb, prompt: "Test", slug: "broken-test", language: "en" }), { code: "not_allowed" });
+
+  // Self-audit Blocker #1: switching or clearing theme clears stale manifest.themeSettings instead of locking the editor out.
+  const themedDir = join(packsDir, "themed-world");
+  await mkdir(themedDir, { recursive: true });
+  await writeFile(join(themedDir, "world.en.md"), "# Themed\n\nMist over ink.\n");
+  await writeFile(join(themedDir, "world.json"), JSON.stringify({
+    title: { en: "Themed World" },
+    summary: { en: "Uses ink-mist settings." },
+    theme: "ink-mist",
+    themeSettings: { proseIndent: false },
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    settings: { "official.narrator": { world: { file: { en: "world.en.md" } } } },
+  }));
+  const themedEd = await readWorldEditorState(packsDir, "themed-world", "en", gamesDb);
+  const keepTheme = {
+    version: themedEd.version, language: "en", title: "Themed World", summary: "Still ink-mist.",
+    theme: "ink-mist", main: "official.narrator", plugins: ["official.narrator"], settings: themedEd.settings,
+  };
+  assert.deepEqual(await checkWorldEditorData(packsDir, "themed-world", keepTheme, gamesDb), { ok: true, problems: [] });
+  await saveWorldEditorData(packsDir, "themed-world", keepTheme, { gamesFile: gamesDb });
+  assert.deepEqual(JSON.parse(await readFile(join(themedDir, "world.json"), "utf8")).themeSettings, { proseIndent: false });
+
+  const afterKeep = await readWorldEditorState(packsDir, "themed-world", "en", gamesDb);
+  const switchTheme = { ...keepTheme, version: afterKeep.version, theme: "midnight-dossier" };
+  assert.deepEqual(await checkWorldEditorData(packsDir, "themed-world", switchTheme, gamesDb), { ok: true, problems: [] });
+  await saveWorldEditorData(packsDir, "themed-world", switchTheme, { gamesFile: gamesDb });
+  const switchedManifest = JSON.parse(await readFile(join(themedDir, "world.json"), "utf8"));
+  assert.equal(switchedManifest.theme, "midnight-dossier");
+  assert.equal(switchedManifest.themeSettings, undefined);
+  assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), themedDir, gamesDb)).problems, []);
+
+  // Also test clearing theme back to default when themeSettings are present.
+  await writeFile(join(themedDir, "world.json"), JSON.stringify({ ...switchedManifest, themeSettings: { dossierStamp: false } }));
+  const afterStamp = await readWorldEditorState(packsDir, "themed-world", "en", gamesDb);
+  const clearTheme = { ...keepTheme, version: afterStamp.version, theme: "" };
+  assert.deepEqual(await checkWorldEditorData(packsDir, "themed-world", clearTheme, gamesDb), { ok: true, problems: [] });
+  await saveWorldEditorData(packsDir, "themed-world", clearTheme, { gamesFile: gamesDb });
+  const clearedManifest = JSON.parse(await readFile(join(themedDir, "world.json"), "utf8"));
+  assert.equal(clearedManifest.theme, undefined);
+  assert.equal(clearedManifest.themeSettings, undefined);
 });

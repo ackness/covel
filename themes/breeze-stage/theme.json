@@ -34,7 +34,7 @@
       "max": 75,
       "step": 5,
       "unit": "%",
-      "default": 36,
+      "default": 35,
       "cssVar": "--theme-scrim"
     },
     "dialogueFrame": {

@@ -1,7 +1,7 @@
 import type { Json } from "#kernel";
 import type { SchemaNode } from "../messages.ts";
 import {
-  APPEARANCE_LIMITS, CUSTOM_PREFIX, THEME_SETTINGS_KEY,
+  APPEARANCE_LIMITS, CUSTOM_PREFIX, THEME_REF_RE, THEME_SETTINGS_KEY,
   isValidScopeId, listScopedAppearanceKeys, listScopedAppearances, scopedAppearanceKey,
   validateCustomTheme, validateOverrides, validateScopedAppearance, validateThemeSettingsByTheme,
   type AppearanceOverrides, type CustomTheme, type ScopedAppearance, type StorageLike, type ThemeSettingsByTheme,
@@ -29,15 +29,12 @@ const JSON_KEYS = ["appearance", "customThemes", THEME_SETTINGS_KEY, "pluginDefa
 const PREF_KEYS = [...STR_KEYS, ...BOOL_KEYS, ...JSON_KEYS, "soundVolume", "visibleMessages"] as const;
 
 const LANG_RE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i;
-const THEME_RE = /^(?:follow|(?:custom:)?[a-z0-9][a-z0-9-]{0,31})$/;
 const PLUGIN_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
-const REMOTE_RE = /url\s*\(|@import|https?:|data:|javascript:|expression\s*\(/i;
 const SENSITIVE_WORDS = new Set([
   "secret", "secrets", "password", "passwd", "passphrase", "token", "tokens",
   "cred", "creds", "credential", "credentials", "auth", "authorization",
   "cookie", "cookies", "key", "keys", "apikey", "accesskey", "privatekey", "bearer",
 ]);
-const PROTO = new Set(["__proto__", "constructor", "prototype"]);
 
 const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const isSensitiveKey = (key: string): boolean =>
@@ -116,7 +113,7 @@ function checkSchemaValue(s: SchemaNode, val: unknown, depth = 0): { ok: true; v
     if (keys.length > 64) return { ok: false };
     const out: Record<string, Json> = {};
     for (const k of keys) {
-      if (PROTO.has(k) || isSensitiveKey(k)) return { ok: false };
+      if (k in {} || isSensitiveKey(k)) return { ok: false };
       const prop = s.properties && Object.hasOwn(s.properties, k) ? s.properties[k] : (isObj(s.additionalProperties) ? (s.additionalProperties as SchemaNode) : undefined);
       const c = prop ? checkSchemaValue(prop, val[k], depth + 1) : { ok: false as const };
       if (!c.ok) return c;
@@ -134,14 +131,14 @@ export function sanitizePluginDefaults(raw: unknown, schemas: PluginSchemas | un
   if (pluginIds.length > 64 && strict) return { ok: false, reason: "invalid_plugin_defaults" };
   const defs: Record<string, Record<string, Json>> = {};
   for (const p of pluginIds.slice(0, 64)) {
-    const props = !PROTO.has(p) && !isSensitiveKey(p) && PLUGIN_RE.test(p) && schemas && Object.hasOwn(schemas, p) ? schemas[p]?.properties : undefined;
+    const props = !(p in {}) && !isSensitiveKey(p) && PLUGIN_RE.test(p) && schemas && Object.hasOwn(schemas, p) ? schemas[p]?.properties : undefined;
     const rawFields = raw[p];
     if (!props || !isObj(rawFields)) { if (strict) return { ok: false, reason: "invalid_plugin_defaults" }; continue; }
     const fieldKeys = Object.keys(rawFields);
     if (fieldKeys.length > 64 && strict) return { ok: false, reason: "invalid_plugin_defaults" };
     const fields: Record<string, Json> = {};
     for (const k of fieldKeys.slice(0, 64)) {
-      const checked = !PROTO.has(k) && !isSensitiveKey(k) && Object.hasOwn(props, k) ? checkSchemaValue(props[k]!, rawFields[k], 1) : { ok: false as const };
+      const checked = !(k in {}) && !isSensitiveKey(k) && Object.hasOwn(props, k) ? checkSchemaValue(props[k]!, rawFields[k], 1) : { ok: false as const };
       if (checked.ok) fields[k] = checked.value;
       else if (strict) return { ok: false, reason: "invalid_plugin_defaults" };
     }
@@ -150,11 +147,11 @@ export function sanitizePluginDefaults(raw: unknown, schemas: PluginSchemas | un
   return { ok: true, value: defs };
 }
 
-export function validateSettingsBundle(raw: unknown, strict = false, schemas?: PluginSchemas): { ok: true; settings: SettingsBundle } | { ok: false; reason: string } {
+function validateSettingsBundle(raw: unknown, strict = false, schemas?: PluginSchemas): { ok: true; settings: SettingsBundle } | { ok: false; reason: string } {
   if (!isObj(raw)) return { ok: false, reason: "invalid_settings" };
   const out: SettingsBundle = {};
   const strRules: Record<(typeof STR_KEYS)[number], (v: string) => boolean> = {
-    language: (v) => v.length <= 24 && LANG_RE.test(v), theme: (v) => THEME_RE.test(v),
+    language: (v) => v.length <= 24 && LANG_RE.test(v), theme: (v) => THEME_REF_RE.test(v),
     mode: (v) => v === "dark" || v === "light", readingWidth: (v) => v === "narrow" || v === "normal" || v === "wide", viewMode: (v) => v === "read" || v === "stage",
   };
   for (const k of STR_KEYS) {
@@ -178,22 +175,16 @@ export function validateSettingsBundle(raw: unknown, strict = false, schemas?: P
     else if (strict) return { ok: false, reason: "invalid_visible_messages" };
   }
   if (raw.appearance !== undefined) {
-    if (REMOTE_RE.test(JSON.stringify(raw.appearance))) { if (strict) return { ok: false, reason: "unsafe_appearance" }; }
-    else {
-      const checked = validateOverrides(raw.appearance, true);
-      if (checked.ok && Object.keys(checked.value).length > 0) out.appearance = checked.value;
-      else if (!checked.ok && strict) return checked;
-    }
+    const checked = validateOverrides(raw.appearance, true);
+    if (checked.ok && Object.keys(checked.value).length > 0) out.appearance = checked.value;
+    else if (!checked.ok && strict) return checked;
   }
   if (raw.customThemes !== undefined) {
     if (!Array.isArray(raw.customThemes) || (strict && raw.customThemes.length > APPEARANCE_LIMITS.maxThemes)) {
       if (strict) return { ok: false, reason: "invalid_custom_themes" };
-    } else if (strict && REMOTE_RE.test(JSON.stringify(raw.customThemes))) {
-      return { ok: false, reason: "unsafe_custom_themes" };
     } else {
       const seen = new Set<string>(), themes: CustomTheme[] = [];
       for (const item of raw.customThemes) {
-        if (!strict && REMOTE_RE.test(JSON.stringify(item))) continue;
         const checked = validateCustomTheme(item, true);
         if (!checked.ok) { if (strict) return checked; continue; }
         if (!seen.has(checked.theme.id)) {
@@ -206,12 +197,9 @@ export function validateSettingsBundle(raw: unknown, strict = false, schemas?: P
     }
   }
   if (raw.themeSettings !== undefined) {
-    if (REMOTE_RE.test(JSON.stringify(raw.themeSettings))) { if (strict) return { ok: false, reason: "unsafe_theme_settings" }; }
-    else {
-      const checked = validateThemeSettingsByTheme(raw.themeSettings, strict);
-      if (!checked.ok) { if (strict) return checked; }
-      else if (Object.keys(checked.value).length > 0) out.themeSettings = checked.value;
-    }
+    const checked = validateThemeSettingsByTheme(raw.themeSettings, strict);
+    if (!checked.ok) { if (strict) return checked; }
+    else if (Object.keys(checked.value).length > 0) out.themeSettings = checked.value;
   }
   for (const field of ["worldAppearances", "gameAppearances"] as const) {
     if (raw[field] === undefined) continue;
@@ -220,8 +208,7 @@ export function validateSettingsBundle(raw: unknown, strict = false, schemas?: P
     if (entries.length > APPEARANCE_LIMITS.maxScopes && strict) return { ok: false, reason: `invalid_${field}` };
     const map: Record<string, ScopedAppearance> = {};
     for (const [id, entry] of entries.slice(0, APPEARANCE_LIMITS.maxScopes)) {
-      if (PROTO.has(id) || isSensitiveKey(id) || !isValidScopeId(id)) { if (strict) return { ok: false, reason: `invalid_${field}` }; continue; }
-      if (REMOTE_RE.test(JSON.stringify(entry))) { if (strict) return { ok: false, reason: `unsafe_${field}` }; continue; }
+      if (!isValidScopeId(id)) { if (strict) return { ok: false, reason: `invalid_${field}` }; continue; }
       const checked = validateScopedAppearance(entry, strict);
       if (!checked.ok) { if (strict) return checked; continue; }
       if (Object.keys(checked.value).length > 0) map[id] = checked.value;
@@ -300,12 +287,8 @@ function writePrefTransaction(store: StoreLike, writes: readonly [string, string
 export function applySettings(s: SettingsBundle, store: StoreLike | undefined = defStore()): StorageResult {
   if (!store) return { ok: true };
   const scopedWrites = new Map<string, string | undefined>(listScopedAppearanceKeys(store).map((k) => [k, undefined]));
-  for (const [id, val] of Object.entries(s.worldAppearances ?? {})) {
-    if (isValidScopeId(id) && Object.keys(val).length > 0) scopedWrites.set(scopedAppearanceKey("world", id), JSON.stringify(val));
-  }
-  for (const [id, val] of Object.entries(s.gameAppearances ?? {})) {
-    if (isValidScopeId(id) && Object.keys(val).length > 0) scopedWrites.set(scopedAppearanceKey("game", id), JSON.stringify(val));
-  }
+  for (const [scope, map] of [["world", s.worldAppearances], ["game", s.gameAppearances]] as const)
+    for (const [id, val] of Object.entries(map ?? {})) if (isValidScopeId(id) && Object.keys(val).length > 0) scopedWrites.set(scopedAppearanceKey(scope, id), JSON.stringify(val));
   return writePrefTransaction(store, [
     ...STR_KEYS.map((k): [string, string | undefined] => [k, s[k]]),
     ...BOOL_KEYS.map((k): [string, string | undefined] => [k, s[k] !== undefined ? (s[k] ? "1" : "0") : undefined]),

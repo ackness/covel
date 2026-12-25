@@ -507,6 +507,22 @@ test("theme.json declarative settings validate types, targets, and bounds and lo
   assert.match(packs.errors.get(badRangeDir) ?? "", /columnWidth.*between 52 and 84/);
   assert.ok(packs.errors.has(badCssDir), "unsafe CSS in world themeSettings must be rejected");
   assert.equal(validateThemeSettings(validManifest.settings, { unknownKey: true }).errors.length, 1);
+  assert.equal(validateThemeSettings(validManifest.settings, { columnWidth: 71 }).errors.length, 1);
+  assert.equal(
+    themeManifest.safeParse({
+      title: { en: "Bad Step" },
+      settings: { dim: { type: "number", default: 36, min: 10, max: 75, step: 5, cssVar: "--theme-dim", label: { en: "Dim" } } },
+    }).success,
+    false,
+  );
+  assert.equal(
+    themeManifest.safeParse({
+      title: { en: "Float Step" },
+      settings: { scale: { type: "number", default: 0.3, min: 0.1, max: 1, step: 0.1, cssVar: "--theme-scale", label: { en: "Scale" } } },
+    }).success,
+    true,
+  );
+  assert.equal(packs.themes.get("breeze-stage")?.settings?.sceneryDim?.default, 35);
 
   const { plugins, texts } = await loadPlugins(packs);
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...plugins], texts });

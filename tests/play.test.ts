@@ -8,7 +8,7 @@ import { createKernel, type Game } from "#kernel";
 import bookkeeper from "../plugins/bookkeeper/index.ts";
 import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
-import { loadWorld } from "../cli/program.ts";
+import { loadWorld, solveForm, type ReadableForm } from "../cli/program.ts";
 import { fixtureWorlds, mistHarbourFolder } from "./fixtures.ts";
 import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 
@@ -455,4 +455,14 @@ test("CLI submits budgeted focus form via auto, pauses /auto on focus form, and 
   );
   assert.notEqual(restoreRes.status, 0);
   assert.match(restoreRes.stderr, /valid Covel saved game/i);
+
+  // solveForm respects field.min when budget.costs is set and base < min (never drops below min).
+  const makeForm = (value: number, total: number, exact: boolean): ReadableForm => ({
+    type: "form", submit: "Go", call: "character@1/allocate", input: {}, inline: false,
+    budget: { total, exact, costs: [0, 1, 2, 3, 4] },
+    fields: [{ kind: "number", name: "a", label: "A", value, min: 10, max: 12, step: 1, base: 8 }],
+  });
+  assert.deepEqual(solveForm(makeForm(10, 3, true)), { a: 11 });
+  assert.deepEqual(solveForm(makeForm(10, 1, false)), { a: 10 });
+  assert.deepEqual(solveForm(makeForm(8, 2, false)), { a: 10 });
 });

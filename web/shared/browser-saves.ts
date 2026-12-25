@@ -1,4 +1,4 @@
-import type { Start } from "../messages.ts";
+import type { ForkedFrom, Start } from "../messages.ts";
 
 export type SavedStep = { seq: number; parent: number | null; time: string; call: { name?: string; request?: string; input?: unknown } };
 export type SavedFile = { covel: 1; steps: SavedStep[] };
@@ -19,6 +19,10 @@ const idbReq = <T>(req: IDBRequest<T>) => new Promise<T>((res, rej) => { req.ons
 const getIdb = (): IDBFactory | undefined => { try { return globalThis.indexedDB; } catch { return undefined; } };
 const getLocks = (): LockManager | undefined => { try { return globalThis.navigator?.locks; } catch { return undefined; } };
 const stripLease = ({ lease: _l, ...rest }: BrowserSaveRecord): BrowserSaveRecord => rest;
+function forkedFromOf(save: SavedFile): ForkedFrom | undefined {
+  const raw = (save.steps[0]?.call?.input as { forkedFrom?: unknown } | null)?.forkedFrom as { game?: unknown; step?: unknown } | undefined;
+  return raw && typeof raw === "object" && !Array.isArray(raw) && typeof raw.game === "string" && raw.game.length > 0 && Number.isInteger(raw.step) && (raw.step as number) >= 0 ? { game: raw.game, step: raw.step as number } : undefined;
+}
 export const isLiveOnServer = (id: string) => live.has(id);
 export const saveIssueKey = (issue: SaveIssue) => `browser_save_${issue}`;
 
@@ -132,7 +136,10 @@ export async function syncBrowserGames(info: Start): Promise<SaveIssue | undefin
   for (const r of res.value) {
     if (r.deleted) continue;
     revs.set(r.id, r.rev);
-    if (!byId.has(r.id)) byId.set(r.id, { id: r.id, world: r.world, time: r.time, ...(r.title ? { title: r.title } : {}) });
+    if (!byId.has(r.id)) {
+      const forkedFrom = forkedFromOf(r.save);
+      byId.set(r.id, { id: r.id, world: r.world, time: r.time, ...(r.title && { title: r.title }), ...(forkedFrom && { forkedFrom }) });
+    }
   }
   return (info.games = [...byId.values()].sort((a, b) => (b.time < a.time ? -1 : b.time > a.time ? 1 : 0)), undefined);
 }

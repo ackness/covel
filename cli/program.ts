@@ -163,7 +163,7 @@ export function isV1Save(file: unknown): boolean {
   return hasItem("turnResults", hasV1Result) && hasItem("messages", hasV1Msg);
 }
 
-export async function restore(kernel: Kernel, packs: Packs, file: unknown, id?: string) {
+async function restoreGame(kernel: Kernel, packs: Packs, file: unknown, opts?: { id?: string; allowMissingWorld?: boolean }) {
   if (isV1Save(file)) throw fail("v1_save", "This is a Covel V1 save and cannot be converted. Play it in Covel V1, or start a new game in V3.");
   let steps: Step[];
   let world: string;
@@ -188,15 +188,15 @@ export async function restore(kernel: Kernel, packs: Packs, file: unknown, id?: 
       if (missing(packs, plugins)) throw fail("not_found", "Missing plugin");
       if (step.shows.some(({ block }) => block.type === "choices" || block.type === "form")) throw fail("invalid_input", "Choices and forms belong in views");
     }
-    const pack = packs.worlds.get(world);
-    if (!pack || pack.extends || extensions.some((id) => packs.worlds.get(id)?.extends !== world))
+    const pack = !opts?.allowMissingWorld ? packs.worlds.get(world) : undefined;
+    if (!opts?.allowMissingWorld && (!pack || pack.extends || extensions.some((ext) => packs.worlds.get(ext)?.extends !== world)))
       throw fail("not_found", "Missing world or extension");
   } catch (error) {
     const { code } = toFailure(error);
     if (code === "not_found" || code === "unavailable") throw fail("missing_pack", "Missing world, extension or plugin");
     throw fail("invalid_save", "Invalid saved game");
   }
-  const gameId = id ?? await freshId(kernel, world);
+  const gameId = opts?.id ?? await freshId(kernel, world);
   try {
     return await kernel.restore(gameId, steps);
   } catch (error) {
@@ -207,6 +207,8 @@ export async function restore(kernel: Kernel, packs: Packs, file: unknown, id?: 
     throw error;
   }
 }
+
+export const restore = (kernel: Kernel, packs: Packs, file: unknown) => restoreGame(kernel, packs, file);
 
 function collectAssetIds(value: unknown, out: Set<string>): void {
   if (typeof value === "string") { if (assetIdSchema.safeParse(value).success) out.add(value); return; }
@@ -289,7 +291,7 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
     forkedSteps[0]!.call.input = { ...originInput, world: origin.world, extensions: origin.extensions, forkedFrom };
     const payload = { covel: 1 as const, steps: forkedSteps };
     opts.beforeRestore?.(payload);
-    const game = await restore(kernel, packs, payload, newId);
+    const game = await restoreGame(kernel, packs, payload, { id: newId, allowMissingWorld: true });
     restoredId = game.id;
     if (title) await kernel.rename(game.id, title);
     return { game, id: game.id, world: origin.world, title, forkedFrom, clonedAssets };
@@ -313,14 +315,15 @@ export function solveForm(form: ReadableForm): Record<string, Json> {
   if (!form.budget) return out;
   const { total, exact, costs } = form.budget;
   const nums = form.fields.filter((f): f is Extract<ReadableForm["fields"][number], { kind: "number" }> => f.kind === "number");
-  const costOf = (f: (typeof nums)[number], v: number) => (costs ? costs[v - (f.base ?? f.min)]! : v - (f.base ?? f.min));
-  const cur = nums.reduce((s, f) => s + costOf(f, f.value), 0);
-  if (cur <= total && (!exact || cur === total)) return out;
+  const range = (f: (typeof nums)[number]): [number, number] => [costs ? Math.max(f.min, f.base ?? f.min) : f.min, costs ? Math.min(f.max, (f.base ?? f.min) + costs.length - 1) : f.max];
+  const costOf = (f: (typeof nums)[number], v: number) => (costs ? (costs[Math.max(0, Math.min(costs.length - 1, v - (f.base ?? f.min)))] ?? 0) : v - (f.base ?? f.min));
+  const validCur = nums.every((f) => { const [lo, hi] = range(f); return f.value >= lo && f.value <= hi; });
+  const cur = validCur ? nums.reduce((s, f) => s + costOf(f, f.value), 0) : NaN;
+  if (validCur && cur <= total && (!exact || cur === total)) return out;
   const maxDrop = nums.reduce((s, f) => s + (costs ? 0 : Math.max(0, (f.base ?? f.min) - f.min)), 0);
   let dp = new Map<number, number[]>([[0, []]]);
   for (const f of nums) {
-    const base = f.base ?? f.min, lo = costs ? base : f.min, hi = costs ? Math.min(f.max, base + costs.length - 1) : f.max;
-    const next = new Map<number, number[]>();
+    const [lo, hi] = range(f), next = new Map<number, number[]>();
     for (const [spent, chosen] of dp) for (let v = lo; v <= hi; v += f.step) {
       const sum = spent + costOf(f, v);
       if (sum <= total + maxDrop && !next.has(sum)) next.set(sum, [...chosen, v]);
