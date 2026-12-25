@@ -583,3 +583,34 @@ test("duplicate point ids are rejected directly on create, planner ignores read-
   assert.equal(brokenRes.ok, false);
   assert.equal(brokenRes.error.code, "invalid_input");
 });
+
+test("opening narrator receives post-reward sheet and item facts regardless of plugin registration order", async () => {
+  for (const mainId of ["official.narrator", "official.narrator-dialogue", "official.narrator-cast", "official.narrator-gm", "official.narrator-spectator"] as const) {
+    const prompts: string[] = [];
+    const spyModel = definePlugin({ id: "test.open-model", scope: "host" }).provide(model, {
+      async text({ purpose, messages }) {
+        if (purpose === "narrate" || purpose === "actor") prompts.push(messages.at(-1)!.text);
+        return { model: "test", text: "The dock lights flare.", toolCalls: [], usage: { input: 10, cached: 0, output: 10 } };
+      },
+    });
+    const kernel = createKernel({ plugins: [storageSqlite(":memory:"), spyModel, ...gamePlugins], texts: officialTexts });
+    // Put sheet and items BEFORE plot so plot.tell() would run last if not settled upfront.
+    const game = await kernel.create({
+      id: `open-${mainId}`,
+      main: mainId,
+      plugins: [mainId, "official.sheet", "official.items", "official.plot"],
+      settings: {
+        [mainId]: mainId === "official.narrator-cast" ? { world: "Pier.", cast: [{ id: "su", name: "Su", voice: "Calm." }] } : { world: "Pier." },
+        "official.sheet": { values: [{ id: "score", name: "Score", start: 0, min: 0, max: 10, rule: "Points." }] },
+        "official.items": { start: [] },
+        "official.plot": {
+          points: [{ id: "start-stage", stage: "Prologue", rewards: [{ value: "score", by: 2 }, { item: "Key" }] }],
+        },
+      },
+    });
+    await game.resume();
+    assert.ok(prompts.length >= 1, `${mainId} should narrate opening`);
+    assert.match(prompts[0]!, /Score: 2\/10/, `${mainId} should receive post-reward score`);
+    assert.match(prompts[0]!, /Key/, `${mainId} should receive post-reward item`);
+  }
+});

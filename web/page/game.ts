@@ -37,9 +37,13 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   const stopRequest = () => void post(`${path}/stop`, null);
   let isSpectator = false;
   let autoLeft = 0;
+  let autoGen = 0;
   let autoTimer: ReturnType<typeof setTimeout> | undefined;
+  let afterAuto: (() => void) | undefined;
   const stopAuto = (abort = false) => {
+    autoGen += 1;
     autoLeft = 0;
+    afterAuto = undefined;
     if (autoTimer) (clearTimeout(autoTimer), (autoTimer = undefined));
     if (abort && busy()) stopRequest();
     update();
@@ -172,28 +176,33 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   const needsChoice = () => !focus.classList.contains("ideas") && focus.childElementCount > 0;
 
   function startAuto(): void {
+    if (!isSpectator || needsChoice() || busy()) return;
     const n = Math.min(20, Math.max(1, Math.trunc(Number(autoLimit.value) || 3)));
     autoLimit.value = String(n);
+    autoGen += 1;
     autoLeft = n;
-    void stepAuto();
+    void stepAuto(autoGen, seen);
   }
 
-  async function stepAuto(): Promise<void> {
-    if (autoLeft <= 0 || left.signal.aborted || needsChoice() || busy()) return;
+  async function stepAuto(gen: number, expectedSeen: number): Promise<void> {
+    if (gen !== autoGen || autoLeft <= 0 || !isSpectator || left.signal.aborted || needsChoice() || busy()) return;
+    if (seen !== expectedSeen) return stopAuto(false);
     const before = seen;
-    if (!(await call("main@1/respond", { text: t("auto_prompt") }))) return;
+    if (!(await call("main@1/respond", { text: t("auto_prompt") }, undefined, expectedSeen))) return;
+    if (gen !== autoGen) return;
     if (autoLeft > 0) autoLeft -= 1;
     update();
     const schedule = () => {
-      if (autoLeft <= 0 || autoTimer !== undefined || left.signal.aborted || needsChoice() || notice.childNodes.length || busy()) return;
+      if (gen !== autoGen || autoLeft <= 0 || autoTimer !== undefined || !isSpectator || left.signal.aborted || needsChoice() || notice.childNodes.length || busy()) return;
+      const nextExpected = seen;
       autoTimer = setTimeout(() => {
         autoTimer = undefined;
-        void stepAuto();
+        void stepAuto(gen, nextExpected);
       }, 220);
       update();
     };
     if (seen !== before) schedule();
-    else afterViews = schedule;
+    else afterAuto = schedule;
   }
 
   function edit(step?: ShownStep, clear = false): void {
@@ -282,6 +291,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         state.leave();
         return void frame(world, {}, el("p", { className: "notice", role: "alert", textContent: t("removed") }));
       case "screen": {
+        stopAuto(false);
         details.close(); // What it shows may have been undone.
         side.closeDrawer();
         if (editing && !event.steps.some((step) => step.seq === editing!.seq)) edit();
@@ -322,7 +332,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         stageView.clearPreview();
         working = false;
         seen = event.seen;
-        isSpectator = event.on.includes("official.narrator-spectator");
+        isSpectator = event.main === "official.narrator-spectator";
         if (event.scene.length === 0) {
           if (knownCast.size > 0) {
             knownCast.clear();
@@ -355,10 +365,17 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
       }
     }
     update();
-    if (event.type === "views" && afterViews) {
-      const next = afterViews;
-      afterViews = undefined;
-      next();
+    if (event.type === "views") {
+      if (afterViews) {
+        const next = afterViews;
+        afterViews = undefined;
+        next();
+      }
+      if (afterAuto) {
+        const next = afterAuto;
+        afterAuto = undefined;
+        next();
+      }
     }
   }
 

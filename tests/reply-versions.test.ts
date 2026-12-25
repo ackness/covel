@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createKernel, definePlugin } from "#kernel";
+import { createKernel, definePlugin, type Step } from "#kernel";
 import { model } from "#contracts/model";
 import { loadPlugins } from "../cli/plugins.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
-import { versionsOf } from "../web/server.ts";
+import { indexVersions, versionsOf } from "../web/server.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 const usage = { input: 10, cached: 0, output: 10 };
@@ -78,4 +78,73 @@ test("versionsOf omits linear turns, groups rewritten and undone sibling replies
   const changeStep = game.steps().at(-1)!;
   assert.equal(versionsOf(game.allSteps(), changeStep.seq, (s) => game.render(s, "en")), undefined);
   assert.equal(versionsOf(game.allSteps(), v1Step.seq, (s) => game.render(s, "en"))?.length, 3);
+});
+
+test("indexVersions scales linearly on 4000-step logs and matches brute-force branching semantics exactly", () => {
+  const mkStep = (seq: number, parent: number | null, name: string, text?: string, said?: string): Step => ({
+    v: 1,
+    seq,
+    parent,
+    time: "2026-01-01T00:00:00.000Z",
+    call: {
+      name,
+      input: said !== undefined ? { text: said } : name === "kernel@1/goto" ? { step: parent } : null,
+      from: { type: name === "kernel@1/create" ? "kernel" : "player", id: "local" },
+      request: `r-${seq}`,
+    },
+    result: null,
+    changes: [],
+    shows: text !== undefined ? [{ plugin: "official.narrator", block: { type: "text", text } }] : [],
+  });
+  const render = (shown: Step["shows"][number]) => (shown.block.type === "text" && typeof shown.block.text === "string" ? { type: "text", text: shown.block.text } : { type: "other" });
+
+  // 1. 4,000 linear steps indexed and queried in well under O(N^2) time.
+  const linear: Step[] = [mkStep(0, null, "kernel@1/create")];
+  for (let i = 1; i <= 4000; i++) linear.push(mkStep(i, i - 1, "main@1/respond", `Story ${i}`, `Say ${i}`));
+  const t0 = performance.now();
+  const lookupLinear = indexVersions(linear, render);
+  for (let i = 0; i < linear.length; i++) assert.equal(lookupLinear(i), undefined);
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 250, `expected linear indexing of 4000 steps to stay fast, took ${elapsedMs.toFixed(1)}ms`);
+
+  // 2. Complex multi-branch tree with chained goto/undo, nested sub-branches, and non-story steps.
+  const tree: Step[] = [
+    mkStep(0, null, "kernel@1/create"),
+    mkStep(1, 0, "main@1/takeOver", "Opening"),
+    mkStep(2, 1, "main@1/respond", "Branch A1", "A1"),
+    mkStep(3, 2, "main@1/respond", "Branch A1-child1", "A1c1"),
+    mkStep(4, 2, "kernel@1/goto"),
+    mkStep(5, 4, "main@1/respond", "Branch A1-child2", "A1c2"),
+    mkStep(6, 1, "kernel@1/goto"),
+    mkStep(7, 6, "kernel@1/undo"), // chained BACK -> real parent is 1
+    mkStep(8, 7, "main@1/respond", "Branch B1", "B1"),
+    mkStep(9, 8, "kernel@1/change"), // non-story step under B1 still advances B1's newest tip
+    mkStep(10, 6, "kernel@1/goto"),
+    mkStep(11, 10, "main@1/respond", "Branch C1", "C1"),
+    mkStep(12, 5, "kernel@1/goto"),
+    mkStep(13, 12, "main@1/respond", "Branch A1-child2-grandchild", "A1c2g"),
+  ];
+  const indexed = indexVersions(tree, render);
+  // Root sibling group under parent 1: seqs 2 (tip 13), 8 (tip 9), 11 (tip 11).
+  assert.deepEqual(
+    indexed(2)?.map((v) => ({ seq: v.seq, target: v.target, said: v.said })),
+    [
+      { seq: 2, target: 13, said: "A1" },
+      { seq: 8, target: 9, said: "B1" },
+      { seq: 11, target: 11, said: "C1" },
+    ],
+  );
+  assert.deepEqual(indexed(8), indexed(2));
+  assert.deepEqual(indexed(11), indexed(2));
+  // Nested sibling group under parent 2: seqs 3 (tip 3) and 5 (tip 13).
+  assert.deepEqual(
+    indexed(3)?.map((v) => ({ seq: v.seq, target: v.target })),
+    [
+      { seq: 3, target: 3 },
+      { seq: 5, target: 13 },
+    ],
+  );
+  assert.deepEqual(indexed(5), indexed(3));
+  // BACK, create, opening, non-story, and solo leaf steps have no versions.
+  for (const seq of [0, 1, 4, 6, 7, 9, 10, 12, 13]) assert.equal(indexed(seq), undefined);
 });

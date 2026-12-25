@@ -360,3 +360,27 @@ test("compaction strips hidden [facts] from summary prompts and preserves facts/
   assert.deepEqual(nextTurn.slice(0, compactTurn.length), compactTurn);
   assert.equal(nextTurn.at(-1)!.text, "[player] I wait inside the doorway.");
 });
+
+test("oversized compaction prompts shrink by whole turn pairs or degrade cleanly without wedging later turns", async () => {
+  // 1. Reproduce 9 x 65,000-char turns + Turn 10 "go": second compaction shrinks batch to fit 1M guard instead of throwing Message too long.
+  const { game, requests, turn } = await setup({ world: "Harbor.", compactAt: 24_000 });
+  const big = "x".repeat(65_000);
+  for (let i = 1; i <= 9; i++) await turn(big, `Reply ${i}: ${big}`);
+  const afterGo = await turn("go", "The fog lifts cleanly.");
+  assert.ok(afterGo.length > 0);
+  assert.ok(requests.filter((r) => r.purpose === "compact").length >= 2, "chained compaction still succeeded by shrinking turn pairs");
+  // Full talk log stays intact (1 system + 1 opening pair + 10 turn pairs = 23 messages).
+  const talkWrites = game.steps().flatMap((s) => s.changes).filter((c) => c.plugin === "official.narrator" && c.key === "talk");
+  assert.equal(talkWrites.length, 23);
+
+  // 2. Even when a single pair alone exceeds compact_update's translation guard (>550k chars), compaction degrades cleanly and play continues.
+  const huge = await setup({ world: "Harbor.", compactAt: 24_000 });
+  const giant = "y".repeat(600_000);
+  for (let i = 1; i <= 6; i++) await huge.turn(`Turn ${i}`, `Short reply ${i}`);
+  // First compaction succeeds on normal turns, then 6 giant turns push even a single pair past compact_update's 1M guard.
+  for (let i = 7; i <= 12; i++) await huge.turn(giant, "ok");
+  const afterGiant = await huge.turn("still playing", "Still alive.");
+  assert.ok(afterGiant.length > 0);
+  const giantTalk = huge.game.steps().flatMap((s) => s.changes).filter((c) => c.plugin === "official.narrator" && c.key === "talk");
+  assert.equal(giantTalk.length, 1 + 14 * 2);
+});

@@ -151,3 +151,53 @@ test("desktop & phone: spectator bounded auto-advance with Stop button, characte
   assert.equal(await simple.page.locator(".auto-bar").isVisible(), false);
   simple.assertNoErrors();
 });
+
+test("auto-bar stays hidden when spectator is enabled on a normal narrator, and cross-tab goto cancels pending auto-advance", async (t) => {
+  const packsDir = await makePlayModesPack(t);
+  const { page, server, assertNoErrors } = await openApp(t, {
+    browser,
+    viewport: VIEWPORTS.desktop,
+    serverOptions: { args: ["--packs", packsDir] },
+  });
+
+  // 1. Start Spectator Harbor, run 1 step, then start Auto-advance 6 and trigger a cross-tab goto during the 220ms delay.
+  await page.locator("nav.worlds button", { hasText: "Spectator Harbor" }).click();
+  await page.locator(".hero-actions button.action").first().click();
+  await page.locator("main.game").waitFor({ state: "visible" });
+  await waitForState(page, "idle");
+  const gameId = decodeURIComponent(new URL(page.url()).hash.replace(/^#\/?/, ""));
+  const autoBar = page.locator(".auto-bar");
+  await autoBar.waitFor({ state: "visible" });
+  const initialProse = await page.locator(".story .prose").count();
+
+  // Start bounded auto-advance of 6 turns; wait until the first step lands, then immediately rewind to step 1 from another client!
+  await autoBar.getByRole("spinbutton").fill("6");
+  await autoBar.getByRole("button", { name: "Auto-advance" }).click();
+  await page.waitForFunction((n: number) => document.querySelectorAll(".story .prose").length > n, initialProse);
+  const rewindRes = await fetch(`${server.url}/games/${encodeURIComponent(gameId)}/call`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "kernel@1/goto", input: { step: 1 }, request: "cross-tab-goto" }),
+  });
+  assert.equal(rewindRes.status, 200);
+  await page.waitForFunction((n: number) => document.querySelectorAll(".story .prose").length === n && document.documentElement.dataset.state === "idle", initialProse);
+  // Wait longer than 2x the 220ms auto-advance interval and confirm no stray turn ran on the rewound branch.
+  await page.waitForTimeout(600);
+  assert.equal(await page.locator(".story .prose").count(), initialProse, "cross-tab goto must cancel pending auto-advance");
+  assert.equal(await autoBar.getByRole("button", { name: "Auto-advance" }).isVisible(), true);
+
+  // 2. Enabling official.narrator-spectator mid-game on a normal narrator never unlocks the auto-bar.
+  await page.locator("header.topbar .back-link").click();
+  await page.locator("main.home").waitFor({ state: "visible" });
+  await startDemoGame(page, { world: "A Letter for the Lighthouse" });
+  const mhId = decodeURIComponent(new URL(page.url()).hash.replace(/^#\/?/, ""));
+  const enableRes = await fetch(`${server.url}/games/${encodeURIComponent(mhId)}/call`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "kernel@1/change", input: { on: ["official.narrator-spectator"] }, request: "enable-spec" }),
+  });
+  assert.equal(enableRes.status, 200);
+  await waitForState(page, "idle");
+  assert.equal(await page.locator(".auto-bar").isVisible(), false, "auto-bar must stay hidden when main is official.narrator");
+  assertNoErrors();
+});
