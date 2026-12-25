@@ -31,12 +31,13 @@ function ensureSlug(slug: string): string {
 
 function assertRealPacksDir(packsDir: string, create = false): string {
   const root = resolve(packsDir);
-  if (!existsSync(root)) {
+  let st = statNoFollow(root, "Packs folder", "unavailable");
+  if (!st) {
     if (!create) throw fail("not_found", "Packs folder does not exist");
     mkdirSync(root, { recursive: true });
+    st = statNoFollow(root, "Packs folder", "unavailable");
   }
-  const st = lstatSync(root);
-  if (st.isSymbolicLink() || !st.isDirectory()) throw fail("not_allowed", "Packs folder must be a regular directory");
+  if (!st || st.isSymbolicLink() || !st.isDirectory()) throw fail("not_allowed", "Packs folder must be a regular directory");
   return root;
 }
 
@@ -374,8 +375,13 @@ function patchValueWithRefs(prevRaw: Json | undefined, nextValue: Json, lang: st
     }
     return pairs.map(({ matched, item }, i) => patchValueWithRefs(matched, item, lang, ctx, `${fieldHint}-${i}`));
   }
-  if (nextValue && typeof nextValue === "object" && !Array.isArray(nextValue) && prevRaw && typeof prevRaw === "object" && !Array.isArray(prevRaw))
+  if (nextValue && typeof nextValue === "object" && !Array.isArray(nextValue) && prevRaw && typeof prevRaw === "object" && !Array.isArray(prevRaw)) {
+    for (const [k, prevVal] of Object.entries(prevRaw)) {
+      if (!Object.hasOwn(nextValue, k) && hasOtherLangFileRef(prevVal, lang, ctx.packLangs))
+        throw fail("conflict", `Cannot clear "${fieldHint}.${k}" because it has linked files in other languages`);
+    }
     return Object.fromEntries(Object.entries(nextValue).map(([k, v]) => [k, patchValueWithRefs(prevRaw[k], v, lang, ctx, k)]));
+  }
   return nextValue;
 }
 
@@ -396,8 +402,12 @@ function applyEditorPatch(existing: WorldPackData, input: WorldEditorSubmit): Wo
 
   const nextSettings: Record<string, Record<string, Json>> = {};
   for (const pluginId of manifest.plugins) {
-    const prevFields = existing.manifest.settings[pluginId] ?? {}, fields: Record<string, Json> = {};
-    for (const [field, value] of Object.entries(input.settings[pluginId] ?? {})) {
+    const prevFields = existing.manifest.settings[pluginId] ?? {}, nextInput = input.settings[pluginId] ?? {}, fields: Record<string, Json> = {};
+    for (const [field, prevVal] of Object.entries(prevFields)) {
+      if (!Object.hasOwn(nextInput, field) && hasOtherLangFileRef(prevVal, lang, ctx.packLangs))
+        throw fail("conflict", `Cannot clear "${field}" in ${pluginId} because it has linked files in other languages`);
+    }
+    for (const [field, value] of Object.entries(nextInput)) {
       const prevRaw = prevFields[field] !== undefined ? prevFields[field]! : pluginId === manifest.main && field === "world" ? existing.manifest.settings[existing.manifest.main]?.world : undefined;
       if (prevRaw === undefined && pluginId === manifest.main && field === "world" && typeof value === "string") {
         const fileName = allocateDistinctFile("world.md", lang, ctx.packLangs, ctx.reserved);

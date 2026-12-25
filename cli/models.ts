@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { fail } from "#kernel";
@@ -24,6 +24,7 @@ import {
   type ProviderType,
   type SavedKey,
 } from "../plugins/models/index.ts";
+import { statNoFollow } from "./host-io.ts";
 import { commitFilePair, createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 
 const savedKeysSchema = z.record(z.string(), z.strictObject({ url: providerUrlSchema, key: z.string().min(1), type: z.enum(providerTypes).optional() }));
@@ -97,7 +98,9 @@ export function keysPathOf(modelsPath: string): string {
 
 export function readSavedKeys(modelsPath: string): Record<string, SavedKey> {
   const path = keysPathOf(modelsPath);
-  if (!existsSync(path)) return {};
+  const st = statNoFollow(path, "Saved keys file");
+  if (!st) return {};
+  if (!st.isFile()) throw fail("internal", "Saved keys file must be a regular file");
   try {
     return savedKeysSchema.parse(JSON.parse(readFileSync(path, "utf8")));
   } catch {
@@ -106,7 +109,10 @@ export function readSavedKeys(modelsPath: string): Record<string, SavedKey> {
 }
 
 export function readModelsConfig(modelsPath?: string): ModelsConfig | undefined {
-  if (!modelsPath || !existsSync(modelsPath)) return undefined;
+  if (!modelsPath) return undefined;
+  const st = statNoFollow(modelsPath, "Models config file");
+  if (!st) return undefined;
+  if (!st.isFile()) throw fail("internal", "Models config file must be a regular file");
   try {
     return modelsSchema.parse(JSON.parse(readFileSync(modelsPath, "utf8")));
   } catch {
