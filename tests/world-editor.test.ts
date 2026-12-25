@@ -498,8 +498,8 @@ test("editor splits shared file refs, preserves nested file refs and JSON string
   await writeFile(join(biTimeDir, "world.zh.md"), "# \u6e2f\u53e3\n");
   await writeFile(join(biTimeDir, "rule.en.md"), "Advance by one watch per scene.\n");
   await writeFile(join(biTimeDir, "rule.zh.md"), "\u6bcf\u573a\u63a8\u8fdb\u4e00\u66f4\u3002\n");
-  await writeFile(join(biTimeDir, "months.en.json"), JSON.stringify(["Frost"]));
-  await writeFile(join(biTimeDir, "months.zh.json"), JSON.stringify(["\u971c\u6708"]));
+  await writeFile(join(biTimeDir, "months.en.json"), JSON.stringify([{ name: "Frost", days: 30 }]));
+  await writeFile(join(biTimeDir, "months.zh.json"), JSON.stringify([{ name: "\u971c\u6708", days: 30 }]));
   await writeFile(join(biTimeDir, "world.json"), JSON.stringify({
     title: { en: "Harbor", zh: "\u6e2f\u53e3" },
     summary: { en: "Time test.", zh: "\u65f6\u95f4\u6d4b\u8bd5\u3002" },
@@ -516,26 +516,38 @@ test("editor splits shared file refs, preserves nested file refs and JSON string
     },
   }));
   const biEd = await readWorldEditorState(packsDir, "bilingual-time", "en", gamesDb);
-  const clearNestedPayload = {
+  const baselinePayload = {
     version: biEd.version, language: "en", title: "Harbor", summary: "Time test.",
     main: "official.narrator", plugins: ["official.narrator", "official.time"],
+    settings: biEd.settings,
+  };
+  assert.deepEqual(await checkWorldEditorData(packsDir, "bilingual-time", baselinePayload, gamesDb), { ok: true, problems: [] });
+
+  const omitRuleOnlyPayload = {
+    ...baselinePayload,
+    settings: { ...biEd.settings, "official.time": { clock: { months: [{ name: "Frost", days: 30 }] } } },
+  };
+  assert.equal((await checkWorldEditorData(packsDir, "bilingual-time", omitRuleOnlyPayload, gamesDb)).ok, false);
+  await assert.rejects(saveWorldEditorData(packsDir, "bilingual-time", omitRuleOnlyPayload, { gamesFile: gamesDb }), { code: "conflict" });
+
+  const clearNestedPayload = {
+    ...baselinePayload,
     settings: { ...biEd.settings, "official.time": { clock: {} } },
   };
   assert.equal((await checkWorldEditorData(packsDir, "bilingual-time", clearNestedPayload, gamesDb)).ok, false);
   await assert.rejects(saveWorldEditorData(packsDir, "bilingual-time", clearNestedPayload, { gamesFile: gamesDb }), { code: "conflict" });
 
   const omitPluginFieldPayload = {
-    version: biEd.version, language: "en", title: "Harbor", summary: "Time test.",
-    main: "official.narrator", plugins: ["official.narrator", "official.time"],
+    ...baselinePayload,
     settings: { "official.narrator": biEd.settings["official.narrator"]!, "official.time": {} },
   };
   assert.equal((await checkWorldEditorData(packsDir, "bilingual-time", omitPluginFieldPayload, gamesDb)).ok, false);
   await assert.rejects(saveWorldEditorData(packsDir, "bilingual-time", omitPluginFieldPayload, { gamesFile: gamesDb }), { code: "conflict" });
 
   const zhTimeAfter = await readWorldEditorState(packsDir, "bilingual-time", "zh", gamesDb);
-  const zhClock = zhTimeAfter.settings["official.time"]?.clock as { rule?: string; months?: string[] } | undefined;
+  const zhClock = zhTimeAfter.settings["official.time"]?.clock as { rule?: string; months?: { name: string; days: number }[] } | undefined;
   assert.equal(zhClock?.rule, "\u6bcf\u573a\u63a8\u8fdb\u4e00\u66f4\u3002\n");
-  assert.deepEqual(zhClock?.months, ["\u971c\u6708"]);
+  assert.deepEqual(zhClock?.months, [{ name: "\u971c\u6708", days: 30 }]);
 
   // Self-audit S7: broken-symlink packsDir fails closed with not_allowed (never misreported as not_found or raw EEXIST).
   const brokenPacks = join(dir, "broken-packs");
