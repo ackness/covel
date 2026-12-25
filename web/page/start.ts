@@ -1,5 +1,6 @@
 import type { Json, Result } from "#kernel";
 import type { Start } from "../messages.ts";
+import { applyAppearanceToElement, findCustomTheme, loadAppearance } from "./appearance.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
 import { initialWorld } from "./format.ts";
 
@@ -24,30 +25,34 @@ export const address = (path: string) => `${path}?language=${encodeURIComponent(
 
 export function resolvedTheme(world: WorldInfo | undefined) {
   const own = world?.theme ?? "panel";
-  const wanted = state.theme === "follow" ? own : state.theme;
+  const custom = findCustomTheme(state.theme);
+  const wanted = custom ? custom.base : state.theme === "follow" ? own : state.theme;
   const active = [wanted, own, "panel"].find((id) => state.info.themes.some((known) => known.id === id));
   const meta = state.info.themes.find((item) => item.id === active);
-  return { active, own, meta };
+  return { active, own, meta, custom };
 }
 
-export function activeMode(meta: Start["themes"][number] | undefined): "dark" | "light" {
+export function activeMode(meta: Start["themes"][number] | undefined, preferred?: "dark" | "light"): "dark" | "light" {
   const modes = meta?.modes ?? ["dark"];
-  return state.mode && modes.includes(state.mode) ? state.mode : modes[0]!;
+  if (state.mode && modes.includes(state.mode)) return state.mode;
+  if (preferred && modes.includes(preferred)) return preferred;
+  return modes[0]!;
 }
 
 /** The theme the player chose or the world asks for. What a world adds was made for its own theme only. */
 function styles(world: WorldInfo | undefined): string[] {
-  const { active, own } = resolvedTheme(world);
-  return [...(active ? [`/themes/${active}/theme.css`] : []), ...(world?.style && active === own ? [`/worlds/${world.id}/${world.style}`] : [])];
+  const { active, own, custom } = resolvedTheme(world);
+  return [...(active ? [`/themes/${active}/theme.css`] : []), ...(!custom && world?.style && active === own ? [`/worlds/${world.id}/${world.style}`] : [])];
 }
 
 let themeTurn = 0;
 /** Waits for the new styles before the old ones go, and pages are drawn after it, so nobody sees a wrong look. */
 export async function applyTheme(world: WorldInfo | undefined): Promise<void> {
   const turn = ++themeTurn;
-  const { active, meta } = resolvedTheme(world);
+  const { active, meta, custom } = resolvedTheme(world);
   if (active) document.documentElement.dataset.theme = active;
-  document.documentElement.dataset.mode = activeMode(meta);
+  document.documentElement.dataset.mode = activeMode(meta, custom?.mode);
+  applyAppearanceToElement(document.documentElement, { ...custom?.overrides, ...loadAppearance() });
   const old = [...document.head.querySelectorAll<HTMLLinkElement>("link[data-theme]")];
   const wanted = styles(world);
   if (old.map((link) => link.getAttribute("href")).join() === wanted.join()) return;
