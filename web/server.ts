@@ -6,7 +6,7 @@ import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
 import { describeModels, saveModels, saveModelsSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
-import { describe, describePlugins, missing, packFile, required, type Packs } from "../cli/packs.ts";
+import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import type { Branch, ScreenEvent, ShownStep, Start } from "./messages.ts";
@@ -43,7 +43,59 @@ function installed(game: Game) {
   const extensions = [...(origin?.extensions ?? []), ...steps.flatMap((step) => extensionOf(step) || [])];
   return { world: origin?.world, extensions };
 }
-const newGame = z.object({ world: z.string(), language: z.string(), extensions: z.array(z.string()).default([]) });
+const newGame = z.object({
+  world: z.string(),
+  language: z.string(),
+  extensions: z.array(z.string()).default([]),
+  settings: z.record(z.string(), z.record(z.string(), z.json())).default({}),
+});
+
+/** Filters browser defaults for game creation, refusing any non-player field for installed plugins. */
+function playerDefaultsFor(
+  given: Record<string, Record<string, Json>>,
+  activePlugins: ReadonlySet<string>,
+  packs: Packs,
+): Record<string, Record<string, Json>> {
+  const out: Record<string, Record<string, Json>> = {};
+  for (const [id, fields] of Object.entries(given)) {
+    const entry = packs.plugins.get(id);
+    if (!entry || entry.problem) continue; // Ignore stale browser defaults for uninstalled/unavailable packs.
+    const shape = entry.settings?.shape;
+    const allowed: Record<string, Json> = {};
+    for (const [key, value] of Object.entries(fields)) {
+      if (!shape || !Object.hasOwn(shape, key) || !hasPlayerMeta(shape[key] as z.ZodType))
+        throw fail("not_allowed", `${id}/${key} cannot be set by players`);
+      if (activePlugins.has(id)) allowed[key] = value;
+    }
+    if (Object.keys(allowed).length > 0) out[id] = allowed;
+  }
+  return out;
+}
+
+/** Reads only player-editable settings of active plugins on the current branch, never exposing world secrets. */
+function activePlayerSettings(game: Game, activeIds: readonly string[], packs: Packs): Record<string, Record<string, Json>> | undefined {
+  let stored: Record<string, Record<string, Json>> = {};
+  const steps = game.steps();
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const hit = steps[i]!.changes.find((c) => c.plugin === "kernel" && c.key === "settings");
+    if (hit) {
+      stored = hit.value as Record<string, Record<string, Json>>;
+      break;
+    }
+  }
+  const out: Record<string, Record<string, Json>> = {};
+  for (const id of activeIds) {
+    const schema = packs.plugins.get(id)?.settings;
+    if (!schema) continue;
+    const playerKeys = Object.entries(schema.shape).filter(([, field]) => hasPlayerMeta(field as z.ZodType)).map(([k]) => k);
+    if (playerKeys.length === 0) continue;
+    const raw = Object.hasOwn(stored, id) ? stored[id]! : {};
+    const parsed = schema.safeParse(raw);
+    const source = (parsed.success ? parsed.data : raw) as Record<string, Json>;
+    out[id] = Object.fromEntries(playerKeys.filter((k) => source[k] !== undefined).map((k) => [k, source[k]!]));
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 const renameGame = z.object({ title: z.string().max(120) });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
 const streamEvent = (event: ScreenEvent) => `data: ${JSON.stringify(event)}\n\n`;
@@ -186,7 +238,10 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
         const world = required(packs.worlds, input.world);
         const extensions = input.extensions.map((id) => required(packs.worlds, id).folder);
         const { start } = await loadWorld(world.folder, input.language, extensions, packs);
-        const game = await kernel.create({ id: await freshId(kernel, input.world), ...start });
+        const activeIds = new Set([...start.plugins, ...start.with.flatMap((w) => w.on)]);
+        const set = playerDefaultsFor(input.settings, activeIds, packs);
+        const extra = Object.keys(set).length > 0 ? [...start.with, { on: [], add: {}, set }] : start.with;
+        const game = await kernel.create({ id: await freshId(kernel, input.world), ...start, with: extra });
         return sendJson(response, { id: game.id });
       }
       const name = decode(id);
@@ -286,7 +341,10 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
     const active = game.plugins().filter((p) => p.on);
     const canPropose = active.some((p) => p.provides.includes("propose@1"));
     const main = game.canChange() ? initial(game, "main") : null;
-    send({ type: "views", main, canPropose, on: active.map((p) => p.id), extensions: installed(game).extensions,
+    const on = active.map((p) => p.id);
+    const settings = activePlayerSettings(game, on, packs);
+    send({ type: "views", main, canPropose, on, extensions: installed(game).extensions,
+      ...(settings ? { settings } : {}),
       status: at("status"), panel: at("panel"), focus: at("focus"), ideas: at("ideas"), undo: game.canUndo(),
       branches: branchesOf(game.allSteps()), seen: game.steps().at(-1)!.seq });
   };

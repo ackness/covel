@@ -37,6 +37,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | Optional `quest` and `goal` together, optional `about` | All three and status once prerequisites hold | Outstanding quest names and goals | Quest names |
 | `official.time` · `clock` with optional `parts[]`, `start`, `day`, `year`, `month`, `weekday`, `era`, `months[]`, `weekdays[]`, `rule` | Date, weekday and part of day | Current time | Parts, rule, current time and skip tool |
 | `official.scene` · optional `places[]`, `cast[]`, `times[]`, `start` | Current place/backdrop and present cast portraits in stage clients | Current place, mood, present cast and expressions | Listed place/cast ids, aliases, expressions, current scene and `move`/`cast` tools |
+| `official.relations` · `entities[]` (`id`, `name`, `kind`, `aliases[]`, `about`, `hidden`) and `relations[]` (`from`, `to`, `label`, `attitude`, `mutual`, `note`, `hidden`) | Visible people, factions and relationships as graph and list | Visible relationships in latest message | Visible entities, relationships, `set` and `remove` tools |
 | `official.bookkeeper` · no settings | Results of tools | Updated facts next passage | Passage, facts and tools |
 | `official.journal` · no settings | Notes | — | Notes and ids |
 | `official.guide` · no settings | Suggestions from one extra request per passage | — | — |
@@ -455,6 +456,33 @@ Example timed quest with giver, reward and structured payout:
         },
         "rewards": [{ "item": "Signal Whistle", "about": "Calls the ferry." }]
       }
+    ]
+  }
+}
+```
+
+## People and faction relations
+
+Enable `official.relations` when a world tracks alliances, rivalries, debts, or shifting faction ties. Worlds without `official.relations` (or with no visible entries) show no Relations tab.
+
+- **Entities (`entities[]`)**: declare starting people (`kind: "person"`, default) and factions (`kind: "faction"`) with distinct `id`s, `name`, optional `aliases[]`, optional `about`, and optional `hidden: true`. Both `entities[]` and `relations[]` support mid-game growth via `kernel@1/change`.
+- **Relationships (`relations[]`)**: connect two sides (`from`, `to` by id, name, or alias) with a short `label`, `attitude` (`"ally"`, `"friendly"`, `"neutral"`, `"tense"`, or `"hostile"`), `mutual` (`true` for two-way ties, `false` for one-way ties), optional `note`, and optional `hidden: true`. Opposite one-way relations between the same pair can coexist cleanly.
+- **Bookkeeper updates (`relations@1/set`, `relations@1/remove`)**: when a passage clearly establishes, changes, or ends a tie, the bookkeeper updates the graph (introducing new people or factions as needed or revealing a hidden configured entity) and posts a short story notice.
+- **Secrecy & display**: entities or relations marked `hidden: true` never appear in the panel, graph, `relations@1/list`, or `facts@1` until revealed. Visible ties appear as a localized list in both CLI and web, and the web Relations tab renders an interactive SVG network (circles for people, rounded rectangles for factions, attitude-colored edges, and click-to-focus).
+
+Example `official.relations` settings:
+
+```json
+{
+  "official.relations": {
+    "entities": [
+      { "id": "su-yao", "name": "Su Yao", "kind": "person", "about": "Harbor clerk" },
+      { "id": "guild", "name": "Tide Guild", "kind": "faction", "about": "Dockside merchants" },
+      { "id": "fangs", "name": "Salt Fangs", "kind": "faction", "about": "Rival smugglers" }
+    ],
+    "relations": [
+      { "from": "su-yao", "to": "guild", "label": "Clerk", "attitude": "ally", "mutual": true },
+      { "from": "guild", "to": "fangs", "label": "Blood feud", "attitude": "hostile", "mutual": true, "note": "Pier arson" }
     ]
   }
 }
