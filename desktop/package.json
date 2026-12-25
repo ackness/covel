@@ -1,0 +1,24 @@
+{
+  "name": "covel-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "author": "Covel",
+  "description": "Covel V3 desktop shell",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "stage": "node scripts/stage.ts",
+    "dev": "pnpm run build && electron .",
+    "pack": "pnpm run build && pnpm run stage && electron-builder --dir",
+    "dist:mac": "pnpm run build && pnpm run stage && electron-builder --mac --publish=never",
+    "dist:win": "pnpm run build && pnpm run stage && electron-builder --win --publish=never",
+    "dist:linux": "pnpm run build && pnpm run stage && electron-builder --linux dir --publish=never"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.1",
+    "typescript": "7.0.2"
+  }
+}

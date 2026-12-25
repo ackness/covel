@@ -103,7 +103,7 @@ export const DEFAULT_SYSTEM: CheckSystem = {
 };
 
 export const stepDifficulty = (base: Difficulty, extra: number): Difficulty =>
-  DIFFICULTIES[Math.min(DIFFICULTIES.length - 1, DIFFICULTIES.indexOf(base) + extra)]!;
+  DIFFICULTIES[Math.max(0, Math.min(DIFFICULTIES.length - 1, DIFFICULTIES.indexOf(base) + extra))]!;
 
 const totalTarget = (t: z.infer<typeof totalTargets>, d: Difficulty) =>
   d === "extreme" ? (t.extreme ?? t.hard + Math.max(1, t.hard - t.normal)) : t[d];
