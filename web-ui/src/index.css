@@ -217,7 +217,7 @@ html[data-mode="dark"] .covel-backdrop-img {
 .covel-prose p + p,
 .covel-prose blockquote + p,
 .covel-prose p + blockquote {
-  margin-top: var(--story-gap, 1rem);
+  margin-top: calc(1rem * var(--story-gap, 1));
 }
 .covel-prose em { color: var(--em-color); }
 .covel-prose blockquote {
