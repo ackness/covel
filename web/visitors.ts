@@ -11,46 +11,27 @@ const TOKEN_RE = /^[A-Za-z0-9_-]{32,64}$/;
 const MAX_RATE_BUCKETS = 10_000;
 
 export type PublicOptions = {
-  worlds?: string;
-  themes?: string;
-  maxVisitors?: number;
-  idleTtlMs?: number;
-  rateWindowMs?: number;
-  ipRateLimit?: number;
-  visitorRateLimit?: number;
-  maxStreamsPerVisitor?: number;
-  storage?: StorageMemoryLimits;
-  trustProxy?: boolean;
-  secureCookies?: boolean;
-  now?: () => number;
-  random?: () => number;
+  worlds?: string; themes?: string; maxVisitors?: number; idleTtlMs?: number; rateWindowMs?: number;
+  ipRateLimit?: number; visitorRateLimit?: number; maxStreamsPerVisitor?: number; storage?: StorageMemoryLimits;
+  trustProxy?: boolean; secureCookies?: boolean; now?: () => number; random?: () => number;
 };
 
 type RateBucket = { count: number; resetAt: number };
 type MemoryStore = ReturnType<typeof createMemoryStorage>;
 type VisitorRecord = { key: string; kernel: Kernel; storage: MemoryStore; readers: Map<ServerResponse, string>; lastActive: number; inFlight: number };
-
 export type VisitorSession = {
-  kernel: Kernel;
-  storage: MemoryStore;
-  readers: Map<ServerResponse, string>;
-  isNew: boolean;
-  release: () => void;
-  rollbackNew: (response: ServerResponse) => void;
+  kernel: Kernel; storage: MemoryStore; readers: Map<ServerResponse, string>; isNew: boolean;
+  release: () => void; rollbackNew: (response: ServerResponse) => void;
 };
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
-
-function positiveInt(value: number | undefined, fallback: number, name: string): number {
+const positiveInt = (value: number | undefined, fallback: number, name: string) => {
   const n = value ?? fallback;
   if (!Number.isInteger(n) || n < 1) throw new RangeError(`${name} must be a positive integer`);
   return n;
-}
-
-function lastHeader(raw: string | string[] | undefined): string | undefined {
-  const text = Array.isArray(raw) ? raw.join(",") : raw;
-  return text?.split(",").map((s) => s.trim()).filter(Boolean).at(-1);
-}
+};
+const lastHeader = (raw: string | string[] | undefined) =>
+  (Array.isArray(raw) ? raw.join(",") : raw)?.split(",").map((s) => s.trim()).filter(Boolean).at(-1);
 
 function readCookie(header: string | undefined, name: string): string | undefined {
   if (!header) return undefined;
@@ -105,8 +86,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     visitorBuckets.delete(record.key);
     for (const reader of record.readers.keys()) if (!reader.writableEnded) reader.end();
     record.readers.clear();
-    void record.kernel
-      .list()
+    void record.kernel.list()
       .then((list) => Promise.all(list.map((g) => record.kernel.remove(g.game).catch(() => {}))))
       .catch(() => {})
       .finally(() => record.storage.clear());
@@ -116,10 +96,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     const t = now();
     let evicted = 0;
     for (const record of [...sessions.values()]) {
-      if (record.inFlight === 0 && t - record.lastActive >= idleTtlMs) {
-        disposeRecord(record);
-        evicted += 1;
-      }
+      if (record.inFlight === 0 && t - record.lastActive >= idleTtlMs) { disposeRecord(record); evicted += 1; }
     }
     for (const [k, b] of ipBuckets) if (b.resetAt <= t) ipBuckets.delete(k);
     return evicted;
@@ -132,10 +109,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     record.inFlight += 1;
     let released = false;
     return {
-      kernel: record.kernel,
-      storage: record.storage,
-      readers: record.readers,
-      isNew,
+      kernel: record.kernel, storage: record.storage, readers: record.readers, isNew,
       release() {
         if (released) return;
         released = true;
@@ -167,10 +141,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     const key = hashToken(token);
     const record = sessions.get(key);
     if (!record) return undefined;
-    if (record.inFlight === 0 && now() - record.lastActive >= idleTtlMs) {
-      disposeRecord(record);
-      return undefined;
-    }
+    if (record.inFlight === 0 && now() - record.lastActive >= idleTtlMs) { disposeRecord(record); return undefined; }
     consumeRate(visitorBuckets, key, visitorRateLimit);
     record.lastActive = now();
     return wrap(record, false);
@@ -188,38 +159,29 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     const record: VisitorRecord = { key, kernel, storage, readers: new Map(), lastActive: now(), inFlight: 0 };
     sessions.set(key, record);
     consumeRate(visitorBuckets, key, visitorRateLimit);
-    const secure =
-      secureCookies ||
-      Boolean((request.socket as { encrypted?: boolean }).encrypted) ||
+    const secure = secureCookies || Boolean((request.socket as { encrypted?: boolean }).encrypted) ||
       (trustProxy && lastHeader(request.headers["x-forwarded-proto"])?.toLowerCase() === "https");
     response.setHeader("set-cookie", `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=/${secure ? "; Secure" : ""}`);
     return wrap(record, true);
   }
 
   return {
-    packs,
-    maxRestoreBytes,
-    checkRequest,
-    lookup,
+    packs, maxRestoreBytes, checkRequest, lookup, acquire, sweep,
     require(request: IncomingMessage) {
       const session = lookup(request);
       if (!session) throw fail("not_found", "No such game");
       return session;
     },
-    acquire,
     guardStream(session: VisitorSession) {
-      if (session.readers.size >= maxStreamsPerVisitor)
-        throw fail("rate_limited", "Too many open streams", { retryable: true });
+      if (session.readers.size >= maxStreamsPerVisitor) throw fail("rate_limited", "Too many open streams", { retryable: true });
     },
     guardRestore(session: VisitorSession, file: unknown) {
       const steps = file && typeof file === "object" && "steps" in file && Array.isArray((file as { steps: unknown }).steps)
-        ? (file as { steps: unknown[] }).steps
-        : undefined;
+        ? (file as { steps: unknown[] }).steps : undefined;
       if (!steps) return;
       const bytes = steps.reduce<number>((sum, item) => sum + Buffer.byteLength(JSON.stringify(item), "utf8"), 0);
       if (!session.storage.canFit(steps.length, bytes, true)) throw fail("save_too_large", "Memory limit reached");
     },
-    sweep,
     stats: () => ({ visitors: sessions.size }),
     disposeAll() {
       clearInterval(timer);

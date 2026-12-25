@@ -150,6 +150,14 @@ test("public mode blocks host models endpoints and strips outside plugins", asyn
   });
   assert.equal(testModelRes.status, 403);
   assert.equal(fetchCalled, false, "/models/test must never make outbound requests in public mode");
+
+  // Host asset mutations are forbidden and reads return empty / 404 in public mode.
+  const listAssets = await req("/assets");
+  assert.equal(listAssets.status, 200);
+  assert.deepEqual(await listAssets.json(), { items: [], totalBytes: 0, maxTotalBytes: 0 });
+  assert.equal((await req("/assets/asset-deadbeef")).status, 404);
+  assert.equal((await req("/assets/upload", { method: "POST", headers: { "content-type": "image/png" }, body: new Uint8Array([1, 2, 3]) })).status, 403);
+  assert.equal((await req("/assets/asset-deadbeef", { method: "DELETE" })).status, 403);
 });
 
 test("public mode enforces maxVisitors, idle TTL eviction (ending SSE streams), and per-visitor memory/restore caps", async (t) => {
