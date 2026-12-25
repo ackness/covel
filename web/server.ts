@@ -12,7 +12,10 @@ import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, 
 import { describeNetwork, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
-import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack } from "../cli/world-author.ts";
+import {
+  authorCreateWorld, authorReviseWorld, authorTranslateWorld,
+  checkWorldEditorData, editorSubmitSchema, isEditableWorldPack, readWorldEditorState, saveWorldEditorData,
+} from "../cli/world-author.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
 import type { Branch, ScreenEvent, ShownStep, Start } from "./messages.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
@@ -310,7 +313,7 @@ export function createWeb(options: WebOptions) {
       throw fail("not_allowed", "Not from another website");
 
     const [area, id, action, ...rest] = url.pathname.split("/").slice(1);
-    if (rest.length > 0) throw fail("not_found", "No such address");
+    if (rest.length > 0 && !(area === "worlds" && id === "editor" && rest.length === 1)) throw fail("not_found", "No such address");
     // Only pictures, audio, styles and fonts, so a world or theme cannot serve a page or a script under this address.
     if (request.method === "GET" && (area === "themes" || area === "worlds") && id && action && ASSET.test(action)) {
       const { folder } = area === "themes" ? required(packs.themes, id) : required(packs.worlds, id);
@@ -336,6 +339,10 @@ export function createWeb(options: WebOptions) {
         if (area === "permissions" && id === undefined) {
           if (visitors) throw fail("not_allowed", "Disabled on a public server");
           return sendJson(response, { permissions: inspectPermissions(packs, gamesPath, language), canEditPermissions });
+        }
+        if (area === "worlds" && id === "editor" && action && rest.length === 0) {
+          if (visitors || !canAuthorWorlds) throw fail("not_allowed", visitors ? "Disabled on a public server" : "World editor is not enabled here");
+          return sendJson(response, await readWorldEditorState(packsDir!, decode(action), language, gamesPath));
         }
         if (area === "games" && id && action === "save") {
           const name = decode(id);
@@ -442,6 +449,15 @@ export function createWeb(options: WebOptions) {
             };
           }),
         );
+      }
+      if (request.method === "POST" && area === "worlds" && id === "editor" && action && (rest[0] === "check" || rest[0] === "save")) {
+        if (visitors || !canAuthorWorlds) throw fail("not_allowed", visitors ? "Disabled on a public server" : "World editor is not enabled here");
+        const slug = decode(action);
+        const input = await body(request, editorSubmitSchema);
+        if (rest[0] === "check") return sendJson(response, await checkWorldEditorData(packsDir!, slug, input, gamesPath));
+        const commitWrap = <R>(fn: () => Promise<R> | R) => serializeTrust(async () => { const res = await fn(); await refreshAfterTrust(); return res; });
+        const saved = await saveWorldEditorData(packsDir!, slug, input, { gamesFile: gamesPath, commitWrap });
+        return sendJson(response, { ok: true, id: saved.id, files: saved.files, worlds: describeWorlds(language) });
       }
       if (request.method === "POST" && area === "worlds" && id === "author" && action && ["create", "revise", "translate"].includes(action)) {
         if (visitors || !canAuthorWorlds) throw fail("not_allowed", visitors ? "Disabled on a public server" : "World authoring is not enabled here");

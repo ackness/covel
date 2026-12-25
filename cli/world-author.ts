@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSyn
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, createKernel, definePlugin, fail, main as mainContract, pick, type Json, type Plugin } from "#kernel";
+import type { SchemaNode, WorldEditorState } from "../web/messages.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
@@ -234,6 +235,112 @@ export async function authorReviseWorld(opts: { packsDir: string; slug: string; 
     language, modelPlugin: opts.modelPlugin, commitWrap: opts.commitWrap, method: "revise",
     input: { slug: opts.slug, request: opts.request, language, current, schemas },
   });
+}
+
+export const editorSubmitSchema = z.strictObject({
+  language: z.string().trim().min(1),
+  title: z.string().trim().min(1),
+  summary: z.string().default(""),
+  main: z.string().trim().min(1),
+  first: z.string().trim().min(1).optional(),
+  theme: z.string().trim().optional(),
+  plugins: z.array(z.string().trim().min(1)).min(1).max(64),
+  settings: z.record(z.string(), z.record(z.string(), z.json())).default({}),
+});
+export type WorldEditorSubmit = z.output<typeof editorSubmitSchema>;
+
+const fileRefOf = (raw: Json): string | Record<string, string> | undefined =>
+  raw && typeof raw === "object" && !Array.isArray(raw) && "file" in raw && (typeof raw.file === "string" || (raw.file && typeof raw.file === "object" && !Array.isArray(raw.file)))
+    ? (raw.file as string | Record<string, string>)
+    : undefined;
+
+function resolveSettingsForLang(pack: WorldPackData, lang: string): Record<string, Record<string, Json>> {
+  const out: Record<string, Record<string, Json>> = {};
+  for (const [pluginId, fields] of Object.entries(pack.manifest.settings)) {
+    out[pluginId] = Object.fromEntries(Object.entries(fields).map(([field, raw]) => {
+      const ref = fileRefOf(raw);
+      const name = typeof ref === "string" ? ref : ref ? (ref[lang] ?? ref.en ?? Object.values(ref)[0]) : undefined;
+      if (name && name in pack.files) return [field, name.endsWith(".json") ? (parseJson(pack.files[name]!, name) as Json) : pack.files[name]!];
+      return [field, raw];
+    }));
+  }
+  return out;
+}
+
+function applyEditorPatch(existing: WorldPackData, input: WorldEditorSubmit): WorldPackData {
+  const lang = canonicalLanguage(input.language).split("-")[0]!.toLowerCase();
+  const manifest = structuredClone(existing.manifest);
+  const files: Record<string, string> = { ...existing.files };
+  manifest.title[lang] = input.title;
+  manifest.summary = { ...(manifest.summary ?? {}), [lang]: input.summary };
+  manifest.main = input.main;
+  manifest.plugins = [...new Set(input.plugins)];
+  if (input.first && manifest.plugins.includes(input.first)) manifest.first = input.first; else delete manifest.first;
+  if (input.theme) manifest.theme = input.theme; else delete manifest.theme;
+
+  const nextSettings: Record<string, Record<string, Json>> = {};
+  for (const pluginId of manifest.plugins) {
+    const prevFields = existing.manifest.settings[pluginId] ?? {};
+    const fields: Record<string, Json> = {};
+    for (const [field, value] of Object.entries(input.settings[pluginId] ?? {})) {
+      const ref = prevFields[field] !== undefined ? fileRefOf(prevFields[field]!) : undefined;
+      if (ref) {
+        const map = typeof ref === "string" ? { [lang]: ref } : { ...ref };
+        let fileName = map[lang];
+        if (!fileName) {
+          const sample = map.en ?? Object.values(map)[0] ?? `${field}.json`;
+          const dot = sample.lastIndexOf(".");
+          fileName = `${sample.slice(0, dot).replace(/\.[a-z]{2,3}$/, "")}.${lang}${sample.slice(dot)}`;
+          map[lang] = fileName;
+        }
+        if (DATA_FILE.test(fileName) && fileName !== "world.json") {
+          files[fileName] = typeof value === "string" ? value : JSON.stringify(value, null, 2) + "\n";
+          fields[field] = { file: typeof ref === "string" ? fileName : map };
+          continue;
+        }
+      }
+      if (pluginId === manifest.main && field === "world" && typeof value === "string") {
+        const fileName = `world.${lang}.md`;
+        files[fileName] = value;
+        fields[field] = { file: { [lang]: fileName } };
+        continue;
+      }
+      fields[field] = value;
+    }
+    if (Object.keys(fields).length > 0) nextSettings[pluginId] = fields;
+  }
+  manifest.settings = nextSettings;
+  return worldPackSchema.parse({ manifest, files });
+}
+
+/** Loads an editable user world pack + full plugin JSON Schemas for the G3 world editor. */
+export async function readWorldEditorState(packsDir: string, slug: string, language = "en", gamesFile?: string): Promise<WorldEditorState> {
+  const pack = readWorldPackData(packsDir, slug);
+  const languages = Object.keys(pack.manifest.title);
+  const wanted = canonicalLanguage(language).split("-")[0]!.toLowerCase();
+  const lang = languages.includes(wanted) ? wanted : languages[0]!;
+  const packs = findPacks({ packs: resolve(packsDir) });
+  const schemas = (await pluginSchemasFor(packsDir, [...packs.plugins.keys()], gamesFile)) as Record<string, SchemaNode>;
+  return {
+    slug, language: lang, languages, title: pack.manifest.title[lang] ?? "", summary: pack.manifest.summary?.[lang] ?? "",
+    main: pack.manifest.main, ...(pack.manifest.first ? { first: pack.manifest.first } : {}), ...(pack.manifest.theme ? { theme: pack.manifest.theme } : {}),
+    plugins: pack.manifest.plugins, settings: resolveSettingsForLang(pack, lang), schemas,
+  };
+}
+
+/** Validates proposed world editor changes via checkPack without modifying disk. */
+export async function checkWorldEditorData(packsDir: string, slug: string, rawInput: unknown, gamesFile?: string) {
+  const staged = await stageAndValidate(packsDir, slug, applyEditorPatch(readWorldPackData(packsDir, slug), editorSubmitSchema.parse(rawInput)), { mode: "update", gamesFile });
+  staged.cleanup();
+  return { ok: staged.problems.length === 0, problems: staged.problems };
+}
+
+/** Validates via checkPack and saves world editor changes atomically. */
+export async function saveWorldEditorData(packsDir: string, slug: string, rawInput: unknown, opts: { gamesFile?: string; commitWrap?: CommitWrap } = {}) {
+  const staged = await stageAndValidate(packsDir, slug, applyEditorPatch(readWorldPackData(packsDir, slug), editorSubmitSchema.parse(rawInput)), { mode: "update", gamesFile: opts.gamesFile });
+  if (staged.problems.length > 0 || !staged.commit) { staged.cleanup(); throw fail("invalid_input", staged.problems.join("\n")); }
+  try { return opts.commitWrap ? await opts.commitWrap(() => staged.commit!()) : staged.commit(); }
+  catch (err) { staged.cleanup(); throw err; }
 }
 
 export async function authorTranslateWorld(opts: { packsDir: string; slug: string; targetLanguage: string; sourceLanguage?: string; modelsPath?: string; gamesFile?: string; modelPlugin?: Plugin; commitWrap?: CommitWrap }) {
