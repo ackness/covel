@@ -1,0 +1,6 @@
+[
+  { "id": "seabreeze-day", "asset": "haruka-academy/seabreeze-day.ogg", "loop": true },
+  { "id": "seawall-place", "place": "sakurazaka-seawall", "asset": "haruka-academy/seawall-twilight.ogg", "loop": true },
+  { "id": "seawall-dusk", "time": "Dusk", "asset": "haruka-academy/seawall-twilight.ogg", "loop": true },
+  { "id": "seawall-night", "time": "After Closing", "asset": "haruka-academy/seawall-twilight.ogg", "loop": true }
+]

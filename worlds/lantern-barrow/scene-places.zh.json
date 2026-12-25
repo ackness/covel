@@ -1,0 +1,50 @@
+[
+  {
+    "id": "crooked-antler",
+    "name": "歪角鹿酒馆",
+    "aliases": ["酒馆", "客栈", "灰苇村"],
+    "about": "暖黄油灯与橡木壁炉驱散沼泽寒气，村里的流言、赏金与行囊补给都在此汇聚。",
+    "image": { "image": "crooked-stag-tavern.webp" },
+    "mood": "温暖"
+  },
+  {
+    "id": "lampkeepers-cottage",
+    "name": "守灯人小屋",
+    "aliases": ["小屋", "伊索德的小屋"],
+    "about": "山脚下的低矮石屋，摆满灯油陶罐与四十年的守灯日志。",
+    "image": { "image": "lampkeepers-cottage.webp" },
+    "mood": "幽静"
+  },
+  {
+    "id": "bronze-doors",
+    "name": "青铜墓门",
+    "aliases": ["墓门", "古冢入口"],
+    "about": "半山腰的厚重青铜双门，门上的封蜡自内侧崩裂，潮湿沼风透出微弱歌声。",
+    "image": { "image": "bronze-tomb-doors.webp" },
+    "mood": "阴沉"
+  },
+  {
+    "id": "hall-of-lamps",
+    "name": "千灯廊",
+    "aliases": ["灯廊", "壁灯长廊"],
+    "about": "古冢第一层长廊，两侧三十六对冷寂的青铜壁灯留着新剪灯芯的记号。",
+    "image": { "image": "hall-of-lamps.webp" },
+    "mood": "紧绷"
+  },
+  {
+    "id": "choir-gallery",
+    "name": "合唱回廊",
+    "aliases": ["咏叹厅", "石棺回廊"],
+    "about": "兜帽石像列立的拱顶地穴，幽蓝吊灯与贴地雾气在低吟中轻轻晃动。",
+    "image": { "image": "choir-gallery.webp" },
+    "mood": "骇然"
+  },
+  {
+    "id": "throne-room",
+    "name": "古冢王座厅",
+    "aliases": ["王座厅", "沼王大殿"],
+    "about": "巨柱环列的石质深殿，中央青铜油盆冒着余烟，正对沉睡百年的沼泽王座。",
+    "image": { "image": "throne-room.webp" },
+    "mood": "肃杀"
+  }
+]

@@ -23,6 +23,7 @@
     "official.time",
     "official.relations",
     "official.scene",
+    "official.music",
     "official.journal",
     "official.guide",
     "official.checks"
@@ -63,6 +64,13 @@
         "place": "carriage",
         "present": ["dara-quinn", "nadia-haddad", "graham-pike", "kit-alvarez"]
       }
+    },
+    "official.music": {
+      "tracks": [
+        { "id": "tunnel-hum", "asset": "last-train/tunnel-hum.ogg", "loop": true },
+        { "id": "rising-water-pump", "place": "pump-room", "asset": "last-train/rising-water.ogg", "loop": true },
+        { "id": "rising-water-crossover", "place": "crossover", "asset": "last-train/rising-water.ogg", "loop": true }
+      ]
     },
     "official.checks": {
       "system": {

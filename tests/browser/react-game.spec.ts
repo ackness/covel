@@ -187,10 +187,25 @@ async function waitForIdbSave(page: Page, minSteps: number): Promise<void> {
 test("desktop: mistport Story, Undo, Edit-Rewrite, Version Compare, Side Panel meters/collapse, dark/light, 0 CSP", async (t) => {
   const { page, assertClean } = await openReactApp(t, { viewport: VIEWPORTS.desktop });
 
+  // A scene-less game (Plain Story gameplay pack without official.scene) must hide the Read/Stage toggle.
+  const plainId = await page.evaluate(async () => {
+    const r = await fetch("/games", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ world: "mistport", language: "en", gameplay: "story" }),
+    });
+    return ((await r.json()) as { id: string }).id;
+  });
+  await page.evaluate((id) => { location.hash = `#/${encodeURIComponent(id)}`; }, plainId);
+  await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
+  assert.equal(await page.locator(".view-toggle").count(), 0, "scene-less game hides Read/Stage toggle");
+
+  await page.evaluate(() => { location.hash = "#"; });
+  await page.locator('[data-slot="world-selector"]').waitFor({ state: "visible" });
   await createAndOpenGame(page, "mistport", "en");
-  // Mistport has no scene plugin, so the Read/Stage toggle must remain absent.
+  // Default Mistport ships official.scene, so the Read/Stage toggle is available.
   await finishSetupChoices(page, true);
-  assert.equal(await page.locator(".view-toggle").count(), 0, "scene-less world hides Read/Stage toggle");
+  assert.equal(await page.locator(".view-toggle").count(), 1, "scene-enabled mistport exposes Read/Stage toggle");
 
   // Complete Mistport's character intro question so the opening scene arrives, then play Turn 1.
   await sendTurn(page, "I am Ash");

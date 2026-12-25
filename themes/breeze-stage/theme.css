@@ -1,56 +1,100 @@
-/* Breeze Stage: full-bleed luminous coastal scenery, frosted-glass reading wing, and visual-novel widescreen Stage. */
+/* Breeze Stage: luminous coastal visual novel with frosted-glass reading wing, galgame pill choices, and sea-light drift. */
 :root {
-  --theme-blur: 18px; --theme-scrim: 35%;
-  --ground: #080c14; --surface: rgb(11 16 26 / 0.78); --raised: rgb(20 28 42 / 0.82); --dialog-bg: #101622;
-  --rail-bg: rgb(10 14 23 / 0.86); --header-bg: rgb(9 13 21 / 0.84); --input-bg: rgb(7 11 18 / 0.68); --hover-bg: rgb(143 211 220 / 0.14);
-  --text: #eef3f7; --muted: #aebcc8; --accent: #f095b4; --accent-2: #8ecae6; --em-color: #ffd3e1;
+  --theme-blur: 18px; --theme-scrim: 36%;
+  --ground: #080c15; --surface: rgb(11 17 28 / 0.74); --raised: rgb(20 30 46 / 0.78); --dialog-bg: #101724;
+  --rail-bg: rgb(10 15 25 / 0.84); --header-bg: rgb(9 14 23 / 0.82); --input-bg: rgb(8 12 20 / 0.68); --hover-bg: rgb(143 211 220 / 0.16);
+  --text: #eff4f8; --muted: #b0c0cd; --accent: #f095b4; --accent-2: #8ecae6; --em-color: #ffd3e1;
   --good: #86dba8; --warn: #f2bd6b; --danger: #f28c88; --on-accent: #140b12;
   --accent-bg: linear-gradient(105deg, var(--accent), var(--accent-2));
-  --said-bg: rgb(142 202 230 / 0.14); --said-line: rgb(142 202 230 / 0.36); --track: rgb(255 255 255 / 0.12);
-  --fill: linear-gradient(90deg, var(--accent-2), var(--accent)); --line: rgb(255 255 255 / 0.16); --line-strong: rgb(240 149 180 / 0.45);
-  --home-scrim: linear-gradient(180deg, rgb(8 12 20 / 0.16), rgb(8 12 20 / 0.42) 48%, rgb(8 12 20 / 0.92));
-  --page-bg: radial-gradient(ellipse 68% 48% at 14% -6%, rgb(240 149 180 / 0.18), transparent 62%), radial-gradient(ellipse 64% 48% at 86% 108%, rgb(142 202 230 / 0.16), transparent 62%), var(--ground);
-  --blur: blur(var(--theme-blur)) saturate(1.28);
-  --shadow: 0 24px 68px -32px rgb(0 0 0 / 0.84), inset 0 1px 0 rgb(255 255 255 / 0.08);
-  --card-shadow: 0 12px 32px -20px rgb(0 0 0 / 0.72), inset 0 1px 0 rgb(255 255 255 / 0.07);
-  --hero-shadow: 0 10px 28px -10px rgb(240 149 180 / 0.48);
-  --radius-sm: 0.45rem; --radius: 0.65rem; --radius-lg: 0.85rem; --gutter: clamp(0.75rem, 2.5vw, 1.35rem);
-  --story-width: 38rem; --panel-width: 17.5rem; --serif: "Newsreader", Georgia, ui-serif, serif; --display: "Fraunces", ui-serif, Georgia, serif;
-  --stage-scrim: linear-gradient(180deg, rgb(8 12 20 / 0.34) 0%, transparent 28%, transparent 56%, rgb(8 12 20 / 0.72) 100%);
-  --stage-hud-bg: rgb(10 15 24 / 0.72); --stage-hud-border: rgb(240 149 180 / 0.32); --stage-hud-blur: blur(14px) saturate(1.25);
-  --stage-box-bg: rgb(10 15 24 / 0.84); --stage-box-border: rgb(240 149 180 / 0.38); --stage-box-blur: var(--blur); --stage-box-shadow: var(--shadow);
+  --said-bg: rgb(142 202 230 / 0.15); --said-line: rgb(142 202 230 / 0.38); --track: rgb(255 255 255 / 0.14);
+  --fill: linear-gradient(90deg, var(--accent-2), var(--accent)); --line: rgb(255 255 255 / 0.18); --line-strong: rgb(240 149 180 / 0.48);
+  --home-scrim: linear-gradient(180deg, rgb(8 12 21 / 0.14), rgb(8 12 21 / 0.4) 48%, rgb(8 12 21 / 0.9));
+  --page-bg: radial-gradient(ellipse 68% 48% at 14% -6%, rgb(240 149 180 / 0.2), transparent 62%),
+    radial-gradient(ellipse 64% 48% at 86% 108%, rgb(142 202 230 / 0.18), transparent 62%), var(--ground);
+  --blur: blur(var(--theme-blur)) saturate(1.32);
+  --shadow: 0 24px 68px -32px rgb(0 0 0 / 0.82), inset 0 1px 0 rgb(255 255 255 / 0.18);
+  --card-shadow: 0 12px 32px -20px rgb(0 0 0 / 0.68), inset 0 1px 0 rgb(255 255 255 / 0.14);
+  --hero-shadow: 0 10px 28px -10px rgb(240 149 180 / 0.5);
+  --radius-sm: 0.65rem; --radius: 0.9rem; --radius-lg: 1.15rem; --gutter: clamp(0.75rem, 2.5vw, 1.35rem);
+  --story-width: 39rem; --panel-width: 17.5rem; --serif: "Newsreader", Georgia, ui-serif, serif; --display: "Fraunces", ui-serif, Georgia, serif;
+  --stage-radius: 1.1rem; --stage-border: rgb(255 255 255 / 0.18);
+  --stage-scrim: linear-gradient(180deg, rgb(8 12 21 / 0.28) 0%, transparent 28%, transparent 56%, rgb(8 12 21 / 0.68) 100%);
+  --stage-hud-bg: rgb(10 16 26 / 0.68); --stage-hud-border: rgb(255 255 255 / 0.22); --stage-hud-blur: blur(14px) saturate(1.28);
+  --stage-box-bg: rgb(10 16 26 / 0.8); --stage-box-border: rgb(240 149 180 / 0.42); --stage-box-blur: var(--blur);
+  --stage-box-radius: 1.15rem; --stage-box-shadow: var(--shadow);
+  --stage-speaker-bg: var(--accent-bg); --stage-speaker-text: var(--on-accent);
 }
 
 html[data-mode="light"] {
   color-scheme: light;
-  --ground: #ecf5fa; --surface: rgb(255 255 255 / 0.82); --raised: rgb(235 245 250 / 0.88); --dialog-bg: #f7fbfd;
-  --rail-bg: rgb(234 244 250 / 0.88); --header-bg: rgb(242 249 252 / 0.88); --input-bg: rgb(255 255 255 / 0.9); --hover-bg: rgb(186 58 106 / 0.1);
-  --text: #15212d; --muted: #4b6173; --accent: #b83d6e; --accent-2: #1778a3; --em-color: #962c58; --on-accent: #ffffff;
-  --said-bg: rgb(23 120 163 / 0.11); --said-line: rgb(23 120 163 / 0.3); --track: rgb(21 33 45 / 0.12);
-  --line: rgb(21 56 82 / 0.16); --line-strong: rgb(184 61 110 / 0.42);
-  --home-scrim: linear-gradient(180deg, rgb(236 245 250 / 0.25), rgb(236 245 250 / 0.52) 48%, rgb(236 245 250 / 0.94));
-  --page-bg: radial-gradient(ellipse 68% 48% at 14% -6%, rgb(184 61 110 / 0.12), transparent 62%), radial-gradient(ellipse 64% 48% at 86% 108%, rgb(23 120 163 / 0.14), transparent 62%), var(--ground);
-  --card-shadow: 0 8px 24px -14px rgb(21 33 45 / 0.16);
-  --stage-scrim: linear-gradient(180deg, rgb(236 245 250 / 0.26) 0%, transparent 30%, transparent 60%, rgb(236 245 250 / 0.64) 100%);
-  --stage-hud-bg: rgb(255 255 255 / 0.86); --stage-hud-border: rgb(21 56 82 / 0.2);
-  --stage-box-bg: rgb(255 255 255 / 0.9); --stage-box-border: rgb(184 61 110 / 0.35);
+  --ground: #ebf5fb; --surface: rgb(255 255 255 / 0.78); --raised: rgb(236 247 253 / 0.84); --dialog-bg: #f7fbfd;
+  --rail-bg: rgb(234 245 252 / 0.86); --header-bg: rgb(242 249 253 / 0.86); --input-bg: rgb(255 255 255 / 0.9); --hover-bg: rgb(184 61 110 / 0.1);
+  --text: #14212e; --muted: #486073; --accent: #b83d6e; --accent-2: #1676a1; --em-color: #962c58; --on-accent: #ffffff;
+  --said-bg: rgb(22 118 161 / 0.11); --said-line: rgb(22 118 161 / 0.32); --track: rgb(20 33 46 / 0.12);
+  --line: rgb(20 56 82 / 0.16); --line-strong: rgb(184 61 110 / 0.42);
+  --home-scrim: linear-gradient(180deg, rgb(235 245 251 / 0.22), rgb(235 245 251 / 0.5) 48%, rgb(235 245 251 / 0.92));
+  --page-bg: radial-gradient(ellipse 68% 48% at 14% -6%, rgb(184 61 110 / 0.13), transparent 62%),
+    radial-gradient(ellipse 64% 48% at 86% 108%, rgb(22 118 161 / 0.15), transparent 62%), var(--ground);
+  --shadow: 0 20px 54px -26px rgb(20 56 82 / 0.24), inset 0 1px 0 rgb(255 255 255 / 0.85);
+  --card-shadow: 0 8px 24px -14px rgb(20 56 82 / 0.18), inset 0 1px 0 rgb(255 255 255 / 0.8);
+  --stage-scrim: linear-gradient(180deg, rgb(235 245 251 / 0.22) 0%, transparent 30%, transparent 60%, rgb(235 245 251 / 0.6) 100%);
+  --stage-hud-bg: rgb(255 255 255 / 0.82); --stage-hud-border: rgb(20 56 82 / 0.2);
+  --stage-box-bg: rgb(255 255 255 / 0.88); --stage-box-border: rgb(184 61 110 / 0.36);
 }
 html[data-mode="light"] .home { background: transparent; }
 html[data-mode="light"] .hero h1 { text-shadow: none; }
 
-/* Full-bleed scenery & centered frosted-glass reading wing */
+/* Ambient coastal light shimmer drift */
+@keyframes breeze-shimmer {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.72; }
+  50% { transform: translate3d(2%, -1.5%, 0) scale(1.05); opacity: 1; }
+}
+[data-slot="shell"] { position: relative; isolation: isolate; }
+[data-slot="shell"]::before {
+  content: ""; position: fixed; inset: -6%; z-index: 1; pointer-events: none;
+  background: radial-gradient(ellipse 46% 36% at 18% 14%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 65%),
+    radial-gradient(ellipse 48% 36% at 84% 22%, color-mix(in srgb, var(--accent-2) 15%, transparent), transparent 66%);
+  animation: breeze-shimmer 18s ease-in-out infinite;
+}
+
+/* Cinema Visual-Novel Home + frosted-glass reading wing & glass cards */
 body:has(.game) [data-slot="backdrop"] { display: block; }
-.covel-backdrop-img { opacity: 1; }
-html[data-theme="breeze-stage"] .game { background: linear-gradient(180deg, color-mix(in srgb, var(--ground) var(--theme-scrim), transparent), color-mix(in srgb, var(--ground) calc(var(--theme-scrim) + 28%), transparent)); }
+.covel-backdrop-img, [data-slot="home-backdrop"] { opacity: 1; }
+[data-slot="home-hero"] { background: transparent; border: 0; box-shadow: none; backdrop-filter: none; padding-inline: 0; }
+[data-slot="home-hero-media"] { display: none; }
+[data-slot="home-hero"] h1 { font-family: var(--display); font-size: clamp(2.1rem, 4.8vw, 3.2rem); letter-spacing: 0.01em; }
+[data-slot="home-worlds"] [data-slot="world-card"] { background: color-mix(in srgb, var(--surface) 78%, transparent); backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--card-shadow); }
+[data-slot="home-saves"] [data-slot="save-row"] { background: color-mix(in srgb, var(--surface) 74%, transparent); backdrop-filter: blur(12px); border-radius: var(--radius); border: 1px solid var(--line); }
+html[data-theme="breeze-stage"] .game { background: linear-gradient(180deg, color-mix(in srgb, var(--ground) var(--theme-scrim), transparent), color-mix(in srgb, var(--ground) calc(var(--theme-scrim) + 26%), transparent)); }
 .game:not(.in-stage) [data-slot="reading-column"] { background: var(--surface); backdrop-filter: var(--blur); box-shadow: var(--shadow); }
 .game:not(.in-stage) .composer-dock { background: transparent; }
-.game [data-slot="side-panel"] { background: color-mix(in srgb, var(--header-bg) 78%, transparent); backdrop-filter: var(--blur); }
-[data-slot="side-card"] h2 { font-family: var(--display); letter-spacing: 0.04em; }
+.game [data-slot="side-panel"] { background: color-mix(in srgb, var(--header-bg) 72%, transparent); backdrop-filter: var(--blur); }
+[data-slot="side-card"], [data-slot="floating-panel"] { backdrop-filter: var(--blur); border-radius: var(--radius-lg); box-shadow: var(--card-shadow); }
+[data-slot="side-card"] h2 { font-family: var(--display); letter-spacing: 0.03em; }
 @media (min-width: 64rem) {
   .game:not(.in-stage) .game-reading-stage { padding: var(--gutter); justify-content: center; }
   .game:not(.in-stage) [data-slot="reading-column"] { flex: 0 1 calc(var(--measure) + 4.5rem); max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius-lg); }
 }
 
-/* Declarative setting: Stage dialogue framing */
+/* Pastel dialogue bars, floating galgame pill choices & frameless visual-novel Stage */
+[data-slot="said-block"] { border-radius: 1.15rem; border: 1px solid var(--said-line); border-inline-start: 3px solid var(--accent-2); }
+[data-slot="choice-list"], [data-slot="ideas-bar"] .choices { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; }
+[data-slot="choice-btn"], [data-slot="ideas-bar"] .choices button {
+  width: min(100%, 30rem); justify-content: center; text-align: center; border-radius: 999px;
+  border: 1px solid var(--line-strong); background: color-mix(in srgb, var(--raised) 86%, transparent); backdrop-filter: blur(12px);
+  box-shadow: var(--card-shadow); transition: transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out);
+}
+[data-slot="choice-btn"]:hover, [data-slot="ideas-bar"] .choices button:hover {
+  transform: translateY(-2px); border-color: var(--accent);
+  box-shadow: 0 10px 26px -8px color-mix(in srgb, var(--accent) 46%, transparent), 0 0 0 1px color-mix(in srgb, var(--accent-2) 32%, transparent);
+}
+[data-slot="stage-viewport"] { border-radius: var(--stage-radius); box-shadow: var(--shadow); }
+[data-slot="stage-dialogue"] { border-radius: var(--stage-box-radius); backdrop-filter: var(--stage-box-blur); box-shadow: var(--stage-box-shadow); }
+[data-slot="stage-speaker"] { border-radius: 999px; padding-inline: 0.9rem; font-family: var(--display); }
 html[data-theme-stage-frame="cinema"] [data-slot="stage-dialogue"] { max-width: none; border-radius: 0; border-inline: 0; border-bottom: 0; }
-html[data-theme-stage-frame="ribbon"] [data-slot="stage-dialogue"] { border-top: 2px solid var(--accent); border-inline: 0; border-radius: 0.25rem; }
+html[data-theme-stage-frame="ribbon"] [data-slot="stage-dialogue"] { border-top: 2px solid var(--accent); border-inline: 0; border-radius: 0.35rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="shell"]::before { animation: none; }
+  [data-slot="choice-btn"]:hover, [data-slot="ideas-bar"] .choices button:hover { transform: none; }
+}
