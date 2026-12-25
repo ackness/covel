@@ -4,7 +4,13 @@ import { createKernel, fail, type Kernel, type Plugin, type Texts } from "#kerne
 import { findPacks, type Packs } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
+import { models, testConnection } from "../plugins/models/index.ts";
 import { createMemoryStorage, defaultStorageMemoryLimits, type StorageMemoryLimits } from "../plugins/storage-memory/index.ts";
+import {
+  cleanVisitorParams, createSafeModelFetch, parseAllowedModels, resolveVisitorEndpoint, scrubVisitorKey,
+  visitorModelSaveSchema, visitorModelTestSchema,
+  type AllowedModelEntry, type DnsLookupFn, type VisitorModelState,
+} from "./public-models.ts";
 
 const COOKIE_NAME = "covel_visitor";
 const TOKEN_RE = /^[A-Za-z0-9_-]{32,64}$/;
@@ -14,18 +20,25 @@ export type PublicOptions = {
   worlds?: string; themes?: string; maxVisitors?: number; idleTtlMs?: number; rateWindowMs?: number;
   ipRateLimit?: number; visitorRateLimit?: number; maxStreamsPerVisitor?: number; storage?: StorageMemoryLimits;
   trustProxy?: boolean; secureCookies?: boolean; now?: () => number; random?: () => number;
+  allowedModels?: readonly string[]; allowLoopback?: boolean; dnsLookup?: DnsLookupFn; modelFetch?: typeof fetch;
 };
 
 type RateBucket = { count: number; resetAt: number };
 type MemoryStore = ReturnType<typeof createMemoryStorage>;
+type ActiveVisitorModel = VisitorModelState & { abort: AbortController };
 type VisitorRecord = {
   key: string; kernel: Kernel; storage: MemoryStore; readers: Map<ServerResponse, string>;
   lastActive: number; inFlight: number; mutateQueue: Promise<unknown>;
+  model?: ActiveVisitorModel;
 };
+export type VisitorModelView = { type: VisitorModelState["type"]; url: string; model: string; hasKey: boolean; params?: VisitorModelState["params"] };
 export type VisitorSession = {
   kernel: Kernel; storage: MemoryStore; readers: Map<ServerResponse, string>; isNew: boolean;
   isActive: () => boolean;
   runMutation: <T>(fn: () => Promise<T>) => Promise<T>;
+  getModelView: () => VisitorModelView | undefined;
+  setModel: (next: VisitorModelState | undefined) => void;
+  getActiveFor: (type: VisitorModelState["type"], url: string) => { apiKey: string; signal: AbortSignal } | undefined;
   release: () => void; rollbackNew: (response: ServerResponse) => void;
 };
 
@@ -63,6 +76,15 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
   const maxBytes = positiveInt(storageLimits.maxBytes, defaultStorageMemoryLimits.maxBytes, "maxBytes");
   // Bound HTTP restore payload above maxBytes to cover {"covel":1,"steps":[...]} wrapper and step commas while storage enforces exact maxBytes.
   const maxRestoreBytes = maxBytes + maxStepsPerGame * 2 + 4096;
+  const allowedModels: AllowedModelEntry[] = parseAllowedModels(options.allowedModels, options.allowLoopback === true);
+  const allowedViews = allowedModels.map(({ url, type }) => ({ url, type }));
+  const makeFetch = (apiKey?: string, onBlocked?: (err: Error) => void, signal?: AbortSignal) => createSafeModelFetch(allowedModels, {
+    dnsLookup: options.dnsLookup,
+    transport: options.modelFetch,
+    scrub: apiKey ? (text) => scrubVisitorKey(text, apiKey) : undefined,
+    onBlocked,
+    signal,
+  });
 
   // Never scan outside packs or trusted.json in public mode; strip any external plugin even from custom folders.
   const packs: Packs = findPacks({ worlds: options.worlds, themes: options.themes });
@@ -90,7 +112,14 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     buckets.set(key, { count: 1, resetAt: t + rateWindowMs });
   }
 
+  function replaceModel(record: VisitorRecord, next: VisitorModelState | undefined): void {
+    const prev = record.model;
+    record.model = next ? { ...next, abort: new AbortController() } : undefined;
+    prev?.abort.abort(fail("cancelled", "Model configuration changed"));
+  }
+
   function disposeRecord(record: VisitorRecord): void {
+    replaceModel(record, undefined);
     sessions.delete(record.key);
     visitorBuckets.delete(record.key);
     for (const reader of record.readers.keys()) if (!reader.writableEnded) reader.end();
@@ -114,6 +143,10 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
   const timer = setInterval(sweep, Math.min(Math.max(Math.floor(idleTtlMs / 2), 1000), 60_000));
   timer.unref();
 
+  function toModelView(m?: VisitorModelState): VisitorModelView | undefined {
+    return m ? { type: m.type, url: m.url, model: m.model, hasKey: Boolean(m.apiKey), ...(m.params ? { params: m.params } : {}) } : undefined;
+  }
+
   function wrap(record: VisitorRecord, isNew: boolean): VisitorSession {
     record.inFlight += 1;
     let released = false;
@@ -125,6 +158,13 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
         record.mutateQueue = run.catch(() => {});
         return run;
       },
+      getModelView: () => toModelView(record.model),
+      setModel(next) { replaceModel(record, next); },
+      getActiveFor(type, url) {
+        return record.model && record.model.type === type && record.model.url === url
+          ? { apiKey: record.model.apiKey, signal: record.model.abort.signal }
+          : undefined;
+      },
       release() {
         if (released) return;
         released = true;
@@ -132,7 +172,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
         record.lastActive = now();
       },
       rollbackNew(response: ServerResponse) {
-        if (!isNew || record.storage.stats().games > 0) return;
+        if (!isNew || record.storage.stats().games > 0 || record.model) return;
         if (!response.headersSent) response.removeHeader("set-cookie");
         disposeRecord(record);
       },
@@ -171,8 +211,28 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     const token = randomBytes(32).toString("base64url");
     const key = hashToken(token);
     const storage = createMemoryStorage(storageLimits);
-    const kernel = createKernel({ texts, plugins: [storage.plugin, modelDemo(), ...plugins], random: options.random });
-    const record: VisitorRecord = { key, kernel, storage, readers: new Map(), lastActive: now(), inFlight: 0, mutateQueue: Promise.resolve() };
+    const record: VisitorRecord = { key, kernel: undefined as unknown as Kernel, storage, readers: new Map(), lastActive: now(), inFlight: 0, mutateQueue: Promise.resolve() };
+    const modelPlugin = allowedModels.length > 0
+      ? models(
+          () => {
+            const m = record.model;
+            if (!m) return {};
+            return {
+              config: {
+                providers: { visitor: { ...(m.type !== "openai-compatible" ? { type: m.type } : {}), url: m.url } },
+                text: { default: `visitor/${m.model}` },
+                ...(m.params ? { params: { default: m.params } } : {}),
+              },
+              keys: { visitor: { url: m.url, key: m.apiKey, ...(m.type !== "openai-compatible" ? { type: m.type } : {}) } },
+              fetch: makeFetch(m.apiKey, undefined, m.abort.signal),
+              signal: m.abort.signal,
+              scrub: (text) => scrubVisitorKey(text, m.apiKey),
+            };
+          },
+          { fallback: modelDemo() },
+        )
+      : modelDemo();
+    record.kernel = createKernel({ texts, plugins: [storage.plugin, modelPlugin, ...plugins], random: options.random });
     sessions.set(key, record);
     consumeRate(visitorBuckets, key, visitorRateLimit);
     const secure = secureCookies || Boolean((request.socket as { encrypted?: boolean }).encrypted) ||
@@ -183,6 +243,38 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
 
   return {
     packs, maxRestoreBytes, retryAfterSeconds: Math.max(1, Math.ceil(rateWindowMs / 1000)), checkRequest, lookup, acquire, sweep,
+    allowedModels: allowedViews,
+    parseVisitorModel(raw: unknown, existing?: VisitorSession): VisitorModelState | undefined {
+      if (allowedModels.length === 0) throw fail("not_allowed", "Disabled on a public server");
+      const parsed = visitorModelSaveSchema.safeParse(raw);
+      if (!parsed.success) throw fail("invalid_input", "This request has the wrong shape");
+      const input = parsed.data;
+      if ("clear" in input) return undefined;
+      const url = resolveVisitorEndpoint({ type: input.type, url: input.url }, allowedModels);
+      const apiKey = input.apiKey || existing?.getActiveFor(input.type, url)?.apiKey || "";
+      if (!apiKey) throw fail("invalid_input", "An API key is required");
+      return { type: input.type, url, model: input.model, apiKey, params: cleanVisitorParams(input.params) };
+    },
+    async testVisitorModel(raw: unknown, existing?: VisitorSession, signal?: AbortSignal): Promise<{ ok: true } | { ok: false; error: string }> {
+      if (allowedModels.length === 0) throw fail("not_allowed", "Disabled on a public server");
+      const parsed = visitorModelTestSchema.safeParse(raw);
+      if (!parsed.success) throw fail("invalid_input", "This request has the wrong shape");
+      const input = parsed.data;
+      const url = resolveVisitorEndpoint({ type: input.type, url: input.url }, allowedModels);
+      const reused = !input.apiKey ? existing?.getActiveFor(input.type, url) : undefined;
+      const apiKey = input.apiKey || reused?.apiKey;
+      if (!apiKey) throw fail("invalid_input", "An API key is required");
+      const signals = [signal, reused?.signal].filter((s): s is AbortSignal => s != null);
+      const testSignal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+      if (testSignal?.aborted) return { ok: false, error: "Cancelled" };
+      let blocked: Error | undefined;
+      const result = await testConnection({
+        provider: "visitor", type: input.type, model: input.model, url, apiKey,
+        fetch: makeFetch(apiKey, (err) => { blocked ??= err; }, testSignal), scrub: (text) => scrubVisitorKey(text, apiKey),
+      });
+      if (blocked) throw blocked;
+      return result;
+    },
     require(request: IncomingMessage) {
       const session = lookup(request);
       if (!session) throw fail("not_found", "No such game");

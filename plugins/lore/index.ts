@@ -26,6 +26,7 @@ const foundRecord = z.strictObject({
   category: loreCategorySchema,
   about: z.string().default(""),
   keys: z.array(z.string()).default([]),
+  dynamic: z.boolean().optional(),
 });
 const filterSchema = z.strictObject({
   category: loreCategorySchema.nullable().default(null),
@@ -41,6 +42,8 @@ type C = Ctx<{}, typeof state, typeof settings>;
 /** More at once would drown what the player just said; the rest comes when it is mentioned again. */
 const AT_ONCE = 4;
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const entryCategory = (e: { category?: LoreCategory; person?: boolean }): LoreCategory | undefined => e.category ?? (e.person ? "person" : undefined);
+const chunk = <T>(xs: T[], n = 100): T[][] => (xs.length <= n ? [xs] : Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n)));
 const mergeKeys = (base: readonly string[], extra: readonly string[]) =>
   extra.reduce((out, k) => (out.some((e) => same(e, k)) ? out : [...out, k]), [...base]);
 
@@ -54,31 +57,35 @@ type Merged = LoreEntryView & { visible: boolean; dynamic: boolean };
 
 async function collect(ctx: C) {
   const met = new Set(await ctx.state.get("told"));
-  const byId = new Map<string, Merged>();
+  const byKey = new Map<string, Merged>();
   for (const e of ctx.settings.entries) {
-    const category = e.category ?? (e.person ? "person" : undefined);
+    const category = entryCategory(e);
     if (!category) continue;
-    byId.set(e.id, {
+    byKey.set(`p:${e.id}`, {
       id: e.id, name: e.name, category, about: e.about ?? "", keys: [...e.keys],
       ...(e.image ? { image: e.image } : {}), visible: !e.hidden && met.has(e.id), dynamic: false,
     });
   }
   for (const r of await ctx.state.get("found")) {
-    const existing = byId.get(r.id);
+    const presetKey = `p:${r.id}`;
+    const dynKey = `d:${r.id}`;
+    // Dynamic discoveries stay isolated from preset entries even if a preset later reuses the same id.
+    const key = r.dynamic === true ? dynKey : r.dynamic === false ? presetKey : byKey.has(presetKey) ? presetKey : dynKey;
+    const existing = byKey.get(key);
     if (existing) {
       existing.visible = true;
       existing.about = appendNote(existing.about, r.about);
       existing.keys = mergeKeys(existing.keys, r.keys);
     } else {
-      const author = ctx.settings.entries.find((e) => e.id === r.id);
-      byId.set(r.id, {
+      const author = key === presetKey ? ctx.settings.entries.find((e) => e.id === r.id) : undefined;
+      byKey.set(key, {
         id: r.id, name: author?.name ?? r.name, category: r.category,
         about: appendNote(author?.about ?? "", r.about), keys: mergeKeys(author?.keys ?? [], r.keys),
         ...(author?.image ? { image: author.image } : {}), visible: true, dynamic: !author,
       });
     }
   }
-  const all = [...byId.values()];
+  const all = [...byKey.values()];
   const visible: LoreEntryView[] = all
     .filter((e) => e.visible)
     .map(({ id, name, category, about, keys, image }) => ({ id, name, category, about, keys, ...(image ? { image } : {}) }));
@@ -89,16 +96,38 @@ async function collect(ctx: C) {
 
 const matchesQuery = (e: LoreEntryView, query: string) =>
   !query.trim() || [e.name, e.about, ...e.keys].some((f) => f.toLowerCase().includes(query.trim().toLowerCase()));
-const matchEntry = <T extends { id: string; name: string; keys: readonly string[] }>(list: readonly T[], id: string | undefined, name: string) =>
-  (id ? list.find((e) => e.id === id) : undefined) ?? list.find((e) => same(e.name, name) || e.keys.some((k) => same(k, name)));
 
 /** Introduces lore as it comes up and keeps a player-safe almanac of discovered people, places, items and legends. */
 export default definePlugin({ id: "official.lore", state, settings })
   .provide(lore, {
     async learn({ id, name, category, about, keys }, ctx) {
       const { all } = await collect(ctx);
-      const author = matchEntry(ctx.settings.entries, id, name);
-      const existing = (author && all.find((e) => e.id === author.id)) ?? matchEntry(all, id, name);
+      let author: z.output<typeof entrySchema> | undefined;
+      let existing: Merged | undefined;
+      let isDynamic = true;
+      if (id !== undefined) {
+        const presetAuthor = ctx.settings.entries.find((e) => e.id === id);
+        const presetEntry = all.find((e) => !e.dynamic && e.id === id);
+        const dynEntry = all.find((e) => e.dynamic && e.id === id);
+        if (!presetAuthor && !dynEntry) throw fail("not_found", `No almanac entry "${id}"`);
+        const presetCat = presetEntry?.category ?? (presetAuthor ? entryCategory(presetAuthor) : undefined);
+        const presetFits = Boolean(presetAuthor) && (presetAuthor!.hidden ? presetCat === category : presetCat === undefined || presetCat === category);
+        const dynFits = Boolean(dynEntry) && dynEntry!.category === category;
+        if (presetFits && dynFits) throw fail("conflict", `Almanac entry "${id}" is ambiguous in ${category}`);
+        if (!presetFits && !dynFits)
+          throw fail("conflict", `Almanac entry "${id}" belongs to ${presetCat ?? dynEntry?.category ?? "another category"}, not ${category}`);
+        if (presetFits) ((author = presetAuthor), (existing = presetEntry), (isDynamic = false));
+        else ((existing = dynEntry), (isDynamic = true));
+      } else {
+        const hiddenIds = new Set(ctx.settings.entries.filter((e) => e.hidden).map((e) => e.id));
+        const matches = all.filter(
+          (e) => e.category === category && (e.dynamic || !hiddenIds.has(e.id) || e.visible) && (same(e.name, name) || e.keys.some((k) => same(k, name))),
+        );
+        if (matches.length > 1) throw fail("conflict", `Ambiguous almanac entry "${name}" in ${category}`);
+        existing = matches[0];
+        author = existing && !existing.dynamic ? ctx.settings.entries.find((e) => e.id === existing!.id) : undefined;
+        isDynamic = !author;
+      }
       const targetId = existing?.id ?? author?.id ?? ctx.id("lore", (c) => all.some((e) => e.id === c) || ctx.settings.entries.some((e) => e.id === c));
       const targetName = existing?.name ?? author?.name ?? name;
       const baseAbout = existing?.about ?? author?.about ?? "";
@@ -110,7 +139,7 @@ export default definePlugin({ id: "official.lore", state, settings })
       if (alreadyVisible && nextAbout === baseAbout && mergeKeys(baseKeys, keys).length === baseKeys.length)
         return { id: targetId, created: false };
 
-      await ctx.state.append("found", { id: targetId, name: targetName, category: existing?.category ?? category, about, keys });
+      await ctx.state.append("found", { id: targetId, name: targetName, category: existing?.category ?? category, about, keys, dynamic: isDynamic });
       await ctx.show({ type: "text", text: { key: alreadyVisible ? "updated" : "discovered", values: { name: targetName } } });
       return { id: targetId, created: !alreadyVisible };
     },
@@ -135,7 +164,7 @@ export default definePlugin({ id: "official.lore", state, settings })
     async tell({ news, before }, ctx) {
       const { entries } = ctx.settings;
       const met = await ctx.state.get("told");
-      const unlocked = new Set((await ctx.state.get("found")).map((r) => r.id));
+      const unlocked = new Set((await ctx.state.get("found")).filter((r) => !r.dynamic).map((r) => r.id));
       const passage = `${before}\n${news}`.toLowerCase();
       const newlyMet = entries
         .filter((e) => !e.hidden && !met.includes(e.id) && [e.name, ...e.keys].some((w) => passage.includes(w.toLowerCase())))
@@ -147,7 +176,7 @@ export default definePlugin({ id: "official.lore", state, settings })
       const out: [string, string][] = entries.flatMap(({ id, name, text, always }) =>
         always || met.includes(id) || unlocked.has(id) ? [[`lore/${id}`, `${name}: ${text}`]] : [],
       );
-      for (const e of (await collect(ctx)).all) if (e.dynamic) out.push([`lore/${e.id}`, `${e.name}: ${e.about}`]);
+      for (const e of (await collect(ctx)).all) if (e.dynamic) out.push([`lore/dyn/${e.id}`, `${e.name}: ${e.about}`]);
       return Object.fromEntries(out);
     },
     async check(_, ctx) {
@@ -175,15 +204,15 @@ export default definePlugin({ id: "official.lore", state, settings })
       const shown = visible.filter((e) => (!active?.category || e.category === active.category) && (!active?.query || matchesQuery(e, active.query)));
       const blocks: { place: "panel"; block: Block }[] = [];
       if (active?.query) {
-        blocks.push({
-          place: "panel",
-          block: {
-            type: "card",
-            title: { key: "search_title", values: { query: active.query } },
-            ...(shown.length === 0 ? { text: { key: "no_matches" } } : {}),
-            rows: shown.map((e) => ({ name: e.name, value: e.about })),
-          },
-        });
+        if (shown.length === 0) {
+          blocks.push({ place: "panel", block: { type: "card", title: { key: "search_title", values: { query: active.query } }, text: { key: "no_matches" }, rows: [] } });
+        } else {
+          for (const part of chunk(shown))
+            blocks.push({
+              place: "panel",
+              block: { type: "card", title: { key: "search_title", values: { query: active.query } }, rows: part.map((e) => ({ name: e.name, value: e.about })) },
+            });
+        }
       } else if (shown.length === 0) {
         blocks.push({ place: "panel", block: { type: "card", title: { key: "title" }, text: { key: "no_matches" }, rows: [] } });
       } else {
@@ -193,10 +222,11 @@ export default definePlugin({ id: "official.lore", state, settings })
           const rows = category === "person" ? group.filter((e) => !e.image) : group;
           if (category === "person") blocks.push(...group.filter((e) => e.image).map(portrait));
           if (rows.length)
-            blocks.push({
-              place: "panel",
-              block: { type: "card", title: { key: `group_${category}`, values: { count: rows.length } }, rows: rows.map((e) => ({ name: e.name, value: e.about })) },
-            });
+            for (const part of chunk(rows))
+              blocks.push({
+                place: "panel",
+                block: { type: "card", title: { key: `group_${category}`, values: { count: rows.length } }, rows: part.map((e) => ({ name: e.name, value: e.about })) },
+              });
         }
       }
 

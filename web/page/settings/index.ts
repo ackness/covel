@@ -7,6 +7,7 @@ import { createGeneralSection } from "./general.ts";
 import { createModelsSection } from "./models.ts";
 import { createNetworkSection } from "./network.ts";
 import { createPluginsSection } from "./plugins.ts";
+import { createReadingSection } from "./reading.ts";
 import { createSoundSection } from "./sound.ts";
 
 export function openSettings(world: WorldInfo | undefined, onModeChange: () => void, focusModels = false): void {
@@ -21,7 +22,8 @@ export function openSettings(world: WorldInfo | undefined, onModeChange: () => v
     (on) => developer?.setVisible(on),
   );
   appearance = createAppearanceSection(world, () => (general.syncThemes(), onModeChange()));
-  const dataSection = createDataSection(world, () => (general.syncThemes(), appearance.syncControls(), developer?.setVisible(isDeveloperMode()), onModeChange()), () => dialog.close());
+  const reading = createReadingSection();
+  const dataSection = createDataSection(world, () => (general.syncThemes(), appearance.syncControls(), reading.sync(), dispatchEvent(new Event("covel:reading")), developer?.setVisible(isDeveloperMode()), onModeChange()), () => dialog.close());
   const dialog: HTMLDialogElement = el(
     "dialog",
     { className: "settings-dialog", ariaLabel: t("settings"), onclick: (e) => { if (e.target === dialog) dialog.close(); }, onclose: () => dialog.remove() },
@@ -31,6 +33,7 @@ export function openSettings(world: WorldInfo | undefined, onModeChange: () => v
       el("div", { className: "drawer-head" }, el("h2", { textContent: t("settings") }), el("button", { textContent: t("close"), onclick: () => dialog.close() })),
       general.element,
       appearance.element,
+      reading.element,
       createSoundSection(),
       modelsSection,
       createNetworkSection(),

@@ -129,6 +129,17 @@ test("Last Train plays through time deadlines, failure clocks, harder checks, hi
     assert.ok((await zhGame.call("sheet@1/set", { id: "walkers", value: "\u62b5\u8fbe\u6e21\u7ebf\u5ba4" })).ok);
     assert.ok((await zhGame.call("plot@1/choose", { id: "force-chain-bar" })).ok);
     assert.match(await viewText(zhGame), /\u6700\u540e\u7684\u51fa\u53e3/);
+
+    // 7. Turn 10 -> Turn 11 advances smoothly from 02:36 to 02:51 on November 16 (no 21h30m jump).
+    for (let i = 0; i < 10; i++) assert.ok((await zhGame.call("main@1/respond", { text: `\u7b2c ${i + 1} \u56de\u5408\u3002` })).ok);
+    const turn10 = await viewText(zhGame);
+    assert.match(turn10, /02:36/);
+    assert.match(turn10, /16/);
+    assert.ok((await zhGame.call("main@1/respond", { text: "\u7b2c 11 \u56de\u5408\u3002" })).ok);
+    const turn11 = await viewText(zhGame);
+    assert.match(turn11, /02:51/);
+    assert.doesNotMatch(turn11, /00:06/);
+    assert.match(turn11, /16/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

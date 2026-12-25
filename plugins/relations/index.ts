@@ -46,6 +46,7 @@ const state = {
 type C = Ctx<{}, typeof state, typeof settings>;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const chunk = <T>(xs: T[], n = 100): T[][] => (xs.length <= n ? [xs] : Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n)));
 const mutualKey = (a: string, b: string) => (a < b ? `${a}<>${b}` : `${b}<>${a}`);
 const directedKey = (a: string, b: string) => `${a}>${b}`;
 const edgeKey = (e: { from: string; to: string; mutual: boolean }) => (e.mutual ? mutualKey(e.from, e.to) : directedKey(e.from, e.to));
@@ -64,8 +65,8 @@ function matchEntity(ctx: C, query: string, dynamic: Record<string, Node>) {
   return undefined;
 }
 
-async function visibleGraph(ctx: C): Promise<{ nodes: Node[]; edges: Edge[]; byId: Map<string, Node> }> {
-  const dynamicNodes = await ctx.state.get("nodes");
+async function visibleGraph(ctx: C, nodesOverride?: Record<string, Node>): Promise<{ nodes: Node[]; edges: Edge[]; byId: Map<string, Node> }> {
+  const dynamicNodes = nodesOverride ?? (await ctx.state.get("nodes"));
   const dynamicEdges = await ctx.state.get("edges");
   const byId = new Map<string, Node>();
   for (const e of ctx.settings.entities)
@@ -126,7 +127,8 @@ export default definePlugin({ id: "official.relations", state, settings })
       const right = resolveOrCreate(ctx, to, toKind, dynamicNodes, nextNodes);
       if (left.id === right.id) throw fail("invalid_input", "A relation needs two different sides");
 
-      const current = await visibleGraph(ctx);
+      // Include newly revealed nodes so previously hidden configured edges for this pair are superseded cleanly.
+      const current = await visibleGraph(ctx, nextNodes);
       const nextEdges: Record<string, StoredEdge> = { ...(await ctx.state.get("edges")) };
       const cleanNote = note || undefined;
       const edge: Edge = { from: left.id, to: right.id, label, attitude, mutual, ...(cleanNote ? { note: cleanNote } : {}) };
@@ -203,6 +205,9 @@ export default definePlugin({ id: "official.relations", state, settings })
             value: describeEdge(e),
           }))
         : nodes.map((n) => ({ name: n.name, value: { key: n.kind === "faction" ? "kind_faction" : "kind_person" } }));
-      return [{ place: "panel" as const, block: { type: "card" as const, title: { key: edges.length ? "title" : "entities_title" }, rows } }];
+      return chunk(rows).map((part) => ({
+        place: "panel" as const,
+        block: { type: "card" as const, title: { key: edges.length ? "title" : "entities_title" }, rows: part },
+      }));
     },
   });

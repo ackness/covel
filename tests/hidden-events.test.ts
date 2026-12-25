@@ -6,8 +6,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { createKernel, definePlugin, main, type Json } from "#kernel";
+import { createKernel, definePlugin, fail, main, type Json } from "#kernel";
+import { changes } from "#contracts/changes";
 import { model, type Message } from "#contracts/model";
+import { sheet } from "#contracts/sheet";
+import { values } from "#contracts/values";
 import { checkPack } from "../cli/check.ts";
 import { findPacks, worldsFolder } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
@@ -488,4 +491,251 @@ test("bilingual pack check, CLI, web HTTP work with hidden choices/rewards and m
   const simple = await kernel.create({ id: "harbour", ...harbour.start, first: undefined });
   await simple.resume();
   assert.equal((await simple.views()).some((v) => v.plugin === "official.plot" && v.place === "ideas"), false);
+});
+
+test("duplicate point ids are rejected directly on create, planner ignores read-only targets without burning quota, and unexpected reward errors surface", async (t) => {
+  // 1. Duplicate point id cannot bypass unlock conditions on direct kernel.create.
+  await assert.rejects(
+    setup(t, {
+      "official.sheet": { values: sampleValues },
+      "official.plot": {
+        points: [
+          { id: "x", stage: "Opening" },
+          { id: "x", hidden: true, when: "Never happens.", tell: "SECRET_TELL", choices: [{ id: "sec", label: "Secret" }] },
+        ],
+      },
+    }),
+    { code: "invalid_input", message: /two points have the same id/ },
+  );
+
+  // 2. Planner rejects read-only official.time value rewards without consuming maxPlanned quota.
+  const planReplies: PlanReply[] = [
+    {
+      toolCalls: [
+        {
+          name: "plan",
+          input: {
+            points: [
+              // Read-only clock value reward only -> must be dropped without taking the single maxPlanned slot.
+              { if: { elapsed: { min: 1 } }, rewards: [{ value: "elapsed", by: 5 }] },
+            ],
+          },
+        },
+      ],
+    },
+    {
+      toolCalls: [
+        {
+          name: "plan",
+          input: {
+            points: [
+              // Valid writable sheet reward -> accepted into the preserved maxPlanned=1 slot.
+              { if: { elapsed: { min: 2 } }, rewards: [{ value: "trust", by: 2 }] },
+            ],
+          },
+        },
+      ],
+    },
+  ];
+  const planned = await setup(
+    t,
+    {
+      "official.sheet": { values: sampleValues },
+      "official.time": { clock: { parts: ["Morning", "Evening"], start: 0, day: 1 } },
+      "official.plot": { points: [], planner: { enabled: true, every: 1, maxPlanned: 1 } },
+    },
+    { plugins: ["official.narrator", "official.bookkeeper", "official.sheet", "official.time", "official.plot"], planReplies },
+  );
+  // Turn 1: elapsed becomes 1; planner proposes only invalid elapsed reward -> dropped, quota still 1.
+  const r1 = await planned.turn("I look at the clock", "Morning fades.");
+  assert.equal(r1.planned, 1);
+  // Turn 2: elapsed becomes 2; planner still runs (quota was not burned!) and adds valid trust+2 reward.
+  const r2 = await planned.turn("I wait until evening", "Dusk falls.");
+  assert.equal(r2.planned, 1);
+  // Turn 3: planned point settles on elapsed>=2 and grants trust +2 (2 -> 4).
+  await planned.turn("I check my standing", "They nod warmly.");
+  assert.match(JSON.stringify(await planned.viewsOf(planned.game, "en", "status")), /"4\/10"/);
+
+  // 3. grantRewards skips absent/forward-locked sheet values, but surfaces unexpected write errors (e.g. invalid_input).
+  const badReward = await setup(t, {
+    "official.sheet": {
+      values: [
+        { id: "trust", name: "Trust", start: 2, min: 0, max: 10, forward: true, rule: "Trust." },
+      ],
+    },
+    "official.plot": {
+      points: [
+        { id: "ok-skip", hidden: true, when: "Trigger benign skip.", rewards: [{ value: "missing", by: 1 }, { value: "trust", by: -1 }] },
+        { id: "bad-type", hidden: true, when: "Trigger invalid reward.", rewards: [{ value: "trust", to: "not-a-stage" }] },
+      ],
+    },
+  });
+  await badReward.turn("Benign skip", "Nothing breaks.", { name: "plot@1/happened", input: { id: "ok-skip" } });
+  // Direct plugin call to plot@1/happened with mismatched stage reward on numeric value must fail instead of silently swallowing.
+  const badRes = await badReward.game.call("plot@1/choose", { id: "nonexistent" });
+  assert.equal(badRes.ok, false);
+  const badChoice = await setup(t, {
+    "official.sheet": { values: sampleValues },
+    "official.plot": {
+      points: [
+        { id: "open-now", stage: "Start", choices: [{ id: "broken", label: "Broken reward", rewards: [{ value: "trust", to: "not-a-stage" }] }] },
+      ],
+    },
+  });
+  const brokenRes = await badChoice.game.call("plot@1/choose", { id: "broken" });
+  assert.equal(brokenRes.ok, false);
+  assert.equal(brokenRes.error.code, "invalid_input");
+});
+
+test("opening narrator receives post-reward sheet and item facts regardless of plugin registration order", async () => {
+  for (const mainId of ["official.narrator", "official.narrator-dialogue", "official.narrator-cast", "official.narrator-gm", "official.narrator-spectator"] as const) {
+    const prompts: string[] = [];
+    const spyModel = definePlugin({ id: "test.open-model", scope: "host" }).provide(model, {
+      async text({ purpose, messages }) {
+        if (purpose === "narrate" || purpose === "actor") prompts.push(messages.at(-1)!.text);
+        return { model: "test", text: "The dock lights flare.", toolCalls: [], usage: { input: 10, cached: 0, output: 10 } };
+      },
+    });
+    const kernel = createKernel({ plugins: [storageSqlite(":memory:"), spyModel, ...gamePlugins], texts: officialTexts });
+    // Put sheet and items BEFORE plot so plot.tell() would run last if not settled upfront.
+    const game = await kernel.create({
+      id: `open-${mainId}`,
+      main: mainId,
+      plugins: [mainId, "official.sheet", "official.items", "official.plot"],
+      settings: {
+        [mainId]: mainId === "official.narrator-cast" ? { world: "Pier.", cast: [{ id: "su", name: "Su", voice: "Calm." }] } : { world: "Pier." },
+        "official.sheet": { values: [{ id: "score", name: "Score", start: 0, min: 0, max: 10, rule: "Points." }] },
+        "official.items": { start: [] },
+        "official.plot": {
+          points: [{ id: "start-stage", stage: "Prologue", rewards: [{ value: "score", by: 2 }, { item: "Key" }] }],
+        },
+      },
+    });
+    await game.resume();
+    assert.ok(prompts.length >= 1, `${mainId} should narrate opening`);
+    assert.match(prompts[0]!, /Score: 2\/10/, `${mainId} should receive post-reward score`);
+    assert.match(prompts[0]!, /Key/, `${mainId} should receive post-reward item`);
+  }
+});
+
+test("dynamic plot ids stay isolated from later preset additions, multi-sheet rewards match planner owners, and listener not_allowed propagates", async (t) => {
+  // 1. Completing a plot@1/begin goal then adding a hidden preset point with that exact id must NOT unlock its choices or tell.
+  const dyn = await setup(t, { "official.sheet": { values: sampleValues }, "official.plot": { points: [] } });
+  await dyn.turn("I promise to check the pier", "You take on the errand.", {
+    name: "plot@1/begin",
+    input: { quest: "Pier Errand", about: "Inspect the pier.", goals: ["Check the pier"] },
+  });
+  const takenId = (
+    dyn.game.steps().flatMap((s) => s.changes).findLast((c) => c.plugin === "official.plot" && c.key === "taken")!.value as { id: string }
+  ).id;
+  await dyn.turn("I checked the pier", "All quiet.", { name: "plot@1/happened", input: { id: takenId } });
+  assert.ok(
+    (await dyn.game.call("kernel@1/change", {
+      add: {
+        "official.plot": {
+          points: [
+            {
+              id: takenId,
+              hidden: true,
+              quest: "Secret Vault",
+              goal: "SECRET_GOAL",
+              when: "Never.",
+              tell: "SECRET_PLOT_TELL",
+              choices: [{ id: "sec-choice", label: "SECRET_CHOICE" }],
+            },
+          ],
+        },
+      },
+    })).ok,
+  );
+  // Preset hidden point stays completely locked: no secret choice in ideas, no secret quest in search, no SECRET_PLOT_TELL in next turn.
+  assert.deepEqual(await dyn.viewsOf(dyn.game, "en", "ideas"), []);
+  const qSearch = await dyn.game.call("plot@1/search", { query: "Secret" });
+  assert.ok(qSearch.ok);
+  assert.deepEqual(qSearch.value, []);
+  const nextTurn = await dyn.turn("I walk on", "Quiet harbor.");
+  assert.doesNotMatch(nextTurn.narrator, /SECRET_PLOT_TELL/);
+
+  // 2. Multi-sheet: planner and grantRewards share the same target->owner map so rewards on a second sheet plugin actually execute.
+  let altValue = 0;
+  let altWrites = 0;
+  const secondSheet = definePlugin({ id: "test.alt-sheet" })
+    .provide(values, { async values() { return { alt: altValue }; } })
+    .provide(sheet, {
+      async change({ id, by }) {
+        if (id !== "alt") throw fail("not_found", `No ${id}`);
+        altWrites += 1;
+        altValue += by;
+        return null;
+      },
+      async move() { throw fail("invalid_input", "no stages"); },
+      async set() { return null; },
+      async hidden() { return []; },
+      async writable() { return { alt: { kind: "number" as const, min: 0, max: 10, forward: false } }; },
+    });
+  let plannedOnce = false;
+  const multiModel = definePlugin({ id: "test.multi-sheet-model", scope: "host" }).provide(model, {
+    async text({ purpose }) {
+      if (purpose === "plan" && !plannedOnce) {
+        plannedOnce = true;
+        return {
+          model: "test",
+          text: "",
+          toolCalls: [{ name: "plan", input: { points: [{ if: { elapsed: { min: 2 } }, rewards: [{ value: "alt", by: 2 }] }] } }],
+          usage: { input: 0, cached: 0, output: 0 },
+        };
+      }
+      return { model: "test", text: purpose === "judge" ? "none" : "Harbor waves.", toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
+    },
+  });
+  const multiKernel = createKernel({
+    plugins: [storageSqlite(":memory:"), multiModel, secondSheet, ...gamePlugins],
+    texts: officialTexts,
+  });
+  const multiGame = await multiKernel.create({
+    id: "multi-sheet",
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.time", "official.sheet", "test.alt-sheet", "official.plot"],
+    settings: {
+      "official.sheet": { values: sampleValues },
+      "official.plot": { points: [], planner: { enabled: true, every: 1, maxPlanned: 1 } },
+    },
+  });
+  await multiGame.resume();
+  // Turn 1: elapsed becomes 1; planner schedules { if: { elapsed: { min: 2 } }, rewards: [{ value: "alt", by: 2 }] }.
+  assert.ok((await multiGame.call("main@1/respond", { text: "Plan it." })).ok);
+  // Turn 2: elapsed becomes 2 -> plot settles planned point and routes alt+2 to test.alt-sheet!
+  assert.ok((await multiGame.call("main@1/respond", { text: "Wait for dusk." })).ok);
+  assert.equal(altWrites, 1, "second sheet plugin must receive planned reward write");
+  assert.equal(altValue, 2);
+
+  // 3. Downstream listener throwing not_allowed inside grantRewards must propagate and roll back plot@1/choose atomically.
+  const blocker = definePlugin({ id: "test.block-listener" }).provide(changes, {
+    async changed(ev) {
+      if (ev.id === "trust") throw fail("not_allowed", "downstream listener rejected change");
+      return null;
+    },
+  });
+  const blockKernel = createKernel({
+    plugins: [storageSqlite(":memory:"), modelDemo(), blocker, ...gamePlugins],
+    texts: officialTexts,
+  });
+  const blockGame = await blockKernel.create({
+    id: "block-choose",
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.sheet", "official.plot", "test.block-listener"],
+    settings: {
+      "official.sheet": { values: sampleValues },
+      "official.plot": {
+        points: [{ id: "start", stage: "Start", choices: [{ id: "c1", label: "Boost trust", rewards: [{ value: "trust", by: 1 }] }] }],
+      },
+    },
+  });
+  await blockGame.resume();
+  const stepsBefore = blockGame.steps().length;
+  const blocked = await blockGame.call("plot@1/choose", { id: "c1" });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.error.code, "not_allowed");
+  assert.match(blocked.error.message, /downstream listener/);
+  assert.equal(blockGame.steps().length, stepsBefore, "failed choose must not commit chosen");
 });

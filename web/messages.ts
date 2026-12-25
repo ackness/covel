@@ -30,6 +30,7 @@ export type Choice = { id: string; title: string; summary: string; problem?: str
 export type GameplayPackView = { id: string; title: string; summary: string; main: string; plugins: string[] };
 export type WorldEditorState = {
   slug: string;
+  version: string;
   language: string;
   languages: string[];
   title: string;
@@ -126,6 +127,11 @@ export type NetworkView = {
   envWarning?: string;
 };
 
+export type PublicModelsView = {
+  allowed: { url: string; type: ProviderType }[];
+  active?: { type: ProviderType; url: string; model: string; hasKey: boolean; params?: ModelParamsView };
+};
+
 export type DebugRetentionView = { days: number; maxRecords: number };
 export type DebugCallView = {
   id: number; time: string; game: string; step: number; purpose: string; model: string;
@@ -147,6 +153,7 @@ export type Start = {
   games: { id: string; world: string | null; time: string; title?: string }[];
   hasModel: boolean;
   hasSpeech: boolean;
+  hasImage: boolean;
   models: Record<string, string>;
   modelConfig: ModelsView;
   network: NetworkView;
@@ -154,6 +161,7 @@ export type Start = {
   sharedModels: boolean;
   canDebug?: boolean;
   publicMode?: boolean;
+  publicModels?: PublicModelsView;
   plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode; slot?: "main" | "combat" })[];
   permissions: ExternalPluginPermission[];
   canEditPermissions: boolean;

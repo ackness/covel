@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
-import { createKernel, defineContract, definePlugin, every, type Json } from "#kernel";
+import { createKernel, defineContract, definePlugin, every, fail, type Json } from "#kernel";
 import { changes } from "#contracts/changes";
 import { model } from "#contracts/model";
+import { sheet } from "#contracts/sheet";
 import { readValues, values } from "#contracts/values";
 import { checkPack } from "../cli/check.ts";
 import { findPacks, worldsFolder } from "../cli/packs.ts";
@@ -371,4 +372,176 @@ test("affinity survives undo, second route, restart, download/restore, plugin of
     const rendered = (await w.views()).map((v) => w.render(v, "en"));
     assert.ok(!rendered.some((b) => b.type === "card" && b.title === "Affinity"), `${name} should have no Affinity card`);
   }
+});
+
+test("reentrant plot rewards dispatch changes@1 in write order, empty levels return invalid_input, and >100 affinity rows chunk cleanly", async () => {
+  // 1. Empty levels array returns clean invalid_input instead of throwing a native TypeError.
+  await assert.rejects(
+    setup({
+      "official.sheet": {
+        values: [{ id: "haruka", name: "Haruka", person: true, start: 0, min: 0, max: 100, levels: [], rule: "Trust." }],
+      },
+    }),
+    { code: "invalid_input" },
+  );
+
+  // 2. Reentrant sheet change inside plot reward dispatches in exact write order to later changes@1 listeners.
+  const observed: { id: string; before: number | string; now: number | string }[] = [];
+  const spy = definePlugin({ id: "test.change-spy" }).provide(changes, {
+    async changed(ev) {
+      observed.push(ev);
+      return null;
+    },
+  });
+  const spyKernel = createKernel({
+    plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins, spy],
+    texts: officialTexts,
+  });
+  const spyGame = await spyKernel.create({
+    id: "reentrant",
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.sheet", "official.plot", "test.change-spy"],
+    settings: {
+      "official.sheet": {
+        values: [
+          {
+            id: "haruka",
+            name: "Haruka",
+            person: true,
+            start: 0,
+            min: 0,
+            max: 100,
+            levels: [{ min: 0, name: "Neutral" }, { min: 25, name: "Friendly" }, { min: 60, name: "Close" }],
+            rule: "Affinity.",
+          },
+        ],
+      },
+      "official.plot": {
+        points: [{ id: "bonus", hidden: true, if: { haruka: { min: 30 } }, rewards: [{ value: "haruka", by: 40 }] }],
+      },
+    },
+  });
+  await spyGame.resume();
+  observed.length = 0;
+  assert.ok((await spyGame.call("sheet@1/set", { id: "haruka", value: 30 })).ok);
+  assert.deepEqual(observed, [
+    { id: "haruka", before: 0, now: 30 },
+    { id: "haruka.level", before: "Neutral", now: "Friendly" },
+    { id: "haruka", before: 30, now: 70 },
+    { id: "haruka.level", before: "Friendly", now: "Close" },
+  ]);
+  const finalCard = (await spyGame.views()).map((v) => spyGame.render(v, "en")).find((b) => b.type === "card" && b.title === "Affinity");
+  assert.ok(finalCard && finalCard.type === "card" && finalCard.rows[0]?.value === "Close (70)");
+
+  // 3. 100 -> 101 affinity people chunk cleanly across panel cards without failing game.views().
+  const makePeople = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `p-${i}`, name: `Person ${i + 1}`, person: true, start: 0, min: 0, max: 100, rule: "Bond.",
+    }));
+  const at100 = await setup({ "official.sheet": { values: makePeople(100) } });
+  const cards100 = (await at100.views("panel", "en")).filter((b) => b.type === "card" && b.title === "Affinity");
+  assert.equal(cards100.length, 1);
+  assert.equal(cards100[0]!.type === "card" ? cards100[0]!.rows.length : 0, 100);
+
+  // Dynamically growing from 100 to 101 splits into [100, 1].
+  assert.ok(
+    (await at100.game.call("kernel@1/change", {
+      add: { "official.sheet": { values: [{ id: "p-100", name: "Person 101", person: true, start: 0, min: 0, max: 100, rule: "Bond." }] } },
+    })).ok,
+  );
+  const cards101 = (await at100.views("panel", "en")).filter((b) => b.type === "card" && b.title === "Affinity");
+  assert.deepEqual(
+    cards101.map((b) => (b.type === "card" ? b.rows.length : 0)),
+    [100, 1],
+  );
+});
+
+test("rolled-back child writes never fire changes@1 listeners and ping-pong listener loops abort and roll back cleanly", async () => {
+  // 1. Sub-plugin mutates y -> 1 then throws; x listener catches it -> y listener must NEVER see y=1 or grant rewards.
+  const boomContract = defineContract("boom@1", {
+    methods: { run: { input: z.null(), output: z.null(), effect: "write" } },
+  });
+  const subBoom = definePlugin({ id: "test.sub-boom", uses: { sheet } }).provide(boomContract, {
+    async run(_, ctx) {
+      await ctx.use.sheet.change({ id: "y", by: 1 });
+      throw fail("conflict", "sub failed after write");
+    },
+  });
+  const observed: { id: string; before: number | string; now: number | string }[] = [];
+  const catcher = definePlugin({ id: "test.catcher", uses: { boom: boomContract } }).provide(changes, {
+    async changed(ev, ctx) {
+      observed.push(ev);
+      if (ev.id === "x" && ev.now === 1) {
+        try {
+          await ctx.use.boom.run(null);
+        } catch {}
+      }
+      return null;
+    },
+  });
+  const rewardWatcher = definePlugin({ id: "test.reward-watcher" }).provide(changes, {
+    async changed(ev) {
+      if (ev.id === "y") observed.push({ id: "watcher-y", before: ev.before, now: ev.now });
+      return null;
+    },
+  });
+  const k1 = createKernel({
+    plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins, subBoom, catcher, rewardWatcher],
+    texts: officialTexts,
+  });
+  const g1 = await k1.create({
+    id: "rollback-notify",
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.sheet", "official.plot", "test.sub-boom", "test.catcher", "test.reward-watcher"],
+    settings: {
+      "official.sheet": {
+        values: [
+          { id: "x", name: "X", start: 0, min: 0, max: 10, rule: "X." },
+          { id: "y", name: "Y", start: 0, min: 0, max: 10, rule: "Y." },
+        ],
+      },
+      "official.plot": {
+        points: [{ id: "y-hit", quest: "Secret", goal: "Hit Y", if: { y: { min: 1 } } }],
+      },
+    },
+  });
+  await g1.resume();
+  observed.length = 0;
+  assert.ok((await g1.call("sheet@1/set", { id: "x", value: 1 })).ok);
+  assert.deepEqual(observed, [{ id: "x", before: 0, now: 1 }]);
+  const questAfter = await g1.call("plot@1/search", { status: "done" });
+  assert.ok(questAfter.ok);
+  assert.deepEqual(questAfter.value, [], "rolled-back y=1 must not complete plot quest");
+
+  // 2. Alternating 0 <-> 1 ping-pong listener hits sheet loop guard and rolls back the entire step.
+  let pings = 0;
+  const looper = definePlugin({ id: "test.ping-pong", uses: { sheet } }).provide(changes, {
+    async changed(ev, ctx) {
+      if (ev.id !== "score") return null;
+      pings += 1;
+      if (pings > 60) return null; // safety cap in test
+      await ctx.use.sheet.change({ id: "score", by: ev.now === 1 ? -1 : 1 });
+      return null;
+    },
+  });
+  const k2 = createKernel({
+    plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins, looper],
+    texts: officialTexts,
+  });
+  const g2 = await k2.create({
+    id: "loop-guard",
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.sheet", "test.ping-pong"],
+    settings: {
+      "official.sheet": { values: [{ id: "score", name: "Score", start: 0, min: 0, max: 10, rule: "Score." }] },
+    },
+  });
+  await g2.resume();
+  const stepsBefore = g2.steps().length;
+  const loopRes = await g2.call("sheet@1/set", { id: "score", value: 1 });
+  assert.equal(loopRes.ok, false);
+  assert.equal(loopRes.error.code, "internal");
+  assert.match(loopRes.error.message, /circle/);
+  assert.ok(pings <= 35, `expected loop guard to halt well before 60, ran ${pings}`);
+  assert.equal(g2.steps().length, stepsBefore, "loop overflow must roll back the whole step");
 });

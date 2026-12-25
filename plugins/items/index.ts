@@ -34,6 +34,7 @@ type Item = z.output<typeof heldSchema>;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const uniqueIds = (ids: string[]) => new Set(ids).size === ids.length;
+const chunk = <T>(xs: T[], n = 100): T[][] => (xs.length <= n ? [xs] : Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n)));
 const startIdAt = (item: { id?: string }, idx: number) => item.id ?? `item-${idx + 1}`;
 const settings = z
   .strictObject({
@@ -169,17 +170,23 @@ function resolveCurrency(ctx: C, override?: string): Currency {
 }
 
 async function changeCurrencyValue(ctx: C, valueId: string, delta: number): Promise<void> {
-  const sheetProvider = ctx.use.sheet[0];
-  if (!sheetProvider) throw fail("unavailable", "Currency is unavailable");
-  const [vals, hiddenLists] = await Promise.all([readValues(ctx.use.providers), Promise.all(ctx.use.sheet.map((s) => s.hidden(null)))]);
+  const [vals, hiddenLists, writables] = await Promise.all([
+    readValues(ctx.use.providers),
+    Promise.all(ctx.use.sheet.map((s) => s.hidden(null))),
+    Promise.all(ctx.use.sheet.map((s) => s.writable(null))),
+  ]);
   const hidden = new Set(hiddenLists.flat());
+  const ownerIdx = writables.findIndex((w) => w[valueId]?.kind === "number");
+  const info = ownerIdx >= 0 ? writables[ownerIdx]![valueId] : undefined;
   const before = vals.get(valueId);
-  if (hidden.has(valueId) || typeof before !== "number") throw fail("unavailable", "Currency is unavailable");
+  if (ownerIdx < 0 || info?.kind !== "number" || hidden.has(valueId) || typeof before !== "number")
+    throw fail("unavailable", "Currency is unavailable");
   if (delta < 0 && before < -delta) throw fail("not_allowed", `Costs ${-delta}, only has ${before}`);
-  await sheetProvider.change({ id: valueId, by: delta });
-  // Sheet clamps at min and max, so confirm the full trade amount actually settled.
-  if ((await readValues(ctx.use.providers)).get(valueId) !== before + delta)
+  // Validate exact bounds against the owning sheet before changing so same-step rewards on the currency do not look like clamping.
+  const target = before + delta;
+  if (target < info.min || target > info.max)
     throw fail("not_allowed", delta < 0 ? `Cannot spend ${-delta} of ${valueId}` : `Cannot receive ${delta} of ${valueId}`);
+  await ctx.use.sheet[ownerIdx]!.change({ id: valueId, by: delta });
 }
 
 function publicEffects(effects: Item["effects"]): ItemView["effects"] {
@@ -299,19 +306,21 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       if (needsSheet && !sheetProvider) throw fail("unavailable", "No sheet plugin is available for item effects");
 
       let healed: number | undefined;
+      let nextHp: number | undefined;
       if (needsHeal && hp) {
         let total = 0;
         for (let i = 0; i < count; i++) total += rollHeal(item.effects!.heal!, ctx.random);
-        const nextHp = Math.min(hp.max, hp.now + total);
+        nextHp = Math.min(hp.max, hp.now + total);
         healed = Math.max(0, nextHp - hp.now);
-        await healthProvider!.set({ now: nextHp });
       }
+      // Deduct before calling health/sheet so same-step quest rewards added via items@1/gain are preserved.
+      await ctx.state.set("held", removeCount(list, item, count));
+      if (nextHp !== undefined) await healthProvider!.set({ now: nextHp });
       if (sheetProvider && item.effects?.change)
         for (const [valueId, by] of Object.entries(item.effects.change)) await sheetProvider.change({ id: valueId, by: by * count });
       if (sheetProvider && item.effects?.move)
         for (const [valueId, to] of Object.entries(item.effects.move)) await sheetProvider.move({ id: valueId, to });
 
-      await ctx.state.set("held", removeCount(list, item, count));
       await ctx.show({
         type: "text",
         text: healed && healed > 0 ? { key: "used_healed", values: { name: item.name, count, healed } } : { key: "used", values: { name: item.name, count } },
@@ -340,6 +349,8 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       if (!Number.isSafeInteger(total) || total < 1) throw fail("invalid_input", "Price out of range");
       if ("value" in currency) {
         await changeCurrencyValue(ctx, currency.value, -total);
+        // Re-read inventory after sheet callbacks so any same-step quest reward stays in the bag.
+        list = await held(ctx);
       } else {
         const coinId = currencyItemId(ctx)!;
         const coin = list.find((other) => other.id === coinId);
@@ -368,6 +379,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       if (!Number.isSafeInteger(total) || total < 1) throw fail("invalid_input", "Price out of range");
       let next = removeCount(list, item, count);
       if ("value" in currency) {
+        await ctx.state.set("held", next);
         await changeCurrencyValue(ctx, currency.value, total);
       } else {
         const coinId = currencyItemId(ctx)!;
@@ -380,8 +392,8 @@ export default definePlugin({ id: "official.items", uses, state, settings })
           const idOut = !next.some((other) => other.id === coinId) ? coinId : ctx.id("item", (cid) => next.some((o) => o.id === cid));
           next = [...next, normalize({ id: idOut, name: currency.name ?? tpl?.name ?? currency.item, about: tpl?.about ?? "", count: total })];
         }
+        await ctx.state.set("held", next);
       }
-      await ctx.state.set("held", next);
       await ctx.show({ type: "text", text: { key: "sold", values: { name: item.name, count, gain: total } } });
       return null;
     },
@@ -410,14 +422,15 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       if (list.length === 0 && shop.length === 0) return [];
       const interactive = Boolean(currency || shop.length > 0 || list.some(hasFeature));
       const row = (item: Item) => ({ name: { key: "item", values: { name: item.name, count: item.count } }, value: interactive ? rowValue(item) : item.about });
-      if (!interactive) return [{ place: "panel" as const, block: { type: "card" as const, title: { key: "title" }, rows: list.map(row) } }];
+      const cards = (key: string, rows: { name: Text; value: Text }[]) =>
+        chunk(rows).map((part) => ({ place: "panel" as const, block: { type: "card" as const, title: { key }, rows: part } }));
+      if (!interactive) return cards("title", list.map(row));
 
       const blocks: { place: "panel"; block: Block }[] = [];
       const worn = list.filter((item) => item.equipped);
       const carried = list.filter((item) => !item.equipped);
-      if (worn.length) blocks.push({ place: "panel", block: { type: "card", title: { key: "equipped_title" }, rows: worn.map(row) } });
-      if (carried.length)
-        blocks.push({ place: "panel", block: { type: "card", title: { key: worn.length ? "backpack_title" : "title" }, rows: carried.map(row) } });
+      if (worn.length) blocks.push(...cards("equipped_title", worn.map(row)));
+      if (carried.length) blocks.push(...cards(worn.length ? "backpack_title" : "title", carried.map(row)));
 
       const curLabel = currencyName(ctx, list);
       const options: Extract<Block, { type: "choices" }>["options"] = [];
@@ -437,7 +450,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
           name: g.name,
           value: g.about ? priced("shop_row", { price: g.price, about: g.about }, curLabel) : priced("shop_price", { price: g.price }, curLabel),
         }));
-        blocks.push({ place: "panel", block: { type: "card", title: { key: "shop_title" }, rows: shopRows } });
+        blocks.push(...cards("shop_title", shopRows));
         if (currency)
           blocks.push({
             place: "panel",

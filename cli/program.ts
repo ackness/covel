@@ -175,8 +175,9 @@ async function content(folder: string, language: string) {
     if ("image" in value && Object.keys(value).length === 1) return `${basename(folder)}/${imageSetting.parse(value).image}`;
     if ("file" in value) {
       if (inFile) throw new Error(`${folder}: a file cannot stand for another file`); // They could go round in circles.
-      const name = pick(fileSetting.parse(value).file, language);
-      if (!name) throw new Error(`${folder}: no file for "${language}" or "en"`);
+      const files = fileSetting.parse(value).file;
+      const name = pick(files, language) ?? Object.values(files)[0];
+      if (!name) throw new Error(`${folder}: no file for "${language}"`);
       const text = await readFile(packFile(folder, name), "utf8");
       return name.endsWith(".json") ? resolve(parseJson(text, name), true) : text;
     }

@@ -12,17 +12,19 @@ const { values: args } = parseArgs({
     themes: { type: "string" },
     public: { type: "boolean", default: false },
     "trust-proxy": { type: "boolean", default: false },
+    "allow-model": { type: "string", multiple: true },
   },
 });
 
 const port = Number(args.port);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid port: ${args.port}`);
+const allowedModels = [...(args["allow-model"] ?? []), ...(process.env.COVEL_PUBLIC_MODEL_ORIGINS ? [process.env.COVEL_PUBLIC_MODEL_ORIGINS] : [])];
 
 // To play from elsewhere, put a tunnel in front and set a password; it is not an option, or every process list would show it.
 const program = args.public ? undefined : await createProgram(args);
 const server = args.public
   ? createWeb({
-      public: await createPublicVisitors({ worlds: args.worlds, themes: args.themes, trustProxy: args["trust-proxy"] }),
+      public: await createPublicVisitors({ worlds: args.worlds, themes: args.themes, trustProxy: args["trust-proxy"], allowedModels }),
       password: process.env.COVEL_PASSWORD,
     })
   : createWeb({ ...program!, password: process.env.COVEL_PASSWORD });

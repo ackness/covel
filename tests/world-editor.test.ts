@@ -5,9 +5,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { crc32 } from "node:zlib";
 import { checkPack } from "../cli/check.ts";
+import { installFromZip, listInstalledPacks, removeInstalledPack } from "../cli/install.ts";
 import { findPacks, worldsFolder } from "../cli/packs.ts";
-import { createProgram } from "../cli/program.ts";
+import { createProgram, loadWorld } from "../cli/program.ts";
 import { authorCreateWorld, authorTranslateWorld, checkWorldEditorData, readWorldEditorState, readWorldPackData, saveWorldEditorData } from "../cli/world-author.ts";
 import type { WorldEditorState } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
@@ -178,6 +180,7 @@ test("Web /worlds/editor API enforces auth, CSRF, publicMode, :memory:, built-in
   assert.equal(ed.slug, "clock-harbor");
 
   const payload = {
+    version: ed.version,
     language: ed.language,
     title: "Clockwork Harbor Deluxe",
     summary: "Now with time tracking.",
@@ -198,6 +201,11 @@ test("Web /worlds/editor API enforces auth, CSRF, publicMode, :memory:, built-in
   assert.equal(savJson.worlds.find((w) => w.id === "clock-harbor")?.title, "Clockwork Harbor Deluxe");
   assert.ok(savJson.worlds.find((w) => w.id === "clock-harbor")?.plugins?.includes("official.time"));
 
+  // Re-submitting the stale version via HTTP returns 409 conflict without clobbering!
+  const staleRes = await req("POST", "/worlds/editor/clock-harbor/save?language=en", { ...payload, title: "Stale HTTP Title" });
+  assert.equal(staleRes.status, 409);
+  assert.equal(readWorldPackData(packsDir, "clock-harbor").manifest.title.en, "Clockwork Harbor Deluxe");
+
   const playRes = await req("POST", "/games", { world: "clock-harbor", language: "en" });
   assert.equal(playRes.status, 200);
 
@@ -216,4 +224,168 @@ test("Web /worlds/editor API enforces auth, CSRF, publicMode, :memory:, built-in
   t.after(() => { memServer.closeAllConnections(); memServer.close(); });
   const memBase = `http://localhost:${(memServer.address() as AddressInfo).port}`;
   assert.equal((await fetch(`${memBase}/worlds/editor/clock-harbor`)).status, 403);
+});
+
+function makeStoredZip(entries: Record<string, string | Buffer>): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const [name, raw] of Object.entries(entries)) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const data = Buffer.isBuffer(raw) ? raw : Buffer.from(raw, "utf8");
+    const sum = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(sum, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    locals.push(local, nameBuf, data);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(sum, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, nameBuf);
+    offset += local.length + nameBuf.length + data.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  const count = Object.keys(entries).length;
+  eocd.writeUInt16LE(count, 8);
+  eocd.writeUInt16LE(count, 10);
+  eocd.writeUInt32LE(cd.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, eocd]);
+}
+
+test("editor splits shared file refs, preserves nested file refs and JSON string files, enforces stale version conflict, and keeps ZIP-installed packs managed", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-g3-r1-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const packsDir = join(dir, "packs");
+  const gamesDb = join(dir, "games.db");
+  await mkdir(packsDir, { recursive: true });
+
+  // #7: Editing zh-CN on a pack where en and zh-CN share world.md splits into dedicated file without mutating en!
+  const sharedDir = join(packsDir, "shared-ref");
+  await mkdir(sharedDir, { recursive: true });
+  await writeFile(join(sharedDir, "world.md"), "# Shared English\n\nOriginal English prompt.\n");
+  await writeFile(join(sharedDir, "world.json"), JSON.stringify({
+    title: { en: "Shared", "zh-CN": "Shared" },
+    summary: { en: "Sum", "zh-CN": "Sum" },
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    settings: { "official.narrator": { world: { file: { en: "world.md", "zh-CN": "world.md" } } } },
+  }));
+  const sharedEd = await readWorldEditorState(packsDir, "shared-ref", "zh-CN", gamesDb);
+  await saveWorldEditorData(packsDir, "shared-ref", {
+    version: sharedEd.version, language: "zh-CN", title: "\u5171\u4eab\u4e16\u754c", summary: "\u4e2d\u6587\u7b80\u4ecb",
+    main: "official.narrator", plugins: ["official.narrator"],
+    settings: { "official.narrator": { world: "# \u4e2d\u6587\u4e16\u754c\n\n\u53ea\u6539\u4e2d\u6587\u3002\n" } },
+  }, { gamesFile: gamesDb });
+  assert.match(String((await loadWorld(sharedDir, "en")).start.settings?.["official.narrator"]?.world ?? ""), /Original English prompt/);
+  assert.match(String((await loadWorld(sharedDir, "zh-CN")).start.settings?.["official.narrator"]?.world ?? ""), /\u53ea\u6539\u4e2d\u6587/);
+  assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), sharedDir, gamesDb)).problems, []);
+
+  // #2: Stale version token is rejected with conflict (409) without overwriting the newer save!
+  await assert.rejects(
+    saveWorldEditorData(packsDir, "shared-ref", {
+      version: sharedEd.version, language: "en", title: "Stale Overwrite", summary: "Stale",
+      main: "official.narrator", plugins: ["official.narrator"],
+      settings: { "official.narrator": { world: "STALE" } },
+    }, { gamesFile: gamesDb }),
+    { code: "conflict" },
+  );
+
+  // #8: Nested { file: { en, zh } } inside lore.entries[0].text resolves cleanly and preserves both languages on save!
+  const nestedDir = join(packsDir, "nested-ref");
+  await mkdir(nestedDir, { recursive: true });
+  await writeFile(join(nestedDir, "world.en.md"), "# Nested\n\nEnglish.\n");
+  await writeFile(join(nestedDir, "world.zh.md"), "# \u5d4c\u5957\n\n\u4e2d\u6587\u3002\n");
+  await writeFile(join(nestedDir, "entry.en.md"), "Guards the salt lens.");
+  await writeFile(join(nestedDir, "entry.zh.md"), "\u770b\u5b88\u76d0\u6676\u900f\u955c\u3002");
+  await writeFile(join(nestedDir, "world.json"), JSON.stringify({
+    title: { en: "Nested", zh: "\u5d4c\u5957" },
+    summary: { en: "En", zh: "\u4e2d" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.lore"],
+    settings: {
+      "official.narrator": { world: { file: { en: "world.en.md", zh: "world.zh.md" } } },
+      "official.lore": {
+        entries: [{ id: "keeper", name: "Maren", text: { file: { en: "entry.en.md", zh: "entry.zh.md" } } }],
+      },
+    },
+  }));
+  const nestedEd = await readWorldEditorState(packsDir, "nested-ref", "en", gamesDb);
+  const loadedEntries = nestedEd.settings["official.lore"]?.entries as { id: string; name: string; text: string }[];
+  assert.equal(loadedEntries[0]?.text, "Guards the salt lens.");
+  await saveWorldEditorData(packsDir, "nested-ref", {
+    version: nestedEd.version, language: "en", title: "Nested Edited", summary: "En2",
+    main: "official.narrator", plugins: ["official.narrator", "official.lore"],
+    settings: {
+      ...nestedEd.settings,
+      "official.lore": { entries: [{ id: "keeper", name: "Maren", text: "Guards the cracked salt lens." }] },
+    },
+  }, { gamesFile: gamesDb });
+  assert.equal(await readFile(join(nestedDir, "entry.en.md"), "utf8"), "Guards the cracked salt lens.");
+  assert.equal(await readFile(join(nestedDir, "entry.zh.md"), "utf8"), "\u770b\u5b88\u76d0\u6676\u900f\u955c\u3002");
+  assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), nestedDir, gamesDb)).problems, []);
+
+  // #9: JSON string file (length.json = "short") round-trips as valid JSON!
+  const jsonStrDir = join(packsDir, "json-str");
+  await mkdir(jsonStrDir, { recursive: true });
+  await writeFile(join(jsonStrDir, "world.en.md"), "# Short\n\nKeep it brief.\n");
+  await writeFile(join(jsonStrDir, "length.json"), '"short"\n');
+  await writeFile(join(jsonStrDir, "world.json"), JSON.stringify({
+    title: { en: "Short World" },
+    summary: { en: "Brief." },
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    settings: { "official.narrator": { world: { file: { en: "world.en.md" } }, length: { file: { en: "length.json" } } } },
+  }));
+  const jsonEd = await readWorldEditorState(packsDir, "json-str", "en", gamesDb);
+  assert.equal(jsonEd.settings["official.narrator"]?.length, "short");
+  const jsonChk = await checkWorldEditorData(packsDir, "json-str", {
+    version: jsonEd.version, language: "en", title: "Short World", summary: "Brief.",
+    main: "official.narrator", plugins: ["official.narrator"], settings: jsonEd.settings,
+  }, gamesDb);
+  assert.deepEqual(jsonChk, { ok: true, problems: [] });
+  await saveWorldEditorData(packsDir, "json-str", {
+    version: jsonEd.version, language: "en", title: "Short World", summary: "Brief.",
+    main: "official.narrator", plugins: ["official.narrator"], settings: jsonEd.settings,
+  }, { gamesFile: gamesDb });
+  assert.equal(JSON.parse(await readFile(join(jsonStrDir, "length.json"), "utf8")), "short");
+  assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), jsonStrDir, gamesDb)).problems, []);
+
+  // #12: ZIP-installed pure-data world remains listed and removable in installed.json after editor save!
+  const zipBytes = makeStoredZip({
+    "world.json": JSON.stringify({
+      title: { en: "Zip World" },
+      summary: { en: "Installed from ZIP." },
+      main: "official.narrator",
+      plugins: ["official.narrator"],
+      settings: { "official.narrator": { world: { file: { en: "world.en.md" } } } },
+    }),
+    "world.en.md": "# Zip World\n\nInstalled cleanly.\n",
+  });
+  installFromZip({ zipBytes, packsDir, gamesPath: gamesDb, slug: "zip-world", name: "zip-world.zip" });
+  assert.equal(listInstalledPacks(packsDir, gamesDb).length, 1);
+  const zipEd = await readWorldEditorState(packsDir, "zip-world", "en", gamesDb);
+  await saveWorldEditorData(packsDir, "zip-world", {
+    version: zipEd.version, language: "en", title: "Zip World Edited", summary: "Still managed.",
+    main: "official.narrator", plugins: ["official.narrator"],
+    settings: { "official.narrator": { world: "# Zip World Edited\n\nUpdated.\n" } },
+  }, { gamesFile: gamesDb });
+  const afterEdit = listInstalledPacks(packsDir, gamesDb);
+  assert.equal(afterEdit.length, 1);
+  assert.equal(afterEdit[0]!.slug, "zip-world");
+  assert.equal(afterEdit[0]!.title, "Zip World Edited");
+  removeInstalledPack({ slug: "zip-world", packsDir, gamesPath: gamesDb });
+  assert.equal(listInstalledPacks(packsDir, gamesDb).length, 0);
 });

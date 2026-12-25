@@ -72,7 +72,7 @@ type WorldStart = Omit<NewGame, "id"> & {
 export function applyGameplaySelection<T extends WorldStart>(start: T, packs: Packs, selection: GameplaySelection = {}): T {
   const hasPlugins = selection.plugins !== undefined;
   const hasWithout = selection.without !== undefined && selection.without.length > 0;
-  if (!selection.gameplay && !selection.main && !hasPlugins && !hasWithout) return start;
+  const customized = Boolean(selection.gameplay || selection.main || hasPlugins || hasWithout);
 
   let nextMain = start.main;
   let nextPlugins = [...start.plugins];
@@ -104,6 +104,26 @@ export function applyGameplaySelection<T extends WorldStart>(start: T, packs: Pa
   nextPlugins = [...new Set(nextPlugins)];
   validatePluginSet(nextPlugins, nextMain, start.main, packs);
 
+  const active = new Set(nextPlugins);
+  const occupiedSlots = new Set(nextPlugins.map(pluginSlot).filter((s): s is PluginSlot => Boolean(s)));
+  let withChanged = false;
+  const nextWith = start.with.map((extra) => {
+    const origOn = extra.on ?? [];
+    const on = origOn.filter((id) => {
+      if (dropped.has(id)) return false;
+      const slot = pluginSlot(id);
+      if (slot && occupiedSlots.has(slot) && !active.has(id)) return false;
+      active.add(id);
+      if (slot) occupiedSlots.add(slot);
+      return true;
+    });
+    const origAdd = extra.add ?? {};
+    const addEntries = Object.entries(origAdd).filter(([id]) => active.has(id));
+    if (on.length !== origOn.length || addEntries.length !== Object.keys(origAdd).length) withChanged = true;
+    return { ...extra, on, add: Object.fromEntries(addEntries) };
+  });
+  if (!customized) return withChanged ? { ...start, with: nextWith } : start;
+
   const nextSettings: Record<string, Record<string, Json>> = {};
   for (const id of nextPlugins) {
     if (Object.hasOwn(start.settings, id)) nextSettings[id] = start.settings[id]!;
@@ -117,20 +137,6 @@ export function applyGameplaySelection<T extends WorldStart>(start: T, packs: Pa
     const worldPrompt = start.settings[start.main]?.world;
     if (typeof worldPrompt === "string") nextSettings[nextMain] = { world: worldPrompt };
   }
-  const active = new Set(nextPlugins);
-  const occupiedSlots = new Set(nextPlugins.map(pluginSlot).filter((s): s is PluginSlot => Boolean(s)));
-  const nextWith = start.with.map((extra) => {
-    const on = (extra.on ?? []).filter((id) => {
-      if (dropped.has(id)) return false;
-      const slot = pluginSlot(id);
-      if (slot && occupiedSlots.has(slot) && !active.has(id)) return false;
-      active.add(id);
-      if (slot) occupiedSlots.add(slot);
-      return true;
-    });
-    const add = Object.fromEntries(Object.entries(extra.add ?? {}).filter(([id]) => active.has(id)));
-    return { ...extra, on, add };
-  });
   const first = start.first && nextPlugins.includes(start.first) ? start.first : undefined;
   return { ...start, main: nextMain, plugins: nextPlugins, first, settings: nextSettings, with: nextWith };
 }
