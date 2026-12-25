@@ -188,15 +188,20 @@ export async function sandbox(id: string, digest: string, modules: Map<string, B
   }
   const settings = data.settings && schema(data.settings, "settings");
   if (settings !== undefined && !(settings instanceof z.ZodObject)) throw Error("Expected object schema for settings");
-  if (settings) for (const [k, v] of Object.entries(settings.shape))
-    if (data.settings!.properties?.[k]?.grows === true) {
-      const fallback = data.settings!.properties[k].default;
+  if (settings) for (const [k, v] of Object.entries(settings.shape)) {
+    const prop = data.settings!.properties?.[k];
+    const meta: Record<string, unknown> = { ...(v as z.ZodType).meta() };
+    if (prop?.grows === true) {
+      const fallback = prop.default;
       let inner = v;
       while (inner instanceof z.ZodDefault || inner instanceof z.ZodOptional) inner = inner.unwrap();
       if (!(inner instanceof z.ZodArray) || (fallback !== undefined && !Array.isArray(fallback)))
         throw Error("Only lists can grow: " + k);
-      (v as z.ZodType).register(z.globalRegistry, { grows: true });
+      meta.grows = true;
     }
+    if (prop?.player === true) meta.player = true;
+    if (meta.grows || meta.player) (v as z.ZodType).register(z.globalRegistry, meta);
+  }
   const state: Plugin["state"] = Object.create(null);
   for (const [k, s] of Object.entries(data.state)) {
     const value = schema(s.schema, "state." + k);

@@ -429,12 +429,12 @@ export function createKernel(options: {
                 return null;
               },
               additions: async (add: Update["add"] | null, frame: Frame) => {
-                if (add) checkedChange({ on: [], off: [], add });
+                if (add) checkedChange({ on: [], off: [], add, set: {} });
                 return active().flatMap((p) => {
                   if (p.scope !== "game" || !p.settings) return [];
                   const settings = settingsOf(p, frame) as Record<string, Json[]>;
                   return Object.entries<z.ZodType>(p.settings.shape).flatMap(([list, field]) => {
-                    if (!field.meta()?.grows) return [];
+                    if (!hasMeta(field, "grows")) return [];
                     const { description = "", items } = z.toJSONSchema(field, { io: "input" });
                     const known = (settings[list] ?? []).filter((item) => item && typeof item === "object" && ("id" in item || "name" in item));
                     return [{ plugin: p.id, list, description, schema: items, known }];
@@ -539,7 +539,7 @@ export function createKernel(options: {
       return next;
     }
 
-    function changed(get: Lookup, { on, off, add }: Update) {
+    function changed(get: Lookup, { on, off, add, set }: Update) {
       const before = get(KERNEL, "plugins") as string[];
       const plugins = [...before.filter((id) => !off.includes(id)), ...on.filter((id) => !before.includes(id))];
       const settings = copy(get(KERNEL, "settings")) as Settings;
@@ -548,9 +548,19 @@ export function createKernel(options: {
         const { settings: schema = noSettings } = find(id);
         const own = Object.hasOwn(settings, id) ? settings[id]! : {};
         for (const [key, items] of Object.entries(lists)) {
-          if (!Object.hasOwn(schema.shape, key) || !schema.shape[key].meta()?.grows) throw fail("not_allowed", `${id}/${key} cannot grow in a running game`);
+          if (!Object.hasOwn(schema.shape, key) || !hasMeta(schema.shape[key], "grows")) throw fail("not_allowed", `${id}/${key} cannot grow in a running game`);
           // What was off may have no settings yet, so its list begins with the default or empty.
           own[key] = extend((own[key] ?? schema.shape[key].safeParse(undefined).data ?? []) as Json[], items, `${id}/${key}`);
+        }
+        settings[id] = own;
+      }
+      for (const [id, fields] of Object.entries(set)) {
+        if (!plugins.includes(id)) throw fail("invalid_input", `${id} does not take part in this game`);
+        const { settings: schema = noSettings } = find(id);
+        const own = Object.hasOwn(settings, id) ? settings[id]! : {};
+        for (const [key, value] of Object.entries(fields)) {
+          if (!Object.hasOwn(schema.shape, key) || !hasMeta(schema.shape[key], "player")) throw fail("not_allowed", `${id}/${key} cannot be changed in a running game`);
+          own[key] = value;
         }
         settings[id] = own;
       }
@@ -582,8 +592,8 @@ export function createKernel(options: {
       if (stranger) throw fail("invalid_input", `Settings for ${stranger}, which is not in this game`);
       if (create!.with?.length) checkSetup((_, key) => initial[key]); // Additions count on lists that are lists.
       for (const extra of create!.with ?? []) {
-        const { on, add } = parse(additions, extra, "additions") as Update;
-        Object.assign(initial, changed((_, key) => initial[key], { on, add, off: [] }));
+        const { on, add, set } = parse(additions, extra, "additions") as Update;
+        Object.assign(initial, changed((_, key) => initial[key], { on, add, set, off: [] }));
       }
     }
     checkSetup(initial ? (_, key) => initial[key] : lookup);
@@ -724,6 +734,14 @@ export function createKernel(options: {
       game?.stop();
     },
   };
+}
+
+/** Checks a boolean metadata flag on a settings field, whether placed before or after default/optional. */
+function hasMeta(field: z.ZodType, key: string): boolean {
+  for (let at: z.ZodType = field; ; at = (at as z.ZodDefault<z.ZodType>).unwrap()) {
+    if (at.meta()?.[key] === true) return true;
+    if (!(at instanceof z.ZodDefault || at instanceof z.ZodOptional)) return false;
+  }
 }
 
 /** Models can only send objects, so for them "nothing" is an empty one. */

@@ -338,3 +338,52 @@ test("stop cancels one call, a lost child fails all in flight and is replaced", 
   }
   assert.deepEqual(await read(game),initial);
 });
+
+test("sandboxed plugins support player settings through kernel@1/change and undo", async () => {
+  const plugin = await load(`
+    const cfg = defineContract("cfg@1", {
+      methods: {
+        read: {
+          input: z.null(),
+          output: z.object({ tone: z.string(), level: z.int(), locked: z.string() }),
+          effect: "read",
+          callers: ["player"],
+        },
+      },
+    });
+    export default definePlugin({
+      id: "test.first",
+      settings: z.strictObject({
+        tone: z.enum(["calm", "tense"]).default("calm").describe("Tone").meta({ player: true }),
+        level: z.int().min(1).max(3).meta({ player: true }).default(2),
+        locked: z.string().default("fixed"),
+      }),
+    })
+      .provide(main, { takeOver: async () => null, respond: async () => null })
+      .provide(cfg, { read: async (_, ctx) => ctx.settings });
+  `);
+  const schema = z.toJSONSchema(plugin.settings!, { io: "input" }) as { properties: Record<string, { player?: boolean; description?: string }> };
+  assert.equal(schema.properties.tone?.player, true);
+  assert.equal(schema.properties.tone?.description, "Tone");
+  assert.equal(schema.properties.level?.player, true);
+  assert.equal(schema.properties.locked?.player, undefined);
+
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), plugin] });
+  const game = await kernel.create({ id: "s", plugins: [plugin.id], main: plugin.id });
+  await game.resume();
+  const current = () => game.call("cfg@1/read", null);
+  assert.deepEqual(await current(), { ok: true, value: { tone: "calm", level: 2, locked: "fixed" } });
+
+  const denied = await game.call("kernel@1/change", { set: { [plugin.id]: { locked: "nope" } } });
+  assert.equal(!denied.ok && denied.error.code, "not_allowed");
+  const bad = await game.call("kernel@1/change", { set: { [plugin.id]: { tone: "loud" } } });
+  assert.equal(!bad.ok && bad.error.code, "invalid_input");
+  const outOfRange = await game.call("kernel@1/change", { set: { [plugin.id]: { level: 9 } } });
+  assert.equal(!outOfRange.ok && outOfRange.error.code, "invalid_input");
+  assert.deepEqual(await current(), { ok: true, value: { tone: "calm", level: 2, locked: "fixed" } });
+
+  assert.ok((await game.call("kernel@1/change", { set: { [plugin.id]: { tone: "tense", level: 3 } } })).ok);
+  assert.deepEqual(await current(), { ok: true, value: { tone: "tense", level: 3, locked: "fixed" } });
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual(await current(), { ok: true, value: { tone: "calm", level: 2, locked: "fixed" } });
+});

@@ -829,3 +829,86 @@ test("a game can be saved, restored under another name and deleted", async () =>
   assert.equal(!late.ok && late.error.code, "not_found", "an open page cannot bring it back");
   await kernel.restore("g", steps);
 });
+
+test("kernel@1/change updates only player settings, with undo, branches, restart and restore", async () => {
+  const stored = new Map<string, string[]>();
+  const prefs = defineContract("prefs@1", {
+    methods: { read: { input: z.null(), output: z.json(), effect: "read", callers: ["player"] } },
+  });
+  const tuned = definePlugin({
+    id: "test.tuned",
+    settings: z
+      .strictObject({
+        tone: z.enum(["calm", "tense", "bold"]).default("calm").meta({ player: true }),
+        pacing: z.int().min(1).max(5).meta({ player: true }).default(3),
+        fixed: z.string().default("locked"),
+      })
+      .refine((s) => !(s.tone === "bold" && s.pacing === 1), "bold needs faster pacing"),
+  }).provide(prefs, { read: async (_, ctx) => ctx.settings });
+  const plain = definePlugin({ id: "test.plain" });
+  const makeKernel = () => createKernel({ plugins: [memoryStorage(stored), echo, tuned, plain] });
+  const kernel = makeKernel();
+
+  // NewGame.with accepts player settings at creation and refuses non-player fields before storing anything.
+  await assert.rejects(
+    kernel.create({ id: "bad", plugins: [echo.id, tuned.id], main: echo.id, with: [{ set: { [tuned.id]: { fixed: "no" } } }] }),
+    { code: "not_allowed" },
+  );
+  assert.equal(stored.size, 0);
+
+  const game = await kernel.create({
+    id: "g",
+    plugins: [echo.id, tuned.id],
+    main: echo.id,
+    with: [{ set: { [tuned.id]: { tone: "tense" } } }],
+  });
+  await game.resume();
+  const read = async (target = game) => ((await target.call("prefs@1/read", null)) as { value: unknown }).value;
+  assert.deepEqual(await read(), { tone: "tense", pacing: 3, fixed: "locked" });
+
+  // Reject non-player fields, unknown fields, inactive/unknown plugins, undeclared settings and invalid values without partial state.
+  const expectFail = async (input: object, code: string) => {
+    const before = game.steps().length;
+    const result = await game.call("kernel@1/change", input as never);
+    assert.equal(!result.ok && result.error.code, code, JSON.stringify(result));
+    assert.equal(game.steps().length, before, "nothing is stored on rejection");
+    assert.deepEqual(await read(), { tone: "tense", pacing: 3, fixed: "locked" }, "no partial mutation");
+  };
+  await expectFail({ set: { [tuned.id]: { pacing: 4, fixed: "hack" } } }, "not_allowed");
+  await expectFail({ set: { [tuned.id]: { unknown: 1 } } }, "not_allowed");
+  await expectFail({ set: { [tuned.id]: { tone: "loud" } } }, "invalid_input");
+  await expectFail({ set: { [tuned.id]: { pacing: 99 } } }, "invalid_input");
+  await expectFail({ set: { [tuned.id]: { tone: "bold", pacing: 1 } } }, "invalid_input");
+  await expectFail({ set: { [plain.id]: { tone: "calm" } } }, "invalid_input");
+  await expectFail({ set: { "test.missing": { tone: "calm" } } }, "invalid_input");
+  await expectFail({ on: [plain.id], set: { [plain.id]: { any: true } } }, "not_allowed");
+  await expectFail({ off: [tuned.id], set: { [tuned.id]: { tone: "calm" } } }, "invalid_input");
+
+  // Valid update, undo, branch and switch back.
+  const beforeSet = game.steps().at(-1)!.seq;
+  assert.ok((await game.call("kernel@1/change", { set: { [tuned.id]: { tone: "bold", pacing: 5 } } })).ok);
+  const boldSeq = game.steps().at(-1)!.seq;
+  assert.deepEqual(await read(), { tone: "bold", pacing: 5, fixed: "locked" });
+
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual(await read(), { tone: "tense", pacing: 3, fixed: "locked" });
+
+  // Branch from beforeSet with a different setting, then jump back to boldSeq.
+  assert.ok((await game.call("kernel@1/goto", { step: beforeSet })).ok);
+  assert.ok((await game.call("kernel@1/change", { set: { [tuned.id]: { tone: "calm", pacing: 2 } } })).ok);
+  const calmSeq = game.steps().at(-1)!.seq;
+  assert.deepEqual(await read(), { tone: "calm", pacing: 2, fixed: "locked" });
+
+  assert.ok((await game.call("kernel@1/goto", { step: boldSeq })).ok);
+  assert.deepEqual(await read(), { tone: "bold", pacing: 5, fixed: "locked" });
+  assert.ok((await game.call("kernel@1/goto", { step: calmSeq })).ok);
+  assert.deepEqual(await read(), { tone: "calm", pacing: 2, fixed: "locked" });
+
+  // Survives restart and save/restore cleanly.
+  const reopened = await makeKernel().open("g");
+  assert.deepEqual(await read(reopened), { tone: "calm", pacing: 2, fixed: "locked" });
+  const copy = await makeKernel().restore("copy", await kernel.save("g"));
+  assert.deepEqual(await read(copy), { tone: "calm", pacing: 2, fixed: "locked" });
+  assert.ok((await copy.call("kernel@1/goto", { step: boldSeq })).ok);
+  assert.deepEqual(await read(copy), { tone: "bold", pacing: 5, fixed: "locked" });
+});

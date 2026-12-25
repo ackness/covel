@@ -46,7 +46,7 @@ export default definePlugin({
 
 - Every method is `(input, ctx) => Promise<Output>` with JSON on both sides. Failures use `fail(code, message, { retryable })`.
 - `ctx`: `state`, `use`, `show`, `preview`, `cache` (data that can be rebuilt), `files`, `language`, `t`, `id`, `settings`, `random`, `signal`.
-- Settings are stored as the world gave them; at creation the kernel refuses settings for absent or undeclared plugins, and hands each plugin its parsed settings (or `{}`).
+- Settings are stored as the world gave them; at creation the kernel refuses settings for absent or undeclared plugins, and hands each plugin its parsed settings (or `{}`). Fields marked `.meta({ player: true })` may be updated during play through `kernel@1/change` (`set: { plugin: { field: value } }`); everything else in settings stays fixed.
 - `every(contract)` gives the providers in the order in which the game lists its plugins. Calls inside a step may run in parallel, but a plugin that reads, calls and then writes the same state must do it one after the other.
 - **Use** a plugin: switch it on. **Extend** it: use its contract, or provide a contract it collects. **Modify** it: copy it, give it a new id, provide the same contract.
 - **Texts** live in `texts/<language tag>/`; code contains no sentences for people. A `.json` file holds short texts, a `.md` file is one long text whose key is the file name, which suits prompts. English must be complete, other languages may have gaps and fall back: `zh-TW` → `zh-Hant` → `zh` → `en`. The format is ICU MessageFormat, so plurals and numbers follow each language's own rules.

@@ -9,7 +9,7 @@ import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { createKernel, type Json, type Step } from "#kernel";
 import { findPacks } from "../cli/packs.ts";
-import { loadPlugins } from "../cli/plugins.ts";
+import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
@@ -440,4 +440,73 @@ test("games can be renamed and cleared, and start reports titles", async (t) => 
   const missing = await post("/games/no-such-game/rename", { title: "Ghost" });
   assert.equal(missing.ok, false);
   assert.equal(missing.error.code, "not_found");
+});
+
+test("the web handles kernel@1/change set notices, undo and restore cleanly", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const packsDir = join(root, "packs");
+  const folder = join(packsDir, "tuned");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.tuned", title: { en: "Tuned" }, summary: { en: "Settings" } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Tuned" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "ann.tuned"],
+    settings: { "official.narrator": { world: "Quiet." } },
+  }));
+  await writeFile(join(folder, "index.ts"), `
+    import { definePlugin, view } from "#kernel";
+    import { z } from "zod";
+    export default definePlugin({
+      id: "ann.tuned",
+      settings: z.strictObject({ tone: z.enum(["calm", "tense"]).default("calm").meta({ player: true }) }),
+    }).provide(view, { show: async (_, ctx) => [{ place: "panel", block: { type: "text", text: ctx.settings.tone } }] });
+  `);
+  const { digest } = snapshot(folder);
+  const gamesDb = join(root, "games.db");
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.tuned": consent(digest, []) }));
+  const packs = findPacks({ packs: packsDir });
+  const { plugins, texts } = await loadPlugins(packs, gamesDb);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...plugins], texts, random: () => 0.5 });
+  const server = createWeb({ kernel, hasModel: false, packs }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://localhost:${(server.address() as AddressInfo).port}`;
+  const callApi = async (path: string, body: Json) =>
+    (await (await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json()) as any;
+  const { id } = await callApi("/games", { world: "tuned", language: "en" });
+  const stream = await fetch(`${base}/games/${id}/events?language=en`, { method: "POST", headers: { "content-type": "application/json" }, body: "null" });
+  const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  const readUntilViews = async (): Promise<ScreenEvent[]> => {
+    const events: ScreenEvent[] = [];
+    while (events.at(-1)?.type !== "views") {
+      const end = buf.indexOf("\n\n");
+      if (end < 0) buf += (await reader.read()).value ?? assert.fail("stream ended");
+      else { events.push(JSON.parse(buf.slice("data: ".length, end))); buf = buf.slice(end + 2); }
+    }
+    return events;
+  };
+  const firstViews = (await readUntilViews()).at(-1)!;
+  assert.ok(firstViews.type === "views" && firstViews.panel.some((v) => v.block.type === "text" && v.block.text === "calm"));
+
+  const updated = await callApi(`/games/${id}/call`, {
+    name: "kernel@1/change", input: { set: { "ann.tuned": { tone: "tense" } } }, request: "set1", seen: firstViews.seen,
+  });
+  assert.equal(updated.ok, true);
+  const after = await readUntilViews();
+  const stepEvent = after.find((e) => e.type === "step");
+  assert.ok(stepEvent && stepEvent.type === "step" && stepEvent.step.shows[0]?.block.type === "text" && /Updated Tuned/.test(stepEvent.step.shows[0].block.text));
+  const afterViews = after.at(-1)!;
+  assert.ok(afterViews.type === "views" && afterViews.panel.some((v) => v.block.type === "text" && v.block.text === "tense"));
+
+  const saveFile = await (await fetch(`${base}/games/${id}/save`)).json();
+  const restored = await callApi("/restore", saveFile);
+  assert.ok(restored.id && restored.id !== id);
+  assert.ok((await (await kernel.open(restored.id)).views()).some((v) => v.block.type === "text" && v.block.text === "tense"));
+
+  await callApi(`/games/${id}/call`, { name: "kernel@1/undo", input: null, request: "u1", seen: afterViews.seen });
+  const undoneViews = (await readUntilViews()).at(-1)!;
+  assert.ok(undoneViews.type === "views" && undoneViews.panel.some((v) => v.block.type === "text" && v.block.text === "calm"));
 });

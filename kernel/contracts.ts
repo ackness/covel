@@ -99,6 +99,7 @@ export const view = defineContract("view@1", {
 });
 
 const lists = z.record(z.string(), z.record(z.string(), z.array(json)));
+const settings = z.record(z.string(), z.record(z.string(), json));
 export const kernel = defineContract("kernel@1", {
   methods: {
     goto: {
@@ -116,12 +117,14 @@ export const kernel = defineContract("kernel@1", {
       callers: ["player"],
     },
     change: {
-      description: "Switch plugins on or off and add entries to lists in the settings. What is there already is never changed: plugins remember it by id.",
+      description: "Switch plugins on or off, add entries to growing lists, and update player settings. Everything else stays fixed.",
       input: z.object({
         on: z.array(z.string()).default([]),
         off: z.array(z.string()).default([]),
         /** By plugin and by the name of the list. */
         add: lists.default({}),
+        /** By plugin and by field name, only for settings marked `.meta({ player: true })`. */
+        set: settings.default({}),
       }),
       output: z.null(),
       effect: "write",

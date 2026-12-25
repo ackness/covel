@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -9,7 +9,7 @@ import bookkeeper from "../plugins/bookkeeper/index.ts";
 import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { loadWorld } from "../cli/program.ts";
-import { loadPlugins } from "../cli/plugins.ts";
+import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -181,4 +181,54 @@ test("a program that missed a step is told so", async (t) => {
   assert.equal(!result.ok && result.error.code, "conflict");
   assert.equal((await stale.call("main@1/respond", { text: "me too" })).ok, true, "now it has read what happened");
   assert.equal(stale.steps().filter((step) => step.call.from.type === "player").length, 2);
+});
+
+test("the command line updates player settings via /set, undoes, and restores them", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const packs = join(root, "packs");
+  const folder = join(packs, "tuned");
+  const games = join(root, "games.db");
+  const saveFile = join(root, "saved.json");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.tuned", title: { en: "Tuned" }, summary: { en: "Player setting" } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Tuned World" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "ann.tuned"],
+    settings: { "official.narrator": { world: "A quiet room." } },
+  }));
+  await writeFile(join(folder, "index.ts"), `
+    import { definePlugin, view } from "#kernel";
+    import { z } from "zod";
+    export default definePlugin({
+      id: "ann.tuned",
+      settings: z.strictObject({
+        tone: z.enum(["calm", "tense"]).default("calm").meta({ player: true }),
+        fixed: z.string().default("locked"),
+      }),
+    }).provide(view, {
+      show: async (_, ctx) => [{ place: "panel", block: { type: "text", text: "tone=" + ctx.settings.tone } }],
+    });
+  `);
+  const { digest } = snapshot(folder);
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.tuned": consent(digest, []) }));
+
+  const run = (args: string[], input = "") =>
+    spawnSync(process.execPath, ["cli/play.ts", "--demo", "--games", games, "--packs", packs, "--language", "en", ...args], { input, encoding: "utf8" });
+
+  const played = run(
+    ["--world", "tuned", "--game", "g"],
+    "/set ann.tuned fixed hack\n/set ann.tuned tone tense\n/undo\n/set ann.tuned tone tense\n/quit\n",
+  );
+  assert.equal(played.status, 0, played.stderr);
+  assert.match(played.stdout, /tone=calm/);
+  assert.match(played.stdout, /Not possible now/);
+  assert.match(played.stdout, /tone=tense/);
+
+  const saved = run(["--game", "g", "--save", saveFile]);
+  assert.equal(saved.status, 0, saved.stderr);
+  const restored = run(["--restore", saveFile], "/quit\n");
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.match(restored.stdout, /tone=tense/);
 });
