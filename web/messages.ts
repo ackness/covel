@@ -27,6 +27,8 @@ export type SchemaNode = {
 
 export type Choice = { id: string; title: string; summary: string; problem?: string };
 
+export type ProviderType = "openai-compatible" | "anthropic" | "google";
+
 export type PermissionStatus = "trusted" | "untrusted" | "changed";
 
 export type ExternalPluginPermission = {
@@ -43,6 +45,7 @@ export type ExternalPluginPermission = {
 
 export type ModelProviderView = {
   name: string;
+  type: ProviderType;
   url: string;
   hasKey: boolean;
   keySource: "env" | "file" | "none";
@@ -123,6 +126,8 @@ export type ScreenEvent =
       focus: ViewBlock[];
       /** What they could say, never together with a focus. */
       ideas: ViewBlock[];
+      /** Current scene backdrop and present cast cards from `view@1` `place: "scene"`. */
+      scene: ViewBlock[];
       undo: boolean;
       branches: Branch[];
       main: string | null;

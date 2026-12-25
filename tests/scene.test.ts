@@ -519,7 +519,9 @@ test("bilingual scene world passes checkPack (including nested image validation)
     if (end < 0) buf += (await reader.read()).value ?? assert.fail("stream ended");
     else { views = JSON.parse(buf.slice("data: ".length, end)); buf = buf.slice(end + 2); }
   }
-  assert.doesNotMatch(JSON.stringify(views), /Class 2-B|Kamishiro Mio/);
+  assert.match(JSON.stringify(views.scene), /Class 2-B/);
+  assert.match(JSON.stringify(views.scene), /Kamishiro Mio/);
+  assert.doesNotMatch(JSON.stringify([views.status, views.panel, views.focus, views.ideas]), /Class 2-B|Kamishiro Mio/);
   // World images referenced by scene settings are served cleanly over /worlds/:id/:file.
   const imgRes = await fetch(`${base}/worlds/haruka-mini/class-day.webp`);
   assert.equal(imgRes.status, 200);

@@ -18,14 +18,18 @@
     "test:browser": "node --test --test-timeout=60000 \"tests/browser/**/*.spec.ts\""
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.125",
+    "@ai-sdk/google": "^4.0.145",
     "@ai-sdk/openai-compatible": "^3.0.0",
     "ai": "^7.1.0",
     "intl-messageformat": "^12.2.1",
+    "pg": "^8.23.1",
     "quickjs-wasi": "3.10.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
     "playwright": "1.66.0",
     "typescript": "^7.0.2"
   }

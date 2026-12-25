@@ -24,7 +24,7 @@ Without a model the answers are fixed, enough to try the program. To set one up,
 
 A provider is any OpenAI-compatible address, and `key` is the *name* of the environment variable that holds the key, never the key itself. `narrate` tells the story, `judge` finds out what the story changed in the game and `suggest` proposes what to do next; what is left out uses `default`.
 
-All games are in `~/.covel-v3/games.db`; the web page and the command line share them.
+All games are in `~/.covel-v3/games.db`; the web page and the command line share them. To store games in PostgreSQL instead, set `COVEL_DATABASE_URL=postgres://...` (preferred so credentials stay out of process lists) or pass `--games postgres://...`; tables are created automatically on first use.
 
 Download a game from the start page. The file includes the whole story and the world's secrets. **Open saved game** starts a separate copy and needs the same world, extensions and plugins. You can permanently delete a game from the start page.
 
