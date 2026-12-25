@@ -77,16 +77,6 @@ export function parseProse(text: string, streaming = false): ProseBlock[] {
   });
 }
 
-/** Orders single row-only cards (bars first, then lists) to the top; groups multi-card plugins. */
-export function groupPanel(items: ViewBlock[]): ViewBlock[][] {
-  const rank = (list: ViewBlock[]) => {
-    const b = list.length === 1 ? list[0]!.block : undefined;
-    if (b?.type !== "card" || b.rows.length === 0 || b.text !== undefined || b.image !== undefined) return 2;
-    return b.rows.some((r) => r.share !== undefined) ? 0 : 1;
-  };
-  return [...Map.groupBy(items, (item) => item.plugin).values()].sort((a, b) => rank(a) - rank(b));
-}
-
 /** Picks the world for the start page: current selection, else the world played last, else the first. */
 export function initialWorld(info: Pick<Start, "worlds" | "games">, selected?: string) {
   const byId = (id?: string | null) => info.worlds.find((w) => w.id === id);

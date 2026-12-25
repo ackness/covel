@@ -37,7 +37,7 @@ async function setup(settings: Record<string, Record<string, Json>>, opening = "
   const all = { "official.sheet": { values: [] }, "official.plot": { points: [] }, "official.lore": { entries: [] }, ...settings };
   const game = await kernel.create({ id: "g", plugins, main: "official.narrator", first, settings: all });
   await game.resume();
-  const shown = async (place: string) => (await game.views()).filter((view) => view.place === place).map((view) => game.render(view));
+  const shown = async (...places: string[]) => (await game.views()).filter((view) => places.includes(view.place)).map((view) => game.render(view));
   return {
     game, proposals, asked,
     /** Plays one turn and returns what the narrator and the bookkeeper were asked. */
@@ -49,7 +49,7 @@ async function setup(settings: Record<string, Record<string, Json>>, opening = "
       const of = (purpose: string) => asked.find((request) => request.purpose === purpose)?.last ?? "";
       return { narrator: of("narrate"), judge: of("judge"), guide: of("suggest") };
     },
-    panel: () => shown("panel"),
+    panel: () => shown("status", "panel"),
     focus: () => shown("focus"),
     ideas: () => shown("ideas"),
     messages: () => game.steps().at(-1)!.shows.slice(1).map((shown) => game.render(shown)).map((block) => (block.type === "text" ? block.text : "")),

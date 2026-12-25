@@ -8,7 +8,7 @@ export type Start = {
   texts: Record<string, string>;
   /** The languages this page is translated into; stories can be told in any other as well. */
   languages: string[];
-  themes: { id: string; title: string }[];
+  themes: { id: string; title: string; modes: ("dark" | "light")[] }[];
   worlds: (Choice & { cover?: string; theme?: string; style?: string; extensions: Choice[] })[];
   /** Newest first. */
   games: { id: string; world: string | null; time: string }[];
@@ -39,6 +39,7 @@ export type ScreenEvent =
   /** Comes when the game has nothing left to do, so it is the player's turn. */
   | {
       type: "views";
+      status: ViewBlock[];
       panel: ViewBlock[];
       focus: ViewBlock[];
       /** What they could say, never together with a focus. */

@@ -62,8 +62,9 @@ async function printViews(game: Game): Promise<void> {
   options = [];
   const views = await game.views();
   const before = panel;
-  panel = JSON.stringify(views.filter((view) => view.place === "panel"));
-  for (const shown of views) if (shown.place !== "panel" || panel !== before) print(game, shown);
+  const side = (place: string) => place === "status" || place === "panel";
+  panel = JSON.stringify(views.filter((view) => side(view.place)));
+  for (const shown of views) if (!side(shown.place) || panel !== before) print(game, shown);
   out("\n> ");
 }
 

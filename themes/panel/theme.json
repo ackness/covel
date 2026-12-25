@@ -1,0 +1,8 @@
+{
+  "title": {
+    "en": "Panel",
+    "zh": "面板",
+    "ja": "パネル"
+  },
+  "modes": ["dark", "light"]
+}

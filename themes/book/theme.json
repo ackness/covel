@@ -3,5 +3,6 @@
     "en": "Book",
     "zh": "书卷",
     "ja": "書物"
-  }
+  },
+  "modes": ["light", "dark"]
 }

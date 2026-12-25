@@ -12,8 +12,9 @@ const idName = z.string().regex(/^[\w-]+$/);
 export const fileName = z.string().regex(/^[\w-]+(\.[\w-]+)*$/);
 export const imageName = fileName.regex(/\.(webp|png|jpg)$/);
 const localized = z.record(z.string(), z.string());
-const theme = z.object({ title: localized.refine((t) => Object.keys(t).length > 0, "Expected a title") });
-const description = theme.extend({ summary: localized.default({}) });
+const named = z.object({ title: localized.refine((t) => Object.keys(t).length > 0, "Expected a title") });
+const theme = named.extend({ modes: z.array(z.enum(["dark", "light"])).min(1).default(["dark"]) });
+const description = named.extend({ summary: localized.default({}) });
 const plugin = description.extend({ uses: z.array(z.string().regex(/^[a-z][a-z0-9-]*@\d+$/)).default([]), id: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/), summary: localized });
 const world = description.extend({
   extends: idName.optional(),

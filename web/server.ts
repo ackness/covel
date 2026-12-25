@@ -71,9 +71,9 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; packs: P
       ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
       extensions: all.filter((extension) => extension.extends === w.id).map(choice),
     }));
-    const themes = [...packs.themes.values()].map(({ id, title }) => ({ id, title: pick(title, language) ?? id }));
+    const themes = [...packs.themes.values()].map(({ id, title, modes }) => ({ id, title: pick(title, language) ?? id, modes }));
     return {
-      texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key, { names: "{names}" })!])),
+      texts: Object.fromEntries(Object.keys(texts.en!).map((key) => [key, translate(texts, language, key, { names: "{names}", count: "{count}" })!])),
       languages: Object.keys(texts),
       themes,
       plugins: describePlugins(packs, language),
@@ -111,7 +111,7 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; packs: P
       }
       // Only pictures, styles and fonts, so a world or theme cannot serve a page or a script under this address.
       if ((area === "themes" || area === "worlds") && id && action && ASSET.test(action)) {
-        const { folder } = required(area === "themes" ? packs.themes : packs.worlds, id);
+        const { folder } = area === "themes" ? required(packs.themes, id) : required(packs.worlds, id);
         try {
           return sendFile(response, packFile(folder, action));
         } catch {
@@ -222,7 +222,7 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
     const canPropose = active.some((p) => p.provides.includes("propose@1"));
     const main = game.canChange() ? initial(game, "main") : null;
     send({ type: "views", main, canPropose, on: active.map((p) => p.id), extensions: installed(game).extensions,
-      panel: at("panel"), focus: at("focus"), ideas: at("ideas"), undo: game.canUndo(), seen: game.steps().at(-1)!.seq });
+      status: at("status"), panel: at("panel"), focus: at("focus"), ideas: at("ideas"), undo: game.canUndo(), seen: game.steps().at(-1)!.seq });
   };
   const refresh = () => void sendViews().catch((error) => send({ type: "failed", error: toFailure(error) }));
 

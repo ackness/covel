@@ -1,1 +1,44 @@
-/* Nocturne is the base stylesheet (web/page/style.css); nothing extra is needed. */
+/* Nocturne: night indigo, violet light and a coral ember over the picture of the world. */
+:root {
+  color-scheme: dark;
+  --ground: #0b0a1c;
+  --text: #ece9ff;
+  --muted: #a9a3d6;
+  --accent: #a78bfa;
+  --accent-2: #ff8f6b;
+  --em-color: #ffd2c2;
+  --good: #5eead4;
+  --danger: #ff7a8a;
+  --on-accent: #120d2a;
+  --surface: rgb(11 10 28 / 0.72);
+  --raised: rgb(24 21 54 / 0.72);
+  --rail-bg: rgb(14 12 34 / 0.86);
+  --header-bg: rgb(14 12 34 / 0.86);
+  --input-bg: rgb(8 7 22 / 0.7);
+  --dialog-bg: var(--ground);
+  --scrim: rgb(4 3 14 / 0.7);
+  --home-scrim:
+    radial-gradient(ellipse 65% 55% at 15% 85%, rgb(139 92 246 / 0.18), transparent 65%),
+    linear-gradient(75deg, rgb(11 10 28 / 0.92), rgb(11 10 28 / 0.42) 58%, rgb(11 10 28 / 0.12));
+  --thumb-scrim: linear-gradient(transparent, rgb(11 10 28 / 0.9));
+  --thumb-text: #ece9ff;
+  --line: rgb(196 181 253 / 0.18);
+  --line-strong: rgb(167 139 250 / 0.45);
+  --hover-bg: rgb(167 139 250 / 0.12);
+  --focus-ring: 0 0 0 3px rgb(167 139 250 / 0.2);
+  --accent-bg: linear-gradient(100deg, #8b5cf6, #c084fc 55%, var(--accent-2));
+  --said-bg: linear-gradient(100deg, rgb(91 63 181 / 0.6), rgb(120 53 110 / 0.6));
+  --said-line: rgb(167 139 250 / 0.4);
+  --track: rgb(255 255 255 / 0.08);
+  --fill: var(--accent-bg);
+  --page-bg:
+    radial-gradient(ellipse 70% 55% at 12% -10%, rgb(139 92 246 / 0.22), transparent 60%),
+    radial-gradient(ellipse 80% 55% at 50% 112%, rgb(255 143 107 / 0.12), transparent 60%),
+    var(--ground);
+  --blur: blur(20px) saturate(1.35);
+  --shadow: 0 32px 90px -36px rgb(4 3 14 / 0.9), inset 0 1px 0 rgb(255 255 255 / 0.08);
+  --card-shadow: 0 14px 36px -22px rgb(4 3 14 / 0.8), inset 0 1px 0 rgb(255 255 255 / 0.08);
+  --hero-shadow: 0 12px 34px -14px var(--accent);
+  --serif: "Fraunces", ui-serif, Georgia, serif;
+  --display: var(--serif);
+}

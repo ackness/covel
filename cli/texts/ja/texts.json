@@ -54,5 +54,14 @@
   "stop": "止める",
   "to_end": "末尾へ",
   "expired": "物語はもう先へ進んでいます",
-  "cancelled": "止めました"
+  "cancelled": "止めました",
+  "session": "セッション",
+  "world": "世界",
+  "settings": "設定",
+  "more": "その他",
+  "toggle_panel": "サイドパネルを切り替え",
+  "light_mode": "ライトモード",
+  "dark_mode": "ダークモード",
+  "turn": "第 {count} ターン",
+  "turn_updates": "このターンの更新 · {count} 件"
 }
