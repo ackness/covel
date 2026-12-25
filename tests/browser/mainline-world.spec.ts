@@ -3,15 +3,37 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
-import type { Browser } from "playwright";
+import type { Browser, Page } from "playwright";
 import {
   VIEWPORTS,
   assertNoOverflow,
   launchBrowser,
   openApp,
+  selectRadixOption,
   startDemoGame,
+  toggleColorMode,
   waitForState,
 } from "./harness.ts";
+
+async function startWorldWithComposer(page: Page, world: string, intro: string): Promise<void> {
+  await page.locator('[data-slot="world-selector"] button', { hasText: world }).click();
+  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
+  await waitForState(page, "idle");
+  const beforeProse = await page.locator(".story .prose").count();
+  const form = page.locator('form[data-slot="composer"]');
+  await form.getByRole("textbox").fill(intro);
+  await form.locator('button[type="submit"]').click();
+  await page.waitForFunction(
+    ({ expectedProse, expectedText }: { expectedProse: number; expectedText: string }) => {
+      if (document.documentElement.dataset.state !== "idle") return false;
+      if (document.querySelectorAll(".story .prose").length <= expectedProse) return false;
+      const said = [...document.querySelectorAll(".story .said-text")].map((node) => node.textContent ?? "");
+      return said.at(-1) === expectedText;
+    },
+    { expectedProse: beforeProse, expectedText: intro },
+  );
+}
 
 let browser: Browser;
 
@@ -96,7 +118,7 @@ test("desktop: main-line stage, world rules, world values panel, manual adjustme
     serverOptions: { args: ["--packs", packsDir] },
   });
 
-  await startDemoGame(page, { world: "Tidewatch", intro: "I watch the pier." });
+  await startWorldWithComposer(page, "Tidewatch", "I watch the pier.");
   await assertNoOverflow(page, "desktop tidewatch");
 
   // Pinned status holds Vitality only; Tasks tab shows Main line (1/2).
@@ -106,14 +128,17 @@ test("desktop: main-line stage, world rules, world values panel, manual adjustme
   await page.locator(".side-body").getByText("Opening Watch").waitFor({ state: "visible" });
   assert.equal(await page.locator(".side-body").getByText("Exposed Ruins").count(), 0);
 
-  // State tab shows World rules, World values, and manual adjustment buttons.
+  // State tab shows World rules, World values, and manual adjustment FormBlocks.
   await page.getByRole("tab", { name: "State" }).click();
   await page.locator(".side-body").getByRole("heading", { name: "World rules" }).waitFor({ state: "visible" });
   await page.locator(".side-body").getByText("Leave the steps on the flood bell.").waitFor({ state: "visible" });
   await page.locator(".side-body").getByRole("heading", { name: "World values" }).waitFor({ state: "visible" });
 
-  // Clicking manual adjustment button runs sheet@1/set as a step and advances main line to 2/2.
-  await page.locator(".side-body").getByRole("button", { name: "Tide: Exposed" }).click();
+  // Adjusting Tide via sheet@1/set FormBlock runs as a step and advances main line to 2/2.
+  const tideForm = page.locator('.side-body [data-slot="form-block"][data-plugin="official.sheet"]', { hasText: "Tide" });
+  await tideForm.waitFor({ state: "visible" });
+  await selectRadixOption(page, tideForm.locator('[role="combobox"]'), "Exposed");
+  await tideForm.locator('[data-slot="form-submit"]').click();
   await waitForState(page, "idle");
   await page.locator(".story").getByText("Corrected Tide: Exposed").waitFor({ state: "visible" });
   await page.locator(".story").getByText("Main line: Exposed Ruins").waitFor({ state: "visible" });
@@ -123,14 +148,15 @@ test("desktop: main-line stage, world rules, world values panel, manual adjustme
   await page.locator(".side-body").getByText("Exposed Ruins").waitFor({ state: "visible" });
 
   // Undo reverts the manual adjustment and rewinds the main line to 1/2.
-  await page.locator("details.menu > summary").click();
-  await page.getByRole("button", { name: "Undo" }).click();
+  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await page.getByRole("menuitem", { name: "Undo" }).click();
+  await page.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
   await waitForState(page, "idle");
   await page.locator(".side-body").getByRole("heading", { name: "Main line (1/2)" }).waitFor({ state: "visible" });
   assert.equal(await page.locator(".story").getByText("Corrected Tide: Exposed").count(), 0);
 
   // Light mode check.
-  await page.locator(".rail-foot button").first().click();
+  await toggleColorMode(page);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.mode), "light");
   await assertNoOverflow(page, "desktop tidewatch light");
   assertNoErrors();
@@ -145,16 +171,18 @@ test("phone & zh-CN: world panels work in mobile drawer and simple world stays q
     serverOptions: { args: ["--packs", packsDir] },
   });
 
-  await startDemoGame(page, { world: "\u5b88\u6f6e\u6e2f", intro: "\u6211\u770b\u5411\u6808\u6865\u3002" });
+  await startWorldWithComposer(page, "\u5b88\u6f6e\u6e2f", "\u6211\u770b\u5411\u6808\u6865\u3002");
   await assertNoOverflow(page, "phone zh-CN tidewatch");
 
   await page.locator("button.panel-toggle").click();
-  const drawer = page.locator("dialog.drawer");
+  const drawer = page.locator('[data-slot="sheet-content"]');
   await drawer.waitFor({ state: "visible" });
   await drawer.getByRole("tab", { name: "\u72b6\u6001" }).click();
   await drawer.getByRole("heading", { name: "\u4e16\u754c\u89c4\u5219" }).waitFor({ state: "visible" });
   await drawer.getByRole("heading", { name: "\u4e16\u754c\u6570\u503c" }).waitFor({ state: "visible" });
-  await drawer.getByRole("button", { name: "\u6f6e\u6c50\uff1a\u9732\u5e95" }).click();
+  const zhTideForm = drawer.locator('[data-slot="form-block"][data-plugin="official.sheet"]', { hasText: "\u6f6e\u6c50" });
+  await selectRadixOption(page, zhTideForm.locator('[role="combobox"]'), "\u9732\u5e95");
+  await zhTideForm.locator('[data-slot="form-submit"]').click();
   await waitForState(page, "idle");
   await drawer.getByRole("tab", { name: "\u4efb\u52a1" }).click();
   await drawer.getByRole("heading", { name: "\u4e3b\u7ebf\uff082/2\uff09" }).waitFor({ state: "visible" });

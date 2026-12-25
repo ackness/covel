@@ -3,8 +3,24 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
-import type { Browser } from "playwright";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, waitForState } from "./harness.ts";
+import type { Browser, Page } from "playwright";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, selectRadixOption, startDemoGame, waitForState } from "./harness.ts";
+
+async function sendComposer(page: Page, text: string): Promise<void> {
+  const beforeProse = await page.locator(".story .prose").count();
+  const form = page.locator('form[data-slot="composer"]');
+  await form.getByRole("textbox").fill(text);
+  await form.locator('button[type="submit"]').click();
+  await page.waitForFunction(
+    ({ expectedProse, expectedText }: { expectedProse: number; expectedText: string }) => {
+      if (document.documentElement.dataset.state !== "idle") return false;
+      if (document.querySelectorAll(".story .prose").length <= expectedProse) return false;
+      const said = [...document.querySelectorAll(".story .said-text")].map((node) => node.textContent ?? "");
+      return said.at(-1) === expectedText;
+    },
+    { expectedProse: beforeProse, expectedText: text },
+  );
+}
 
 let browser: Browser;
 
@@ -116,38 +132,44 @@ test("desktop & phone: quests show giver, reward, deadline, auto-expire via time
 
   // Giver, reward, open deadline render cleanly; hidden quest never leaks.
   const sideBody = page.locator(".side-body");
-  await sideBody.getByText("Su Yao", { exact: true }).waitFor({ state: "visible" });
-  await sideBody.getByText("Signal Whistle", { exact: true }).waitFor({ state: "visible" });
-  await sideBody.getByText("open (Before Day 2)", { exact: true }).waitFor({ state: "visible" });
-  await sideBody.getByText("Old Ge", { exact: true }).waitFor({ state: "visible" });
+  const cards = sideBody.locator("section.card");
+  await cards.getByText("Su Yao", { exact: true }).waitFor({ state: "visible" });
+  await cards.getByText("Signal Whistle", { exact: true }).waitFor({ state: "visible" });
+  await cards.getByText("open (Before Day 2)", { exact: true }).waitFor({ state: "visible" });
+  await cards.getByText("Old Ge", { exact: true }).waitFor({ state: "visible" });
   assert.equal(await sideBody.getByText("Secret Vault").count(), 0);
 
-  // Filter by giver -> only matching quest shows, plus All (2) reset button.
-  await sideBody.getByRole("button", { name: "Giver: Su Yao" }).click();
+  // Filter by giver via plot@1/filter FormBlock -> only matching quest shows, plus Clear button.
+  const filterForm = sideBody.locator('[data-slot="form-block"][data-plugin="official.plot"]');
+  await filterForm.waitFor({ state: "visible" });
+  await selectRadixOption(page, filterForm.locator('[data-field="giver"] [role="combobox"]'), "Su Yao");
+  await filterForm.locator('[data-slot="form-submit"]').click();
   await waitForState(page, "idle");
-  await sideBody.getByRole("button", { name: "All (2)" }).waitFor({ state: "visible" });
+  await filterForm.locator('[data-slot="form-clear"]').waitFor({ state: "visible" });
   assert.equal(await sideBody.locator("section.card").count(), 1);
   assert.equal(await sideBody.getByText("Clocktower Watch (0/1)").count(), 0);
 
-  // Reset filter -> both quests return.
-  await sideBody.getByRole("button", { name: "All (2)" }).click();
+  // Clear filter -> both quests return.
+  await filterForm.locator('[data-slot="form-clear"]').click();
   await waitForState(page, "idle");
   assert.equal(await sideBody.locator("section.card").count(), 2);
 
-  // Second turn rolls Day 1 Evening -> Day 2 Morning, auto-expiring Lantern Run and enabling status filters.
-  await sendAnswer(page, "I wait until dawn.");
+  // Second turn rolls Day 1 Evening -> Day 2 Morning, auto-expiring Lantern Run and enabling status filter.
+  await sendComposer(page, "I wait until dawn.");
   await page.locator(".story").getByText("Deadline passed (Before Day 2): Carry lamp to tower").waitFor({ state: "visible" });
-  await sideBody.getByRole("button", { name: "Missed (1)" }).waitFor({ state: "visible" });
-  await sideBody.getByRole("button", { name: "Open (1)" }).waitFor({ state: "visible" });
+  const statusTrigger = filterForm.locator('[data-field="status"] [role="combobox"]');
+  await statusTrigger.waitFor({ state: "visible" });
 
   // Filter to Missed (1), then Undo -> filter reverts cleanly.
-  await sideBody.getByRole("button", { name: "Missed (1)" }).click();
+  await selectRadixOption(page, statusTrigger, "Missed (1)");
+  await filterForm.locator('[data-slot="form-submit"]').click();
   await waitForState(page, "idle");
   assert.equal(await sideBody.locator("section.card").count(), 1);
   await sideBody.getByText("Lantern Run (0/1)").waitFor({ state: "visible" });
 
-  await page.locator("details.menu > summary").click();
-  await page.getByRole("button", { name: "Undo" }).click();
+  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await page.getByRole("menuitem", { name: "Undo" }).click();
+  await page.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
   await waitForState(page, "idle");
   await page.waitForFunction(() => document.querySelectorAll(".side-body section.card").length === 2);
   assertNoErrors();
@@ -161,21 +183,24 @@ test("desktop & phone: quests show giver, reward, deadline, auto-expire via time
   });
   await startDemoGame(phone.page, { world: "\u59d4\u6258\u6e2f", intro: "\u6211\u67e5\u770b\u7801\u5934\u3002" });
   await phone.page.locator("button.panel-toggle").click();
-  const drawer = phone.page.locator("dialog.drawer");
+  const drawer = phone.page.locator('[data-slot="sheet-content"]');
   await drawer.waitFor({ state: "visible" });
   await drawer.getByRole("tab", { name: "\u4efb\u52a1" }).click();
   await drawer.getByText("\u8fdb\u884c\u4e2d\uff08\u7b2c2\u5929\u524d\uff09", { exact: true }).waitFor({ state: "visible" });
-  await drawer.getByRole("button", { name: "\u59d4\u6258\u4eba\uff1a\u82cf\u7a88" }).click();
+  const zhForm = drawer.locator('[data-slot="form-block"][data-plugin="official.plot"]');
+  await selectRadixOption(phone.page, zhForm.locator('[data-field="giver"] [role="combobox"]'), "\u82cf\u7a88");
+  await zhForm.locator('[data-slot="form-submit"]').click();
   await waitForState(phone.page, "idle");
-  await drawer.getByRole("button", { name: "\u5168\u90e8\uff082\uff09" }).waitFor({ state: "visible" });
+  await zhForm.locator('[data-slot="form-clear"]').waitFor({ state: "visible" });
   assert.equal(await drawer.locator(".side-body section.card").count(), 1);
   await assertNoOverflow(phone.page, "phone zh-CN questport");
   phone.assertNoErrors();
 
-  // Simple fixture world mist-harbour has zero quest filter buttons.
+  // Simple fixture world mist-harbour has zero quest filter forms or buttons.
   const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { withMistHarbour: true } });
   await startDemoGame(simple.page, { world: "A Letter for the Lighthouse", intro: "I look around." });
   await simple.page.getByRole("tab", { name: "Tasks" }).click();
+  assert.equal(await simple.page.locator('.side-body [data-slot="form-block"]').count(), 0);
   assert.equal(await simple.page.locator(".side-body .choices").count(), 0);
   simple.assertNoErrors();
 });
