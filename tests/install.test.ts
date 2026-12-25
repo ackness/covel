@@ -407,8 +407,14 @@ test("web /packs API installs ZIP & GitHub packs, refuses V1 & untrusted sources
   assert.equal(start0.canInstallPacks, true);
   assert.deepEqual(start0.installedPacks, []);
 
-  // V1 ZIP upload rejected with 400 v1_pack.
+  // V1 ZIP upload rejected with 400 v1_pack; traversal slug rejected with 400 invalid_input.
   const v1Zip = makeTestZip([{ name: "v1/world.yaml", data: "name: Old\n" }]);
+  const badSlugRes = await fetch(base + "/packs/install/zip?slug=../evil", {
+    method: "POST",
+    headers: { "content-type": "application/zip", ...auth },
+    body: new Uint8Array(ghV),
+  });
+  assert.equal(badSlugRes.status, 400);
   const v1Res = await fetch(base + "/packs/install/zip?slug=old-v1", {
     method: "POST",
     headers: { "content-type": "application/zip", ...auth },

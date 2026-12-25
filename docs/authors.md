@@ -569,3 +569,20 @@ Example world switching `main` to `official.narrator-dialogue` alongside `offici
   }
 }
 ```
+
+## Installing packs
+
+Install, update, and remove V3 packs from local ZIP archives, GitHub repositories, or trusted catalogs from the command line or **Settings -> Install packs**:
+
+```sh
+node cli/pack.ts install ./my-world.zip --id my-world
+node cli/pack.ts install covel-ai/example-pack@main
+node cli/pack.ts install https://worlds.covel.cc/catalog.json --entry example-world
+node cli/pack.ts update my-world
+node cli/pack.ts remove my-world
+node cli/pack.ts sources add github:author/*
+```
+
+- **Trusted sources**: `github:covel-ai/*`, `https://api.covel.cc`, `https://plugins.covel.cc`, and `https://worlds.covel.cc` are trusted by default; other GitHub owners/repos or catalog origins must be explicitly added (`sources.json` beside `trusted.json`).
+- **Safe unpacking and V1 refusal**: ZIP archives unpack into a fresh temporary folder first, rejecting path traversal, symlinks, encrypted entries, and size bombs. Covel V1 packs (`world.yaml`, `PLUGIN.md`, or V1 `manifest.json`) are recognized statically and refused with a clear notice.
+- **Consent before execution**: installing or updating a pack never runs plugin code. Any installed plugin remains untrusted (or flips to `changed` on code update) until reviewed and granted consent via `node cli/pack.ts trust <id>` or **Settings -> Permissions**. Removing a pack also revokes its stored consent.

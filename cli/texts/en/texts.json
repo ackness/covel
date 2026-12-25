@@ -158,5 +158,22 @@
   "perm_confirm_changed": "Allow this changed version?",
   "perm_grant": "Grant consent",
   "perm_revoke": "Revoke",
-  "perm_digest": "Digest"
+  "perm_digest": "Digest",
+  "v1_pack": "This is a Covel V1 pack and is not compatible with Covel V3.",
+  "untrusted_source": "This source is not in your trusted sources list.",
+  "pack_too_large": "This pack archive exceeds the size limit.",
+  "install_packs": "Install packs",
+  "pack_source_placeholder": "GitHub owner/repo or catalog URL",
+  "install": "Install",
+  "install_zip": "Install ZIP",
+  "installed_packs": "Installed packs",
+  "update": "Update",
+  "replace_zip": "Replace ZIP",
+  "remove": "Remove",
+  "trusted_sources": "Trusted sources",
+  "source_placeholder": "github:owner/* or https://...",
+  "pack_installed": "Installed {names}.",
+  "pack_installed_consent": "Installed {names}. Review and grant consent in Permissions before running its plugin.",
+  "pack_updated": "Updated {names}.",
+  "pack_removed": "Removed {names}."
 }

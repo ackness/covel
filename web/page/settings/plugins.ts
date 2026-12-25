@@ -1,6 +1,7 @@
 import type { ExternalPluginPermission, Start } from "../../messages.ts";
 import { el } from "../dom.ts";
 import { address, open, post, readPluginDefaults, state, t, writePluginDefaults } from "../start.ts";
+import { createInstallPanel } from "./install.ts";
 import { createSchemaForm } from "./schema-form.ts";
 
 type PermissionUpdate = {
@@ -29,6 +30,7 @@ export function createPluginsSection(): HTMLElement {
   let confirmingId: string | undefined;
   let busyId: string | undefined;
   let homeDirty = false;
+  const installPanel = state.info.canInstallPacks ? createInstallPanel(() => { scheduleHomeRefresh(); render(); }) : undefined;
 
   const scheduleHomeRefresh = () => {
     if (homeDirty) return;
@@ -184,6 +186,7 @@ export function createPluginsSection(): HTMLElement {
     section.replaceChildren(
       ...(configurable.length > 0 ? [el("h3", { textContent: t("plugin_defaults") }), ...defaultsCards] : []),
       ...(perms.length > 0 ? [el("h3", { textContent: t("permissions") }), ...perms.map(permissionCard)] : []),
+      ...(installPanel ? [el("h3", { textContent: t("install_packs") }), installPanel] : []),
       el("h3", { textContent: t("plugins") }),
       ...state.info.plugins.map((p) =>
         el(

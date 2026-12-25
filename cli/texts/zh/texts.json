@@ -158,5 +158,22 @@
   "perm_confirm_changed": "确认允许这个变更后的版本？",
   "perm_grant": "授予许可",
   "perm_revoke": "撤销许可",
-  "perm_digest": "摘要"
+  "perm_digest": "摘要",
+  "v1_pack": "这是一个 Covel V1 扩展包，不兼容 Covel V3。",
+  "untrusted_source": "该来源不在你的受信任来源列表中。",
+  "pack_too_large": "该扩展包压缩文件超出了大小限制。",
+  "install_packs": "安装扩展包",
+  "pack_source_placeholder": "GitHub owner/repo 或目录链接",
+  "install": "安装",
+  "install_zip": "安装 ZIP",
+  "installed_packs": "已安装的扩展包",
+  "update": "更新",
+  "replace_zip": "替换 ZIP",
+  "remove": "移除",
+  "trusted_sources": "受信任来源",
+  "source_placeholder": "github:owner/* 或 https://...",
+  "pack_installed": "已安装 {names}。",
+  "pack_installed_consent": "已安装 {names}。运行其插件前，请先在「权限」中审查并授予许可。",
+  "pack_updated": "已更新 {names}。",
+  "pack_removed": "已移除 {names}。"
 }

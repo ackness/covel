@@ -158,5 +158,22 @@
   "perm_confirm_changed": "この変更後のバージョンを許可しますか？",
   "perm_grant": "許可する",
   "perm_revoke": "取り消す",
-  "perm_digest": "ダイジェスト"
+  "perm_digest": "ダイジェスト",
+  "v1_pack": "これは Covel V1 パックのため、Covel V3 では利用できません。",
+  "untrusted_source": "この配布元は信頼済みリストに含まれていません。",
+  "pack_too_large": "パックのアーカイブがサイズ上限を超えています。",
+  "install_packs": "パックをインストール",
+  "pack_source_placeholder": "GitHub owner/repo またはカタログ URL",
+  "install": "インストール",
+  "install_zip": "ZIP から導入",
+  "installed_packs": "導入済みパック",
+  "update": "更新",
+  "replace_zip": "ZIP で更新",
+  "remove": "削除",
+  "trusted_sources": "信頼済み配布元",
+  "source_placeholder": "github:owner/* または https://...",
+  "pack_installed": "{names} を導入しました。",
+  "pack_installed_consent": "{names} を導入しました。プラグインを実行する前に「権限」で確認・許可してください。",
+  "pack_updated": "{names} を更新しました。",
+  "pack_removed": "{names} を削除しました。"
 }

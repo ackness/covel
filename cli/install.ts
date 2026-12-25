@@ -252,10 +252,13 @@ function isV1PackDir(dir: string): boolean {
   } catch { return false; }
 }
 
+function requireSlug(raw: string): string {
+  if (!SLUG_RE.test(raw)) throw fail("invalid_input", "Invalid pack folder id");
+  return raw;
+}
+
 function sanitizeSlug(raw: string): string {
-  const cleaned = raw.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
-  if (!SLUG_RE.test(cleaned)) throw fail("invalid_input", "Invalid pack folder id");
-  return cleaned;
+  return requireSlug(raw.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64));
 }
 
 function validateStagePack(stageDir: string, packsDir: string, slug: string, allowReplace: boolean) {
@@ -311,7 +314,7 @@ export const listInstalledPacks = (packsDir?: string, gamesPath?: string): Insta
   Object.values(readInstalledStore(gamesPath)).filter((r) => !packsDir || existsSync(join(packsDir, r.slug))).sort((a, b) => a.slug.localeCompare(b.slug));
 
 function commitZipPack(opts: { zipBytes: Buffer; packsDir: string; gamesPath: string; slug: string; source: PackSource; subpath?: string; replace?: boolean }): InstalledPackRecord {
-  const slug = packSlugSchema.parse(opts.slug);
+  const slug = requireSlug(opts.slug);
   const storePath = join(configDir(opts.gamesPath), "installed.json");
   mkdirSync(opts.packsDir, { recursive: true });
   if (!lstatSync(opts.packsDir).isDirectory()) throw fail("not_allowed", "Packs folder must be a directory");
@@ -351,7 +354,7 @@ function commitZipPack(opts: { zipBytes: Buffer; packsDir: string; gamesPath: st
 }
 
 export function installFromZip(opts: { zipBytes: Buffer; packsDir: string; gamesPath: string; slug?: string; name?: string; subpath?: string; replace?: boolean }): InstalledPackRecord {
-  const slug = sanitizeSlug(opts.slug ?? (opts.name ? opts.name.replace(/\.zip$/i, "") : "pack"));
+  const slug = opts.slug !== undefined ? requireSlug(opts.slug) : sanitizeSlug(opts.name ? opts.name.replace(/\.zip$/i, "") : "pack");
   return commitZipPack({ ...opts, slug, source: { kind: "zip", ...(opts.name ? { name: basename(opts.name) } : {}) } });
 }
 
@@ -361,7 +364,7 @@ export async function installFromGitHub(opts: { spec: string; packsDir: string; 
   if (!isTrustedGitHub(parsed.owner, parsed.repo, readTrustedSources(opts.gamesPath).all)) throw fail("untrusted_source", `Untrusted source: github:${parsed.owner}/${parsed.repo}`);
   const zipBytes = await safeFetchBytes(ghZipUrl(parsed.owner, parsed.repo, parsed.ref), { fetch: opts.fetch, maxBytes: ZIP_LIMITS.maxArchiveBytes, allowHosts: GH_HOSTS });
   return commitZipPack({
-    zipBytes, packsDir: opts.packsDir, gamesPath: opts.gamesPath, slug: sanitizeSlug(opts.slug ?? (subpath ? basename(subpath) : parsed.repo)),
+    zipBytes, packsDir: opts.packsDir, gamesPath: opts.gamesPath, slug: opts.slug !== undefined ? requireSlug(opts.slug) : sanitizeSlug(subpath ? basename(subpath) : parsed.repo),
     source: { kind: "github", owner: parsed.owner, repo: parsed.repo, ...(parsed.ref ? { ref: parsed.ref } : {}), ...(subpath ? { subpath } : {}) },
     subpath, replace: opts.replace,
   });
@@ -399,7 +402,7 @@ export async function installFromCatalog(opts: { catalogUrl: string; entryId: st
 
   if (entry.sha256 && createHash("sha256").update(zipBytes).digest("hex") !== entry.sha256) throw fail("invalid_input", "Downloaded archive checksum does not match catalog");
   return commitZipPack({
-    zipBytes, packsDir: opts.packsDir, gamesPath: opts.gamesPath, slug: sanitizeSlug(opts.slug ?? entry.id),
+    zipBytes, packsDir: opts.packsDir, gamesPath: opts.gamesPath, slug: opts.slug !== undefined ? requireSlug(opts.slug) : sanitizeSlug(entry.id),
     source: {
       kind: "catalog", catalogUrl: catalog.href, entryId: entry.id,
       ...(entry.archiveUrl ? { archiveUrl: entry.archiveUrl } : {}), ...(entry.github ? { github: entry.github } : {}),
@@ -410,7 +413,7 @@ export async function installFromCatalog(opts: { catalogUrl: string; entryId: st
 }
 
 export async function updateInstalledPack(opts: { slug: string; packsDir: string; gamesPath: string; zipBytes?: Buffer; ref?: string; fetch?: typeof fetch }): Promise<InstalledPackRecord> {
-  const slug = packSlugSchema.parse(opts.slug);
+  const slug = requireSlug(opts.slug);
   const existing = readInstalledStore(opts.gamesPath)[slug];
   if (!existing) throw fail("not_found", `Installed pack "${slug}" not found`);
   if (opts.zipBytes) return installFromZip({ zipBytes: opts.zipBytes, packsDir: opts.packsDir, gamesPath: opts.gamesPath, slug, name: existing.source.kind === "zip" ? existing.source.name : `${slug}.zip`, replace: true });
@@ -423,7 +426,7 @@ export async function updateInstalledPack(opts: { slug: string; packsDir: string
 }
 
 export function removeInstalledPack(opts: { slug: string; packsDir: string; gamesPath: string }): { removedPluginId?: string } {
-  const slug = packSlugSchema.parse(opts.slug);
+  const slug = requireSlug(opts.slug);
   const builtin = findPacks({});
   if (builtin.worlds.has(slug) || builtin.themes.has(slug)) throw fail("not_allowed", "Built-in packs cannot be removed");
   const storePath = join(configDir(opts.gamesPath), "installed.json");
