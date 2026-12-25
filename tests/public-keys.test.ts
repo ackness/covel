@@ -595,6 +595,83 @@ test("E3 Codex R1 regressions: clear aborts in-flight turns & retry backoff, act
   }
   assert.ok(joinedDirect.includes("[REDACTED]") && res.text.includes("[REDACTED]") && toolNote.includes("[REDACTED]"));
 
+  // 2c. Codex R2 regressions: overlapping 6-char suffix boundary, split custom scrubTerms, and tool-arg property name rejection.
+  const runChunks = async (opts: {
+    apiKey?: string;
+    chunks: string[];
+    toolArgs?: Record<string, unknown>;
+    scrub?: (s: string) => string;
+    scrubTerms?: string[];
+  }) => {
+    const streamFetch: typeof fetch = async () => {
+      const lines = opts.chunks.map((content) =>
+        `data: ${JSON.stringify({ id: "c2", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] })}\n\n`,
+      );
+      if (opts.toolArgs) {
+        lines.push(`data: ${JSON.stringify({ id: "c2", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "tc1", type: "function", function: { name: "log_note", arguments: JSON.stringify(opts.toolArgs) } }] }, finish_reason: null }] })}\n\n`);
+      }
+      lines.push(`data: ${JSON.stringify({ id: "c2", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 4, completion_tokens: 4, total_tokens: 8 } })}\n\n`);
+      lines.push("data: [DONE]\n\n");
+      return new Response(lines.join(""), { status: 200, headers: { "content-type": "text/event-stream" } });
+    };
+    const p = models(() => ({
+      config: { providers: { p: { url: "https://mock.example/v1" } }, text: { default: "p/m" } },
+      ...(opts.apiKey ? { keys: { p: { url: "https://mock.example/v1", key: opts.apiKey } } } : {}),
+      fetch: streamFetch,
+      ...(opts.scrub ? { scrub: opts.scrub } : {}),
+      ...(opts.scrubTerms ? { scrubTerms: opts.scrubTerms } : {}),
+    }));
+    const seen: string[] = [];
+    const out = (await p.provides.get(model.name)!.methods.text!(
+      {
+        purpose: "narrate",
+        messages: [{ role: "user", text: "Hi" }],
+        tools: [{ name: "log_note", description: "Log", input: { type: "object" } }],
+        preview: true,
+      },
+      { signal: new AbortController().signal, preview: async (chunk: string) => { seen.push(chunk); } } as never,
+    )) as { text: string; toolCalls: { name: string; input: Json }[] };
+    return { preview: seen.join(""), text: out.text, toolCalls: out.toolCalls };
+  };
+
+  // Overlapping suffix start/end char ("123451" on HEADER-mock-123451): trailing text AND stream-end flush both scrub cleanly.
+  const overlapKey = "HEADER-mock-123451";
+  const rOverlapMore = await runChunks({ apiKey: overlapKey, chunks: ["test 123", "451", " more"], scrub: (s) => scrubVisitorKey(s, overlapKey) });
+  assert.equal(rOverlapMore.preview, "test *** more");
+  assert.equal(rOverlapMore.text, "test *** more");
+  const rOverlapEnd = await runChunks({ apiKey: overlapKey, chunks: ["test 123", "451"], scrub: (s) => scrubVisitorKey(s, overlapKey) });
+  assert.equal(rOverlapEnd.preview, "test ***");
+  assert.equal(rOverlapEnd.text, "test ***");
+
+  // Suffix identical to prefix ("123451-mock-123451"): both standalone suffix and full key scrub without leaking middle chars.
+  const symKey = "123451-mock-123451";
+  const rSymShort = await runChunks({ apiKey: symKey, chunks: ["test 123", "451", " more"] });
+  assert.equal(rSymShort.preview, "test *** more");
+  const rSymFull = await runChunks({ apiKey: symKey, chunks: ["test 123", "451", "-mock-123451!"] });
+  assert.equal(rSymFull.preview, "test ***!");
+
+  // Split custom scrubTerms ("CUSTOM-" + "MARK" and self-overlapping "MARK" + "-M") scrub cleanly across preview chunks.
+  const customScrub = (s: string) => s.replaceAll("CUSTOM-MARK", "[REDACTED]").replaceAll("MARK-M", "[M]");
+  const rSplitCustom = await runChunks({
+    chunks: ["Hi CUSTOM-", "MARK and MARK", "-M", " end"],
+    scrub: customScrub,
+    scrubTerms: ["CUSTOM-MARK", "MARK-M"],
+  });
+  assert.equal(rSplitCustom.preview, "Hi [REDACTED] and [M] end");
+  assert.equal(rSplitCustom.text, "Hi [REDACTED] and [M] end");
+
+  // Tool call with sensitive property name (custom mark OR key suffix) is rejected with not_allowed.
+  await assert.rejects(
+    () => runChunks({ chunks: ["ok"], toolArgs: { note: "CUSTOM-MARK", "CUSTOM-MARK": 42 }, scrub: customScrub, scrubTerms: ["CUSTOM-MARK"] }),
+    (e: { code?: string; retryable?: boolean; message?: string }) =>
+      e.code === "not_allowed" && e.retryable === false && !(e.message ?? "").includes("CUSTOM-MARK"),
+  );
+  await assert.rejects(
+    () => runChunks({ apiKey: overlapKey, chunks: ["ok"], toolArgs: { wrap: { "123451": 1 } } }),
+    (e: { code?: string; retryable?: boolean; message?: string }) =>
+      e.code === "not_allowed" && e.retryable === false && !(e.message ?? "").includes("123451"),
+  );
+
   // 5. Real CLI web/serve.ts --public --allow-model default writes ZERO files to isolated cwd/HOME/XDG/--games/--models.
   const workDir = await mkdtemp(join(tmpdir(), "covel-e3-cli-nodisk-"));
   t.after(() => rm(workDir, { recursive: true, force: true }));
