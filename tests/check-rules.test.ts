@@ -89,6 +89,11 @@ test("resolveCheck supports d20, percentile, and pool mechanics with rating hook
   assert.equal(resolveCheck(d20, "normal", "normal", "none", rng(6, 5, 6)).outcome, "success");
   assert.equal(resolveCheck(d20, "normal", "normal", "none", rng(6, 6, 6)).outcome, "critical-success");
   assert.equal(resolveCheck(d20, "normal", "normal", "none", rng(6, 3, 3), 3).outcome, "success");
+  const keepHigh = systemSchema.parse({ kind: "d20", dice: "2d20kh1", targets: { easy: 7, normal: 11, hard: 15 } });
+  assert.equal(resolveCheck(keepHigh, "normal", "normal", "none", rng(20, 4, 17)).diceText, "17");
+  assert.equal(resolveCheck(keepHigh, "normal", "normal", "none", rng(20, 4, 17), 2).diceText, "19 (17+2)");
+  const keepTwo = systemSchema.parse({ kind: "d20", dice: "4d6kh2+1", targets: { easy: 6, normal: 9, hard: 12 } });
+  assert.equal(resolveCheck(keepTwo, "normal", "normal", "none", rng(6, 1, 5, 2, 6)).diceText, "12 (6+5+1)");
 
   const pct = systemSchema.parse({ kind: "percentile", base: 60, partial: 10, critical: { success: 5, failure: 96 } });
   assert.equal(resolveCheck(pct, "normal", "normal", "advantage", rng(100, 80, 40)).edgeHint, "lower");

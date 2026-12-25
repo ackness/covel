@@ -4,9 +4,9 @@ import { test } from "node:test";
 import { createKernel, definePlugin, every, kernel, main, type Game, type Json } from "#kernel";
 import { facts } from "#contracts/facts";
 import { model } from "#contracts/model";
-import { loadWorld } from "../cli/program.ts";
+import { loadWorld, restore, save } from "../cli/program.ts";
 import { loadPlugins } from "../cli/plugins.ts";
-import { worldsFolder } from "../cli/packs.ts";
+import { findPacks, worldsFolder } from "../cli/packs.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
@@ -398,4 +398,77 @@ test("notes are kept once and replaced or dropped by id", async () => {
   assert.ok(recalled.judge.includes(`${id}: Ann admitted it.`));
   assert.deepEqual(await panel(), []);
   assert.doesNotMatch((await turn("I wait", "Nothing.")).judge, /note-|Ann (lied|admitted)/);
+});
+
+test("legacy 9-plugin saves keep working across notes, plugin disable, undo, restore, and continued play", async () => {
+  const legacyIds = [
+    "official.bookkeeper",
+    "official.combat",
+    "official.guide",
+    "official.items",
+    "official.journal",
+    "official.lore",
+    "official.narrator",
+    "official.plot",
+    "official.sheet",
+  ];
+  let nextToolCalls: Call[] = [];
+  const scripted = definePlugin({ id: "test.legacy-model", scope: "host" }).provide(model, {
+    async text({ purpose }) {
+      if (purpose === "judge") return { model: "test", text: "none", toolCalls: nextToolCalls.splice(0), usage: { input: 0, cached: 0, output: 0 } };
+      if (purpose === "suggest") return { model: "test", text: "1. Look around", toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
+      return { model: "test", text: "Fog curls along the pier.", toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
+    },
+  });
+  const makeApp = (exclude?: string) =>
+    createKernel({
+      plugins: [storageSqlite(":memory:"), scripted, ...gamePlugins.filter((p) => p.id !== exclude)],
+      texts: officialTexts,
+    });
+  const app = makeApp();
+  const game = await app.create({
+    id: "legacy-9",
+    main: "official.narrator",
+    plugins: legacyIds,
+    origin: { world: "mistport", extensions: [] },
+    settings: {
+      "official.narrator": { world: "Mistport dock." },
+      "official.sheet": { values: [{ id: "hp", name: "HP", start: 10, min: 0, max: 10, health: true, rule: "Health." }] },
+      "official.plot": { points: [{ id: "dock", when: "The ferry departs.", tell: "The ferry waits." }] },
+      "official.items": { start: [{ name: "Coin", count: 2 }] },
+      "official.lore": { entries: [{ id: "ge", name: "Old Ge", text: "Keeps the key." }] },
+    },
+  });
+  await game.resume();
+  nextToolCalls = [{ name: "journal@1/note", input: { text: "Old Ge hides the ferry key." } }];
+  assert.ok((await game.call("main@1/respond", { text: "Ask Old Ge about the key." })).ok);
+  assert.ok((await game.views()).map((v) => game.render(v)).some((b) => b.type === "card" && b.text?.includes("Old Ge hides the ferry key.")));
+
+  // Turn off official.journal, then verify undo restores it and save/restore preserves full playability.
+  assert.ok((await game.call("kernel@1/change", { off: ["official.journal"] })).ok);
+  assert.equal((await game.views()).map((v) => game.render(v)).some((b) => b.type === "card" && b.text?.includes("Old Ge hides the ferry key.")), false);
+  const exported = await save(app, game.id);
+
+  // Removing official.journal from installed packs breaks restore (missing_pack) and breaks undo into the note step (not_found).
+  const missingJournalApp = makeApp("official.journal");
+  const packs = findPacks();
+  const packsWithoutJournal = { ...packs, plugins: new Map([...packs.plugins].filter(([id]) => id !== "official.journal")) };
+  await assert.rejects(restore(missingJournalApp, packsWithoutJournal, exported), { code: "missing_pack" });
+  const dbSteps = await app.save(game.id);
+  const sharedMem = storageSqlite(":memory:");
+  // Open on a shared DB without official.journal: current disabled tip opens, but undo into the note step fails with not_found!
+  const withAll = createKernel({ plugins: [sharedMem, scripted, ...gamePlugins], texts: officialTexts });
+  await withAll.restore("legacy-open", dbSteps);
+  const withoutJournal = createKernel({ plugins: [sharedMem, scripted, ...gamePlugins.filter((p) => p.id !== "official.journal")], texts: officialTexts });
+  const openedDisabled = await withoutJournal.open("legacy-open");
+  const undoRes = await openedDisabled.call("kernel@1/undo", null);
+  assert.ok(!undoRes.ok && undoRes.error.code === "not_found");
+
+  // Full kernel restores cleanly, can undo back to the journal note, and continues playing.
+  const freshApp = makeApp();
+  const restored = await restore(freshApp, packs, exported);
+  assert.ok((await restored.call("kernel@1/undo", null)).ok);
+  assert.ok((await restored.views()).map((v) => restored.render(v)).some((b) => b.type === "card" && b.text?.includes("Old Ge hides the ferry key.")));
+  assert.ok((await restored.call("main@1/respond", { text: "Board the ferry." })).ok);
+  assert.ok(restored.steps().length > exported.steps.length);
 });

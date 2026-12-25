@@ -175,6 +175,6 @@ export function resolveCheck(system: CheckSystem, base: Difficulty, effective: D
     : total >= target ? "success"
     : partial > 0 && total >= target - partial ? "cost" : "failure";
   const edgeHint = active === "none" ? "" : (active === "advantage") !== under ? "higher" : "lower";
-  const diceText = attempts.length === 1 ? formatRoll(chosen.rolls, total, spec.bonus, mod) : attempts.map((a) => String(a.total + mod)).join(" / ");
+  const diceText = attempts.length === 1 ? formatRoll(chosen.kept, total, spec.bonus, mod) : attempts.map((a) => String(a.total + mod)).join(" / ");
   return { baseTarget, target, outcome, diceText, edgeHint };
 }
