@@ -74,7 +74,7 @@ function rollAttack(ctx: C, bonus: number, ac: number, mode: "normal" | "adv" | 
 async function playerStats(ctx: C) {
   const [attrs, carried] = await Promise.all([
     loadAttrs(ctx),
-    ctx.use.items[0]?.list(null).catch(() => []) ?? Promise.resolve([]),
+    ctx.use.items[0] ? ctx.use.items[0].list(null) : Promise.resolve([]),
   ]);
   const atkMod = Math.max(...ctx.settings.attackAttrs.map((id) => modOf(attrs, id)));
   const equipped = carried.filter((i) => i.equipped);
@@ -108,6 +108,10 @@ async function finish(ctx: C, fight: z.infer<typeof fightSchema>, isKept: boolea
 async function round(ctx: C, action: "attack" | "defend" | "flee" | "parley", targetId?: string): Promise<null> {
   const { fight, kept } = await liveFight(ctx);
   if (!fight) throw fail("not_allowed", "There is no fight");
+  if (fight.hp <= 0) {
+    await finish(ctx, fight, Boolean(kept), "downed");
+    return null;
+  }
   const standing = () => fight.foes.filter((f) => f.status === "up");
   const target = targetId ? standing().find((f) => f.id === targetId) : standing()[0];
   if (action === "attack" && !target) throw fail("not_found", `No standing enemy ${targetId ?? ""}`);
@@ -124,8 +128,8 @@ async function round(ctx: C, action: "attack" | "defend" | "flee" | "parley", ta
   const rollVals = (enemy: string, bonus: number, ac: number, r: ReturnType<typeof rollAttack>) =>
     ({ enemy, nat: r.nat, mod: fmtMod(bonus), total: r.total, ac });
   const foeStrike = (foe: z.infer<typeof activeFoeSchema>) => {
-    const adv = hasCond("prone") || hasCond("stunned");
-    const dis = action === "defend" && !hasCond("stunned");
+    const adv = hasCond("prone") || hasCond("stunned") || stunnedTurn;
+    const dis = action === "defend" && !hasCond("stunned") && !stunnedTurn;
     const roll = rollAttack(ctx, foe.attack, stats.ac, adv === dis ? "normal" : adv ? "adv" : "dis");
     const vals = rollVals(foe.name, foe.attack, stats.ac, roll);
     if (!roll.hit) { lines.push({ key: "foe_miss", values: vals }); return; }
@@ -145,6 +149,7 @@ async function round(ctx: C, action: "attack" | "defend" | "flee" | "parley", ta
   if (!outcome) {
     if (hasCond("stunned")) {
       stunnedTurn = true;
+      fight.conditions = fight.conditions.filter((c) => c.name !== "stunned");
       lines.push({ key: "stunned_skip" });
     } else {
       if (hasCond("prone")) { fight.conditions = fight.conditions.filter((c) => c.name !== "prone"); lines.push({ key: "stood_up" }); }
@@ -177,7 +182,6 @@ async function round(ctx: C, action: "attack" | "defend" | "flee" | "parley", ta
     if (!outcome) fight.conditions = fight.conditions.map((c) => (c.name === "poisoned" || c.name === "frightened" ? { ...c, rounds: c.rounds - 1 } : c)).filter((c) => c.rounds > 0);
   }
   for (const foe of standing().filter((f) => f.initiative <= fight.playerInit)) if (!outcome && foe.status === "up") foeStrike(foe);
-  if (stunnedTurn) fight.conditions = fight.conditions.filter((c) => c.name !== "stunned");
   for (const text of lines) await ctx.show({ type: "text", text });
   if (outcome) { await finish(ctx, fight, Boolean(kept), outcome); return null; }
   fight.round += 1;
@@ -210,7 +214,7 @@ async function takeRest(ctx: C, kind: "short" | "long"): Promise<null> {
   if (kept) await healthSvc!.set({ now: kept.max });
   await ctx.state.set("hitDice", nextDice);
   if (conds.length > 0) await ctx.state.set("conditions", []);
-  await ctx.use.time[0]?.skip({ days: 1 }).catch(() => null);
+  if (ctx.use.time[0]) await ctx.use.time[0].skip({ days: 1 });
   await ctx.show({ type: "text", text: { key: "long_rest", values: { dice: nextDice, maxDice } } });
   return null;
 }

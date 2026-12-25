@@ -158,5 +158,13 @@
   "perm_confirm_changed": "确认允许这个变更后的版本？",
   "perm_grant": "授予许可",
   "perm_revoke": "撤销许可",
-  "perm_digest": "摘要"
+  "perm_digest": "摘要",
+  "view_read": "阅读",
+  "view_stage": "舞台",
+  "stage_auto": "自动",
+  "stage_history": "历史",
+  "stage_prev": "上一句",
+  "stage_next": "下一句",
+  "stage_skip": "跳到末尾",
+  "stage_empty": "等待故事开始……"
 }

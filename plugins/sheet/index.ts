@@ -233,6 +233,11 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
       // Manual correction can reverse a forward-only value to fix a mistaken bookkeeper change.
       return store(ctx, value, now, next);
     },
+    async hidden(_, ctx) {
+      return all(ctx).flatMap((v) =>
+        v.hidden ? [v.id, ...(!("stages" in v) && (v.person || v.levels) ? [`${v.id}.level`] : [])] : [],
+      );
+    },
   })
   .provide(health, {
     async get(_, ctx) {
