@@ -372,7 +372,7 @@ export function createWeb(options: WebOptions) {
 
   function admit({ headers }: IncomingMessage): boolean {
     // Without a password, another website could rename its own host to reach the games through this browser.
-    if (!password) return visitors ? true : ["localhost", "127.0.0.1"].includes((headers.host ?? "").replace(/:\d+$/, ""));
+    if (!password) return visitors ? true : /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(headers.host ?? "");
     const [, sent = ""] = /^Basic (.+)$/i.exec(headers.authorization ?? "") ?? [];
     const given = Buffer.from(sent, "base64").toString().replace(/^[^:]*:/, ""); // Any user name will do.
     const hash = (text: string) => createHash("sha256").update(text).digest();

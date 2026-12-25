@@ -1,8 +1,10 @@
+import { unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { toFailure, translate } from "#kernel";
 import { createProgram, programOptions } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
+import { probeHostFor } from "./healthcheck.ts";
 import { createWeb } from "./server.ts";
 import { createPublicVisitors } from "./visitors.ts";
 
@@ -19,9 +21,11 @@ const { values: args } = parseArgs({
   },
 });
 
+if (!/^\d+$/.test(args.port)) throw new Error(`Invalid port: ${args.port}`);
 const port = Number(args.port);
-if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid port: ${args.port}`);
+if (!Number.isSafeInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid port: ${args.port}`);
 const allowedModels = [...(args["allow-model"] ?? []), ...(process.env.COVEL_PUBLIC_MODEL_ORIGINS ? [process.env.COVEL_PUBLIC_MODEL_ORIGINS] : [])];
+const healthFile = process.env.COVEL_HEALTH_FILE;
 
 let program: Awaited<ReturnType<typeof createProgram>> | undefined;
 if (!args.public) {
@@ -45,12 +49,24 @@ const server = args.public
       password: process.env.COVEL_PASSWORD,
     })
   : createWeb({ ...program!, password: process.env.COVEL_PASSWORD });
-server.listen(port, args.host, () => console.log(`http://${args.host === "127.0.0.1" ? "localhost" : args.host}:${port}`));
+
+const rawHost = args.host.trim().replace(/^\[|\]$/g, "");
+if (healthFile) try { unlinkSync(healthFile); } catch {}
+server.listen(port, rawHost || undefined, () => {
+  const bound = server.address();
+  const actualPort = bound && typeof bound === "object" ? bound.port : port;
+  const boundHost = bound && typeof bound === "object" ? bound.address : rawHost;
+  const displayHost = rawHost || boundHost;
+  const shownHost = displayHost === "127.0.0.1" ? "localhost" : displayHost.includes(":") ? `[${displayHost}]` : displayHost;
+  if (healthFile) writeFileSync(healthFile, JSON.stringify({ host: probeHostFor(boundHost), port: actualPort }), { mode: 0o600 });
+  console.log(`http://${shownHost}:${actualPort}`);
+});
 
 let stopping = false;
 const shutdown = () => {
   if (stopping) return;
   stopping = true;
+  if (healthFile) try { unlinkSync(healthFile); } catch {}
   const forceExit = setTimeout(() => process.exit(1), 5000);
   forceExit.unref();
   server.close(() => {

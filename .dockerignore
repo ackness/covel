@@ -22,17 +22,20 @@ dev
 scripts
 templates
 
-# Local data, databases, logs, and secrets
-*.db
-*.db-wal
-*.db-shm
-*.log
-.env
-.env.*
-models.json
-keys.json
-trusted.json
-sources.json
-installed.json
-network.json
-network.keys.json
+# Local data, databases, traces, logs, and secrets (including nested paths)
+**/*.db
+**/*.db-*
+**/*.sqlite
+**/*.sqlite*
+**/*.jsonl
+**/*.log
+**/.env
+**/.env.*
+**/models.json
+**/keys.json
+**/trusted.json
+**/sources.json
+**/installed.json
+**/network.json
+**/network.keys.json
+**/media
