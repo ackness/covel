@@ -2,6 +2,8 @@ import type { Json } from "#kernel";
 import { Sparkles } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { postApi, withLanguage, type Start, type WorldInfo } from "@/api/client.ts";
+import { ActionBar } from "@/components/ActionBar.tsx";
+import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
@@ -40,6 +42,7 @@ export default function WorldAuthorDialog({
   onDone: (id: string) => Promise<void>;
 }) {
   const { info, language, t } = useApp();
+  const { confirm } = useConfirm();
   const { toast } = useToast();
 
   const availableLangs = [...new Set([...(info?.languages ?? []), "en", "zh", "ja", "ru"])];
@@ -57,24 +60,47 @@ export default function WorldAuthorDialog({
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
 
-  useEffect(() => () => {
-    abortRef.current?.abort();
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
   }, []);
 
   if (!info) return null;
 
   const titleText = t(`author_${mode}`);
   const promptLabel = t(mode === "revise" ? "author_request" : "author_prompt");
+  const hasDraft = mode !== "translate" && prompt.trim().length > 0;
+
+  const requestClose = async () => {
+    if (submittingRef.current || hasDraft) {
+      const discard = await confirm({
+        title: t("unsaved_changes"),
+        description: t("editor_discard_title"),
+        confirmLabel: t("discard_changes"),
+        cancelLabel: t("keep_editing"),
+        variant: "destructive",
+      });
+      if (!discard) return;
+    }
+    abortRef.current?.abort();
+    submittingRef.current = false;
+    onOpenChange(false);
+  };
 
   const handleClose = (nextOpen: boolean) => {
-    if (!nextOpen) abortRef.current?.abort();
-    onOpenChange(nextOpen);
+    if (!nextOpen) void requestClose();
+    else onOpenChange(true);
   };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (submitting) return;
+    if (submittingRef.current) return;
     if (mode !== "translate" && !prompt.trim()) {
       setErrorText(`${promptLabel}: ${t("invalid_input")}`);
       return;
@@ -85,38 +111,46 @@ export default function WorldAuthorDialog({
     const ac = new AbortController();
     abortRef.current = ac;
 
+    submittingRef.current = true;
     setSubmitting(true);
     setErrorText(null);
 
-    const payload: Record<string, Json> =
-      mode === "create"
-        ? {
-            prompt: prompt.trim(),
-            language: targetLang,
-            gameplay,
-            ...(slug.trim() ? { slug: slug.trim() } : {}),
-          }
-        : mode === "revise"
-          ? { slug: world!.id, request: prompt.trim(), language }
-          : { slug: world!.id, targetLanguage: targetLang };
+    try {
+      const payload: Record<string, Json> =
+        mode === "create"
+          ? {
+              prompt: prompt.trim(),
+              language: targetLang,
+              gameplay,
+              ...(slug.trim() ? { slug: slug.trim() } : {}),
+            }
+          : mode === "revise"
+            ? { slug: world!.id, request: prompt.trim(), language }
+            : { slug: world!.id, targetLanguage: targetLang };
 
-    const res = await postApi<AuthorRes>(withLanguage(`/worlds/author/${mode}`, language), payload, ac.signal);
-    if (ac.signal.aborted) return;
+      const res = await postApi<AuthorRes>(withLanguage(`/worlds/author/${mode}`, language), payload, ac.signal);
+      if (ac.signal.aborted || !mountedRef.current) return;
 
-    setSubmitting(false);
-    if ("ok" in res && res.ok) {
-      await onDone(res.id);
-      toast({ title: t("saved"), description: res.id, variant: "success" });
-      onOpenChange(false);
-    } else {
-      const err = "error" in res ? res.error : { code: "internal", message: "" };
-      setErrorText(err.message ? `${t(err.code)}: ${err.message}` : t(err.code));
+      if ("ok" in res && res.ok) {
+        await onDone(res.id);
+        if (ac.signal.aborted || !mountedRef.current) return;
+        toast({ title: t("saved"), description: res.id, variant: "success" });
+        onOpenChange(false);
+      } else {
+        const err = "error" in res ? res.error : { code: "internal", message: "" };
+        setErrorText(err.message ? `${t(err.code)}: ${err.message}` : t(err.code));
+      }
+    } finally {
+      if (abortRef.current === ac) {
+        submittingRef.current = false;
+        if (mountedRef.current) setSubmitting(false);
+      }
     }
   };
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent closeLabel={t("close")} className="w-[min(94vw,36rem)]">
+      <DialogContent data-slot="world-author" closeLabel={t("close")} className="w-[min(94vw,36rem)]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Sparkles className="size-4 text-primary" aria-hidden="true" />
@@ -220,12 +254,21 @@ export default function WorldAuthorDialog({
           </div>
 
           <DialogFooter>
-            <Button variant="ghost" onClick={() => handleClose(false)}>
-              {t("cancel")}
-            </Button>
-            <Button type="submit" variant="primary" loading={submitting}>
-              {submitting ? t("author_working") : t("author_submit")}
-            </Button>
+            <ActionBar
+              className="w-full"
+              dirty={!submitting && hasDraft}
+              dirtyLabel={t("unsaved_changes")}
+              end={
+                <>
+                  <Button variant="ghost" onClick={() => handleClose(false)}>
+                    {t("cancel")}
+                  </Button>
+                  <Button type="submit" variant="primary" loading={submitting}>
+                    {submitting ? t("author_working") : t("author_submit")}
+                  </Button>
+                </>
+              }
+            />
           </DialogFooter>
         </form>
       </DialogContent>
