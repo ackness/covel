@@ -397,5 +397,9 @@
   "confirm_restore_title": "恢复备份？",
   "confirm_restore_body": "此操作将用上次本地备份替换当前设置。",
   "move_up": "上移",
-  "move_down": "下移"
+  "move_down": "下移",
+  "fork_save": "另存为新分支存档",
+  "fork_from_step": "从此步另存新档",
+  "forked_from": "分叉自 {names} · 第 {count} 步",
+  "fork_success": "已创建新分支存档"
 }

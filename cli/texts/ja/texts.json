@@ -397,5 +397,9 @@
   "confirm_restore_title": "バックアップを復元しますか？",
   "confirm_restore_body": "現在の設定を前回のローカルバックアップで置き換えます。",
   "move_up": "上へ移動",
-  "move_down": "下へ移動"
+  "move_down": "下へ移動",
+  "fork_save": "新しいセーブとして分岐",
+  "fork_from_step": "ここから分岐セーブ",
+  "forked_from": "{names} から分岐 · ステップ {count}",
+  "fork_success": "分岐セーブを作成しました"
 }

@@ -397,5 +397,9 @@
   "confirm_restore_title": "Restore backup?",
   "confirm_restore_body": "This will replace your current settings with the last local backup.",
   "move_up": "Move up",
-  "move_down": "Move down"
+  "move_down": "Move down",
+  "fork_save": "Fork as new save",
+  "fork_from_step": "Fork from here",
+  "forked_from": "Forked from {names} · step {count}",
+  "fork_success": "Created forked save"
 }
