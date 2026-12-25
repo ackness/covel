@@ -233,11 +233,15 @@ dialog.settings-dialog > .adjust {
   flex-direction: column;
   gap: 0.5rem;
 }
-.schema-row input[type="text"],
+.schema-row input[type="text"] {
+  width: 10rem;
+  min-width: 5rem;
+  max-width: 55%;
+}
 .schema-row input[type="number"] {
-  width: auto;
-  min-width: 7rem;
-  max-width: 13rem;
+  width: 6.5rem;
+  min-width: 4.5rem;
+  max-width: 45%;
 }
 .schema-row input:invalid {
   border-color: var(--danger);
