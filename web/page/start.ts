@@ -1,6 +1,7 @@
-import type { Json, Result } from "#kernel";
+import type { Failure, Json, Result } from "#kernel";
 import type { Start } from "../messages.ts";
 import { applyAppearanceToElement, findCustomTheme, loadAppearance } from "./appearance.ts";
+import { downloadBrowserSave, isLiveOnServer, removeBrowserSave, subscribeBrowserSaves, syncBrowserGames } from "./browser-saves.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
 import { initialWorld } from "./format.ts";
 
@@ -71,10 +72,14 @@ export async function applyTheme(world: WorldInfo | undefined): Promise<void> {
 }
 
 export const json = { method: "POST", headers: { "content-type": "application/json" } };
+const httpStatus = new WeakMap<object, number>();
+export const statusOf = (value: unknown): number | undefined => (value && typeof value === "object" ? httpStatus.get(value) : undefined);
 export async function post<T>(path: string, body: Json | File): Promise<T | Extract<Result, { ok: false }>> {
   try {
     const response = await fetch(path, { ...json, body: body instanceof File ? body : JSON.stringify(body) });
-    return await response.json();
+    const data = await response.json();
+    if (data && typeof data === "object") httpStatus.set(data, response.status);
+    return data;
   } catch (error) {
     return { ok: false, error: { code: "unavailable", message: String(error), retryable: true } };
   }
@@ -113,15 +118,33 @@ export function playerDefaultsPayload(): Record<string, Record<string, Json>> | 
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-export const download = (id: string) => el("a", { className: "action", href: `/games/${encodeURIComponent(id)}/save`, download: `${id}.json`, textContent: t("download") });
+export const download = (id: string) =>
+  el("a", { className: "action", href: `/games/${encodeURIComponent(id)}/save`, download: `${id}.json`, textContent: t("download"),
+    onclick: (e: MouseEvent) => { if (state.info.publicMode && !isLiveOnServer(id)) { e.preventDefault(); void downloadBrowserSave(id); } } });
+
+const removingGames = new Set<string>();
+export const isRemovingGame = (id: string) => removingGames.has(id);
 
 export function askRemoval(id: string) {
   const problem = el("p", { className: "problem", role: "alert" });
   const remove = el("button", { className: "problem", textContent: t("delete") });
   remove.onclick = async () => {
     remove.disabled = true;
+    if (state.info.publicMode) {
+      removingGames.add(id);
+      try {
+        const err = await removeBrowserSave(id, async (targetId) => {
+          const res = await post<null>(`/games/${encodeURIComponent(targetId)}/remove`, null);
+          return res && !res.ok ? { ok: false, code: res.error.code, status: statusOf(res) } : { ok: true };
+        });
+        if (!err) return (dialog.close(), open());
+        problem.textContent = t(err);
+        remove.disabled = false;
+        return;
+      } finally { removingGames.delete(id); }
+    }
     const result = await post<null>(`/games/${encodeURIComponent(id)}/remove`, null);
-    if (!result) return open();
+    if (!result) return (dialog.close(), open());
     problem.textContent = t(result.error.code);
     remove.disabled = false;
   };
@@ -134,23 +157,26 @@ export function askRemoval(id: string) {
   dialog.showModal();
 }
 
+export type OpenHandoff = { error?: Failure; rewrite?: { text: string; request: string; parent: number } };
+export type DraftSource = string | (() => string);
 type Routes = {
   openHome: (world: WorldInfo | undefined, turn?: number) => Promise<void>;
-  openGame: (encoded: string, draft: string, turn: number) => Promise<void>;
+  openGame: (encoded: string, draft: DraftSource, turn: number, handoff?: OpenHandoff) => Promise<void>;
   openSettings: (world: WorldInfo | undefined, onModeChange: () => void, focusModels?: boolean) => void;
 };
 let routes: Routes;
 
-export async function open(draft = ""): Promise<void> {
+export async function open(draft: DraftSource = "", handoff?: OpenHandoff): Promise<void> {
   const turn = ++state.opening;
   const response = await fetch(address("/start")).catch(() => undefined);
   if (turn !== state.opening) return; // Something else was opened in the meantime.
   if (response?.status === 400) {
     state.language = "en"; // What was stored is no language.
-    return open(draft);
+    return open(draft, handoff);
   }
-  if (!response?.ok) return void setTimeout(() => turn === state.opening && open(draft), 2000);
+  if (!response?.ok) return void setTimeout(() => turn === state.opening && open(draft, handoff), 2000);
   state.info = await response.json();
+  if (state.info.publicMode && (await syncBrowserGames(state.info), turn !== state.opening)) return;
   state.leave();
   state.leave = () => {};
   document.documentElement.lang = state.language;
@@ -158,8 +184,22 @@ export async function open(draft = ""): Promise<void> {
   const locale = new Intl.Locale(state.language) as Intl.Locale & { getTextInfo?: () => { direction: string } };
   document.documentElement.dir = locale.getTextInfo?.().direction ?? "ltr";
   const game = location.hash.slice(2);
-  if (game) await routes.openGame(game, draft, turn);
-  else await routes.openHome(initialWorld(state.info, state.lookingAt), turn);
+  if (game) await routes.openGame(game, draft, turn, handoff);
+  else {
+    if (state.info.publicMode) {
+      const homeAbort = new AbortController();
+      let staleHome = false;
+      state.leave = () => homeAbort.abort();
+      subscribeBrowserSaves((msg) => {
+        if (msg.type === "saved" && msg.rev !== 1) return;
+        const dlg = document.querySelector<HTMLDialogElement>("dialog[open]");
+        if (dlg) {
+          if (!staleHome) { staleHome = true; dlg.addEventListener("close", () => { if (!homeAbort.signal.aborted && staleHome) { staleHome = false; void open(); } }, { once: true }); }
+        } else void open();
+      }, homeAbort.signal);
+    }
+    await routes.openHome(initialWorld(state.info, state.lookingAt), turn);
+  }
 }
 
 export function frame(

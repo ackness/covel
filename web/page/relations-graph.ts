@@ -96,8 +96,13 @@ export function drawRelationsGraph(data: RelationsGraphData, title: string): HTM
     const dist = Math.hypot(dx, dy) || 1;
     const ux = dx / dist;
     const uy = dy / dist;
-    const startPad = (fromNode.kind === "faction" ? 21 : personR + 3);
-    const endPad = (toNode.kind === "faction" ? 21 : personR + 3) + (edge.mutual ? 0 : 3);
+    const rawStart = fromNode.kind === "faction" ? 21 : personR + 3;
+    const rawEnd = (toNode.kind === "faction" ? 21 : personR + 3) + (edge.mutual ? 0 : 3);
+    const maxPad = Math.max(0, dist - 6);
+    const padSum = rawStart + rawEnd;
+    const scale = padSum > maxPad && padSum > 0 ? maxPad / padSum : 1;
+    const startPad = rawStart * scale;
+    const endPad = rawEnd * scale;
     const sx = a.x + ux * startPad;
     const sy = a.y + uy * startPad;
     const ex = b.x - ux * endPad;

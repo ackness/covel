@@ -3,6 +3,7 @@ import { el, optionRow } from "./dom.ts";
 import { openSettings } from "./settings/index.ts";
 import { applyTheme, askRemoval, download, frame, playerDefaultsPayload, post, state, t, type WorldInfo } from "./start.ts";
 import { openWorldAuthor, type AuthorMode } from "./world-author.ts";
+import { openWorldEditor } from "./world-editor.ts";
 
 function gettingReady(world: WorldInfo) {
   const defaultMain = world.main ?? "official.narrator";
@@ -172,6 +173,9 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
       void openHome(worlds.find((w) => w.id === id) ?? world);
     });
   const createBtn = state.info.canAuthorWorlds ? el("button", { type: "button", textContent: t("author_create"), onclick: () => runAuthor("create") }) : undefined;
+  const editBtn = state.info.canAuthorWorlds && world.editable
+    ? el("button", { type: "button", textContent: t("editor_open"), onclick: () => openWorldEditor(world, (id, worlds) => { state.info.worlds = worlds; void openHome(worlds.find((w) => w.id === id) ?? world); }) })
+    : undefined;
   const reviseBtn = state.info.canAuthorWorlds && world.editable ? el("button", { type: "button", textContent: t("author_revise"), onclick: () => runAuthor("revise") }) : undefined;
   const translateBtn = state.info.canAuthorWorlds && world.editable ? el("button", { type: "button", textContent: t("author_translate"), onclick: () => runAuthor("translate") }) : undefined;
   file.onchange = async () => {
@@ -232,7 +236,7 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
         noModelBar,
         ...world.extensions.map((item, i) => optionRow(item, extensions[i]!)),
         ready.element,
-        el("div", { className: "hero-actions" }, resume, enter, restore, createBtn, reviseBtn, translateBtn, file),
+        el("div", { className: "hero-actions" }, resume, enter, restore, createBtn, editBtn, reviseBtn, translateBtn, file),
         problem,
       ),
       games.length > 0 &&

@@ -2,22 +2,24 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { fail } from "#kernel";
+import { MAX_IMAGE_PROMPT, aspectRatioSchema, imageSizeSchema } from "#contracts/image";
 import { MAX_SPEECH_TEXT, speechFormats } from "#contracts/speech";
 import {
   cleanParams,
   effectiveProviderUrl,
+  generatePicture,
   modelParamsSchema,
   modelPriceSchema,
   modelsSchema,
   providerTypes,
   synthesizeSpeech,
   testConnection,
+  type MediaAssetSink,
   type ModelParams,
   type ModelPrice,
   type ModelsConfig,
   type ProviderType,
   type SavedKey,
-  type SpeechAssetSink,
 } from "../plugins/models/index.ts";
 import { commitFilePair, createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 
@@ -72,6 +74,16 @@ export const speakSchema = z.strictObject({
   purpose: purposeKey.default("speech"),
   gameId: z.string().trim().min(1).max(120).optional(),
   label: z.string().trim().min(1).max(120).optional(),
+});
+
+export const imageRequestSchema = z.strictObject({
+  prompt: z.string().trim().min(1).max(MAX_IMAGE_PROMPT),
+  size: imageSizeSchema.optional(),
+  aspectRatio: aspectRatioSchema.optional(),
+  purpose: purposeKey.default("image"),
+  gameId: z.string().trim().min(1).max(120).optional(),
+  label: z.string().trim().min(1).max(120).optional(),
+  async: z.boolean().default(true),
 });
 
 export function keysPathOf(modelsPath: string): string {
@@ -262,29 +274,37 @@ export async function testModelConnection(
   });
 }
 
+function mediaContext(modelsPath: string | undefined, emptyMessage: string, fetchOverride?: typeof fetch) {
+  const config = readModelsConfig(modelsPath);
+  if (!config) throw fail("unavailable", emptyMessage);
+  const keys = modelsPath ? readSavedKeys(modelsPath) : {};
+  const scrub = createProxyScrubber(modelsPath);
+  let proxyFetch: typeof fetch | undefined;
+  if (!fetchOverride) {
+    try { proxyFetch = resolveProxyFetch(modelsPath); }
+    catch (error) { throw fail("unavailable", scrub(error instanceof Error ? error.message : String(error))); }
+  }
+  return () => ({ config, keys, fetch: proxyFetch, scrub });
+}
+
 /** Synthesizes speech for an explicit player request using configured models, keys, proxy and asset store. */
 export async function generateSpeechAsset(
   modelsPath: string | undefined,
   raw: z.input<typeof speakSchema>,
-  options: { assets?: SpeechAssetSink; fetch?: typeof fetch; timeout?: number; signal?: AbortSignal } = {},
+  options: { assets?: MediaAssetSink; fetch?: typeof fetch; timeout?: number; signal?: AbortSignal } = {},
 ) {
   const input = speakSchema.parse(raw);
-  const config = readModelsConfig(modelsPath);
-  if (!config) throw fail("unavailable", "No speech model is configured");
-  const keys = modelsPath ? readSavedKeys(modelsPath) : {};
-  const scrub = createProxyScrubber(modelsPath);
-  let proxyFetch: typeof fetch | undefined;
-  if (!options.fetch) {
-    try {
-      proxyFetch = resolveProxyFetch(modelsPath);
-    } catch (error) {
-      throw fail("unavailable", scrub(error instanceof Error ? error.message : String(error)));
-    }
-  }
-  return synthesizeSpeech(() => ({ config, keys, fetch: proxyFetch, scrub }), input, {
-    fetch: options.fetch,
-    timeout: options.timeout,
-    signal: options.signal,
-    assets: options.assets,
-  });
+  const source = mediaContext(modelsPath, "No speech model is configured", options.fetch);
+  return synthesizeSpeech(source, input, options);
+}
+
+/** Generates one image for an explicit player request using configured models, keys, proxy and asset store. */
+export async function generateImageAsset(
+  modelsPath: string | undefined,
+  raw: z.input<typeof imageRequestSchema>,
+  options: { assets?: MediaAssetSink; fetch?: typeof fetch; timeout?: number; signal?: AbortSignal } = {},
+) {
+  const input = imageRequestSchema.parse(raw);
+  const source = mediaContext(modelsPath, "No image model is configured", options.fetch);
+  return generatePicture(source, input, { ...options, allowAsync: true });
 }

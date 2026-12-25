@@ -43,8 +43,19 @@ test("applyGameplaySelection enforces mutual exclusions, refuses untrusted plugi
   const { kernel, packs } = await createProgram({ games: join(dir, "games.db"), packs: packsDir, models: join(dir, "none.json") });
   const { start: mistport } = await loadWorld(join(worldsFolder, "mistport"), "en", [], packs);
 
-  // Empty selection leaves world default 100% untouched.
+  // Empty selection leaves legal world default untouched, still validates base slot exclusions, and filters conflicting extension slots.
   assert.equal(applyGameplaySelection(mistport, packs, {}), mistport);
+  assert.throws(
+    () => applyGameplaySelection({ ...mistport, plugins: [...mistport.plugins, "official.narrator-gm"] }, packs, {}),
+    { code: "invalid_input", message: /one narrator/ },
+  );
+  const extNarratorConflict = applyGameplaySelection(
+    { ...mistport, with: [{ on: ["official.narrator-gm", "official.journal"], add: { "official.narrator-gm": { cast: [] } } }] },
+    packs,
+    {},
+  );
+  assert.deepEqual(extNarratorConflict.with[0]!.on, ["official.journal"]);
+  assert.equal("official.narrator-gm" in extNarratorConflict.with[0]!.add, false);
 
   // Switching to visual-novel swaps to official.narrator-dialogue, carries over world prompt, drops character first & unused settings.
   const vn = applyGameplaySelection(mistport, packs, { gameplay: "visual-novel" });

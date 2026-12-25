@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, renameSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import { model } from "#contracts/model";
 import { checkPack } from "../cli/check.ts";
 import { findPacks } from "../cli/packs.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
-import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack, readWorldPackData, saveWorldPackData } from "../cli/world-author.ts";
+import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack, readWorldEditorState, readWorldPackData, saveWorldEditorData, saveWorldPackData } from "../cli/world-author.ts";
 import type { Start } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
@@ -278,4 +278,184 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
   const pubStart = (await (await fetch(`${pubBase}/start?language=en`)).json()) as Start;
   assert.equal(pubStart.canAuthorWorlds, undefined);
   assert.equal((await fetch(`${pubBase}/worlds/author/create`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "x" }) })).status, 403);
+});
+
+test("preserves .prev backup on double-rename failure, blocks stale drafts and code-pack swaps, and preserves static audio/font assets", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-g2-r1-safe-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const packsDir = join(dir, "packs");
+  const gamesDb = join(dir, "games.db");
+  await mkdir(packsDir, { recursive: true });
+
+  const created = await authorCreateWorld({ packsDir, gamesFile: gamesDb, prompt: "Bell foundry by the harbor", slug: "bell-foundry", language: "en" });
+  const origMd = await readFile(join(created.folder, "world.en.md"), "utf8");
+
+  // #3: Audio and font assets are preserved across updates; unsupported files mark pack non-editable.
+  await writeFile(join(created.folder, "voice.ogg"), Buffer.from("OggS-audio-bytes"));
+  await writeFile(join(created.folder, "serif.woff2"), Buffer.from("wOF2-font-bytes"));
+  assert.equal(isEditableWorldPack(created.folder, packsDir), true);
+  await authorReviseWorld({ packsDir, gamesFile: gamesDb, slug: "bell-foundry", request: "Add a night watchman" });
+  assert.equal((await readFile(join(created.folder, "voice.ogg"))).toString(), "OggS-audio-bytes");
+  assert.equal((await readFile(join(created.folder, "serif.woff2"))).toString(), "wOF2-font-bytes");
+
+  await writeFile(join(created.folder, "notes.bin"), Buffer.from([1, 2, 3]));
+  assert.equal(isEditableWorldPack(created.folder, packsDir), false);
+  assert.throws(() => readWorldPackData(packsDir, "bell-foundry"), { code: "not_allowed" });
+  await rm(join(created.folder, "notes.bin"));
+  assert.equal(isEditableWorldPack(created.folder, packsDir), true);
+
+  // #2a: Concurrent save before revise commits causes revise to return conflict without clobbering newer title.
+  const staleModel = mockModel([
+    [{ name: "world_pack", input: { title: { en: "Stale Revise Title" } } }],
+  ]);
+  await assert.rejects(
+    authorReviseWorld({
+      packsDir, gamesFile: gamesDb, slug: "bell-foundry", request: "Rename", modelPlugin: staleModel,
+      commitWrap: async (fn) => {
+        const ed = await readWorldEditorState(packsDir, "bell-foundry", "en", gamesDb);
+        await saveWorldEditorData(packsDir, "bell-foundry", {
+          version: ed.version, language: ed.language, title: "Newer Saved Title", summary: ed.summary,
+          main: ed.main, plugins: ed.plugins, settings: ed.settings,
+        }, { gamesFile: gamesDb });
+        return fn();
+      },
+    }),
+    { code: "conflict" },
+  );
+  assert.equal(readWorldPackData(packsDir, "bell-foundry").manifest.title.en, "Newer Saved Title");
+
+  // #1: Double-rename failure keeps .prev backup alive and reports its recovery path!
+  let renameStep = 0;
+  let backupPath = "";
+  const doubleFailRename: typeof renameSync = (from, to) => {
+    renameStep++;
+    if (renameStep === 1) {
+      backupPath = String(to);
+      return renameSync(from, to);
+    }
+    throw Object.assign(new Error("simulated rename failure"), { code: "EIO" });
+  };
+  await assert.rejects(
+    authorReviseWorld({
+      packsDir, gamesFile: gamesDb, slug: "bell-foundry", request: "Add clocktower",
+      hooks: { rename: doubleFailRename },
+    }),
+    (err: { code?: string; message?: string }) => err.code === "unavailable" && Boolean(err.message?.includes(".prev")),
+  );
+  assert.ok(backupPath.endsWith(".prev"));
+  assert.equal(existsSync(join(backupPath, "world.json")), true, ".prev backup must survive double rename failure");
+  assert.equal(existsSync(join(backupPath, "voice.ogg")), true);
+  // Restore from backup to test #2b (code-pack swap during revise).
+  renameSync(backupPath, created.folder);
+
+  // #2b: Swapping target directory to a code pack before commit is refused, leaving the code pack intact!
+  await assert.rejects(
+    authorReviseWorld({
+      packsDir, gamesFile: gamesDb, slug: "bell-foundry", request: "Another tweak",
+      commitWrap: async (fn) => {
+        await rm(created.folder, { recursive: true, force: true });
+        await mkdir(created.folder, { recursive: true });
+        await writeFile(join(created.folder, "plugin.json"), JSON.stringify({ id: "ann.swapped", title: { en: "Swapped" }, summary: { en: "Code" } }));
+        await writeFile(join(created.folder, "index.ts"), "export default {};\n");
+        return fn();
+      },
+    }),
+    { code: "conflict" },
+  );
+  assert.equal(existsSync(join(created.folder, "plugin.json")), true);
+  assert.equal(existsSync(join(created.folder, "index.ts")), true);
+  assert.ok(origMd.length > 0);
+});
+
+test("enforces regional tags, strict translation file set, partial revise merge, zh-CN create in en UI, and point-buy first plugin", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-g2-r1-lang-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const packsDir = join(dir, "packs");
+  const gamesDb = join(dir, "games.db");
+  await mkdir(packsDir, { recursive: true });
+
+  // #14: Creating a zh-CN world preserves regional tag and plays cleanly when loaded with UI language "en".
+  const zhCreated = await authorCreateWorld({
+    packsDir, gamesFile: gamesDb, slug: "mist-cn", language: "zh-CN",
+    prompt: "\u96fe\u4e2d\u6e2f\u53e3\u7684\u706f\u5854\u6545\u4e8b",
+  });
+  const zhPack = readWorldPackData(packsDir, "mist-cn");
+  assert.deepEqual(Object.keys(zhPack.manifest.title), ["zh-CN"]);
+  assert.ok("world.zh-CN.md" in zhPack.files);
+  const enLoaded = await loadWorld(zhCreated.folder, "en");
+  assert.ok(String(enLoaded.start.settings?.["official.narrator"]?.world ?? "").includes("\u96fe\u4e2d\u6e2f\u53e3"));
+
+  // #5: Translation rejects extra source-overwriting files (e.g. world.en.md) and preserves regional zh-CN key!
+  const enWorld = await authorCreateWorld({ packsDir, gamesFile: gamesDb, slug: "beacon-en", language: "en", prompt: "Cliffside beacon" });
+  const origEnMd = await readFile(join(enWorld.folder, "world.en.md"), "utf8");
+  const rogueTranslate = mockModel([
+    [{ name: "world_translation", input: { title: "\u706f\u5854", files: { "world.zh-CN.md": "# \u706f\u5854\n", "world.en.md": "OVERWRITTEN" } } }],
+    [{ name: "world_translation", input: { title: "\u706f\u5854", files: { "world.zh-CN.md": "# \u706f\u5854\n", "world.en.md": "STILL OVERWRITTEN" } } }],
+  ]);
+  await assert.rejects(
+    authorTranslateWorld({ packsDir, gamesFile: gamesDb, slug: "beacon-en", targetLanguage: "zh-CN", modelPlugin: rogueTranslate }),
+    { code: "invalid_input" },
+  );
+  assert.equal(await readFile(join(enWorld.folder, "world.en.md"), "utf8"), origEnMd);
+
+  // Valid zh-CN translation creates zh-CN (not truncated zh), and re-translating updates zh-CN without adding shadow zh!
+  await authorTranslateWorld({ packsDir, gamesFile: gamesDb, slug: "beacon-en", targetLanguage: "zh-CN" });
+  const tr1 = readWorldPackData(packsDir, "beacon-en");
+  assert.deepEqual(Object.keys(tr1.manifest.title).sort(), ["en", "zh-CN"]);
+  assert.ok("world.zh-CN.md" in tr1.files);
+  await authorTranslateWorld({ packsDir, gamesFile: gamesDb, slug: "beacon-en", sourceLanguage: "en", targetLanguage: "zh-CN" });
+  const tr2 = readWorldPackData(packsDir, "beacon-en");
+  assert.deepEqual(Object.keys(tr2.manifest.title).sort(), ["en", "zh-CN"]);
+  assert.equal(tr2.files["world.en.md"], origEnMd);
+
+  // #6: Partial revise setting only official.narrator.length keeps bilingual world file refs intact!
+  const partialRevise = mockModel([
+    [{ name: "world_pack", input: { settings: { "official.narrator": { length: "short" } } } }],
+  ]);
+  await authorReviseWorld({ packsDir, gamesFile: gamesDb, slug: "beacon-en", request: "Make passages shorter", modelPlugin: partialRevise });
+  const afterPartial = readWorldPackData(packsDir, "beacon-en");
+  assert.equal(afterPartial.manifest.settings["official.narrator"]?.length, "short");
+  assert.deepEqual(afterPartial.manifest.settings["official.narrator"]?.world, { file: { en: "world.en.md", "zh-CN": "world.zh-CN.md" } });
+  const loadEn = await loadWorld(enWorld.folder, "en");
+  const loadZh = await loadWorld(enWorld.folder, "zh-CN");
+  assert.ok(String(loadEn.start.settings?.["official.narrator"]?.world ?? "").includes("Cliffside beacon"));
+  assert.ok(String(loadZh.start.settings?.["official.narrator"]?.world ?? "").includes("[zh-CN]"));
+
+  // #15: Pure point-buy character creation (budget > 0, no questions) sets first = "official.character" and allows allocate!
+  const pointBuyModel = mockModel([
+    [{
+      name: "world_draft",
+      input: {
+        slug: "point-buy-rpg",
+        title: "Iron Guild",
+        summary: "Point-buy dungeon delve.",
+        worldPrompt: "# Iron Guild\n\nPick your stats and descend.\n",
+        settings: {
+          "official.character": {
+            attributes: [
+              { id: "str", name: "Strength", base: 10, min: 8, max: 15 },
+              { id: "wit", name: "Wit", base: 10, min: 8, max: 15 },
+            ],
+            pointBuy: { budget: 2 },
+          },
+          "official.sheet": { values: [{ id: "hp", name: "HP", rule: "Health", start: 10, min: 0, max: 10, health: true }] },
+          "official.items": { start: [] },
+          "official.checks": { kinds: [{ id: "force", about: "Raw strength checks" }] },
+          "official.combat": { foes: [] },
+          "official.lore": { entries: [] },
+        },
+      },
+    }],
+  ]);
+  const rpg = await authorCreateWorld({
+    packsDir, gamesFile: gamesDb, prompt: "Dungeon delve with point buy", gameplay: "tabletop-rpg", language: "en", modelPlugin: pointBuyModel,
+  });
+  const rpgPack = readWorldPackData(packsDir, "point-buy-rpg");
+  assert.equal(rpgPack.manifest.first, "official.character");
+  const prog = await createProgram({ games: gamesDb, packs: packsDir, models: join(dir, "none.json") });
+  const { start } = await loadWorld(rpg.folder, "en", [], prog.packs);
+  const game = await prog.kernel.create({ id: "pb-game", ...start });
+  await game.resume();
+  const alloc = await game.call("character@1/allocate", { scores: { str: 12, wit: 10 } });
+  assert.equal(alloc.ok, true, alloc.ok ? "" : alloc.error.message);
 });

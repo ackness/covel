@@ -9,7 +9,7 @@ import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld
 import { loadPlugins } from "./plugins.ts";
 import { createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 import { assetsPlugin, createAssetStore } from "../plugins/assets/index.ts";
-import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
+import { createDebugStore, debugPlugin } from "../plugins/debug-jsonl/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
 import { isPostgresUrl, storagePostgres } from "../plugins/storage-postgres/index.ts";
@@ -64,7 +64,8 @@ export async function createProgram(options: { games: string; models?: string; d
   const store = target.kind === "postgres" ? storagePostgres(target.url) : storageSqlite(target.path);
   const assets = createAssetStore(trustGames === ":memory:" ? ":memory:" : join(dirname(trustGames), "assets"));
   const assetsHost = assetsPlugin(assets);
-  const debug = options.debug ? debugJsonl(options.debug) : undefined;
+  const debug = createDebugStore({ path: options.debug });
+  const debugHost = debugPlugin(debug);
   const modelPlugin = models(
     () => {
       const current = readModelsConfig(options.models);
@@ -83,7 +84,7 @@ export async function createProgram(options: { games: string; models?: string; d
     const { plugins, texts } = await loadPlugins(packs, trustGames);
     for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
     for (const { id, problem } of packs.plugins.values()) if (problem) console.error(`${id}: ${problem}`);
-    const kernel = createKernel({ texts, plugins: [store, assetsHost, ...(debug ? [debug] : []), modelPlugin, ...plugins] });
+    const kernel = createKernel({ texts, plugins: [store, assetsHost, debugHost, modelPlugin, ...plugins] });
     return { kernel, packs };
   };
   const { kernel, packs } = await assemble();
@@ -92,6 +93,7 @@ export async function createProgram(options: { games: string; models?: string; d
     kernel,
     packs,
     assets,
+    debug,
     gamesPath: trustGames !== ":memory:" ? trustGames : undefined,
     packsDir: options.packs,
     reload: assemble,
@@ -115,7 +117,22 @@ export async function freshId(kernel: Kernel, world: string) {
 
 const savedStep = stepSchema.extend({ time: z.iso.datetime() });
 const savedGame = z.strictObject({ covel: z.literal(1), steps: z.array(savedStep).min(1) });
+
+/** Recognizes Covel V1 save/checkpoint/archive JSON files without false-positiving on V3 saves or arbitrary JSON. */
+export function isV1Save(file: unknown): boolean {
+  if (!file || typeof file !== "object" || Array.isArray(file) || "covel" in file) return false;
+  const v = file as Record<string, unknown>;
+  if (v.format === "covel-player-archive") return true;
+  const arr = (k: string) => Array.isArray(v[k]);
+  const obj = (k: string) => Boolean(v[k] && typeof v[k] === "object" && !Array.isArray(v[k]));
+  if (typeof v.schemaVersion === "number" && typeof v.sessionId === "string" && (obj("session") || arr("turnResults") || arr("turnMessages") || arr("pluginData"))) return true;
+  if (obj("session") && (arr("messages") || arr("turns") || arr("turnResults") || arr("turnMessages") || arr("pluginState") || arr("pluginData") || arr("snapshots") || typeof v.schemaVersion === "number")) return true;
+  if (typeof v.worldId === "string" && (arr("turns") || arr("messages") || arr("turnResults") || arr("snapshots") || obj("state"))) return true;
+  return arr("turnResults") && arr("messages");
+}
+
 export async function restore(kernel: Kernel, packs: Packs, file: unknown) {
+  if (isV1Save(file)) throw fail("v1_save", "This is a Covel V1 save and cannot be converted. Play it in Covel V1, or start a new game in V3.");
   try {
     const { steps } = savedGame.parse(file);
     const { world, extensions } = originSchema.parse(steps[0]!.call.input);
@@ -158,8 +175,9 @@ async function content(folder: string, language: string) {
     if ("image" in value && Object.keys(value).length === 1) return `${basename(folder)}/${imageSetting.parse(value).image}`;
     if ("file" in value) {
       if (inFile) throw new Error(`${folder}: a file cannot stand for another file`); // They could go round in circles.
-      const name = pick(fileSetting.parse(value).file, language);
-      if (!name) throw new Error(`${folder}: no file for "${language}" or "en"`);
+      const files = fileSetting.parse(value).file;
+      const name = pick(files, language) ?? Object.values(files)[0];
+      if (!name) throw new Error(`${folder}: no file for "${language}"`);
       const text = await readFile(packFile(folder, name), "utf8");
       return name.endsWith(".json") ? resolve(parseJson(text, name), true) : text;
     }

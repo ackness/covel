@@ -9,6 +9,7 @@ const BUILTIN_TASKS: [string, string, boolean][] = [
   ["suggest", "role_suggest", false],
   ["author", "role_author", false],
   ["speech", "role_speech", false],
+  ["image", "role_image", false],
 ];
 const PROVIDER_TYPES: [ProviderType, string, string][] = [
   ["openai-compatible", "provider_openai_compatible", "https://api.example.com/v1"],
@@ -273,14 +274,21 @@ export function createModelsSection(): HTMLElement {
       ...draftTasks.map((task, idx) => {
         const modelInput = el("input", {
           type: "text", value: task.model,
-          placeholder: task.key === "speech" ? t("role_speech_optional") : task.required ? t("role_placeholder") : t("role_optional"),
+          placeholder:
+            task.key === "speech"
+              ? t("role_speech_optional")
+              : task.key === "image"
+                ? t("role_image_optional")
+                : task.required
+                  ? t("role_placeholder")
+                  : t("role_optional"),
           ariaLabel: task.labelKey ? t(task.labelKey) : t("price_model"), oninput: () => { task.model = modelInput.value; },
         });
         if (task.builtin) {
           return el(
             "div", { className: "provider-card task-card" },
             el("div", { className: "settings-row" }, el("span", { textContent: t(task.labelKey!) }), modelInput),
-            task.key !== "speech" && renderParamsDetails(task),
+            task.key !== "speech" && task.key !== "image" && renderParamsDetails(task),
           );
         }
         const keyInput = el("input", { type: "text", value: task.key, placeholder: t("task_name"), ariaLabel: t("task_name"), oninput: () => { task.key = keyInput.value; } });
@@ -384,13 +392,14 @@ export function createModelsSection(): HTMLElement {
       saveBtn.disabled = true;
       statusMsg.className = "models-status";
       statusMsg.textContent = "";
-      const res = await post<{ ok: true; modelConfig: Start["modelConfig"]; hasSpeech?: boolean }>("/models", { providers, text, params, prices });
+      const res = await post<{ ok: true; modelConfig: Start["modelConfig"]; hasSpeech?: boolean; hasImage?: boolean }>("/models", { providers, text, params, prices });
       saveBtn.disabled = false;
       if ("ok" in res && res.ok) {
         state.info.modelConfig = res.modelConfig;
         state.info.models = res.modelConfig.text;
         state.info.hasModel = Boolean(res.modelConfig.text.default);
         state.info.hasSpeech = res.hasSpeech ?? Boolean(res.modelConfig.text.speech);
+        state.info.hasImage = res.hasImage ?? Boolean(res.modelConfig.text.image);
         dispatchEvent(new Event("covel:models"));
         document.querySelector(".no-model-bar")?.toggleAttribute("hidden", state.info.hasModel);
         document.querySelector(".model-guide")?.toggleAttribute("hidden", state.info.hasModel);

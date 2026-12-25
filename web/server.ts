@@ -6,7 +6,7 @@ import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
 import { applyGameplaySelection, describeGameplayPacks, pluginSlot } from "../cli/gameplay.ts";
-import { describeModels, generateSpeechAsset, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
+import { describeModels, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { describeNetwork, resolveProxyFetch, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
@@ -17,8 +17,13 @@ import {
   listInstalledPacks, packSlugSchema, prepareUpdatePack, prepareZipPack, readTrustedSources, removeInstalledPack, removeTrustedSource,
 } from "../cli/install.ts";
 import { ZIP_LIMITS } from "../cli/zip.ts";
-import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack } from "../cli/world-author.ts";
+import {
+  authorCreateWorld, authorReviseWorld, authorTranslateWorld,
+  checkWorldEditorData, editorSubmitSchema, isEditableWorldPack, readWorldEditorState, saveWorldEditorData,
+} from "../cli/world-author.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
+import { debugRetentionSchema, type DebugStore } from "../plugins/debug-jsonl/index.ts";
+import { estimateCost } from "../plugins/models/index.ts";
 import type { Branch, ReplyVersion, ScreenEvent, ShownStep, Start } from "./messages.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
@@ -49,7 +54,7 @@ const mime: Record<string, string> = {
   ".webm": "audio/webm",
 };
 const statuses: Record<string, number> = {
-  invalid_input: 400, invalid_save: 400, missing_pack: 400, v1_pack: 400,
+  invalid_input: 400, invalid_save: 400, v1_save: 400, missing_pack: 400, v1_pack: 400,
   save_too_large: 413, pack_too_large: 413, not_allowed: 403, untrusted_source: 403, not_found: 404, conflict: 409,
 };
 const publicStatuses: Record<string, number> = { ...statuses, rate_limited: 429, unavailable: 503 };
@@ -131,6 +136,7 @@ const packRemoveSchema = z.object({ slug: packSlugSchema });
 const packSourceSchema = z.object({ action: z.enum(["add", "remove"]), source: z.string().min(1) });
 const packCatalogSchema = z.object({ url: z.string().min(1) });
 const renameGame = z.object({ title: z.string().max(120) });
+const debugClearSchema = z.strictObject({ game: z.string().trim().min(1).max(120).optional() });
 const playerCall = z.object({ name: z.string(), input: z.json(), request: z.string().min(1), seen: z.int().optional() });
 const streamEvent = (event: ScreenEvent) => `data: ${JSON.stringify(event)}\n\n`;
 const BACK: Record<string, true> = { "kernel@1/goto": true, "kernel@1/undo": true };
@@ -171,40 +177,77 @@ export function branchesOf(steps: readonly Step[]): Branch[] {
     .sort((a, b) => (a.active === b.active ? b.time.localeCompare(a.time) : a.active ? -1 : 1));
 }
 
+/** Precomputes real parents, sibling groups, and latest descendants in O(N) for a full screen replay. */
+export function indexVersions(
+  steps: readonly Step[],
+  render: (shown: Step["shows"][number]) => { type: string; text?: string },
+): (seq: number) => ReplyVersion[] | undefined {
+  const n = steps.length;
+  const resolved = new Array<number | null>(n);
+  const realParent = new Array<number | null>(n);
+  const prose = new Map<number, string[]>();
+  const byParent = new Map<number, number[]>();
+  let hasBranches = false;
+  for (let i = 0; i < n; i++) {
+    const step = steps[i]!;
+    const isBack = Boolean(BACK[step.call.name]);
+    const p = step.parent === null ? null : resolved[step.parent]!;
+    resolved[i] = isBack ? p : i;
+    realParent[i] = isBack ? null : p;
+    if (isBack || p === null) continue;
+    let texts: string[] | undefined;
+    for (const shown of step.shows) {
+      if (shown.block.type !== "text" || typeof shown.block.text !== "string") continue;
+      const block = render(shown);
+      if (block.type === "text" && block.text) (texts ??= []).push(block.text);
+    }
+    if (!texts) continue;
+    prose.set(i, texts);
+    let list = byParent.get(p);
+    if (!list) byParent.set(p, (list = []));
+    list.push(i);
+    if (list.length === 2) hasBranches = true;
+  }
+  if (!hasBranches) return () => undefined;
+  // Reverse topological sweep propagates each non-BACK step's newest descendant up to its real parent in O(N).
+  const newest = new Int32Array(n);
+  for (let i = 0; i < n; i++) newest[i] = i;
+  for (let i = n - 1; i >= 0; i--) {
+    const p = realParent[i]!;
+    if (p !== null && newest[i]! > newest[p]!) newest[p] = newest[i]!;
+  }
+  const cache = new Map<number, ReplyVersion[]>();
+  return (seq: number) => {
+    const p = seq >= 0 && seq < n ? realParent[seq]! : null;
+    if (p === null || !prose.has(seq)) return undefined;
+    const siblings = byParent.get(p);
+    if (!siblings || siblings.length < 2) return undefined;
+    let list = cache.get(p);
+    if (!list) {
+      list = siblings.map((s) => {
+        const said = saidIn(steps[s]!);
+        return { seq: s, target: newest[s]!, ...(said !== undefined ? { said } : {}), texts: prose.get(s)! };
+      });
+      cache.set(p, list);
+    }
+    return list;
+  };
+}
+
 /** Sibling reply versions sharing the same real parent as `seq`, oldest first; undefined unless >= 2 exist. */
 export function versionsOf(
   steps: readonly Step[],
   seq: number,
   render: (shown: Step["shows"][number]) => { type: string; text?: string },
 ): ReplyVersion[] | undefined {
-  const proseOf = (step: Step) =>
-    step.shows.flatMap((shown) => {
-      if (shown.block.type !== "text" || typeof shown.block.text !== "string") return [];
-      const block = render(shown);
-      return block.type === "text" && block.text ? [block.text] : [];
-    });
-  const current = steps[seq];
-  const parent = current && !BACK[current.call.name] && proseOf(current).length > 0 ? realStep(steps, current.parent) : null;
-  if (parent === null) return undefined;
-  const siblings = steps.filter((s) => !BACK[s.call.name] && realStep(steps, s.parent) === parent && proseOf(s).length > 0);
-  if (siblings.length < 2) return undefined;
-  return siblings.map((s) => {
-    const desc = new Set<number>([s.seq]);
-    let target = s.seq;
-    for (let i = s.seq + 1; i < steps.length; i++) {
-      const next = steps[i]!;
-      const p = BACK[next.call.name] ? null : realStep(steps, next.parent);
-      if (p !== null && desc.has(p)) (desc.add(next.seq), (target = next.seq));
-    }
-    const said = saidIn(s);
-    return { seq: s.seq, target, ...(said !== undefined ? { said } : {}), texts: proseOf(s) };
-  });
+  return indexVersions(steps, render)(seq);
 }
 
 export type WebOptions =
   | {
       kernel: Kernel;
       assets?: AssetStore;
+      debug?: DebugStore;
       hasModel: boolean;
       models?: Record<string, string>;
       modelsPath?: string;
@@ -224,6 +267,7 @@ export type WebOptions =
       packFetch?: undefined;
       kernel?: undefined;
       assets?: undefined;
+      debug?: undefined;
       packs?: undefined;
       hasModel?: undefined;
       models?: undefined;
@@ -240,11 +284,13 @@ export type WebOptions =
 export function createWeb(options: WebOptions) {
   const visitors = options.public;
   const assets = visitors ? undefined : options.assets;
+  const debugStore = visitors ? undefined : options.debug;
   const { password, modelsPath, gamesPath, packsDir, reload, packFetch } = options;
   let kernel = options.kernel;
   let packs = visitors ? visitors.packs : options.packs;
   const readers = new Map<ServerResponse, { id: string; game: Game }>();
   const openGames = new Map<string, Game>();
+  const imageJobs = new Set<AbortController>();
   const canEditPermissions = !visitors && Boolean(gamesPath && gamesPath !== ":memory:" && reload);
   const canInstallPacks = !visitors && Boolean(canEditPermissions && packsDir);
   const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath !== ":memory:" && reload);
@@ -364,11 +410,13 @@ export function createWeb(options: WebOptions) {
       games,
       hasModel,
       hasSpeech: !visitors && Boolean(modelConfig.text.speech) && Boolean(assets) && Boolean(modelsPath),
+      hasImage: !visitors && Boolean(modelConfig.text.image) && Boolean(assets) && Boolean(modelsPath),
       models: modelConfig.text,
       modelConfig,
       network: !visitors && modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}),
       canEditModels: !visitors && Boolean(modelsPath),
       sharedModels: !visitors && Boolean(password),
+      ...(debugStore ? { canDebug: true } : {}),
       ...(visitors ? { publicMode: true } : {}),
       ...(publicModels ? { publicModels } : {}),
     };
@@ -388,7 +436,7 @@ export function createWeb(options: WebOptions) {
       throw fail("not_allowed", "Not from another website");
 
     const [area, id, action, ...rest] = url.pathname.split("/").slice(1);
-    if (rest.length > 0) throw fail("not_found", "No such address");
+    if (rest.length > 0 && !(area === "worlds" && id === "editor" && rest.length === 1)) throw fail("not_found", "No such address");
     // Only pictures, audio, styles and fonts, so a world or theme cannot serve a page or a script under this address.
     if (request.method === "GET" && (area === "themes" || area === "worlds") && id && action && ASSET.test(action)) {
       const { folder } = area === "themes" ? required(packs.themes, id) : required(packs.worlds, id);
@@ -418,6 +466,18 @@ export function createWeb(options: WebOptions) {
         if (area === "permissions" && id === undefined) {
           if (visitors) throw fail("not_allowed", "Disabled on a public server");
           return sendJson(response, { permissions: inspectPermissions(packs, gamesPath, language), canEditPermissions });
+        }
+        if (area === "worlds" && id === "editor" && action && rest.length === 0) {
+          if (visitors || !canAuthorWorlds) throw fail("not_allowed", visitors ? "Disabled on a public server" : "World editor is not enabled here");
+          return sendJson(response, await readWorldEditorState(packsDir!, decode(action), language, gamesPath));
+        }
+        if (area === "debug" && id === undefined) {
+          if (visitors) throw fail("not_allowed", "Disabled on a public server");
+          if (!debugStore) throw fail("unavailable", "Debug log is not enabled");
+          let cfg;
+          try { cfg = readModelsConfig(modelsPath); } catch {}
+          const game = url.searchParams.get("game")?.trim() || undefined;
+          return sendJson(response, debugStore.report({ game, costOf: cfg ? (m, u) => estimateCost(cfg, m, u) : undefined }));
         }
         if (area === "games" && id && action === "save") {
           const name = decode(id);
@@ -507,7 +567,12 @@ export function createWeb(options: WebOptions) {
           if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
           const input = await body(request, saveModelsSchema);
           const modelConfig = saveModels(modelsPath, input);
-          return sendJson(response, { ok: true, modelConfig, hasSpeech: Boolean(modelConfig.text.speech) && Boolean(assets) });
+          return sendJson(response, {
+            ok: true,
+            modelConfig,
+            hasSpeech: Boolean(modelConfig.text.speech) && Boolean(assets),
+            hasImage: Boolean(modelConfig.text.image) && Boolean(assets),
+          });
         }
         const input = await body(request, testModelSchema);
         return sendJson(response, await testModelConnection(modelsPath, input, { fetch: options.testFetch }));
@@ -517,6 +582,14 @@ export function createWeb(options: WebOptions) {
         if (!modelsPath) throw fail("not_allowed", "Network settings cannot be saved here");
         const input = await body(request, saveNetworkSchema);
         return sendJson(response, { ok: true, network: saveNetwork(modelsPath, input) });
+      }
+      if (request.method === "POST" && area === "debug" && (id === "retention" || id === "clear") && action === undefined) {
+        if (visitors) throw fail("not_allowed", "Disabled on a public server");
+        if (!debugStore) throw fail("unavailable", "Debug log is not enabled");
+        if (id === "retention") return sendJson(response, { ok: true, retention: debugStore.setRetention(await body(request, debugRetentionSchema)) });
+        const input = await body(request, debugClearSchema);
+        debugStore.clear(input.game);
+        return sendJson(response, { ok: true });
       }
       if (request.method === "POST" && url.pathname === "/speech") {
         if (visitors) throw fail("not_allowed", "Disabled on a public server");
@@ -529,6 +602,27 @@ export function createWeb(options: WebOptions) {
         try {
           const res = await generateSpeechAsset(modelsPath, input, { assets, fetch: options.testFetch, signal: abort.signal });
           return sendJson(response, { ok: true, asset: res.asset, mime: res.mime, model: res.model });
+        } finally {
+          response.off("close", onClose);
+        }
+      }
+      if (request.method === "POST" && url.pathname === "/image") {
+        if (visitors) throw fail("not_allowed", "Disabled on a public server");
+        if (!assets) throw fail("unavailable", "Assets are not enabled");
+        if (!modelsPath) throw fail("unavailable", "Models file is not configured");
+        const input = await body(request, imageRequestSchema);
+        const job = new AbortController();
+        imageJobs.add(job);
+        const onClose = () => { if (!input.async && !response.writableEnded) job.abort(); };
+        response.on("close", onClose);
+        try {
+          const res = await generateImageAsset(modelsPath, input, { assets, fetch: options.testFetch, signal: job.signal });
+          if (res.done) void res.done.finally(() => imageJobs.delete(job));
+          else imageJobs.delete(job);
+          return sendJson(response, { ok: true, asset: res.asset, pending: res.pending, ...(res.mime ? { mime: res.mime } : {}), model: res.model }, res.pending ? 202 : 200);
+        } catch (error) {
+          imageJobs.delete(job);
+          throw error;
         } finally {
           response.off("close", onClose);
         }
@@ -566,6 +660,15 @@ export function createWeb(options: WebOptions) {
             };
           }),
         );
+      }
+      if (request.method === "POST" && area === "worlds" && id === "editor" && action && (rest[0] === "check" || rest[0] === "save")) {
+        if (visitors || !canAuthorWorlds) throw fail("not_allowed", visitors ? "Disabled on a public server" : "World editor is not enabled here");
+        const slug = decode(action);
+        const input = await body(request, editorSubmitSchema);
+        if (rest[0] === "check") return sendJson(response, await checkWorldEditorData(packsDir!, slug, input, gamesPath));
+        const commitWrap = <R>(fn: () => Promise<R> | R) => serializeTrust(async () => { const res = await fn(); await refreshAfterTrust(); return res; });
+        const saved = await saveWorldEditorData(packsDir!, slug, input, { gamesFile: gamesPath, commitWrap });
+        return sendJson(response, { ok: true, id: saved.id, files: saved.files, worlds: describeWorlds(language) });
       }
       if (request.method === "POST" && area === "packs") {
         if (visitors || !canInstallPacks) throw fail("not_allowed", visitors ? "Disabled on a public server" : "Pack installation is not available here");
@@ -813,6 +916,10 @@ export function createWeb(options: WebOptions) {
       }
     });
   });
+  server.on("close", () => {
+    for (const job of imageJobs) job.abort();
+    imageJobs.clear();
+  });
   if (visitors) {
     const closeServer = server.close.bind(server);
     server.close = ((cb?: (err?: Error) => void) => {
@@ -842,9 +949,10 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
     const describeChange = (key: string, ids: string[]) => ids.length && translate(texts, language, key, { names: new Intl.ListFormat(language).format(ids.map(title)) });
     return [describeChange("added", Object.keys(add)), describeChange("enabled", on), describeChange("disabled", off), describeChange("updated", Object.keys(set))].filter(Boolean).join(" ");
   };
-  const show = (step: Step, all = game.allSteps()): ShownStep => {
+  const renderText = (shown: Step["shows"][number]) => game.render(shown, language);
+  const show = (step: Step, versionsAt?: (seq: number) => ReplyVersion[] | undefined): ShownStep => {
     const note = step.call.name === "kernel@1/change" ? change(step) : undefined;
-    const versions = note === undefined ? versionsOf(all, step.seq, (shown) => game.render(shown, language)) : undefined;
+    const versions = note === undefined ? (versionsAt ? versionsAt(step.seq) : versionsOf(game.allSteps(), step.seq, renderText)) : undefined;
     return {
       seq: step.seq,
       parent: step.parent,
@@ -861,7 +969,8 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
   };
   const screen = (): ScreenEvent => {
     const all = game.allSteps();
-    return { type: "screen", steps: game.steps().map((step) => show(step, all)) };
+    const versionsAt = indexVersions(all, renderText);
+    return { type: "screen", steps: game.steps().map((step) => show(step, versionsAt)) };
   };
 
   let asked = false;
