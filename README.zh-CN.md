@@ -76,7 +76,7 @@ docker run --rm -p 127.0.0.1:3300:3300 \
 
 ## 命令行游玩
 
-`node cli/play.ts` 无需浏览器即可游玩：直接输入你的行动，遇到编号选项输入数字即可。内置命令包括 `/undo` 撤销、`/retry` 重试、`/fork [step]` 派生新档、`/set` 修改玩家插件设置、`/roll` 与 `/check` 主动掷骰检定（启用 `official.checks` 时）、`/auto [轮数]` 自动推进（旁观模式）与 `/quit` 退出。运行 `node cli/play.ts --help` 查看全部参数。
+`node cli/play.ts` 无需浏览器即可游玩：直接输入你的行动，遇到编号选项输入数字即可。内置命令包括 `/undo` 撤销、`/retry` 重试、`/fork [step]` 派生新档、`/form <序号> [键=值 ... | auto]` 提交插件表单（支持带引号的键与值）、`/set` 修改玩家插件设置、`/roll` 与 `/check` 主动掷骰检定（启用 `official.checks` 时）、`/auto [轮数]` 自动推进（旁观模式）与 `/quit` 退出。运行 `node cli/play.ts --help` 查看全部参数。
 
 ## 多语言、创作与扩展包
 

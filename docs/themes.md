@@ -45,7 +45,7 @@ Each theme folder contains `theme.json`, `theme.css`, and optional local images/
   - `attr`: `/^data-theme-[a-z0-9-]{1,40}$/`
 - **Supported types**:
   - `boolean`: `default` (`true`/`false`; written as `"true"`/`"false"`).
-  - `number`: finite `min`, `max`, `default` (`min <= default <= max`), optional positive `step`, optional `unit` (`""`, `"px"`, `"rem"`, `"em"`, `"%"`).
+  - `number`: finite `min`, `max`, `default` (`min <= default <= max`), optional positive `step` (aligned from origin `0`; misaligned defaults or overrides are ignored/rejected), optional `unit` (`""`, `"px"`, `"rem"`, `"em"`, `"%"`).
   - `enum`: `options` (1–32 unique slugs `/^[a-z0-9-]{1,32}$/`), `default`, optional `optionLabels` (localized per option).
   - `color`: safe CSS color (`#rgb`, `#rrggbb`, numeric `rgb()`/`hsl()`; URLs and CSS syntax are rejected).
 - The Settings and Game Settings UIs render a theme's `settings` automatically via compact `SchemaForm` with live DOM preview and per-scope reset—no per-theme frontend code is ever required.
@@ -61,9 +61,9 @@ Each theme folder contains `theme.json`, `theme.css`, and optional local images/
   "themeSettings": { "chronicleRules": true, "lanternGlow": 22, "parchmentTone": "ember" }
 }
 ```
-- **Scoped overrides (Global / This World / This Save)**: players can customize theme, mode, typography/color overrides (`font`, `fontSize`, `lineHeight`, `spacing`, `ground`, `surface`, `text`, `accent`), and declarative `themeSettings` globally or scoped to a specific world or save. Precedence runs from broadest to narrowest:
-  1. Theme & mode: Global -> This World -> This Save (and custom theme base/mode when selected).
-  2. Declarative `themeSettings`: `theme.json` defaults -> `world.json` `themeSettings` (when the bound theme is active) -> Global -> This World -> This Save.
+- **Scoped overrides (Global / This World / This Save)**: players can customize theme, color mode, typography/color overrides (`font`, `fontSize`, `lineHeight`, `spacing`, `ground`, `surface`, `text`, `accent`), and declarative `themeSettings` globally or scoped to a specific world or save. Precedence runs from broadest to narrowest:
+  1. Theme & mode: Global -> This World -> This Save (and custom theme base/mode when selected). Toggling dark/light in **General** settings or the shell bar updates the effective active scope when a world/save scope overrides `mode`, and **Appearance** can reset a scope back to inherit.
+  2. Declarative `themeSettings`: `theme.json` defaults -> `world.json` `themeSettings` (when the bound theme is active) -> Global -> This World -> This Save (child scopes store overridden keys only so parent changes keep cascading).
 - **Typography retention & fallback**: switching themes strips theme-specific color overrides while keeping the player's typography overrides (`font`, `fontSize`, `lineHeight`, `spacing`). Missing or deleted theme IDs automatically fall back to `default` with a one-time notice.
 - **Custom themes**: players can save, export, and import custom themes as pure JSON (`covelTheme: 1`) in **Settings → Appearance**. Imports strictly validate tokens and reject scripts, `@import`, external `url()`, and `data:` URIs.
 
