@@ -88,7 +88,7 @@ test("two pages follow one game, each in its own language", async (t) => {
   assert.deepEqual(start.games.map((game) => [game.id, game.world]), [[id, "mist-harbour"]]);
   assert.equal(start.texts.undo, "元に戻す");
   assert.equal(start.texts.follow_world, "世界に合わせる");
-  assert.deepEqual(start.themes.map((theme) => [theme.id, theme.title]),     [
+  assert.deepEqual(start.themes.map((theme) => [theme.id, theme.title]), [
       ["book", "書物"],
       ["nocturne", "夜想"],
       ["panel", "パネル"],

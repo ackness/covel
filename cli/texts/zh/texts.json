@@ -60,6 +60,7 @@
   "settings": "设置",
   "more": "更多",
   "toggle_panel": "展开或收起右侧栏",
+  "appearance": "外观",
   "light_mode": "浅色模式",
   "dark_mode": "深色模式",
   "turn": "第 {count} 回合",

@@ -176,7 +176,7 @@ function openSettings(world: Start["worlds"][number] | undefined, onModeChange: 
       onModeChange();
     },
   });
-  const modeRow = el("div", { className: "settings-row" }, el("span", { textContent: t("theme") }), modeButton);
+  const modeRow = el("div", { className: "settings-row" }, el("span", { textContent: t("appearance") }), modeButton);
   const syncModeRow = () => {
     const meta = resolvedTheme(world).meta;
     const dual = (meta?.modes.length ?? 1) > 1;
@@ -206,14 +206,14 @@ function openSettings(world: Start["worlds"][number] | undefined, onModeChange: 
 
 function frame(
   world: Start["worlds"][number] | undefined,
-  options: { inGame?: boolean; topbar?: HTMLElement; onPlugins?: () => void },
+  options: { inGame?: boolean; gameId?: string; topbar?: HTMLElement; onPlugins?: () => void },
   ...content: Node[]
 ): { syncMode: () => void; openSettings: () => void; toggleMode: () => void } {
   document.title = world ? `${world.title} - Covel` : "Covel";
-  const latest = info.games[0];
+  const sessionId = options.gameId ?? info.games[0]?.id;
   const worldsLink = el("a", { className: "rail-item", href: "#", ariaCurrent: options.inGame ? "" : "page" }, svgIcon(ICONS.worlds), el("span", { textContent: t("worlds") }));
-  const sessionLink = latest
-    ? el("a", { className: "rail-item", href: `#/${encodeURIComponent(latest.id)}`, ariaCurrent: options.inGame ? "page" : "" }, svgIcon(ICONS.session), el("span", { textContent: t("session") }))
+  const sessionLink = sessionId
+    ? el("a", { className: "rail-item", href: `#/${encodeURIComponent(sessionId)}`, ariaCurrent: options.inGame ? "page" : "" }, svgIcon(ICONS.session), el("span", { textContent: t("session") }))
     : undefined;
   const pluginsBtn = options.inGame && options.onPlugins
     ? el("button", { type: "button", className: "rail-item", onclick: options.onPlugins }, svgIcon(ICONS.plugins), el("span", { textContent: t("plugins") }))
@@ -876,7 +876,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     turnBadge,
     el("div", { className: "topbar-actions" }, adjust, moreMenu, panelButton),
   );
-  const shellControls = frame(world, { inGame: true, topbar, onPlugins: () => adjust.click() }, main);
+  const shellControls = frame(world, { inGame: true, gameId, topbar, onPlugins: () => adjust.click() }, main);
   update();
 }
 
