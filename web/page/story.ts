@@ -159,12 +159,17 @@ export function createStory(options: {
     renderAbort = new AbortController();
     if (options.signal?.aborted) renderAbort.abort();
   };
-  type ProseEntry = { key: string; node: HTMLElement; text: string; bar?: HTMLElement; asset?: string; picture?: HTMLElement };
+  type ProseEntry = { key: string; node: HTMLElement; text: string; bar?: HTMLElement; errNode?: HTMLElement; asset?: string; picture?: HTMLElement; hidden?: boolean };
   const proseBlocks: ProseEntry[] = [];
   const speechCache = new Map<string, string>();
   const illustrated = new Map<string, string>();
   const openCompares = new Set<() => void>();
   let playing: { key: string; btn: HTMLButtonElement; audio?: HTMLAudioElement; abort?: AbortController } | undefined;
+  const liveEntry = (entry: ProseEntry) => (entry.node.isConnected ? entry : proseBlocks.find((p) => p.key === entry.key && p.node.isConnected));
+  const showEntryErr = (entry: ProseEntry, msg: string) => {
+    const target = liveEntry(entry);
+    if (target?.errNode) (target.errNode.textContent = msg, target.errNode.hidden = false);
+  };
 
   function stopSpeech(): void {
     if (!playing) return;
@@ -178,7 +183,7 @@ export function createStory(options: {
 
   function createActionBar(entry: ProseEntry): HTMLElement {
     const errNode = el("small", { className: "speech-error problem", role: "alert", hidden: true });
-    const showErr = (msg: string) => { errNode.textContent = msg; errNode.hidden = false; };
+    entry.errNode = errNode;
     const clearErr = () => { errNode.hidden = true; errNode.textContent = ""; };
     const listenBtn = state.info.hasSpeech && el("button", {
       type: "button",
@@ -187,10 +192,11 @@ export function createStory(options: {
       textContent: t("listen"),
       onclick: async () => {
         if (!listenBtn) return;
-        if (playing?.btn === listenBtn) return stopSpeech();
+        if (playing?.key === entry.key) return stopSpeech();
         stopSpeech();
         clearErr();
-        if (!entry.asset) {
+        let asset = speechCache.get(entry.key) ?? entry.asset;
+        if (!asset) {
           const text = entry.text.trim().slice(0, 4000);
           if (!text) return;
           const abort = new AbortController();
@@ -206,24 +212,29 @@ export function createStory(options: {
             });
             const data = (await response.json()) as { ok?: boolean; asset?: string; error?: { message?: string } };
             if (playing?.key !== entry.key || abort.signal.aborted) return;
-            if (!response.ok || !data.ok || !data.asset) { stopSpeech(); return showErr(data.error?.message || t("speech_failed")); }
-            entry.asset = data.asset;
-            speechCache.set(entry.key, data.asset);
+            if (!response.ok || !data.ok || !data.asset) { stopSpeech(); return showEntryErr(entry, data.error?.message || t("speech_failed")); }
+            asset = data.asset;
+            entry.asset = asset;
+            speechCache.set(entry.key, asset);
+            const live = liveEntry(entry);
+            if (live) live.asset = asset;
           } catch {
-            if (playing?.key === entry.key && !abort.signal.aborted) { stopSpeech(); showErr(t("speech_failed")); }
+            if (playing?.key === entry.key && !abort.signal.aborted) { stopSpeech(); showEntryErr(entry, t("speech_failed")); }
             return;
           }
+        } else {
+          entry.asset = asset;
         }
         if (options.signal?.aborted) return stopSpeech();
         const activeBtn = playing?.key === entry.key ? playing.btn : listenBtn;
-        const audio = new Audio(`/assets/${encodeURIComponent(entry.asset)}`);
+        const audio = new Audio(`/assets/${encodeURIComponent(asset)}`);
         playing = { key: entry.key, btn: activeBtn, audio };
         activeBtn.textContent = t("listen_stop");
         activeBtn.ariaPressed = "true";
         audio.onended = () => { if (playing?.audio === audio) stopSpeech(); };
-        audio.onerror = () => { if (playing?.audio === audio) { stopSpeech(); showErr(t("speech_failed")); } };
+        audio.onerror = () => { if (playing?.audio === audio) { stopSpeech(); showEntryErr(entry, t("speech_failed")); } };
         try { await audio.play(); }
-        catch { if (playing?.audio === audio) { stopSpeech(); showErr(t("speech_failed")); } }
+        catch { if (playing?.audio === audio) { stopSpeech(); showEntryErr(entry, t("speech_failed")); } }
       },
     });
     const imageBtn = state.info.hasImage && el("button", {
@@ -247,17 +258,17 @@ export function createStory(options: {
           const data = (await response.json()) as { ok?: boolean; asset?: string; error?: { message?: string } };
           if (options.signal?.aborted) return;
           if (!response.ok || !data.ok || !data.asset) {
-            if (entry.node.isConnected) showErr(data.error?.message || t("asset_failed"));
+            showEntryErr(entry, data.error?.message || t("asset_failed"));
             return;
           }
           illustrated.set(entry.key, data.asset);
-          const target = entry.node.isConnected ? entry : proseBlocks.find((p) => p.key === entry.key && p.node.isConnected);
+          const target = liveEntry(entry);
           if (!target) return;
           target.picture?.remove();
-          target.picture = el("div", { className: "prose-picture" }, drawImage(data.asset));
+          target.picture = el("div", { className: "prose-picture", hidden: Boolean(target.hidden) }, drawImage(data.asset));
           (target.bar ?? target.node).after(target.picture);
         } catch {
-          if (!options.signal?.aborted && entry.node.isConnected) showErr(t("asset_failed"));
+          if (!options.signal?.aborted) showEntryErr(entry, t("asset_failed"));
         } finally {
           imageBtn.disabled = false;
           imageBtn.textContent = t("illustrate");
@@ -281,12 +292,14 @@ export function createStory(options: {
       entry.asset = undefined;
       if (anyOn && entry.text.trim()) {
         const nextBar = createActionBar(entry);
+        nextBar.hidden = Boolean(entry.hidden);
         if (entry.bar) entry.bar.replaceWith(nextBar);
         else entry.node.after(nextBar);
         entry.bar = nextBar;
       } else if (entry.bar) {
         entry.bar.remove();
         entry.bar = undefined;
+        entry.errNode = undefined;
       }
     }
   }, { signal: options.signal });
@@ -326,7 +339,7 @@ export function createStory(options: {
     return bubble;
   }
 
-  function drawProseBlock(block: ReadableBlock, key: string): HTMLElement[] {
+  function drawProseBlock(block: ReadableBlock, key: string, stepEntries?: ProseEntry[]): HTMLElement[] {
     const node = drawBlock(block, { story: true, onChoose: options.onChoose, cast: currentCast, signal: renderAbort.signal });
     if (!node) return [];
     if (block.type !== "text") return [node];
@@ -335,10 +348,11 @@ export function createStory(options: {
     const savedPic = illustrated.get(key);
     if (savedPic) entry.picture = el("div", { className: "prose-picture" }, drawImage(savedPic));
     proseBlocks.push(entry);
+    stepEntries?.push(entry);
     return [node, ...(entry.bar ? [entry.bar] : []), ...(entry.picture ? [entry.picture] : [])];
   }
 
-  function drawVersions(step: ShownStep, proseNodes: HTMLElement[]): Node[] {
+  function drawVersions(step: ShownStep, proseNodes: HTMLElement[], stepEntries: ProseEntry[]): Node[] {
     const versions = step.versions;
     const index = versions && versions.length > 1 && options.onSwitchVersion ? versions.findIndex((v) => v.seq === step.seq) : -1;
     if (index < 0 || !versions) return [];
@@ -381,6 +395,12 @@ export function createStory(options: {
         comparing = !comparing;
         compareBtn.ariaPressed = String(comparing);
         for (const node of proseNodes) node.hidden = comparing;
+        for (const entry of stepEntries) {
+          entry.hidden = comparing;
+          entry.node.hidden = comparing;
+          if (entry.bar) entry.bar.hidden = comparing;
+          if (entry.picture) entry.picture.hidden = comparing;
+        }
         compareBox.hidden = !comparing;
         if (!comparing) return (openCompares.delete(renderCompare), void compareBox.replaceChildren());
         openCompares.add(renderCompare);
@@ -398,13 +418,14 @@ export function createStory(options: {
     const hasStory = visible.some((s) => s.story);
     if (!hasStory) return [...(step.said ? [drawSaid(step)] : []), ...visible.flatMap(({ block, story }) => drawBlock(block, { story, onChoose: options.onChoose }) ?? [])];
     let proseIndex = 0;
-    const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawProseBlock(block, `${options.gameId ?? ""}:${step.seq}:${proseIndex++}:${block.type === "text" ? block.text : ""}`));
+    const stepEntries: ProseEntry[] = [];
+    const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawProseBlock(block, `${options.gameId ?? ""}:${step.seq}:${proseIndex++}:${block.type === "text" ? block.text : ""}`, stepEntries));
     const updates = visible.filter((s) => !s.story).flatMap(({ block }) => drawBlock(block, { onChoose: options.onChoose }) ?? []);
     const fold = updates.length > 0
       ? el("details", { className: "turn-updates", open: openUpdates }, el("summary", { textContent: t("turn_updates").replace("{count}", String(updates.length)) }), el("div", { className: "turn-updates-body" }, ...updates))
       : undefined;
     if (fold && latest) fold.dataset.latest = "1";
-    return [...(step.said ? [drawSaid(step)] : []), ...proseNodes, ...drawVersions(step, proseNodes), ...(fold ? [fold] : [])];
+    return [...(step.said ? [drawSaid(step)] : []), ...proseNodes, ...drawVersions(step, proseNodes, stepEntries), ...(fold ? [fold] : [])];
   }
 
   function renderPreview(): void {

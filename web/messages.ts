@@ -15,10 +15,12 @@ export type SchemaNode = {
   minLength?: number;
   maxLength?: number;
   minItems?: number;
+  maxItems?: number;
   items?: SchemaNode;
   properties?: Record<string, SchemaNode>;
   required?: string[];
   anyOf?: SchemaNode[];
+  oneOf?: SchemaNode[];
   additionalProperties?: boolean | SchemaNode;
   player?: boolean;
   grows?: boolean;

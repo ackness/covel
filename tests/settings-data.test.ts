@@ -178,6 +178,115 @@ test("single corrupt pref is isolated, corrupt backup preserves existing state, 
   assert.equal(base.getItem("language"), "en");
   assert.equal(base.getItem("theme"), "paper");
   assert.equal(base.getItem("mode"), "light");
+
+  // #2: Persistent total character-quota cap rolls back in reverse order without losing freed keys.
+  const quotaData = new Map<string, string>([["language", "zh-CN"], ["theme", "a"]]);
+  const totalChars = () => [...quotaData.entries()].reduce((n, [k, v]) => n + k.length + v.length, 0);
+  const cappedStore: StoreLike = {
+    getItem: (k) => quotaData.get(k) ?? null,
+    setItem: (k, v) => {
+      const prev = quotaData.get(k);
+      const nextTotal = totalChars() - (prev !== undefined ? k.length + prev.length : 0) + k.length + v.length;
+      if (nextTotal > 19) throw new Error("QuotaExceededError");
+      quotaData.set(k, v);
+    },
+    removeItem: (k) => void quotaData.delete(k),
+  };
+  const quotaFail = applySettings({ theme: "paper", readingWidth: "narrow" }, cappedStore);
+  assert.equal(quotaFail.ok, false);
+  assert.equal(quotaData.get("language"), "zh-CN");
+  assert.equal(quotaData.get("theme"), "a");
+  assert.equal(quotaData.get("readingWidth"), undefined);
+});
+
+test("backupSettings guards against all-corrupt and oversized snapshots, preserving prior backup", () => {
+  const store = memoryStore({ theme: "aurora", mode: "dark" });
+  const initial = backupSettings(store, new Date("2026-04-08T08:00:00.000Z"), NARRATOR_SCHEMAS);
+  assert.equal(initial.ok, true);
+  const oldRaw = store.getItem(BACKUP_KEY)!;
+
+  // All-corrupt store (only appearance="[]") must NOT overwrite existing backup with {}.
+  store.removeItem("theme");
+  store.removeItem("mode");
+  store.setItem("appearance", "[]");
+  const corruptAttempt = backupSettings(store, new Date("2026-04-08T09:00:00.000Z"), NARRATOR_SCHEMAS);
+  assert.equal(corruptAttempt.ok, false);
+  assert.equal(store.getItem(BACKUP_KEY), oldRaw);
+  assert.deepEqual(readSettingsBackup(store, NARRATOR_SCHEMAS)?.settings, { theme: "aurora", mode: "dark" });
+
+  // Oversized final backup envelope (> MAX_SETTINGS_CHARS) fails cleanly and preserves prior backup.
+  const bigSchemas: PluginSchemas = {
+    "ann.big": { type: "object", properties: { notes: { type: "array", items: { type: "string" } } } },
+  };
+  const bigStore = memoryStore({
+    theme: "paper",
+    [BACKUP_KEY]: oldRaw,
+    pluginDefaults: JSON.stringify({ "ann.big": { notes: Array.from({ length: 64 }, () => "x".repeat(1020)) } }),
+  });
+  const bigAttempt = backupSettings(bigStore, new Date("2026-04-08T10:00:00.000Z"), bigSchemas);
+  assert.equal(bigAttempt.ok, false);
+  assert.equal(bigStore.getItem(BACKUP_KEY), oldRaw);
+});
+
+test("schema validation accepts passageLength & multi-branch unions, enforces multipleOf/maxItems, rejects strict overflow, and isolates bad customThemes loosely", () => {
+  const extSchemas: PluginSchemas = {
+    "ann.ext": {
+      type: "object",
+      properties: {
+        passageLength: { type: "integer", minimum: 1, maximum: 10 },
+        stepSize: { type: "integer", multipleOf: 2 },
+        flexible: { anyOf: [{ type: "string" }, { type: "integer" }] },
+        exact: { oneOf: [{ type: "integer", maximum: 5 }, { type: "integer", minimum: 10 }] },
+        tags: { type: "array", maxItems: 1, items: { type: "string" } },
+      },
+    },
+  };
+
+  // Word-level sensitive matching does NOT falsely reject passageLength; anyOf(string, integer) accepts 2.
+  const okImport = parseSettingsJson(
+    JSON.stringify({
+      covelSettings: 1,
+      settings: {
+        pluginDefaults: { "ann.ext": { passageLength: 2, stepSize: 4, flexible: 2, exact: 12, tags: ["one"] } },
+      },
+    }),
+    extSchemas,
+  );
+  assert.equal(okImport.ok, true);
+  if (okImport.ok) {
+    assert.deepEqual(okImport.settings.pluginDefaults, {
+      "ann.ext": { passageLength: 2, stepSize: 4, flexible: 2, exact: 12, tags: ["one"] },
+    });
+  }
+
+  // Enforces multipleOf and maxItems in both strict and loose modes.
+  assert.equal(sanitizePluginDefaults({ "ann.ext": { stepSize: 3 } }, extSchemas, true).ok, false);
+  assert.deepEqual(sanitizePluginDefaults({ "ann.ext": { stepSize: 3, passageLength: 2 } }, extSchemas, false), {
+    ok: true,
+    value: { "ann.ext": { passageLength: 2 } },
+  });
+  assert.equal(sanitizePluginDefaults({ "ann.ext": { tags: ["a", "b"] } }, extSchemas, true).ok, false);
+  assert.equal(sanitizePluginDefaults({ "ann.ext": { exact: 7 } }, extSchemas, true).ok, false);
+
+  // Strict mode rejects >64 plugins instead of silently truncating.
+  const manySchemas: PluginSchemas = {};
+  const manyDefaults: Record<string, Record<string, number>> = {};
+  for (let i = 0; i < 65; i++) {
+    const id = `ann.p${i}`;
+    manySchemas[id] = { type: "object", properties: { n: { type: "integer" } } };
+    manyDefaults[id] = { n: i };
+  }
+  assert.equal(sanitizePluginDefaults(manyDefaults, manySchemas, true).ok, false);
+
+  // #11: Loose collectSettings isolates one unsafe customTheme ("url(foo)") without hiding a valid sibling theme.
+  const themeStore = memoryStore({
+    customThemes: JSON.stringify([
+      { id: "calm", name: "Calm", base: "panel", overrides: { accent: "#2a8a7e" } },
+      { id: "bad", name: "Bad", base: "panel", overrides: { accent: "url(foo)" } },
+    ]),
+  });
+  const collected = collectSettings(themeStore, extSchemas);
+  assert.deepEqual(collected.customThemes?.map((t) => t.id), ["calm"]);
 });
 
 test("backup, reset, and restore backup preserve unrelated keys and recover preferences cleanly", () => {

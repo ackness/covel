@@ -239,3 +239,51 @@ test("generated illustrations survive reading-window redraws when new turns shif
   assert.equal(mock.imageCalls, 1);
   assertNoErrors();
 });
+
+test("version compare hides dynamically added illustrations and covel:models-replaced action bars", async (t) => {
+  const mock = await startMockImageMediaServer(t, 40);
+  const server = await startServer(t);
+  writeFileSync(
+    server.modelsPath,
+    JSON.stringify({
+      providers: { main: { type: "openai-compatible", url: mock.baseUrl } },
+      text: { default: "main/mock-chat", image: "main/mock-img" },
+    }),
+  );
+
+  const { page, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
+  await startDemoGame(page, { world: "A Letter for the Lighthouse" });
+  await sendAnswer(page, "Check the harbour wall");
+
+  // Rewrite to create 2 sibling reply versions.
+  const said = page.locator(".said").last();
+  await said.hover();
+  await said.locator(".said-edit").click();
+  await page.locator(".editing").waitFor({ state: "visible" });
+  await page.locator("form textarea").fill("Call out to the watchman");
+  await page.locator("form button.primary").click();
+  await page.locator(".said-text", { hasText: "Call out to the watchman" }).waitFor({ state: "visible" });
+  await waitForState(page, "idle");
+
+  // Generate an illustration on the latest branched reply BEFORE opening Compare.
+  await page.locator(".prose-illustrate").last().click();
+  const pic = page.locator(".prose-picture").last();
+  await pic.locator('.asset-slot[data-state="ready"] img').waitFor({ state: "visible" });
+
+  // Open Compare -> BOTH the newly added .prose-picture AND .prose-actions MUST hide!
+  const compareBtn = page.locator(".reply-versions").getByRole("button", { name: "Compare" });
+  await compareBtn.click();
+  await page.locator(".version-compare .version-card").first().waitFor({ state: "visible" });
+  assert.equal(await pic.evaluate((n) => (n as HTMLElement).hidden), true);
+  assert.equal(await page.locator(".prose-actions").last().evaluate((n) => (n as HTMLElement).hidden), true);
+
+  // Dispatch covel:models while Compare is open -> replaced .prose-actions MUST remain hidden!
+  await page.evaluate(() => dispatchEvent(new Event("covel:models")));
+  assert.equal(await page.locator(".prose-actions").last().evaluate((n) => (n as HTMLElement).hidden), true);
+
+  // Closing Compare restores both .prose-picture and .prose-actions cleanly!
+  await compareBtn.click();
+  assert.equal(await pic.evaluate((n) => (n as HTMLElement).hidden), false);
+  assert.equal(await page.locator(".prose-actions").last().evaluate((n) => (n as HTMLElement).hidden), false);
+  assertNoErrors();
+});

@@ -230,20 +230,29 @@ export function createStage(options: { world: WorldInfo | undefined; signal: Abo
       render();
     },
     appendStep(step: ShownStep) {
-      const hadPreview = preview.length > 0;
+      const hadVisiblePreview = showPreview();
       preview = "";
       steps.push(step);
-      if (storyTextOf(step).length > 0) (recomputeLines(!hadPreview), active && (render(), scheduleAuto()));
+      const hasStory = storyTextOf(step).length > 0;
+      if (hasStory || hadVisiblePreview) {
+        if (!hasStory) stopAuto();
+        recomputeLines(!hadVisiblePreview);
+        if (active) (render(), scheduleAuto());
+      }
     },
     setPreview(text: string) {
+      const wasVisible = showPreview();
       preview = text;
+      if (!wasVisible && !showPreview()) return;
       recomputeLines(false);
       if (active) (render(), scheduleAuto());
     },
     clearPreview() {
       if (!preview) return;
-      stopAuto();
+      const wasVisible = showPreview();
       preview = "";
+      if (!wasVisible) return;
+      stopAuto();
       recomputeLines(false);
       if (active) render();
     },

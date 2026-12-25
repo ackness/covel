@@ -388,7 +388,10 @@ export function createWeb(options: WebOptions) {
     let modelConfigError: string | undefined;
     if (!visitors && modelsPath) {
       try { modelConfig = describeModels(modelsPath); }
-      catch (error) { modelConfigError = error instanceof Error ? error.message : "Models config file is invalid"; }
+      catch (error) {
+        modelConfig = { providers: [], text: {} };
+        modelConfigError = error instanceof Error ? error.message : "Models config file is invalid";
+      }
     }
     const visitorModel = activeSession?.getModelView();
     const publicModels = visitors && visitors.allowedModels.length > 0

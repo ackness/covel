@@ -194,15 +194,15 @@ export function applyAppearanceToElement(target: StyleTarget, overrides: Appeara
   }
 }
 
-const readStore = (key: string, maxChars: number): unknown => {
+const readStore = (key: string, maxChars: number, checkWhole = true): unknown => {
   if (typeof localStorage === "undefined") return undefined;
   const raw = localStorage.getItem(key);
-  if (!raw || raw.length > maxChars || REMOTE_RE.test(raw)) return undefined;
+  if (!raw || raw.length > maxChars || (checkWhole && REMOTE_RE.test(raw))) return undefined;
   try { return JSON.parse(raw); } catch { return undefined; }
 };
 
 export function loadAppearance(): AppearanceOverrides {
-  const raw = readStore(APPEARANCE_KEY, APPEARANCE_LIMITS.maxJsonChars);
+  const raw = readStore(APPEARANCE_KEY, APPEARANCE_LIMITS.maxJsonChars, true);
   if (raw === undefined) return {};
   const checked = validateOverrides(raw, true);
   return checked.ok ? checked.value : {};
@@ -217,11 +217,14 @@ export function saveAppearance(overrides: AppearanceOverrides): void {
 }
 
 export function loadCustomThemes(): CustomTheme[] {
-  const raw = readStore(THEMES_KEY, APPEARANCE_LIMITS.maxJsonChars * 4);
+  const raw = readStore(THEMES_KEY, APPEARANCE_LIMITS.maxJsonChars * 4, false);
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   const out: CustomTheme[] = [];
   for (const item of raw) {
+    let serialized: string;
+    try { serialized = JSON.stringify(item); } catch { continue; }
+    if (!serialized || REMOTE_RE.test(serialized)) continue;
     const checked = validateCustomTheme(item, true);
     if (!checked.ok || seen.has(checked.theme.id)) continue;
     seen.add(checked.theme.id);

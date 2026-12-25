@@ -166,6 +166,7 @@ test("localStorage theme and appearance reads enforce strict schema and size cap
 
   data.set("customThemes", JSON.stringify([
     { id: "bad", name: "Bad", base: "panel", css: "body{}", overrides: { fontSize: 18 }, extra: "x".repeat(2000) },
+    { id: "bad-url", name: "BadUrl", base: "panel", overrides: { accent: "url(foo)" } },
     { id: "good", name: "Good", base: "panel", overrides: { fontSize: 19 } },
   ]));
   const themes = loadCustomThemes();

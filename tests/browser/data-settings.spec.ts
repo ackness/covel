@@ -88,9 +88,18 @@ test("desktop: Data settings exports without keys, backs up, resets, restores, r
   await dataSection.locator('[role="status"].problem').waitFor({ state: "visible" });
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "paper");
 
-  // Import valid settings JSON -> applies abyss + narrow + pluginDefaults + developerMode cleanly and rebinds open forms!
+  // Import valid settings JSON -> applies abyss + narrow + pluginDefaults + developerMode cleanly and rebinds open forms synchronously even while abyss CSS is delayed!
   const narratorCard = dialog.locator(".schema-card", { hasText: "Narrator" });
   await narratorCard.getByRole("combobox", { name: "Passage length" }).selectOption({ label: "Long" });
+  let releaseCss!: () => void;
+  let cssRequested!: () => void;
+  const cssWait = new Promise<void>((r) => { cssRequested = r; });
+  const cssGate = new Promise<void>((r) => { releaseCss = r; });
+  await page.route("**/themes/abyss/theme.css", async (route) => {
+    cssRequested();
+    await cssGate;
+    await route.continue();
+  }, { times: 1 });
   await fileInput.setInputFiles({
     name: "valid-settings.json",
     mimeType: "application/json",
@@ -102,14 +111,16 @@ test("desktop: Data settings exports without keys, backs up, resets, restores, r
       },
     })),
   });
+  await cssWait;
+  // BEFORE abyss CSS finishes loading, the form MUST already be rebound to "Short", and editing Perspective must keep length="short"!
+  const reboundNarrator = dialog.locator(".schema-card", { hasText: "Narrator" });
+  assert.equal(await reboundNarrator.getByRole("combobox", { name: "Passage length" }).locator("option:checked").textContent(), "Short");
+  await reboundNarrator.getByRole("combobox", { name: "Perspective" }).selectOption({ label: "First person (I)" });
+  releaseCss();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "abyss");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.width), "narrow");
   assert.equal(await dialog.getByRole("combobox", { name: "Reading width" }).inputValue(), "narrow");
   assert.equal(await dialog.locator(".settings-row", { hasText: "Developer mode" }).getByRole("button").getAttribute("aria-pressed"), "true");
-  // Editing perspective after import must NOT write back stale pre-import length="long"!
-  const reboundNarrator = dialog.locator(".schema-card", { hasText: "Narrator" });
-  assert.equal(await reboundNarrator.getByRole("combobox", { name: "Passage length" }).locator("option:checked").textContent(), "Short");
-  await reboundNarrator.getByRole("combobox", { name: "Perspective" }).selectOption({ label: "First person (I)" });
   const storedDefaults = await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}"));
   assert.equal(storedDefaults["official.narrator"]?.length, "short");
   assert.equal(storedDefaults["official.narrator"]?.perspective, "first");

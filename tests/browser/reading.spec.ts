@@ -241,8 +241,15 @@ test("stage mid-turn streamText A->OFF->B->ON->C renders full ABC without stale 
   wav.write("data", 36); wav.writeUInt32LE(dataBytes, 40);
 
   let speechCalls = 0;
+  let holdSpeech = false;
+  let speechArrived: (() => void) | undefined;
+  let releaseSpeech: (() => void) | undefined;
   let stageGates: (() => void)[] = [];
   let holdThree = false;
+  let twoLineReply = false;
+  let slowHiddenChunks = false;
+  let releaseSlowTurn!: () => void;
+  const slowTurnGate = new Promise<void>((r) => { releaseSlowTurn = r; });
   let sentCount = 0;
   let waitNext: (() => void) | undefined;
   const waitSent = async (n: number) => {
@@ -252,6 +259,12 @@ test("stage mid-turn streamText A->OFF->B->ON->C renders full ABC without stale 
     for await (const _ of req) {}
     if ((req.url ?? "").endsWith("/audio/speech")) {
       speechCalls += 1;
+      if (holdSpeech) {
+        holdSpeech = false;
+        speechArrived?.();
+        speechArrived = undefined;
+        await new Promise<void>((r) => { releaseSpeech = r; });
+      }
       res.writeHead(200, { "content-type": "audio/wav", "content-length": String(wav.length) }).end(wav);
       return;
     }
@@ -267,13 +280,24 @@ test("stage mid-turn streamText A->OFF->B->ON->C renders full ABC without stale 
         await new Promise<void>((resolve) => stageGates.push(resolve));
       }
       res.end(sseChunk("", "stop") + "data: [DONE]\n\n");
+    } else if (twoLineReply) {
+      twoLineReply = false;
+      res.end(sseChunk("Line A.\n\nLine B.", "stop") + "data: [DONE]\n\n");
+    } else if (slowHiddenChunks) {
+      slowHiddenChunks = false;
+      for (let i = 1; i <= 5; i++) {
+        res.write(sseChunk(`HIDDEN-${i} `));
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      await slowTurnGate;
+      res.end(sseChunk("DONE.", "stop") + "data: [DONE]\n\n");
     } else {
       res.end(sseChunk("Calm lantern light across the harbour.", "stop") + "data: [DONE]\n\n");
     }
   });
   srv.listen(0, "127.0.0.1");
   await once(srv, "listening");
-  t.after(() => new Promise<void>((done) => srv.close(() => done())));
+  t.after(() => new Promise<void>((done) => { srv.closeAllConnections(); srv.close(() => done()); }));
   const baseUrl = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/v1`;
 
   const root = await mkdtemp(join(tmpdir(), "covel-a3-stage-"));
@@ -310,24 +334,59 @@ test("stage mid-turn streamText A->OFF->B->ON->C renders full ABC without stale 
   assert.equal(await waitForState(page, "idle"), "idle");
   for (let i = 1; i <= 11; i++) await sendAnswer(page, `Line ${i}`);
 
-  // #12: Cap visibleMessages=10, listen to latest reply (1 /speech call), click "Show earlier", replay -> 0 extra /speech calls!
+  // #12: Cap visibleMessages=10, hold in-flight /speech across "Show earlier" redraw, release -> stop -> replay makes ONLY 1 /speech call!
   await page.getByRole("button", { name: "Settings" }).click();
   let dlg = page.getByRole("dialog", { name: "Settings" });
   await dlg.locator(".reading-section").getByRole("combobox", { name: "Visible messages" }).selectOption("10");
   await dlg.getByRole("button", { name: "Close" }).click();
+
+  holdSpeech = true;
+  const arrived1 = new Promise<void>((r) => { speechArrived = r; });
   await page.locator(".story .prose-listen").last().click();
-  await page.waitForFunction(() => [...document.querySelectorAll(".story .prose-listen")].at(-1)?.textContent === "Stop listening");
-  assert.equal(speechCalls, 1);
-  // Expand earlier messages while audio is playing -> active playback stays bound AND replaying makes 0 new /speech calls!
+  await arrived1;
+  // Redraw while /speech is STILL pending!
   await page.locator(".story .show-earlier").click();
   await page.locator(".story .show-earlier").waitFor({ state: "detached" });
+  releaseSpeech!();
+  await page.waitForFunction(() => [...document.querySelectorAll(".story .prose-listen")].at(-1)?.textContent === "Stop listening");
+  assert.equal(speechCalls, 1);
+  // Stop and replay on the redrawn button -> MUST reuse cached asset (0 extra /speech calls)!
   const latestListen = page.locator(".story .prose-listen").last();
-  assert.equal(await latestListen.textContent(), "Stop listening");
   await latestListen.click();
   await latestListen.click();
   await page.waitForFunction(() => [...document.querySelectorAll(".story .prose-listen")].at(-1)?.textContent === "Stop listening");
-  assert.equal(speechCalls, 1, "speech asset must be reused across reading-window redraws");
+  assert.equal(speechCalls, 1, "in-flight speech asset must be reused on redrawn button without re-requesting");
   await latestListen.click();
+
+  // #12 error path: in-flight /speech failure after a redraw shows the alert on the LIVE redrawn node!
+  await page.getByRole("button", { name: "Settings" }).click();
+  dlg = page.getByRole("dialog", { name: "Settings" });
+  const visCombo = dlg.locator(".reading-section").getByRole("combobox", { name: "Visible messages" });
+  await visCombo.selectOption("all");
+  await visCombo.selectOption("10");
+  await dlg.getByRole("button", { name: "Close" }).click();
+  await page.locator(".story .show-earlier").waitFor({ state: "visible" });
+  let errArrived!: () => void;
+  let releaseErr!: () => void;
+  const arrived2 = new Promise<void>((r) => { errArrived = r; });
+  const errGate = new Promise<void>((r) => { releaseErr = r; });
+  await page.route((u) => u.pathname === "/speech", async (route) => {
+    errArrived();
+    await errGate;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: false, error: { message: "Mock TTS outage" } }),
+    });
+  }, { times: 1 });
+  await page.locator(".story .prose-listen").nth(-2).click();
+  await arrived2;
+  await page.locator(".story .show-earlier").click();
+  await page.locator(".story .show-earlier").waitFor({ state: "detached" });
+  releaseErr();
+  const liveErr = page.locator(".story .prose-actions .speech-error:not([hidden])");
+  await liveErr.waitFor({ state: "visible" });
+  assert.equal(await liveErr.textContent(), "Mock TTS outage");
 
   // #5: Switch to Stage view and toggle streamText OFF after ALPHA-, deliver BETA-, toggle ON before GAMMA.!
   await page.getByRole("button", { name: "Stage" }).click();
@@ -356,6 +415,41 @@ test("stage mid-turn streamText A->OFF->B->ON->C renders full ABC without stale 
   stageGates.shift()!();
   await waitForState(page, "idle");
   assert.match((await page.locator(".stage-line-text").textContent()) ?? "", /ALPHA-BETA-GAMMA\./);
+
+  // #7a: With streamText OFF and Auto ON over committed 2-line reply A -> B, hidden preview chunks every 250ms MUST NOT reset auto-play timer!
+  twoLineReply = true;
+  await sendAnswer(page, "Two lines");
+  await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").trim() === "Line A.");
+  await page.evaluate(() => { localStorage.setItem("streamText", "0"); dispatchEvent(new Event("covel:reading")); });
+  await page.locator('.stage-btn[data-action="auto"]').click();
+  slowHiddenChunks = true;
+  await page.locator("main.game form").getByRole("textbox").fill("Hidden stream");
+  await page.locator("main.game form").getByRole("button").click();
+  // autoDelayMs("Line A.") is 950ms; hidden chunks arrive every 250ms -> Stage MUST still advance to "Line B." BEFORE the slow turn commits!
+  await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").trim() === "Line B.", { timeout: 3000 });
+  releaseSlowTurn!();
+  await waitForState(page, "idle");
+
+  // #7b: Non-prose step after a visible preview immediately clears preview from Stage without waiting for setScene.
+  const stageNonProseCleared = await page.evaluate(async () => {
+    localStorage.setItem("streamText", "1");
+    const stageModule = "/stage.ts";
+    const { createStage } = (await import(stageModule)) as typeof import("../../web/page/stage.ts");
+    const ac = new AbortController();
+    const stage = createStage({ world: undefined, signal: ac.signal });
+    document.body.append(stage.root);
+    stage.setActive(true);
+    stage.setSteps([{ seq: 1, parent: null, shows: [{ block: { type: "text", text: "Committed line." }, story: true }] }]);
+    stage.setPreview("STALE-PREVIEW");
+    const duringPreview = stage.root.querySelector(".stage-line-text")?.textContent ?? "";
+    stage.appendStep({ seq: 2, parent: 1, shows: [{ block: { type: "card", title: "Note", rows: [] }, story: false }] });
+    const afterNonProse = stage.root.querySelector(".stage-line-text")?.textContent ?? "";
+    ac.abort();
+    stage.root.remove();
+    return { duringPreview, afterNonProse };
+  });
+  assert.match(stageNonProseCleared.duringPreview, /STALE-PREVIEW/);
+  assert.equal(stageNonProseCleared.afterNonProse.trim(), "Committed line.");
   assertNoErrors();
 });
 

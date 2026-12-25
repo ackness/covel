@@ -23,7 +23,12 @@ export function openSettings(world: WorldInfo | undefined, onModeChange: () => v
   );
   appearance = createAppearanceSection(world, () => (general.syncThemes(), onModeChange()));
   const reading = createReadingSection(), sound = createSoundSection(), plugins = createPluginsSection();
-  const dataSection = createDataSection(world, () => (general.sync(), appearance.syncControls(), reading.sync(), sound.sync(), plugins.sync(), dispatchEvent(new Event("covel:reading")), dispatchEvent(new Event("covel:settings")), developer?.setVisible(isDeveloperMode()), onModeChange()), () => dialog.close());
+  const dataSection = createDataSection(
+    world,
+    () => (general.sync(), appearance.syncControls(), reading.sync(), sound.sync(), plugins.sync(), dispatchEvent(new Event("covel:reading")), dispatchEvent(new Event("covel:settings")), developer?.setVisible(isDeveloperMode()), onModeChange()),
+    () => dialog.close(),
+    () => (appearance.syncControls(), onModeChange()),
+  );
   const dialog: HTMLDialogElement = el(
     "dialog",
     { className: "settings-dialog", ariaLabel: t("settings"), onclick: (e) => { if (e.target === dialog) dialog.close(); }, onclose: () => dialog.remove() },

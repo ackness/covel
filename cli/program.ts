@@ -111,6 +111,7 @@ export async function createProgram(options: { games: string; models?: string; d
     reload: assemble,
     hasModel: config !== undefined,
     models: config?.text ?? {},
+    ...(modelError ? { modelConfigError: modelError } : {}),
     modelsPath: options.models,
     cancelBackground,
     close: () =>

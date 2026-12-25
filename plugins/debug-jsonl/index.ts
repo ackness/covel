@@ -3,12 +3,20 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import { debug, definePlugin, type Json } from "#kernel";
 
-const DAY_MS = 86_400_000, SAFE_ID = /^[\w.-]{1,64}$/, SAFE_MODEL = /^(?:demo|[\w.-]{1,64}(?:\/[\w.:@-]{1,120})+)$/, SAFE_GAME = /^[^\r\n\0/\\]{1,120}$/;
+const DAY_MS = 86_400_000, SAFE_ID = /^[\w.-]{1,64}$/, SAFE_SEG = /^[\w.:@-]{1,120}$/, SAFE_GAME = /^[^\r\n\0/\\]{1,120}$/;
 const int = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
 const sharePct = (cached: number, input: number) => (input > 0 ? Math.round((Math.min(cached, input) / input) * 1000) / 10 : 0);
 const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, Json>) : undefined);
 const safePurpose = (v: unknown) => (typeof v === "string" && v.trim() ? (SAFE_ID.test(v.trim()) ? v.trim() : "[custom]") : "default");
-const safeModel = (v: unknown, plugin?: unknown) => (typeof v === "string" && v ? (SAFE_MODEL.test(v) ? v : "[model]") : plugin === "official.model-demo" ? "demo" : "");
+const isSafeModel = (v: string): boolean => {
+  if (v === "demo") return true;
+  const parts = v.split("/");
+  if (parts.length < 2 || !SAFE_ID.test(parts[0]!) || parts[0] === "." || parts[0] === "..") return false;
+  return parts.slice(1).every((s) => SAFE_SEG.test(s) && s !== "." && s !== ".." && !/^[A-Za-z]:/.test(s));
+};
+const safeModel = (v: unknown, plugin?: unknown) => (typeof v === "string" && v ? (isSafeModel(v) ? v : "[model]") : plugin === "official.model-demo" ? "demo" : "");
+const safePriceModel = (v: unknown, shown: string) =>
+  typeof v === "string" && v.length > 0 && v.length <= 240 && !/[\r\n\0]/.test(v) && v !== shown && v !== "[model]" ? v : undefined;
 const safeError = (v: unknown) => (typeof v === "string" && SAFE_ID.test(v) ? v : "unavailable");
 
 export const debugRetentionSchema = z.strictObject({ days: z.int().min(1).max(365), maxRecords: z.int().min(10).max(5000) });
@@ -16,40 +24,42 @@ export type DebugRetention = z.infer<typeof debugRetentionSchema>;
 export type CostFn = (model: string, usage: { input: number; cached: number; output: number }) => number | undefined;
 type RawDebugCall = z.output<typeof debug.methods.record.input>;
 export type ModelCallSummary = { id: number; time: string; game: string; step: number; purpose: string; model: string; ok: boolean; error?: string; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number };
+type StoredCall = ModelCallSummary & { priceModel?: string };
 export type DebugReport = { calls: ModelCallSummary[]; games: string[]; retention: DebugRetention; file: boolean; totals: { calls: number; failed: number; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number } };
 export type DebugStore = { record(call: RawDebugCall): void; report(options?: { game?: string; costOf?: CostFn }): DebugReport; getRetention(): DebugRetention; setRetention(next: DebugRetention): DebugRetention; clear(game?: string): void };
 
-const buildSummary = (id: unknown, time: unknown, game: unknown, step: unknown, purpose: unknown, model: unknown, ok: unknown, error: unknown, rawIn: unknown, rawCached: unknown, rawOut: unknown, ms: unknown, plugin?: unknown): ModelCallSummary | null => {
+const buildSummary = (id: unknown, time: unknown, game: unknown, step: unknown, purpose: unknown, model: unknown, ok: unknown, error: unknown, rawIn: unknown, rawCached: unknown, rawOut: unknown, ms: unknown, plugin?: unknown, priceModel?: unknown): StoredCall | null => {
   if (typeof time !== "string" || !Number.isFinite(Date.parse(time)) || typeof game !== "string" || !SAFE_GAME.test(game) || typeof ok !== "boolean") return null;
   const input = int(rawIn), cached = Math.min(input, int(rawCached)), output = int(rawOut);
-  return { id: int(id), time, game, step: int(step), purpose: safePurpose(purpose), model: safeModel(model, plugin), ok, ...(!ok ? { error: safeError(error) } : {}), input, cached, output, cacheShare: sharePct(cached, input), ms: int(Math.round(Number(ms))) };
+  const shown = safeModel(model, plugin), pm = safePriceModel(priceModel ?? model, shown);
+  return { id: int(id), time, game, step: int(step), purpose: safePurpose(purpose), model: shown, ...(pm ? { priceModel: pm } : {}), ok, ...(!ok ? { error: safeError(error) } : {}), input, cached, output, cacheShare: sharePct(cached, input), ms: int(Math.round(Number(ms))) };
 };
 
 const validateSummary = (raw: unknown) => {
   const r = obj(raw);
-  return r ? buildSummary(r.id, r.time, r.game, r.step, r.purpose, r.model, r.ok, r.error, r.input, r.cached, r.output, r.ms) : null;
+  return r ? buildSummary(r.id, r.time, r.game, r.step, r.purpose, r.model, r.ok, r.error, r.input, r.cached, r.output, r.ms, undefined, r.priceModel) : null;
 };
 
-function summarize(raw: unknown): ModelCallSummary | null {
+function summarize(raw: unknown): StoredCall | null {
   const call = obj(raw);
   if (!call || typeof call.name !== "string" || !call.name.startsWith("model@1/")) return null;
   const rawIn = obj(call.input), res = obj(call.result), ok = res?.ok === true;
   const val = ok ? obj(res?.value) : undefined, usage = obj(val?.usage), err = !ok ? obj(res?.error) : undefined;
-  return buildSummary(call.id, call.time, call.game, call.step, rawIn?.purpose, val?.model, ok, err?.code, usage?.input, usage?.cached, usage?.output, call.ms, call.plugin);
+  return buildSummary(call.id, call.time, call.game, call.step, rawIn?.purpose, val?.model, ok, err?.code, usage?.input, usage?.cached, usage?.output, call.ms, call.plugin, val?.model);
 }
 
 /** Keeps bounded, key-free model-call metrics with atomic persisted retention, isolated from optional raw JSONL traces. */
 export function createDebugStore(options: { path?: string; tracePath?: string; retention?: Partial<DebugRetention>; now?: () => number; rename?: typeof renameSync } = {}): DebugStore {
   const { path, tracePath, now = Date.now, rename = renameSync } = options;
   let retention = debugRetentionSchema.parse({ days: options.retention?.days ?? 7, maxRecords: options.retention?.maxRecords ?? 500 });
-  let records: ModelCallSummary[] = [];
+  let records: StoredCall[] = [];
 
-  const pruneList = (items: ModelCallSummary[], ret: DebugRetention) => {
+  const pruneList = (items: StoredCall[], ret: DebugRetention) => {
     const cutoff = now() - ret.days * DAY_MS;
     const fresh = items.filter((r) => { const t = Date.parse(r.time); return Number.isFinite(t) && t >= cutoff; });
     return fresh.length > ret.maxRecords ? fresh.slice(-ret.maxRecords) : fresh;
   };
-  const persist = (nextRet: DebugRetention, nextRecs: ModelCallSummary[]) => {
+  const persist = (nextRet: DebugRetention, nextRecs: StoredCall[]) => {
     if (!path) return;
     mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
@@ -89,28 +99,37 @@ export function createDebugStore(options: { path?: string; tracePath?: string; r
       records = next;
     },
     report({ game, costOf } = {}) {
-      records = pruneList(records, retention);
+      const next = pruneList(records, retention);
+      if (next.length !== records.length) {
+        persist(retention, next);
+        records = next;
+      }
       const games: string[] = [];
       for (let i = records.length - 1; i >= 0; i--) if (!games.includes(records[i]!.game)) games.push(records[i]!.game);
       let failed = 0, input = 0, cached = 0, output = 0, ms = 0, costSum = 0, priced = 0;
       const calls = (game ? records.filter((r) => r.game === game) : records).slice().reverse().map((r) => {
-        if (!r.ok) failed++;
-        input += r.input; cached += r.cached; output += r.output; ms += r.ms;
-        const cost = r.ok && r.model && r.model !== "[model]" && costOf ? costOf(r.model, { input: r.input, cached: r.cached, output: r.output }) : undefined;
+        const { priceModel, ...pub } = r;
+        if (!pub.ok) failed++;
+        input += pub.input; cached += pub.cached; output += pub.output; ms += pub.ms;
+        const priceTarget = priceModel ?? (pub.model && pub.model !== "[model]" ? pub.model : "");
+        const cost = pub.ok && priceTarget && costOf ? costOf(priceTarget, { input: pub.input, cached: pub.cached, output: pub.output }) : undefined;
         if (cost !== undefined) (costSum += cost, priced++);
-        return cost !== undefined ? { ...r, cost } : { ...r };
+        return cost !== undefined ? { ...pub, cost } : pub;
       });
       return { calls, games, retention: { ...retention }, file: Boolean(path || tracePath), totals: { calls: calls.length, failed, input, cached, output, cacheShare: sharePct(cached, input), ms, ...(priced > 0 ? { cost: costSum } : {}) } };
     },
     getRetention: () => ({ ...retention }),
     setRetention(next) {
-      const nextRet = debugRetentionSchema.parse(next), nextRecs = pruneList(records, nextRet);
+      const nextRet = debugRetentionSchema.parse(next);
+      // Enforce the current expiry rule before applying a looser policy so expired records are never resurrected.
+      const nextRecs = pruneList(pruneList(records, retention), nextRet);
       persist(nextRet, nextRecs);
       retention = nextRet; records = nextRecs;
       return { ...retention };
     },
     clear(game) {
-      const nextRecs = game ? records.filter((r) => r.game !== game) : [];
+      const live = pruneList(records, retention);
+      const nextRecs = game ? live.filter((r) => r.game !== game) : [];
       persist(retention, nextRecs);
       records = nextRecs;
     },

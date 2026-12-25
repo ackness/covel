@@ -25,10 +25,21 @@ const LANG_RE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i;
 const THEME_RE = /^(?:follow|(?:custom:)?[a-z0-9][a-z0-9-]{0,31})$/;
 const PLUGIN_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const REMOTE_RE = /url\s*\(|@import|https?:|data:|javascript:|expression\s*\(/i;
-const SECRET_RE = /(?:api[_-]?key|access[_-]?key|secret|pass(?:word|wd)?|token|cred(?:ential)?|auth|cookie|^keys?$)/i;
+const SENSITIVE_WORDS = new Set([
+  "secret", "secrets", "password", "passwd", "passphrase", "token", "tokens",
+  "cred", "creds", "credential", "credentials", "auth", "authorization",
+  "cookie", "cookies", "key", "keys", "apikey", "accesskey", "privatekey", "bearer",
+]);
 const PROTO = new Set(["__proto__", "constructor", "prototype"]);
 
 const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const isSensitiveKey = (key: string): boolean =>
+  key
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .some((w) => SENSITIVE_WORDS.has(w));
 const defStore = (): StoreLike | undefined => (typeof localStorage !== "undefined" ? localStorage : undefined);
 const readJson = (s: StoreLike | undefined, k: string): unknown => {
   try { const r = s?.getItem(k); return r && r.length <= MAX_SETTINGS_CHARS ? JSON.parse(r) : undefined; } catch { return undefined; }
@@ -40,29 +51,46 @@ export function pluginSchemasOf(plugins: readonly { id: string; playerSettings?:
   return out;
 }
 
-function unwrapSchema(raw: SchemaNode): { node: SchemaNode; type?: string; nullable: boolean } {
-  if (Array.isArray(raw.type)) return { node: raw, type: raw.type.find((x) => x !== "null"), nullable: raw.type.includes("null") };
-  if (raw.anyOf?.length) {
-    const nullable = raw.anyOf.some((b) => b.type === "null");
-    const nonNull = raw.anyOf.filter((b) => b.type !== "null");
-    if (nonNull.length === 1) {
-      const inner = unwrapSchema({ ...raw, ...nonNull[0]!, anyOf: undefined });
-      return { ...inner, nullable: nullable || inner.nullable };
+function checkSchemaValue(s: SchemaNode, val: unknown, depth = 0): { ok: true; value: Json } | { ok: false } {
+  if (depth > 8) return { ok: false };
+  if (s.anyOf?.length) {
+    for (const branch of s.anyOf) {
+      const res = checkSchemaValue({ ...s, ...branch, anyOf: undefined }, val, depth + 1);
+      if (res.ok) return res;
     }
+    return { ok: false };
   }
-  return { node: raw, type: typeof raw.type === "string" ? raw.type : undefined, nullable: false };
-}
-
-function checkSchemaValue(rawSchema: SchemaNode, val: unknown, depth = 0): { ok: true; value: Json } | { ok: false } {
-  if (depth > 6) return { ok: false };
-  const { node: s, type, nullable } = unwrapSchema(rawSchema);
-  if (val === null) return nullable ? { ok: true, value: null } : { ok: false };
+  if (s.oneOf?.length) {
+    let matched: { ok: true; value: Json } | undefined;
+    for (const branch of s.oneOf) {
+      const res = checkSchemaValue({ ...s, ...branch, oneOf: undefined }, val, depth + 1);
+      if (res.ok) {
+        if (matched) return { ok: false };
+        matched = res;
+      }
+    }
+    return matched ?? { ok: false };
+  }
+  if (Array.isArray(s.type)) {
+    for (const t of s.type) {
+      const res = checkSchemaValue({ ...s, type: t }, val, depth + 1);
+      if (res.ok) return res;
+    }
+    return { ok: false };
+  }
+  const type = typeof s.type === "string" ? s.type : undefined;
   if (s.const !== undefined) return JSON.stringify(val) === JSON.stringify(s.const) ? { ok: true, value: s.const } : { ok: false };
   if (s.enum?.length) return s.enum.some((e) => JSON.stringify(e) === JSON.stringify(val)) ? { ok: true, value: val as Json } : { ok: false };
+  if (type === "null") return val === null ? { ok: true, value: null } : { ok: false };
+  if (val === null) return { ok: false };
   if (type === "boolean") return typeof val === "boolean" ? { ok: true, value: val } : { ok: false };
   if (type === "number" || type === "integer") {
     if (typeof val !== "number" || !Number.isFinite(val) || (type === "integer" && !Number.isInteger(val))) return { ok: false };
     if ((s.minimum !== undefined && val < s.minimum) || (s.maximum !== undefined && val > s.maximum) || (s.exclusiveMinimum !== undefined && val <= s.exclusiveMinimum) || (s.exclusiveMaximum !== undefined && val >= s.exclusiveMaximum)) return { ok: false };
+    if (s.multipleOf !== undefined && s.multipleOf > 0) {
+      const q = val / s.multipleOf;
+      if (!Number.isFinite(q) || Math.abs(q - Math.round(q)) > 1e-9) return { ok: false };
+    }
     return { ok: true, value: val };
   }
   if (type === "string") {
@@ -70,16 +98,19 @@ function checkSchemaValue(rawSchema: SchemaNode, val: unknown, depth = 0): { ok:
     return { ok: true, value: val };
   }
   if (type === "array" && s.items) {
-    if (!Array.isArray(val) || val.length > 64 || (s.minItems !== undefined && val.length < s.minItems)) return { ok: false };
+    const maxItems = s.maxItems !== undefined ? Math.min(64, s.maxItems) : 64;
+    if (!Array.isArray(val) || val.length > maxItems || (s.minItems !== undefined && val.length < s.minItems)) return { ok: false };
     const out: Json[] = [];
     for (const item of val) { const c = checkSchemaValue(s.items, item, depth + 1); if (!c.ok) return c; out.push(c.value); }
     return { ok: true, value: out };
   }
-  if (type === "object" && s.properties && isObj(val)) {
+  if (type === "object" && (s.properties || isObj(s.additionalProperties)) && isObj(val)) {
+    const keys = Object.keys(val);
+    if (keys.length > 64) return { ok: false };
     const out: Record<string, Json> = {};
-    for (const k of Object.keys(val)) {
-      if (PROTO.has(k) || SECRET_RE.test(k)) return { ok: false };
-      const prop = Object.hasOwn(s.properties, k) ? s.properties[k] : (isObj(s.additionalProperties) ? (s.additionalProperties as SchemaNode) : undefined);
+    for (const k of keys) {
+      if (PROTO.has(k) || isSensitiveKey(k)) return { ok: false };
+      const prop = s.properties && Object.hasOwn(s.properties, k) ? s.properties[k] : (isObj(s.additionalProperties) ? (s.additionalProperties as SchemaNode) : undefined);
       const c = prop ? checkSchemaValue(prop, val[k], depth + 1) : { ok: false as const };
       if (!c.ok) return c;
       out[k] = c.value;
@@ -92,14 +123,18 @@ function checkSchemaValue(rawSchema: SchemaNode, val: unknown, depth = 0): { ok:
 /** Validates plugin defaults recursively against installed plugins' player-editable schemas. */
 export function sanitizePluginDefaults(raw: unknown, schemas: PluginSchemas | undefined, strict = false): { ok: true; value: Record<string, Record<string, Json>> } | { ok: false; reason: string } {
   if (!isObj(raw)) return strict ? { ok: false, reason: "invalid_plugin_defaults" } : { ok: true, value: {} };
+  const pluginIds = Object.keys(raw);
+  if (pluginIds.length > 64 && strict) return { ok: false, reason: "invalid_plugin_defaults" };
   const defs: Record<string, Record<string, Json>> = {};
-  for (const p of Object.keys(raw).slice(0, 64)) {
-    const props = !PROTO.has(p) && !SECRET_RE.test(p) && PLUGIN_RE.test(p) && schemas && Object.hasOwn(schemas, p) ? schemas[p]?.properties : undefined;
+  for (const p of pluginIds.slice(0, 64)) {
+    const props = !PROTO.has(p) && !isSensitiveKey(p) && PLUGIN_RE.test(p) && schemas && Object.hasOwn(schemas, p) ? schemas[p]?.properties : undefined;
     const rawFields = raw[p];
     if (!props || !isObj(rawFields)) { if (strict) return { ok: false, reason: "invalid_plugin_defaults" }; continue; }
+    const fieldKeys = Object.keys(rawFields);
+    if (fieldKeys.length > 64 && strict) return { ok: false, reason: "invalid_plugin_defaults" };
     const fields: Record<string, Json> = {};
-    for (const k of Object.keys(rawFields)) {
-      const checked = !PROTO.has(k) && !SECRET_RE.test(k) && Object.hasOwn(props, k) ? checkSchemaValue(props[k]!, rawFields[k], 1) : { ok: false as const };
+    for (const k of fieldKeys.slice(0, 64)) {
+      const checked = !PROTO.has(k) && !isSensitiveKey(k) && Object.hasOwn(props, k) ? checkSchemaValue(props[k]!, rawFields[k], 1) : { ok: false as const };
       if (checked.ok) fields[k] = checked.value;
       else if (strict) return { ok: false, reason: "invalid_plugin_defaults" };
     }
@@ -144,14 +179,21 @@ export function validateSettingsBundle(raw: unknown, strict = false, schemas?: P
     }
   }
   if (raw.customThemes !== undefined) {
-    if (!Array.isArray(raw.customThemes) || raw.customThemes.length > APPEARANCE_LIMITS.maxThemes) { if (strict) return { ok: false, reason: "invalid_custom_themes" }; }
-    else if (REMOTE_RE.test(JSON.stringify(raw.customThemes))) { if (strict) return { ok: false, reason: "unsafe_custom_themes" }; }
-    else {
+    if (!Array.isArray(raw.customThemes) || (strict && raw.customThemes.length > APPEARANCE_LIMITS.maxThemes)) {
+      if (strict) return { ok: false, reason: "invalid_custom_themes" };
+    } else if (strict && REMOTE_RE.test(JSON.stringify(raw.customThemes))) {
+      return { ok: false, reason: "unsafe_custom_themes" };
+    } else {
       const seen = new Set<string>(), themes: CustomTheme[] = [];
       for (const item of raw.customThemes) {
+        if (!strict && REMOTE_RE.test(JSON.stringify(item))) continue;
         const checked = validateCustomTheme(item, true);
         if (!checked.ok) { if (strict) return checked; continue; }
-        if (!seen.has(checked.theme.id)) (seen.add(checked.theme.id), themes.push(checked.theme));
+        if (!seen.has(checked.theme.id)) {
+          seen.add(checked.theme.id);
+          themes.push(checked.theme);
+          if (themes.length >= APPEARANCE_LIMITS.maxThemes) break;
+        }
       }
       if (themes.length > 0) out.customThemes = themes;
     }
@@ -170,7 +212,7 @@ export function collectSettings(store: StoreLike | undefined = defStore(), schem
   if (!store) return {};
   const raw: Record<string, unknown> = {};
   for (const k of STR_KEYS) { const v = store.getItem(k); if (v) raw[k] = v; }
-  for (const k of BOOL_KEYS) { const v = store.getItem(k); if (v !== null) raw[k] = v === "1"; }
+  for (const k of BOOL_KEYS) { const v = store.getItem(k); if (v === "1" || v === "0") raw[k] = v === "1"; }
   for (const k of JSON_KEYS) { const v = readJson(store, k); if (v !== undefined) raw[k] = v; }
   const vol = Number(store.getItem("soundVolume")?.trim() || NaN);
   if (Number.isFinite(vol)) raw.soundVolume = vol;
@@ -192,12 +234,21 @@ export function parseSettingsJson(raw: string, schemas?: PluginSchemas): { ok: t
 }
 
 function writePrefTransaction(store: StoreLike, writes: readonly [string, string | undefined][]): StorageResult {
-  const snapshot = writes.map(([k]) => [k, store.getItem(k)] as const);
+  const applied: [string, string | null][] = [];
   try {
-    for (const [k, v] of writes) if (v !== undefined) store.setItem(k, v); else store.removeItem(k);
+    for (const [k, v] of writes) {
+      const prev = store.getItem(k);
+      if (prev === (v ?? null)) continue;
+      if (v !== undefined) store.setItem(k, v);
+      else store.removeItem(k);
+      applied.push([k, prev]);
+    }
     return { ok: true };
   } catch {
-    for (const [k, prev] of snapshot) try { if (prev !== null) store.setItem(k, prev); else store.removeItem(k); } catch {}
+    for (let i = applied.length - 1; i >= 0; i--) {
+      const [k, prev] = applied[i]!;
+      try { if (prev !== null) store.setItem(k, prev); else store.removeItem(k); } catch {}
+    }
     return { ok: false, reason: "storage_failed" };
   }
 }
@@ -219,11 +270,17 @@ export const resetSettings = (store: StoreLike | undefined = defStore()): Storag
   store ? writePrefTransaction(store, PREF_KEYS.map((k) => [k, undefined] as const)) : { ok: true };
 
 export function backupSettings(store: StoreLike | undefined = defStore(), now = new Date(), schemas?: PluginSchemas): StorageResult<{ backup: SettingsBackup }> {
-  const checked = validateSettingsBundle(collectSettings(store, schemas), true, schemas);
+  const collected = collectSettings(store, schemas);
+  if (store && Object.keys(collected).length === 0 && PREF_KEYS.some((k) => store.getItem(k) !== null)) {
+    return { ok: false, reason: "corrupt_settings" };
+  }
+  const checked = validateSettingsBundle(collected, true, schemas);
   if (!checked.ok) return checked;
   const backup: SettingsBackup = { savedAt: now.toISOString(), settings: checked.settings };
+  const payload = JSON.stringify({ covelSettings: 1, ...backup });
+  if (payload.length > MAX_SETTINGS_CHARS) return { ok: false, reason: "invalid_size" };
   if (store) {
-    const res = writePrefTransaction(store, [[BACKUP_KEY, JSON.stringify({ covelSettings: 1, ...backup })]]);
+    const res = writePrefTransaction(store, [[BACKUP_KEY, payload]]);
     if (!res.ok) return res;
   }
   return { ok: true, backup };

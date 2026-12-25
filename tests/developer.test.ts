@@ -179,12 +179,96 @@ test("debug store sanitizes free-text purpose & path-like model, isolates raw tr
     assert.equal(store.report().calls.length, 0);
     assert.equal(readFileSync(tracePath, "utf8").trim().split("\n").length, 12, "raw trace file must remain untouched by clear()");
 
-    // #15: AST AI SDK boundary catches template dynamic imports & require() while ignoring strings/comments.
+    // #15 & #16: AI SDK boundary catches parenthesized/concatenated/template dynamic imports, require, and createRequire while ignoring strings/comments/regexes.
     const hits = (code: string) => findModuleSpecifiers(code).filter(isAiSdkSpecifier);
-    assert.deepEqual(hits('import("ai"); import(`@ai-sdk/openai`); import(`@ai-sdk/${p}`); require("ai/rsc"); require(`@ai-sdk/google`);'), [
-      "ai", "@ai-sdk/openai", "@ai-sdk/", "ai/rsc", "@ai-sdk/google",
-    ]);
-    assert.deepEqual(hits('// require("ai")\nconst s = "import(\'@ai-sdk/openai\')";\nimport { z } from "zod";'), []);
+    assert.deepEqual(
+      hits(
+        'import("ai"); import(("ai")); import((("ai/rsc"))); import(/* c */ (`@ai-sdk/openai`)); ' +
+        'import((`@ai-sdk/${p}`)); import(("a") + ("i")); require(("ai/rsc")); require(`@ai-sdk/google`); ' +
+        'createRequire(import.meta.url)(("@ai-sdk/anthropic"));',
+      ),
+      ["ai", "ai", "ai/rsc", "@ai-sdk/openai", "@ai-sdk/", "ai", "ai/rsc", "@ai-sdk/google", "@ai-sdk/anthropic"],
+    );
+    assert.deepEqual(
+      hits(
+        '// import(("ai"))\n/* require(("ai")) */\nconst s = \'import(("ai"))\';\n' +
+        'const r = /import\\(\\("ai"\\)\\)/;\nconst fn = (x: string) => x; fn(("ai"));\nimport { z } from "zod"; import(("zod"));',
+      ),
+      [],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("debug store redacts Windows drive & traversal paths while preserving multi-segment names and pricing, and persists idle expiry", () => {
+  const dir = mkdtempSync(join(tmpdir(), "covel-a9-r2-"));
+  try {
+    let clock = Date.parse("2026-12-25T12:00:00.000Z");
+    const summaryPath = join(dir, "debug.summary.json");
+    const store = createDebugStore({ path: summaryPath, retention: { days: 1, maxRecords: 50 }, now: () => clock });
+    const recordModel = (id: number, modelName: string) =>
+      store.record({
+        time: new Date(clock + id * 1000).toISOString(),
+        game: "g-path",
+        step: id,
+        id,
+        parent: null,
+        plugin: "official.models",
+        name: "model@1/text",
+        input: { purpose: "narrate" },
+        result: { ok: true, value: { model: modelName, text: "ok", toolCalls: [], usage: { input: 1_000_000, cached: 0, output: 0 } } },
+        ms: 10,
+      });
+
+    // #9: Windows drive letters, ".." traversal, and "//" paths are redacted in report, while multi-segment names and tags stay intact.
+    recordModel(1, "local/C:/models/voice.gguf");
+    recordModel(2, "local/../models/example.gguf");
+    recordModel(3, "local//example/model.gguf");
+    recordModel(4, "openrouter/anthropic/claude-3.5-sonnet");
+    recordModel(5, "ollama/llama3:8b");
+
+    const prices = {
+      prices: {
+        "local/C:/models/voice.gguf": { input: 1, output: 0 },
+        "local//example/model.gguf": { input: 2, output: 0 },
+        "openrouter/anthropic/claude-3.5-sonnet": { input: 3, output: 0 },
+      },
+    };
+    const rep = store.report({ costOf: (m, u) => estimateCost(prices, m, u) });
+    const byId = new Map(rep.calls.map((c) => [c.id, c]));
+    assert.equal(byId.get(1)!.model, "[model]");
+    assert.equal(byId.get(2)!.model, "[model]");
+    assert.equal(byId.get(3)!.model, "[model]");
+    assert.equal(byId.get(4)!.model, "openrouter/anthropic/claude-3.5-sonnet");
+    assert.equal(byId.get(5)!.model, "ollama/llama3:8b");
+    assert.equal(JSON.stringify(rep).includes("C:/models"), false);
+    assert.equal(JSON.stringify(rep).includes(".."), false);
+    assert.equal(JSON.stringify(rep).includes("model.gguf"), false);
+    // Pricing STILL works for redacted display aliases via server-side priceModel (including after reopen)!
+    assert.equal(byId.get(1)!.cost, 1);
+    assert.equal(byId.get(3)!.cost, 2);
+    assert.equal(byId.get(4)!.cost, 3);
+    assert.equal(rep.totals.cost, 6);
+    const reopenedPriced = createDebugStore({ path: summaryPath, now: () => clock });
+    assert.equal(reopenedPriced.report({ costOf: (m, u) => estimateCost(prices, m, u) }).totals.cost, 6);
+
+    // #10a: Idle expiration on report() persists pruned state to summary file on disk.
+    clock += 2 * 86_400_000;
+    const afterExpiry = store.report();
+    assert.equal(afterExpiry.calls.length, 0);
+    const diskAfterReport = JSON.parse(readFileSync(summaryPath, "utf8")) as { calls: unknown[] };
+    assert.equal(diskAfterReport.calls.length, 0, "report() must persist idle expiry to disk");
+
+    // #10b: Extending retention days AFTER records have already expired under the old policy must NOT resurrect them!
+    recordModel(6, "main/fresh");
+    assert.equal(store.report().calls.length, 1);
+    clock += 2 * 86_400_000;
+    store.setRetention({ days: 30, maxRecords: 500 });
+    assert.equal(store.report().calls.length, 0, "expired record must not be resurrected by extending retention days");
+    const diskAfterExtend = JSON.parse(readFileSync(summaryPath, "utf8")) as { calls: unknown[]; retention: { days: number } };
+    assert.equal(diskAfterExtend.calls.length, 0);
+    assert.equal(diskAfterExtend.retention.days, 30);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

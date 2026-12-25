@@ -155,16 +155,41 @@ export function createSchemaForm(options: {
       const imageRef = isImageRef(initial);
       const val = imageRef ? initial.image : typeof current === "string" ? current : "";
       const multiline = !imageRef && (key === "world" || key === "party" || key === "text" || val.includes("\n") || val.length > 100);
+      let isNull = nullable && !imageRef && current === null;
+      let nullBtn: HTMLButtonElement | undefined;
+      const syncNull = () => {
+        if (!nullBtn) return;
+        nullBtn.ariaPressed = String(isNull);
+        input.placeholder = isNull ? "-" : "";
+      };
+      const onTextInput = () => { isNull = false; syncNull(); touch(); };
       const input = multiline
-        ? el("textarea", { rows: 4, value: val, ariaLabel: label, oninput: touch })
-        : el("input", { type: "text", value: val, ariaLabel: label, oninput: touch });
+        ? el("textarea", { rows: 4, value: val, ariaLabel: label, oninput: onTextInput })
+        : el("input", { type: "text", value: val, ariaLabel: label, oninput: onTextInput });
       if (spec.maxLength !== undefined) input.maxLength = spec.maxLength;
+      if (nullable && !imageRef) {
+        nullBtn = el("button", {
+          type: "button",
+          textContent: "-",
+          ariaLabel: `${label}: null`,
+          ariaPressed: String(isNull),
+          onclick: () => {
+            isNull = !isNull;
+            if (isNull) input.value = "";
+            syncNull();
+            touch();
+          },
+        });
+        syncNull();
+      }
+      const control = nullBtn ? el("div", { className: "provider-row" }, input, nullBtn) : input;
       return {
-        node: multiline ? el("label", { className: "author-field" }, el("span", { textContent: label }), desc && el("small", { textContent: desc }), input) : row(input),
+        node: multiline ? el("label", { className: "author-field" }, el("span", { textContent: label }), desc && el("small", { textContent: desc }), control) : row(control),
         read: () => {
           if (!required && !touched) return { ok: true, value: undefined };
+          if (nullable && !imageRef && isNull) return { ok: true, value: null };
           const text = input.value;
-          if (!text) return nullable ? { ok: true, value: null } : !required && spec.default === undefined ? { ok: true, value: undefined } : spec.minLength ? bad() : { ok: true, value: "" };
+          if (!text && !nullable && !required && spec.default === undefined) return { ok: true, value: undefined };
           if ((spec.minLength !== undefined && text.length < spec.minLength) || (spec.maxLength !== undefined && text.length > spec.maxLength)) return bad();
           return { ok: true, value: imageRef ? { image: text } : text };
         },
