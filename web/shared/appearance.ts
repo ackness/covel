@@ -232,10 +232,10 @@ export function validateOverrides(raw: unknown, strict = false): { ok: true; val
 }
 
 export function slugThemeId(name: string, existing: Iterable<string> = []): string {
-  const taken = new Set(existing);
-  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "theme";
+  const taken = new Set(existing), raw = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
+  const base = isValidThemeId(raw) ? raw : "theme";
   let id = base;
-  for (let n = 2; taken.has(id); n++) id = `${base.slice(0, 20)}-${n}`;
+  for (let n = 2; taken.has(id) || !isValidThemeId(id); n++) id = `${base.slice(0, 20)}-${n}`;
   return id;
 }
 
@@ -311,10 +311,13 @@ const readStore = (key: string, maxChars: number, checkWhole = true, store?: Sto
   if (!raw || raw.length > maxChars || (checkWhole && REMOTE_RE.test(raw))) return undefined;
   try { return JSON.parse(raw); } catch { return undefined; }
 };
-const writeJsonStore = (key: string, value: Record<string, unknown> | undefined, store?: StorageLike): void => {
+const writeJsonStore = (key: string, value: Record<string, unknown> | undefined, store?: StorageLike): boolean => {
   const target = localStoreOf(store);
-  if (!target) return;
-  if (value && Object.keys(value).length > 0) target.setItem(key, JSON.stringify(value)); else target.removeItem(key);
+  if (!target) return false;
+  const json = value && Object.keys(value).length > 0 ? JSON.stringify(value) : undefined;
+  if (json && json.length > APPEARANCE_LIMITS.maxJsonChars) return false;
+  if (json) target.setItem(key, json); else target.removeItem(key);
+  return true;
 };
 
 export function loadAppearance(): AppearanceOverrides {
@@ -323,9 +326,9 @@ export function loadAppearance(): AppearanceOverrides {
   return checked?.ok ? checked.value : {};
 }
 
-export function saveAppearance(overrides: AppearanceOverrides): void {
+export function saveAppearance(overrides: AppearanceOverrides): boolean {
   const checked = validateOverrides(overrides, false);
-  writeJsonStore(APPEARANCE_KEY, checked.ok ? checked.value : undefined);
+  return writeJsonStore(APPEARANCE_KEY, checked.ok ? checked.value : undefined);
 }
 
 export function loadCustomThemes(): CustomTheme[] {
@@ -430,7 +433,7 @@ export function validateThemeSettingsByTheme(raw: unknown, strict = false): { ok
     if (!checked.ok) { if (strict) return checked; continue; }
     if (Object.keys(checked.value).length > 0) out[id] = checked.value;
   }
-  return { ok: true, value: out };
+  return strict && JSON.stringify(out).length > APPEARANCE_LIMITS.maxJsonChars ? { ok: false, reason: "invalid_size" } : { ok: true, value: out };
 }
 
 export function resolveThemeSettings(
@@ -499,7 +502,7 @@ export function validateScopedAppearance(raw: unknown, strict = false): { ok: tr
     const c = validateThemeSettingsByTheme(raw.themeSettings, strict);
     if (!c.ok) { if (strict) return c; } else if (Object.keys(c.value).length > 0) out.themeSettings = c.value;
   }
-  return { ok: true, value: out };
+  return strict && JSON.stringify(out).length > APPEARANCE_LIMITS.maxJsonChars ? { ok: false, reason: "invalid_size" } : { ok: true, value: out };
 }
 
 export function loadThemeSettings(store?: StorageLike): ThemeSettingsByTheme {
@@ -507,9 +510,9 @@ export function loadThemeSettings(store?: StorageLike): ThemeSettingsByTheme {
   const checked = raw !== undefined ? validateThemeSettingsByTheme(raw, true) : undefined;
   return checked?.ok ? checked.value : {};
 }
-export function saveThemeSettings(settings: ThemeSettingsByTheme, store?: StorageLike): void {
+export function saveThemeSettings(settings: ThemeSettingsByTheme, store?: StorageLike): boolean {
   const checked = validateThemeSettingsByTheme(settings, false);
-  writeJsonStore(THEME_SETTINGS_KEY, checked.ok ? checked.value : undefined, store);
+  return writeJsonStore(THEME_SETTINGS_KEY, checked.ok ? checked.value : undefined, store);
 }
 export function loadScopedAppearance(scope: "world" | "game", id: string, store?: StorageLike): ScopedAppearance | undefined {
   if (!isValidScopeId(id)) return undefined;
@@ -517,10 +520,10 @@ export function loadScopedAppearance(scope: "world" | "game", id: string, store?
   const checked = raw !== undefined ? validateScopedAppearance(raw, true) : undefined;
   return checked?.ok && Object.keys(checked.value).length > 0 ? checked.value : undefined;
 }
-export function saveScopedAppearance(scope: "world" | "game", id: string, value: ScopedAppearance | undefined, store?: StorageLike): void {
-  if (!isValidScopeId(id)) return;
+export function saveScopedAppearance(scope: "world" | "game", id: string, value: ScopedAppearance | undefined, store?: StorageLike): boolean {
+  if (!isValidScopeId(id)) return false;
   const checked = value ? validateScopedAppearance(value, false) : undefined;
-  writeJsonStore(scopedAppearanceKey(scope, id), checked?.ok ? checked.value : undefined, store);
+  return writeJsonStore(scopedAppearanceKey(scope, id), checked?.ok ? checked.value : undefined, store);
 }
 export function listScopedAppearanceKeys(store?: StorageLike): string[] {
   const target = localStoreOf(store);

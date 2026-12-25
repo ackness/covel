@@ -18,6 +18,7 @@ import {
   isAlignedStep,
   isSafeMode,
   isSafeModeUrl,
+  isValidThemeId,
   listScopedAppearances,
   loadAppearance,
   loadCustomThemes,
@@ -32,6 +33,7 @@ import {
   saveScopedAppearance,
   saveThemeSettings,
   setSafeMode,
+  slugThemeId,
   stripColorOverrides,
   validateOverrides,
   validateScopedAppearance,
@@ -442,6 +444,37 @@ test("numeric step alignment (origin 0), unified theme ID validation, prototype 
   assert.equal(validateThemeSettingsByTheme({ follow: { accent: "ocean" } }, true).ok, false);
   assert.equal(validateThemeSettingsByTheme({ prototype: { accent: "ocean" } }, true).ok, false);
   assert.deepEqual(sanitizeThemeSettingValues(blurSpecs, { prototype: 10 }), {});
+
+  // #13: slugThemeId & importCustomThemeJson skip reserved theme IDs ("follow", "prototype", "constructor").
+  for (const name of ["Follow", "Prototype", "constructor"]) {
+    const id = slugThemeId(name);
+    assert.equal(isValidThemeId(id), true, `slugThemeId(${name}) must be a valid theme id, got ${id}`);
+    assert.notEqual(id, name.toLowerCase());
+  }
+  assert.equal(slugThemeId("Follow", ["theme"]), "theme-2");
+  const followImport = importCustomThemeJson(JSON.stringify({ covelTheme: 1, name: "Follow", base: "default", overrides: {} }));
+  assert.equal(followImport.ok, true);
+  if (followImport.ok) {
+    assert.equal(isValidThemeId(followImport.theme.id), true);
+    assert.equal(validateScopedAppearance({ theme: `custom:${followImport.theme.id}` }, true).ok, true);
+  }
+
+  // #2: write cap matches 16,384-char read cap so oversized scoped/global themeSettings never write an unreadable key.
+  const oversizedThemeSettings: Record<string, Record<string, string>> = {};
+  for (let i = 0; i < 13; i++) {
+    oversizedThemeSettings[`theme${i}`] = Object.fromEntries(Array.from({ length: 32 }, (_, j) => [`k${j}`, "a".repeat(32)]));
+  }
+  const oversizedScope = { themeSettings: oversizedThemeSettings };
+  assert.ok(JSON.stringify(oversizedScope).length > 16_384);
+  assert.equal(validateThemeSettingsByTheme(oversizedThemeSettings, true).ok, false);
+  assert.equal(validateScopedAppearance(oversizedScope, true).ok, false);
+  const capStore = makeMemStore();
+  assert.equal(saveScopedAppearance("game", "g-cap", { theme: "ink-mist" }, capStore), true);
+  assert.equal(saveScopedAppearance("game", "g-cap", oversizedScope, capStore), false);
+  assert.deepEqual(loadScopedAppearance("game", "g-cap", capStore), { theme: "ink-mist" });
+  assert.equal(saveThemeSettings({ default: { accent: "ocean" } }, capStore), true);
+  assert.equal(saveThemeSettings(oversizedThemeSettings, capStore), false);
+  assert.deepEqual(loadThemeSettings(capStore), { default: { accent: "ocean" } });
 
   // #8: migrateScopedAppearance writes new key first, deletes old key on success, and keeps old key if setItem fails.
   const store = makeMemStore();

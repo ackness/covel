@@ -486,3 +486,42 @@ test("scope overflow (>64) fails backup & export loudly while preserving prior b
     if (parsed.ok) assert.equal(parsed.settings.customThemes?.[0]?.name, "\u6d77\u98ce\u96fe\u6e2f");
   }
 });
+
+test("oversized single scope or themeSettings (>16,384 chars) fails strict backup/export/import/apply loudly and preserves prior backup", () => {
+  // #2 (Codex R2): 13 themes x 32 32-char enum settings serializes to ~17,941 chars (> 16,384 read cap, < 65,536 total cap).
+  const oversizedThemeSettings: Record<string, Record<string, string>> = {};
+  for (let i = 0; i < 13; i++) {
+    oversizedThemeSettings[`theme${i}`] = Object.fromEntries(Array.from({ length: 32 }, (_, j) => [`k${j}`, "v".repeat(32)]));
+  }
+  const oversizedScope = { themeSettings: oversizedThemeSettings };
+  const oversizedRaw = JSON.stringify(oversizedScope);
+  assert.ok(oversizedRaw.length > 16_384 && oversizedRaw.length < MAX_SETTINGS_CHARS);
+
+  const rawOverGame = memoryStore({
+    theme: "ink-mist",
+    "appearanceGame:ok": JSON.stringify({ theme: "lantern-chronicle" }),
+  });
+  assert.equal(backupSettings(rawOverGame, new Date("2026-05-03T05:00:00.000Z"), NARRATOR_SCHEMAS).ok, true);
+  const keptBackup = rawOverGame.getItem(BACKUP_KEY)!;
+  rawOverGame.setItem("appearanceGame:big", oversizedRaw);
+  assert.deepEqual(backupSettings(rawOverGame, new Date("2026-05-03T06:00:00.000Z"), NARRATOR_SCHEMAS), { ok: false, reason: "invalid_size" });
+  assert.equal(rawOverGame.getItem(BACKUP_KEY), keptBackup, "oversized raw scope key must preserve prior valid backup");
+  assert.deepEqual(prepareSettingsExport(rawOverGame, NARRATOR_SCHEMAS), { ok: false, reason: "invalid_size" });
+  assert.throws(() => exportSettingsJson(rawOverGame, NARRATOR_SCHEMAS), /invalid_size/);
+
+  const rawOverWorld = memoryStore({ "appearanceWorld:ok": JSON.stringify({ mode: "light" }), "appearanceWorld:big": oversizedRaw });
+  assert.deepEqual(backupSettings(rawOverWorld, new Date("2026-05-03T06:05:00.000Z"), NARRATOR_SCHEMAS), { ok: false, reason: "invalid_size" });
+  assert.deepEqual(prepareSettingsExport(rawOverWorld, NARRATOR_SCHEMAS), { ok: false, reason: "invalid_size" });
+
+  const rawOverGlobalTs = memoryStore({ theme: "default", themeSettings: JSON.stringify(oversizedThemeSettings) });
+  assert.deepEqual(backupSettings(rawOverGlobalTs, new Date("2026-05-03T06:10:00.000Z"), NARRATOR_SCHEMAS), { ok: false, reason: "invalid_size" });
+  assert.deepEqual(prepareSettingsExport(rawOverGlobalTs, NARRATOR_SCHEMAS), { ok: false, reason: "invalid_size" });
+
+  assert.deepEqual(
+    parseSettingsJson(JSON.stringify({ covelSettings: 1, settings: { gameAppearances: { big: oversizedScope } } }), NARRATOR_SCHEMAS),
+    { ok: false, reason: "invalid_size" },
+  );
+  const cleanStore = memoryStore({ theme: "default" });
+  assert.deepEqual(applySettings({ theme: "ink-mist", gameAppearances: { big: oversizedScope } }, cleanStore), { ok: false, reason: "invalid_size" });
+  assert.equal(cleanStore.getItem("theme"), "default", "rejected oversized applySettings must not mutate store");
+});

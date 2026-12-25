@@ -230,6 +230,7 @@ function validateSettingsBundle(raw: unknown, strict = false, schemas?: PluginSc
 
 function collectSnapshot(store: StoreLike | undefined, schemas?: PluginSchemas, strictScopes = true): StorageResult<{ settings: SettingsBundle }> {
   if (!store) return { ok: true, settings: {} };
+  if (strictScopes) for (const k of listScopedAppearanceKeys(store)) if ((store.getItem(k)?.length ?? 0) > APPEARANCE_LIMITS.maxJsonChars) return { ok: false, reason: "invalid_size" };
   const cap = strictScopes ? APPEARANCE_LIMITS.maxScopes + 1 : APPEARANCE_LIMITS.maxScopes;
   const worlds = listScopedAppearances("world", store, cap), games = listScopedAppearances("game", store, cap);
   if (strictScopes && (Object.keys(worlds).length > APPEARANCE_LIMITS.maxScopes || Object.keys(games).length > APPEARANCE_LIMITS.maxScopes)) return { ok: false, reason: "too_many_scopes" };
@@ -237,8 +238,8 @@ function collectSnapshot(store: StoreLike | undefined, schemas?: PluginSchemas, 
   for (const k of STR_KEYS) { const v = store.getItem(k); if (v) raw[k] = v; }
   for (const k of BOOL_KEYS) { const v = store.getItem(k); if (v === "1" || v === "0") raw[k] = v === "1"; }
   for (const k of JSON_KEYS) {
-    const rawStr = store.getItem(k);
-    if (strictScopes && rawStr && utf8Bytes(rawStr) > MAX_SETTINGS_CHARS) return { ok: false, reason: "invalid_size" };
+    const rawStr = store.getItem(k), lim = k === "appearance" || k === THEME_SETTINGS_KEY ? APPEARANCE_LIMITS.maxJsonChars : MAX_SETTINGS_CHARS;
+    if (strictScopes && rawStr && (rawStr.length > lim || utf8Bytes(rawStr) > MAX_SETTINGS_CHARS)) return { ok: false, reason: "invalid_size" };
     const v = readJson(store, k); if (v !== undefined) raw[k] = v;
   }
   if (Object.keys(worlds).length > 0) raw.worldAppearances = worlds;
@@ -293,7 +294,7 @@ export function applySettings(s: SettingsBundle, store: StoreLike | undefined = 
   const scopedWrites = new Map<string, string | undefined>(listScopedAppearanceKeys(store).map((k) => [k, undefined]));
   for (const [scope, map] of [["world", s.worldAppearances], ["game", s.gameAppearances]] as const)
     for (const [id, val] of Object.entries(map ?? {})) if (isValidScopeId(id) && Object.keys(val).length > 0) scopedWrites.set(scopedAppearanceKey(scope, id), JSON.stringify(val));
-  return writePrefTransaction(store, [
+  const writes: [string, string | undefined][] = [
     ...STR_KEYS.map((k): [string, string | undefined] => [k, s[k]]),
     ...BOOL_KEYS.map((k): [string, string | undefined] => [k, s[k] !== undefined ? (s[k] ? "1" : "0") : undefined]),
     ["soundVolume", s.soundVolume !== undefined ? String(s.soundVolume) : undefined],
@@ -303,7 +304,9 @@ export function applySettings(s: SettingsBundle, store: StoreLike | undefined = 
     [THEME_SETTINGS_KEY, s.themeSettings && Object.keys(s.themeSettings).length ? JSON.stringify(s.themeSettings) : undefined],
     ["pluginDefaults", s.pluginDefaults && Object.keys(s.pluginDefaults).length ? JSON.stringify(s.pluginDefaults) : undefined],
     ...scopedWrites.entries(),
-  ]);
+  ];
+  if (writes.some(([k, v]) => v && (k === "appearance" || k === THEME_SETTINGS_KEY || scopedWrites.has(k)) && v.length > APPEARANCE_LIMITS.maxJsonChars)) return { ok: false, reason: "invalid_size" };
+  return writePrefTransaction(store, writes);
 }
 
 export const resetSettings = (store: StoreLike | undefined = defStore()): StorageResult =>
