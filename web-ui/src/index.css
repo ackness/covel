@@ -195,7 +195,8 @@ html[data-width="narrow"] { --measure: min(36rem, var(--story-width)); }
 html[data-width="normal"] { --measure: var(--story-width); }
 html[data-width="wide"] { --measure: max(56rem, var(--story-width)); }
 
-html[data-safe-mode="1"] [data-slot="backdrop"] {
+html[data-safe-mode="1"] [data-slot="backdrop"],
+html[data-safe-mode="1"] [data-slot="home-backdrop"] {
   display: none;
 }
 
@@ -239,6 +240,146 @@ html[data-safe-mode="1"] [data-slot="backdrop"] {
   }
   body:has(.game) .covel-backdrop-scrim {
     background: none;
+  }
+
+  /* Art-directed zero-box Home layout system (overridable by unlayered theme CSS with zero !important). */
+  [data-slot="home"] {
+    background: var(--page-bg);
+  }
+  .covel-home-backdrop {
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: min(68dvh, 36rem);
+    overflow: hidden;
+    z-index: 0;
+    -webkit-mask-image: linear-gradient(180deg, rgb(0 0 0 / 0.62) 0%, rgb(0 0 0 / 0.36) 52%, transparent 100%);
+    mask-image: linear-gradient(180deg, rgb(0 0 0 / 0.62) 0%, rgb(0 0 0 / 0.36) 52%, transparent 100%);
+  }
+  .covel-home-backdrop-scrim {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      95deg,
+      color-mix(in srgb, var(--ground) 78%, transparent) 0%,
+      color-mix(in srgb, var(--ground) 38%, transparent) 52%,
+      transparent 100%
+    );
+  }
+  .covel-home-view {
+    position: relative;
+    z-index: 1;
+    margin-inline: auto;
+    display: flex;
+    width: 100%;
+    max-width: 66rem;
+    flex-direction: column;
+    gap: clamp(1.5rem, 3.2vw, 2.5rem);
+    padding: clamp(1rem, 2.5vw, 1.75rem) clamp(1rem, 3.5vw, 2.5rem) clamp(2.5rem, 5vw, 4rem);
+  }
+  .covel-home-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+  }
+  .covel-home-pill {
+    display: inline-flex;
+    max-width: 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.75rem;
+    border-radius: var(--radius);
+    border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+    background: color-mix(in srgb, var(--surface) 76%, transparent);
+    padding: 0.35rem 0.75rem;
+    backdrop-filter: blur(12px);
+  }
+  .covel-home-hero {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    border-radius: var(--radius-lg);
+    padding-block: clamp(1.25rem, 4vw, 3rem) clamp(0.5rem, 1.5vw, 1rem);
+  }
+  .covel-home-hero-media {
+    display: none;
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    overflow: hidden;
+    border-radius: var(--radius);
+    background: var(--raised);
+  }
+  .covel-home-hero-body {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 0.875rem;
+  }
+  .covel-world-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.875rem;
+  }
+  @media (min-width: 48rem) {
+    .covel-world-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1rem;
+    }
+  }
+
+  /* Declarative Home layouts for default Studio (editorial 2-column & workbench flat showcase). */
+  html[data-theme-home-layout="editorial"] [data-slot="home-backdrop"],
+  html[data-theme-home-layout="workbench"] [data-slot="home-backdrop"] {
+    display: none;
+  }
+  html[data-theme-home-layout="editorial"] [data-slot="home-hero-media"],
+  html[data-theme-home-layout="workbench"] [data-slot="home-hero-media"] {
+    display: block;
+  }
+  @media (min-width: 64rem) {
+    html[data-theme-home-layout="editorial"] [data-slot="home-view"] {
+      display: grid;
+      grid-template-columns: minmax(15rem, 34%) minmax(0, 1fr);
+      align-items: start;
+      gap: 1.75rem 2.75rem;
+    }
+    html[data-theme-home-layout="editorial"] [data-slot="home-status"] {
+      grid-column: 1 / -1;
+    }
+    html[data-theme-home-layout="editorial"] [data-slot="home-worlds"] {
+      grid-column: 1;
+      grid-row: 2 / span 2;
+      border-inline-end: 1px solid var(--line);
+      padding-inline-end: 1.75rem;
+    }
+    html[data-theme-home-layout="editorial"] [data-slot="home-hero"] {
+      grid-column: 2;
+      padding-top: 0;
+    }
+    html[data-theme-home-layout="editorial"] [data-slot="home-saves"] {
+      grid-column: 2;
+    }
+    html[data-theme-home-layout="editorial"] .covel-world-grid {
+      grid-template-columns: 1fr;
+      gap: 0;
+    }
+    html[data-theme-home-layout="editorial"] [data-slot="world-card-media"] {
+      display: none;
+    }
+    html[data-theme-home-layout="editorial"] [data-slot="world-card"] {
+      border-bottom: 1px solid var(--line);
+      padding-block: 0.7rem;
+    }
+    html[data-theme-home-layout="workbench"] [data-slot="home-hero"] {
+      flex-direction: row-reverse;
+      align-items: center;
+      gap: 2rem;
+    }
+    html[data-theme-home-layout="workbench"] [data-slot="home-hero-media"] {
+      width: 24rem;
+      flex-shrink: 0;
+    }
   }
 
   /* Resizable desktop Side Panel width (falls back cleanly to each theme's --panel-width). */

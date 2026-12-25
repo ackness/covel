@@ -6,23 +6,21 @@ import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
 import { useRetryableLazy } from "@/hooks/use-retryable-lazy.ts";
-import { defaultReady, GettingReady, readyPayload, type ReadyDraft } from "./GettingReady.tsx";
-import { SavesSection } from "./SavesSection.tsx";
-import { WorldSelector } from "./WorldSelector.tsx";
 import type { AuthorMode } from "@/features/world-author/index.tsx";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
+import { defaultReady, GettingReady, readyPayload, type ReadyDraft } from "./GettingReady.tsx";
+import { SavesSection } from "./SavesSection.tsx";
+import { WorldSelector } from "./WorldSelector.tsx";
 
 const loadWorldAuthor = () => import("@/features/world-author/index.tsx");
 const loadWorldEditor = () => import("@/features/world-editor/index.tsx");
 
 function readGuideDismissed(): boolean {
-  try {
-    return localStorage.getItem("modelGuideDismissed") === "1";
-  } catch {
-    return false;
-  }
+  try { return localStorage.getItem("modelGuideDismissed") === "1"; } catch { return false; }
 }
+
+const openOnboarding = () => { window.dispatchEvent(new Event("covel:open-onboarding")); };
 
 export default function HomeView() {
   const { info, language, activeWorld, modelLost, setLookingAt, openSettings, navigateGame, refreshStart, t } = useApp();
@@ -50,9 +48,7 @@ export default function HomeView() {
 
   useEffect(() => {
     mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
+    return () => { mountedRef.current = false; };
   }, []);
 
   const world = activeWorld ?? info?.worlds[0];
@@ -63,9 +59,7 @@ export default function HomeView() {
       : defaultReady(world)
     : null;
 
-  useEffect(() => {
-    delete document.documentElement.dataset.state;
-  }, []);
+  useEffect(() => { delete document.documentElement.dataset.state; }, []);
 
   const knownWorlds = useMemo(() => new Set(info?.worlds.map((w) => w.id) ?? []), [info?.worlds]);
 
@@ -96,9 +90,7 @@ export default function HomeView() {
   };
 
   const handleDismissGuide = () => {
-    try {
-      localStorage.setItem("modelGuideDismissed", "1");
-    } catch {}
+    try { localStorage.setItem("modelGuideDismissed", "1"); } catch {}
     setGuideDismissed(true);
   };
 
@@ -164,11 +156,15 @@ export default function HomeView() {
 
   return (
     <ScrollArea data-slot="home" className="anim-view-swap flex-1">
-      <div
-        data-slot="home-view"
-        data-ui="react"
-        className="home mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-5 sm:px-8 sm:py-7"
-      >
+      {/* L0: Full-bleed atmospheric selected-world backdrop with multi-stop vignette */}
+      {world?.cover ? (
+        <div aria-hidden="true" data-slot="home-backdrop" className="covel-home-backdrop pointer-events-none">
+          <img key={`bg-${world.cover}`} src={`/worlds/${world.cover}`} alt="" className="anim-backdrop size-full object-cover" />
+          <div className="covel-home-backdrop-scrim" />
+        </div>
+      ) : null}
+
+      <div data-slot="home-view" data-ui="react" className="home covel-home-view">
         <input
           ref={fileInputRef}
           type="file"
@@ -178,200 +174,137 @@ export default function HomeView() {
           onChange={(e) => void handleFileSelected(e)}
         />
 
-        {/* Contextual Model / Configuration Status Banners */}
-        {info.modelConfigError ? (
-          <Alert
-            variant="destructive"
-            data-slot="model-config-error"
-            className="flex-col bg-card/92 backdrop-blur-md sm:flex-row sm:items-center"
-            title={t("models")}
-            action={
-              <Button variant="secondary" size="sm" onClick={() => openSettings(true)}>
-                {t("settings")}
-              </Button>
-            }
-          >
-            {info.modelConfigError}
-          </Alert>
-        ) : showModelGuide ? (
-          <Alert
-            variant="info"
-            data-slot="model-guide"
-            className="flex-col bg-card/90 backdrop-blur-md sm:flex-row sm:items-center"
-            title={t("model_guide_title")}
-            action={
-              <div className="flex flex-wrap items-center gap-1.5 pt-1 sm:pt-0">
-                <Button variant="primary" size="sm" onClick={() => openSettings(true)}>
-                  {t("setup_models")}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  data-slot="onboarding-trigger"
-                  onClick={() => window.dispatchEvent(new Event("covel:open-onboarding"))}
-                >
-                  <Compass aria-hidden="true" />
-                  {t("onboarding_open")}
-                </Button>
-                <Button variant="ghost" size="sm" onClick={handleDismissGuide}>
-                  {t("model_guide_dismiss")}
-                </Button>
-              </div>
-            }
-          >
-            {t("model_guide_body")}
-          </Alert>
-        ) : showNoModelBar ? (
-          <Alert
-            variant={modelLost ? "warning" : "info"}
-            data-slot="no-model-banner"
-            className="flex-col bg-card/90 backdrop-blur-md sm:flex-row sm:items-center"
-            action={
-              canSetupModels ? (
-                <Button variant="secondary" size="sm" onClick={() => openSettings(true)}>
-                  {t("setup_models")}
-                </Button>
-              ) : undefined
-            }
-          >
-            {t(modelLost ? "session_model_lost" : "no_model")}
-          </Alert>
-        ) : null}
-
-        {/* Editorial Hero Showcase */}
-        {world ? (
-          <section
-            aria-labelledby="home-world-heading"
-            data-slot="home-hero"
-            className="hero relative overflow-hidden rounded-lg border border-border bg-card/85 shadow-[var(--card-shadow)] backdrop-blur-md"
-          >
-            <div className="relative flex flex-col gap-4 p-5 sm:p-6">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between lg:gap-7">
-                <div className="min-w-0 flex-1 space-y-2.5">
-                  <h1
-                    id="home-world-heading"
-                    className="font-display text-2xl font-semibold tracking-tight text-foreground sm:text-3xl"
-                  >
-                    {world.title}
-                  </h1>
-                  {world.summary ? (
-                    <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-[0.9375rem]">
-                      {world.summary}
-                    </p>
-                  ) : null}
+        {/* L1: Whisper status pill & quiet top utility actions */}
+        <header data-slot="home-status" className="covel-home-status">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            {info.modelConfigError ? (
+              <Alert
+                variant="destructive"
+                data-slot="model-config-error"
+                className="w-full flex-col bg-card/92 backdrop-blur-md sm:flex-row sm:items-center"
+                title={t("models")}
+                action={
+                  <Button variant="secondary" size="sm" onClick={() => openSettings(true)}>
+                    {t("settings")}
+                  </Button>
+                }
+              >
+                {info.modelConfigError}
+              </Alert>
+            ) : showModelGuide ? (
+              <div data-slot="model-guide" role="status" title={t("model_guide_body")} className="covel-home-pill">
+                <span className="min-w-0 text-xs font-medium text-foreground">{t("model_guide_title")}</span>
+                <div className="flex shrink-0 flex-wrap items-center gap-1">
+                  <Button variant="primary" size="xs" onClick={() => openSettings(true)}>
+                    {t("setup_models")}
+                  </Button>
+                  <Button variant="secondary" size="xs" data-slot="onboarding-trigger" onClick={openOnboarding}>
+                    <Compass aria-hidden="true" />
+                    {t("onboarding_open")}
+                  </Button>
+                  <Button variant="ghost" size="xs" onClick={handleDismissGuide}>
+                    {t("model_guide_dismiss")}
+                  </Button>
                 </div>
+              </div>
+            ) : showNoModelBar ? (
+              <div data-slot="no-model-banner" role="status" className="covel-home-pill">
+                <span className="min-w-0 text-xs text-muted-foreground">
+                  {t(modelLost ? "session_model_lost" : "no_model")}
+                </span>
+                {canSetupModels ? (
+                  <Button variant="secondary" size="xs" onClick={() => openSettings(true)}>
+                    {t("setup_models")}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
 
-                {world.cover ? (
-                  <div className="hidden aspect-[16/10] w-64 shrink-0 overflow-hidden rounded-md border border-border bg-secondary shadow-[var(--card-shadow)] lg:block">
-                    <img
-                      key={`card-${world.cover}`}
-                      src={`/worlds/${world.cover}`}
-                      alt=""
-                      className="anim-backdrop size-full object-cover"
-                    />
-                  </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1">
+            <Button variant="ghost" size="xs" disabled={starting} loading={restoring} onClick={() => fileInputRef.current?.click()}>
+              <Upload aria-hidden="true" />
+              {t("open_save")}
+            </Button>
+            {canAuthor ? (
+              <Button variant="ghost" size="xs" onClick={() => setAuthorMode("create")}>
+                <Sparkles aria-hidden="true" />
+                {t("author_create")}
+              </Button>
+            ) : null}
+            {!showModelGuide ? (
+              <Button variant="ghost" size="xs" data-slot="onboarding-trigger" onClick={openOnboarding}>
+                <Compass aria-hidden="true" />
+                {t("onboarding_open")}
+              </Button>
+            ) : null}
+          </div>
+        </header>
+
+        {/* L2: Borderless Art-Directed Focal Hero Stage */}
+        {world ? (
+          <section aria-labelledby="home-world-heading" data-slot="home-hero" className="hero covel-home-hero">
+            {world.cover ? (
+              <div data-slot="home-hero-media" className="covel-home-hero-media">
+                <img key={`card-${world.cover}`} src={`/worlds/${world.cover}`} alt="" className="anim-backdrop size-full object-cover" />
+              </div>
+            ) : null}
+
+            <div data-slot="home-hero-body" className="covel-home-hero-body">
+              <div className="space-y-2.5">
+                <h1
+                  id="home-world-heading"
+                  className="font-display text-3xl font-semibold tracking-tight text-foreground sm:text-4xl"
+                >
+                  {world.title}
+                </h1>
+                {world.summary ? (
+                  <p className="max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-[0.95rem]">
+                    {world.summary}
+                  </p>
                 ) : null}
               </div>
 
-              {world.problem ? (
-                <Alert variant="destructive" data-slot="world-problem">
-                  {world.problem}
-                </Alert>
-              ) : null}
+              {world.problem ? <Alert variant="destructive" data-slot="world-problem">{world.problem}</Alert> : null}
+              {startError ? <Alert variant="destructive" data-slot="start-error">{startError}</Alert> : null}
 
-              {startError ? (
-                <Alert variant="destructive" data-slot="start-error">
-                  {startError}
-                </Alert>
-              ) : null}
-
-              {/* Primary 2-click CTAs + secondary pack actions */}
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
                 {latestForWorld ? (
                   <>
-                    <Button
-                      variant="primary"
-                      size="lg"
-                      disabled={starting || restoring}
-                      onClick={() => navigateGame(latestForWorld.id)}
-                    >
+                    <Button variant="primary" size="lg" disabled={starting || restoring} onClick={() => navigateGame(latestForWorld.id)}>
                       <ArrowRight aria-hidden="true" />
                       {t("continue_latest")}
                     </Button>
-                    <Button
-                      variant="secondary"
-                      size="lg"
-                      disabled={Boolean(world.problem) || restoring}
-                      loading={starting}
-                      onClick={() => void handleStartNew()}
-                    >
+                    <Button variant="secondary" size="lg" disabled={Boolean(world.problem) || restoring} loading={starting} onClick={() => void handleStartNew()}>
                       <Play aria-hidden="true" />
                       {t("new_game")}
                     </Button>
                   </>
                 ) : (
-                  <Button
-                    variant="primary"
-                    size="lg"
-                    disabled={Boolean(world.problem) || restoring}
-                    loading={starting}
-                    onClick={() => void handleStartNew()}
-                  >
+                  <Button variant="primary" size="lg" disabled={Boolean(world.problem) || restoring} loading={starting} onClick={() => void handleStartNew()}>
                     <Play aria-hidden="true" />
                     {t("enter")}
                   </Button>
                 )}
 
-                <Button
-                  variant="outline"
-                  size="md"
-                  disabled={starting}
-                  loading={restoring}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <Upload aria-hidden="true" />
-                  {t("open_save")}
-                </Button>
-
-                {!showModelGuide ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    data-slot="onboarding-trigger"
-                    onClick={() => window.dispatchEvent(new Event("covel:open-onboarding"))}
-                  >
-                    <Compass aria-hidden="true" />
-                    {t("onboarding_open")}
-                  </Button>
-                ) : null}
-
-                {canAuthor ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="outline" size="md" onClick={() => setAuthorMode("create")}>
-                      <Sparkles aria-hidden="true" />
-                      {t("author_create")}
+                {canEditWorld ? (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Button variant="ghost" size="sm" onClick={() => setEditorOpen(true)}>
+                      <Pencil aria-hidden="true" />
+                      {t("editor_open")}
                     </Button>
-                    {canEditWorld ? (
-                      <>
-                        <Button variant="outline" size="md" onClick={() => setEditorOpen(true)}>
-                          <Pencil aria-hidden="true" />
-                          {t("editor_open")}
-                        </Button>
-                        <Button variant="ghost" size="sm" onClick={() => setAuthorMode("revise")}>
-                          <Wand2 aria-hidden="true" />
-                          {t("author_revise")}
-                        </Button>
-                        <Button variant="ghost" size="sm" onClick={() => setAuthorMode("translate")}>
-                          <Languages aria-hidden="true" />
-                          {t("author_translate")}
-                        </Button>
-                      </>
-                    ) : null}
+                    <Button variant="ghost" size="sm" onClick={() => setAuthorMode("revise")}>
+                      <Wand2 aria-hidden="true" />
+                      {t("author_revise")}
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => setAuthorMode("translate")}>
+                      <Languages aria-hidden="true" />
+                      {t("author_translate")}
+                    </Button>
                   </div>
                 ) : null}
               </div>
 
-              {/* Collapsed Getting Ready customizer */}
               {currentReady ? (
                 <GettingReady
                   key={worldId}
@@ -385,22 +318,20 @@ export default function HomeView() {
           </section>
         ) : null}
 
-        {/* World Selector Cards */}
+        {/* L3: Clean Cinematic Poster Strip */}
         <WorldSelector worlds={info.worlds} selectedId={worldId} onSelect={handleSelectWorld} />
 
-        {/* Saved Games + Removed-world Saves + Restore */}
+        {/* L4: Borderless Hairline Saves (omitted when 0 saves & no restore error) */}
         <SavesSection
           games={visibleGames}
           allGames={info.games}
           knownWorlds={knownWorlds}
           publicMode={Boolean(info.publicMode)}
           busy={starting}
-          restoring={restoring}
           restoreError={restoreError}
-          onOpenRestore={() => fileInputRef.current?.click()}
         />
 
-        {/* Lazy-loaded Author & Editor Dialogs with local focus-trapped error recovery */}
+        {/* Lazy-loaded Author & Editor Dialogs */}
         {authorMode ? (
           <ErrorBoundary
             overlay
@@ -413,10 +344,7 @@ export default function HomeView() {
             closeLabel={t("close")}
             onReset={() => setAuthorRetry((n) => n + 1)}
             onAutoReset={() => setAuthorRetry((n) => n + 1)}
-            onClose={() => {
-              setAuthorRetry((n) => n + 1);
-              setAuthorMode(null);
-            }}
+            onClose={() => { setAuthorRetry((n) => n + 1); setAuthorMode(null); }}
             onRefresh={reloadPage}
           >
             <Suspense fallback={null}>
@@ -424,9 +352,7 @@ export default function HomeView() {
                 open
                 mode={authorMode}
                 world={world}
-                onOpenChange={(nextOpen) => {
-                  if (!nextOpen) setAuthorMode(null);
-                }}
+                onOpenChange={(nextOpen) => { if (!nextOpen) setAuthorMode(null); }}
                 onDone={handleWorldMutated}
               />
             </Suspense>
@@ -445,10 +371,7 @@ export default function HomeView() {
             closeLabel={t("close")}
             onReset={() => setEditorRetry((n) => n + 1)}
             onAutoReset={() => setEditorRetry((n) => n + 1)}
-            onClose={() => {
-              setEditorRetry((n) => n + 1);
-              setEditorOpen(false);
-            }}
+            onClose={() => { setEditorRetry((n) => n + 1); setEditorOpen(false); }}
             onRefresh={reloadPage}
           >
             <Suspense fallback={null}>

@@ -1,6 +1,5 @@
 import { AlertTriangle, Check, Pencil } from "lucide-react";
 import type { WorldInfo } from "@/api/client.ts";
-import { PanelSection } from "@/components/patterns.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
@@ -18,9 +17,10 @@ export function WorldSelector({
   if (worlds.length <= 1) return null;
 
   return (
-    <PanelSection title={t("worlds")}>
+    <section data-slot="home-worlds" className="covel-home-worlds space-y-3">
+      <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("worlds")}</h2>
       <nav aria-label={t("worlds")} data-slot="world-selector" className="worlds @container/worlds">
-        <div className="grid grid-cols-1 gap-3 @sm/worlds:grid-cols-2 @3xl/worlds:grid-cols-4">
+        <div className="covel-world-grid">
           {worlds.map((item) => {
             const selected = item.id === selectedId;
             return (
@@ -32,19 +32,25 @@ export function WorldSelector({
                 data-world-id={item.id}
                 onClick={() => onSelect(item.id)}
                 className={cn(
-                  "group/card flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-card text-start shadow-[var(--card-shadow)] transition-[border-color,box-shadow,transform] duration-[var(--dur-fast)] ease-[var(--ease-out)] active:scale-[0.985]",
-                  selected
-                    ? "border-primary ring-2 ring-primary/25 shadow-[var(--shadow-md)]"
-                    : "border-border hover:border-input hover:shadow-[var(--shadow-md)]",
+                  "covel-world-card group/card flex cursor-pointer flex-col gap-2 text-start transition-[transform,opacity] duration-[var(--dur-fast)] ease-[var(--ease-out)] active:scale-[0.985]",
+                  !selected && "opacity-85 hover:opacity-100",
                 )}
               >
-                <div className="relative aspect-[16/10] w-full overflow-hidden bg-secondary">
+                <div
+                  data-slot="world-card-media"
+                  className={cn(
+                    "relative aspect-[16/10] w-full overflow-hidden rounded-md bg-secondary transition-[box-shadow,border-color] duration-[var(--dur-fast)] ease-[var(--ease-out)]",
+                    selected
+                      ? "ring-2 ring-primary ring-offset-2 ring-offset-background shadow-[var(--shadow-md)]"
+                      : "ring-1 ring-border/75 group-hover/card:ring-input",
+                  )}
+                >
                   {item.cover ? (
                     <img
                       src={`/worlds/${item.cover}`}
                       alt=""
                       loading="lazy"
-                      className="size-full object-cover transition-transform duration-[var(--dur-slow)] ease-[var(--ease-out)] group-hover/card:scale-[1.03]"
+                      className="size-full object-cover transition-transform duration-[var(--dur-slow)] ease-[var(--ease-out)] group-hover/card:scale-[1.04]"
                     />
                   ) : (
                     <div
@@ -54,10 +60,6 @@ export function WorldSelector({
                       <span className="covel-tabular text-xs font-medium text-muted-foreground">{item.id}</span>
                     </div>
                   )}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-[var(--thumb-scrim)] opacity-75"
-                  />
                   <div className="absolute end-2 top-2 flex items-center gap-1">
                     {item.editable ? (
                       <Badge variant="secondary" className="bg-popover/90 backdrop-blur-xs">
@@ -80,19 +82,20 @@ export function WorldSelector({
                   </div>
                 </div>
 
-                <div className="flex flex-1 flex-col gap-1 p-3">
-                  <span className="line-clamp-1 text-sm font-semibold tracking-tight text-foreground">
-                    {item.title}
-                  </span>
-                  {item.summary ? (
-                    <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{item.summary}</p>
-                  ) : null}
-                </div>
+                <span
+                  data-slot="world-card-label"
+                  className={cn(
+                    "line-clamp-1 px-0.5 text-sm tracking-tight transition-colors",
+                    selected ? "font-semibold text-foreground" : "font-medium text-muted-foreground group-hover/card:text-foreground",
+                  )}
+                >
+                  {item.title}
+                </span>
               </button>
             );
           })}
         </div>
       </nav>
-    </PanelSection>
+    </section>
   );
 }
