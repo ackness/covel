@@ -61,26 +61,26 @@ export function createDeveloperSection() {
     )));
   };
 
-  async function load(): Promise<void> {
+  async function load(keepStatus = false): Promise<void> {
     if (section.hidden) return;
     const mine = ++reqId;
     const res = await fetch(`/debug${activeGame ? `?game=${encodeURIComponent(activeGame)}` : ""}`).catch(() => undefined);
     if (mine !== reqId || !section.isConnected || section.hidden) return;
     if (!res || !res.ok) return void (status.textContent = t("unavailable"));
-    status.textContent = "";
+    if (!keepStatus) status.textContent = "";
     render((await res.json()) as DebugReportView);
   }
   async function saveRetention(): Promise<void> {
     const res = await post<{ ok: true; retention: DebugRetentionView }>("/debug/retention", { days: Number(daysSelect.value), maxRecords: Number(maxSelect.value) });
     if (!section.isConnected) return;
     status.textContent = "ok" in res && res.ok ? t("saved") : t(res.error.code);
-    if ("ok" in res && res.ok) void load();
+    if ("ok" in res && res.ok) void load(true);
   }
   async function clearLogs(): Promise<void> {
     const res = await post<{ ok: true }>("/debug/clear", activeGame ? { game: activeGame } : {});
     if (!section.isConnected) return;
     status.textContent = "ok" in res && res.ok ? t("debug_cleared") : t(res.error.code);
-    if ("ok" in res && res.ok) void load();
+    if ("ok" in res && res.ok) void load(true);
   }
 
   if (!section.hidden) void load();
