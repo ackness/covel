@@ -37,7 +37,7 @@ export function prose(text: string, streaming = false): HTMLElement {
   return box;
 }
 
-export function drawBlock(block: ReadableBlock, options: DrawOptions = {}): HTMLElement {
+export function drawBlock(block: ReadableBlock, options: DrawOptions = {}): HTMLElement | undefined {
   const { story: isStory = false, plugin, shares, nextShares, onChoose } = options;
   let node: HTMLElement;
   if (block.type === "text")
@@ -64,8 +64,9 @@ export function drawBlock(block: ReadableBlock, options: DrawOptions = {}): HTML
         return row;
       }),
     );
-  else
+  else if (block.type === "choices")
     node = el("div", { className: "choices" }, ...block.options.map((option) => el("button", { textContent: option.label, onclick: () => onChoose?.(option) })));
+  else return undefined;
   if (plugin) node.dataset.plugin = plugin;
   return node;
 }
@@ -120,10 +121,11 @@ export function createStory(options: {
 
   function drawStep(step: ShownStep, openUpdates = false): Node[] {
     options.onStepArrived(step);
-    const hasStory = step.shows.some((s) => s.story);
-    if (!hasStory) return [...(step.said ? [drawSaid(step)] : []), ...step.shows.map(({ block, story }) => drawBlock(block, { story, onChoose: options.onChoose }))];
-    const proseNodes = step.shows.filter((s) => s.story).map(({ block }) => drawBlock(block, { story: true, onChoose: options.onChoose }));
-    const updates = step.shows.filter((s) => !s.story).map(({ block }) => drawBlock(block, { onChoose: options.onChoose }));
+    const visible = step.shows.filter((s) => s.block.type !== "sound");
+    const hasStory = visible.some((s) => s.story);
+    if (!hasStory) return [...(step.said ? [drawSaid(step)] : []), ...visible.flatMap(({ block, story }) => drawBlock(block, { story, onChoose: options.onChoose }) ?? [])];
+    const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawBlock(block, { story: true, onChoose: options.onChoose }) ?? []);
+    const updates = visible.filter((s) => !s.story).flatMap(({ block }) => drawBlock(block, { onChoose: options.onChoose }) ?? []);
     const fold = updates.length > 0
       ? [el("details", { className: "turn-updates", open: openUpdates }, el("summary", { textContent: t("turn_updates").replace("{count}", String(updates.length)) }), el("div", { className: "turn-updates-body" }, ...updates))]
       : [];

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { models } from "../plugins/models/index.ts";
+import { estimateCost, models, resolvePrice } from "../plugins/models/index.ts";
 
 const chunk = (delta: object, finish: string | null = null) =>
   `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
@@ -71,6 +71,86 @@ test("each purpose gets its own model", async () => {
     ["http://two.test/v1/chat/completions", "small"],
     ["http://one.test/v1/chat/completions", "maker/large"],
   ]);
+});
+
+test("generation parameters merge default with per-task overrides and omit provider-default reasoning", async () => {
+  const requests: any[] = [];
+  const plugin = models(
+    {
+      providers: { one: { url: "http://one.test/v1", key: "TEST_KEY" }, two: { url: "http://two.test/v1" } },
+      text: { default: "one/base", judge: "two/fast", combat: "two/tactician" },
+      params: {
+        default: {
+          reasoningEffort: "medium",
+          maxOutputTokens: 2048,
+          temperature: 0.8,
+          topP: 0.95,
+          presencePenalty: 0.2,
+          frequencyPenalty: 0.1,
+          seed: 42,
+          stopSequences: ["END"],
+        },
+        judge: { reasoningEffort: "none", temperature: 0.1, maxOutputTokens: 512 },
+        combat: { reasoningEffort: "provider-default", temperature: 0.3 },
+      },
+    },
+    {
+      fetch: async (url, init) => {
+        requests.push({ url, ...JSON.parse(String(init?.body)) });
+        return new Response(chunk({ content: "ok" }, "stop") + "data: [DONE]\n\n", {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      },
+    },
+  );
+  const text = plugin.provides.get("model@1")!.methods.text!;
+  const ask = (purpose: string) =>
+    text({ purpose, preview: false, messages: [{ role: "user", text: "hi" }], tools: [] }, { preview: async () => {}, signal: new AbortController().signal });
+
+  await ask("narrate");
+  await ask("judge");
+  await ask("combat");
+
+  assert.equal(requests[0].model, "base");
+  assert.equal(requests[0].reasoning_effort, "medium");
+  assert.equal(requests[0].max_tokens, 2048);
+  assert.equal(requests[0].temperature, 0.8);
+  assert.equal(requests[0].top_p, 0.95);
+  assert.equal(requests[0].presence_penalty, 0.2);
+  assert.equal(requests[0].frequency_penalty, 0.1);
+  assert.equal(requests[0].seed, 42);
+  assert.deepEqual(requests[0].stop, ["END"]);
+
+  assert.equal(requests[1].model, "fast");
+  assert.equal(requests[1].reasoning_effort, "none");
+  assert.equal(requests[1].max_tokens, 512);
+  assert.equal(requests[1].temperature, 0.1);
+  assert.equal(requests[1].seed, 42);
+
+  assert.equal(requests[2].model, "tactician");
+  assert.equal("reasoning_effort" in requests[2], false);
+  assert.equal(requests[2].temperature, 0.3);
+  assert.equal(requests[2].max_tokens, 2048);
+});
+
+test("prices match full provider/model or bare model name and estimate cost without double-counting cache", () => {
+  const config = {
+    prices: {
+      "one/maker/large": { input: 2, cached: 0.5, output: 8 },
+      small: { input: 0.4, output: 1.2 },
+    },
+  };
+  assert.deepEqual(resolvePrice(config, "one/maker/large"), { input: 2, cached: 0.5, output: 8 });
+  assert.deepEqual(resolvePrice(config, "two/small"), { input: 0.4, output: 1.2 });
+  assert.equal(resolvePrice(config, "two/unknown"), undefined);
+  assert.equal(estimateCost(config, "two/unknown", { input: 1000, cached: 0, output: 500 }), undefined);
+  // 1M total input with 400k cached => 600k uncached ($1.20) + 400k cached ($0.20) + 500k output ($4.00) = $5.40
+  const cost = estimateCost(config, "one/maker/large", { input: 1_000_000, cached: 400_000, output: 500_000 });
+  assert.ok(cost !== undefined && Math.abs(cost - 5.4) < 1e-9, `unexpected cost ${cost}`);
+  // Without explicit cached rate, cached tokens price at input rate
+  const bareCost = estimateCost(config, "two/small", { input: 1_000_000, cached: 500_000, output: 1_000_000 });
+  assert.ok(bareCost !== undefined && Math.abs(bareCost - 1.6) < 1e-9, `unexpected bareCost ${bareCost}`);
 });
 
 test("a wrong choice of models stops the program at once", () => {

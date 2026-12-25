@@ -193,6 +193,38 @@ dialog.settings-dialog > .adjust {
   min-height: 1.1em;
   word-break: break-word;
 }
+.model-extra {
+  font-size: 0.84rem;
+}
+.model-extra > summary {
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+.model-extra[open] > summary,
+.model-extra .provider-list {
+  margin-bottom: 0.45rem;
+}
+.param-grid,
+.price-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 0.45rem 0.6rem;
+}
+.param-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.param-field select {
+  width: 100%;
+  padding: 0.4rem 0.55rem;
+  font-size: 0.85rem;
+}
+.param-wide {
+  grid-column: 1 / -1;
+}
 .settings-grid {
   display: grid;
   gap: 0.85rem;

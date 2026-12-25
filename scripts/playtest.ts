@@ -41,6 +41,7 @@ game.subscribe((event) => {
   if (event.type !== "step") return;
   for (const shown of event.shows) {
     const text = readable(game.render(shown));
+    if (!text) continue;
     answer += `${text}\n`;
     story.push(text);
   }
@@ -49,7 +50,8 @@ game.subscribe((event) => {
 function readable(block: ReadableBlock): string {
   if (block.type === "text") return block.text;
   if (block.type === "card") return `[${block.title}] ${block.rows.map(({ name, value }) => `${name} ${value}`).join(" | ")}`;
-  return block.options.map((option) => option.label).join(" / ");
+  if (block.type === "choices") return block.options.map((option) => option.label).join(" / ");
+  return "";
 }
 
 /** A model that stumbles once is normal, so every call gets a second try; both count in the numbers. */

@@ -251,23 +251,28 @@ export function createWeb(options: { kernel: Kernel; hasModel: boolean; models?:
 function follow(game: Game, language: string, response: ServerResponse, packs: Packs): void {
   const send = (event: ScreenEvent) => !response.writableEnded && response.write(streamEvent(event));
   const change = (step: Step) => {
-    const { add = {}, on = [], off = [] } = step.call.input as { add?: object; on?: string[]; off?: string[] };
+    const { add = {}, on = [], off = [], set = {} } = step.call.input as { add?: object; on?: string[]; off?: string[]; set?: object };
     const extension = extensionOf(step);
     const title = (id: string) => pick(packs.plugins.get(id)?.title ?? {}, language) ?? id;
     if (extension) return translate(texts, language, "added", { names: pick(packs.worlds.get(extension)?.title ?? {}, language) ?? extension })!;
     const describeChange = (key: string, ids: string[]) => ids.length && translate(texts, language, key, { names: new Intl.ListFormat(language).format(ids.map(title)) });
-    return [describeChange("added", Object.keys(add)), describeChange("enabled", on), describeChange("disabled", off)].filter(Boolean).join(" ");
+    return [describeChange("added", Object.keys(add)), describeChange("enabled", on), describeChange("disabled", off), describeChange("updated", Object.keys(set))].filter(Boolean).join(" ");
   };
-  const show = (step: Step): ShownStep => ({
-    seq: step.seq,
-    parent: step.parent,
-    request: step.call.request,
-    said: saidIn(step),
-    shows: step.call.name === "kernel@1/change" ? [{ block: { type: "text", text: change(step) }, story: false }] : step.shows.map((shown) => ({
-      block: game.render(shown, language),
-      story: shown.block.type === "text" && typeof shown.block.text === "string",
-    })),
-  });
+  const show = (step: Step): ShownStep => {
+    const note = step.call.name === "kernel@1/change" ? change(step) : undefined;
+    return {
+      seq: step.seq,
+      parent: step.parent,
+      request: step.call.request,
+      said: saidIn(step),
+      shows: note !== undefined
+        ? (note ? [{ block: { type: "text", text: note }, story: false }] : [])
+        : step.shows.map((shown) => ({
+            block: game.render(shown, language),
+            story: shown.block.type === "text" && typeof shown.block.text === "string",
+          })),
+    };
+  };
   const screen = (): ScreenEvent => ({ type: "screen", steps: game.steps().map(show) });
 
   let asked = false;

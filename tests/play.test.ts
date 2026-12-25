@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -9,7 +9,7 @@ import bookkeeper from "../plugins/bookkeeper/index.ts";
 import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { loadWorld } from "../cli/program.ts";
-import { loadPlugins } from "../cli/plugins.ts";
+import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -181,4 +181,225 @@ test("a program that missed a step is told so", async (t) => {
   assert.equal(!result.ok && result.error.code, "conflict");
   assert.equal((await stale.call("main@1/respond", { text: "me too" })).ok, true, "now it has read what happened");
   assert.equal(stale.steps().filter((step) => step.call.from.type === "player").length, 2);
+});
+
+test("the command line updates player settings via /set, undoes, and restores them", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const packs = join(root, "packs");
+  const folder = join(packs, "tuned");
+  const games = join(root, "games.db");
+  const saveFile = join(root, "saved.json");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.tuned", title: { en: "Tuned" }, summary: { en: "Player setting" } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Tuned World" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "ann.tuned"],
+    settings: { "official.narrator": { world: "A quiet room." } },
+  }));
+  await writeFile(join(folder, "index.ts"), `
+    import { definePlugin, view } from "#kernel";
+    import { z } from "zod";
+    export default definePlugin({
+      id: "ann.tuned",
+      settings: z.strictObject({
+        tone: z.enum(["calm", "tense"]).default("calm").meta({ player: true }),
+        fixed: z.string().default("locked"),
+      }),
+    }).provide(view, {
+      show: async (_, ctx) => [{ place: "panel", block: { type: "text", text: "tone=" + ctx.settings.tone } }],
+    });
+  `);
+  const { digest } = snapshot(folder);
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.tuned": consent(digest, []) }));
+
+  const run = (args: string[], input = "") =>
+    spawnSync(process.execPath, ["cli/play.ts", "--demo", "--games", games, "--packs", packs, "--language", "en", ...args], { input, encoding: "utf8" });
+
+  const played = run(
+    ["--world", "tuned", "--game", "g"],
+    "/set ann.tuned fixed hack\n/set ann.tuned tone tense\n/undo\n/set ann.tuned tone tense\n/quit\n",
+  );
+  assert.equal(played.status, 0, played.stderr);
+  assert.match(played.stdout, /Not possible now/);
+  assert.deepEqual([...played.stdout.matchAll(/tone=(calm|tense)/g)].map((m) => m[1]), ["calm", "tense", "calm", "tense"]);
+
+  const saved = run(["--game", "g", "--save", saveFile]);
+  assert.equal(saved.status, 0, saved.stderr);
+  const restored = run(["--restore", saveFile], "/quit\n");
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.match(restored.stdout, /tone=tense/);
+});
+
+test("the command line ignores scene views without hiding normal panels", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const packs = join(root, "packs");
+  const folder = join(packs, "staged");
+  const games = join(root, "games.db");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.stage", title: { en: "Stage" }, summary: { en: "Scene" } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Staged World" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "ann.stage"],
+    settings: { "official.narrator": { world: "A misty dock." } },
+  }));
+  await writeFile(join(folder, "index.ts"), `
+    import { definePlugin, view } from "#kernel";
+    export default definePlugin({ id: "ann.stage" }).provide(view, {
+      show: async () => [
+        { place: "scene", block: { type: "card", title: "BACKDROP-ONLY", image: "w/bg.webp" } },
+        { place: "scene", block: { type: "card", title: "PORTRAIT-ONLY", image: "w/ada.webp" } },
+        { place: "panel", block: { type: "text", text: "PANEL-VISIBLE" } },
+      ],
+    });
+  `);
+  const { digest } = snapshot(folder);
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.stage": consent(digest, []) }));
+  const res = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--games", games, "--packs", packs, "--language", "en", "--world", "staged", "--game", "g"],
+    { input: "Look around\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /PANEL-VISIBLE/);
+  assert.doesNotMatch(res.stdout, /BACKDROP-ONLY|PORTRAIT-ONLY/);
+});
+
+test("the command line ignores sound blocks in steps and views and restores them cleanly", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const packs = join(root, "packs");
+  const folder = join(packs, "noisy");
+  const games = join(root, "games.db");
+  const saveFile = join(root, "saved.json");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.sound", title: { en: "Sound" }, summary: { en: "Audio" } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Noisy World" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "ann.sound"],
+    settings: { "official.narrator": { world: "Waves crash." } },
+  }));
+  await writeFile(join(folder, "index.ts"), `
+    import { definePlugin, view } from "#kernel";
+    import { review } from "#contracts/review";
+    export default definePlugin({ id: "ann.sound" })
+      .provide(review, {
+        async review(_, ctx) {
+          await ctx.show({ type: "sound", asset: "noisy/chime.ogg" });
+          return null;
+        },
+      })
+      .provide(view, {
+        show: async () => [
+          { place: "panel", block: { type: "sound", asset: "noisy/bgm.ogg", loop: true } },
+          { place: "panel", block: { type: "text", text: "SOUND-OK" } },
+        ],
+      });
+  `);
+  const { digest } = snapshot(folder);
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.sound": consent(digest, []) }));
+  const run = (args: string[], input = "") =>
+    spawnSync(process.execPath, ["cli/play.ts", "--demo", "--games", games, "--packs", packs, "--language", "en", ...args], { input, encoding: "utf8" });
+
+  const played = run(["--world", "noisy", "--game", "g"], "Listen\n/quit\n");
+  assert.equal(played.status, 0, played.stderr);
+  assert.match(played.stdout, /SOUND-OK/);
+  assert.doesNotMatch(played.stdout, /chime\.ogg|bgm\.ogg/);
+
+  const saved = run(["--game", "g", "--save", saveFile]);
+  assert.equal(saved.status, 0, saved.stderr);
+  const restored = run(["--restore", saveFile], "/quit\n");
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.match(restored.stdout, /SOUND-OK/);
+  assert.doesNotMatch(restored.stdout, /chime\.ogg|bgm\.ogg/);
+});
+
+test("the command line stays playable when /set violates a sandboxed Zod refinement or min length", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const packs = join(root, "packs");
+  const folder = join(packs, "refined");
+  const games = join(root, "games.db");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.refined", title: { en: "Refined" }, summary: { en: "Checked" } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Refined World" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "ann.refined"],
+    settings: { "official.narrator": { world: "A stone room." } },
+  }));
+  await writeFile(join(folder, "index.ts"), `
+    import { definePlugin, view } from "#kernel";
+    import { z } from "zod";
+    export default definePlugin({
+      id: "ann.refined",
+      settings: z.strictObject({
+        level: z.int().min(1).max(5).default(2).meta({ player: true }),
+        ceiling: z.int().default(3),
+        title: z.string().min(1).default("ok").meta({ player: true }),
+      }).refine((v) => v.level <= v.ceiling, "level exceeds ceiling"),
+    }).provide(view, {
+      show: async (_, ctx) => [{ place: "panel", block: { type: "text", text: "state=" + ctx.settings.level + "/" + ctx.settings.title } }],
+    });
+  `);
+  const { digest } = snapshot(folder);
+  await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.refined": consent(digest, []) }));
+  const res = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--games", games, "--packs", packs, "--language", "en", "--world", "refined", "--game", "g"],
+    { input: '/set ann.refined level 4\n/set ann.refined title ""\n/set ann.refined level 3\n/undo\n/quit\n', encoding: "utf8" },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /level exceeds ceiling/);
+  assert.deepEqual([...res.stdout.matchAll(/state=(\d+\/\w+)/g)].map((m) => m[1]), ["2/ok", "3/ok", "2/ok"]);
+});
+
+test("the command line stays playable when /undo targets a historical setting rejected by a tighter plugin version", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-"));
+  t.after(() => rm(root, { recursive: true }));
+  const packs = join(root, "packs");
+  const folder = join(packs, "tight");
+  const games = join(root, "games.db");
+  const saveFile = join(root, "v1.json");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id: "ann.tight", title: { en: "Tight" }, summary: { en: "Tightened" } }));
+  await writeFile(join(folder, "world.json"), JSON.stringify({
+    title: { en: "Tight World" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "ann.tight"],
+    settings: { "official.narrator": { world: "A quiet hall." } },
+  }));
+  const writePlugin = async (cap: number) => {
+    await writeFile(join(folder, "index.ts"), `
+      import { definePlugin, view } from "#kernel";
+      import { z } from "zod";
+      export default definePlugin({
+        id: "ann.tight",
+        settings: z.strictObject({
+          level: z.int().min(1).max(5).default(2).meta({ player: true }),
+        }).refine((v) => v.level <= ${cap}, "level exceeds ${cap}"),
+      }).provide(view, {
+        show: async (_, ctx) => [{ place: "panel", block: { type: "text", text: "cap=" + ctx.settings.level } }],
+      });
+    `);
+    await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.tight": consent(snapshot(folder).digest, []) }));
+  };
+  const run = (args: string[], input = "") =>
+    spawnSync(process.execPath, ["cli/play.ts", "--demo", "--games", games, "--packs", packs, "--language", "en", ...args], { input, encoding: "utf8" });
+
+  // Play under v1 (cap 5): 2 -> 4 -> 3, then save.
+  await writePlugin(5);
+  assert.equal(run(["--world", "tight", "--game", "g"], "/set ann.tight level 4\n/set ann.tight level 3\n/quit\n").status, 0);
+  assert.equal(run(["--game", "g", "--save", saveFile]).status, 0);
+
+  // Tighten plugin to cap 3, restore, try /undo (must fail cleanly), then set level 1 and quit.
+  await writePlugin(3);
+  const restored = run(["--restore", saveFile], "/undo\n/set ann.tight level 1\n/quit\n");
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.match(restored.stdout, /level exceeds 3/);
+  assert.deepEqual([...restored.stdout.matchAll(/cap=(\d+)/g)].map((m) => m[1]), ["3", "1"]);
 });

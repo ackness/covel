@@ -31,9 +31,17 @@ const blockOf = <T extends z.ZodType>(text: T) =>
       rows: z.array(z.object({ name: text, value: text, share: z.number().min(0).max(1).optional() })).max(100).default([]),
     }),
     z.object({ type: z.literal("choices"), options: z.array(optionOf(text)).max(100) }),
+    z.object({
+      type: z.literal("sound"),
+      /** Audio as "world/file" or a stored asset id. */
+      asset: z.string().min(1),
+      /** Repeat until replaced or gone; false plays once. */
+      loop: z.boolean().default(false),
+    }),
   ]);
 export const blockSchema = blockOf(textSchema);
 export type Block = z.infer<typeof blockSchema>;
+export type BlockInput = z.input<typeof blockSchema>;
 
 const readableSchema = blockOf(z.string());
 /** A block in the words of one language. */
@@ -54,6 +62,8 @@ export function renderBlock(block: Block, words: (text: Text) => string): Readab
     }
     case "choices":
       return { ...block, options: block.options.map((option) => ({ ...option, label: words(option.label) })) };
+    case "sound":
+      return { ...block };
   }
 }
 
@@ -83,8 +93,9 @@ export const main = defineContract("main@1", {
  * Status: live player state pinned at the top of the side column.
  * Panel: what stays beside the story. Focus: what the player has to deal with before anything else.
  * Ideas: what they could say, for them to change or ignore; not shown while something has the focus.
+ * Scene: stage backdrop (first card) and people present (further cards); ignored by clients without a stage.
  */
-export const placeSchema = z.enum(["status", "panel", "focus", "ideas"]);
+export const placeSchema = z.enum(["status", "panel", "focus", "ideas", "scene"]);
 export type Place = z.infer<typeof placeSchema>;
 
 export const view = defineContract("view@1", {
@@ -99,6 +110,7 @@ export const view = defineContract("view@1", {
 });
 
 const lists = z.record(z.string(), z.record(z.string(), z.array(json)));
+const settings = z.record(z.string(), z.record(z.string(), json));
 export const kernel = defineContract("kernel@1", {
   methods: {
     goto: {
@@ -116,12 +128,14 @@ export const kernel = defineContract("kernel@1", {
       callers: ["player"],
     },
     change: {
-      description: "Switch plugins on or off and add entries to lists in the settings. What is there already is never changed: plugins remember it by id.",
+      description: "Switch plugins on or off, add entries to growing lists, and update player settings. Everything else stays fixed.",
       input: z.object({
         on: z.array(z.string()).default([]),
         off: z.array(z.string()).default([]),
         /** By plugin and by the name of the list. */
         add: lists.default({}),
+        /** By plugin and by field name, only for settings marked `.meta({ player: true })`. */
+        set: settings.default({}),
       }),
       output: z.null(),
       effect: "write",

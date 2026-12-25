@@ -82,7 +82,12 @@ Object.defineProperty(globalThis, "bridge", { value: Object.freeze({
   receive(raw: string) {
     const message = decode(raw);
     if (message.known) result = { value: describe(message.known) };
-    else if (message.seq) {
+    else if (message.checkSettings) {
+      try {
+        if (plugin.settings) parse(plugin.settings, message.settings, "settings");
+        result = { value: null };
+      } catch (e) { result = { error: toFailure(e) }; }
+    } else if (message.seq) {
       pending.get(message.seq)!(message);
       pending.delete(message.seq);
     } else run(message).then(value => result = { value }, e => result = { error: toFailure(e) });

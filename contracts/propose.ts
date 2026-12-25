@@ -6,7 +6,7 @@ export const propose = defineContract("propose@1", {
   methods: {
     propose: {
       input: z.object({ text: z.string().trim().min(1) }),
-      output: kernel.methods.change.input.extend({ on: empty, off: empty, note: z.string().trim().min(1).optional() }).strict(),
+      output: kernel.methods.change.input.omit({ set: true }).extend({ on: empty, off: empty, note: z.string().trim().min(1).optional() }).strict(),
       // Asking the model costs money, even though no step is saved.
       effect: "write",
       callers: ["player"],
