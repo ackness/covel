@@ -43,7 +43,7 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* Layered surfaces, elevation, typography, motion, and z-index tokens bridged to V3's 8 themes. */
+/* Layered surfaces, elevation, typography, motion, and z-index tokens bridged to V3's 5 dual-mode Theme Packs. */
 :root {
   color-scheme: dark;
   font-synthesis: weight;
@@ -195,27 +195,8 @@ html[data-width="narrow"] { --measure: min(36rem, var(--story-width)); }
 html[data-width="normal"] { --measure: var(--story-width); }
 html[data-width="wide"] { --measure: max(56rem, var(--story-width)); }
 
-.covel-shell {
-  background: var(--page-bg);
-}
-
 html[data-safe-mode="1"] [data-slot="backdrop"] {
   display: none;
-}
-
-.covel-backdrop-img {
-  opacity: 1;
-}
-body:not(:has(.game)) .covel-backdrop-scrim {
-  background: var(--home-scrim);
-}
-body:has(.game) .covel-backdrop-scrim {
-  background: none;
-}
-
-/* Resizable desktop Side Panel width (falls back cleanly to each theme's --panel-width). */
-.covel-side-panel {
-  width: var(--user-panel-width, var(--panel-width));
 }
 
 @layer base {
@@ -245,85 +226,106 @@ body:has(.game) .covel-backdrop-scrim {
   }
 }
 
-/* Typography utilities */
-.covel-prose {
-  font-family: var(--story-font, var(--serif));
-  font-size: var(--story-size, 1.0625rem);
-  line-height: var(--story-leading, 1.72);
-  color: var(--text);
-}
-.covel-prose p + p,
-.covel-prose blockquote + p,
-.covel-prose p + blockquote {
-  margin-top: calc(1rem * var(--story-gap, 1));
-}
-.covel-prose em { color: var(--em-color); }
-.covel-prose blockquote {
-  border-inline-start: 2px solid var(--line-strong);
-  padding-inline-start: 1rem;
-  color: var(--muted);
-}
-.covel-tabular {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-.covel-accent-fill {
-  background: var(--accent-bg);
-}
-.covel-scroll {
-  overflow: auto;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--line-strong) 65%, transparent) transparent;
-}
-.covel-scroll::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-.covel-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-.covel-scroll::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--line-strong) 55%, transparent);
-  border-radius: 999px;
-}
-.covel-scroll::-webkit-scrollbar-thumb:hover {
-  background: var(--line-strong);
-}
-.covel-autogrow {
-  field-sizing: content;
-  max-height: 11rem;
-  overflow-y: auto;
-}
+@layer components {
+  .covel-shell {
+    background: var(--page-bg);
+  }
 
-/* Native <progress> styling preserving theme/world CSS selectors like .row:not(:has(progress)) */
-progress.covel-progress {
-  appearance: none;
-  display: block;
-  width: 100%;
-  height: 0.375rem;
-  border: 0;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--track);
+  .covel-backdrop-img {
+    opacity: 1;
+  }
+  body:not(:has(.game)) .covel-backdrop-scrim {
+    background: var(--home-scrim);
+  }
+  body:has(.game) .covel-backdrop-scrim {
+    background: none;
+  }
+
+  /* Resizable desktop Side Panel width (falls back cleanly to each theme's --panel-width). */
+  .covel-side-panel {
+    width: var(--user-panel-width, var(--panel-width));
+  }
+
+  /* Typography utilities */
+  .covel-prose {
+    font-family: var(--story-font, var(--serif));
+    font-size: var(--story-size, 1.0625rem);
+    line-height: var(--story-leading, 1.72);
+    color: var(--text);
+  }
+  .covel-prose p + p,
+  .covel-prose blockquote + p,
+  .covel-prose p + blockquote {
+    margin-top: calc(1rem * var(--story-gap, 1));
+  }
+  .covel-prose em { color: var(--em-color); }
+  .covel-prose blockquote {
+    border-inline-start: 2px solid var(--line-strong);
+    padding-inline-start: 1rem;
+    color: var(--muted);
+  }
+  .covel-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .covel-accent-fill {
+    background: var(--accent-bg);
+  }
+  .covel-scroll {
+    overflow: auto;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--line-strong) 65%, transparent) transparent;
+  }
+  .covel-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .covel-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .covel-scroll::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--line-strong) 55%, transparent);
+    border-radius: 999px;
+  }
+  .covel-scroll::-webkit-scrollbar-thumb:hover {
+    background: var(--line-strong);
+  }
+  .covel-autogrow {
+    field-sizing: content;
+    max-height: 11rem;
+    overflow-y: auto;
+  }
+
+  /* Native <progress> styling preserving theme/world CSS selectors like .row:not(:has(progress)) */
+  progress.covel-progress {
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 0.375rem;
+    border: 0;
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--track);
+  }
+  progress.covel-progress::-webkit-progress-bar {
+    background: var(--track);
+    border-radius: 999px;
+  }
+  progress.covel-progress::-webkit-progress-value {
+    background: var(--fill);
+    border-radius: 999px;
+    transition: width var(--dur-slow) var(--ease-out);
+  }
+  progress.covel-progress::-moz-progress-bar {
+    background: var(--fill);
+    border-radius: 999px;
+  }
+  progress.covel-progress[data-trend="up"]::-webkit-progress-value { background: var(--good); }
+  progress.covel-progress[data-trend="up"]::-moz-progress-bar { background: var(--good); }
+  progress.covel-progress[data-trend="down"]::-webkit-progress-value { background: var(--danger); }
+  progress.covel-progress[data-trend="down"]::-moz-progress-bar { background: var(--danger); }
 }
-progress.covel-progress::-webkit-progress-bar {
-  background: var(--track);
-  border-radius: 999px;
-}
-progress.covel-progress::-webkit-progress-value {
-  background: var(--fill);
-  border-radius: 999px;
-  transition: width var(--dur-slow) var(--ease-out);
-}
-progress.covel-progress::-moz-progress-bar {
-  background: var(--fill);
-  border-radius: 999px;
-}
-progress.covel-progress[data-trend="up"]::-webkit-progress-value { background: var(--good); }
-progress.covel-progress[data-trend="up"]::-moz-progress-bar { background: var(--good); }
-progress.covel-progress[data-trend="down"]::-webkit-progress-value { background: var(--danger); }
-progress.covel-progress[data-trend="down"]::-moz-progress-bar { background: var(--danger); }
 
 /* Motion keyframes & Radix data-[state] transitions */
 @keyframes covel-sweep { to { background-position: 200% 0; } }
@@ -359,59 +361,61 @@ progress.covel-progress[data-trend="down"]::-moz-progress-bar { background: var(
 @keyframes covel-toast-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @keyframes covel-toast-out { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(-4px) scale(0.97); } }
 
-/* Content & stage motion utilities for Slices 2-4 */
-.anim-prose-in { animation: covel-prose-in var(--dur-base) var(--ease-out) both; }
-.anim-view-swap { animation: covel-fade-in var(--dur-base) var(--ease-out) both; }
-.anim-backdrop {
-  animation: covel-fade-in var(--dur-overlay) var(--ease-out) both;
-  transition: opacity var(--dur-overlay) var(--ease-out);
-}
-.anim-portrait {
-  transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out), filter var(--dur-base) var(--ease-out);
-}
-.covel-shimmer {
-  background: linear-gradient(90deg, var(--raised) 25%, var(--hover-bg) 50%, var(--raised) 75%);
-  background-size: 200% 100%;
-  animation: covel-shimmer 1.6s linear infinite;
-}
+/* Content, stage, and overlay motion utilities */
+@layer components {
+  .anim-prose-in { animation: covel-prose-in var(--dur-base) var(--ease-out) both; }
+  .anim-view-swap { animation: covel-fade-in var(--dur-base) var(--ease-out) both; }
+  .anim-backdrop {
+    animation: covel-fade-in var(--dur-overlay) var(--ease-out) both;
+    transition: opacity var(--dur-overlay) var(--ease-out);
+  }
+  .anim-portrait {
+    transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out), filter var(--dur-base) var(--ease-out);
+  }
+  .covel-shimmer {
+    background: linear-gradient(90deg, var(--raised) 25%, var(--hover-bg) 50%, var(--raised) 75%);
+    background-size: 200% 100%;
+    animation: covel-shimmer 1.6s linear infinite;
+  }
 
-.covel-working-bar {
-  background: linear-gradient(90deg, transparent, var(--accent), var(--accent-2), transparent) 0 0 / 200% 100%;
-  animation: covel-sweep 1.8s linear infinite;
+  .covel-working-bar {
+    background: linear-gradient(90deg, transparent, var(--accent), var(--accent-2), transparent) 0 0 / 200% 100%;
+    animation: covel-sweep 1.8s linear infinite;
+  }
+  .covel-caret {
+    display: inline-block;
+    width: 0.45em;
+    height: 1.05em;
+    margin-inline-start: 0.15em;
+    vertical-align: -0.15em;
+    border-radius: 2px;
+    background: var(--accent);
+    animation: covel-blink 1s steps(2, start) infinite;
+  }
+  .covel-overlay[data-state="open"] { animation: covel-fade-in var(--dur-base) var(--ease-out); }
+  .covel-overlay[data-state="closed"] { animation: covel-fade-out var(--dur-fast) ease-in; }
+  .covel-dialog[data-state="open"] { animation: covel-zoom-in var(--dur-overlay) var(--ease-out); }
+  .covel-dialog[data-state="closed"] { animation: covel-zoom-out var(--dur-fast) ease-in; }
+  .covel-popover[data-state="open"] { animation: covel-zoom-in var(--dur-fast) var(--ease-out); }
+  .covel-popover[data-state="closed"] { animation: covel-fade-out var(--dur-fast) ease-in; }
+  .covel-sheet-right[data-state="open"] { animation: covel-slide-right-in var(--dur-slow) var(--ease-out); }
+  .covel-sheet-right[data-state="closed"] { animation: covel-slide-right-out var(--dur-base) ease-in; }
+  .covel-sheet-left[data-state="open"] { animation: covel-slide-left-in var(--dur-slow) var(--ease-out); }
+  .covel-sheet-left[data-state="closed"] { animation: covel-slide-left-out var(--dur-base) ease-in; }
+  [dir="rtl"] .covel-sheet-right[data-state="open"] { animation: covel-slide-left-in var(--dur-slow) var(--ease-out); }
+  [dir="rtl"] .covel-sheet-right[data-state="closed"] { animation: covel-slide-left-out var(--dur-base) ease-in; }
+  [dir="rtl"] .covel-sheet-left[data-state="open"] { animation: covel-slide-right-in var(--dur-slow) var(--ease-out); }
+  [dir="rtl"] .covel-sheet-left[data-state="closed"] { animation: covel-slide-right-out var(--dur-base) ease-in; }
+  .covel-sheet-bottom[data-state="open"] { animation: covel-slide-bottom-in var(--dur-slow) var(--ease-out); }
+  .covel-sheet-bottom[data-state="closed"] { animation: covel-slide-bottom-out var(--dur-base) ease-in; }
+  .covel-sheet-top[data-state="open"] { animation: covel-slide-top-in var(--dur-slow) var(--ease-out); }
+  .covel-sheet-top[data-state="closed"] { animation: covel-slide-top-out var(--dur-base) ease-in; }
+  .covel-collapsible { overflow: hidden; }
+  .covel-collapsible[data-state="open"] { animation: covel-collapsible-down var(--dur-base) var(--ease-out); }
+  .covel-collapsible[data-state="closed"] { animation: covel-collapsible-up var(--dur-fast) ease-in; }
+  .covel-toast { animation: covel-toast-in var(--dur-base) var(--ease-out); }
+  .covel-toast[data-state="closing"] { animation: covel-toast-out var(--dur-fast) ease-in forwards; }
 }
-.covel-caret {
-  display: inline-block;
-  width: 0.45em;
-  height: 1.05em;
-  margin-inline-start: 0.15em;
-  vertical-align: -0.15em;
-  border-radius: 2px;
-  background: var(--accent);
-  animation: covel-blink 1s steps(2, start) infinite;
-}
-.covel-overlay[data-state="open"] { animation: covel-fade-in var(--dur-base) var(--ease-out); }
-.covel-overlay[data-state="closed"] { animation: covel-fade-out var(--dur-fast) ease-in; }
-.covel-dialog[data-state="open"] { animation: covel-zoom-in var(--dur-overlay) var(--ease-out); }
-.covel-dialog[data-state="closed"] { animation: covel-zoom-out var(--dur-fast) ease-in; }
-.covel-popover[data-state="open"] { animation: covel-zoom-in var(--dur-fast) var(--ease-out); }
-.covel-popover[data-state="closed"] { animation: covel-fade-out var(--dur-fast) ease-in; }
-.covel-sheet-right[data-state="open"] { animation: covel-slide-right-in var(--dur-slow) var(--ease-out); }
-.covel-sheet-right[data-state="closed"] { animation: covel-slide-right-out var(--dur-base) ease-in; }
-.covel-sheet-left[data-state="open"] { animation: covel-slide-left-in var(--dur-slow) var(--ease-out); }
-.covel-sheet-left[data-state="closed"] { animation: covel-slide-left-out var(--dur-base) ease-in; }
-[dir="rtl"] .covel-sheet-right[data-state="open"] { animation: covel-slide-left-in var(--dur-slow) var(--ease-out); }
-[dir="rtl"] .covel-sheet-right[data-state="closed"] { animation: covel-slide-left-out var(--dur-base) ease-in; }
-[dir="rtl"] .covel-sheet-left[data-state="open"] { animation: covel-slide-right-in var(--dur-slow) var(--ease-out); }
-[dir="rtl"] .covel-sheet-left[data-state="closed"] { animation: covel-slide-right-out var(--dur-base) ease-in; }
-.covel-sheet-bottom[data-state="open"] { animation: covel-slide-bottom-in var(--dur-slow) var(--ease-out); }
-.covel-sheet-bottom[data-state="closed"] { animation: covel-slide-bottom-out var(--dur-base) ease-in; }
-.covel-sheet-top[data-state="open"] { animation: covel-slide-top-in var(--dur-slow) var(--ease-out); }
-.covel-sheet-top[data-state="closed"] { animation: covel-slide-top-out var(--dur-base) ease-in; }
-.covel-collapsible { overflow: hidden; }
-.covel-collapsible[data-state="open"] { animation: covel-collapsible-down var(--dur-base) var(--ease-out); }
-.covel-collapsible[data-state="closed"] { animation: covel-collapsible-up var(--dur-fast) ease-in; }
-.covel-toast { animation: covel-toast-in var(--dur-base) var(--ease-out); }
-.covel-toast[data-state="closing"] { animation: covel-toast-out var(--dur-fast) ease-in forwards; }
 
 @media (prefers-reduced-motion: reduce) {
   *,

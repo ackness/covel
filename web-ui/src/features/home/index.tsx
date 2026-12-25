@@ -25,7 +25,7 @@ function readGuideDismissed(): boolean {
 }
 
 export default function HomeView() {
-  const { info, language, activeTheme, activeWorld, modelLost, setLookingAt, openSettings, navigateGame, refreshStart, t } = useApp();
+  const { info, language, activeWorld, modelLost, setLookingAt, openSettings, navigateGame, refreshStart, t } = useApp();
   const { toast } = useToast();
 
   const [starting, setStarting] = useState(false);
@@ -87,7 +87,6 @@ export default function HomeView() {
   const showNoModelBar = !info.modelConfigError && !info.hasModel && !showModelGuide;
   const canAuthor = Boolean(info.canAuthorWorlds && !info.publicMode);
   const canEditWorld = Boolean(canAuthor && world?.editable);
-  const isBook = activeTheme === "book";
 
   const handleSelectWorld = (nextId: string) => {
     if (nextId === worldId) return;
@@ -230,21 +229,6 @@ export default function HomeView() {
           </Alert>
         ) : null}
 
-        {/* Book Theme Framed Frontispiece Plate (replaces full-bleed backdrop on Home) */}
-        {isBook && world?.cover ? (
-          <figure
-            data-slot="book-frontispiece"
-            className="book-frontispiece m-0 w-full overflow-hidden border border-border bg-secondary"
-          >
-            <img
-              key={`frontispiece-${world.cover}`}
-              src={`/worlds/${world.cover}`}
-              alt=""
-              className="anim-backdrop h-[clamp(8rem,23vh,14rem)] w-full object-cover"
-            />
-          </figure>
-        ) : null}
-
         {/* Editorial Hero Showcase */}
         {world ? (
           <section
@@ -268,7 +252,7 @@ export default function HomeView() {
                   ) : null}
                 </div>
 
-                {world.cover && !isBook ? (
+                {world.cover ? (
                   <div className="hidden aspect-[16/10] w-64 shrink-0 overflow-hidden rounded-md border border-border bg-secondary shadow-[var(--card-shadow)] lg:block">
                     <img
                       key={`card-${world.cover}`}

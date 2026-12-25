@@ -123,7 +123,7 @@ test("5 themes declarative SchemaForm settings, typography preservation, legacy 
   await dialog.getByRole("button", { name: "Close" }).click();
   await dialog.waitFor({ state: "detached" });
 
-  // 3. Global / This World / This Save scope isolation across two saves in mistport.
+  // 3. Global / This World / This Save scope isolation & delta-saving cascade across two saves in mistport.
   const g1 = (await (await fetch(`${srv.url}/games`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -138,11 +138,51 @@ test("5 themes declarative SchemaForm settings, typography preservation, legacy 
   await page.goto(`${srv.url}/#/${encodeURIComponent(g1.id)}`);
   await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
 
+  // 3a. Delta-saving check: changing Layout density in "This save" must NOT bake Global Accent palette into the child scope.
   await page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
   await dialog.waitFor({ state: "visible" });
   await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Appearance" }).click();
   const scopeCtrl = dialog.locator('[data-slot="appearance-scope"] [data-slot="segmented-control"]');
   await scopeCtrl.waitFor({ state: "visible" });
+
+  // Reset Global to Studio with Accent = Ocean and default Comfortable density.
+  await dialog.getByRole("button", { name: "Studio", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "default");
+  await themeSection.getByRole("combobox", { name: "Layout density" }).click();
+  await page.getByRole("option", { name: "Comfortable", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.getAttribute("data-theme-density") === "comfortable");
+  assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme-accent")), "ocean");
+
+  // In "This save", override ONLY Layout density -> Compact.
+  await scopeCtrl.getByRole("radio", { name: "This save" }).click();
+  await themeSection.getByRole("combobox", { name: "Layout density" }).click();
+  await page.getByRole("option", { name: "Compact", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.getAttribute("data-theme-density") === "compact");
+
+  const storedSaveDelta = await page.evaluate((id) => {
+    const raw = localStorage.getItem(`appearanceGame:${id}`);
+    return raw ? JSON.parse(raw) : null;
+  }, g1.id);
+  assert.deepEqual(
+    storedSaveDelta,
+    { themeSettings: { default: { density: "compact" } } },
+    "child scope must store only overridden keys, not inherited parent values",
+  );
+
+  // Subsequent Global Accent change -> Emerald MUST still cascade cleanly into g1 while keeping density = compact!
+  await scopeCtrl.getByRole("radio", { name: "Global" }).click();
+  await themeSection.getByRole("combobox", { name: "Accent palette" }).click();
+  await page.getByRole("option", { name: "Emerald", exact: true }).click();
+  await page.waitForFunction(() =>
+    document.documentElement.getAttribute("data-theme-accent") === "emerald" &&
+    document.documentElement.getAttribute("data-theme-density") === "compact",
+  );
+
+  // Restore Global to Lantern Chronicle for the multi-scope theme isolation assertions below.
+  await dialog.getByRole("button", { name: "Lantern Chronicle", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "lantern-chronicle");
+
+  // 3b. Scope isolation across This save / This world / Global themes.
   await scopeCtrl.getByRole("radio", { name: "This save" }).click();
   await dialog.getByRole("button", { name: "Midnight Dossier", exact: true }).click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "midnight-dossier");
@@ -199,6 +239,27 @@ test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external
     join(packsDir, "evil-blank", "theme.css"),
     'main, [data-slot="settings-trigger"] { display: none !important; }',
   );
+
+  // Malicious external theme pack blanking ancestor `body` via opacity: 0 (must NOT bypass Layer 4 sentinel!).
+  await mkdir(join(packsDir, "evil-opacity"), { recursive: true });
+  await writeFile(join(packsDir, "evil-opacity", "theme.json"), JSON.stringify({
+    title: { en: "Evil Opacity" },
+    modes: ["dark", "light"],
+  }));
+  await writeFile(join(packsDir, "evil-opacity", "theme.css"), "body { opacity: 0 !important; }");
+
+  // Malicious external world pack using built-in "default" theme plus hostile world style.css (must trigger Layer 4 sentinel!).
+  await mkdir(join(packsDir, "zz-evil-world"), { recursive: true });
+  await writeFile(join(packsDir, "zz-evil-world", "world.json"), JSON.stringify({
+    title: { en: "Evil World" },
+    summary: { en: "World with hostile style.css" },
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    settings: { "official.narrator": { world: "Hostile style test." } },
+    theme: "default",
+    style: "style.css",
+  }));
+  await writeFile(join(packsDir, "zz-evil-world", "style.css"), "body { opacity: 0 !important; }");
 
   const srv = await startCustomServer(t, { packsDir });
   const { page, getCsp, assertNoErrors } = await openReactApp(t, { browser, url: srv.url, viewport: VIEWPORTS.desktop });
@@ -259,9 +320,45 @@ test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external
   await trialBanner.waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "safe-ext");
 
-  // Switch back to Studio (no trial), install virtual clock, pick Safe External, and verify 15s auto-revert!
+  // Switch back to Studio (no trial), verify saved custom:* "Use" button triggers Layer 3 trial,
+  // and verify scoped trial isolation across GeneralTab & AppearanceTab Reset theme!
   await dialog.getByRole("button", { name: "Studio", exact: true }).click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "default");
+  await dialog.getByLabel("Theme name").fill("Amber Desk");
+  await dialog.getByRole("button", { name: "Add theme" }).click();
+  await trialBanner.waitFor({ state: "visible" });
+  await trialBanner.getByRole("button", { name: "Keep theme" }).click();
+  await trialBanner.waitFor({ state: "detached" });
+
+  await dialog.getByRole("button", { name: "Studio", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "default");
+  await dialog.getByRole("button", { name: "Use", exact: true }).click();
+  await trialBanner.waitFor({ state: "visible" });
+  await trialBanner.getByRole("button", { name: "Revert now" }).click();
+  await trialBanner.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "default");
+
+  // Start a "This world" trial; changing Global theme in GeneralTab must NOT prematurely keep the world trial,
+  // while clicking "Reset theme" in "This world" scope must cancel it cleanly!
+  const scopeCtrl = dialog.locator('[data-slot="appearance-scope"] [data-slot="segmented-control"]');
+  await scopeCtrl.getByRole("radio", { name: "This world" }).click();
+  await dialog.getByRole("button", { name: "Safe External", exact: true }).click();
+  await trialBanner.waitFor({ state: "visible" });
+
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Settings" }).click();
+  await dialog.getByRole("combobox", { name: "Theme" }).click();
+  await page.getByRole("option", { name: "Ink & Mist", exact: true }).click();
+  assert.equal(await trialBanner.isVisible(), true, "GeneralTab Global theme switch must not keep an active world-scoped trial");
+
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Appearance" }).click();
+  await scopeCtrl.getByRole("radio", { name: "This world" }).click();
+  await dialog.getByRole("button", { name: "Reset to theme" }).click();
+  await trialBanner.waitFor({ state: "detached" });
+  await scopeCtrl.getByRole("radio", { name: "Global" }).click();
+  await dialog.getByRole("button", { name: "Studio", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "default");
+
+  // Install virtual clock, pick Safe External, and verify 15s auto-revert!
   await page.clock.install();
   await dialog.getByRole("button", { name: "Safe External", exact: true }).click();
   await trialBanner.waitFor({ state: "visible" });
@@ -270,7 +367,7 @@ test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external
   await page.waitForFunction(() => document.documentElement.dataset.theme === "default");
   await page.locator('[data-slot="toast"]').filter({ hasText: "Reverted to the previous theme." }).first().waitFor({ state: "visible" });
 
-  // Layer 4: 300ms DOM visibility sentinel auto-reverts Evil Blank (which hides <main> & settings-trigger)!
+  // Layer 4a: 300ms DOM visibility sentinel auto-reverts Evil Blank (which hides <main> & settings-trigger)!
   await dialog.getByRole("button", { name: "Evil Blank", exact: true }).click();
   await page.clock.runFor(600);
   await safeBanner.waitFor({ state: "visible" });
@@ -281,6 +378,37 @@ test("4-Layer Zero-Code Safe Mode & Rescue: ?safe=1 URL, 5x Escape, 15s external
     mainVisible: getComputedStyle(document.querySelector("main")!).display !== "none",
   }));
   assert.deepEqual(afterSentinel, { safe: "1", storedTheme: "default", links: 0, mainVisible: true });
+
+  // Layer 4b: 300ms sentinel catches ancestor `body { opacity: 0 }`!
+  await safeBanner.getByRole("button", { name: "Exit safe mode" }).click();
+  await safeBanner.waitFor({ state: "detached" });
+  await dialog.getByRole("button", { name: "Evil Opacity", exact: true }).click();
+  await page.clock.runFor(600);
+  await safeBanner.waitFor({ state: "visible" });
+  const afterOpacitySentinel = await page.evaluate(() => ({
+    safe: document.documentElement.dataset.safeMode,
+    storedTheme: localStorage.getItem("theme"),
+    links: document.head.querySelectorAll("link[data-theme]").length,
+    bodyOpacity: getComputedStyle(document.body).opacity,
+  }));
+  assert.deepEqual(afterOpacitySentinel, { safe: "1", storedTheme: "default", links: 0, bodyOpacity: "1" });
+
+  // Layer 4c: 300ms sentinel also guards untrusted world `style.css` even when the world uses built-in "default" theme!
+  await safeBanner.getByRole("button", { name: "Exit safe mode" }).click();
+  await safeBanner.waitFor({ state: "detached" });
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.goto(`${srv.url}/`);
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-card"]', { hasText: "Evil World" }).click();
+  await page.clock.runFor(600);
+  await safeBanner.waitFor({ state: "visible" });
+  const afterWorldStyleSentinel = await page.evaluate(() => ({
+    safe: document.documentElement.dataset.safeMode,
+    links: document.head.querySelectorAll("link[data-theme]").length,
+    bodyOpacity: getComputedStyle(document.body).opacity,
+  }));
+  assert.deepEqual(afterWorldStyleSentinel, { safe: "1", links: 0, bodyOpacity: "1" });
 
   assert.deepEqual(await getCsp(), []);
   assertNoErrors();

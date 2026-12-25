@@ -10,16 +10,6 @@ import { downloadBrowserSave, isLiveOnServer } from "@/lib/headless.ts";
 import { useApp } from "@/state/app.tsx";
 
 export type SavedGameItem = Start["games"][number];
-type ForkLineage = { game: string; step: number };
-
-function readForkLineage(game: SavedGameItem): ForkLineage | undefined {
-  const candidate = (game as SavedGameItem & { forkedFrom?: unknown }).forkedFrom;
-  if (!candidate || typeof candidate !== "object") return undefined;
-  const { game: source, step } = candidate as { game?: unknown; step?: unknown };
-  return typeof source === "string" && source.length > 0 && typeof step === "number" && Number.isFinite(step)
-    ? { game: source, step }
-    : undefined;
-}
 
 export function SavesSection({
   games,
@@ -103,7 +93,7 @@ export function SavesSection({
                 }
               })();
               const removedWorld = game.world !== null && !knownWorlds.has(game.world);
-              const forkedFrom = readForkLineage(game);
+              const forkedFrom = game.forkedFrom;
               const forkSource = forkedFrom ? (titleById.get(forkedFrom.game) ?? forkedFrom.game) : undefined;
               const downloadHref = `/games/${encodeURIComponent(game.id)}/save`;
               const rowDeleting = deletingId === game.id;

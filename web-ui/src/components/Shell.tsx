@@ -7,7 +7,7 @@ import { useApp } from "@/state/app.tsx";
 /**
  * Persistent application chrome:
  * - Skip-to-main-content link for keyboard & screen-reader users
- * - World cover backdrop (smoothly faded, hidden on `panel` theme during `.game`)
+ * - World cover backdrop (smoothly faded, controlled by Theme Pack CSS)
  * - Quiet left navigation rail on desktop (`sm:flex`) and safe-area bottom bar on mobile (`sm:hidden`)
  * - Semantic `<main id="main-content">` landmark hosting the active feature view
  */

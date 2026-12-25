@@ -174,17 +174,6 @@ export function resolveTheme(
   return resolveThemeSelection(themes, selectedTheme, world?.theme);
 }
 
-export function resolveMode(
-  meta: Start["themes"][number] | undefined,
-  savedMode: "dark" | "light" | null,
-  preferred?: "dark" | "light",
-): "dark" | "light" {
-  const modes = meta?.modes ?? ["dark"];
-  if (savedMode && modes.includes(savedMode)) return savedMode;
-  if (preferred && modes.includes(preferred)) return preferred;
-  return modes[0]!;
-}
-
 let themeTurn = 0;
 /** Applies theme dataset attributes, declarative theme settings, scoped overrides, and atomic CSS swaps (or Safe Mode unload). */
 export async function applyThemeStyles(

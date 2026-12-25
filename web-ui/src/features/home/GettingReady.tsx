@@ -68,7 +68,7 @@ function RadioPillGroup({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, idx: number) => {
     if (options.length <= 1) return;
-    const rtl = typeof getComputedStyle === "function" && getComputedStyle(event.currentTarget).direction === "rtl";
+    const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
     let next: number | undefined;
     if (event.key === "ArrowRight") next = (idx + (rtl ? -1 : 1) + options.length) % options.length;
     else if (event.key === "ArrowLeft") next = (idx + (rtl ? 1 : -1) + options.length) % options.length;

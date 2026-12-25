@@ -47,7 +47,7 @@ export function SegmentedControl<T extends string = string>({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIdx: number) => {
     if (enabledIndices.length <= 1) return;
-    const rtl = typeof getComputedStyle === "function" && getComputedStyle(event.currentTarget).direction === "rtl";
+    const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
     const pos = enabledIndices.indexOf(currentIdx);
     if (pos < 0) return;
     let targetPos: number | undefined;
