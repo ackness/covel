@@ -12,8 +12,6 @@ export type DialogueLine = {
   text: string;
 };
 
-export type StorySegment = { type: "dialogue"; line: DialogueLine } | { type: "narration"; text: string };
-
 const SPEAKER = /^\s*([^:\uff1a\n]{1,60}?)\s*[:\uff1a]\s*(.*)$/;
 const PAREN_NOTE = /\s*(?:\([^)]*\)|\uff08[^\uff09]*\uff09)\s*$/;
 const RULE = /^\s*-{3,}\s*$/;
@@ -46,26 +44,6 @@ export function matchDialogueLine(rawLine: string, cast: readonly CastMember[], 
   const found = cast.find((m) => norm(m.name) === key) ?? (strippedKey ? cast.find((m) => norm(m.name) === strippedKey) : undefined);
   if (!found) return undefined;
   return { speaker: found.name, ...(found.avatar ? { avatar: found.avatar } : {}), text: speech };
-}
-
-/** Splits paragraph lines into alternating narration runs and matched dialogue lines for Read view. */
-export function splitDialogueParagraph(lines: readonly string[], cast: readonly CastMember[], streaming = false): StorySegment[] {
-  const segments: StorySegment[] = [];
-  let plain: string[] = [];
-  const flush = () => {
-    if (plain.length === 0) return;
-    segments.push({ type: "narration", text: plain.join("\n") });
-    plain = [];
-  };
-  for (let i = 0; i < lines.length; i++) {
-    const matched = matchDialogueLine(lines[i]!, cast, streaming && i === lines.length - 1);
-    if (matched) {
-      flush();
-      segments.push({ type: "dialogue", line: matched });
-    } else plain.push(lines[i]!);
-  }
-  flush();
-  return segments;
 }
 
 /** Parses plain story text into dialogue and narration beats for line-by-line stage readers. */

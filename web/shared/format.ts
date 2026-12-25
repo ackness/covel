@@ -1,6 +1,6 @@
 import type { Json } from "#kernel";
 import type { Proposal } from "#contracts/propose";
-import type { Start, ViewBlock } from "../messages.ts";
+import type { Start } from "../messages.ts";
 
 /** Draw the same entries both clients will send, including nested fields and lists. */
 export function proposalCards(add: Proposal["add"], plugins: Start["plugins"], language: string) {
@@ -23,7 +23,6 @@ export function proposalCards(add: Proposal["add"], plugins: Start["plugins"], l
 }
 
 export type Inline = string | { type: "br" } | { type: "strong" | "em"; text: string };
-export type ProseBlock = { type: "p"; children: Inline[] } | { type: "quote"; paragraphs: Inline[][] } | { type: "hr" };
 
 const INLINE = /\n|\*\*([^\s*](?:[^\n]*?[^\s*])?)\*\*|(?<!\*)\*([^\s*](?:[^*\n]*?[^\s*])?)\*/g;
 const OPEN = /(\*{1,2})([^\s*][^*]*?)\*?$/;
@@ -48,42 +47,6 @@ export function parseInline(text: string, streaming = false): Inline[] {
   }
   if (tail) nodes.push(tail);
   return nodes;
-}
-
-export type RawProseBlock = { type: "hr" } | { type: "p" | "quote"; lines: string[] };
-
-/** Splits raw story markdown into non-empty paragraphs, blockquotes and rules, preserving live streaming tail state. */
-export function splitProseBlocks(text: string, streaming = false): { blocks: RawProseBlock[]; tailLive: boolean } {
-  const clean = text.replace(/\r\n?/g, "\n");
-  const raw: RawProseBlock[] = [];
-  for (const line of clean.split("\n")) {
-    if (/^\s*$/.test(line)) raw.push({ type: "p", lines: [] });
-    else if (/^\s*-{3,}\s*$/.test(line)) raw.push({ type: "hr" });
-    else {
-      const q = /^\s*> ?(.*)$/.exec(line);
-      const type = q ? "quote" : "p";
-      const last = raw.at(-1);
-      if (last?.type === type) last.lines.push(q ? q[1]! : line);
-      else raw.push({ type, lines: [q ? q[1]! : line] });
-    }
-  }
-  return {
-    blocks: raw.filter((b) => b.type === "hr" || b.lines.length > 0),
-    tailLive: streaming && !/\n\s*\n\s*$/.test(clean),
-  };
-}
-
-/** Splits story text into paragraphs, blockquotes and rules, with safe inline emphasis. */
-export function parseProse(text: string, streaming = false): ProseBlock[] {
-  const { blocks: kept, tailLive } = splitProseBlocks(text, streaming);
-  return kept.map((b, i): ProseBlock => {
-    const live = tailLive && i === kept.length - 1;
-    if (b.type === "hr") return { type: "hr" };
-    const body = b.lines.join("\n");
-    if (b.type === "p") return { type: "p", children: parseInline(body, live) };
-    const parts = body.split(/\n\s*\n/).filter((p) => p.trim());
-    return { type: "quote", paragraphs: parts.length ? parts.map((p, j) => parseInline(p, live && j === parts.length - 1)) : [[]] };
-  });
 }
 
 /** Picks the world for the start page: current selection, else the world played last, else the first. */

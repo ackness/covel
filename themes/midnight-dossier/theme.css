@@ -24,8 +24,6 @@ html[data-mode="light"] {
   --line: #cbd6e2; --line-strong: #7b8fa6; --card-shadow: 0 1px 2px rgb(19 26 35 / 0.08);
   --stage-box-bg: rgb(255 255 255 / 0.94); --stage-hud-bg: rgb(255 255 255 / 0.9);
 }
-html[data-mode="light"] .home, html[data-mode="light"] .game { background: transparent; }
-html[data-mode="light"] .hero h1 { text-shadow: none; }
 
 /* Declarative settings: signal lamp color, drafting grid & corner geometry */
 html[data-theme-signal="cyan"] { --accent: #58c7e8; --accent-2: #85b8f5; --em-color: #9ce0f5; --fill: var(--accent); }

@@ -26,8 +26,6 @@ html[data-mode="light"] {
   --page-bg: radial-gradient(ellipse 85% 48% at 50% -10%, rgb(36 90 97 / 0.06), transparent 64%), var(--ground);
   --stage-box-bg: rgb(250 250 246 / 0.94); --stage-hud-bg: rgb(250 250 246 / 0.9);
 }
-html[data-mode="light"] .home, html[data-mode="light"] .game { background: transparent; }
-html[data-mode="light"] .hero h1 { text-shadow: none; }
 
 /* Declarative setting: paper & ink tone */
 html[data-theme-ink="slate"] { --accent: #9fb4c9; --em-color: #c6d7e8; }

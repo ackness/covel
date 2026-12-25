@@ -31,8 +31,6 @@ html[data-mode="light"] {
   --card-shadow: 0 2px 10px -4px rgb(37 30 22 / 0.15), inset 0 1px 0 rgb(255 255 255 / 0.7);
   --stage-box-bg: rgb(251 247 238 / 0.95); --stage-hud-bg: rgb(251 247 238 / 0.92);
 }
-html[data-mode="light"] .home, html[data-mode="light"] .game { background: transparent; }
-html[data-mode="light"] .hero h1 { text-shadow: none; }
 
 /* Declarative setting: chronicle palette */
 html[data-theme-tone="oak"] { --accent: #d8ad62; --accent-bg: linear-gradient(100deg, #a87e34, var(--accent)); }

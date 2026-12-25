@@ -16,9 +16,7 @@ import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 import type { DirtyGuard } from "./index.tsx";
 
-type UiProviderType = ProviderType | "vercel";
-
-const PROVIDER_PRESETS: readonly { label: string; name: string; type: UiProviderType; url: string }[] = [
+const PROVIDER_PRESETS: readonly { label: string; name: string; type: ProviderType; url: string }[] = [
   { label: "OpenAI", name: "openai", type: "openai", url: "" },
   { label: "Anthropic", name: "anthropic", type: "anthropic", url: "" },
   { label: "Google", name: "google", type: "google", url: "" },
@@ -27,7 +25,7 @@ const PROVIDER_PRESETS: readonly { label: string; name: string; type: UiProvider
   { label: "Ollama", name: "ollama", type: "openai-compatible", url: "http://127.0.0.1:11434/v1" },
 ];
 
-const BUILTIN_TASKS: readonly [string, string, boolean, string?][] = [
+const BUILTIN_TASKS: readonly [string, string, boolean][] = [
   ["default", "role_default", true],
   ["narrate", "role_narrate", false],
   ["judge", "role_judge", false],
@@ -35,21 +33,16 @@ const BUILTIN_TASKS: readonly [string, string, boolean, string?][] = [
   ["author", "role_author", false],
   ["speech", "role_speech", false],
   ["image", "role_image", false],
-  ["decision", "task_decision", false, "Decision"],
+  ["decision", "task_decision", false],
 ];
 
-const PROVIDER_TYPES: readonly [UiProviderType, string, string, string?][] = [
+const PROVIDER_TYPES: readonly [ProviderType, string, string][] = [
   ["openai-compatible", "provider_openai_compatible", "https://api.example.com/v1"],
   ["openai", "provider_openai", "https://api.openai.com/v1"],
   ["anthropic", "provider_anthropic", "https://api.anthropic.com/v1"],
   ["google", "provider_google", "https://generativelanguage.googleapis.com/v1beta"],
-  ["vercel", "provider_vercel", "https://ai-gateway.vercel.sh/v4/ai", "Vercel AI Gateway"],
+  ["vercel", "provider_vercel", "https://ai-gateway.vercel.sh/v4/ai"],
 ];
-
-const tr = (t: (k: string) => string, key: string, fallback?: string) => {
-  const val = t(key);
-  return fallback && val === key ? fallback : val;
-};
 
 const EFFORTS: readonly ReasoningEffort[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const EFFORT_EMPTY = "__covel_effort_unset__";
@@ -74,10 +67,10 @@ const nextUid = () => uidSeq++;
 const encodeStop = (s: string) => s.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
 const decodeStop = (s: string) => s.replace(/\\([\\nrt])/g, (_, c: string) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : "\\"));
 
-type DraftProvider = { uid: number; name: string; type: UiProviderType; url: string; apiKey: string; hasKey: boolean; keySource: "env" | "file" | "none" };
+type DraftProvider = { uid: number; name: string; type: ProviderType; url: string; apiKey: string; hasKey: boolean; keySource: "env" | "file" | "none" };
 type DraftParams = Record<string, string>;
 type DraftStop = { uid: number; value: string };
-type DraftTask = { uid: number; key: string; origKey?: string; builtin: boolean; labelKey?: string; labelFallback?: string; required?: boolean; model: string; params: DraftParams; stops: DraftStop[] };
+type DraftTask = { uid: number; key: string; origKey?: string; builtin: boolean; labelKey?: string; required?: boolean; model: string; params: DraftParams; stops: DraftStop[] };
 type DraftPrice = { uid: number; model: string; input: string; cached: string; output: string };
 type TestState = { status: "idle" | "ok" | "error"; message: string };
 
@@ -125,12 +118,11 @@ function buildTasks(config: Start["modelConfig"]): DraftTask[] {
   const seen = new Set(BUILTIN_TASKS.map(([key]) => key));
   const extras = [...new Set([...Object.keys(config.text), ...Object.keys(config.params ?? {})])].filter((k) => !seen.has(k));
   return [
-    ...BUILTIN_TASKS.map(([key, labelKey, required, labelFallback]) => ({
+    ...BUILTIN_TASKS.map(([key, labelKey, required]) => ({
       uid: nextUid(),
       key,
       builtin: true,
       labelKey,
-      labelFallback,
       required,
       model: config.text[key] ?? "",
       params: toDraftParams(config.params?.[key]),
@@ -188,10 +180,10 @@ function PublicModelsPanel({
   const initial = pm.active ?? { type: choices[0]!.type, url: choices[0]!.url, model: "", hasKey: false };
 
   const [url, setUrl] = useState(initial.url);
-  const [type, setType] = useState<UiProviderType>(initial.type);
+  const [type, setType] = useState<ProviderType>(initial.type);
   const [model, setModel] = useState(initial.model);
   const [apiKey, setApiKey] = useState("");
-  const [baseline, setBaseline] = useState<{ url: string; type: UiProviderType; model: string }>({ url: initial.url, type: initial.type, model: initial.model });
+  const [baseline, setBaseline] = useState({ url: initial.url, type: initial.type, model: initial.model });
   const [busy, setBusy] = useState(false);
   const [statusError, setStatusError] = useState("");
 
@@ -307,14 +299,14 @@ function PublicModelsPanel({
             <label htmlFor="pub-model-type" className="text-xs font-medium text-foreground">
               {t("provider_type")}
             </label>
-            <Select value={type} onValueChange={(next) => setType(next as UiProviderType)}>
+            <Select value={type} onValueChange={(next) => setType(next as ProviderType)}>
               <SelectTrigger id="pub-model-type" aria-label={t("provider_type")}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {PROVIDER_TYPES.map(([val, labelKey, , fb]) => (
+                {PROVIDER_TYPES.map(([val, labelKey]) => (
                   <SelectItem key={val} value={val}>
-                    {tr(t, labelKey, fb)}
+                    {t(labelKey)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -533,7 +525,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
     const modelName = slash > 0 ? target.slice(slash + 1) : "";
     const draft = providers.find((p) => p.name.trim() === provName);
     const url = draft?.url.trim() ?? "";
-    const taskLabel = task?.labelKey ? tr(t, task.labelKey, task.labelFallback) : taskKey;
+    const taskLabel = task?.labelKey ? t(task.labelKey) : taskKey;
     if (!provName || !modelName || !draft || (draft.type === "openai-compatible" && !url)) {
       return { status: "error", message: `${t("invalid_input")} (${taskLabel})` };
     }
@@ -593,7 +585,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
     );
   }
 
-  const urlHint = (type: UiProviderType) => {
+  const urlHint = (type: ProviderType) => {
     const [, , hint] = PROVIDER_TYPES.find(([id]) => id === type) ?? PROVIDER_TYPES[0]!;
     return type === "openai-compatible" ? hint : `${t("provider_url_default")} (${hint})`;
   };
@@ -617,7 +609,7 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
     }
     for (const task of tasks) {
       const key = task.key.trim();
-      const label = task.labelKey ? tr(t, task.labelKey, task.labelFallback) : key || t("task_name");
+      const label = task.labelKey ? t(task.labelKey) : key || t("task_name");
       const parsed = parseDraftParams(task.params, task.stops);
       if (!parsed) return setSaveError(`${t("invalid_input")} (${label})`);
       const hasData = Boolean(task.model.trim()) || Object.keys(parsed).length > 0;
@@ -766,10 +758,10 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div className="space-y-1">
                     <span className="text-xs text-muted-foreground">{t("provider_type")}</span>
-                    <Select value={p.type} onValueChange={(next) => setProviders((prev) => prev.map((item) => (item.uid === p.uid ? { ...item, type: next as UiProviderType } : item)))}>
+                    <Select value={p.type} onValueChange={(next) => setProviders((prev) => prev.map((item) => (item.uid === p.uid ? { ...item, type: next as ProviderType } : item)))}>
                       <SelectTrigger aria-label={t("provider_type")}><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        {PROVIDER_TYPES.map(([val, labelKey, , fb]) => <SelectItem key={val} value={val}>{tr(t, labelKey, fb)}</SelectItem>)}
+                        {PROVIDER_TYPES.map(([val, labelKey]) => <SelectItem key={val} value={val}>{t(labelKey)}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   </div>
@@ -819,11 +811,11 @@ export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard:
               <SurfaceCard key={task.uid} className="space-y-2 py-2.5">
                 {task.builtin ? (
                   <SettingRow
-                    label={tr(t, task.labelKey!, task.labelFallback)}
+                    label={t(task.labelKey!)}
                     className="py-0.5"
                     control={
                       <div className="flex w-full items-center gap-1.5 sm:w-auto">
-                        <Input className="w-full sm:w-56" value={task.model} placeholder={placeholder} aria-label={tr(t, task.labelKey!, task.labelFallback)} onChange={(e) => { const val = e.target.value; updateTask((prev) => ({ ...prev, model: val })); }} />
+                        <Input className="w-full sm:w-56" value={task.model} placeholder={placeholder} aria-label={t(task.labelKey!)} onChange={(e) => { const val = e.target.value; updateTask((prev) => ({ ...prev, model: val })); }} />
                         {task.key === "decision" ? (
                           <form action={runTest}>
                             <input type="hidden" name="task" value="decision" />

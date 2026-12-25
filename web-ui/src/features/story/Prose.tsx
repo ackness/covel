@@ -5,7 +5,7 @@ import remarkGfm from "remark-gfm";
 import { AssetImage } from "@/components/AssetImage.tsx";
 import { KeyCap } from "@/components/KeyCap.tsx";
 import { openLightboxFromElement } from "@/components/MediaLightbox.tsx";
-import { MediaView, safeHttpUrl, type CardMedia } from "@/components/MediaView.tsx";
+import { MediaView, safeHttpUrl } from "@/components/MediaView.tsx";
 import { MeterBar } from "@/components/patterns.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { matchDialogueLine, parseInline, type CastMember, type DialogueLine, type Inline } from "@/lib/headless.ts";
@@ -68,9 +68,7 @@ export function renderInline(nodes: Inline[]): ReactNode {
   return nodes.map((node, i) => {
     if (typeof node === "string") return <Fragment key={i}>{node}</Fragment>;
     if (node.type === "br") return <br key={i} />;
-    if (node.type === "em") return <em key={i}>{node.text}</em>;
-    if (node.type === "strong") return <strong key={i}>{node.text}</strong>;
-    return <code key={i} className="rounded-sm bg-secondary px-1 py-0.5 font-mono text-[0.88em]">{node.text}</code>;
+    return node.type === "em" ? <em key={i}>{node.text}</em> : <strong key={i}>{node.text}</strong>;
   });
 }
 
@@ -81,7 +79,7 @@ function splitCastMarkdown(text: string, cast: readonly CastMember[], streaming:
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const chunks: CastChunk[] = [];
   let buf: string[] = [];
-  let fence = "";
+  let fence: { ch: string; len: number } | null = null;
   const flush = () => {
     const joined = buf.join("\n").trim();
     if (joined) chunks.push({ type: "md", text: joined });
@@ -89,11 +87,15 @@ function splitCastMarkdown(text: string, cast: readonly CastMember[], streaming:
   };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    const fenceHit = /^\s*(`{3,}|~{3,})/.exec(line);
+    const fenceHit = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fenceHit) {
       const mark = fenceHit[1]!;
-      if (!fence) fence = mark[0]!;
-      else if (mark[0] === fence) fence = "";
+      const rest = fenceHit[2]!;
+      if (!fence) {
+        if (mark[0] === "~" || !rest.includes("`")) fence = { ch: mark[0]!, len: mark.length };
+      } else if (mark[0] === fence.ch && mark.length >= fence.len && /^\s*$/.test(rest)) {
+        fence = null;
+      }
       buf.push(line);
       continue;
     }
@@ -228,9 +230,7 @@ export function BlockView({
   }
 
   if (block.type === "card") {
-    const media =
-      (block as typeof block & { media?: CardMedia }).media ??
-      (block.image !== undefined ? { kind: "image" as const, src: block.image, alt: block.title } : undefined);
+    const media = block.media ?? (block.image !== undefined ? { kind: "image" as const, src: block.image, alt: block.title } : undefined);
     return (
       <section data-slot="side-card" data-plugin={plugin} className={cn("card min-w-0 overflow-hidden rounded-md border border-border bg-card p-3.5 shadow-[var(--card-shadow)] space-y-2.5", className)}>
         {media ? <MediaView media={media} fallbackAlt={block.title} loadingLabel={loadingLabel} failedLabel={failedLabel} /> : null}

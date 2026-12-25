@@ -115,13 +115,7 @@ function RadioPillGroup({
 
 function isCustomized(world: WorldInfo, draft: ReadyDraft): boolean {
   const defaultMain = world.main ?? "official.narrator";
-  const defaultSet = new Set(world.plugins ?? [defaultMain]);
-  const currentSet = new Set(draft.plugins);
-  return (
-    draft.main !== defaultMain ||
-    currentSet.size !== defaultSet.size ||
-    [...currentSet].some((id) => !defaultSet.has(id))
-  );
+  return draft.main !== defaultMain || !samePluginSet(draft.plugins, world.plugins ?? [defaultMain]);
 }
 
 export function GettingReady({

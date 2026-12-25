@@ -16,7 +16,7 @@ import { loadWorld } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent } from "../web/messages.ts";
-import { castFromScene, matchDialogueLine, parseDialogue, splitDialogueParagraph, type CastMember } from "../web/shared/dialogue.ts";
+import { castFromScene, matchDialogueLine, parseDialogue, type CastMember } from "../web/shared/dialogue.ts";
 import { createWeb } from "../web/server.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
@@ -219,18 +219,6 @@ test("web/shared/dialogue parses ASCII and fullwidth speaker lines strictly agai
   assert.equal(matchDialogueLine("Warning: high tide ahead.", cast), undefined);
   assert.equal(matchDialogueLine("Su Yao:", cast, false), undefined);
   assert.deepEqual(matchDialogueLine("Su Yao:", cast, true), { speaker: "Su Yao", avatar: "w/su.webp", text: "" });
-
-  // Mixed paragraphs split cleanly into narration and dialogue beats.
-  const segments = splitDialogueParagraph(
-    ["Rain taps the pier.", 'Su Yao: "Listen."', 'Old Ge: "The tide turns."', "The bell fades."],
-    cast,
-  );
-  assert.deepEqual(segments, [
-    { type: "narration", text: "Rain taps the pier." },
-    { type: "dialogue", line: { speaker: "Su Yao", avatar: "w/su.webp", text: '"Listen."' } },
-    { type: "dialogue", line: { speaker: "Old Ge", text: '"The tide turns."' } },
-    { type: "narration", text: "The bell fades." },
-  ]);
 
   // Line-by-line stage helper strips blank lines and rules while preserving speaker metadata.
   assert.deepEqual(parseDialogue('Fog rolls in.\n---\nSu Yao: "Come quickly."\n\n> Old Ge: "Right behind you."', cast), [

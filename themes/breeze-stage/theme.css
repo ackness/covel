@@ -41,8 +41,6 @@ html[data-mode="light"] {
   --stage-hud-bg: rgb(255 255 255 / 0.82); --stage-hud-border: rgb(20 56 82 / 0.2);
   --stage-box-bg: rgb(255 255 255 / 0.88); --stage-box-border: rgb(184 61 110 / 0.36);
 }
-html[data-mode="light"] .home { background: transparent; }
-html[data-mode="light"] .hero h1 { text-shadow: none; }
 
 /* Ambient coastal light shimmer drift */
 @keyframes breeze-shimmer {
