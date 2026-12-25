@@ -1,26 +1,44 @@
+import { CUSTOM_PREFIX, loadCustomThemes, saveAppearance } from "../appearance.ts";
 import { el } from "../dom.ts";
 import { activeMode, applyTheme, open, resolvedTheme, state, t, type WorldInfo } from "../start.ts";
 import { isDeveloperMode, setDeveloperMode } from "./developer.ts";
 
-export function createGeneralSection(world: WorldInfo | undefined, onModeChange: () => void, onClose: () => void, onDeveloperChange?: (on: boolean) => void): HTMLElement {
+export function createGeneralSection(
+  world: WorldInfo | undefined,
+  onModeChange: () => void,
+  onClose: () => void,
+  onThemeChange: () => void = () => {},
+  onDeveloperChange?: (on: boolean) => void,
+): { element: HTMLElement; syncThemes: () => void } {
   const base = (tag: string) => new Intl.Locale(tag).language;
   const known = state.info.languages.find((tag) => tag === state.language) ?? state.info.languages.find((tag) => base(tag) === base(state.language));
-  const validTheme = state.theme === "follow" || state.info.themes.some((item) => item.id === state.theme) ? state.theme : "panel";
-  const themes = el(
-    "select",
-    {
-      ariaLabel: t("theme"),
-      onchange: async () => {
-        state.theme = themes.value;
-        localStorage.setItem("theme", state.theme);
-        await applyTheme(world);
-        syncModeRow();
-        onModeChange();
-      },
+  const themes = el("select", {
+    ariaLabel: t("theme"),
+    onchange: async () => {
+      if (themes.value.startsWith(CUSTOM_PREFIX)) saveAppearance({});
+      state.theme = themes.value;
+      localStorage.setItem("theme", state.theme);
+      await applyTheme(world);
+      syncModeRow();
+      onModeChange();
+      onThemeChange();
     },
-    ...state.info.themes.map((item) => el("option", { value: item.id, selected: item.id === validTheme }, item.title)),
-    el("option", { value: "follow", selected: validTheme === "follow" }, t("follow_world")),
-  );
+  });
+  const syncThemes = () => {
+    const custom = loadCustomThemes();
+    const valid =
+      state.theme === "follow" ||
+      state.info.themes.some((item) => item.id === state.theme) ||
+      custom.some((item) => `${CUSTOM_PREFIX}${item.id}` === state.theme)
+        ? state.theme
+        : "panel";
+    themes.replaceChildren(
+      ...state.info.themes.map((item) => el("option", { value: item.id, selected: item.id === valid }, item.title)),
+      ...custom.map((item) => el("option", { value: `${CUSTOM_PREFIX}${item.id}`, selected: `${CUSTOM_PREFIX}${item.id}` === valid }, item.name)),
+      el("option", { value: "follow", selected: valid === "follow" }, t("follow_world")),
+    );
+    syncModeRow();
+  };
   const languages = el(
     "select",
     {
@@ -39,22 +57,24 @@ export function createGeneralSection(world: WorldInfo | undefined, onModeChange:
   const modeButton = el("button", {
     type: "button",
     onclick: () => {
-      const next = activeMode(resolvedTheme(world).meta) === "dark" ? "light" : "dark";
+      const { meta, custom } = resolvedTheme(world);
+      const next = activeMode(meta, custom?.mode) === "dark" ? "light" : "dark";
       state.mode = next;
       localStorage.setItem("mode", next);
       document.documentElement.dataset.mode = next;
       syncModeRow();
       onModeChange();
+      onThemeChange();
     },
   });
   const modeRow = el("div", { className: "settings-row" }, el("span", { textContent: t("appearance") }), modeButton);
   const syncModeRow = () => {
-    const meta = resolvedTheme(world).meta;
+    const { meta, custom } = resolvedTheme(world);
     const dual = (meta?.modes.length ?? 1) > 1;
     modeRow.hidden = !dual;
-    modeButton.textContent = activeMode(meta) === "dark" ? t("light_mode") : t("dark_mode");
+    modeButton.textContent = activeMode(meta, custom?.mode) === "dark" ? t("light_mode") : t("dark_mode");
   };
-  syncModeRow();
+  syncThemes();
   const widths = el(
     "select",
     {
@@ -83,7 +103,7 @@ export function createGeneralSection(world: WorldInfo | undefined, onModeChange:
         },
       })
     : undefined;
-  return el(
+  const element = el(
     "div",
     { className: "settings-grid" },
     el("div", { className: "settings-row" }, el("span", { textContent: t("language") }), languages),
@@ -92,4 +112,5 @@ export function createGeneralSection(world: WorldInfo | undefined, onModeChange:
     el("div", { className: "settings-row" }, el("span", { textContent: t("reading_width") }), widths),
     devButton && el("div", { className: "settings-row" }, el("span", { textContent: t("developer_mode") }), devButton),
   );
+  return { element, syncThemes };
 }

@@ -19,7 +19,7 @@ export const grantPermissionSchema = z.object({
 });
 export const revokePermissionSchema = z.object({ id: pluginIdSchema });
 
-function sanitizePathError(message: string, folder: string, gamesPath?: string): string {
+export function sanitizePathError(message: string, folder: string, gamesPath?: string): string {
   const packName = basename(folder);
   const normFolder = folder.replaceAll("\\", "/");
   let clean = message.replaceAll(folder, packName).replaceAll(normFolder, packName);
@@ -146,6 +146,15 @@ export function grantPermission(packs: Packs, gamesPath: string, rawInput: z.inf
   const next = { ...trusted, [entry.id]: expectedToken };
   writeTrust(path, next);
   return { digest: fresh.digest, uses: fresh.uses };
+}
+
+/** Validates trusted.json and computes the updated map if any of `ids` are currently consented. */
+export function planRevocations(gamesPath: string, ids: readonly string[]): { path: string; next?: Record<string, string> } {
+  if (!gamesPath || gamesPath === ":memory:") throw fail("not_allowed", "Trust file is not configured");
+  const { path, trusted } = loadTrust(gamesPath);
+  const drop = new Set(ids.map((raw) => pluginIdSchema.parse(raw)).filter((id) => Object.hasOwn(trusted, id)));
+  if (drop.size === 0) return { path };
+  return { path, next: Object.fromEntries(Object.entries(trusted).filter(([key]) => !drop.has(key))) };
 }
 
 /** Revokes consent for an outside plugin by removing it from trusted.json. */

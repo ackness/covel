@@ -1,6 +1,7 @@
 import type { ExternalPluginPermission, Start } from "../../messages.ts";
 import { el } from "../dom.ts";
 import { address, open, post, readPluginDefaults, state, t, writePluginDefaults } from "../start.ts";
+import { createInstallPanel } from "./install.ts";
 import { createSchemaForm } from "./schema-form.ts";
 
 type PermissionUpdate = {
@@ -29,6 +30,7 @@ export function createPluginsSection(): HTMLElement {
   let confirmingId: string | undefined;
   let busyId: string | undefined;
   let homeDirty = false;
+  const installPanel = state.info.canInstallPacks ? createInstallPanel(() => { scheduleHomeRefresh(); render(); }) : undefined;
 
   const scheduleHomeRefresh = () => {
     if (homeDirty) return;
@@ -40,17 +42,21 @@ export function createPluginsSection(): HTMLElement {
 
   async function mutate(kind: "grant" | "revoke", perm: ExternalPluginPermission): Promise<void> {
     if (busyId || (kind === "grant" && !perm.digest)) return;
+    const reqLang = state.language;
     busyId = perm.id;
     notices.delete(perm.id);
     render();
     const res = await post<PermissionUpdate>(
-      kind === "grant" ? "/permissions/grant" : "/permissions/revoke",
+      address(kind === "grant" ? "/permissions/grant" : "/permissions/revoke"),
       kind === "grant" ? { id: perm.id, digest: perm.digest!, uses: perm.uses } : { id: perm.id },
     );
     busyId = undefined;
+    const stale = state.language !== reqLang || !section.isConnected || !section.closest("dialog[open]");
     if ("error" in res) {
+      if (stale) return;
       if (kind === "grant" && res.error.code === "conflict") {
         const latest = await fetch(address("/permissions")).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+        if (state.language !== reqLang || !section.isConnected || !section.closest("dialog[open]")) return;
         if (latest && Array.isArray(latest.permissions)) state.info.permissions = latest.permissions;
         confirmingId = undefined;
         notices.set(perm.id, t("perm_changed_retry"));
@@ -58,6 +64,10 @@ export function createPluginsSection(): HTMLElement {
         notices.set(perm.id, t(res.error.code));
       }
       return render();
+    }
+    if (stale) {
+      if (!location.hash.slice(2)) void open();
+      return;
     }
     state.info.permissions = res.permissions;
     state.info.plugins = res.plugins;
@@ -184,6 +194,7 @@ export function createPluginsSection(): HTMLElement {
     section.replaceChildren(
       ...(configurable.length > 0 ? [el("h3", { textContent: t("plugin_defaults") }), ...defaultsCards] : []),
       ...(perms.length > 0 ? [el("h3", { textContent: t("permissions") }), ...perms.map(permissionCard)] : []),
+      ...(installPanel ? [el("h3", { textContent: t("install_packs") }), installPanel] : []),
       el("h3", { textContent: t("plugins") }),
       ...state.info.plugins.map((p) =>
         el(
