@@ -158,5 +158,22 @@
   "perm_confirm_changed": "确认允许这个变更后的版本？",
   "perm_grant": "授予许可",
   "perm_revoke": "撤销许可",
-  "perm_digest": "摘要"
+  "perm_digest": "摘要",
+  "gameplay_story": "纯粹叙事",
+  "gameplay_story_summary": "专注文字故事、笔记与建议，不启用骰子与数值系统。",
+  "gameplay_tabletop-rpg": "桌面跑团",
+  "gameplay_tabletop-rpg_summary": "启用属性、检定、装备、D&D 战斗、任务、图鉴与世界时间。",
+  "gameplay_visual-novel": "舞台与剧情",
+  "gameplay_visual-novel_summary": "启用对话叙事、舞台场景、立绘、好感、关系网与世界时间。",
+  "gameplay_chronicle": "编年史与群像",
+  "gameplay_chronicle_summary": "启用世界时间、图鉴、人物与势力关系、任务与状态追踪。",
+  "customize_gameplay": "自定义玩法与插件",
+  "gameplay_pack": "玩法组合",
+  "gameplay_default": "使用世界默认配置",
+  "narrator_slot": "叙事方式",
+  "combat_slot": "战斗系统",
+  "combat_none": "无战斗",
+  "extra_plugins": "附加插件",
+  "reset_world_default": "恢复世界默认",
+  "customized_badge": "已自定义"
 }
