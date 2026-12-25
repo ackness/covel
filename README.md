@@ -123,7 +123,7 @@ The web page ships eight pure-data themes under `themes/<id>/` (`panel`, `book`,
   pnpm --dir site run preview
   ```
 
-Architecture and development notes live in [dev/design.md](dev/design.md), [dev/spec.md](dev/spec.md), and [dev/later.md](dev/later.md).
+Architecture and development notes live in [dev/design.md](dev/design.md), [dev/spec.md](dev/spec.md), [dev/practices.md](dev/practices.md), and [dev/later.md](dev/later.md).
 
 ## License
 

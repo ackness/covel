@@ -92,9 +92,32 @@ export function colorToHex(color: string | undefined, fallback: string): string 
   return `#${hex(rgb[1]!)}${hex(rgb[2]!)}${hex(rgb[3]!)}`;
 }
 
-function contrastOnHex(hex: string): string {
-  const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.54 ? "#111318" : "#ffffff";
+function parseColorRgb(color: string): [number, number, number] | undefined {
+  if (color.startsWith("#") && color.length === 7) {
+    return [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16) / 255) as [number, number, number];
+  }
+  const rgb = RGB_COMMA.exec(color) ?? RGB_SPACE.exec(color);
+  if (rgb) {
+    return rgb[1]
+      ? [Number(rgb[1]) / 255, Number(rgb[2]) / 255, Number(rgb[3]) / 255]
+      : [Number(rgb[4]) / 100, Number(rgb[5]) / 100, Number(rgb[6]) / 100];
+  }
+  const hsl = HSL_COMMA.exec(color) ?? HSL_SPACE.exec(color);
+  if (hsl) {
+    const h = (Number(hsl[1]) % 360) / 60, s = Number(hsl[2]) / 100, l = Number(hsl[3]) / 100;
+    const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h % 2) - 1)), m = l - c / 2;
+    const [r, g, b] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x];
+    return [r + m, g + m, b + m];
+  }
+  return undefined;
+}
+
+function contrastOnColor(color: string): string | undefined {
+  const rgb = parseColorRgb(color);
+  if (!rgb) return undefined;
+  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const lum = 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+  return lum > 0.179 ? "#111318" : "#ffffff";
 }
 
 function checkRange(raw: unknown, [min, max]: readonly [number, number], step: number): number | undefined {
@@ -179,7 +202,8 @@ export function appearanceCssVars(overrides: AppearanceOverrides): Record<string
   if (text) vars["--text"] = text;
   if (accent) {
     vars["--accent"] = vars["--accent-bg"] = vars["--fill"] = vars["--em-color"] = accent;
-    if (accent.startsWith("#")) vars["--on-accent"] = contrastOnHex(accent);
+    const onAccent = contrastOnColor(accent);
+    if (onAccent) vars["--on-accent"] = onAccent;
   }
   return vars;
 }

@@ -180,15 +180,18 @@ function PublicModelsPanel({ pm }: { pm: PublicModelsView }) {
       model: model.trim(),
       ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
     });
-    setBusy(false);
     if ("ok" in res && res.ok) {
       setApiKey("");
       syncPublicModelFlag(res.hasModel, !res.hasModel);
-      clearModelLost();
-      dispatchEvent(new Event("covel:models"));
-      await refreshStart();
+      const refreshed = await refreshStart();
+      if (refreshed?.hasModel) clearModelLost();
+      setBusy(false);
+      // Yield a macrotask so React commits refreshed `info` before `covel:models` listeners inspect `getInfo()`.
+      await new Promise<void>((r) => setTimeout(r, 0));
+      dispatchEvent(new CustomEvent("covel:models", { detail: { hasModel: Boolean(refreshed?.hasModel ?? res.hasModel) } }));
       toast({ title: t("public_model_active"), variant: "success" });
     } else {
+      setBusy(false);
       setStatusError(res.error.message || t(res.error.code));
     }
   };
@@ -197,15 +200,17 @@ function PublicModelsPanel({ pm }: { pm: PublicModelsView }) {
     setBusy(true);
     setStatusError("");
     const res = await postApi<{ ok: true; publicModels: PublicModelsView; hasModel: boolean }>("/models", { clear: true });
-    setBusy(false);
     if ("ok" in res && res.ok) {
       setApiKey("");
       syncPublicModelFlag(false, true);
       clearModelLost();
-      dispatchEvent(new Event("covel:models"));
-      await refreshStart();
+      const refreshed = await refreshStart();
+      setBusy(false);
+      await new Promise<void>((r) => setTimeout(r, 0));
+      dispatchEvent(new CustomEvent("covel:models", { detail: { hasModel: Boolean(refreshed?.hasModel) } }));
       toast({ title: t("public_model_cleared"), variant: "success" });
     } else {
+      setBusy(false);
       setStatusError(res.error.message || t(res.error.code));
     }
   };
@@ -575,16 +580,18 @@ export function ModelsTab() {
       params,
       prices: cleanPrices,
     });
-    setSaving(false);
     if ("ok" in res && res.ok) {
       setRemovedTasks([]);
       setProviders(buildProviders(res.modelConfig));
       setTasks(buildTasks(res.modelConfig));
       setPrices(buildPrices(res.modelConfig));
-      dispatchEvent(new Event("covel:models"));
-      await refreshStart();
+      const refreshed = await refreshStart();
+      setSaving(false);
+      await new Promise<void>((r) => setTimeout(r, 0));
+      dispatchEvent(new CustomEvent("covel:models", { detail: { hasModel: Boolean(refreshed?.hasModel) } }));
       toast({ title: t("saved"), variant: "success" });
     } else {
+      setSaving(false);
       setSaveError(res.error.message || t(res.error.code));
     }
   };

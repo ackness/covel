@@ -1,6 +1,6 @@
 import type { Json } from "#kernel";
 import { Plus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { SchemaNode } from "../../../web/messages.ts";
 import { SettingRow } from "@/components/patterns.tsx";
 import type { SchemaFormHandle, SchemaFormProps, SchemaReadResult } from "@/components/schema-form-types.ts";
@@ -14,14 +14,14 @@ import { useApp } from "@/state/app.tsx";
 type FieldRead = { ok: true; value: Json | undefined } | { ok: false; message: string };
 
 type FieldDraft =
-  | { kind: "const"; touched: boolean; edited: boolean; initialNull: boolean }
-  | { kind: "enum"; touched: boolean; edited: boolean; initialNull: boolean; index: number }
-  | { kind: "boolean"; touched: boolean; edited: boolean; initialNull: boolean; value: boolean | null }
-  | { kind: "number"; touched: boolean; edited: boolean; initialNull: boolean; text: string }
-  | { kind: "string"; touched: boolean; edited: boolean; initialNull: boolean; text: string; isNull: boolean; imageRef: boolean }
-  | { kind: "object"; touched: boolean; edited: boolean; initialNull: boolean; fields: Record<string, FieldDraft> }
-  | { kind: "array"; touched: boolean; edited: boolean; initialNull: boolean; rows: { rowId: number; item: FieldDraft }[] }
-  | { kind: "json"; touched: boolean; edited: boolean; initialNull: boolean; text: string };
+  | { kind: "const"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean }
+  | { kind: "enum"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; index: number }
+  | { kind: "boolean"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; value: boolean | null }
+  | { kind: "number"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; text: string }
+  | { kind: "string"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; text: string; isNull: boolean; imageRef: boolean }
+  | { kind: "object"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; fields: Record<string, FieldDraft> }
+  | { kind: "array"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; rows: { rowId: number; item: FieldDraft }[] }
+  | { kind: "json"; hadInitial: boolean; touched: boolean; edited: boolean; initialNull: boolean; text: string };
 
 const EMPTY_SENTINEL = "__covel_empty__";
 let rowCounter = 1;
@@ -69,41 +69,43 @@ const isImageRef = (v: unknown): v is { image: string } =>
 function buildFieldDraft(raw: SchemaNode, initial: Json | undefined, required: boolean): FieldDraft {
   const { node: spec, type, nullable } = unwrap(raw);
   const current = initial !== undefined ? initial : spec.default;
-  const touched = initial !== undefined;
+  const hadInitial = initial !== undefined;
+  const touched = hadInitial;
   const initialNull = current === null;
 
-  if (spec.const !== undefined) return { kind: "const", touched, edited: false, initialNull };
+  if (spec.const !== undefined) return { kind: "const", hadInitial, touched, edited: false, initialNull };
 
   if (spec.enum?.length) {
     const allowEmpty = nullable || (!required && spec.default === undefined);
     const idx = spec.enum.findIndex((item) => JSON.stringify(item) === JSON.stringify(current));
-    return { kind: "enum", touched, edited: false, initialNull, index: idx >= 0 ? idx : allowEmpty ? -1 : 0 };
+    return { kind: "enum", hadInitial, touched, edited: false, initialNull, index: idx >= 0 ? idx : allowEmpty ? -1 : 0 };
   }
 
   if (type === "boolean") {
     const value = nullable ? (current === true ? true : current === false ? false : null) : current === true;
-    return { kind: "boolean", touched, edited: false, initialNull, value };
+    return { kind: "boolean", hadInitial, touched, edited: false, initialNull, value };
   }
 
   if (type === "number" || type === "integer") {
-    return { kind: "number", touched, edited: false, initialNull, text: typeof current === "number" ? String(current) : "" };
+    return { kind: "number", hadInitial, touched, edited: false, initialNull, text: typeof current === "number" ? String(current) : "" };
   }
 
   if (type === "string") {
     const imgRef = isImageRef(initial);
     const text = imgRef ? initial.image : typeof current === "string" ? current : "";
-    return { kind: "string", touched, edited: false, initialNull, text, isNull: nullable && !imgRef && current === null, imageRef: imgRef };
+    return { kind: "string", hadInitial, touched, edited: false, initialNull, text, isNull: nullable && !imgRef && current === null, imageRef: imgRef };
   }
 
   if (type === "object" && spec.properties) {
     const obj = current && typeof current === "object" && !Array.isArray(current) ? (current as Record<string, Json>) : {};
-    return { kind: "object", touched, edited: false, initialNull, fields: buildObjectFields(spec, obj) };
+    return { kind: "object", hadInitial, touched, edited: false, initialNull, fields: buildObjectFields(spec, obj) };
   }
 
   if (type === "array" && spec.items) {
     const items: Json[] = Array.isArray(current) ? structuredClone(current) : [];
     return {
       kind: "array",
+      hadInitial,
       touched,
       edited: false,
       initialNull,
@@ -111,7 +113,7 @@ function buildFieldDraft(raw: SchemaNode, initial: Json | undefined, required: b
     };
   }
 
-  return { kind: "json", touched, edited: false, initialNull, text: current !== undefined ? JSON.stringify(current) : "" };
+  return { kind: "json", hadInitial, touched, edited: false, initialNull, text: current !== undefined ? JSON.stringify(current) : "" };
 }
 
 function buildObjectFields(spec: SchemaNode, values: Record<string, Json>): Record<string, FieldDraft> {
@@ -177,7 +179,9 @@ function readField(
     case "string": {
       if (nullable && !draft.imageRef && draft.isNull) return { ok: true, value: null };
       const text = draft.text;
-      if (!text && !nullable && !required && spec.default === undefined) return { ok: true, value: undefined };
+      // Preserve "" when clearing an existing optional string field that allows empty strings (e.g. bilingual world file refs).
+      const keepEmptyExisting = draft.hadInitial && !draft.imageRef && (spec.minLength ?? 0) === 0;
+      if (!text && !keepEmptyExisting && !nullable && !required && spec.default === undefined) return { ok: true, value: undefined };
       if ((spec.minLength !== undefined && text.length < spec.minLength) || (spec.maxLength !== undefined && text.length > spec.maxLength)) {
         return bad();
       }
@@ -245,7 +249,9 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
   const baseId = useId();
   const invalidMsg = t("invalid_input");
 
+  const schemaKey = useMemo(() => JSON.stringify(schema), [schema]);
   const schemaRef = useRef(schema);
+  const schemaKeyRef = useRef(schemaKey);
   const labelsRef = useRef(labels);
   const invalidRef = useRef(invalidMsg);
   const onChangeRef = useRef(onChange);
@@ -254,9 +260,12 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
   onChangeRef.current = onChange;
 
   const draftRef = useRef<Record<string, FieldDraft> | null>(null);
-  if (draftRef.current === null || schemaRef.current !== schema) {
+  if (draftRef.current === null || schemaKeyRef.current !== schemaKey) {
     schemaRef.current = schema;
+    schemaKeyRef.current = schemaKey;
     draftRef.current = buildObjectFields(schema, values);
+  } else {
+    schemaRef.current = schema;
   }
   const [, setTick] = useState(0);
 
@@ -295,11 +304,12 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
     key: string,
     required: boolean,
     markAncestors: () => void,
+    domPath = path,
   ) {
     const { node: spec, type, nullable } = unwrap(raw);
     const label = labelFor(labels, path, spec, key);
     const desc = labels[`settings.${path}.description`] ?? spec.description;
-    const inputId = `${baseId}-${path.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+    const inputId = `${baseId}-${domPath.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
     const touchField = () => {
       draft.touched = true;
@@ -445,7 +455,7 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
           size="sm"
           variant={draft.isNull ? "primary" : "outline"}
           aria-pressed={draft.isNull}
-          aria-label={`${label}: null`}
+          aria-label={t("field_unset", { names: label })}
           onClick={() => {
             draft.isNull = !draft.isNull;
             if (draft.isNull) draft.text = "";
@@ -522,7 +532,15 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
             {Object.entries(spec.properties).map(([childKey, prop]) => {
               const childDraft = draft.fields[childKey];
               if (!childDraft) return null;
-              return renderField(prop, childDraft, `${path}.${childKey}`, childKey, req.has(childKey), markSelfAndAncestors);
+              return renderField(
+                prop,
+                childDraft,
+                `${path}.${childKey}`,
+                childKey,
+                req.has(childKey),
+                markSelfAndAncestors,
+                `${domPath}.${childKey}`,
+              );
             })}
           </div>
         </fieldset>
@@ -540,7 +558,7 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
             {draft.rows.map((row, idx) => (
               <div key={row.rowId} className="flex items-start gap-2 rounded-sm border border-border/70 bg-card/70 p-2.5">
                 <div className="min-w-0 flex-1">
-                  {renderField(itemSpec, row.item, path, `#${idx + 1}`, true, markSelfAndAncestors)}
+                  {renderField(itemSpec, row.item, path, `#${idx + 1}`, true, markSelfAndAncestors, `${domPath}.r${row.rowId}`)}
                 </div>
                 <IconButton
                   variant="ghost"

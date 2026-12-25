@@ -1,9 +1,37 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import type { ComponentProps } from "react";
+import { useEffect, useRef, type ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 import { OverlayTracker } from "@/state/overlays.tsx";
+
+/** Captures active focus before Radix FocusScope runs and restores it if closing drops focus to BODY. */
+function FocusRestorer(): null {
+  const openerRef = useRef<HTMLElement | null | undefined>(undefined);
+  const mountedRef = useRef(false);
+  if (openerRef.current === undefined && typeof document !== "undefined") {
+    const active = document.activeElement;
+    openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+  }
+  useEffect(() => {
+    mountedRef.current = true;
+    const opener = openerRef.current;
+    return () => {
+      mountedRef.current = false;
+      if (!opener) return;
+      const restore = () => {
+        if (mountedRef.current) return;
+        const active = document.activeElement;
+        if ((!active || active === document.body) && opener.isConnected) {
+          opener.focus({ preventScroll: true });
+        }
+      };
+      queueMicrotask(restore);
+      requestAnimationFrame(restore);
+    };
+  }, []);
+  return null;
+}
 
 export function Sheet({ ...props }: ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="sheet" {...props} />;
@@ -56,6 +84,7 @@ export function SheetContent({
   return (
     <SheetPortal>
       <OverlayTracker />
+      <FocusRestorer />
       <SheetOverlay />
       <DialogPrimitive.Content data-slot="sheet-content" className={cn(sheetVariants({ side }), className)} {...props}>
         {children}

@@ -348,5 +348,11 @@
   "skip_to_content": "跳到主要内容",
   "loading": "加载中…",
   "error_boundary_title": "此视图遇到了一点问题",
-  "error_boundary_reset": "重新加载视图"
+  "error_boundary_reset": "重新加载视图",
+  "debug_input": "输入 {count}",
+  "debug_output": "输出 {count}",
+  "field_unset": "{names}：置空",
+  "editor_discard_title": "放弃未保存的修改？",
+  "editor_discard_body": "从磁盘重新加载会覆盖你当前在编辑器中的修改。",
+  "editor_reload": "重新加载"
 }

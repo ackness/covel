@@ -2,6 +2,7 @@ import { Check } from "lucide-react";
 import { DropdownMenu as DropdownPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
+import { OverlayTracker } from "@/state/overlays.tsx";
 
 export function DropdownMenu({ ...props }: ComponentProps<typeof DropdownPrimitive.Root>) {
   return <DropdownPrimitive.Root data-slot="dropdown-menu" {...props} />;
@@ -18,6 +19,7 @@ export function DropdownMenuGroup({ ...props }: ComponentProps<typeof DropdownPr
 export function DropdownMenuContent({
   className,
   sideOffset = 6,
+  children,
   ...props
 }: ComponentProps<typeof DropdownPrimitive.Content>) {
   return (
@@ -30,7 +32,10 @@ export function DropdownMenuContent({
           className,
         )}
         {...props}
-      />
+      >
+        <OverlayTracker />
+        {children}
+      </DropdownPrimitive.Content>
     </DropdownPrimitive.Portal>
   );
 }

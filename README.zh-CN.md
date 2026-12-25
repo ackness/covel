@@ -114,7 +114,7 @@ node cli/pack.ts create "云海峡谷上方的黄铜天文台" --id cloud-lens -
   pnpm --dir site run preview
   ```
 
-架构设计、接口规范与后续方向见 [dev/design.md](dev/design.md)、[dev/spec.md](dev/spec.md) 与 [dev/later.md](dev/later.md)。
+架构设计、接口规范、工程实践与后续方向见 [dev/design.md](dev/design.md)、[dev/spec.md](dev/spec.md)、[dev/practices.md](dev/practices.md) 与 [dev/later.md](dev/later.md)。
 
 ## 许可证
 

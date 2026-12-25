@@ -23,9 +23,14 @@ const sseChunk = (content: string, finish: string | null = null) =>
 async function startMockProvider(t: TestContext) {
   let requests = 0;
   const server = createServer(async (req, res) => {
-    for await (const _ of req) {}
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
     requests++;
-    if ((req.url ?? "").endsWith("/chat/completions")) {
+    let stream = false;
+    try {
+      stream = Boolean((JSON.parse(Buffer.concat(chunks).toString("utf8")) as { stream?: boolean }).stream);
+    } catch {}
+    if (!stream && (req.url ?? "").endsWith("/chat/completions")) {
       res.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify({
           id: "chatcmpl-1",
@@ -112,10 +117,35 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (8 
     await dialog.locator('nav[role="tablist"]').getByRole("tab", { name }).click();
   };
 
-  // 1. General tab: Developer mode switch dynamically adds Developer tab to nav rail.
-  assert.equal(await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Developer" }).count(), 0);
+  // 1. General tab: desktop vertical tablist roving focus + aria-controls/aria-labelledby + Developer mode switch.
+  const desktopTabs = dialog.locator('nav[role="tablist"]');
+  const generalTabBtn = desktopTabs.getByRole("tab", { name: "Settings" });
+  await generalTabBtn.focus();
+  await page.keyboard.press("ArrowDown");
+  const desktopRoving = await page.evaluate(() => {
+    const active = document.activeElement as HTMLElement | null;
+    const panel = document.querySelector('[role="tabpanel"]');
+    return {
+      activeText: active?.textContent?.trim(),
+      activeSelected: active?.getAttribute("aria-selected"),
+      activeTabIndex: active?.tabIndex,
+      controlsMatches: Boolean(active?.getAttribute("aria-controls") && active.getAttribute("aria-controls") === panel?.id),
+      labelledByMatches: Boolean(active?.id && panel?.getAttribute("aria-labelledby") === active.id),
+    };
+  });
+  assert.deepEqual(desktopRoving, {
+    activeText: "Appearance",
+    activeSelected: "true",
+    activeTabIndex: 0,
+    controlsMatches: true,
+    labelledByMatches: true,
+  });
+  await page.keyboard.press("Home");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Settings");
+
+  assert.equal(await desktopTabs.getByRole("tab", { name: "Developer" }).count(), 0);
   await dialog.getByRole("switch", { name: "Developer mode" }).click();
-  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Developer" }).waitFor({ state: "visible" });
+  await desktopTabs.getByRole("tab", { name: "Developer" }).waitFor({ state: "visible" });
 
   // 2. Appearance tab: all 8 built-in themes + dark-only stage + custom theme + default font override + malicious import rejection.
   await clickTab("Appearance");
@@ -280,7 +310,7 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   assert.deepEqual(await s1.getCsp(), []);
   s1.assertNoErrors();
 
-  // Part B: Public mode Visitor Own Key apply -> demo banner hides -> clear -> demo banner returns (zero keys stored on client!).
+  // Part B: Public mode Visitor Own Key apply -> covel:models fires AFTER /start refresh -> real turn -> zero leak in Web Storage + IndexedDB + export -> clear -> demo banner returns.
   const mock = await startMockProvider(t);
   const visitors = await createPublicVisitors({ allowedModels: [mock.baseUrl], allowLoopback: true });
   const pubSrv = createWeb({ public: visitors, ui: "react" }).listen(0, "127.0.0.1");
@@ -291,6 +321,23 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   const publicNoModelBanner = s2.page.getByText("No model is set up, so the answers are fixed. See README.md.");
   await publicNoModelBanner.waitFor({ state: "visible" });
 
+  // Instrument fetch + covel:models ordering to verify /start completes BEFORE covel:models fires!
+  await s2.page.evaluate(() => {
+    const w = window as unknown as { __modelTimeline?: string[] };
+    w.__modelTimeline = [];
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const url = typeof args[0] === "string" ? args[0] : args[0] instanceof URL ? args[0].href : args[0].url;
+      const res = await origFetch(...args);
+      if (url.includes("/start")) w.__modelTimeline!.push("start-resolved");
+      return res;
+    };
+    window.addEventListener("covel:models", (ev) => {
+      const detail = (ev as CustomEvent<{ hasModel?: boolean }>).detail;
+      w.__modelTimeline!.push(`covel:models:${detail?.hasModel}`);
+    });
+  });
+
   await s2.page.getByRole("button", { name: "Set up models" }).click();
   const dlg2 = s2.page.getByRole("dialog", { name: "Settings" });
   await dlg2.waitFor({ state: "visible" });
@@ -300,16 +347,77 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   await dlg2.getByText("Connected").waitFor({ state: "visible" });
   await dlg2.getByRole("button", { name: "Use for session" }).click();
   await dlg2.getByRole("button", { name: "Clear key" }).waitFor({ state: "visible" });
+  await s2.page.waitForFunction(() => ((window as unknown as { __modelTimeline?: string[] }).__modelTimeline ?? []).includes("covel:models:true"));
 
-  // Verify zero key leakage in browser storage & Home demo banner hidden.
-  const leaked = await s2.page.evaluate(() =>
-    JSON.stringify({ ls: { ...localStorage }, ss: { ...sessionStorage } }).includes("pub-ephemeral-key-999"),
-  );
-  assert.equal(leaked, false, "visitor API key must never be stored in client storage");
+  const applyTimeline = await s2.page.evaluate(() => (window as unknown as { __modelTimeline?: string[] }).__modelTimeline ?? []);
+  const startIdx = applyTimeline.lastIndexOf("start-resolved");
+  const eventIdx = applyTimeline.lastIndexOf("covel:models:true");
+  assert.ok(startIdx >= 0 && eventIdx > startIdx, `covel:models must fire after /start resolves, got ${JSON.stringify(applyTimeline)}`);
+
   await dlg2.getByRole("button", { name: "Close" }).click();
   assert.equal(await publicNoModelBanner.count(), 0);
 
-  // Re-open Settings -> Clear key -> Home demo banner reappears!
+  // Start a public Plain Story game and play a real turn with the visitor model, then verify zero key leakage in localStorage, sessionStorage, IndexedDB, and exported save!
+  await s2.page.locator('[data-slot="world-selector"] button[data-world-id="mistport"]').click();
+  await s2.page.locator('[data-slot="getting-ready"] button').first().click();
+  await s2.page.locator("#getting-ready-pack").click();
+  await s2.page.getByRole("option", { name: "Plain Story" }).click();
+  await s2.page.locator('[data-slot="home-hero"]').getByRole("button", { name: "Begin" }).click();
+  await s2.page.waitForFunction(() => location.hash.startsWith("#/mistport-"));
+  await s2.page.waitForFunction(() => document.documentElement.dataset.state === "idle");
+  const reqsBeforeTurn = mock.requests;
+  const composer = s2.page.locator("textarea").first();
+  await composer.fill("Inspect the harbor lamp.");
+  await composer.press("Enter");
+  await s2.page.waitForFunction(() => document.documentElement.dataset.state === "idle" && document.body.innerText.includes("OK"));
+  assert.ok(mock.requests > reqsBeforeTurn, "visitor model must handle the real turn");
+
+  // Check IndexedDB + localStorage + sessionStorage for zero key leakage.
+  const leakedBrowser = await s2.page.evaluate(async () => {
+    const idbDump: unknown[] = [];
+    const dbs = await indexedDB.databases();
+    for (const info of dbs) {
+      if (!info.name) continue;
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open(info.name!);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      for (const storeName of Array.from(db.objectStoreNames)) {
+        const tx = db.transaction(storeName, "readonly");
+        const rows = await new Promise<unknown[]>((resolve, reject) => {
+          const req = tx.objectStore(storeName).getAll();
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+        idbDump.push({ db: info.name, store: storeName, rows });
+      }
+      db.close();
+    }
+    return {
+      hasIdbRows: idbDump.some((d) => (d as { rows: unknown[] }).rows.length > 0),
+      leaked: JSON.stringify({ ls: { ...localStorage }, ss: { ...sessionStorage }, idb: idbDump }).includes("pub-ephemeral-key-999"),
+    };
+  });
+  assert.equal(leakedBrowser.hasIdbRows, true, "public turn must persist save to IndexedDB");
+  assert.equal(leakedBrowser.leaked, false, "visitor API key must never be stored in localStorage, sessionStorage, or IndexedDB");
+
+  // Download save from Game Settings Sheet and verify exported JSON has zero visitor API key!
+  await s2.page.locator("header").getByRole("button", { name: "Adjust" }).click();
+  const pubSheet = s2.page.locator('[data-slot="sheet-content"]');
+  await pubSheet.waitFor({ state: "visible" });
+  const [saveDl] = await Promise.all([
+    s2.page.waitForEvent("download"),
+    pubSheet.getByRole("link", { name: "Download" }).first().click(),
+  ]);
+  const saveExportText = await readFile((await saveDl.path())!, "utf8");
+  assert.doesNotMatch(saveExportText, /pub-ephemeral-key-999/);
+  await pubSheet.getByRole("button", { name: "Close" }).click();
+  await pubSheet.waitFor({ state: "detached" });
+
+  // Return Home, re-open Settings -> Clear key -> covel:models fires AFTER /start -> Home demo banner reappears!
+  await s2.page.goto(pubUrl);
+  await s2.page.locator('[data-slot="home-view"][data-ui="react"]').waitFor({ state: "visible" });
   await s2.page.getByRole("button", { name: "Settings" }).click();
   await dlg2.waitFor({ state: "visible" });
   await dlg2.locator('nav[role="tablist"]').getByRole("tab", { name: "Models" }).click();
@@ -346,16 +454,31 @@ test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and 
     if (req.url().includes("/events")) extraEventsRequests++;
   });
 
+  // Hold the /start refresh triggered by opening Adjust -> select "Short" BEFORE /start settles -> release /start -> selection MUST NOT revert!
+  let releaseStart!: () => void;
+  const startGate = new Promise<void>((r) => { releaseStart = r; });
+  await page.route("**/start*", async (route) => {
+    await startGate;
+    await route.continue();
+  }, { times: 1 });
+
   await page.locator("header").getByRole("button", { name: "Adjust" }).click();
   const sheet = page.locator('[data-slot="sheet-content"]');
   await sheet.waitFor({ state: "visible" });
   assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "1");
   assert.equal(extraEventsRequests, 0, "GameSettingsSheet must reuse GameView live views without opening a redundant SSE stream");
 
-  // 1. Per-game plugin settings via SchemaForm -> kernel@1/change.set persists cleanly!
+  // 1. Per-game plugin settings via SchemaForm -> delayed /start must preserve in-progress draft, then kernel@1/change.set persists cleanly!
   await sheet.getByRole("combobox", { name: "Passage length" }).waitFor({ state: "visible" });
   await sheet.getByRole("combobox", { name: "Passage length" }).click();
   await page.getByRole("option", { name: "Short" }).click();
+  const [startSettled] = await Promise.all([
+    page.waitForResponse((res) => res.url().includes("/start") && res.status() === 200),
+    (async () => { releaseStart(); })(),
+  ]);
+  assert.equal(startSettled.status(), 200);
+  await page.waitForTimeout(80);
+  assert.equal(await sheet.getByRole("combobox", { name: "Passage length" }).textContent(), "Short", "delayed /start must not reset SchemaForm selection");
   await sheet.getByRole("button", { name: "Save" }).click();
   await sheet.waitFor({ state: "detached" });
   assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "0");
@@ -423,10 +546,52 @@ test("phone 390x844 & zh-CN: localized tabbed Settings modal and Game Settings S
   await assertNoOverflow(page, "phone zh-CN settings general");
 
   const mobileTabs = dialog.locator('div[role="tablist"]');
+  // Phone horizontal tablist: ArrowRight moves BOTH selection and DOM focus with aria-controls/aria-labelledby linked!
+  await mobileTabs.getByRole("tab", { name: "\u8bbe\u7f6e" }).focus();
+  await page.keyboard.press("ArrowRight");
+  const phoneRoving = await page.evaluate(() => {
+    const active = document.activeElement as HTMLElement | null;
+    const panel = document.querySelector('[role="tabpanel"]');
+    return {
+      activeText: active?.textContent?.trim(),
+      activeSelected: active?.getAttribute("aria-selected"),
+      activeTabIndex: active?.tabIndex,
+      controlsMatches: Boolean(active?.getAttribute("aria-controls") && active.getAttribute("aria-controls") === panel?.id),
+      labelledByMatches: Boolean(active?.id && panel?.getAttribute("aria-labelledby") === active.id),
+    };
+  });
+  assert.deepEqual(phoneRoving, {
+    activeText: "\u5916\u89c2",
+    activeSelected: "true",
+    activeTabIndex: 0,
+    controlsMatches: true,
+    labelledByMatches: true,
+  });
+
   for (const label of ["\u5916\u89c2", "\u9605\u8bfb", "\u58f0\u97f3", "\u6a21\u578b", "\u63d2\u4ef6", "\u6570\u636e\u7ba1\u7406"]) {
     await mobileTabs.getByRole("tab", { name: label }).click();
     await assertNoOverflow(page, `phone zh-CN settings ${label}`);
   }
+
+  // Verify DeveloperTab renders localized Chinese token labels and error badge (zero hardcoded English 'in / out' or 'unavailable').
+  await mobileTabs.getByRole("tab", { name: "\u8bbe\u7f6e" }).click();
+  await page.route("**/debug*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        games: [],
+        retention: { days: 7, maxRecords: 500 },
+        totals: { calls: 1, failed: 1, input: 120, cached: 40, output: 30, cacheShare: 33, ms: 50 },
+        calls: [{ game: "g1", step: 1, id: "c1", time: new Date().toISOString(), purpose: "narrate", model: "demo", ok: false, input: 120, cached: 40, output: 30, cacheShare: 33, ms: 50 }],
+      }),
+    }),
+  );
+  await dialog.getByRole("switch", { name: "\u5f00\u53d1\u8005\u6a21\u5f0f" }).click();
+  await mobileTabs.getByRole("tab", { name: "\u5f00\u53d1\u8005" }).click();
+  await dialog.getByText("\u8f93\u5165 120 / \u8f93\u51fa 30").first().waitFor({ state: "visible" });
+  await dialog.getByText("\u6682\u65f6\u4e0d\u53ef\u7528").waitFor({ state: "visible" });
+  assert.equal(await dialog.getByText(/120 in \/ 30 out/).count(), 0, "DeveloperTab must localize token counts");
   await dialog.getByRole("button", { name: "\u5173\u95ed" }).click();
 
   // Create a game and open localized Game Settings Sheet on 390px phone.
@@ -498,27 +663,63 @@ test("SchemaForm handles nullable string ('' vs null), 3-way nullable boolean, n
   const afterNested = await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}")["ann.schemaprobe"]);
   assert.deepEqual(afterNested?.prefs, { volume: 4 });
 
-  // 2. Nullable string: toggle note to null via explicit '-' button, then type "" / text!
-  await card.getByRole("button", { name: "note: null" }).click();
+  // 2. Nullable string: toggle note to null via localized unset button, then back to ""!
+  await card.getByRole("button", { name: "note: unset" }).click();
   const afterNull = await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}")["ann.schemaprobe"]);
   assert.equal(afterNull?.note, null);
-  await card.getByRole("button", { name: "note: null" }).click();
+  await card.getByRole("button", { name: "note: unset" }).click();
   const afterEmptyStr = await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}")["ann.schemaprobe"]);
   assert.equal(afterEmptyStr?.note, "");
 
-  // 3. 3-way nullable boolean hints: select On -> true, Off -> false, - -> null.
+  // 3. 3-way nullable boolean hints: verify ALL 3 states (On -> true, Off -> false, - -> null).
   await card.getByRole("combobox", { name: "hints" }).click();
   await page.getByRole("option", { name: "On" }).click();
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}")["ann.schemaprobe"]?.hints), true);
+  await card.getByRole("combobox", { name: "hints" }).click();
+  await page.getByRole("option", { name: "Off" }).click();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}")["ann.schemaprobe"]?.hints), false);
+  await card.getByRole("combobox", { name: "hints" }).click();
+  await page.getByRole("option", { name: "-", exact: true }).click();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}")["ann.schemaprobe"]?.hints), null);
 
-  // 4. Keyed array rows: edit row #1 to "edited" then click Add -> row #1 keeps "edited"!
-  const tagInputs = card.locator("fieldset", { hasText: "tags" }).getByRole("textbox");
-  await tagInputs.nth(0).fill("edited");
-  await card.locator("fieldset", { hasText: "tags" }).getByRole("button", { name: "Add" }).click();
-  assert.equal(await tagInputs.nth(0).inputValue(), "edited");
+  // 4. Keyed array rows: edit row #1, Add row #2, verify UNIQUE DOM IDs, Delete first row, edit remaining row!
+  const tagsFieldset = card.locator("fieldset", { hasText: "tags" });
+  const tagInputs = tagsFieldset.getByRole("textbox");
+  await tagInputs.nth(0).fill("first-row");
+  await tagsFieldset.getByRole("button", { name: "Add" }).click();
+  assert.equal(await tagInputs.nth(0).inputValue(), "first-row");
   assert.equal(await tagInputs.count(), 2);
+  await tagInputs.nth(1).fill("second-row");
 
-  // 5. Permissions tab lists external plugin as Trusted!
+  const domIds = await tagInputs.evaluateAll((els) => els.map((e) => e.id));
+  assert.equal(domIds.length, 2);
+  assert.ok(domIds[0] && domIds[1] && domIds[0] !== domIds[1], `array row inputs must have distinct DOM IDs, got ${JSON.stringify(domIds)}`);
+
+  // Delete the FIRST row ("first-row") and edit the surviving row ("second-row" -> "survivor-edited").
+  await tagsFieldset.getByRole("button", { name: "Delete" }).first().click();
+  assert.equal(await tagInputs.count(), 1);
+  assert.equal(await tagInputs.nth(0).inputValue(), "second-row");
+  await tagInputs.nth(0).fill("survivor-edited");
+  assert.deepEqual(
+    await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}")["ann.schemaprobe"]?.tags),
+    ["survivor-edited"],
+  );
+
+  // 5. Switch language to zh-CN and verify localized null-unset button aria-label!
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Settings" }).click();
+  await dialog.getByRole("combobox", { name: "Language" }).click();
+  await page.getByRole("option", { name: /\u4e2d\u6587|Chinese/ }).click();
+  const zhDialog = page.getByRole("dialog", { name: "\u8bbe\u7f6e" });
+  await zhDialog.waitFor({ state: "visible" });
+  await zhDialog.locator('nav[role="tablist"]').getByRole("tab", { name: "\u63d2\u4ef6" }).click();
+  await zhDialog.getByRole("button", { name: "note\uff1a\u7f6e\u7a7a" }).waitFor({ state: "visible" });
+  // Switch back to English before checking Permissions tab.
+  await zhDialog.locator('nav[role="tablist"]').getByRole("tab", { name: "\u8bbe\u7f6e" }).click();
+  await zhDialog.getByRole("combobox", { name: "\u8bed\u8a00" }).click();
+  await page.getByRole("option", { name: /English/ }).click();
+  await dialog.waitFor({ state: "visible" });
+
+  // 6. Permissions tab lists external plugin as Trusted!
   await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Permissions" }).click();
   await dialog.getByText("Schema Probe").waitFor({ state: "visible" });
   await dialog.getByText("Trusted").waitFor({ state: "visible" });

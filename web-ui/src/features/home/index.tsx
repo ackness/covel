@@ -4,7 +4,7 @@ import { playerDefaultsPayload, postApi } from "@/api/client.ts";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
-import { GettingReady, readyOverrides, type ReadySelection } from "./GettingReady.tsx";
+import { defaultReady, GettingReady, readyPayload, type ReadyDraft } from "./GettingReady.tsx";
 import { SavesSection } from "./SavesSection.tsx";
 import { WorldSelector } from "./WorldSelector.tsx";
 import type { AuthorMode } from "@/features/world-author/index.tsx";
@@ -34,11 +34,16 @@ export default function HomeView() {
   const [authorMode, setAuthorMode] = useState<AuthorMode | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
 
-  const readyRef = useRef<ReadySelection>({ extensions: [], customized: false });
+  const [readyState, setReadyState] = useState<{ forWorld: string; draft: ReadyDraft } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const world = activeWorld ?? info?.worlds[0];
   const worldId = world?.id;
+  const currentReady = world
+    ? readyState && readyState.forWorld === world.id
+      ? readyState.draft
+      : defaultReady(world)
+    : null;
 
   useEffect(() => {
     delete document.documentElement.dataset.state;
@@ -66,7 +71,8 @@ export default function HomeView() {
   const canEditWorld = Boolean(canAuthor && world?.editable);
 
   const handleSelectWorld = (nextId: string) => {
-    readyRef.current = { extensions: [], customized: false };
+    if (nextId === worldId) return;
+    setReadyState(null);
     setStartError(null);
     setLookingAt(nextId);
   };
@@ -79,16 +85,14 @@ export default function HomeView() {
   };
 
   const handleStartNew = async () => {
-    if (!world || world.problem || starting) return;
+    if (!world || !currentReady || world.problem || starting) return;
     setStarting(true);
     setStartError(null);
     const defaults = playerDefaultsPayload(info.plugins);
-    const ready = readyRef.current;
     const res = await postApi<{ id: string }>("/games", {
       world: world.id,
       language,
-      extensions: ready.extensions,
-      ...readyOverrides(ready),
+      ...readyPayload(world, currentReady),
       ...(defaults ? { settings: defaults } : {}),
     });
     setStarting(false);
@@ -121,7 +125,7 @@ export default function HomeView() {
   };
 
   const handleWorldMutated = async (targetId: string) => {
-    readyRef.current = { extensions: [], customized: false };
+    setReadyState(null);
     await refreshStart();
     setLookingAt(targetId);
   };
@@ -309,14 +313,15 @@ export default function HomeView() {
               </div>
 
               {/* Collapsed Getting Ready customizer */}
-              <GettingReady
-                key={worldId}
-                world={world}
-                info={info}
-                onChange={(next) => {
-                  readyRef.current = next;
-                }}
-              />
+              {currentReady ? (
+                <GettingReady
+                  key={worldId}
+                  world={world}
+                  info={info}
+                  value={currentReady}
+                  onChange={(draft) => setReadyState({ forWorld: world.id, draft })}
+                />
+              ) : null}
             </div>
           </section>
         ) : null}

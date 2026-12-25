@@ -96,12 +96,23 @@ test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world
   );
   assert.equal(loadedCovers, true, "all 4 official world covers must load cleanly");
 
-  // Getting Ready stays collapsed by default, opens cleanly, sets gameplay pack, and resets cleanly.
+  // Getting Ready stays collapsed by default, opens cleanly, sets gameplay pack, and re-clicking the active world card preserves customization in both UI and POST /games!
   await page.locator('[data-slot="world-selector"] button[data-world-id="mistport"]').click();
   const readyTrigger = page.locator('[data-slot="getting-ready"] button').first();
   assert.equal(await readyTrigger.getAttribute("aria-expanded"), "false");
   await readyTrigger.click();
   assert.equal(await readyTrigger.getAttribute("aria-expanded"), "true");
+  await page.locator("#getting-ready-pack").click();
+  await page.getByRole("option", { name: "Stage & Romance" }).click();
+  await page.locator('[data-slot="getting-ready"]').getByText("Customized").waitFor({ state: "visible" });
+  // Re-click already-selected Mistport card: customization must NOT be silently dropped!
+  await page.locator('[data-slot="world-selector"] button[data-world-id="mistport"]').click();
+  await page.locator('[data-slot="getting-ready"]').getByText("Customized").waitFor({ state: "visible" });
+  // Switching to a different world DOES reset customization cleanly, and switching back starts from default.
+  await page.locator('[data-slot="world-selector"] button[data-world-id="lantern-barrow"]').click();
+  assert.equal(await page.locator('[data-slot="getting-ready"]').getByText("Customized").count(), 0);
+  await page.locator('[data-slot="world-selector"] button[data-world-id="mistport"]').click();
+  await readyTrigger.click();
   await page.locator("#getting-ready-pack").click();
   await page.getByRole("option", { name: "Stage & Romance" }).click();
   await page.locator('[data-slot="getting-ready"]').getByText("Customized").waitFor({ state: "visible" });
@@ -131,9 +142,20 @@ test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world
   await oldSaveCard.waitFor({ state: "detached" });
   assert.equal(nativeDialogFired, false, "must never call window.confirm()");
 
-  // 2-click start: pick Mistport + click Begin -> opens game route; return Home -> Continue latest appears.
+  // 2-click start with Stage & Romance after re-clicking active Mistport card -> POST /games MUST include customized main & plugins!
   await page.locator('[data-slot="world-selector"] button[data-world-id="mistport"]').click();
-  await page.locator('[data-slot="home-hero"]').getByRole("button", { name: "Begin" }).click();
+  await readyTrigger.click();
+  await page.locator("#getting-ready-pack").click();
+  await page.getByRole("option", { name: "Stage & Romance" }).click();
+  await page.locator('[data-slot="world-selector"] button[data-world-id="mistport"]').click();
+  const [createGameReq] = await Promise.all([
+    page.waitForRequest((req) => req.url().endsWith("/games") && req.method() === "POST"),
+    page.locator('[data-slot="home-hero"]').getByRole("button", { name: "Begin" }).click(),
+  ]);
+  const createPayload = createGameReq.postDataJSON() as { world: string; main?: string; plugins?: string[] };
+  assert.equal(createPayload.world, "mistport");
+  assert.equal(createPayload.main, "official.narrator-dialogue", "re-clicking active world must not strip customized gameplay pack");
+  assert.ok(createPayload.plugins?.includes("official.scene"), "Stage & Romance plugins must be sent in POST /games");
   await page.waitForFunction(() => location.hash.startsWith("#/mistport-"));
   await page.goto(server.url, { waitUntil: "domcontentloaded" });
   await page.locator('[data-slot="home-view"][data-ui="react"]').waitFor({ state: "visible" });
@@ -171,46 +193,72 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
   await page.locator('[data-slot="home-hero"] h1', { hasText: "A brass observatory" }).waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Edit world" }).waitFor({ state: "visible" });
 
-  // Open World Editor, edit title/summary, verify SchemaForm edits survive Basics <-> Plugin settings tab toggles, run Check (0 problems).
+  // Open World Editor, edit title/summary and a plugin SchemaForm field, verify edits survive tab toggles, run Check (0 problems).
   await page.getByRole("button", { name: "Edit world" }).click();
   const editorDlg = page.locator('[data-slot="world-editor-dialog"]');
   await editorDlg.waitFor({ state: "visible" });
   await editorDlg.locator("#editor-title").fill("Cloud Lens Revised");
   await editorDlg.locator("#editor-summary").fill("Edited cleanly in React World Editor.");
   await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
-  const firstPluginField = editorDlg.locator('[data-plugin] textarea, [data-plugin] input:not([type="checkbox"])').first();
-  await firstPluginField.waitFor({ state: "visible" });
-  const origPluginVal = await firstPluginField.inputValue();
+  const worldField = editorDlg.locator('[data-plugin="official.narrator"] textarea').first();
+  await worldField.waitFor({ state: "visible" });
+  const origPluginVal = await worldField.inputValue();
   const draftPluginVal = `${origPluginVal} [tab-check]`.trim();
-  await firstPluginField.fill(draftPluginVal);
+  await worldField.fill(draftPluginVal);
   await editorDlg.getByRole("tab", { name: "World" }).click();
   await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
-  assert.equal(await firstPluginField.inputValue(), draftPluginVal, "SchemaForm draft must persist across editor tab toggles");
-  await firstPluginField.fill(origPluginVal);
+  assert.equal(await worldField.inputValue(), draftPluginVal, "SchemaForm draft must persist across editor tab toggles");
   await editorDlg.getByRole("tab", { name: "World" }).click();
   await editorDlg.getByRole("button", { name: "Check" }).click();
   await editorDlg.locator('[data-slot="editor-status"]').getByText(/0 problems/i).waitFor({ state: "visible" });
 
-  // Simulate concurrent disk change to trigger 409 optimistic-concurrency conflict, then recover via Try again!
+  // Simulate concurrent disk change to trigger 409 optimistic-concurrency conflict.
+  // Reloading a dirty draft MUST ask confirmation; cancelling preserves every unsaved edit!
   const worldJsonPath = join(server.packsDir, "cloud-lens", "world.json");
   const raw = JSON.parse(await readFile(worldJsonPath, "utf8")) as Record<string, unknown>;
   raw.summary = { en: "Concurrent external edit." };
   await writeFile(worldJsonPath, JSON.stringify(raw, null, 2));
 
   await editorDlg.getByRole("button", { name: "Save" }).click();
-  await editorDlg.locator('[data-slot="editor-status"]').getByRole("button", { name: "Try again" }).waitFor({ state: "visible" });
-  await editorDlg.locator('[data-slot="editor-status"]').getByRole("button", { name: "Try again" }).click();
+  const reloadBtn = editorDlg.locator('[data-slot="editor-status"]').getByRole("button", { name: "Reload" });
+  await reloadBtn.waitFor({ state: "visible" });
+  await reloadBtn.click();
+  const confirmReload = page.locator('[data-slot="confirm-dialog"]');
+  await confirmReload.waitFor({ state: "visible" });
+  await confirmReload.getByRole("button", { name: "Cancel" }).click();
+  await confirmReload.waitFor({ state: "detached" });
+  assert.equal(await editorDlg.locator("#editor-title").inputValue(), "Cloud Lens Revised", "cancelling 409 reload must keep title draft");
+  assert.equal(await editorDlg.locator("#editor-summary").inputValue(), "Edited cleanly in React World Editor.", "cancelling 409 reload must keep summary draft");
+  await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
+  assert.equal(await worldField.inputValue(), draftPluginVal, "cancelling 409 reload must keep plugin SchemaForm draft");
+
+  // Explicitly confirm reload -> disk changes replace draft cleanly.
+  await reloadBtn.click();
+  await confirmReload.waitFor({ state: "visible" });
+  await confirmReload.getByRole("button", { name: "Reload" }).click();
+  await confirmReload.waitFor({ state: "detached" });
+  await editorDlg.getByRole("tab", { name: "World" }).click();
   await page.waitForFunction(
     () => (document.querySelector("#editor-summary") as HTMLTextAreaElement | null)?.value === "Concurrent external edit.",
   );
 
-  // Save cleanly with refreshed version -> dialog closes and updated title renders on Home.
+  // Save BOTH title and modified plugin world value cleanly -> reopen editor and verify plugin value actually persisted!
+  const persistedPluginWorld = "A sunlit brass observatory suspended over silver cloud banks.";
   await editorDlg.locator("#editor-title").fill("Cloud Lens Final");
+  await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
+  await worldField.fill(persistedPluginWorld);
   await editorDlg.getByRole("button", { name: "Save" }).click();
   await editorDlg.waitFor({ state: "detached" });
   await page.locator('[data-slot="home-hero"] h1', { hasText: "Cloud Lens Final" }).waitFor({ state: "visible" });
 
-  // Translate world -> bilingual language selector appears in World Editor.
+  await page.getByRole("button", { name: "Edit world" }).click();
+  await editorDlg.waitFor({ state: "visible" });
+  await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
+  assert.equal(await worldField.inputValue(), persistedPluginWorld, "reopened World Editor must display saved plugin value");
+  await editorDlg.getByRole("button", { name: "Cancel" }).click();
+  await editorDlg.waitFor({ state: "detached" });
+
+  // Translate world -> clearing optional English `world` string must submit "" and preserve Chinese file ref!
   await page.getByRole("button", { name: "Translate world" }).click();
   const transDlg = page.getByRole("dialog");
   await transDlg.waitFor({ state: "visible" });
@@ -220,6 +268,35 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
   await page.getByRole("button", { name: "Edit world" }).click();
   await editorDlg.waitFor({ state: "visible" });
   await editorDlg.locator("#editor-lang").waitFor({ state: "visible" });
+  // Read original non-empty Chinese world text first (clean draft switches without discard prompt).
+  await editorDlg.locator("#editor-lang").click();
+  await page.getByRole("option", { name: /^zh/ }).click();
+  await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
+  const zhWorldBefore = await worldField.inputValue();
+  assert.ok(zhWorldBefore.trim().length > 0, "translated world must have non-empty Chinese world text");
+
+  // Switch back to English, clear optional `world` field to "", Check + Save, and confirm Chinese file ref survives intact!
+  await editorDlg.locator("#editor-lang").click();
+  await page.getByRole("option", { name: "en", exact: true }).click();
+  await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
+  await worldField.fill("");
+  const [checkReq] = await Promise.all([
+    page.waitForRequest((req) => req.url().includes("/worlds/editor/cloud-lens/check") && req.method() === "POST"),
+    editorDlg.getByRole("button", { name: "Check" }).click(),
+  ]);
+  const checkPayload = checkReq.postDataJSON() as { settings?: Record<string, Record<string, unknown>> };
+  assert.equal(checkPayload.settings?.["official.narrator"]?.world, "", "clearing existing optional string must emit '' instead of omitting key");
+  await editorDlg.locator('[data-slot="editor-status"]').getByText(/0 problems/i).waitFor({ state: "visible" });
+  await editorDlg.getByRole("button", { name: "Save" }).click();
+  await editorDlg.waitFor({ state: "detached" });
+
+  // Reopen World Editor in Chinese -> Chinese world text is completely preserved!
+  await page.getByRole("button", { name: "Edit world" }).click();
+  await editorDlg.waitFor({ state: "visible" });
+  await editorDlg.locator("#editor-lang").click();
+  await page.getByRole("option", { name: /^zh/ }).click();
+  await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
+  assert.equal(await worldField.inputValue(), zhWorldBefore, "clearing English world field must preserve Chinese world file ref");
   await editorDlg.getByRole("button", { name: "Cancel" }).click();
   await editorDlg.waitFor({ state: "detached" });
   await app.assertClean();

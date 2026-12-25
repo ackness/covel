@@ -208,10 +208,10 @@ export default function GameSettingsSheet() {
                 <PanelSection title={t("plugin_settings")}>
                   <div className="space-y-3">
                     {configurable.map((p) => (
-                      <SurfaceCard key={`${p.id}:${views.seen}`} className="space-y-2.5">
+                      <SurfaceCard key={`${gameId}:${p.id}:${views.seen}`} className="space-y-2.5">
                         <strong className="text-sm font-semibold text-foreground">{p.title}</strong>
                         <SchemaForm
-                          key={`${p.id}:${views.seen}`}
+                          key={`${gameId}:${p.id}:${views.seen}`}
                           schema={p.playerSettings!}
                           values={views.settings?.[p.id] ?? {}}
                           labels={p.labels}
