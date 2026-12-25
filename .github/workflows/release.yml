@@ -1,15 +1,12 @@
 name: Release (manual)
 
-# Starts only by hand. Runs the full check matrix and browser test, builds the
+# Starts only by hand (select the target branch or tag in GitHub's "Use workflow
+# from" picker). Runs the full check matrix and browser test, builds the
 # documentation site, and uploads dry-run source/docs archives with SHA-256
 # checksums. Nothing is published, tagged, or deployed.
 on:
   workflow_dispatch:
     inputs:
-      ref:
-        description: "Existing branch, tag, or commit to package. Leave empty for this ref."
-        required: false
-        type: string
       site_base:
         description: "Base URL path for the built documentation site (e.g. / or /covel/)."
         required: false
@@ -20,48 +17,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.ref || github.sha }}
+  group: release-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
-  prepare:
-    name: Resolve source
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      commit: ${{ steps.resolve.outputs.commit }}
-      label: ${{ steps.resolve.outputs.label }}
-    steps:
-      - name: Checkout requested ref
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Resolve immutable commit
-        id: resolve
-        shell: bash
-        env:
-          INPUT_REF: ${{ inputs.ref }}
-        run: |
-          set -euo pipefail
-          commit="$(git rev-parse HEAD)"
-          if [[ "$commit" != "$GITHUB_SHA" ]] &&
-            ! git diff --quiet "$GITHUB_SHA" "$commit" -- .github/workflows/release.yml; then
-            echo "::error::Requested ref $INPUT_REF has a different release.yml; run the workflow from that ref."
-            exit 1
-          fi
-          raw_label="${INPUT_REF:-${commit:0:7}}"
-          safe_label="$(printf '%s' "$raw_label" | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//;s/-$//')"
-          {
-            echo "commit=$commit"
-            echo "label=${safe_label:-${commit:0:7}}"
-          } >> "$GITHUB_OUTPUT"
-
   check:
     name: Check (${{ matrix.os }})
-    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -71,7 +32,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -84,13 +44,11 @@ jobs:
 
   browser:
     name: Browser test
-    needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.commit }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -105,13 +63,13 @@ jobs:
 
   package:
     name: Package release artifacts (dry run)
-    needs: [prepare, check, browser]
+    needs: [check, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -122,19 +80,23 @@ jobs:
           SITE_BASE: ${{ inputs.site_base || '/' }}
         run: pnpm --dir site run build
       - name: Package source and docs archives with checksums
+        id: pack
         shell: bash
-        env:
-          LABEL: ${{ needs.prepare.outputs.label }}
         run: |
           set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          raw_label="${GITHUB_REF_NAME:-${commit:0:7}}"
+          safe_label="$(printf '%s' "$raw_label" | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//;s/-$//')"
+          label="${safe_label:-${commit:0:7}}"
+          echo "label=$label" >> "$GITHUB_OUTPUT"
           mkdir -p release-staging
-          git archive --format=tar.gz --prefix="covel-${LABEL}/" -o "release-staging/covel-source-${LABEL}.tar.gz" HEAD
-          tar -czf "release-staging/covel-docs-${LABEL}.tar.gz" -C site/dist .
+          git archive --format=tar.gz --prefix="covel-${label}/" -o "release-staging/covel-source-${label}.tar.gz" HEAD
+          tar -czf "release-staging/covel-docs-${label}.tar.gz" -C site/dist .
           (cd release-staging && sha256sum -- *.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - name: Upload staged release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: covel-release-${{ needs.prepare.outputs.label }}
+          name: covel-release-${{ steps.pack.outputs.label }}
           path: release-staging/
           if-no-files-found: error
           retention-days: 14
