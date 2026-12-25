@@ -240,6 +240,17 @@ test("MediaLightbox, Topbar sound toggle, Relations pan/zoom/fit, Stage immersiv
   await page.keyboard.press("-");
   assert.equal(await relDialog.locator('[data-slot="graph-zoom-level"]').textContent(), "125%");
 
+  // Native non-passive wheel zoom must prevent default and update zoom level.
+  const wheelPrevented = await relSvg.evaluate((svg) => {
+    const ev = new WheelEvent("wheel", { deltaY: -120, cancelable: true, bubbles: true });
+    svg.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  assert.equal(wheelPrevented, true, "expanded Relations SVG wheel listener must be non-passive");
+  await relDialog.locator('[data-slot="graph-zoom-level"]', { hasText: "150%" }).waitFor({ state: "visible" });
+  await page.keyboard.press("-");
+  await relDialog.locator('[data-slot="graph-zoom-level"]', { hasText: "125%" }).waitFor({ state: "visible" });
+
   const zoomedViewBox = await relSvg.getAttribute("viewBox");
   const box = await relSvg.boundingBox();
   assert.ok(box);
@@ -314,8 +325,8 @@ test("Generate 2 alternatives opens Version Compare (3/3), undo command works, a
 
   // Switch to Version 1 and verify undo via covel:game-command works.
   await page.locator(".version-compare .version-card").first().getByRole("button", { name: "Use this version" }).click();
+  await page.locator(".reply-versions .version-count", { hasText: "1 / 3" }).waitFor({ state: "visible" });
   await waitForState(page, "idle");
-  assert.equal(await page.locator(".reply-versions .version-count").textContent(), "1 / 3");
 
   const stepsBeforeUndo = await page.locator(".story article").count();
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("covel:game-command", { detail: { action: "undo" } })));
@@ -507,7 +518,7 @@ test("GFM Markdown safety, unified MediaView audio/video/web cards, and ModelsTa
         ],
         focus: [],
         ideas: [],
-        scene: [],
+        scene: [{ plugin: "official.music", block: { type: "sound", asset: "mediastage/calm.wav", loop: true } }],
       })}\n\n`,
     ].join("");
     await route.fulfill({ status: 200, headers: { "content-type": "text/event-stream", "cache-control": "no-cache" }, body });
@@ -528,28 +539,34 @@ test("GFM Markdown safety, unified MediaView audio/video/web cards, and ModelsTa
   assert.equal(await prose.locator('a[href^="javascript:"], a[href^="data:"]').count(), 0);
   assert.equal(await prose.locator('[data-slot="md-blocked-link"]').count(), 2);
 
-  // Verify MediaView audio, video, safe web card, and rejected javascript: web card.
+  // Verify MediaView audio, video, safe web card, rejected javascript: web card, and ref-counted BGM ducking.
   const audioEl = page.locator('[data-slot="media-view"][data-kind="audio"] audio[data-slot="media-audio"]');
   await audioEl.waitFor({ state: "visible" });
   assert.equal(await audioEl.getAttribute("src"), "/worlds/mediastage/calm.wav");
   assert.equal(await audioEl.getAttribute("preload"), "metadata");
-  const duckEvents = await page.evaluate(() => {
-    const seen: boolean[] = [];
-    const onDuck = (e: Event) => seen.push(Boolean((e as CustomEvent<{ active?: boolean }>).detail?.active));
-    window.addEventListener("covel:media-duck", onDuck);
-    const el = document.querySelector<HTMLAudioElement>('audio[data-slot="media-audio"]');
-    el?.dispatchEvent(new Event("play"));
-    el?.dispatchEvent(new Event("pause"));
-    window.removeEventListener("covel:media-duck", onDuck);
-    return seen;
-  });
-  assert.deepEqual(duckEvents, [true, false]);
 
+  await page.locator('[data-slot="sound-toggle"]').click();
+  await page.waitForFunction(() => document.documentElement.dataset.sound === "playing");
   const videoEl = page.locator('[data-slot="media-view"][data-kind="video"] video[data-slot="media-video"]');
   await videoEl.waitFor({ state: "visible" });
   assert.equal(await videoEl.getAttribute("src"), "/worlds/mediastage/clip.webm");
   assert.equal(await videoEl.getAttribute("autoplay"), null);
   assert.equal(await videoEl.getAttribute("preload"), "metadata");
+
+  // Overlapping audio + video duck sources keep BGM ducked until BOTH stop.
+  const duckStates = await page.evaluate(() => {
+    const a = document.querySelector<HTMLAudioElement>('audio[data-slot="media-audio"]');
+    const v = document.querySelector<HTMLVideoElement>('video[data-slot="media-video"]');
+    a?.dispatchEvent(new Event("play"));
+    const afterA = document.documentElement.dataset.soundDucked ?? "";
+    v?.dispatchEvent(new Event("play"));
+    a?.dispatchEvent(new Event("pause"));
+    const afterAPause = document.documentElement.dataset.soundDucked ?? "";
+    v?.dispatchEvent(new Event("ended"));
+    const afterBoth = document.documentElement.dataset.soundDucked ?? "";
+    return [afterA, afterAPause, afterBoth];
+  });
+  assert.deepEqual(duckStates, ["1", "1", ""]);
 
   const webLinks = page.locator('[data-slot="media-view"][data-kind="web"] a[data-slot="media-web"]');
   assert.equal(await webLinks.count(), 1, "only safe https web card should render; javascript: card must be omitted");

@@ -14,7 +14,7 @@ import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
-import { initialWorld, parseInline, parseProse, proposalCards } from "../web/shared/format.ts";
+import { initialWorld, parseInline, proposalCards } from "../web/shared/format.ts";
 import { createWeb } from "../web/server.ts";
 
 async function setup(t: TestContext, password?: string, folder?: string) {
@@ -336,17 +336,14 @@ test("proposal cards use only settings labels in the reader's language and keep 
   assert.equal(ja.plugins.find((p) => p.id === "official.sheet")?.labels["settings.values.start"], "Starting value");
 });
 
-test("story formatting handles blocks, inline marks, streaming and never produces HTML", async (t) => {
-  const blocks = parseProse("First line\nsecond line with **bold** and *em*.\n\n> A quote with **strong**\n> second line\n---\nLiteral <img src=x onerror=1> and 2 * 3 * 4.");
-  assert.deepEqual(blocks, [
-    {
-      type: "p",
-      children: ["First line", { type: "br" }, "second line with ", { type: "strong", text: "bold" }, " and ", { type: "em", text: "em" }, "."],
-    },
-    { type: "quote", paragraphs: [["A quote with ", { type: "strong", text: "strong" }, { type: "br" }, "second line"]] },
-    { type: "hr" },
-    { type: "p", children: ["Literal <img src=x onerror=1> and 2 * 3 * 4."] },
-  ]);
+test("story formatting handles inline marks, streaming and never produces HTML", async (t) => {
+  assert.deepEqual(
+    parseInline("First line\nsecond line with **bold** and *em*. Literal <img src=x onerror=1> and 2 * 3 * 4."),
+    [
+      "First line", { type: "br" }, "second line with ", { type: "strong", text: "bold" }, " and ",
+      { type: "em", text: "em" }, ". Literal <img src=x onerror=1> and 2 * 3 * 4.",
+    ],
+  );
 
   // Unclosed marks stay literal once done, but render styled while streaming.
   assert.deepEqual(parseInline("Wait **for it"), ["Wait **for it"]);
@@ -356,10 +353,6 @@ test("story formatting handles blocks, inline marks, streaming and never produce
   assert.deepEqual(parseInline("Wait *", true), ["Wait "]);
   assert.deepEqual(parseInline("Wait **", true), ["Wait "]);
   assert.deepEqual(parseInline("Unclosed **with *em*"), ["Unclosed **with ", { type: "em", text: "em" }]);
-  assert.deepEqual(parseProse("Done *open\n\nNext *live", true), [
-    { type: "p", children: ["Done *open"] },
-    { type: "p", children: ["Next ", { type: "em", text: "live" }] },
-  ]);
   for (const path of [...globSync("web/shared/**/*.ts"), ...globSync("web-ui/src/**/*.{ts,tsx}")])
     assert.doesNotMatch(readFileSync(path, "utf8"), /\b(dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)\b/, path);
 

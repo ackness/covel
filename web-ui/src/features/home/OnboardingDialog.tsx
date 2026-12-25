@@ -70,12 +70,14 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
     setStatus(null);
     const res = await postApi<{ ok: true }>("/models", {
       providers: [providerPayload()],
-      text: { default: cleanModel.includes("/") ? cleanModel : `${draft.name}/${cleanModel}` },
+      text: { default: cleanModel.startsWith(`${draft.name}/`) ? cleanModel : `${draft.name}/${cleanModel}` },
     });
     setBusy("idle");
     if ("ok" in res && res.ok) {
       setDraft((d) => ({ ...d, apiKey: "" }));
-      await refreshStart();
+      const refreshed = await refreshStart();
+      await new Promise<void>((r) => setTimeout(r, 0));
+      dispatchEvent(new CustomEvent("covel:models", { detail: { hasModel: Boolean(refreshed?.hasModel ?? true) } }));
       toast({ title: t("saved"), variant: "success" });
       setStepIndex(steps.length - 1);
     } else {

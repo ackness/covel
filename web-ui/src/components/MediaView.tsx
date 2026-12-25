@@ -1,5 +1,6 @@
+import type { ReadableBlock } from "#kernel";
 import { ExternalLink, Film, Volume2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { AssetImage } from "@/components/AssetImage.tsx";
 import { openLightboxFromElement } from "@/components/MediaLightbox.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
@@ -8,9 +9,9 @@ import { getSoundVolume, soundSrc } from "@/lib/sound.ts";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 
-export type CardMedia = { kind: "image" | "audio" | "video" | "web"; src: string; alt?: string; title?: string };
+export type CardMedia = NonNullable<Extract<ReadableBlock, { type: "card" }>["media"]>;
 
-const WORLD_VIDEO = /^[\w-]+\/[\w-]+(?:\.[\w-]+)*\.(?:mp4|webm|ogg)$/i;
+const WORLD_VIDEO = /^[\w-]+\/[\w-]+(?:\.[\w-]+)*\.(?:mp4|webm|ogg)$/;
 const videoSrc = (ref: string): string | null =>
   isAssetId(ref) ? `/assets/${encodeURIComponent(ref)}` : WORLD_VIDEO.test(ref) ? `/worlds/${ref}` : null;
 
@@ -23,11 +24,6 @@ export function safeHttpUrl(raw: string): URL | null {
   }
 }
 
-const tr = (t: (k: string) => string, key: string, fallback: string) => {
-  const val = t(key);
-  return val === key ? fallback : val;
-};
-
 /** Unified themeable renderer for plugin/world image, audio, video, and safe http(s) web link cards. */
 export function MediaView({
   media, fallbackAlt = "", loadingLabel, failedLabel, className,
@@ -35,6 +31,7 @@ export function MediaView({
   media: CardMedia; fallbackAlt?: string; loadingLabel: string; failedLabel: string; className?: string;
 }) {
   const { t } = useApp();
+  const duckId = `media-${useId()}`;
   const [playing, setPlaying] = useState(false);
   const duckedRef = useRef(false);
 
@@ -42,9 +39,9 @@ export function MediaView({
     setPlaying(active);
     if (duckedRef.current === active) return;
     duckedRef.current = active;
-    window.dispatchEvent(new CustomEvent("covel:media-duck", { detail: { active } }));
+    window.dispatchEvent(new CustomEvent("covel:media-duck", { detail: { id: duckId, active } }));
   };
-  useEffect(() => () => { if (duckedRef.current) window.dispatchEvent(new CustomEvent("covel:media-duck", { detail: { active: false } })); }, []);
+  useEffect(() => () => { if (duckedRef.current) window.dispatchEvent(new CustomEvent("covel:media-duck", { detail: { id: duckId, active: false } })); }, [duckId]);
 
   if (media.kind === "image") {
     const label = media.alt || media.title || fallbackAlt;
@@ -59,7 +56,7 @@ export function MediaView({
   if (media.kind === "audio") {
     const src = soundSrc(media.src);
     if (!src) return null;
-    const label = media.title || media.alt || fallbackAlt || tr(t, "media_audio", "Audio");
+    const label = media.title || media.alt || fallbackAlt || t("media_audio");
     return (
       <div data-slot="media-view" data-kind="audio" className={cn("space-y-1.5 rounded-sm border border-border/60 bg-secondary/40 p-2.5", className)}>
         <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
@@ -73,7 +70,7 @@ export function MediaView({
   if (media.kind === "video") {
     const src = videoSrc(media.src);
     if (!src) return null;
-    const label = media.title || media.alt || fallbackAlt || tr(t, "media_video", "Video");
+    const label = media.title || media.alt || fallbackAlt || t("media_video");
     return (
       <div data-slot="media-view" data-kind="video" className={cn("overflow-hidden rounded-sm border border-border/60 bg-secondary/40", className)}>
         <video controls playsInline preload="metadata" src={src} data-slot="media-video" data-playing={playing ? "true" : undefined} aria-label={label} onPlay={(e) => { e.currentTarget.volume = getSoundVolume(); setDuck(true); }} onPause={() => setDuck(false)} onEnded={() => setDuck(false)} className="aspect-video max-h-80 w-full bg-background/80 object-contain" />
@@ -92,7 +89,7 @@ export function MediaView({
           <Badge variant="secondary" className="max-w-full truncate font-normal">{parsed.hostname}</Badge>
         </span>
         <span className="inline-flex shrink-0 items-center gap-1 font-medium text-primary">
-          <span>{tr(t, "media_open_link", "Open link")}</span>
+          <span>{t("media_open_link")}</span>
           <ExternalLink className="size-3.5" aria-hidden="true" />
         </span>
       </a>

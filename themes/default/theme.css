@@ -25,8 +25,6 @@ html[data-mode="light"] {
   --card-shadow: 0 1px 3px rgb(21 24 33 / 0.06); --hero-shadow: 0 8px 22px -10px rgb(92 73 204 / 0.42);
   --stage-box-bg: rgb(255 255 255 / 0.92); --stage-hud-bg: rgb(255 255 255 / 0.86);
 }
-html[data-mode="light"] .home, html[data-mode="light"] .game { background: transparent; }
-html[data-mode="light"] .hero h1 { text-shadow: none; }
 
 /* Declarative settings: accent palette, layout density & stage framing */
 html[data-theme-accent="ocean"] { --accent: #5ab4f5; --accent-2: #54d1de; --em-color: #95d2ff; --said-bg: #162638; --said-line: #2b4e70; }

@@ -97,16 +97,22 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   await page.waitForFunction(() => document.documentElement.lang === "en");
   await wizard.getByRole("button", { name: "Next" }).click();
 
-  // Step 2: Quick Model Setup (pick OpenRouter preset, point at mock provider, test connection, save).
+  // Step 2: Quick Model Setup (pick OpenRouter preset with slash model "openai/gpt-4o-mini", test, save, and verify covel:models).
   await wizard.locator('[data-slot="onboarding-step-model"]').waitFor({ state: "visible" });
   await wizard.getByRole("button", { name: "OpenRouter", exact: true }).click();
+  assert.equal(await wizard.getByLabel("Default model").inputValue(), "openai/gpt-4o-mini");
   await wizard.getByLabel("API address").fill(mockUrl);
   await wizard.getByLabel("API key").fill("sk-mock-key");
-  await wizard.getByLabel("Default model").fill("mock-chat");
   await wizard.getByRole("button", { name: "Test connection" }).click();
   await wizard.getByText("Connected").waitFor({ state: "visible" });
+  await page.evaluate(() => {
+    const w = window as unknown as { __modelsEvents?: number };
+    w.__modelsEvents = 0;
+    window.addEventListener("covel:models", () => { w.__modelsEvents = (w.__modelsEvents ?? 0) + 1; });
+  });
   await wizard.getByRole("button", { name: "Save" }).click();
   await page.locator('[data-slot="toast"]', { hasText: "Saved" }).last().waitFor({ state: "visible" });
+  assert.ok((await page.evaluate(() => (window as unknown as { __modelsEvents?: number }).__modelsEvents ?? 0)) >= 1);
 
   // Step 3: Theme Pack selection -> Finish sets onboardingDone.
   await wizard.locator('[data-slot="onboarding-step-theme"]').waitFor({ state: "visible" });
@@ -148,7 +154,7 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   await page.goto(`${server.url}/#/${encodeURIComponent(created.id)}`);
   await page.waitForFunction(() => document.documentElement.dataset.state === "idle");
 
-  // Verify CommandPalette dispatches covel:game-command cleanly.
+  // Verify CommandPalette hides Stage/Immersive when !hasScene (story gameplay) and dispatches covel:game-command cleanly.
   await page.evaluate(() => {
     const w = window as unknown as { __cmds?: string[] };
     w.__cmds = [];
@@ -159,11 +165,16 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   await page.keyboard.press("Control+k");
   await palette.waitFor({ state: "visible" });
   await search.fill("Immersive");
+  await palette.locator('[data-slot="command-palette-empty"]').waitFor({ state: "visible" });
+  await search.fill("Mute");
   await page.keyboard.press("Enter");
   await palette.waitFor({ state: "detached" });
-  assert.deepEqual(await page.evaluate(() => (window as unknown as { __cmds?: string[] }).__cmds), ["immersive"]);
+  assert.deepEqual(await page.evaluate(() => (window as unknown as { __cmds?: string[] }).__cmds), ["mute"]);
 
-  // Export story as Markdown via Ctrl+K and inspect the downloaded .md file.
+  // Export story as Markdown via Ctrl+K (zero redundant /events SSE stream) and inspect the downloaded .md file.
+  let extraEventRequests = 0;
+  const onReq = (req: { url: () => string }) => { if (req.url().includes("/events")) extraEventRequests++; };
+  page.on("request", onReq);
   await page.keyboard.press("Control+k");
   await palette.waitFor({ state: "visible" });
   await search.fill("Markdown");
@@ -171,6 +182,8 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
     page.waitForEvent("download"),
     page.keyboard.press("Enter"),
   ]);
+  page.off("request", onReq);
+  assert.equal(extraEventRequests, 0, "Markdown export must read activeGame.steps without opening a new SSE stream");
   assert.match(download.suggestedFilename(), /\.md$/);
   const mdPath = await download.path();
   assert.ok(mdPath, "downloaded markdown file path should exist");
@@ -232,6 +245,21 @@ test("Selective settings import preview, Web SillyTavern upload UI, and Develope
   assert.equal(await page.evaluate(() => localStorage.getItem("theme")), "lantern-chronicle", "unchecked appearance category must be preserved");
   assert.equal(await page.evaluate(() => localStorage.getItem("readingWidth")), "narrow", "checked reading category must apply");
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}")["official.narrator"]?.length), "short");
+
+  // Regression (#689 blocker #2): importing a partial JSON with ALL shown checkboxes checked must preserve non-present categories.
+  await dialog.locator('input[type="file"][aria-label="Import settings"]').setInputFiles({
+    name: "partial-theme-only.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ covelSettings: 1, settings: { theme: "ink-mist", mode: "dark" } })),
+  });
+  await confirmDlg.waitFor({ state: "visible" });
+  assert.equal(await picker.locator('input[type="checkbox"]').count(), 1);
+  await confirmDlg.getByRole("button", { name: "Confirm" }).click();
+  await confirmDlg.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => localStorage.getItem("theme")), "ink-mist", "present appearance category must apply");
+  assert.equal(await page.evaluate(() => localStorage.getItem("readingWidth")), "narrow", "non-present reading category must not be wiped");
+  assert.equal(await page.evaluate(() => localStorage.getItem("developerMode")), "1", "non-present general category must not be wiped");
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}")["official.narrator"]?.length), "short", "non-present pluginDefaults must not be wiped");
 
   // 2. Web SillyTavern card + lorebook upload in PacksTab.
   await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Install packs" }).click();

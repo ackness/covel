@@ -12,15 +12,12 @@ import type { DebugRetentionView } from "../../../../web/messages.ts";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 
-type DebugCallDetail = { messages?: unknown; tools?: unknown; reasoning?: string; output?: unknown };
-type DetailedCall = DebugReportView["calls"][number] & { detail?: DebugCallDetail };
-
 const fmtTrace = (v: unknown) => {
   if (typeof v === "string") return v;
   try { return JSON.stringify(v, null, 2); } catch { return String(v); }
 };
 
-function TraceDetailDisclosure({ detail, t }: { detail: DebugCallDetail | undefined; t: (key: string) => string }) {
+function TraceDetailDisclosure({ detail, t }: { detail: DebugReportView["calls"][number]["detail"]; t: (key: string) => string }) {
   const [open, setOpen] = useState(false);
   const sections = detail
     ? ([["messages", "dev_trace_prompt", detail.messages], ["tools", "dev_trace_tools", detail.tools], ["reasoning", "dev_trace_reasoning", detail.reasoning], ["output", "dev_trace_raw", detail.output]] as const)
@@ -241,7 +238,7 @@ export function DeveloperTab() {
 
         {report && report.calls.length > 0 ? (
           <div className="space-y-2">
-            {(report.calls as DetailedCall[]).map((c) => (
+            {report.calls.map((c) => (
               <SurfaceCard key={`${c.game}:${c.step}:${c.id}:${c.time}`} className="space-y-1 py-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">

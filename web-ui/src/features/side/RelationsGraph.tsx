@@ -114,7 +114,19 @@ function GraphSvg({
   const labelFontSize = expanded ? 12 : data.nodes.length > 8 ? 10 : 10.5;
   const maxNodeChars = expanded ? 18 : data.nodes.length > 8 ? 8 : 12;
   const dragRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const [panning, setPanning] = useState(false);
+
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el || !expanded || !onWheelZoom) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      onWheelZoom(e.deltaY < 0 ? 0.25 : -0.25);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [expanded, onWheelZoom]);
 
   const zoom = expanded && viewport ? viewport.zoom : 1;
   const vw = w / zoom;
@@ -124,11 +136,11 @@ function GraphSvg({
 
   return (
     <svg
+      ref={svgRef}
       role="group"
       aria-label={title}
       className={cn("rel-graph block h-auto w-full select-none overflow-visible", expanded && "touch-none", expanded && (panning ? "cursor-grabbing" : "cursor-grab"))}
       viewBox={`${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`}
-      onWheel={expanded && onWheelZoom ? (e) => (e.preventDefault(), onWheelZoom(e.deltaY < 0 ? 0.25 : -0.25)) : undefined}
       onPointerDown={expanded && onPan ? (e) => {
         if (e.button !== 0 || (e.target as Element | null)?.closest(".rel-node")) return;
         e.currentTarget.setPointerCapture(e.pointerId);
