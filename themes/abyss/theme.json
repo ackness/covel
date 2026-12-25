@@ -1,0 +1,8 @@
+{
+  "title": {
+    "en": "Abyss",
+    "zh": "深渊",
+    "ja": "深淵"
+  },
+  "modes": ["dark", "light"]
+}
