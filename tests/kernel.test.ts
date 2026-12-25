@@ -31,6 +31,11 @@ function memoryStorage(games = new Map<string, string[]>()) {
       games.set(game, [...lines, JSON.stringify(step)]);
       return null;
     },
+    async restore({ game, steps }) {
+      if (games.has(game)) throw fail("conflict", "already exists");
+      games.set(game, steps.map((step) => JSON.stringify(step)));
+      return null;
+    },
     list: async () =>
       [...games.keys()].map((game) => ({
         game,
