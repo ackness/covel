@@ -8,7 +8,7 @@ Read the prose once for what the player knows at the start. Write down where the
 
 Read it again for things that can change. Give each one a single owner. A bag of coins belongs in items. Trust that rises after a kindness belongs on the sheet. A road that reopens on day six is a plot point. Keep the reasons behind a betrayal aside until you know what should reveal them.
 
-Start from [templates/world](../templates/world/world.json), or inspect the four bundled worlds—[mistport](../worlds/mistport/world.json), [lantern-barrow](../worlds/lantern-barrow/world.json), [last-train](../worlds/last-train/world.json), and [haruka-academy](../worlds/haruka-academy/world.json)—for complete examples. The folder name is the pack id. Use letters, digits, hyphens and underscores.
+Start from [templates/world](../templates/world/world.json), or inspect the four differentiated bundled worlds—[mistport](../worlds/mistport/world.json) (`ink-mist`, Tide Clock `time`, `scene` + 7 cast, `relations`, `rules`, `percentile` 1d100 `checks`, `music`), [lantern-barrow](../worlds/lantern-barrow/world.json) (`lantern-chronicle`, point-buy `character`, `combat-dnd`, `scene`, `relations`, `music`), [last-train](../worlds/last-train/world.json) (`midnight-dossier`, `time`, failure clocks & `harder` `checks`, `relations`, `scene`, `music`), and [haruka-academy](../worlds/haruka-academy/world.json) (`breeze-stage`, `narrator-dialogue`, day/night `scene`, `affinity`, `time`, `relations`, keepsake `items`, `music`)—for complete bilingual examples. The folder name is the pack id. Use letters, digits, hyphens and underscores.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -26,7 +26,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 
 | Plugin and fields | Player | Narrator | Bookkeeper |
 | --- | --- | --- | --- |
-| `official.narrator` · `world`, `compactAt`, plus player settings `perspective`, `length`, `dialogue` | Story, editable style controls in Settings, and condensed story summary once compacted | Background, voice, rules, opening scene, condensed summary and active style preferences in newest message | Passage |
+| `official.narrator` · `world`, `compactAt`, plus player settings `perspective`, `length`, `dialogue`, `note` | Story, editable style & author's note controls in Settings, and condensed story summary once compacted | Background, voice, rules, opening scene, condensed summary and active style/note preferences in newest message | Passage |
 | `official.narrator-dialogue` · `world` | Plain `Name: "..."` dialogue lines (rendered with Read nameplates and avatars when `official.scene` is active) and narration | World rules, dialogue formatting rules, and updated facts | Passage |
 | `official.narrator-cast` · `world`, `cast[]` (`id`, `name`, `aliases[]`, `voice`), plus player settings `maxSpeakers` (`1..4`), `strategy` | Plain `Name: "..."` lines (with Read nameplates when `official.scene` is active) and speaker controls in Settings | Each speaking character hears its own system voice prompt, world background, missed lines, and updated facts | Combined passage |
 | `official.narrator-gm` · `world`, optional `party` | Protagonist and party replies to player GM scenes | World rules, party description, GM scenes, and updated facts | Passage |
@@ -34,17 +34,17 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | `official.character` · optional `questions[]`, `attributes[]`, `pointBuy` | Title, choices and point-buy allocation | Answered titles and attributes | Answered titles and attribute ids |
 | Each option has an `id` unique across questions, `name`, optional `about`, `tell`, `items[]` | Name and about, items once chosen | Chosen name, about, tell and free description | Chosen name and about |
 | `official.items` · `start[]` and character items (`name`, optional `about`, `count`, `slot`, `equipped`, `equippable`, `usable`, `price`, `effects`), plus optional `currency`, `shop[]` | Held items, equipment, shop and currency | Held items and equipped gear | Same plus generated ids and trade/use tools |
-| `official.lore` · `entries[]` (`id`, `name`, `text`, optional `keys[]`, `always`, `person`, `category`, `hidden`, `about`, `image`) | Visible codex entries (name, category, about and image) once discovered | Name and text on matching name or alias, or from the start with `always: true` (never while `hidden`) | Discover (`learn`) tool and known entries |
+| `official.lore` · `entries[]` (`id`, `name`, `text`, optional `keys[]`, `secondaryKeys[]`, `caseSensitive`, `priority`, `tags[]`, `rarity`, `always`, `person`, `category`, `hidden`, `about`, `image`) | Visible codex entries (name, category, tags, rarity, about and image) once discovered | Name and text ordered by `priority` on matching primary/secondary keywords (respecting `caseSensitive`), or from start with `always: true` (never while `hidden`) | Discover (`learn`) tool and known entries |
 | `official.sheet` · `values[]` (`id`, `name`, `rule`, `start`, optional `hidden`, `forward`, `health`, `world`, `person`, `levels[]`), plus optional `rules[]` | Visible values, levels, world rules and changes unless hidden | Name, current value, level and world rules (including hidden values) | Id, name, rule, hidden status, levels and value |
 | Number fields `min`, `max`, optional `health`, `levels[]` (`min`, `name`), or ordered `stages[]` | Range, affinity level or current stage if visible | Range, level or current stage | Range, levels or all stages and current one |
 | `official.plot` · `points[]` (`id`, `when`/`if`, optional `after[]`, `cancels[]`, `tell`, `stage`, `hidden`, `choices[]`, `rewards[]`, `giver`, `reward`, `deadline`), plus optional `planner` | Reached stages, visible quests/deadlines/filters and unlocked hidden choices | `tell` once reached, active stage and open quests | Eligible ids and `when` clauses |
 | Optional `quest` and `goal` together, optional `about` | All three and status once prerequisites hold | Outstanding quest names and goals | Quest names |
-| `official.time` · `clock` with optional `parts[]`, `start`, `day`, `year`, `month`, `weekday`, `era`, `months[]`, `weekdays[]`, `rule` | Date, weekday and part of day | Current time | Parts, rule, current time and skip tool |
+| `official.time` · `clock` with optional `parts[]`, `start`, `day`, `year`, `month`, `weekday`, `era`, `months[]`, `weekdays[]`, `rule` | Date, weekday, part of day and `/time` (`time@1/now`) | Current time | Parts, rule, current time and `time@1/skip` tool |
 | `official.scene` · optional `places[]`, `cast[]`, `times[]`, `start` | Current place/backdrop and present cast portraits in stage clients | Current place, mood, present cast and expressions | Listed place/cast ids, aliases, expressions, current scene and `move`/`cast` tools |
 | `official.music` · `tracks[]` (`id`, `place`, `mood`, `time`, `asset`, `loop`) | Background audio in web clients when Sound is enabled in Settings | — | — |
 | `official.relations` · `entities[]` (`id`, `name`, `kind`, `aliases[]`, `about`, `hidden`) and `relations[]` (`from`, `to`, `label`, `attitude`, `mutual`, `note`, `hidden`) | Visible people, factions and relationships as graph and list | Visible relationships in latest message | Visible entities, relationships, `set` and `remove` tools |
 | `official.bookkeeper` · no settings | Results of tools | Updated facts next passage | Passage, facts and tools |
-| `official.journal` · no settings | Core memory notes (grouped by topic when tagged) | Core memory notes in newest message | Notes, topics and ids |
+| `official.journal` · optional `blocks[]` (`id`, `name`, `hint`) | Core memory notes (grouped under declared `blocks` or topic when tagged) | Core memory notes in newest message | Declared blocks, free notes, topics and ids |
 | `official.guide` · no settings | Suggestions from one extra request per passage | — | — |
 | `official.checks` · optional `system`, `kinds[]`, `costs[]`, `harder[]` | Roll, modifiers, harder reason, result and cost | Dice rules, critical rules, active penalties, outcome and settled cost | Attempt tool and check kinds |
 | `official.combat` · no settings | Enemy, health and actions | Fight result | Start tool |
@@ -108,7 +108,7 @@ Include `official.time` when the story tracks dates and parts of the day. Withou
 }
 ```
 
-Each player passage advances one part of the day automatically, and the bookkeeper can call `time@1/skip` when the story explicitly skips ahead (such as sleeping until morning or travelling for whole days). Plot points can trigger on time through `if` using `day`, `part`, `days` (whole days elapsed since start), `elapsed` (parts elapsed since start), and—when declared—`weekday`, `month` and `year`. Keep `months` lengths and numeric start values identical across translations while translating `era`, `months[].name`, `weekdays`, `parts` and `rule`.
+Each player passage advances one part of the day automatically, and the bookkeeper can call `time@1/skip` when the story explicitly skips ahead (such as sleeping until morning or travelling for whole days). Players and plugins can also read the current clock directly via read-only `time@1/now` (returning `{ day, part, days, elapsed, year?, month?, weekday?, era?, formatted, parts, rule? }`) or `/time` in the CLI. Plot points can trigger on time through `if` using `day`, `part`, `days` (whole days elapsed since start), `elapsed` (parts elapsed since start), and—when declared—`weekday`, `month` and `year`. Keep `months` lengths and numeric start values identical across translations while translating `era`, `months[].name`, `weekdays`, `parts` and `rule`.
 
 ## When a rule needs code
 
@@ -129,9 +129,9 @@ cp -R templates/plugin ~/.covel-v3/packs/watch
 
 Import only `#kernel`, `#contracts/*`, `zod` and relative modules inside your folder. Await every call. Write only your own state. Return all tracked integers and stage names by unique id from `values@1/values(null)`. After writing, notify every `changes@1` listener. Provide `review@1` for independent post-passage observers that run in parallel, or `after@1` when your plugin writes state or triggers `changes@1` listeners after the bookkeeper so sequential execution avoids write conflicts (as `official.time` and `official.plot`'s periodic planner do). Use `facts@1/tell` for facts the narrator needs and `facts@1/check` for bookkeeper rules. Use `ctx.t` for model text, keys and values for players. Keep the same ICU placeholders in translations.
 
-### Views, `type: "form"` blocks, and save lineage
+### Views, `card.media`, `type: "form"` blocks, and save lineage
 
-`view@1/show` returns `{ place, block }` entries across five places (`status`, `panel`, `focus`, `ideas`, `scene`) and five block primitives (`text`, `card`, `choices`, `form`, `sound`). Use the **`form`** primitive whenever a plugin needs one-shot interactive input (point-buy allocation, direct value adjustments, bulk shop/item actions, custom dice checks, or search/filter controls) without any per-plugin frontend code:
+`view@1/show` returns `{ place, block }` entries across five places (`status`, `panel`, `focus`, `ideas`, `scene`) and five block primitives (`text`, `card`, `choices`, `form`, `sound`). In addition to `card.image`, a `card` may carry optional `media: { kind: "image" | "audio" | "video" | "web", src, alt?, title? }` (localized via `renderBlock`). For `kind: "web"`, the kernel requires an `http(s):` URL (rejecting `javascript:`/`data:`); for non-web asset IDs, `forkGame` clones and rewrites `card.media.src` automatically. Web clients render `card.media` generically via `<MediaView />` (`image` with lightbox, `audio`/`video` native controls, `web` safe external link card) and CLI prints a concise summary. Use the **`form`** primitive whenever a plugin needs one-shot interactive input (point-buy allocation, direct value adjustments, bulk shop/item actions, custom dice checks, or search/filter controls) without any per-plugin frontend code:
 
 ```json
 {
@@ -340,7 +340,7 @@ Example hidden event with choice, rewards and planner:
 
 ## Almanac categories and discovery
 
-`official.lore` doubles as a player-safe almanac (`Codex`). Author entries in `official.lore.entries[]` accept optional `category` (`"person"`, `"place"`, `"item"`, or `"legend"`) and `hidden: true`:
+`official.lore` doubles as a player-safe almanac (`Codex`). Author entries in `official.lore.entries[]` accept optional `category` (`"person"`, `"place"`, `"item"`, or `"legend"`), `hidden: true`, and selective-matching / display metadata: `secondaryKeys[]` (additional words required alongside a primary keyword or `name`), `caseSensitive` (`false` by default), `priority` (integer, higher-priority matches inject first), `tags[]`, and `rarity`:
 
 ```json
 [
@@ -404,7 +404,7 @@ Worlds can declare starting character attributes and point-buy allocation in `of
 
 ## Importing from SillyTavern
 
-Convert SillyTavern character cards (v1/v2/v3 JSON or PNG with `ccv3`/`chara` `tEXt` chunks) and lorebooks (embedded `character_book` or standalone World Info JSON) into a pure-data V3 world pack (never generating code):
+Convert SillyTavern character cards (v1/v2/v3 JSON or PNG with `ccv3`/`chara` `tEXt` chunks) and lorebooks (embedded `character_book` or standalone World Info JSON) into a pure-data V3 world pack (never generating code) either in **Settings → Packs** (private mode upload via `POST /packs/import-sillytavern`) or from the CLI:
 
 ```sh
 node cli/pack.ts import-sillytavern card.png --out ~/.covel-v3/packs --id my-world --lorebook world-info.json
@@ -412,7 +412,7 @@ node cli/pack.ts check ~/.covel-v3/packs/my-world
 ```
 
 - **Pure data only**: outputs `world.json`, `world.md`, `lore.json` (for `official.lore`), and a metadata-stripped `cover.png` when imported from a PNG card. `creator_notes` are omitted so hidden author remarks do not enter model prompts.
-- **Explicit unsupported report**: lists every SillyTavern feature that cannot be carried over (such as `extensions`, regex keys, secondary keyword matching, prompt depth/position, probabilities, sticky/cooldown/recursion flags, `alternate_greetings`, `group_only_greetings`, and executable `{{...}}` macros).
+- **Explicit unsupported report**: lists every SillyTavern feature that cannot be carried over (such as `extensions`, regex keys, prompt depth/position, probabilities, sticky/cooldown/recursion flags, `alternate_greetings`, `group_only_greetings`, and executable `{{...}}` macros). Secondary keys, case sensitivity, and priority map directly to `official.lore`.
 
 ## Scene and cast
 
@@ -559,13 +559,14 @@ Use `official.combat-dnd` instead of `official.combat` for tactical multi-enemy 
 
 ## Narrator style settings
 
-`official.narrator` exposes three optional player-editable settings (`.meta({ player: true })`) that players can adjust as browser defaults or mid-game through Settings (and `/set` in the command line), while worlds may also preset them in `world.json`:
+`official.narrator` exposes four optional player-editable settings (`.meta({ player: true })`) that players can adjust as browser defaults or mid-game through Settings (and `/set` in the command line), while worlds may also preset them in `world.json`:
 
 - **`perspective`**: `"default"` (world's own style), `"first"` (I), `"second"` (you), `"third"` (he / she / they), or `"omniscient"`.
 - **`length`**: `"short"`, `"medium"` (default), or `"long"`.
 - **`dialogue`**: `"low"`, `"balanced"` (default), or `"high"`.
+- **`note`**: optional author's note (up to 400 characters, default `""`) guiding tone or focus for upcoming passages.
 
-When all three stay at their defaults, nothing extra is sent to the model. When a setting is non-default or changes mid-game via `kernel@1/change`, the instruction is delivered only in the newest message's `[facts]` block so the opening prompt prefix stays stable for prompt caching, and `/undo` reverts it cleanly. The world's `world` prompt remains non-player and cannot be edited by players.
+When all four stay at their defaults, nothing extra is sent to the model. When a setting is non-default or changes mid-game via `kernel@1/change`, the instruction is delivered only in the newest message's `[facts]` block so the opening prompt prefix stays stable for prompt caching, and `/undo` reverts it cleanly. The world's `world` prompt remains non-player and cannot be edited by players.
 
 ## Generated and uploaded assets
 
@@ -601,7 +602,7 @@ Example world switching `main` to `official.narrator-dialogue` alongside `offici
 
 ## Core memory and long-story compaction
 
-- **Core memory (`official.journal`)**: the bookkeeper records durable facts, clues, and promises via `journal@1/note` with an optional `topic` (`"plot"`, `"people"`, `"world"`, or `"promise"`). Notes are readable by the player in the Memory panel (grouped by topic when tagged, or a plain Notes card when untagged) and reach the narrator through `facts@1`. The panel stays hidden when no notes exist.
+- **Core memory (`official.journal`)**: the bookkeeper records durable facts, clues, and promises via `journal@1/note` with an optional `topic` (`"plot"`, `"people"`, `"world"`, or `"promise"`). Worlds may also declare up to 12 structured memory `blocks[]` (`{ id, name, hint? }`), which prompt the bookkeeper with each section's current text or empty hint and render as dedicated cards in the Memory panel alongside free notes. Notes reach the narrator through `facts@1`, and the panel stays hidden when no notes exist.
 - **Chunked compaction (`official.narrator`)**: the full `talk` history in saved steps is always append-only and never truncated. When uncompacted conversation length reaches `compactAt` (default `24000` characters, at least 6 turn pairs), `official.narrator` condenses roughly 60% of the oldest uncompacted turn pairs in one `model@1` call (`purpose: "compact"`), keeping the most recent turns verbatim and refreshing live facts and core memories once right after compaction. Prompt prefixes stay cache-stable across turns between compactions, compaction failures degrade cleanly without losing the turn, undo reverts compaction atomically, and the condensed summary becomes readable in the Narrator panel only after compaction occurs.
 - **Measuring compaction (`scripts/playtest.ts`)**: pass optional `--compact-at <chars>` to test long-story compaction; `summary.json` reports `compaction.events` (before/after prompt tokens, characters, message count, live facts, and notes) alongside `brokenPrefixes` and `forgottenBefore` / `forgottenAfter`.
 
@@ -680,6 +681,13 @@ Any pure-data world pack inside your packs folder also offers an **Edit world** 
 
 - **Schema-driven forms**: the editor loads the world's metadata, enabled plugins, and resolved per-language settings together with each plugin's JSON Schema (the same schemas and form renderer used by plugin settings), so editing narrator prompts, style defaults, time clocks, sheets, plots, lore, and other official plugins requires no custom per-plugin forms.
 - **Live check and atomic save**: clicking **Check** stages the edited pack in an isolated temporary folder and runs `cli/pack.ts check` (`checkPack`) across all languages without modifying disk; clicking **Save** validates through `checkPack` and swaps the pack atomically only when zero problems remain, reloading the server immediately so the edited world is ready to play.
+
+## Decision models & Vercel AI Gateway (`decision@1`)
+
+Host plugin `official.models` provides `decision@1/decide` (`effect: "write"`, never callable from `view@1`) for fast structured judgements over shared `state` alongside the `"vercel"` provider (`Vercel AI Gateway`, default URL `https://ai-gateway.vercel.sh/v4/ai`):
+
+- **Provider & task configuration**: configure an `"openai"`, `"anthropic"`, `"google"`, or `"vercel"` provider in `models.json` or **Settings → Models**, then assign the optional `"decision"` task (or a custom `purpose`). `"openai-compatible"` endpoints are refused with `not_allowed`, and `decision@1/decide` resolves `text[purpose]` → `text.decision` without ever falling back to `text.default`. Test decision-only models directly via `POST /models/test` with `kind: "decision"` (the inline Decision test button in **Settings → Models**).
+- **Questions & answers**: pass `{ purpose?, state, questions }` where each question key maps to `choice` (`instructions`, `criteria` map), `score` (`instructions`, `criteria` list of `>= 2`), or `boolean` (`instructions`, optional `criteria: { true?, false? }`). Returns `{ model, answers, usage }` with typed `choice`, `score`, `boolean`, or `refusal` answers. `official.model-demo` supplies a deterministic offline fallback for tests and demo mode.
 
 ## Read aloud (speech)
 

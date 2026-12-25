@@ -19,7 +19,7 @@ Audit code read-only to separate **earned trust-boundary defenses** (must keep) 
    - Record the target commit/diff (`git rev-parse HEAD`, files in scope) and read [`dev/practices.md`](../../../dev/practices.md) section 3.
    - *Done when*: every target file and its covering test files are mapped.
 2. **Inventory real trust boundaries (Must Keep).**
-   - Identify every untrusted entry or recovery boundary in scope: HTTP auth/CSRF/CSP/body limits, SSRF/DNS-pinning/proxy TLS, upstream error mapping and key scrubbing, ZIP/PNG/CSS/V1/JSON imports, `form` block security invariants (views-only, no `kernel@1/*`, no prototype keys), `theme.json` `settings` & `world.json` `themeSettings` sanitization, 4-layer Safe Mode sentinel resilience, QuickJS sandbox and consent digests, atomic file/fork commits and dead-PID locks, client storage/theme sanitizers.
+   - Identify every untrusted entry or recovery boundary in scope: HTTP auth/CSRF/CSP/body limits, SSRF/DNS-pinning/proxy TLS, upstream error mapping and key scrubbing (incl. `decision@1` / Vercel Gateway ambient key isolation), ZIP/PNG/CSS/V1/JSON and `POST /packs/import-sillytavern` imports, `form` block and `card.media` (`http(s):` web URL & fork rewrite) invariants, `react-markdown` `urlTransform` (zero `rehype-raw`), `theme.json` `settings` & `world.json` `themeSettings` sanitization, 4-layer Safe Mode sentinel resilience, QuickJS sandbox and consent digests, atomic file/fork commits and dead-PID locks, client storage/theme sanitizers.
    - *Done when*: each real boundary is explicitly listed as untouchable with `file:line`.
 3. **Scan for over-defensive anti-patterns.**
    - Look specifically for:

@@ -10,7 +10,7 @@ Build a focused game plugin that runs cleanly in Covel V3's QuickJS sandbox. Kee
 ## Workflow
 
 1. **Check whether world data is enough.** If `official.sheet` values (with `stages` and `forward`), `official.plot` points (with `if` and `after`), `official.items`, or `official.lore` can express the rule, use `create-world` instead of writing code.
-2. **Read [`docs/authors.md`](../../../docs/authors.md) and inspect `contracts/`.** Name the plugin, the contracts it provides, the contracts it uses, and what each step stores before writing code. Keep plugins isolated (no cross-plugin imports; only JSON crosses contract borders; every call is async).
+2. **Read [`docs/authors.md`](../../../docs/authors.md) and inspect `contracts/`.** Name the plugin, the contracts it provides, the contracts it uses (such as `values@1`, `changes@1`, `facts@1`, `decision@1`, `assets@1`), and what each step stores before writing code. Keep plugins isolated (no cross-plugin imports; only JSON crosses contract borders; every call is async) and emit standard blocks (including `form` and `card.media`) rather than expecting custom client code.
 3. **Start from [`templates/plugin/`](../../../templates/plugin/).**
    - Copy `templates/plugin/` into the target pack folder (by default `~/.covel-v3/packs/<id>`, or a folder the user specifies).
    - Update `plugin.json` (`id`, every called contract in `uses`, localized `title` and `summary`), `index.ts`, `texts/<lang>/texts.json`, and a minimal `world.json` for checking.

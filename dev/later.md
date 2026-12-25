@@ -10,7 +10,7 @@ One line each. Work out how to express it with the three concepts before startin
 ## To do later
 - Several players in one game (the log already records who spoke)
 - Login and administration of servers with several users (one password and public visitor isolation are there)
-- Video or other long-running generated media beyond `image@1` and `speech@1` (reusing `assets@1` two-phase reservation)
+- Video or other long-running generated media providers beyond `image@1` and `speech@1` (reusing `assets@1` two-phase reservation; `card.media` and `<MediaView />` already render `video`/`audio`/`web` blocks generically)
 - Changing the language of a story halfway (the reading language can change at any time; changing the story language loses the cache)
 - Installing and merging community language packs from multiple sources (the kernel can already load extra language folders)
 - Scheduled real-time background timers for proactive characters (turn-driven `official.narrator-cast` and bounded `official.narrator-spectator` auto-advance are there)
@@ -19,7 +19,7 @@ One line each. Work out how to express it with the three concepts before startin
 - Pruning abandoned branches from a save (full single-file JSON export/restore is already there)
 - Converting saves and plugin state between major versions (around the first public release)
 - Plugins in other languages: a separate process speaking the same JSON contract boundary, validated by the contract tests
-- Additional model abilities (`decide`, `listen`, `embed`) if playtesting proves they beat `text` and keyword search
+- Additional model abilities (`listen`, `embed`) if playtesting proves they beat text input and keyword search (`decision@1` is shipped for structured `choice`/`score`/`boolean` judgements)
 
 ## To measure
 - Cache hit rates of the different providers and relays across long runs

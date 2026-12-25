@@ -27,18 +27,18 @@ node web/serve.ts        # 打开 http://localhost:3300
 }
 ```
 
-服务商支持 `openai`、`anthropic`、`google` 与 `openai-compatible`（默认）。`key` 填写保存密钥的环境变量名，而不是密钥本身；在网页中直接输入的密钥则保存在 `models.json` 旁边的受限密钥文件中。文本角色涵盖 `narrate`、`judge`、`suggest`、`compact`、`plan`、`actor`、`author`，未单独配置时自动回退到 `default`。可选的 `speech`（按需**朗读**）与 `image`（按需**配图**）只在玩家或插件显式请求时触发，且不会回退到 `default`。
+服务商支持 `openai`、`anthropic`、`google`、`vercel`（Vercel AI Gateway）与 `openai-compatible`（默认）。`key` 填写保存密钥的环境变量名，而不是密钥本身；在网页中直接输入的密钥则保存在 `models.json` 旁边的受限密钥文件中。文本角色涵盖 `narrate`、`judge`、`suggest`、`compact`、`plan`、`actor`、`author`，未单独配置时自动回退到 `default`。可选的 `decision`（`decision@1/decide` 决策模型）、`speech`（按需**朗读**）与 `image`（按需**配图**）只在显式请求时触发，且不会回退到 `default`。
 
 ## 内置世界、阅读视图与游玩方式
 
-`worlds/` 目录随仓库提供四个中英双语世界：
+`worlds/` 目录随仓库提供四个玩法各异的中英双语世界，均配有专属视觉主题、场景背景与原创无缝循环环境音（`.ogg`）：
 
-- **`mistport`**（《雾港：雾静之时》，`ink-mist` 主题）：港城探案，包含开局问答、任务线、图鉴、背包、检定、战斗与隐藏秘密。
-- **`lantern-barrow`**（《提灯冢：灰苇挽歌》，`lantern-chronicle` 主题）：桌游风格地城探索，包含一次性购点属性、装备词条、D&D 风格战术遭遇战（`official.combat-dnd`）与短/长休。
-- **`last-train`**（《十一月的末班车》，`midnight-dossier` 主题）：密闭灾变求生，包含世界时间、失败时钟、递增检定难度、人物/势力关系图与任务时限。
-- **`haruka-academy`**（《遥风学园：海风文化祭》，`breeze-stage` 主题）：视觉小说风校园故事，包含对话叙述（`official.narrator-dialogue`）、昼夜背景立绘、好感度等级与隐藏选项。
+- **`mistport`**（《雾港：雾静之时》，`ink-mist` 主题）：港城探案，包含六段潮汐时钟（`official.time`）、场景与立绘（`official.scene`）、人物/势力关系、世界规则、百分制（`percentile` 1d100）检定、任务图鉴、背包与海港雾音。
+- **`lantern-barrow`**（《提灯冢：灰苇挽歌》，`lantern-chronicle` 主题）：桌游风格地城探索，包含一次性购点属性、装备词条、D&D 风格战术遭遇战（`official.combat-dnd`）、短/长休、场景立绘、势力关系与地城环境音。
+- **`last-train`**（《十一月的末班车》，`midnight-dossier` 主题）：密闭灾变求生，包含世界时间、失败时钟、递增检定难度、人物/势力关系图、任务时限、隧道场景与地铁环境音。
+- **`haruka-academy`**（《遥风学园：海风文化祭》，`breeze-stage` 主题）：视觉小说风校园故事，包含对话叙述（`official.narrator-dialogue`）、昼夜背景立绘、好感度等级、隐藏选项、纪念小物背包与海风黄昏环境音。
 
-任何世界都可以按默认配置两步开局，也可以在首页展开**自定义玩法与插件**（或在命令行使用 `--gameplay`、`--plugins`、`--without`），在四套纯数据玩法包（`story`、`tabletop-rpg`、`visual-novel`、`chronicle`）以及五种官方叙述插件（`official.narrator`、`official.narrator-dialogue`、`official.narrator-cast`、`official.narrator-gm`、`official.narrator-spectator`）之间自由组合。游玩时可在**阅读**与**舞台**视图间无缝切换，拖拽调节或浮动停靠**侧栏面板**，并通过插件驱动的一次性交互表单完成属性购点、数值微调、商店/背包批量操作、自定义掷骰检定以及任务/图鉴检索。
+任何世界都可以按默认配置两步开局，也可以在首页展开**自定义玩法与插件**（或在命令行使用 `--gameplay`、`--plugins`、`--without`），在四套纯数据玩法包（`story`、`tabletop-rpg`、`visual-novel`、`chronicle`）以及五种官方叙述插件（`official.narrator`、`official.narrator-dialogue`、`official.narrator-cast`、`official.narrator-gm`、`official.narrator-spectator`）之间自由组合。游玩时可在**阅读**（支持安全 GFM Markdown、思考过程折叠、备选回复、图片灯箱及 BGM 平滑淡入淡出/避让）与**舞台**（含沉浸全屏）视图间无缝切换，按 `Ctrl/Cmd+K` 打开命令面板，拖拽调节或浮动停靠**侧栏面板**（含可缩放拖拽的关系图），导出 Markdown 故事记录，并通过插件驱动的一次性交互表单完成各类操作。
 
 ## 存档树、分支、派生新档与边玩边改
 
@@ -76,13 +76,13 @@ docker run --rm -p 127.0.0.1:3300:3300 \
 
 ## 命令行游玩
 
-`node cli/play.ts` 无需浏览器即可游玩：直接输入你的行动，遇到编号选项输入数字即可。内置命令包括 `/undo` 撤销、`/retry` 重试、`/fork [step]` 派生新档、`/form <序号> [键=值 ... | auto]` 提交插件表单（支持带引号的键与值）、`/set` 修改玩家插件设置、`/roll` 与 `/check` 主动掷骰检定（启用 `official.checks` 时）、`/auto [轮数]` 自动推进（旁观模式）与 `/quit` 退出。运行 `node cli/play.ts --help` 查看全部参数。
+`node cli/play.ts` 无需浏览器即可游玩：直接输入你的行动，遇到编号选项输入数字即可。内置命令包括 `/undo` 撤销、`/retry` 重试、`/fork [step]` 派生新档、`/form <序号> [键=值 ... | auto]` 提交插件表单（支持带引号的键与值）、`/set` 修改玩家插件设置、`/time` 查看世界时间（启用 `official.time` 时）、`/roll` 与 `/check` 主动掷骰检定（启用 `official.checks` 时）、`/auto [轮数]` 自动推进（旁观模式）与 `/quit` 退出。运行 `node cli/play.ts --help` 查看全部参数。
 
 ## 多语言、创作与扩展包
 
 界面、插件与主题内置英文（`en`）、简体中文（`zh`）、日语（`ja`）与俄语（`ru`）四种语言。菜单与提示可随时立即切换，故事保持开局语言；新增语言只需在对应 `texts/` 下添加翻译目录。
 
-阅读[从故事到可玩世界](docs/authors.md)，从 [`templates/world/`](templates/world/) 或 [`templates/plugin/`](templates/plugin/) 起步；也可以直接在私有网页端或通过 `cli/pack.ts` 对话生成、编辑、校验与安装纯数据扩展包，并通过命令行导入 SillyTavern 角色卡与世界书（`import-sillytavern` 仅限命令行）：
+阅读[从故事到可玩世界](docs/authors.md)，从 [`templates/world/`](templates/world/) 或 [`templates/plugin/`](templates/plugin/) 起步；也可以直接在私有网页端（**设置 → 扩展包**）或通过 `cli/pack.ts` 对话生成、编辑、校验、安装纯数据扩展包，并导入 SillyTavern 角色卡与世界书：
 
 ```sh
 node cli/pack.ts list
@@ -98,7 +98,7 @@ node cli/pack.ts create "云海峡谷上方的黄铜天文台" --id cloud-lens -
 
 ## 主题包与四层安全模式
 
-网页端在 `themes/<id>/` 下内置五套支持明暗双色的结构化主题包：`default`（默认）、`ink-mist`（水墨雾港）、`lantern-chronicle`（提灯纪事）、`midnight-dossier`（子夜档案）与 `breeze-stage`（海风舞台）。每个主题包可声明主题参数，在**设置 → 外观**与**本局设置**中自动渲染，支持**全局 / 当前世界 / 当前存档**三层作用域、实时排版配色微调及纯 JSON 自定义主题导入导出。
+网页端在 `themes/<id>/` 下内置五套支持明暗双色的结构化主题包：`default`（默认，含影院画幅 / 杂志双栏 / 极简工作台三种首页版式）、`ink-mist`（水墨雾港）、`lantern-chronicle`（提灯纪事）、`midnight-dossier`（子夜档案）与 `breeze-stage`（海风舞台）。每个主题包可声明主题参数，在**设置 → 外观**与**本局设置**中自动渲染，支持**全局 / 当前世界 / 当前存档**三层作用域、实时排版配色微调、按类别选择性导入导出设置，以及纯 JSON 自定义主题导入导出。
 
 外部与自定义主题内置**四层零代码安全模式保护**：`?safe=1` 应急入口、2 秒内连按 5 次 `Escape` 紧急脱困、外部/自定义主题 15 秒试用确认与自动回滚，以及 300ms 页面可见性哨兵（主区域或设置入口被隐藏/遮挡时自动退回默认主题）。详见[主题说明](docs/themes.md)。
 

@@ -27,18 +27,18 @@ Without a model the answers are fixed, enough to try the program. To connect rea
 }
 ```
 
-Supported provider types are `openai`, `anthropic`, `google`, and `openai-compatible` (default). `key` is the *name* of the environment variable holding your API key (never the key itself), or keys saved from the web UI live in a restricted sidecar file beside `models.json`. Text roles include `narrate`, `judge`, `suggest`, `compact`, `plan`, `actor`, and `author`, with omitted text roles falling back to `default`. Optional `speech` (on-request **Listen**) and `image` (on-request **Illustrate**) tasks never run automatically per turn and never fall back to `default`.
+Supported provider types are `openai`, `anthropic`, `google`, `vercel` (Vercel AI Gateway), and `openai-compatible` (default). `key` is the *name* of the environment variable holding your API key (never the key itself), or keys saved from the web UI live in a restricted sidecar file beside `models.json`. Text roles include `narrate`, `judge`, `suggest`, `compact`, `plan`, `actor`, and `author`, with omitted text roles falling back to `default`. Optional `decision` (`decision@1/decide`), `speech` (on-request **Listen**), and `image` (on-request **Illustrate**) tasks never fall back to `default` and run only when explicitly invoked.
 
 ## Bundled worlds, reading views, and play modes
 
-Four bilingual worlds ship under `worlds/`:
+Four differentiated bilingual worlds ship under `worlds/`, each paired with its own visual theme, scene backdrops, and original seamless ambient `.ogg` soundtracks:
 
-- **`mistport`** (*Mistport: Quiet Fog*, `ink-mist` theme): harbor intrigue with quests, lore codex, items, checks, combat, and secrets.
-- **`lantern-barrow`** (*Lantern Barrow: Elegy of Greyreed*, `lantern-chronicle` theme): dark-fantasy delve with one-shot point-buy attributes, equipment, tactical D&D-style encounters (`official.combat-dnd`), and rests.
-- **`last-train`** (*Last Train Under Calder*, `midnight-dossier` theme): survival thriller with world time, failure clocks, escalating check difficulty, faction relations, and quest deadlines.
-- **`haruka-academy`** (*Haruka Academy: Sea Breeze Festival*, `breeze-stage` theme): visual-novel campus story with dialogue narration (`official.narrator-dialogue`), day/night stage backdrops, affinity levels, and hidden choices.
+- **`mistport`** (*Mistport: Quiet Fog*, `ink-mist` theme): harbor intrigue with 6-step Tide Clock (`official.time`), scenes & cast (`official.scene`), faction/cast relations, world rules, `percentile` (1d100) checks, quests, codex, items, and ambient harbor audio.
+- **`lantern-barrow`** (*Lantern Barrow: Elegy of Greyreed*, `lantern-chronicle` theme): dark-fantasy delve with one-shot point-buy attributes, equipment, tactical D&D-style encounters (`official.combat-dnd`), rests, scenes & cast, faction relations, and ambient barrow audio.
+- **`last-train`** (*Last Train Under Calder*, `midnight-dossier` theme): survival thriller with world time, failure clocks, escalating check difficulty, faction relations, quest deadlines, tunnel scenes, and ambient transit audio.
+- **`haruka-academy`** (*Haruka Academy: Sea Breeze Festival*, `breeze-stage` theme): visual-novel campus story with dialogue narration (`official.narrator-dialogue`), day/night stage backdrops, affinity levels, hidden choices, light keepsake items, and coastal twilight audio.
 
-Play any world in two clicks, or expand **Customize gameplay & plugins** on the home screen (or pass `--gameplay`, `--plugins`, and `--without` in the CLI) to choose one of four pure-data gameplay packs (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`) or switch between the five official narrator plugins (`official.narrator`, `official.narrator-dialogue`, `official.narrator-cast`, `official.narrator-gm`, and `official.narrator-spectator`). During play, switch seamlessly between **Read** and **Stage** views, resize or undock the **Side Panel** as a floating panel, and use plugin-driven one-shot interactive forms for point-buy allocation, direct value adjustments, bulk shop/item actions, custom dice checks, and quest/lore search.
+Play any world in two clicks, or expand **Customize gameplay & plugins** on the home screen (or pass `--gameplay`, `--plugins`, and `--without` in the CLI) to choose one of four pure-data gameplay packs (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`) or switch between the five official narrator plugins (`official.narrator`, `official.narrator-dialogue`, `official.narrator-cast`, `official.narrator-gm`, and `official.narrator-spectator`). During play, switch seamlessly between **Read** (safe GFM Markdown, reasoning disclosure, alternate replies, image lightbox, and smooth BGM fading/ducking) and **Stage** (with immersive fullscreen) views, open the `Ctrl/Cmd+K` command palette, resize or undock the **Side Panel** (with zoom/pan Relations graph), export readable Markdown transcripts, and use plugin-driven one-shot interactive forms.
 
 ## Saves, branching, forking, and live adjustments
 
@@ -76,13 +76,13 @@ The default `CMD` enables `--trust-proxy` for deployments behind a trusted rever
 
 ## Command line
 
-`node cli/play.ts` needs no browser. Type what you say or do, or enter a number when choices appear. Built-in commands: `/undo`, `/retry`, `/fork [step]`, `/form <n> [key=value ... | auto]` (supports quoted keys/values for plugin forms), `/set` (player plugin settings), `/roll` and `/check` (when `official.checks` is active), `/auto [count]` (spectator mode), and `/quit`. Run `node cli/play.ts --help` for all flags.
+`node cli/play.ts` needs no browser. Type what you say or do, or enter a number when choices appear. Built-in commands: `/undo`, `/retry`, `/fork [step]`, `/form <n> [key=value ... | auto]` (supports quoted keys/values for plugin forms), `/set` (player plugin settings), `/time` (when `official.time` is active), `/roll` and `/check` (when `official.checks` is active), `/auto [count]` (spectator mode), and `/quit`. Run `node cli/play.ts --help` for all flags.
 
 ## Languages, worlds, packs, and plugins
 
 Four bundled languages ship across the UI, plugins, and themes: English (`en`), Simplified Chinese (`zh`), Japanese (`ja`), and Russian (`ru`). Menus and notices switch immediately while stories remain in their starting language; adding a language needs only a new `texts/<tag>/` folder.
 
-[Turn a story into a playable world](docs/authors.md), starting from [`templates/world/`](templates/world/) or [`templates/plugin/`](templates/plugin/). Author, revise, edit, or install pure-data packs from the web UI (private mode) or `cli/pack.ts`, and import SillyTavern character cards/lorebooks via CLI (`import-sillytavern` is CLI-only):
+[Turn a story into a playable world](docs/authors.md), starting from [`templates/world/`](templates/world/) or [`templates/plugin/`](templates/plugin/). Author, revise, edit, or install pure-data packs and import SillyTavern character cards/lorebooks from the web UI (private mode, **Settings → Packs**) or `cli/pack.ts`:
 
 ```sh
 node cli/pack.ts list
@@ -98,7 +98,7 @@ External plugins require explicit consent (`cli/pack.ts trust` or **Settings →
 
 ## Themes and Safe Mode
 
-Five handcrafted dual-mode (`dark` and `light`) structural Theme Packs ship under `themes/<id>/`: `default` (*Studio*), `ink-mist`, `lantern-chronicle`, `midnight-dossier`, and `breeze-stage`. Each pack declares optional theme settings rendered automatically in **Settings → Appearance** and **Game Settings**, with **Global**, **This World**, and **This Save** scopes, live typography/color overrides, and pure-JSON custom theme import/export.
+Five handcrafted dual-mode (`dark` and `light`) structural Theme Packs ship under `themes/<id>/`: `default` (*Studio*, with `cinema`, `editorial`, and `workbench` Home layouts), `ink-mist`, `lantern-chronicle`, `midnight-dossier`, and `breeze-stage`. Each pack declares optional theme settings rendered automatically in **Settings → Appearance** and **Game Settings**, with **Global**, **This World**, and **This Save** scopes, live typography/color overrides, selective settings export/import, and pure-JSON custom theme import/export.
 
 External and custom themes are protected by a **4-layer zero-code Safe Mode**: `?safe=1` rescue URL, 5× quick `Escape` within 2s, a 15-second confirm-or-auto-revert trial for external/custom themes, and a 300ms DOM visibility sentinel that reverts hidden or broken layouts automatically. See [docs/themes.md](docs/themes.md) for Theme Pack structure, declarative `settings`, `data-slot` hooks, and Safe Mode details.
 

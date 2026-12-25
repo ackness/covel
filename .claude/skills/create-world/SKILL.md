@@ -10,7 +10,7 @@ Turn the user's concept into a playable world pack (or extension of an existing 
 ## Workflow
 
 1. **Understand the idea.** Identify the opening situation, the first concrete decision left open to the player, and what changes during play. Ask at most one or two brief clarifying questions if the concept is vague; pick folder/entry ids yourself (letters, digits, hyphens, underscores).
-2. **Read [`docs/authors.md`](../../../docs/authors.md).** Follow its plugin/field table, visibility boundaries, secret-handling rules, and localization conventions. Inspect [`worlds/mistport/`](../../../worlds/mistport/) or [`worlds/lantern-barrow/`](../../../worlds/lantern-barrow/) if you want a full bundled reference.
+2. **Read [`docs/authors.md`](../../../docs/authors.md).** Follow its plugin/field table, visibility boundaries, secret-handling rules, and localization conventions. Inspect the four differentiated bundled worlds under [`worlds/`](../../../worlds/) (`mistport`, `lantern-barrow`, `last-train`, `haruka-academy`) for complete bilingual references covering scenes, ambient `.ogg` music, relations, world time, and check systems.
 3. **Start from [`templates/world/`](../../../templates/world/).**
    - Copy `templates/world/` into the target pack folder (by default `~/.covel-v3/packs/<id>`, or the path the user requested).
    - Edit `world.json` (`title`, `summary`, `main`, optional `first`, `plugins`, and `settings`) and the referenced markdown/JSON files. Remove unused plugins and their settings.
