@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createKernel, type Json } from "#kernel";
 import { loadPlugins } from "../cli/plugins.ts";
@@ -65,7 +66,7 @@ test("check@1/roll rolls valid dice, rejects bad expressions, updates log, and r
   assert.equal(cardEn.type, "card");
   assert.equal(cardZh.type, "card");
   assert.match(cardEn.title, /Check log \(1\)/);
-  assert.match(cardZh.title, /\(1\)|（1）/);
+  assert.match(cardZh.title, /\(1\)|\uff081\uff09/);
   assert.equal(cardEn.rows[0]!.name, "Climb check");
   assert.match(cardEn.rows[0]!.value, /^23 /);
 
@@ -73,12 +74,25 @@ test("check@1/roll rolls valid dice, rejects bad expressions, updates log, and r
   await game.call("main@1/respond", { text: "I pull myself onto the wall." });
   const narrateReq = requests.findLast((r) => r.purpose === "narrate");
   assert.ok(narrateReq);
-  assert.match(narrateReq.messages.at(-1)!.text, /Climb check.*23/);
+  assert.match(narrateReq.messages.at(-1)!.text, /\[#1\].*Climb check.*23/);
   assert.equal(narrateReq.messages[0]!.text.includes("Climb check"), false);
 
-  // Undo reverts turn and roll; panel becomes quiet again.
-  assert.equal((await game.call("kernel@1/undo", null)).ok, true);
-  assert.equal((await game.call("kernel@1/undo", null)).ok, true);
+  // A later turn with no new roll does not repeat the fact or emit a stale "gone" notice.
+  await game.call("main@1/respond", { text: "I scan the rooftop." });
+  const quietReq = requests.findLast((r) => r.purpose === "narrate");
+  assert.ok(quietReq);
+  assert.equal(quietReq.messages.at(-1)!.text.includes("Climb check"), false);
+
+  // Rolling again with the same expression notifies the narrator as a fresh entry (#2).
+  const r2 = await game.call("check@1/roll", { dice: "1d20", label: "Balance" });
+  assert.equal(r2.ok, true);
+  await game.call("main@1/respond", { text: "I step onto the beam." });
+  const secondReq = requests.findLast((r) => r.purpose === "narrate");
+  assert.ok(secondReq);
+  assert.match(secondReq.messages.at(-1)!.text, /\[#2\].*Balance/);
+
+  // Undo reverts turns and rolls; panel becomes quiet again.
+  for (let i = 0; i < 5; i++) assert.equal((await game.call("kernel@1/undo", null)).ok, true);
   assert.equal((await game.views()).some((v) => v.plugin === "official.checks"), false);
 });
 
@@ -121,8 +135,8 @@ test("check@1/start runs world system, modifiers, failure costs, and check log w
   assert.equal(logCardZh.type, "card");
   assert.equal(logCardJa.type, "card");
   assert.match(logCardEn.rows[0]!.value, /91.*Failure/);
-  assert.match(logCardZh.rows[0]!.value, /91.*失败/);
-  assert.match(logCardJa.rows[0]!.value, /91.*失敗/);
+  assert.match(logCardZh.rows[0]!.value, /91.*\u5931\u8d25/);
+  assert.match(logCardJa.rows[0]!.value, /91.*\u5931\u6557/);
 
   // Restart & restore preserve check log and settled cost.
   const savedSteps = await kernel.save("g1");
@@ -146,6 +160,19 @@ test("check@1/start runs world system, modifiers, failure costs, and check log w
   const branch = await restored.call("check@1/start", { what: "Slip past the gate", kind: "stealth", difficulty: "normal" });
   assert.equal(branch.ok, true);
   assert.equal((branch.value as { outcome: string }).outcome, "success");
+
+  // Player-started check also applies modifiers@1 from official.character.
+  const withChar = await setup({
+    rolls: [0.65], // 66: fails base 50, passes modified target 70
+    plugins: ["official.narrator", "official.character", "official.checks"],
+    checksSettings: { system: { kind: "percentile", base: 50, partial: 10 }, kinds: [{ id: "stealth", about: "Sneak" }] },
+    characterSettings: {
+      attributes: [{ id: "agility", name: "Agility", base: 70, min: 10, max: 90, formula: "value", kinds: ["stealth"] }],
+    },
+  });
+  const modCheck = await withChar.game.call("check@1/start", { what: "Cross the yard", kind: "stealth", difficulty: "normal" });
+  assert.equal(modCheck.ok, true);
+  assert.deepEqual(modCheck.value, { outcome: "success", dice: "66", target: 70 });
 });
 
 test("check log caps visible rows to latest 12 and degrades cleanly when checks plugin is off", async () => {
@@ -167,4 +194,38 @@ test("check log caps visible rows to latest 12 and degrades cleanly when checks 
   assert.equal(refused.ok, false);
   const reply = await off.game.call("main@1/respond", { text: "Walk along the pier" });
   assert.equal(reply.ok, true);
+});
+
+test("CLI /roll and /check commands roll dice, start checks, reject bad input, and undo cleanly", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-c3-cli-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const result = spawnSync(
+    process.execPath,
+    [
+      "cli/play.ts",
+      "--packs",
+      join(dir, "packs"),
+      "--games",
+      join(dir, "games.db"),
+      "--models",
+      join(dir, "models.json"),
+      "--demo",
+      "--new",
+      "--world",
+      "mist-harbour",
+      "--language",
+      "en",
+    ],
+    {
+      cwd: resolve(import.meta.dirname, ".."),
+      input: "1\n1\nAsh\n/roll 2d6+1 Climb\n/roll bad\n/check hard Force the rusty lock\n/undo\n/quit\n",
+      encoding: "utf8",
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /\[Roll: Climb\]/);
+  assert.match(result.stdout, /Invalid dice notation: bad/);
+  assert.match(result.stdout, /\[Check: Force the rusty lock\]/);
+  assert.match(result.stdout, /\[Check log \(2\)\]/);
+  assert.match(result.stdout, /Back to before your last action/);
 });

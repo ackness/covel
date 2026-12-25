@@ -381,3 +381,11 @@ node cli/pack.ts check ~/.covel-v3/packs/my-world
 
 - **Pure data only**: outputs `world.json`, `world.md`, `lore.json` (for `official.lore`), and a metadata-stripped `cover.png` when imported from a PNG card. `creator_notes` are omitted so hidden author remarks do not enter model prompts.
 - **Explicit unsupported report**: lists every SillyTavern feature that cannot be carried over (such as `extensions`, regex keys, secondary keyword matching, prompt depth/position, probabilities, sticky/cooldown/recursion flags, `alternate_greetings`, `group_only_greetings`, and executable `{{...}}` macros).
+
+## Rolling oneself and check log
+
+Players can roll dice or start checks directly whenever `official.checks` is enabled:
+
+- **CLI commands**: `/roll <expr> [label]` (for example `/roll 2d6+1 Climb`) calls `check@1/roll`, and `/check [easy|normal|hard|extreme] <what>` calls `check@1/start`.
+- **Check log panel**: `official.checks` records every roll and check in an append-only log (showing the latest 12 entries in `view@1` with per-reader localized outcomes) plus quick roll and check buttons. Simple worlds without custom `official.checks` settings stay quiet with no Checks tab until a roll or check happens.
+- **Rules & undo**: player-started checks use the exact same `system`, `modifiers@1`, `harder` clocks, and failure `costs` as bookkeeper checks, report the latest player roll or check to the narrator via `facts@1`, and revert cleanly on `/undo`.
