@@ -411,3 +411,63 @@ test("Stage selection & focus preservation, Relations expand label & Escape, RTL
   await m.page.keyboard.press("Escape");
   await m.assertClean();
 });
+
+test("desktop: Fork as new save forks from an earlier step, displays lineage on Home, and survives deleting the original save", async (t) => {
+  const { page, assertClean } = await openReact(t, { viewport: VIEWPORTS.desktop });
+  const origId = await createAndOpen(page, "haruka-academy", "en");
+  await waitForState(page, "idle");
+
+  // Play two turns so we can fork mid-story from Turn 1.
+  await sendTurn(page, "Meet Mio on the rooftop.");
+  await sendTurn(page, "Walk down to the courtyard.");
+
+  const turn1Article = page.locator("article[data-seq]", { hasText: "Meet Mio on the rooftop." }).first();
+  const turn1Seq = Number(await turn1Article.getAttribute("data-seq"));
+  assert.ok(Number.isFinite(turn1Seq) && turn1Seq > 0, `expected positive Turn 1 data-seq, got ${turn1Seq}`);
+
+  // Fork from Turn 1 -> toast confirms, route navigates to a brand-new game ID containing Turn 1 but NOT Turn 2.
+  const origHash = `#/${encodeURIComponent(origId)}`;
+  await turn1Article.locator("[data-slot='fork-step-btn']").click();
+  await page.locator("[data-slot='toast']", { hasText: "Created forked save" }).waitFor({ state: "visible" });
+  await page.waitForFunction((prevHash: string) => location.hash.startsWith("#/") && location.hash !== prevHash, origHash);
+  const forkId = decodeURIComponent(new URL(page.url()).hash.slice(2));
+  assert.notEqual(forkId, origId);
+  await waitForState(page, "idle");
+  const forkedStory = (await page.locator(".story").textContent()) ?? "";
+  assert.match(forkedStory, /Meet Mio on the rooftop\./);
+  assert.doesNotMatch(forkedStory, /Walk down to the courtyard\./);
+
+  // Navigate Home -> verify both saves exist and the forked save shows fork-lineage metadata badge.
+  await page.locator(".game header button.back-link").click();
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  const savesList = page.locator('[data-slot="saves-list"]');
+  const origRow = savesList.locator(`[data-game-id="${origId}"]`);
+  const forkRow = savesList.locator(`[data-game-id="${forkId}"]`);
+  await origRow.waitFor({ state: "visible" });
+  await forkRow.waitFor({ state: "visible" });
+  const lineageBadge = forkRow.locator('[data-slot="fork-lineage"]');
+  await lineageBadge.waitFor({ state: "visible" });
+  assert.match((await lineageBadge.textContent()) ?? "", new RegExp(`Forked from .+step ${turn1Seq}`));
+
+  // Delete the original save -> forked save remains intact and playable!
+  await origRow.getByRole("button", { name: "Delete" }).click();
+  const confirmDialog = page.locator('[data-slot="confirm-dialog"]');
+  await confirmDialog.waitFor({ state: "visible" });
+  await confirmDialog.getByRole("button", { name: "Delete" }).click();
+  await confirmDialog.waitFor({ state: "detached" });
+  await origRow.waitFor({ state: "detached" });
+  await forkRow.waitFor({ state: "visible" });
+
+  // Open forked save and continue down a divergent timeline.
+  await forkRow.getByRole("button", { name: "Continue" }).click();
+  await page.locator(".game").waitFor({ state: "visible" });
+  await waitForState(page, "idle");
+  await sendTurn(page, "Head to the library instead.");
+  const continuedStory = (await page.locator(".story").textContent()) ?? "";
+  assert.match(continuedStory, /Meet Mio on the rooftop\./);
+  assert.match(continuedStory, /Head to the library instead\./);
+  assert.doesNotMatch(continuedStory, /Walk down to the courtyard\./);
+
+  await assertNoOverflow(page, "desktop forked save continue");
+  await assertClean();
+});

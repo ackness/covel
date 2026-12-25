@@ -8,7 +8,18 @@ import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
 import { consent, snapshot } from "../../cli/plugins.ts";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startServer, waitForState } from "./harness.ts";
+import {
+  VIEWPORTS,
+  assertNoCspViolations,
+  assertNoOverflow,
+  launchBrowser,
+  openApp,
+  openGlobalSettings,
+  selectRadixOption,
+  sendAnswer,
+  startServer,
+  waitForState,
+} from "./harness.ts";
 
 const sseChunk = (content: string, finish: string | null = null) =>
   `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta: { content }, finish_reason: finish }] })}\n\n`;
@@ -18,10 +29,13 @@ async function startGatedChatServer(t: TestContext) {
   let holdNext = false;
   let releaseGate: (() => void) | undefined;
   let chunkSentResolve: (() => void) | undefined;
-  let chunkSent = new Promise<void>((r) => { chunkSentResolve = r; });
+  let chunkSent = new Promise<void>((r) => {
+    chunkSentResolve = r;
+  });
 
   const server = createServer(async (req, res) => {
-    for await (const _ of req) {}
+    for await (const _ of req) {
+    }
     if (!(req.url ?? "").endsWith("/chat/completions")) return void res.writeHead(404).end();
     calls += 1;
     const turn = calls;
@@ -30,7 +44,9 @@ async function startGatedChatServer(t: TestContext) {
       holdNext = false;
       res.write(sseChunk(`PARTIAL-TOKEN-${turn} `));
       chunkSentResolve?.();
-      await new Promise<void>((resolve) => { releaseGate = resolve; });
+      await new Promise<void>((resolve) => {
+        releaseGate = resolve;
+      });
       res.end(sseChunk(`COMMITTED-END-${turn}.`, "stop") + "data: [DONE]\n\n");
     } else {
       res.end(sseChunk(`Reply number ${turn}.`, "stop") + "data: [DONE]\n\n");
@@ -45,7 +61,9 @@ async function startGatedChatServer(t: TestContext) {
     armHold() {
       holdNext = true;
       releaseGate = undefined;
-      chunkSent = new Promise<void>((r) => { chunkSentResolve = r; });
+      chunkSent = new Promise<void>((r) => {
+        chunkSentResolve = r;
+      });
     },
     waitChunkSent: () => chunkSent,
     release() {
@@ -75,18 +93,26 @@ test("desktop dark & light: streamText OFF hides preview until commit, updatesOp
   const modelsPath = join(root, "models.json");
   await mkdir(probeDir, { recursive: true });
 
-  await writeFile(join(probeDir, "plugin.json"), JSON.stringify({
-    id: "ann.a3",
-    title: { en: "A3 Probe" },
-    summary: { en: "Emits a turn update every turn" },
-  }));
-  await writeFile(join(probeDir, "world.json"), JSON.stringify({
-    title: { en: "A3 Reading World" },
-    main: "official.narrator",
-    plugins: ["official.narrator", "ann.a3"],
-    settings: { "official.narrator": { world: "Quiet reading room." } },
-  }));
-  await writeFile(join(probeDir, "index.ts"), `
+  await writeFile(
+    join(probeDir, "plugin.json"),
+    JSON.stringify({
+      id: "ann.a3",
+      title: { en: "A3 Probe" },
+      summary: { en: "Emits a turn update every turn" },
+    }),
+  );
+  await writeFile(
+    join(probeDir, "world.json"),
+    JSON.stringify({
+      title: { en: "A3 Reading World" },
+      main: "official.narrator",
+      plugins: ["official.narrator", "ann.a3"],
+      settings: { "official.narrator": { world: "Quiet reading room." } },
+    }),
+  );
+  await writeFile(
+    join(probeDir, "index.ts"),
+    `
     import { definePlugin } from "#kernel";
     import { review } from "#contracts/review";
     export default definePlugin({ id: "ann.a3" }).provide(review, {
@@ -95,60 +121,58 @@ test("desktop dark & light: streamText OFF hides preview until commit, updatesOp
         return null;
       },
     });
-  `);
+  `,
+  );
   await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.a3": consent(snapshot(probeDir).digest, []) }));
-  await writeFile(modelsPath, JSON.stringify({
-    providers: { mock: { type: "openai-compatible", url: mock.baseUrl } },
-    text: { default: "mock/demo-chat" },
-  }));
+  await writeFile(
+    modelsPath,
+    JSON.stringify({
+      providers: { mock: { type: "openai-compatible", url: mock.baseUrl } },
+      text: { default: "mock/demo-chat" },
+    }),
+  );
 
   const server = await startServer(t, { args: ["--packs", packsDir, "--games", gamesPath, "--models", modelsPath] });
   const { page, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
 
   // Open our reading test world and play two turns so earlier fold closes while latest stays open by default.
-  await page.locator("nav.worlds button", { hasText: "A3 Reading World" }).click();
-  await page.locator(".hero-actions button.action").first().click();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-selector"] button', { hasText: "A3 Reading World" }).click();
+  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
   assert.equal(await waitForState(page, "idle"), "idle");
   await sendAnswer(page, "Turn 0");
   await sendAnswer(page, "Turn 0b");
 
-  // Default updatesOpen=false matches existing behavior: earlier .turn-updates closed, latest open.
+  // Default updatesOpen=false: earlier .turn-updates closed, latest open.
   const firstFold = page.locator(".story .turn-updates").first();
   const latestFold = page.locator(".story .turn-updates").last();
   await firstFold.waitFor({ state: "visible" });
-  assert.equal(await firstFold.evaluate((el: HTMLDetailsElement) => el.open), false);
-  assert.equal(await latestFold.evaluate((el: HTMLDetailsElement) => el.open), true);
+  assert.equal(await firstFold.getAttribute("data-state"), "closed");
+  assert.equal(await latestFold.getAttribute("data-state"), "open");
 
   // Open Global Settings -> Reading and turn streamText OFF + updatesOpen ON.
-  const openSettingsDialog = async () => {
-    await page.getByRole("button", { name: "Settings" }).click();
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await dialog.waitFor({ state: "visible" });
-    return dialog;
-  };
-  let dialog = await openSettingsDialog();
-  const reading = dialog.locator(".reading-section");
-  const streamSwitch = reading.getByRole("switch", { name: "Show text while written" });
-  const updatesSwitch = reading.getByRole("switch", { name: "Keep all turn updates open" });
-  const visibleSelect = reading.getByRole("combobox", { name: "Visible messages" });
+  let dialog = await openGlobalSettings(page, "Reading");
+  const streamSwitch = dialog.getByRole("switch", { name: "Show text while written" });
+  const updatesSwitch = dialog.getByRole("switch", { name: "Keep all turn updates open" });
+  const visibleSelect = dialog.getByRole("combobox", { name: "Visible messages" });
   assert.equal(await streamSwitch.getAttribute("aria-checked"), "true");
   assert.equal(await updatesSwitch.getAttribute("aria-checked"), "false");
-  assert.equal(await visibleSelect.inputValue(), "all");
+  assert.equal((await visibleSelect.textContent())?.trim(), "All");
 
   await streamSwitch.click();
   await updatesSwitch.click();
   assert.equal(await streamSwitch.getAttribute("aria-checked"), "false");
   assert.equal(await updatesSwitch.getAttribute("aria-checked"), "true");
   await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
 
   // Live without reload: earlier .turn-updates opened immediately!
-  assert.equal(await firstFold.evaluate((el: HTMLDetailsElement) => el.open), true);
+  assert.equal(await firstFold.getAttribute("data-state"), "open");
 
   // With streamText=false, partial SSE tokens stay hidden behind .waiting until the step commits.
   mock.armHold();
-  await page.locator("main.game form").getByRole("textbox").fill("Turn 1");
-  await page.locator("main.game form").getByRole("button").click();
+  await page.locator(".game form").getByRole("textbox").fill("Turn 1");
+  await page.locator('.game form button[type="submit"]').click();
   await mock.waitChunkSent();
   await page.locator(".story .live .waiting").waitFor({ state: "visible" });
   await page.waitForTimeout(150);
@@ -158,17 +182,18 @@ test("desktop dark & light: streamText OFF hides preview until commit, updatesOp
   await waitForState(page, "idle");
   assert.match((await page.locator(".story").textContent()) ?? "", /PARTIAL-TOKEN-\d+ COMMITTED-END-\d+\./);
   // With updatesOpen=true, both earlier and newly committed turns stay open.
-  assert.equal(await firstFold.evaluate((el: HTMLDetailsElement) => el.open), true);
-  assert.equal(await page.locator(".story .turn-updates").last().evaluate((el: HTMLDetailsElement) => el.open), true);
+  assert.equal(await firstFold.getAttribute("data-state"), "open");
+  assert.equal(await page.locator(".story .turn-updates").last().getAttribute("data-state"), "open");
 
   // Play enough turns so total visible steps > 10 (1 opening + Turn 0, 0b, 1..10 = 13 visible steps).
   for (let i = 2; i <= 10; i++) await sendAnswer(page, `Turn ${i}`);
   assert.equal(await page.locator(".story .said-text", { hasText: /^Turn 1$/ }).count(), 1);
 
   // Set visibleMessages = 10 live -> hides oldest 3 steps (opening, Turn 0, Turn 0b) and shows "Show earlier messages (3)".
-  dialog = await openSettingsDialog();
-  await dialog.locator(".reading-section").getByRole("combobox", { name: "Visible messages" }).selectOption("10");
+  dialog = await openGlobalSettings(page, "Reading");
+  await selectRadixOption(page, dialog.getByRole("combobox", { name: "Visible messages" }), "10");
   await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
 
   const earlierBtn = page.locator(".story .show-earlier");
   await earlierBtn.waitFor({ state: "visible" });
@@ -176,8 +201,8 @@ test("desktop dark & light: streamText OFF hides preview until commit, updatesOp
   assert.equal(await page.locator(".story .said-text", { hasText: /^Turn 0$/ }).count(), 0);
 
   // Appending another turn while capped at 10 keeps the DOM capped at 10 and increments hidden count.
-  await page.locator("main.game form").getByRole("textbox").fill("Turn 11");
-  await page.locator("main.game form").getByRole("button").click();
+  await page.locator(".game form").getByRole("textbox").fill("Turn 11");
+  await page.locator('.game form button[type="submit"]').click();
   await page.waitForFunction(
     () =>
       document.documentElement.dataset.state === "idle" &&
@@ -193,41 +218,46 @@ test("desktop dark & light: streamText OFF hides preview until commit, updatesOp
 
   // Reload persists all three preferences (streamText=false, updatesOpen=true, visibleMessages=10).
   await page.reload();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.locator(".game").waitFor({ state: "visible" });
   assert.equal(await waitForState(page, "idle"), "idle");
   await page.locator(".story .show-earlier").waitFor({ state: "visible" });
-  assert.equal(await page.locator(".story .turn-updates").first().evaluate((el: HTMLDetailsElement) => el.open), true);
+  assert.equal(await page.locator(".story .turn-updates").first().getAttribute("data-state"), "open");
 
-  // Verify light mode + desktop no overflow, then A5 Reset restores defaults live!
-  dialog = await openSettingsDialog();
-  await dialog.getByRole("button", { name: /Light mode|Dark mode/ }).click();
+  // Verify light mode + desktop no overflow, then Data Reset restores defaults live!
+  dialog = await openGlobalSettings(page, "Settings");
+  await dialog.getByRole("switch", { name: /Light mode|Dark mode/ }).click();
   await assertNoOverflow(page, "desktop light reading settings");
 
-  const dataSection = dialog.locator(".data-section");
-  await dataSection.getByRole("button", { name: "Reset settings" }).click();
-  await dataSection.getByRole("button", { name: "Confirm reset" }).click();
+  await dialog.getByRole("tab", { name: "Data" }).click();
+  await dialog.getByRole("button", { name: "Reset settings" }).click();
+  const confirmDialog = page.locator('[data-slot="confirm-dialog"]');
+  await confirmDialog.waitFor({ state: "visible" });
+  await confirmDialog.getByRole("button", { name: "Confirm reset" }).click();
+  await confirmDialog.waitFor({ state: "detached" });
 
-  const rAfter = dialog.locator(".reading-section");
-  assert.equal(await rAfter.getByRole("switch", { name: "Show text while written" }).getAttribute("aria-checked"), "true");
-  assert.equal(await rAfter.getByRole("switch", { name: "Keep all turn updates open" }).getAttribute("aria-checked"), "false");
-  assert.equal(await rAfter.getByRole("combobox", { name: "Visible messages" }).inputValue(), "all");
+  await dialog.getByRole("tab", { name: "Reading" }).click();
+  assert.equal(await dialog.getByRole("switch", { name: "Show text while written" }).getAttribute("aria-checked"), "true");
+  assert.equal(await dialog.getByRole("switch", { name: "Keep all turn updates open" }).getAttribute("aria-checked"), "false");
+  assert.equal((await dialog.getByRole("combobox", { name: "Visible messages" }).textContent())?.trim(), "All");
   await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
 
   // After reset, live game immediately closes earlier .turn-updates (keeping latest open) and restores all messages.
   assert.equal(await page.locator(".story .show-earlier").count(), 0);
-  assert.equal(await page.locator(".story .turn-updates").first().evaluate((el: HTMLDetailsElement) => el.open), false);
-  assert.equal(await page.locator(".story .turn-updates").last().evaluate((el: HTMLDetailsElement) => el.open), true);
+  assert.equal(await page.locator(".story .turn-updates").first().getAttribute("data-state"), "closed");
+  assert.equal(await page.locator(".story .turn-updates").last().getAttribute("data-state"), "open");
 
   // With streamText back ON, partial SSE tokens stream live into .live .prose before commit!
   mock.armHold();
-  await page.locator("main.game form").getByRole("textbox").fill("Streaming back on");
-  await page.locator("main.game form").getByRole("button").click();
+  await page.locator(".game form").getByRole("textbox").fill("Streaming back on");
+  await page.locator('.game form button[type="submit"]').click();
   await mock.waitChunkSent();
   await page.locator(".story .live .prose").waitFor({ state: "visible" });
   assert.match((await page.locator(".story .live .prose").textContent()) ?? "", /PARTIAL-TOKEN-/);
   mock.release();
   await waitForState(page, "idle");
 
+  await assertNoCspViolations(page);
   assertNoErrors();
 });
 
@@ -235,35 +265,50 @@ test("stage mid-turn streamText A->OFF->B->ON->C renders full ABC without stale 
   // Minimal valid 2-second 8kHz 16-bit mono WAV for speech caching check.
   const dataBytes = 32_000;
   const wav = Buffer.alloc(44 + dataBytes);
-  wav.write("RIFF", 0); wav.writeUInt32LE(36 + dataBytes, 4); wav.write("WAVEfmt ", 8);
-  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
-  wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
-  wav.write("data", 36); wav.writeUInt32LE(dataBytes, 40);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(36 + dataBytes, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(16000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(dataBytes, 40);
 
   let speechCalls = 0;
   let holdSpeech = false;
   let speechArrived: (() => void) | undefined;
   let releaseSpeech: (() => void) | undefined;
-  let stageGates: (() => void)[] = [];
+  const stageGates: (() => void)[] = [];
   let holdThree = false;
   let twoLineReply = false;
   let slowHiddenChunks = false;
   let releaseSlowTurn!: () => void;
-  const slowTurnGate = new Promise<void>((r) => { releaseSlowTurn = r; });
+  const slowTurnGate = new Promise<void>((r) => {
+    releaseSlowTurn = r;
+  });
   let sentCount = 0;
   let waitNext: (() => void) | undefined;
   const waitSent = async (n: number) => {
-    while (sentCount < n) await new Promise<void>((r) => { waitNext = r; });
+    while (sentCount < n) await new Promise<void>((r) => {
+      waitNext = r;
+    });
   };
   const srv = createServer(async (req, res) => {
-    for await (const _ of req) {}
+    for await (const _ of req) {
+    }
     if ((req.url ?? "").endsWith("/audio/speech")) {
       speechCalls += 1;
       if (holdSpeech) {
         holdSpeech = false;
         speechArrived?.();
         speechArrived = undefined;
-        await new Promise<void>((r) => { releaseSpeech = r; });
+        await new Promise<void>((r) => {
+          releaseSpeech = r;
+        });
       }
       res.writeHead(200, { "content-type": "audio/wav", "content-length": String(wav.length) }).end(wav);
       return;
@@ -297,7 +342,13 @@ test("stage mid-turn streamText A->OFF->B->ON->C renders full ABC without stale 
   });
   srv.listen(0, "127.0.0.1");
   await once(srv, "listening");
-  t.after(() => new Promise<void>((done) => { srv.closeAllConnections(); srv.close(() => done()); }));
+  t.after(
+    () =>
+      new Promise<void>((done) => {
+        srv.closeAllConnections();
+        srv.close(() => done());
+      }),
+  );
   const baseUrl = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/v1`;
 
   const root = await mkdtemp(join(tmpdir(), "covel-a3-stage-"));
@@ -308,40 +359,51 @@ test("stage mid-turn streamText A->OFF->B->ON->C renders full ABC without stale 
   const modelsPath = join(root, "models.json");
   await mkdir(probeDir, { recursive: true });
   await writeFile(join(probeDir, "plugin.json"), JSON.stringify({ id: "ann.stageprobe", title: { en: "Stage Probe" }, summary: { en: "Stage scene" } }));
-  await writeFile(join(probeDir, "world.json"), JSON.stringify({
-    title: { en: "Stage Stream World" },
-    main: "official.narrator",
-    plugins: ["official.narrator", "ann.stageprobe"],
-    settings: { "official.narrator": { world: "Quiet stage." } },
-  }));
-  await writeFile(join(probeDir, "index.ts"), `
+  await writeFile(
+    join(probeDir, "world.json"),
+    JSON.stringify({
+      title: { en: "Stage Stream World" },
+      main: "official.narrator",
+      plugins: ["official.narrator", "ann.stageprobe"],
+      settings: { "official.narrator": { world: "Quiet stage." } },
+    }),
+  );
+  await writeFile(
+    join(probeDir, "index.ts"),
+    `
     import { definePlugin, view } from "#kernel";
     export default definePlugin({ id: "ann.stageprobe" }).provide(view, {
       show: async () => [{ place: "scene", block: { type: "card", title: "Dock", rows: [] } }],
     });
-  `);
+  `,
+  );
   await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.stageprobe": consent(snapshot(probeDir).digest, []) }));
-  await writeFile(modelsPath, JSON.stringify({
-    providers: { mock: { type: "openai-compatible", url: baseUrl } },
-    text: { default: "mock/demo-chat", speech: "mock/tts-1" },
-  }));
+  await writeFile(
+    modelsPath,
+    JSON.stringify({
+      providers: { mock: { type: "openai-compatible", url: baseUrl } },
+      text: { default: "mock/demo-chat", speech: "mock/tts-1" },
+    }),
+  );
 
   const server = await startServer(t, { args: ["--packs", packsDir, "--games", gamesPath, "--models", modelsPath] });
   const { page, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
-  await page.locator("nav.worlds button", { hasText: "Stage Stream World" }).click();
-  await page.locator(".hero-actions button.action").first().click();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-selector"] button', { hasText: "Stage Stream World" }).click();
+  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
   assert.equal(await waitForState(page, "idle"), "idle");
   for (let i = 1; i <= 11; i++) await sendAnswer(page, `Line ${i}`);
 
   // #12: Cap visibleMessages=10, hold in-flight /speech across "Show earlier" redraw, release -> stop -> replay makes ONLY 1 /speech call!
-  await page.getByRole("button", { name: "Settings" }).click();
-  let dlg = page.getByRole("dialog", { name: "Settings" });
-  await dlg.locator(".reading-section").getByRole("combobox", { name: "Visible messages" }).selectOption("10");
+  let dlg = await openGlobalSettings(page, "Reading");
+  await selectRadixOption(page, dlg.getByRole("combobox", { name: "Visible messages" }), "10");
   await dlg.getByRole("button", { name: "Close" }).click();
+  await dlg.waitFor({ state: "hidden" });
 
   holdSpeech = true;
-  const arrived1 = new Promise<void>((r) => { speechArrived = r; });
+  const arrived1 = new Promise<void>((r) => {
+    speechArrived = r;
+  });
   await page.locator(".story .prose-listen").last().click();
   await arrived1;
   // Redraw while /speech is STILL pending!
@@ -359,46 +421,57 @@ test("stage mid-turn streamText A->OFF->B->ON->C renders full ABC without stale 
   await latestListen.click();
 
   // #12 error path: in-flight /speech failure after a redraw shows the alert on the LIVE redrawn node!
-  await page.getByRole("button", { name: "Settings" }).click();
-  dlg = page.getByRole("dialog", { name: "Settings" });
-  const visCombo = dlg.locator(".reading-section").getByRole("combobox", { name: "Visible messages" });
-  await visCombo.selectOption("all");
-  await visCombo.selectOption("10");
+  dlg = await openGlobalSettings(page, "Reading");
+  const visCombo = dlg.getByRole("combobox", { name: "Visible messages" });
+  await selectRadixOption(page, visCombo, "All");
+  await selectRadixOption(page, visCombo, "10");
   await dlg.getByRole("button", { name: "Close" }).click();
+  await dlg.waitFor({ state: "hidden" });
   await page.locator(".story .show-earlier").waitFor({ state: "visible" });
   let errArrived!: () => void;
   let releaseErr!: () => void;
-  const arrived2 = new Promise<void>((r) => { errArrived = r; });
-  const errGate = new Promise<void>((r) => { releaseErr = r; });
-  await page.route((u) => u.pathname === "/speech", async (route) => {
-    errArrived();
-    await errGate;
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ ok: false, error: { message: "Mock TTS outage" } }),
-    });
-  }, { times: 1 });
+  const arrived2 = new Promise<void>((r) => {
+    errArrived = r;
+  });
+  const errGate = new Promise<void>((r) => {
+    releaseErr = r;
+  });
+  await page.route(
+    (u) => u.pathname === "/speech",
+    async (route) => {
+      errArrived();
+      await errGate;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: false, error: { message: "Mock TTS outage" } }),
+      });
+    },
+    { times: 1 },
+  );
   await page.locator(".story .prose-listen").nth(-2).click();
   await arrived2;
   await page.locator(".story .show-earlier").click();
   await page.locator(".story .show-earlier").waitFor({ state: "detached" });
   releaseErr();
-  const liveErr = page.locator(".story .prose-actions .speech-error:not([hidden])");
+  const liveErr = page.locator(".story .prose-actions .speech-error");
   await liveErr.waitFor({ state: "visible" });
   assert.equal(await liveErr.textContent(), "Mock TTS outage");
 
   // #5: Switch to Stage view and toggle streamText OFF after ALPHA-, deliver BETA-, toggle ON before GAMMA.!
-  await page.getByRole("button", { name: "Stage" }).click();
+  await page.locator(".view-toggle").getByRole("button", { name: "Stage" }).click();
   await page.locator(".stage-view").waitFor({ state: "visible" });
   holdThree = true;
-  await page.locator("main.game form").getByRole("textbox").fill("Act now");
-  await page.locator("main.game form").getByRole("button").click();
+  await page.locator(".game form").getByRole("textbox").fill("Act now");
+  await page.locator('.game form button[type="submit"]').click();
 
   await waitSent(1);
   await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").includes("ALPHA-"));
   // Toggle streamText OFF mid-turn -> ALPHA- must vanish immediately from Stage!
-  await page.evaluate(() => { localStorage.setItem("streamText", "0"); dispatchEvent(new Event("covel:reading")); });
+  await page.evaluate(() => {
+    localStorage.setItem("streamText", "0");
+    dispatchEvent(new Event("covel:reading"));
+  });
   await page.waitForFunction(() => !(document.querySelector(".stage-line-text")?.textContent ?? "").includes("ALPHA-"));
   // Deliver BETA- while streamText is OFF -> Stage still shows neither ALPHA- nor BETA-.
   stageGates.shift()!();
@@ -406,7 +479,10 @@ test("stage mid-turn streamText A->OFF->B->ON->C renders full ABC without stale 
   await page.waitForTimeout(100);
   assert.doesNotMatch((await page.locator(".stage-line-text").textContent()) ?? "", /ALPHA-|BETA-/);
   // Toggle streamText ON mid-turn -> full buffered "ALPHA-BETA-" appears immediately!
-  await page.evaluate(() => { localStorage.setItem("streamText", "1"); dispatchEvent(new Event("covel:reading")); });
+  await page.evaluate(() => {
+    localStorage.setItem("streamText", "1");
+    dispatchEvent(new Event("covel:reading"));
+  });
   await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").includes("ALPHA-BETA-"));
   // Deliver GAMMA. and finish -> full "ALPHA-BETA-GAMMA."!
   stageGates.shift()!();
@@ -420,59 +496,111 @@ test("stage mid-turn streamText A->OFF->B->ON->C renders full ABC without stale 
   twoLineReply = true;
   await sendAnswer(page, "Two lines");
   await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").trim() === "Line A.");
-  await page.evaluate(() => { localStorage.setItem("streamText", "0"); dispatchEvent(new Event("covel:reading")); });
-  await page.locator('.stage-btn[data-action="auto"]').click();
+  await page.evaluate(() => {
+    localStorage.setItem("streamText", "0");
+    dispatchEvent(new Event("covel:reading"));
+  });
+  await page.locator('.stage-head button[data-action="auto"]').click();
   slowHiddenChunks = true;
-  await page.locator("main.game form").getByRole("textbox").fill("Hidden stream");
-  await page.locator("main.game form").getByRole("button").click();
+  await page.locator(".game form").getByRole("textbox").fill("Hidden stream");
+  await page.locator('.game form button[type="submit"]').click();
   // autoDelayMs("Line A.") is 950ms; hidden chunks arrive every 250ms -> Stage MUST still advance to "Line B." BEFORE the slow turn commits!
   await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").trim() === "Line B.", { timeout: 3000 });
   releaseSlowTurn!();
   await waitForState(page, "idle");
 
-  // #7b: Non-prose step after a visible preview immediately clears preview from Stage without waiting for setScene.
-  const stageNonProseCleared = await page.evaluate(async () => {
+  // #7b: Non-prose step after a visible preview immediately clears preview from live React StageView without waiting for views event.
+  await page.evaluate(() => {
     localStorage.setItem("streamText", "1");
-    const stageModule = "/stage.ts";
-    const { createStage } = (await import(stageModule)) as {
-      createStage: (opts: { world: string | undefined; signal: AbortSignal }) => {
-        root: HTMLElement;
-        setActive(on: boolean): void;
-        setSteps(steps: unknown[]): void;
-        appendStep(step: unknown): void;
-        setPreview(text: string): void;
-      };
+    localStorage.setItem("viewMode", "stage");
+    dispatchEvent(new Event("covel:reading"));
+    const origFetch = window.fetch.bind(window);
+    const enc = new TextEncoder();
+    let ctrl: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const w = window as unknown as {
+      __push7b?: (ev: unknown) => void;
+      __end7b?: () => void;
     };
-    const ac = new AbortController();
-    const stage = createStage({ world: undefined, signal: ac.signal });
-    document.body.append(stage.root);
-    stage.setActive(true);
-    stage.setSteps([{ seq: 1, parent: null, shows: [{ block: { type: "text", text: "Committed line." }, story: true }] }]);
-    stage.setPreview("STALE-PREVIEW");
-    const duringPreview = stage.root.querySelector(".stage-line-text")?.textContent ?? "";
-    stage.appendStep({ seq: 2, parent: 1, shows: [{ block: { type: "card", title: "Note", rows: [] }, story: false }] });
-    const afterNonProse = stage.root.querySelector(".stage-line-text")?.textContent ?? "";
-    ac.abort();
-    stage.root.remove();
-    return { duringPreview, afterNonProse };
+    window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/games/stage-7b-probe/events")) {
+        const stream = new ReadableStream<Uint8Array>({
+          start(c) {
+            ctrl = c;
+          },
+        });
+        w.__push7b = (ev) => ctrl?.enqueue(enc.encode(`data: ${JSON.stringify(ev)}\n\n`));
+        w.__end7b = () => {
+          try {
+            ctrl?.close();
+          } catch {}
+          window.fetch = origFetch;
+        };
+        return Promise.resolve(new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }));
+      }
+      return origFetch(input, init);
+    };
+    location.hash = "#/stage-7b-probe";
   });
-  assert.match(stageNonProseCleared.duringPreview, /STALE-PREVIEW/);
-  assert.equal(stageNonProseCleared.afterNonProse.trim(), "Committed line.");
+  await page.waitForFunction(() => typeof (window as unknown as { __push7b?: unknown }).__push7b === "function");
+  await page.evaluate(() => {
+    const push = (window as unknown as { __push7b: (ev: unknown) => void }).__push7b;
+    push({
+      type: "screen",
+      steps: [{ seq: 1, parent: null, shows: [{ story: true, block: { type: "text", text: "Committed line." } }] }],
+    });
+    push({
+      type: "views",
+      seen: 1,
+      undo: false,
+      main: "official.narrator",
+      on: ["official.narrator", "ann.stageprobe"],
+      extensions: [],
+      canPropose: false,
+      branches: [],
+      status: [],
+      scene: [{ plugin: "ann.stageprobe", block: { type: "card", title: "Dock", rows: [] } }],
+      panel: [],
+      focus: [],
+      ideas: [],
+      settings: {},
+    });
+  });
+  await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").trim() === "Committed line.");
+
+  // Stream preview onto Stage, then emit a non-prose step WITHOUT sending views -> STALE-PREVIEW must clear immediately!
+  await page.evaluate(() => {
+    const push = (window as unknown as { __push7b: (ev: unknown) => void }).__push7b;
+    push({ type: "preview", text: "STALE-PREVIEW" });
+  });
+  await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").includes("STALE-PREVIEW"));
+
+  await page.evaluate(() => {
+    const push = (window as unknown as { __push7b: (ev: unknown) => void }).__push7b;
+    push({
+      type: "step",
+      step: { seq: 2, parent: 1, shows: [{ story: false, block: { type: "card", title: "Note", rows: [] } }] },
+    });
+  });
+  await page.waitForFunction(() => (document.querySelector(".stage-line-text")?.textContent ?? "").trim() === "Committed line.");
+  await page.evaluate(() => {
+    (window as unknown as { __end7b?: () => void }).__end7b?.();
+  });
+
+  await assertNoCspViolations(page);
   assertNoErrors();
 });
 
 test("phone & zh-CN: localized Reading settings render cleanly without horizontal overflow", async (t) => {
   const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.phone, locale: "zh-CN" });
-  await page.getByRole("button", { name: "\u8bbe\u7f6e" }).click();
-  const dialog = page.getByRole("dialog", { name: "\u8bbe\u7f6e" });
-  await dialog.waitFor({ state: "visible" });
+  const dialog = await openGlobalSettings(page, "\u9605\u8bfb");
 
-  const reading = dialog.locator(".reading-section");
-  await reading.getByRole("heading", { name: "\u9605\u8bfb" }).waitFor({ state: "visible" });
-  await reading.getByRole("switch", { name: "\u8fb9\u5199\u8fb9\u663e\u793a\u6b63\u6587" }).click();
-  await reading.getByRole("switch", { name: "\u4fdd\u6301\u6240\u6709\u56de\u5408\u66f4\u65b0\u5c55\u5f00" }).click();
-  await reading.getByRole("combobox", { name: "\u663e\u793a\u6d88\u606f\u6570\u91cf" }).selectOption("20");
+  await dialog.getByRole("heading", { name: "\u9605\u8bfb" }).waitFor({ state: "visible" });
+  await dialog.getByRole("switch", { name: "\u8fb9\u5199\u8fb9\u663e\u793a\u6b63\u6587" }).click();
+  await dialog.getByRole("switch", { name: "\u4fdd\u6301\u6240\u6709\u56de\u5408\u66f4\u65b0\u5c55\u5f00" }).click();
+  await selectRadixOption(page, dialog.getByRole("combobox", { name: "\u663e\u793a\u6d88\u606f\u6570\u91cf" }), "20");
 
   await assertNoOverflow(page, "phone zh-CN reading settings");
+  await assertNoCspViolations(page);
   assertNoErrors();
 });
