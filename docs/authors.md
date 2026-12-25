@@ -35,6 +35,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | Number fields `min`, `max`, optional `health`, or ordered `stages[]` | Range or current stage if visible | Range or current stage | Range or all stages and current one |
 | `official.plot` · `points[]` with `id`, `when` and/or `if`, optional `after[]`, `cancels[]`, `tell` | — | Tell once reached | Eligible ids and when clauses |
 | Optional `quest` and `goal` together, optional `about` | All three and status once prerequisites hold | Outstanding quest names and goals | Quest names |
+| `official.time` · `clock` with optional `parts[]`, `start`, `day`, `year`, `month`, `weekday`, `era`, `months[]`, `weekdays[]`, `rule` | Date, weekday and part of day | Current time | Parts, rule, current time and skip tool |
 | `official.bookkeeper` · no settings | Results of tools | Updated facts next passage | Passage, facts and tools |
 | `official.journal` · no settings | Notes | — | Notes and ids |
 | `official.guide` · no settings | Suggestions from one extra request per passage | — | — |
@@ -75,6 +76,31 @@ To extend an existing world, create another folder such as `visitors` containing
 ```
 
 Extensions can enable additional plugins and append fresh ids to growing lists (lore entries, sheet values and plot points). A save keeps the settings it started with. Start fresh after editing.
+
+## World time
+
+Include `official.time` when the story tracks dates and parts of the day. Without settings, it starts at Day 1 with four parts of the day (Morning, Afternoon, Evening, Night) in the game's language. To define a calendar or custom parts, put a `clock` object under `official.time` — or point it at localized JSON files with `{"file":{"en":"time.en.json","zh":"time.zh.json"}}`:
+
+```json
+{
+  "official.time": {
+    "clock": {
+      "era": "Campus year",
+      "year": 1,
+      "month": 4,
+      "day": 8,
+      "weekday": 0,
+      "start": 0,
+      "months": [{ "name": "January", "days": 31 }, { "name": "February", "days": 28 }, { "name": "March", "days": 31 }, { "name": "April", "days": 30 }],
+      "weekdays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+      "parts": ["Morning", "Midday", "After school", "Evening"],
+      "rule": "Sleep or an explicit cut to the next day skips to Morning."
+    }
+  }
+}
+```
+
+Each player passage advances one part of the day automatically, and the bookkeeper can call `time@1/skip` when the story explicitly skips ahead (such as sleeping until morning or travelling for whole days). Plot points can trigger on time through `if` using `day`, `part`, `days` (whole days elapsed since start), `elapsed` (parts elapsed since start), and—when declared—`weekday`, `month` and `year`. Keep `months` lengths and numeric start values identical across translations while translating `era`, `months[].name`, `weekdays`, `parts` and `rule`.
 
 ## When a rule needs code
 
@@ -189,3 +215,57 @@ Without `system`, `official.checks` rolls `1d20` against `7 / 11 / 15 / 19` with
 Costs without `outcome` apply to both `failure` and `critical-failure`; a cost with `"outcome": "critical-failure"` takes priority on critical failures.
 
 
+## Main-line stages, world rules and world values
+
+Worlds that track a main line, shared world rules or editable world values can declare them on `official.plot` and `official.sheet`. Worlds that omit these fields keep their panels unchanged.
+
+- **Main-line stages (`official.plot.points`)**: add `stage` (the stage title) and optional `about` (short brief) to ordered plot points. A stage point may omit `when` and `if` so an opening stage fires at start or an `after` stage fires automatically once its prerequisite finishes. Reached stages appear as a `Main line (done/all)` card at the top of the `Tasks` panel without revealing unreached stages, and the current stage is reported to the narrator through `facts@1`.
+- **World rules (`official.sheet.rules`)**: list `{ id, name, text, category? }` entries for laws, taboos and enduring world rules. Rules are sent to the narrator once through `facts@1` and shown read-only in a `World rules` panel card. `rules` grows in extensions and running games.
+- **World values (`official.sheet.values`)**: set `world: true` on a visible value to show it in its own `World values` panel card instead of the pinned `State` bar, together with step-by-step manual adjustment buttons.
+- **Manual value correction (`sheet@1/set`)**: players can call `sheet@1/set` with `{ id, value }` (or use the panel buttons in the web page and command line) to correct any visible value within its declared numeric range or stage list. Hidden values are refused. Each correction runs as a normal step, notifies `changes@1` listeners (such as `official.plot`), can reverse `forward: true` values to fix bookkeeping mistakes, and works with undo, routes, downloads and restores.
+
+Example `official.sheet` and `official.plot` settings:
+
+```json
+{
+  "official.sheet": {
+    "rules": [
+      { "id": "decree", "name": "Tide-Seal Decree", "category": "Law", "text": "Unpermitted entry below is forbidden." }
+    ],
+    "values": [
+      { "id": "tide", "name": "Tide", "stages": ["Warning", "Exposed"], "start": 0, "world": true, "rule": "Advances as the sea ebbs." }
+    ]
+  },
+  "official.plot": {
+    "points": [
+      { "id": "act-1", "stage": "Three-Stroke Warning", "about": "Choose your first lead." },
+      { "id": "act-2", "stage": "Exposed Ruins", "about": "Gather proof before the flood.", "after": ["act-1"], "if": { "tide": ["Exposed"] } }
+    ]
+  }
+}
+```
+
+## Equipment, consumables and trading
+
+Plain worlds only need `official.items.start[]` entries with `name`, optional `about`, and `count`; their bag stays a simple list. When a world uses equipment, consumables or trading, `official.items` also accepts optional `currency`, `shop[]`, and item fields `id`, `slot`, `equipped`, `equippable`, `usable`, `price`, and `effects`:
+
+```json
+{
+  "currency": { "value": "gold", "name": "Gold" },
+  "start": [
+    { "id": "blade", "name": "Short sword", "slot": "weapon", "equipped": true, "price": 6,
+      "effects": { "damage": "1d6", "check": { "attribute": "might", "modifier": 2 } } },
+    { "id": "potion", "name": "Healing draught", "count": 2, "price": 8,
+      "effects": { "heal": "2d4+2" } }
+  ],
+  "shop": [
+    { "id": "shield", "name": "Iron shield", "slot": "armor", "price": 15,
+      "effects": { "armor": 2 }, "about": "Sturdy wooden core with iron rim" }
+  ]
+}
+```
+
+- **Equipment**: items with `slot`, `equipped`, `equippable`, `effects.damage`, or `effects.armor` can be equipped and unequipped (`items@1/equip`, `items@1/unequip`). Equipping into an occupied `slot` replaces the previous item in that slot. Other plugins (such as combat) read equipped gear and effects through `items@1/list`.
+- **Consumables**: items with `usable: true` or `effects.heal` (integer or dice such as `2d4+2`, applied through `health@1`), `effects.change` (sheet value deltas by id), or `effects.move` (sheet stage moves by id) can be consumed via `items@1/use`. If any sheet effect is refused, the whole step rolls back and the item is not spent.
+- **Dropping**: `items@1/drop` removes a validated quantity of a carried item.
+- **Trading**: set `currency` to `{ "value": "<sheet value id>", "name": "..." }` (checked via `values@1` and updated via `sheet@1`) or `{ "item": "<bag item id or name>", "name": "..." }`. `items@1/buy` refuses unaffordable purchases with no partial state change; affordable buys and `items@1/sell` settle currency and items in one atomic step.

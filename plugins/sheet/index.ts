@@ -12,6 +12,7 @@ const common = {
   rule: z.string().describe("When and how this value changes, for the bookkeeper"),
   hidden: z.boolean().default(false).describe("Keep out of the player's panel and notices"),
   forward: z.boolean().default(false).describe("Never allow this value to go backwards"),
+  world: z.boolean().default(false).describe("Show in the world values panel with manual adjustments instead of the pinned status bar"),
 };
 const valueSchema = z.union([
   z.strictObject({ ...common, start: z.int(), min: z.int(), max: z.int(), health: z.boolean().default(false).describe("Used as health in fights; cannot be hidden or below 0") })
@@ -20,8 +21,17 @@ const valueSchema = z.union([
   z.strictObject({ ...common, start: z.int().describe("Position of the starting stage"), stages: z.array(z.string()).min(1).describe("Stage names in order") })
     .refine(({ start, stages }) => start in stages, "start must be the position of a stage"),
 ]);
+const ruleSchema = z.strictObject({
+  id: z.string().refine((id) => !(id in {}), "this word means something else in the program"),
+  name: z.string().trim().min(1),
+  text: z.string().trim().min(1).describe("Rule held for the whole world, shown to the player and sent to the narrator"),
+  category: z.string().trim().min(1).optional().describe("Optional group label, such as law, taboo, or custom"),
+});
 type Value = z.infer<typeof valueSchema>;
-const settings = z.strictObject({ values: z.array(valueSchema).meta({ description: "Numbers and staged values tracked for this world", grows: true }) });
+const settings = z.strictObject({
+  values: z.array(valueSchema).default([]).meta({ description: "Numbers and staged values tracked for this world", grows: true }),
+  rules: z.array(ruleSchema).default([]).meta({ description: "Rules, laws and customs that hold for the whole world", grows: true }),
+});
 
 const uses = { listeners: every(changes) };
 const state = {
@@ -83,6 +93,24 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
       if (next < 0) throw fail("invalid_input", `${id} has no stage "${to}"`);
       return put(ctx, value, now, next);
     },
+    async set({ id, value: target }, ctx) {
+      const { value, now } = await find(ctx, id);
+      if (value.hidden) throw fail("not_found", `No visible value ${id}`);
+      let next: number;
+      if ("stages" in value) {
+        if (typeof target !== "string") throw fail("invalid_input", `${id} expects a stage name`);
+        next = value.stages.indexOf(target);
+        if (next < 0) throw fail("invalid_input", `${id} has no stage "${target}"`);
+      } else {
+        if (typeof target !== "number") throw fail("invalid_input", `${id} expects an integer`);
+        if (target < value.min || target > value.max) throw fail("invalid_input", `${id} must be between ${value.min} and ${value.max}`);
+        next = target;
+      }
+      if (next === now) return null;
+      await ctx.show({ type: "text", text: { key: "corrected", values: { name: value.name, to: words(value, next) } } });
+      // Manual correction can reverse a forward-only value to fix a mistaken bookkeeper change.
+      return store(ctx, value, now, next);
+    },
   })
   .provide(health, {
     async get(_, ctx) {
@@ -100,7 +128,13 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
   .provide(facts, {
     async tell(_, ctx) {
       const now = await ctx.state.get("now");
-      return Object.fromEntries(all(ctx).map((value) => [`sheet/${value.id}`, `${value.name}: ${words(value, now[value.id] ?? value.start)}`]));
+      return Object.fromEntries([
+        ...ctx.settings.rules.map((rule) => [
+          `sheet/rule/${rule.id}`,
+          `${rule.category ? `[${rule.category}] ` : ""}${rule.name}: ${rule.text}`,
+        ]),
+        ...all(ctx).map((value) => [`sheet/${value.id}`, `${value.name}: ${words(value, now[value.id] ?? value.start)}`]),
+      ]);
     },
     async check(_, ctx) {
       const now = await ctx.state.get("now");
@@ -118,16 +152,39 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
   .provide(view, {
     async show(_, ctx) {
       const now = await ctx.state.get("now");
-      const rows = all(ctx)
-        .filter((value) => !value.hidden)
-        .map((value) => {
+      const row = (value: Value) => {
+        const at = now[value.id] ?? value.start;
+        return {
+          name: value.name,
+          value: words(value, at),
+          share: "stages" in value ? undefined : (at - value.min) / (value.max - value.min),
+        };
+      };
+      const visible = all(ctx).filter((value) => !value.hidden);
+      const statusRows = visible.filter((value) => !value.world).map(row);
+      const worldValues = visible.filter((value) => value.world);
+      const ruleRows = ctx.settings.rules.map((rule) => ({
+        name: rule.category ? { key: "rule_titled", values: { category: rule.category, name: rule.name } } : rule.name,
+        value: rule.text,
+      }));
+      const option = (key: string, value: Value, to: number | string) => ({
+        label: { key, values: { name: value.name, to } },
+        call: "sheet@1/set",
+        input: { id: value.id, value: to },
+      });
+      const options = worldValues
+        .flatMap((value) => {
           const at = now[value.id] ?? value.start;
-          return {
-            name: value.name,
-            value: words(value, at),
-            share: "stages" in value ? undefined : (at - value.min) / (value.max - value.min),
-          };
-        });
-      return rows.length === 0 ? [] : [{ place: "status" as const, block: { type: "card" as const, title: { key: "title" }, rows } }];
+          if ("stages" in value)
+            return [at - 1, at + 1].filter((index) => index in value.stages).map((index) => option("adjust_stage", value, value.stages[index]!));
+          return [...(at > value.min ? [option("adjust_down", value, at - 1)] : []), ...(at < value.max ? [option("adjust_up", value, at + 1)] : [])];
+        })
+        .slice(0, 100);
+      return [
+        ...(statusRows.length ? [{ place: "status" as const, block: { type: "card" as const, title: { key: "title" }, rows: statusRows } }] : []),
+        ...(ruleRows.length ? [{ place: "panel" as const, block: { type: "card" as const, title: { key: "world_rules" }, rows: ruleRows } }] : []),
+        ...(worldValues.length ? [{ place: "panel" as const, block: { type: "card" as const, title: { key: "world_values" }, rows: worldValues.map(row) } }] : []),
+        ...(options.length ? [{ place: "panel" as const, block: { type: "choices" as const, options } }] : []),
+      ];
     },
   });

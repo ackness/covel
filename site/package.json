@@ -1,0 +1,13 @@
+{
+  "name": "@covel/docs-site",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "node build.ts",
+    "check": "node build.ts --check",
+    "preview": "node serve.ts"
+  }
+}

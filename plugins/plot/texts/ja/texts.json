@@ -1,8 +1,11 @@
 {
+  "entered": "メインライン：{stage}",
   "reached": "目標達成：{goal}",
   "lost": "目標を逃した：{goal}",
   "begun": "新しいクエスト：{quest}",
+  "mainline": "メインライン（{done}/{all}）",
   "quest": "{quest}（{done}/{all}）",
+  "current": "現在",
   "done": "完了",
   "missed": "逃した",
   "open": "進行中"

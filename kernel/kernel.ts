@@ -19,6 +19,7 @@ import {
   storage,
   view,
   type Block,
+  type BlockInput,
   type Place,
   type ReadableBlock,
   type Shown,
@@ -327,7 +328,7 @@ export function createKernel(options: {
           set: async (key: string, value: unknown) => change(key, "set", value),
           append: async (key: string, item: unknown) => change(key, "append", item),
         },
-        show: async (block: Block) => {
+        show: async (block: BlockInput) => {
           assertRunning();
           if (!frame.writable) throw fail("not_allowed", `${plugin.id} cannot add to the story while reading`);
           // What can be chosen belongs in a view, where it goes when its time is over.
@@ -395,9 +396,11 @@ export function createKernel(options: {
     const canChange = () => holder() === history.get(KERNEL, "main") && !history.get(KERNEL, "waiting");
 
     /** Goes back in this step. A plugin of that time may be gone by now, and then nobody could open the game again. */
-    function goBack(frame: Frame, step: number): null {
+    async function goBack(frame: Frame, step: number): Promise<null> {
       if (!history.steps[step]) throw fail("not_found", `No step ${step}`);
-      checkSetup(history.at(step));
+      const at = history.at(step);
+      checkSetup(at);
+      await verifySettings(at(KERNEL, "plugins") as string[], at(KERNEL, "settings") as Settings, frame.signal);
       frame.step.continueFrom = step;
       return null;
     }
@@ -424,17 +427,17 @@ export function createKernel(options: {
               },
               change: async (input: Update, frame: Frame) => {
                 if (!canChange()) throw fail("conflict", `${holder()} has to finish first`);
-                const next = checkedChange(input);
+                const next = await checkedChange(input, frame.signal);
                 for (const [key, value] of Object.entries(next)) frame.draft.changes.push({ plugin: KERNEL, key, op: "set", value });
                 return null;
               },
               additions: async (add: Update["add"] | null, frame: Frame) => {
-                if (add) checkedChange({ on: [], off: [], add });
+                if (add) await checkedChange({ on: [], off: [], add, set: {} }, frame.signal);
                 return active().flatMap((p) => {
                   if (p.scope !== "game" || !p.settings) return [];
                   const settings = settingsOf(p, frame) as Record<string, Json[]>;
                   return Object.entries<z.ZodType>(p.settings.shape).flatMap(([list, field]) => {
-                    if (!field.meta()?.grows) return [];
+                    if (!hasMeta(field, "grows")) return [];
                     const { description = "", items } = z.toJSONSchema(field, { io: "input" });
                     const known = (settings[list] ?? []).filter((item) => item && typeof item === "object" && ("id" in item || "name" in item));
                     return [{ plugin: p.id, list, description, schema: items, known }];
@@ -533,13 +536,26 @@ export function createKernel(options: {
       if (result && !result.ok) publish({ type: "failed", error: result.error });
     }
 
-    function checkedChange(input: Update) {
+    async function verifySettings(ids: readonly string[], settings: Settings, signal?: AbortSignal): Promise<void> {
+      for (const id of ids) {
+        if (signal?.aborted) throw fail("cancelled", "The player stopped it", { retryable: true });
+        const plugin = find(id);
+        if (!plugin.checkSettings) continue;
+        const parsed = parse(plugin.settings ?? noSettings, Object.hasOwn(settings, id) ? settings[id] : {}, `settings of ${id}`);
+        await plugin.checkSettings(parsed, signal);
+      }
+    }
+
+    async function checkedChange(input: Update, signal?: AbortSignal) {
       const next: Record<string, Json> = changed(lookup, input);
       checkSetup((plugin, key) => next[key] ?? history.get(plugin, key));
+      const activeIds = new Set(next.plugins as string[]);
+      const touched = [...new Set([...input.on, ...Object.keys(input.add), ...Object.keys(input.set)])].filter((id) => activeIds.has(id));
+      await verifySettings(touched, next.settings as Settings, signal);
       return next;
     }
 
-    function changed(get: Lookup, { on, off, add }: Update) {
+    function changed(get: Lookup, { on, off, add, set }: Update) {
       const before = get(KERNEL, "plugins") as string[];
       const plugins = [...before.filter((id) => !off.includes(id)), ...on.filter((id) => !before.includes(id))];
       const settings = copy(get(KERNEL, "settings")) as Settings;
@@ -548,9 +564,19 @@ export function createKernel(options: {
         const { settings: schema = noSettings } = find(id);
         const own = Object.hasOwn(settings, id) ? settings[id]! : {};
         for (const [key, items] of Object.entries(lists)) {
-          if (!Object.hasOwn(schema.shape, key) || !schema.shape[key].meta()?.grows) throw fail("not_allowed", `${id}/${key} cannot grow in a running game`);
+          if (!Object.hasOwn(schema.shape, key) || !hasMeta(schema.shape[key], "grows")) throw fail("not_allowed", `${id}/${key} cannot grow in a running game`);
           // What was off may have no settings yet, so its list begins with the default or empty.
           own[key] = extend((own[key] ?? schema.shape[key].safeParse(undefined).data ?? []) as Json[], items, `${id}/${key}`);
+        }
+        settings[id] = own;
+      }
+      for (const [id, fields] of Object.entries(set)) {
+        if (!plugins.includes(id)) throw fail("invalid_input", `${id} does not take part in this game`);
+        const { settings: schema = noSettings } = find(id);
+        const own = Object.hasOwn(settings, id) ? settings[id]! : {};
+        for (const [key, value] of Object.entries(fields)) {
+          if (!Object.hasOwn(schema.shape, key) || !hasMeta(schema.shape[key], "player")) throw fail("not_allowed", `${id}/${key} cannot be changed in a running game`);
+          own[key] = value;
         }
         settings[id] = own;
       }
@@ -582,11 +608,13 @@ export function createKernel(options: {
       if (stranger) throw fail("invalid_input", `Settings for ${stranger}, which is not in this game`);
       if (create!.with?.length) checkSetup((_, key) => initial[key]); // Additions count on lists that are lists.
       for (const extra of create!.with ?? []) {
-        const { on, add } = parse(additions, extra, "additions") as Update;
-        Object.assign(initial, changed((_, key) => initial[key], { on, add, off: [] }));
+        const { on, add, set } = parse(additions, extra, "additions") as Update;
+        Object.assign(initial, changed((_, key) => initial[key], { on, add, set, off: [] }));
       }
     }
     checkSetup(initial ? (_, key) => initial[key] : lookup);
+    if (initial) await verifySettings(initial.plugins as string[], initial.settings as Settings);
+    else if (saved) await verifySettings(history.get(KERNEL, "plugins") as string[], history.get(KERNEL, "settings") as Settings);
     for (const step of saved ?? []) await store.append(step);
     let queue: Promise<unknown> = Promise.resolve();
     function enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -661,7 +689,7 @@ export function createKernel(options: {
             for (const item of views) for (const reader of [language(), "en"]) render(item, reader);
             all.push(...views);
           }
-          return all.some(({ place }) => place === "focus") ? all.filter(({ place }) => place !== "ideas") : all;
+          return all.some(({ place, block }) => place === "focus" && block.type !== "sound") ? all.filter(({ place }) => place !== "ideas") : all;
         }),
       plugins: () => {
         const on = history.get(KERNEL, "plugins") as string[];
@@ -724,6 +752,15 @@ export function createKernel(options: {
       game?.stop();
     },
   };
+}
+
+/** Checks a boolean metadata flag on a settings field, stopping at the outermost explicit declaration. */
+function hasMeta(field: z.ZodType, key: string): boolean {
+  for (let at: z.ZodType = field; ; at = (at as z.ZodDefault<z.ZodType>).unwrap()) {
+    const meta = at.meta();
+    if (meta && Object.hasOwn(meta, key)) return meta[key] === true;
+    if (!(at instanceof z.ZodDefault || at instanceof z.ZodOptional)) return false;
+  }
 }
 
 /** Models can only send objects, so for them "nothing" is an empty one. */

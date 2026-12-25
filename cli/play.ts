@@ -50,7 +50,7 @@ function print(game: Game, shown: Shown): void {
   if (block.type === "text") out(`\n${block.text}\n`);
   else if (block.type === "card")
     out(`\n[${block.title}] ${[...(block.text ? [block.text] : []), ...block.rows.map(({ name, value }) => `${name} ${value}`)].join(" | ")}\n`);
-  else {
+  else if (block.type === "choices") {
     const taken = options.length; // Several lists can be open at once.
     options.push(...block.options);
     out(`${block.options.map((option, index) => `${taken + index + 1}. ${option.label}`).join("\n")}\n`);
@@ -63,8 +63,8 @@ async function printViews(game: Game): Promise<void> {
   const views = await game.views();
   const before = panel;
   const side = (place: string) => place === "status" || place === "panel";
-  panel = JSON.stringify(views.filter((view) => side(view.place)));
-  for (const shown of views) if (!side(shown.place) || panel !== before) print(game, shown);
+  panel = JSON.stringify(views.filter((view) => side(view.place) && view.block.type !== "sound"));
+  for (const shown of views) if (shown.place !== "scene" && (!side(shown.place) || panel !== before)) print(game, shown);
   out("\n> ");
 }
 
@@ -181,6 +181,14 @@ for await (const raw of createInterface({ input: process.stdin })) {
     if (!game.canChange()) out(`${t("not_allowed")}\n`);
     else if (hasModel) await call("propose@1/propose", { text: line.slice(5) });
     else out(`${t("no_model")}\n`);
+  } else if (line === "/set" || line.startsWith("/set ")) {
+    const match = /^\/set\s+(\S+)\s+(\S+)\s+(.+)$/.exec(line);
+    if (!match) out(`${t("invalid_input")}\n`);
+    else {
+      let value: Json = match[3]!;
+      try { value = JSON.parse(match[3]!); } catch {}
+      await call("kernel@1/change", { set: { [match[1]!]: { [match[2]!]: value } } });
+    }
   } else if (line === "/undo") {
     if (!game.canUndo()) out(`\n${t("nothing_to_undo")}\n`);
     else {

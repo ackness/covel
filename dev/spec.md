@@ -46,7 +46,7 @@ export default definePlugin({
 
 - Every method is `(input, ctx) => Promise<Output>` with JSON on both sides. Failures use `fail(code, message, { retryable })`.
 - `ctx`: `state`, `use`, `show`, `preview`, `cache` (data that can be rebuilt), `files`, `language`, `t`, `id`, `settings`, `random`, `signal`.
-- Settings are stored as the world gave them; at creation the kernel refuses settings for absent or undeclared plugins, and hands each plugin its parsed settings (or `{}`).
+- Settings are stored as the world gave them; at creation the kernel refuses settings for absent or undeclared plugins, and hands each plugin its parsed settings (or `{}`). Fields marked `.meta({ player: true })` may be updated during play through `kernel@1/change` (`set: { plugin: { field: value } }`); everything else in settings stays fixed.
 - `every(contract)` gives the providers in the order in which the game lists its plugins. Calls inside a step may run in parallel, but a plugin that reads, calls and then writes the same state must do it one after the other.
 - **Use** a plugin: switch it on. **Extend** it: use its contract, or provide a contract it collects. **Modify** it: copy it, give it a new id, provide the same contract.
 - **Texts** live in `texts/<language tag>/`; code contains no sentences for people. A `.json` file holds short texts, a `.md` file is one long text whose key is the file name, which suits prompts. English must be complete, other languages may have gaps and fall back: `zh-TW` → `zh-Hant` → `zh` → `en`. The format is ICU MessageFormat, so plurals and numbers follow each language's own rules.
@@ -99,14 +99,14 @@ The page is plain TypeScript without a framework or a build: the server removes 
 
 Both use the language of the reader, not of the game.
 
-Blocks: `text`, `choices`, and `card` with a picture, a text and rows that may show how full they are. `view@1` has `panel`, `focus` and `ideas`: what stays, what the player must deal with first, and what they could say. The kernel leaves ideas out while something has the focus; the page puts one into the input box when it is picked. Later: audio, form, own page, and the places status and stage.
+Blocks: `text`, `choices`, `card` (with a picture, a text and rows that may show how full they are), and `sound` (with an `asset` and `loop`: `true` to loop, `false` to play once; ignored by clients without sound). `view@1` has `status`, `panel`, `focus`, `ideas` and `scene`: live state, what stays, what the player must deal with first, what they could say, and the stage (the first card is where we are with its image as the backdrop; further cards are the people present with their images as portraits). The kernel leaves ideas out while something has the focus; clients without a stage ignore `scene`. Later: form and own page.
 
 | Purpose | Web page | Chat platform |
 | --- | --- | --- |
 | story | main column | ordinary message |
 | panel | side panel | from a menu |
 | status | status bar | end of the message |
-| stage | background and portraits | image, or not shown |
+| scene | background and portraits | image, or ignored |
 | focus | takes over the main area | current message with buttons |
 
 - Platforms without buttons list numbers with a menu version (such as 8-1), so that an answer to an old menu does not hit the wrong target.
@@ -114,7 +114,7 @@ Blocks: `text`, `choices`, and `card` with a picture, a text and rows that may s
 
 ## 5. Sandbox
 
-External game plugins list the contract names they call in `plugin.json` under `uses`. Consent covers that list and a single digest of modules and texts (1 MB combined). The loader validates messages from those bytes and checks the list against the sandbox description. Built-in contracts always use the program's definitions. The host checks a bounded JSON Schema subset. The VM applies full Zod checks, including settings refinements, at method call time.
+External game plugins list the contract names they call in `plugin.json` under `uses`. Consent covers that list and a single digest of modules and texts (1 MB combined). The loader validates messages from those bytes and checks the list against the sandbox description. Built-in contracts always use the program's definitions. The host checks a bounded JSON Schema subset. The VM applies full Zod checks, including settings refinements, before committing settings and at method call time.
 
 Each restricted child receives modules and texts once per digest. Each call starts from a clean QuickJS snapshot. Only JSON and declared operations cross the boundary. The host limits `kernel@1` to `handoff` to the calling plugin or back. The guest has no Node APIs, files or network. An unfinished call must have a pending request or reply. Stopping discards its VM without running guest code. A lost child fails its calls with retryable `unavailable`.
 Each call gets 1 s of uninterrupted computation, 10 s of computation in total and 10 minutes including host waits. Limits are 16 MB of linear memory per snapshot, 64 MB per VM, 1 MB per message, 24 levels of JSON, 256 requests (32 outstanding) and 16 concurrent VMs. A child above 220 MB of resident memory retires when idle. Translation rejects messages above 20,000 characters and results estimated above 1,000,000. Errors of a guest keep a known code or become `internal`, with at most 500 characters. Handing over five times in a row stops the game's turn. These limits do not cap total process memory or the cost of approved contracts.
