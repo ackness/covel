@@ -178,18 +178,18 @@ export function frame(
     : undefined;
   const modeBtn = el("button", { type: "button", className: "rail-item" });
   const syncMode = () => {
-    const meta = resolvedTheme(world).meta;
+    const { meta, custom } = resolvedTheme(world);
     const dual = (meta?.modes.length ?? 1) > 1;
     modeBtn.hidden = !dual;
-    const isDark = activeMode(meta) === "dark";
+    const isDark = activeMode(meta, custom?.mode) === "dark";
     modeBtn.title = isDark ? t("light_mode") : t("dark_mode");
     modeBtn.ariaLabel = modeBtn.title;
     modeBtn.replaceChildren(svgIcon(isDark ? ICONS.sun : ICONS.moon));
   };
   const toggleMode = () => {
-    const meta = resolvedTheme(world).meta;
+    const { meta, custom } = resolvedTheme(world);
     if ((meta?.modes.length ?? 1) <= 1) return;
-    state.mode = activeMode(meta) === "dark" ? "light" : "dark";
+    state.mode = activeMode(meta, custom?.mode) === "dark" ? "light" : "dark";
     localStorage.setItem("mode", state.mode);
     document.documentElement.dataset.mode = state.mode;
     syncMode();

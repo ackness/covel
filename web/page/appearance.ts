@@ -181,12 +181,14 @@ export function applyAppearanceToElement(target: StyleTarget, overrides: Appeara
   }
 }
 
+const readStore = (key: string): unknown => {
+  if (typeof localStorage === "undefined") return undefined;
+  try { return JSON.parse(localStorage.getItem(key) ?? ""); } catch { return undefined; }
+};
+
 export function loadAppearance(): AppearanceOverrides {
-  if (typeof localStorage === "undefined") return {};
-  try {
-    const checked = validateOverrides(JSON.parse(localStorage.getItem(APPEARANCE_KEY) ?? "{}"), false);
-    return checked.ok ? checked.value : {};
-  } catch { return {}; }
+  const checked = validateOverrides(readStore(APPEARANCE_KEY) ?? {}, false);
+  return checked.ok ? checked.value : {};
 }
 
 export function saveAppearance(overrides: AppearanceOverrides): void {
@@ -198,21 +200,18 @@ export function saveAppearance(overrides: AppearanceOverrides): void {
 }
 
 export function loadCustomThemes(): CustomTheme[] {
-  if (typeof localStorage === "undefined") return [];
-  try {
-    const raw = JSON.parse(localStorage.getItem(THEMES_KEY) ?? "[]");
-    if (!Array.isArray(raw)) return [];
-    const seen = new Set<string>();
-    const out: CustomTheme[] = [];
-    for (const item of raw) {
-      const checked = validateCustomTheme(item, false);
-      if (!checked.ok || seen.has(checked.theme.id)) continue;
-      seen.add(checked.theme.id);
-      out.push(checked.theme);
-      if (out.length >= APPEARANCE_LIMITS.maxThemes) break;
-    }
-    return out;
-  } catch { return []; }
+  const raw = readStore(THEMES_KEY);
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: CustomTheme[] = [];
+  for (const item of raw) {
+    const checked = validateCustomTheme(item, false);
+    if (!checked.ok || seen.has(checked.theme.id)) continue;
+    seen.add(checked.theme.id);
+    out.push(checked.theme);
+    if (out.length >= APPEARANCE_LIMITS.maxThemes) break;
+  }
+  return out;
 }
 
 export function saveCustomThemes(themes: readonly CustomTheme[]): void {
