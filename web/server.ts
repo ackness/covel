@@ -9,6 +9,7 @@ import { applyGameplaySelection, describeGameplayPacks, pluginSlot } from "../cl
 import { describeModels, saveModels, saveModelsSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
+import { describeNetwork, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
 import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack } from "../cli/world-author.ts";
@@ -37,10 +38,14 @@ const mime: Record<string, string> = {
   ".woff": "font/woff",
   ".ttf": "font/ttf",
   ".otf": "font/otf",
+  ".ogg": "audio/ogg",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".webm": "audio/webm",
 };
 const statuses: Record<string, number> = { invalid_input: 400, invalid_save: 400, missing_pack: 400, save_too_large: 413, not_allowed: 403, not_found: 404, conflict: 409 };
 const publicStatuses: Record<string, number> = { ...statuses, rate_limited: 429, unavailable: 503 };
-const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf)$/;
+const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf|ogg|mp3|wav|webm)$/;
 
 const initial = (game: Game, key: string) => game.steps()[0]!.changes.find((c) => c.key === key)!.value as string;
 function installed(game: Game) {
@@ -284,6 +289,7 @@ export function createWeb(options: WebOptions) {
       hasModel,
       models: modelConfig.text,
       modelConfig,
+      network: !visitors && modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}),
       canEditModels: !visitors && Boolean(modelsPath),
       sharedModels: !visitors && Boolean(password),
       ...(visitors ? { publicMode: true } : {}),
@@ -305,7 +311,7 @@ export function createWeb(options: WebOptions) {
 
     const [area, id, action, ...rest] = url.pathname.split("/").slice(1);
     if (rest.length > 0) throw fail("not_found", "No such address");
-    // Only pictures, styles and fonts, so a world or theme cannot serve a page or a script under this address.
+    // Only pictures, audio, styles and fonts, so a world or theme cannot serve a page or a script under this address.
     if (request.method === "GET" && (area === "themes" || area === "worlds") && id && action && ASSET.test(action)) {
       const { folder } = area === "themes" ? required(packs.themes, id) : required(packs.worlds, id);
       try {
@@ -322,6 +328,10 @@ export function createWeb(options: WebOptions) {
         if (area === "start" && id === undefined) {
           if (visitors) session = visitors.lookup(request);
           return sendJson(response, await start(language, visitors ? session?.kernel : kernel));
+        }
+        if (area === "network" && id === undefined) {
+          if (visitors) throw fail("not_allowed", "Disabled on a public server");
+          return sendJson(response, modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}));
         }
         if (area === "permissions" && id === undefined) {
           if (visitors) throw fail("not_allowed", "Disabled on a public server");
@@ -392,6 +402,12 @@ export function createWeb(options: WebOptions) {
         }
         const input = await body(request, testModelSchema);
         return sendJson(response, await testModelConnection(modelsPath, input, { fetch: options.testFetch }));
+      }
+      if (request.method === "POST" && url.pathname === "/network") {
+        if (visitors) throw fail("not_allowed", "Disabled on a public server");
+        if (!modelsPath) throw fail("not_allowed", "Network settings cannot be saved here");
+        const input = await body(request, saveNetworkSchema);
+        return sendJson(response, { ok: true, network: saveNetwork(modelsPath, input) });
       }
       if (request.method === "POST" && url.pathname === "/permissions/grant") {
         if (visitors || !canEditPermissions) throw fail("not_allowed", visitors ? "Disabled on a public server" : "Permissions cannot be changed here");
@@ -763,6 +779,7 @@ async function sendFile(response: ServerResponse, path: string): Promise<void> {
   response
     .writeHead(200, {
       "content-type": mime[type] ?? "application/octet-stream",
+      "x-content-type-options": "nosniff",
       "cache-control": "no-cache",
       "content-security-policy": "default-src 'self'",
     })

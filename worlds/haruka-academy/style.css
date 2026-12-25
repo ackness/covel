@@ -1,0 +1,49 @@
+/* Haruka Academy over Stage: coastal twilight indigo, spring sakura blush, and harbor sky blue. */
+:root {
+  --ground: #0a0d14;
+  --surface: rgb(14 18 28 / 0.84);
+  --raised: rgb(22 28 42 / 0.86);
+  --header-bg: rgb(11 15 24 / 0.88);
+  --accent: #f095b4;
+  --accent-2: #8ecae6;
+  --em-color: #ffd3e1;
+  --line: rgb(240 149 180 / 0.22);
+  --line-strong: rgb(240 149 180 / 0.52);
+  --hover-bg: rgb(240 149 180 / 0.14);
+  --focus-ring: 0 0 0 3px rgb(240 149 180 / 0.24);
+  --said-bg: rgb(142 202 230 / 0.14);
+  --said-line: rgb(142 202 230 / 0.34);
+  --fill: linear-gradient(90deg, #8ecae6, #f095b4 70%, #ffd3e1);
+}
+
+.home {
+  background:
+    radial-gradient(ellipse 64% 44% at 22% 10%, rgb(240 149 180 / 0.18), transparent 64%),
+    radial-gradient(ellipse 48% 36% at 84% 18%, rgb(142 202 230 / 0.16), transparent 62%),
+    linear-gradient(180deg, rgb(10 13 20 / 0.12), rgb(10 13 20 / 0.42) 48%, rgb(10 13 20 / 0.94));
+}
+.hero h1 {
+  text-shadow: 0 2px 28px rgb(10 13 20 / 0.92), 0 0 24px rgb(240 149 180 / 0.28);
+}
+
+.game {
+  background:
+    radial-gradient(ellipse 52% 38% at 20% 10%, rgb(240 149 180 / 0.13), transparent 64%),
+    radial-gradient(ellipse 40% 34% at 8% 88%, rgb(142 202 230 / 0.12), transparent 60%),
+    linear-gradient(90deg, rgb(10 13 20 / 0.36), transparent 36%, transparent 56%, rgb(10 13 20 / 0.72));
+}
+.reading {
+  border-color: rgb(240 149 180 / 0.24);
+}
+.message {
+  border-inline-start-color: var(--accent);
+}
+[data-plugin="official.lore"] img {
+  border-color: rgb(240 149 180 / 0.36);
+}
+
+@media (max-width: 64rem) {
+  .home {
+    background: linear-gradient(180deg, rgb(10 13 20 / 0.58), rgb(10 13 20 / 0.76) 55%, rgb(10 13 20 / 0.96));
+  }
+}

@@ -1,0 +1,13 @@
+[
+  { "from": "kamishiro-mio", "to": "literature-club", "label": "部长", "attitude": "ally", "mutual": false, "note": "本学期几乎独自扛起《春风薄荷》的编校工作。" },
+  { "from": "onodera-chihiro", "to": "literature-club", "label": "顾问老师", "attitude": "friendly", "mutual": false, "note": "总在审查期悄悄替部员争取缓冲时间。" },
+  { "from": "student-council", "to": "literature-club", "label": "并部审查", "attitude": "tense", "mutual": true, "note": "已发出月中复核通知，要求证明活动实绩与成员数。" },
+  { "from": "mikoeda-haruka", "to": "student-council", "label": "学生会长", "attitude": "ally", "mutual": false, "note": "在文化祭拨款与旧社团楼整修预算之间反复权衡。" },
+  { "from": "asakura-rin", "to": "newspaper-club", "label": "主力记者", "attitude": "ally", "mutual": false, "note": "坚持逐条核查流言板传闻后再发文化祭特刊。" },
+  { "from": "kamishiro-mio", "to": "asakura-rin", "label": "二年 B 组同窗", "attitude": "friendly", "mutual": true, "note": "常常在课间交换文稿进度与走廊里的最新消息。" },
+  { "from": "shiina-kaho", "to": "morikawa-souta", "label": "乐队搭档", "attitude": "ally", "mutual": true, "note": "共同扛起轻音部文化祭闭幕演出的编曲与排练。" },
+  { "from": "shiina-kaho", "to": "light-music-club", "label": "主唱兼吉他", "attitude": "ally", "mutual": false, "note": "正赶在舞台试演截止前完成压轴曲桥段。" },
+  { "from": "toujou-akane", "to": "library-committee", "label": "书库管理员", "attitude": "ally", "mutual": false, "note": "保管着存放历届校刊的闭架玻璃柜钥匙。" },
+  { "from": "shiraishi-yuma", "to": "asakura-rin", "label": "低调线索人", "attitude": "neutral", "mutual": true, "note": "会在不泄露投稿人隐私的前提下提醒朝仓凛风向变化。" },
+  { "from": "toujou-akane", "to": "literature-club", "label": "姐姐的创刊旧稿", "attitude": "friendly", "mutual": false, "note": "七年前与人共同创办《春风薄荷》的正是她的姐姐。", "hidden": true }
+]

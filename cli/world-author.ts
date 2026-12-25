@@ -11,6 +11,7 @@ import { EXCLUSIVE_SLOTS, loadGameplayPacks } from "./gameplay.ts";
 import { readModelsConfig, readSavedKeys } from "./models.ts";
 import { findPacks, missing, parseJson, worldsFolder, type Packs } from "./packs.ts";
 import { loadPlugins } from "./plugins.ts";
+import { createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 
 const CODE_FILE = /\.(?:[cm]?[tj]s)$/i;
 const SAFE_STATIC = /^[\w-]+(?:\.[\w-]+)*\.(?:webp|png|jpg|css)$/i;
@@ -162,7 +163,16 @@ async function pluginSchemasFor(packsDir: string, ids: string[], gamesFile?: str
 }
 
 const resolveModel = (modelsPath?: string, modelPlugin?: Plugin): Plugin =>
-  modelPlugin ?? models(() => { const config = readModelsConfig(modelsPath); return config ? { config, keys: modelsPath ? readSavedKeys(modelsPath) : {} } : {}; }, { fallback: modelDemo() });
+  modelPlugin ??
+  models(
+    () => {
+      const config = readModelsConfig(modelsPath);
+      return config
+        ? { config, keys: modelsPath ? readSavedKeys(modelsPath) : {}, fetch: resolveProxyFetch(modelsPath), scrub: createProxyScrubber(modelsPath) }
+        : {};
+    },
+    { fallback: modelDemo() },
+  );
 
 export type CommitWrap = <R>(fn: () => Promise<R> | R) => Promise<R>;
 
