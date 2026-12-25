@@ -182,6 +182,7 @@ export function createWeb(options: WebOptions) {
   const readers = new Map<ServerResponse, { id: string; game: Game }>();
   const openGames = new Map<string, Game>();
   const canEditPermissions = !visitors && Boolean(gamesPath && gamesPath !== ":memory:" && reload);
+  let closing = false;
   let trustQueue: Promise<unknown> = Promise.resolve();
   let kernelGen = 0;
   const serializeTrust = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -504,6 +505,7 @@ export function createWeb(options: WebOptions) {
             visitors.guardStream(session);
             const game = await session.kernel.open(name);
             if (response.destroyed) return;
+            if (closing || !server.listening || !session.isActive()) throw fail("unavailable", "Server is shutting down", { retryable: true });
             visitors.guardStream(session); // Re-check synchronously after await to prevent concurrent stream TOCTOU.
             session.readers.set(response, name);
             response.on("close", () => session!.readers.delete(response));
@@ -574,10 +576,14 @@ export function createWeb(options: WebOptions) {
   if (visitors) {
     const closeServer = server.close.bind(server);
     server.close = ((cb?: (err?: Error) => void) => {
+      closing = true;
       visitors.disposeAll();
       return closeServer(cb);
     }) as typeof server.close;
-    server.on("close", () => visitors.disposeAll());
+    server.on("close", () => {
+      closing = true;
+      visitors.disposeAll();
+    });
   }
   return server;
 }
@@ -676,12 +682,19 @@ async function rawBody(request: IncomingMessage, limit: number): Promise<Buffer>
   return Buffer.concat(chunks, total);
 }
 
+const utf8Fatal = new TextDecoder("utf-8", { fatal: true });
+
 async function body<T>(request: IncomingMessage, schema: z.ZodType<T>, saveLimit?: number, byBytes = false): Promise<T> {
   // Browsers ask before sending this type across sites, and nobody answers them.
   if (!request.headers["content-type"]?.startsWith("application/json")) throw fail("invalid_input", "Send JSON");
   let text: string;
   if (byBytes && saveLimit !== undefined) {
-    text = (await rawBody(request, saveLimit)).toString("utf8");
+    const buf = await rawBody(request, saveLimit);
+    try {
+      text = utf8Fatal.decode(buf);
+    } catch {
+      throw fail("invalid_save", "Invalid UTF-8 in saved game");
+    }
   } else {
     text = "";
     for await (const chunk of request.setEncoding("utf8")) {

@@ -344,6 +344,22 @@ test("save at exact maxBytes exports and restores cleanly; maxBytes - 1 rejects 
   assert.equal(rejected.status, 413);
   assert.equal(rejected.headers.get("set-cookie"), null);
   assert.equal(oneShort.visitors.stats().visitors, 0);
+
+  // Corrupt UTF-8 bytes in public /restore reject with 400 invalid_save (not silently mangled to U+FFFD).
+  const badBytes = Buffer.from(JSON.stringify(exported), "utf8");
+  const idx = badBytes.indexOf(Buffer.from("climbing", "utf8"));
+  assert.ok(idx > 0);
+  badBytes[idx] = 0xff;
+  const corruptRes = await atLimit.req("/restore", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: badBytes,
+  });
+  assert.equal(corruptRes.status, 400);
+  assert.equal(corruptRes.headers.get("set-cookie"), null);
+  const corruptBody = (await corruptRes.json()) as { ok: false; error: { code: string } };
+  assert.equal(corruptBody.error.code, "invalid_save");
+  assert.equal(atLimit.visitors.stats().visitors, 1);
 });
 
 test("public server.close() ends active SSE streams promptly without waiting for idle TTL, and private mode status codes stay unchanged", async (t) => {
@@ -376,6 +392,41 @@ test("public server.close() ends active SSE streams promptly without waiting for
     new Promise((_, reject) => setTimeout(() => reject(new Error("server.close() hung with active SSE stream")), 3_000)),
   ]);
   assert.equal(visitors.stats().visitors, 0);
+
+  // Closing the server right after guardStream (while kernel.open() is in flight) must refuse SSE with 503 and close promptly.
+  const racingVisitors = await createPublicVisitors({ idleTtlMs: 30 * 60_000, random: () => 0.5 });
+  const racingServer = createWeb({ public: racingVisitors }).listen(0, "127.0.0.1");
+  await once(racingServer, "listening");
+  const racingBase = `http://127.0.0.1:${(racingServer.address() as AddressInfo).port}`;
+  const rCreate = await fetch(`${racingBase}/games`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+  });
+  const rCookie = cookiePair(rCreate);
+  const { id: rGame } = (await rCreate.json()) as { id: string };
+  let closeTriggered: Promise<void> | undefined;
+  const origGuard = racingVisitors.guardStream;
+  racingVisitors.guardStream = (s) => {
+    origGuard(s);
+    if (!closeTriggered) {
+      closeTriggered = new Promise<void>((resolve, reject) => {
+        queueMicrotask(() => racingServer.close((err) => (err ? reject(err) : resolve())));
+      });
+    }
+  };
+  const racedStream = await fetch(`${racingBase}/games/${rGame}/events`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: rCookie, connection: "close" },
+    body: "null",
+  });
+  assert.equal(racedStream.status, 503);
+  await racedStream.text();
+  await Promise.race([
+    closeTriggered!,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("server.close() hung during SSE open race")), 3_000)),
+  ]);
+  assert.equal(racingVisitors.stats().visitors, 0);
 
   // Private mode preserves baseline HTTP status codes (e.g. unavailable -> 500 when assets store is absent).
   const packs = findPacks();

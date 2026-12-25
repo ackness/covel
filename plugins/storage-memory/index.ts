@@ -68,7 +68,7 @@ export function createMemoryStorage(limits: StorageMemoryLimits = {}) {
     list: async () =>
       [...games.entries()]
         .map(([game, e]) => ({ game, time: e.lastTime, origin: JSON.parse(e.origin), ...(e.title !== undefined ? { title: e.title } : {}) }))
-        .sort((a, b) => (b.time < a.time ? -1 : b.time > a.time ? 1 : a.game < b.game ? -1 : a.game > b.game ? 1 : 0)),
+        .sort((a, b) => (b.time < a.time ? -1 : b.time > a.time ? 1 : Buffer.compare(Buffer.from(a.game), Buffer.from(b.game)))),
   });
 
   return {

@@ -24,6 +24,7 @@ type VisitorRecord = {
 };
 export type VisitorSession = {
   kernel: Kernel; storage: MemoryStore; readers: Map<ServerResponse, string>; isNew: boolean;
+  isActive: () => boolean;
   runMutation: <T>(fn: () => Promise<T>) => Promise<T>;
   release: () => void; rollbackNew: (response: ServerResponse) => void;
 };
@@ -72,6 +73,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
   const sessions = new Map<string, VisitorRecord>();
   const ipBuckets = new Map<string, RateBucket>();
   const visitorBuckets = new Map<string, RateBucket>();
+  let disposed = false;
 
   function consumeRate(buckets: Map<string, RateBucket>, key: string, limit: number): void {
     const t = now();
@@ -117,6 +119,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     let released = false;
     return {
       kernel: record.kernel, storage: record.storage, readers: record.readers, isNew,
+      isActive: () => !disposed && sessions.get(record.key) === record,
       runMutation<T>(fn: () => Promise<T>): Promise<T> {
         const run = record.mutateQueue.then(fn, fn);
         record.mutateQueue = run.catch(() => {});
@@ -160,6 +163,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
   }
 
   function acquire(request: IncomingMessage, response: ServerResponse): VisitorSession {
+    if (disposed) throw fail("unavailable", "Server is shutting down", { retryable: true });
     const existing = lookup(request);
     if (existing) return existing;
     sweep();
@@ -196,6 +200,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     },
     stats: () => ({ visitors: sessions.size }),
     disposeAll() {
+      disposed = true;
       clearInterval(timer);
       for (const record of [...sessions.values()]) disposeRecord(record);
       ipBuckets.clear();
