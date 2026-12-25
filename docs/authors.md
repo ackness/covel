@@ -27,6 +27,9 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | Plugin and fields | Player | Narrator | Bookkeeper |
 | --- | --- | --- | --- |
 | `official.narrator` · `world`, `compactAt`, plus player settings `perspective`, `length`, `dialogue` | Story, editable style controls in Settings, and condensed story summary once compacted | Background, voice, rules, opening scene, condensed summary and active style preferences in newest message | Passage |
+| `official.narrator-cast` · `world`, `cast[]` (`id`, `name`, `aliases[]`, `voice`), plus player settings `maxSpeakers` (`1..4`), `strategy` | Plain `Name: "..."` lines (with Read nameplates when `official.scene` is active) and speaker controls in Settings | Each speaking character hears its own system voice prompt, world background, missed lines, and updated facts | Combined passage |
+| `official.narrator-gm` · `world`, optional `party` | Protagonist and party replies to player GM scenes | World rules, party description, GM scenes, and updated facts | Passage |
+| `official.narrator-spectator` · `world` | Autonomous story passages, `Continue story` idea, and bounded auto-advance bar (`1..20`) with Stop button | World rules, continuation nudges or light player steers, and updated facts | Passage |
 | `official.character` · optional `questions[]`, `attributes[]`, `pointBuy` | Title, choices and point-buy allocation | Answered titles and attributes | Answered titles and attribute ids |
 | Each option has an `id` unique across questions, `name`, optional `about`, `tell`, `items[]` | Name and about, items once chosen | Chosen name, about, tell and free description | Chosen name and about |
 | `official.items` · `start[]` and character items with `name`, optional `about`, positive `count` (default 1) | All held items | Same | Same plus generated ids |
@@ -575,3 +578,32 @@ Example world switching `main` to `official.narrator-dialogue` alongside `offici
 - **Core memory (`official.journal`)**: the bookkeeper records durable facts, clues, and promises via `journal@1/note` with an optional `topic` (`"plot"`, `"people"`, `"world"`, or `"promise"`). Notes are readable by the player in the Memory panel (grouped by topic when tagged, or a plain Notes card when untagged) and reach the narrator through `facts@1`. The panel stays hidden when no notes exist.
 - **Chunked compaction (`official.narrator`)**: the full `talk` history in saved steps is always append-only and never truncated. When uncompacted conversation length reaches `compactAt` (default `24000` characters, at least 6 turn pairs), `official.narrator` condenses roughly 60% of the oldest uncompacted turn pairs in one `model@1` call (`purpose: "compact"`), keeping the most recent turns verbatim and refreshing live facts and core memories once right after compaction. Prompt prefixes stay cache-stable across turns between compactions, compaction failures degrade cleanly without losing the turn, undo reverts compaction atomically, and the condensed summary becomes readable in the Narrator panel only after compaction occurs.
 - **Measuring compaction (`scripts/playtest.ts`)**: pass optional `--compact-at <chars>` to test long-story compaction; `summary.json` reports `compaction.events` (before/after prompt tokens, characters, message count, live facts, and notes) alongside `brokenPrefixes` and `forgottenBefore` / `forgottenAfter`.
+
+## Other ways of playing
+
+Three official narrator plugins sit behind the same `main@1` contract as `official.narrator`, keeping `official.time`, `official.sheet`, `official.plot`, `official.bookkeeper`, `official.scene`, undo, branches, and saves working unchanged:
+
+- **Character voices (`official.narrator-cast`)**: each speaking character answers in its own `model@1` call (`purpose: "actor"`) with its own append-only history (prompt-cache safe) and outputs plain `Name: "..."` lines that render with Read nameplates and Stage view when paired with `official.scene`. Configure `cast[]` (`id`, `name`, optional `aliases[]`, `voice`), and players can tune `maxSpeakers` (`1..4`, default `2`) and `strategy` (`"mention"` addresses named characters first and rotates the rest without repeating the last speaker; `"round-robin"` rotates steadily). When `official.scene` is enabled, only currently present cast members speak. If one character call fails, the remaining speakers still complete the turn.
+- **Game Master (`official.narrator-gm`)**: swaps roles so the player narrates scenes, threats, and world events while the model plays the protagonist or party defined in `party` (plus `world`).
+- **Spectator (`official.narrator-spectator`)**: advances the story autonomously while letting the player nudge events or tap `Continue story`. When `official.narrator-spectator` is active on the web page, a compact bar appears above the composer with `Continue`, a bounded turn count (`1..20`, default `3`), `Auto-advance`, live remaining count, and `Stop` (halting immediately on `Stop`, errors, `focus` choices, manual input, undo, edit, or leaving). In the CLI (`cli/play.ts`), `/auto [count]` advances `1..20` turns (default `3`) and stops on `Ctrl+C`, errors, or `focus` choices. Worlds without `official.narrator-spectator` never show the web auto-advance bar.
+
+Example `world.json` swapping `main` to `official.narrator-cast`:
+
+```json
+{
+  "main": "official.narrator-cast",
+  "plugins": ["official.narrator-cast", "official.scene", "official.time"],
+  "settings": {
+    "official.narrator-cast": {
+      "world": { "file": { "en": "world.en.md", "zh": "world.zh.md" } },
+      "maxSpeakers": 2,
+      "strategy": "mention",
+      "cast": [
+        { "id": "su", "name": "Su Yao", "aliases": ["Clerk"], "voice": "Measured harbor clerk." },
+        { "id": "lin", "name": "Captain Lin", "aliases": ["Lin"], "voice": "Blunt smuggler." }
+      ]
+    }
+  }
+}
+```
+
