@@ -41,6 +41,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | `official.guide` · no settings | Suggestions from one extra request per passage | — | — |
 | `official.checks` · optional `system`, `kinds[]`, `costs[]`, `harder[]` | Roll, modifiers, harder reason, result and cost | Dice rules, critical rules, active penalties, outcome and settled cost | Attempt tool and check kinds |
 | `official.combat` · no settings | Enemy, health and actions | Fight result | Start tool |
+| `official.combat-dnd` · optional `foes[]`, `attackAttrs[]`, `armorAttr`, `restAttr`, `parleyAttr`, `hitDie`, `hitDice`, `proficiency`, `downed` | Round, AC, conditions, foes, combat actions, and recovery rest panel when wounded | Fight outcome, lingering conditions and downed rule | Preset foes list and start tool |
 | `official.author` · no settings | Proposed additions for approval | Accepted content follows its plugin | Same |
 
 Use integers for numbers. For stages, `start` is a zero-based index. `forward: true` prevents going backwards. Mark one visible number with a nonnegative minimum as `health: true` to carry wounds between fights. Write a precise `rule` giving both the trigger and amount.
@@ -369,4 +370,35 @@ Worlds can declare starting character attributes and point-buy allocation in `of
 - **Point buy (`character@1/adjust`, `character@1/allocate`)**: when `pointBuy.budget > 0`, character creation adds an interactive allocation step after questions (quiet when `attributes` is empty). Players can adjust attributes step by step or submit a complete allocation; invalid bounds or over/under-budget totals are rejected cleanly without committing state. `costs` gives cumulative point costs for `base + i` (for example D&D 5e `[0, 1, 2, 3, 4, 5, 7, 9]`); omit `costs` for linear 1-for-1 spending.
 - **Check integration (`modifiers@1`)**: `official.character` provides `values@1` (attribute scores by id), `character@1/attributes` (scores and modifiers for combat and clients), and `modifiers@1/forCheck`. Under `d20`, `formula` controls the check bonus (`"score"` = `floor((v - 10) / 2)`, `"value"` = `v`, `"range"` = `0..10`); under `percentile` and `pool`, the attribute score sets the base skill target or pool dice count.
 - **Affinity penalties**: `official.sheet` also provides `modifiers@1/forCheck`. When a check names a `person` (or mentions a visible `person: true` NPC in `what`) whose affinity is below neutral, checks become harder by 1 step for Cold and 2 steps for Hostile (up to `extreme`). Hidden affinity values never penalize or leak.
+
+## D&D-style combat and rests
+
+Use `official.combat-dnd` instead of `official.combat` for tactical multi-enemy fights with initiative, armor class, saving throws, conditions, morale, parley, and short/long rests. Both plugins provide `combat@1`, so existing worlds that list `official.combat` keep the simple fight unchanged.
+
+```json
+{
+  "official.combat-dnd": {
+    "attackAttrs": ["might", "agility"],
+    "armorAttr": "agility",
+    "restAttr": "endurance",
+    "parleyAttr": "presence",
+    "hitDie": "1d8",
+    "hitDice": 2,
+    "proficiency": 2,
+    "downed": "You collapse and wake later with your torch out.",
+    "foes": [
+      {
+        "id": "bog-hound", "name": "Bog hound", "about": "Starved swamp hound.",
+        "hp": 9, "ac": 12, "attack": 4, "damage": "1d6+2", "morale": 3, "initiative": 2,
+        "parley": true, "onHit": { "condition": "prone", "save": "might", "dc": 11 }
+      }
+    ]
+  }
+}
+```
+
+- **Multi-enemy encounters & equipment**: `combat@1/start` accepts either a single enemy or an `enemies[]` list, matching preset `foes[]` by `id` or `name` (case-insensitively). Player AC (`10 + armorAttr mod + best equipped armor`), attack bonus (`best attackAttrs mod + proficiency`), and weapon damage dice (best equipped `effects.damage`, or `1d4` unarmed) read from `official.character` and `official.items` when present and degrade cleanly when absent.
+- **Saving throws & conditions**: foes with `onHit: { condition, save, dc }` trigger a d20 saving throw on hit for `prone` (foes attack with advantage until you stand up on your turn), `poisoned` / `frightened` (your attacks have disadvantage), or `stunned` (lose your action for one round). Natural 20 rolls double weapon dice; natural 1 always misses; `Defend` imposes disadvantage on foe attacks.
+- **Morale & parley**: living foes with `morale` bolt once hit to or below that HP threshold; foes without `morale` fight to 0 HP. When any standing foe allows `parley`, `encounter@1/parley` resolves in initiative order (faster foes strike first) against DC 12 (DC 10 once any foe is hurt or down).
+- **Short & long rests (`encounter@1/rest`)**: outside combat, the Recovery panel stays hidden while at full HP, full hit dice, and free of lingering conditions. A **short rest** spends one hit die (`hitDie + restAttr mod`) to heal and clear non-poison conditions; a **long rest** restores full HP, recovers half of max hit dice (at least 1), clears all conditions including `poisoned`, and advances one day via `time@1/skip` when `official.time` is active.
 
