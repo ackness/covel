@@ -1,0 +1,198 @@
+import { z } from "zod";
+import { appendOnly, definePlugin, every, fail, main, type Ctx } from "#kernel";
+import { after } from "#contracts/after";
+import { facts } from "#contracts/facts";
+import { messageSchema, model, type Message } from "#contracts/model";
+import { review } from "#contracts/review";
+import { scene } from "#contracts/scene";
+
+const actorSchema = z.strictObject({
+  id: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  aliases: z.array(z.string().trim().min(1)).default([]),
+  voice: z.string().trim().min(1).describe("Character personality, voice, and motivation"),
+});
+type Actor = z.infer<typeof actorSchema>;
+
+const uses = { model, facts: every(facts), reviewers: every(review), after: every(after), scenes: every(scene) };
+const state = {
+  // Per-character append-only histories preserve provider prompt prefixes for every voice.
+  talk: appendOnly(z.object({ speaker: z.string(), message: messageSchema })),
+  log: appendOnly(z.object({ speaker: z.string(), text: z.string() })),
+  told: appendOnly(z.object({ speaker: z.string(), changes: z.record(z.string(), z.string().nullable()) })),
+  heard: z.record(z.string(), z.int().min(0)).default({}),
+  lastSpeaker: z.string().nullable().default(null),
+  cursor: z.int().min(0).default(0),
+};
+const settings = z
+  .strictObject({
+    world: z.string().optional().describe("Background and rules of the world"),
+    cast: z.array(actorSchema).default([]).meta({ description: "Characters voiced individually", grows: true }),
+    maxSpeakers: z.int().min(1).max(4).default(2).describe("Maximum characters who speak in a single turn").meta({ player: true }),
+    strategy: z.enum(["mention", "round-robin"]).default("mention").describe("How to pick who speaks next").meta({ player: true }),
+  })
+  .refine(({ cast }) => new Set(cast.map((c) => c.id)).size === cast.length, "cast entries must have distinct ids");
+
+type C = Ctx<typeof uses, typeof state, typeof settings>;
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** Voices each speaking character in its own model@1 call and outputs plain `Name: "..."` lines. */
+export default definePlugin({ id: "official.narrator-cast", uses, state, settings }).provide(main, {
+  respond: ({ text }, ctx) => tell(ctx, `[player] ${text}`),
+  takeOver: ({ data }, ctx) => tell(ctx, `[event] ${JSON.stringify(data)}`),
+});
+
+async function eligibleCast(ctx: C): Promise<Actor[]> {
+  const present = (await ctx.use.scenes[0]?.current(null))?.present ?? [];
+  if (present.length === 0) return ctx.settings.cast;
+  return present.map((p) => {
+    const found = ctx.settings.cast.find((c) => c.id === p.id || same(c.name, p.name) || c.aliases.some((a) => same(a, p.name)));
+    return found
+      ? { ...found, aliases: [...new Set([...found.aliases, ...p.aliases])] }
+      : { id: p.id, name: p.name, aliases: p.aliases, voice: p.expression ?? "" };
+  });
+}
+
+function pickSpeakers(eligible: Actor[], news: string, maxSpeakers: number, strategy: "mention" | "round-robin", lastSpeaker: string | null, cursor: number) {
+  const limit = Math.min(maxSpeakers, eligible.length);
+  const picked: Actor[] = [];
+  const chosen = new Set<string>();
+  if (strategy === "mention") {
+    const lower = news.toLowerCase();
+    const hits = eligible
+      .map((actor) => ({
+        actor,
+        pos: Math.min(...[actor.name, ...actor.aliases].filter((n) => n.length >= 2).map((n) => lower.indexOf(n.toLowerCase())).filter((p) => p >= 0), Infinity),
+      }))
+      .filter((h) => h.pos < Infinity)
+      .sort((a, b) => a.pos - b.pos);
+    for (const { actor } of hits) if (picked.length < limit) (picked.push(actor), chosen.add(actor.id));
+  }
+  const start = eligible.length > 0 ? cursor % eligible.length : 0;
+  const order = Array.from({ length: eligible.length }, (_, i) => (start + i) % eligible.length);
+  if (eligible.length > 1 && lastSpeaker) order.sort((a, b) => Number(eligible[a]!.id === lastSpeaker) - Number(eligible[b]!.id === lastSpeaker));
+  for (const idx of order) {
+    if (picked.length >= limit) break;
+    const actor = eligible[idx]!;
+    if (!chosen.has(actor.id)) (picked.push(actor), chosen.add(actor.id));
+  }
+  const tailIdx = picked.length > 0 ? eligible.findIndex((a) => a.id === picked.at(-1)!.id) : -1;
+  return { picked, nextCursor: tailIdx >= 0 ? (tailIdx + 1) % eligible.length : 0 };
+}
+
+function formatLine(name: string, raw: string): string {
+  const text = raw.trim();
+  const low = text.toLowerCase();
+  const n = name.toLowerCase();
+  return low.startsWith(`${n}:`) || low.startsWith(`${n}\uff1a`) ? text : `${name}: ${text}`;
+}
+
+async function tell(ctx: C, news: string): Promise<null> {
+  const allTalk = await ctx.state.get("talk");
+  const allTold = await ctx.state.get("told");
+  const log = await ctx.state.get("log");
+  const heard = { ...(await ctx.state.get("heard")) };
+  const before = log.filter((entry) => entry.speaker !== "_news").at(-1)?.text ?? "";
+  // Query each facts@1 keeper once per turn to preserve single-shot side effects, then diff per speaker.
+  const factGroups: [string, string][][] = [];
+  for (const keeper of ctx.use.facts) factGroups.push(Object.entries(await keeper.tell({ news, before })));
+  const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
+  const appendTalk = (speaker: string, message: Message) => (allTalk.push({ speaker, message }), ctx.state.append("talk", { speaker, message }));
+  const appendLog = (speaker: string, text: string) => (log.push({ speaker, text }), ctx.state.append("log", { speaker, text }));
+  const recordTold = async (speaker: string, changes: Record<string, string | null>) => {
+    if (Object.keys(changes).length === 0) return;
+    allTold.push({ speaker, changes });
+    await ctx.state.append("told", { speaker, changes });
+  };
+
+  await appendLog("_news", news);
+  const eligible = await eligibleCast(ctx);
+  if (eligible.length === 0) {
+    const msgs = allTalk.filter((t) => t.speaker === "_narrator").map((t) => t.message);
+    const freshSys: Message | undefined =
+      msgs.length === 0 ? { role: "system", text: [ctx.t("fallback_rules", { language }), ctx.settings.world].filter(Boolean).join("\n\n") } : undefined;
+    if (freshSys) msgs.push(freshSys);
+    const { text: updates, changes } = diffFacts(ctx, allTold, "_narrator", factGroups);
+    const user: Message = { role: "user", text: updates ? `${news}\n\n[facts]\n${updates}` : news };
+    msgs.push(user);
+    const { text } = await ctx.use.model.text({ purpose: "narrate", messages: msgs, preview: true });
+    if (!text.trim()) throw fail("unavailable", "The model answered nothing", { retryable: true });
+    if (freshSys) await appendTalk("_narrator", freshSys);
+    await appendTalk("_narrator", user);
+    await appendTalk("_narrator", { role: "assistant", text });
+    await recordTold("_narrator", changes);
+    await appendLog("_narrator", text);
+    await ctx.show({ type: "text", text });
+    return finishTurn(ctx, before, news, text);
+  }
+
+  const { picked, nextCursor } = pickSpeakers(
+    eligible, news, ctx.settings.maxSpeakers, ctx.settings.strategy,
+    await ctx.state.get("lastSpeaker"), await ctx.state.get("cursor"),
+  );
+  const lines: string[] = [];
+  let lastSpoke: string | null = null;
+  for (const actor of picked) {
+    if (ctx.signal.aborted) throw fail("cancelled", "The player stopped it", { retryable: true });
+    const msgs = allTalk.filter((t) => t.speaker === actor.id).map((t) => t.message);
+    const rules = ctx.t("rules", { language, name: actor.name, voice: actor.voice || actor.name });
+    const freshSys: Message | undefined = msgs.length === 0 ? { role: "system", text: [rules, ctx.settings.world].filter(Boolean).join("\n\n") } : undefined;
+    if (freshSys) msgs.push(freshSys);
+    const { text: updates, changes } = diffFacts(ctx, allTold, actor.id, factGroups);
+    const missed = log.slice(heard[actor.id] ?? 0).filter((e) => e.speaker !== actor.id).map((e) => e.text).join("\n\n");
+    const user: Message = { role: "user", text: updates ? `${missed || news}\n\n[facts]\n${updates}` : (missed || news) };
+    msgs.push(user);
+    try {
+      const { text } = await ctx.use.model.text({ purpose: "actor", messages: msgs, preview: false });
+      const clean = text.trim();
+      if (!clean) continue;
+      const formatted = formatLine(actor.name, clean);
+      if (freshSys) await appendTalk(actor.id, freshSys);
+      await appendTalk(actor.id, user);
+      await appendTalk(actor.id, { role: "assistant", text: formatted });
+      await recordTold(actor.id, changes);
+      await appendLog(actor.id, formatted);
+      heard[actor.id] = log.length;
+      lines.push(formatted);
+      lastSpoke = actor.id;
+    } catch (error) {
+      if (ctx.signal.aborted) throw error;
+    }
+  }
+  if (ctx.signal.aborted) throw fail("cancelled", "The player stopped it", { retryable: true });
+  if (lines.length === 0) throw fail("unavailable", "No character answered", { retryable: true });
+
+  const combined = lines.join("\n\n");
+  await ctx.state.set("heard", heard);
+  await ctx.state.set("lastSpeaker", lastSpoke);
+  await ctx.state.set("cursor", nextCursor);
+  await ctx.show({ type: "text", text: combined });
+  return finishTurn(ctx, before, news, combined);
+}
+
+async function finishTurn(ctx: C, before: string, news: string, story: string): Promise<null> {
+  await Promise.all(ctx.use.reviewers.map((reviewer) => reviewer.review({ before, news, story }).catch(() => {})));
+  for (const hook of ctx.use.after) await hook.after({ before, news, story }).catch(() => {});
+  return null;
+}
+
+function diffFacts(
+  ctx: C,
+  allTold: { speaker: string; changes: Record<string, string | null> }[],
+  speaker: string,
+  factGroups: [string, string][][],
+): { text: string; changes: Record<string, string | null> } {
+  const told = new Map(allTold.filter((t) => t.speaker === speaker).flatMap((t) => Object.entries<string | null>(t.changes)));
+  const changes: Record<string, string | null> = {};
+  const updates: string[] = [];
+  for (const entries of factGroups) {
+    const fresh = entries.filter(([id, text]) => told.get(id) !== text);
+    for (const [id] of entries) told.delete(id);
+    Object.assign(changes, Object.fromEntries(fresh));
+    if (fresh.length > 0) updates.push(fresh.map(([, text]) => text).join("\n"));
+  }
+  const gone = [...told].filter(([, text]) => text !== null) as [string, string][];
+  for (const [id] of gone) changes[id] = null;
+  if (gone.length > 0) updates.push(ctx.t("gone", { list: gone.map(([, t]) => (t.length > 80 ? `${t.slice(0, 80)}...` : t)).join(" / ") }));
+  return { text: updates.join("\n\n"), changes };
+}

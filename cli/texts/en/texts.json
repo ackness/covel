@@ -216,5 +216,14 @@
   "proxy_clear_auth": "Clear saved credentials",
   "proxy_env_active": "Using system proxy",
   "save_proxy": "Apply proxy",
-  "clear_proxy": "Clear proxy"
+  "clear_proxy": "Clear proxy",
+  "auto_limit": "Auto turns (1–20)",
+  "auto_start": "Auto-advance",
+  "auto_progress": "Auto · {count}",
+  "auto_prompt": "Continue the story.",
+  "sound": "Sound",
+  "sound_music": "Music & sound",
+  "sound_volume": "Volume",
+  "sound_on": "On",
+  "sound_off": "Off"
 }

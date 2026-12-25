@@ -216,5 +216,14 @@
   "proxy_clear_auth": "保存済み認証をクリア",
   "proxy_env_active": "システムプロキシを使用中",
   "save_proxy": "プロキシを適用",
-  "clear_proxy": "プロキシをクリア"
+  "clear_proxy": "プロキシをクリア",
+  "auto_limit": "自動ターン数（1〜20）",
+  "auto_start": "自動進行",
+  "auto_progress": "自動進行 · 残り {count}",
+  "auto_prompt": "物語を続けてください。",
+  "sound": "サウンド",
+  "sound_music": "音楽と効果音",
+  "sound_volume": "音量",
+  "sound_on": "オン",
+  "sound_off": "オフ"
 }

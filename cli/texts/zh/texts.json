@@ -216,5 +216,14 @@
   "proxy_clear_auth": "清除已保存认证",
   "proxy_env_active": "当前使用系统代理",
   "save_proxy": "应用代理",
-  "clear_proxy": "清除代理"
+  "clear_proxy": "清除代理",
+  "auto_limit": "自动回合数（1–20）",
+  "auto_start": "自动推进",
+  "auto_progress": "自动推进 · 剩余 {count}",
+  "auto_prompt": "继续推进故事。",
+  "sound": "声音",
+  "sound_music": "音乐与音效",
+  "sound_volume": "音量",
+  "sound_on": "已开启",
+  "sound_off": "已关闭"
 }

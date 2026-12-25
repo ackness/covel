@@ -78,6 +78,27 @@ html[data-state="failed"] .reading::before {
   margin: 0 var(--gutter) 0.75rem;
   border-color: var(--line-strong);
 }
+.auto-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 var(--gutter) 0.5rem;
+}
+.auto-bar input {
+  width: 3.6rem;
+  padding: 0.35rem 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.auto-status {
+  color: var(--accent-2);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
 .notice:not(:empty) {
   display: flex;
   align-items: center;
