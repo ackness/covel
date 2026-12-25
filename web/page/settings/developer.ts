@@ -13,8 +13,13 @@ const fillSelect = (sel: HTMLSelectElement, presets: number[], value: number, ke
   sel.replaceChildren(...vals.map((v) => el("option", { value: String(v), selected: v === value }, countText(key, v))));
 };
 
+const hashGame = () => {
+  if (!location.hash.startsWith("#/")) return "";
+  try { return decodeURIComponent(location.hash.slice(2)); } catch { return ""; }
+};
+
 export function createDeveloperSection() {
-  let activeGame = location.hash.startsWith("#/") ? decodeURIComponent(location.hash.slice(2)) : "";
+  let activeGame = hashGame();
   let reqId = 0;
 
   const gameSelect = el("select", { ariaLabel: t("debug_game"), onchange: () => ((activeGame = gameSelect.value), void load()) });

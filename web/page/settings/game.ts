@@ -1,4 +1,4 @@
-import type { Json, Result } from "#kernel";
+import type { Failure, Json, Result } from "#kernel";
 import type { Proposal } from "#contracts/propose";
 import type { ScreenEvent } from "../../messages.ts";
 import { portraitsSection } from "../assets.ts";
@@ -15,6 +15,7 @@ export function openGameSettings(options: {
   world: WorldInfo | undefined;
   gameId: string;
   call: (name: string, value: Json, retry?: () => void, at?: number) => Promise<false | Extract<Result, { ok: true }>>;
+  lastError?: () => Failure | undefined;
   onStop: () => void;
   onRetry: () => void;
   onChoose: ChooseHandler;
@@ -197,8 +198,9 @@ export function openGameSettings(options: {
         saveSettingsBtn.disabled = false;
         if (res) details.close();
         else {
+          const err = options.lastError?.();
           status.className = "models-status problem";
-          status.textContent = t("invalid_input");
+          status.textContent = err ? t(err.code) : t("invalid_input");
         }
       },
     });

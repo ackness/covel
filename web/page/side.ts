@@ -7,10 +7,11 @@ import { drawBlock, type ChooseHandler } from "./story.ts";
 
 export function createSide(options: {
   world: WorldInfo | undefined;
+  encoded: string;
   onChoose: ChooseHandler;
   signal: AbortSignal;
 }) {
-  const { world, onChoose, signal } = options;
+  const { world, encoded, onChoose, signal } = options;
   const sideStatus = el("div", { className: "side-status" });
   const sideTabs = el("div", { className: "side-tabs", role: "tablist" });
   const sideBody = el("div", { className: "side-body", role: "tabpanel" });
@@ -91,11 +92,11 @@ export function createSide(options: {
     } else {
       const blocks = grouped.get(activeTab) ?? [];
       const drawn = blocks.flatMap(({ plugin, block }) => drawBlock(block, { plugin, shares, nextShares, onChoose }) ?? []);
-      if (activeTab === "official.relations" && blocks.length > 0 && location.hash.startsWith("#/")) {
+      if (activeTab === "official.relations" && blocks.length > 0 && encoded) {
         const slot = el("div", { className: "rel-graph-slot" });
         const title = state.info.plugins.find((p) => p.id === "official.relations")?.title ?? "Relations";
         sideBody.replaceChildren(slot, ...drawn);
-        void post<Result>(`/games/${location.hash.slice(2)}/call`, {
+        void post<Result>(`/games/${encoded}/call`, {
           name: "relations@1/list",
           input: null,
           request: crypto.randomUUID(),
