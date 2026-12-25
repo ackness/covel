@@ -18,5 +18,15 @@
     "later": "稍后",
     "serverExitedTitle": "Covel 服务已停止",
     "serverExitedMessage": "本地 Covel 服务意外退出（{code}），窗口即将关闭。"
+  },
+  "ru": {
+    "updateTitle": "Доступно обновление",
+    "updateMessage": "Доступна версия Covel {version}",
+    "updateDetail": "Сейчас установлена версия {current}. Откройте страницу релиза, чтобы посмотреть подробности.",
+    "openRelease": "Открыть страницу релиза",
+    "skipVersion": "Пропустить эту версию",
+    "later": "Позже",
+    "serverExitedTitle": "Сервер Covel остановлен",
+    "serverExitedMessage": "Локальный сервер Covel неожиданно остановился ({code}). Окно будет закрыто."
   }
 }

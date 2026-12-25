@@ -32,6 +32,7 @@ test("desktop & phone: Russian locale renders localized Home, Settings, and game
   await ruDialog.waitFor({ state: "visible" });
   const dialogText = (await ruDialog.textContent()) ?? "";
   assert.match(dialogText, /\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438/);
+  assert.match(dialogText, /\u0427\u0442\u0435\u043d\u0438\u0435/);
   assert.match(dialogText, /\u0417\u0432\u0443\u043a/);
   assert.match(dialogText, /\u041c\u043e\u0434\u0435\u043b\u0438/);
   assert.match(dialogText, /\u0414\u0430\u043d\u043d\u044b\u0435/);

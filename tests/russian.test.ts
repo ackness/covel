@@ -31,6 +31,13 @@ test("every plugin, theme, and CLI texts folder has 100% Russian coverage with v
     const data = JSON.parse(readFileSync(join(ROOT, manifest), "utf8")) as { title?: Record<string, string> };
     assert.ok(data.title?.ru?.trim(), `missing title.ru in ${manifest}`);
   }
+  const desktopTexts = JSON.parse(readFileSync(join(ROOT, "desktop/src/texts.json"), "utf8")) as Record<string, Record<string, string>>;
+  assert.ok(desktopTexts.ru, "missing ru section in desktop/src/texts.json");
+  assert.deepEqual(
+    Object.keys(desktopTexts.en ?? {}).filter((k) => !(k in desktopTexts.ru!)),
+    [],
+    "missing ru keys in desktop/src/texts.json",
+  );
 });
 
 test("Russian ICU pluralization, select rules, and /start?language=ru work end to end", async () => {
