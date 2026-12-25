@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { describeModels, keysPathOf, readModelsConfig, readSavedKeys, saveModels, testModelConnection } from "../cli/models.ts";
@@ -24,7 +25,20 @@ test("saveModels writes models.json and 0600 keys.json, never returning keys", (
   assert.equal(view.providers[0]!.keySource, "file");
   assert.doesNotMatch(JSON.stringify(view), /fake-key-1/);
   assert.doesNotMatch(readFileSync(modelsPath, "utf8"), /fake-key-1/);
-  assert.equal(statSync(keysPathOf(modelsPath)).mode & 0o777, 0o600);
+  const keysPath = keysPathOf(modelsPath);
+  if (process.platform === "win32") {
+    const out = execFileSync("icacls", [keysPath], { encoding: "utf8" });
+    const aces = out
+      .split(/\r?\n/)
+      .map((line, i) => (i === 0 && line.toLowerCase().startsWith(keysPath.toLowerCase()) ? line.slice(keysPath.length) : line).trim())
+      .filter((line) => /:(?:\([A-Za-z,]+\))+/.test(line));
+    assert.equal(aces.length, 1, `expected owner-only ACL:\n${out}`);
+    assert.doesNotMatch(aces[0]!, /\(I\)/, `keys file must not inherit ACLs: ${aces[0]}`);
+    assert.doesNotMatch(aces[0]!, /(?:^|\\)(?:Everyone|Users|Authenticated Users):/i);
+    assert.ok(aces[0]!.toLowerCase().includes(userInfo().username.toLowerCase()), `expected owner ACL:\n${out}`);
+  } else {
+    assert.equal(statSync(keysPath).mode & 0o777, 0o600);
+  }
   assert.equal(readModelsConfig(modelsPath)?.text.narrate, "main/demo-2");
 });
 

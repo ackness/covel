@@ -1,4 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { fail } from "#kernel";
@@ -107,12 +109,34 @@ export function describeModels(modelsPath?: string): ModelsView {
   };
 }
 
+function windowsPrincipal(): string {
+  try {
+    const out = execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" });
+    const sid = /S-\d+(?:-\d+)+/.exec(out)?.[0];
+    if (sid) return `*${sid}`;
+  } catch {}
+  return userInfo().username;
+}
+
+function restrictOwnerOnly(path: string, mode: number): void {
+  if (process.platform === "win32") {
+    execFileSync("icacls", [path, "/inheritance:r", "/grant:r", `${windowsPrincipal()}:(R,W)`], { stdio: "ignore" });
+  } else {
+    chmodSync(path, mode);
+  }
+}
+
 function writeAtomic(path: string, content: string, mode?: number): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, content, mode === undefined ? "utf8" : { encoding: "utf8", mode });
-  if (mode !== undefined) chmodSync(tmp, mode);
-  renameSync(tmp, path);
+  try {
+    writeFileSync(tmp, content, mode === undefined ? "utf8" : { encoding: "utf8", mode });
+    if (mode !== undefined) restrictOwnerOnly(tmp, mode);
+    renameSync(tmp, path);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
 }
 
 export function saveModels(modelsPath: string, raw: z.infer<typeof saveModelsSchema>): ModelsView {

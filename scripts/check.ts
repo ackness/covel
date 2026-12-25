@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Contract } from "#kernel";
 import { checkTexts, readTexts } from "../cli/texts.ts";
 
@@ -50,7 +51,7 @@ for (const path of [...kernel, ...globSync("{plugins,contracts,cli,web}/**/*.ts"
 /** What a translation of the tools may name: "combat@1/start" and its "combat@1/start.enemy". */
 const tools = new Set<string>();
 for (const path of globSync("contracts/*.ts"))
-  for (const { name, methods } of Object.values(await import(resolve(path))) as Contract[])
+  for (const { name, methods } of Object.values(await import(pathToFileURL(resolve(path)).href)) as Contract[])
     for (const [method, { input }] of Object.entries(methods ?? {}))
       for (const part of ["", ...Object.keys("shape" in input ? (input.shape as object) : {}).map((field) => `.${field}`)]) tools.add(`${name}/${method}${part}`);
 
