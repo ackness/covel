@@ -254,5 +254,9 @@
   "listen": "Listen",
   "listen_loading": "Generating…",
   "listen_stop": "Stop listening",
-  "speech_failed": "Could not play audio"
+  "speech_failed": "Could not play audio",
+  "role_image": "Illustration (image)",
+  "role_image_optional": "Optional · off when blank",
+  "illustrate": "Illustrate",
+  "illustrate_loading": "Drawing…"
 }

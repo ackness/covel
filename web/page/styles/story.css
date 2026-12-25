@@ -95,7 +95,8 @@
   flex-wrap: wrap;
   margin: -0.45rem 0 0.9rem;
 }
-.prose-listen {
+.prose-listen,
+.prose-illustrate {
   padding: 0.2rem 0.6rem;
   border-color: var(--line);
   background: transparent;
@@ -103,9 +104,14 @@
   font-size: 0.78rem;
 }
 .prose-listen:hover,
-.prose-listen[aria-pressed="true"] {
+.prose-listen[aria-pressed="true"],
+.prose-illustrate:hover {
   border-color: var(--accent-2);
   color: var(--text);
+}
+.prose-picture {
+  margin: 0 0 1rem;
+  max-width: min(100%, 28rem);
 }
 .speech-error {
   font-size: 0.78rem;

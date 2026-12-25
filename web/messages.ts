@@ -100,6 +100,7 @@ export type Start = {
   games: { id: string; world: string | null; time: string; title?: string }[];
   hasModel: boolean;
   hasSpeech: boolean;
+  hasImage: boolean;
   models: Record<string, string>;
   modelConfig: ModelsView;
   network: NetworkView;

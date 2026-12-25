@@ -132,7 +132,7 @@ export function createStory(options: {
   let anchor: HTMLElement | undefined;
   let preview = "";
   let currentCast: readonly CastMember[] = [];
-  type ProseEntry = { node: HTMLElement; text: string; bar?: HTMLElement; asset?: string };
+  type ProseEntry = { node: HTMLElement; text: string; bar?: HTMLElement; asset?: string; picture?: HTMLElement };
   const proseBlocks: ProseEntry[] = [];
   let playing: { btn: HTMLButtonElement; audio?: HTMLAudioElement; abort?: AbortController } | undefined;
 
@@ -146,26 +146,27 @@ export function createStory(options: {
     cur.btn.ariaPressed = "false";
   }
 
-  function createListenBar(entry: ProseEntry): HTMLElement {
+  function createActionBar(entry: ProseEntry): HTMLElement {
     const errNode = el("small", { className: "speech-error problem", role: "alert", hidden: true });
     const showErr = (msg: string) => { errNode.textContent = msg; errNode.hidden = false; };
-    const btn = el("button", {
+    const clearErr = () => { errNode.hidden = true; errNode.textContent = ""; };
+    const listenBtn = state.info.hasSpeech && el("button", {
       type: "button",
       className: "prose-listen",
       ariaPressed: "false",
       textContent: t("listen"),
       onclick: async () => {
-        if (playing?.btn === btn) return stopSpeech();
+        if (!listenBtn) return;
+        if (playing?.btn === listenBtn) return stopSpeech();
         stopSpeech();
-        errNode.hidden = true;
-        errNode.textContent = "";
+        clearErr();
         if (!entry.asset) {
           const text = entry.text.trim().slice(0, 4000);
           if (!text) return;
           const abort = new AbortController();
-          playing = { btn, abort };
-          btn.textContent = t("listen_loading");
-          btn.ariaPressed = "true";
+          playing = { btn: listenBtn, abort };
+          listenBtn.textContent = t("listen_loading");
+          listenBtn.ariaPressed = "true";
           try {
             const response = await fetch(address("/speech"), {
               method: "POST",
@@ -174,39 +175,75 @@ export function createStory(options: {
               signal: abort.signal,
             });
             const data = (await response.json()) as { ok?: boolean; asset?: string; error?: { message?: string } };
-            if (playing?.btn !== btn || abort.signal.aborted) return;
-            if (!response.ok || !data.ok || !data.asset) {
-              stopSpeech();
-              return showErr(data.error?.message || t("speech_failed"));
-            }
+            if (playing?.btn !== listenBtn || abort.signal.aborted) return;
+            if (!response.ok || !data.ok || !data.asset) { stopSpeech(); return showErr(data.error?.message || t("speech_failed")); }
             entry.asset = data.asset;
           } catch {
-            if (playing?.btn === btn && !abort.signal.aborted) { stopSpeech(); showErr(t("speech_failed")); }
+            if (playing?.btn === listenBtn && !abort.signal.aborted) { stopSpeech(); showErr(t("speech_failed")); }
             return;
           }
         }
         if (options.signal?.aborted) return stopSpeech();
         const audio = new Audio(`/assets/${encodeURIComponent(entry.asset)}`);
-        playing = { btn, audio };
-        btn.textContent = t("listen_stop");
-        btn.ariaPressed = "true";
+        playing = { btn: listenBtn, audio };
+        listenBtn.textContent = t("listen_stop");
+        listenBtn.ariaPressed = "true";
         audio.onended = () => { if (playing?.audio === audio) stopSpeech(); };
         audio.onerror = () => { if (playing?.audio === audio) { stopSpeech(); showErr(t("speech_failed")); } };
         try { await audio.play(); }
         catch { if (playing?.audio === audio) { stopSpeech(); showErr(t("speech_failed")); } }
       },
     });
-    return el("div", { className: "prose-actions" }, btn, errNode);
+    const imageBtn = state.info.hasImage && el("button", {
+      type: "button",
+      className: "prose-illustrate",
+      textContent: t("illustrate"),
+      onclick: async () => {
+        if (!imageBtn) return;
+        const prompt = entry.text.trim().slice(0, 2000);
+        if (!prompt) return;
+        clearErr();
+        imageBtn.disabled = true;
+        imageBtn.textContent = t("illustrate_loading");
+        try {
+          const response = await fetch(address("/image"), {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ prompt, ...(options.gameId ? { gameId: options.gameId } : {}) }),
+            signal: options.signal,
+          });
+          const data = (await response.json()) as { ok?: boolean; asset?: string; error?: { message?: string } };
+          if (options.signal?.aborted || !entry.node.isConnected) return;
+          if (!response.ok || !data.ok || !data.asset) return showErr(data.error?.message || t("asset_failed"));
+          entry.picture?.remove();
+          entry.picture = el("div", { className: "prose-picture" }, drawImage(data.asset));
+          (entry.bar ?? entry.node).after(entry.picture);
+        } catch {
+          if (!options.signal?.aborted && entry.node.isConnected) showErr(t("asset_failed"));
+        } finally {
+          imageBtn.disabled = false;
+          imageBtn.textContent = t("illustrate");
+        }
+      },
+    });
+    return el("div", { className: "prose-actions" }, listenBtn, imageBtn, errNode);
   }
 
   options.signal?.addEventListener("abort", stopSpeech, { once: true });
   addEventListener("covel:models", () => {
-    const on = Boolean(state.info.hasSpeech);
+    const anyOn = Boolean(state.info.hasSpeech || state.info.hasImage);
     stopSpeech();
     for (const entry of proseBlocks) {
       entry.asset = undefined;
-      if (on && !entry.bar && entry.text.trim()) { entry.bar = createListenBar(entry); entry.node.after(entry.bar); }
-      else if (!on && entry.bar) { entry.bar.remove(); entry.bar = undefined; }
+      if (anyOn && entry.text.trim()) {
+        const nextBar = createActionBar(entry);
+        if (entry.bar) entry.bar.replaceWith(nextBar);
+        else entry.node.after(nextBar);
+        entry.bar = nextBar;
+      } else if (entry.bar) {
+        entry.bar.remove();
+        entry.bar = undefined;
+      }
     }
   }, { signal: options.signal });
   const distance = () => story.scrollHeight - story.scrollTop - story.clientHeight;
@@ -250,7 +287,7 @@ export function createStory(options: {
     if (!node) return [];
     if (block.type !== "text") return [node];
     const entry: ProseEntry = { node, text: block.text };
-    if (state.info.hasSpeech && block.text.trim()) entry.bar = createListenBar(entry);
+    if ((state.info.hasSpeech || state.info.hasImage) && block.text.trim()) entry.bar = createActionBar(entry);
     proseBlocks.push(entry);
     return entry.bar ? [node, entry.bar] : [node];
   }

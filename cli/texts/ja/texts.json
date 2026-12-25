@@ -254,5 +254,9 @@
   "listen": "聴く",
   "listen_loading": "音声を生成中…",
   "listen_stop": "読み上げを停止",
-  "speech_failed": "音声を再生できません"
+  "speech_failed": "音声を再生できません",
+  "role_image": "挿絵生成（image）",
+  "role_image_optional": "任意 · 空欄でオフ",
+  "illustrate": "挿絵を描く",
+  "illustrate_loading": "挿絵を生成中…"
 }

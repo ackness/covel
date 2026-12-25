@@ -6,7 +6,7 @@ import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
 import { applyGameplaySelection, describeGameplayPacks, pluginSlot } from "../cli/gameplay.ts";
-import { describeModels, generateSpeechAsset, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
+import { describeModels, generateImageAsset, generateSpeechAsset, imageRequestSchema, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { describeNetwork, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
@@ -197,6 +197,7 @@ export function createWeb(options: WebOptions) {
   let packs = visitors ? visitors.packs : options.packs;
   const readers = new Map<ServerResponse, { id: string; game: Game }>();
   const openGames = new Map<string, Game>();
+  const imageJobs = new Set<AbortController>();
   const canEditPermissions = !visitors && Boolean(gamesPath && gamesPath !== ":memory:" && reload);
   const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath !== ":memory:" && reload);
   let closing = false;
@@ -288,6 +289,7 @@ export function createWeb(options: WebOptions) {
       games,
       hasModel,
       hasSpeech: !visitors && Boolean(modelConfig.text.speech) && Boolean(assets) && Boolean(modelsPath),
+      hasImage: !visitors && Boolean(modelConfig.text.image) && Boolean(assets) && Boolean(modelsPath),
       models: modelConfig.text,
       modelConfig,
       network: !visitors && modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}),
@@ -400,7 +402,12 @@ export function createWeb(options: WebOptions) {
           if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
           const input = await body(request, saveModelsSchema);
           const modelConfig = saveModels(modelsPath, input);
-          return sendJson(response, { ok: true, modelConfig, hasSpeech: Boolean(modelConfig.text.speech) && Boolean(assets) });
+          return sendJson(response, {
+            ok: true,
+            modelConfig,
+            hasSpeech: Boolean(modelConfig.text.speech) && Boolean(assets),
+            hasImage: Boolean(modelConfig.text.image) && Boolean(assets),
+          });
         }
         const input = await body(request, testModelSchema);
         return sendJson(response, await testModelConnection(modelsPath, input, { fetch: options.testFetch }));
@@ -422,6 +429,27 @@ export function createWeb(options: WebOptions) {
         try {
           const res = await generateSpeechAsset(modelsPath, input, { assets, fetch: options.testFetch, signal: abort.signal });
           return sendJson(response, { ok: true, asset: res.asset, mime: res.mime, model: res.model });
+        } finally {
+          response.off("close", onClose);
+        }
+      }
+      if (request.method === "POST" && url.pathname === "/image") {
+        if (visitors) throw fail("not_allowed", "Disabled on a public server");
+        if (!assets) throw fail("unavailable", "Assets are not enabled");
+        if (!modelsPath) throw fail("unavailable", "Models file is not configured");
+        const input = await body(request, imageRequestSchema);
+        const job = new AbortController();
+        imageJobs.add(job);
+        const onClose = () => { if (!input.async && !response.writableEnded) job.abort(); };
+        response.on("close", onClose);
+        try {
+          const res = await generateImageAsset(modelsPath, input, { assets, fetch: options.testFetch, signal: job.signal });
+          if (res.done) void res.done.finally(() => imageJobs.delete(job));
+          else imageJobs.delete(job);
+          return sendJson(response, { ok: true, asset: res.asset, pending: res.pending, ...(res.mime ? { mime: res.mime } : {}), model: res.model }, res.pending ? 202 : 200);
+        } catch (error) {
+          imageJobs.delete(job);
+          throw error;
         } finally {
           response.off("close", onClose);
         }
@@ -647,6 +675,10 @@ export function createWeb(options: WebOptions) {
         sendJson(response, { ok: false, error: { ...failure, message: safeMessage } }, status);
       }
     });
+  });
+  server.on("close", () => {
+    for (const job of imageJobs) job.abort();
+    imageJobs.clear();
   });
   if (visitors) {
     const closeServer = server.close.bind(server);
