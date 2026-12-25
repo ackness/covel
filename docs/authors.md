@@ -305,3 +305,40 @@ Example hidden event with choice, rewards and planner:
   }
 }
 ```
+
+## Quests: giver, reward, deadlines, search and filtering
+
+Quest points on `official.plot` can carry optional metadata and value-driven deadlines without changing plain worlds:
+
+- **Giver and reward (`giver`, `reward`)**: optional strings shown on the quest card in `view@1` and accepted on dynamic quests created by `plot@1/begin`. Pair `reward` with structured `rewards[]` when reaching a goal should automatically grant items or sheet changes.
+- **Value-driven deadlines (`deadline`)**: `{ if, label?, missed? }` where `if` checks live `values@1` (for example `day`, `days`, or `elapsed` from `official.time`, or a world tide stage from `official.sheet`). Open goals show `open (label)` in the panel and narrator facts; as soon as `deadline.if` holds while the goal is still open, `official.plot` automatically marks it `missed`, emits a deadline-passed notice, and sends `deadline.missed` to the narrator on the next passage. If `official.time` is absent or switched off, deadlines simply remain open without failing.
+- **Search and panel filtering (`plot@1/search`, `plot@1/filter`)**: `plot@1/search` is a read-only player/plugin method filtering visible quests by `status` (`all` / `open` / `done` / `missed`), `giver`, and keyword `query` (never exposing hidden or locked points). `plot@1/filter` sets the active panel filter as an undoable step (skipping no-ops), and `official.plot` renders compact status and giver filter buttons in the panel whenever a world has multiple quests or quest metadata while leaving simple worlds untouched.
+
+Example timed quest with giver, reward and structured payout:
+
+```json
+{
+  "official.time": {
+    "clock": { "parts": ["Morning", "Evening"], "start": 0, "day": 1 }
+  },
+  "official.plot": {
+    "points": [
+      {
+        "id": "deliver-lamp",
+        "quest": "Lantern Run",
+        "about": "Carry a cold-light lamp to the tower.",
+        "giver": "Su Yao",
+        "reward": "Signal Whistle",
+        "goal": "Deliver the lamp before Day 2",
+        "when": "The player hands the lamp to the keeper.",
+        "deadline": {
+          "if": { "day": { "min": 2 } },
+          "label": "Before Day 2",
+          "missed": "The fog closed in and the tower went dark."
+        },
+        "rewards": [{ "item": "Signal Whistle", "about": "Calls the ferry." }]
+      }
+    ]
+  }
+}
+```
