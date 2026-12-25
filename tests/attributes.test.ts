@@ -145,3 +145,82 @@ test("character point buy validates adjustments and allocation, exposes values@1
   const _checkGame: Game = game;
   assert.ok(_checkGame.id === "pb");
 });
+
+test("checks apply character attributes via modifiers@1 across d20, percentile, and pool systems", async () => {
+  const rollIn = async (system: Json, attributes: Json, scores: Record<string, number>, attemptInput: Json, ...rolls: number[]) => {
+    const queue = [...rolls];
+    let calls: { name: string; input: Json }[] = [];
+    const scripted = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
+      async text({ purpose }) {
+        return { model: "test", text: purpose === "judge" ? "none" : "You try.", toolCalls: purpose === "judge" ? calls.splice(0) : [], usage: { input: 0, cached: 0, output: 0 } };
+      },
+    });
+    const kernel = createKernel({
+      plugins: [storageSqlite(":memory:"), scripted, ...gamePlugins],
+      texts: officialTexts,
+      random: () => queue.shift() ?? 0.5,
+    });
+    const game = await kernel.create({
+      id: "g",
+      main: "official.narrator",
+      first: "official.character",
+      plugins: ["official.character", "official.narrator", "official.bookkeeper", "official.checks"],
+      settings: {
+        "official.character": { attributes, pointBuy: { budget: 0 } },
+        "official.checks": { system },
+      },
+    });
+    await game.resume();
+    assert.ok((await game.call("main@1/respond", { text: "Rowan" })).ok);
+    calls = [{ name: "check@1/attempt", input: attemptInput }];
+    const before = game.steps().length;
+    assert.ok((await game.call("main@1/respond", { text: "I try" })).ok);
+    const added = game.steps().slice(before);
+    const card = game.render(added[0]!.shows.find((s) => s.block.type === "card")!);
+    assert.ok(card.type === "card");
+    return { card, told: added[1]!.call.input, scores };
+  };
+
+  // d20: Might 14 (+2) turns a natural 13 into 15 vs DC 15 -> Success!
+  const d20 = await rollIn(
+    { kind: "d20", targets: { easy: 10, normal: 15, hard: 20 } },
+    [{ id: "might", name: "Might", base: 14, min: 8, max: 18, formula: "score" }],
+    { might: 14 },
+    { what: "lift the gate", difficulty: "normal", kind: "might" },
+    (13 - 0.5) / 20,
+  );
+  assert.deepEqual(d20.card.rows, [
+    { name: "Normal", value: "needs 15" },
+    { name: "Modifier", value: "Might (+2)" },
+    { name: "Rolled 15 (13+2)", value: "Success" },
+  ]);
+  assert.deepEqual(d20.told, { data: { reason: "check", tried: "lift the gate", outcome: "success", kind: "might", modifiers: ["Might (+2)"] } });
+
+  // percentile: Wayfinding 70 sets normal target to 70 (default base was 50) -> rolling 65 succeeds!
+  const pct = await rollIn(
+    { kind: "percentile", base: 50 },
+    [{ id: "wayfinding", name: "Wayfinding", base: 70, min: 10, max: 90, formula: "value", kinds: ["search"] }],
+    { wayfinding: 70 },
+    { what: "find the trail", difficulty: "normal", kind: "search" },
+    (65 - 0.5) / 100,
+  );
+  assert.deepEqual(pct.card.rows, [
+    { name: "Normal", value: "70 or under" },
+    { name: "Modifier", value: "Wayfinding 70" },
+    { name: "Rolled 65", value: "Success" },
+  ]);
+
+  // pool: Stamina 5 rolls 5 dice instead of default 3 -> 4 successes meet extreme!
+  const pool = await rollIn(
+    { kind: "pool", dice: 3, sides: 10, success: 8, targets: { easy: 1, normal: 2, hard: 3, extreme: 4 } },
+    [{ id: "stamina", name: "Stamina", base: 5, min: 1, max: 6, formula: "value" }],
+    { stamina: 5 },
+    { what: "swim the undertow", difficulty: "extreme", kind: "stamina" },
+    ...[8, 9, 10, 8, 2].map((r) => (r - 0.5) / 10),
+  );
+  assert.deepEqual(pool.card.rows, [
+    { name: "Extreme", value: "needs 4 (8+)" },
+    { name: "Modifier", value: "Stamina 5" },
+    { name: "Rolled 8, 9, 10, 8, 2 (4 successes)", value: "Success" },
+  ]);
+});

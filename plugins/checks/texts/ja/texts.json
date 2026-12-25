@@ -24,6 +24,7 @@
   "needed_under": "{needed} 以下",
   "needed_pool": "成功 {needed} 以上（{success}+）",
   "harder": "難化：{reason}",
+  "modifier": "修正",
   "advantage": "有利",
   "disadvantage": "不利",
   "helps": "有利：{helps}",
