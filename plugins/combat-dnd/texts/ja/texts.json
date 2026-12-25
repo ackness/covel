@@ -32,5 +32,12 @@
   "stuck": "逃げられなかった。",
   "status_down": "撃破",
   "status_fled": "逃走",
+  "recovery": "休憩",
+  "hit_dice": "ヒット・ダイス",
+  "short_rest_btn": "小休憩",
+  "long_rest_btn": "大休憩",
+  "short_rest": "小休憩：HPが {healed} 回復した（ヒット・ダイス残り {dice}/{maxDice}）。",
+  "long_rest": "大休憩：HPが全快し、状態異常が治った（ヒット・ダイス {dice}/{maxDice}）。",
+  "lingering_fact": "残っている状態異常：{list}",
   "foes_list": "combat@1/start で使える敵一覧（id または名前を指定）："
 }

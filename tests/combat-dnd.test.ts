@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { createKernel, definePlugin, type Json } from "#kernel";
 import { model } from "#contracts/model";
+import { checkPack } from "../cli/check.ts";
+import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
@@ -272,4 +277,164 @@ test("enemy morale routs living foes, undead ignore morale, and parley resolves 
     "Parley (10 + 4 = 14 vs DC 12): weapons lower; the fight halts.",
   ]);
   assert.match(JSON.stringify(game.steps().at(-1)!.call.input), /"outcome":"parleyed"/);
+});
+
+test("short and long rests heal via hit dice, clear conditions, advance time, and stay quiet when rested", async () => {
+  const { game, queue, startFight, asked, lastLines } = await setup(
+    {
+      "official.sheet": { values: [{ id: "hp", name: "HP", start: 20, min: 0, max: 20, health: true, rule: "HP." }] },
+      "official.character": {
+        attributes: [{ id: "endurance", name: "Endurance", base: 14, min: 8, max: 18, formula: "score" }], // +2
+      },
+      "official.time": { clock: { parts: ["morning", "night"] } },
+      "official.combat-dnd": {
+        hitDie: "1d8", hitDice: 2,
+        foes: [{ id: "robber", name: "Grave robber", hp: 3, ac: 10, attack: 4, damage: "1d8+4", initiative: 5, onHit: { condition: "poisoned", save: "endurance", dc: 18 } }],
+      },
+    },
+    ["official.character", "official.narrator", "official.bookkeeper", "official.sheet", "official.time", "official.combat-dnd"],
+  );
+
+  // Quiet at start: no Recovery panel when healthy, full hit dice, no conditions.
+  assert.equal((await game.views()).some((v) => v.plugin === "official.combat-dnd"), false);
+
+  // Fight: faster robber hits (15, dmg 6+4=10 -> 10/20 HP) & poisons (save 5+2=7 < 18); player kills robber (15, dmg 4).
+  await startFight({ enemy: "robber", hp: 3, attack: 4 }, face(20, 5), face(20, 15));
+  // Rest is refused during active combat.
+  assert.equal((await game.call("encounter@1/rest", { kind: "short" })).ok, false);
+  queue.push(face(20, 15), face(8, 6), face(20, 5), face(20, 15), face(4, 4));
+  assert.ok((await game.call("combat@1/attack", null)).ok);
+
+  // Narrator heard lingering condition; Recovery panel appears with Short & Long rest buttons.
+  assert.match(asked.findLast((r) => r.purpose === "narrate")!.last, /Lingering conditions: poisoned/);
+  const panelViews = (await game.views()).filter((v) => v.plugin === "official.combat-dnd" && v.place === "panel");
+  assert.equal(panelViews.length, 2);
+  const recCard = game.render(panelViews[0]!);
+  assert.ok(recCard.type === "card");
+  assert.equal(recCard.title, "Recovery");
+  assert.deepEqual(recCard.rows.map((r) => [r.name, r.value]), [
+    ["You", "10/20"],
+    ["Hit dice", "2/2 (1d8)"],
+    ["Conditions", "poisoned"],
+  ]);
+
+  // Short rest #1: rolls 3 + 2 endurance = 5 HP (10 -> 15/20), hit dice 1/2, poisoned remains.
+  queue.push(face(8, 3));
+  assert.ok((await game.call("encounter@1/rest", { kind: "short" })).ok);
+  assert.deepEqual(lastLines(), ["Short rest: recovered 5 HP (1/2 hit dice left)."]);
+
+  // Short rest #2: rolls 2 + 2 = 4 HP (15 -> 19/20), hit dice 0/2; short rest #3 refused.
+  queue.push(face(8, 2));
+  assert.ok((await game.call("encounter@1/rest", { kind: "short" })).ok);
+  assert.equal((await game.call("encounter@1/rest", { kind: "short" })).ok, false);
+
+  // Long rest: restores 20/20 HP, recovers floor(2/2)=1 hit die (1/2), clears poisoned, skips 1 day on official.time.
+  assert.ok((await game.call("encounter@1/rest", { kind: "long" })).ok);
+  assert.deepEqual(lastLines(), [
+    "Time passed: Day 2, night",
+    "Long rest: HP fully restored and conditions cleared (1/2 hit dice).",
+  ]);
+  const timeView = (await game.views()).find((v) => v.plugin === "official.time" && v.block.type === "card");
+  assert.ok(timeView);
+  const timeCard = game.render(timeView);
+  assert.ok(timeCard.type === "card");
+  assert.match(JSON.stringify(timeCard.rows), /Day 2/);
+
+  // Second long rest restores hit dice to 2/2 -> Recovery panel disappears cleanly!
+  assert.ok((await game.call("encounter@1/rest", { kind: "long" })).ok);
+  assert.equal((await game.views()).some((v) => v.plugin === "official.combat-dnd"), false);
+});
+
+test("combat-dnd survives undo, second route, restart, download/restore, localization, simple worlds, and bilingual checkPack", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "covel-dnd-"));
+  try {
+    const dbPath = join(dir, "games.db");
+    const makeKernel = (queue: number[], calls: { name: string; input: Json }[]) => {
+      const scripted = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
+        async text({ purpose }) {
+          return { model: "test", text: purpose === "judge" ? "none" : "Torchlight flickers.", toolCalls: purpose === "judge" ? calls.splice(0) : [], usage: { input: 0, cached: 0, output: 0 } };
+        },
+      });
+      return createKernel({ plugins: [storageSqlite(dbPath), scripted, ...gamePlugins], texts: officialTexts, random: () => queue.shift() ?? 0.5 });
+    };
+
+    const queue: number[] = [];
+    const calls: { name: string; input: Json }[] = [];
+    const k1 = makeKernel(queue, calls);
+    const game = await k1.create({
+      id: "persist", main: "official.narrator", language: "zh-CN",
+      plugins: ["official.character", "official.narrator", "official.bookkeeper", "official.sheet", "official.combat-dnd"],
+      settings: {
+        "official.sheet": { values: [{ id: "hp", name: "生命", start: 20, min: 0, max: 20, health: true, rule: "HP." }] },
+        "official.combat-dnd": { foes: [{ id: "hound", name: "沼地野犬", hp: 10, ac: 12, attack: 3, damage: "1d6", initiative: -5 }] },
+      },
+    });
+    await game.resume();
+    queue.push(face(20, 15), face(20, 5));
+    calls.push({ name: "combat@1/start", input: { enemy: "hound", hp: 10, attack: 3 } });
+    assert.ok((await game.call("main@1/respond", { text: "迎战" })).ok);
+
+    // Localized zh-CN focus view
+    const zhCard = game.render((await game.views()).find((v) => v.place === "focus" && v.block.type === "card")!);
+    assert.ok(zhCard.type === "card");
+    assert.equal(zhCard.title, "遭遇战（第 1 轮）");
+
+    // Round 1 attack & hit, then undo reverts foe HP & round back to 1, then branch via goto!
+    queue.push(face(20, 15), face(4, 3), face(20, 15), face(6, 4));
+    assert.ok((await game.call("combat@1/attack", null)).ok);
+    const afterAttack = game.steps().at(-1)!.seq;
+    assert.ok((await game.call("kernel@1/undo", null)).ok);
+    const undoneCard = game.render((await game.views()).find((v) => v.place === "focus" && v.block.type === "card")!);
+    assert.ok(undoneCard.type === "card");
+    assert.equal(undoneCard.title, "遭遇战（第 1 轮）");
+    assert.equal(undoneCard.rows[0]?.value, "20/20 (AC 10)");
+
+    // Branch with defend instead of attack
+    queue.push(face(20, 18), face(20, 2));
+    assert.ok((await game.call("combat@1/defend", null)).ok);
+    assert.ok((await game.call("kernel@1/goto", { step: afterAttack })).ok);
+    const cardAtAttack = game.render((await game.views()).find((v) => v.place === "focus" && v.block.type === "card")!);
+    assert.ok(cardAtAttack.type === "card");
+    assert.equal(cardAtAttack.title, "遭遇战（第 2 轮）");
+
+    // Restart from disk + download/restore into a fresh kernel
+    const exported = await k1.save("persist");
+    const k2 = makeKernel([], []);
+    const reopened = await k2.open("persist");
+    assert.equal((await reopened.views()).some((v) => v.place === "focus"), true);
+    const restored = await k2.restore("persist-copy", exported);
+    const restoredCard = restored.render((await restored.views()).find((v) => v.place === "focus" && v.block.type === "card")!);
+    assert.ok(restoredCard.type === "card");
+    assert.equal(restoredCard.title, "遭遇战（第 2 轮）");
+
+    // Simple world using classic official.combat remains completely untouched.
+    const simple = await k1.create({ id: "simple", main: "official.narrator", plugins: ["official.narrator", "official.combat"] });
+    await simple.resume();
+    assert.equal((await simple.views()).some((v) => v.plugin === "official.combat-dnd"), false);
+
+    // Bilingual world pack using official.combat-dnd passes checkPack cleanly.
+    const packsRoot = join(dir, "packs");
+    const packDir = join(packsRoot, "barrow");
+    mkdirSync(packDir, { recursive: true });
+    writeFileSync(join(packDir, "world.json"), JSON.stringify({
+      title: { en: "Barrow Test", zh: "古冢测试" },
+      main: "official.narrator",
+      plugins: ["official.narrator", "official.bookkeeper", "official.sheet", "official.combat-dnd"],
+      settings: {
+        "official.narrator": { world: { file: { en: "en.md", zh: "zh.md" } } },
+        "official.sheet": { values: { file: { en: "values.en.json", zh: "values.zh.json" } } },
+        "official.combat-dnd": { hitDie: "1d8", hitDice: 2, foes: { file: { en: "foes.en.json", zh: "foes.zh.json" } } },
+      },
+    }));
+    writeFileSync(join(packDir, "en.md"), "A dark barrow.");
+    writeFileSync(join(packDir, "zh.md"), "一座幽暗的古冢。");
+    writeFileSync(join(packDir, "values.en.json"), JSON.stringify([{ id: "hp", name: "HP", start: 20, min: 0, max: 20, health: true, rule: "HP." }]));
+    writeFileSync(join(packDir, "values.zh.json"), JSON.stringify([{ id: "hp", name: "生命", start: 20, min: 0, max: 20, health: true, rule: "生命。" }]));
+    writeFileSync(join(packDir, "foes.en.json"), JSON.stringify([{ id: "hound", name: "Bog hound", hp: 9, ac: 12, attack: 4, damage: "1d6+2", morale: 3, initiative: 2, onHit: { condition: "prone", save: "might", dc: 11 } }]));
+    writeFileSync(join(packDir, "foes.zh.json"), JSON.stringify([{ id: "hound", name: "沼地野犬", hp: 9, ac: 12, attack: 4, damage: "1d6+2", morale: 3, initiative: 2, onHit: { condition: "prone", save: "might", dc: 11 } }]));
+    const report = await checkPack(findPacks({ packs: packsRoot }), packDir);
+    assert.deepEqual(report.problems, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

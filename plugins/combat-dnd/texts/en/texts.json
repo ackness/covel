@@ -32,5 +32,12 @@
   "stuck": "You cannot get away.",
   "status_down": "down",
   "status_fled": "fled",
+  "recovery": "Recovery",
+  "hit_dice": "Hit dice",
+  "short_rest_btn": "Short rest",
+  "long_rest_btn": "Long rest",
+  "short_rest": "Short rest: recovered {healed} HP ({dice}/{maxDice} hit dice left).",
+  "long_rest": "Long rest: HP fully restored and conditions cleared ({dice}/{maxDice} hit dice).",
+  "lingering_fact": "Lingering conditions: {list}",
   "foes_list": "Preset foes for combat@1/start (pass id or name):"
 }
