@@ -1,9 +1,15 @@
 {
   "id": "official.narrator-spectator",
-  "title": { "en": "Spectator", "zh": "旁观模式", "ja": "観戦モード" },
+  "title": {
+    "en": "Spectator",
+    "zh": "旁观模式",
+    "ja": "観戦モード",
+    "ru": "Зритель"
+  },
   "summary": {
     "en": "Advances the story autonomously between characters, beat by beat, with optional auto-advance.",
     "zh": "让角色自主推进剧情，逐幕展开故事，并支持带上限的自动推进。",
-    "ja": "キャラクター同士で物語を自律的に進め、上限付きの自動進行にも対応します。"
+    "ja": "キャラクター同士で物語を自律的に進め、上限付きの自動進行にも対応します。",
+    "ru": "Персонажи сами развивают историю с ограниченным автопродолжением."
   }
 }

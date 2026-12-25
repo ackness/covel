@@ -2,7 +2,11 @@
   "title": {
     "en": "Panel",
     "zh": "面板",
-    "ja": "パネル"
+    "ja": "パネル",
+    "ru": "Панель"
   },
-  "modes": ["dark", "light"]
+  "modes": [
+    "dark",
+    "light"
+  ]
 }
