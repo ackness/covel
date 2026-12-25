@@ -116,5 +116,32 @@ export const items = defineContract("items@1", {
       effect: "write",
       callers: ["plugin", "player"],
     },
+    buy: {
+      description: "The player buys an item and pays its price in currency; refused without any change when it costs more than they have.",
+      input: z.object({
+        name: z.string().trim().min(1).max(60).describe("Short name of the item bought"),
+        price: z.int().min(1).max(1_000_000).describe("Price for one item"),
+        count: z.int().min(1).max(9999).default(1).describe("How many are bought"),
+        about: z.string().max(120).default("").describe("Short description of the item; may be empty"),
+        slot: z.string().trim().min(1).max(40).optional().describe("Equipment slot if it can be worn or wielded"),
+        usable: z.boolean().optional().describe("True if it is a consumable that can be used up"),
+        currency: z.string().trim().min(1).max(60).optional().describe("Currency value id or item id/name when the world sets no default currency"),
+      }),
+      output: z.null(),
+      effect: "write",
+      callers: ["plugin", "player", "model"],
+    },
+    sell: {
+      description: "The player sells an item from their belongings in exchange for currency.",
+      input: z.object({
+        id: z.string().describe("Its id from the list"),
+        price: z.int().min(1).max(1_000_000).optional().describe("Price received for one item; uses the item's value when omitted"),
+        count: z.int().min(1).max(9999).default(1).describe("How many are sold"),
+        currency: z.string().trim().min(1).max(60).optional().describe("Currency value id or item id/name when the world sets no default currency"),
+      }),
+      output: z.null(),
+      effect: "write",
+      callers: ["plugin", "player", "model"],
+    },
   },
 });

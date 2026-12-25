@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
 import { createKernel, defineContract, definePlugin, every, type Json } from "#kernel";
 import { items, type ItemView } from "#contracts/items";
 import { model } from "#contracts/model";
+import { checkPack } from "../cli/check.ts";
+import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
+import { createProgram, restore, save } from "../cli/program.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
@@ -244,6 +251,224 @@ test("drop validates existence and quantity, updates equipped state, and support
 
   assert.ok((await game.call("kernel@1/undo", null)).ok);
   assert.equal((await list()).find((i) => i.id === "dagger")?.count, 1);
+});
+
+test("trading with a sheet currency is atomic and refuses unaffordable purchases", async () => {
+  const sheetValues: Json = [
+    { id: "gold", name: "Gold", start: 10, min: 0, max: 100, rule: "Money." },
+    { id: "reserve", name: "Reserve", start: 10, min: 5, max: 100, rule: "Never below 5." },
+  ];
+  const shop: Json = [
+    { id: "potion", name: "Healing draught", about: "Restores health", price: 8, effects: { heal: "2d4+2" } },
+    { id: "shield", name: "Iron shield", about: "Sturdy", slot: "armor", price: 15, effects: { armor: 2 } },
+  ];
+  const start: Json = [
+    { id: "gem", name: "Amber shard", price: 6, count: 2 },
+  ];
+  const { game, list, panel, status, messages, turn } = await setup({
+    "official.sheet": { values: sheetValues },
+    "official.items": { start, currency: { value: "gold", name: "Gold" }, shop },
+  });
+
+  // Shop card and Buy/Sell buttons appear in panel for both en and zh.
+  const views = await panel("en");
+  assert.ok(views.some((b) => b.type === "card" && b.title === "Shop"));
+  const allOptions = views.flatMap((b) => (b.type === "choices" ? b.options : []));
+  assert.ok(allOptions.some((o) => o.call === "items@1/buy" && o.label === "Buy Iron shield (15 Gold)"));
+  assert.ok(allOptions.some((o) => o.call === "items@1/sell" && o.label === "Sell Amber shard (6 Gold)"));
+  assert.ok((await panel("zh")).some((b) => b.type === "card" && b.title === "商店"));
+
+  // Unaffordable purchase is refused with zero steps or mutations.
+  const stepsBefore = game.steps().length;
+  const tooExpensive = await game.call("items@1/buy", { name: "Iron shield", price: 15, count: 1 });
+  assert.ok(!tooExpensive.ok && tooExpensive.error.code === "not_allowed");
+  assert.equal(game.steps().length, stepsBefore);
+  assert.match(JSON.stringify(await status()), /"10\/100"/);
+  assert.equal((await list()).find((i) => i.name === "Iron shield"), undefined);
+
+  // Affordable purchase deducts gold and grants item inheriting shop effects in one step.
+  assert.ok((await game.call("items@1/buy", { name: "Healing draught", price: 8, count: 1 })).ok);
+  assert.deepEqual(messages(), ["Gold -8", "Bought: Healing draught (-8)"]);
+  assert.match(JSON.stringify(await status()), /"2\/100"/);
+  const bought = (await list()).find((i) => i.name === "Healing draught")!;
+  assert.equal(bought.usable, true);
+  assert.deepEqual(bought.effects, { heal: "2d4+2" });
+
+  // Selling adds gold and removes sold count atomically.
+  assert.ok((await game.call("items@1/sell", { id: "gem", count: 2 })).ok);
+  assert.deepEqual(messages(), ["Gold +12", "Sold: Amber shard ×2 (+12)"]);
+  assert.match(JSON.stringify(await status()), /"14\/100"/);
+  assert.equal((await list()).find((i) => i.id === "gem"), undefined);
+
+  // Bookkeeper attempt to buy an unaffordable shield leaves gold and bag untouched.
+  const { judge } = await turn("I try to buy the shield", "Too steep.", { name: "items@1/buy", input: { name: "Iron shield", price: 15 } });
+  assert.match(judge, /Currency for trading: Gold/);
+  assert.match(judge, /Available to buy:/);
+  assert.match(JSON.stringify(await status()), /"14\/100"/);
+  assert.equal((await list()).find((i) => i.name === "Iron shield"), undefined);
+
+  // Undo reverts sell atomically (both gold and gem return).
+  assert.ok((await game.call("kernel@1/undo", null)).ok); // undo turn
+  assert.ok((await game.call("kernel@1/undo", null)).ok); // undo sell
+  assert.match(JSON.stringify(await status()), /"2\/100"/);
+  assert.equal((await list()).find((i) => i.id === "gem")?.count, 2);
+
+  // Sheet min clamping (min: 5, start: 10, cost: 8) rolls back atomically instead of charging only 5.
+  const clamped = await setup({
+    "official.sheet": { values: sheetValues },
+    "official.items": { currency: { value: "reserve" } },
+  });
+  const refused = await clamped.game.call("items@1/buy", { name: "Cloak", price: 8 });
+  assert.ok(!refused.ok && refused.error.code === "not_allowed");
+  assert.match(JSON.stringify(await clamped.status()), /"Reserve","value":"10\/100"/);
+  assert.deepEqual(await clamped.list(), []);
+
+  // Without official.sheet, sheet-currency trading fails cleanly with unavailable.
+  const noSheet = await setup({ "official.items": { currency: { value: "gold" } } }, { without: ["official.sheet"] });
+  const unavailable = await noSheet.game.call("items@1/buy", { name: "Rope", price: 2 });
+  assert.ok(!unavailable.ok && unavailable.error.code === "unavailable");
+  assert.deepEqual(await noSheet.list(), []);
+});
+
+test("trading with an item currency deducts, refuses, restores empty currency, and blocks self-trade", async () => {
+  const start: Json = [
+    { id: "silver", name: "Silver coin", count: 10 },
+    { id: "blade", name: "Short sword", slot: "weapon", price: 7 },
+  ];
+  const shop: Json = [
+    { id: "lantern", name: "Lantern", price: 10, about: "Bright" },
+  ];
+  const { game, list, messages } = await setup({
+    "official.items": { start, shop, currency: { item: "silver" } },
+  });
+
+  // Currency item cannot be equipped, bought with itself, or sold for itself.
+  assert.equal((await game.call("items@1/equip", { id: "silver" })).ok, false);
+  assert.equal((await game.call("items@1/buy", { name: "Silver coin", price: 1 })).ok, false);
+  assert.equal((await game.call("items@1/sell", { id: "silver", price: 1 })).ok, false);
+
+  // Refuses unaffordable purchase without partial changes.
+  const tooMuch = await game.call("items@1/buy", { name: "Lantern", price: 10, count: 2 });
+  assert.ok(!tooMuch.ok && tooMuch.error.code === "not_allowed");
+  assert.equal((await list()).find((i) => i.id === "silver")?.count, 10);
+  assert.equal((await list()).find((i) => i.name === "Lantern"), undefined);
+
+  // Spend all 10 coins to buy the lantern.
+  assert.ok((await game.call("items@1/buy", { name: "Lantern", price: 10 })).ok);
+  assert.deepEqual(messages(), ["Bought: Lantern (-10)"]);
+  assert.equal((await list()).find((i) => i.id === "silver"), undefined);
+  assert.equal((await list()).find((i) => i.name === "Lantern")?.count, 1);
+
+  // Selling the sword restores the currency item cleanly with its original id and name.
+  assert.ok((await game.call("items@1/sell", { id: "blade" })).ok);
+  assert.deepEqual(messages(), ["Sold: Short sword (+7)"]);
+  const coins = (await list()).find((i) => i.id === "silver");
+  assert.equal(coins?.name, "Silver coin");
+  assert.equal(coins?.count, 7);
+
+  // Without configured currency, buy requires an explicit currency or refuses cleanly.
+  const plain = await setup({ "official.items": { start: [{ id: "coin", name: "Coin", count: 5 }] } });
+  const noCur = await plain.game.call("items@1/buy", { name: "Bread", price: 2 });
+  assert.ok(!noCur.ok && noCur.error.code === "not_allowed");
+  assert.ok((await plain.game.call("items@1/buy", { name: "Bread", price: 2, currency: "coin" })).ok);
+  assert.equal((await plain.list()).find((i) => i.id === "coin")?.count, 3);
+  assert.equal((await plain.list()).find((i) => i.name === "Bread")?.count, 1);
+});
+
+test("equipment and trading survive restart, second route, save/restore, pack check and CLI", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-c5-"));
+  t.after(() => rm(dir, { recursive: true }));
+  const packsDir = join(dir, "packs");
+  const worldDir = join(packsDir, "market");
+  await mkdir(worldDir, { recursive: true });
+  const gamesDb = join(dir, "games.db");
+
+  const world = {
+    title: { en: "Market", zh: "集市" },
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.sheet", "official.items"],
+    settings: {
+      "official.narrator": { world: { file: { en: "en.md", zh: "zh.md" } } },
+      "official.sheet": {
+        values: {
+          file: { en: "values.en.json", zh: "values.zh.json" },
+        },
+      },
+      "official.items": {
+        currency: { value: "gold" },
+        start: { file: { en: "start.en.json", zh: "start.zh.json" } },
+        shop: { file: { en: "shop.en.json", zh: "shop.zh.json" } },
+      },
+    },
+  };
+  await writeFile(join(worldDir, "world.json"), JSON.stringify(world));
+  await writeFile(join(worldDir, "en.md"), "A quiet market stall.");
+  await writeFile(join(worldDir, "zh.md"), "安静的集市摊位。");
+  await writeFile(join(worldDir, "values.en.json"), JSON.stringify([
+    { id: "hp", name: "Health", start: 12, min: 0, max: 20, health: true, rule: "Wounds." },
+    { id: "gold", name: "Gold", start: 12, min: 0, max: 100, rule: "Coins." },
+  ]));
+  await writeFile(join(worldDir, "values.zh.json"), JSON.stringify([
+    { id: "hp", name: "生命", start: 12, min: 0, max: 20, health: true, rule: "伤势。" },
+    { id: "gold", name: "金币", start: 12, min: 0, max: 100, rule: "钱币。" },
+  ]));
+  await writeFile(join(worldDir, "start.en.json"), JSON.stringify([
+    { id: "sword", name: "Short sword", slot: "weapon", equipped: true, price: 6, effects: { damage: "1d6" } },
+    { id: "tonic", name: "Tonic", count: 1, effects: { heal: 4 } },
+  ]));
+  await writeFile(join(worldDir, "start.zh.json"), JSON.stringify([
+    { id: "sword", name: "短剑", slot: "weapon", equipped: true, price: 6, effects: { damage: "1d6" } },
+    { id: "tonic", name: "药剂", count: 1, effects: { heal: 4 } },
+  ]));
+  await writeFile(join(worldDir, "shop.en.json"), JSON.stringify([
+    { id: "shield", name: "Shield", slot: "armor", price: 10, effects: { armor: 2 } },
+  ]));
+  await writeFile(join(worldDir, "shop.zh.json"), JSON.stringify([
+    { id: "shield", name: "盾牌", slot: "armor", price: 10, effects: { armor: 2 } },
+  ]));
+
+  // Bilingual pack check succeeds with zero problems.
+  const packs = findPacks({ packs: packsDir });
+  const checked = await checkPack(packs, worldDir, gamesDb);
+  assert.deepEqual(checked.problems, []);
+
+  // CLI plays the world and executes panel action #4 (Use Tonic) via numbered choice.
+  const cli = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--packs", packsDir, "--games", gamesDb, "--world", "market", "--game", "m1", "--language", "en"],
+    { input: "4\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stdout, /Used: Tonic \(\+4\)/);
+
+  // Reopen after restart, branch into a second route, save and restore.
+  const prog1 = await createProgram({ packs: packsDir, games: gamesDb });
+  const reopened = await prog1.kernel.open("m1");
+  const afterTonicSeq = reopened.steps().at(-1)!.seq;
+  assert.equal((await reopened.call("items@1/list", null) as { ok: true; value: ItemView[] }).value.some((i) => i.id === "tonic"), false);
+
+  // Route 1: buy shield and equip it.
+  assert.ok((await reopened.call("items@1/buy", { name: "Shield", price: 10 })).ok);
+  const shield = ((await reopened.call("items@1/list", null)) as { ok: true; value: ItemView[] }).value.find((i) => i.name === "Shield")!;
+  assert.ok((await reopened.call("items@1/equip", { id: shield.id })).ok);
+  const route1Seq = reopened.steps().at(-1)!.seq;
+
+  // Route 2: go back to afterTonicSeq and sell sword instead.
+  assert.ok((await reopened.call("kernel@1/goto", { step: afterTonicSeq })).ok);
+  assert.ok((await reopened.call("items@1/sell", { id: "sword" })).ok);
+  assert.equal(((await reopened.call("items@1/list", null)) as { ok: true; value: ItemView[] }).value.length, 0);
+
+  // Switch back to Route 1 and verify shield is still equipped.
+  assert.ok((await reopened.call("kernel@1/goto", { step: route1Seq })).ok);
+  const route1List = ((await reopened.call("items@1/list", null)) as { ok: true; value: ItemView[] }).value;
+  assert.equal(route1List.find((i) => i.name === "Shield")?.equipped, true);
+
+  // Save and restore into a fresh copy.
+  const exported = await save(prog1.kernel, "m1");
+  const prog2 = await createProgram({ packs: packsDir, games: gamesDb });
+  const restored = await restore(prog2.kernel, prog2.packs, exported);
+  const restoredList = ((await restored.call("items@1/list", null)) as { ok: true; value: ItemView[] }).value;
+  assert.equal(restoredList.find((i) => i.name === "Shield")?.equipped, true);
 });
 
 test("simple worlds without equipment look unchanged and disabling official.items keeps the game playable", async () => {
