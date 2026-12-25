@@ -14,7 +14,7 @@ export function parseDice(spec: string): { count: number; sides: number; mod: nu
 
 export const diceSchema = z.string().trim().regex(DICE).refine((value) => parseDice(value) !== null, "invalid dice expression");
 
-export const itemEffectSchema = z.strictObject({
+export const publicItemEffectSchema = z.strictObject({
   damage: diceSchema.optional().describe("Weapon damage dice when equipped, such as 1d6 or 1d8+1"),
   armor: z.int().min(1).max(20).optional().describe("Armor class bonus when equipped"),
   check: z.strictObject({
@@ -22,6 +22,8 @@ export const itemEffectSchema = z.strictObject({
     modifier: z.int().min(-10).max(10).refine((n) => n !== 0, "modifier cannot be 0"),
   }).optional().describe("Modifier added to checks of one attribute"),
   heal: z.union([z.int().min(1).max(1000), diceSchema]).optional().describe("Hit points restored when used, as an integer or dice like 2d4+2"),
+});
+export const itemEffectSchema = publicItemEffectSchema.extend({
   change: z.record(z.string(), z.int()).optional().describe("Numeric sheet values changed when used, by value id"),
   move: z.record(z.string(), z.string()).optional().describe("Staged sheet values moved when used, by value id"),
 });
@@ -36,7 +38,7 @@ export const itemViewSchema = z.object({
   equipped: z.boolean(),
   usable: z.boolean(),
   price: z.int().min(1).optional(),
-  effects: itemEffectSchema.optional(),
+  effects: publicItemEffectSchema.optional(),
 });
 export type ItemView = z.infer<typeof itemViewSchema>;
 
@@ -120,12 +122,12 @@ export const items = defineContract("items@1", {
       description: "The player buys an item and pays its price in currency; refused without any change when it costs more than they have.",
       input: z.object({
         name: z.string().trim().min(1).max(60).describe("Short name of the item bought"),
-        price: z.int().min(1).max(1_000_000).describe("Price for one item"),
+        price: z.int().min(1).max(1_000_000).optional().describe("Price for one item; must match the world's catalog price when listed"),
         count: z.int().min(1).max(9999).default(1).describe("How many are bought"),
         about: z.string().max(120).default("").describe("Short description of the item; may be empty"),
         slot: z.string().trim().min(1).max(40).optional().describe("Equipment slot if it can be worn or wielded"),
         usable: z.boolean().optional().describe("True if it is a consumable that can be used up"),
-        currency: z.string().trim().min(1).max(60).optional().describe("Currency value id or item id/name when the world sets no default currency"),
+        currency: z.string().trim().min(1).max(60).optional().describe("Optional confirmation of the world's configured currency"),
       }),
       output: z.null(),
       effect: "write",
@@ -137,7 +139,7 @@ export const items = defineContract("items@1", {
         id: z.string().describe("Its id from the list"),
         price: z.int().min(1).max(1_000_000).optional().describe("Price received for one item; uses the item's value when omitted"),
         count: z.int().min(1).max(9999).default(1).describe("How many are sold"),
-        currency: z.string().trim().min(1).max(60).optional().describe("Currency value id or item id/name when the world sets no default currency"),
+        currency: z.string().trim().min(1).max(60).optional().describe("Optional confirmation of the world's configured currency"),
       }),
       output: z.null(),
       effect: "write",
