@@ -583,3 +583,17 @@ Players can play any world with its own defaults in two clicks, or expand **Cust
 - **Pure-data presets (`cli/gameplay.json`)**: defines named gameplay packs (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`), each specifying `main` and `plugins[]` with localized titles and summaries in `cli/texts/`.
 - **Exclusive slots**: narrator (`official.narrator` vs `official.narrator-dialogue`) and combat (`official.combat` vs `official.combat-dnd`) are mutually exclusive; the UI shows them as radio groups and the server and CLI refuse conflicting pairs, untrusted external plugins, or empty plugin sets. Switching between official narrators automatically carries over the world's `world` prompt and strips unused plugin settings cleanly.
 - **Command-line flags (`cli/play.ts`)**: use `--gameplay <pack>` (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`), `--plugins <ids>` (comma-separated or repeatable), and `--without <ids>` when starting a new game. Extensions whose target plugins are turned off are filtered cleanly instead of failing startup.
+
+## Creating, revising and translating a world pack by talking
+
+You can author, revise, and translate pure-data world packs inside your packs folder (`~/.covel-v3/packs/`) from either the command line or the web Home screen without writing code:
+
+```sh
+node cli/pack.ts create "A brass observatory above a canyon of clouds" --id cloud-lens --gameplay chronicle --language en
+node cli/pack.ts revise cloud-lens "Add a cracked bronze telescope facing north"
+node cli/pack.ts translate cloud-lens zh
+node cli/pack.ts check ~/.covel-v3/packs/cloud-lens
+```
+
+- **Pure data only, verified by `checkPack`**: `official.world-author` calls `model@1` (`purpose: "author"`) and writes only `world.json` plus `.md` and `.json` data files — never `.ts` or `.js` code. Every draft is staged in a temporary folder and validated with `cli/pack.ts check` (including bilingual structure/reference parity and a full demo opening + player turn) before being committed atomically; failed drafts write nothing and leave existing packs untouched.
+- **Safety boundaries**: built-in worlds under `worlds/`, symlinks, path traversal, and packs containing plugin code cannot be overwritten or edited. On the web server, the **Create world**, **Revise world**, and **Translate world** controls appear only in private mode with a configured packs folder and are disabled in public mode.
