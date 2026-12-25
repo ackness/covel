@@ -1,6 +1,6 @@
 /* Breeze Stage: luminous coastal visual novel with frosted-glass reading wing, galgame pill choices, and sea-light drift. */
 :root {
-  --theme-blur: 18px; --theme-scrim: 36%;
+  --theme-blur: 18px; --theme-scrim: 35%;
   --ground: #080c15; --surface: rgb(11 17 28 / 0.74); --raised: rgb(20 30 46 / 0.78); --dialog-bg: #101724;
   --rail-bg: rgb(10 15 25 / 0.84); --header-bg: rgb(9 14 23 / 0.82); --input-bg: rgb(8 12 20 / 0.68); --hover-bg: rgb(143 211 220 / 0.16);
   --text: #eff4f8; --muted: #b0c0cd; --accent: #f095b4; --accent-2: #8ecae6; --em-color: #ffd3e1;
