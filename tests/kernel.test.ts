@@ -23,6 +23,7 @@ const idle = { takeOver: async () => null };
 
 /** Goes through JSON like a real store, so nothing is shared by reference. */
 function memoryStorage(games = new Map<string, string[]>()) {
+  const titles = new Map<string, string>();
   return definePlugin({ id: "test.storage", scope: "host" }).provide(storage, {
     async append({ game, expected, step }) {
       const lines = games.get(game) ?? [];
@@ -30,12 +31,26 @@ function memoryStorage(games = new Map<string, string[]>()) {
       games.set(game, [...lines, JSON.stringify(step)]);
       return null;
     },
-    list: async () => [...games.keys()].map((game) => ({ game, origin: JSON.parse(games.get(game)![0]!).call.input, time: "2026-01-01T00:00:00.000Z" })),
+    list: async () =>
+      [...games.keys()].map((game) => ({
+        game,
+        origin: JSON.parse(games.get(game)![0]!).call.input,
+        time: "2026-01-01T00:00:00.000Z",
+        ...(titles.has(game) ? { title: titles.get(game) } : {}),
+      })),
     async read({ game }) {
       return (games.get(game) ?? []).map((line) => JSON.parse(line) as Step);
     },
+    async rename({ game, title }) {
+      if (!games.has(game)) throw fail("not_found", `No game ${game}`);
+      const trimmed = title.trim();
+      if (trimmed) titles.set(game, trimmed);
+      else titles.delete(game);
+      return null;
+    },
     async remove({ game }) {
       games.delete(game);
+      titles.delete(game);
       return null;
     },
   });
@@ -516,6 +531,7 @@ test("a store that stores but answers with an error costs nothing twice", async 
       return (await inner.read!(input, ctx)) as Step[];
     },
     list: async () => [],
+    rename: async () => null,
     remove: async () => null,
   });
   const kernel = createKernel({ plugins: [flaky, echo, counterPlugin] });

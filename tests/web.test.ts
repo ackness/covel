@@ -412,4 +412,32 @@ test("ShownStep exposes seq and parent so any player utterance can be rewritten 
   assert.equal(resent.ok, true);
   const finalEvents = await page();
   assert.ok(finalEvents.some((e) => e.type === "step" && e.step.said === "Better path" && e.step.parent === viewsAfterGoto.seen));
+  const finalViews = finalEvents.at(-1);
+  assert.ok(finalViews && finalViews.type === "views");
+  assert.equal(finalViews.branches.length, 2);
+  assert.equal(finalViews.branches[0]!.active, true);
+  assert.equal(finalViews.branches[1]!.active, false);
+
+  // Switch back to the abandoned branch via goto
+  const switched = await post(`/games/${id}/call`, { name: "kernel@1/goto", input: { step: finalViews.branches[1]!.seq }, request: "g2", seen: finalViews.seen });
+  assert.equal(switched.ok, true);
+  const backEvents = await page();
+  const backScreen = backEvents.find((e) => e.type === "screen");
+  assert.ok(backScreen && backScreen.type === "screen" && backScreen.steps.some((step) => step.said === "Second path"));
+});
+
+test("games can be renamed and cleared, and start reports titles", async (t) => {
+  const { base, post } = await setup(t);
+  const { id } = await post("/games", { world: "mist-harbour", language: "en" });
+  await post(`/games/${id}/rename`, { title: "Night Watch" });
+  const renamed = await (await fetch(`${base}/start`)).json();
+  assert.equal(renamed.games.find((g: { id: string }) => g.id === id)?.title, "Night Watch");
+
+  await post(`/games/${id}/rename`, { title: "   " });
+  const cleared = await (await fetch(`${base}/start`)).json();
+  assert.equal(cleared.games.find((g: { id: string }) => g.id === id)?.title, undefined);
+
+  const missing = await post("/games/no-such-game/rename", { title: "Ghost" });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.error.code, "not_found");
 });

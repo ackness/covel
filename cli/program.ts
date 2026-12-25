@@ -42,7 +42,7 @@ export async function createProgram(options: { games: string; models?: string; d
       ...plugins,
     ],
   });
-  return { kernel, packs, hasModel: config !== undefined };
+  return { kernel, packs, hasModel: config !== undefined, models: config?.text ?? {} };
 }
 
 const fileSetting = z.strictObject({ file: z.record(z.string(), fileName) });

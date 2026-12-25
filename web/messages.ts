@@ -11,10 +11,13 @@ export type Start = {
   themes: { id: string; title: string; modes: ("dark" | "light")[] }[];
   worlds: (Choice & { cover?: string; theme?: string; style?: string; extensions: Choice[] })[];
   /** Newest first. */
-  games: { id: string; world: string | null; time: string }[];
+  games: { id: string; world: string | null; time: string; title?: string }[];
   hasModel: boolean;
+  models: Record<string, string>;
   plugins: (Choice & { labels: Record<string, string> })[];
 };
+
+export type Branch = { seq: number; turn: number; time: string; preview: string; active: boolean };
 
 export type ViewBlock = { plugin: string; block: ReadableBlock };
 
@@ -45,6 +48,7 @@ export type ScreenEvent =
       /** What they could say, never together with a focus. */
       ideas: ViewBlock[];
       undo: boolean;
+      branches: Branch[];
       main: string | null;
       canPropose: boolean;
       on: string[];

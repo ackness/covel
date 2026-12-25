@@ -76,6 +76,8 @@ export type Game = {
   render(shown: Shown, language?: string): ReadableBlock;
   /** The current line of the story, without the steps that were left behind. */
   steps(): readonly Step[];
+  /** Every stored step of this game, including abandoned branches. */
+  allSteps(): readonly Step[];
   subscribe(listener: (event: GameEvent) => void): () => void;
 };
 
@@ -83,11 +85,13 @@ export type Kernel = {
   create(game: NewGame): Promise<Game>;
   open(id: string): Promise<Game>;
   /** Newest first. */
-  list(): Promise<{ game: string; time: string; origin: Json }[]>;
+  list(): Promise<{ game: string; time: string; origin: Json; title?: string }[]>;
   /** Every step of a game, also those that were left behind: all there is to a saved game. */
   save(id: string): Promise<Step[]>;
   /** Makes a new game out of a saved one, after checking that it can be played here. */
   restore(id: string, steps: Step[]): Promise<Game>;
+  /** Sets or clears a game's display title. */
+  rename(id: string, title: string): Promise<void>;
   /** For good. Whoever still has the game open cannot go on. */
   remove(id: string): Promise<void>;
 };
@@ -665,6 +669,7 @@ export function createKernel(options: {
       },
       render,
       steps: () => history.line(history.steps.length - 1),
+      allSteps: () => [...history.steps],
       subscribe: (listener) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
@@ -708,6 +713,9 @@ export function createKernel(options: {
       const saved = parse(z.array(stepSchema).min(1), steps, "saved game") as Step[];
       if (saved[0]!.call.name !== "kernel@1/create") throw fail("invalid_input", "This is not a saved game");
       return openGame(id, undefined, saved);
+    },
+    async rename(id, title) {
+      await hostCall(storage, "rename", { game: id, title });
     },
     async remove(id) {
       const game = await open.get(id)?.catch(() => undefined);

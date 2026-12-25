@@ -64,5 +64,18 @@
   "light_mode": "ライトモード",
   "dark_mode": "ダークモード",
   "turn": "第 {count} ターン",
-  "turn_updates": "このターンの更新 · {count} 件"
+  "turn_updates": "このターンの更新 · {count} 件",
+  "reading_width": "表示幅",
+  "width_narrow": "狭い",
+  "width_normal": "標準",
+  "width_wide": "広い",
+  "models": "モデル設定",
+  "saves": "セーブ",
+  "rename": "名前を変更",
+  "save_name": "セーブ名",
+  "save": "保存",
+  "current": "現在",
+  "branches": "ストーリー分岐",
+  "switch": "切替",
+  "no_branches": "現在は単一のルートです。"
 }

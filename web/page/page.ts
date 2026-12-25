@@ -49,6 +49,7 @@ const ICONS = {
 let language = localStorage.getItem("language") ?? navigator.language;
 let theme = localStorage.getItem("theme") ?? "panel";
 let mode = (localStorage.getItem("mode") as "dark" | "light" | null) ?? null;
+let readingWidth = localStorage.getItem("readingWidth") ?? "normal";
 let info: Start;
 const t = (key: string) => info.texts[key] ?? key;
 const address = (path: string) => `${path}?language=${encodeURIComponent(language)}`;
@@ -124,6 +125,7 @@ async function open(draft = ""): Promise<void> {
   leave();
   leave = () => {};
   document.documentElement.lang = language;
+  document.documentElement.dataset.width = readingWidth;
   const locale = new Intl.Locale(language) as Intl.Locale & { getTextInfo?: () => { direction: string } };
   document.documentElement.dir = locale.getTextInfo?.().direction ?? "ltr";
   const game = location.hash.slice(2);
@@ -184,9 +186,61 @@ function openSettings(world: Start["worlds"][number] | undefined, onModeChange: 
     modeButton.textContent = activeMode(meta) === "dark" ? t("light_mode") : t("dark_mode");
   };
   syncModeRow();
+  const widths = el(
+    "select",
+    {
+      ariaLabel: t("reading_width"),
+      onchange: () => {
+        readingWidth = widths.value;
+        localStorage.setItem("readingWidth", readingWidth);
+        document.documentElement.dataset.width = readingWidth;
+      },
+    },
+    el("option", { value: "narrow", selected: readingWidth === "narrow" }, t("width_narrow")),
+    el("option", { value: "normal", selected: readingWidth === "normal" }, t("width_normal")),
+    el("option", { value: "wide", selected: readingWidth === "wide" }, t("width_wide")),
+  );
+  const modelEntries = Object.entries(info.models);
+  const modelsSection = el(
+    "section",
+    { className: "settings-section" },
+    el("h3", { textContent: t("models") }),
+    modelEntries.length > 0
+      ? el(
+          "dl",
+          { className: "readonly-list" },
+          ...modelEntries.flatMap(([role, name]) => [el("dt", { textContent: role }), el("dd", { textContent: name })]),
+        )
+      : el("small", { textContent: t("no_model") }),
+  );
+  const allExtensions = info.worlds.flatMap((w) => w.extensions.map((ext) => ({ ...ext, worldTitle: w.title })));
+  const pluginsSection = el(
+    "section",
+    { className: "settings-section" },
+    el("h3", { textContent: t("plugins") }),
+    ...info.plugins.map((p) =>
+      el(
+        "div",
+        { className: "readonly-item" },
+        el("strong", { textContent: p.title }),
+        p.summary && el("small", { textContent: p.summary }),
+        p.problem && el("small", { className: "problem", textContent: p.problem }),
+      ),
+    ),
+    allExtensions.length > 0 && el("h3", { textContent: t("extensions") }),
+    ...allExtensions.map((ext) =>
+      el(
+        "div",
+        { className: "readonly-item" },
+        el("strong", { textContent: `${ext.title} (${ext.worldTitle})` }),
+        ext.summary && el("small", { textContent: ext.summary }),
+        ext.problem && el("small", { className: "problem", textContent: ext.problem }),
+      ),
+    ),
+  );
   const dialog: HTMLDialogElement = el(
     "dialog",
-    { ariaLabel: t("settings"), onclick: (e) => e.target === dialog && dialog.close(), onclose: () => dialog.remove() },
+    { className: "settings-dialog", ariaLabel: t("settings"), onclick: (e) => e.target === dialog && dialog.close(), onclose: () => dialog.remove() },
     el(
       "div",
       { className: "adjust" },
@@ -197,7 +251,10 @@ function openSettings(world: Start["worlds"][number] | undefined, onModeChange: 
         el("div", { className: "settings-row" }, el("span", { textContent: t("language") }), languages),
         el("div", { className: "settings-row" }, el("span", { textContent: t("theme") }), themes),
         modeRow,
+        el("div", { className: "settings-row" }, el("span", { textContent: t("reading_width") }), widths),
       ),
+      modelsSection,
+      pluginsSection,
     ),
   );
   document.body.append(dialog);
@@ -343,9 +400,10 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
           { className: "games", ariaLabel: t("continue") },
           el("h2", { textContent: t("continue") }),
           el("small", { textContent: t("save_warning") }),
-          ...games.map(({ id, time }) =>
+          ...games.map(({ id, time, title }) =>
             el("div", {}, el("a", { href: `#/${encodeURIComponent(id)}` },
-              el("time", { dateTime: time, textContent: when.format(new Date(time)) }), el("small", { textContent: id })),
+              title ? el("strong", { textContent: title }) : el("time", { dateTime: time, textContent: when.format(new Date(time)) }),
+              el("small", { textContent: title ? `${when.format(new Date(time))} - ${id}` : id })),
               download(id), el("button", { textContent: t("delete"), onclick: () => askRemoval(id) })),
           ),
         ),
@@ -434,7 +492,7 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     input,
     send,
   );
-  const details = el("dialog", { onclick: (event) => { if (event.target === details) details.close(); } });
+  const details = el("dialog", { onclick: (event) => { if (event.target === details) details.close(); }, onclose: () => details.classList.remove("side-drawer") });
   const drawerBody = el("div", { className: "drawer-body" });
   const drawer: HTMLDialogElement = el(
     "dialog",
@@ -678,13 +736,117 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     if (plugin) node.dataset.plugin = plugin;
     return node;
   };
-  function adjustGame({ on, main, extensions, seen, canPropose }: Extract<ScreenEvent, { type: "views" }>) {
+  function adjustGame(view: Extract<ScreenEvent, { type: "views" }>) {
+    const { on, main, extensions, seen, canPropose, branches } = view;
     const change = (input: Json) => {
       details.close();
       void call("kernel@1/change", input, undefined, seen);
     };
     const close = el("button", { textContent: t("close"), onclick: () => details.close() });
     const head = el("div", { className: "drawer-head" }, el("h2", { textContent: t("adjust") }), close);
+    const when = new Intl.DateTimeFormat(language, { dateStyle: "short", timeStyle: "short" });
+
+    // Story routes (branches)
+    const branchesSection = el(
+      "section",
+      { className: "drawer-section" },
+      el("h3", { textContent: t("branches") }),
+      branches.length > 1
+        ? el(
+            "div",
+            { className: "branch-list" },
+            ...branches.map((b) =>
+              el(
+                "div",
+                { className: b.active ? "branch-item active" : "branch-item" },
+                el(
+                  "div",
+                  { className: "branch-meta" },
+                  el("strong", { textContent: t("turn").replace("{count}", String(b.turn)) }),
+                  b.active && el("span", { className: "badge", textContent: t("current") }),
+                  el("small", { textContent: when.format(new Date(b.time)) }),
+                ),
+                b.preview && el("p", { className: "branch-preview", textContent: b.preview }),
+                !b.active &&
+                  el("button", {
+                    type: "button",
+                    textContent: t("switch"),
+                    onclick: () => {
+                      details.close();
+                      void call("kernel@1/goto", { step: b.seq }, undefined, seen);
+                    },
+                  }),
+              ),
+            ),
+          )
+        : el("small", { textContent: t("no_branches") }),
+    );
+
+    // Saves (switch, rename, delete)
+    const worldGames = info.games.filter((g) => g.world === (world?.id ?? null) || g.world === null);
+    const savesList = el("div", { className: "save-list" });
+    const renderSaves = () => {
+      savesList.replaceChildren(
+        ...worldGames.map((g) => {
+          const isCurrent = g.id === gameId;
+          const row = el("div", { className: isCurrent ? "save-item active" : "save-item" });
+          const showNormal = () => {
+            const label = g.title ?? g.id;
+            const titleEl = isCurrent
+              ? el("strong", { textContent: label })
+              : el("a", { href: `#/${encodeURIComponent(g.id)}`, textContent: label, onclick: () => details.close() });
+            const renameBtn = el("button", { type: "button", textContent: t("rename"), onclick: showRename });
+            const delBtn = el("button", {
+              type: "button",
+              className: "problem",
+              textContent: t("delete"),
+              onclick: () => {
+                details.close();
+                askRemoval(g.id);
+              },
+            });
+            row.replaceChildren(
+              el(
+                "div",
+                { className: "save-info" },
+                el("div", { className: "save-title-row" }, titleEl, isCurrent && el("span", { className: "badge", textContent: t("current") })),
+                el("small", { textContent: `${when.format(new Date(g.time))}${g.title ? ` - ${g.id}` : ""}` }),
+              ),
+              el("div", { className: "save-actions" }, renameBtn, delBtn),
+            );
+          };
+          const showRename = () => {
+            const nameInput = el("input", { type: "text", value: g.title ?? "", placeholder: g.id, ariaLabel: t("save_name"), maxLength: 120 });
+            const err = el("small", { className: "problem" });
+            const saveBtn = el("button", { type: "submit", className: "primary", textContent: t("save") });
+            const cancelBtn = el("button", { type: "button", textContent: t("cancel"), onclick: showNormal });
+            const renameForm = el("form", { className: "rename-form" }, nameInput, el("div", { className: "save-actions" }, saveBtn, cancelBtn), err);
+            renameForm.onsubmit = async (event) => {
+              event.preventDefault();
+              saveBtn.disabled = true;
+              const nextTitle = nameInput.value.trim();
+              const res = await post<null>(`/games/${encodeURIComponent(g.id)}/rename`, { title: nextTitle });
+              saveBtn.disabled = false;
+              if (res && !res.ok) {
+                err.textContent = t(res.error.code);
+                return;
+              }
+              if (nextTitle) g.title = nextTitle;
+              else delete g.title;
+              showNormal();
+            };
+            row.replaceChildren(renameForm);
+            nameInput.focus();
+            nameInput.select();
+          };
+          showNormal();
+          return row;
+        }),
+      );
+    };
+    renderSaves();
+    const savesSection = el("section", { className: "drawer-section" }, el("h3", { textContent: t("saves") }), savesList);
+
     const wish = el("textarea", { placeholder: t("wish"), ariaLabel: t("wish"), required: true });
     const form = el("form", {}, wish, el("button", { className: "primary", textContent: t("review") }));
     const result = el("div", { ariaLive: "polite" });
@@ -700,13 +862,13 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
       const cards = proposalCards(add, info.plugins, language);
       if (!cards.length) {
         result.textContent = note ?? t("invalid_input");
-        body.replaceChildren(head, form, result, choices);
+        body.replaceChildren(head, branchesSection, savesSection, form, result, choices);
       } else body.replaceChildren(head, ...cards.map((card) => draw(card)),
         el("div", { className: "choices" }, el("button", { textContent: t("cancel"), onclick: () => details.close() }),
           el("button", { className: "primary", textContent: t("confirm"), onclick: () => change({ add }) })));
     };
     const available = world?.extensions.filter((e) => !extensions.includes(e.id)) ?? [];
-    const choices = el("div", {},
+    const choices = el("div", { className: "drawer-section" },
       available.length > 0 && el("h3", { textContent: t("extensions") }),
       ...available.map((e) => optionRow(e, el("button", { textContent: t("add"), disabled: !!e.problem, onclick: () => change({ extension: e.id }) }))),
       el("h3", { textContent: t("plugins") }),
@@ -715,7 +877,8 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
         return optionRow(p, el("input", { type: "checkbox", role: "switch", checked, onchange: () => change({ [checked ? "off" : "on"]: [p.id] }) }));
       }));
     const offer = info.hasModel ? canPropose && form : el("small", { textContent: t("no_model") });
-    const body = el("div", { className: "adjust" }, head, offer, result, choices);
+    const body = el("div", { className: "adjust" }, head, branchesSection, savesSection, offer, result, choices);
+    details.classList.add("side-drawer");
     details.ariaLabel = t("adjust");
     details.replaceChildren(body);
     details.showModal();

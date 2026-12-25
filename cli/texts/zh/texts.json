@@ -64,5 +64,18 @@
   "light_mode": "浅色模式",
   "dark_mode": "深色模式",
   "turn": "第 {count} 回合",
-  "turn_updates": "本回合更新 · {count} 项"
+  "turn_updates": "本回合更新 · {count} 项",
+  "reading_width": "阅读宽度",
+  "width_narrow": "窄",
+  "width_normal": "标准",
+  "width_wide": "宽",
+  "models": "模型分工",
+  "saves": "存档",
+  "rename": "改名",
+  "save_name": "存档名称",
+  "save": "保存",
+  "current": "当前",
+  "branches": "故事路线",
+  "switch": "切换",
+  "no_branches": "目前只有一条路线。"
 }

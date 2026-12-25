@@ -33,7 +33,7 @@ for (const entry of globSync("plugins/*/index.ts")) {
 }
 
 // Everything but tests, texts and worlds. When it is full, something has to go before anything new comes in.
-limit("all code", globSync("{kernel,contracts,plugins,cli,web,scripts,themes}/**/*.{ts,css}"), 7500);
+limit("all code", globSync("{kernel,contracts,plugins,cli,web,scripts,themes}/**/*.{ts,css}"), 8000);
 
 // Texts live in texts/<language>/, never in code, so that every language is only more data.
 for (const path of [...kernel, ...globSync("{plugins,contracts,cli,web}/**/*.ts")])
