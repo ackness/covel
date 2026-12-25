@@ -124,6 +124,36 @@ const SPEECH_TIMEOUT = 60_000;
 const IMAGE_TIMEOUT = 120_000;
 const MAX_SPEECH_BYTES = 15 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGE_HTTP_BYTES = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 256 * 1024;
+
+function cappedFetch(base: typeof fetch | undefined, limit: number): typeof fetch {
+  return async (input, init) => {
+    const res = await (base ?? fetch)(input, init);
+    const declared = Number(res.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > limit) {
+      void res.body?.cancel().catch(() => {});
+      throw fail("save_too_large", `Response exceeds ${limit} byte limit`);
+    }
+    if (!res.body) return res;
+    const reader = res.body.getReader();
+    let seen = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const { value, done } = await reader.read();
+        if (done) return controller.close();
+        seen += value.byteLength;
+        if (seen > limit) {
+          void reader.cancel().catch(() => {});
+          controller.error(fail("save_too_large", `Response exceeds ${limit} byte limit`));
+          return;
+        }
+        controller.enqueue(value);
+      },
+      cancel(reason) { return reader.cancel(reason); },
+    });
+    return new Response(stream, { status: res.status, statusText: res.statusText, headers: res.headers });
+  };
+}
 
 function detectImageMime(bytes: Uint8Array): string | null {
   const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -141,7 +171,8 @@ function detectAudioMime(bytes: Uint8Array): string | null {
     return "audio/webm";
   if (b.length >= 10 && b.subarray(0, 3).toString("ascii") === "ID3" && b[3]! < 0xff && b[4]! < 0xff && (b[6]! | b[7]! | b[8]! | b[9]!) < 0x80)
     return "audio/mpeg";
-  if (b.length >= 3 && b[0] === 0xff && (b[1]! & 0xe0) === 0xe0 && (b[1]! & 0x18) !== 0x08 && (b[1]! & 0x06) !== 0x00) return "audio/mpeg";
+  if (b.length >= 4 && b[0] === 0xff && (b[1]! & 0xe0) === 0xe0 && (b[1]! & 0x18) !== 0x08 && (b[1]! & 0x06) !== 0x00 && (b[2]! & 0xf0) !== 0x00 && (b[2]! & 0xf0) !== 0xf0 && (b[2]! & 0x0c) !== 0x0c)
+    return "audio/mpeg";
   return null;
 }
 
@@ -214,31 +245,42 @@ function resolveTarget(config: ModelsConfig, keys: Record<string, SavedKey>, pur
 }
 
 function resolveSpeechTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch): { name: string; apiKey?: string; model: SpeechModel } {
+  if (!Object.hasOwn(config.text, "speech") || !config.text.speech) throw fail("unavailable", 'No model is configured for "speech"');
   const { name, providerName, modelId, type, targetUrl, apiKey } = resolveProvider(config, keys, purpose, false);
   if (type !== "openai" && type !== "openai-compatible") throw fail("unavailable", `Provider type "${type}" does not support speech`);
-  return { name, apiKey, model: createOpenAI({ name: providerName, baseURL: targetUrl, apiKey: apiKey ?? "", fetch: fetchImpl }).speech(modelId) };
+  return { name, apiKey, model: createOpenAI({ name: providerName, baseURL: targetUrl, apiKey: apiKey ?? "", fetch: cappedFetch(fetchImpl, MAX_SPEECH_BYTES) }).speech(modelId) };
 }
 
 function resolveImageTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch): { name: string; apiKey?: string; model: ImageModel } {
+  if (!Object.hasOwn(config.text, "image") || !config.text.image) throw fail("unavailable", 'No model is configured for "image"');
   const { name, providerName, modelId, type, targetUrl, apiKey } = resolveProvider(config, keys, purpose, false);
-  if (type === "openai") return { name, apiKey, model: createOpenAI({ name: providerName, baseURL: targetUrl, apiKey: apiKey ?? "", fetch: fetchImpl }).imageModel(modelId) };
-  if (type === "openai-compatible") return { name, apiKey, model: createOpenAICompatible({ name: providerName, baseURL: targetUrl, apiKey, fetch: fetchImpl }).imageModel(modelId) };
-  if (type === "google") return { name, apiKey, model: createGoogleGenerativeAI({ name: providerName, baseURL: targetUrl, apiKey: apiKey ?? "", fetch: fetchImpl }).imageModel(modelId) };
+  const limited = cappedFetch(fetchImpl, MAX_IMAGE_HTTP_BYTES);
+  if (type === "openai") return { name, apiKey, model: createOpenAI({ name: providerName, baseURL: targetUrl, apiKey: apiKey ?? "", fetch: limited }).imageModel(modelId) };
+  if (type === "openai-compatible") return { name, apiKey, model: createOpenAICompatible({ name: providerName, baseURL: targetUrl, apiKey, fetch: limited }).imageModel(modelId) };
+  if (type === "google") return { name, apiKey, model: createGoogleGenerativeAI({ name: providerName, baseURL: targetUrl, apiKey: apiKey ?? "", fetch: limited }).imageModel(modelId) };
   throw fail("unavailable", `Provider type "${type}" does not support image generation`);
 }
 
 export type MediaAssetSink = {
   reserve(input: { kind: "image" | "audio"; label?: string; gameId?: string }): { id: string } | Promise<{ id: string }>;
-  put(input: { id: string; kind: "image" | "audio"; mime: string; data: string }): unknown | Promise<unknown>;
+  put(input: { id?: string; kind: "image" | "audio"; mime: string; data: string; label?: string; gameId?: string }): { id: string } | Promise<{ id: string }>;
   fail(input: { id: string; reason: string }): unknown | Promise<unknown>;
 };
 export type SpeechAssetSink = MediaAssetSink;
+
+const mediaErrorCode = (error: unknown, aborted?: boolean) => {
+  if (aborted) return "cancelled";
+  const code = toFailure(error).code;
+  if (code === "save_too_large" || code === "invalid_input") return code;
+  const cause = error instanceof Error && error.cause ? toFailure(error.cause).code : undefined;
+  return cause === "save_too_large" || cause === "invalid_input" ? cause : "unavailable";
+};
 
 /** Generates speech audio on explicit request through the Vercel AI SDK, optionally storing it in assets@1. */
 export async function synthesizeSpeech(
   source: ModelsSource,
   input: { text: string; voice?: string; format?: SpeechFormat; purpose?: string; label?: string; gameId?: string },
-  options: { fetch?: typeof fetch; timeout?: number; signal?: AbortSignal; assets?: SpeechAssetSink } = {},
+  options: { fetch?: typeof fetch; timeout?: number; signal?: AbortSignal; assets?: MediaAssetSink; reserveBefore?: boolean } = {},
 ): Promise<{ model: string; mime: string; asset?: string; audioBase64?: string }> {
   const { config, keys = {}, fetch: sourceFetch, scrub } = typeof source === "function" ? source() : { config: source, keys: {} };
   if (!config) throw fail("unavailable", "No speech model is configured");
@@ -247,8 +289,9 @@ export async function synthesizeSpeech(
   try { target = resolveSpeechTarget(config, keys, input.purpose ?? "speech", options.fetch ?? sourceFetch); }
   catch (error) { const f = toFailure(error); throw fail(f.code === "internal" ? "unavailable" : f.code, clean(f.message)); }
   if (options.signal?.aborted) throw fail("cancelled", "Stopped");
-  const reserved = options.assets
-    ? await options.assets.reserve({ kind: "audio", label: (input.label ?? input.text).trim().slice(0, 120) || undefined, gameId: input.gameId })
+  const label = (input.label ?? input.text).trim().slice(0, 120) || undefined;
+  const reserved = options.assets && options.reserveBefore !== false
+    ? await options.assets.reserve({ kind: "audio", label, gameId: input.gameId })
     : undefined;
   const timeout = AbortSignal.timeout(options.timeout ?? SPEECH_TIMEOUT);
   const abortSignal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
@@ -262,18 +305,16 @@ export async function synthesizeSpeech(
     const mime = detectAudioMime(bytes);
     if (!mime) throw fail("unavailable", `${target.name} returned unsupported audio`);
     const audioBase64 = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
-    if (reserved && options.assets) {
-      await options.assets.put({ id: reserved.id, kind: "audio", mime, data: audioBase64 });
-      return { model: target.name, mime, asset: reserved.id };
+    if (options.assets) {
+      const saved = await options.assets.put({ ...(reserved ? { id: reserved.id } : { label, gameId: input.gameId }), kind: "audio", mime, data: audioBase64 });
+      return { model: target.name, mime, asset: reserved?.id ?? saved.id };
     }
     return { model: target.name, mime, audioBase64 };
   } catch (error) {
     const raw = error instanceof Error ? error.message : String(error);
     const cleaned = clean(raw.startsWith(`${target.name} `) ? raw : `${target.name} failed: ${raw}`, target.apiKey);
     if (reserved && options.assets) try { await options.assets.fail({ id: reserved.id, reason: cleaned.slice(0, 300) }); } catch {}
-    const { code } = toFailure(error);
-    const outCode = options.signal?.aborted ? "cancelled" : code === "save_too_large" || code === "invalid_input" ? code : "unavailable";
-    throw fail(outCode, cleaned, { retryable: !abortSignal.aborted && temporary(error) });
+    throw fail(mediaErrorCode(error, options.signal?.aborted), cleaned, { retryable: !abortSignal.aborted && temporary(error) });
   }
 }
 
@@ -281,7 +322,7 @@ export async function synthesizeSpeech(
 export async function generatePicture(
   source: ModelsSource,
   input: { prompt: string; size?: string; aspectRatio?: string; purpose?: string; label?: string; gameId?: string; async?: boolean },
-  options: { fetch?: typeof fetch; timeout?: number; signal?: AbortSignal; assets?: MediaAssetSink; allowAsync?: boolean } = {},
+  options: { fetch?: typeof fetch; timeout?: number; signal?: AbortSignal; assets?: MediaAssetSink; allowAsync?: boolean; reserveBefore?: boolean } = {},
 ): Promise<{ model: string; asset?: string; pending: boolean; mime?: string; imageBase64?: string; done?: Promise<void> }> {
   const { config, keys = {}, fetch: sourceFetch, scrub } = typeof source === "function" ? source() : { config: source, keys: {} };
   if (!config) throw fail("unavailable", "No image model is configured");
@@ -290,10 +331,12 @@ export async function generatePicture(
   try { target = resolveImageTarget(config, keys, input.purpose ?? "image", options.fetch ?? sourceFetch); }
   catch (error) { const f = toFailure(error); throw fail(f.code === "internal" ? "unavailable" : f.code, clean(f.message)); }
   if (options.signal?.aborted) throw fail("cancelled", "Stopped");
-  const reserved = options.assets
-    ? await options.assets.reserve({ kind: "image", label: (input.label ?? input.prompt).trim().slice(0, 120) || undefined, gameId: input.gameId })
+  const label = (input.label ?? input.prompt).trim().slice(0, 120) || undefined;
+  const doAsync = Boolean(input.async && options.assets && options.allowAsync);
+  const reserved = options.assets && (doAsync || options.reserveBefore !== false)
+    ? await options.assets.reserve({ kind: "image", label, gameId: input.gameId })
     : undefined;
-  const run = async (): Promise<{ mime: string; imageBase64: string }> => {
+  const run = async (): Promise<{ mime: string; imageBase64: string; asset?: string }> => {
     const timeout = AbortSignal.timeout(options.timeout ?? IMAGE_TIMEOUT);
     const abortSignal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
     try {
@@ -307,23 +350,21 @@ export async function generatePicture(
       const mime = detectImageMime(bytes);
       if (!mime) throw fail("unavailable", `${target.name} returned unsupported image`);
       const imageBase64 = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
-      if (reserved && options.assets) await options.assets.put({ id: reserved.id, kind: "image", mime, data: imageBase64 });
+      if (options.assets) {
+        const saved = await options.assets.put({ ...(reserved ? { id: reserved.id } : { label, gameId: input.gameId }), kind: "image", mime, data: imageBase64 });
+        return { mime, imageBase64, asset: reserved?.id ?? saved.id };
+      }
       return { mime, imageBase64 };
     } catch (error) {
       const raw = error instanceof Error ? error.message : String(error);
       const cleaned = clean(raw.startsWith(`${target.name} `) ? raw : `${target.name} failed: ${raw}`, target.apiKey);
       if (reserved && options.assets) try { await options.assets.fail({ id: reserved.id, reason: cleaned.slice(0, 300) }); } catch {}
-      const { code } = toFailure(error);
-      const outCode = options.signal?.aborted ? "cancelled" : code === "save_too_large" || code === "invalid_input" ? code : "unavailable";
-      throw fail(outCode, cleaned, { retryable: !abortSignal.aborted && temporary(error) });
+      throw fail(mediaErrorCode(error, options.signal?.aborted), cleaned, { retryable: !abortSignal.aborted && temporary(error) });
     }
   };
-  if (input.async && reserved && options.assets && options.allowAsync) {
-    const done = run().then(() => {}, () => {});
-    return { model: target.name, asset: reserved.id, pending: true, done };
-  }
-  const { mime, imageBase64 } = await run();
-  return reserved ? { model: target.name, asset: reserved.id, pending: false, mime } : { model: target.name, pending: false, mime, imageBase64 };
+  if (doAsync && reserved) return { model: target.name, asset: reserved.id, pending: true, done: run().then(() => {}, () => {}) };
+  const { mime, imageBase64, asset } = await run();
+  return asset ? { model: target.name, asset, pending: false, mime } : { model: target.name, pending: false, mime, imageBase64 };
 }
 
 /** Tests reachability and credentials for one provider/model through the Vercel AI SDK. */
@@ -436,13 +477,13 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
     },
   })
     .provide(speech, {
-      speak: (input, ctx) => synthesizeSpeech(source, input, { fetch: options.fetch, timeout: options.timeout, signal: ctx.signal, assets: options.assets ?? ctx.use?.assets?.[0] }),
+      speak: (input, ctx) => synthesizeSpeech(source, input, { fetch: options.fetch, timeout: options.timeout, signal: ctx.signal, assets: options.assets ?? ctx.use?.assets?.[0], reserveBefore: false }),
     })
     .provide(image, {
       async generate(input, ctx) {
         const sink = options.assets ?? ctx.use?.assets?.[0];
         const { done: _, ...out } = await generatePicture(source, input, {
-          fetch: options.fetch, timeout: options.timeout, signal: options.assets && input.async ? undefined : ctx.signal, assets: sink, allowAsync: Boolean(options.assets),
+          fetch: options.fetch, timeout: options.timeout, signal: options.assets && input.async ? undefined : ctx.signal, assets: sink, allowAsync: Boolean(options.assets), reserveBefore: false,
         });
         return out;
       },
