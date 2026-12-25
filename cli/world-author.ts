@@ -254,12 +254,21 @@ const fileRefOf = (raw: Json): string | Record<string, string> | undefined =>
     ? (raw.file as string | Record<string, string>)
     : undefined;
 
+function resolvePackLang(keys: string[], rawTag: string): string {
+  const tag = canonicalLanguage(rawTag);
+  if (keys.includes(tag)) return tag;
+  const ci = keys.find((k) => k.toLowerCase() === tag.toLowerCase());
+  if (ci) return ci;
+  const base = tag.split("-")[0]!.toLowerCase();
+  return keys.find((k) => k.toLowerCase() === base) ?? base;
+}
+
 function resolveSettingsForLang(pack: WorldPackData, lang: string): Record<string, Record<string, Json>> {
   const out: Record<string, Record<string, Json>> = {};
   for (const [pluginId, fields] of Object.entries(pack.manifest.settings)) {
     out[pluginId] = Object.fromEntries(Object.entries(fields).map(([field, raw]) => {
       const ref = fileRefOf(raw);
-      const name = typeof ref === "string" ? ref : ref ? (ref[lang] ?? ref.en ?? Object.values(ref)[0]) : undefined;
+      const name = typeof ref === "string" ? ref : ref ? (ref[lang] ?? ref[lang.split("-")[0]!.toLowerCase()] ?? ref.en ?? Object.values(ref)[0]) : undefined;
       if (name && name in pack.files) return [field, name.endsWith(".json") ? (parseJson(pack.files[name]!, name) as Json) : pack.files[name]!];
       return [field, raw];
     }));
@@ -268,7 +277,7 @@ function resolveSettingsForLang(pack: WorldPackData, lang: string): Record<strin
 }
 
 function applyEditorPatch(existing: WorldPackData, input: WorldEditorSubmit): WorldPackData {
-  const lang = canonicalLanguage(input.language).split("-")[0]!.toLowerCase();
+  const lang = resolvePackLang(Object.keys(existing.manifest.title), input.language);
   const manifest = structuredClone(existing.manifest);
   const files: Record<string, string> = { ...existing.files };
   manifest.title[lang] = input.title;
@@ -283,14 +292,21 @@ function applyEditorPatch(existing: WorldPackData, input: WorldEditorSubmit): Wo
     const prevFields = existing.manifest.settings[pluginId] ?? {};
     const fields: Record<string, Json> = {};
     for (const [field, value] of Object.entries(input.settings[pluginId] ?? {})) {
-      const ref = prevFields[field] !== undefined ? fileRefOf(prevFields[field]!) : undefined;
+      const prevRaw =
+        prevFields[field] !== undefined
+          ? prevFields[field]!
+          : pluginId === manifest.main && field === "world"
+            ? existing.manifest.settings[existing.manifest.main]?.world
+            : undefined;
+      const ref = prevRaw !== undefined ? fileRefOf(prevRaw) : undefined;
       if (ref) {
         const map = typeof ref === "string" ? { [lang]: ref } : { ...ref };
-        let fileName = map[lang];
+        const fileKey = map[lang] ? lang : resolvePackLang(Object.keys(map), lang);
+        let fileName = map[fileKey];
         if (!fileName) {
           const sample = map.en ?? Object.values(map)[0] ?? `${field}.json`;
           const dot = sample.lastIndexOf(".");
-          fileName = `${sample.slice(0, dot).replace(/\.[a-z]{2,3}$/, "")}.${lang}${sample.slice(dot)}`;
+          fileName = `${sample.slice(0, dot).replace(/\.[a-z]{2,3}(?:-[A-Za-z0-9]+)*$/, "")}.${lang.toLowerCase()}${sample.slice(dot)}`;
           map[lang] = fileName;
         }
         if (DATA_FILE.test(fileName) && fileName !== "world.json") {
@@ -300,7 +316,7 @@ function applyEditorPatch(existing: WorldPackData, input: WorldEditorSubmit): Wo
         }
       }
       if (pluginId === manifest.main && field === "world" && typeof value === "string") {
-        const fileName = `world.${lang}.md`;
+        const fileName = `world.${lang.toLowerCase()}.md`;
         files[fileName] = value;
         fields[field] = { file: { [lang]: fileName } };
         continue;
@@ -317,8 +333,8 @@ function applyEditorPatch(existing: WorldPackData, input: WorldEditorSubmit): Wo
 export async function readWorldEditorState(packsDir: string, slug: string, language = "en", gamesFile?: string): Promise<WorldEditorState> {
   const pack = readWorldPackData(packsDir, slug);
   const languages = Object.keys(pack.manifest.title);
-  const wanted = canonicalLanguage(language).split("-")[0]!.toLowerCase();
-  const lang = languages.includes(wanted) ? wanted : languages[0]!;
+  const matched = resolvePackLang(languages, language);
+  const lang = languages.includes(matched) ? matched : languages[0]!;
   const packs = findPacks({ packs: resolve(packsDir) });
   const schemas = (await pluginSchemasFor(packsDir, [...packs.plugins.keys()], gamesFile)) as Record<string, SchemaNode>;
   return {
@@ -335,12 +351,15 @@ export async function checkWorldEditorData(packsDir: string, slug: string, rawIn
   return { ok: staged.problems.length === 0, problems: staged.problems };
 }
 
-/** Validates via checkPack and saves world editor changes atomically. */
+/** Validates via checkPack and saves world editor changes atomically (serialized inside commitWrap when supplied). */
 export async function saveWorldEditorData(packsDir: string, slug: string, rawInput: unknown, opts: { gamesFile?: string; commitWrap?: CommitWrap } = {}) {
-  const staged = await stageAndValidate(packsDir, slug, applyEditorPatch(readWorldPackData(packsDir, slug), editorSubmitSchema.parse(rawInput)), { mode: "update", gamesFile: opts.gamesFile });
-  if (staged.problems.length > 0 || !staged.commit) { staged.cleanup(); throw fail("invalid_input", staged.problems.join("\n")); }
-  try { return opts.commitWrap ? await opts.commitWrap(() => staged.commit!()) : staged.commit(); }
-  catch (err) { staged.cleanup(); throw err; }
+  const input = editorSubmitSchema.parse(rawInput);
+  const run = async () => {
+    const staged = await stageAndValidate(packsDir, slug, applyEditorPatch(readWorldPackData(packsDir, slug), input), { mode: "update", gamesFile: opts.gamesFile });
+    if (staged.problems.length > 0 || !staged.commit) { staged.cleanup(); throw fail("invalid_input", staged.problems.join("\n")); }
+    return staged.commit();
+  };
+  return opts.commitWrap ? opts.commitWrap(run) : run();
 }
 
 export async function authorTranslateWorld(opts: { packsDir: string; slug: string; targetLanguage: string; sourceLanguage?: string; modelsPath?: string; gamesFile?: string; modelPlugin?: Plugin; commitWrap?: CommitWrap }) {

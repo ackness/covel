@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkPack } from "../cli/check.ts";
-import { findPacks } from "../cli/packs.ts";
+import { findPacks, worldsFolder } from "../cli/packs.ts";
 import { createProgram } from "../cli/program.ts";
-import { authorCreateWorld, authorTranslateWorld, checkWorldEditorData, readWorldEditorState, saveWorldEditorData } from "../cli/world-author.ts";
+import { authorCreateWorld, authorTranslateWorld, checkWorldEditorData, readWorldEditorState, readWorldPackData, saveWorldEditorData } from "../cli/world-author.ts";
 import type { WorldEditorState } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
@@ -81,6 +81,59 @@ test("world editor reads schemas, checks without mutating disk, saves atomically
   assert.match(await readFile(join(created.folder, "world.en.md"), "utf8"), /brass clapper/);
   assert.equal(await readFile(join(created.folder, "world.zh.md"), "utf8"), zhBefore);
   assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), created.folder, gamesDb)).problems, []);
+
+  // Regression #3a: Switching narrator on a bilingual world preserves world.zh.md and full { file: { en, zh } } map!
+  await saveWorldEditorData(packsDir, "silver-bell", {
+    language: "en",
+    title: "Silver Bell Dialogue",
+    summary: "Dialogue narrator.",
+    main: "official.narrator-dialogue",
+    plugins: state.plugins.map((id) => (id === "official.narrator" ? "official.narrator-dialogue" : id)),
+    settings: {
+      ...Object.fromEntries(Object.entries(state.settings).filter(([k]) => k !== "official.narrator")),
+      "official.narrator-dialogue": { world: "# Silver Bell Dialogue\n\nSpoken lines only.\n" },
+    },
+  }, { gamesFile: gamesDb });
+  const swapped = readWorldPackData(packsDir, "silver-bell");
+  assert.deepEqual(swapped.manifest.settings["official.narrator-dialogue"]?.world, { file: { en: "world.en.md", zh: "world.zh.md" } });
+  assert.equal(await readFile(join(created.folder, "world.zh.md"), "utf8"), zhBefore);
+  assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), created.folder, gamesDb)).problems, []);
+
+  // Regression #3b: Regional language key ("zh-CN") updates the exact existing key without creating a duplicate "zh"!
+  const regDir = join(packsDir, "regional-world");
+  await mkdir(regDir, { recursive: true });
+  await writeFile(join(regDir, "world.en.md"), "# Regional\n\nEnglish.\n");
+  await writeFile(join(regDir, "world.zh-cn.md"), "# Regional ZH\n\nChinese.\n");
+  await writeFile(join(regDir, "world.json"), JSON.stringify({
+    title: { en: "Regional", "zh-CN": "Regional CN" },
+    summary: { en: "En", "zh-CN": "Cn" },
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    settings: { "official.narrator": { world: { file: { en: "world.en.md", "zh-CN": "world.zh-cn.md" } } } },
+  }));
+  const regState = await readWorldEditorState(packsDir, "regional-world", "zh-CN", gamesDb);
+  assert.equal(regState.language, "zh-CN");
+  await saveWorldEditorData(packsDir, "regional-world", {
+    language: "zh-CN", title: "Regional CN Updated", summary: "Cn2", main: "official.narrator", plugins: ["official.narrator"],
+    settings: { "official.narrator": { world: "# Updated CN\n\nStill regional.\n" } },
+  }, { gamesFile: gamesDb });
+  const regSaved = readWorldPackData(packsDir, "regional-world");
+  assert.deepEqual(Object.keys(regSaved.manifest.title).sort(), ["en", "zh-CN"]);
+  assert.equal(regSaved.manifest.title["zh-CN"], "Regional CN Updated");
+  assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), regDir, gamesDb)).problems, []);
+
+  // Regression #1 (backend): copying complex bilingual worlds (lantern-barrow, last-train, haruka-academy) round-trips cleanly!
+  for (const builtin of ["lantern-barrow", "last-train", "haruka-academy"]) {
+    const slug = `copy-${builtin}`;
+    await cp(join(worldsFolder, builtin), join(packsDir, slug), { recursive: true });
+    const ed = await readWorldEditorState(packsDir, slug, "en", gamesDb);
+    const chk = await checkWorldEditorData(packsDir, slug, {
+      language: ed.language, title: `${ed.title} Edited`, summary: ed.summary,
+      main: ed.main, ...(ed.first ? { first: ed.first } : {}), ...(ed.theme ? { theme: ed.theme } : {}),
+      plugins: ed.plugins, settings: ed.settings,
+    }, gamesDb);
+    assert.deepEqual(chk, { ok: true, problems: [] }, `${builtin} failed checkWorldEditorData`);
+  }
 });
 
 test("Web /worlds/editor API enforces auth, CSRF, publicMode, :memory:, built-in refusal, traversal refusal, and plays edited world", async (t) => {

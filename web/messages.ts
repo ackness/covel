@@ -14,6 +14,7 @@ export type SchemaNode = {
   multipleOf?: number;
   minLength?: number;
   maxLength?: number;
+  minItems?: number;
   items?: SchemaNode;
   properties?: Record<string, SchemaNode>;
   required?: string[];

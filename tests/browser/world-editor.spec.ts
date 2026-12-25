@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { cp, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
+import { worldsFolder } from "../../cli/packs.ts";
 import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startServer, waitForState } from "./harness.ts";
 
 let browser: Browser;
@@ -68,15 +72,38 @@ test("schema-driven world editor checks valid/invalid edits, saves atomically, p
   await sendAnswer(desk.page, "Listen to the brass pendulum");
   desk.assertNoErrors();
 
-  // 2. Phone zh-CN: localized Edit world dialog renders cleanly with zero overflow.
+  // 2. Complex bilingual packs (lantern-barrow, last-train, haruka-academy) round-trip through createSchemaForm -> Check -> Save!
+  const complexPacks = await mkdtemp(join(tmpdir(), "covel-g3-complex-"));
+  t.after(() => rm(complexPacks, { recursive: true, force: true }));
+  for (const builtin of ["lantern-barrow", "last-train", "haruka-academy"]) {
+    await cp(join(worldsFolder, builtin), join(complexPacks, `copy-${builtin}`), { recursive: true });
+  }
+  const complexServer = await startServer(t, { args: ["--packs", complexPacks] });
+  const complex = await openApp(t, { browser, server: complexServer, viewport: VIEWPORTS.desktop });
+  for (const label of ["Lantern Barrow", "Last Train", "Haruka Academy"]) {
+    // findPacks lists built-in worlds before packsDir copies, so .last() selects the editable copy.
+    await complex.page.locator("nav.worlds button", { hasText: label }).last().click();
+    await complex.page.getByRole("button", { name: "Edit world" }).click();
+    const ced = complex.page.locator("dialog.editor-dialog[open]");
+    await ced.waitFor({ state: "visible" });
+    await ced.getByRole("textbox", { name: "World title" }).fill(`${label} Copy`);
+    await ced.getByRole("button", { name: "Check" }).click();
+    await ced.locator(".editor-ok").waitFor({ state: "visible" });
+    await ced.getByRole("button", { name: "Save" }).click();
+    await ced.waitFor({ state: "detached" });
+    await complex.page.locator(".hero h1", { hasText: `${label} Copy` }).waitFor({ state: "visible" });
+  }
+  complex.assertNoErrors();
+
+  // 3. Phone zh-CN: localized Edit world dialog renders cleanly with zero overflow.
   const phone = await openApp(t, { browser, server, viewport: VIEWPORTS.phone, locale: "zh-CN" });
   await phone.page.locator("nav.worlds button", { hasText: "Drowned Quay Revised" }).click();
-  await phone.page.getByRole("button", { name: "编辑世界" }).click();
+  await phone.page.getByRole("button", { name: "\u7f16\u8f91\u4e16\u754c" }).click();
   const phoneEd = phone.page.locator("dialog.editor-dialog[open]");
   await phoneEd.waitFor({ state: "visible" });
-  await phoneEd.getByRole("button", { name: "校验" }).click();
+  await phoneEd.getByRole("button", { name: "\u6821\u9a8c" }).click();
   await phoneEd.locator(".editor-ok").waitFor({ state: "visible" });
   await assertNoOverflow(phone.page, "phone zh-CN world editor dialog");
-  await phoneEd.getByRole("button", { name: "关闭" }).click();
+  await phoneEd.getByRole("button", { name: "\u5173\u95ed" }).click();
   phone.assertNoErrors();
 });

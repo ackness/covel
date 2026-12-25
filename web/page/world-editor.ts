@@ -27,8 +27,16 @@ export function openWorldEditor(world: WorldInfo, onSaved: (id: string, worlds: 
 
   async function load(lang: string): Promise<void> {
     const mine = ++loadTurn;
-    const res = await fetch(`/worlds/editor/${encodeURIComponent(world.id)}?language=${encodeURIComponent(lang)}`);
-    const data = (await res.json()) as WorldEditorState | { ok: false; error: { code: string; message: string } };
+    let res: Response;
+    let data: WorldEditorState | { ok: false; error: { code: string; message: string } };
+    try {
+      res = await fetch(`/worlds/editor/${encodeURIComponent(world.id)}?language=${encodeURIComponent(lang)}`);
+      data = (await res.json()) as WorldEditorState | { ok: false; error: { code: string; message: string } };
+    } catch {
+      if (mine !== loadTurn || !dialog.open) return;
+      body.replaceChildren(el("p", { className: "problem", role: "alert", textContent: t("unavailable") }));
+      return;
+    }
     if (mine !== loadTurn || !dialog.open) return;
     if (!res.ok || "error" in data) {
       const err = "error" in data ? data.error : { code: "internal", message: "" };
