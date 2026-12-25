@@ -35,6 +35,7 @@ async function setup(settings: Record<string, Record<string, Json>>, without: st
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), scripted, ...gamePlugins], texts: officialTexts, random: () => 0.5 });
   const game = await kernel.create({ id: "g", plugins, main: "official.narrator", settings: allSettings });
   await game.resume();
+  const opening = asked.find((r) => r.purpose === "narrate")?.last ?? "";
   const panel = async (language = "en") =>
     (await game.views()).filter((v) => v.place === "panel" && v.plugin === "official.lore").map((v) => game.render(v, language));
   const search = async (input: Json = {}): Promise<SearchResult> => {
@@ -53,7 +54,7 @@ async function setup(settings: Record<string, Record<string, Json>>, without: st
       shows: game.steps().at(-1)!.shows.map((s) => game.render(s)),
     };
   };
-  return { game, panel, search, turn };
+  return { game, opening, panel, search, turn };
 }
 
 test("unlearned and hidden entries never leak to the player until discovered", async () => {
@@ -61,37 +62,48 @@ test("unlearned and hidden entries never leak to the player until discovered", a
     { id: "su", name: "Su Yao", category: "person", about: "Appraiser at the tower.", text: "SECRET_SU_TEXT", image: "w/su.webp" },
     { id: "crypt", name: "Sunken Crypt", category: "place", hidden: true, about: "A flooded vault.", text: "SECRET_CRYPT_TEXT" },
     { id: "narrator-only", name: "Backstage", text: "SECRET_NARRATOR_ONLY" },
+    { id: "always-open", name: "Harbor Tide", always: true, text: "VISIBLE_ALWAYS_TEXT" },
     { id: "always-secret", name: "Old Bell", category: "legend", always: true, hidden: true, about: "Rings four times.", text: "SECRET_BELL_TEXT" },
   ];
-  const { panel, search, turn } = await setup({ "official.lore": { entries } });
+  const { opening, panel, search, turn } = await setup({ "official.lore": { entries } });
+
+  // Opening narrate prompt receives non-hidden always entries, NEVER hidden entries (even with always: true).
+  assert.match(opening, /Harbor Tide: VISIBLE_ALWAYS_TEXT/);
+  assert.doesNotMatch(opening, /SECRET_BELL_TEXT|SECRET_CRYPT_TEXT/);
 
   // Nothing visible before learning, even when searching secret terms.
   assert.deepEqual(await panel(), []);
   assert.deepEqual(await search({ query: "SECRET" }), { total: 0, counts: { person: 0, place: 0, item: 0, legend: 0 }, entries: [] });
   assert.deepEqual(await search({ query: "Crypt" }), { total: 0, counts: { person: 0, place: 0, item: 0, legend: 0 }, entries: [] });
 
-  // Mentioning a hidden entry does not reveal it; mentioning Backstage stays narrator-only.
-  const first = await turn("I ask about the Sunken Crypt and Backstage", "Only silence answers.");
-  assert.doesNotMatch(first.narrator, /SECRET_CRYPT_TEXT/);
+  // Mentioning hidden entries (including hidden + always) does not reveal them; mentioning Backstage stays narrator-only.
+  const first = await turn("I ask about the Sunken Crypt, the Old Bell, and Backstage", "Only silence answers.");
+  assert.doesNotMatch(first.narrator, /SECRET_CRYPT_TEXT|SECRET_BELL_TEXT/);
   assert.match(first.narrator, /SECRET_NARRATOR_ONLY/);
   assert.match(first.judge, /- crypt: Sunken Crypt \[place\]/);
+  assert.match(first.judge, /- always-secret: Old Bell \[legend\]/);
   assert.deepEqual(await panel(), []);
   assert.equal((await search({})).total, 0);
 
-  // Unlocking hidden entry via bookkeeper reveals ONLY player-safe about, never narrator text.
-  const unlock = await turn("We pry open the grate", "You step into the Sunken Crypt.", {
-    name: "lore@1/learn",
-    input: { id: "crypt", name: "Sunken Crypt", category: "place" },
-  });
+  // Unlocking hidden entries via bookkeeper reveals ONLY player-safe about, never narrator text.
+  const unlock = await turn(
+    "We pry open the grate",
+    "You step into the Sunken Crypt and hear the Old Bell.",
+    { name: "lore@1/learn", input: { id: "crypt", name: "Sunken Crypt", category: "place" } },
+    { name: "lore@1/learn", input: { id: "always-secret", name: "Old Bell", category: "legend" } },
+  );
   assert.ok(unlock.shows.some((b) => b.type === "text" && b.text === "Almanac: Sunken Crypt"));
+  assert.ok(unlock.shows.some((b) => b.type === "text" && b.text === "Almanac: Old Bell"));
   const afterUnlock = await search({});
-  assert.equal(afterUnlock.total, 1);
-  assert.equal(afterUnlock.entries[0]?.about, "A flooded vault.");
+  assert.equal(afterUnlock.total, 2);
+  assert.equal(afterUnlock.entries.find((e) => e.id === "crypt")?.about, "A flooded vault.");
+  assert.equal(afterUnlock.entries.find((e) => e.id === "always-secret")?.about, "Rings four times.");
   assert.doesNotMatch(JSON.stringify(afterUnlock) + JSON.stringify(await panel()), /SECRET_/);
 
-  // Narrator now receives Sunken Crypt's text on the next turn (cache-safe newest message).
+  // Narrator now receives both unlocked entries' text on the next turn (cache-safe newest message).
   const nextTurn = await turn("I look inside", "Cold water laps at the stairs.");
   assert.match(nextTurn.narrator, /Sunken Crypt: SECRET_CRYPT_TEXT/);
+  assert.match(nextTurn.narrator, /Old Bell: SECRET_BELL_TEXT/);
 });
 
 test("bookkeeper discovers all four categories, deduplicates updates, and supports search", async () => {
