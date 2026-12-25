@@ -56,17 +56,19 @@ export function Button({
       </Slot.Root>
     );
   }
+  const iconOnly = size === "icon" || size === "icon-sm";
   return (
     <button
       data-slot="button"
+      data-loading={loading ? "true" : undefined}
       type={type}
       disabled={disabled || loading}
-      aria-busy={loading || undefined}
+      aria-busy={loading ? "true" : undefined}
       className={cn(buttonVariants({ variant, size }), className)}
       {...props}
     >
       {loading ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
-      {children}
+      {loading && iconOnly ? null : children}
     </button>
   );
 }
