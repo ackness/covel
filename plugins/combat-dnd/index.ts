@@ -25,7 +25,7 @@ const foeSettingSchema = z.strictObject({
 });
 const settings = z.strictObject({
   foes: z.array(foeSettingSchema).default([]).meta({ description: "Preset enemies for D&D-style encounters", grows: true }),
-  attackAttr: z.string().trim().min(1).default("might"),
+  attackAttrs: z.array(z.string().trim().min(1)).min(1).default(["might", "agility"]),
   armorAttr: z.string().trim().min(1).default("agility"),
   restAttr: z.string().trim().min(1).default("endurance"),
   parleyAttr: z.string().trim().min(1).default("presence"),
@@ -41,9 +41,11 @@ const activeFoeSchema = z.object({
   initiative: z.int(), parley: z.boolean(), onHit: onHitSchema.optional(),
   status: z.enum(["up", "down", "fled"]),
 });
+const activeCondSchema = z.object({ name: conditionSchema, rounds: z.int().min(1) });
 const fightSchema = z.object({
   round: z.int().min(1), playerInit: z.int(), hp: z.int(), maxHp: z.int(),
   foes: z.array(activeFoeSchema).min(1),
+  conditions: z.array(activeCondSchema).default([]),
 });
 
 const uses = { kernel, health: every(health), items: every(items), character: every(character), time: every(time) };
@@ -74,21 +76,23 @@ function rollAttack(ctx: C, bonus: number, ac: number, mode: "normal" | "adv" | 
   return { nat, total, crit, hit: crit || (nat !== 1 && total >= ac) };
 }
 
-async function attrMod(ctx: C, id: string): Promise<number> {
-  const attrs = await ctx.use.character[0]?.attributes(null);
-  return attrs?.find((a) => same(a.id, id))?.mod ?? 0;
+async function loadAttrs(ctx: C) {
+  return (await ctx.use.character[0]?.attributes(null)) ?? [];
 }
+const modOf = (attrs: { id: string; name: string; mod: number }[], id: string) => attrs.find((a) => same(a.id, id))?.mod ?? 0;
+const attrName = (attrs: { id: string; name: string }[], id: string) => attrs.find((a) => same(a.id, id))?.name ?? id;
 
 async function playerStats(ctx: C) {
-  const [atkMod, armMod, carried] = await Promise.all([
-    attrMod(ctx, ctx.settings.attackAttr),
-    attrMod(ctx, ctx.settings.armorAttr),
+  const [attrs, carried] = await Promise.all([
+    loadAttrs(ctx),
     ctx.use.items[0]?.list(null).catch(() => []) ?? Promise.resolve([]),
   ]);
+  const atkMod = Math.max(...ctx.settings.attackAttrs.map((id) => modOf(attrs, id)));
+  const armMod = modOf(attrs, ctx.settings.armorAttr);
   const equipped = carried.filter((i) => i.equipped);
   const armor = Math.max(0, ...equipped.map((i) => i.effects?.armor ?? 0));
   const weapon = equipped.map((i) => i.effects?.damage).filter((s): s is string => Boolean(s)).sort((a, b) => meanDice(b) - meanDice(a))[0] ?? "1d4";
-  return { atkMod, atkBonus: atkMod + ctx.settings.proficiency, ac: 10 + armMod + armor, weapon };
+  return { attrs, atkMod, atkBonus: atkMod + ctx.settings.proficiency, ac: 10 + armMod + armor, weapon };
 }
 
 async function liveFight(ctx: C) {
@@ -100,12 +104,15 @@ async function liveFight(ctx: C) {
 
 async function finish(ctx: C, fight: z.infer<typeof fightSchema>, isKept: boolean, outcome: "won" | "downed" | "fled" | "parleyed") {
   if (isKept) await ctx.use.health[0]!.set({ now: Math.max(0, fight.hp) });
+  const keep = [...new Set(fight.conditions.map((c) => c.name).filter((n) => n === "poisoned" || (n === "frightened" && (outcome === "fled" || outcome === "downed"))))];
+  await ctx.state.set("conditions", keep);
   await ctx.state.set("fight", null);
   await ctx.use.kernel.handoff({
     data: {
       reason: "combat", outcome,
       foes: fight.foes.map(({ name, status }) => ({ name, status })),
       playerHp: Math.max(0, fight.hp), playerMaxHp: fight.maxHp,
+      ...(keep.length > 0 ? { conditions: keep } : {}),
       ...(outcome === "downed" && ctx.settings.downed ? { downed: ctx.settings.downed } : {}),
     },
   });
@@ -118,17 +125,36 @@ async function round(ctx: C, action: "attack" | "defend" | "flee", targetId?: st
   const target = targetId ? standing().find((f) => f.id === targetId) : standing()[0];
   if (action === "attack" && !target) throw fail("not_found", `No standing enemy ${targetId ?? ""}`);
   const stats = await playerStats(ctx);
+  const hasCond = (name: z.infer<typeof conditionSchema>) => fight.conditions.some((c) => c.name === name);
+  const setCond = (name: z.infer<typeof conditionSchema>, rounds: number) => {
+    fight.conditions = [...fight.conditions.filter((c) => c.name !== name), { name, rounds }];
+  };
 
   const lines: Text[] = [];
   let outcome: "won" | "downed" | "fled" | undefined;
+  let stunnedTurn = false;
   const foeStrike = (foe: z.infer<typeof activeFoeSchema>) => {
-    const roll = rollAttack(ctx, foe.attack, stats.ac, action === "defend" ? "dis" : "normal");
+    const adv = hasCond("prone") || hasCond("stunned");
+    const dis = action === "defend" && !hasCond("stunned");
+    const roll = rollAttack(ctx, foe.attack, stats.ac, adv === dis ? "normal" : adv ? "adv" : "dis");
     const vals = { enemy: foe.name, nat: roll.nat, mod: fmtMod(foe.attack), total: roll.total, ac: stats.ac };
     if (!roll.hit) { lines.push({ key: "foe_miss", values: vals }); return; }
     const dmg = rollDiceExpr(ctx, foe.damage, roll.crit);
     fight.hp = Math.max(0, fight.hp - dmg);
     lines.push({ key: roll.crit ? "foe_crit" : "foe_hit", values: { ...vals, damage: dmg } });
-    if (fight.hp === 0) outcome = "downed";
+    if (fight.hp === 0) { outcome = "downed"; return; }
+    if (foe.onHit) {
+      const bonus = modOf(stats.attrs, foe.onHit.save);
+      const nat = d(ctx, 20);
+      const total = nat + bonus;
+      const cond = ctx.t(`cond_${foe.onHit.condition}`);
+      const saveVals = { save: attrName(stats.attrs, foe.onHit.save), nat, mod: fmtMod(bonus), total, dc: foe.onHit.dc, condition: cond };
+      if (total >= foe.onHit.dc) lines.push({ key: "save_pass", values: saveVals });
+      else {
+        setCond(foe.onHit.condition, foe.onHit.condition === "prone" || foe.onHit.condition === "stunned" ? 1 : 2);
+        lines.push({ key: "save_fail", values: saveVals });
+      }
+    }
   };
 
   const faster = standing().filter((f) => f.initiative > fight.playerInit);
@@ -136,30 +162,46 @@ async function round(ctx: C, action: "attack" | "defend" | "flee", targetId?: st
   for (const foe of faster) if (!outcome) foeStrike(foe);
 
   if (!outcome) {
-    if (action === "flee") {
-      if (d(ctx, 2) === 2) { outcome = "fled"; lines.push({ key: "escaped" }); }
-      else lines.push({ key: "stuck" });
-    } else if (action === "defend") {
-      lines.push({ key: "defended" });
-    } else if (target) {
-      const roll = rollAttack(ctx, stats.atkBonus, target.ac);
-      const vals = { enemy: target.name, nat: roll.nat, mod: fmtMod(stats.atkBonus), total: roll.total, ac: target.ac };
-      if (!roll.hit) {
-        lines.push({ key: "player_miss", values: vals });
-      } else {
-        const dmg = rollDiceExpr(ctx, stats.weapon, roll.crit, stats.atkMod);
-        target.hp = Math.max(0, target.hp - dmg);
-        lines.push({ key: roll.crit ? "player_crit" : "player_hit", values: { ...vals, damage: dmg } });
-        if (target.hp === 0) {
-          target.status = "down";
-          lines.push({ key: "foe_down", values: { enemy: target.name } });
-          if (standing().length === 0) outcome = "won";
+    if (hasCond("stunned")) {
+      stunnedTurn = true;
+      lines.push({ key: "stunned_skip" });
+    } else {
+      if (hasCond("prone")) {
+        fight.conditions = fight.conditions.filter((c) => c.name !== "prone");
+        lines.push({ key: "stood_up" });
+      }
+      if (action === "flee") {
+        if (d(ctx, 2) === 2) { outcome = "fled"; lines.push({ key: "escaped" }); }
+        else lines.push({ key: "stuck" });
+      } else if (action === "defend") {
+        lines.push({ key: "defended" });
+      } else if (target) {
+        const mode = hasCond("poisoned") || hasCond("frightened") ? "dis" : "normal";
+        const roll = rollAttack(ctx, stats.atkBonus, target.ac, mode);
+        const vals = { enemy: target.name, nat: roll.nat, mod: fmtMod(stats.atkBonus), total: roll.total, ac: target.ac };
+        if (!roll.hit) {
+          lines.push({ key: "player_miss", values: vals });
+        } else {
+          const dmg = rollDiceExpr(ctx, stats.weapon, roll.crit, stats.atkMod);
+          target.hp = Math.max(0, target.hp - dmg);
+          lines.push({ key: roll.crit ? "player_crit" : "player_hit", values: { ...vals, damage: dmg } });
+          if (target.hp === 0) {
+            target.status = "down";
+            lines.push({ key: "foe_down", values: { enemy: target.name } });
+            if (standing().length === 0) outcome = "won";
+          }
         }
       }
+    }
+    if (!outcome) {
+      fight.conditions = fight.conditions
+        .map((c) => (c.name === "poisoned" || c.name === "frightened" ? { ...c, rounds: c.rounds - 1 } : c))
+        .filter((c) => c.rounds > 0);
     }
   }
 
   for (const foe of slower) if (!outcome && foe.status === "up") foeStrike(foe);
+  if (stunnedTurn) fight.conditions = fight.conditions.filter((c) => c.name !== "stunned");
   for (const text of lines) await ctx.show({ type: "text", text });
   if (outcome) { await finish(ctx, fight, isKept, outcome); return null; }
   fight.round += 1;
@@ -177,8 +219,10 @@ export default definePlugin({ id: ID, uses, state, settings })
         name: input.enemy, ac: input.ac, damage: input.damage, morale: input.morale,
         initiative: input.initiative, parley: input.parley, onHit: input.onHit,
       }];
-      const playerInit = d(ctx, 20) + (await attrMod(ctx, ctx.settings.armorAttr));
+      const attrs = await loadAttrs(ctx);
+      const playerInit = d(ctx, 20) + modOf(attrs, ctx.settings.armorAttr);
       const kept = await ctx.use.health[0]?.get(null);
+      const carriedConds = (await ctx.state.get("conditions")).map((name) => ({ name, rounds: 2 }));
       const foes = rawFoes.map((entry, idx) => {
         const preset = ctx.settings.foes.find((f) => same(f.id, entry.name) || same(f.name, entry.name));
         const hp = entry.hp ?? preset?.hp ?? input.hp;
@@ -190,7 +234,7 @@ export default definePlugin({ id: ID, uses, state, settings })
           parley: entry.parley ?? preset?.parley ?? true, onHit: entry.onHit ?? preset?.onHit, status: "up" as const,
         };
       }).sort((a, b) => b.initiative - a.initiative);
-      await ctx.state.set("fight", { round: 1, playerInit, hp: kept?.now ?? PLAYER_HP, maxHp: kept?.max ?? PLAYER_HP, foes });
+      await ctx.state.set("fight", { round: 1, playerInit, hp: kept?.now ?? PLAYER_HP, maxHp: kept?.max ?? PLAYER_HP, foes, conditions: carriedConds });
       return ctx.use.kernel.handoff({ to: ID, data: null });
     },
     attack: (input, ctx) => round(ctx, "attack", input?.target),
@@ -238,6 +282,7 @@ export default definePlugin({ id: ID, uses, state, settings })
             title: { key: "fight", values: { round: fight.round } },
             rows: [
               { name: { key: "you" }, value: `${fight.hp}/${fight.maxHp} (AC ${ac})`, share: fight.maxHp > 0 ? fight.hp / fight.maxHp : 0 },
+              ...(fight.conditions.length > 0 ? [{ name: { key: "conditions" }, value: fight.conditions.map((c) => ctx.t(`cond_${c.name}`)).join(", ") }] : []),
               ...fight.foes.map((f) => ({
                 name: f.name,
                 value: f.status === "up" ? `${f.hp}/${f.maxHp} (AC ${f.ac})` : { key: `status_${f.status}` },

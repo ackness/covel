@@ -138,3 +138,78 @@ test("AC, equipped weapon/armor, attribute mods, nat 20 crit, nat 1 miss, and de
     "Crypt rat misses you (10 - 1 = 9 vs AC 10).",
   ]);
 });
+
+test("saving throws inflict prone, poisoned, frightened, and stunned with proper effects and expiry", async () => {
+  const { game, queue, startFight, lastLines } = await setup({
+    "official.sheet": { values: [{ id: "hp", name: "HP", start: 30, min: 0, max: 30, health: true, rule: "HP." }] },
+    "official.character": {
+      attributes: [
+        { id: "might", name: "Might", base: 14, min: 8, max: 18, formula: "score" }, // +2
+        { id: "endurance", name: "Endurance", base: 10, min: 8, max: 18, formula: "score" }, // 0
+        { id: "insight", name: "Insight", base: 10, min: 8, max: 18, formula: "score" }, // 0
+      ],
+    },
+    "official.combat-dnd": {
+      foes: [
+        { id: "hound", name: "Bog hound", hp: 20, ac: 12, attack: 3, damage: "1d4", initiative: 5, onHit: { condition: "prone", save: "might", dc: 12 } },
+        { id: "robber", name: "Grave robber", hp: 20, ac: 12, attack: 3, damage: "1d4", initiative: -5, onHit: { condition: "poisoned", save: "endurance", dc: 12 } },
+      ],
+    },
+  });
+
+  // Init: player 10, hound 15+5=20 (faster), robber 5-5=0 (slower).
+  await startFight({ enemy: "hound", hp: 20, attack: 3, enemies: [{ name: "hound" }, { name: "robber" }] }, face(20, 10), face(20, 15), face(20, 5));
+
+  // Round 1: hound hits (d20=10 -> 13 vs 10, dmg=1) -> player passes might save (10+2=12 vs 12);
+  // player misses (d20=2); robber hits (d20=10, dmg=1) -> player fails endurance save (5+0=5 vs 12 -> poisoned!).
+  queue.push(face(20, 10), face(4, 1), face(20, 10), face(20, 2), face(20, 10), face(4, 1), face(20, 5));
+  assert.ok((await game.call("combat@1/attack", { target: "foe-1" })).ok);
+  assert.deepEqual(lastLines(), [
+    "Bog hound hits you (10 + 3 = 13 vs AC 10) for 1.",
+    "Might save (10 + 2 = 12 vs DC 12): resisted prone.",
+    "You miss Bog hound (2 + 4 = 6 vs AC 12).",
+    "Grave robber hits you (10 + 3 = 13 vs AC 10) for 1.",
+    "Endurance save (5 + 0 = 5 vs DC 12): you are poisoned!",
+  ]);
+  const focusCard = (await game.views()).find((v) => v.place === "focus" && v.block.type === "card")!;
+  const rendered = game.render(focusCard);
+  assert.ok(rendered.type === "card");
+  assert.deepEqual(rendered.rows[1], { name: "Conditions", value: "poisoned" });
+
+  // Round 2: hound hits & knocks prone (d20=10, dmg=1, save=4+2=6 < 12 -> prone);
+  // player stands up, then attacks with disadvantage due to poisoned (rolls 18 and 3 -> keeps 3 + 4 = 7 -> miss);
+  // robber misses (d20=2).
+  queue.push(face(20, 10), face(4, 1), face(20, 4), face(20, 18), face(20, 3), face(20, 2));
+  assert.ok((await game.call("combat@1/attack", { target: "foe-1" })).ok);
+  assert.deepEqual(lastLines(), [
+    "Bog hound hits you (10 + 3 = 13 vs AC 10) for 1.",
+    "Might save (4 + 2 = 6 vs DC 12): you are prone!",
+    "You scramble back to your feet.",
+    "You miss Bog hound (3 + 4 = 7 vs AC 12).",
+    "Grave robber misses you (2 + 3 = 5 vs AC 10).",
+  ]);
+
+  // Separate fight for stunned + prone foe advantage: slower foe stuns player, next round faster foe gets adv & player skips action, then recovers.
+  const stun = await setup({
+    "official.sheet": { values: [{ id: "hp", name: "HP", start: 30, min: 0, max: 30, health: true, rule: "HP." }] },
+    "official.combat-dnd": {
+      foes: [
+        { id: "bell", name: "Bell wight", hp: 20, ac: 12, attack: 3, damage: "1d4", initiative: -5, onHit: { condition: "stunned", save: "insight", dc: 15 } },
+      ],
+    },
+  });
+  await stun.startFight({ enemy: "bell", hp: 20, attack: 3 }, face(20, 15), face(20, 5));
+  // Round 1: player misses (2), bell hits (10, dmg 1) and stuns (save 5 < 15).
+  stun.queue.push(face(20, 2), face(20, 10), face(4, 1), face(20, 5));
+  assert.ok((await stun.game.call("combat@1/attack", null)).ok);
+  assert.equal(stun.lastLines().at(-1), "insight save (5 + 0 = 5 vs DC 15): you are stunned!");
+
+  // Round 2: player action is skipped, bell gets advantage (rolls 2 and 14 -> keeps 14 -> hits, save 18 passes), stunned clears at end of round.
+  stun.queue.push(face(20, 2), face(20, 14), face(4, 1), face(20, 18));
+  assert.ok((await stun.game.call("combat@1/attack", null)).ok);
+  assert.equal(stun.lastLines()[0], "You are stunned and lose your action!");
+  assert.match(stun.lastLines()[1]!, /Bell wight hits you \(14 \+ 3 = 17 vs AC 10\)/);
+  const afterCard = stun.game.render((await stun.game.views()).find((v) => v.place === "focus" && v.block.type === "card")!);
+  assert.ok(afterCard.type === "card");
+  assert.equal(afterCard.rows.some((r) => r.name === "Conditions"), false);
+});
