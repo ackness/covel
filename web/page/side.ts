@@ -1,6 +1,8 @@
+import type { Result } from "#kernel";
 import type { ViewBlock } from "../messages.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
-import { state, t, type WorldInfo } from "./start.ts";
+import { drawRelationsGraph, type RelationsGraphData } from "./relations-graph.ts";
+import { post, state, t, type WorldInfo } from "./start.ts";
 import { drawBlock, type ChooseHandler } from "./story.ts";
 
 export function createSide(options: {
@@ -16,6 +18,7 @@ export function createSide(options: {
   let activeTab = "";
   let lastPanel: ViewBlock[] = [];
   let mainEl: HTMLElement | undefined;
+  let graphReq = 0;
 
   const drawerBody = el("div", { className: "drawer-body" });
   const drawer: HTMLDialogElement = el(
@@ -74,6 +77,7 @@ export function createSide(options: {
         });
       }),
     );
+    const req = ++graphReq;
     if (activeTab === "__world__" && world) {
       sideBody.replaceChildren(
         el(
@@ -86,7 +90,24 @@ export function createSide(options: {
       );
     } else {
       const blocks = grouped.get(activeTab) ?? [];
-      sideBody.replaceChildren(...blocks.flatMap(({ plugin, block }) => drawBlock(block, { plugin, shares, nextShares, onChoose }) ?? []));
+      const drawn = blocks.flatMap(({ plugin, block }) => drawBlock(block, { plugin, shares, nextShares, onChoose }) ?? []);
+      if (activeTab === "official.relations" && blocks.length > 0 && location.hash.startsWith("#/")) {
+        const slot = el("div", { className: "rel-graph-slot" });
+        const title = state.info.plugins.find((p) => p.id === "official.relations")?.title ?? "Relations";
+        sideBody.replaceChildren(slot, ...drawn);
+        void post<Result>(`/games/${location.hash.slice(2)}/call`, {
+          name: "relations@1/list",
+          input: null,
+          request: crypto.randomUUID(),
+        }).then((res) => {
+          if (req !== graphReq || activeTab !== "official.relations" || signal.aborted) return;
+          if (!res || !res.ok || !res.value || typeof res.value !== "object" || !("nodes" in res.value)) return;
+          const graph = res.value as RelationsGraphData;
+          if (graph.nodes.length > 0) slot.replaceChildren(drawRelationsGraph(graph, title));
+        });
+      } else {
+        sideBody.replaceChildren(...drawn);
+      }
     }
   }
 

@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { fail, pick, translate, type Texts } from "#kernel";
+import type { SchemaNode } from "../web/messages.ts";
 
 export const worldsFolder = join(import.meta.dirname, "../worlds");
 const themesFolder = join(import.meta.dirname, "../themes");
@@ -47,8 +48,29 @@ export const readWorld = (folder: string) => world.parse(readJson(folder, "world
 export const describe = ({ id, title, summary }: z.infer<typeof description> & { id: string }, language: string) =>
   ({ id, title: pick(title, language) ?? id, summary: pick(summary, language) ?? "" });
 
+/** Checks whether a settings field is player-editable, stopping at the outermost explicit declaration. */
+export function hasPlayerMeta(field: z.ZodType): boolean {
+  for (let at: z.ZodType = field; ; at = (at as z.ZodDefault<z.ZodType>).unwrap()) {
+    const meta = at.meta();
+    if (meta && Object.hasOwn(meta, "player")) return meta.player === true;
+    if (!(at instanceof z.ZodDefault || at instanceof z.ZodOptional)) return false;
+  }
+}
+
+/** Extracts a JSON Schema containing only `.meta({ player: true })` fields of a plugin's settings. */
+export function playerSettingsSchema(schema?: z.ZodObject<z.ZodRawShape>): SchemaNode | undefined {
+  if (!schema) return undefined;
+  const keys = Object.entries(schema.shape).filter(([, field]) => hasPlayerMeta(field as z.ZodType)).map(([k]) => k);
+  if (keys.length === 0) return undefined;
+  const raw = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) as SchemaNode;
+  const properties = Object.fromEntries(keys.flatMap((k) => (raw.properties && Object.hasOwn(raw.properties, k) ? [[k, raw.properties[k]!]] : [])));
+  if (Object.keys(properties).length === 0) return undefined;
+  const required = raw.required?.filter((k) => Object.hasOwn(properties, k));
+  return { type: "object", properties, ...(required?.length ? { required } : {}) };
+}
+
 type Entry = { folder: string; id: string };
-type PluginEntry = Entry & z.infer<typeof plugin> & { external: boolean; problem?: string; texts?: Texts };
+type PluginEntry = Entry & z.infer<typeof plugin> & { external: boolean; problem?: string; texts?: Texts; settings?: z.ZodObject<z.ZodRawShape> };
 export type Packs = ReturnType<typeof findPacks>;
 
 export function describePlugins(packs: Packs, language: string) {
@@ -56,7 +78,8 @@ export function describePlugins(packs: Packs, language: string) {
     const texts = p.texts ?? {};
     const keys = Object.keys(texts.en ?? {}).filter((key) => key.startsWith("settings."));
     const labels = Object.fromEntries(keys.map((key) => [key, translate(texts, language, key)!]));
-    return { ...describe(p, language), labels };
+    const playerSettings = playerSettingsSchema(p.settings);
+    return { ...describe(p, language), labels, ...(playerSettings ? { playerSettings } : {}) };
   });
 }
 

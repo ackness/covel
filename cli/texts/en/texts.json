@@ -126,5 +126,9 @@
   "saved": "Saved",
   "imported_pack": "Imported {names} ({count} lore entries).",
   "import_unsupported": "Not carried over (unsupported in Covel):",
-  "import_none_unsupported": "All fields in this input were carried over."
+  "import_none_unsupported": "All fields in this input were carried over.",
+  "plugin_settings": "Plugin settings",
+  "plugin_defaults": "Defaults for new games",
+  "reset_defaults": "Reset",
+  "no_changes": "No changes to save."
 }
