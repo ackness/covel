@@ -1,5 +1,8 @@
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { toFailure, translate } from "#kernel";
 import { createProgram, programOptions } from "../cli/program.ts";
+import { readTexts } from "../cli/texts.ts";
 import { createWeb } from "./server.ts";
 import { createPublicVisitors } from "./visitors.ts";
 
@@ -14,11 +17,42 @@ const { values: args } = parseArgs({
   },
 });
 
+let program: Awaited<ReturnType<typeof createProgram>> | undefined;
+if (!args.public) {
+  try {
+    program = await createProgram(args);
+  } catch (error) {
+    if (toFailure(error).code === "v1_save") {
+      const texts = readTexts(resolve(import.meta.dirname, "../cli/texts"));
+      const lang = Intl.DateTimeFormat().resolvedOptions().locale;
+      console.error(translate(texts, lang, "v1_save") ?? toFailure(error).message);
+      process.exit(1);
+    }
+    throw error;
+  }
+}
+
 // To play from elsewhere, put a tunnel in front and set a password; it is not an option, or every process list would show it.
 const server = args.public
   ? createWeb({
       public: await createPublicVisitors({ worlds: args.worlds, themes: args.themes, trustProxy: args["trust-proxy"] }),
       password: process.env.COVEL_PASSWORD,
     })
-  : createWeb({ ...await createProgram(args), password: process.env.COVEL_PASSWORD });
+  : createWeb({ ...program!, password: process.env.COVEL_PASSWORD });
 server.listen(Number(args.port), "127.0.0.1", () => console.log(`http://localhost:${args.port}`));
+
+let stopping = false;
+const shutdown = () => {
+  if (stopping) return;
+  stopping = true;
+  const forceExit = setTimeout(() => process.exit(1), 5000);
+  forceExit.unref();
+  server.close(() => {
+    void (program?.close() ?? Promise.resolve()).finally(() => {
+      clearTimeout(forceExit);
+      process.exit(0);
+    });
+  });
+};
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);

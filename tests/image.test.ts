@@ -11,10 +11,11 @@ import { z } from "zod";
 import { createKernel, defineContract, definePlugin } from "#kernel";
 import { MAX_IMAGE_PROMPT, image } from "#contracts/image";
 import { generateImageAsset, saveModels } from "../cli/models.ts";
-import { findPacks } from "../cli/packs.ts";
+import { findPacks, worldsFolder } from "../cli/packs.ts";
+import { createProgram, loadWorld } from "../cli/program.ts";
 import { saveNetwork } from "../cli/proxy.ts";
 import { readTexts } from "../cli/texts.ts";
-import { assetsPlugin, createAssetStore } from "../plugins/assets/index.ts";
+import { assetsPlugin, createAssetStore, detectAssetMime } from "../plugins/assets/index.ts";
 import { generatePicture, models } from "../plugins/models/index.ts";
 import narrator from "../plugins/narrator/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
@@ -501,4 +502,200 @@ test("web POST /image enforces auth, CSRF, length cap, publicMode 403, 202 pendi
     body: JSON.stringify({ prompt: "Blocked on public server" }),
   });
   assert.equal(pubImg.status, 403);
+});
+
+test("exact-byte WebP magic check rejects high-bit-corrupted RIFF/WEBP in both assets and models", async () => {
+  const validWebp = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x04, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20]);
+  const corruptRiff = Buffer.from(validWebp);
+  corruptRiff[0] = 0x52 | 0x80; // MSB set: lossy ascii() used to strip bit 7 to 'R'
+  const corruptWebp = Buffer.from(validWebp);
+  corruptWebp[8] = 0x57 | 0x80; // MSB set: lossy ascii() used to strip bit 7 to 'W'
+
+  assert.equal(detectAssetMime(validWebp)?.mime, "image/webp");
+  assert.equal(detectAssetMime(corruptRiff), null);
+  assert.equal(detectAssetMime(corruptWebp), null);
+
+  const store = createAssetStore(":memory:");
+  const okRes = await generatePicture(
+    { providers: { oai: { type: "openai", url: "http://127.0.0.1:1/v1" } }, text: { default: "oai/chat", image: "oai/img" } },
+    { prompt: "Valid webp", async: false },
+    {
+      assets: store,
+      fetch: async () => new Response(JSON.stringify({ data: [{ b64_json: validWebp.toString("base64") }] }), { status: 200, headers: { "content-type": "application/json" } }),
+    },
+  );
+  assert.equal(okRes.mime, "image/webp");
+  assert.equal(store.info(okRes.asset!)?.status, "ready");
+
+  for (const bad of [corruptRiff, corruptWebp]) {
+    await assert.rejects(
+      generatePicture(
+        { providers: { oai: { type: "openai", url: "http://127.0.0.1:1/v1" } }, text: { default: "oai/chat", image: "oai/img" } },
+        { prompt: "Corrupt webp", async: false },
+        {
+          assets: store,
+          fetch: async () => new Response(JSON.stringify({ data: [{ b64_json: bad.toString("base64") }] }), { status: 200, headers: { "content-type": "application/json" } }),
+        },
+      ),
+      /unsupported image/i,
+    );
+  }
+});
+
+test("createProgram wires assets into models for true in-kernel async image generation across undo, branch, ready and fail", async (t) => {
+  const png = makePng(12, 12);
+  let releaseReady!: () => void;
+  const readyGate = new Promise<void>((r) => { releaseReady = r; });
+  let releaseFail!: () => void;
+  const failGate = new Promise<void>((r) => { releaseFail = r; });
+  let callNum = 0;
+
+  const mock = await startMockImageServer(t, async (req) => {
+    if (req.path.endsWith("/chat/completions")) {
+      return {
+        headers: { "content-type": "text/event-stream" },
+        body: 'data: {"id":"1","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{"content":"Mist drifts."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      };
+    }
+    callNum++;
+    if (callNum === 1) {
+      await readyGate;
+      return { body: JSON.stringify({ data: [{ b64_json: png.toString("base64") }] }) };
+    }
+    await failGate;
+    return { status: 500, body: "upstream image failure" };
+  });
+
+  const dir = mkdtempSync(join(tmpdir(), "covel-prog-img-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const modelsPath = join(dir, "models.json");
+  saveModels(modelsPath, {
+    providers: [{ name: "oai", type: "openai-compatible", url: mock.baseUrl }],
+    text: { default: "oai/chat", image: "oai/img" },
+  });
+
+  const prog = await createProgram({ games: join(dir, "games.db"), models: modelsPath, packs: join(dir, "packs") });
+  t.after(() => prog.close());
+  const world = await loadWorld(join(worldsFolder, "mist-harbour"), "en");
+  const game = await prog.kernel.create({ id: "prog-img", ...world.start });
+  assert.equal((await game.call("main@1/respond", { text: "Look out over the docks." })).ok, true);
+
+  // First async call returns immediately with pending: true!
+  const gen1 = await game.call("image@1/generate", { prompt: "Foggy dock", async: true });
+  assert.equal(gen1.ok, true);
+  const out1 = gen1.value as { asset: string; pending: boolean };
+  assert.equal(out1.pending, true);
+  assert.equal(prog.assets.info(out1.asset)?.status, "pending");
+
+  // Undo and branch away while still pending.
+  assert.equal((await game.call("kernel@1/undo", null)).ok, true);
+  assert.equal((await game.call("main@1/respond", { text: "Turn inland instead." })).ok, true);
+  const stepsOnBranch = game.steps().length;
+
+  releaseReady();
+  for (let i = 0; i < 40 && prog.assets.info(out1.asset)?.status === "pending"; i++) await new Promise((r) => setTimeout(r, 25));
+  assert.equal(prog.assets.info(out1.asset)?.status, "ready");
+  assert.deepEqual(prog.assets.read(out1.asset)?.bytes, png);
+  assert.equal(game.steps().length, stepsOnBranch);
+
+  // Second async call fails cleanly in the background.
+  const gen2 = await game.call("image@1/generate", { prompt: "Broken frame", async: true });
+  assert.equal(gen2.ok, true);
+  const out2 = gen2.value as { asset: string; pending: boolean };
+  assert.equal(out2.pending, true);
+  releaseFail();
+  for (let i = 0; i < 40 && prog.assets.info(out2.asset)?.status === "pending"; i++) await new Promise((r) => setTimeout(r, 25));
+  assert.equal(prog.assets.info(out2.asset)?.status, "failed");
+});
+
+test("server.close cancels in-flight sync /image and async 202 /image with open SSE immediately and settles cleanly", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "covel-img-shutdown-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const modelsPath = join(dir, "models.json");
+  saveModels(modelsPath, {
+    providers: [{ name: "oai", type: "openai", url: "http://127.0.0.1:1/v1" }],
+    text: { default: "oai/gpt-4o-mini", image: "oai/gpt-image-1" },
+  });
+
+  // Case A: Sync POST /image (async: false) aborts upstream immediately on server.close() and never returns 200.
+  let syncAborted = false;
+  let syncStarted!: () => void;
+  const syncStartedP = new Promise<void>((r) => { syncStarted = r; });
+  const syncFetch: typeof fetch = (_url, init) => {
+    syncStarted();
+    return new Promise((_res, rej) => {
+      init?.signal?.addEventListener("abort", () => {
+        syncAborted = true;
+        rej(new DOMException("Aborted", "AbortError"));
+      }, { once: true });
+    });
+  };
+  const syncStore = createAssetStore(join(dir, "assets-sync"));
+  const syncPacks = findPacks({});
+  const syncKernel = createKernel({ plugins: [storageMemory(), assetsPlugin(syncStore)] });
+  const syncServer = createWeb({ kernel: syncKernel, assets: syncStore, packs: syncPacks, hasModel: false, modelsPath, testFetch: syncFetch });
+  syncServer.listen(0, "127.0.0.1");
+  await once(syncServer, "listening");
+  const syncBase = `http://127.0.0.1:${(syncServer.address() as AddressInfo).port}`;
+
+  const syncReq = fetch(`${syncBase}/image`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Sync image held open", async: false }),
+  });
+  await syncStartedP;
+  await new Promise<void>((done) => syncServer.close(() => done()));
+  assert.equal(syncAborted, true, "server.close must abort in-flight sync /image immediately");
+  const syncResp = await syncReq.catch(() => null);
+  assert.notEqual(syncResp?.status, 200, "aborted sync /image must not return 200");
+
+  // Case B: Async 202 /image + active SSE /games/:id/events both terminate on server.close(), marking asset failed before callback.
+  let asyncAborted = false;
+  let asyncStarted!: () => void;
+  const asyncStartedP = new Promise<void>((r) => { asyncStarted = r; });
+  const asyncFetch: typeof fetch = (_url, init) => {
+    asyncStarted();
+    return new Promise((_res, rej) => {
+      init?.signal?.addEventListener("abort", () => {
+        asyncAborted = true;
+        rej(new DOMException("Aborted", "AbortError"));
+      }, { once: true });
+    });
+  };
+  const prog = await createProgram({ games: ":memory:", models: modelsPath, packs: join(dir, "packs-async") });
+  const asyncServer = createWeb({ ...prog, testFetch: asyncFetch });
+  asyncServer.listen(0, "127.0.0.1");
+  await once(asyncServer, "listening");
+  const asyncBase = `http://127.0.0.1:${(asyncServer.address() as AddressInfo).port}`;
+
+  const gRes = await fetch(`${asyncBase}/games`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+  });
+  const { id: gameId } = (await gRes.json()) as { id: string };
+  const sseRes = await fetch(`${asyncBase}/games/${gameId}/events?language=en`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "null",
+  });
+  const sseReader = sseRes.body!.getReader();
+  await sseReader.read(); // Ensure SSE stream is subscribed on the server.
+
+  const img202 = await fetch(`${asyncBase}/image`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Async image held open", async: true, gameId }),
+  });
+  assert.equal(img202.status, 202);
+  const { asset } = (await img202.json()) as { asset: string };
+  await asyncStartedP;
+  assert.equal(prog.assets.info(asset)?.status, "pending");
+
+  // Close server while SSE stream and 202 job are both active!
+  await new Promise<void>((done) => asyncServer.close(() => done()));
+  assert.equal(asyncAborted, true, "server.close must abort pending async 202 /image");
+  assert.equal(prog.assets.info(asset)?.status, "failed", "pending asset must be marked failed before close completes");
+  // SSE stream should reach EOF cleanly after server ended readers.
+  while (!(await sseReader.read()).done) {}
 });

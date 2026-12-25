@@ -27,10 +27,9 @@ export function detectAssetMime(b: Buffer): { mime: string; kind: AssetKind; ext
     return { mime: "image/png", ...ALLOWED_MIMES["image/png"]! };
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff)
     return { mime: "image/jpeg", ...ALLOWED_MIMES["image/jpeg"]! };
-  if (b.length >= 12 && b.subarray(0, 4).toString("ascii") === "RIFF") {
-    const tag = b.subarray(8, 12).toString("ascii");
-    if (tag === "WEBP") return { mime: "image/webp", ...ALLOWED_MIMES["image/webp"]! };
-    if (tag === "WAVE") return { mime: "audio/wav", ...ALLOWED_MIMES["audio/wav"]! };
+  if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46) {
+    if (b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return { mime: "image/webp", ...ALLOWED_MIMES["image/webp"]! };
+    if (b[8] === 0x57 && b[9] === 0x41 && b[10] === 0x56 && b[11] === 0x45) return { mime: "audio/wav", ...ALLOWED_MIMES["audio/wav"]! };
   }
   if (b.length >= 4 && b.subarray(0, 4).toString("ascii") === "OggS")
     return { mime: "audio/ogg", ...ALLOWED_MIMES["audio/ogg"]! };

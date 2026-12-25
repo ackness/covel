@@ -290,7 +290,7 @@ export function createWeb(options: WebOptions) {
   let packs = visitors ? visitors.packs : options.packs;
   const readers = new Map<ServerResponse, { id: string; game: Game }>();
   const openGames = new Map<string, Game>();
-  const imageJobs = new Set<AbortController>();
+  const mediaJobs = new Map<AbortController, Promise<unknown>>();
   const canEditPermissions = !visitors && Boolean(gamesPath && gamesPath !== ":memory:" && reload);
   const canInstallPacks = !visitors && Boolean(canEditPermissions && packsDir);
   const canAuthorWorlds = !visitors && Boolean(packsDir && gamesPath && gamesPath !== ":memory:" && reload);
@@ -418,6 +418,7 @@ export function createWeb(options: WebOptions) {
   }
 
   async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (closing) throw fail("unavailable", "Server is shutting down", { retryable: true });
     if (!admit(request)) {
       response.writeHead(password ? 401 : 403, password ? { "www-authenticate": 'Basic realm="Covel", charset="UTF-8"' } : {}).end();
       return;
@@ -565,14 +566,19 @@ export function createWeb(options: WebOptions) {
         if (!assets) throw fail("unavailable", "Assets are not enabled");
         if (!modelsPath) throw fail("unavailable", "Models file is not configured");
         const input = await body(request, speakSchema);
-        const abort = new AbortController();
-        const onClose = () => { if (!response.writableEnded) abort.abort(); };
+        const job = new AbortController();
+        let finishJob!: () => void;
+        mediaJobs.set(job, new Promise<void>((r) => { finishJob = r; }));
+        const onClose = () => { if (!response.writableEnded) job.abort(); };
         response.on("close", onClose);
         try {
-          const res = await generateSpeechAsset(modelsPath, input, { assets, fetch: options.testFetch, signal: abort.signal });
+          if (closing) throw fail("unavailable", "Server is shutting down", { retryable: true });
+          const res = await generateSpeechAsset(modelsPath, input, { assets, fetch: options.testFetch, signal: job.signal });
           return sendJson(response, { ok: true, asset: res.asset, mime: res.mime, model: res.model });
         } finally {
           response.off("close", onClose);
+          mediaJobs.delete(job);
+          finishJob();
         }
       }
       if (request.method === "POST" && url.pathname === "/image") {
@@ -581,19 +587,22 @@ export function createWeb(options: WebOptions) {
         if (!modelsPath) throw fail("unavailable", "Models file is not configured");
         const input = await body(request, imageRequestSchema);
         const job = new AbortController();
-        imageJobs.add(job);
+        let finishJob!: () => void;
+        mediaJobs.set(job, new Promise<void>((r) => { finishJob = r; }));
+        let handedOff = false;
         const onClose = () => { if (!input.async && !response.writableEnded) job.abort(); };
         response.on("close", onClose);
         try {
+          if (closing) throw fail("unavailable", "Server is shutting down", { retryable: true });
           const res = await generateImageAsset(modelsPath, input, { assets, fetch: options.testFetch, signal: job.signal });
-          if (res.done) void res.done.finally(() => imageJobs.delete(job));
-          else imageJobs.delete(job);
+          if (res.done) {
+            handedOff = true;
+            void res.done.finally(() => { mediaJobs.delete(job); finishJob(); });
+          }
           return sendJson(response, { ok: true, asset: res.asset, pending: res.pending, ...(res.mime ? { mime: res.mime } : {}), model: res.model }, res.pending ? 202 : 200);
-        } catch (error) {
-          imageJobs.delete(job);
-          throw error;
         } finally {
           response.off("close", onClose);
+          if (!handedOff) { mediaJobs.delete(job); finishJob(); }
         }
       }
       if (request.method === "POST" && url.pathname === "/permissions/grant") {
@@ -828,6 +837,7 @@ export function createWeb(options: WebOptions) {
           }
           const { game, gen, packs: snapPacks } = await openGame(name);
           if (response.destroyed) return;
+          if (closing || !server.listening) throw fail("unavailable", "Server is shutting down", { retryable: true });
           if (gen !== kernelGen) throw fail("conflict", "Plugin permissions changed; try again");
           readers.set(response, { id: name, game });
           response.on("close", () => readers.delete(response));
@@ -882,28 +892,33 @@ export function createWeb(options: WebOptions) {
       const safeMessage = failure.code === "internal" ? (visitors ? "Internal error" : "Something went wrong") : (safeProblem(failure.message) ?? failure.message);
       if (response.headersSent) response.end();
       else {
+        if (closing) response.setHeader("connection", "close");
         if (visitors && failure.code === "rate_limited") response.setHeader("retry-after", String(visitors.retryAfterSeconds));
         const status = (visitors ? publicStatuses : statuses)[failure.code] ?? 500;
         sendJson(response, { ok: false, error: { ...failure, message: safeMessage } }, status);
       }
     });
   });
-  server.on("close", () => {
-    for (const job of imageJobs) job.abort();
-    imageJobs.clear();
-  });
-  if (visitors) {
-    const closeServer = server.close.bind(server);
-    server.close = ((cb?: (err?: Error) => void) => {
-      closing = true;
-      visitors.disposeAll();
-      return closeServer(cb);
-    }) as typeof server.close;
-    server.on("close", () => {
-      closing = true;
-      visitors.disposeAll();
+  const closeServer = server.close.bind(server);
+  const startClose = () => {
+    if (closing) return;
+    closing = true;
+    for (const job of mediaJobs.keys()) job.abort();
+    for (const res of readers.keys()) res.end();
+    readers.clear();
+    visitors?.disposeAll();
+  };
+  server.close = ((cb?: (err?: Error) => void) => {
+    startClose();
+    const pending = [...mediaJobs.values()];
+    const ret = closeServer((err?: Error) => {
+      if (pending.length === 0) return void cb?.(err);
+      void Promise.allSettled(pending).finally(() => cb?.(err));
     });
-  }
+    server.closeIdleConnections();
+    return ret;
+  }) as typeof server.close;
+  server.on("close", startClose);
   return server;
 }
 

@@ -77,7 +77,7 @@ export async function createProgram(options: { games: string; models?: string; d
         scrub: createProxyScrubber(options.models),
       };
     },
-    { fallback: modelDemo() },
+    { fallback: modelDemo(), assets },
   );
   const assemble = async () => {
     const packs = findPacks(options);
@@ -125,9 +125,12 @@ export function isV1Save(file: unknown): boolean {
   if (v.format === "covel-player-archive") return true;
   const arr = (k: string) => Array.isArray(v[k]);
   const obj = (k: string) => Boolean(v[k] && typeof v[k] === "object" && !Array.isArray(v[k]));
-  if (typeof v.schemaVersion === "number" && typeof v.sessionId === "string" && (obj("session") || arr("turnResults") || arr("turnMessages") || arr("pluginData"))) return true;
-  if (obj("session") && (arr("messages") || arr("turns") || arr("turnResults") || arr("turnMessages") || arr("pluginState") || arr("pluginData") || arr("snapshots") || typeof v.schemaVersion === "number")) return true;
-  if (typeof v.worldId === "string" && (arr("turns") || arr("messages") || arr("turnResults") || arr("snapshots") || obj("state"))) return true;
+  const str = (rec: Record<string, unknown>, k: string) => typeof rec[k] === "string" && rec[k].length > 0;
+  const hasV1Session = (s: Record<string, unknown>) =>
+    (str(s, "id") && str(s, "worldId")) || (str(s, "sessionId") && str(s, "worldId"));
+  if (typeof v.schemaVersion === "number" && str(v, "sessionId") && (obj("session") || arr("turnResults") || arr("turnMessages") || arr("pluginData"))) return true;
+  if (obj("session") && hasV1Session(v.session as Record<string, unknown>) && (arr("messages") || arr("turns") || arr("turnResults") || arr("turnMessages") || arr("pluginState") || arr("pluginData") || arr("snapshots") || typeof v.schemaVersion === "number")) return true;
+  if (str(v, "worldId") && (arr("turnResults") || arr("turnMessages") || arr("pluginData") || arr("snapshots") || (arr("turns") && (v.turns as unknown[]).some((t) => Boolean(t && typeof t === "object" && "id" in t))))) return true;
   return arr("turnResults") && arr("messages");
 }
 

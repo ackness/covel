@@ -159,8 +159,9 @@ export function createStory(options: {
     renderAbort = new AbortController();
     if (options.signal?.aborted) renderAbort.abort();
   };
-  type ProseEntry = { node: HTMLElement; text: string; bar?: HTMLElement; asset?: string; picture?: HTMLElement };
+  type ProseEntry = { key: string; node: HTMLElement; text: string; bar?: HTMLElement; asset?: string; picture?: HTMLElement };
   const proseBlocks: ProseEntry[] = [];
+  const illustrated = new Map<string, string>();
   let playing: { btn: HTMLButtonElement; audio?: HTMLAudioElement; abort?: AbortController } | undefined;
 
   function stopSpeech(): void {
@@ -240,11 +241,17 @@ export function createStory(options: {
             signal: options.signal,
           });
           const data = (await response.json()) as { ok?: boolean; asset?: string; error?: { message?: string } };
-          if (options.signal?.aborted || !entry.node.isConnected) return;
-          if (!response.ok || !data.ok || !data.asset) return showErr(data.error?.message || t("asset_failed"));
-          entry.picture?.remove();
-          entry.picture = el("div", { className: "prose-picture" }, drawImage(data.asset));
-          (entry.bar ?? entry.node).after(entry.picture);
+          if (options.signal?.aborted) return;
+          if (!response.ok || !data.ok || !data.asset) {
+            if (entry.node.isConnected) showErr(data.error?.message || t("asset_failed"));
+            return;
+          }
+          illustrated.set(entry.key, data.asset);
+          const target = entry.node.isConnected ? entry : proseBlocks.find((p) => p.key === entry.key && p.node.isConnected);
+          if (!target) return;
+          target.picture?.remove();
+          target.picture = el("div", { className: "prose-picture" }, drawImage(data.asset));
+          (target.bar ?? target.node).after(target.picture);
         } catch {
           if (!options.signal?.aborted && entry.node.isConnected) showErr(t("asset_failed"));
         } finally {
@@ -309,14 +316,16 @@ export function createStory(options: {
     return bubble;
   }
 
-  function drawProseBlock(block: ReadableBlock): HTMLElement[] {
+  function drawProseBlock(block: ReadableBlock, key: string): HTMLElement[] {
     const node = drawBlock(block, { story: true, onChoose: options.onChoose, cast: currentCast, signal: renderAbort.signal });
     if (!node) return [];
     if (block.type !== "text") return [node];
-    const entry: ProseEntry = { node, text: block.text };
+    const entry: ProseEntry = { key, node, text: block.text };
     if ((state.info.hasSpeech || state.info.hasImage) && block.text.trim()) entry.bar = createActionBar(entry);
+    const savedPic = illustrated.get(key);
+    if (savedPic) entry.picture = el("div", { className: "prose-picture" }, drawImage(savedPic));
     proseBlocks.push(entry);
-    return entry.bar ? [node, entry.bar] : [node];
+    return [node, ...(entry.bar ? [entry.bar] : []), ...(entry.picture ? [entry.picture] : [])];
   }
 
   function drawVersions(step: ShownStep, proseNodes: HTMLElement[]): Node[] {
@@ -374,7 +383,8 @@ export function createStory(options: {
     const visible = step.shows.filter((s) => s.block.type !== "sound");
     const hasStory = visible.some((s) => s.story);
     if (!hasStory) return [...(step.said ? [drawSaid(step)] : []), ...visible.flatMap(({ block, story }) => drawBlock(block, { story, onChoose: options.onChoose }) ?? [])];
-    const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawProseBlock(block));
+    let proseIndex = 0;
+    const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawProseBlock(block, `${options.gameId ?? ""}:${step.seq}:${proseIndex++}`));
     const updates = visible.filter((s) => !s.story).flatMap(({ block }) => drawBlock(block, { onChoose: options.onChoose }) ?? []);
     const fold = updates.length > 0
       ? el("details", { className: "turn-updates", open: openUpdates }, el("summary", { textContent: t("turn_updates").replace("{count}", String(updates.length)) }), el("div", { className: "turn-updates-body" }, ...updates))

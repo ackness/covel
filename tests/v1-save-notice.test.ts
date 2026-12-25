@@ -54,6 +54,9 @@ test("isV1Save and program.restore return v1_save for V1 shapes, invalid_save fo
   assert.equal(isV1Save({ covel: 1, steps: [] }), false);
   assert.equal(isV1Save({ covel: 2, session: {}, messages: [] }), false);
   assert.equal(isV1Save({ hello: "world" }), false);
+  // #10: Generic JSON with empty session or worldId+state must NOT be misclassified as V1!
+  assert.equal(isV1Save({ session: {}, messages: [] }), false);
+  assert.equal(isV1Save({ worldId: "demo", state: {} }), false);
 
   const texts = readTexts(join(import.meta.dirname, "../cli/texts"));
   for (const lang of ["en", "zh", "ja"]) {
@@ -68,10 +71,12 @@ test("isV1Save and program.restore return v1_save for V1 shapes, invalid_save fo
       (err) => toFailure(err).code === "v1_save",
     );
   }
-  await assert.rejects(
-    () => restore(prog.kernel, prog.packs, { not: "a save" }),
-    (err) => toFailure(err).code === "invalid_save",
-  );
+  for (const nonV1 of [{ not: "a save" }, { session: {}, messages: [] }, { worldId: "demo", state: {} }]) {
+    await assert.rejects(
+      () => restore(prog.kernel, prog.packs, nonV1),
+      (err) => toFailure(err).code === "invalid_save",
+    );
+  }
 
   // Valid V3 save still restores cleanly.
   const world = await loadWorld(prog.packs.worlds.get("mist-harbour")!.folder, "en");
@@ -161,6 +166,26 @@ test("storage-sqlite refuses V1 SQLite databases read-only with v1_save without 
       assert.match(stderr, /Covel V1/);
     }
     assert.equal(Buffer.compare(beforeBytes, readFileSync(v1Db)), 0, "CLI open attempt must leave V1 DB untouched");
+
+    // #13: web/serve.ts --games pointing at a V1 SQLite DB exits 1 with localized notice and zero stack trace!
+    let webStderr = "";
+    let webStatus = 0;
+    try {
+      execFileSync(process.execPath, ["web/serve.ts", "--games", v1Db, "--port", "0"], {
+        cwd: join(import.meta.dirname, ".."),
+        env: { ...process.env, LANG: "zh_CN.UTF-8", LC_ALL: "zh_CN.UTF-8" },
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (err) {
+      const e = err as { status?: number; stderr?: string };
+      webStatus = e.status ?? 1;
+      webStderr = e.stderr ?? "";
+    }
+    assert.equal(webStatus, 1);
+    assert.match(webStderr, /Covel V1/);
+    assert.doesNotMatch(webStderr, /\n\s+at\s+/, "web/serve.ts V1 DB refusal must not print a stack trace");
+    assert.equal(Buffer.compare(beforeBytes, readFileSync(v1Db)), 0, "web/serve.ts open attempt must leave V1 DB untouched");
 
     // #1: Read-only probe failure (SQLITE_BUSY under EXCLUSIVE lock) stops opening instead of falling through to WAL/CREATE TABLE!
     const beforeFiles = readdirSync(dir).sort();
