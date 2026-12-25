@@ -380,12 +380,19 @@ export function createWeb(options: WebOptions) {
   }
 
   async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const url = URL.parse(request.url ?? "/", "http://localhost");
+    if (!url) throw fail("invalid_input", "Bad address");
+    if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/healthz") {
+      const status = closing ? 503 : 200;
+      const payload = closing ? { ok: false } : { ok: true, mode: visitors ? "public" : "private" };
+      response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" })
+        .end(request.method === "HEAD" ? undefined : JSON.stringify(payload));
+      return;
+    }
     if (!admit(request)) {
       response.writeHead(password ? 401 : 403, password ? { "www-authenticate": 'Basic realm="Covel", charset="UTF-8"' } : {}).end();
       return;
     }
-    const url = URL.parse(request.url ?? "/", "http://localhost");
-    if (!url) throw fail("invalid_input", "Bad address");
     const language = canonicalLanguage(url.searchParams.get("language") ?? "en");
     const file = files[url.pathname] ?? (PAGE_MODULE.test(url.pathname) ? url.pathname.slice(1) : undefined);
     if (request.method === "GET" && file) return sendFile(response, join(page, file));
@@ -821,18 +828,16 @@ export function createWeb(options: WebOptions) {
       }
     });
   });
-  if (visitors) {
-    const closeServer = server.close.bind(server);
-    server.close = ((cb?: (err?: Error) => void) => {
-      closing = true;
-      visitors.disposeAll();
-      return closeServer(cb);
-    }) as typeof server.close;
-    server.on("close", () => {
-      closing = true;
-      visitors.disposeAll();
-    });
-  }
+  const closeServer = server.close.bind(server);
+  server.close = ((cb?: (err?: Error) => void) => {
+    closing = true;
+    visitors?.disposeAll();
+    return closeServer(cb);
+  }) as typeof server.close;
+  server.on("close", () => {
+    closing = true;
+    visitors?.disposeAll();
+  });
   return server;
 }
 
