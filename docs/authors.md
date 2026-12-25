@@ -158,7 +158,7 @@ Import only `#kernel`, `#contracts/*`, `zod` and relative modules inside your fo
 Run from the repository. Skip trust for data-only packs. List each contract you call once in `plugin.json` under `uses`, including those called through `every`. Review the code and requested access before typing `yes`. Changes to code, texts or requested contracts require fresh consent. Calls to `model@1` may cost money. `facts@1` and `values@1` may reveal story secrets.
 
 External plugins run in a fresh QuickJS sandbox per method, without Node APIs, files or network. Keep all lasting data in state. Keep modules and texts under 1 MB combined. Settings labels take no arguments. Avoid reserved method names such as `then`, `toJSON` and `constructor`. Use JSON-compatible schemas without recursion. Custom checks run inside the sandbox when the method is called.
-Outside plugins may use only `kernel@1/handoff` from `kernel@1`. Set `to` to your own plugin id or omit it to hand control back.
+Outside plugins may use only `kernel@1/handoff` from `kernel@1`. Set `to` to your own plugin id or omit it to hand control back. Whoever takes the next turn may call a model, so the player is told that this can cost money.
 
 ```sh
 node cli/pack.ts list

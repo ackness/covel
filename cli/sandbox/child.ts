@@ -64,12 +64,12 @@ async function start(id: number, digest: string, language: string) {
   }
   for (const name of ["translate", "draw"]) {
     const fn = vm.newFunction(name, arg => {
+      if (interruptHandler()) throw Error("Sandbox CPU limit");
       if (name === "draw") return vm.newString(String(Math.random()));
       if (!arg?.isString) throw Error("Expected text key");
       const raw = arg.toString();
       if (Buffer.byteLength(raw) > limit.bytes) throw Error("Sandbox message too large");
       const [key, values] = JSON.parse(raw);
-      if (interruptHandler()) throw Error("Sandbox CPU limit");
       const text = translate(texts, language, key, values);
       if (text === undefined) throw Error("Missing text " + key);
       if (Buffer.byteLength(text) > limit.bytes) throw Error("Sandbox message too large");

@@ -28,9 +28,9 @@ const blockOf = <T extends z.ZodType>(text: T) =>
       image: z.string().optional(),
       text: text.optional(),
       /** `share` is how full something is, from 0 to 1; a client may draw a bar. */
-      rows: z.array(z.object({ name: text, value: text, share: z.number().min(0).max(1).optional() })).default([]),
+      rows: z.array(z.object({ name: text, value: text, share: z.number().min(0).max(1).optional() })).max(100).default([]),
     }),
-    z.object({ type: z.literal("choices"), options: z.array(optionOf(text)) }),
+    z.object({ type: z.literal("choices"), options: z.array(optionOf(text)).max(100) }),
   ]);
 export const blockSchema = blockOf(textSchema);
 export type Block = z.infer<typeof blockSchema>;

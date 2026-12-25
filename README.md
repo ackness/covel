@@ -51,7 +51,7 @@ Adding a language to a plugin needs no code. Next to `en/` in its `texts/` folde
 
 ## Your own world
 
-[Turn a story into a playable world](docs/authors.md). The guide covers world files, extensions, secrets, checking a pack and writing a plugin. External plugins need your consent and run in a QuickJS sandbox. Review the requested contracts. They may spend money on model calls or reveal story secrets. The sandbox has not been audited.
+[Turn a story into a playable world](docs/authors.md). The guide covers world files, extensions, secrets, checking a pack and writing a plugin. External plugins need your consent and run in a QuickJS sandbox. Review the requested contracts. They may spend money on model calls or reveal story secrets. The sandbox is one layer of protection: isolate a public server at the operating system level too.
 
 ## Themes
 

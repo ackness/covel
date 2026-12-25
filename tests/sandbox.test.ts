@@ -79,6 +79,7 @@ const source = contracts + `
           case "SELF": await ctx.use.control.handoff({to:"test.first",data:null}); break;
           case "BACK": await ctx.use.all[0].handoff({data:null}); break;
           case "BRIDGE": return String(Object.isFrozen(bridge) && !Object.getOwnPropertyDescriptor(globalThis,"bridge").configurable);
+          case "ERROR": throw Object.assign(Error("x".repeat(9000)), {code:"added", retryable:true});
           case "LONG": return ctx.t("long",{n:"x".repeat(250000)});
         }
         return command;
@@ -191,10 +192,18 @@ test("the bridge is fixed and only publishes strings, with no idle guest waits",
   assert.deepEqual(previews, []);
 });
 
+test("a guest chooses neither the code nor the length of an error freely", async () => {
+  const result = await (await (await setup())("a")).call("first@1/run", "error");
+  assert.ok(!result.ok);
+  assert.notEqual(result.error.code, "added");
+  assert.ok(result.error.message.length <= 500);
+});
+
 test("formatting limits apply on both sides while another game awaits the host", async () => {
   const words = { en: { many: "{n}".repeat(4) } };
   assert.equal(translate(words,"en","many",{n:"a".repeat(249997)})?.length, 999988);
   assert.throws(() => translate(words,"en","many",{n:"a".repeat(250000)}), /Message too long/);
+  assert.throws(() => translate({ en: { big: "a".repeat(20_001) } },"en","big"), /Message too long/);
   const resume = Promise.withResolvers<string>();
   const create = await setup(resume.promise);
   const waiting = await waitInGuest(await create("waiting"));
