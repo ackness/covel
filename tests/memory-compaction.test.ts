@@ -152,6 +152,15 @@ test("core memories group by optional topic, reach narrator via facts@1, and sta
     .value as { id: string; text: string; topic?: string }[];
   assert.equal(afterRetag.find((n) => n.text === "Paid Old Ge the two coppers owed.")?.id, promiseId);
   assert.equal(afterRetag.find((n) => n.text === "Paid Old Ge the two coppers owed.")?.topic, "people");
+
+  // Re-recording duplicate text while omitting both id and topic preserves its existing topic with no extra state write.
+  await turn("Old Ge nods again", "Still remembered.", {
+    name: "journal@1/note",
+    input: { text: "Paid Old Ge the two coppers owed." },
+  });
+  const afterDup = await panel("en");
+  assert.ok(afterDup.some((c) => c.block.type === "card" && c.block.title === "People & ties" && c.block.text?.includes("Paid Old Ge the two coppers owed.")));
+  assert.equal(afterDup.some((c) => c.block.type === "card" && c.block.title === "Notes"), false);
 });
 
 test("long talks compact a large chunk at once while keeping talk complete, shrinking prompts, preserving prefixes, and refreshing core memories", async (t) => {

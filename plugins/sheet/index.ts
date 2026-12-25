@@ -45,6 +45,7 @@ const valueSchema = z.union([
     .refine(
       ({ levels, min, max }) =>
         !levels ||
+        levels.length === 0 ||
         (levels[0]!.min <= min &&
           levels.at(-1)!.min <= max &&
           levels.every((level, i) => i === 0 || level.min > levels[i - 1]!.min) &&
@@ -81,6 +82,10 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 const all = (ctx: C) => ctx.settings.values;
 const bare = (value: Value, now: number) => ("stages" in value ? value.stages[now]! : now);
+const chunk = <T>(xs: T[], n = 100): T[][] => (xs.length <= n ? [xs] : Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n)));
+type ChangeNotice = { id: string; before: number | string; now: number | string };
+// Keyed by step AbortSignal so reentrant writes within one step dispatch strictly in write order without cross-game sharing.
+const pendingChanges = new WeakMap<AbortSignal, { queue: ChangeNotice[]; draining: boolean }>();
 
 function levelOf(ctx: C, value: Value, now: number): { name: string; token: string } | undefined {
   if ("stages" in value) return undefined;
@@ -108,16 +113,27 @@ async function find(ctx: C, id: string): Promise<{ value: Value; now: number }> 
   return { value, now: (await ctx.state.get("now"))[id] ?? value.start };
 }
 
-/** Every change goes through here, so nobody who listens misses one. */
+/** Every change goes through here, so nobody who listens misses one or receives reentrant updates out of order. */
 async function store(ctx: C, value: Value, before: number, now: number): Promise<null> {
   if (now === before) return null;
   await ctx.state.set("now", { ...(await ctx.state.get("now")), [value.id]: now });
   const prevLevel = levelOf(ctx, value, before);
   const nextLevel = levelOf(ctx, value, now);
-  // One after the other, in the order of the game's plugins.
-  for (const listener of ctx.use.listeners) await listener.changed({ id: value.id, before: bare(value, before), now: bare(value, now) });
+  let state = pendingChanges.get(ctx.signal);
+  if (!state) pendingChanges.set(ctx.signal, (state = { queue: [], draining: false }));
+  state.queue.push({ id: value.id, before: bare(value, before), now: bare(value, now) });
   if (prevLevel && nextLevel && prevLevel.name !== nextLevel.name)
-    for (const listener of ctx.use.listeners) await listener.changed({ id: `${value.id}.level`, before: prevLevel.name, now: nextLevel.name });
+    state.queue.push({ id: `${value.id}.level`, before: prevLevel.name, now: nextLevel.name });
+  if (state.draining) return null;
+  state.draining = true;
+  try {
+    while (state.queue.length > 0) {
+      const event = state.queue.shift()!;
+      for (const listener of ctx.use.listeners) await listener.changed(event);
+    }
+  } finally {
+    pendingChanges.delete(ctx.signal);
+  }
   return null;
 }
 
@@ -330,11 +346,13 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
           return [...(at > value.min ? [option("adjust_down", value, at - 1)] : []), ...(at < value.max ? [option("adjust_up", value, at + 1)] : [])];
         })
         .slice(0, 100);
+      const cards = <R extends { name: Text; value: Text; share?: number }>(place: "status" | "panel", key: string, rows: R[]) =>
+        rows.length ? chunk(rows).map((part) => ({ place, block: { type: "card" as const, title: { key }, rows: part } })) : [];
       return [
-        ...(statusRows.length ? [{ place: "status" as const, block: { type: "card" as const, title: { key: "title" }, rows: statusRows } }] : []),
-        ...(people.length ? [{ place: "panel" as const, block: { type: "card" as const, title: { key: "affinity" }, rows: people.map(personRow) } }] : []),
-        ...(ruleRows.length ? [{ place: "panel" as const, block: { type: "card" as const, title: { key: "world_rules" }, rows: ruleRows } }] : []),
-        ...(worldValues.length ? [{ place: "panel" as const, block: { type: "card" as const, title: { key: "world_values" }, rows: worldValues.map(row) } }] : []),
+        ...cards("status", "title", statusRows),
+        ...cards("panel", "affinity", people.map(personRow)),
+        ...cards("panel", "world_rules", ruleRows),
+        ...cards("panel", "world_values", worldValues.map(row)),
         ...(options.length ? [{ place: "panel" as const, block: { type: "choices" as const, options } }] : []),
       ];
     },
