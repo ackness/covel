@@ -9,7 +9,7 @@ import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld
 import { loadPlugins } from "./plugins.ts";
 import { createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 import { assetsPlugin, createAssetStore } from "../plugins/assets/index.ts";
-import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
+import { createDebugStore, debugPlugin } from "../plugins/debug-jsonl/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
 import { isPostgresUrl, storagePostgres } from "../plugins/storage-postgres/index.ts";
@@ -60,7 +60,8 @@ export async function createProgram(options: { games: string; models?: string; d
   const store = target.kind === "postgres" ? storagePostgres(target.url) : storageSqlite(target.path);
   const assets = createAssetStore(trustGames === ":memory:" ? ":memory:" : join(dirname(trustGames), "assets"));
   const assetsHost = assetsPlugin(assets);
-  const debug = options.debug ? debugJsonl(options.debug) : undefined;
+  const debug = createDebugStore({ path: options.debug });
+  const debugHost = debugPlugin(debug);
   const modelPlugin = models(
     () => {
       const current = readModelsConfig(options.models);
@@ -79,7 +80,7 @@ export async function createProgram(options: { games: string; models?: string; d
     const { plugins, texts } = await loadPlugins(packs, trustGames);
     for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
     for (const { id, problem } of packs.plugins.values()) if (problem) console.error(`${id}: ${problem}`);
-    const kernel = createKernel({ texts, plugins: [store, assetsHost, ...(debug ? [debug] : []), modelPlugin, ...plugins] });
+    const kernel = createKernel({ texts, plugins: [store, assetsHost, debugHost, modelPlugin, ...plugins] });
     return { kernel, packs };
   };
   const { kernel, packs } = await assemble();
@@ -88,6 +89,7 @@ export async function createProgram(options: { games: string; models?: string; d
     kernel,
     packs,
     assets,
+    debug,
     gamesPath: trustGames !== ":memory:" ? trustGames : undefined,
     reload: assemble,
     hasModel: config !== undefined,
