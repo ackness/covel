@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -312,4 +313,70 @@ test("web permissions API enforces CSRF, auth, TOCTOU, and live reload on grant 
     body: JSON.stringify({ id, digest: fresh.digest, uses: fresh.uses }),
   });
   assert.equal(memGrant.status, 403);
+});
+
+test("stalled call body cannot execute revoked plugin and HTTP responses never leak host paths", async (t) => {
+  const { root, packsDir, packDir, id, games } = await makeExternalPack(t);
+  const program = await createProgram({ packs: packsDir, games });
+  const server = createWeb(program);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+  const post = (path: string, body: unknown) =>
+    fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  // Grant, create a game, download a save, and restore it so openGames tracks restored games too.
+  const initial = ((await (await fetch(base + "/permissions")).json()) as { permissions: ExternalPluginPermission[] }).permissions[0]!;
+  assert.equal((await post("/permissions/grant", { id, digest: initial.digest, uses: initial.uses })).status, 200);
+  const { id: gameId } = (await (await post("/games", { world: "custom-pack", language: "en" })).json()) as { id: string };
+  const saved = await (await fetch(`${base}/games/${gameId}/save`)).json();
+  const { id: restoredId } = (await (await post("/restore", saved)).json()) as { id: string };
+
+  // Start POST /games/:id/call and stall mid-body until AFTER revoke completes.
+  const stalled = new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const req = httpRequest(
+      { host: "127.0.0.1", port, path: `/games/${restoredId}/call`, method: "POST", headers: { "content-type": "application/json" } },
+      (res) => {
+        let data = "";
+        res.setEncoding("utf8");
+        res.on("data", (c) => (data += c));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: data }));
+      },
+    );
+    req.on("error", reject);
+    req.write('{"name":"main@1/respond",');
+    setTimeout(async () => {
+      try {
+        const rev = await post("/permissions/revoke", { id });
+        assert.equal(rev.status, 200);
+        req.end('"input":{"text":"after revoke"},"request":"stalled-call-1"}');
+      } catch (err) {
+        req.destroy(err as Error);
+      }
+    }, 30);
+  });
+  const stalledResult = await stalled;
+  assert.equal(stalledResult.status, 400, stalledResult.body);
+  assert.equal((JSON.parse(stalledResult.body) as { error: { code: string } }).error.code, "missing_pack");
+
+  // Verify dangling trusted.json symlink AND symlinked plugin file never leak host paths over HTTP.
+  const trustPath = join(root, "trusted.json");
+  await rm(trustPath, { force: true });
+  await symlink(join(root, "dangling-target.json"), trustPath);
+  await rm(join(packDir, "plugin.json"));
+  await symlink(join(root, "dangling-manifest.json"), join(packDir, "plugin.json"));
+
+  const responses = [
+    await (await fetch(base + "/start")).text(),
+    await (await fetch(base + "/permissions")).text(),
+    await (await post("/games", { world: "custom-pack", language: "en" })).text(),
+    await (await post("/permissions/grant", { id, digest: initial.digest, uses: initial.uses })).text(),
+    await (await post("/permissions/revoke", { id })).text(),
+  ];
+  for (const text of responses) {
+    assert.ok(!text.includes(root), `response leaked host path ${root}: ${text}`);
+    assert.ok(!text.includes(packsDir), `response leaked packsDir ${packsDir}: ${text}`);
+    assert.ok(!text.includes(games), `response leaked games path ${games}: ${text}`);
+  }
 });

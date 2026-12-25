@@ -19,13 +19,25 @@ export const grantPermissionSchema = z.object({
 });
 export const revokePermissionSchema = z.object({ id: pluginIdSchema });
 
+function sanitizePathError(message: string, folder: string, gamesPath?: string): string {
+  const packName = basename(folder);
+  const normFolder = folder.replaceAll("\\", "/");
+  let clean = message.replaceAll(folder, packName).replaceAll(normFolder, packName);
+  if (gamesPath && gamesPath !== ":memory:") {
+    const dir = dirname(gamesPath);
+    const normDir = dir.replaceAll("\\", "/");
+    clean = clean.replaceAll(dir, "<data>").replaceAll(normDir, "<data>");
+  }
+  return clean.replace(/(?:[A-Za-z]:\\|\/)[^\s'"]+/g, (match) => basename(match.replaceAll("\\", "/")) || "<path>");
+}
+
 function loadTrust(gamesPath: string): { path: string; trusted: Record<string, string> } {
   try {
     return trustFile(gamesPath);
   } catch (error) {
     const msg = problem(error);
-    if (msg.startsWith("Expected a regular file")) throw fail("not_allowed", msg);
-    throw fail("invalid_input", `Invalid trusted.json: ${msg}`);
+    if (msg.startsWith("Expected a regular file")) throw fail("not_allowed", "trusted.json must be a regular file");
+    throw fail("invalid_input", "trusted.json is invalid");
   }
 }
 
@@ -33,9 +45,9 @@ function loadTrust(gamesPath: string): { path: string; trusted: Record<string, s
 export function writeTrust(path: string, trusted: Record<string, string>): void {
   const folder = dirname(path);
   mkdirSync(folder, { recursive: true });
-  if (!lstatSync(folder).isDirectory()) throw fail("not_allowed", `Expected a directory: ${folder}`);
+  if (!lstatSync(folder).isDirectory()) throw fail("not_allowed", "Trust folder must be a directory");
   try {
-    if (!lstatSync(path).isFile()) throw fail("not_allowed", `Refusing to write non-regular file: ${path}`);
+    if (!lstatSync(path).isFile()) throw fail("not_allowed", "trusted.json must be a regular file");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
@@ -69,7 +81,8 @@ export function inspectPermissions(packs: Packs, gamesPath: string | undefined, 
     try {
       trusted = trustFile(gamesPath).trusted;
     } catch (error) {
-      trustError = problem(error);
+      const msg = problem(error);
+      trustError = msg.startsWith("Expected a regular file") ? "trusted.json must be a regular file" : "trusted.json is invalid";
     }
   }
   const out: ExternalPluginPermission[] = [];
@@ -81,7 +94,9 @@ export function inspectPermissions(packs: Packs, gamesPath: string | undefined, 
       const { manifest, digest, uses } = readStatic(entry.folder, entry.id);
       const token = consent(digest, uses);
       const status = !recorded ? "untrusted" : recorded === token ? "trusted" : "changed";
-      const loadProblem = entry.problem && !entry.problem.startsWith("not trusted") ? entry.problem : undefined;
+      const loadProblem = entry.problem && !entry.problem.startsWith("not trusted")
+        ? sanitizePathError(entry.problem, entry.folder, gamesPath)
+        : undefined;
       const issue = trustError ?? loadProblem;
       out.push({
         ...describe({ id: entry.id, title: manifest.title, summary: manifest.summary }, language),
@@ -98,9 +113,9 @@ export function inspectPermissions(packs: Packs, gamesPath: string | undefined, 
         ...describe(entry, language),
         pack,
         uses,
-        sensitive: uses.filter((name) => SENSITIVE_CONTRACTS.has(name)),
+        sensitive: [...new Set(uses.filter((name) => SENSITIVE_CONTRACTS.has(name)))],
         status: recorded ? "changed" : "untrusted",
-        problem: problem(error),
+        problem: sanitizePathError(problem(error), entry.folder, gamesPath),
       });
     }
   }
@@ -121,7 +136,7 @@ export function grantPermission(packs: Packs, gamesPath: string, rawInput: z.inf
   try {
     fresh = readStatic(entry.folder, entry.id);
   } catch (error) {
-    throw fail("invalid_input", problem(error));
+    throw fail("invalid_input", sanitizePathError(problem(error), entry.folder, gamesPath));
   }
   const expectedToken = consent(fresh.digest, fresh.uses);
   if (fresh.digest !== input.digest || expectedToken !== consent(input.digest, input.uses)) {
