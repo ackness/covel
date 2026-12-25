@@ -1,86 +1,27 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { existsSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test, type TestContext } from "node:test";
+import { after, before, test } from "node:test";
 import type { Browser } from "playwright";
 import { consent, snapshot } from "../../cli/plugins.ts";
+import { networkKeysPathOf, networkPathOf } from "../../cli/proxy.ts";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
-import { VIEWPORTS, assertInViewport, assertNoOverflow, launchBrowser, startServer, type Viewport } from "./harness.ts";
-
-const TINY_PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
-  "base64",
-);
-
-const sseChunk = (content: string, finish: string | null = null) =>
-  `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta: { content }, finish_reason: finish }] })}\n\n`;
-
-async function startMockProvider(t: TestContext) {
-  let requests = 0;
-  const server = createServer(async (req, res) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(Buffer.from(chunk));
-    requests++;
-    let stream = false;
-    try {
-      stream = Boolean((JSON.parse(Buffer.concat(chunks).toString("utf8")) as { stream?: boolean }).stream);
-    } catch {}
-    if (!stream && (req.url ?? "").endsWith("/chat/completions")) {
-      res.writeHead(200, { "content-type": "application/json" }).end(
-        JSON.stringify({
-          id: "chatcmpl-1",
-          object: "chat.completion",
-          created: 0,
-          model: "demo-chat",
-          choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
-          usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
-        }),
-      );
-      return;
-    }
-    res.writeHead(200, { "content-type": "text/event-stream" }).end(sseChunk("OK", "stop") + "data: [DONE]\n\n");
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => new Promise<void>((done) => { server.closeAllConnections(); server.close(() => done()); }));
-  const { port } = server.address() as AddressInfo;
-  return { baseUrl: `http://127.0.0.1:${port}/v1`, get requests() { return requests; } };
-}
-
-async function openReactApp(
-  t: TestContext,
-  options: { browser: Browser; url: string; viewport: Viewport; locale?: string },
-) {
-  const context = await options.browser.newContext({
-    viewport: options.viewport,
-    locale: options.locale ?? "en-US",
-    acceptDownloads: true,
-  });
-  const page = await context.newPage();
-  const errors: string[] = [];
-  await page.addInitScript(() => {
-    const w = window as unknown as { __cspViolations?: string[] };
-    w.__cspViolations = [];
-    window.addEventListener("securitypolicyviolation", (e) => {
-      w.__cspViolations!.push(`${e.violatedDirective}:${e.blockedURI}`);
-    });
-  });
-  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
-  page.on("console", (m) => { if (m.type() === "error") errors.push(`console: ${m.text()}`); });
-  page.on("response", (r) => { if (r.status() >= 400) errors.push(`HTTP ${r.status()} ${r.url()}`); });
-  t.after(() => context.close());
-
-  await page.goto(options.url);
-  await page.locator("#main-content").waitFor({ state: "visible" });
-  const getCsp = () => page.evaluate(() => ((window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []));
-  const assertNoErrors = () => assert.deepEqual(errors, [], `unexpected browser errors:\n${errors.join("\n")}`);
-  return { page, context, errors, getCsp, assertNoErrors };
-}
+import {
+  VIEWPORTS,
+  assertInViewport,
+  assertNoOverflow,
+  launchBrowser,
+  makeTestPng,
+  openPage,
+  selectRadixOption,
+  startMockAiServer,
+  startServer,
+} from "./harness.ts";
 
 let browser: Browser;
 
@@ -92,17 +33,32 @@ after(async () => {
   await browser?.close();
 });
 
-test("desktop dark & light: React Settings dialog covers General, Appearance (5 themes + custom + default font), Reading, Sound, Models, Network, Plugins+Data rebind, and Developer with 0 CSP violations", async (t) => {
-  const mock = await startMockProvider(t);
+test("desktop dark & light: React Settings dialog covers General, Appearance (5 themes + custom + default font), Reading, Sound, Models, Network, Plugins+Data rebind, Developer, and en->ru with 0 CSP violations", async (t) => {
+  const mock = await startMockAiServer(t);
   const server = await startServer(t);
-  const { page, getCsp, assertNoErrors } = await openReactApp(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
+  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
   await page.locator('[data-slot="desktop-rail"]').waitFor({ state: "visible" });
+  const debugRequests: string[] = [];
+  page.on("request", (req) => {
+    const path = new URL(req.url()).pathname;
+    if (path.startsWith("/debug")) debugRequests.push(path);
+  });
+
+  // First-time guide dismisses cleanly across reload -> compact banner opens Models tab (folded from models.spec.ts).
+  const guide = page.locator('[data-slot="model-guide"]');
+  await guide.waitFor({ state: "visible" });
+  await guide.getByRole("button", { name: "Continue with demo" }).click();
+  await guide.waitFor({ state: "hidden" });
+  await page.locator('[data-slot="no-model-banner"]').waitFor({ state: "visible" });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
+  assert.equal(await guide.count(), 0);
 
   // Seed one stored media PNG and a decoy secret key in localStorage.
   const uploadRes = await fetch(`${server.url}/assets/upload?label=Lantern+Study`, {
     method: "POST",
     headers: { "content-type": "image/png" },
-    body: TINY_PNG,
+    body: makeTestPng(),
   });
   assert.equal(uploadRes.status, 200);
   await page.evaluate(() => {
@@ -144,6 +100,7 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Settings");
 
   assert.equal(await desktopTabs.getByRole("tab", { name: "Developer" }).count(), 0);
+  assert.equal(debugRequests.length, 0, "hidden Developer tab must not fetch /debug");
   await dialog.getByRole("switch", { name: "Developer mode" }).click();
   await desktopTabs.getByRole("tab", { name: "Developer" }).waitFor({ state: "visible" });
 
@@ -199,16 +156,43 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   await dialog.getByRole("switch", { name: "Music & sound" }).click();
   assert.equal(await page.evaluate(() => localStorage.getItem("soundEnabled")), "1");
 
-  // 5. Models tab (private): provider + default + reversible stop sequences + useActionState Test + Save.
+  // 5. Models tab (private): provider + native Anthropic (no url) & Google (custom url) + params/prices/stops + Test + Save.
   await clickTab("Models");
   await dialog.getByRole("textbox", { name: "API address" }).fill(mock.baseUrl);
   await dialog.getByRole("textbox", { name: "Default model" }).fill("main/demo-chat");
-  await dialog.getByRole("button", { name: "Parameters" }).first().click();
-  await dialog.getByRole("button", { name: "Add", exact: true }).first().click();
-  await dialog.getByRole("button", { name: "Add", exact: true }).first().click();
+  const providersSection = dialog.locator("section", { hasText: "Providers" });
+  await dialog.getByRole("button", { name: "Add provider" }).click();
+  const claudeCard = providersSection.locator('[data-slot="surface-card"]').nth(1);
+  await claudeCard.getByRole("textbox", { name: "Name" }).fill("claude");
+  await selectRadixOption(page, claudeCard.getByRole("combobox", { name: "API type" }), "Anthropic");
+  assert.match((await claudeCard.getByRole("textbox", { name: "API address" }).getAttribute("placeholder")) ?? "", /api\.anthropic\.com/);
+  await dialog.getByRole("button", { name: "Add provider" }).click();
+  const geminiCard = providersSection.locator('[data-slot="surface-card"]').nth(2);
+  await geminiCard.getByRole("textbox", { name: "Name" }).fill("gemini");
+  await selectRadixOption(page, geminiCard.getByRole("combobox", { name: "API type" }), "Google (Gemini)");
+  await geminiCard.getByRole("textbox", { name: "API address" }).fill("https://gemini-proxy.example.test/v1beta");
+  await dialog.getByRole("textbox", { name: "Bookkeeping & rules (judge)" }).fill("gemini/gemini-2.5-flash");
+
+  const tasksSection = dialog.locator("section", { hasText: "Tasks" });
+  const defaultTask = tasksSection.locator('[data-slot="surface-card"]').first();
+  await defaultTask.getByRole("button", { name: "Parameters" }).click();
+  await selectRadixOption(page, defaultTask.getByRole("combobox", { name: "Reasoning effort" }), "low");
+  await defaultTask.getByRole("spinbutton", { name: "Temperature" }).fill("0.7");
+  await defaultTask.getByRole("button", { name: "Add", exact: true }).click();
+  await defaultTask.getByRole("button", { name: "Add", exact: true }).click();
   const stopInputs = dialog.getByRole("textbox", { name: "Stop sequences" });
   await stopInputs.nth(0).fill("\\n\\n");
   await stopInputs.nth(1).fill("E,N,D");
+  await dialog.getByRole("button", { name: "Add task" }).click();
+  const customTask = tasksSection.locator('[data-slot="surface-card"]').last();
+  await customTask.getByRole("textbox", { name: "Task name" }).fill("combat");
+  await customTask.getByRole("textbox", { name: "Model" }).fill("claude/claude-sonnet-4-5");
+  await dialog.getByRole("button", { name: "Add price" }).click();
+  const priceCard = dialog.locator('[data-slot="surface-card"]:has(input[aria-label="Input"])').last();
+  await priceCard.getByRole("textbox", { name: "Model" }).fill("main/demo-chat");
+  await priceCard.getByRole("spinbutton", { name: "Input" }).fill("0.5");
+  await priceCard.getByRole("spinbutton", { name: "Cached" }).fill("0.1");
+  await priceCard.getByRole("spinbutton", { name: "Output" }).fill("1.5");
   await dialog.locator('[data-slot="action-bar"]').getByRole("button", { name: "Test connection" }).click();
   await dialog.getByText("Connected").waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Save" }).click();
@@ -218,9 +202,37 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
     return Boolean(data.hasModel);
   });
   const savedModelsJson = JSON.parse(await readFile(server.modelsPath, "utf8")) as {
-    params?: { default?: { stopSequences?: string[] } };
+    providers: Record<string, unknown>;
+    text: Record<string, string>;
+    params?: { default?: { reasoningEffort?: string; temperature?: number; stopSequences?: string[] } };
+    prices?: Record<string, unknown>;
   };
+  assert.deepEqual(savedModelsJson.providers.claude, { type: "anthropic" });
+  assert.deepEqual(savedModelsJson.providers.gemini, { type: "google", url: "https://gemini-proxy.example.test/v1beta" });
+  assert.equal(savedModelsJson.text.judge, "gemini/gemini-2.5-flash");
+  assert.equal(savedModelsJson.text.combat, "claude/claude-sonnet-4-5");
+  assert.equal(savedModelsJson.params?.default?.reasoningEffort, "low");
+  assert.equal(savedModelsJson.params?.default?.temperature, 0.7);
   assert.deepEqual(savedModelsJson.params?.default?.stopSequences, ["\n\n", "E,N,D"]);
+  assert.deepEqual(savedModelsJson.prices?.["main/demo-chat"], { input: 0.5, cached: 0.1, output: 1.5 });
+
+  // 5b. Network tab: save proxy with credentials, verify scrubbing + 0o600 keys file, then clear (folded from network.spec.ts).
+  await clickTab("Network");
+  await dialog.getByRole("textbox", { name: "Proxy URL" }).fill("http://127.0.0.1:7890");
+  await dialog.getByRole("textbox", { name: "Bypass list" }).fill("localhost, .internal");
+  await dialog.getByRole("button", { name: "Proxy authentication" }).click();
+  await dialog.getByRole("textbox", { name: "Proxy username" }).fill("alice");
+  await dialog.getByRole("textbox", { name: "Proxy password" }).fill("BrowserSecret123");
+  await dialog.getByRole("button", { name: "Apply proxy" }).click();
+  await dialog.getByText("Credentials saved (leave blank to keep)").waitFor({ state: "visible" });
+  assert.equal(await dialog.getByRole("textbox", { name: "Proxy password" }).inputValue(), "");
+  const netJson = await readFile(networkPathOf(server.modelsPath), "utf8");
+  assert.doesNotMatch(netJson, /alice|BrowserSecret123/);
+  if (process.platform !== "win32") assert.equal(statSync(networkKeysPathOf(server.modelsPath)).mode & 0o777, 0o600);
+  await dialog.getByRole("button", { name: "Clear proxy" }).click();
+  await page.waitForFunction(() => (document.querySelector<HTMLInputElement>('input[aria-label="Proxy URL"]')?.value ?? "x") === "");
+  assert.equal(existsSync(networkPathOf(server.modelsPath)), false);
+  assert.equal(existsSync(networkKeysPathOf(server.modelsPath)), false);
 
   // 6. Plugins tab + Data tab synchronous form rebind on import (even with delayed abyss CSS!) + media delete + reset.
   await clickTab("Plugins");
@@ -241,6 +253,15 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
 
   await dialog.getByRole("button", { name: "Back up now" }).click();
   await dialog.getByRole("button", { name: "Restore backup" }).waitFor({ state: "visible" });
+
+  // Invalid settings import rejects immediately without opening confirmation dialog (folded from data-settings.spec.ts).
+  await dialog.locator('input[type="file"][aria-label="Import settings"]').setInputFiles({
+    name: "bad-settings.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ covelSettings: 1, settings: { customThemes: [{ id: "x", name: "Evil", base: "default", overrides: { ground: "url(https://evil.test/x)" } }] } })),
+  });
+  await dialog.locator('[data-slot="alert"][role="alert"]').waitFor({ state: "visible" });
+  assert.equal(await page.locator('[data-slot="confirm-dialog"]').count(), 0);
 
   // Delay lantern-chronicle theme CSS and import settings with length="short" -> Plugins form MUST rebind immediately!
   let releaseCss!: () => void;
@@ -286,42 +307,58 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   await confirmDlg.getByRole("button", { name: "Confirm" }).click();
   await dialog.getByText("No stored media files.").waitFor({ state: "visible" });
 
-  // 7. Developer tab: loads summary & clears via ConfirmDialog.
+  // 7. Developer tab: fetches /debug only when opened, updates retention, and survives reload.
   await clickTab("Developer");
   await dialog.getByText("No model calls recorded yet.").waitFor({ state: "visible" });
+  assert.ok(debugRequests.includes("/debug"));
+  await selectRadixOption(page, dialog.getByRole("combobox", { name: "Keep records" }), "30 days");
 
-  // Light mode check & zero overflow.
+  // 8. Light mode + Russian locale switch & reload persistence (folded from russian.spec.ts).
   await clickTab("Settings");
   await dialog.getByRole("switch", { name: "Light mode" }).click();
   await page.waitForFunction(() => document.documentElement.dataset.mode === "light");
   await assertNoOverflow(page, "desktop light react settings");
+  await selectRadixOption(page, dialog.getByRole("combobox", { name: "Language" }), "\u0420\u0443\u0441\u0441\u043a\u0438\u0439");
+  await page.locator('[data-slot="desktop-rail"] button[aria-label="\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438"]').waitFor({ state: "visible" });
+  const ruText = (await page.locator('[data-slot="dialog-content"]').last().textContent()) ?? "";
+  assert.match(ruText, /\u0427\u0442\u0435\u043d\u0438\u0435/);
+  assert.match(ruText, /\u041c\u043e\u0434\u0435\u043b\u0438/);
+  assert.match(ruText, /\u0414\u0430\u043d\u043d\u044b\u0435/);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="desktop-rail"] button[aria-label="\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438"]').waitFor({ state: "visible" });
+  await assertNoOverflow(page, "desktop ru reloaded");
 
   assert.deepEqual(await getCsp(), [], "zero CSP violations allowed");
   assertNoErrors();
 });
 
 test("Models tab blocks overwrite on corrupt models.json and supports Public Visitor Own Key apply & clear", async (t) => {
-  // Part A: Corrupt models.json shows destructive Alert and hides Save.
+  // Part A: Corrupt models.json shows destructive Alert, hides Save, and keeps Developer /debug accessible.
   const corruptServer = await startServer(t);
   await writeFile(corruptServer.modelsPath, "{ broken json");
-  const s1 = await openReactApp(t, { browser, url: corruptServer.url, viewport: VIEWPORTS.desktop });
+  const s1 = await openPage(t, { browser, url: corruptServer.url, viewport: VIEWPORTS.desktop });
   await s1.page.getByRole("button", { name: "Settings" }).click();
   const dlg1 = s1.page.getByRole("dialog", { name: "Settings" });
   await dlg1.locator('nav[role="tablist"]').getByRole("tab", { name: "Models" }).click();
   await dlg1.locator('[data-slot="alert"][role="alert"]').waitFor({ state: "visible" });
   assert.equal(await dlg1.getByRole("button", { name: "Save" }).count(), 0);
+  await dlg1.locator('nav[role="tablist"]').getByRole("tab", { name: "Settings" }).click();
+  await dlg1.getByRole("switch", { name: "Developer mode" }).click();
+  await dlg1.locator('nav[role="tablist"]').getByRole("tab", { name: "Developer" }).click();
+  await dlg1.getByRole("tabpanel").getByText("No model calls recorded yet.").waitFor({ state: "visible" });
   assert.equal(await readFile(corruptServer.modelsPath, "utf8"), "{ broken json");
   assert.deepEqual(await s1.getCsp(), []);
   s1.assertNoErrors();
 
-  // Part B: Public mode Visitor Own Key apply -> covel:models fires AFTER /start refresh -> real turn -> zero leak in Web Storage + IndexedDB + export -> clear -> demo banner returns.
-  const mock = await startMockProvider(t);
+  // Part B: Public mode Visitor Own Key apply + Developer hidden/403 -> real turn -> zero leak -> clear.
+  const mock = await startMockAiServer(t);
   const visitors = await createPublicVisitors({ allowedModels: [mock.baseUrl], allowLoopback: true });
   const pubSrv = createWeb({ public: visitors }).listen(0, "127.0.0.1");
   await once(pubSrv, "listening");
   t.after(() => new Promise<void>((done) => { pubSrv.closeAllConnections(); pubSrv.close(() => done()); }));
   const pubUrl = `http://localhost:${(pubSrv.address() as AddressInfo).port}`;
-  const s2 = await openReactApp(t, { browser, url: pubUrl, viewport: VIEWPORTS.desktop });
+  assert.equal((await fetch(`${pubUrl}/debug`)).status, 403);
+  const s2 = await openPage(t, { browser, url: pubUrl, viewport: VIEWPORTS.desktop });
   const publicNoModelBanner = s2.page.getByText("No model is set up, so the answers are fixed. See README.md.");
   await publicNoModelBanner.waitFor({ state: "visible" });
 
@@ -435,7 +472,7 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
 
 test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and nested Sheet -> ConfirmDialog overlay dimming", async (t) => {
   const server = await startServer(t);
-  const { page, getCsp, assertNoErrors } = await openReactApp(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
+  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
 
   // Create two games in mistport (story gameplay so narrator is immediately editable) to test change.set, rename, and nested delete ConfirmDialog.
   const g1 = (await (await fetch(`${server.url}/games`, {
@@ -536,7 +573,7 @@ test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and 
 
 test("phone 390x844 & zh-CN: localized tabbed Settings modal and Game Settings Sheet have 0px overflow and 0 CSP violations", async (t) => {
   const server = await startServer(t);
-  const { page, getCsp, assertNoErrors } = await openReactApp(t, {
+  const { page, getCsp, assertNoErrors } = await openPage(t, {
     browser,
     url: server.url,
     viewport: VIEWPORTS.phone,
@@ -647,20 +684,23 @@ test("SchemaForm handles nullable string ('' vs null), 3-way nullable boolean, n
           volume: z.number().int().min(0).max(10).optional(),
         }).optional().meta({ player: true }),
         tags: z.array(z.string().min(1)).default(["alpha"]).meta({ player: true }),
+        secret: z.string().default("world-secret"),
       }),
     });
   `);
   await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.schemaprobe": consent(snapshot(packDir).digest, []) }));
 
   const server = await startServer(t, { args: ["--packs", packsDir, "--games", gamesPath] });
-  const { page, getCsp, assertNoErrors } = await openReactApp(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
+  const { page, getCsp, assertNoErrors } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
 
-  // Open Settings -> Plugins and verify first nested edit + nullable boolean + array Add/Delete!
+  // Open Settings -> Plugins and verify first nested edit + nullable boolean + array Add/Delete + non-player secret omission!
   await page.getByRole("button", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Plugins" }).click();
   const card = dialog.locator('[data-slot="surface-card"]', { hasText: "Schema Probe" }).first();
   await card.waitFor({ state: "visible" });
+  assert.equal(await card.locator("text=secret").count(), 0);
+  assert.equal(await dialog.locator("text=world-secret").count(), 0);
 
   // 1. First keystroke inside optional nested prefs.volume immediately persists prefs: { volume: 4 }!
   await card.getByRole("spinbutton", { name: "volume" }).fill("4");
@@ -734,7 +774,7 @@ test("SchemaForm handles nullable string ('' vs null), 3-way nullable boolean, n
 
 test("offline Settings & GameSettings overlay ErrorBoundary renders in viewport with Close button, recovers online, and ConfirmDialog Cancel restores focus inside Settings", async (t) => {
   const server = await startServer(t);
-  const { page, errors, getCsp } = await openReactApp(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
+  const { page, errors, getCsp } = await openPage(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
 
   // Part 1: Offline Settings lazy chunk renders a centered viewport overlay with Close button, tracks overlays, and recovers online.
   await page.route("**/ui/settings-*.js", (route) => route.abort("failed"));
