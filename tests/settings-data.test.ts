@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   BACKUP_KEY,
+  MAX_SETTINGS_CHARS,
   applySettings,
   backupSettings,
   collectSettings,
   exportSettingsJson,
   formatBytes,
   parseSettingsJson,
+  prepareSettingsExport,
   readSettingsBackup,
   resetSettings,
   restoreSettingsBackup,
@@ -392,4 +394,95 @@ test("settings export/import, backup/restore, and reset cover themeSettings and 
   assert.equal(restoreSettingsBackup(store, NARRATOR_SCHEMAS).ok, true);
   assert.deepEqual(collectSettings(store, NARRATOR_SCHEMAS).worldAppearances?.mistport?.theme, "ink-mist");
   assert.deepEqual(collectSettings(store, NARRATOR_SCHEMAS).gameAppearances?.["mistport-1"]?.overrides, { lineHeight: 1.85 });
+});
+
+test("scope overflow (>64) fails backup & export loudly while preserving prior backup, and export enforces UTF-8 byte cap with compact fallback", () => {
+  // #2: 65 game scopes (and 65 world scopes) must NOT silently truncate on backup or export.
+  const gameStore = memoryStore({ theme: "ink-mist" });
+  const initialSnap = backupSettings(gameStore, new Date("2026-05-03T00:00:00.000Z"), NARRATOR_SCHEMAS);
+  assert.equal(initialSnap.ok, true);
+  const priorBackup = gameStore.getItem(BACKUP_KEY)!;
+
+  for (let i = 0; i < 65; i++) {
+    gameStore.setItem(`appearanceGame:g${100 + i}`, JSON.stringify({ theme: "lantern-chronicle" }));
+  }
+  const overBackup = backupSettings(gameStore, new Date("2026-05-03T01:00:00.000Z"), NARRATOR_SCHEMAS);
+  assert.deepEqual(overBackup, { ok: false, reason: "too_many_scopes" });
+  assert.equal(gameStore.getItem(BACKUP_KEY), priorBackup, "failed overflow backup must preserve prior valid backup");
+  assert.deepEqual(prepareSettingsExport(gameStore, NARRATOR_SCHEMAS), { ok: false, reason: "too_many_scopes" });
+  assert.throws(() => exportSettingsJson(gameStore, NARRATOR_SCHEMAS), /too_many_scopes/);
+
+  // Removing the 65th scope allows full lossless backup + export + round-trip of all 64 scopes.
+  gameStore.removeItem("appearanceGame:g164");
+  assert.equal(backupSettings(gameStore, new Date("2026-05-03T02:00:00.000Z"), NARRATOR_SCHEMAS).ok, true);
+  const ok64 = prepareSettingsExport(gameStore, NARRATOR_SCHEMAS);
+  assert.equal(ok64.ok, true);
+  if (ok64.ok) {
+    const reparsed = parseSettingsJson(ok64.json, NARRATOR_SCHEMAS);
+    assert.equal(reparsed.ok, true);
+    if (reparsed.ok) assert.equal(Object.keys(reparsed.settings.gameAppearances ?? {}).length, 64);
+  }
+
+  const worldStore = memoryStore();
+  for (let i = 0; i < 65; i++) {
+    worldStore.setItem(`appearanceWorld:w${100 + i}`, JSON.stringify({ mode: "light" }));
+  }
+  assert.deepEqual(backupSettings(worldStore, new Date("2026-05-03T03:00:00.000Z"), NARRATOR_SCHEMAS), { ok: false, reason: "too_many_scopes" });
+  assert.deepEqual(prepareSettingsExport(worldStore, NARRATOR_SCHEMAS), { ok: false, reason: "too_many_scopes" });
+
+  // #10a: Pretty JSON > 65,536 bytes but compact JSON <= 65,536 bytes falls back cleanly to compact JSON and round-trips!
+  const compactStore = memoryStore();
+  const mediumSettings = Object.fromEntries(Array.from({ length: 24 }, (_, j) => [`settingKey${j}`, "v".repeat(20)]));
+  for (let i = 0; i < 64; i++) {
+    compactStore.setItem(`appearanceGame:s${100 + i}`, JSON.stringify({ themeSettings: { default: mediumSettings } }));
+  }
+  const compactRes = prepareSettingsExport(compactStore, NARRATOR_SCHEMAS);
+  assert.equal(compactRes.ok, true);
+  if (compactRes.ok) {
+    assert.ok(new TextEncoder().encode(JSON.stringify(JSON.parse(compactRes.json), null, 2)).byteLength > MAX_SETTINGS_CHARS, "pretty fixture should exceed cap");
+    assert.equal(compactRes.json.includes("\n"), false, "should use compact JSON when pretty format exceeds cap");
+    assert.ok(new TextEncoder().encode(compactRes.json).byteLength <= MAX_SETTINGS_CHARS);
+    const parsed = parseSettingsJson(compactRes.json, NARRATOR_SCHEMAS);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) assert.equal(Object.keys(parsed.settings.gameAppearances ?? {}).length, 64);
+  }
+
+  // #10b: Even compact JSON > 65,536 bytes (Codex's 64x32x20 repro) fails cleanly without producing an unimportable export.
+  const hugeStore = memoryStore();
+  const denseSettings = Object.fromEntries(Array.from({ length: 32 }, (_, j) => [`setting${j}`, "a".repeat(20)]));
+  for (let i = 0; i < 64; i++) {
+    hugeStore.setItem(`appearanceGame:h${100 + i}`, JSON.stringify({ themeSettings: { default: denseSettings } }));
+  }
+  assert.deepEqual(prepareSettingsExport(hugeStore, NARRATOR_SCHEMAS), { ok: false, reason: "invalid_size" });
+  assert.throws(() => exportSettingsJson(hugeStore, NARRATOR_SCHEMAS), /invalid_size/);
+
+  // #10c: Multi-byte UTF-8 (CJK) payload whose UTF-16 length <= 65,536 but UTF-8 byte size > 65,536 is rejected consistently on export, backup, and import; within-cap CJK round-trips!
+  const cjkSchemas: PluginSchemas = {
+    "ann.cjk": { type: "object", properties: { notes: { type: "array", items: { type: "string" } } } },
+  };
+  const cjkOver = memoryStore({
+    pluginDefaults: JSON.stringify({ "ann.cjk": { notes: Array.from({ length: 30 }, () => "\u6d77".repeat(800)) } }),
+  });
+  // 24,000 CJK chars => ~24,100 UTF-16 code units (< 65,536), but ~72,100 UTF-8 bytes (> 65,536)!
+  assert.deepEqual(prepareSettingsExport(cjkOver, cjkSchemas), { ok: false, reason: "invalid_size" });
+  assert.deepEqual(backupSettings(cjkOver, new Date("2026-05-03T04:00:00.000Z"), cjkSchemas), { ok: false, reason: "invalid_size" });
+  const rawOverCjk = JSON.stringify({
+    covelSettings: 1,
+    settings: { pluginDefaults: { "ann.cjk": { notes: Array.from({ length: 30 }, () => "\u6d77".repeat(800)) } } },
+  });
+  assert.ok(rawOverCjk.length < MAX_SETTINGS_CHARS && new TextEncoder().encode(rawOverCjk).byteLength > MAX_SETTINGS_CHARS);
+  assert.deepEqual(parseSettingsJson(rawOverCjk, cjkSchemas), { ok: false, reason: "invalid_size" });
+
+  const cjkOk = memoryStore({
+    customThemes: JSON.stringify([{ id: "mist", name: "\u6d77\u98ce\u96fe\u6e2f", base: "default", overrides: { accent: "#2a8a7e" } }]),
+    pluginDefaults: JSON.stringify({ "ann.cjk": { notes: ["\u6e2f\u53e3\u706f\u5854".repeat(40)] } }),
+  });
+  const cjkExport = prepareSettingsExport(cjkOk, cjkSchemas);
+  assert.equal(cjkExport.ok, true);
+  if (cjkExport.ok) {
+    assert.ok(new TextEncoder().encode(cjkExport.json).byteLength <= MAX_SETTINGS_CHARS);
+    const parsed = parseSettingsJson(cjkExport.json, cjkSchemas);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) assert.equal(parsed.settings.customThemes?.[0]?.name, "\u6d77\u98ce\u96fe\u6e2f");
+  }
 });

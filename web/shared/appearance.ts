@@ -73,8 +73,7 @@ const RGB_SPACE = new RegExp(`^rgb\\(\\s*(?:(${NUM})\\s+(${NUM})\\s+(${NUM})|(${
 const HSL_COMMA = new RegExp(`^hsl\\(\\s*(${NUM})(?:deg)?\\s*,\\s*(${NUM})%\\s*,\\s*(${NUM})%\\s*\\)$`, "i");
 const HSLA_COMMA = new RegExp(`^hsla\\(\\s*(${NUM})(?:deg)?\\s*,\\s*(${NUM})%\\s*,\\s*(${NUM})%\\s*,\\s*(${ALPHA})\\s*\\)$`, "i");
 const HSL_SPACE = new RegExp(`^hsl\\(\\s*(${NUM})(?:deg)?\\s+(${NUM})%\\s+(${NUM})%(?:\\s*\\/\\s*(${ALPHA}))?\\s*\\)$`, "i");
-const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
-export const THEME_REF_RE = /^(?:follow|(?:custom:)?[a-z0-9][a-z0-9-]{0,31})$/;
+export const THEME_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const SETTING_KEY_RE = /^[a-z][a-zA-Z0-9-]{0,31}$/;
 const THEME_VAR_RE = /^--theme-[a-z0-9-]{1,40}$/;
 const THEME_ATTR_RE = /^data-theme-[a-z0-9-]{1,40}$/;
@@ -86,6 +85,10 @@ const ALLOWED_UNITS = new Set(["", "px", "rem", "em", "%"]);
 type Rgba = [number, number, number, number];
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
+const isReservedKey = (k: string) => k === "prototype" || k in {};
+export const isValidThemeId = (id: string): boolean => id !== "follow" && THEME_ID_RE.test(id) && !isReservedKey(id);
+export const isValidThemeRef = (ref: string): boolean => ref === "follow" || isValidThemeId(ref.startsWith(CUSTOM_PREFIX) ? ref.slice(CUSTOM_PREFIX.length) : ref);
+export const isAlignedStep = (v: number, step: number): boolean => { const q = v / step; return Number.isFinite(q) && Math.abs(q - Math.round(q)) <= 1e-9; };
 const inRange = (s: string | undefined, max: number) => s !== undefined && Number(s) <= max;
 const validAlpha = (a: string | undefined) => a === undefined || (a.endsWith("%") ? Number(a.slice(0, -1)) <= 100 : Number(a) <= 1);
 const parseAlpha = (a: string | undefined) => a === undefined ? 1 : Math.max(0, Math.min(1, a.endsWith("%") ? Number(a.slice(0, -1)) / 100 : Number(a)));
@@ -242,14 +245,14 @@ export function validateCustomTheme(raw: unknown, strict = false): { ok: true; t
   if (hasOwn(raw, "covelTheme") && raw.covelTheme !== 1) return { ok: false, reason: "unsupported_version" };
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
   if (!name || name.length > 40 || hasDangerousCss(name)) return { ok: false, reason: "invalid_name" };
-  const base = typeof raw.base === "string" && SLUG_RE.test(raw.base) ? raw.base : raw.base === undefined ? DEFAULT_THEME_ID : "";
+  const base = typeof raw.base === "string" && isValidThemeId(raw.base) ? raw.base : raw.base === undefined ? DEFAULT_THEME_ID : "";
   if (!base) return { ok: false, reason: "invalid_base" };
   const mode = raw.mode === undefined ? undefined : raw.mode === "dark" || raw.mode === "light" ? raw.mode : "bad";
   if (mode === "bad") return { ok: false, reason: "invalid_mode" };
   const parsed = validateOverrides(raw.overrides ?? {}, strict);
   if (!parsed.ok) return parsed;
   const rawId = typeof raw.id === "string" ? raw.id.trim().toLowerCase() : "";
-  return { ok: true, theme: { id: rawId && SLUG_RE.test(rawId) ? rawId : slugThemeId(name), name, base, ...(mode ? { mode } : {}), overrides: parsed.value } };
+  return { ok: true, theme: { id: rawId && isValidThemeId(rawId) ? rawId : slugThemeId(name), name, base, ...(mode ? { mode } : {}), overrides: parsed.value } };
 }
 
 export function importCustomThemeJson(raw: string, existingIds: Iterable<string> = []): { ok: true; theme: CustomTheme } | { ok: false; reason: string } {
@@ -381,7 +384,7 @@ export function resolveThemeSelection<T extends KnownThemeInfo>(
 
 function sanitizeThemeSettingValue(spec: ThemeSettingMeta, raw: unknown): ThemeSettingValue | undefined {
   if (spec.type === "boolean") return typeof raw === "boolean" ? raw : undefined;
-  if (spec.type === "number") return typeof raw === "number" && Number.isFinite(raw) && raw >= spec.min && raw <= spec.max ? raw : undefined;
+  if (spec.type === "number") return typeof raw === "number" && Number.isFinite(raw) && raw >= spec.min && raw <= spec.max && (spec.step === undefined || isAlignedStep(raw, spec.step)) ? raw : undefined;
   if (spec.type === "enum") return typeof raw === "string" && ENUM_OPT_RE.test(raw) && spec.options.includes(raw) ? raw : undefined;
   return sanitizeColor(raw);
 }
@@ -390,7 +393,7 @@ export function sanitizeThemeSettingValues(specs: Record<string, ThemeSettingMet
   if (!specs || !isRecord(raw)) return {};
   const out: ThemeSettingsMap = {};
   for (const key of Object.keys(raw).slice(0, APPEARANCE_LIMITS.maxSettings)) {
-    if (!hasOwn(specs, key) || key in {}) continue;
+    if (!hasOwn(specs, key) || isReservedKey(key)) continue;
     const val = sanitizeThemeSettingValue(specs[key]!, raw[key]);
     if (val !== undefined) out[key] = val;
   }
@@ -403,7 +406,7 @@ function validateRawThemeSettings(raw: unknown, strict = false): { ok: true; val
   if (keys.length > APPEARANCE_LIMITS.maxSettings && strict) return { ok: false, reason: "invalid_theme_settings" };
   const out: ThemeSettingsMap = {};
   for (const key of keys.slice(0, APPEARANCE_LIMITS.maxSettings)) {
-    if (!SETTING_KEY_RE.test(key) || key in {}) { if (strict) return { ok: false, reason: "invalid_theme_settings" }; continue; }
+    if (!SETTING_KEY_RE.test(key) || isReservedKey(key)) { if (strict) return { ok: false, reason: "invalid_theme_settings" }; continue; }
     const v = raw[key];
     if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) out[key] = v;
     else if (typeof v === "string") {
@@ -422,7 +425,7 @@ export function validateThemeSettingsByTheme(raw: unknown, strict = false): { ok
   if (ids.length > APPEARANCE_LIMITS.maxThemes && strict) return { ok: false, reason: "invalid_theme_settings" };
   const out: ThemeSettingsByTheme = {};
   for (const id of ids.slice(0, APPEARANCE_LIMITS.maxThemes)) {
-    if (!SLUG_RE.test(id) || id in {}) { if (strict) return { ok: false, reason: "invalid_theme_settings" }; continue; }
+    if (!isValidThemeId(id)) { if (strict) return { ok: false, reason: "invalid_theme_settings" }; continue; }
     const checked = validateRawThemeSettings(raw[id], strict);
     if (!checked.ok) { if (strict) return checked; continue; }
     if (Object.keys(checked.value).length > 0) out[id] = checked.value;
@@ -474,7 +477,7 @@ export function applyThemeSettingsToElement(target: ThemeSettingTargetElement, s
   }
 }
 
-export const isValidScopeId = (id: string): boolean => SCOPE_ID_RE.test(id) && !(id in {});
+export const isValidScopeId = (id: string): boolean => SCOPE_ID_RE.test(id) && !isReservedKey(id);
 export const scopedAppearanceKey = (scope: "world" | "game", id: string): string => `${scope === "world" ? WORLD_APPEARANCE_PREFIX : GAME_APPEARANCE_PREFIX}${id}`;
 
 export function validateScopedAppearance(raw: unknown, strict = false): { ok: true; value: ScopedAppearance } | { ok: false; reason: string } {
@@ -483,7 +486,7 @@ export function validateScopedAppearance(raw: unknown, strict = false): { ok: tr
   const out: ScopedAppearance = {};
   if (raw.theme !== undefined) {
     const t = typeof raw.theme === "string" ? raw.theme.trim() : "";
-    if (t && THEME_REF_RE.test(t)) out.theme = t; else if (strict) return { ok: false, reason: "invalid_theme" };
+    if (t && isValidThemeRef(t)) out.theme = t; else if (strict) return { ok: false, reason: "invalid_theme" };
   }
   if (raw.mode !== undefined) {
     if (raw.mode === "dark" || raw.mode === "light") out.mode = raw.mode; else if (strict) return { ok: false, reason: "invalid_mode" };
@@ -529,13 +532,19 @@ export function listScopedAppearanceKeys(store?: StorageLike): string[] {
   }
   return out.sort();
 }
-export function listScopedAppearances(scope: "world" | "game", store?: StorageLike): Record<string, ScopedAppearance> {
+export function migrateScopedAppearance(scope: "world" | "game", oldId: string, newId: string, store?: StorageLike): boolean {
+  if (oldId === newId || !isValidScopeId(oldId) || !isValidScopeId(newId)) return false;
+  const target = localStoreOf(store), existing = loadScopedAppearance(scope, oldId, target);
+  if (!existing || loadScopedAppearance(scope, newId, target)) return false;
+  try { target?.setItem(scopedAppearanceKey(scope, newId), JSON.stringify(existing)); target?.removeItem(scopedAppearanceKey(scope, oldId)); return true; } catch { return false; }
+}
+export function listScopedAppearances(scope: "world" | "game", store?: StorageLike, limit = APPEARANCE_LIMITS.maxScopes): Record<string, ScopedAppearance> {
   const target = localStoreOf(store), prefix = scope === "world" ? WORLD_APPEARANCE_PREFIX : GAME_APPEARANCE_PREFIX;
   const out: Record<string, ScopedAppearance> = {};
   for (const key of listScopedAppearanceKeys(target)) {
     if (!key.startsWith(prefix)) continue;
     const entry = loadScopedAppearance(scope, key.slice(prefix.length), target);
-    if (entry) { out[key.slice(prefix.length)] = entry; if (Object.keys(out).length >= APPEARANCE_LIMITS.maxScopes) break; }
+    if (entry) { out[key.slice(prefix.length)] = entry; if (limit > 0 && Object.keys(out).length >= limit) break; }
   }
   return out;
 }

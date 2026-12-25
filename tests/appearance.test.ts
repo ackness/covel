@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { findPacks } from "../cli/packs.ts";
 import {
   DEFAULT_THEME_ID,
+  THEME_ID_RE,
   appearanceCssVars,
   applyAppearanceToElement,
   applyThemeSettingsToElement,
@@ -14,6 +15,7 @@ import {
   enforceSafeModeOnDocument,
   exportCustomThemeJson,
   importCustomThemeJson,
+  isAlignedStep,
   isSafeMode,
   isSafeModeUrl,
   listScopedAppearances,
@@ -21,15 +23,19 @@ import {
   loadCustomThemes,
   loadScopedAppearance,
   loadThemeSettings,
+  migrateScopedAppearance,
   resolveEffectiveAppearance,
   resolveThemeSelection,
   resolveThemeSettings,
   sanitizeColor,
+  sanitizeThemeSettingValues,
   saveScopedAppearance,
   saveThemeSettings,
   setSafeMode,
   stripColorOverrides,
   validateOverrides,
+  validateScopedAppearance,
+  validateThemeSettingsByTheme,
   type KnownThemeInfo,
   type StorageLike,
   type ThemeSettingTargetElement,
@@ -404,4 +410,63 @@ test("Safe Mode helpers detect ?safe=1 or session flag and physically unload the
   assert.equal(el.dataset.mode, "light");
   assert.equal(el.attrs.size, 0);
   assert.equal(el.vars.size, 0);
+});
+
+test("numeric step alignment (origin 0), unified theme ID validation, prototype rejection, and safe scoped appearance migration", () => {
+  // #12: step-misaligned numeric values are dropped cleanly so parent values inherit instead of writing misaligned CSS vars.
+  assert.equal(isAlignedStep(18, 2), true);
+  assert.equal(isAlignedStep(17, 2), false);
+  assert.equal(isAlignedStep(0.15, 0.05), true);
+  assert.equal(isAlignedStep(0.17, 0.05), false);
+
+  const blurSpecs = {
+    glassBlur: { type: "number" as const, label: "Blur", default: 18, min: 8, max: 28, step: 2, unit: "px" as const, cssVar: "--theme-blur" },
+  };
+  assert.deepEqual(sanitizeThemeSettingValues(blurSpecs, { glassBlur: 17 }), {});
+  assert.deepEqual(sanitizeThemeSettingValues(blurSpecs, { glassBlur: 20 }), { glassBlur: 20 });
+  assert.deepEqual(
+    resolveThemeSettings(blurSpecs, { worldDefaults: { glassBlur: 16 }, global: { glassBlur: 17 }, game: { glassBlur: 19 } }),
+    { glassBlur: 16 },
+  );
+  const el = makeFakeElement();
+  applyThemeSettingsToElement(el, blurSpecs, { glassBlur: 17 });
+  assert.equal(el.vars.get("--theme-blur"), "18px");
+
+  // #13 & prototype/follow rejection: uppercase/underscore theme IDs, "follow" as theme ID, and "prototype" keys are rejected consistently.
+  assert.equal(THEME_ID_RE.test("breeze-stage"), true);
+  assert.equal(THEME_ID_RE.test("Extra_Theme"), false);
+  assert.equal(validateScopedAppearance({ theme: "Extra_Theme" }, true).ok, false);
+  assert.equal(validateScopedAppearance({ theme: "custom:follow" }, true).ok, false);
+  assert.equal(validateScopedAppearance({ theme: "follow" }, true).ok, true);
+  assert.equal(validateThemeSettingsByTheme({ Extra_Theme: { accent: "ocean" } }, true).ok, false);
+  assert.equal(validateThemeSettingsByTheme({ follow: { accent: "ocean" } }, true).ok, false);
+  assert.equal(validateThemeSettingsByTheme({ prototype: { accent: "ocean" } }, true).ok, false);
+  assert.deepEqual(sanitizeThemeSettingValues(blurSpecs, { prototype: 10 }), {});
+
+  // #8: migrateScopedAppearance writes new key first, deletes old key on success, and keeps old key if setItem fails.
+  const store = makeMemStore();
+  saveScopedAppearance("game", "old-save", { theme: "ink-mist", mode: "light" }, store);
+  assert.equal(migrateScopedAppearance("game", "old-save", "new-save", store), true);
+  assert.equal(loadScopedAppearance("game", "old-save", store), undefined);
+  assert.deepEqual(loadScopedAppearance("game", "new-save", store), { theme: "ink-mist", mode: "light" });
+
+  // Does not clobber existing target appearance.
+  saveScopedAppearance("game", "src-2", { theme: "breeze-stage" }, store);
+  assert.equal(migrateScopedAppearance("game", "src-2", "new-save", store), false);
+  assert.deepEqual(loadScopedAppearance("game", "src-2", store), { theme: "breeze-stage" });
+  assert.deepEqual(loadScopedAppearance("game", "new-save", store), { theme: "ink-mist", mode: "light" });
+
+  // Write failure preserves old key untouched.
+  const flakyStore: StorageLike = {
+    getItem: (k) => store.getItem(k),
+    setItem: () => { throw new Error("QuotaExceededError"); },
+    removeItem: (k) => store.removeItem(k),
+  };
+  assert.equal(migrateScopedAppearance("game", "src-2", "dst-fail", flakyStore), false);
+  assert.deepEqual(loadScopedAppearance("game", "src-2", store), { theme: "breeze-stage" });
+
+  // Invalid IDs / prototype rejected cleanly.
+  assert.equal(migrateScopedAppearance("game", "src-2", "prototype", store), false);
+  assert.equal(migrateScopedAppearance("game", "src-2", "../escape", store), false);
+  assert.equal(migrateScopedAppearance("game", "src-2", "src-2", store), false);
 });

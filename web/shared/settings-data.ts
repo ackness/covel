@@ -1,8 +1,8 @@
 import type { Json } from "#kernel";
 import type { SchemaNode } from "../messages.ts";
 import {
-  APPEARANCE_LIMITS, CUSTOM_PREFIX, THEME_REF_RE, THEME_SETTINGS_KEY,
-  isValidScopeId, listScopedAppearanceKeys, listScopedAppearances, scopedAppearanceKey,
+  APPEARANCE_LIMITS, CUSTOM_PREFIX, THEME_SETTINGS_KEY,
+  isValidScopeId, isValidThemeRef, listScopedAppearanceKeys, listScopedAppearances, scopedAppearanceKey,
   validateCustomTheme, validateOverrides, validateScopedAppearance, validateThemeSettingsByTheme,
   type AppearanceOverrides, type CustomTheme, type ScopedAppearance, type StorageLike, type ThemeSettingsByTheme,
 } from "./appearance.ts";
@@ -37,17 +37,11 @@ const SENSITIVE_WORDS = new Set([
 ]);
 
 const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
-const isSensitiveKey = (key: string): boolean =>
-  key
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .some((w) => SENSITIVE_WORDS.has(w));
+const isReserved = (k: string) => k === "prototype" || k in {};
+const utf8Bytes = (s: string) => new TextEncoder().encode(s).byteLength;
+const isSensitiveKey = (key: string): boolean => key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2").toLowerCase().split(/[^a-z0-9]+/).some((w) => SENSITIVE_WORDS.has(w));
 const defStore = (): StoreLike | undefined => (typeof localStorage !== "undefined" ? localStorage : undefined);
-const readJson = (s: StoreLike | undefined, k: string): unknown => {
-  try { const r = s?.getItem(k); return r && r.length <= MAX_SETTINGS_CHARS ? JSON.parse(r) : undefined; } catch { return undefined; }
-};
+const readJson = (s: StoreLike | undefined, k: string): unknown => { try { const r = s?.getItem(k); return r && utf8Bytes(r) <= MAX_SETTINGS_CHARS ? JSON.parse(r) : undefined; } catch { return undefined; } };
 
 export function pluginSchemasOf(plugins: readonly { id: string; playerSettings?: SchemaNode }[]): PluginSchemas {
   const out: PluginSchemas = {};
@@ -113,7 +107,7 @@ function checkSchemaValue(s: SchemaNode, val: unknown, depth = 0): { ok: true; v
     if (keys.length > 64) return { ok: false };
     const out: Record<string, Json> = {};
     for (const k of keys) {
-      if (k in {} || isSensitiveKey(k)) return { ok: false };
+      if (isReserved(k) || isSensitiveKey(k)) return { ok: false };
       const prop = s.properties && Object.hasOwn(s.properties, k) ? s.properties[k] : (isObj(s.additionalProperties) ? (s.additionalProperties as SchemaNode) : undefined);
       const c = prop ? checkSchemaValue(prop, val[k], depth + 1) : { ok: false as const };
       if (!c.ok) return c;
@@ -131,14 +125,14 @@ export function sanitizePluginDefaults(raw: unknown, schemas: PluginSchemas | un
   if (pluginIds.length > 64 && strict) return { ok: false, reason: "invalid_plugin_defaults" };
   const defs: Record<string, Record<string, Json>> = {};
   for (const p of pluginIds.slice(0, 64)) {
-    const props = !(p in {}) && !isSensitiveKey(p) && PLUGIN_RE.test(p) && schemas && Object.hasOwn(schemas, p) ? schemas[p]?.properties : undefined;
+    const props = !isReserved(p) && !isSensitiveKey(p) && PLUGIN_RE.test(p) && schemas && Object.hasOwn(schemas, p) ? schemas[p]?.properties : undefined;
     const rawFields = raw[p];
     if (!props || !isObj(rawFields)) { if (strict) return { ok: false, reason: "invalid_plugin_defaults" }; continue; }
     const fieldKeys = Object.keys(rawFields);
     if (fieldKeys.length > 64 && strict) return { ok: false, reason: "invalid_plugin_defaults" };
     const fields: Record<string, Json> = {};
     for (const k of fieldKeys.slice(0, 64)) {
-      const checked = !(k in {}) && !isSensitiveKey(k) && Object.hasOwn(props, k) ? checkSchemaValue(props[k]!, rawFields[k], 1) : { ok: false as const };
+      const checked = !isReserved(k) && !isSensitiveKey(k) && Object.hasOwn(props, k) ? checkSchemaValue(props[k]!, rawFields[k], 1) : { ok: false as const };
       if (checked.ok) fields[k] = checked.value;
       else if (strict) return { ok: false, reason: "invalid_plugin_defaults" };
     }
@@ -151,7 +145,7 @@ function validateSettingsBundle(raw: unknown, strict = false, schemas?: PluginSc
   if (!isObj(raw)) return { ok: false, reason: "invalid_settings" };
   const out: SettingsBundle = {};
   const strRules: Record<(typeof STR_KEYS)[number], (v: string) => boolean> = {
-    language: (v) => v.length <= 24 && LANG_RE.test(v), theme: (v) => THEME_REF_RE.test(v),
+    language: (v) => v.length <= 24 && LANG_RE.test(v), theme: isValidThemeRef,
     mode: (v) => v === "dark" || v === "light", readingWidth: (v) => v === "narrow" || v === "normal" || v === "wide", viewMode: (v) => v === "read" || v === "stage",
   };
   for (const k of STR_KEYS) {
@@ -234,30 +228,44 @@ function validateSettingsBundle(raw: unknown, strict = false, schemas?: PluginSc
   return { ok: true, settings: out };
 }
 
-/** Collects ONLY allowlisted non-secret browser preferences; isolates any single corrupt key. */
-export function collectSettings(store: StoreLike | undefined = defStore(), schemas?: PluginSchemas): SettingsBundle {
-  if (!store) return {};
+function collectSnapshot(store: StoreLike | undefined, schemas?: PluginSchemas, strictScopes = true): StorageResult<{ settings: SettingsBundle }> {
+  if (!store) return { ok: true, settings: {} };
+  const cap = strictScopes ? APPEARANCE_LIMITS.maxScopes + 1 : APPEARANCE_LIMITS.maxScopes;
+  const worlds = listScopedAppearances("world", store, cap), games = listScopedAppearances("game", store, cap);
+  if (strictScopes && (Object.keys(worlds).length > APPEARANCE_LIMITS.maxScopes || Object.keys(games).length > APPEARANCE_LIMITS.maxScopes)) return { ok: false, reason: "too_many_scopes" };
   const raw: Record<string, unknown> = {};
   for (const k of STR_KEYS) { const v = store.getItem(k); if (v) raw[k] = v; }
   for (const k of BOOL_KEYS) { const v = store.getItem(k); if (v === "1" || v === "0") raw[k] = v === "1"; }
-  for (const k of JSON_KEYS) { const v = readJson(store, k); if (v !== undefined) raw[k] = v; }
-  const worlds = listScopedAppearances("world", store);
+  for (const k of JSON_KEYS) {
+    const rawStr = store.getItem(k);
+    if (strictScopes && rawStr && utf8Bytes(rawStr) > MAX_SETTINGS_CHARS) return { ok: false, reason: "invalid_size" };
+    const v = readJson(store, k); if (v !== undefined) raw[k] = v;
+  }
   if (Object.keys(worlds).length > 0) raw.worldAppearances = worlds;
-  const games = listScopedAppearances("game", store);
   if (Object.keys(games).length > 0) raw.gameAppearances = games;
-  const vol = Number(store.getItem("soundVolume")?.trim() || NaN);
+  const vol = Number(store.getItem("soundVolume")?.trim() || NaN), vis = parseVisibleMessages(store.getItem("visibleMessages"));
   if (Number.isFinite(vol)) raw.soundVolume = vol;
-  const vis = parseVisibleMessages(store.getItem("visibleMessages"));
   if (vis !== undefined) raw.visibleMessages = vis;
   const checked = validateSettingsBundle(raw, false, schemas);
-  return checked.ok ? checked.settings : {};
+  return { ok: true, settings: checked.ok ? checked.settings : {} };
 }
 
-export const exportSettingsJson = (store: StoreLike | undefined = defStore(), schemas?: PluginSchemas): string =>
-  JSON.stringify({ covelSettings: 1, settings: collectSettings(store, schemas) }, null, 2);
+/** Collects ONLY allowlisted non-secret browser preferences; isolates any single corrupt key. */
+export const collectSettings = (store: StoreLike | undefined = defStore(), schemas?: PluginSchemas): SettingsBundle => { const snap = collectSnapshot(store, schemas, false); return snap.ok ? snap.settings : {}; };
+
+export function prepareSettingsExport(store: StoreLike | undefined = defStore(), schemas?: PluginSchemas): StorageResult<{ json: string }> {
+  const snap = collectSnapshot(store, schemas);
+  if (!snap.ok) return snap;
+  const env = { covelSettings: 1 as const, settings: snap.settings }, pretty = JSON.stringify(env, null, 2);
+  if (utf8Bytes(pretty) <= MAX_SETTINGS_CHARS) return { ok: true, json: pretty };
+  const compact = JSON.stringify(env);
+  return utf8Bytes(compact) <= MAX_SETTINGS_CHARS ? { ok: true, json: compact } : { ok: false, reason: "invalid_size" };
+}
+
+export const exportSettingsJson = (store: StoreLike | undefined = defStore(), schemas?: PluginSchemas): string => { const res = prepareSettingsExport(store, schemas); if (!res.ok) throw new Error(res.reason); return res.json; };
 
 export function parseSettingsJson(raw: string, schemas?: PluginSchemas): { ok: true; settings: SettingsBundle } | { ok: false; reason: string } {
-  if (typeof raw !== "string" || !raw.trim() || raw.length > MAX_SETTINGS_CHARS) return { ok: false, reason: "invalid_size" };
+  if (typeof raw !== "string" || !raw.trim() || utf8Bytes(raw) > MAX_SETTINGS_CHARS) return { ok: false, reason: "invalid_size" };
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { return { ok: false, reason: "invalid_json" }; }
   if (!isObj(parsed) || parsed.covelSettings !== 1 || !isObj(parsed.settings)) return { ok: false, reason: "invalid_envelope" };
@@ -270,16 +278,12 @@ function writePrefTransaction(store: StoreLike, writes: readonly [string, string
     for (const [k, v] of writes) {
       const prev = store.getItem(k);
       if (prev === (v ?? null)) continue;
-      if (v !== undefined) store.setItem(k, v);
-      else store.removeItem(k);
+      if (v !== undefined) store.setItem(k, v); else store.removeItem(k);
       applied.push([k, prev]);
     }
     return { ok: true };
   } catch {
-    for (let i = applied.length - 1; i >= 0; i--) {
-      const [k, prev] = applied[i]!;
-      try { if (prev !== null) store.setItem(k, prev); else store.removeItem(k); } catch {}
-    }
+    for (let i = applied.length - 1; i >= 0; i--) { const [k, prev] = applied[i]!; try { if (prev !== null) store.setItem(k, prev); else store.removeItem(k); } catch {} }
     return { ok: false, reason: "storage_failed" };
   }
 }
@@ -306,17 +310,13 @@ export const resetSettings = (store: StoreLike | undefined = defStore()): Storag
   store ? writePrefTransaction(store, [...PREF_KEYS, ...listScopedAppearanceKeys(store)].map((k) => [k, undefined] as const)) : { ok: true };
 
 export function backupSettings(store: StoreLike | undefined = defStore(), now = new Date(), schemas?: PluginSchemas): StorageResult<{ backup: SettingsBackup }> {
-  const collected = collectSettings(store, schemas);
-  if (store && Object.keys(collected).length === 0 && (PREF_KEYS.some((k) => store.getItem(k) !== null) || listScopedAppearanceKeys(store).length > 0)) {
-    return { ok: false, reason: "corrupt_settings" };
-  }
-  const backup: SettingsBackup = { savedAt: now.toISOString(), settings: collected };
-  const payload = JSON.stringify({ covelSettings: 1, ...backup });
-  if (payload.length > MAX_SETTINGS_CHARS) return { ok: false, reason: "invalid_size" };
-  if (store) {
-    const res = writePrefTransaction(store, [[BACKUP_KEY, payload]]);
-    if (!res.ok) return res;
-  }
+  const snap = collectSnapshot(store, schemas);
+  if (!snap.ok) return snap;
+  const collected = snap.settings;
+  if (store && Object.keys(collected).length === 0 && (PREF_KEYS.some((k) => store.getItem(k) !== null) || listScopedAppearanceKeys(store).length > 0)) return { ok: false, reason: "corrupt_settings" };
+  const backup: SettingsBackup = { savedAt: now.toISOString(), settings: collected }, payload = JSON.stringify({ covelSettings: 1, ...backup });
+  if (utf8Bytes(payload) > MAX_SETTINGS_CHARS) return { ok: false, reason: "invalid_size" };
+  if (store) { const res = writePrefTransaction(store, [[BACKUP_KEY, payload]]); if (!res.ok) return res; }
   return { ok: true, backup };
 }
 
