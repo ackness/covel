@@ -34,15 +34,19 @@ test("Lantern Barrow passes bilingual checkPack and every image asset is referen
 
 test("Lantern Barrow plays from point-buy creation through checks, combat-dnd, rests, and ending with undo/restart/restore", async () => {
   const dir = mkdtempSync(join(tmpdir(), "covel-lantern-play-"));
+  const stores: ReturnType<typeof storageSqlite>[] = [];
   try {
     const dbPath = join(dir, "games.db");
     const queue: number[] = [];
-    const makeKernel = () =>
-      createKernel({
-        plugins: [storageSqlite(dbPath), modelDemo(), ...gamePlugins],
+    const makeKernel = () => {
+      const store = storageSqlite(dbPath);
+      stores.push(store);
+      return createKernel({
+        plugins: [store, modelDemo(), ...gamePlugins],
         texts: officialTexts,
         random: () => queue.shift() ?? 0.5,
       });
+    };
 
     const k1 = makeKernel();
     const { start } = await loadWorld(barrowDir, "en");
@@ -149,6 +153,7 @@ test("Lantern Barrow plays from point-buy creation through checks, combat-dnd, r
     assert.ok((await zhGame.call("sheet@1/set", { id: "lantern_heart", value: "\u5df2\u5f52\u4f4d\u91cd\u71c3" })).ok);
     assert.match(await viewText(zhGame), /\u53e4\u706f\u7684\u5f52\u5904/);
   } finally {
+    for (const store of stores) await store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

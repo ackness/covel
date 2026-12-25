@@ -14,6 +14,7 @@ import { loadPlugins } from "../cli/plugins.ts";
 import { createProgram, restore, save } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { cleanup } from "./cleanup.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -520,8 +521,9 @@ test("trading blocks hidden currency values, rejects clamped sell overflow and c
 });
 
 test("equipment and trading survive restart, second route, save/restore, pack check and CLI", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-c5-"));
-  t.after(() => rm(dir, { recursive: true }));
+  clean.dir(dir);
   const packsDir = join(dir, "packs");
   const worldDir = join(packsDir, "market");
   await mkdir(worldDir, { recursive: true });
@@ -587,6 +589,7 @@ test("equipment and trading survive restart, second route, save/restore, pack ch
 
   // Reopen after restart, branch into a second route, save and restore.
   const prog1 = await createProgram({ packs: packsDir, games: gamesDb });
+  clean.add(() => prog1.close());
   const reopened = await prog1.kernel.open("m1");
   const afterTonicSeq = reopened.steps().at(-1)!.seq;
   assert.equal((await reopened.call("items@1/list", null) as { ok: true; value: ItemView[] }).value.some((i) => i.id === "tonic"), false);
@@ -610,6 +613,7 @@ test("equipment and trading survive restart, second route, save/restore, pack ch
   // Save and restore into a fresh copy.
   const exported = await save(prog1.kernel, "m1");
   const prog2 = await createProgram({ packs: packsDir, games: gamesDb });
+  clean.add(() => prog2.close());
   const restored = await restore(prog2.kernel, prog2.packs, exported);
   const restoredList = ((await restored.call("items@1/list", null)) as { ok: true; value: ItemView[] }).value;
   assert.equal(restoredList.find((i) => i.name === "Shield")?.equipped, true);

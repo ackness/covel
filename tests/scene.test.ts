@@ -18,6 +18,7 @@ import { modelDemo, type Request } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -79,8 +80,9 @@ async function createSceneGame(
     judgeCalls?: Call[][];
   } = {},
 ) {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-scene-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const db = join(dir, "games.db");
   const requests: Request[] = [];
   const queue = [...(options.judgeCalls ?? [])];
@@ -95,12 +97,15 @@ async function createSceneGame(
       return { model: "test", text, toolCalls: [], usage };
     },
   });
-  const makeKernel = () =>
-    createKernel({
-      plugins: [storageSqlite(db), options.judgeCalls ? scripted : modelDemo((req) => requests.push(structuredClone(req))), ...gamePlugins],
+  const makeKernel = () => {
+    const store = storageSqlite(db);
+    clean.add(() => store.close());
+    return createKernel({
+      plugins: [store, options.judgeCalls ? scripted : modelDemo((req) => requests.push(structuredClone(req))), ...gamePlugins],
       texts: officialTexts,
       random: () => 0.5,
     });
+  };
   const plugins = options.plugins ?? ["official.narrator", "official.bookkeeper", "official.time", "official.scene", "official.plot"];
   const settings: Record<string, Record<string, Json>> = {
     "official.narrator": { world: "Spring term by the harbour." },
@@ -417,8 +422,9 @@ test("scene survives undo, branches, restart, download/restore, plugin off, and 
 });
 
 test("bilingual scene world passes checkPack (including nested image validation), CLI ignores scene views, and web SSE streams cleanly", async (t) => {
+  const clean = cleanup(t);
   const root = await mkdtemp(join(tmpdir(), "covel-scene-pack-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  clean.dir(root);
   const packsDir = join(root, "packs");
   const folder = join(packsDir, "haruka-mini");
   await mkdir(folder, { recursive: true });
@@ -504,7 +510,7 @@ test("bilingual scene world passes checkPack (including nested image validation)
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...plugins], texts, random: () => 0.5 });
   const server = createWeb({ kernel, hasModel: false, packs }).listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => { server.closeAllConnections(); server.close(); });
+  clean.add(() => closeHttp(server));
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
   const { id } = (await (await fetch(`${base}/games`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ world: "haruka-mini", language: "en" }),

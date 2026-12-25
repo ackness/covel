@@ -21,6 +21,7 @@ import {
 } from "../plugins/storage-postgres/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { runStorageSuite } from "./storage-suite.ts";
+import { cleanup } from "./cleanup.ts";
 
 type Row = { game: string; seq: number; time: string; step: Step };
 
@@ -511,9 +512,11 @@ test("restore writes atomically across postgres, sqlite, memory and fallback sto
   assert.deepEqual(tightMem.stats(), { games: 0, steps: 0, bytes: 0 });
 
   // 3. SQLite: atomic restore succeeds on valid 2-step save, and duplicate seq fails atomically with 0 leftover steps!
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-sqlite-atomic-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const sqliteStore = storageSqlite(join(dir, "games.db"));
+  clean.add(() => sqliteStore.close());
   const sqliteKernel = createKernel({ plugins: [sqliteStore, modelDemo(), ...loaded.plugins], texts: loaded.texts });
   const badSteps = [exported.steps[0]!, { ...exported.steps[1]!, seq: 0 }];
   await assert.rejects(
@@ -688,24 +691,23 @@ if (liveUrl) {
   });
 
   test("storage-postgres (live PostgreSQL): createProgram plays, undoes, and reopens mist-harbour in isolated schema without touching sentinel tables", async (t) => {
+    const clean = cleanup(t);
     const dir = await mkdtemp(join(tmpdir(), "covel-pg-live-"));
+    clean.dir(dir);
     const sentinel = await openIsolatedLiveSchema();
+    clean.add(() => sentinel.cleanup());
     const iso = await openIsolatedLiveSchema();
-    t.after(async () => {
-      await iso.cleanup();
-      await sentinel.cleanup();
-      await rm(dir, { recursive: true, force: true });
-    });
+    clean.add(() => iso.cleanup());
 
     // Place a sentinel table with the same names in another schema and verify test cleanup leaves it intact.
     const sentinelPool = new pg.Pool({ connectionString: sentinel.url });
-    t.after(() => sentinelPool.end());
+    clean.add(() => sentinelPool.end());
     await sentinelPool.query("CREATE TABLE steps (sentinel TEXT)");
     await sentinelPool.query("INSERT INTO steps (sentinel) VALUES ('keep-me')");
 
     const worldFolder = mistHarbourFolder;
     const prog1 = await createProgram({ games: iso.url, packs: join(dir, "packs"), models: join(dir, "models.json") });
-    t.after(() => prog1.close());
+    clean.add(() => prog1.close());
     const world = await loadWorld(worldFolder, "en");
     const game = await prog1.kernel.create({ id: "live-harbour", ...world.start, first: undefined });
     assert.equal((await game.call("main@1/respond", { text: "Ring the lighthouse bell" })).ok, true);
@@ -713,7 +715,7 @@ if (liveUrl) {
     assert.equal((await game.call("main@1/respond", { text: "Read the letter again" })).ok, true);
 
     const prog2 = await createProgram({ games: iso.url, packs: join(dir, "packs"), models: join(dir, "models.json") });
-    t.after(() => prog2.close());
+    clean.add(() => prog2.close());
     const reopened = await prog2.kernel.open("live-harbour");
     assert.deepEqual(reopened.steps(), game.steps());
     assert.deepEqual((await prog2.kernel.list()).map((g) => g.game), ["live-harbour"]);

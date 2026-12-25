@@ -12,6 +12,7 @@ import { readTexts } from "../cli/texts.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { createWeb } from "../web/server.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
+import { closeHttp } from "./cleanup.ts";
 
 const V1_PLAYER_ARCHIVE = {
   format: "covel-player-archive",
@@ -99,7 +100,8 @@ test("Web POST /restore returns HTTP 400 v1_save in both private and public mode
   const dir = mkdtempSync(join(tmpdir(), "covel-h6-web-"));
   const prog = await createProgram({ games: join(dir, "games.db"), models: join(dir, "none.json") });
   const privServer = createWeb({ ...prog });
-  const pubServer = createWeb({ public: await createPublicVisitors({}) });
+  const visitors = await createPublicVisitors({});
+  const pubServer = createWeb({ public: visitors });
   await new Promise<void>((r) => privServer.listen(0, "127.0.0.1", () => r()));
   await new Promise<void>((r) => pubServer.listen(0, "127.0.0.1", () => r()));
   try {
@@ -124,8 +126,10 @@ test("Web POST /restore returns HTTP 400 v1_save in both private and public mode
       assert.equal(((await junk.json()) as { error: { code: string } }).error.code, "invalid_save");
     }
   } finally {
-    privServer.close();
-    pubServer.close();
+    await closeHttp(privServer);
+    await closeHttp(pubServer);
+    await visitors.disposeAll();
+    await prog.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

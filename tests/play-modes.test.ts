@@ -18,13 +18,15 @@ import { restore, save } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { createWeb } from "../web/server.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 const usage = { input: 20, cached: 0, output: 15 };
 
 test("official.narrator-cast voices addressed and rotating characters with per-actor append-only prefixes, scene filtering, and undo", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-b10-cast-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const games = join(dir, "games.db");
   const actorCalls: { speaker: string; messages: Message[] }[] = [];
   let failSpeaker: string | undefined;
@@ -50,7 +52,11 @@ test("official.narrator-cast voices addressed and rotating characters with per-a
     },
   });
 
-  const makeKernel = () => createKernel({ plugins: [storageSqlite(games), scripted, ...gamePlugins], texts: officialTexts, random: () => 0.5 });
+  const makeKernel = () => {
+    const sq = storageSqlite(games);
+    clean.add(() => sq.close());
+    return createKernel({ plugins: [sq, scripted, ...gamePlugins], texts: officialTexts, random: () => 0.5 });
+  };
   const kernel = makeKernel();
   const game = await kernel.create({
     id: "cast-game",
@@ -246,8 +252,9 @@ test("official.narrator-gm and official.narrator-spectator run cleanly behind ma
 });
 
 test("CLI /auto enforces 1..20 limit, stops on focus choices, and bilingual spectator/cast/gm packs pass checkPack", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-b10-cli-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const packsDir = join(dir, "packs");
   const root = resolve(import.meta.dirname, "..");
 
@@ -350,7 +357,9 @@ test("CLI /auto enforces 1..20 limit, stops on focus choices, and bilingual spec
   );
   assert.equal(charSpec.status, 0, charSpec.stderr);
   assert.doesNotMatch(charSpec.stdout, /Continue the story/);
-  const checkKernel = createKernel({ plugins: [storageSqlite(charDb), modelDemo(), ...gamePlugins], texts: officialTexts });
+  const charStore = storageSqlite(charDb);
+  clean.add(() => charStore.close());
+  const checkKernel = createKernel({ plugins: [charStore, modelDemo(), ...gamePlugins], texts: officialTexts });
   const charGame = await checkKernel.open("default");
   assert.equal(charGame.canChange(), false, "character still holds baton; /auto did not submit description");
   assert.doesNotMatch(JSON.stringify(charGame.steps()), /Continue the story/);
@@ -359,10 +368,7 @@ test("CLI /auto enforces 1..20 limit, stops on focus choices, and bilingual spec
   const webKernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins], texts: officialTexts });
   const webServer = createWeb({ kernel: webKernel, hasModel: false, packs: findPacks() }).listen(0, "127.0.0.1");
   await once(webServer, "listening");
-  t.after(() => {
-    webServer.closeAllConnections();
-    webServer.close();
-  });
+  clean.add(() => closeHttp(webServer));
   const base = `http://127.0.0.1:${(webServer.address() as AddressInfo).port}`;
   const readFirstViews = async (gameId: string) => {
     const ac = new AbortController();

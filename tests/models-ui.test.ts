@@ -8,6 +8,7 @@ import { createProgram } from "../cli/program.ts";
 import { describeModels, keysPathOf, readModelsConfig, readSavedKeys, saveModels, testModelConnection } from "../cli/models.ts";
 import { models, parseModelRef, resolveProviderAuth, scrubKey } from "../plugins/models/index.ts";
 import { createWeb } from "../web/server.ts";
+import { closeHttp } from "./cleanup.ts";
 
 function tempDir(t: test.TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), "covel-models-"));
@@ -427,6 +428,7 @@ test("empty env var matches runtime & CLI key resolution, credentials/secret URL
     assert.match(cliOut, /Models config file is invalid/);
     assert.doesNotMatch(cliOut, /fixed answers/i);
   } finally {
-    srv.close();
+    await closeHttp(srv);
+    await prog.close();
   }
 });

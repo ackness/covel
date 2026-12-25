@@ -15,6 +15,7 @@ import { authorCreateWorld, authorTranslateWorld, checkWorldEditorData, readWorl
 import type { WorldEditorState } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
 
 test("world editor reads schemas, checks without mutating disk, saves atomically, and preserves bilingual files", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "covel-g3-"));
@@ -145,8 +146,9 @@ test("world editor reads schemas, checks without mutating disk, saves atomically
 });
 
 test("Web /worlds/editor API enforces auth, CSRF, publicMode, :memory:, built-in refusal, traversal refusal, and plays edited world", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-g3-web-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const packsDir = join(dir, "packs");
   const gamesDb = join(dir, "games.db");
   const modelsPath = join(dir, "none.json");
@@ -160,9 +162,10 @@ test("Web /worlds/editor API enforces auth, CSRF, publicMode, :memory:, built-in
   await writeFile(join(codePack, "index.ts"), "export default {};");
 
   const prog = await createProgram({ games: gamesDb, packs: packsDir, models: modelsPath });
+  clean.add(() => prog.close());
   const server = createWeb({ ...prog, password: "secret" }).listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => { server.closeAllConnections(); server.close(); });
+  clean.add(() => closeHttp(server));
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
   const auth = `Basic ${Buffer.from("u:secret").toString("base64")}`;
   const req = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
@@ -223,17 +226,19 @@ test("Web /worlds/editor API enforces auth, CSRF, publicMode, :memory:, built-in
 
   // Public mode and :memory: refuse /worlds/editor/* with 403.
   const visitors = await createPublicVisitors({});
+  clean.add(() => visitors.disposeAll());
   const pubServer = createWeb({ public: visitors }).listen(0, "127.0.0.1");
   await once(pubServer, "listening");
-  t.after(() => { pubServer.closeAllConnections(); pubServer.close(); visitors.disposeAll(); });
+  clean.add(() => closeHttp(pubServer));
   const pubBase = `http://localhost:${(pubServer.address() as AddressInfo).port}`;
   assert.equal((await fetch(`${pubBase}/worlds/editor/clock-harbor`)).status, 403);
   assert.equal((await fetch(`${pubBase}/worlds/editor/clock-harbor/save`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) })).status, 403);
 
   const memProg = await createProgram({ games: ":memory:", packs: packsDir, models: modelsPath });
+  clean.add(() => memProg.close());
   const memServer = createWeb({ ...memProg }).listen(0, "127.0.0.1");
   await once(memServer, "listening");
-  t.after(() => { memServer.closeAllConnections(); memServer.close(); });
+  clean.add(() => closeHttp(memServer));
   const memBase = `http://localhost:${(memServer.address() as AddressInfo).port}`;
   assert.equal((await fetch(`${memBase}/worlds/editor/clock-harbor`)).status, 403);
 });

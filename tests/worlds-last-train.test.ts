@@ -33,15 +33,19 @@ test("Last Train passes bilingual checkPack and every image asset is referenced"
 
 test("Last Train plays through time deadlines, failure clocks, harder checks, hidden choice ending, and undo/restart/restore", async () => {
   const dir = mkdtempSync(join(tmpdir(), "covel-train-play-"));
+  const stores: ReturnType<typeof storageSqlite>[] = [];
   try {
     const dbPath = join(dir, "games.db");
     const queue: number[] = [];
-    const makeKernel = () =>
-      createKernel({
-        plugins: [storageSqlite(dbPath), modelDemo(), ...gamePlugins],
+    const makeKernel = () => {
+      const store = storageSqlite(dbPath);
+      stores.push(store);
+      return createKernel({
+        plugins: [store, modelDemo(), ...gamePlugins],
         texts: officialTexts,
         random: () => queue.shift() ?? 0.5,
       });
+    };
 
     const k1 = makeKernel();
     const { start } = await loadWorld(trainDir, "en");
@@ -141,6 +145,7 @@ test("Last Train plays through time deadlines, failure clocks, harder checks, hi
     assert.doesNotMatch(turn11, /00:06/);
     assert.match(turn11, /16/);
   } finally {
+    for (const store of stores) await store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

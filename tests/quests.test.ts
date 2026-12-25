@@ -16,6 +16,7 @@ import { loadWorld } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { createWeb } from "../web/server.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -26,8 +27,9 @@ async function setup(
   settings: Record<string, Record<string, Json>>,
   options: { plugins?: string[]; language?: string } = {},
 ) {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-b7-"));
-  t.after(() => rm(dir, { recursive: true }));
+  clean.dir(dir);
   const db = join(dir, "games.db");
   const asked: { purpose: string; last: string; messages: Message[] }[] = [];
   let next: { story: string; calls: Call[] } = { story: "It begins.", calls: [] };
@@ -44,7 +46,11 @@ async function setup(
         };
       },
     });
-  const makeKernel = () => createKernel({ plugins: [storageSqlite(db), makeModel(), ...gamePlugins], texts: officialTexts, random: () => 0.5 });
+  const makeKernel = () => {
+    const store = storageSqlite(db);
+    clean.add(() => store.close());
+    return createKernel({ plugins: [store, makeModel(), ...gamePlugins], texts: officialTexts, random: () => 0.5 });
+  };
   const kernel = makeKernel();
   const plugins = options.plugins ?? ["official.narrator", "official.bookkeeper", "official.time", "official.sheet", "official.items", "official.plot"];
   const game = await kernel.create({ id: "g", plugins, main: "official.narrator", language: options.language ?? "en", settings });
@@ -340,8 +346,9 @@ test("plot@1/search and plot@1/filter query visible quests, hide secrets, and su
 });
 
 test("quest pack passes checkPack, works in CLI and Web HTTP, and leaves mist-harbour unchanged", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-b7-pack-"));
-  t.after(() => rm(dir, { recursive: true }));
+  clean.dir(dir);
   const packsDir = join(dir, "packs");
   const worldDir = join(packsDir, "questport");
   const gamesDb = join(dir, "games.db");
@@ -428,10 +435,7 @@ test("quest pack passes checkPack, works in CLI and Web HTTP, and leaves mist-ha
   const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...plugins], texts, random: () => 0.5 });
   const server = createWeb({ kernel, hasModel: false, packs }).listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
+  clean.add(() => closeHttp(server));
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
   const post = async (path: string, body: Json) =>
     (await (await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json()) as any;

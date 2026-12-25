@@ -12,6 +12,7 @@ import { createProgram, loadWorld, restore, save } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
 import type { Start } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
 
 const cliTexts = readTexts(join(import.meta.dirname, "../cli/texts"));
 
@@ -30,8 +31,9 @@ test("built-in gameplay packs validate cleanly and localize in en, zh and ja", (
 });
 
 test("applyGameplaySelection enforces mutual exclusions, refuses untrusted plugins, carries world prompt across narrators, and strips disabled settings", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-g1-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const packsDir = join(dir, "packs");
   const untrustedDir = join(packsDir, "rogue");
   await mkdir(untrustedDir, { recursive: true });
@@ -40,7 +42,9 @@ test("applyGameplaySelection enforces mutual exclusions, refuses untrusted plugi
   }));
   await writeFile(join(untrustedDir, "index.ts"), 'import { definePlugin } from "#kernel"; export default definePlugin({ id: "ann.rogue" });');
 
-  const { kernel, packs } = await createProgram({ games: join(dir, "games.db"), packs: packsDir, models: join(dir, "none.json") });
+  const prog1 = await createProgram({ games: join(dir, "games.db"), packs: packsDir, models: join(dir, "none.json") });
+  clean.add(() => prog1.close());
+  const { kernel, packs } = prog1;
   const { start: mistport } = await loadWorld(join(worldsFolder, "mistport"), "en", [], packs);
 
   // Empty selection leaves legal world default untouched, still validates base slot exclusions, and filters conflicting extension slots.
@@ -79,6 +83,7 @@ test("applyGameplaySelection enforces mutual exclusions, refuses untrusted plugi
   assert.ok((await gRpg.call("kernel@1/undo", null)).ok);
   const saved = await save(kernel, "rpg-game");
   const prog2 = await createProgram({ games: join(dir, "games.db"), packs: packsDir, models: join(dir, "none.json") });
+  clean.add(() => prog2.close());
   const reopened = await prog2.kernel.open("rpg-game");
   assert.ok(reopened.plugins().some((p) => p.id === "official.combat-dnd" && p.on));
   const restored = await restore(prog2.kernel, prog2.packs, saved);
@@ -126,8 +131,9 @@ test("applyGameplaySelection enforces mutual exclusions, refuses untrusted plugi
 });
 
 test("CLI --gameplay, --plugins and --without start customized games cleanly", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-g1-cli-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const db = join(dir, "games.db");
 
   const ok = spawnSync(
@@ -139,6 +145,7 @@ test("CLI --gameplay, --plugins and --without start customized games cleanly", a
   assert.match(ok.stdout, /\[Roll 1d20\]/);
 
   const prog = await createProgram({ games: db, models: join(dir, "none.json") });
+  clean.add(() => prog.close());
   const game = await prog.kernel.open("g-rpg");
   assert.ok(game.plugins().some((p) => p.id === "official.combat-dnd" && p.on));
   assert.ok(game.plugins().some((p) => p.id === "official.checks" && p.on));
@@ -154,8 +161,9 @@ test("CLI --gameplay, --plugins and --without start customized games cleanly", a
 });
 
 test("Web /start exposes gameplayPacks and plugin slots, and POST /games validates pre-start overrides", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-g1-web-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const packsDir = join(dir, "packs");
   const untrustedDir = join(packsDir, "rogue");
   await mkdir(untrustedDir, { recursive: true });
@@ -165,9 +173,10 @@ test("Web /start exposes gameplayPacks and plugin slots, and POST /games validat
   await writeFile(join(untrustedDir, "index.ts"), 'import { definePlugin } from "#kernel"; export default definePlugin({ id: "ann.rogue" });');
 
   const prog = await createProgram({ games: join(dir, "games.db"), packs: packsDir, models: join(dir, "none.json") });
+  clean.add(() => prog.close());
   const server = createWeb({ ...prog, hasModel: false }).listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => { server.closeAllConnections(); server.close(); });
+  clean.add(() => closeHttp(server));
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
 
   const start = (await (await fetch(`${base}/start?language=en`)).json()) as Start;

@@ -14,6 +14,7 @@ import narrator from "../plugins/narrator/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { findModuleSpecifiers, isAiSdkSpecifier } from "../scripts/check.ts";
 import { createWeb } from "../web/server.ts";
+import { closeHttp } from "./cleanup.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
 
 test("debug store records model calls with cache share, cost, retention pruning, JSONL persistence, and zero secret leakage", async () => {
@@ -276,9 +277,11 @@ test("debug store redacts Windows drive & traversal paths while preserving multi
 
 test("in-memory debug store works without --debug file and leaves undo/restart unaffected", async () => {
   const dir = mkdtempSync(join(tmpdir(), "covel-a9-prog-"));
+  let prog1: Awaited<ReturnType<typeof createProgram>> | undefined;
+  let prog2: Awaited<ReturnType<typeof createProgram>> | undefined;
   try {
     const db = join(dir, "games.db");
-    const prog1 = await createProgram({ games: db, models: join(dir, "missing.json") });
+    prog1 = await createProgram({ games: db, models: join(dir, "missing.json") });
     const world = await loadWorld(prog1.packs.worlds.get("mistport")!.folder, "en");
     const game = await prog1.kernel.create({ id: "mp1", ...world.start, first: undefined });
     assert.ok((await game.call("main@1/respond", { text: "Walk to the harbour" })).ok);
@@ -295,10 +298,12 @@ test("in-memory debug store works without --debug file and leaves undo/restart u
     assert.equal(prog1.debug.report({ game: "mp1" }).calls.length, rep1.calls.length);
 
     // Restarting opens the saved game cleanly.
-    const prog2 = await createProgram({ games: db, models: join(dir, "missing.json") });
+    prog2 = await createProgram({ games: db, models: join(dir, "missing.json") });
     const reopened = await prog2.kernel.open("mp1");
     assert.equal(reopened.steps().at(-1)!.call.name, "kernel@1/undo");
   } finally {
+    await prog2?.close();
+    await prog1?.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -398,8 +403,9 @@ test("web /debug endpoints enforce auth, CSRF, publicMode 403, live pricing, ret
     assert.equal((await fetch(`${pubUrl}/debug/retention`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ days: 7, maxRecords: 100 }) })).status, 403);
     assert.equal((await fetch(`${pubUrl}/debug/clear`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 403);
   } finally {
-    privServer.close();
-    pubServer.close();
+    await closeHttp(privServer);
+    await closeHttp(pubServer);
+    await prog.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

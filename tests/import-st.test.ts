@@ -12,6 +12,7 @@ import { findPacks } from "../cli/packs.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
 import { extractPngCard } from "../cli/st-png.ts";
 import { createWeb } from "../web/server.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -575,16 +576,18 @@ test("refuses non-empty targets without partial writes, resolves built-in collis
 });
 
 test("POST /packs/import-sillytavern imports PNG card + lorebook in private mode and enforces auth, CSRF, bounds, and public 403", async (t) => {
+  const clean = cleanup(t);
   const root = await mkdtemp(join(tmpdir(), "covel-web-st-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  clean.dir(root);
   const packsDir = join(root, "packs");
   await mkdir(packsDir, { recursive: true });
   const prog = await createProgram({ games: join(root, "games.db"), packs: packsDir, models: join(root, "missing.json") });
+  clean.add(() => prog.close());
   const privServer = createWeb({ ...prog, password: "secret" });
   const pubServer = createWeb({ public: await createPublicVisitors({}) });
   await new Promise<void>((r) => privServer.listen(0, "127.0.0.1", () => r()));
   await new Promise<void>((r) => pubServer.listen(0, "127.0.0.1", () => r()));
-  t.after(() => { privServer.close(); pubServer.close(); });
+  clean.add(() => Promise.all([closeHttp(privServer), closeHttp(pubServer)]));
 
   const privUrl = `http://127.0.0.1:${(privServer.address() as AddressInfo).port}`;
   const pubUrl = `http://127.0.0.1:${(pubServer.address() as AddressInfo).port}`;

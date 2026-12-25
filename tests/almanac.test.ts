@@ -12,6 +12,7 @@ import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { createProgram, restore, save } from "../cli/program.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { cleanup } from "./cleanup.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -211,8 +212,9 @@ test("panel category and query filters show only non-empty categories and never 
 });
 
 test("almanac survives undo, restart, second route, save/restore, pack check and CLI", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-b4-"));
-  t.after(() => rm(dir, { recursive: true }));
+  clean.dir(dir);
   const packsDir = join(dir, "packs");
   const worldDir = join(packsDir, "chronicle");
   await mkdir(worldDir, { recursive: true });
@@ -257,6 +259,7 @@ test("almanac survives undo, restart, second route, save/restore, pack check and
 
   // Reopen after restart: filter state persists, undo reverts filter, second route branches cleanly.
   const prog1 = await createProgram({ packs: packsDir, games: gamesDb });
+  clean.add(() => prog1.close());
   const reopened = await prog1.kernel.open("c1");
   const filteredSeq = reopened.steps().at(-1)!.seq;
   assert.deepEqual((await reopened.views()).filter((v) => v.plugin === "official.lore" && v.block.type === "card").map((v) => reopened.render(v)), [
@@ -278,6 +281,7 @@ test("almanac survives undo, restart, second route, save/restore, pack check and
   assert.ok(filteredSeq !== unfilteredSeq);
   const exported = await save(prog1.kernel, "c1");
   const prog2 = await createProgram({ packs: packsDir, games: gamesDb });
+  clean.add(() => prog2.close());
   const restored = await restore(prog2.kernel, prog2.packs, exported);
   assert.deepEqual((await restored.views()).filter((v) => v.plugin === "official.lore" && v.block.type === "card").map((v) => restored.render(v)), [
     { type: "card", title: "Places (1)", rows: [{ name: "Lantern Pier", value: "Timber dock in the fog." }] },

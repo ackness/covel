@@ -8,6 +8,7 @@ import { checkPack } from "../cli/check.ts";
 import { findPacks, worldsFolder } from "../cli/packs.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
 import type { SceneState } from "../contracts/scene.ts";
+import { cleanup } from "./cleanup.ts";
 
 const HARUKA_DIR = join(worldsFolder, "haruka-academy");
 const IMAGE_EXT = /\.(webp|png|jpe?g|gif|avif)$/i;
@@ -50,8 +51,9 @@ test("Haruka Academy passes bilingual checkPack, has zero V1 leftovers, and refe
 });
 
 test("Haruka Academy plays to Festival Day with demo model in en and zh, flipping day/night backdrops, affinity, hidden choice, undo, restart and restore", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-haruka-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
 
   const cases = [
     {
@@ -82,7 +84,9 @@ test("Haruka Academy plays to Festival Day with demo model in en and zh, flippin
 
   for (const tc of cases) {
     const db = join(dir, `haruka-${tc.language}.db`);
-    const { kernel } = await createProgram({ games: db });
+    const prog = await createProgram({ games: db });
+    clean.add(() => prog.close());
+    const { kernel } = prog;
     const { start } = await loadWorld(HARUKA_DIR, tc.language);
     const game = await kernel.create({ id: `haruka-${tc.language}`, ...start });
     assert.ok((await game.resume())?.ok);
@@ -175,12 +179,15 @@ test("Haruka Academy plays to Festival Day with demo model in en and zh, flippin
 
     // 9. Restart (reopen from SQLite) and Save/Restore into a fresh kernel preserve Festival Day + scene.
     const saved = await kernel.save(`haruka-${tc.language}`);
-    const reopened = await (await createProgram({ games: db })).kernel.open(`haruka-${tc.language}`);
+    const reopenedProg = await createProgram({ games: db });
+    clean.add(() => reopenedProg.close());
+    const reopened = await reopenedProg.kernel.open(`haruka-${tc.language}`);
     const reopenedViews = (await reopened.views()).map((v) => JSON.stringify(reopened.render(v, tc.language))).join("\n");
     assert.ok(reopenedViews.includes(tc.endingStage), `${tc.language}: reopened game keeps ending stage`);
     assert.equal((await readScene(reopened)).place, "literature-clubroom");
 
     const fresh = await createProgram({ games: ":memory:" });
+    clean.add(() => fresh.close());
     const restored = await fresh.kernel.restore(`restored-${tc.language}`, saved);
     const restoredViews = (await restored.views()).map((v) => JSON.stringify(restored.render(v, tc.language))).join("\n");
     assert.ok(restoredViews.includes(tc.endingStage), `${tc.language}: restored game keeps ending stage`);

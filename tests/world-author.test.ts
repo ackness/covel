@@ -16,6 +16,7 @@ import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableW
 import type { Start } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
+import { cleanup, closeHttp } from "./cleanup.ts";
 
 function mockModel(replies: ({ name: string; input: Json }[])[]) {
   let i = 0;
@@ -28,8 +29,9 @@ function mockModel(replies: ({ name: string; input: Json }[])[]) {
 }
 
 test("create, revise and translate with mock model@1 pass checkPack, retry once on invalid draft, and play cleanly", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-g2-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const packsDir = join(dir, "packs");
   const gamesDb = join(dir, "games.db");
 
@@ -72,6 +74,7 @@ test("create, revise and translate with mock model@1 pass checkPack, retry once 
 
   // Play a real turn + undo in the newly authored world!
   const prog = await createProgram({ games: gamesDb, packs: packsDir, models: join(dir, "none.json") });
+  clean.add(() => prog.close());
   const { start } = await loadWorld(created.folder, "en", [], prog.packs);
   const game = await prog.kernel.create({ id: "play-salt", ...start });
   await game.resume();
@@ -219,8 +222,9 @@ test("invalid drafts write nothing, existing packs stay untouched, and code/trav
 });
 
 test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF, publicMode refusal, and reload cleanly", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-g2-web-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const packsDir = join(dir, "packs");
   const gamesDb = join(dir, "games.db");
   const modelsPath = join(dir, "none.json");
@@ -235,9 +239,10 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
 
   // 2. Private Web API with Basic Auth: create, revise, translate, reload, reject CSRF & built-in overwrite.
   const prog = await createProgram({ games: gamesDb, packs: packsDir, models: modelsPath });
+  clean.add(() => prog.close());
   const server = createWeb({ ...prog, password: "secret" }).listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => { server.closeAllConnections(); server.close(); });
+  clean.add(() => closeHttp(server));
   const base = `http://localhost:${(server.address() as AddressInfo).port}`;
   const auth = `Basic ${Buffer.from("user:secret").toString("base64")}`;
   const post = (path: string, body: unknown, extraHeaders: Record<string, string> = {}) =>
@@ -271,9 +276,10 @@ test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF,
 
   // 3. Public mode refuses /worlds/author/* with 403 and hides canAuthorWorlds.
   const visitors = await createPublicVisitors({});
+  clean.add(() => visitors.disposeAll());
   const pubServer = createWeb({ public: visitors }).listen(0, "127.0.0.1");
   await once(pubServer, "listening");
-  t.after(() => { pubServer.closeAllConnections(); pubServer.close(); visitors.disposeAll(); });
+  clean.add(() => closeHttp(pubServer));
   const pubBase = `http://localhost:${(pubServer.address() as AddressInfo).port}`;
   const pubStart = (await (await fetch(`${pubBase}/start?language=en`)).json()) as Start;
   assert.equal(pubStart.canAuthorWorlds, undefined);
@@ -368,8 +374,9 @@ test("preserves .prev backup on double-rename failure, blocks stale drafts and c
 });
 
 test("enforces regional tags, strict translation file set, partial revise merge, zh-CN create in en UI, and point-buy first plugin", async (t) => {
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-g2-r1-lang-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  clean.dir(dir);
   const packsDir = join(dir, "packs");
   const gamesDb = join(dir, "games.db");
   await mkdir(packsDir, { recursive: true });
@@ -453,6 +460,7 @@ test("enforces regional tags, strict translation file set, partial revise merge,
   const rpgPack = readWorldPackData(packsDir, "point-buy-rpg");
   assert.equal(rpgPack.manifest.first, "official.character");
   const prog = await createProgram({ games: gamesDb, packs: packsDir, models: join(dir, "none.json") });
+  clean.add(() => prog.close());
   const { start } = await loadWorld(rpg.folder, "en", [], prog.packs);
   const game = await prog.kernel.create({ id: "pb-game", ...start });
   await game.resume();

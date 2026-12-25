@@ -9,6 +9,7 @@ import { checkPack } from "../cli/check.ts";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { cleanup } from "./cleanup.ts";
 import { DEFAULT_SYSTEM, parseDice, resolveCheck, stepDifficulty, systemSchema } from "../plugins/checks/rules.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
@@ -23,7 +24,7 @@ const rng = (sides: number, ...rolls: number[]) => {
 
 async function setup(
   settings: Record<string, Record<string, Json>>,
-  options: { db?: string; plugins?: string[] } = {},
+  options: { db?: string; plugins?: string[]; onStore?: (close: () => void) => void } = {},
 ) {
   const queue: number[] = [];
   const asked: { purpose: string; last: string }[] = [];
@@ -37,8 +38,10 @@ async function setup(
         return { model: "test", text: next.story, toolCalls: [], usage: { input: 0, cached: 0, output: 0 } };
       },
     });
+    const sq = storageSqlite(options.db ?? ":memory:");
+    options.onStore?.(() => sq.close());
     return createKernel({
-      plugins: [storageSqlite(options.db ?? ":memory:"), scripted, ...gamePlugins],
+      plugins: [sq, scripted, ...gamePlugins],
       texts: officialTexts,
       random: () => queue.shift() ?? 0.5,
     });
@@ -321,8 +324,9 @@ test("invalid check system settings are refused, and undo, second route, restart
   );
   await assert.rejects(setup({ "official.checks": { system: { kind: "pool", sides: 6, success: 7 } } }), /cannot exceed die sides/);
 
+  const clean = cleanup(t);
   const dir = await mkdtemp(join(tmpdir(), "covel-rules-"));
-  t.after(() => rm(dir, { recursive: true }));
+  clean.dir(dir);
   const db = join(dir, "games.db");
   const { kernel, makeKernel, game, attempt, views } = await setup(
     {
@@ -336,7 +340,7 @@ test("invalid check system settings are refused, and undo, second route, restart
         ],
       },
     },
-    { db },
+    { db, onStore: clean.add },
   );
 
   const before = game.steps().at(-1)!.seq;
