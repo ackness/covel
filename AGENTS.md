@@ -61,7 +61,7 @@ The old system is on the `main` branch of `ackness/covel`, and the V2 experiment
 - Change one plugin at a time, or only the kernel. Changing the three concepts, `kernel@1` or `main@1` needs the owner's consent.
 - Every delivery says what was added, what was removed, which checks ran and what was not checked.
 - Docs, code, comments and commits are in English, and English is the default for prompts. Prompts, plugins and worlds may all be translated; translations are data in `texts/`, `worlds/` and `playtests/`.
-- Commit locally on your task branch; the integrator reviews and merges into local `main`. Ask the owner every time before a push, tag, release or remote repository.
+- Commit locally on your task branch; the integrator reviews and merges into local `main`. Ask the owner every time before a push, tag, release or remote repository. `main` here is `next` on GitHub; after every push, update the description of its draft pull request (what is done, what is missing, checks, gaps), keep `[skip preview]` in its title and leave it a draft.
 
 ## Where things are written
 
