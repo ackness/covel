@@ -344,5 +344,9 @@
   "public_model_active": "Session model active (memory only).",
   "public_model_cleared": "Session key cleared; using demo mode.",
   "session_idle": "Session paused after inactivity. Your save stays in this browser; continue or send a message to resume.",
-  "session_model_lost": "Your session model key was cleared after inactivity or a server restart. Re-enter it in Settings, or send again to continue in demo mode."
+  "session_model_lost": "Your session model key was cleared after inactivity or a server restart. Re-enter it in Settings, or send again to continue in demo mode.",
+  "skip_to_content": "Skip to main content",
+  "loading": "Loading…",
+  "error_boundary_title": "This view ran into a problem",
+  "error_boundary_reset": "Reload view"
 }

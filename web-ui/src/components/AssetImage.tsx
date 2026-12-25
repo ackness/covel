@@ -1,0 +1,80 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { imageSrc, isAssetId, isAssetReady, waitForAsset, type AssetMeta } from "@/lib/assets.ts";
+import { cn } from "@/lib/utils";
+
+/**
+ * Renders a world image immediately or tracks a pending `asset-...` id via the shared ref-counted poller,
+ * swapping smoothly to the ready image once bytes arrive and cancelling cleanly on unmount.
+ */
+export function AssetImage({
+  assetRef,
+  alt = "",
+  className,
+  loadingLabel,
+  failedLabel,
+  fallback,
+}: {
+  assetRef: string;
+  alt?: string;
+  className?: string;
+  loadingLabel: string;
+  failedLabel: string;
+  fallback?: ReactNode;
+}) {
+  const isAsset = isAssetId(assetRef);
+  const readyNow = !isAsset || isAssetReady(assetRef);
+  const [resolved, setResolved] = useState<{ ref: string; meta: AssetMeta } | null>(null);
+
+  useEffect(() => {
+    if (readyNow) return;
+    const abort = new AbortController();
+    let mounted = true;
+    void waitForAsset(assetRef, abort.signal, () => mounted).then((info) => {
+      if (mounted && info) setResolved({ ref: assetRef, meta: info });
+    });
+    return () => {
+      mounted = false;
+      abort.abort();
+    };
+  }, [assetRef, readyNow]);
+
+  if (!isAsset) {
+    return <img src={imageSrc(assetRef)} alt={alt} className={className} />;
+  }
+
+  const meta: AssetMeta = readyNow
+    ? { id: assetRef, status: "ready" }
+    : resolved?.ref === assetRef
+      ? resolved.meta
+      : { id: assetRef, status: "pending" };
+
+  if (meta.status === "ready") {
+    return (
+      <img
+        src={imageSrc(assetRef)}
+        alt={alt || meta.label || ""}
+        data-asset-id={assetRef}
+        data-state="ready"
+        className={cn("anim-backdrop", className)}
+      />
+    );
+  }
+  if (fallback) {
+    return <>{fallback}</>;
+  }
+  const failed = meta.status === "failed";
+  return (
+    <div
+      data-asset-id={assetRef}
+      data-state={meta.status}
+      aria-busy={!failed}
+      className={cn(
+        "flex min-h-24 items-center justify-center rounded-md border border-dashed border-border px-4 py-6 text-xs text-muted-foreground",
+        failed ? "bg-secondary" : "covel-shimmer",
+        className,
+      )}
+    >
+      <span>{failed ? failedLabel : loadingLabel}</span>
+    </div>
+  );
+}

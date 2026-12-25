@@ -344,5 +344,9 @@
   "public_model_active": "会话模型已启用（仅内存保存）。",
   "public_model_cleared": "已清除会话密钥，已切回演示模式。",
   "session_idle": "会话因长时间未操作已暂停。进度保留在当前浏览器中，点击继续或发送消息即可恢复。",
-  "session_model_lost": "会话因超时或服务重启已重置，临时模型密钥已清除。请前往「设置」重新填写，或再次发送以演示模式继续。"
+  "session_model_lost": "会话因超时或服务重启已重置，临时模型密钥已清除。请前往「设置」重新填写，或再次发送以演示模式继续。",
+  "skip_to_content": "跳到主要内容",
+  "loading": "加载中…",
+  "error_boundary_title": "此视图遇到了一点问题",
+  "error_boundary_reset": "重新加载视图"
 }

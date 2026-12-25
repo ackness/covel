@@ -1,0 +1,330 @@
+@import "tailwindcss";
+
+/* Bundled Latin variable faces (SIL OFL 1.1, served from /themes/{nocturne,book}/). */
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/themes/nocturne/geist-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Fraunces";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/themes/nocturne/fraunces-latin-opsz-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Fraunces";
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/themes/nocturne/fraunces-latin-opsz-italic.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Newsreader";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/themes/book/newsreader-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Newsreader";
+  font-style: italic;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/themes/book/newsreader-latin-wght-italic.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Layered surfaces, elevation, typography, motion, and z-index tokens bridged to V3's 8 themes. */
+:root {
+  color-scheme: dark;
+  font-synthesis: weight;
+
+  /* 4 Surface Levels: ground (canvas) -> surface (rail/cards) -> raised (controls/hover) -> dialog-bg (overlays) */
+  --ground: light-dark(#f5f6f8, #0d0e12);
+  --surface: light-dark(#ffffff, #15171c);
+  --raised: light-dark(#eceef2, #1b1e25);
+  --dialog-bg: light-dark(#ffffff, #181b21);
+  --rail-bg: light-dark(#f0f1f4, #0f1115);
+  --header-bg: light-dark(#f5f6f8, #0d0e12);
+  --input-bg: light-dark(#ffffff, #16181d);
+  --hover-bg: light-dark(#e4e6ec, #262a33);
+  --page-bg: var(--ground);
+
+  /* Ink & semantic accents */
+  --text: light-dark(#16181d, #eceef2);
+  --muted: light-dark(#5d6472, #9198a5);
+  --accent: light-dark(#6a55d8, #9b87f5);
+  --accent-2: light-dark(#2f6fc0, #6fb2f2);
+  --em-color: light-dark(#523eb8, #c4b5fd);
+  --good: light-dark(#2c7d57, #7ad6a6);
+  --warn: light-dark(#b4690e, #f0b45a);
+  --danger: light-dark(#c23e37, #f0706a);
+  --on-accent: light-dark(#ffffff, #0d0e12);
+  --accent-bg: var(--accent);
+  --said-bg: light-dark(#ece9fb, #221f3a);
+  --said-line: light-dark(#d5cef5, #3a3363);
+  --track: light-dark(#e2e5ec, #23262e);
+  --fill: var(--accent);
+
+  /* Borders, scrims & elevation shadows */
+  --line: light-dark(#dfe2e8, #23262e);
+  --line-strong: light-dark(#b4bac6, #3a3f4b);
+  --scrim: light-dark(rgb(22 24 29 / 0.42), rgb(0 0 0 / 0.72));
+  --home-scrim: light-dark(
+    linear-gradient(75deg, rgb(245 246 248 / 0.94), rgb(245 246 248 / 0.64) 58%, rgb(245 246 248 / 0.22)),
+    linear-gradient(75deg, rgb(13 14 18 / 0.94), rgb(13 14 18 / 0.58) 58%, rgb(13 14 18 / 0.2))
+  );
+  --thumb-scrim: linear-gradient(transparent, rgb(13 14 18 / 0.88));
+  --thumb-text: #eceef2;
+  --focus-ring: 0 0 0 3px light-dark(rgb(106 85 216 / 0.24), rgb(155 135 245 / 0.28));
+  --blur: none;
+  --shadow: none;
+  --shadow-sm: light-dark(0 1px 2px rgb(22 24 29 / 0.06), 0 1px 2px rgb(0 0 0 / 0.35));
+  --shadow-md: light-dark(0 6px 20px -4px rgb(22 24 29 / 0.12), 0 8px 24px -4px rgb(0 0 0 / 0.5));
+  --shadow-lg: light-dark(0 18px 42px -10px rgb(22 24 29 / 0.22), 0 22px 48px -10px rgb(0 0 0 / 0.72));
+  --card-shadow: var(--shadow-sm);
+  --hero-shadow: 0 8px 24px -10px light-dark(rgb(106 85 216 / 0.45), rgb(155 135 245 / 0.4));
+
+  /* Radii & layout measures */
+  --radius-sm: 0.5rem;
+  --radius: 0.75rem;
+  --radius-lg: 0.875rem;
+  --measure: 46rem;
+  --story-width: 47.5rem;
+  --panel-width: 22rem;
+
+  /* 3 Typography roles */
+  --sans: "Geist", "Inter", system-ui, sans-serif;
+  --serif: "Newsreader", ui-serif, Georgia, serif;
+  --display: var(--sans);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-ui: var(--sans);
+  --font-story: var(--story-font, var(--serif));
+  --font-mono: var(--mono);
+
+  /* Motion tokens */
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --dur-overlay: 260ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Strict Z-Index Ladder (zero ad-hoc z-[999]) */
+  --z-base: 0;
+  --z-sticky: 20;
+  --z-topbar: 30;
+  --z-overlay: 40;
+  --z-sheet: 50;
+  --z-dialog: 60;
+  --z-popover: 70;
+  --z-toast: 80;
+}
+
+/* Bridge Tailwind v4 + shadcn semantic tokens directly onto V3 theme CSS variables. */
+@theme inline {
+  --color-background: var(--ground);
+  --color-foreground: var(--text);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--text);
+  --color-popover: var(--dialog-bg);
+  --color-popover-foreground: var(--text);
+  --color-primary: var(--accent);
+  --color-primary-foreground: var(--on-accent);
+  --color-secondary: var(--raised);
+  --color-secondary-foreground: var(--text);
+  --color-muted: var(--raised);
+  --color-muted-foreground: var(--muted);
+  --color-accent: var(--hover-bg);
+  --color-accent-foreground: var(--text);
+  --color-destructive: var(--danger);
+  --color-destructive-foreground: var(--on-accent);
+  --color-success: var(--good);
+  --color-warning: var(--warn);
+  --color-info: var(--accent-2);
+  --color-border: var(--line);
+  --color-input: var(--line-strong);
+  --color-ring: var(--accent);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius);
+  --radius-lg: var(--radius-lg);
+  --font-sans: var(--font-ui);
+  --font-serif: var(--serif);
+  --font-display: var(--display);
+  --font-mono: var(--font-mono);
+}
+
+html[data-mode="light"] { color-scheme: light; }
+html[data-mode="dark"] { color-scheme: dark; }
+html[data-width="narrow"] { --measure: 38rem; }
+html[data-width="normal"] { --measure: 46rem; }
+html[data-width="wide"] { --measure: 58rem; }
+html[data-theme="panel"] body:has(.game) .covel-backdrop-layer,
+html[data-theme="book"] .covel-backdrop-layer { display: none; }
+
+.covel-backdrop-scrim {
+  background: var(--home-scrim);
+}
+html[data-mode="light"] .covel-backdrop-img {
+  opacity: 0.16;
+}
+html[data-mode="dark"] .covel-backdrop-img {
+  opacity: 0.28;
+}
+
+@layer base {
+  * {
+    border-color: var(--line);
+  }
+  html,
+  body,
+  #root {
+    height: 100dvh;
+    margin: 0;
+  }
+  body {
+    color: var(--text);
+    font-family: var(--font-ui);
+    background: var(--page-bg);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  p,
+  .said-text {
+    unicode-bidi: plaintext;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Typography utilities */
+.covel-prose {
+  font-family: var(--story-font, var(--serif));
+  font-size: var(--story-size, 1.0625rem);
+  line-height: var(--story-leading, 1.72);
+  color: var(--text);
+}
+.covel-prose p + p,
+.covel-prose blockquote + p,
+.covel-prose p + blockquote {
+  margin-top: var(--story-gap, 1rem);
+}
+.covel-prose em { color: var(--em-color); }
+.covel-prose blockquote {
+  border-inline-start: 2px solid var(--line-strong);
+  padding-inline-start: 1rem;
+  color: var(--muted);
+}
+.covel-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Motion keyframes & Radix data-[state] transitions */
+@keyframes covel-sweep { to { background-position: 200% 0; } }
+@keyframes covel-blink { 50% { opacity: 0.25; } }
+@keyframes covel-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@keyframes covel-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes covel-fade-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes covel-prose-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes covel-zoom-in { from { opacity: 0; transform: scale(0.97) translateY(4px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+@keyframes covel-zoom-out { from { opacity: 1; transform: scale(1) translateY(0); } to { opacity: 0; transform: scale(0.98) translateY(2px); } }
+@keyframes covel-slide-right-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@keyframes covel-slide-right-out { from { transform: translateX(0); } to { transform: translateX(100%); } }
+@keyframes covel-slide-left-in { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+@keyframes covel-slide-left-out { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+@keyframes covel-slide-bottom-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes covel-slide-bottom-out { from { transform: translateY(0); } to { transform: translateY(100%); } }
+@keyframes covel-collapsible-down {
+  from { height: 0; opacity: 0; }
+  to { height: var(--radix-collapsible-content-height); opacity: 1; }
+}
+@keyframes covel-collapsible-up {
+  from { height: var(--radix-collapsible-content-height); opacity: 1; }
+  to { height: 0; opacity: 0; }
+}
+@keyframes covel-toast-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes covel-toast-out { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(-4px) scale(0.97); } }
+
+/* Content & stage motion utilities for Slices 2-4 */
+.anim-prose-in { animation: covel-prose-in var(--dur-base) var(--ease-out) both; }
+.anim-view-swap { animation: covel-fade-in var(--dur-base) var(--ease-out) both; }
+.anim-backdrop {
+  animation: covel-fade-in var(--dur-overlay) var(--ease-out) both;
+  transition: opacity var(--dur-overlay) var(--ease-out);
+}
+.anim-portrait {
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), filter 200ms var(--ease-out);
+}
+.covel-shimmer {
+  background: linear-gradient(90deg, var(--raised) 25%, var(--hover-bg) 50%, var(--raised) 75%);
+  background-size: 200% 100%;
+  animation: covel-shimmer 1.6s linear infinite;
+}
+
+.covel-working-bar {
+  background: linear-gradient(90deg, transparent, var(--accent), var(--accent-2), transparent) 0 0 / 200% 100%;
+  animation: covel-sweep 1.8s linear infinite;
+}
+.covel-caret {
+  display: inline-block;
+  width: 0.45em;
+  height: 1.05em;
+  margin-inline-start: 0.15em;
+  vertical-align: -0.15em;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: covel-blink 1s steps(2, start) infinite;
+}
+.covel-overlay[data-state="open"] { animation: covel-fade-in var(--dur-base) var(--ease-out); }
+.covel-overlay[data-state="closed"] { animation: covel-fade-out var(--dur-fast) ease-in; }
+.covel-dialog[data-state="open"] { animation: covel-zoom-in var(--dur-overlay) var(--ease-out); }
+.covel-dialog[data-state="closed"] { animation: covel-zoom-out var(--dur-fast) ease-in; }
+.covel-popover[data-state="open"] { animation: covel-zoom-in var(--dur-fast) var(--ease-out); }
+.covel-popover[data-state="closed"] { animation: covel-fade-out var(--dur-fast) ease-in; }
+.covel-sheet-right[data-state="open"] { animation: covel-slide-right-in var(--dur-overlay) var(--ease-out); }
+.covel-sheet-right[data-state="closed"] { animation: covel-slide-right-out var(--dur-base) ease-in; }
+.covel-sheet-left[data-state="open"] { animation: covel-slide-left-in var(--dur-overlay) var(--ease-out); }
+.covel-sheet-left[data-state="closed"] { animation: covel-slide-left-out var(--dur-base) ease-in; }
+.covel-sheet-bottom[data-state="open"] { animation: covel-slide-bottom-in var(--dur-overlay) var(--ease-out); }
+.covel-sheet-bottom[data-state="closed"] { animation: covel-slide-bottom-out var(--dur-base) ease-in; }
+.covel-collapsible { overflow: hidden; }
+.covel-collapsible[data-state="open"] { animation: covel-collapsible-down var(--dur-base) var(--ease-out); }
+.covel-collapsible[data-state="closed"] { animation: covel-collapsible-up var(--dur-fast) ease-in; }
+.covel-toast { animation: covel-toast-in var(--dur-base) var(--ease-out); }
+.covel-toast[data-state="closing"] { animation: covel-toast-out var(--dur-fast) ease-in forwards; }
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-prose-in,
+  .anim-view-swap,
+  .anim-backdrop,
+  .anim-portrait,
+  .covel-shimmer,
+  .covel-working-bar,
+  .covel-caret,
+  .covel-overlay,
+  .covel-dialog,
+  .covel-popover,
+  .covel-sheet-right,
+  .covel-sheet-left,
+  .covel-sheet-bottom,
+  .covel-collapsible,
+  .covel-toast {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -8,3 +8,6 @@ node_modules/
 /desktop/staging/
 /desktop/release/
 /desktop/node_modules/
+# React web UI package build and dependencies
+/web-ui/dist/
+/web-ui/node_modules/
