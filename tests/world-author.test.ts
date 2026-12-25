@@ -495,3 +495,44 @@ test("enforces regional tags, strict translation file set, partial revise merge,
   assert.match(hansAfter.files[hansJaFile]!, /\u7b80\u4f53\u4e2d\u6587\u6e90\u6587/);
   assert.doesNotMatch(hansAfter.files[hansJaFile]!, /ENGLISH_ONLY_SOURCE/);
 });
+
+test("checkPack validates official.checks harder[].if and costs[].value references and stage names", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-check-refs-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const packsDir = join(dir, "packs");
+  const badDir = join(packsDir, "bad-checks");
+  await mkdir(badDir, { recursive: true });
+  await writeFile(join(badDir, "world.json"), JSON.stringify({
+    title: { en: "Bad Checks" },
+    summary: { en: "Broken check value references." },
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.sheet", "official.checks"],
+    settings: {
+      "official.narrator": { world: "A test room." },
+      "official.sheet": {
+        values: [
+          { id: "heat", name: "Heat", rule: "Alarm level", start: 0, min: 0, max: 6 },
+          { id: "mood", name: "Mood", rule: "Town mood", start: 0, stages: ["calm", "tense"] },
+        ],
+      },
+      "official.checks": {
+        harder: [
+          { id: "h1", if: { missing_val: { min: 1 } }, reason: "Missing" },
+          { id: "h2", if: { mood: ["unknown_stage"] }, reason: "Bad stage" },
+        ],
+        costs: [
+          { id: "c1", text: "Ghost cost", value: "no_such_value", by: 1 },
+          { id: "c2", text: "Bad stage cost", value: "mood", to: "furious" },
+          { id: "c3", text: "Numeric cost on stage", value: "mood", by: 1 },
+        ],
+      },
+    },
+  }));
+  const packs = findPacks({ packs: packsDir });
+  const { problems } = await checkPack(packs, badDir);
+  assert.ok(problems.some((p) => p.includes("checks.harder.h1.if.missing_val: unknown value")), problems.join("\n"));
+  assert.ok(problems.some((p) => p.includes("checks.harder.h2.if.mood: unknown stage unknown_stage")), problems.join("\n"));
+  assert.ok(problems.some((p) => p.includes("checks.costs.c1.value: unknown value no_such_value")), problems.join("\n"));
+  assert.ok(problems.some((p) => p.includes("checks.costs.c2.value: unknown stage furious")), problems.join("\n"));
+  assert.ok(problems.some((p) => p.includes("checks.costs.c3.value: wrong kind of value")), problems.join("\n"));
+});

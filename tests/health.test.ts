@@ -13,7 +13,7 @@ import { loadPlugins } from "../cli/plugins.ts";
 import { createProgram, loadWorld, save } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storagePostgres, type PgClient, type PgPool, type PgQueryResult } from "../plugins/storage-postgres/index.ts";
-import { parseListenHost, probeHealth, probeHostFor, resolveHealthTarget } from "../web/healthcheck.ts";
+import { claimHealthFile, parseListenHost, probeHealth, probeHostFor, resolveHealthTarget } from "../web/healthcheck.ts";
 import { createWeb } from "../web/server.ts";
 import { createPublicVisitors } from "../web/visitors.ts";
 
@@ -433,7 +433,20 @@ test("COVEL_HEALTH_FILE preserves unrelated sentinels/symlinks, survives EADDRIN
   assert.equal(await runHealthcheck({ COVEL_HEALTH_FILE: sharedHealth }), 0, "restarted instance must cleanly reclaim stale dead-PID marker");
   assert.equal(await srv3.stop(), 0);
 
-  // 4. Truncated HTTP 200 response resolves false promptly and standalone web/healthcheck.ts exits 1 (not 13).
+  // 4. Same-PID stale container-restart marker (e.g. PID 1 after SIGKILL) is reclaimed while live in-process claims are protected.
+  const pid1File = join(dir, "pid1-health.json");
+  await writeFile(pid1File, JSON.stringify({ marker: "covel-health", pid: process.pid, token: "stale-prior-container-token", host: "127.0.0.1", port: 3300 }) + "\n");
+  const firstClaim = claimHealthFile(pid1File, "127.0.0.1", 3406);
+  assert.ok(firstClaim, "stale same-PID marker not owned by this live process must be reclaimed");
+  assert.equal(claimHealthFile(pid1File, "127.0.0.1", 3407), undefined, "active in-process claim must not be overwritten");
+  assert.equal(resolveHealthTarget({ COVEL_HEALTH_FILE: pid1File })?.port, 3406);
+  firstClaim!();
+  assert.equal(resolveHealthTarget({ COVEL_HEALTH_FILE: pid1File }), undefined);
+  const reclaimed = claimHealthFile(pid1File, "127.0.0.1", 3407);
+  assert.ok(reclaimed, "released health file must be claimable again");
+  reclaimed!();
+
+  // 5. Truncated HTTP 200 response resolves false promptly and standalone web/healthcheck.ts exits 1 (not 13).
   const truncServer = createServer((socket) => {
     socket.once("data", () => {
       socket.write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{", () => socket.destroy());

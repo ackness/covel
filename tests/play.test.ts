@@ -403,3 +403,17 @@ test("the command line stays playable when /undo targets a historical setting re
   assert.match(restored.stdout, /level exceeds 3/);
   assert.deepEqual([...restored.stdout.matchAll(/cap=(\d+)/g)].map((m) => m[1]), ["3", "1"]);
 });
+
+test("CLI supports bare /roll (defaults to 1d20) and /r alias", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-roll-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const games = join(root, "games.db");
+  const res = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--games", games, "--language", "en", "--world", "mist-harbour", "--plugins", "official.narrator,official.checks", "--game", "r"],
+    { input: "/roll\n/r\n/r 2d6+1 Stealth\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal((res.stdout.match(/\[Roll 1d20\]/g) ?? []).length, 2, `expected two 1d20 rolls from /roll and /r:\n${res.stdout}`);
+  assert.match(res.stdout, /\[Roll: Stealth\] Rolled \d+ \(\d+\+\d+\+1\)/);
+});

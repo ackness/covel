@@ -218,10 +218,10 @@ for await (const raw of createInterface({ input: process.stdin })) {
       try { value = JSON.parse(match[3]!); } catch {}
       await call("kernel@1/change", { set: { [match[1]!]: { [match[2]!]: value } } });
     }
-  } else if (line === "/roll" || line.startsWith("/roll ")) {
-    const match = /^\/roll\s+(\S+)(?:\s+(.+))?$/.exec(line);
-    if (!match) out(`${t("invalid_input")}\n`);
-    else await call("check@1/roll", { dice: match[1]!, label: match[2]?.trim() ?? "" });
+  } else if (/^\/(?:roll|r)(?:\s|$)/.test(line)) {
+    const rest = line.replace(/^\/(?:roll|r)\b/, "").trim();
+    const match = rest ? /^(\S+)(?:\s+(.+))?$/.exec(rest) : undefined;
+    await call("check@1/roll", { dice: match?.[1] ?? "1d20", label: match?.[2]?.trim() ?? "" });
   } else if (line === "/check" || line.startsWith("/check ")) {
     const match = /^\/check\s+(?:(easy|normal|hard|extreme)\s+)?(.+)$/i.exec(line);
     if (!match) out(`${t("invalid_input")}\n`);
