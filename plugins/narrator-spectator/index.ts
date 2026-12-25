@@ -3,9 +3,10 @@ import { appendOnly, definePlugin, every, fail, main, view, type Ctx } from "#ke
 import { after } from "#contracts/after";
 import { facts } from "#contracts/facts";
 import { messageSchema, model, type Message } from "#contracts/model";
+import { plot } from "#contracts/plot";
 import { review } from "#contracts/review";
 
-const uses = { model, facts: every(facts), reviewers: every(review), after: every(after) };
+const uses = { model, facts: every(facts), reviewers: every(review), after: every(after), plots: every(plot) };
 const state = {
   talk: appendOnly(messageSchema),
   told: appendOnly(z.record(z.string(), z.string().nullable())),
@@ -52,6 +53,7 @@ async function tell(ctx: C, promptNews: string, hookNews: string): Promise<null>
     const rules = ctx.t("rules", { language });
     await add({ role: "system", text: world ? `${rules}\n\n${world}` : rules });
   }
+  for (const keeper of ctx.use.plots) await keeper.settle(null);
   const updates = await learn(ctx, hookNews, before);
   await add({ role: "user", text: updates ? `${promptNews}\n\n[facts]\n${updates}` : promptNews });
 

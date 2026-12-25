@@ -49,6 +49,17 @@
   overflow-y: auto;
   padding: calc(1.75rem * var(--story-gap, 1)) clamp(1rem, 4vw, calc(2.25rem * var(--story-gap, 1)));
 }
+.show-earlier {
+  display: block;
+  margin: 0 auto 1.25rem;
+  padding: 0.34rem 0.9rem;
+  border-color: var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.8125rem;
+}
+.show-earlier:hover { border-color: var(--accent-2); }
 .to-end {
   position: absolute;
   inset-block-end: 0.75rem;
@@ -95,7 +106,8 @@
   flex-wrap: wrap;
   margin: -0.45rem 0 0.9rem;
 }
-.prose-listen {
+.prose-listen,
+.prose-illustrate {
   padding: 0.2rem 0.6rem;
   border-color: var(--line);
   background: transparent;
@@ -103,9 +115,14 @@
   font-size: 0.78rem;
 }
 .prose-listen:hover,
-.prose-listen[aria-pressed="true"] {
+.prose-listen[aria-pressed="true"],
+.prose-illustrate:hover {
   border-color: var(--accent-2);
   color: var(--text);
+}
+.prose-picture {
+  margin: 0 0 1rem;
+  max-width: min(100%, 28rem);
 }
 .speech-error {
   font-size: 0.78rem;

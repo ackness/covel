@@ -153,7 +153,10 @@ game.subscribe((event) => {
     out(event.text);
     return;
   }
-  if (event.type === "failed") return report({ ok: false, error: event.error });
+  if (event.type === "failed") {
+    autoStop = true;
+    return report({ ok: false, error: event.error });
+  }
   if (event.type === "reloaded") return printStory(); // Somebody else played on, or went back.
   if (previewed) out("\n");
   for (const shown of event.shows) {
@@ -229,9 +232,11 @@ for await (const raw of createInterface({ input: process.stdin })) {
     else {
       autoStop = false;
       for (let i = 0; i < count && !autoStop; i++) {
-        if ((await game.views()).some((v) => v.place === "focus" && v.block.type === "choices")) break;
+        if (!game.canChange()) break;
+        const views = await game.views();
+        if (autoStop || !game.canChange() || views.some((v) => v.place === "focus" && v.block.type === "choices")) break;
         await call("main@1/respond", { text: t("auto_prompt") });
-        if (failed) break;
+        if (failed || autoStop || !game.canChange()) break;
       }
     }
   } else if (line === "/undo") {

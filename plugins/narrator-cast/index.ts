@@ -3,6 +3,7 @@ import { appendOnly, definePlugin, every, fail, main, type Ctx } from "#kernel";
 import { after } from "#contracts/after";
 import { facts } from "#contracts/facts";
 import { messageSchema, model, type Message } from "#contracts/model";
+import { plot } from "#contracts/plot";
 import { review } from "#contracts/review";
 import { scene } from "#contracts/scene";
 
@@ -14,7 +15,7 @@ const actorSchema = z.strictObject({
 });
 type Actor = z.infer<typeof actorSchema>;
 
-const uses = { model, facts: every(facts), reviewers: every(review), after: every(after), scenes: every(scene) };
+const uses = { model, facts: every(facts), reviewers: every(review), after: every(after), scenes: every(scene), plots: every(plot) };
 const state = {
   // Per-character append-only histories preserve provider prompt prefixes for every voice.
   talk: appendOnly(z.object({ speaker: z.string(), message: messageSchema })),
@@ -43,14 +44,25 @@ export default definePlugin({ id: "official.narrator-cast", uses, state, setting
 });
 
 async function eligibleCast(ctx: C): Promise<Actor[]> {
-  const present = (await ctx.use.scenes[0]?.current(null))?.present ?? [];
-  if (present.length === 0) return ctx.settings.cast;
-  return present.map((p) => {
-    const found = ctx.settings.cast.find((c) => c.id === p.id || same(c.name, p.name) || c.aliases.some((a) => same(a, p.name)));
-    return found
+  const scenePlugin = ctx.use.scenes[0];
+  if (!scenePlugin) return ctx.settings.cast;
+  const { present } = await scenePlugin.current(null);
+  if (present.length === 0) return [];
+  const seen = new Set<string>();
+  const out: Actor[] = [];
+  for (const p of present) {
+    // Prefer exact id matches over name/alias collisions, and deduplicate by resolved actor id.
+    const found =
+      ctx.settings.cast.find((c) => c.id === p.id) ??
+      ctx.settings.cast.find((c) => same(c.name, p.name) || c.aliases.some((a) => same(a, p.name)));
+    const actor: Actor = found
       ? { ...found, aliases: [...new Set([...found.aliases, ...p.aliases])] }
       : { id: p.id, name: p.name, aliases: p.aliases, voice: p.expression ?? "" };
-  });
+    if (seen.has(actor.id)) continue;
+    seen.add(actor.id);
+    out.push(actor);
+  }
+  return out;
 }
 
 function pickSpeakers(eligible: Actor[], news: string, maxSpeakers: number, strategy: "mention" | "round-robin", lastSpeaker: string | null, cursor: number) {
@@ -92,7 +104,12 @@ async function tell(ctx: C, news: string): Promise<null> {
   const allTold = await ctx.state.get("told");
   const log = await ctx.state.get("log");
   const heard = { ...(await ctx.state.get("heard")) };
-  const before = log.filter((entry) => entry.speaker !== "_news").at(-1)?.text ?? "";
+  const lastNews = log.findLastIndex((entry) => entry.speaker === "_news");
+  const before = (lastNews >= 0 ? log.slice(lastNews + 1) : log)
+    .filter((entry) => entry.speaker !== "_news")
+    .map((entry) => entry.text)
+    .join("\n\n");
+  for (const keeper of ctx.use.plots) await keeper.settle(null);
   // Query each facts@1 keeper once per turn to preserve single-shot side effects, then diff per speaker.
   const factGroups: [string, string][][] = [];
   for (const keeper of ctx.use.facts) factGroups.push(Object.entries(await keeper.tell({ news, before })));

@@ -12,6 +12,7 @@ import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld, restore, save } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { drawRelationsGraph } from "../web/page/relations-graph.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -306,5 +307,99 @@ test("relations survive undo, second route, restart, download/restore, plugin of
     const w = await app.create({ id: name, ...start, first: undefined });
     await w.resume();
     assert.ok(!(await w.views()).some((v) => v.plugin === "official.relations"));
+  }
+});
+
+test("revealing a hidden entity supersedes its configured mutual edge, >100 entities chunk cleanly, and dense SVG arrows never reverse", async () => {
+  // 1. Revealing hidden entity B via set(A -> B) supersedes configured A <-> B and undo re-hides B cleanly.
+  const hiddenEdge = await setup({
+    "official.relations": {
+      entities: [
+        { id: "a", name: "Alice", kind: "person" },
+        { id: "b", name: "Broker", kind: "person", hidden: true },
+      ],
+      relations: [{ from: "a", to: "b", label: "Old partners", attitude: "friendly", mutual: true }],
+    },
+  });
+  assert.deepEqual((await hiddenEdge.list()).nodes.map((n) => n.id), ["a"]);
+  assert.deepEqual((await hiddenEdge.list()).edges, []);
+
+  await hiddenEdge.turn("Broker betrays Alice", "She spots him at the dock.", {
+    name: "relations@1/set",
+    input: { from: "a", to: "Broker", label: "Hunts", attitude: "hostile", mutual: false },
+  });
+  const afterReveal = await hiddenEdge.list();
+  assert.deepEqual(afterReveal.nodes.map((n) => n.id), ["a", "b"]);
+  assert.deepEqual(afterReveal.edges, [{ from: "a", to: "b", label: "Hunts", attitude: "hostile", mutual: false }]);
+
+  // Undo re-hides B and restores the empty visible edge list.
+  assert.ok((await hiddenEdge.game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual((await hiddenEdge.list()).nodes.map((n) => n.id), ["a"]);
+  assert.deepEqual((await hiddenEdge.list()).edges, []);
+
+  // 2. 100 -> 101 edgeless entities chunk cleanly into [100] then [100, 1] cards.
+  const entities100 = Array.from({ length: 100 }, (_, i) => ({ id: `e-${i}`, name: `Entity ${i + 1}`, kind: "person" as const }));
+  const crowd = await setup({ "official.relations": { entities: entities100, relations: [] } });
+  const cards100 = await crowd.panel("en");
+  assert.equal(cards100.length, 1);
+  assert.equal(cards100[0]!.type === "card" ? cards100[0]!.rows.length : 0, 100);
+  assert.ok(
+    (await crowd.game.call("kernel@1/change", {
+      add: { "official.relations": { entities: [{ id: "e-100", name: "Entity 101", kind: "person" }] } },
+    })).ok,
+  );
+  const cards101 = await crowd.panel("en");
+  assert.deepEqual(
+    cards101.map((b) => (b.type === "card" ? b.rows.length : 0)),
+    [100, 1],
+  );
+
+  // 3. Dense 16-node graph keeps directed edge path oriented from source toward target (never reversed).
+  type StubEl = {
+    tag: string;
+    attrs: Record<string, string>;
+    children: (StubEl | string)[];
+    className?: string;
+    setAttribute(k: string, v: string): void;
+    append(...kids: (StubEl | string)[]): void;
+    addEventListener(): void;
+  };
+  const makeStub = (tag: string): StubEl => {
+    const node: StubEl = {
+      tag,
+      attrs: {},
+      children: [],
+      setAttribute(k, v) { node.attrs[k] = v; },
+      append(...kids) { node.children.push(...kids); },
+      addEventListener() {},
+    };
+    return node;
+  };
+  const prevDoc = globalThis.document;
+  (globalThis as unknown as { document: unknown }).document = {
+    createElement: (tag: string) => makeStub(tag),
+    createElementNS: (_ns: string, tag: string) => makeStub(tag),
+  };
+  try {
+    const nodes = Array.from({ length: 16 }, (_, i) => ({ id: `n${i}`, name: `Node ${i}`, kind: "person" as const }));
+    const root = drawRelationsGraph({ nodes, edges: [{ from: "n4", to: "n5", label: "Watch", attitude: "tense", mutual: false }] }, "Relations") as unknown as StubEl;
+    const findAll = (el: StubEl, pred: (e: StubEl) => boolean): StubEl[] => [
+      ...(pred(el) ? [el] : []),
+      ...el.children.flatMap((c) => (typeof c === "string" ? [] : findAll(c, pred))),
+    ];
+    const nodePos = (id: string) => {
+      const g = findAll(root, (e) => e.attrs["data-node"] === id)[0]!;
+      const m = /translate\(([^,]+),\s*([^)]+)\)/.exec(g.attrs.transform ?? "")!;
+      return { x: Number(m[1]), y: Number(m[2]) };
+    };
+    const a = nodePos("n4");
+    const b = nodePos("n5");
+    const edgePath = findAll(root, (e) => e.tag === "path" && Boolean(e.attrs["marker-end"]))[0]!;
+    const m = /^M\s+([\d.-]+)\s+([\d.-]+)\s+L\s+([\d.-]+)\s+([\d.-]+)$/.exec(edgePath.attrs.d ?? "")!;
+    const [sx, sy, ex, ey] = m.slice(1).map(Number) as [number, number, number, number];
+    const dot = (ex - sx) * (b.x - a.x) + (ey - sy) * (b.y - a.y);
+    assert.ok(dot > 0, `expected edge n4->n5 to keep forward direction, got d="${edgePath.attrs.d}"`);
+  } finally {
+    (globalThis as unknown as { document: unknown }).document = prevDoc;
   }
 });

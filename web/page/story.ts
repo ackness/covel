@@ -4,6 +4,7 @@ import { attachAssetImage, drawImage } from "./assets.ts";
 import { splitDialogueParagraph, type CastMember } from "./dialogue.ts";
 import { el } from "./dom.ts";
 import { parseInline, parseProse, type Inline } from "./format.ts";
+import { readReadingPrefs, visibleWindow, type VisibleMessages } from "./reading.ts";
 import { address, state, t } from "./start.ts";
 
 export type ChooseHandler = (option: { call: string; input: Json }) => void;
@@ -140,6 +141,11 @@ export function createStory(options: {
   let anchor: HTMLElement | undefined;
   let preview = "";
   let currentCast: readonly CastMember[] = [];
+  let allSteps: ShownStep[] = [];
+  let renderedStart = 0;
+  let extraShown = 0;
+  let lastLimit: VisibleMessages = readReadingPrefs().visibleMessages;
+  const hasVisible = (step: ShownStep) => Boolean(step.said) || step.shows.some((s) => s.block.type !== "sound");
   let lastCastSig = "[]";
   let renderAbort = new AbortController();
   let previewAbort: AbortController | undefined;
@@ -153,7 +159,7 @@ export function createStory(options: {
     renderAbort = new AbortController();
     if (options.signal?.aborted) renderAbort.abort();
   };
-  type ProseEntry = { node: HTMLElement; text: string; bar?: HTMLElement; asset?: string };
+  type ProseEntry = { node: HTMLElement; text: string; bar?: HTMLElement; asset?: string; picture?: HTMLElement };
   const proseBlocks: ProseEntry[] = [];
   let playing: { btn: HTMLButtonElement; audio?: HTMLAudioElement; abort?: AbortController } | undefined;
 
@@ -167,26 +173,27 @@ export function createStory(options: {
     cur.btn.ariaPressed = "false";
   }
 
-  function createListenBar(entry: ProseEntry): HTMLElement {
+  function createActionBar(entry: ProseEntry): HTMLElement {
     const errNode = el("small", { className: "speech-error problem", role: "alert", hidden: true });
     const showErr = (msg: string) => { errNode.textContent = msg; errNode.hidden = false; };
-    const btn = el("button", {
+    const clearErr = () => { errNode.hidden = true; errNode.textContent = ""; };
+    const listenBtn = state.info.hasSpeech && el("button", {
       type: "button",
       className: "prose-listen",
       ariaPressed: "false",
       textContent: t("listen"),
       onclick: async () => {
-        if (playing?.btn === btn) return stopSpeech();
+        if (!listenBtn) return;
+        if (playing?.btn === listenBtn) return stopSpeech();
         stopSpeech();
-        errNode.hidden = true;
-        errNode.textContent = "";
+        clearErr();
         if (!entry.asset) {
           const text = entry.text.trim().slice(0, 4000);
           if (!text) return;
           const abort = new AbortController();
-          playing = { btn, abort };
-          btn.textContent = t("listen_loading");
-          btn.ariaPressed = "true";
+          playing = { btn: listenBtn, abort };
+          listenBtn.textContent = t("listen_loading");
+          listenBtn.ariaPressed = "true";
           try {
             const response = await fetch(address("/speech"), {
               method: "POST",
@@ -195,39 +202,75 @@ export function createStory(options: {
               signal: abort.signal,
             });
             const data = (await response.json()) as { ok?: boolean; asset?: string; error?: { message?: string } };
-            if (playing?.btn !== btn || abort.signal.aborted) return;
-            if (!response.ok || !data.ok || !data.asset) {
-              stopSpeech();
-              return showErr(data.error?.message || t("speech_failed"));
-            }
+            if (playing?.btn !== listenBtn || abort.signal.aborted) return;
+            if (!response.ok || !data.ok || !data.asset) { stopSpeech(); return showErr(data.error?.message || t("speech_failed")); }
             entry.asset = data.asset;
           } catch {
-            if (playing?.btn === btn && !abort.signal.aborted) { stopSpeech(); showErr(t("speech_failed")); }
+            if (playing?.btn === listenBtn && !abort.signal.aborted) { stopSpeech(); showErr(t("speech_failed")); }
             return;
           }
         }
         if (options.signal?.aborted) return stopSpeech();
         const audio = new Audio(`/assets/${encodeURIComponent(entry.asset)}`);
-        playing = { btn, audio };
-        btn.textContent = t("listen_stop");
-        btn.ariaPressed = "true";
+        playing = { btn: listenBtn, audio };
+        listenBtn.textContent = t("listen_stop");
+        listenBtn.ariaPressed = "true";
         audio.onended = () => { if (playing?.audio === audio) stopSpeech(); };
         audio.onerror = () => { if (playing?.audio === audio) { stopSpeech(); showErr(t("speech_failed")); } };
         try { await audio.play(); }
         catch { if (playing?.audio === audio) { stopSpeech(); showErr(t("speech_failed")); } }
       },
     });
-    return el("div", { className: "prose-actions" }, btn, errNode);
+    const imageBtn = state.info.hasImage && el("button", {
+      type: "button",
+      className: "prose-illustrate",
+      textContent: t("illustrate"),
+      onclick: async () => {
+        if (!imageBtn) return;
+        const prompt = entry.text.trim().slice(0, 2000);
+        if (!prompt) return;
+        clearErr();
+        imageBtn.disabled = true;
+        imageBtn.textContent = t("illustrate_loading");
+        try {
+          const response = await fetch(address("/image"), {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ prompt, ...(options.gameId ? { gameId: options.gameId } : {}) }),
+            signal: options.signal,
+          });
+          const data = (await response.json()) as { ok?: boolean; asset?: string; error?: { message?: string } };
+          if (options.signal?.aborted || !entry.node.isConnected) return;
+          if (!response.ok || !data.ok || !data.asset) return showErr(data.error?.message || t("asset_failed"));
+          entry.picture?.remove();
+          entry.picture = el("div", { className: "prose-picture" }, drawImage(data.asset));
+          (entry.bar ?? entry.node).after(entry.picture);
+        } catch {
+          if (!options.signal?.aborted && entry.node.isConnected) showErr(t("asset_failed"));
+        } finally {
+          imageBtn.disabled = false;
+          imageBtn.textContent = t("illustrate");
+        }
+      },
+    });
+    return el("div", { className: "prose-actions" }, listenBtn, imageBtn, errNode);
   }
 
   options.signal?.addEventListener("abort", () => (stopSpeech(), resetPreviewAbort(), renderAbort.abort()), { once: true });
   addEventListener("covel:models", () => {
-    const on = Boolean(state.info.hasSpeech);
+    const anyOn = Boolean(state.info.hasSpeech || state.info.hasImage);
     stopSpeech();
     for (const entry of proseBlocks) {
       entry.asset = undefined;
-      if (on && !entry.bar && entry.text.trim()) { entry.bar = createListenBar(entry); entry.node.after(entry.bar); }
-      else if (!on && entry.bar) { entry.bar.remove(); entry.bar = undefined; }
+      if (anyOn && entry.text.trim()) {
+        const nextBar = createActionBar(entry);
+        if (entry.bar) entry.bar.replaceWith(nextBar);
+        else entry.node.after(nextBar);
+        entry.bar = nextBar;
+      } else if (entry.bar) {
+        entry.bar.remove();
+        entry.bar = undefined;
+      }
     }
   }, { signal: options.signal });
   const distance = () => story.scrollHeight - story.scrollTop - story.clientHeight;
@@ -271,7 +314,7 @@ export function createStory(options: {
     if (!node) return [];
     if (block.type !== "text") return [node];
     const entry: ProseEntry = { node, text: block.text };
-    if (state.info.hasSpeech && block.text.trim()) entry.bar = createListenBar(entry);
+    if ((state.info.hasSpeech || state.info.hasImage) && block.text.trim()) entry.bar = createActionBar(entry);
     proseBlocks.push(entry);
     return entry.bar ? [node, entry.bar] : [node];
   }
@@ -327,18 +370,59 @@ export function createStory(options: {
     ];
   }
 
-  function drawStep(step: ShownStep, openUpdates = false): Node[] {
-    options.onStepArrived(step);
+  function drawStep(step: ShownStep, openUpdates = false, latest = false): Node[] {
     const visible = step.shows.filter((s) => s.block.type !== "sound");
     const hasStory = visible.some((s) => s.story);
     if (!hasStory) return [...(step.said ? [drawSaid(step)] : []), ...visible.flatMap(({ block, story }) => drawBlock(block, { story, onChoose: options.onChoose }) ?? [])];
     const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawProseBlock(block));
     const updates = visible.filter((s) => !s.story).flatMap(({ block }) => drawBlock(block, { onChoose: options.onChoose }) ?? []);
     const fold = updates.length > 0
-      ? [el("details", { className: "turn-updates", open: openUpdates }, el("summary", { textContent: t("turn_updates").replace("{count}", String(updates.length)) }), el("div", { className: "turn-updates-body" }, ...updates))]
-      : [];
-    return [...(step.said ? [drawSaid(step)] : []), ...proseNodes, ...drawVersions(step, proseNodes), ...fold];
+      ? el("details", { className: "turn-updates", open: openUpdates }, el("summary", { textContent: t("turn_updates").replace("{count}", String(updates.length)) }), el("div", { className: "turn-updates-body" }, ...updates))
+      : undefined;
+    if (fold && latest) fold.dataset.latest = "1";
+    return [...(step.said ? [drawSaid(step)] : []), ...proseNodes, ...drawVersions(step, proseNodes), ...(fold ? [fold] : [])];
   }
+
+  function renderPreview(): void {
+    resetPreviewAbort();
+    if (readReadingPrefs().streamText) {
+      previewAbort = new AbortController();
+      if (options.signal?.aborted) previewAbort.abort();
+      live.querySelector(".waiting, .prose")?.remove();
+      live.append((anchor = prose(preview, true, currentCast, previewAbort.signal)));
+    } else {
+      live.querySelector(".prose")?.remove();
+      if (!live.querySelector(".waiting")) live.append(el("p", { className: "waiting", textContent: t("waiting") }));
+    }
+  }
+
+  function renderWindow(scroll: "bottom" | "preserve" | "none"): Node[] {
+    const prefs = readReadingPrefs();
+    lastLimit = prefs.visibleMessages;
+    const { start, hidden } = visibleWindow(allSteps.length, prefs.visibleMessages, extraShown);
+    renderedStart = start;
+    const fromBottom = scroll === "preserve" ? story.scrollHeight - story.scrollTop : 0;
+    stopSpeech();
+    resetRenderAbort();
+    proseBlocks.length = 0;
+    const earlier = hidden > 0 ? [el("button", { type: "button", className: "show-earlier", textContent: t("show_earlier").replace("{count}", String(hidden)), onclick: () => { extraShown += typeof lastLimit === "number" ? lastLimit : hidden; renderWindow("preserve"); } })] : [];
+    const shown = allSteps.slice(start);
+    let lastStory = -1;
+    for (let i = shown.length - 1; i >= 0; i--) if (shown[i]!.shows.some((s) => s.story)) { lastStory = i; break; }
+    let lastNodes: Node[] = [];
+    story.replaceChildren(...earlier, ...shown.flatMap((step, i) => (lastNodes = drawStep(step, prefs.updatesOpen || i === lastStory, i === lastStory))), live);
+    if (scroll === "bottom") story.scrollTop = story.scrollHeight;
+    else if (scroll === "preserve") story.scrollTop = Math.max(0, story.scrollHeight - fromBottom);
+    toEnd.hidden = distance() < 80;
+    return lastNodes;
+  }
+
+  addEventListener("covel:reading", () => {
+    const prefs = readReadingPrefs();
+    if (prefs.visibleMessages !== lastLimit) (extraShown = 0, renderWindow("preserve"));
+    else for (const node of story.querySelectorAll<HTMLDetailsElement>(".turn-updates")) node.open = prefs.updatesOpen || node.dataset.latest === "1";
+    if (preview) renderPreview();
+  }, { signal: options.signal });
 
   return {
     wrap,
@@ -352,10 +436,10 @@ export function createStory(options: {
       lastCastSig = "[]";
       proseBlocks.length = 0;
       live.replaceChildren();
-      let lastStoryIndex = -1;
-      for (let i = steps.length - 1; i >= 0; i--) if (steps[i]!.shows.some((s) => s.story)) { lastStoryIndex = i; break; }
-      story.replaceChildren(...steps.flatMap((step, i) => drawStep(step, i === lastStoryIndex)), live);
-      story.scrollTop = story.scrollHeight;
+      for (const step of steps) options.onStepArrived(step);
+      allSteps = steps.filter(hasVisible);
+      extraShown = 0;
+      renderWindow("bottom");
     },
     updateCast(nextCast: readonly CastMember[]) {
       const sig = JSON.stringify(nextCast);
@@ -366,25 +450,34 @@ export function createStory(options: {
       for (const { node, text } of proseBlocks) node.replaceChildren(...prose(text, false, nextCast, renderAbort.signal).childNodes);
     },
     appendStep(step: ShownStep): boolean {
+      options.onStepArrived(step);
       resetPreviewAbort();
       preview = "";
       live.replaceChildren();
+      if (!hasVisible(step)) return false;
+      allSteps.push(step);
+      const prefs = readReadingPrefs();
       const hasStory = step.shows.some((s) => s.story);
-      if (hasStory) for (const open of story.querySelectorAll<HTMLDetailsElement>(".turn-updates[open]")) open.open = false;
-      const nodes = drawStep(step, hasStory);
-      live.before(...nodes);
+      const { start } = visibleWindow(allSteps.length, prefs.visibleMessages, extraShown);
+      let nodes: Node[];
+      if (start > renderedStart) nodes = renderWindow("none");
+      else {
+        if (hasStory) {
+          for (const node of story.querySelectorAll<HTMLDetailsElement>(".turn-updates")) {
+            delete node.dataset.latest;
+            if (!prefs.updatesOpen) node.open = false;
+          }
+        }
+        live.before(...(nodes = drawStep(step, prefs.updatesOpen || hasStory, hasStory)));
+      }
       anchor =
         nodes.find((n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains("prose")) ??
         (anchor ?? nodes.find((n): n is HTMLElement => n instanceof HTMLElement));
       return hasStory;
     },
     appendPreview(text: string) {
-      resetPreviewAbort();
-      previewAbort = new AbortController();
-      if (options.signal?.aborted) previewAbort.abort();
       preview += text;
-      live.querySelector(".waiting, .prose")?.remove();
-      live.append((anchor = prose(preview, true, currentCast, previewAbort.signal)));
+      renderPreview();
     },
     clearPreview() {
       resetPreviewAbort();

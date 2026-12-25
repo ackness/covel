@@ -41,6 +41,8 @@ type C = Ctx<{}, typeof state, typeof settings>;
 /** More at once would drown what the player just said; the rest comes when it is mentioned again. */
 const AT_ONCE = 4;
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const entryCategory = (e: { category?: LoreCategory; person?: boolean }): LoreCategory | undefined => e.category ?? (e.person ? "person" : undefined);
+const chunk = <T>(xs: T[], n = 100): T[][] => (xs.length <= n ? [xs] : Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n)));
 const mergeKeys = (base: readonly string[], extra: readonly string[]) =>
   extra.reduce((out, k) => (out.some((e) => same(e, k)) ? out : [...out, k]), [...base]);
 
@@ -89,16 +91,30 @@ async function collect(ctx: C) {
 
 const matchesQuery = (e: LoreEntryView, query: string) =>
   !query.trim() || [e.name, e.about, ...e.keys].some((f) => f.toLowerCase().includes(query.trim().toLowerCase()));
-const matchEntry = <T extends { id: string; name: string; keys: readonly string[] }>(list: readonly T[], id: string | undefined, name: string) =>
-  (id ? list.find((e) => e.id === id) : undefined) ?? list.find((e) => same(e.name, name) || e.keys.some((k) => same(k, name)));
 
 /** Introduces lore as it comes up and keeps a player-safe almanac of discovered people, places, items and legends. */
 export default definePlugin({ id: "official.lore", state, settings })
   .provide(lore, {
     async learn({ id, name, category, about, keys }, ctx) {
       const { all } = await collect(ctx);
-      const author = matchEntry(ctx.settings.entries, id, name);
-      const existing = (author && all.find((e) => e.id === author.id)) ?? matchEntry(all, id, name);
+      let author: z.output<typeof entrySchema> | undefined;
+      let existing: Merged | undefined;
+      if (id !== undefined) {
+        author = ctx.settings.entries.find((e) => e.id === id);
+        existing = all.find((e) => e.id === id);
+        if (!author && !existing) throw fail("not_found", `No almanac entry "${id}"`);
+        const knownCat = existing?.category ?? (author ? entryCategory(author) : undefined);
+        if (author?.hidden ? knownCat !== category : knownCat !== undefined && knownCat !== category)
+          throw fail("conflict", `Almanac entry "${id}" belongs to ${knownCat ?? "another category"}, not ${category}`);
+      } else {
+        const hiddenIds = new Set(ctx.settings.entries.filter((e) => e.hidden).map((e) => e.id));
+        const matches = all.filter(
+          (e) => e.category === category && (!hiddenIds.has(e.id) || e.visible) && (same(e.name, name) || e.keys.some((k) => same(k, name))),
+        );
+        if (matches.length > 1) throw fail("conflict", `Ambiguous almanac entry "${name}" in ${category}`);
+        existing = matches[0];
+        author = existing ? ctx.settings.entries.find((e) => e.id === existing!.id) : undefined;
+      }
       const targetId = existing?.id ?? author?.id ?? ctx.id("lore", (c) => all.some((e) => e.id === c) || ctx.settings.entries.some((e) => e.id === c));
       const targetName = existing?.name ?? author?.name ?? name;
       const baseAbout = existing?.about ?? author?.about ?? "";
@@ -175,15 +191,15 @@ export default definePlugin({ id: "official.lore", state, settings })
       const shown = visible.filter((e) => (!active?.category || e.category === active.category) && (!active?.query || matchesQuery(e, active.query)));
       const blocks: { place: "panel"; block: Block }[] = [];
       if (active?.query) {
-        blocks.push({
-          place: "panel",
-          block: {
-            type: "card",
-            title: { key: "search_title", values: { query: active.query } },
-            ...(shown.length === 0 ? { text: { key: "no_matches" } } : {}),
-            rows: shown.map((e) => ({ name: e.name, value: e.about })),
-          },
-        });
+        if (shown.length === 0) {
+          blocks.push({ place: "panel", block: { type: "card", title: { key: "search_title", values: { query: active.query } }, text: { key: "no_matches" }, rows: [] } });
+        } else {
+          for (const part of chunk(shown))
+            blocks.push({
+              place: "panel",
+              block: { type: "card", title: { key: "search_title", values: { query: active.query } }, rows: part.map((e) => ({ name: e.name, value: e.about })) },
+            });
+        }
       } else if (shown.length === 0) {
         blocks.push({ place: "panel", block: { type: "card", title: { key: "title" }, text: { key: "no_matches" }, rows: [] } });
       } else {
@@ -193,10 +209,11 @@ export default definePlugin({ id: "official.lore", state, settings })
           const rows = category === "person" ? group.filter((e) => !e.image) : group;
           if (category === "person") blocks.push(...group.filter((e) => e.image).map(portrait));
           if (rows.length)
-            blocks.push({
-              place: "panel",
-              block: { type: "card", title: { key: `group_${category}`, values: { count: rows.length } }, rows: rows.map((e) => ({ name: e.name, value: e.about })) },
-            });
+            for (const part of chunk(rows))
+              blocks.push({
+                place: "panel",
+                block: { type: "card", title: { key: `group_${category}`, values: { count: rows.length } }, rows: part.map((e) => ({ name: e.name, value: e.about })) },
+              });
         }
       }
 
