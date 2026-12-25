@@ -43,7 +43,7 @@ const blockOf = <T extends z.ZodType>(text: T) =>
       type: z.literal("form"), title: text.optional(), submit: text, call: z.string(),
       input: safeRecord.default({}), nest: safeKey.optional(), inline: z.boolean().default(false),
       budget: z.object({ total: z.int().min(1), exact: z.boolean().default(true), costs: z.array(z.int().min(0)).min(2).optional() }).optional(),
-      fields: z.array(formFieldOf(text)).min(1).max(40),
+      fields: z.array(formFieldOf(text)).min(1).max(40).refine((fs) => new Set(fs.map((f) => f.name)).size === fs.length, "duplicate field name"),
     }),
     z.object({
       type: z.literal("sound"),

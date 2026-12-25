@@ -1,6 +1,6 @@
 /* Breeze Stage: full-bleed luminous coastal scenery, frosted-glass reading wing, and visual-novel widescreen Stage. */
 :root {
-  --theme-blur: 18px; --theme-scrim: 36%;
+  --theme-blur: 18px; --theme-scrim: 35%;
   --ground: #080c14; --surface: rgb(11 16 26 / 0.78); --raised: rgb(20 28 42 / 0.82); --dialog-bg: #101622;
   --rail-bg: rgb(10 14 23 / 0.86); --header-bg: rgb(9 13 21 / 0.84); --input-bg: rgb(7 11 18 / 0.68); --hover-bg: rgb(143 211 220 / 0.14);
   --text: #eef3f7; --muted: #aebcc8; --accent: #f095b4; --accent-2: #8ecae6; --em-color: #ffd3e1;

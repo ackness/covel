@@ -393,7 +393,9 @@ function applyEditorPatch(existing: WorldPackData, input: WorldEditorSubmit): Wo
   manifest.main = input.main;
   manifest.plugins = [...new Set(input.plugins)];
   if (input.first && manifest.plugins.includes(input.first)) manifest.first = input.first; else delete manifest.first;
-  if (input.theme) manifest.theme = input.theme; else delete manifest.theme;
+  const nextTheme = input.theme || undefined;
+  if (nextTheme) manifest.theme = nextTheme; else delete manifest.theme;
+  if (nextTheme !== existing.manifest.theme) delete manifest.themeSettings;
 
   const refCounts = new Map<string, number>();
   collectFileRefCounts(existing.manifest.settings as Json, refCounts);

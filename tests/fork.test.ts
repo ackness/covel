@@ -9,7 +9,8 @@ import { test, type TestContext } from "node:test";
 import { createKernel, type Game, type Json, type Step } from "#kernel";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
-import { forkGame, loadWorld, originSchema } from "../cli/program.ts";
+import { forkGame, loadWorld, originSchema, restore, save } from "../cli/program.ts";
+import { syncBrowserGames, type BrowserSaveRecord } from "../web/shared/browser-saves.ts";
 import { assetsPlugin, createAssetStore } from "../plugins/assets/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
@@ -387,4 +388,113 @@ test("CLI /fork [step] forks at head or an earlier step and prints the new indep
   await kernel.remove("cli-orig");
   const reopen = run(["--game", headForkId], "1\n/quit\n");
   assert.equal(reopen.status, 0, reopen.stderr);
+});
+
+test("forkGame forks an open removed-world save while external restore keeps rejecting missing worlds", async () => {
+  const kernel = createKernel({
+    plugins: [storageSqlite(":memory:"), modelDemo(), ...officialPlugins],
+    texts: officialTexts,
+    random: () => 0.5,
+  });
+  const world = packs.worlds.get("mistport")!;
+  const { start } = await loadWorld(world.folder, "en", [], packs);
+  const plugins = start.plugins.filter((p) => p !== "official.character");
+  const settings = Object.fromEntries(Object.entries(start.settings ?? {}).filter(([p]) => plugins.includes(p)));
+  const orig = await kernel.create({
+    id: "mist-harbour-old",
+    ...start,
+    first: undefined,
+    plugins,
+    settings,
+    origin: { world: "mist-harbour", extensions: [] },
+  });
+  await orig.resume();
+  await callOk(orig, "main@1/respond", { text: "Look over the vanished quay" });
+
+  // External restore still refuses saves whose world pack is not installed.
+  const exported = await save(kernel, orig.id);
+  await assert.rejects(() => restore(kernel, packs, exported), { code: "missing_pack" });
+
+  // Forking the existing removed-world save succeeds cleanly and remains playable.
+  const forked = await forkGame(kernel, packs, orig.id);
+  assert.equal(forked.world, "mist-harbour");
+  assert.deepEqual(forked.forkedFrom, { game: orig.id, step: orig.allSteps().at(-1)!.seq });
+  assert.deepEqual(storyTexts(forked.game), storyTexts(orig));
+  await callOk(forked.game, "main@1/respond", { text: "Keep exploring" });
+
+  // Missing plugin inside a removed-world save is still refused cleanly.
+  const strippedPacks = { ...packs, plugins: new Map([...packs.plugins].filter(([id]) => id !== "official.narrator")) };
+  await assert.rejects(() => forkGame(kernel, strippedPacks, orig.id), { code: "missing_pack" });
+});
+
+test("syncBrowserGames preserves forkedFrom lineage on evicted public-mode saves", async (t) => {
+  const records: BrowserSaveRecord[] = [
+    {
+      id: "mistport-fork1",
+      world: "mistport",
+      title: "Forked Run",
+      time: "2026-05-01T10:00:00.000Z",
+      stepCount: 2,
+      rev: 1,
+      updatedAt: 1,
+      save: {
+        covel: 1,
+        steps: [
+          { seq: 0, parent: null, time: "2026-05-01T09:00:00.000Z", call: { name: "kernel@1/create", input: { world: "mistport", extensions: [], forkedFrom: { game: "mistport-orig", step: 3 } } } },
+          { seq: 1, parent: 0, time: "2026-05-01T10:00:00.000Z", call: { name: "main@1/respond", input: { text: "Hi" } } },
+        ],
+      },
+    },
+    {
+      id: "mistport-plain",
+      world: "mistport",
+      time: "2026-05-01T08:00:00.000Z",
+      stepCount: 1,
+      rev: 1,
+      updatedAt: 1,
+      save: {
+        covel: 1,
+        steps: [{ seq: 0, parent: null, time: "2026-05-01T08:00:00.000Z", call: { name: "kernel@1/create", input: { world: "mistport", extensions: [], forkedFrom: { game: "", step: -1 } } } }],
+      },
+    },
+  ];
+  const prevIdb = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  const prevBc = Object.getOwnPropertyDescriptor(globalThis, "BroadcastChannel");
+  const fakeIdb = {
+    open() {
+      const req: Record<string, unknown> = {
+        result: {
+          objectStoreNames: { contains: () => true },
+          transaction() {
+            const tx: Record<string, unknown> = {
+              objectStore: () => ({
+                getAll() {
+                  const r: Record<string, unknown> = { result: records };
+                  queueMicrotask(() => { (r.onsuccess as (() => void) | undefined)?.(); (tx.oncomplete as (() => void) | undefined)?.(); });
+                  return r;
+                },
+              }),
+            };
+            return tx;
+          },
+        },
+      };
+      queueMicrotask(() => (req.onsuccess as (() => void) | undefined)?.());
+      return req;
+    },
+  };
+  Object.defineProperty(globalThis, "indexedDB", { value: fakeIdb, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "BroadcastChannel", { value: undefined, configurable: true, writable: true });
+  t.after(() => {
+    if (prevIdb) Object.defineProperty(globalThis, "indexedDB", prevIdb);
+    else delete (globalThis as { indexedDB?: unknown }).indexedDB;
+    if (prevBc) Object.defineProperty(globalThis, "BroadcastChannel", prevBc);
+    else delete (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel;
+  });
+
+  const info = { publicMode: true, games: [] } as unknown as Start;
+  const issue = await syncBrowserGames(info);
+  assert.equal(issue, undefined);
+  assert.deepEqual(info.games.find((g) => g.id === "mistport-fork1")?.forkedFrom, { game: "mistport-orig", step: 3 });
+  assert.equal(info.games.find((g) => g.id === "mistport-plain")?.forkedFrom, undefined);
 });

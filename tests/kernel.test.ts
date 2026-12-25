@@ -1145,6 +1145,7 @@ test("form blocks enforce view-only, non-kernel call, unsafe-key rejection, focu
   assert.equal(blockSchema.safeParse({ ...baseForm, input: JSON.parse('{"__proto__":1}') }).success, false);
   assert.equal(blockSchema.safeParse({ ...baseForm, input: { constructor: 1 } }).success, false);
   assert.equal(blockSchema.safeParse({ ...baseForm, fields: [{ kind: "number", name: "n", label: "N", value: 5, min: 10, max: 5 }] }).success, false);
+  assert.equal(blockSchema.safeParse({ ...baseForm, fields: [{ kind: "text", name: "dup", label: "A" }, { kind: "text", name: "dup", label: "B" }] }).success, false);
 
   // ctx.show() rejects type: "form" (views only, never narrative steps).
   const badShow = definePlugin({ id: "test.badformshow" }).provide(main, {

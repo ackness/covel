@@ -34,9 +34,9 @@ export type CustomTheme = {
 
 export const CUSTOM_PREFIX = "custom:";
 export const THEME_SETTINGS_KEY = "themeSettings";
-export const WORLD_APPEARANCE_PREFIX = "appearanceWorld:";
-export const GAME_APPEARANCE_PREFIX = "appearanceGame:";
-export const SAFE_MODE_KEY = "safeMode";
+const WORLD_APPEARANCE_PREFIX = "appearanceWorld:";
+const GAME_APPEARANCE_PREFIX = "appearanceGame:";
+const SAFE_MODE_KEY = "safeMode";
 export const APPEARANCE_LIMITS = {
   fontSize: [14, 22] as const,
   lineHeight: [1.4, 2.0] as const,
@@ -74,13 +74,12 @@ const HSL_COMMA = new RegExp(`^hsl\\(\\s*(${NUM})(?:deg)?\\s*,\\s*(${NUM})%\\s*,
 const HSLA_COMMA = new RegExp(`^hsla\\(\\s*(${NUM})(?:deg)?\\s*,\\s*(${NUM})%\\s*,\\s*(${NUM})%\\s*,\\s*(${ALPHA})\\s*\\)$`, "i");
 const HSL_SPACE = new RegExp(`^hsl\\(\\s*(${NUM})(?:deg)?\\s+(${NUM})%\\s+(${NUM})%(?:\\s*\\/\\s*(${ALPHA}))?\\s*\\)$`, "i");
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const THEME_REF_RE = /^(?:follow|(?:custom:)?[a-z0-9][a-z0-9-]{0,31})$/;
+export const THEME_REF_RE = /^(?:follow|(?:custom:)?[a-z0-9][a-z0-9-]{0,31})$/;
 const SETTING_KEY_RE = /^[a-z][a-zA-Z0-9-]{0,31}$/;
 const THEME_VAR_RE = /^--theme-[a-z0-9-]{1,40}$/;
 const THEME_ATTR_RE = /^data-theme-[a-z0-9-]{1,40}$/;
 const ENUM_OPT_RE = /^[a-z0-9-]{1,32}$/;
 const SCOPE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/;
-const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
 const SCOPED_KEYS = new Set(["theme", "mode", "overrides", "themeSettings"]);
 const ALLOWED_UNITS = new Set(["", "px", "rem", "em", "%"]);
 
@@ -351,7 +350,7 @@ export function saveCustomThemes(themes: readonly CustomTheme[]): void {
   else localStorage.removeItem(THEMES_KEY);
 }
 
-export function findCustomTheme(themeValue: string, themes: readonly CustomTheme[] = loadCustomThemes()): CustomTheme | undefined {
+function findCustomTheme(themeValue: string, themes: readonly CustomTheme[] = loadCustomThemes()): CustomTheme | undefined {
   return themeValue.startsWith(CUSTOM_PREFIX) ? themes.find((item) => item.id === themeValue.slice(CUSTOM_PREFIX.length)) : undefined;
 }
 
@@ -380,7 +379,7 @@ export function resolveThemeSelection<T extends KnownThemeInfo>(
   return hit ? { active: hit.id, own, meta: hit, custom: undefined } : miss(selectedTheme);
 }
 
-export function sanitizeThemeSettingValue(spec: ThemeSettingMeta, raw: unknown): ThemeSettingValue | undefined {
+function sanitizeThemeSettingValue(spec: ThemeSettingMeta, raw: unknown): ThemeSettingValue | undefined {
   if (spec.type === "boolean") return typeof raw === "boolean" ? raw : undefined;
   if (spec.type === "number") return typeof raw === "number" && Number.isFinite(raw) && raw >= spec.min && raw <= spec.max ? raw : undefined;
   if (spec.type === "enum") return typeof raw === "string" && ENUM_OPT_RE.test(raw) && spec.options.includes(raw) ? raw : undefined;
@@ -391,20 +390,20 @@ export function sanitizeThemeSettingValues(specs: Record<string, ThemeSettingMet
   if (!specs || !isRecord(raw)) return {};
   const out: ThemeSettingsMap = {};
   for (const key of Object.keys(raw).slice(0, APPEARANCE_LIMITS.maxSettings)) {
-    if (!hasOwn(specs, key) || RESERVED_KEYS.has(key)) continue;
+    if (!hasOwn(specs, key) || key in {}) continue;
     const val = sanitizeThemeSettingValue(specs[key]!, raw[key]);
     if (val !== undefined) out[key] = val;
   }
   return out;
 }
 
-export function validateRawThemeSettings(raw: unknown, strict = false): { ok: true; value: ThemeSettingsMap } | { ok: false; reason: string } {
+function validateRawThemeSettings(raw: unknown, strict = false): { ok: true; value: ThemeSettingsMap } | { ok: false; reason: string } {
   if (!isRecord(raw)) return { ok: false, reason: "invalid_theme_settings" };
   const keys = Object.keys(raw);
   if (keys.length > APPEARANCE_LIMITS.maxSettings && strict) return { ok: false, reason: "invalid_theme_settings" };
   const out: ThemeSettingsMap = {};
   for (const key of keys.slice(0, APPEARANCE_LIMITS.maxSettings)) {
-    if (!SETTING_KEY_RE.test(key) || RESERVED_KEYS.has(key)) { if (strict) return { ok: false, reason: "invalid_theme_settings" }; continue; }
+    if (!SETTING_KEY_RE.test(key) || key in {}) { if (strict) return { ok: false, reason: "invalid_theme_settings" }; continue; }
     const v = raw[key];
     if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))) out[key] = v;
     else if (typeof v === "string") {
@@ -423,7 +422,7 @@ export function validateThemeSettingsByTheme(raw: unknown, strict = false): { ok
   if (ids.length > APPEARANCE_LIMITS.maxThemes && strict) return { ok: false, reason: "invalid_theme_settings" };
   const out: ThemeSettingsByTheme = {};
   for (const id of ids.slice(0, APPEARANCE_LIMITS.maxThemes)) {
-    if (!SLUG_RE.test(id) || RESERVED_KEYS.has(id)) { if (strict) return { ok: false, reason: "invalid_theme_settings" }; continue; }
+    if (!SLUG_RE.test(id) || id in {}) { if (strict) return { ok: false, reason: "invalid_theme_settings" }; continue; }
     const checked = validateRawThemeSettings(raw[id], strict);
     if (!checked.ok) { if (strict) return checked; continue; }
     if (Object.keys(checked.value).length > 0) out[id] = checked.value;
@@ -475,7 +474,7 @@ export function applyThemeSettingsToElement(target: ThemeSettingTargetElement, s
   }
 }
 
-export const isValidScopeId = (id: string): boolean => SCOPE_ID_RE.test(id) && !RESERVED_KEYS.has(id);
+export const isValidScopeId = (id: string): boolean => SCOPE_ID_RE.test(id) && !(id in {});
 export const scopedAppearanceKey = (scope: "world" | "game", id: string): string => `${scope === "world" ? WORLD_APPEARANCE_PREFIX : GAME_APPEARANCE_PREFIX}${id}`;
 
 export function validateScopedAppearance(raw: unknown, strict = false): { ok: true; value: ScopedAppearance } | { ok: false; reason: string } {

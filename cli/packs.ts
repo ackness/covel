@@ -16,8 +16,8 @@ export const imageName = fileName.regex(/\.(webp|png|jpg)$/);
 const localized = z.record(z.string(), z.string());
 const nonEmptyLocalized = localized.refine((t) => Object.keys(t).length > 0, "Expected localized text");
 const named = z.object({ title: localized.refine((t) => Object.keys(t).length > 0, "Expected a title") });
-const RESERVED_SETTING_KEYS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
-const settingKey = z.string().regex(/^[a-z][a-zA-Z0-9-]{0,31}$/).refine((k) => !RESERVED_SETTING_KEYS.has(k), "Reserved setting key");
+const alignedStep = (v: number, step: number) => { const q = v / step; return Number.isFinite(q) && Math.abs(q - Math.round(q)) <= 1e-9; };
+const settingKey = z.string().regex(/^[a-z][a-zA-Z0-9-]{0,31}$/).refine((k) => !(k in {}), "Reserved setting key");
 const enumOption = z.string().regex(/^[a-z0-9-]{1,32}$/);
 const safeColor = z.string().refine((v) => sanitizeColor(v) !== undefined, "Expected a safe CSS color").transform((v) => sanitizeColor(v)!);
 const settingBase = {
@@ -51,9 +51,8 @@ export const themeSettingSpec = z.discriminatedUnion("type", [
   }
   if (spec.type === "number") {
     if (spec.min > spec.max) ctx.addIssue({ code: "custom", path: ["min"], message: "min must not exceed max" });
-    if (spec.default < spec.min || spec.default > spec.max) {
-      ctx.addIssue({ code: "custom", path: ["default"], message: "default must lie between min and max" });
-    }
+    if (spec.default < spec.min || spec.default > spec.max) ctx.addIssue({ code: "custom", path: ["default"], message: "default must lie between min and max" });
+    if (spec.step !== undefined && !alignedStep(spec.default, spec.step)) ctx.addIssue({ code: "custom", path: ["default"], message: "default must be a multiple of step" });
   }
   if (spec.type === "enum") {
     const seen = new Set(spec.options);
@@ -115,20 +114,16 @@ export function validateThemeSettings(
     const spec = specs && Object.hasOwn(specs, key) ? specs[key] : undefined;
     if (!spec) { errors.push(`themeSettings.${key}: unknown setting`); continue; }
     if (spec.type === "boolean") {
-      if (typeof value !== "boolean") errors.push(`themeSettings.${key}: expected boolean`);
-      else valid[key] = value;
+      if (typeof value !== "boolean") errors.push(`themeSettings.${key}: expected boolean`); else valid[key] = value;
     } else if (spec.type === "number") {
-      if (typeof value !== "number" || !Number.isFinite(value) || value < spec.min || value > spec.max) {
-        errors.push(`themeSettings.${key}: expected number between ${spec.min} and ${spec.max}`);
-      } else valid[key] = value;
+      if (typeof value !== "number" || !Number.isFinite(value) || value < spec.min || value > spec.max) errors.push(`themeSettings.${key}: expected number between ${spec.min} and ${spec.max}`);
+      else if (spec.step !== undefined && !alignedStep(value, spec.step)) errors.push(`themeSettings.${key}: expected multiple of ${spec.step}`);
+      else valid[key] = value;
     } else if (spec.type === "enum") {
-      if (typeof value !== "string" || !spec.options.includes(value)) {
-        errors.push(`themeSettings.${key}: expected one of ${spec.options.join(", ")}`);
-      } else valid[key] = value;
+      if (typeof value !== "string" || !spec.options.includes(value)) errors.push(`themeSettings.${key}: expected one of ${spec.options.join(", ")}`); else valid[key] = value;
     } else {
       const clean = typeof value === "string" ? sanitizeColor(value) : undefined;
-      if (!clean) errors.push(`themeSettings.${key}: expected safe CSS color`);
-      else valid[key] = clean;
+      if (!clean) errors.push(`themeSettings.${key}: expected safe CSS color`); else valid[key] = clean;
     }
   }
   return { valid, errors };

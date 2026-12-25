@@ -350,15 +350,35 @@ test("settings export/import, backup/restore, and reset cover themeSettings and 
     "mistport-1": { overrides: { lineHeight: 1.85 }, themeSettings: { "ink-mist": { proseIndent: false } } },
   });
 
-  // Strict import rejects remote CSS inside themeSettings or scoped appearances, and rejects sensitive/path scope IDs.
+  // Strict import rejects remote CSS inside themeSettings or scoped appearances, and rejects prototype/path scope IDs.
   for (const bad of [
     { themeSettings: { default: { accent: "url(https://evil.example/x)" } } },
     { worldAppearances: { "../escape": { mode: "dark" } } },
-    { worldAppearances: { apiKey: { mode: "dark" } } },
+    { worldAppearances: { constructor: { mode: "dark" } } },
+    { worldAppearances: { isPrototypeOf: { mode: "dark" } } },
+    { gameAppearances: { toString: { mode: "dark" } } },
     { gameAppearances: { "g-1": { overrides: { ground: "url(https://evil.example/bg)" } } } },
   ]) {
     assert.equal(parseSettingsJson(JSON.stringify({ covelSettings: 1, settings: bad }), NARRATOR_SCHEMAS).ok, false);
   }
+
+  // Normal world/game slugs containing words like "secret" or "key" round-trip cleanly on export, backup, and strict import.
+  const slugStore = memoryStore({
+    "appearanceWorld:secret-garden": JSON.stringify({ theme: "ink-mist", mode: "light" }),
+    "appearanceGame:skeleton-key-ab12": JSON.stringify({ overrides: { fontSize: 19 } }),
+  });
+  const slugExport = exportSettingsJson(slugStore, NARRATOR_SCHEMAS);
+  const slugParsed = parseSettingsJson(slugExport, NARRATOR_SCHEMAS);
+  assert.equal(slugParsed.ok, true);
+  if (slugParsed.ok) {
+    assert.deepEqual(slugParsed.settings.worldAppearances, { "secret-garden": { theme: "ink-mist", mode: "light" } });
+    assert.deepEqual(slugParsed.settings.gameAppearances, { "skeleton-key-ab12": { overrides: { fontSize: 19 } } });
+  }
+  assert.equal(backupSettings(slugStore, new Date("2026-05-02T00:00:00.000Z"), NARRATOR_SCHEMAS).ok, true);
+  assert.equal(resetSettings(slugStore).ok, true);
+  assert.equal(restoreSettingsBackup(slugStore, NARRATOR_SCHEMAS).ok, true);
+  assert.deepEqual(collectSettings(slugStore, NARRATOR_SCHEMAS).worldAppearances?.["secret-garden"]?.theme, "ink-mist");
+  assert.deepEqual(collectSettings(slugStore, NARRATOR_SCHEMAS).gameAppearances?.["skeleton-key-ab12"]?.overrides, { fontSize: 19 });
 
   // Backup -> reset clears themeSettings & scoped keys -> restore recovers them while preserving unrelated key.
   const snap = backupSettings(store, new Date("2026-05-01T00:00:00.000Z"), NARRATOR_SCHEMAS);
