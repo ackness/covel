@@ -167,7 +167,7 @@ test("desktop: V1 ZIP refusal, V3 ZIP install, A7 permissions/digest/changed-con
     );
   });
   await new Promise<void>((resolve) => v1CatSrv.listen(0, "127.0.0.1", resolve));
-  t.after(() => v1CatSrv.close());
+  t.after(() => new Promise<void>((done) => { v1CatSrv.closeAllConnections(); v1CatSrv.close(() => done()); }));
   const v1CatBase = `http://127.0.0.1:${(v1CatSrv.address() as AddressInfo).port}`;
   await dialog2.getByRole("textbox", { name: "github:owner/* or https://..." }).fill(v1CatBase);
   await dialog2.getByRole("button", { name: "Add" }).click();
