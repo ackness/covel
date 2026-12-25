@@ -545,3 +545,27 @@ The built-in host plugin `official.assets` provides `assets@1` for generated ill
 - **Two-phase flow (`assets@1/reserve`, `put`, `fail`)**: call `assets@1/reserve` with `{ kind: "image" | "audio", label?, gameId? }` during a step to receive an opaque `asset-<id>` right away, then show a card with `image: id` (or a `sound` block with `asset: id`). Once bytes arrive later, call `assets@1/put` (base64 data) to mark the asset `ready`, or `assets@1/fail` if generation fails. Because the step already holds the id, late arrivals never land in the wrong step and undo, branches, restarts, and restores need no special handling.
 - **Type, size, and serving limits**: files are validated strictly by magic bytes (allowing only PNG, JPEG, WebP up to 5 MB and MP3, WAV, OGG, WebM up to 15 MB, within the total store quota) and served at `/assets/<id>` only as `image/*` or `audio/*` with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'`. While `pending`, the web page displays a placeholder and swaps in the image automatically once `ready`.
 - **Listing, deletion, and portrait uploads**: `assets@1/info`, `assets@1/list`, and player-only `assets@1/delete` expose stored media metadata and byte totals. In the web app, players can also upload portraits inside the Game Settings drawer (and add them to `official.scene`'s cast as an undoable step when `official.scene` is enabled).
+
+## Dialogue narrator and Read nameplates
+
+Worlds that play like a dialogue or visual novel can swap `main` from `official.narrator` to `official.narrator-dialogue` (a separate plugin behind `main@1` with the same `world` setting, prompt-cache-safe conversation prefix, and full `facts@1`/`review@1`/`after@1` support):
+
+- **Plain-text dialogue lines**: `official.narrator-dialogue` instructs the model to write spoken lines as `Name: "..."` (one speaker per line) and narration on plain lines with no speaker prefix, so the command line and any other client read the story directly without special markup.
+- **Nameplates and avatars in Read**: when `official.scene` (or any plugin emitting `view@1` `place: "scene"` cards) is active, the web page matches leading `Name:` / `Name:`-fullwidth lines against the present cast (`views.scene` cards after the backdrop card) and displays a speaker nameplate plus circular portrait avatar when an image is configured. Plain prose, unknown labels, and worlds without `scene` cast stay untouched.
+
+Example world switching `main` to `official.narrator-dialogue` alongside `official.scene`:
+
+```json
+{
+  "main": "official.narrator-dialogue",
+  "plugins": ["official.narrator-dialogue", "official.bookkeeper", "official.scene"],
+  "settings": {
+    "official.narrator-dialogue": { "world": { "file": { "en": "world.en.md", "zh": "world.zh.md" } } },
+    "official.scene": {
+      "places": [{ "id": "pier", "name": "Mist Pier", "image": "myworld/pier.webp" }],
+      "cast": [{ "id": "su", "name": "Su Yao", "image": "myworld/su.webp" }],
+      "start": { "place": "pier", "present": ["su"] }
+    }
+  }
+}
+```
