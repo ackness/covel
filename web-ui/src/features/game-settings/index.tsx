@@ -1,16 +1,26 @@
 import type { Json, Result } from "#kernel";
-import { GitBranch, Plus } from "lucide-react";
+import { GitBranch, Plus, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { postApi, streamGameEvents, withLanguage, type ScreenEvent, type ViewsEvent } from "@/api/client.ts";
+import { ActionBar } from "@/components/ActionBar.tsx";
+import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { PanelSection, SettingRow, StatusBadge, SurfaceCard } from "@/components/patterns.tsx";
+import { ThemeRescueBanners } from "@/components/SafeModeBanner.tsx";
 import { SchemaForm } from "@/components/SchemaForm.tsx";
 import type { SchemaFormHandle } from "@/components/schema-form-types.ts";
+import { SegmentedControl, type SegmentOption } from "@/components/SegmentedControl.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet.tsx";
 import { Switch } from "@/components/ui/switch.tsx";
+import {
+  loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings,
+  resolveEffectiveAppearance, sanitizeThemeSettingValues, saveScopedAppearance, saveThemeSettings,
+  type AppearanceScope,
+} from "@/lib/headless.ts";
+import { themeSettingsToSchema } from "@/lib/theme-rescue.ts";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -19,12 +29,17 @@ import { ProposalPanel } from "./ProposalPanel.tsx";
 import { SavesPanel } from "./SavesPanel.tsx";
 
 /**
- * Right-side Game Settings Sheet (Slice 4):
- * Per-game player settings (`kernel@1/change.set`), story routes/branches (`kernel@1/goto`),
- * saved games (download/rename/delete via Tier 3 ConfirmDialog), portraits, proposals, and extensions/plugins.
+ * Right-side Game Settings Sheet:
+ * Per-game player settings (`kernel@1/change.set`, preserved across live SSE ticks),
+ * scoped theme settings (`This save` / `This world` / `Global`), story routes/branches,
+ * saved games, portraits, proposals, and extensions/plugins (keeping sheet open across toggles).
  */
 export default function GameSettingsSheet() {
-  const { info, language, activeWorld, encodedGameId, gameId: routeGameId, gameSettingsOpen, activeGame, setGameSettingsOpen, refreshStart, t } = useApp();
+  const {
+    info, language, theme, mode, activeWorld, encodedGameId, gameId: routeGameId,
+    gameSettingsOpen, activeGame, setGameSettingsOpen, refreshStart, reapplyAppearance, t,
+  } = useApp();
+  const { confirm } = useConfirm();
   const { toast } = useToast();
 
   const shared = activeGame && activeGame.encodedId === encodedGameId ? activeGame : null;
@@ -35,11 +50,21 @@ export default function GameSettingsSheet() {
   const [settingsMsg, setSettingsMsg] = useState<{ text: string; problem?: boolean } | null>(null);
   const [mutatingKey, setMutatingKey] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState("");
+  const [dirtyPlugins, setDirtyPlugins] = useState<Set<string>>(() => new Set());
+  const [proposalDirty, setProposalDirty] = useState(false);
+  const [savesDirty, setSavesDirty] = useState(false);
+  const [themeScope, setThemeScope] = useState<AppearanceScope>("game");
+  const [themeScopeRev, setThemeScopeRev] = useState(0);
+  const [themeSettingsResetRev, setThemeSettingsResetRev] = useState(0);
 
   const views = shared ? shared.views : fallbackViews;
   const viewsError = shared ? shared.error : fallbackError;
 
   const formRefs = useRef(new Map<string, { current: SchemaFormHandle | null }>());
+  const lastServerSettingsRef = useRef(new Map<string, string>());
+  const dirtyPluginsRef = useRef(dirtyPlugins);
+  dirtyPluginsRef.current = dirtyPlugins;
+
   const refFor = (id: string) => {
     let ref = formRefs.current.get(id);
     if (!ref) {
@@ -60,7 +85,6 @@ export default function GameSettingsSheet() {
     if (gameSettingsOpen) void refreshStart();
   }, [gameSettingsOpen, refreshStart]);
 
-  // Reuse GameView's live views snapshot when available; fall back to a short-lived SSE read only if opened standalone.
   useEffect(() => {
     if (!gameSettingsOpen || !encodedGameId || shared) return;
     const ac = new AbortController();
@@ -86,6 +110,26 @@ export default function GameSettingsSheet() {
     return () => ac.abort();
   }, [gameSettingsOpen, encodedGameId, language, viewsRev, shared, t]);
 
+  // Keep clean plugin SchemaForms synced with server values without ever wiping dirty edits on SSE ticks.
+  useEffect(() => {
+    if (!views?.settings) return;
+    for (const [pluginId, vals] of Object.entries(views.settings)) {
+      const serialized = JSON.stringify(vals);
+      const prev = lastServerSettingsRef.current.get(pluginId);
+      if (prev === serialized) continue;
+      lastServerSettingsRef.current.set(pluginId, serialized);
+      if (!dirtyPluginsRef.current.has(pluginId)) {
+        formRefs.current.get(pluginId)?.current?.reset(vals);
+      }
+    }
+  }, [views?.settings]);
+
+  // Reset local dirty state when switching games.
+  useEffect(() => {
+    setDirtyPlugins(new Set());
+    lastServerSettingsRef.current.clear();
+  }, [gameId]);
+
   const callGame = useCallback(
     async (
       name: string,
@@ -110,6 +154,53 @@ export default function GameSettingsSheet() {
     [shared, encodedGameId, language, t],
   );
 
+  const effectiveScope: AppearanceScope =
+    themeScope === "game" && !gameId ? (activeWorld ? "world" : "global") : themeScope === "world" && !activeWorld ? "global" : themeScope;
+  const activeScopeId = effectiveScope === "world" ? activeWorld?.id : effectiveScope === "game" ? gameId : undefined;
+
+  const effectiveThemeState = useMemo(() => {
+    void themeScopeRev;
+    if (!info) return undefined;
+    return resolveEffectiveAppearance({
+      themes: info.themes,
+      globalTheme: theme,
+      globalMode: mode,
+      globalOverrides: loadAppearance(),
+      globalThemeSettings: loadThemeSettings(),
+      worldTheme: activeWorld?.theme,
+      worldThemeSettings: activeWorld?.themeSettings,
+      worldScope: effectiveScope === "global" || !activeWorld ? undefined : loadScopedAppearance("world", activeWorld.id),
+      gameScope: effectiveScope === "game" && gameId ? loadScopedAppearance("game", gameId) : undefined,
+      customThemes: loadCustomThemes(),
+    });
+  }, [info, theme, mode, activeWorld, gameId, effectiveScope, themeScopeRev]);
+
+  const themeSpecs = effectiveThemeState?.resolution.meta?.settings;
+  const themeSchema = useMemo(
+    () => (themeSpecs && Object.keys(themeSpecs).length > 0 ? themeSettingsToSchema(themeSpecs) : null),
+    [themeSpecs],
+  );
+
+  const hasDirty = dirtyPlugins.size > 0 || proposalDirty || savesDirty;
+
+  const requestClose = useCallback(async () => {
+    if (savingSettings || mutatingKey !== null) return;
+    if (hasDirty) {
+      const ok = await confirm({
+        title: t("unsaved_changes"),
+        description: t("discard_changes"),
+        confirmLabel: t("discard_changes"),
+        cancelLabel: t("keep_editing"),
+        variant: "destructive",
+      });
+      if (!ok) return;
+    }
+    setDirtyPlugins(new Set());
+    setProposalDirty(false);
+    setSavesDirty(false);
+    setGameSettingsOpen(false);
+  }, [savingSettings, mutatingKey, hasDirty, confirm, t, setGameSettingsOpen]);
+
   if (!info || !encodedGameId) return null;
 
   const configurable = views
@@ -121,6 +212,18 @@ export default function GameSettingsSheet() {
   const availableExtensions = views && activeWorld
     ? activeWorld.extensions.filter((e) => !views.extensions.includes(e.id))
     : [];
+
+  const handlePluginFormChange = (pluginId: string, values: Record<string, Json>) => {
+    const initial = views?.settings?.[pluginId] ?? {};
+    const changed = Object.entries(values).some(([k, v]) => JSON.stringify(v) !== JSON.stringify(initial[k]));
+    setDirtyPlugins((prev) => {
+      if (prev.has(pluginId) === changed) return prev;
+      const next = new Set(prev);
+      if (changed) next.add(pluginId);
+      else next.delete(pluginId);
+      return next;
+    });
+  };
 
   const handleSavePluginSettings = async () => {
     if (!views || savingSettings) return;
@@ -149,6 +252,7 @@ export default function GameSettingsSheet() {
     const res = await callGame("kernel@1/change", { set: setPayload }, views.seen);
     setSavingSettings(false);
     if (res.ok) {
+      setDirtyPlugins(new Set());
       toast({ title: t("saved"), variant: "success" });
       setGameSettingsOpen(false);
     } else {
@@ -164,7 +268,6 @@ export default function GameSettingsSheet() {
     setMutatingKey(null);
     if (res.ok) {
       toast({ title: t("saved"), variant: "success", durationMs: 2200 });
-      setGameSettingsOpen(false);
     } else {
       setActionErr(res.message || t(res.code));
     }
@@ -177,6 +280,7 @@ export default function GameSettingsSheet() {
     const res = await callGame("kernel@1/goto", { step: seq }, views.seen);
     setMutatingKey(null);
     if (res.ok) {
+      setDirtyPlugins(new Set());
       toast({ title: t("switch"), variant: "success", durationMs: 2200 });
       setGameSettingsOpen(false);
     } else {
@@ -184,8 +288,60 @@ export default function GameSettingsSheet() {
     }
   };
 
+  const scopeOptions: SegmentOption<AppearanceScope>[] = [
+    { value: "global", label: t("scope_global") },
+    ...(activeWorld ? [{ value: "world" as const, label: t("scope_world") }] : []),
+    ...(gameId ? [{ value: "game" as const, label: t("scope_game") }] : []),
+  ];
+
+  const activeThemeId = effectiveThemeState?.resolution.active;
+
+  const handleScopedThemeSettingsChange = (nextValues: Record<string, Json>) => {
+    if (!themeSpecs || !activeThemeId) return;
+    const clean = sanitizeThemeSettingValues(themeSpecs, nextValues);
+    if (effectiveScope === "global") {
+      const all = loadThemeSettings();
+      const next = { ...all, [activeThemeId]: clean };
+      if (Object.keys(clean).length === 0) delete next[activeThemeId];
+      saveThemeSettings(next);
+    } else if (activeScopeId) {
+      const cur = loadScopedAppearance(effectiveScope, activeScopeId) ?? {};
+      const map = { ...(cur.themeSettings ?? {}), [activeThemeId]: clean };
+      if (Object.keys(clean).length === 0) delete map[activeThemeId];
+      const next = { ...cur };
+      if (Object.keys(map).length > 0) next.themeSettings = map;
+      else delete next.themeSettings;
+      saveScopedAppearance(effectiveScope, activeScopeId, Object.keys(next).length > 0 ? next : undefined);
+    }
+    setThemeScopeRev((n) => n + 1);
+    reapplyAppearance();
+  };
+
+  const handleResetScopedThemeSettings = () => {
+    if (!activeThemeId) return;
+    if (effectiveScope === "global") {
+      const all = loadThemeSettings();
+      delete all[activeThemeId];
+      saveThemeSettings(all);
+    } else if (activeScopeId) {
+      const cur = loadScopedAppearance(effectiveScope, activeScopeId);
+      if (cur?.themeSettings) {
+        const map = { ...cur.themeSettings };
+        delete map[activeThemeId];
+        const next = { ...cur };
+        if (Object.keys(map).length > 0) next.themeSettings = map;
+        else delete next.themeSettings;
+        saveScopedAppearance(effectiveScope, activeScopeId, Object.keys(next).length > 0 ? next : undefined);
+      }
+    }
+    setThemeScopeRev((n) => n + 1);
+    setThemeSettingsResetRev((n) => n + 1);
+    reapplyAppearance();
+    toast({ title: t("theme_settings_reset"), variant: "success", durationMs: 2200 });
+  };
+
   return (
-    <Sheet open={gameSettingsOpen} onOpenChange={setGameSettingsOpen}>
+    <Sheet open={gameSettingsOpen} onOpenChange={(next) => { if (!next) void requestClose(); else setGameSettingsOpen(true); }}>
       <SheetContent side="right" closeLabel={t("close")} className="w-[min(94vw,28rem)]">
         <SheetHeader>
           <SheetTitle>{t("adjust")}</SheetTitle>
@@ -193,6 +349,8 @@ export default function GameSettingsSheet() {
             {activeWorld ? `${activeWorld.title} \u00b7 ${gameId}` : gameId}
           </SheetDescription>
         </SheetHeader>
+
+        <ThemeRescueBanners inline />
 
         <ScrollArea className="flex-1 px-4 py-4">
           <div className="space-y-6 pb-4">
@@ -205,14 +363,15 @@ export default function GameSettingsSheet() {
                 <PanelSection title={t("plugin_settings")}>
                   <div className="space-y-3">
                     {configurable.map((p) => (
-                      <SurfaceCard key={`${gameId}:${p.id}:${views.seen}`} className="space-y-2.5">
+                      <SurfaceCard key={`${gameId}:${p.id}`} className="space-y-2.5">
                         <strong className="text-sm font-semibold text-foreground">{p.title}</strong>
                         <SchemaForm
-                          key={`${gameId}:${p.id}:${views.seen}`}
+                          key={`${gameId}:${p.id}`}
                           schema={p.playerSettings!}
                           values={views.settings?.[p.id] ?? {}}
                           labels={p.labels}
                           formRef={refFor(p.id)}
+                          onChange={(vals) => handlePluginFormChange(p.id, vals)}
                         />
                       </SurfaceCard>
                     ))}
@@ -220,11 +379,15 @@ export default function GameSettingsSheet() {
                   {settingsMsg ? (
                     <Alert variant={settingsMsg.problem ? "destructive" : "info"}>{settingsMsg.text}</Alert>
                   ) : null}
-                  <div className="flex justify-end">
-                    <Button variant="primary" size="sm" loading={savingSettings} onClick={() => void handleSavePluginSettings()}>
-                      {t("save")}
-                    </Button>
-                  </div>
+                  <ActionBar
+                    dirty={dirtyPlugins.size > 0}
+                    dirtyLabel={t("unsaved_changes")}
+                    end={
+                      <Button variant="primary" size="sm" loading={savingSettings} onClick={() => void handleSavePluginSettings()}>
+                        {t("save")}
+                      </Button>
+                    }
+                  />
                 </PanelSection>
                 <Separator />
               </>
@@ -285,7 +448,51 @@ export default function GameSettingsSheet() {
             ) : null}
 
             {/* Saved games (world saves + removed-world saves) */}
-            <SavesPanel gameId={gameId} onCloseSheet={() => setGameSettingsOpen(false)} />
+            <SavesPanel
+              gameId={gameId}
+              onCloseSheet={() => setGameSettingsOpen(false)}
+              onDirtyChange={setSavesDirty}
+            />
+
+            {/* Scoped declarative Theme Settings for active save/world */}
+            {themeSchema && activeThemeId ? (
+              <>
+                <Separator />
+                <PanelSection
+                  title={t("theme_settings")}
+                  action={
+                    <Button variant="outline" size="xs" onClick={handleResetScopedThemeSettings}>
+                      <RotateCcw aria-hidden="true" />
+                      {t("theme_settings_reset")}
+                    </Button>
+                  }
+                >
+                  {scopeOptions.length > 1 ? (
+                    <SegmentedControl
+                      options={scopeOptions}
+                      value={effectiveScope}
+                      onValueChange={(next) => {
+                        setThemeScope(next);
+                        setThemeSettingsResetRev((n) => n + 1);
+                      }}
+                      aria-label={t("theme_settings")}
+                      size="sm"
+                      fullWidth
+                    />
+                  ) : null}
+                  <SurfaceCard data-slot="game-theme-settings" className="py-1">
+                    <SchemaForm
+                      compact
+                      key={`${effectiveScope}:${activeScopeId ?? ""}:${activeThemeId}:${themeSettingsResetRev}`}
+                      schema={themeSchema.schema}
+                      values={(effectiveThemeState?.themeSettings ?? {}) as Record<string, Json>}
+                      labels={themeSchema.labels}
+                      onChange={handleScopedThemeSettingsChange}
+                    />
+                  </SurfaceCard>
+                </PanelSection>
+              </>
+            ) : null}
 
             {/* Portraits (D5 assets, private mode) */}
             {views && !info.publicMode ? (
@@ -296,7 +503,6 @@ export default function GameSettingsSheet() {
                   hasScene={views.on.includes("official.scene")}
                   seen={views.seen}
                   onCall={callGame}
-                  onDone={() => setGameSettingsOpen(false)}
                 />
               </>
             ) : null}
@@ -310,6 +516,7 @@ export default function GameSettingsSheet() {
                   seen={views.seen}
                   onCall={callGame}
                   onDone={() => setGameSettingsOpen(false)}
+                  onDirtyChange={setProposalDirty}
                 />
               </>
             ) : null}

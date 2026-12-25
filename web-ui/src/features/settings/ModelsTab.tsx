@@ -1,7 +1,10 @@
 import { ChevronDown, Plus, PlugZap, Trash2 } from "lucide-react";
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useMemo, useState } from "react";
 import { postApi, syncPublicModelFlag, type Start } from "@/api/client.ts";
+import { ActionBar } from "@/components/ActionBar.tsx";
+import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { EmptyState, PanelSection, SettingRow, StatusBadge, SurfaceCard } from "@/components/patterns.tsx";
+import { SecretInput } from "@/components/SecretInput.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button, IconButton } from "@/components/ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
@@ -11,6 +14,15 @@ import { Separator } from "@/components/ui/separator.tsx";
 import type { ModelParamsView, ModelPriceView, ProviderType, PublicModelsView, ReasoningEffort } from "../../../../web/messages.ts";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
+import type { DirtyGuard } from "./index.tsx";
+
+const PROVIDER_PRESETS: readonly { label: string; name: string; type: ProviderType; url: string }[] = [
+  { label: "OpenAI", name: "openai", type: "openai", url: "" },
+  { label: "Anthropic", name: "anthropic", type: "anthropic", url: "" },
+  { label: "Google", name: "google", type: "google", url: "" },
+  { label: "OpenRouter", name: "openrouter", type: "openai-compatible", url: "https://openrouter.ai/api/v1" },
+  { label: "Ollama", name: "ollama", type: "openai-compatible", url: "http://127.0.0.1:11434/v1" },
+];
 
 const BUILTIN_TASKS: readonly [string, string, boolean][] = [
   ["default", "role_default", true],
@@ -135,7 +147,27 @@ function buildPrices(config: Start["modelConfig"]): DraftPrice[] {
   }));
 }
 
-function PublicModelsPanel({ pm }: { pm: PublicModelsView }) {
+function snapshotModels(
+  providers: readonly DraftProvider[],
+  tasks: readonly DraftTask[],
+  removedTasks: readonly string[],
+  prices: readonly DraftPrice[],
+): string {
+  return JSON.stringify({
+    p: providers.map(({ name, type, url, apiKey }) => [name.trim(), type, url.trim(), apiKey]),
+    t: tasks.map(({ key, model, params, stops }) => [key.trim(), model.trim(), params, stops.map((s) => s.value)]),
+    r: removedTasks,
+    c: prices.map(({ model, input, cached, output }) => [model.trim(), input.trim(), cached.trim(), output.trim()]),
+  });
+}
+
+function PublicModelsPanel({
+  pm,
+  registerDirtyGuard,
+}: {
+  pm: PublicModelsView;
+  registerDirtyGuard?: (guard: DirtyGuard | null) => void;
+}) {
   const { refreshStart, clearModelLost, t } = useApp();
   const { toast } = useToast();
 
@@ -148,6 +180,7 @@ function PublicModelsPanel({ pm }: { pm: PublicModelsView }) {
   const [type, setType] = useState<ProviderType>(initial.type);
   const [model, setModel] = useState(initial.model);
   const [apiKey, setApiKey] = useState("");
+  const [baseline, setBaseline] = useState({ url: initial.url, type: initial.type, model: initial.model });
   const [busy, setBusy] = useState(false);
   const [statusError, setStatusError] = useState("");
 
@@ -155,7 +188,7 @@ function PublicModelsPanel({ pm }: { pm: PublicModelsView }) {
   const sameActive = Boolean(hasActive && pm.active?.url === url && pm.active?.type === type);
 
   const [testState, runTest, testing] = useActionState<TestState, FormData>(async () => {
-    if (!model.trim()) return { status: "error", message: t("invalid_input") };
+    if (!model.trim()) return { status: "error", message: `${t("invalid_input")}: ${t("price_model")}` };
     const res = await postApi<{ ok: true } | { ok: false; error: string }>("/models/test", {
       type,
       url,
@@ -166,6 +199,14 @@ function PublicModelsPanel({ pm }: { pm: PublicModelsView }) {
     const msg = "error" in res ? (typeof res.error === "string" ? res.error : res.error.message) : t("unavailable");
     return { status: "error", message: msg };
   }, { status: "idle", message: "" });
+
+  const isDirty = url !== baseline.url || type !== baseline.type || model.trim() !== baseline.model || apiKey !== "";
+
+  useEffect(() => {
+    if (!registerDirtyGuard) return;
+    registerDirtyGuard(() => ({ dirty: isDirty, busy: busy || testing }));
+    return () => registerDirtyGuard(null);
+  }, [registerDirtyGuard, isDirty, busy, testing]);
 
   const handleApply = async () => {
     if (!model.trim() || (!apiKey.trim() && !sameActive)) {
@@ -182,6 +223,7 @@ function PublicModelsPanel({ pm }: { pm: PublicModelsView }) {
     });
     if ("ok" in res && res.ok) {
       setApiKey("");
+      setBaseline({ url, type, model: model.trim() });
       syncPublicModelFlag(res.hasModel, !res.hasModel);
       const refreshed = await refreshStart();
       if (refreshed?.hasModel) clearModelLost();
@@ -202,6 +244,7 @@ function PublicModelsPanel({ pm }: { pm: PublicModelsView }) {
     const res = await postApi<{ ok: true; publicModels: PublicModelsView; hasModel: boolean }>("/models", { clear: true });
     if ("ok" in res && res.ok) {
       setApiKey("");
+      setBaseline({ url, type, model: model.trim() });
       syncPublicModelFlag(false, true);
       clearModelLost();
       const refreshed = await refreshStart();
@@ -285,13 +328,15 @@ function PublicModelsPanel({ pm }: { pm: PublicModelsView }) {
           <label htmlFor="pub-model-key" className="text-xs font-medium text-foreground">
             {t("api_key")}
           </label>
-          <Input
+          <SecretInput
             id="pub-model-key"
-            type="password"
-            autoComplete="off"
             value={apiKey}
             placeholder={sameActive ? t("public_key_active_hint") : t("public_key_placeholder")}
             aria-label={t("api_key")}
+            showLabel={t("show_secret")}
+            hideLabel={t("hide_secret")}
+            clearLabel={t("clear")}
+            onClear={() => setApiKey("")}
             onChange={(e) => setApiKey(e.target.value)}
           />
         </div>
@@ -301,22 +346,28 @@ function PublicModelsPanel({ pm }: { pm: PublicModelsView }) {
       {testState.status === "ok" ? <Alert variant="success">{testState.message}</Alert> : null}
       {testState.status === "error" ? <Alert variant="destructive">{testState.message}</Alert> : null}
 
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <form action={runTest}>
-          <Button type="submit" variant="secondary" size="sm" loading={testing} disabled={busy}>
-            <PlugZap aria-hidden="true" />
-            {testing ? t("testing") : t("test_connection")}
-          </Button>
-        </form>
-        {hasActive ? (
-          <Button variant="destructive" size="sm" disabled={busy || testing} onClick={() => void handleClear()}>
-            {t("public_model_clear")}
-          </Button>
-        ) : null}
-        <Button variant="primary" size="sm" loading={busy} disabled={testing} onClick={() => void handleApply()}>
-          {t("public_model_apply")}
-        </Button>
-      </div>
+      <ActionBar
+        dirty={isDirty}
+        dirtyLabel={t("unsaved_changes")}
+        end={
+          <>
+            <form action={runTest}>
+              <Button type="submit" variant="secondary" size="sm" loading={testing} disabled={busy}>
+                <PlugZap aria-hidden="true" />
+                {testing ? t("testing") : t("test_connection")}
+              </Button>
+            </form>
+            {hasActive ? (
+              <Button variant="destructive" size="sm" disabled={busy || testing} onClick={() => void handleClear()}>
+                {t("public_model_clear")}
+              </Button>
+            ) : null}
+            <Button variant="primary" size="sm" loading={busy} disabled={testing} onClick={() => void handleApply()}>
+              {t("public_model_apply")}
+            </Button>
+          </>
+        }
+      />
     </PanelSection>
   );
 }
@@ -441,14 +492,22 @@ function TaskParamsSection({
   );
 }
 
-export function ModelsTab() {
+export function ModelsTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard: DirtyGuard | null) => void }) {
   const { info, refreshStart, t } = useApp();
+  const { confirm } = useConfirm();
   const { toast } = useToast();
 
-  const [providers, setProviders] = useState<DraftProvider[]>(() => (info ? buildProviders(info.modelConfig) : []));
-  const [tasks, setTasks] = useState<DraftTask[]>(() => (info ? buildTasks(info.modelConfig) : []));
+  const [initialState] = useState(() => {
+    const p = info ? buildProviders(info.modelConfig) : [];
+    const tk = info ? buildTasks(info.modelConfig) : [];
+    const pr = info ? buildPrices(info.modelConfig) : [];
+    return { providers: p, tasks: tk, prices: pr, snap: snapshotModels(p, tk, [], pr) };
+  });
+  const [providers, setProviders] = useState<DraftProvider[]>(initialState.providers);
+  const [tasks, setTasks] = useState<DraftTask[]>(initialState.tasks);
   const [removedTasks, setRemovedTasks] = useState<string[]>([]);
-  const [prices, setPrices] = useState<DraftPrice[]>(() => (info ? buildPrices(info.modelConfig) : []));
+  const [prices, setPrices] = useState<DraftPrice[]>(initialState.prices);
+  const [baselineSnap, setBaselineSnap] = useState<string>(initialState.snap);
   const [pricesOpen, setPricesOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -461,7 +520,7 @@ export function ModelsTab() {
     const draft = providers.find((p) => p.name.trim() === provName);
     const url = draft?.url.trim() ?? "";
     if (!provName || !modelName || !draft || (draft.type === "openai-compatible" && !url)) {
-      return { status: "error", message: t("invalid_input") };
+      return { status: "error", message: `${t("invalid_input")} (${t("role_default")})` };
     }
     const res = await postApi<{ ok: true } | { ok: false; error: string }>("/models/test", {
       provider: provName,
@@ -474,6 +533,17 @@ export function ModelsTab() {
     const msg = "error" in res ? (typeof res.error === "string" ? res.error : res.error.message) : t("unavailable");
     return { status: "error", message: msg };
   }, { status: "idle", message: "" });
+
+  const isDirty = useMemo(
+    () => Boolean(info?.canEditModels) && snapshotModels(providers, tasks, removedTasks, prices) !== baselineSnap,
+    [info?.canEditModels, providers, tasks, removedTasks, prices, baselineSnap],
+  );
+
+  useEffect(() => {
+    if (!registerDirtyGuard || !info?.canEditModels) return;
+    registerDirtyGuard(() => ({ dirty: isDirty, busy: saving || testing }));
+    return () => registerDirtyGuard(null);
+  }, [registerDirtyGuard, info?.canEditModels, isDirty, saving, testing]);
 
   if (!info) return null;
 
@@ -489,7 +559,7 @@ export function ModelsTab() {
 
   if (!info.canEditModels) {
     if (info.publicMode && info.publicModels && info.publicModels.allowed.length > 0) {
-      return <PublicModelsPanel pm={info.publicModels} />;
+      return <PublicModelsPanel pm={info.publicModels} registerDirtyGuard={registerDirtyGuard} />;
     }
     const entries = Object.entries(info.models);
     return (
@@ -531,18 +601,19 @@ export function ModelsTab() {
     }
     for (const task of tasks) {
       const key = task.key.trim();
+      const label = task.labelKey ? t(task.labelKey) : key || t("task_name");
       const parsed = parseDraftParams(task.params, task.stops);
-      if (!parsed) return setSaveError(t("invalid_input"));
+      if (!parsed) return setSaveError(`${t("invalid_input")} (${label})`);
       const hasData = Boolean(task.model.trim()) || Object.keys(parsed).length > 0;
       if (!key) {
-        if (hasData) return setSaveError(t("invalid_input"));
+        if (hasData) return setSaveError(`${t("invalid_input")} (${t("task_name")})`);
         if (task.origKey) {
           text[task.origKey] = "";
           params[task.origKey] = {};
         }
         continue;
       }
-      if (seenKeys.has(key)) return setSaveError(t("invalid_input"));
+      if (seenKeys.has(key)) return setSaveError(`${t("invalid_input")} (${key})`);
       seenKeys.add(key);
       if (task.origKey && task.origKey !== key && !seenKeys.has(task.origKey)) {
         text[task.origKey] = "";
@@ -568,7 +639,7 @@ export function ModelsTab() {
         output < 0 ||
         (cached !== undefined && (!Number.isFinite(cached) || cached < 0))
       ) {
-        return setSaveError(t("invalid_input"));
+        return setSaveError(`${t("invalid_input")} (${model || t("model_prices")})`);
       }
       cleanPrices[model] = { input, output, ...(cached !== undefined ? { cached } : {}) };
     }
@@ -581,10 +652,14 @@ export function ModelsTab() {
       prices: cleanPrices,
     });
     if ("ok" in res && res.ok) {
+      const nextP = buildProviders(res.modelConfig);
+      const nextT = buildTasks(res.modelConfig);
+      const nextC = buildPrices(res.modelConfig);
       setRemovedTasks([]);
-      setProviders(buildProviders(res.modelConfig));
-      setTasks(buildTasks(res.modelConfig));
-      setPrices(buildPrices(res.modelConfig));
+      setProviders(nextP);
+      setTasks(nextT);
+      setPrices(nextC);
+      setBaselineSnap(snapshotModels(nextP, nextT, [], nextC));
       const refreshed = await refreshStart();
       setSaving(false);
       await new Promise<void>((r) => setTimeout(r, 0));
@@ -594,6 +669,32 @@ export function ModelsTab() {
       setSaving(false);
       setSaveError(res.error.message || t(res.error.code));
     }
+  };
+
+  const applyProviderPreset = (preset: (typeof PROVIDER_PRESETS)[number]) => {
+    setProviders((prev) => {
+      if (prev.length === 1 && !prev[0]!.url.trim() && !prev[0]!.hasKey && !prev[0]!.apiKey.trim()) {
+        return [{ ...prev[0]!, name: preset.name, type: preset.type, url: preset.url }];
+      }
+      const existingNames = new Set(prev.map((item) => item.name.trim()));
+      let name = preset.name;
+      for (let i = 2; existingNames.has(name); i++) name = `${preset.name}-${i}`;
+      return [...prev, { uid: nextUid(), name, type: preset.type, url: preset.url, apiKey: "", hasKey: false, keySource: "none" }];
+    });
+  };
+
+  const removeProvider = async (p: DraftProvider) => {
+    if (p.hasKey) {
+      const ok = await confirm({
+        title: `${t("delete")}: ${p.name || t("providers")}`,
+        description: t("key_saved_hint"),
+        confirmLabel: t("delete"),
+        cancelLabel: t("cancel"),
+        variant: "destructive",
+      });
+      if (!ok) return;
+    }
+    setProviders((prev) => prev.filter((item) => item.uid !== p.uid));
   };
 
   return (
@@ -626,6 +727,15 @@ export function ModelsTab() {
           </Button>
         }
       >
+        <div className="flex flex-wrap items-center gap-1.5" data-slot="provider-presets">
+          {PROVIDER_PRESETS.map((preset) => (
+            <Button key={preset.name} variant="ghost" size="xs" onClick={() => applyProviderPreset(preset)}>
+              <Plus aria-hidden="true" />
+              {preset.label}
+            </Button>
+          ))}
+        </div>
+
         <div className="space-y-3">
           {providers.map((p) => {
             const keyHint = p.keySource === "env" ? t("key_env_hint") : p.hasKey ? t("key_saved_hint") : t("key_none_hint");
@@ -645,7 +755,7 @@ export function ModelsTab() {
                     variant="ghost"
                     size="icon-sm"
                     aria-label={t("delete")}
-                    onClick={() => setProviders((prev) => prev.filter((item) => item.uid !== p.uid))}
+                    onClick={() => void removeProvider(p)}
                   >
                     <Trash2 className="text-muted-foreground hover:text-destructive" aria-hidden="true" />
                   </IconButton>
@@ -688,12 +798,16 @@ export function ModelsTab() {
                   </div>
                 </div>
 
-                <Input
-                  type="password"
-                  autoComplete="off"
+                <SecretInput
                   value={p.apiKey}
                   placeholder={keyHint}
                   aria-label={t("api_key")}
+                  showLabel={t("show_secret")}
+                  hideLabel={t("hide_secret")}
+                  clearLabel={t("clear")}
+                  onClear={() =>
+                    setProviders((prev) => prev.map((item) => (item.uid === p.uid ? { ...item, apiKey: "" } : item)))
+                  }
                   onChange={(e) => {
                     const val = e.target.value;
                     setProviders((prev) => prev.map((item) => (item.uid === p.uid ? { ...item, apiKey: val } : item)));
@@ -874,17 +988,24 @@ export function ModelsTab() {
       {testState.status === "ok" ? <Alert variant="success">{testState.message}</Alert> : null}
       {testState.status === "error" ? <Alert variant="destructive">{testState.message}</Alert> : null}
 
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-        <form action={runTest}>
-          <Button type="submit" variant="secondary" size="sm" loading={testing} disabled={saving}>
-            <PlugZap aria-hidden="true" />
-            {testing ? t("testing") : t("test_connection")}
-          </Button>
-        </form>
-        <Button variant="primary" size="sm" loading={saving} disabled={testing} onClick={() => void handleSave()}>
-          {t("save")}
-        </Button>
-      </div>
+      <ActionBar
+        dirty={isDirty}
+        dirtyLabel={t("unsaved_changes")}
+        className="pt-1"
+        end={
+          <>
+            <form action={runTest}>
+              <Button type="submit" variant="secondary" size="sm" loading={testing} disabled={saving}>
+                <PlugZap aria-hidden="true" />
+                {testing ? t("testing") : t("test_connection")}
+              </Button>
+            </form>
+            <Button variant="primary" size="sm" loading={saving} disabled={testing} onClick={() => void handleSave()}>
+              {t("save")}
+            </Button>
+          </>
+        }
+      />
     </div>
   );
 }

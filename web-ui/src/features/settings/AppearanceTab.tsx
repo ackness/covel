@@ -1,8 +1,11 @@
+import type { Json } from "#kernel";
 import { Check, Download, Moon, Plus, RotateCcw, Sun, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { resolveTheme } from "@/api/client.ts";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
 import { PanelSection, SettingRow, StatusBadge, SurfaceCard } from "@/components/patterns.tsx";
+import { SchemaForm } from "@/components/SchemaForm.tsx";
+import { SegmentedControl, type SegmentOption } from "@/components/SegmentedControl.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Input } from "@/components/ui/input.tsx";
@@ -10,10 +13,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator.tsx";
 import { Slider } from "@/components/ui/slider.tsx";
 import {
-  APPEARANCE_LIMITS, CUSTOM_PREFIX, FONT_PRESETS, applyAppearanceToElement, colorToHex, contrastRatio,
-  exportCustomThemeJson, hasDangerousCss, importCustomThemeJson, loadAppearance, loadCustomThemes,
-  saveAppearance, saveCustomThemes, slugThemeId, type AppearanceOverrides, type CustomTheme, type FontPreset,
+  APPEARANCE_LIMITS, CUSTOM_PREFIX, DEFAULT_THEME_ID, FONT_PRESETS,
+  applyAppearanceToElement, colorToHex, contrastRatio, exportCustomThemeJson, hasDangerousCss,
+  importCustomThemeJson, loadAppearance, loadCustomThemes, loadScopedAppearance, loadThemeSettings,
+  resolveEffectiveAppearance, sanitizeThemeSettingValues, saveAppearance, saveCustomThemes,
+  saveScopedAppearance, saveThemeSettings, slugThemeId, stripColorOverrides,
+  type AppearanceOverrides, type AppearanceScope, type CustomTheme, type FontPreset, type ScopedAppearance,
 } from "@/lib/headless.ts";
+import { isBuiltinTheme, themeSettingsToSchema } from "@/lib/theme-rescue.ts";
 import { cn, downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
@@ -57,32 +64,25 @@ export function AppearanceTab({
   customThemesRev: number;
   onThemesChanged: () => void;
 }) {
-  const { info, theme, activeMode, activeWorld, setTheme, reapplyAppearance, t } = useApp();
+  const {
+    info, theme, mode, activeMode, activeWorld, gameId,
+    setTheme, reapplyAppearance, startThemeTrial, keepThemeTrial, t,
+  } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
 
   const previewRef = useRef<HTMLDivElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [scope, setScope] = useState<AppearanceScope>("global");
   const [localRev, setLocalRev] = useState(0);
+  const [settingsResetRev, setSettingsResetRev] = useState(0);
   const [themeName, setThemeName] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [computedColors, setComputedColors] = useState(() => readComputedColors(loadAppearance(), activeMode));
 
-  const resolution = useMemo(
-    () => (info ? resolveTheme(info.themes, theme, activeWorld) : { active: "panel", own: "panel", meta: undefined, custom: undefined }),
-    [info, theme, activeWorld, customThemesRev, localRev],
-  );
-
-  const storedOverrides = useMemo(() => {
-    void syncRev;
-    void localRev;
-    return loadAppearance();
-  }, [syncRev, localRev]);
-
-  const effective = useMemo<AppearanceOverrides>(
-    () => ({ ...resolution.custom?.overrides, ...storedOverrides }),
-    [resolution.custom, storedOverrides],
-  );
+  const effectiveScope: AppearanceScope =
+    scope === "game" && !gameId ? (activeWorld ? "world" : "global") : scope === "world" && !activeWorld ? "global" : scope;
+  const scopeId = effectiveScope === "world" ? activeWorld?.id : effectiveScope === "game" ? (gameId ?? undefined) : undefined;
 
   const customThemes = useMemo(() => {
     void syncRev;
@@ -91,41 +91,199 @@ export function AppearanceTab({
     return loadCustomThemes();
   }, [syncRev, customThemesRev, localRev]);
 
+  const scopeData = useMemo(() => {
+    void syncRev;
+    void localRev;
+    const globalOverrides = loadAppearance();
+    const globalThemeSettings = loadThemeSettings();
+    const worldScope = activeWorld ? loadScopedAppearance("world", activeWorld.id) : undefined;
+    const gameScope = gameId ? loadScopedAppearance("game", gameId) : undefined;
+    return { globalOverrides, globalThemeSettings, worldScope, gameScope };
+  }, [syncRev, localRev, activeWorld, gameId]);
+
+  const effective = useMemo(() => {
+    if (!info) return undefined;
+    return resolveEffectiveAppearance({
+      themes: info.themes,
+      globalTheme: theme,
+      globalMode: mode,
+      globalOverrides: scopeData.globalOverrides,
+      globalThemeSettings: scopeData.globalThemeSettings,
+      worldTheme: activeWorld?.theme,
+      worldThemeSettings: activeWorld?.themeSettings,
+      worldScope: effectiveScope === "global" ? undefined : scopeData.worldScope,
+      gameScope: effectiveScope === "game" ? scopeData.gameScope : undefined,
+      customThemes,
+    });
+  }, [info, theme, mode, scopeData, activeWorld, effectiveScope, customThemes]);
+
+  const activeOverrides = effective?.overrides ?? {};
+  const resolution = effective?.resolution ?? { active: DEFAULT_THEME_ID, own: DEFAULT_THEME_ID, meta: undefined, custom: undefined };
+  const selectedThemeInScope =
+    effectiveScope === "game"
+      ? (scopeData.gameScope?.theme ?? scopeData.worldScope?.theme ?? theme)
+      : effectiveScope === "world"
+        ? (scopeData.worldScope?.theme ?? theme)
+        : theme;
+
+  const activeThemeId = resolution.active ?? DEFAULT_THEME_ID;
+  const activeSettingsSpecs = resolution.meta?.settings;
+  const themeSchema = useMemo(
+    () => (activeSettingsSpecs && Object.keys(activeSettingsSpecs).length > 0 ? themeSettingsToSchema(activeSettingsSpecs) : null),
+    [activeSettingsSpecs],
+  );
+
   useEffect(() => {
-    if (previewRef.current) applyAppearanceToElement(previewRef.current, effective);
-    const frame = requestAnimationFrame(() => setComputedColors(readComputedColors(effective, activeMode)));
+    if (previewRef.current) applyAppearanceToElement(previewRef.current, activeOverrides);
+    const frame = requestAnimationFrame(() => setComputedColors(readComputedColors(activeOverrides, activeMode)));
     return () => cancelAnimationFrame(frame);
-  }, [effective, theme, activeMode]);
+  }, [activeOverrides, selectedThemeInScope, activeMode]);
 
   if (!info) return null;
 
-  const commitOverrides = (patch: Partial<AppearanceOverrides>) => {
-    const next: AppearanceOverrides = { ...loadAppearance(), ...patch };
-    for (const k of Object.keys(next) as (keyof AppearanceOverrides)[]) {
-      if (next[k] === undefined) delete next[k];
+  const scopeOptions: SegmentOption<AppearanceScope>[] = [
+    { value: "global", label: t("scope_global") },
+    ...(activeWorld ? [{ value: "world" as const, label: t("scope_world") }] : []),
+    ...(gameId ? [{ value: "game" as const, label: t("scope_game") }] : []),
+  ];
+
+  const writeScoped = (updater: (cur: ScopedAppearance) => ScopedAppearance) => {
+    if (effectiveScope === "global" || !scopeId) return;
+    const cur = loadScopedAppearance(effectiveScope, scopeId) ?? {};
+    const next = updater(cur);
+    saveScopedAppearance(effectiveScope, scopeId, Object.keys(next).length > 0 ? next : undefined);
+  };
+
+  const captureTrialSnapshot = () => {
+    if (effectiveScope === "global") {
+      return {
+        scope: "global" as const,
+        prevTheme: theme,
+        prevMode: mode,
+        prevOverrides: loadAppearance(),
+        prevThemeSettings: loadThemeSettings(),
+      };
     }
-    saveAppearance(next);
-    const merged: AppearanceOverrides = { ...resolution.custom?.overrides, ...next };
-    applyAppearanceToElement(document.documentElement, merged);
-    if (previewRef.current) applyAppearanceToElement(previewRef.current, merged);
-    setComputedColors(readComputedColors(merged, activeMode));
+    const cur = scopeId ? loadScopedAppearance(effectiveScope, scopeId) : undefined;
+    return {
+      scope: effectiveScope,
+      scopeId,
+      prevTheme: cur?.theme,
+      prevMode: cur?.mode,
+      prevOverrides: cur?.overrides,
+      prevThemeSettings: cur?.themeSettings,
+    };
+  };
+
+  const commitOverrides = (patch: Partial<AppearanceOverrides>) => {
+    if (effectiveScope === "global") {
+      const next: AppearanceOverrides = { ...loadAppearance(), ...patch };
+      for (const k of Object.keys(next) as (keyof AppearanceOverrides)[]) {
+        if (next[k] === undefined) delete next[k];
+      }
+      saveAppearance(next);
+      const merged: AppearanceOverrides = { ...resolution.custom?.overrides, ...next };
+      applyAppearanceToElement(document.documentElement, merged);
+      if (previewRef.current) applyAppearanceToElement(previewRef.current, merged);
+      setComputedColors(readComputedColors(merged, activeMode));
+    } else {
+      writeScoped((cur) => {
+        const nextOv: AppearanceOverrides = { ...cur.overrides, ...patch };
+        for (const k of Object.keys(nextOv) as (keyof AppearanceOverrides)[]) {
+          if (nextOv[k] === undefined) delete nextOv[k];
+        }
+        const rest = { ...cur };
+        if (Object.keys(nextOv).length > 0) rest.overrides = nextOv;
+        else delete rest.overrides;
+        return rest;
+      });
+    }
     setLocalRev((n) => n + 1);
     reapplyAppearance();
   };
 
-  const selectTheme = (nextTheme: string) => {
+  const selectTheme = (nextTheme: string, opts?: { forceTrial?: boolean; clearAllOverrides?: boolean }) => {
     setErrorMsg("");
-    saveAppearance({});
-    setTheme(nextTheme);
+    const snapshot = captureTrialSnapshot();
+    const resolved = resolveTheme(info.themes, nextTheme, activeWorld);
+    const shouldTrial = Boolean(opts?.forceTrial || (resolved.active && !isBuiltinTheme(resolved.active)));
+
+    if (effectiveScope === "global") {
+      saveAppearance(opts?.clearAllOverrides ? {} : stripColorOverrides(loadAppearance()));
+      setTheme(nextTheme);
+    } else {
+      writeScoped((cur) => {
+        const preserved = opts?.clearAllOverrides ? {} : stripColorOverrides(cur.overrides ?? {});
+        const next: ScopedAppearance = { ...cur, theme: nextTheme };
+        if (Object.keys(preserved).length > 0) next.overrides = preserved;
+        else delete next.overrides;
+        return next;
+      });
+    }
+
+    if (shouldTrial) startThemeTrial(snapshot);
+    else keepThemeTrial();
+
     setLocalRev((n) => n + 1);
+    setSettingsResetRev((n) => n + 1);
     reapplyAppearance();
     onThemesChanged();
   };
 
   const handleReset = () => {
-    const base = theme.startsWith(CUSTOM_PREFIX) ? (resolution.active ?? "panel") : theme;
-    selectTheme(base);
+    if (effectiveScope === "global") {
+      const base = theme.startsWith(CUSTOM_PREFIX) ? (resolution.active ?? DEFAULT_THEME_ID) : theme;
+      selectTheme(base, { clearAllOverrides: true });
+    } else if (scopeId) {
+      saveScopedAppearance(effectiveScope, scopeId, undefined);
+      setLocalRev((n) => n + 1);
+      setSettingsResetRev((n) => n + 1);
+      reapplyAppearance();
+    }
     toast({ title: t("reset_theme"), variant: "success", durationMs: 2200 });
+  };
+
+  const handleThemeSettingsChange = (nextValues: Record<string, Json>) => {
+    if (!activeSettingsSpecs) return;
+    const clean = sanitizeThemeSettingValues(activeSettingsSpecs, nextValues);
+    if (effectiveScope === "global") {
+      const all = loadThemeSettings();
+      const nextAll = { ...all, [activeThemeId]: clean };
+      if (Object.keys(clean).length === 0) delete nextAll[activeThemeId];
+      saveThemeSettings(nextAll);
+    } else {
+      writeScoped((cur) => {
+        const map = { ...(cur.themeSettings ?? {}), [activeThemeId]: clean };
+        if (Object.keys(clean).length === 0) delete map[activeThemeId];
+        const next = { ...cur };
+        if (Object.keys(map).length > 0) next.themeSettings = map;
+        else delete next.themeSettings;
+        return next;
+      });
+    }
+    setLocalRev((n) => n + 1);
+    reapplyAppearance();
+  };
+
+  const handleResetThemeSettings = () => {
+    if (effectiveScope === "global") {
+      const all = loadThemeSettings();
+      delete all[activeThemeId];
+      saveThemeSettings(all);
+    } else {
+      writeScoped((cur) => {
+        const map = { ...(cur.themeSettings ?? {}) };
+        delete map[activeThemeId];
+        const next = { ...cur };
+        if (Object.keys(map).length > 0) next.themeSettings = map;
+        else delete next.themeSettings;
+        return next;
+      });
+    }
+    setLocalRev((n) => n + 1);
+    setSettingsResetRev((n) => n + 1);
+    reapplyAppearance();
+    toast({ title: t("theme_settings_reset"), variant: "success", durationMs: 2200 });
   };
 
   const handleSaveCustom = () => {
@@ -139,19 +297,19 @@ export function AppearanceTab({
       setErrorMsg(t("theme_limit_reached"));
       return;
     }
-    const overrides: AppearanceOverrides = { ...effective };
+    const overrides: AppearanceOverrides = { ...activeOverrides };
     if (overrides.font === "default") delete overrides.font;
     const created: CustomTheme = {
       id: slugThemeId(name, list.map((item) => item.id)),
       name,
-      base: resolution.active ?? "panel",
+      base: resolution.active ?? DEFAULT_THEME_ID,
       mode: activeMode,
       overrides,
     };
     saveCustomThemes([created, ...list]);
     setThemeName("");
     setErrorMsg("");
-    selectTheme(`${CUSTOM_PREFIX}${created.id}`);
+    selectTheme(`${CUSTOM_PREFIX}${created.id}`, { forceTrial: true, clearAllOverrides: true });
     toast({ title: t("theme_saved"), variant: "success" });
   };
 
@@ -173,7 +331,7 @@ export function AppearanceTab({
       return;
     }
     saveCustomThemes([res.theme, ...list]);
-    selectTheme(`${CUSTOM_PREFIX}${res.theme.id}`);
+    selectTheme(`${CUSTOM_PREFIX}${res.theme.id}`, { forceTrial: true, clearAllOverrides: true });
     toast({ title: t("theme_imported"), variant: "success" });
   };
 
@@ -186,8 +344,8 @@ export function AppearanceTab({
     });
     if (!ok) return;
     saveCustomThemes(loadCustomThemes().filter((entry) => entry.id !== item.id));
-    if (theme === `${CUSTOM_PREFIX}${item.id}`) {
-      selectTheme(item.base || "panel");
+    if (selectedThemeInScope === `${CUSTOM_PREFIX}${item.id}`) {
+      selectTheme(item.base || DEFAULT_THEME_ID);
     } else {
       setLocalRev((n) => n + 1);
       onThemesChanged();
@@ -196,13 +354,30 @@ export function AppearanceTab({
 
   const ratio = contrastRatio(computedColors.raw.ground, computedColors.raw.text, computedColors.pageBase);
   const ratioTone = ratio >= 4.5 ? "success" : ratio >= 3 ? "warning" : "danger";
-  const fontVal: FontPreset = effective.font ?? "default";
-  const fontSize = effective.fontSize ?? 17;
-  const lineHeight = effective.lineHeight ?? 1.9;
-  const spacing = effective.spacing ?? 1;
+  const ratioGrade = ratio >= 7 ? " AAA" : ratio >= 4.5 ? " AA" : "";
+  const fontVal: FontPreset = activeOverrides.font ?? "default";
+  const fontSize = activeOverrides.fontSize ?? 17;
+  const lineHeight = activeOverrides.lineHeight ?? 1.9;
+  const spacing = activeOverrides.spacing ?? 1;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-slot="appearance-tab">
+      {scopeOptions.length > 1 ? (
+        <div className="space-y-1.5" data-slot="appearance-scope">
+          <SegmentedControl
+            options={scopeOptions}
+            value={effectiveScope}
+            onValueChange={(next) => {
+              setScope(next);
+              setSettingsResetRev((n) => n + 1);
+            }}
+            aria-label={t("appearance")}
+            size="sm"
+          />
+          <p className="text-xs text-muted-foreground">{t("theme_scope_hint")}</p>
+        </div>
+      ) : null}
+
       <PanelSection
         title={t("theme")}
         action={
@@ -215,19 +390,19 @@ export function AppearanceTab({
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           <button
             type="button"
-            aria-pressed={theme === "follow"}
+            aria-pressed={selectedThemeInScope === "follow"}
             onClick={() => selectTheme("follow")}
             className={cn(
               "flex cursor-pointer items-center justify-between gap-2 rounded-md border px-3 py-2 text-start text-xs font-medium transition-colors hover:bg-accent/50 active:scale-[0.985]",
-              theme === "follow" ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary/30" : "border-border bg-card text-foreground",
+              selectedThemeInScope === "follow" ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary/30" : "border-border bg-card text-foreground",
             )}
           >
             <span className="truncate">{t("follow_world")}</span>
-            {theme === "follow" ? <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" /> : null}
+            {selectedThemeInScope === "follow" ? <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" /> : null}
           </button>
 
           {info.themes.map((item) => {
-            const active = theme === item.id;
+            const active = selectedThemeInScope === item.id;
             const dual = item.modes.length > 1;
             const darkOnly = !dual && item.modes[0] === "dark";
             return (
@@ -260,6 +435,29 @@ export function AppearanceTab({
           })}
         </div>
       </PanelSection>
+
+      {themeSchema ? (
+        <PanelSection
+          title={t("theme_settings")}
+          action={
+            <Button variant="outline" size="xs" onClick={handleResetThemeSettings}>
+              <RotateCcw aria-hidden="true" />
+              {t("theme_settings_reset")}
+            </Button>
+          }
+        >
+          <SurfaceCard data-slot="theme-settings-section" className="py-1">
+            <SchemaForm
+              compact
+              key={`${effectiveScope}:${scopeId ?? ""}:${activeThemeId}:${syncRev}:${settingsResetRev}`}
+              schema={themeSchema.schema}
+              values={(effective?.themeSettings ?? {}) as Record<string, Json>}
+              labels={themeSchema.labels}
+              onChange={handleThemeSettingsChange}
+            />
+          </SurfaceCard>
+        </PanelSection>
+      ) : null}
 
       <div
         ref={previewRef}
@@ -381,8 +579,8 @@ export function AppearanceTab({
           </div>
 
           <div className="flex items-center justify-end gap-2">
-            <StatusBadge tone={ratioTone} className="covel-tabular">
-              {`${ratio.toFixed(1)}:1`}
+            <StatusBadge tone={ratioTone} className="covel-tabular" aria-label={`WCAG ${ratio.toFixed(1)}:1${ratioGrade}`}>
+              {`${ratio.toFixed(1)}:1${ratioGrade}`}
             </StatusBadge>
           </div>
         </div>
@@ -391,7 +589,13 @@ export function AppearanceTab({
       <Separator />
 
       <PanelSection title={t("my_themes")}>
-        <div className="flex flex-wrap items-center gap-2">
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSaveCustom();
+          }}
+        >
           <Input
             value={themeName}
             maxLength={40}
@@ -400,11 +604,11 @@ export function AppearanceTab({
             onChange={(e) => setThemeName(e.target.value)}
             className="min-w-[10rem] flex-1"
           />
-          <Button variant="primary" size="sm" onClick={handleSaveCustom}>
+          <Button type="submit" variant="primary" size="sm">
             <Plus aria-hidden="true" />
             {t("save_theme")}
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => importInputRef.current?.click()}>
+          <Button type="button" variant="secondary" size="sm" onClick={() => importInputRef.current?.click()}>
             <Upload aria-hidden="true" />
             {t("import_theme")}
           </Button>
@@ -420,14 +624,14 @@ export function AppearanceTab({
               void handleImportFile(file);
             }}
           />
-        </div>
+        </form>
 
         {errorMsg ? <Alert variant="destructive">{errorMsg}</Alert> : null}
 
         {customThemes.length > 0 ? (
           <div className="space-y-2">
             {customThemes.map((item) => {
-              const active = theme === `${CUSTOM_PREFIX}${item.id}`;
+              const active = selectedThemeInScope === `${CUSTOM_PREFIX}${item.id}`;
               return (
                 <SurfaceCard
                   key={item.id}

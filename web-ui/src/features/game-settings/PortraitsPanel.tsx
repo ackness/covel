@@ -16,19 +16,18 @@ export function PortraitsPanel({
   hasScene,
   seen,
   onCall,
-  onDone,
 }: {
   gameId: string;
   hasScene: boolean;
   seen: number;
   onCall: (name: string, input: Json, at?: number) => Promise<{ ok: true; value: Json } | { ok: false; code: string; message: string }>;
-  onDone: () => void;
 }) {
   const { info, t } = useApp();
   const { confirm } = useConfirm();
   const { toast } = useToast();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const addingRef = useRef(false);
   const [name, setName] = useState("");
   const [uploading, setUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -73,6 +72,8 @@ export function PortraitsPanel({
   };
 
   const handleAddToCast = async (item: AssetMeta) => {
+    if (addingRef.current) return;
+    addingRef.current = true;
     setAddingId(item.id);
     setErrorMsg("");
     const label = item.label || item.id;
@@ -81,10 +82,10 @@ export function PortraitsPanel({
       { add: { "official.scene": { cast: [{ id: item.id, name: label, image: item.id }] } } },
       seen,
     );
+    addingRef.current = false;
     setAddingId(null);
     if (res.ok) {
       toast({ title: t("saved"), variant: "success" });
-      onDone();
     } else {
       setErrorMsg(res.message || t(res.code));
     }

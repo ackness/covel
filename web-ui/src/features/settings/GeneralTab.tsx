@@ -2,7 +2,9 @@ import { Moon, Sun } from "lucide-react";
 import { PanelSection, SettingRow } from "@/components/patterns.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
 import { Switch } from "@/components/ui/switch.tsx";
-import { CUSTOM_PREFIX, loadCustomThemes, saveAppearance } from "@/lib/headless.ts";
+import { CUSTOM_PREFIX, DEFAULT_THEME_ID, loadAppearance, loadCustomThemes, loadThemeSettings, saveAppearance, stripColorOverrides } from "@/lib/headless.ts";
+import { isBuiltinTheme } from "@/lib/theme-rescue.ts";
+import { resolveTheme } from "@/api/client.ts";
 import { useApp, type ReadingWidth } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 
@@ -32,8 +34,8 @@ export function GeneralTab({
   customThemesRev: number;
 }) {
   const {
-    info, language, theme, activeMode, dualMode, readingWidth,
-    setLanguage, setTheme, setMode, setReadingWidth, reapplyAppearance, t,
+    info, language, theme, mode, activeMode, dualMode, readingWidth, activeWorld,
+    setLanguage, setTheme, setMode, setReadingWidth, reapplyAppearance, startThemeTrial, keepThemeTrial, t,
   } = useApp();
   const { toast } = useToast();
 
@@ -50,7 +52,7 @@ export function GeneralTab({
     info.themes.some((item) => item.id === theme) ||
     customThemes.some((item) => `${CUSTOM_PREFIX}${item.id}` === theme)
       ? theme
-      : "panel";
+      : DEFAULT_THEME_ID;
 
   const notifySaved = () => toast({ title: t("saved"), variant: "success", durationMs: 2200 });
 
@@ -89,7 +91,22 @@ export function GeneralTab({
             <Select
               value={validTheme}
               onValueChange={(next) => {
-                if (next.startsWith(CUSTOM_PREFIX)) saveAppearance({});
+                const prevOverrides = loadAppearance();
+                const prevSettings = loadThemeSettings();
+                const resolved = resolveTheme(info.themes, next, activeWorld);
+                const needsTrial = Boolean(next.startsWith(CUSTOM_PREFIX) || (resolved.active && !isBuiltinTheme(resolved.active)));
+                if (needsTrial) {
+                  startThemeTrial({
+                    scope: "global",
+                    prevTheme: theme,
+                    prevMode: mode,
+                    prevOverrides,
+                    prevThemeSettings: prevSettings,
+                  });
+                } else {
+                  keepThemeTrial();
+                }
+                saveAppearance(stripColorOverrides(prevOverrides));
                 setTheme(next);
                 reapplyAppearance();
                 notifySaved();

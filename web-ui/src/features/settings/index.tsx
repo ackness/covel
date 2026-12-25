@@ -3,8 +3,11 @@ import {
   SlidersHorizontal, Sparkles, Terminal, Volume2, type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useConfirm } from "@/components/ConfirmDialog.tsx";
+import { ThemeRescueBanners } from "@/components/SafeModeBanner.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
+import { DEFAULT_THEME_ID } from "@/lib/headless.ts";
 import { getSoundVolume, isSoundEnabled, setSoundEnabled, setSoundVolume } from "@/lib/sound.ts";
 import { cn } from "@/lib/utils";
 import { useApp, type ReadingWidth } from "@/state/app.tsx";
@@ -18,6 +21,8 @@ import { PacksTab } from "./PacksTab.tsx";
 import { PermissionsTab } from "./PermissionsTab.tsx";
 import { PluginsTab } from "./PluginsTab.tsx";
 import { ReadingTab, SoundTab } from "./ReadingSoundTabs.tsx";
+
+export type DirtyGuard = () => { dirty: boolean; busy: boolean };
 
 type TabId =
   | "general"
@@ -39,24 +44,30 @@ function readDevMode(canDebug: boolean | undefined): boolean {
 }
 
 /**
- * Tabbed Global Settings Dialog (Slice 4):
- * Desktop vertical left rail + responsive mobile horizontal pill bar, keeping every V3 preference
- * cleanly organized with zero scrolling walls and synchronous form rebinding on data import/reset.
+ * Tabbed Global Settings Dialog:
+ * Desktop vertical left rail + responsive mobile horizontal pill bar, dirty-state protection on
+ * tab switches and close, and inline Safe Mode / Trial banners inside the modal focus scope.
  */
 export default function SettingsDialog({ initialTab = "general" }: { initialTab?: string }) {
   const {
     info, language, settingsOpen, setLanguage, setTheme, setMode,
     setReadingWidth, reapplyAppearance, closeSettings, t,
   } = useApp();
+  const { confirm } = useConfirm();
 
   const tabsId = useId();
   const panelId = `${tabsId}-panel`;
   const tabRefs = useRef(new Map<TabId, HTMLButtonElement>());
+  const dirtyGuardRef = useRef<DirtyGuard | null>(null);
   const [isDesktop, setIsDesktop] = useState<boolean>(() => window.matchMedia("(min-width: 768px)").matches);
   const [tab, setTab] = useState<TabId>((initialTab as TabId) || "general");
   const [developerMode, setDeveloperMode] = useState<boolean>(() => readDevMode(info?.canDebug));
   const [syncRev, setSyncRev] = useState(0);
   const [customThemesRev, setCustomThemesRev] = useState(0);
+
+  const registerDirtyGuard = useCallback((guard: DirtyGuard | null) => {
+    dirtyGuardRef.current = guard;
+  }, []);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 768px)");
@@ -87,6 +98,49 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
   const activeTab: TabId = navItems.some((item) => item.id === tab) ? tab : "general";
   const activeMeta = navItems.find((item) => item.id === activeTab) ?? navItems[0];
 
+  const guardNavigation = useCallback(async (): Promise<boolean> => {
+    const state = dirtyGuardRef.current?.();
+    if (!state) return true;
+    if (state.busy) return false;
+    if (!state.dirty) return true;
+    return confirm({
+      title: t("unsaved_changes"),
+      description: t("discard_changes"),
+      confirmLabel: t("discard_changes"),
+      cancelLabel: t("keep_editing"),
+      variant: "destructive",
+    });
+  }, [confirm, t]);
+
+  const selectTab = useCallback(async (nextId: TabId, focusTab = false) => {
+    if (nextId === activeTab) return;
+    const allowed = await guardNavigation();
+    if (!allowed) return;
+    dirtyGuardRef.current = null;
+    setTab(nextId);
+    if (focusTab) {
+      const btn = tabRefs.current.get(nextId);
+      btn?.focus();
+      btn?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [activeTab, guardNavigation]);
+
+  const requestClose = useCallback(async () => {
+    const allowed = await guardNavigation();
+    if (!allowed) return;
+    dirtyGuardRef.current = null;
+    closeSettings();
+  }, [guardNavigation, closeSettings]);
+
+  // Sync tab target when openSettings(tab) is called without remounting the Dialog.
+  useEffect(() => {
+    if (!settingsOpen || !initialTab) return;
+    const next = initialTab as TabId;
+    if (next !== tab && navItems.some((item) => item.id === next)) {
+      void selectTab(next);
+    }
+  }, [settingsOpen, initialTab]);
+
   const handleSettingsSynced = useCallback(() => {
     const hadLang = localStorage.getItem("language") !== null;
     const hadTheme = localStorage.getItem("theme") !== null;
@@ -96,7 +150,7 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
     const hadVol = localStorage.getItem("soundVolume") !== null;
 
     const nextLang = localStorage.getItem("language") ?? navigator.language ?? "en";
-    const nextTheme = localStorage.getItem("theme") ?? "panel";
+    const nextTheme = localStorage.getItem("theme") ?? DEFAULT_THEME_ID;
     const storedMode = localStorage.getItem("mode");
     const nextWidthRaw = localStorage.getItem("readingWidth");
     const nextWidth: ReadingWidth = nextWidthRaw === "narrow" || nextWidthRaw === "wide" ? nextWidthRaw : "normal";
@@ -141,11 +195,7 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
     else if (e.key === "End") nextIdx = navItems.length - 1;
     if (nextIdx >= 0) {
       e.preventDefault();
-      const nextId = navItems[nextIdx]!.id;
-      setTab(nextId);
-      const btn = tabRefs.current.get(nextId);
-      btn?.focus();
-      btn?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      void selectTab(navItems[nextIdx]!.id, true);
     }
   };
 
@@ -157,7 +207,7 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
   if (!info) return null;
 
   return (
-    <Dialog open={settingsOpen} onOpenChange={(next) => { if (!next) closeSettings(); }}>
+    <Dialog open={settingsOpen} onOpenChange={(next) => { if (!next) void requestClose(); }}>
       <DialogContent
         closeLabel={t("close")}
         className="@container/settings h-[min(90dvh,46rem)] w-[min(96vw,58rem)] max-w-none gap-0 p-0"
@@ -166,6 +216,8 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
           <DialogTitle>{t("settings")}</DialogTitle>
           <DialogDescription>{activeMeta ? t(activeMeta.labelKey) : t("settings")}</DialogDescription>
         </DialogHeader>
+
+        <ThemeRescueBanners inline />
 
         {/* Mobile compact horizontal tab strip */}
         {!isDesktop ? (
@@ -189,7 +241,7 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
                   tabIndex={selected ? 0 : -1}
                   aria-selected={selected}
                   aria-controls={panelId}
-                  onClick={() => setTab(item.id)}
+                  onClick={() => void selectTab(item.id)}
                   className={cn(
                     "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-sm px-2.5 py-1.5 text-xs font-medium transition-colors",
                     selected
@@ -228,7 +280,7 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
                     tabIndex={selected ? 0 : -1}
                     aria-selected={selected}
                     aria-controls={panelId}
-                    onClick={() => setTab(item.id)}
+                    onClick={() => void selectTab(item.id)}
                     className={cn(
                       "flex w-full cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-start text-xs font-medium transition-colors active:scale-[0.99]",
                       selected
@@ -267,8 +319,8 @@ export default function SettingsDialog({ initialTab = "general" }: { initialTab?
               ) : null}
               {activeTab === "reading" ? <ReadingTab /> : null}
               {activeTab === "sound" ? <SoundTab /> : null}
-              {activeTab === "models" ? <ModelsTab /> : null}
-              {activeTab === "network" ? <NetworkTab /> : null}
+              {activeTab === "models" ? <ModelsTab registerDirtyGuard={registerDirtyGuard} /> : null}
+              {activeTab === "network" ? <NetworkTab registerDirtyGuard={registerDirtyGuard} /> : null}
               {activeTab === "plugins" ? <PluginsTab syncRev={syncRev} /> : null}
               {activeTab === "permissions" ? <PermissionsTab /> : null}
               {activeTab === "packs" ? <PacksTab /> : null}

@@ -1,7 +1,7 @@
 import type { Json } from "#kernel";
 import type { Proposal } from "#contracts/propose";
 import { Sparkles, Square } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { postApi } from "@/api/client.ts";
 import { PanelSection, SurfaceCard } from "@/components/patterns.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
@@ -16,20 +16,30 @@ export function ProposalPanel({
   seen,
   onCall,
   onDone,
+  onDirtyChange,
 }: {
   gameId: string;
   seen: number;
   onCall: (name: string, input: Json, at?: number) => Promise<{ ok: true; value: Json } | { ok: false; code: string; message: string }>;
   onDone: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { info, language, t } = useApp();
   const { toast } = useToast();
 
   const [wish, setWish] = useState("");
   const [working, setWorking] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const workingRef = useRef(false);
+  const confirmingRef = useRef(false);
+
+  useEffect(() => {
+    onDirtyChange?.(Boolean(wish.trim() || proposal));
+    return () => onDirtyChange?.(false);
+  }, [wish, proposal, onDirtyChange]);
 
   if (!info) return null;
 
@@ -42,12 +52,16 @@ export function ProposalPanel({
   }
 
   const handleReview = async () => {
-    if (!wish.trim() || working) return;
+    if (!wish.trim() || workingRef.current) return;
+    workingRef.current = true;
     setWorking(true);
+    setStopping(false);
     setErrorMsg("");
     setProposal(null);
     const res = await onCall("propose@1/propose", { text: wish.trim() }, seen);
+    workingRef.current = false;
     setWorking(false);
+    setStopping(false);
     if (!res.ok) {
       setErrorMsg(res.message || t(res.code));
       return;
@@ -61,19 +75,24 @@ export function ProposalPanel({
     setProposal(next);
   };
 
-  const handleStop = () => {
-    void postApi<null>(`/games/${encodeURIComponent(gameId)}/stop`, null);
+  const handleStop = async () => {
+    if (stopping) return;
+    setStopping(true);
+    await postApi<null>(`/games/${encodeURIComponent(gameId)}/stop`, null);
   };
 
   const handleConfirm = async () => {
-    if (!proposal) return;
+    if (!proposal || confirmingRef.current) return;
+    confirmingRef.current = true;
     setConfirming(true);
     setErrorMsg("");
     const res = await onCall("kernel@1/change", { add: proposal.add }, seen);
+    confirmingRef.current = false;
     setConfirming(false);
     if (res.ok) {
       setProposal(null);
       setWish("");
+      onDirtyChange?.(false);
       toast({ title: t("saved"), variant: "success" });
       onDone();
     } else {
@@ -132,7 +151,7 @@ export function ProposalPanel({
           {errorMsg ? <Alert variant="destructive">{errorMsg}</Alert> : null}
           <div className="flex items-center justify-end gap-2">
             {working ? (
-              <Button variant="destructive" size="sm" onClick={handleStop}>
+              <Button variant="destructive" size="sm" loading={stopping} onClick={() => void handleStop()}>
                 <Square aria-hidden="true" />
                 {t("stop")}
               </Button>

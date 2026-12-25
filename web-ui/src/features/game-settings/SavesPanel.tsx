@@ -16,9 +16,11 @@ type GameRow = Start["games"][number];
 export function SavesPanel({
   gameId,
   onCloseSheet,
+  onDirtyChange,
 }: {
   gameId: string;
   onCloseSheet: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { info, language, activeWorld, refreshStart, navigateGame, t } = useApp();
   const deleteGame = useDeleteGame();
@@ -29,6 +31,11 @@ export function SavesPanel({
   const [renameDraft, setRenameDraft] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
   const [renameErr, setRenameErr] = useState("");
+
+  useEffect(() => {
+    onDirtyChange?.(renamingId !== null);
+    return () => onDirtyChange?.(false);
+  }, [renamingId, onDirtyChange]);
 
   useEffect(() => {
     setLocalGames(null);

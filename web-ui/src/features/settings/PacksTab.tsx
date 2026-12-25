@@ -34,6 +34,7 @@ export function PacksTab() {
   const [spec, setSpec] = useState("");
   const [sourceInput, setSourceInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [installingId, setInstallingId] = useState<string | null>(null);
   const [statusError, setStatusError] = useState("");
   const [statusOk, setStatusOk] = useState("");
   const [catalogUrl, setCatalogUrl] = useState("");
@@ -112,20 +113,25 @@ export function PacksTab() {
 
   const installCatalogItem = (entry: CatalogPackView) => {
     if (!catalogUrl || !entry.installable) return;
+    setInstallingId(entry.id);
     void runBusy(async () => {
-      const res = await postApi<PackMutation>(withLanguage("/packs/install", language), {
-        kind: "catalog",
-        catalogUrl,
-        entryId: entry.id,
-      });
-      if ("error" in res) {
-        setStatusError(t(res.error.code));
-        return;
+      try {
+        const res = await postApi<PackMutation>(withLanguage("/packs/install", language), {
+          kind: "catalog",
+          catalogUrl,
+          entryId: entry.id,
+        });
+        if ("error" in res) {
+          setStatusError(t(res.error.code));
+          return;
+        }
+        await refreshStart();
+        const msg = installMsg(res.pack, entry.title);
+        setStatusOk(msg);
+        toast({ title: msg, variant: "success" });
+      } finally {
+        setInstallingId(null);
       }
-      await refreshStart();
-      const msg = installMsg(res.pack, entry.title);
-      setStatusOk(msg);
-      toast({ title: msg, variant: "success" });
     });
   };
 
@@ -185,7 +191,13 @@ export function PacksTab() {
     <div className="space-y-6">
       <PanelSection title={t("install_packs")}>
         <SurfaceCard className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              installSpec();
+            }}
+          >
             <Input
               value={spec}
               disabled={busy}
@@ -194,11 +206,11 @@ export function PacksTab() {
               onChange={(e) => setSpec(e.target.value)}
               className="min-w-[12rem] flex-1"
             />
-            <Button variant="primary" size="sm" loading={busy} onClick={installSpec}>
+            <Button type="submit" variant="primary" size="sm" loading={busy && installingId === null} disabled={busy}>
               <Download aria-hidden="true" />
               {t("install")}
             </Button>
-          </div>
+          </form>
 
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -238,7 +250,7 @@ export function PacksTab() {
                     {entry.summary ? <p className="text-xs text-muted-foreground">{entry.summary}</p> : null}
                   </div>
                   {entry.installable ? (
-                    <Button variant="primary" size="xs" disabled={busy} onClick={() => installCatalogItem(entry)}>
+                    <Button variant="primary" size="xs" loading={installingId === entry.id} disabled={busy} onClick={() => installCatalogItem(entry)}>
                       {t("install")}
                     </Button>
                   ) : (
@@ -275,7 +287,13 @@ export function PacksTab() {
                   </Button>
                 </div>
               ))}
-              <div className="flex items-center gap-2">
+              <form
+                className="flex items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  editSource("add", sourceInput);
+                }}
+              >
                 <Input
                   value={sourceInput}
                   disabled={busy}
@@ -283,11 +301,11 @@ export function PacksTab() {
                   aria-label={t("source_placeholder")}
                   onChange={(e) => setSourceInput(e.target.value)}
                 />
-                <Button variant="secondary" size="sm" disabled={busy} onClick={() => editSource("add", sourceInput)}>
+                <Button type="submit" variant="secondary" size="sm" disabled={busy}>
                   <Plus aria-hidden="true" />
                   {t("add")}
                 </Button>
-              </div>
+              </form>
             </CollapsibleContent>
           </Collapsible>
         </SurfaceCard>
