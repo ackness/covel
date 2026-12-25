@@ -2,6 +2,7 @@
   "settings.clock.parts": "Parts of the day",
   "settings.clock.start": "Starting part",
   "settings.clock.day": "Starting day",
+  "settings.clock.rule": "Time rules",
   "title": "Time",
   "date": "Date",
   "part": "Time of day",
@@ -11,6 +12,7 @@
   "part_2": "Evening",
   "part_3": "Night",
   "day_part": "Day {day}, {part}",
+  "skipped_day": "Time passed: Day {day}, {part}",
   "fact": "Current time: {time}",
   "rules": "World time moves through these parts of the day in order: {parts}. Each player turn advances one part automatically."
 }

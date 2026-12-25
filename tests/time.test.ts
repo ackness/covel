@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
 import { createKernel, defineContract, definePlugin, every, type Json } from "#kernel";
@@ -6,7 +9,9 @@ import { after } from "#contracts/after";
 import { changes } from "#contracts/changes";
 import { model } from "#contracts/model";
 import { readValues, values } from "#contracts/values";
+import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
+import { restore, save } from "../cli/program.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
@@ -22,14 +27,18 @@ const probe = defineContract("probe@1", {
 
 async function setup(
   settings: Record<string, Record<string, Json>> = {},
-  { language = "en", plugins = ["official.narrator", "official.bookkeeper", "official.plot", "official.time"] }: { language?: string; plugins?: string[] } = {},
+  {
+    language = "en",
+    plugins = ["official.narrator", "official.bookkeeper", "official.plot", "official.time"],
+    games = ":memory:",
+  }: { language?: string; plugins?: string[]; games?: string } = {},
 ) {
-  const asked: { purpose: string; messages: { role: string; text: string }[] }[] = [];
+  const asked: { purpose: string; messages: { role: string; text: string }[]; tools: { name: string; description: string }[] }[] = [];
   const announced: { id: string; before: number | string; now: number | string }[] = [];
   let next: { story: string; calls: Call[] } = { story: "It begins.", calls: [] };
   const scripted = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
-    async text({ purpose, messages }) {
-      asked.push({ purpose, messages: structuredClone(messages) });
+    async text({ purpose, messages, tools }) {
+      asked.push({ purpose, messages: structuredClone(messages), tools: structuredClone(tools) });
       const toolCalls = purpose === "judge" ? next.calls.splice(0) : [];
       return { model: "test", text: purpose === "judge" ? "none" : next.story, toolCalls, usage: { input: 0, cached: 0, output: 0 } };
     },
@@ -42,21 +51,25 @@ async function setup(
         return null;
       },
     });
-  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), scripted, spy, ...gamePlugins], texts: officialTexts });
+  const makeKernel = () => createKernel({ plugins: [storageSqlite(games), scripted, spy, ...gamePlugins], texts: officialTexts });
+  const kernel = makeKernel();
   const game = await kernel.create({
     id: "g",
     main: "official.narrator",
     language,
     plugins,
+    origin: { world: "mist-harbour", extensions: [] },
     settings: { ...(plugins.includes("official.plot") ? { "official.plot": { points: [] } } : {}), ...settings },
   });
   await game.resume();
   return {
+    kernel,
+    makeKernel,
     game,
     asked,
     announced,
-    async read() {
-      const res = await game.call("probe@1/values", null);
+    async read(target = game) {
+      const res = await target.call("probe@1/values", null);
       assert.ok(res.ok, JSON.stringify(res));
       return res.value as Record<string, number | string>;
     },
@@ -69,6 +82,8 @@ async function setup(
       return {
         narrator: asked.find((r) => r.purpose === "narrate")?.messages ?? [],
         judge: asked.find((r) => r.purpose === "judge")?.messages ?? [],
+        tools: asked.find((r) => r.purpose === "judge")?.tools ?? [],
+        messages: game.steps().at(-1)!.shows.slice(1).map((s) => game.render(s, language)).map((b) => (b.type === "text" ? b.text : "")),
       };
     },
     panel: async (lang = language) =>
@@ -207,4 +222,92 @@ test("time panel renders localized date and time of day for every reader languag
   assert.deepEqual(await panel("zh-CN"), [
     { type: "card", title: "时间", rows: [{ name: "日期", value: "第 1 天" }, { name: "时段", value: "午后" }] },
   ]);
+});
+
+test("bookkeeper skips time cleanly without double-counting and reacts with plot in the same turn", async () => {
+  const parts = ["Morning", "Afternoon", "Evening", "Night"];
+  // From every part of Day 1, sleeping until morning lands on Day 2 Morning with zero off-by-one.
+  for (const start of [0, 1, 2, 3]) {
+    for (const input of [{ to: "morning" }, { days: 1, to: "Morning" }] as Json[]) {
+      const { read, turn } = await setup({ "official.time": { clock: { parts, start, day: 1 } } });
+      const res = await turn("We sleep until morning", "You sleep until dawn.", { name: "time@1/skip", input });
+      assert.deepEqual(await read(), { day: 2, part: "Morning", days: 1, elapsed: 4 - start });
+      assert.deepEqual(res.messages, ["Time passed: Day 2, Morning"]);
+    }
+  }
+
+  // Whole days, world rule, same-turn plot@1/happened + time@1/skip, and refused invalid skip.
+  const points: Json = [
+    { id: "camp", quest: "Road", goal: "Make camp", when: "Camp was made." },
+    { id: "arrive", quest: "Road", goal: "Reach the pass on day 4", if: { day: { min: 4 } } },
+  ];
+  const { read, turn, panel } = await setup({
+    "official.time": { clock: { parts, start: 0, day: 1, rule: "Crossing the ridge takes three days." } },
+    "official.plot": { points },
+  });
+  const first = await turn(
+    "We make camp and travel for three days",
+    "You pitch camp, then march for three days.",
+    { name: "plot@1/happened", input: { id: "camp" } },
+    { name: "time@1/skip", input: { days: 3 } },
+  );
+  assert.match(first.judge.at(-1)!.text, /Crossing the ridge takes three days\./);
+  assert.deepEqual(await read(), { day: 4, part: "Morning", days: 3, elapsed: 12 });
+  assert.deepEqual(first.messages, ["Goal reached: Make camp", "Time passed: Day 4, Morning", "Goal reached: Reach the pass on day 4"]);
+  assert.deepEqual((await panel())[0], {
+    type: "card",
+    title: "Road (2/2)",
+    rows: [{ name: "Make camp", value: "done" }, { name: "Reach the pass on day 4", value: "done" }],
+  });
+
+  // Invalid skips are refused without breaking the turn's normal +1 advance.
+  await turn("I wait", "Nothing much.", { name: "time@1/skip", input: {} }, { name: "time@1/skip", input: { to: "Midnight" } });
+  assert.deepEqual(await read(), { day: 4, part: "Afternoon", days: 3, elapsed: 13 });
+
+  // Localized tool descriptions are sent to the bookkeeper in zh-CN.
+  const zh = await setup({}, { language: "zh-CN" });
+  const zhTurn = await zh.turn("我环顾四周", "安静。");
+  assert.match(JSON.stringify(zhTurn.tools.find((t) => t.name === "time@1/skip")), /睡到次日早晨/);
+});
+
+test("clock survives undo, second routes, restart, and download/restore", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-time-"));
+  t.after(() => rm(dir, { recursive: true }));
+  const games = join(dir, "games.db");
+  const points: Json = [{ id: "dawn", quest: "Night", goal: "Reach Day 2", if: { day: { min: 2 } } }];
+  const { kernel, makeKernel, game, read, turn, panel } = await setup(
+    { "official.time": { clock: { parts: ["Morning", "Evening"], start: 0, day: 1 } }, "official.plot": { points } },
+    { games },
+  );
+
+  await turn("I walk");
+  const afterStep1 = game.steps().at(-1)!.seq;
+  assert.deepEqual(await read(), { day: 1, part: "Evening", days: 0, elapsed: 1 });
+
+  await turn("We sleep until morning", "You sleep.", { name: "time@1/skip", input: { to: "Morning" } });
+  assert.deepEqual(await read(), { day: 2, part: "Morning", days: 1, elapsed: 2 });
+
+  // Restart: reopen from SQLite and verify state matches.
+  const reopened = await makeKernel().open("g");
+  assert.deepEqual(await read(reopened), { day: 2, part: "Morning", days: 1, elapsed: 2 });
+
+  // Download and restore into a fresh game.
+  const exported = await save(kernel, "g");
+  const restored = await restore(makeKernel(), findPacks(), exported);
+  assert.deepEqual(await read(restored), { day: 2, part: "Morning", days: 1, elapsed: 2 });
+
+  // Undo across the skip restores Day 1 Evening and un-completes Day 2 plot point.
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual(await read(), { day: 1, part: "Evening", days: 0, elapsed: 1 });
+  assert.deepEqual((await panel())[0], { type: "card", title: "Night (0/1)", rows: [{ name: "Reach Day 2", value: "open" }] });
+
+  // Undo across the normal advance restores Day 1 Morning.
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.deepEqual(await read(), { day: 1, part: "Morning", days: 0, elapsed: 0 });
+
+  // Second route via goto branches cleanly from step 1 with a different skip.
+  assert.ok((await game.call("kernel@1/goto", { step: afterStep1 })).ok);
+  assert.deepEqual(await read(), { day: 1, part: "Evening", days: 0, elapsed: 1 });
+  await turn("We sail for two days", "Two days pass.", { name: "time@1/skip", input: { days: 2 } });
+  assert.deepEqual(await read(), { day: 3, part: "Evening", days: 2, elapsed: 5 });
 });
