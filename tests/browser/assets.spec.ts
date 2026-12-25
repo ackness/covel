@@ -129,7 +129,11 @@ test("asset placeholder swaps to ready image, failed asset clears cleanly, and p
   assert.ok(await thumb.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0));
   await assertNoOverflow(page, "desktop game drawer with portrait");
 
+  const addCastCall = page.waitForResponse((res) => res.request().method() === "POST" && res.url().includes("/call") && res.status() === 200);
   await portraits.getByRole("button", { name: "Add to cast" }).click();
+  await addCastCall;
+  assert.equal(await drawer.isVisible(), true, "game settings drawer stays open after adding portrait to cast");
+  await drawer.getByRole("button", { name: "Close" }).click();
   await drawer.waitFor({ state: "hidden" });
   await page.locator(".story .message", { hasText: "Added Scene" }).last().waitFor({ state: "visible" });
   await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();

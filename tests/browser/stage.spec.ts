@@ -4,7 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, startServer, waitForState } from "./harness.ts";
+import {
+  VIEWPORTS,
+  assertNoCspViolations,
+  assertNoOverflow,
+  launchBrowser,
+  openApp,
+  sendAnswer,
+  startDemoGame,
+  startServer,
+  waitForState,
+} from "./harness.ts";
 import { createAssetStore } from "../../plugins/assets/index.ts";
 
 // Valid 4x4 RGBA PNG fixtures (self-contained, pure ASCII).
@@ -130,18 +140,18 @@ test("desktop & phone: Stage view renders backdrop, portraits, speaker highlight
   await autoBtn.click();
   assert.equal(await autoBtn.getAttribute("aria-pressed"), "false");
 
-  // History modal shows full dialogue lines and closes cleanly.
+  // History dialog shows full dialogue lines and closes cleanly.
   await page.locator('.stage-head button[data-action="history"]').click();
-  const history = page.locator("dialog.stage-history");
+  const history = page.locator('[data-slot="dialog-content"].stage-history');
   await history.waitFor({ state: "visible" });
   const historyText = (await history.textContent()) ?? "";
   assert.match(historyText, /Su Yao/);
   assert.match(historyText, /Take the lamp/);
   assert.match(historyText, /Old Ge/);
   await history.getByRole("button", { name: "Close" }).click();
-  assert.equal(await history.isVisible(), false);
+  await history.waitFor({ state: "hidden" });
 
-  // Uploaded asset-... portrait renders cleanly on Stage via imageSrc.
+  // Uploaded asset-... portrait renders cleanly on Stage via AssetImage.
   const gameId = decodeURIComponent(new URL(page.url()).hash.slice(2));
   const assetId = await page.evaluate(
     async ({ id, pngBase64 }) => {
@@ -174,10 +184,9 @@ test("desktop & phone: Stage view renders backdrop, portraits, speaker highlight
     },
     { id: gameId, pngBase64: PORTRAIT_PNG.toString("base64") },
   );
-  await page.locator(`.stage-portrait[src="/assets/${assetId}"]`).waitFor({ state: "visible" });
-  const assetLoaded = await page
-    .locator(`.stage-portrait[src="/assets/${assetId}"]`)
-    .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0);
+  const uploadedPortrait = page.locator(`.stage-portrait[src="/assets/${assetId}"]`);
+  await uploadedPortrait.waitFor({ state: "visible" });
+  const assetLoaded = await uploadedPortrait.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0);
   assert.equal(assetLoaded, true);
 
   // Reload stays in Stage view; light theme and undo work cleanly; switching back to Read restores story view.
@@ -189,14 +198,16 @@ test("desktop & phone: Stage view renders backdrop, portraits, speaker highlight
   });
   await assertNoOverflow(page, "desktop stage light");
 
-  await page.locator("details.menu > summary").click();
-  await page.getByRole("button", { name: "Undo" }).click();
+  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await page.getByRole("menuitem", { name: "Undo" }).click();
+  await page.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
   await waitForState(page, "idle");
   assert.equal(await page.locator(".stage-view").isVisible(), true);
 
   await toggle.getByRole("button", { name: "Read" }).click();
   assert.equal(await page.locator(".stage-view").isVisible(), false);
   assert.equal(await page.locator(".story-wrap").isVisible(), true);
+  await assertNoCspViolations(page);
   assertNoErrors();
 
   // Phone 390x844 + zh-CN: Stage view, speaker highlight, history, 0 horizontal overflow.
@@ -215,12 +226,14 @@ test("desktop & phone: Stage view renders backdrop, portraits, speaker highlight
   await phone.page.locator('.stage-controls button[data-action="next"]').click();
   assert.equal(await phone.page.locator(".stage-speaker").textContent(), "\u82cf\u7a88");
   await assertNoOverflow(phone.page, "phone zh-CN stage");
+  await assertNoCspViolations(phone.page);
   phone.assertNoErrors();
 
   // Plain fixture world mist-harbour never shows the Stage toggle.
   const simple = await openApp(t, { browser, viewport: VIEWPORTS.desktop, serverOptions: { withMistHarbour: true } });
   await startDemoGame(simple.page, { world: "A Letter for the Lighthouse", intro: "I look at the sea." });
   assert.equal(await simple.page.locator(".view-toggle").isVisible(), false);
+  await assertNoCspViolations(simple.page);
   simple.assertNoErrors();
 });
 
@@ -235,59 +248,65 @@ test("Stage & Read auto-swap pending asset-... images without a new turn, and St
   const store = createAssetStore(join(root, "assets"));
   const bgPending = store.reserve({ kind: "image", label: "Pending pier" });
   const suPending = store.reserve({ kind: "image", label: "Pending Su Yao" });
-  await writeFile(join(worldDir, "world.json"), JSON.stringify({
-    title: { en: "Pending Stage", zh: "\u5f85\u5c31\u7eea\u821e\u53f0" },
-    summary: { en: "Stage with pending assets.", zh: "\u5e26\u5ef6\u8fdf\u7d20\u6750\u7684\u821e\u53f0\u3002" },
-    main: "official.narrator-dialogue",
-    plugins: ["official.narrator-dialogue", "official.scene"],
-    settings: {
-      "official.narrator-dialogue": { world: "Mist gathers." },
-      "official.scene": {
-        places: [{ id: "pier", name: "Mist Pier", image: bgPending.id }],
-        cast: [{ id: "su", name: "Su Yao", image: suPending.id }],
-        start: { place: "pier", present: ["su"] },
+  await writeFile(
+    join(worldDir, "world.json"),
+    JSON.stringify({
+      title: { en: "Pending Stage", zh: "\u5f85\u5c31\u7eea\u821e\u53f0" },
+      summary: { en: "Stage with pending assets.", zh: "\u5e26\u5ef6\u8fdf\u7d20\u6750\u7684\u821e\u53f0\u3002" },
+      main: "official.narrator-dialogue",
+      plugins: ["official.narrator-dialogue", "official.scene"],
+      settings: {
+        "official.narrator-dialogue": { world: "Mist gathers." },
+        "official.scene": {
+          places: [{ id: "pier", name: "Mist Pier", image: bgPending.id }],
+          cast: [{ id: "su", name: "Su Yao", image: suPending.id }],
+          start: { place: "pier", present: ["su"] },
+        },
       },
-    },
-  }));
+    }),
+  );
 
   const server = await startServer(t, { args: ["--packs", packsDir, "--games", gamesPath] });
   const { page, assertNoErrors } = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop });
-  await page.locator("nav.worlds button", { hasText: "Pending Stage" }).click();
-  await page.locator(".hero-actions button.action").first().click();
-  await page.locator("main.game").waitFor({ state: "visible" });
+  await page.locator('[data-slot="world-selector"] button', { hasText: "Pending Stage" }).click();
+  await page.locator('[data-slot="home-hero"] button:has(svg.lucide-play)').first().click();
+  await page.locator(".game").waitFor({ state: "visible" });
   assert.equal(await waitForState(page, "idle"), "idle");
 
-  // Send a dialogue line in Read mode: avatar starts pending (hidden) without broken-image 202 errors.
+  // Send a dialogue line in Read mode: pending avatar renders fallback monogram (no broken 202 <img> yet).
   await sendAnswer(page, 'Cold mist.\nSu Yao: "Wait for the tide."\nSecond line follows.');
-  const readAvatar = page.locator(`.dialogue-avatar[data-asset-id="${suPending.id}"]`).first();
-  await readAvatar.waitFor({ state: "attached" });
-  assert.equal(await readAvatar.getAttribute("data-state"), "pending");
+  await page.locator(".story .dialogue-line").first().waitFor({ state: "visible" });
+  assert.equal(await page.locator(`.dialogue-avatar[data-asset-id="${suPending.id}"]`).count(), 0);
 
-  // Switch to Stage view: pending backdrop & portrait show monogram fallback until ready.
+  // Switch to Stage view: pending backdrop & portrait show placeholder/monogram until ready.
   await page.locator(".view-toggle").getByRole("button", { name: "Stage" }).click();
   await page.locator(".stage-view").waitFor({ state: "visible" });
   await page.locator(".stage-monogram").waitFor({ state: "visible" });
+  assert.equal(
+    await page.locator(`[data-slot="stage-backdrop"][data-asset-id="${bgPending.id}"]`).getAttribute("data-state"),
+    "pending",
+  );
 
   // Finalize both pending assets out-of-band with NO new turn -> Stage backdrop & portrait AND Read avatar auto-swap in!
   store.put({ id: bgPending.id, data: BG_PNG });
   store.put({ id: suPending.id, data: PORTRAIT_PNG });
   await page.waitForFunction(
     ({ bgId, suId }: { bgId: string; suId: string }) => {
-      const bg = document.querySelector<HTMLImageElement>(`.stage-bg[data-asset-id="${bgId}"]`);
-      const su = document.querySelector<HTMLImageElement>(`.stage-portrait[data-asset-id="${suId}"]`);
-      const av = document.querySelector<HTMLImageElement>(`.dialogue-avatar[data-asset-id="${suId}"]`);
+      const bg = document.querySelector<HTMLImageElement>(`img.stage-bg[data-asset-id="${bgId}"][data-state="ready"]`);
+      const su = document.querySelector<HTMLImageElement>(`img.stage-portrait[data-asset-id="${suId}"][data-state="ready"]`);
+      const av = document.querySelector<HTMLImageElement>(`img.dialogue-avatar[data-asset-id="${suId}"][data-state="ready"]`);
       return Boolean(
-        bg && !bg.hidden && bg.complete && bg.naturalWidth > 0 &&
-        su && !su.hidden && su.complete && su.naturalWidth > 0 &&
-        av && !av.hidden && av.dataset.state === "ready" && av.src.endsWith(`/assets/${suId}`),
+        bg && bg.complete && bg.naturalWidth > 0 &&
+        su && su.complete && su.naturalWidth > 0 &&
+        av && av.src.endsWith(`/assets/${suId}`),
       );
     },
     { bgId: bgPending.id, suId: suPending.id },
   );
 
-  // Open History modal, then trigger kernel@1/undo (screen -> setSteps) -> History modal closes cleanly.
+  // Open History modal, then trigger kernel@1/undo (screenGen reset) -> History modal closes cleanly.
   await page.locator('.stage-head button[data-action="history"]').click();
-  const history = page.locator("dialog.stage-history");
+  const history = page.locator('[data-slot="dialog-content"].stage-history');
   await history.waitFor({ state: "visible" });
   await page.evaluate(async () => {
     const encoded = location.hash.slice(2);
@@ -297,41 +316,36 @@ test("Stage & Read auto-swap pending asset-... images without a new turn, and St
       body: JSON.stringify({ name: "kernel@1/undo", input: null, request: "d2-undo-history" }),
     });
   });
-  await page.waitForFunction(() => !(document.querySelector("dialog.stage-history") as HTMLDialogElement | null)?.open);
+  await history.waitFor({ state: "hidden" });
+  await waitForState(page, "idle");
 
-  // Switch back to Read and confirm Read avatar also swapped cleanly to ready.
+  // Send a 2-line turn, arm Auto-play, then trigger screen reset (undo) -> Auto stops & timer never jumps old lines.
+  await sendAnswer(page, "Line A.\nLine B.");
+  await page.waitForFunction(() => document.querySelector(".stage-progress")?.textContent === "1 / 2");
+  await sendAnswer(page, "Preview 1.\nPreview 2.");
+  await page.waitForFunction(() => document.querySelector(".stage-progress")?.textContent === "1 / 2");
+  const autoBtn = page.locator('.stage-head button[data-action="auto"]');
+  await autoBtn.click();
+  assert.equal(await autoBtn.getAttribute("aria-pressed"), "true");
+  await page.evaluate(async () => {
+    const encoded = location.hash.slice(2);
+    await fetch(`/games/${encoded}/call`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "kernel@1/undo", input: null, request: "d2-undo-auto" }),
+    });
+  });
+  await waitForState(page, "idle");
+  assert.equal(await autoBtn.getAttribute("aria-pressed"), "false", "screen reset must stop armed auto-play");
+  await page.waitForTimeout(1300);
+  assert.equal(await page.locator(".stage-progress").textContent(), "1 / 2", "stopped auto-play must not advance after reset");
+
+  // Switch back to Read and confirm Read avatar renders cleanly as ready.
   await page.locator(".view-toggle").getByRole("button", { name: "Read" }).click();
   await sendAnswer(page, 'Lantern gleams.\nSu Yao: "Ready now."');
-  const readyAvatar = page.locator(`.dialogue-avatar[data-asset-id="${suPending.id}"]`).first();
+  const readyAvatar = page.locator(`img.dialogue-avatar[data-asset-id="${suPending.id}"][data-state="ready"]`).first();
   await readyAvatar.waitFor({ state: "visible" });
   assert.equal(await readyAvatar.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0), true);
-
-  // Direct module check for #10: clearPreview cancels armed auto-play timer so old lines never jump.
-  const stayedAtFirst = await page.evaluate(async () => {
-    const modUrl = "/stage.ts";
-    const { createStage } = (await import(modUrl)) as {
-      createStage: (opts: { world: string | undefined; signal: AbortSignal }) => {
-        root: HTMLElement;
-        setActive(on: boolean): void;
-        setSteps(steps: unknown[]): void;
-        setPreview(text: string): void;
-        clearPreview(): void;
-      };
-    };
-    const ac = new AbortController();
-    const stage = createStage({ world: undefined, signal: ac.signal });
-    document.body.append(stage.root);
-    stage.setActive(true);
-    stage.setSteps([{ seq: 1, parent: 0, shows: [{ story: true, block: { type: "text", text: "Line A.\nLine B." } }] }]);
-    stage.setPreview("Preview 1.\nPreview 2.");
-    stage.root.querySelector<HTMLButtonElement>('button[data-action="auto"]')?.click();
-    stage.clearPreview();
-    await new Promise((r) => setTimeout(r, 1300));
-    const progress = stage.root.querySelector(".stage-progress")?.textContent;
-    ac.abort();
-    stage.root.remove();
-    return progress;
-  });
-  assert.equal(stayedAtFirst, "1 / 2", "clearPreview must stop armed auto-play timer");
+  await assertNoCspViolations(page);
   assertNoErrors();
 });

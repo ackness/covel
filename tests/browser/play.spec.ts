@@ -73,7 +73,18 @@ test("desktop: game settings drawer and global settings modal open and work", as
   await gameDrawer.getByRole("heading", { name: "Plugins" }).waitFor({ state: "visible" });
   const firstSwitch = gameDrawer.locator('[id^="game-plugin-"]').first();
   const wasChecked = await firstSwitch.isChecked();
+  const toggleDone = page.waitForResponse((res) => res.request().method() === "POST" && res.url().includes("/call") && res.status() === 200);
   await firstSwitch.click();
+  await toggleDone;
+  await page.waitForFunction(
+    (expected: boolean) => {
+      const el = document.querySelector<HTMLElement>('[data-slot="sheet-content"] [id^="game-plugin-"]');
+      return el?.getAttribute("aria-checked") === String(expected);
+    },
+    !wasChecked,
+  );
+  assert.equal(await gameDrawer.isVisible(), true, "game settings drawer stays open after plugin toggle");
+  await gameDrawer.getByRole("button", { name: "Close" }).click();
   await gameDrawer.waitFor({ state: "hidden" });
   await waitForState(page, "idle");
   const reopenedDrawer = await openGameSettings(page);

@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
-import type { Browser } from "playwright";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp } from "./harness.ts";
+import type { Browser, Locator } from "playwright";
+import {
+  VIEWPORTS,
+  assertNoCspViolations,
+  assertNoOverflow,
+  launchBrowser,
+  openApp,
+  openGlobalSettings,
+  selectRadixOption,
+} from "./harness.ts";
 
 let browser: Browser;
 
@@ -14,7 +22,25 @@ after(async () => {
   await browser?.close();
 });
 
-test("desktop: switch Abyss/Aurora/Modern/Paper, live-preview edits, save/export/import/delete custom themes, reject external URL import, and persist across reload", async (t) => {
+async function setRadixSlider(slider: Locator, target: number, step: number): Promise<void> {
+  await slider.focus();
+  for (let i = 0; i < 60; i++) {
+    const cur = Number(await slider.getAttribute("aria-valuenow"));
+    if (Math.abs(cur - target) < step / 4) return;
+    await slider.press(cur < target ? "ArrowRight" : "ArrowLeft");
+  }
+  const finalVal = Number(await slider.getAttribute("aria-valuenow"));
+  assert.ok(Math.abs(finalVal - target) < step / 4, `expected slider ${target}, got ${finalVal}`);
+}
+
+async function keepThemeTrial(dialog: Locator, label = "Keep theme"): Promise<void> {
+  const banner = dialog.locator('[data-slot="theme-trial-banner"]');
+  await banner.waitFor({ state: "visible" });
+  await banner.getByRole("button", { name: label }).click();
+  await banner.waitFor({ state: "hidden" });
+}
+
+test("desktop: switch 5 built-in theme packs, declarative theme settings, live-preview edits, save/export/import/delete custom themes, reject external URL import, and persist across reload", async (t) => {
   const { page, assertNoErrors } = await openApp(t, { browser, viewport: VIEWPORTS.desktop });
   const externalRequests: string[] = [];
   page.on("request", (req) => {
@@ -23,27 +49,48 @@ test("desktop: switch Abyss/Aurora/Modern/Paper, live-preview edits, save/export
     }
   });
 
-  await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.waitFor({ state: "visible" });
+  let dialog = await openGlobalSettings(page, "Appearance");
+  await dialog.locator('[data-slot="appearance-tab"]').waitFor({ state: "visible" });
 
-  // 1. Switch through all 4 new themes and verify dual-mode toggle.
-  const themeSelect = dialog.getByRole("combobox", { name: "Theme" });
-  for (const id of ["abyss", "aurora", "modern", "paper"]) {
-    await themeSelect.selectOption(id);
-    await page.waitForFunction((expected) => document.documentElement.dataset.theme === expected, id);
+  // 1. Switch through all 4 non-default built-in structural theme packs and verify declarative theme settings + dual-mode toggle.
+  const builtInPacks = [
+    ["breeze-stage", "Breeze Stage"],
+    ["lantern-chronicle", "Lantern Chronicle"],
+    ["midnight-dossier", "Midnight Dossier"],
+    ["ink-mist", "Ink & Mist"],
+  ] as const;
+  for (const [id, title] of builtInPacks) {
+    const btn = dialog.getByRole("button", { name: title, exact: true });
+    await btn.click();
+    await page.waitForFunction((expected: string) => document.documentElement.dataset.theme === expected, id);
+    assert.equal(await btn.getAttribute("aria-pressed"), "true");
   }
-  await dialog.getByRole("button", { name: /Dark mode|Light mode/ }).click();
+
+  // Declarative theme settings on Ink & Mist apply & reset cleanly.
+  const themeSettings = dialog.locator('[data-slot="theme-settings-section"]');
+  await themeSettings.waitFor({ state: "visible" });
+  await selectRadixOption(page, themeSettings.getByRole("combobox", { name: "Paper & ink tone" }), "Warm sepia");
+  await page.waitForFunction(() => document.documentElement.getAttribute("data-theme-ink") === "sepia");
+  await dialog.getByRole("button", { name: "Reset theme settings" }).click();
+  await page.waitForFunction(() => document.documentElement.getAttribute("data-theme-ink") === "teal");
+
+  // Toggle dark/light mode in Settings tab and return to Appearance.
+  await dialog.getByRole("tab", { name: "Settings" }).click();
+  const initialMode = await page.evaluate(() => document.documentElement.dataset.mode);
+  await dialog.getByRole("switch", { name: /Dark mode|Light mode/ }).click();
+  const toggledMode = await page.evaluate(() => document.documentElement.dataset.mode);
+  assert.notEqual(toggledMode, initialMode);
+  await dialog.getByRole("tab", { name: "Appearance" }).click();
   await assertNoOverflow(page, "desktop settings after theme switches");
 
   // 2. Live preview updates immediately without saving.
-  await dialog.getByRole("combobox", { name: "Font family" }).selectOption("mono");
-  await dialog.getByRole("slider", { name: "Text size" }).fill("20");
-  await dialog.getByRole("slider", { name: "Line height" }).fill("1.6");
-  await dialog.getByRole("slider", { name: "Spacing" }).fill("1.25");
-  await dialog.getByRole("textbox", { name: "Accent" }).or(dialog.locator('input[type="color"][aria-label="Accent"]')).fill("#ff7a59");
+  await selectRadixOption(page, dialog.getByRole("combobox", { name: "Font family" }), "Monospace");
+  await setRadixSlider(dialog.getByRole("slider", { name: "Text size" }), 20, 1);
+  await setRadixSlider(dialog.getByRole("slider", { name: "Line height" }), 1.6, 0.05);
+  await setRadixSlider(dialog.getByRole("slider", { name: "Spacing" }), 1.25, 0.05);
+  await dialog.locator('input[type="color"][aria-label="Accent"]').fill("#ff7a59");
 
-  const previewStyle = await dialog.locator(".appearance-preview").evaluate((node) => ({
+  const previewStyle = await dialog.locator('[data-slot="appearance-preview"]').evaluate((node: HTMLElement) => ({
     size: node.style.getPropertyValue("--story-size"),
     leading: node.style.getPropertyValue("--story-leading"),
     gap: node.style.getPropertyValue("--story-gap"),
@@ -56,15 +103,17 @@ test("desktop: switch Abyss/Aurora/Modern/Paper, live-preview edits, save/export
   assert.equal(previewStyle.accent, "#ff7a59");
   assert.match(previewStyle.font, /monospace/);
 
-  // 3. Save custom theme and verify export JSON + persistence across reload.
+  // 3. Save custom theme, confirm trial banner, verify export JSON + persistence across reload.
   await dialog.getByRole("textbox", { name: "Theme name" }).fill("Seaside Slate");
   await dialog.getByRole("button", { name: "Add theme" }).click();
-  await dialog.locator(".save-item", { hasText: "Seaside Slate" }).waitFor({ state: "visible" });
-  assert.equal(await themeSelect.inputValue(), "custom:seaside-slate");
+  await keepThemeTrial(dialog);
+  const slateCard = dialog.locator('[data-slot="surface-card"]', { hasText: "Seaside Slate" });
+  await slateCard.waitFor({ state: "visible" });
+  assert.equal(await page.evaluate(() => localStorage.getItem("theme")), "custom:seaside-slate");
 
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    dialog.locator(".save-item", { hasText: "Seaside Slate" }).getByRole("button", { name: "Export" }).click(),
+    slateCard.getByRole("button", { name: "Export" }).click(),
   ]);
   const downloadedPath = await download.path();
   assert.ok(downloadedPath);
@@ -80,7 +129,7 @@ test("desktop: switch Abyss/Aurora/Modern/Paper, live-preview edits, save/export
 
   // Reload page and confirm custom theme persists on documentElement.
   await page.reload();
-  await page.locator("main.home").waitFor({ state: "visible" });
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   const persisted = await page.evaluate(() => ({
     size: document.documentElement.style.getPropertyValue("--story-size"),
     accent: document.documentElement.style.getPropertyValue("--accent"),
@@ -88,30 +137,43 @@ test("desktop: switch Abyss/Aurora/Modern/Paper, live-preview edits, save/export
   assert.equal(persisted.size, "20px");
   assert.equal(persisted.accent, "#ff7a59");
 
-  // 4. Switching a custom theme's font back to "default" clears --story-font and survives saving + reload (#16).
-  await page.getByRole("button", { name: "Settings" }).click();
-  await dialog.waitFor({ state: "visible" });
-  await dialog.getByRole("combobox", { name: "Font" }).selectOption("default");
+  // 4. Switching a custom theme's font back to "Theme default" clears --story-font and survives saving + reload.
+  dialog = await openGlobalSettings(page, "Appearance");
+  await selectRadixOption(page, dialog.getByRole("combobox", { name: "Font family" }), "Theme default");
   assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--story-font")), "");
   await dialog.getByRole("textbox", { name: "Theme name" }).fill("Seaside Default");
   await dialog.getByRole("button", { name: "Add theme" }).click();
-  await dialog.locator(".save-item", { hasText: "Seaside Default" }).waitFor({ state: "visible" });
+  await keepThemeTrial(dialog);
+  await dialog.locator('[data-slot="surface-card"]', { hasText: "Seaside Default" }).waitFor({ state: "visible" });
   await page.reload();
-  await page.locator("main.home").waitFor({ state: "visible" });
+  await page.locator('[data-slot="home-view"]').waitFor({ state: "visible" });
   assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--story-font")), "");
-  await page.getByRole("button", { name: "Settings" }).click();
-  await dialog.waitFor({ state: "visible" });
-  assert.equal(await dialog.getByRole("combobox", { name: "Font" }).inputValue(), "default");
+  dialog = await openGlobalSettings(page, "Appearance");
+  assert.equal((await dialog.getByRole("combobox", { name: "Font family" }).textContent())?.trim(), "Theme default");
 
-  // 5. Reject malicious theme import containing external URL; accept valid theme JSON; then delete.
-  const fileInput = dialog.locator('input[type="file"][accept*=".json"]');
+  // Switching built-in themes preserves typography overrides while clearing custom color overrides.
+  await dialog.getByRole("button", { name: "Lantern Chronicle", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "lantern-chronicle");
+  await setRadixSlider(dialog.getByRole("slider", { name: "Text size" }), 19, 1);
+  await dialog.locator('input[type="color"][aria-label="Accent"]').fill("#ff7a59");
+  await dialog.getByRole("button", { name: "Midnight Dossier", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "midnight-dossier");
+  const afterSwitch = await page.evaluate(() => ({
+    size: document.documentElement.style.getPropertyValue("--story-size"),
+    accent: document.documentElement.style.getPropertyValue("--accent"),
+  }));
+  assert.equal(afterSwitch.size, "19px", "switching built-in theme must preserve typography overrides");
+  assert.equal(afterSwitch.accent, "", "switching built-in theme must clear color overrides");
+
+  // 5. Reject malicious theme import containing external URL; accept valid theme JSON; then delete via ConfirmDialog.
+  const fileInput = dialog.locator('input[type="file"][aria-label="Import JSON"]');
   await fileInput.setInputFiles({
     name: "malicious.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify({ covelTheme: 1, name: "Evil", base: "panel", overrides: { ground: "url(https://evil.example/x.png)" } })),
+    buffer: Buffer.from(JSON.stringify({ covelTheme: 1, name: "Evil", base: "default", overrides: { ground: "url(https://evil.example/x.png)" } })),
   });
-  await dialog.locator('.appearance-section [role="status"].problem').waitFor({ state: "visible" });
-  assert.equal(await dialog.locator(".save-item", { hasText: "Evil" }).count(), 0);
+  await dialog.getByRole("alert").waitFor({ state: "visible" });
+  assert.equal(await dialog.locator('[data-slot="surface-card"]', { hasText: "Evil" }).count(), 0);
   assert.deepEqual(externalRequests, [], "malicious theme must never trigger external requests");
 
   await fileInput.setInputFiles({
@@ -121,49 +183,61 @@ test("desktop: switch Abyss/Aurora/Modern/Paper, live-preview edits, save/export
       JSON.stringify({
         covelTheme: 1,
         name: "Imported Dawn",
-        base: "aurora",
+        base: "breeze-stage",
         mode: "light",
         overrides: { font: "classic", fontSize: 19, accent: "#2a8a7e" },
       }),
     ),
   });
-  await dialog.locator(".save-item", { hasText: "Imported Dawn" }).waitFor({ state: "visible" });
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "aurora");
+  await keepThemeTrial(dialog);
+  const dawnCard = dialog.locator('[data-slot="surface-card"]', { hasText: "Imported Dawn" });
+  await dawnCard.waitFor({ state: "visible" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "breeze-stage");
   assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--accent")), "#2a8a7e");
 
-  // Delete imported custom theme -> falls back cleanly to base theme.
-  await dialog.locator(".save-item", { hasText: "Imported Dawn" }).getByRole("button", { name: "Delete" }).click();
-  assert.equal(await dialog.locator(".save-item", { hasText: "Imported Dawn" }).count(), 0);
+  // Delete imported custom theme via Tier-3 ConfirmDialog -> falls back cleanly to base theme.
+  await dawnCard.getByRole("button", { name: "Delete" }).click();
+  const confirmDialog = page.locator('[data-slot="confirm-dialog"]');
+  await confirmDialog.waitFor({ state: "visible" });
+  await confirmDialog.getByRole("button", { name: "Delete" }).click();
+  await confirmDialog.waitFor({ state: "detached" });
+  assert.equal(await dialog.locator('[data-slot="surface-card"]', { hasText: "Imported Dawn" }).count(), 0);
   assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--accent")), "");
   await assertNoOverflow(page, "desktop settings after delete");
+  await assertNoCspViolations(page);
   assertNoErrors();
 });
 
-test("phone & zh-CN: localized Appearance customizer, themes and custom theme save fit without overflow", async (t) => {
+test("phone & zh-CN: localized Appearance customizer, 5 built-in themes and custom theme save fit without overflow", async (t) => {
   const { page, assertNoErrors } = await openApp(t, {
     browser,
     viewport: VIEWPORTS.phone,
     locale: "zh-CN",
   });
 
-  await page.getByRole("button", { name: "\u8bbe\u7f6e" }).click();
-  const dialog = page.getByRole("dialog", { name: "\u8bbe\u7f6e" });
-  await dialog.waitFor({ state: "visible" });
+  const dialog = await openGlobalSettings(page, "\u5916\u89c2");
+  await dialog.locator('[data-slot="appearance-tab"]').waitFor({ state: "visible" });
 
-  const themeSelect = dialog.getByRole("combobox", { name: "\u4e3b\u9898" });
-  const options = await themeSelect.locator("option").allTextContents();
-  for (const label of ["\u6df1\u6e0a", "\u6781\u5149", "\u73b0\u4ee3", "\u7eb8\u7b3a"]) {
-    assert.ok(options.includes(label), `missing localized theme option ${label}`);
+  for (const label of [
+    "\u9ed8\u8ba4",
+    "\u6c34\u58a8\u96fe\u6e2f",
+    "\u63d0\u706f\u7eaa\u4e8b",
+    "\u5b50\u591c\u6863\u6848",
+    "\u6d77\u98ce\u821e\u53f0",
+  ]) {
+    await dialog.getByRole("button", { name: label, exact: true }).waitFor({ state: "visible" });
   }
-  await themeSelect.selectOption("aurora");
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "aurora");
+  await dialog.getByRole("button", { name: "\u6d77\u98ce\u821e\u53f0", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "breeze-stage");
 
-  await dialog.getByRole("slider", { name: "\u5b57\u53f7" }).fill("18");
+  await setRadixSlider(dialog.getByRole("slider", { name: "\u5b57\u53f7" }), 18, 1);
   await dialog.locator('input[type="color"][aria-label="\u5f3a\u8c03\u8272"]').fill("#e07a9a");
   await dialog.getByRole("textbox", { name: "\u4e3b\u9898\u540d\u79f0" }).fill("\u6d77\u98ce\u7b14\u8bb0");
   await dialog.getByRole("button", { name: "\u6dfb\u52a0\u4e3b\u9898" }).click();
-  await dialog.locator(".save-item", { hasText: "\u6d77\u98ce\u7b14\u8bb0" }).waitFor({ state: "visible" });
+  await keepThemeTrial(dialog, "\u4fdd\u7559\u4e3b\u9898");
+  await dialog.locator('[data-slot="surface-card"]', { hasText: "\u6d77\u98ce\u7b14\u8bb0" }).waitFor({ state: "visible" });
 
   await assertNoOverflow(page, "phone zh-CN appearance customizer");
+  await assertNoCspViolations(page);
   assertNoErrors();
 });
