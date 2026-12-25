@@ -41,7 +41,7 @@ export function createSoundPlayer(signal: AbortSignal) {
   const tryPlay = (audio: HTMLAudioElement) =>
     void audio.play().then(
       () => { if (audio === loopAudio) (retryPending = false, syncDataset()); },
-      () => { if (audio === loopAudio && !signal.aborted && isSoundEnabled()) (retryPending = true, syncDataset()); },
+      () => { if (audio === loopAudio && !signal.aborted && isSoundEnabled() && !audio.error) (retryPending = true, syncDataset()); },
     );
   const applyLoop = () => {
     if (signal.aborted) return;
@@ -51,7 +51,7 @@ export function createSoundPlayer(signal: AbortSignal) {
     if (!desiredLoop) return (stopLoop(), syncDataset());
     if (loopAudio && loopUrl === desiredLoop) {
       loopAudio.volume = vol;
-      if (loopAudio.paused && !retryPending) tryPlay(loopAudio);
+      if (loopAudio.paused && !retryPending && !loopAudio.error) tryPlay(loopAudio);
       return syncDataset();
     }
     stopLoop();

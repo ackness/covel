@@ -4,7 +4,7 @@ import { scene } from "#contracts/scene";
 import { readValues, values } from "#contracts/values";
 
 const nonEmpty = z.string().trim().min(1);
-const SAFE_ASSET = /^(?:asset-[a-z0-9]{4,32}|[\w-]+\/[\w-]+(?:\.[\w-]+)*\.(?:ogg|mp3|wav|webm))$/i;
+const SAFE_ASSET = /^(?:asset-[a-z0-9]{4,32}|[\w-]+\/[\w-]+(?:\.[\w-]+)*\.(?:ogg|mp3|wav|webm))$/;
 const trackSchema = z.strictObject({
   id: nonEmpty.optional(),
   place: nonEmpty.optional().describe("Scene place id or name to match"),

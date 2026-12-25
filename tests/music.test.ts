@@ -124,6 +124,14 @@ test("music survives undo, branches, restart, download/restore, and plugin off",
     assert.deepEqual(await soundOf(await k2.open("bgm")), { type: "sound", asset: "w/vault.ogg", loop: true });
     assert.deepEqual(await soundOf(await k2.restore("bgm-copy", saved)), { type: "sound", asset: "w/vault.ogg", loop: true });
 
+    // Growing tracks mid-game via kernel@1/change works and reverts cleanly on undo.
+    assert.ok((await game.call("kernel@1/change", {
+      add: { "official.music": { tracks: [{ id: "vault-eerie", place: "vault", mood: "eerie", asset: "w/vault-eerie.ogg" }] } },
+    })).ok);
+    assert.deepEqual(await soundOf(), { type: "sound", asset: "w/vault-eerie.ogg", loop: true });
+    assert.ok((await game.call("kernel@1/undo", null)).ok);
+    assert.deepEqual(await soundOf(), { type: "sound", asset: "w/vault.ogg", loop: true });
+
     // Disabling official.music stops emitting sound views cleanly.
     assert.ok((await game.call("kernel@1/change", { off: ["official.music"] })).ok);
     assert.equal(await soundOf(), undefined);

@@ -37,6 +37,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | Optional `quest` and `goal` together, optional `about` | All three and status once prerequisites hold | Outstanding quest names and goals | Quest names |
 | `official.time` · `clock` with optional `parts[]`, `start`, `day`, `year`, `month`, `weekday`, `era`, `months[]`, `weekdays[]`, `rule` | Date, weekday and part of day | Current time | Parts, rule, current time and skip tool |
 | `official.scene` · optional `places[]`, `cast[]`, `times[]`, `start` | Current place/backdrop and present cast portraits in stage clients | Current place, mood, present cast and expressions | Listed place/cast ids, aliases, expressions, current scene and `move`/`cast` tools |
+| `official.music` · `tracks[]` (`id`, `place`, `mood`, `time`, `asset`, `loop`) | Background audio in web clients when Sound is enabled in Settings | — | — |
 | `official.relations` · `entities[]` (`id`, `name`, `kind`, `aliases[]`, `about`, `hidden`) and `relations[]` (`from`, `to`, `label`, `attitude`, `mutual`, `note`, `hidden`) | Visible people, factions and relationships as graph and list | Visible relationships in latest message | Visible entities, relationships, `set` and `remove` tools |
 | `official.bookkeeper` · no settings | Results of tools | Updated facts next passage | Passage, facts and tools |
 | `official.journal` · no settings | Core memory notes (grouped by topic when tagged) | Core memory notes in newest message | Notes, topics and ids |
@@ -583,3 +584,22 @@ Players can play any world with its own defaults in two clicks, or expand **Cust
 - **Pure-data presets (`cli/gameplay.json`)**: defines named gameplay packs (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`), each specifying `main` and `plugins[]` with localized titles and summaries in `cli/texts/`.
 - **Exclusive slots**: narrator (`official.narrator` vs `official.narrator-dialogue`) and combat (`official.combat` vs `official.combat-dnd`) are mutually exclusive; the UI shows them as radio groups and the server and CLI refuse conflicting pairs, untrusted external plugins, or empty plugin sets. Switching between official narrators automatically carries over the world's `world` prompt and strips unused plugin settings cleanly.
 - **Command-line flags (`cli/play.ts`)**: use `--gameplay <pack>` (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`), `--plugins <ids>` (comma-separated or repeatable), and `--without <ids>` when starting a new game. Extensions whose target plugins are turned off are filtered cleanly instead of failing startup.
+
+## Music by scene and mood
+
+Include `official.music` alongside `official.scene` (or any plugin exposing `scene.place`, `scene.mood`, or `part` via `values@1`) to match looping background audio tracks to the current scene:
+
+```json
+{
+  "official.music": {
+    "tracks": [
+      { "id": "default", "asset": "myworld/calm.ogg" },
+      { "id": "pier-night", "place": "pier", "time": "Night", "asset": "myworld/fog-night.ogg" },
+      { "id": "vault-tense", "place": "vault", "mood": "tense", "asset": "myworld/pulse.ogg" }
+    ]
+  }
+}
+```
+
+- **Matching rules (`tracks[]`)**: each entry accepts optional `place`, `mood`, and `time` (matched case-insensitively), required `asset` (either `"<world-id>/<file>.(ogg|mp3|wav|webm)"` next to `world.json` or an `official.assets` id `"asset-..."`), and optional `loop` (default `true`). Specificity scores `place` (4) + `mood` (2) + `time` (1); the highest score wins, ties keep the earlier entry, and unmatched scenes stay silent. `tracks[]` supports mid-game growth in extensions and running games.
+- **Audio serving & playback**: the web server serves world `.ogg`, `.mp3`, `.wav`, and `.webm` files under `/worlds/<id>/<file>` with matching `audio/*` MIME types and `X-Content-Type-Options: nosniff`; external URLs and path traversal are rejected. Sound is off by default until enabled in **Settings -> Sound** (with a persistent toggle and volume slider), keeping browsers quiet until opted in and leaving the CLI and worlds without `official.music` unaffected. One-shot `sound` blocks (`loop: false`) play only on live steps and never replay on reload or undo.
