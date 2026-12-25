@@ -92,7 +92,14 @@ export function storageSqlite(path: string) {
     GROUP BY steps.game ORDER BY steps.time DESC
   `);
 
-  return definePlugin({ id: "official.storage-sqlite", scope: "host" }).provide(storage, {
+  let closed = false;
+  const close = async (): Promise<void> => {
+    if (closed) return;
+    closed = true;
+    db.close();
+  };
+
+  const plugin = definePlugin({ id: "official.storage-sqlite", scope: "host" }).provide(storage, {
     async append({ game, expected, step }) {
       const { changes } = append.run({ game, expected, time: step.time, step: JSON.stringify(step) });
       if (changes !== 1) throw fail("conflict", `Another program has added to game ${game}`);
@@ -133,4 +140,6 @@ export function storageSqlite(path: string) {
         ...(typeof row.title === "string" ? { title: row.title } : {}),
       })),
   });
+
+  return Object.assign(plugin, { close });
 }

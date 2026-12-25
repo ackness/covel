@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { canonicalLanguage } from "#kernel";
 import { packFile, readWorld, worldsFolder } from "./packs.ts";
@@ -310,7 +310,15 @@ export function importSillyTavern(options: ImportOptions): ImportResult {
     if (coverPng) { writeFileSync(join(stageDir, "cover.png"), coverPng, { flag: "wx" }); files.push("cover.png"); }
     readWorld(stageDir);
     for (const name of files) packFile(stageDir, name);
-    renameSync(stageDir, outDir);
+    try {
+      renameSync(stageDir, outDir);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (process.platform === "win32" && (code === "EPERM" || code === "EEXIST")) {
+        rmdirSync(outDir);
+        try { renameSync(stageDir, outDir); } catch (retryErr) { try { mkdirSync(outDir); } catch {} throw retryErr; }
+      } else throw err;
+    }
   } catch (error) { rmSync(stageDir, { recursive: true, force: true }); throw error; }
 
   return { id: folderId, title, outDir, loreCount: loreEntries.length, hasCover: Boolean(coverPng), files, unsupported: [...unsupported] };

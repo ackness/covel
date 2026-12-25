@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { createKernel, definePlugin, main, storage, type Plugin, type Step } from "#kernel";
 import { createMemoryStorage, storageMemory } from "../plugins/storage-memory/index.ts";
@@ -179,4 +182,15 @@ test("kernel.create propagates step-0 storage rejection directly and recovers if
   const created = await k2.create({ id: "g-flaky", main: "test.echo", plugins: ["test.echo"], origin: { world: "w" } });
   assert.equal(created.steps().length, 1);
   assert.equal((await created.call("main@1/respond", { text: "ok" })).ok, true);
+});
+
+test("storage-sqlite close() is idempotent and releases the database file for cleanup", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "covel-sqlite-close-"));
+  const dbPath = join(dir, "games.db");
+  const store = storageSqlite(dbPath);
+  const kernel = createKernel({ plugins: [store, echo] });
+  await kernel.create({ id: "g1", main: "test.echo", plugins: ["test.echo"], origin: { world: "w" } });
+  await store.close();
+  await store.close();
+  rmSync(dir, { recursive: true, force: true });
 });
