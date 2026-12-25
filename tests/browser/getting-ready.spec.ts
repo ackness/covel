@@ -65,6 +65,7 @@ test("getting ready keeps 2-click default start collapsed and supports choosing 
 
   // 3. Phone zh-CN: localized disclosure & gameplay pack chooser render cleanly with zero overflow.
   const phone = await openApp(t, { browser, server, viewport: VIEWPORTS.phone, locale: "zh-CN" });
+  await phone.page.locator("nav.worlds button", { hasText: "\u7ed9\u706f\u5854\u7684\u4fe1" }).click();
   await phone.page.locator("details.getting-ready > summary").click();
   await phone.page.locator("details.getting-ready select").selectOption("visual-novel");
   await phone.page.locator("details.getting-ready .badge").waitFor({ state: "visible" });

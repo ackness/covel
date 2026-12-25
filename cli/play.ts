@@ -178,9 +178,14 @@ async function call(name: string, input: Json, request: string = crypto.randomUU
   }
 }
 
-/** Ctrl+C stops an answer that is being written; when there is none, it leaves. */
+/** Ctrl+C stops an answer or auto-advance that is running; when idle, it leaves. */
 let busy = false;
-process.on("SIGINT", () => (busy ? game.stop() : process.exit()));
+let autoStop = false;
+process.on("SIGINT", () => {
+  if (!busy) process.exit();
+  autoStop = true;
+  game.stop();
+});
 
 for await (const raw of createInterface({ input: process.stdin })) {
   busy = true;
@@ -210,6 +215,18 @@ for await (const raw of createInterface({ input: process.stdin })) {
     const match = /^\/check\s+(?:(easy|normal|hard|extreme)\s+)?(.+)$/i.exec(line);
     if (!match) out(`${t("invalid_input")}\n`);
     else await call("check@1/start", { what: match[2]!.trim(), difficulty: (match[1]?.toLowerCase() ?? "normal") as Json });
+  } else if (line === "/auto" || line.startsWith("/auto ")) {
+    const rawCount = line === "/auto" ? "3" : line.slice(6).trim();
+    const count = /^\d+$/.test(rawCount) ? Number(rawCount) : 0;
+    if (count < 1 || count > 20) out(`${t("invalid_input")}\n`);
+    else {
+      autoStop = false;
+      for (let i = 0; i < count && !autoStop; i++) {
+        if ((await game.views()).some((v) => v.place === "focus" && v.block.type === "choices")) break;
+        await call("main@1/respond", { text: t("auto_prompt") });
+        if (failed) break;
+      }
+    }
   } else if (line === "/undo") {
     if (!game.canUndo()) out(`\n${t("nothing_to_undo")}\n`);
     else {

@@ -27,6 +27,9 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | Plugin and fields | Player | Narrator | Bookkeeper |
 | --- | --- | --- | --- |
 | `official.narrator` · `world`, `compactAt`, plus player settings `perspective`, `length`, `dialogue` | Story, editable style controls in Settings, and condensed story summary once compacted | Background, voice, rules, opening scene, condensed summary and active style preferences in newest message | Passage |
+| `official.narrator-cast` · `world`, `cast[]` (`id`, `name`, `aliases[]`, `voice`), plus player settings `maxSpeakers` (`1..4`), `strategy` | Plain `Name: "..."` lines (with Read nameplates when `official.scene` is active) and speaker controls in Settings | Each speaking character hears its own system voice prompt, world background, missed lines, and updated facts | Combined passage |
+| `official.narrator-gm` · `world`, optional `party` | Protagonist and party replies to player GM scenes | World rules, party description, GM scenes, and updated facts | Passage |
+| `official.narrator-spectator` · `world` | Autonomous story passages, `Continue story` idea, and bounded auto-advance bar (`1..20`) with Stop button | World rules, continuation nudges or light player steers, and updated facts | Passage |
 | `official.character` · optional `questions[]`, `attributes[]`, `pointBuy` | Title, choices and point-buy allocation | Answered titles and attributes | Answered titles and attribute ids |
 | Each option has an `id` unique across questions, `name`, optional `about`, `tell`, `items[]` | Name and about, items once chosen | Chosen name, about, tell and free description | Chosen name and about |
 | `official.items` · `start[]` and character items with `name`, optional `about`, positive `count` (default 1) | All held items | Same | Same plus generated ids |
@@ -582,8 +585,36 @@ Example world switching `main` to `official.narrator-dialogue` alongside `offici
 Players can play any world with its own defaults in two clicks, or expand **Customize gameplay & plugins** on the home screen (or pass CLI flags) to start a world with a different gameplay preset or plugin combination:
 
 - **Pure-data presets (`cli/gameplay.json`)**: defines named gameplay packs (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`), each specifying `main` and `plugins[]` with localized titles and summaries in `cli/texts/`.
-- **Exclusive slots**: narrator (`official.narrator` vs `official.narrator-dialogue`) and combat (`official.combat` vs `official.combat-dnd`) are mutually exclusive; the UI shows them as radio groups and the server and CLI refuse conflicting pairs, untrusted external plugins, or empty plugin sets. Switching between official narrators automatically carries over the world's `world` prompt and strips unused plugin settings cleanly.
+- **Exclusive slots**: narrator (`official.narrator`, `official.narrator-dialogue`, `official.narrator-cast`, `official.narrator-gm`, `official.narrator-spectator`) and combat (`official.combat` vs `official.combat-dnd`) are mutually exclusive; the UI shows them as radio groups and the server and CLI refuse conflicting pairs, untrusted external plugins, or empty plugin sets. Switching between official narrators automatically carries over the world's `world` prompt and strips unused plugin settings cleanly.
 - **Command-line flags (`cli/play.ts`)**: use `--gameplay <pack>` (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`), `--plugins <ids>` (comma-separated or repeatable), and `--without <ids>` when starting a new game. Extensions whose target plugins are turned off are filtered cleanly instead of failing startup.
+
+## Other ways of playing
+
+Three official narrator plugins sit behind the same `main@1` contract as `official.narrator`, keeping `official.time`, `official.sheet`, `official.plot`, `official.bookkeeper`, `official.scene`, undo, branches, and saves working unchanged:
+
+- **Character voices (`official.narrator-cast`)**: each speaking character answers in its own `model@1` call (`purpose: "actor"`) with its own append-only history (prompt-cache safe) and outputs plain `Name: "..."` lines that render with Read nameplates and Stage view when paired with `official.scene`. Configure `cast[]` (`id`, `name`, optional `aliases[]`, `voice`), and players can tune `maxSpeakers` (`1..4`, default `2`) and `strategy` (`"mention"` addresses named characters first and rotates the rest without repeating the last speaker; `"round-robin"` rotates steadily). When `official.scene` is enabled, only currently present cast members speak. If one character call fails, the remaining speakers still complete the turn.
+- **Game Master (`official.narrator-gm`)**: swaps roles so the player narrates scenes, threats, and world events while the model plays the protagonist or party defined in `party` (plus `world`).
+- **Spectator (`official.narrator-spectator`)**: advances the story autonomously while letting the player nudge events or tap `Continue story`. When `official.narrator-spectator` is active on the web page, a compact bar appears above the composer with `Continue`, a bounded turn count (`1..20`, default `3`), `Auto-advance`, live remaining count, and `Stop` (halting immediately on `Stop`, errors, `focus` choices, manual input, undo, edit, or leaving). In the CLI (`cli/play.ts`), `/auto [count]` advances `1..20` turns (default `3`) and stops on `Ctrl+C`, errors, or `focus` choices. Worlds without `official.narrator-spectator` never show the web auto-advance bar.
+
+Example `world.json` swapping `main` to `official.narrator-cast`:
+
+```json
+{
+  "main": "official.narrator-cast",
+  "plugins": ["official.narrator-cast", "official.scene", "official.time"],
+  "settings": {
+    "official.narrator-cast": {
+      "world": { "file": { "en": "world.en.md", "zh": "world.zh.md" } },
+      "maxSpeakers": 2,
+      "strategy": "mention",
+      "cast": [
+        { "id": "su", "name": "Su Yao", "aliases": ["Clerk"], "voice": "Measured harbor clerk." },
+        { "id": "lin", "name": "Captain Lin", "aliases": ["Lin"], "voice": "Blunt smuggler." }
+      ]
+    }
+  }
+}
+```
 
 ## Music by scene and mood
 

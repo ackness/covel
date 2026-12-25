@@ -2,6 +2,7 @@ import { el } from "../dom.ts";
 import { t, type WorldInfo } from "../start.ts";
 import { createGeneralSection } from "./general.ts";
 import { createModelsSection } from "./models.ts";
+import { createNetworkSection } from "./network.ts";
 import { createPluginsSection } from "./plugins.ts";
 import { createSoundSection } from "./sound.ts";
 
@@ -17,6 +18,7 @@ export function openSettings(world: WorldInfo | undefined, onModeChange: () => v
       createGeneralSection(world, onModeChange, () => dialog.close()),
       createSoundSection(),
       modelsSection,
+      createNetworkSection(),
       createPluginsSection(),
     ),
   );

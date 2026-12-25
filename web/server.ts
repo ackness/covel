@@ -9,6 +9,7 @@ import { applyGameplaySelection, describeGameplayPacks, pluginSlot } from "../cl
 import { describeModels, saveModels, saveModelsSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
+import { describeNetwork, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
 import { readTexts } from "../cli/texts.ts";
 import { grantPermission, grantPermissionSchema, inspectPermissions, revokePermission, revokePermissionSchema } from "../cli/trust.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
@@ -278,6 +279,7 @@ export function createWeb(options: WebOptions) {
       hasModel,
       models: modelConfig.text,
       modelConfig,
+      network: !visitors && modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}),
       canEditModels: !visitors && Boolean(modelsPath),
       sharedModels: !visitors && Boolean(password),
       ...(visitors ? { publicMode: true } : {}),
@@ -316,6 +318,10 @@ export function createWeb(options: WebOptions) {
         if (area === "start" && id === undefined) {
           if (visitors) session = visitors.lookup(request);
           return sendJson(response, await start(language, visitors ? session?.kernel : kernel));
+        }
+        if (area === "network" && id === undefined) {
+          if (visitors) throw fail("not_allowed", "Disabled on a public server");
+          return sendJson(response, modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}));
         }
         if (area === "permissions" && id === undefined) {
           if (visitors) throw fail("not_allowed", "Disabled on a public server");
@@ -386,6 +392,12 @@ export function createWeb(options: WebOptions) {
         }
         const input = await body(request, testModelSchema);
         return sendJson(response, await testModelConnection(modelsPath, input, { fetch: options.testFetch }));
+      }
+      if (request.method === "POST" && url.pathname === "/network") {
+        if (visitors) throw fail("not_allowed", "Disabled on a public server");
+        if (!modelsPath) throw fail("not_allowed", "Network settings cannot be saved here");
+        const input = await body(request, saveNetworkSchema);
+        return sendJson(response, { ok: true, network: saveNetwork(modelsPath, input) });
       }
       if (request.method === "POST" && url.pathname === "/permissions/grant") {
         if (visitors || !canEditPermissions) throw fail("not_allowed", visitors ? "Disabled on a public server" : "Permissions cannot be changed here");

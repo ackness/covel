@@ -1,6 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { fail } from "#kernel";
@@ -18,6 +16,7 @@ import {
   type ProviderType,
   type SavedKey,
 } from "../plugins/models/index.ts";
+import { commitFilePair, createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 
 const savedKeysSchema = z.record(z.string(), z.strictObject({ url: z.url(), key: z.string().min(1), type: z.enum(providerTypes).optional() }));
 const safeKey = (schema: z.ZodString) => schema.refine((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype");
@@ -81,7 +80,11 @@ export function readSavedKeys(modelsPath: string): Record<string, SavedKey> {
 
 export function readModelsConfig(modelsPath?: string): ModelsConfig | undefined {
   if (!modelsPath || !existsSync(modelsPath)) return undefined;
-  return modelsSchema.parse(JSON.parse(readFileSync(modelsPath, "utf8")));
+  try {
+    return modelsSchema.parse(JSON.parse(readFileSync(modelsPath, "utf8")));
+  } catch {
+    throw fail("internal", "Models config file is invalid");
+  }
 }
 
 export function resolveProviderKey(
@@ -122,50 +125,16 @@ export function describeModels(modelsPath?: string): ModelsView {
   };
 }
 
-function windowsPrincipal(): string {
-  try {
-    const out = execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" });
-    const sid = /S-\d+(?:-\d+)+/.exec(out)?.[0];
-    if (sid) return `*${sid}`;
-  } catch {}
-  return userInfo().username;
-}
-
-function restrictOwnerOnly(path: string, mode: number): void {
-  if (process.platform === "win32") {
-    execFileSync("icacls", [path, "/inheritance:r", "/grant:r", `${windowsPrincipal()}:(F)`], { stdio: "ignore" });
-  } else {
-    chmodSync(path, mode);
-  }
-}
-
-function writeAtomic(path: string, content: string, mode?: number): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    if (mode !== undefined) {
-      // Lock down permissions on an empty file before writing secret bytes.
-      writeFileSync(tmp, "", { encoding: "utf8", mode });
-      restrictOwnerOnly(tmp, mode);
-      writeFileSync(tmp, content, "utf8");
-    } else {
-      writeFileSync(tmp, content, "utf8");
-    }
-    renameSync(tmp, path);
-  } catch (error) {
-    rmSync(tmp, { force: true });
-    throw error;
-  }
-}
-
 export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSchema>): ModelsView {
   const input = saveModelsSchema.parse(raw);
   const oldConfig = readModelsConfig(modelsPath);
   const oldKeys = readSavedKeys(modelsPath);
 
   if (input.providers.length === 0 && Object.values(input.text).every((v) => !v)) {
-    rmSync(modelsPath, { force: true });
-    rmSync(keysPathOf(modelsPath), { force: true });
+    commitFilePair([
+      { path: modelsPath, content: undefined },
+      { path: keysPathOf(modelsPath), content: undefined },
+    ]);
     return { providers: [], text: {} };
   }
 
@@ -231,8 +200,10 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
   }
 
   const config = modelsSchema.parse({ providers, text, ...(params ? { params } : {}), ...(prices ? { prices } : {}) });
-  writeAtomic(modelsPath, `${JSON.stringify(config, null, 2)}\n`);
-  writeAtomic(keysPathOf(modelsPath), `${JSON.stringify(nextKeys, null, 2)}\n`, 0o600);
+  commitFilePair([
+    { path: modelsPath, content: `${JSON.stringify(config, null, 2)}\n` },
+    { path: keysPathOf(modelsPath), content: `${JSON.stringify(nextKeys, null, 2)}\n`, mode: 0o600 },
+  ]);
   return describeModels(modelsPath);
 }
 
@@ -258,13 +229,23 @@ export async function testModelConnection(
   const sameTarget = Boolean(existingSameType && effectiveProviderUrl(existingSameType) === url);
   const resolved = sameTarget && existingSameType ? resolveProviderKey(input.provider, existingSameType, saved) : { apiKey: undefined, source: "none" as const };
   const apiKey = resolved.source === "env" ? resolved.apiKey : input.apiKey?.trim() || resolved.apiKey;
+  const scrub = createProxyScrubber(modelsPath);
+  let proxyFetch: typeof fetch | undefined;
+  if (!options.fetch) {
+    try {
+      proxyFetch = resolveProxyFetch(modelsPath);
+    } catch (error) {
+      return { ok: false, error: scrub(error instanceof Error ? error.message : String(error)) };
+    }
+  }
   return testConnection({
     provider: input.provider,
     model: input.model,
     type,
     url,
     apiKey,
-    fetch: options.fetch,
+    fetch: options.fetch ?? proxyFetch,
+    scrub,
     timeout: options.timeout,
   });
 }

@@ -1,0 +1,57 @@
+{
+  "title": {
+    "en": "Haruka Academy: Sea Breeze Festival",
+    "zh": "遥风学园：海风文化祭"
+  },
+  "summary": {
+    "en": "April sea breeze drifts through Class 2-B at Haruka Academy, overlooking the harbor of Seireki Town. Twenty-one days remain before the Sea Breeze Culture Festival—and the Literature Club's merger notice just reached Mio Kamishiro's desk, while an unfinished closing song, a campus rumor wall, and a seven-year-old founding issue wait behind closed doors.",
+    "zh": "四月的海风吹进俯瞰青砾町港湾的遥风学园二年 B 组。距离海风文化祭还有二十一天——文学部的并部审查通知刚刚送到神代澪桌上，一首尚未写完的压轴新歌、一面不断升温的流言墙，以及七年前的创刊旧稿，正等你在春风里一一推开门。"
+  },
+  "cover": "cover.webp",
+  "theme": "stage",
+  "style": "style.css",
+  "main": "official.narrator-dialogue",
+  "plugins": [
+    "official.narrator-dialogue",
+    "official.scene",
+    "official.time",
+    "official.sheet",
+    "official.relations",
+    "official.plot",
+    "official.lore",
+    "official.bookkeeper",
+    "official.guide",
+    "official.journal"
+  ],
+  "settings": {
+    "official.narrator-dialogue": {
+      "world": { "file": { "en": "world.en.md", "zh": "world.zh.md" } }
+    },
+    "official.scene": {
+      "places": { "file": { "en": "scene-places.en.json", "zh": "scene-places.zh.json" } },
+      "cast": { "file": { "en": "scene-cast.en.json", "zh": "scene-cast.zh.json" } },
+      "times": { "file": { "en": "scene-times.en.json", "zh": "scene-times.zh.json" } },
+      "start": {
+        "place": "classroom-2b",
+        "present": ["kamishiro-mio", "asakura-rin"]
+      }
+    },
+    "official.time": {
+      "clock": { "file": { "en": "time.en.json", "zh": "time.zh.json" } }
+    },
+    "official.sheet": {
+      "values": { "file": { "en": "values.en.json", "zh": "values.zh.json" } },
+      "rules": { "file": { "en": "rules.en.json", "zh": "rules.zh.json" } }
+    },
+    "official.relations": {
+      "entities": { "file": { "en": "relations-entities.en.json", "zh": "relations-entities.zh.json" } },
+      "relations": { "file": { "en": "relations-edges.en.json", "zh": "relations-edges.zh.json" } }
+    },
+    "official.plot": {
+      "points": { "file": { "en": "plot.en.json", "zh": "plot.zh.json" } }
+    },
+    "official.lore": {
+      "entries": { "file": { "en": "lore.en.json", "zh": "lore.zh.json" } }
+    }
+  }
+}
