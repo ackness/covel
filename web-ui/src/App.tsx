@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { ConfirmProvider } from "@/components/ConfirmDialog.tsx";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
+import { ThemeRescueBanners } from "@/components/SafeModeBanner.tsx";
 import { Shell } from "@/components/Shell.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { useRetryableLazy } from "@/hooks/use-retryable-lazy.ts";
@@ -29,7 +30,7 @@ function ViewFallback({ label }: { label: string }) {
   );
 }
 
-/** Surfaces Vite lazy-chunk preload failures as a non-destructive Toast without losing user drafts. */
+/** Surfaces Vite lazy-chunk preload failures and app-level theme/rescue toasts without losing user drafts. */
 function PreloadErrorListener() {
   const { t } = useApp();
   const { toast } = useToast();
@@ -37,15 +38,24 @@ function PreloadErrorListener() {
     const onPreloadError = () => {
       toast({ title: t("error_boundary_title"), description: t("unavailable"), variant: "warning", durationMs: 6500 });
     };
+    const onAppToast = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ titleKey: string; values?: Record<string, string | number>; variant?: "default" | "success" | "warning" | "destructive" }>).detail;
+      if (!detail?.titleKey) return;
+      toast({ title: t(detail.titleKey, detail.values), variant: detail.variant ?? "default" });
+    };
     window.addEventListener("covel:preload-error", onPreloadError);
-    return () => window.removeEventListener("covel:preload-error", onPreloadError);
+    window.addEventListener("covel:toast", onAppToast);
+    return () => {
+      window.removeEventListener("covel:preload-error", onPreloadError);
+      window.removeEventListener("covel:toast", onAppToast);
+    };
   }, [t, toast]);
   return null;
 }
 
 function AppWorkspace() {
   const {
-    info, offline, language, encodedGameId, settingsOpen, settingsFocusModels,
+    info, offline, language, encodedGameId, settingsOpen, settingsTab,
     gameSettingsOpen, closeSettings, setGameSettingsOpen, refreshStart, t,
   } = useApp();
   const [homeRetry, setHomeRetry] = useState(0);
@@ -85,6 +95,7 @@ function AppWorkspace() {
     <ToastProvider closeLabel={t("close")}>
       <PreloadErrorListener />
       <ConfirmProvider>
+        {!settingsOpen && !gameSettingsOpen ? <ThemeRescueBanners /> : null}
         <Shell>
           <ErrorBoundary
             resetKey={encodedGameId ?? "home"}
@@ -122,7 +133,7 @@ function AppWorkspace() {
             onRefresh={reloadPage}
           >
             <Suspense fallback={null}>
-              <SettingsDialog key={settingsFocusModels ? "models" : "general"} initialTab={settingsFocusModels ? "models" : "general"} />
+              <SettingsDialog initialTab={settingsTab} />
             </Suspense>
           </ErrorBoundary>
         ) : null}

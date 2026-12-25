@@ -1,7 +1,9 @@
 import { ChevronDown } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { postApi, type NetworkView } from "@/api/client.ts";
+import { ActionBar } from "@/components/ActionBar.tsx";
 import { PanelSection, SettingRow, SurfaceCard } from "@/components/patterns.tsx";
+import { SecretInput } from "@/components/SecretInput.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
@@ -9,8 +11,9 @@ import { Input } from "@/components/ui/input.tsx";
 import { Switch } from "@/components/ui/switch.tsx";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
+import type { DirtyGuard } from "./index.tsx";
 
-export function NetworkTab() {
+export function NetworkTab({ registerDirtyGuard }: { registerDirtyGuard?: (guard: DirtyGuard | null) => void }) {
   const { info, refreshStart, t } = useApp();
   const { toast } = useToast();
 
@@ -24,6 +27,22 @@ export function NetworkTab() {
   const [authOpen, setAuthOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+
+  const isDirty = Boolean(
+    info?.canEditModels &&
+    (proxyUrl.trim() !== (initialNet?.proxyUrl ?? "").trim() ||
+      noProxy.split(",").map((s) => s.trim()).filter(Boolean).join(",") !== (initialNet?.noProxy ?? []).join(",") ||
+      useEnv !== (initialNet?.useEnv ?? true) ||
+      username.trim() !== "" ||
+      password !== "" ||
+      clearAuth),
+  );
+
+  useEffect(() => {
+    if (!registerDirtyGuard) return;
+    registerDirtyGuard(() => ({ dirty: isDirty, busy }));
+    return () => registerDirtyGuard(null);
+  }, [registerDirtyGuard, isDirty, busy]);
 
   if (!info) return null;
   const net = info.network;
@@ -145,12 +164,14 @@ export function NetworkTab() {
                 <label htmlFor="proxy-pass" className="text-xs text-muted-foreground">
                   {t("proxy_password")}
                 </label>
-                <Input
+                <SecretInput
                   id="proxy-pass"
-                  type="password"
-                  autoComplete="new-password"
                   value={password}
                   aria-label={t("proxy_password")}
+                  showLabel={t("show_secret")}
+                  hideLabel={t("hide_secret")}
+                  clearLabel={t("clear")}
+                  onClear={() => setPassword("")}
                   onChange={(e) => setPassword(e.target.value)}
                 />
               </div>
@@ -179,36 +200,42 @@ export function NetworkTab() {
 
       {errorMsg ? <Alert variant="destructive">{errorMsg}</Alert> : null}
 
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {showClear ? (
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={busy}
-            onClick={() => void submit({ proxyUrl: "", noProxy: [], useEnv: true, clearAuth: true })}
-          >
-            {t("clear_proxy")}
-          </Button>
-        ) : null}
-        <Button
-          variant="primary"
-          size="sm"
-          loading={busy}
-          onClick={() => {
-            const list = noProxy.split(",").map((s) => s.trim()).filter(Boolean);
-            void submit({
-              proxyUrl: proxyUrl.trim(),
-              noProxy: list,
-              useEnv,
-              ...(username.trim() ? { username: username.trim() } : {}),
-              ...(password ? { password } : {}),
-              clearAuth,
-            });
-          }}
-        >
-          {t("save_proxy")}
-        </Button>
-      </div>
+      <ActionBar
+        dirty={isDirty}
+        dirtyLabel={t("unsaved_changes")}
+        end={
+          <>
+            {showClear ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                onClick={() => void submit({ proxyUrl: "", noProxy: [], useEnv: true, clearAuth: true })}
+              >
+                {t("clear_proxy")}
+              </Button>
+            ) : null}
+            <Button
+              variant="primary"
+              size="sm"
+              loading={busy}
+              onClick={() => {
+                const list = noProxy.split(",").map((s) => s.trim()).filter(Boolean);
+                void submit({
+                  proxyUrl: proxyUrl.trim(),
+                  noProxy: list,
+                  useEnv,
+                  ...(username.trim() ? { username: username.trim() } : {}),
+                  ...(password ? { password } : {}),
+                  clearAuth,
+                });
+              }}
+            >
+              {t("save_proxy")}
+            </Button>
+          </>
+        }
+      />
     </PanelSection>
   );
 }

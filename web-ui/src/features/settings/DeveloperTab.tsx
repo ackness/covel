@@ -29,6 +29,7 @@ export function DeveloperTab() {
   const [report, setReport] = useState<DebugReportView | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
   const [loading, setLoading] = useState(false);
+  const [savingRetention, setSavingRetention] = useState(false);
 
   const load = useCallback(async (game: string, signal?: AbortSignal) => {
     setLoading(true);
@@ -54,7 +55,10 @@ export function DeveloperTab() {
   const fmtCost = (cost?: number) => (cost === undefined ? t("debug_unpriced") : `$${cost < 0.01 ? cost.toFixed(5) : cost.toFixed(4)}`);
 
   const saveRetention = async (days: number, maxRecords: number) => {
+    if (savingRetention) return;
+    setSavingRetention(true);
     const res = await postApi<{ ok: true; retention: DebugRetentionView }>("/debug/retention", { days, maxRecords });
+    setSavingRetention(false);
     if ("ok" in res && res.ok) {
       toast({ title: t("saved"), variant: "success", durationMs: 2200 });
       void load(activeGame);
@@ -130,9 +134,10 @@ export function DeveloperTab() {
             <span className="text-xs text-muted-foreground">{t("debug_retention")}</span>
             <Select
               value={String(daysVal)}
+              disabled={savingRetention}
               onValueChange={(val) => void saveRetention(Number(val), maxVal)}
             >
-              <SelectTrigger aria-label={t("debug_retention")}>
+              <SelectTrigger aria-label={`${t("debug_retention")} (${t("debug_days", { count: daysVal })})`}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -146,9 +151,10 @@ export function DeveloperTab() {
           </div>
 
           <div className="space-y-1">
-            <span className="text-xs text-muted-foreground">{t("debug_retention")}</span>
+            <span className="text-xs text-muted-foreground">{t("debug_calls_count", { count: maxVal })}</span>
             <Select
               value={String(maxVal)}
+              disabled={savingRetention}
               onValueChange={(val) => void saveRetention(daysVal, Number(val))}
             >
               <SelectTrigger aria-label={t("debug_calls_count", { count: maxVal })}>

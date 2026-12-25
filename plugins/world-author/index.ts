@@ -13,6 +13,7 @@ export const worldManifestSchema = z.strictObject({
   title: nonEmptyMap,
   summary: z.record(z.string().min(1), z.string()).optional(),
   theme: slugSchema.optional(),
+  themeSettings: z.record(z.string(), z.union([z.boolean(), z.number().finite(), z.string()])).optional(),
   cover: z.string().regex(/^[\w-]+(?:\.[\w-]+)*\.(?:webp|png|jpg)$/).optional(),
   style: z.string().regex(/^[\w-]+(?:\.[\w-]+)*\.css$/).optional(),
   main: z.string().min(1),

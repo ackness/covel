@@ -70,6 +70,14 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) 
       setErrorMsg(t("data_import_rejected"));
       return;
     }
+    const ok = await confirm({
+      title: t("confirm_import_title"),
+      description: t("confirm_import_body"),
+      confirmLabel: t("confirm"),
+      cancelLabel: t("cancel"),
+      variant: "destructive",
+    });
+    if (!ok) return;
     const applied = applySettings(res.settings);
     if (!applied.ok) {
       setErrorMsg(t("unavailable"));
@@ -89,8 +97,16 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) 
     else setErrorMsg(t("unavailable"));
   };
 
-  const handleRestore = () => {
+  const handleRestore = async () => {
     setErrorMsg("");
+    const ok = await confirm({
+      title: t("confirm_restore_title"),
+      description: t("confirm_restore_body"),
+      confirmLabel: t("confirm"),
+      cancelLabel: t("cancel"),
+      variant: "destructive",
+    });
+    if (!ok) return;
     const res = restoreSettingsBackup(undefined, schemas);
     if (!res.ok) {
       setErrorMsg(t(res.reason === "storage_failed" ? "unavailable" : "data_no_backup"));
@@ -158,7 +174,7 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) 
               <Archive aria-hidden="true" />
               {t("data_backup")}
             </Button>
-            <Button variant="secondary" size="sm" disabled={!snap} onClick={handleRestore}>
+            <Button variant="secondary" size="sm" disabled={!snap} onClick={() => void handleRestore()}>
               <RotateCcw aria-hidden="true" />
               {t("data_restore_backup")}
             </Button>
@@ -194,7 +210,16 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) 
         {info.publicMode ? (
           <EmptyState icon={<HardDrive aria-hidden="true" />} title={t("media_public_unavailable")} />
         ) : mediaError ? (
-          <Alert variant="destructive">{t("unavailable")}</Alert>
+          <Alert
+            variant="destructive"
+            action={
+              <Button variant="outline" size="xs" onClick={() => void loadMedia()}>
+                {t("retry")}
+              </Button>
+            }
+          >
+            {t("unavailable")}
+          </Alert>
         ) : !media ? (
           <p className="text-xs text-muted-foreground">{t("loading")}</p>
         ) : (

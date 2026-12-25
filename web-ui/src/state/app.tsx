@@ -1,11 +1,19 @@
 import type { Json } from "#kernel";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  applyThemeStyles, fetchStart, resolveMode, resolveTheme, syncPublicModelFlag,
+  applyThemeStyles, fetchStart, syncPublicModelFlag,
   type OpenHandoff, type Start, type ViewsEvent, type WorldInfo,
 } from "@/api/client.ts";
 import { useRouteHash } from "@/hooks/use-route-hash.ts";
-import { DEFAULT_THEME_ID, initialWorld, subscribeBrowserSaves, syncBrowserGames } from "@/lib/headless.ts";
+import {
+  DEFAULT_THEME_ID, enforceSafeModeOnDocument, initialWorld, isSafeMode, loadAppearance, loadCustomThemes,
+  loadScopedAppearance, loadThemeSettings, resolveEffectiveAppearance, saveAppearance, saveScopedAppearance,
+  saveThemeSettings, setSafeMode, subscribeBrowserSaves, syncBrowserGames,
+} from "@/lib/headless.ts";
+import {
+  SENTINEL_DELAY_MS, THEME_TRIAL_SECONDS, checkUiVisibilityHealth, createEscapeRescueDetector,
+  exitSafeModeUrl, isBuiltinTheme, type ThemeTrialSnapshot,
+} from "@/lib/theme-rescue.ts";
 import { useOverlayCount } from "@/state/overlays.tsx";
 
 export type Mode = "dark" | "light";
@@ -17,6 +25,7 @@ export type ActiveGameBridge = {
   error: string;
   call: (name: string, input: Json, at?: number) => Promise<GameCallResult>;
 };
+export type ThemeTrialState = { remaining: number; snapshot: ThemeTrialSnapshot };
 
 function readStoredMode(): Mode | null {
   const v = localStorage.getItem("mode");
@@ -39,6 +48,10 @@ function syncDocumentLocale(language: string, readingWidth: ReadingWidth): void 
   }
 }
 
+function emitAppToast(titleKey: string, options?: { values?: Record<string, string | number>; variant?: "default" | "success" | "warning" | "destructive" }): void {
+  dispatchEvent(new CustomEvent("covel:toast", { detail: { titleKey, ...options } }));
+}
+
 export type AppContextValue = {
   info: Start | null;
   loading: boolean;
@@ -49,6 +62,9 @@ export type AppContextValue = {
   mode: Mode | null;
   activeMode: Mode;
   dualMode: boolean;
+  fellBackFrom: string | undefined;
+  safeMode: boolean;
+  themeTrial: ThemeTrialState | null;
   readingWidth: ReadingWidth;
   lookingAt: string | undefined;
   activeWorld: WorldInfo | undefined;
@@ -56,6 +72,7 @@ export type AppContextValue = {
   gameId: string | null;
   modelLost: boolean;
   settingsOpen: boolean;
+  settingsTab: string;
   settingsFocusModels: boolean;
   gameSettingsOpen: boolean;
   openOverlays: number;
@@ -68,8 +85,14 @@ export type AppContextValue = {
   setReadingWidth: (next: ReadingWidth) => void;
   setLookingAt: (worldId: string) => void;
   reapplyAppearance: () => void;
+  enterSafeMode: (opts?: { revertToDefault?: boolean; toastKey?: string }) => void;
+  exitSafeMode: () => void;
+  resetAppearanceSafe: () => void;
+  startThemeTrial: (snapshot: ThemeTrialSnapshot) => void;
+  keepThemeTrial: () => void;
+  revertThemeTrial: (auto?: boolean) => void;
   refreshStart: () => Promise<Start | null>;
-  openSettings: (focusModels?: boolean) => void;
+  openSettings: (target?: boolean | string) => void;
   closeSettings: () => void;
   setGameSettingsOpen: (open: boolean) => void;
   setActiveGame: (next: ActiveGameBridge | null) => void;
@@ -86,6 +109,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const openOverlays = useOverlayCount();
   const openOverlaysRef = useRef(openOverlays);
   const staleHomeRef = useRef(false);
+  const lastFallbackRef = useRef<string | undefined>(undefined);
   const [info, setInfo] = useState<Start | null>(null);
   const [offline, setOffline] = useState(false);
   const [language, setLanguageState] = useState<string>(() => localStorage.getItem("language") ?? navigator.language ?? "en");
@@ -95,14 +119,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [lookingAt, setLookingAtState] = useState<string | undefined>(undefined);
   const [modelLost, setModelLost] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsFocusModels, setSettingsFocusModels] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<string>("general");
   const [gameSettingsRequested, setGameSettingsRequested] = useState(false);
   const [activeGame, setActiveGame] = useState<ActiveGameBridge | null>(null);
   const [appearanceRev, setAppearanceRev] = useState(0);
+  const [safeMode, setSafeModeState] = useState<boolean>(() => isSafeMode());
+  const [themeTrial, setThemeTrial] = useState<ThemeTrialState | null>(null);
 
   const loadSeq = useRef(0);
   const handoffRef = useRef<OpenHandoff | undefined>(undefined);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const themeTrialRef = useRef<ThemeTrialState | null>(null);
+  themeTrialRef.current = themeTrial;
 
   const loadStart = useCallback(async (lang: string): Promise<Start | null> => {
     const seq = ++loadSeq.current;
@@ -160,11 +188,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [openOverlays, encodedGameId, language, loadStart]);
 
-  /* Sync cross-tab IndexedDB save changes on Home in public mode, deferring while any modal is open. */
+  /* Sync cross-tab IndexedDB save mutations across ALL views so GameSettingsSheet never flashes stale deleted saves. */
   useEffect(() => {
-    if (!info?.publicMode || encodedGameId) return;
+    if (!info?.publicMode) return;
     const ac = new AbortController();
     subscribeBrowserSaves((msg) => {
+      if (msg.type === "deleted" || msg.type === "renamed" || msg.type === "remapped") {
+        setInfo((prev) => {
+          if (!prev) return prev;
+          const games =
+            msg.type === "deleted"
+              ? prev.games.filter((g) => !msg.ids.includes(g.id))
+              : msg.type === "renamed"
+                ? prev.games.map((g) =>
+                    g.id === msg.id ? { ...g, ...(msg.title ? { title: msg.title } : { title: undefined }) } : g,
+                  )
+                : prev.games.map((g) => (g.id === msg.oldId ? { ...g, id: msg.newId } : g));
+          return { ...prev, games };
+        });
+      }
+      if (encodedGameId) return;
       if (msg.type === "saved" && msg.rev !== 1) return;
       if (openOverlaysRef.current > 0) {
         staleHomeRef.current = true;
@@ -184,24 +227,190 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return initialWorld(info, lookingAt);
   }, [info, gameId, lookingAt]);
 
-  const themeResolution = useMemo(() => {
-    if (!info) return { active: undefined, own: DEFAULT_THEME_ID, meta: undefined, custom: undefined };
-    return resolveTheme(info.themes, theme, activeWorld);
-  }, [info, theme, activeWorld]);
+  const effectiveAppearance = useMemo(() => {
+    void appearanceRev;
+    if (!info) return undefined;
+    return resolveEffectiveAppearance({
+      themes: info.themes,
+      globalTheme: theme,
+      globalMode: mode,
+      globalOverrides: loadAppearance(),
+      globalThemeSettings: loadThemeSettings(),
+      worldTheme: activeWorld?.theme,
+      worldThemeSettings: activeWorld?.themeSettings,
+      worldScope: activeWorld ? loadScopedAppearance("world", activeWorld.id) : undefined,
+      gameScope: gameId ? loadScopedAppearance("game", gameId) : undefined,
+      customThemes: loadCustomThemes(),
+    });
+  }, [info, theme, mode, activeWorld, gameId, appearanceRev]);
 
-  const activeTheme = themeResolution.active ?? DEFAULT_THEME_ID;
-  const activeMode = useMemo<Mode>(
-    () => resolveMode(themeResolution.meta, mode, themeResolution.custom?.mode),
-    [themeResolution.meta, mode, themeResolution.custom?.mode],
-  );
-  const dualMode = (themeResolution.meta?.modes.length ?? 1) > 1;
+  const activeTheme = effectiveAppearance?.resolution.active ?? DEFAULT_THEME_ID;
+  const activeMode: Mode = effectiveAppearance?.mode ?? "dark";
+  const dualMode = (effectiveAppearance?.resolution.meta?.modes.length ?? 1) > 1;
+  const fellBackFrom = effectiveAppearance?.resolution.fellBackFrom;
   const gameSettingsOpen = gameSettingsRequested && encodedGameId !== null;
 
+  const setTheme = useCallback((next: string) => {
+    localStorage.setItem("theme", next);
+    setThemeState(next);
+  }, []);
+
+  const setMode = useCallback((next: Mode) => {
+    localStorage.setItem("mode", next);
+    setModeState(next);
+  }, []);
+
+  const reapplyAppearance = useCallback(() => {
+    setAppearanceRev((n) => n + 1);
+  }, []);
+
+  const enterSafeMode = useCallback((opts?: { revertToDefault?: boolean; toastKey?: string }) => {
+    setThemeTrial(null);
+    if (opts?.revertToDefault) {
+      if (gameId) {
+        const cur = loadScopedAppearance("game", gameId);
+        if (cur?.theme) {
+          const { theme: _drop, ...rest } = cur;
+          saveScopedAppearance("game", gameId, Object.keys(rest).length > 0 ? rest : undefined);
+        }
+      }
+      if (activeWorld) {
+        const cur = loadScopedAppearance("world", activeWorld.id);
+        if (cur?.theme) {
+          const { theme: _drop, ...rest } = cur;
+          saveScopedAppearance("world", activeWorld.id, Object.keys(rest).length > 0 ? rest : undefined);
+        }
+      }
+      localStorage.setItem("theme", DEFAULT_THEME_ID);
+      setThemeState(DEFAULT_THEME_ID);
+    }
+    setSafeMode(true);
+    enforceSafeModeOnDocument(document);
+    setSafeModeState(true);
+    setAppearanceRev((n) => n + 1);
+    if (opts?.toastKey) emitAppToast(opts.toastKey, { variant: "warning" });
+  }, [gameId, activeWorld]);
+
+  const exitSafeMode = useCallback(() => {
+    exitSafeModeUrl();
+    setSafeMode(false);
+    setSafeModeState(false);
+    setAppearanceRev((n) => n + 1);
+  }, []);
+
+  const resetAppearanceSafe = useCallback(() => {
+    setThemeTrial(null);
+    localStorage.setItem("theme", DEFAULT_THEME_ID);
+    setThemeState(DEFAULT_THEME_ID);
+    saveAppearance({});
+    saveThemeSettings({});
+    if (activeWorld) saveScopedAppearance("world", activeWorld.id, undefined);
+    if (gameId) saveScopedAppearance("game", gameId, undefined);
+    exitSafeModeUrl();
+    setSafeMode(false);
+    setSafeModeState(false);
+    setAppearanceRev((n) => n + 1);
+    emitAppToast("reset_theme", { variant: "success" });
+  }, [activeWorld, gameId]);
+
+  const startThemeTrial = useCallback((snapshot: ThemeTrialSnapshot) => {
+    if (isSafeMode()) return;
+    setThemeTrial({ remaining: THEME_TRIAL_SECONDS, snapshot });
+  }, []);
+
+  const keepThemeTrial = useCallback(() => {
+    setThemeTrial(null);
+  }, []);
+
+  const revertThemeTrial = useCallback((auto = false) => {
+    const current = themeTrialRef.current;
+    if (!current) return;
+    const { snapshot } = current;
+    setThemeTrial(null);
+    if (snapshot.scope === "global") {
+      if (snapshot.prevTheme !== undefined) {
+        localStorage.setItem("theme", snapshot.prevTheme);
+        setThemeState(snapshot.prevTheme);
+      } else {
+        localStorage.removeItem("theme");
+        setThemeState(DEFAULT_THEME_ID);
+      }
+      if (snapshot.prevMode !== undefined) {
+        if (snapshot.prevMode) localStorage.setItem("mode", snapshot.prevMode);
+        else localStorage.removeItem("mode");
+        setModeState(snapshot.prevMode);
+      }
+      if (snapshot.prevOverrides !== undefined) saveAppearance(snapshot.prevOverrides);
+      if (snapshot.prevThemeSettings !== undefined) saveThemeSettings(snapshot.prevThemeSettings);
+    } else if (snapshot.scopeId) {
+      const nextScoped = {
+        ...(snapshot.prevTheme !== undefined ? { theme: snapshot.prevTheme } : {}),
+        ...(snapshot.prevMode ? { mode: snapshot.prevMode } : {}),
+        ...(snapshot.prevOverrides && Object.keys(snapshot.prevOverrides).length > 0 ? { overrides: snapshot.prevOverrides } : {}),
+        ...(snapshot.prevThemeSettings && Object.keys(snapshot.prevThemeSettings).length > 0 ? { themeSettings: snapshot.prevThemeSettings } : {}),
+      };
+      saveScopedAppearance(snapshot.scope, snapshot.scopeId, Object.keys(nextScoped).length > 0 ? nextScoped : undefined);
+    }
+    setAppearanceRev((n) => n + 1);
+    if (auto) emitAppToast("theme_auto_reverted", { variant: "warning" });
+  }, []);
+
+  /* Layer 2: 5x quick Escape within 2s triggers Safe Mode immediately. */
+  useEffect(() => {
+    const onKeyDown = createEscapeRescueDetector(() => enterSafeMode());
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [enterSafeMode]);
+
+  /* Layer 3: 15-second trial countdown auto-reverts if not confirmed. */
+  const hasThemeTrial = themeTrial !== null;
+  useEffect(() => {
+    if (!hasThemeTrial) return;
+    const timer = setInterval(() => {
+      const current = themeTrialRef.current;
+      if (!current) return;
+      if (current.remaining <= 1) {
+        revertThemeTrial(true);
+      } else {
+        setThemeTrial({ ...current, remaining: current.remaining - 1 });
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [hasThemeTrial, revertThemeTrial]);
+
+  /* Apply styles & schedule Layer 4 300ms DOM visibility sentinel for external/custom themes. */
   useEffect(() => {
     if (!info) return;
     document.title = activeWorld ? `${activeWorld.title} - Covel` : "Covel";
-    void applyThemeStyles(info.themes, theme, mode, activeWorld, gameId);
-  }, [info, theme, mode, activeWorld, gameId, appearanceRev]);
+    let cancelled = false;
+    let sentinelTimer: ReturnType<typeof setTimeout> | null = null;
+    const activeId = effectiveAppearance?.resolution.active;
+    const isRiskyTheme = Boolean(!safeMode && (effectiveAppearance?.resolution.custom || (activeId && !isBuiltinTheme(activeId))));
+
+    void applyThemeStyles(info.themes, theme, mode, activeWorld, gameId).then(() => {
+      if (cancelled || !isRiskyTheme || isSafeMode()) return;
+      sentinelTimer = setTimeout(() => {
+        if (cancelled || isSafeMode()) return;
+        const health = checkUiVisibilityHealth(document, window);
+        if (!health.healthy) {
+          enterSafeMode({ revertToDefault: true, toastKey: "theme_auto_reverted" });
+        }
+      }, SENTINEL_DELAY_MS);
+    });
+
+    return () => {
+      cancelled = true;
+      if (sentinelTimer) clearTimeout(sentinelTimer);
+    };
+  }, [info, theme, mode, activeWorld, gameId, appearanceRev, safeMode, effectiveAppearance, enterSafeMode]);
+
+  /* One-time subtle notice when a stored legacy/uninstalled theme ID falls back to default. */
+  useEffect(() => {
+    if (!info || safeMode || !fellBackFrom) return;
+    if (lastFallbackRef.current === fellBackFrom) return;
+    lastFallbackRef.current = fellBackFrom;
+    emitAppToast("theme_fallback_notice", { values: { names: fellBackFrom }, variant: "warning" });
+  }, [info, safeMode, fellBackFrom]);
 
   const t = useCallback((key: string, values?: Record<string, string | number>): string => {
     let text = info?.texts[key] ?? key;
@@ -218,20 +427,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLanguageState(next);
   }, []);
 
-  const setTheme = useCallback((next: string) => {
-    localStorage.setItem("theme", next);
-    setThemeState(next);
-  }, []);
-
-  const setMode = useCallback((next: Mode) => {
-    localStorage.setItem("mode", next);
-    setModeState(next);
-  }, []);
-
   const toggleMode = useCallback(() => {
     if (!dualMode) return;
-    setMode(activeMode === "dark" ? "light" : "dark");
-  }, [dualMode, activeMode, setMode]);
+    const nextMode: Mode = activeMode === "dark" ? "light" : "dark";
+    if (gameId) {
+      const gameScoped = loadScopedAppearance("game", gameId);
+      if (gameScoped?.mode) {
+        saveScopedAppearance("game", gameId, { ...gameScoped, mode: nextMode });
+        setAppearanceRev((n) => n + 1);
+        return;
+      }
+    }
+    if (activeWorld) {
+      const worldScoped = loadScopedAppearance("world", activeWorld.id);
+      if (worldScoped?.mode) {
+        saveScopedAppearance("world", activeWorld.id, { ...worldScoped, mode: nextMode });
+        setAppearanceRev((n) => n + 1);
+        return;
+      }
+    }
+    setMode(nextMode);
+  }, [dualMode, activeMode, gameId, activeWorld, setMode]);
 
   const setReadingWidth = useCallback((next: ReadingWidth) => {
     localStorage.setItem("readingWidth", next);
@@ -242,20 +458,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLookingAtState(worldId);
   }, []);
 
-  const reapplyAppearance = useCallback(() => {
-    setAppearanceRev((n) => n + 1);
-  }, []);
-
   const refreshStart = useCallback(() => loadStart(language), [loadStart, language]);
 
-  const openSettings = useCallback((focusModels = false) => {
-    setSettingsFocusModels(focusModels);
+  const openSettings = useCallback((target: boolean | string = false) => {
+    const nextTab = typeof target === "string" ? target : target ? "models" : "general";
+    setSettingsTab(nextTab);
     setSettingsOpen(true);
   }, []);
 
   const closeSettings = useCallback(() => {
     setSettingsOpen(false);
-    setSettingsFocusModels(false);
+    setSettingsTab("general");
   }, []);
 
   const setGameSettingsOpen = useCallback((open: boolean) => {
@@ -268,10 +481,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void loadStart(language);
   }, [language, loadStart]);
 
-  const navigateGame = useCallback((gameId: string, handoff?: OpenHandoff) => {
+  const navigateGame = useCallback((targetId: string, handoff?: OpenHandoff) => {
     setGameSettingsRequested(false);
     handoffRef.current = handoff;
-    location.hash = `#/${encodeURIComponent(gameId)}`;
+    location.hash = `#/${encodeURIComponent(targetId)}`;
   }, []);
 
   const consumeHandoff = useCallback(() => {
@@ -292,6 +505,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     mode,
     activeMode,
     dualMode,
+    fellBackFrom,
+    safeMode,
+    themeTrial,
     readingWidth,
     lookingAt,
     activeWorld,
@@ -299,7 +515,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     gameId,
     modelLost,
     settingsOpen,
-    settingsFocusModels,
+    settingsTab,
+    settingsFocusModels: settingsTab === "models",
     gameSettingsOpen,
     openOverlays,
     activeGame,
@@ -311,6 +528,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setReadingWidth,
     setLookingAt,
     reapplyAppearance,
+    enterSafeMode,
+    exitSafeMode,
+    resetAppearanceSafe,
+    startThemeTrial,
+    keepThemeTrial,
+    revertThemeTrial,
     refreshStart,
     openSettings,
     closeSettings,
@@ -321,10 +544,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     consumeHandoff,
     clearModelLost,
   }), [
-    info, offline, language, theme, activeTheme, mode, activeMode, dualMode, readingWidth, lookingAt, activeWorld,
-    encodedGameId, gameId, modelLost, settingsOpen, settingsFocusModels, gameSettingsOpen, openOverlays, activeGame, t, setLanguage,
-    setTheme, setMode, toggleMode, setReadingWidth, setLookingAt, reapplyAppearance, refreshStart,
-    openSettings, closeSettings, setGameSettingsOpen, navigateHome, navigateGame, consumeHandoff, clearModelLost,
+    info, offline, language, theme, activeTheme, mode, activeMode, dualMode, fellBackFrom, safeMode, themeTrial,
+    readingWidth, lookingAt, activeWorld, encodedGameId, gameId, modelLost, settingsOpen, settingsTab,
+    gameSettingsOpen, openOverlays, activeGame, t, setLanguage, setTheme, setMode, toggleMode, setReadingWidth,
+    setLookingAt, reapplyAppearance, enterSafeMode, exitSafeMode, resetAppearanceSafe, startThemeTrial,
+    keepThemeTrial, revertThemeTrial, refreshStart, openSettings, closeSettings, setGameSettingsOpen,
+    navigateHome, navigateGame, consumeHandoff, clearModelLost,
   ]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

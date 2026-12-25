@@ -263,6 +263,10 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
       },
     })),
   });
+  const importConfirm = page.locator('[data-slot="confirm-dialog"]');
+  await importConfirm.waitFor({ state: "visible" });
+  await importConfirm.getByRole("button", { name: "Confirm" }).click();
+  await importConfirm.waitFor({ state: "detached" });
   await clickTab("Plugins");
   assert.equal(await dialog.getByRole("combobox", { name: "Passage length" }).textContent(), "Short");
   await dialog.getByRole("combobox", { name: "Perspective" }).click();
@@ -601,7 +605,7 @@ test("phone 390x844 & zh-CN: localized tabbed Settings modal and Game Settings S
     body: JSON.stringify({ world: "mistport", language: "zh-CN", gameplay: "story", extensions: [] }),
   })).json()) as { id: string };
   await page.goto(`${server.url}/#/${encodeURIComponent(created.id)}`);
-  await page.locator("header").getByRole("button", { name: "\u8c03\u6574" }).click();
+  await page.locator('[data-slot="mobile-nav"]').getByRole("button", { name: "\u63d2\u4ef6" }).click();
   const sheet = page.locator('[data-slot="sheet-content"]');
   await sheet.waitFor({ state: "visible" });
   await sheet.getByRole("combobox", { name: "\u7bc7\u5e45\u957f\u5ea6" }).waitFor({ state: "visible" });
