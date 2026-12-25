@@ -528,7 +528,7 @@ export default function WorldEditorDialog({
                 ) : null}
               </TabsContent>
 
-              <TabsContent value="plugins" className="mt-0 space-y-3">
+              <TabsContent value="plugins" forceMount className={cn("mt-0 space-y-3", tab !== "plugins" && "hidden")}>
                 {orderedSchemaPlugins.map((pluginId) => {
                   const pluginInfo = allPlugins.find((p) => p.id === pluginId);
                   const values = cachedRef.current[pluginId] ?? {};

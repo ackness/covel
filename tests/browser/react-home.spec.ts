@@ -21,7 +21,7 @@ after(async () => {
 async function openReactApp(
   t: TestContext,
   options: { server: DemoServer; viewport?: Viewport; locale?: string; allowHttpErrors?: boolean },
-): Promise<{ page: Page; cspViolations: string[]; errors: string[]; assertClean: () => void }> {
+): Promise<{ page: Page; cspViolations: string[]; errors: string[]; assertClean: () => Promise<void> }> {
   const context = await browser.newContext({
     viewport: options.viewport ?? VIEWPORTS.desktop,
     locale: options.locale ?? "en-US",
@@ -54,13 +54,15 @@ async function openReactApp(
   await page.locator('[data-slot="home-view"][data-ui="react"]').waitFor({ state: "visible" });
   const collectCsp = async () => {
     const found = await page.evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []);
+    cspViolations.length = 0;
     cspViolations.push(...found);
   };
   return {
     page,
     cspViolations,
     errors,
-    assertClean: () => {
+    assertClean: async () => {
+      await collectCsp();
       assert.deepEqual(cspViolations, [], `CSP violations:\n${cspViolations.join("\n")}`);
       assert.deepEqual(errors, [], `Browser errors:\n${errors.join("\n")}`);
     },
@@ -143,10 +145,7 @@ test("React Home: 4 official worlds, 2-click start, Getting Ready, removed-world
   await page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: toggleName }).click();
   assert.notEqual(await page.evaluate(() => document.documentElement.dataset.mode), initialMode);
   await assertNoOverflow(page, "react home desktop toggled mode");
-
-  const csp = await page.evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []);
-  assert.deepEqual(csp, [], `unexpected CSP violations: ${csp.join("; ")}`);
-  assert.deepEqual(app.errors, [], `unexpected browser errors: ${app.errors.join("; ")}`);
+  await app.assertClean();
 });
 
 test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Check, 409 conflict recovery, Save)", async (t) => {
@@ -172,12 +171,23 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
   await page.locator('[data-slot="home-hero"] h1', { hasText: "A brass observatory" }).waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Edit world" }).waitFor({ state: "visible" });
 
-  // Open World Editor, edit title/summary, run Check (0 problems).
+  // Open World Editor, edit title/summary, verify SchemaForm edits survive Basics <-> Plugin settings tab toggles, run Check (0 problems).
   await page.getByRole("button", { name: "Edit world" }).click();
   const editorDlg = page.locator('[data-slot="world-editor-dialog"]');
   await editorDlg.waitFor({ state: "visible" });
   await editorDlg.locator("#editor-title").fill("Cloud Lens Revised");
   await editorDlg.locator("#editor-summary").fill("Edited cleanly in React World Editor.");
+  await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
+  const firstPluginField = editorDlg.locator('[data-plugin] textarea, [data-plugin] input:not([type="checkbox"])').first();
+  await firstPluginField.waitFor({ state: "visible" });
+  const origPluginVal = await firstPluginField.inputValue();
+  const draftPluginVal = `${origPluginVal} [tab-check]`.trim();
+  await firstPluginField.fill(draftPluginVal);
+  await editorDlg.getByRole("tab", { name: "World" }).click();
+  await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
+  assert.equal(await firstPluginField.inputValue(), draftPluginVal, "SchemaForm draft must persist across editor tab toggles");
+  await firstPluginField.fill(origPluginVal);
+  await editorDlg.getByRole("tab", { name: "World" }).click();
   await editorDlg.getByRole("button", { name: "Check" }).click();
   await editorDlg.locator('[data-slot="editor-status"]').getByText(/0 problems/i).waitFor({ state: "visible" });
 
@@ -212,10 +222,7 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
   await editorDlg.locator("#editor-lang").waitFor({ state: "visible" });
   await editorDlg.getByRole("button", { name: "Cancel" }).click();
   await editorDlg.waitFor({ state: "detached" });
-
-  const csp = await page.evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []);
-  assert.deepEqual(csp, []);
-  assert.deepEqual(app.errors, []);
+  await app.assertClean();
 });
 
 test("React Home: public mode hides authoring & shows no-model banner, corrupt models.json shows alert, phone zh-CN & ru-RU 0px overflow", async (t) => {
@@ -225,29 +232,25 @@ test("React Home: public mode hides authoring & shows no-model banner, corrupt m
   assert.equal(await pub.page.getByRole("button", { name: "Create world" }).count(), 0);
   await pub.page.locator('[data-slot="no-model-banner"]').waitFor({ state: "visible" });
   await pub.page.locator('[data-slot="no-model-banner"]').getByRole("button", { name: "Set up models" }).waitFor({ state: "visible" });
-  assert.deepEqual(
-    await pub.page.evaluate(() => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []),
-    [],
-  );
-  pub.assertClean();
+  await pub.assertClean();
 
   // 2. Corrupt models.json shows destructive Alert on Home.
   const badServer = await startServer(t, { args: ["--ui", "react"] });
   await writeFile(badServer.modelsPath, "{ broken json");
   const bad = await openReactApp(t, { server: badServer, viewport: VIEWPORTS.desktop });
   await bad.page.locator('[data-slot="model-config-error"]').waitFor({ state: "visible" });
-  bad.assertClean();
+  await bad.assertClean();
 
   // 3. Phone 390x844 in zh-CN: 0px overflow on Home + expanded Getting Ready + World Author dialog.
   const zhPhone = await openReactApp(t, { server: pubServer, viewport: VIEWPORTS.phone, locale: "zh-CN" });
   await assertNoOverflow(zhPhone.page, "react home phone zh-CN");
   await zhPhone.page.locator('[data-slot="getting-ready"] button').first().click();
   await assertNoOverflow(zhPhone.page, "react home phone zh-CN getting ready open");
-  zhPhone.assertClean();
+  await zhPhone.assertClean();
 
   // 4. Phone 390x844 in ru-RU: 0px overflow & Russian strings rendered.
   const ruPhone = await openReactApp(t, { server: pubServer, viewport: VIEWPORTS.phone, locale: "ru-RU" });
   await ruPhone.page.locator('[data-slot="home-hero"]').getByRole("button", { name: "\u041d\u0430\u0447\u0430\u0442\u044c" }).waitFor({ state: "visible" });
   await assertNoOverflow(ruPhone.page, "react home phone ru-RU");
-  ruPhone.assertClean();
+  await ruPhone.assertClean();
 });

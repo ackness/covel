@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
-import { useTrackOverlay } from "@/state/overlays.tsx";
+import { OverlayTracker } from "@/state/overlays.tsx";
 
 export function Sheet({ ...props }: ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="sheet" {...props} />;
@@ -53,9 +53,9 @@ export function SheetContent({
   closeLabel,
   ...props
 }: ComponentProps<typeof DialogPrimitive.Content> & VariantProps<typeof sheetVariants> & { closeLabel: string }) {
-  useTrackOverlay(true);
   return (
     <SheetPortal>
+      <OverlayTracker />
       <SheetOverlay />
       <DialogPrimitive.Content data-slot="sheet-content" className={cn(sheetVariants({ side }), className)} {...props}>
         {children}

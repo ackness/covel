@@ -12,7 +12,7 @@ import { useApp } from "@/state/app.tsx";
  * - Semantic `<main id="main-content">` landmark hosting the active feature view
  */
 export function Shell({ children }: { children: ReactNode }) {
-  const { info, activeWorld, encodedGameId, activeMode, dualMode, toggleMode, openSettings, setGameSettingsOpen, t } = useApp();
+  const { info, activeWorld, encodedGameId, activeMode, dualMode, openOverlays, toggleMode, openSettings, setGameSettingsOpen, t } = useApp();
   const inGame = encodedGameId !== null;
   const sessionId = encodedGameId
     ? (() => { try { return decodeURIComponent(encodedGameId); } catch { return encodedGameId; } })()
@@ -21,7 +21,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const modeLabel = isDark ? t("light_mode") : t("dark_mode");
 
   return (
-    <div className="relative flex h-dvh w-full overflow-hidden bg-background text-foreground">
+    <div data-open-overlays={openOverlays} className="relative flex h-dvh w-full overflow-hidden bg-background text-foreground">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:start-3 focus:top-3 focus:z-[var(--z-toast)] focus:rounded-md focus:border focus:border-primary focus:bg-popover focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-[var(--shadow-md)]"

@@ -44,3 +44,9 @@ export function useTrackOverlay(active = true): void {
     return registerOverlay();
   }, [active, registerOverlay]);
 }
+
+/** Mount inside a Radix Portal so controlled closed overlays (`open={false}`) never increment `openOverlays`. */
+export function OverlayTracker(): null {
+  useTrackOverlay(true);
+  return null;
+}
