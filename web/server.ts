@@ -523,7 +523,7 @@ export function createWeb(options: WebOptions) {
         }
         if (id === "update" && action === undefined) {
           const input = await body(request, packUpdateSchema);
-          const prepared = await prepareUpdatePack({ ...input, gamesPath: gamesPath!, fetch: getPackFetch() });
+          const prepared = await prepareUpdatePack({ ...input, packsDir: packsDir!, gamesPath: gamesPath!, fetch: getPackFetch() });
           return sendJson(response, await serializeTrust(async () => {
             const { record, affectedPluginIds } = commitPreparedPack(prepared, { packsDir: packsDir!, gamesPath: gamesPath! });
             await refreshAfterTrust(affectedPluginIds);

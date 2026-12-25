@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
@@ -11,12 +11,15 @@ import { test, type TestContext } from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
 import {
   addTrustedSource,
+  commitPreparedPack,
   fetchCatalog,
   installFromCatalog,
   installFromGitHub,
   installFromZip,
   listInstalledPacks,
   parseGitHubSpec,
+  prepareUpdatePack,
+  prepareZipPack,
   readTrustedSources,
   removeInstalledPack,
   removeTrustedSource,
@@ -39,10 +42,12 @@ export function makeTestZip(
     deflate?: boolean;
     unixMode?: number;
     flags?: number;
+    cdFlags?: number;
     spoofUncompSize?: number;
     corruptCrc?: boolean;
     lfhName?: string;
     zeroLfhSizes?: boolean;
+    dataDescriptor?: boolean;
   }[],
   opts: { eocdCount?: number } = {},
 ): Buffer {
@@ -55,6 +60,7 @@ export function makeTestZip(
     const method = e.deflate ? 8 : 0;
     const crc = ((crc32(raw) >>> 0) ^ (e.corruptCrc ? 1 : 0)) >>> 0;
     const flags = e.flags ?? 0;
+    const cdFlags = e.cdFlags ?? flags;
     const nameBuf = Buffer.from(e.name, "utf8");
     const lfhNameBuf = Buffer.from(e.lfhName ?? e.name, "utf8");
     const uncompSize = e.spoofUncompSize ?? raw.length;
@@ -70,12 +76,22 @@ export function makeTestZip(
     lfh.writeUInt16LE(lfhNameBuf.length, 26);
     lfhNameBuf.copy(lfh, 30);
     locals.push(lfh, comp);
+    let ddLen = 0;
+    if (e.dataDescriptor) {
+      const dd = Buffer.alloc(16);
+      dd.writeUInt32LE(0x08074b50, 0);
+      dd.writeUInt32LE(crc, 4);
+      dd.writeUInt32LE(comp.length, 8);
+      dd.writeUInt32LE(uncompSize, 12);
+      locals.push(dd);
+      ddLen = 16;
+    }
 
     const cd = Buffer.alloc(46 + nameBuf.length);
     cd.writeUInt32LE(0x02014b50, 0);
     cd.writeUInt16LE((3 << 8) | 20, 4);
     cd.writeUInt16LE(20, 6);
-    cd.writeUInt16LE(flags, 8);
+    cd.writeUInt16LE(cdFlags, 8);
     cd.writeUInt16LE(method, 10);
     cd.writeUInt32LE(crc, 16);
     cd.writeUInt32LE(comp.length, 20);
@@ -85,7 +101,7 @@ export function makeTestZip(
     cd.writeUInt32LE(offset, 42);
     nameBuf.copy(cd, 46);
     centrals.push(cd);
-    offset += lfh.length + comp.length;
+    offset += lfh.length + comp.length + ddLen;
   }
   const cdBuf = Buffer.concat(centrals);
   const eocd = Buffer.alloc(22);
@@ -865,8 +881,10 @@ test("H1 Codex R1 regressions: unmanaged dir protection, transactional replace/r
     { name: "pkg/world.json", data: '{"ok":true}', deflate: true },
   ]);
   assert.throws(() => parseZip(badDeflateDir), (e: { code?: string }) => e.code === "invalid_input");
-  const validDataDesc = makeTestZip([{ name: "a.txt", data: "hello", deflate: true, flags: 0x08, zeroLfhSizes: true }]);
+  const validDataDesc = makeTestZip([{ name: "a.txt", data: "hello", deflate: true, flags: 0x08, cdFlags: 0x08, zeroLfhSizes: true, dataDescriptor: true }]);
   assert.equal(parseZip(validDataDesc).files[0]!.data.toString("utf8"), "hello");
+  const splitBit3 = makeTestZip([{ name: "a.txt", data: "hello", deflate: true, flags: 0x08, cdFlags: 0, zeroLfhSizes: true }]);
+  assert.throws(() => parseZip(splitBit3), (e: { code?: string }) => e.code === "invalid_input");
   const mismatchedLfh = makeTestZip([{ name: "a.txt", data: "hello", deflate: true, flags: 0, zeroLfhSizes: true }]);
   assert.throws(() => parseZip(mismatchedLfh), (e: { code?: string }) => e.code === "invalid_input");
   const truncatedEocd = makeTestZip(
@@ -890,4 +908,143 @@ test("H1 Codex R1 regressions: unmanaged dir protection, transactional replace/r
     (await fetch(pubBase + "/packs/remove", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slug: "x" }) })).status,
     403,
   );
+});
+
+test("H1 Codex R2 regressions: dual packsDir binding, vanished dir update, 2nd-JSON & rollback-race guards, cross-source subpath, short ref @, ENOSPC cleanup, and PG models precedence", async (t: TestContext) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-h1-r2-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsA = join(root, "packs-a");
+  const packsB = join(root, "packs-b");
+  const gamesPath = join(root, "games.db");
+  const mkWorld = (title: string) =>
+    makeTestZip([
+      { name: "w/world.json", data: JSON.stringify({ title: { en: title }, summary: { en: title }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: title } } }), deflate: true },
+    ]);
+
+  // #1a. Dual --packs roots sharing one --games: packsB NEVER lists, deletes, or overwrites packsB/draft using packsA's record!
+  installFromZip({ zipBytes: mkWorld("Draft A"), packsDir: packsA, gamesPath, slug: "draft" });
+  await mkdir(join(packsB, "draft"), { recursive: true });
+  await writeFile(join(packsB, "draft", "notes.txt"), "hands off");
+  assert.equal(listInstalledPacks(packsB, gamesPath).length, 0);
+  assert.throws(() => removeInstalledPack({ slug: "draft", packsDir: packsB, gamesPath }), (e: { code?: string }) => e.code === "not_allowed");
+  assert.throws(() => installFromZip({ zipBytes: mkWorld("Evil"), packsDir: packsB, gamesPath, slug: "draft", replace: true }), (e: { code?: string }) => e.code === "not_allowed");
+  await assert.rejects(() => prepareUpdatePack({ slug: "draft", packsDir: packsB, gamesPath }), (e: { code?: string }) => e.code === "not_found");
+  assert.equal(await readFile(join(packsB, "draft", "notes.txt"), "utf8"), "hands off");
+  assert.equal(existsSync(join(packsA, "draft", "world.json")), true);
+
+  // #1b. Update target directory moved away between prepare and commit -> returns 404 not_found (never recreates dir)!
+  const ghFetch: typeof fetch = async () => new Response(new Uint8Array(mkWorld("Vanish v2")), { status: 200 });
+  await installFromGitHub({ spec: "covel-ai/vanish", packsDir: packsA, gamesPath, slug: "vanish", fetch: ghFetch });
+  const preparedVanish = await prepareUpdatePack({ slug: "vanish", packsDir: packsA, gamesPath, fetch: ghFetch });
+  await rm(join(packsA, "vanish"), { recursive: true, force: true });
+  assert.throws(() => commitPreparedPack(preparedVanish, { packsDir: packsA, gamesPath }), (e: { code?: string }) => e.code === "not_found");
+  assert.equal(existsSync(join(packsA, "vanish")), false);
+
+  // #2a. 2nd JSON commit failure (trusted.json) rolls back BOTH replace and remove cleanly (dir + installed.json + trusted.json)!
+  installFromZip({ zipBytes: makeV3PluginPackZip({ id: "ann.tx2", versionTag: "v1" }), packsDir: packsA, gamesPath, slug: "tx2" });
+  const tx2Perm = inspectPermissions(findPacks({ packs: packsA }), gamesPath, "en").find((p) => p.id === "ann.tx2")!;
+  grantPermission(findPacks({ packs: packsA }), gamesPath, { id: "ann.tx2", digest: tx2Perm.digest!, uses: [] });
+  const failSecondRename = () => {
+    let n = 0;
+    return ((src: Parameters<typeof renameSync>[0], dst: Parameters<typeof renameSync>[1]) => {
+      n += 1;
+      if (n === 2) throw Object.assign(new Error("simulated EIO on trusted.json"), { code: "EIO" });
+      return renameSync(src, dst);
+    }) as typeof renameSync;
+  };
+  assert.throws(
+    () => commitPreparedPack(prepareZipPack({ zipBytes: mkWorld("World Only"), slug: "tx2", replace: true }), { packsDir: packsA, gamesPath, hooks: { rename: failSecondRename() } }),
+    (e: { code?: string }) => e.code === "unavailable",
+  );
+  assert.equal(existsSync(join(packsA, "tx2", "plugin.json")), true, "replace rollback must restore old plugin dir");
+  assert.equal(listInstalledPacks(packsA, gamesPath).find((p) => p.slug === "tx2")?.pluginId, "ann.tx2");
+  assert.ok(trustFile(gamesPath).trusted["ann.tx2"], "replace rollback must preserve trusted.json");
+  assert.throws(
+    () => removeInstalledPack({ slug: "tx2", packsDir: packsA, gamesPath, hooks: { rename: failSecondRename() } }),
+    (e: { code?: string }) => e.code === "unavailable",
+  );
+  assert.equal(existsSync(join(packsA, "tx2", "plugin.json")), true, "remove rollback must restore old plugin dir");
+  assert.ok(listInstalledPacks(packsA, gamesPath).some((p) => p.slug === "tx2"));
+  assert.ok(trustFile(gamesPath).trusted["ann.tx2"], "remove rollback must preserve trusted.json");
+
+  // #2b. Concurrent replacement of targetDir between rename-in and failed JSON commit preserves BOTH live dir and backup and throws 409 conflict!
+  installFromZip({ zipBytes: mkWorld("Race Orig"), packsDir: packsA, gamesPath, slug: "race2" });
+  const raceTarget = join(packsA, "race2");
+  assert.throws(
+    () =>
+      commitPreparedPack(prepareZipPack({ zipBytes: mkWorld("Race A"), slug: "race2", replace: true }), {
+        packsDir: packsA,
+        gamesPath,
+        hooks: {
+          beforeJsonCommit: () => {
+            rmSync(raceTarget, { recursive: true, force: true });
+            const freshDir = join(root, "concurrent-b");
+            rmSync(freshDir, { recursive: true, force: true });
+            renameSync(join(packsB, "draft"), freshDir);
+            renameSync(freshDir, raceTarget);
+          },
+          rename: (() => { throw Object.assign(new Error("fail json"), { code: "EIO" }); }) as typeof renameSync,
+        },
+      }),
+    (e: { code?: string }) => e.code === "conflict",
+  );
+  assert.equal(await readFile(join(raceTarget, "notes.txt"), "utf8"), "hands off", "rollback must NEVER delete a concurrently replaced directory");
+  assert.ok(readdirSync(root).some((n) => n.startsWith(".covel-backup-")), "backup must be preserved when live directory changed");
+
+  // #3. Cross-source ZIP update inherits subpath from prior GitHub and catalog installs!
+  const multiRepo = (ver: string) =>
+    makeTestZip([
+      { name: "repo-main/world.json", data: JSON.stringify({ title: { en: `Root ${ver}` }, summary: { en: "R" }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: ver } } }), deflate: true },
+      { name: "repo-main/shelf/world.json", data: JSON.stringify({ title: { en: `Shelf ${ver}` }, summary: { en: "S" }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: ver } } }), deflate: true },
+    ]);
+  const repoFetch: typeof fetch = async () => new Response(new Uint8Array(multiRepo("v1")), { status: 200 });
+  const ghShelf = await installFromGitHub({ spec: "covel-ai/demo#shelf", packsDir: packsA, gamesPath, slug: "ghshelf", fetch: repoFetch });
+  assert.equal(ghShelf.title, "Shelf v1");
+  const ghToZip = await updateInstalledPack({ slug: "ghshelf", packsDir: packsA, gamesPath, zipBytes: multiRepo("v2") });
+  assert.equal(ghToZip.title, "Shelf v2", "GitHub -> ZIP update without --subpath must inherit #shelf");
+
+  const catSrv = createServer((_, res) => {
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entries: [{ id: "cshelf", title: "Shelf", github: "covel-ai/demo#shelf" }] }));
+  });
+  await new Promise<void>((resolve) => catSrv.listen(0, "127.0.0.1", resolve));
+  t.after(() => catSrv.close());
+  const catBase = `http://127.0.0.1:${(catSrv.address() as AddressInfo).port}`;
+  addTrustedSource(gamesPath, catBase);
+  const catFetch: typeof fetch = async (input, init) => (String(input).startsWith("https://codeload.github.com/") ? repoFetch(input, init) : fetch(input, init));
+  const catShelf = await installFromCatalog({ catalogUrl: `${catBase}/catalog.json`, entryId: "cshelf", packsDir: packsA, gamesPath, fetch: catFetch });
+  assert.equal(catShelf.title, "Shelf v1");
+  const catToZip = await updateInstalledPack({ slug: "cshelf", packsDir: packsA, gamesPath, zipBytes: multiRepo("v3") });
+  assert.equal(catToZip.title, "Shelf v3", "Catalog -> ZIP update without --subpath must inherit #shelf");
+
+  // #4. Short-format GitHub spec splits on FIRST '@' only so invalid refs like main@next are rejected (not truncated to main).
+  assert.throws(() => parseGitHubSpec("covel-ai/demo@main@next"), (e: { code?: string }) => e.code === "invalid_input");
+  assert.throws(() => parseGitHubSpec("covel-ai/demo@"), (e: { code?: string }) => e.code === "invalid_input");
+
+  // #6. PostgreSQL resolveTrustGames keeps models-before-packs precedence (preserving existing assets dir when default models + custom packs).
+  assert.equal(
+    resolveTrustGames({ games: "postgres://u:p@host/db", models: join(root, "default-data", "models.json"), packs: join(root, "custom-packs") }),
+    join(root, "default-data", "games.db"),
+  );
+
+  // #8. Mid-write ENOSPC during commitJsonFiles cleans up ALL .covel-tmp-* and .covel-bak-* files!
+  let writeCount = 0;
+  assert.throws(
+    () =>
+      commitPreparedPack(prepareZipPack({ zipBytes: mkWorld("NoSpace"), slug: "nospace" }), {
+        packsDir: packsA,
+        gamesPath,
+        hooks: {
+          writeFd: (fd, data) => {
+            writeCount += 1;
+            if (writeCount === 2) {
+              writeFileSync(fd, Buffer.from(data).subarray(0, 4));
+              throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+            }
+            writeFileSync(fd, data);
+          },
+        },
+      }),
+    (e: { code?: string }) => e.code === "unavailable",
+  );
+  assert.equal(readdirSync(root).filter((n) => n.startsWith(".covel-tmp-") || n.startsWith(".covel-bak-")).length, 0, "ENOSPC must leave zero .covel-tmp/.covel-bak files");
 });

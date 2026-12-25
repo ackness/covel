@@ -56,7 +56,8 @@ export function createPluginsSection(): HTMLElement {
       if (stale) return;
       if (kind === "grant" && res.error.code === "conflict") {
         const latest = await fetch(address("/permissions")).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-        if (latest && Array.isArray(latest.permissions) && state.language === reqLang) state.info.permissions = latest.permissions;
+        if (state.language !== reqLang || !section.isConnected || !section.closest("dialog[open]")) return;
+        if (latest && Array.isArray(latest.permissions)) state.info.permissions = latest.permissions;
         confirmingId = undefined;
         notices.set(perm.id, t("perm_changed_retry"));
       } else {

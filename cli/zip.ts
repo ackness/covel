@@ -82,7 +82,7 @@ export function parseZip(buf: Buffer, options: { subpath?: string; stripRoot?: b
     if (localOff + 30 > cdOff || buf.readUInt32LE(localOff) !== 0x04034b50) throw fail("invalid_input", "Corrupt ZIP local file header");
     const lfhFlags = buf.readUInt16LE(localOff + 6), lfhNameLen = buf.readUInt16LE(localOff + 26);
     const dataStart = localOff + 30 + lfhNameLen + buf.readUInt16LE(localOff + 28);
-    if ((lfhFlags & 1) !== 0 || buf.readUInt16LE(localOff + 8) !== method || dataStart + comp > cdOff) {
+    if ((lfhFlags & 1) !== 0 || (lfhFlags & 0x08) !== (flags & 0x08) || buf.readUInt16LE(localOff + 8) !== method || dataStart + comp > cdOff) {
       throw fail("invalid_input", "Inconsistent ZIP local file header");
     }
     if ((lfhFlags & 0x08) === 0 && (buf.readUInt32LE(localOff + 14) !== crc || buf.readUInt32LE(localOff + 18) !== comp || buf.readUInt32LE(localOff + 22) !== uncomp)) {

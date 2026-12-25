@@ -53,10 +53,9 @@ export function resolveStorageTarget(games?: string, databaseUrl = process.env.C
 export function resolveTrustGames(options: { games?: string; models?: string; packs?: string }, databaseUrl = process.env.COVEL_DATABASE_URL): string {
   const target = resolveStorageTarget(options.games, databaseUrl);
   if (target.kind === "sqlite") return target.path;
-  if (options.models && options.models !== defaultModels) return join(dirname(options.models), "games.db");
-  if (options.packs && options.packs !== defaultPacks) return join(dirname(options.packs), "games.db");
-  const fallback = options.models ?? options.packs;
-  return fallback ? join(dirname(fallback), "games.db") : ":memory:";
+  if (options.models) return join(dirname(options.models), "games.db");
+  if (options.packs) return join(dirname(options.packs), "games.db");
+  return ":memory:";
 }
 
 export async function createProgram(options: { games: string; models?: string; debug?: string; packs?: string; worlds?: string; themes?: string }) {
