@@ -47,60 +47,30 @@ function underTarget(t: { easy: UnderEntry; normal: UnderEntry; hard: UnderEntry
 }
 
 const d20Schema = z.strictObject({
-  kind: z.literal("d20"),
-  dice: diceSchema.default("1d20"),
-  targets: totalTargets.default({ easy: 7, normal: 11, hard: 15, extreme: 19 }),
-  edge: z.boolean().default(true),
-  partial: z.int().min(0).max(100).default(0),
-  critical: criticalSchema,
+  kind: z.literal("d20"), dice: diceSchema.default("1d20"), targets: totalTargets.default({ easy: 7, normal: 11, hard: 15, extreme: 19 }),
+  edge: z.boolean().default(true), partial: z.int().min(0).max(100).default(0), critical: criticalSchema,
 });
 
-const percentileSchema = z
-  .strictObject({
-    kind: z.literal("percentile"),
-    dice: diceSchema.default("1d100"),
-    base: targetInt.default(50),
-    targets: z
-      .strictObject({
-        easy: underEntry.default({ percent: 150, shift: 0 }),
-        normal: underEntry.default({ percent: 100, shift: 0 }),
-        hard: underEntry.default({ percent: 50, shift: 0 }),
-        extreme: underEntry.optional(),
-      })
-      .default({ easy: { percent: 150, shift: 0 }, normal: { percent: 100, shift: 0 }, hard: { percent: 50, shift: 0 }, extreme: { percent: 20, shift: 0 } }),
-    edge: z.boolean().default(true),
-    partial: z.int().min(0).max(100).default(0),
-    critical: criticalSchema,
-  })
-  .refine(({ targets, base }) => {
-    const [e, n, h, x] = DIFFICULTIES.map((d) => underTarget(targets, base, d));
-    return e! >= n! && n! >= h! && h! >= x!;
-  }, "targets must not get easier");
+const percentileSchema = z.strictObject({
+  kind: z.literal("percentile"), dice: diceSchema.default("1d100"), base: targetInt.default(50),
+  targets: z.strictObject({
+    easy: underEntry.default({ percent: 150, shift: 0 }), normal: underEntry.default({ percent: 100, shift: 0 }),
+    hard: underEntry.default({ percent: 50, shift: 0 }), extreme: underEntry.optional(),
+  }).default({ easy: { percent: 150, shift: 0 }, normal: { percent: 100, shift: 0 }, hard: { percent: 50, shift: 0 }, extreme: { percent: 20, shift: 0 } }),
+  edge: z.boolean().default(true), partial: z.int().min(0).max(100).default(0), critical: criticalSchema,
+}).refine(({ targets, base }) => { const [e, n, h, x] = DIFFICULTIES.map((d) => underTarget(targets, base, d)); return e! >= n! && n! >= h! && h! >= x!; }, "targets must not get easier");
 
-const poolSchema = z
-  .strictObject({
-    kind: z.literal("pool"),
-    dice: z.int().min(1).max(100).default(3),
-    sides: z.int().min(2).max(100).default(10),
-    success: z.int().min(2).max(100).default(8),
-    targets: totalTargets.default({ easy: 1, normal: 2, hard: 3, extreme: 4 }),
-    edge: z.enum(["off", "dice", "reroll"]).default("dice"),
-    partial: z.int().min(0).max(10).default(0),
-    critical: criticalSchema,
-  })
-  .refine(({ sides, success }) => success <= sides, "success threshold cannot exceed die sides");
+const poolSchema = z.strictObject({
+  kind: z.literal("pool"), dice: z.int().min(1).max(100).default(3), sides: z.int().min(2).max(100).default(10),
+  success: z.int().min(2).max(100).default(8), targets: totalTargets.default({ easy: 1, normal: 2, hard: 3, extreme: 4 }),
+  edge: z.enum(["off", "dice", "reroll"]).default("dice"), partial: z.int().min(0).max(10).default(0), critical: criticalSchema,
+}).refine(({ sides, success }) => success <= sides, "success threshold cannot exceed die sides");
 
 export const systemSchema = z.discriminatedUnion("kind", [d20Schema, percentileSchema, poolSchema]);
 export type CheckSystem = z.infer<typeof systemSchema>;
 
 /** Matches V3's original 1d20 rules when a world specifies no custom system. */
-export const DEFAULT_SYSTEM: CheckSystem = {
-  kind: "d20",
-  dice: "1d20",
-  targets: { easy: 7, normal: 11, hard: 15, extreme: 19 },
-  edge: true,
-  partial: 3,
-};
+export const DEFAULT_SYSTEM: CheckSystem = { kind: "d20", dice: "1d20", targets: { easy: 7, normal: 11, hard: 15, extreme: 19 }, edge: true, partial: 3 };
 
 export const stepDifficulty = (base: Difficulty, extra: number): Difficulty =>
   DIFFICULTIES[Math.max(0, Math.min(DIFFICULTIES.length - 1, DIFFICULTIES.indexOf(base) + extra))]!;
@@ -111,14 +81,7 @@ const totalTarget = (t: z.infer<typeof totalTargets>, d: Difficulty) =>
 const pick = <T>(pair: [T, T], edge: Edge, better: (a: T, b: T) => boolean) =>
   (edge === "advantage" ? better(pair[0], pair[1]) : !better(pair[0], pair[1])) ? pair[0] : pair[1];
 
-export type ResolvedCheck = {
-  baseTarget: number;
-  target: number;
-  outcome: Outcome;
-  diceText: string;
-  hits?: number;
-  edgeHint: "" | "higher" | "lower" | "plus_die" | "minus_die";
-};
+export type ResolvedCheck = { baseTarget: number; target: number; outcome: Outcome; diceText: string; hits?: number; edgeHint: "" | "higher" | "lower" | "plus_die" | "minus_die" };
 
 export function formatRoll(rolls: number[], total: number, bonus: number, rating: number): string {
   if (rolls.length === 1 && bonus === 0 && rating === 0) return String(total);

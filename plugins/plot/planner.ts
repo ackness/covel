@@ -55,11 +55,8 @@ export const plannerSchema = z.strictObject({
 
 const planOutputSchema = z.object({
   points: z.array(z.object({
-    if: conditionSchema,
-    when: z.string().min(1).optional(),
-    tell: z.string().min(1).optional(),
-    choices: z.array(choiceSchema.omit({ id: true })).max(3).default([]),
-    rewards: z.array(rewardSchema).max(4).default([]),
+    if: conditionSchema, when: z.string().min(1).optional(), tell: z.string().min(1).optional(),
+    choices: z.array(choiceSchema.omit({ id: true })).max(3).default([]), rewards: z.array(rewardSchema).max(4).default([]),
   })).max(2),
 });
 
@@ -69,62 +66,49 @@ function parseJson(text: string): unknown {
   try { return JSON.parse(trimmed); } catch { return undefined; }
 }
 
-function validCondition(ifMap: Point["if"], currentValues: Map<string, number | string>): boolean {
+const validCondition = (ifMap: Point["if"], vals: Map<string, number | string>) => {
   const entries = Object.entries(ifMap);
   return entries.length > 0 && entries.every(([key, want]) => {
-    const now = currentValues.get(key);
+    const now = vals.get(key);
     if (now === undefined) return false;
-    if (Array.isArray(want)) return typeof now === "string" && want.length > 0;
-    return typeof now === "number" && (want.min !== undefined || want.max !== undefined) && (want.min === undefined || want.max === undefined || want.min <= want.max);
+    return Array.isArray(want) ? typeof now === "string" && want.length > 0
+      : typeof now === "number" && (want.min !== undefined || want.max !== undefined) && (want.min === undefined || want.max === undefined || want.min <= want.max);
   });
-}
+};
 
 export type WritableTarget = { kind: "number"; min: number; max: number; forward: boolean } | { kind: "stage"; stages: string[]; forward: boolean };
 
-function filterRewards(rewards: Reward[], writable: Map<string, WritableTarget>, currentValues: Map<string, number | string>, hasItems: boolean) {
-  return rewards.filter((r) => {
+const filterRewards = (rewards: Reward[], writable: Map<string, WritableTarget>, vals: Map<string, number | string>, hasItems: boolean) =>
+  rewards.filter((r) => {
     if ("item" in r) return hasItems;
-    const target = writable.get(r.value);
-    if (!target) return false;
-    if ("by" in r) return target.kind === "number" && r.by !== 0 && (!target.forward || r.by > 0);
-    if (target.kind !== "stage" || !target.stages.includes(r.to)) return false;
-    if (!target.forward) return true;
-    const now = currentValues.get(r.value);
-    return typeof now !== "string" || target.stages.indexOf(r.to) > target.stages.indexOf(now);
+    const t = writable.get(r.value);
+    if (!t) return false;
+    if ("by" in r) return t.kind === "number" && r.by !== 0 && (!t.forward || r.by > 0);
+    if (t.kind !== "stage" || !t.stages.includes(r.to)) return false;
+    const now = vals.get(r.value);
+    return !t.forward || typeof now !== "string" || t.stages.indexOf(r.to) > t.stages.indexOf(now);
   });
-}
 
 type PlanCtx = { language: string; t: (key: string, values?: Record<string, string | number>) => string; id: (word: string, taken?: (id: string) => boolean) => string };
 
 /** Asks the model for 0-2 new hidden `if`-gated events and validates them strictly against live values. */
 export async function planPoints(
-  llm: Client<typeof model.methods>,
-  ctx: PlanCtx,
-  passage: { before: string; news: string; story: string },
-  currentValues: Map<string, number | string>,
-  writable: Map<string, WritableTarget>,
-  hasItems: boolean,
-  existing: Point[],
-  room: number,
+  llm: Client<typeof model.methods>, ctx: PlanCtx, passage: { before: string; news: string; story: string },
+  currentValues: Map<string, number | string>, writable: Map<string, WritableTarget>, hasItems: boolean, existing: Point[], room: number,
 ): Promise<Point[]> {
   if (currentValues.size === 0 || room <= 0) return [];
   const language = new Intl.DisplayNames("en", { type: "language" }).of(ctx.language) ?? ctx.language;
-  const known = existing.slice(-20).map((p) => ({
-    id: p.id, ...(p.quest ? { quest: p.quest, goal: p.goal } : {}), ...(p.stage ? { stage: p.stage } : {}), ...(p.tell ? { tell: p.tell.slice(0, 120) } : {}),
-  }));
+  const known = existing.slice(-20).map((p) => ({ id: p.id, ...(p.quest ? { quest: p.quest, goal: p.goal } : {}), ...(p.stage ? { stage: p.stage } : {}), ...(p.tell ? { tell: p.tell.slice(0, 120) } : {}) }));
   const messages = [
     { role: "system" as const, text: ctx.t("planner_rules", { language }) },
     { role: "user" as const, text: JSON.stringify({ values: Object.fromEntries(currentValues), writable: Object.fromEntries(writable), existing: known, before: passage.before.slice(0, 600), news: passage.news, story: passage.story.slice(0, 1200) }) },
   ];
-  const tools = [{ name: "plan", description: ctx.t("planner_tool"), input: z.toJSONSchema(planOutputSchema, { io: "input" }) as Json }];
-  const answer = await llm.text({ purpose: "plan", messages, tools }).catch(() => undefined);
-  if (!answer) return [];
-  const call = answer.toolCalls.find((item) => item.name === "plan");
-  const parsed = planOutputSchema.safeParse(call ? (typeof call.input === "string" ? parseJson(call.input) : call.input) : parseJson(answer.text));
-  if (!parsed.success) return [];
+  const answer = await llm.text({ purpose: "plan", messages, tools: [{ name: "plan", description: ctx.t("planner_tool"), input: z.toJSONSchema(planOutputSchema, { io: "input" }) as Json }] }).catch(() => undefined);
+  const call = answer?.toolCalls.find((item) => item.name === "plan");
+  const parsed = answer ? planOutputSchema.safeParse(call ? (typeof call.input === "string" ? parseJson(call.input) : call.input) : parseJson(answer.text)) : undefined;
+  if (!parsed?.success) return [];
 
-  const takenIds = new Set(existing.map((p) => p.id));
-  const takenChoices = new Set(existing.flatMap((p) => p.choices.map((c) => c.id)));
+  const takenIds = new Set(existing.map((p) => p.id)), takenChoices = new Set(existing.flatMap((p) => p.choices.map((c) => c.id)));
   const accepted: Point[] = [];
   for (const item of parsed.data.points) {
     if (accepted.length >= room) break;
@@ -133,14 +117,14 @@ export async function planPoints(
     const choices = item.choices.flatMap((choice) => {
       const kept = filterRewards(choice.rewards, writable, currentValues, hasItems);
       if (choice.rewards.length > 0 && kept.length === 0 && !choice.tell) return [];
-      const choiceId = ctx.id("choice", (candidate) => takenChoices.has(candidate));
-      takenChoices.add(choiceId);
-      return [{ ...choice, id: choiceId, rewards: kept }];
+      const id = ctx.id("choice", (c) => takenChoices.has(c));
+      takenChoices.add(id);
+      return [{ ...choice, id, rewards: kept }];
     });
     if (!item.tell && choices.length === 0 && rewards.length === 0) continue;
-    const pointId = ctx.id("event", (candidate) => takenIds.has(candidate));
-    takenIds.add(pointId);
-    const checked = pointSchema.safeParse({ id: pointId, hidden: true, if: item.if, ...(item.when ? { when: item.when } : {}), ...(item.tell ? { tell: item.tell } : {}), choices, rewards });
+    const id = ctx.id("event", (c) => takenIds.has(c));
+    takenIds.add(id);
+    const checked = pointSchema.safeParse({ id, hidden: true, if: item.if, ...(item.when ? { when: item.when } : {}), ...(item.tell ? { tell: item.tell } : {}), choices, rewards });
     if (checked.success) accepted.push(checked.data);
   }
   return accepted;

@@ -2,25 +2,15 @@ import { z } from "zod";
 import { fail } from "#kernel";
 import type { CheckModifier } from "#contracts/modifiers";
 
-const idStr = z
-  .string()
-  .trim()
-  .min(1)
-  .max(40)
-  .refine((id) => !(id in {}), "this word means something else in the program");
+const idStr = z.string().trim().min(1).max(40).refine((id) => !(id in {}), "this word means something else in the program");
 
-export const attributeSchema = z
-  .strictObject({
-    id: idStr,
-    name: z.string().trim().min(1),
-    about: z.string().default("").describe("What checks this attribute covers, for the player and bookkeeper"),
-    base: z.int(),
-    min: z.int(),
-    max: z.int(),
-    kinds: z.array(z.string().trim().min(1).max(40)).default([]).describe("Check kinds this attribute applies to; defaults to its own id"),
-    formula: z.enum(["score", "value", "range"]).default("score").describe("How the score becomes a d20 modifier: score = floor((v-10)/2), value = v, range = 0..10"),
-  })
-  .refine(({ min, base, max }) => min <= base && base <= max && min < max, "base must lie between min and max");
+export const attributeSchema = z.strictObject({
+  id: idStr, name: z.string().trim().min(1),
+  about: z.string().default("").describe("What checks this attribute covers, for the player and bookkeeper"),
+  base: z.int(), min: z.int(), max: z.int(),
+  kinds: z.array(z.string().trim().min(1).max(40)).default([]).describe("Check kinds this attribute applies to; defaults to its own id"),
+  formula: z.enum(["score", "value", "range"]).default("score").describe("How the score becomes a d20 modifier: score = floor((v-10)/2), value = v, range = 0..10"),
+}).refine(({ min, base, max }) => min <= base && base <= max && min < max, "base must lie between min and max");
 export type Attribute = z.infer<typeof attributeSchema>;
 
 export const pointBuySchema = z.strictObject({
@@ -111,19 +101,11 @@ export function validateAllocation(attributes: Attribute[], scores: Record<strin
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** Computes the attribute contribution to a check under d20, percentile, or pool rules. */
-export function attributeModifier(
-  attributes: Attribute[],
-  scores: Record<string, number>,
-  kind: string,
-  system: "d20" | "percentile" | "pool",
-): CheckModifier[] {
+export function attributeModifier(attributes: Attribute[], scores: Record<string, number>, kind: string, system: "d20" | "percentile" | "pool"): CheckModifier[] {
   if (!kind || attributes.length === 0) return [];
   const attr = attributes.find((a) => same(a.id, kind) || a.kinds.some((k) => same(k, kind)));
   if (!attr) return [];
   const val = scores[attr.id] ?? attr.base;
-  if (system === "d20") {
-    const mod = attributeMod(attr, val);
-    return [{ reason: `${attr.name} (${signed(mod)})`, bonus: mod }];
-  }
+  if (system === "d20") { const mod = attributeMod(attr, val); return [{ reason: `${attr.name} (${signed(mod)})`, bonus: mod }]; }
   return [{ reason: `${attr.name} ${val}`, rating: val }];
 }

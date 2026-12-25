@@ -33,36 +33,20 @@ export const reasoningEfforts = ["provider-default", "none", "minimal", "low", "
 export type ReasoningEffort = (typeof reasoningEfforts)[number];
 
 export const modelParamsSchema = z.strictObject({
-  reasoningEffort: z.enum(reasoningEfforts).optional(),
-  maxOutputTokens: z.int().min(1).max(1_000_000).optional(),
-  temperature: z.number().min(0).max(2).optional(),
-  topP: z.number().min(0).max(1).optional(),
-  topK: z.int().min(1).optional(),
-  presencePenalty: z.number().min(-2).max(2).optional(),
-  frequencyPenalty: z.number().min(-2).max(2).optional(),
-  seed: z.int().optional(),
-  stopSequences: z.array(z.string().min(1)).max(16).optional(),
+  reasoningEffort: z.enum(reasoningEfforts).optional(), maxOutputTokens: z.int().min(1).max(1_000_000).optional(),
+  temperature: z.number().min(0).max(2).optional(), topP: z.number().min(0).max(1).optional(), topK: z.int().min(1).optional(),
+  presencePenalty: z.number().min(-2).max(2).optional(), frequencyPenalty: z.number().min(-2).max(2).optional(),
+  seed: z.int().optional(), stopSequences: z.array(z.string().min(1)).max(16).optional(),
 });
 export type ModelParams = z.infer<typeof modelParamsSchema>;
 
-export const modelPriceSchema = z.strictObject({
-  /** USD per 1M uncached input tokens. */
-  input: z.number().min(0),
-  /** USD per 1M output tokens. */
-  output: z.number().min(0),
-  /** USD per 1M cached input tokens (defaults to `input` when omitted). */
-  cached: z.number().min(0).optional(),
-});
+export const modelPriceSchema = z.strictObject({ input: z.number().min(0), output: z.number().min(0), cached: z.number().min(0).optional() });
 export type ModelPrice = z.infer<typeof modelPriceSchema>;
 
 export const modelsSchema = z.strictObject({
-  /** Configured providers by name (`openai-compatible`, `openai`, `anthropic`, or `google`). `key` names an environment variable; a key itself never goes into a file. */
   providers: z.record(z.string(), providerSchema),
-  /** Which model does what, as "provider/model". Purposes that are not listed use the default. */
   text: z.object({ default: z.string() }).catchall(z.string()),
-  /** Optional generation parameters per purpose ("default", "narrate", "judge", ...). Purpose fields override "default". */
   params: z.record(z.string(), modelParamsSchema).optional(),
-  /** Optional USD prices per 1M tokens, keyed by "provider/model" or bare "model". */
   prices: z.record(z.string(), modelPriceSchema).optional(),
 }).refine((c) => Object.values(c.text).every((v) => Boolean(parseModelRef(v, c.providers))), "Model references must use a known provider/model");
 export type ModelsConfig = z.infer<typeof modelsSchema>;
@@ -105,12 +89,8 @@ export function estimateCost(config: Pick<ModelsConfig, "prices"> | undefined, m
   return (Math.max(0, usage.input - cached) * price.input + cached * (price.cached ?? price.input) + Math.max(0, usage.output) * price.output) / 1_000_000;
 }
 
-const TIMEOUT = 180_000;
-const SPEECH_TIMEOUT = 60_000;
-const IMAGE_TIMEOUT = 120_000;
-const MAX_SPEECH_BYTES = 15 * 1024 * 1024;
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const MAX_IMAGE_HTTP_BYTES = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 256 * 1024;
+const TIMEOUT = 180_000, SPEECH_TIMEOUT = 60_000, IMAGE_TIMEOUT = 120_000;
+const MAX_SPEECH_BYTES = 15 * 1024 * 1024, MAX_IMAGE_BYTES = 5 * 1024 * 1024, MAX_IMAGE_HTTP_BYTES = Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 256 * 1024;
 
 const cappedFetch = (base: typeof fetch | undefined, limit: number): typeof fetch => async (input, init) => {
   const res = await (base ?? fetch)(input, init);
@@ -376,19 +356,10 @@ export function models(
       const longer = [...new Set([...fullKeys, ...(scrubTerms ?? []).filter(Boolean)])].sort((a, b) => b.length - a.length);
       const allNeedles = [...new Set([...longer, ...shortKeys])].sort((a, b) => b.length - a.length);
       const request = {
-        model,
-        abortSignal,
-        maxRetries: 0,
-        ...callParams,
+        model, abortSignal, maxRetries: 0, ...callParams,
         ...(reasoningEffort && reasoningEffort !== "provider-default" ? { reasoning: reasoningEffort } : {}),
-        messages: messages.map(({ role, text }) => ({ role, content: text })),
-        allowSystemInMessages: true,
-        tools: Object.fromEntries(
-          tools.map((t) => [
-            encode(t.name),
-            tool({ description: t.description, inputSchema: jsonSchema(t.input as JSONSchema7) }),
-          ]),
-        ),
+        messages: messages.map(({ role, text }) => ({ role, content: text })), allowSystemInMessages: true,
+        tools: Object.fromEntries(tools.map((t) => [encode(t.name), tool({ description: t.description, inputSchema: jsonSchema(t.input as JSONSchema7) })])),
       };
       let output = false;
       const attempt = async () => {
@@ -421,27 +392,15 @@ export function models(
         const [text, toolCalls, usage, reason] = await Promise.all([result.text, result.toolCalls, result.usage, result.finishReason]);
         if (reason === "length" || reason === "content-filter" || reason === "error") throw new Error(`stopped in the middle: ${reason}`);
         return {
-          model: name,
-          text: clean(text),
-          toolCalls: toolCalls.map((call) => ({
-            name: names.get(call.toolName) ?? call.toolName,
-            input: apiKey || scrub ? scrubJson(call.input as Json, clean) : (call.input as Json),
-          })),
-          usage: {
-            input: usage.inputTokens ?? 0,
-            cached: usage.inputTokenDetails.cacheReadTokens ?? 0,
-            output: usage.outputTokens ?? 0,
-          },
+          model: name, text: clean(text),
+          toolCalls: toolCalls.map((call) => ({ name: names.get(call.toolName) ?? call.toolName, input: apiKey || scrub ? scrubJson(call.input as Json, clean) : (call.input as Json) })),
+          usage: { input: usage.inputTokens ?? 0, cached: usage.inputTokenDetails.cacheReadTokens ?? 0, output: usage.outputTokens ?? 0 },
         };
       };
       try {
         for (const delay of [1000, 4000]) {
-          try {
-            return await attempt();
-          } catch (error) {
-            if (output || abortSignal.aborted || !temporary(error)) throw error;
-            await wait(delay, undefined, { signal: abortSignal });
-          }
+          try { return await attempt(); }
+          catch (error) { if (output || abortSignal.aborted || !temporary(error)) throw error; await wait(delay, undefined, { signal: abortSignal }); }
         }
         return await attempt();
       } catch (error) {

@@ -60,17 +60,11 @@ const state = {
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
-const isUsable = (i: Item) =>
-  i.usable || i.effects?.heal !== undefined || i.effects?.change !== undefined || i.effects?.move !== undefined;
-const isEquippable = (i: Item) =>
-  Boolean(i.equippable || i.equipped || i.slot || i.effects?.damage !== undefined || i.effects?.armor !== undefined);
-const hasFeature = (i: Item) =>
-  Boolean(i.equipped || i.equippable || i.slot || isUsable(i) || i.price !== undefined || i.effects);
-const normalize = (i: RawItem): Item => ({
-  ...i, about: i.about ?? "", count: i.count ?? 1, equipped: Boolean(i.equipped), usable: Boolean(i.usable),
-});
-const held = async (ctx: C): Promise<Item[]> =>
-  ((await ctx.state.get("held")) ?? ctx.settings.start.map((i, idx) => ({ ...i, id: i.id ?? `item-${idx + 1}` }))).map(normalize);
+const isUsable = (i: Item) => i.usable || i.effects?.heal !== undefined || i.effects?.change !== undefined || i.effects?.move !== undefined;
+const isEquippable = (i: Item) => Boolean(i.equippable || i.equipped || i.slot || i.effects?.damage !== undefined || i.effects?.armor !== undefined);
+const hasFeature = (i: Item) => Boolean(i.equipped || i.equippable || i.slot || isUsable(i) || i.price !== undefined || i.effects);
+const normalize = (i: RawItem): Item => ({ ...i, about: i.about ?? "", count: i.count ?? 1, equipped: Boolean(i.equipped), usable: Boolean(i.usable) });
+const held = async (ctx: C): Promise<Item[]> => ((await ctx.state.get("held")) ?? ctx.settings.start.map((i, idx) => ({ ...i, id: i.id ?? `item-${idx + 1}` }))).map(normalize);
 
 function resolvedShopId(ctx: C, item: { id?: string; name: string }): string | undefined {
   if (item.id) return item.id;
@@ -79,25 +73,15 @@ function resolvedShopId(ctx: C, item: { id?: string; name: string }): string | u
 }
 
 function findTemplate(ctx: C, query: string, alt?: string) {
-  const match = (name: string, resolvedId?: string) =>
-    resolvedId === query || same(name, query) || (alt !== undefined && (resolvedId === alt || same(name, alt)));
+  const match = (name: string, id?: string) => id === query || same(name, query) || (alt !== undefined && (id === alt || same(name, alt)));
   const shopHit = ctx.settings.shop.find((i) => match(i.name, resolvedShopId(ctx, i)));
   if (shopHit) return { tpl: shopHit, preferredId: resolvedShopId(ctx, shopHit) };
   const startIdx = ctx.settings.start.findIndex((i, idx) => match(i.name, startIdAt(i, idx)));
-  if (startIdx >= 0) {
-    const startHit = ctx.settings.start[startIdx]!;
-    return { tpl: startHit, preferredId: startIdAt(startHit, startIdx) };
-  }
-  return undefined;
+  return startIdx >= 0 ? { tpl: ctx.settings.start[startIdx]!, preferredId: startIdAt(ctx.settings.start[startIdx]!, startIdx) } : undefined;
 }
 
 const findHeldMatch = (list: Item[], query: string, found: ReturnType<typeof findTemplate>) =>
-  list.find(
-    (i) =>
-      i.id === query ||
-      same(i.name, query) ||
-      (found !== undefined && (i.id === found.preferredId || same(i.name, found.tpl.name))),
-  );
+  list.find((i) => i.id === query || same(i.name, query) || (found !== undefined && (i.id === found.preferredId || same(i.name, found.tpl.name))));
 
 async function findHeld(ctx: C, id: string) {
   const list = await held(ctx);
@@ -189,14 +173,18 @@ async function changeCurrencyValue(ctx: C, valueId: string, delta: number): Prom
   await ctx.use.sheet[ownerIdx]!.change({ id: valueId, by: delta });
 }
 
-function publicEffects(effects: Item["effects"]): ItemView["effects"] {
-  if (!effects) return undefined;
-  const clean: NonNullable<ItemView["effects"]> = {
-    ...(effects.damage !== undefined ? { damage: effects.damage } : {}),
-    ...(effects.armor !== undefined ? { armor: effects.armor } : {}),
-    ...(effects.check !== undefined ? { check: effects.check } : {}),
-    ...(effects.heal !== undefined ? { heal: effects.heal } : {}),
-  };
+function tradeTotal(name: string, knownPrice: number | undefined, price: number | undefined, count: number, verb: "costs" | "sells for") {
+  if (knownPrice !== undefined && price !== undefined && price !== knownPrice) throw fail("invalid_input", `${name} ${verb} ${knownPrice}, not ${price}`);
+  const unitPrice = knownPrice ?? price;
+  if (!unitPrice) throw fail("invalid_input", `No price for ${name}`);
+  const total = unitPrice * count;
+  if (!Number.isSafeInteger(total) || total < 1) throw fail("invalid_input", "Price out of range");
+  return { unitPrice, total };
+}
+
+function publicEffects(e: Item["effects"]): ItemView["effects"] {
+  if (!e) return undefined;
+  const clean: NonNullable<ItemView["effects"]> = { ...(e.damage !== undefined ? { damage: e.damage } : {}), ...(e.armor !== undefined ? { armor: e.armor } : {}), ...(e.check !== undefined ? { check: e.check } : {}), ...(e.heal !== undefined ? { heal: e.heal } : {}) };
   return Object.keys(clean).length > 0 ? clean : undefined;
 }
 
@@ -270,16 +258,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       if (item.equipped && (!requestedSlot || same(item.slot ?? "", requestedSlot)))
         throw fail("conflict", `${item.name} is already equipped`);
       const replaced = slot ? list.find((other) => other !== item && other.equipped && other.slot && same(other.slot, slot)) : undefined;
-      await ctx.state.set(
-        "held",
-        list.map((other) =>
-          other === item
-            ? { ...other, equipped: true, equippable: true, ...(slot ? { slot } : {}) }
-            : other === replaced
-              ? { ...other, equipped: false, equippable: true }
-              : other,
-        ),
-      );
+      await ctx.state.set("held", list.map((o) => o === item ? { ...o, equipped: true, equippable: true, ...(slot ? { slot } : {}) } : o === replaced ? { ...o, equipped: false, equippable: true } : o));
       if (replaced) await ctx.show({ type: "text", text: { key: "unequipped", values: { name: replaced.name } } });
       await ctx.show({ type: "text", text: { key: "equipped", values: { name: item.name } } });
       return null;
@@ -295,18 +274,13 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       const { list, item } = await findHeld(ctx, id);
       if (!isUsable(item)) throw fail("not_allowed", `${item.name} cannot be used`);
       if (item.count < count) throw fail("not_allowed", `Only ${item.count} of ${item.name} left`);
-
       const needsHeal = item.effects?.heal !== undefined;
-      const needsSheet = Boolean((item.effects?.change && Object.keys(item.effects.change).length > 0)
-        || (item.effects?.move && Object.keys(item.effects.move).length > 0));
-      const healthProvider = ctx.use.health[0];
+      const needsSheet = Boolean((item.effects?.change && Object.keys(item.effects.change).length > 0) || (item.effects?.move && Object.keys(item.effects.move).length > 0));
+      const healthProvider = ctx.use.health[0], sheetProvider = ctx.use.sheet[0];
       const hp = needsHeal && healthProvider ? await healthProvider.get(null) : null;
       if (needsHeal && !hp) throw fail("unavailable", "No health value is available to heal");
-      const sheetProvider = ctx.use.sheet[0];
       if (needsSheet && !sheetProvider) throw fail("unavailable", "No sheet plugin is available for item effects");
-
-      let healed: number | undefined;
-      let nextHp: number | undefined;
+      let healed: number | undefined, nextHp: number | undefined;
       if (needsHeal && hp) {
         let total = 0;
         for (let i = 0; i < count; i++) total += rollHeal(item.effects!.heal!, ctx.random);
@@ -316,15 +290,9 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       // Deduct before calling health/sheet so same-step quest rewards added via items@1/gain are preserved.
       await ctx.state.set("held", removeCount(list, item, count));
       if (nextHp !== undefined) await healthProvider!.set({ now: nextHp });
-      if (sheetProvider && item.effects?.change)
-        for (const [valueId, by] of Object.entries(item.effects.change)) await sheetProvider.change({ id: valueId, by: by * count });
-      if (sheetProvider && item.effects?.move)
-        for (const [valueId, to] of Object.entries(item.effects.move)) await sheetProvider.move({ id: valueId, to });
-
-      await ctx.show({
-        type: "text",
-        text: healed && healed > 0 ? { key: "used_healed", values: { name: item.name, count, healed } } : { key: "used", values: { name: item.name, count } },
-      });
+      if (sheetProvider && item.effects?.change) for (const [valueId, by] of Object.entries(item.effects.change)) await sheetProvider.change({ id: valueId, by: by * count });
+      if (sheetProvider && item.effects?.move) for (const [valueId, to] of Object.entries(item.effects.move)) await sheetProvider.move({ id: valueId, to });
+      await ctx.show({ type: "text", text: healed && healed > 0 ? { key: "used_healed", values: { name: item.name, count, healed } } : { key: "used", values: { name: item.name, count } } });
       return { name: item.name, ...(healed !== undefined ? { healed } : {}) };
     },
     async drop({ id, count }, ctx) {
@@ -337,26 +305,17 @@ export default definePlugin({ id: "official.items", uses, state, settings })
     async buy({ currency: override, price, ...input }, ctx) {
       let list = await held(ctx);
       const currency = resolveCurrency(ctx, override);
-      const found = findTemplate(ctx, input.name);
-      const known = findHeldMatch(list, input.name, found);
+      const found = findTemplate(ctx, input.name), known = findHeldMatch(list, input.name, found);
       const resolved = found ?? (known ? findTemplate(ctx, known.id, known.name) : undefined);
-      const knownPrice = resolved?.tpl.price ?? known?.price;
-      if (knownPrice !== undefined && price !== undefined && price !== knownPrice)
-        throw fail("invalid_input", `${(resolved?.tpl ?? known)!.name} costs ${knownPrice}, not ${price}`);
-      const unitPrice = knownPrice ?? price;
-      if (!unitPrice) throw fail("invalid_input", `No price for ${input.name}`);
-      const total = unitPrice * input.count;
-      if (!Number.isSafeInteger(total) || total < 1) throw fail("invalid_input", "Price out of range");
+      const { unitPrice, total } = tradeTotal((resolved?.tpl ?? known)?.name ?? input.name, resolved?.tpl.price ?? known?.price, price, input.count, "costs");
       if ("value" in currency) {
         await changeCurrencyValue(ctx, currency.value, -total);
         // Re-read inventory after sheet callbacks so any same-step quest reward stays in the bag.
         list = await held(ctx);
       } else {
-        const coinId = currencyItemId(ctx)!;
-        const coin = list.find((other) => other.id === coinId);
+        const coinId = currencyItemId(ctx)!, coin = list.find((o) => o.id === coinId);
         const targetId = known?.id ?? resolved?.preferredId;
-        if (targetId === coinId || (!known && !resolved && isCurrencyItem(ctx, { name: input.name })))
-          throw fail("invalid_input", "Cannot buy currency with itself");
+        if (targetId === coinId || (!known && !resolved && isCurrencyItem(ctx, { name: input.name }))) throw fail("invalid_input", "Cannot buy currency with itself");
         const balance = coin?.count ?? 0;
         if (balance < total) throw fail("not_allowed", `Costs ${total}, only has ${balance}`);
         list = removeCount(list, coin!, total);
@@ -370,13 +329,7 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       const { list, item } = await findHeld(ctx, id);
       if (item.count < count) throw fail("not_allowed", `Only ${item.count} of ${item.name} left`);
       const currency = resolveCurrency(ctx, override);
-      const knownPrice = item.price ?? findTemplate(ctx, item.id, item.name)?.tpl.price;
-      if (knownPrice !== undefined && price !== undefined && price !== knownPrice)
-        throw fail("invalid_input", `${item.name} sells for ${knownPrice}, not ${price}`);
-      const unitPrice = knownPrice ?? price;
-      if (!unitPrice) throw fail("invalid_input", `No price for ${item.name}`);
-      const total = unitPrice * count;
-      if (!Number.isSafeInteger(total) || total < 1) throw fail("invalid_input", "Price out of range");
+      const { total } = tradeTotal(item.name, item.price ?? findTemplate(ctx, item.id, item.name)?.tpl.price, price, count, "sells for");
       let next = removeCount(list, item, count);
       if ("value" in currency) {
         await ctx.state.set("held", next);
@@ -384,12 +337,11 @@ export default definePlugin({ id: "official.items", uses, state, settings })
       } else {
         const coinId = currencyItemId(ctx)!;
         if (item.id === coinId) throw fail("invalid_input", "Cannot sell currency for itself");
-        const coin = next.find((other) => other.id === coinId);
-        if (coin) {
-          next = next.map((other) => (other === coin ? { ...other, count: other.count + total } : other));
-        } else {
-          const tpl = ctx.settings.start.find((other, idx) => startIdAt(other, idx) === coinId);
-          const idOut = !next.some((other) => other.id === coinId) ? coinId : ctx.id("item", (cid) => next.some((o) => o.id === cid));
+        const coin = next.find((o) => o.id === coinId);
+        if (coin) next = next.map((o) => (o === coin ? { ...o, count: o.count + total } : o));
+        else {
+          const tpl = ctx.settings.start.find((o, idx) => startIdAt(o, idx) === coinId);
+          const idOut = !next.some((o) => o.id === coinId) ? coinId : ctx.id("item", (cid) => next.some((o) => o.id === cid));
           next = [...next, normalize({ id: idOut, name: currency.name ?? tpl?.name ?? currency.item, about: tpl?.about ?? "", count: total })];
         }
         await ctx.state.set("held", next);

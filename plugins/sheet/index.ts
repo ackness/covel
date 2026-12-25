@@ -8,12 +8,8 @@ import { sheet } from "#contracts/sheet";
 import { values } from "#contracts/values";
 
 const DEFAULT_LEVELS = [
-  { maxShare: 0.2, key: "level_0" },
-  { maxShare: 0.4, key: "level_1" },
-  { maxShare: 0.5999999, key: "level_2" },
-  { maxShare: 0.7999999, key: "level_3" },
-  { maxShare: 0.9249999, key: "level_4" },
-  { maxShare: 1, key: "level_5" },
+  { maxShare: 0.2, key: "level_0" }, { maxShare: 0.4, key: "level_1" }, { maxShare: 0.5999999, key: "level_2" },
+  { maxShare: 0.7999999, key: "level_3" }, { maxShare: 0.9249999, key: "level_4" }, { maxShare: 1, key: "level_5" },
 ] as const;
 
 const common = {
@@ -31,10 +27,7 @@ const levelSchema = z.strictObject({
 });
 const valueSchema = z.union([
   z.strictObject({
-    ...common,
-    start: z.int(),
-    min: z.int(),
-    max: z.int(),
+    ...common, start: z.int(), min: z.int(), max: z.int(),
     health: z.boolean().default(false).describe("Used as health in fights; cannot be hidden or below 0"),
     levels: z.array(levelSchema).min(1).optional().describe("Ordered thresholds mapping numbers to named levels"),
   })
@@ -42,16 +35,9 @@ const valueSchema = z.union([
     .refine(({ health, hidden, min }) => !health || (!hidden && min >= 0), "fights show the health, so it cannot be hidden or below 0")
     .refine(({ person, health }) => !(person && health), "affinity cannot be combat health")
     .refine(({ person, world }) => !(person && world), "affinity cannot also be a world value")
-    .refine(
-      ({ levels, min, max }) =>
-        !levels ||
-        levels.length === 0 ||
-        (levels[0]!.min <= min &&
-          levels.at(-1)!.min <= max &&
-          levels.every((level, i) => i === 0 || level.min > levels[i - 1]!.min) &&
-          new Set(levels.map((level) => level.name)).size === levels.length),
-      "levels must start at or below min, increase strictly within max, and have distinct names",
-    ),
+    .refine(({ levels, min, max }) => !levels || levels.length === 0 || (levels[0]!.min <= min && levels.at(-1)!.min <= max &&
+      levels.every((l, i) => i === 0 || l.min > levels[i - 1]!.min) && new Set(levels.map((l) => l.name)).size === levels.length),
+      "levels must start at or below min, increase strictly within max, and have distinct names"),
   z.strictObject({ ...common, start: z.int().describe("Position of the starting stage"), stages: z.array(z.string()).min(1).describe("Stage names in order") })
     .refine(({ start, stages }) => start in stages, "start must be the position of a stage")
     .refine(({ person, world }) => !(person && world), "affinity cannot also be a world value"),
@@ -63,15 +49,13 @@ const ruleSchema = z.strictObject({
   category: z.string().trim().min(1).optional().describe("Optional group label, such as law, taboo, or custom"),
 });
 type Value = z.infer<typeof valueSchema>;
-const settings = z
-  .strictObject({
-    values: z.array(valueSchema).default([]).meta({ description: "Numbers and staged values tracked for this world", grows: true }),
-    rules: z.array(ruleSchema).default([]).meta({ description: "Rules, laws and customs that hold for the whole world", grows: true }),
-  })
-  .refine(({ values }) => {
-    const ids = new Set(values.map((v) => v.id));
-    return values.every((v) => "stages" in v || (!v.person && !v.levels) || !ids.has(`${v.id}.level`));
-  }, "value id collides with a generated .level value");
+const settings = z.strictObject({
+  values: z.array(valueSchema).default([]).meta({ description: "Numbers and staged values tracked for this world", grows: true }),
+  rules: z.array(ruleSchema).default([]).meta({ description: "Rules, laws and customs that hold for the whole world", grows: true }),
+}).refine(({ values }) => {
+  const ids = new Set(values.map((v) => v.id));
+  return values.every((v) => "stages" in v || (!v.person && !v.levels) || !ids.has(`${v.id}.level`));
+}, "value id collides with a generated .level value");
 
 const uses = { listeners: every(changes) };
 const state = {
@@ -257,122 +241,76 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
         next = target;
       }
       if (next === now) return null;
-      const prevLevel = levelOf(ctx, value, now);
-      const nextLevel = levelOf(ctx, value, next);
-      const notice: Text =
-        prevLevel && nextLevel && prevLevel.name !== nextLevel.name
+      const prevLevel = levelOf(ctx, value, now), nextLevel = levelOf(ctx, value, next);
+      await ctx.show({
+        type: "text",
+        text: prevLevel && nextLevel && prevLevel.name !== nextLevel.name
           ? { key: "corrected_level", values: { name: value.name, to: words(ctx, value, next), before: prevLevel.name, after: nextLevel.name } }
-          : { key: "corrected", values: { name: value.name, to: words(ctx, value, next) } };
-      await ctx.show({ type: "text", text: notice });
+          : { key: "corrected", values: { name: value.name, to: words(ctx, value, next) } },
+      });
       // Manual correction can reverse a forward-only value to fix a mistaken bookkeeper change.
       return store(ctx, value, now, next);
     },
-    async hidden(_, ctx) {
-      return all(ctx).flatMap((v) =>
-        v.hidden ? [v.id, ...(!("stages" in v) && (v.person || v.levels) ? [`${v.id}.level`] : [])] : [],
-      );
-    },
-    async writable(_, ctx) {
-      return Object.fromEntries(
-        all(ctx).map((v) => [
-          v.id,
-          "stages" in v
-            ? { kind: "stage" as const, stages: v.stages, forward: v.forward }
-            : { kind: "number" as const, min: v.min, max: v.max, forward: v.forward },
-        ]),
-      );
-    },
+    hidden: async (_, ctx) => all(ctx).flatMap((v) => (v.hidden ? [v.id, ...(!("stages" in v) && (v.person || v.levels) ? [`${v.id}.level`] : [])] : [])),
+    writable: async (_, ctx) => Object.fromEntries(all(ctx).map((v) => [
+      v.id,
+      "stages" in v ? { kind: "stage" as const, stages: v.stages, forward: v.forward } : { kind: "number" as const, min: v.min, max: v.max, forward: v.forward },
+    ])),
   })
   .provide(health, {
     async get(_, ctx) {
-      const value = all(ctx).find((value) => "health" in value && value.health);
-      if (!value || "stages" in value) return null;
-      return { now: (await find(ctx, value.id)).now, max: value.max };
+      const value = all(ctx).find((v) => "health" in v && v.health);
+      return !value || "stages" in value ? null : { now: (await find(ctx, value.id)).now, max: value.max };
     },
     async set({ now }, ctx) {
-      const value = all(ctx).find((value) => "health" in value && value.health);
+      const value = all(ctx).find((v) => "health" in v && v.health);
       if (!value || "stages" in value) throw fail("not_found", "This world does not count health");
-      const { now: before } = await find(ctx, value.id);
-      return store(ctx, value, before, Math.min(value.max, Math.max(value.min, now)));
+      return store(ctx, value, (await find(ctx, value.id)).now, Math.min(value.max, Math.max(value.min, now)));
     },
   })
   .provide(facts, {
     async tell(_, ctx) {
       const now = await ctx.state.get("now");
       return Object.fromEntries([
-        ...ctx.settings.rules.map((rule) => [
-          `sheet/rule/${rule.id}`,
-          `${rule.category ? `[${rule.category}] ` : ""}${rule.name}: ${rule.text}`,
-        ]),
-        ...all(ctx).map((value) => [`sheet/${value.id}`, `${value.name}: ${words(ctx, value, now[value.id] ?? value.start)}`]),
+        ...ctx.settings.rules.map((r) => [`sheet/rule/${r.id}`, `${r.category ? `[${r.category}] ` : ""}${r.name}: ${r.text}`]),
+        ...all(ctx).map((v) => [`sheet/${v.id}`, `${v.name}: ${words(ctx, v, now[v.id] ?? v.start)}`]),
       ]);
     },
     async check(_, ctx) {
       const now = await ctx.state.get("now");
-      const describeLevels = (value: Value) => {
-        if ("stages" in value) return ` (${value.stages.join(" > ")})`;
-        if (value.levels) return ` (${value.levels.map((l) => `${l.name} ${l.min}`).join(" | ")})`;
-        if (value.person) return ` (${value.min}..${value.max}: ${DEFAULT_LEVELS.map((l) => ctx.t(l.key)).join(" > ")})`;
-        return "";
-      };
-      const rule = (value: Value) => `- ${value.id}: ${value.name}${value.hidden ? ` (${ctx.t("hidden")})` : ""}${describeLevels(value)}. ${value.rule}`;
-      const values = all(ctx);
+      const levels = (v: Value) => "stages" in v ? ` (${v.stages.join(" > ")})` : v.levels ? ` (${v.levels.map((l) => `${l.name} ${l.min}`).join(" | ")})`
+        : v.person ? ` (${v.min}..${v.max}: ${DEFAULT_LEVELS.map((l) => ctx.t(l.key)).join(" > ")})` : "";
+      const vals = all(ctx);
       return {
-        rules: values.length ? [ctx.t("list"), ...values.map(rule)].join("\n") : "",
-        current: values.length ? [ctx.t("now"), ...values.map((value) => `- ${value.id}: ${words(ctx, value, now[value.id] ?? value.start)}`)].join("\n") : "",
+        rules: vals.length ? [ctx.t("list"), ...vals.map((v) => `- ${v.id}: ${v.name}${v.hidden ? ` (${ctx.t("hidden")})` : ""}${levels(v)}. ${v.rule}`)].join("\n") : "",
+        current: vals.length ? [ctx.t("now"), ...vals.map((v) => `- ${v.id}: ${words(ctx, v, now[v.id] ?? v.start)}`)].join("\n") : "",
       };
     },
   })
   .provide(view, {
     async show(_, ctx) {
       const now = await ctx.state.get("now");
-      const row = (value: Value) => {
-        const at = now[value.id] ?? value.start;
-        return {
-          name: value.name,
-          value: words(ctx, value, at),
-          share: "stages" in value ? undefined : (at - value.min) / (value.max - value.min),
-        };
+      const row = (v: Value) => { const at = now[v.id] ?? v.start; return { name: v.name, value: words(ctx, v, at), share: "stages" in v ? undefined : (at - v.min) / (v.max - v.min) }; };
+      const personRow = (v: Value) => {
+        const at = now[v.id] ?? v.start;
+        if ("stages" in v) return { name: v.name, value: v.stages[at]!, share: v.stages.length > 1 ? at / (v.stages.length - 1) : 1 };
+        return { name: v.name, value: { key: "level_val", values: { level: levelOf(ctx, v, at)!.token, value: at } }, share: (at - v.min) / (v.max - v.min) };
       };
-      const personRow = (value: Value) => {
-        const at = now[value.id] ?? value.start;
-        if ("stages" in value)
-          return { name: value.name, value: value.stages[at]!, share: value.stages.length > 1 ? at / (value.stages.length - 1) : 1 };
-        const level = levelOf(ctx, value, at)!;
-        return {
-          name: value.name,
-          value: { key: "level_val", values: { level: level.token, value: at } },
-          share: (at - value.min) / (value.max - value.min),
-        };
-      };
-      const visible = all(ctx).filter((value) => !value.hidden);
-      const statusRows = visible.filter((value) => !value.world && !value.person).map(row);
-      const worldValues = visible.filter((value) => value.world && !value.person);
-      const people = visible.filter((value) => value.person);
-      const ruleRows = ctx.settings.rules.map((rule) => ({
-        name: rule.category ? { key: "rule_titled", values: { category: rule.category, name: rule.name } } : rule.name,
-        value: rule.text,
-      }));
-      const option = (key: string, value: Value, to: number | string) => ({
-        label: { key, values: { name: value.name, to } },
-        call: "sheet@1/set",
-        input: { id: value.id, value: to },
-      });
-      const options = worldValues
-        .flatMap((value) => {
-          const at = now[value.id] ?? value.start;
-          if ("stages" in value)
-            return [at - 1, at + 1].filter((index) => index in value.stages).map((index) => option("adjust_stage", value, value.stages[index]!));
-          return [...(at > value.min ? [option("adjust_down", value, at - 1)] : []), ...(at < value.max ? [option("adjust_up", value, at + 1)] : [])];
-        })
-        .slice(0, 100);
+      const visible = all(ctx).filter((v) => !v.hidden);
+      const statusRows = visible.filter((v) => !v.world && !v.person).map(row);
+      const worldValues = visible.filter((v) => v.world && !v.person), people = visible.filter((v) => v.person);
+      const ruleRows = ctx.settings.rules.map((r) => ({ name: r.category ? { key: "rule_titled", values: { category: r.category, name: r.name } } : r.name, value: r.text }));
+      const option = (key: string, v: Value, to: number | string) => ({ label: { key, values: { name: v.name, to } }, call: "sheet@1/set", input: { id: v.id, value: to } });
+      const options = worldValues.flatMap((v) => {
+        const at = now[v.id] ?? v.start;
+        if ("stages" in v) return [at - 1, at + 1].filter((i) => i in v.stages).map((i) => option("adjust_stage", v, v.stages[i]!));
+        return [...(at > v.min ? [option("adjust_down", v, at - 1)] : []), ...(at < v.max ? [option("adjust_up", v, at + 1)] : [])];
+      }).slice(0, 100);
       const cards = <R extends { name: Text; value: Text; share?: number }>(place: "status" | "panel", key: string, rows: R[]) =>
         rows.length ? chunk(rows).map((part) => ({ place, block: { type: "card" as const, title: { key }, rows: part } })) : [];
       return [
-        ...cards("status", "title", statusRows),
-        ...cards("panel", "affinity", people.map(personRow)),
-        ...cards("panel", "world_rules", ruleRows),
-        ...cards("panel", "world_values", worldValues.map(row)),
+        ...cards("status", "title", statusRows), ...cards("panel", "affinity", people.map(personRow)),
+        ...cards("panel", "world_rules", ruleRows), ...cards("panel", "world_values", worldValues.map(row)),
         ...(options.length ? [{ place: "panel" as const, block: { type: "choices" as const, options } }] : []),
       ];
     },

@@ -42,43 +42,35 @@ const toQuestStatus = (s?: PointStatus): QuestStatus => (s === "done" ? "done" :
 const statusOf = (p: Entry, k: Known): PointStatus | undefined => (p.dyn ? k.dyn[p.id] : k.preset[p.id]);
 const prereqsMet = (p: Entry, k: Known) => p.after.every((id) => (p.dyn ? k.dyn[id] : k.preset[id]) === "done");
 const getKnown = async (ctx: C): Promise<Known> => ({ preset: await ctx.state.get("points"), dyn: await ctx.state.get("dynamicPoints") });
+const getChosen = async (ctx: C) => [new Set(await ctx.state.get("chosen")), new Set(await ctx.state.get("dynamicChosen"))] as const;
 const all = async (ctx: C): Promise<Entry[]> => [
   ...ctx.settings.points,
   ...(await ctx.state.get("taken")).map((p) => ({ ...p, dyn: true as const })),
   ...(await ctx.state.get("planned")).map((p) => ({ ...p, dyn: true as const })),
 ];
 
-/** Reached main-line stages in declared order, and the current one. */
 async function stageState(ctx: C, k: Known) {
   const stages = (await all(ctx)).filter((p) => p.stage);
   const reached = stages.filter((p) => statusOf(p, k) === "done");
-  const total = stages.filter((p) => !statusOf(p, k) || statusOf(p, k) === "done").length;
-  return { reached, current: reached.at(-1), total };
+  return { reached, current: reached.at(-1), total: stages.filter((p) => !statusOf(p, k) || statusOf(p, k) === "done").length };
 }
 
-/** The goals the player sees. */
 async function goals(ctx: C, k?: Known) {
   const known = k ?? (await getKnown(ctx));
   return (await all(ctx)).filter((p) => p.goal && (!p.hidden || statusOf(p, known) === "done") && prereqsMet(p, known));
 }
 
-/** Visible quests grouped and sorted with open quests first. */
 function collectQuests(points: Entry[], k: Known) {
-  return [...Map.groupBy(points, (p) => p.quest!)]
-    .map(([quest, list]) => {
-      const items = list.map((p) => ({
-        goal: p.goal!, status: toQuestStatus(statusOf(p, k)), ...(p.deadline?.label ? { deadline: p.deadline.label } : {}),
-      }));
-      const status: QuestStatus = items.some((g) => g.status === "open") ? "open" : items.some((g) => g.status === "missed") ? "missed" : "done";
-      const [about, giver, reward] = [list.find((p) => p.about)?.about, list.find((p) => p.giver)?.giver, list.find((p) => p.reward)?.reward];
-      return {
-        quest, status, done: items.filter((g) => g.status === "done").length, all: items.length,
-        ...(about ? { about } : {}), ...(giver ? { giver } : {}), ...(reward ? { reward } : {}),
-        deadlines: items.flatMap((g) => (g.status === "open" && g.deadline ? [g.deadline] : [])),
-        goals: items,
-      };
-    })
-    .sort((a, b) => Number(a.status !== "open") - Number(b.status !== "open"));
+  return [...Map.groupBy(points, (p) => p.quest!)].map(([quest, list]) => {
+    const items = list.map((p) => ({ goal: p.goal!, status: toQuestStatus(statusOf(p, k)), ...(p.deadline?.label ? { deadline: p.deadline.label } : {}) }));
+    const status: QuestStatus = items.some((g) => g.status === "open") ? "open" : items.some((g) => g.status === "missed") ? "missed" : "done";
+    const [about, giver, reward] = [list.find((p) => p.about)?.about, list.find((p) => p.giver)?.giver, list.find((p) => p.reward)?.reward];
+    return {
+      quest, status, done: items.filter((g) => g.status === "done").length, all: items.length,
+      ...(about ? { about } : {}), ...(giver ? { giver } : {}), ...(reward ? { reward } : {}),
+      deadlines: items.flatMap((g) => (g.status === "open" && g.deadline ? [g.deadline] : [])), goals: items,
+    };
+  }).sort((a, b) => Number(a.status !== "open") - Number(b.status !== "open"));
 }
 type Quest = ReturnType<typeof collectQuests>[number];
 
@@ -102,12 +94,9 @@ function filterChoices(allQuests: Quest[], active: QuestFilter, hasFilter: boole
   return options.length > 0 ? [{ place: "panel" as const, block: { type: "choices" as const, options } }] : [];
 }
 
-/** Unified sheet target ownership shared by planner validation and reward delivery. */
 async function sheetOwners(ctx: C) {
   const owners = new Map<string, { keeper: (typeof ctx.use.sheet)[number]; target: WritableTarget }>();
-  for (const keeper of ctx.use.sheet)
-    for (const [id, target] of Object.entries(await keeper.writable(null)))
-      if (!owners.has(id)) owners.set(id, { keeper, target });
+  for (const keeper of ctx.use.sheet) for (const [id, target] of Object.entries(await keeper.writable(null))) if (!owners.has(id)) owners.set(id, { keeper, target });
   return owners;
 }
 
@@ -115,11 +104,7 @@ async function sheetOwners(ctx: C) {
 async function grantRewards(ctx: C, rewards: Reward[]): Promise<void> {
   const owners = rewards.some((r) => !("item" in r)) ? await sheetOwners(ctx) : undefined;
   for (const reward of rewards) {
-    if ("item" in reward) {
-      const bag = ctx.use.items[0];
-      if (bag) await bag.gain({ name: reward.item, about: reward.about, count: reward.count });
-      continue;
-    }
+    if ("item" in reward) { if (ctx.use.items[0]) await ctx.use.items[0].gain({ name: reward.item, about: reward.about, count: reward.count }); continue; }
     const entry = owners?.get(reward.value);
     if (!entry) continue;
     if ("by" in reward) {
@@ -138,14 +123,11 @@ async function grantRewards(ctx: C, rewards: Reward[]): Promise<void> {
 const holds = (current: Map<string, number | string>, cond: Point["if"]) =>
   Object.entries(cond).every(([id, want]) => {
     const now = current.get(id);
-    if (Array.isArray(want)) return typeof now === "string" && want.includes(now);
-    return typeof now === "number" && now >= (want.min ?? -Infinity) && now <= (want.max ?? Infinity);
+    return Array.isArray(want) ? typeof now === "string" && want.includes(now) : typeof now === "number" && now >= (want.min ?? -Infinity) && now <= (want.max ?? Infinity);
   });
 
-/** The points that can happen now. */
 async function open(ctx: C): Promise<Entry[]> {
-  const k = await getKnown(ctx);
-  const current = await readValues(ctx.use.providers);
+  const [k, current] = [await getKnown(ctx), await readValues(ctx.use.providers)];
   return (await all(ctx)).filter((p) => !statusOf(p, k) && prereqsMet(p, k) && holds(current, p.if));
 }
 
@@ -158,19 +140,13 @@ async function mark(ctx: C, p: Entry, status: PointStatus, extra: Record<string,
 async function settle(ctx: C, first?: Entry): Promise<null> {
   for (let point = first; ; point = undefined) {
     if (!point) {
-      const k = await getKnown(ctx);
-      const current = await readValues(ctx.use.providers);
-      const expired = (await all(ctx)).find(
-        (p) => !statusOf(p, k) && p.goal && p.deadline && prereqsMet(p, k) && holds(current, p.deadline.if),
-      );
+      const [k, current] = [await getKnown(ctx), await readValues(ctx.use.providers)];
+      const expired = (await all(ctx)).find((p) => !statusOf(p, k) && p.goal && p.deadline && prereqsMet(p, k) && holds(current, p.deadline.if));
       if (expired) {
         await mark(ctx, expired, "expired");
         if (!expired.hidden) {
           const label = expired.deadline!.label;
-          await ctx.show({
-            type: "text",
-            text: label ? { key: "expired_labeled", values: { goal: expired.goal!, label } } : { key: "expired", values: { goal: expired.goal! } },
-          });
+          await ctx.show({ type: "text", text: label ? { key: "expired_labeled", values: { goal: expired.goal!, label } } : { key: "expired", values: { goal: expired.goal! } } });
         }
         continue;
       }
@@ -226,10 +202,8 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       return null;
     },
     async choose({ id }, ctx) {
-      const k = await getKnown(ctx);
-      const [chosen, dynChosen] = [new Set(await ctx.state.get("chosen")), new Set(await ctx.state.get("dynamicChosen"))];
-      const hits = (await all(ctx))
-        .filter((p) => statusOf(p, k) === "done")
+      const [k, [chosen, dynChosen]] = [await getKnown(ctx), await getChosen(ctx)];
+      const hits = (await all(ctx)).filter((p) => statusOf(p, k) === "done")
         .flatMap((p) => p.choices.filter((c) => c.id === id && !(p.dyn ? dynChosen : chosen).has(c.id)).map((choice) => ({ p, choice })));
       if (hits.length === 0) throw fail("not_found", `Choice ${id} is not open`);
       if (hits.length > 1) throw fail("conflict", `Choice ${id} is ambiguous`);
@@ -239,101 +213,68 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       if (choice.rewards.length > 0) await grantRewards(ctx, choice.rewards);
       return null;
     },
-    async search(query, ctx) {
-      const k = await getKnown(ctx);
-      return collectQuests(await goals(ctx, k), k).filter((q) => matches(q, query));
-    },
+    search: async (query, ctx) => { const k = await getKnown(ctx); return collectQuests(await goals(ctx, k), k).filter((q) => matches(q, query)); },
     async filter(next, ctx) {
-      const current = await ctx.state.get("filter");
-      if (current.status === next.status && current.giver === next.giver && current.query === next.query) return null;
-      await ctx.state.set("filter", next);
+      const c = await ctx.state.get("filter");
+      if (c.status !== next.status || c.giver !== next.giver || c.query !== next.query) await ctx.state.set("filter", next);
       return null;
     },
     settle: (_, ctx) => settle(ctx),
   })
   .provide(changes, { changed: (_, ctx) => settle(ctx) })
   .provide(review, {
-    async review({ before, news, story }, ctx) {
+    async review(passage, ctx) {
       const { enabled, every: interval, maxPlanned } = ctx.settings.planner;
-      if (!enabled || !news.startsWith("[player]")) return null;
+      if (!enabled || !passage.news.startsWith("[player]")) return null;
       const turns = (await ctx.state.get("plannerTurns")) + 1;
       await ctx.state.set("plannerTurns", turns);
-      const llm = ctx.use.models[0];
-      const room = maxPlanned - (await ctx.state.get("planned")).length;
+      const llm = ctx.use.models[0], room = maxPlanned - (await ctx.state.get("planned")).length;
       if (turns % interval !== 0 || !llm || room <= 0) return null;
       const writable = new Map([...(await sheetOwners(ctx))].map(([k, v]) => [k, v.target]));
-      const fresh = await planPoints(llm, ctx, { before, news, story }, await readValues(ctx.use.providers), writable, ctx.use.items.length > 0, await all(ctx), room);
-      for (const point of fresh) await ctx.state.append("planned", point);
+      for (const point of await planPoints(llm, ctx, passage, await readValues(ctx.use.providers), writable, ctx.use.items.length > 0, await all(ctx), room))
+        await ctx.state.append("planned", point);
       return null;
     },
   })
   .provide(facts, {
     async tell(_, ctx) {
       await settle(ctx); // Some points may be due from the start, before anything changes.
-      const k = await getKnown(ctx);
-      const [chosen, dynChosen] = [new Set(await ctx.state.get("chosen")), new Set(await ctx.state.get("dynamicChosen"))];
-      const points = await all(ctx);
+      const [k, [chosen, dynChosen], points] = [await getKnown(ctx), await getChosen(ctx), await all(ctx)];
       const { current } = await stageState(ctx, k);
-      const stageFact = current
-        ? [["plot/stage", current.about ? ctx.t("stage_about", { stage: current.stage!, about: current.about }) : ctx.t("stage_fact", { stage: current.stage! })]]
-        : [];
+      const stageFact = current ? [["plot/stage", current.about ? ctx.t("stage_about", { stage: current.stage!, about: current.about }) : ctx.t("stage_fact", { stage: current.stage! })]] : [];
       const due = points.flatMap((p) => (p.tell && statusOf(p, k) === "done" ? [[`${p.dyn ? "plot/dyn" : "plot"}/${p.id}`, ctx.t("bring", { tell: p.tell })]] : []));
-      const expired = points.flatMap((p) =>
-        !p.hidden && p.deadline?.missed && statusOf(p, k) === "expired" ? [[`${p.dyn ? "plot/dyn-missed" : "plot/missed"}/${p.id}`, ctx.t("bring", { tell: p.deadline.missed })]] : [],
-      );
-      const picked = points
-        .filter((p) => statusOf(p, k) === "done")
+      const expired = points.flatMap((p) => !p.hidden && p.deadline?.missed && statusOf(p, k) === "expired" ? [[`${p.dyn ? "plot/dyn-missed" : "plot/missed"}/${p.id}`, ctx.t("bring", { tell: p.deadline.missed })]] : []);
+      const picked = points.filter((p) => statusOf(p, k) === "done")
         .flatMap((p) => p.choices.flatMap(({ id, tell }) => (tell && (p.dyn ? dynChosen : chosen).has(id) ? [[`${p.dyn ? "plot/dyn-choice" : "plot/choice"}/${id}`, ctx.t("bring", { tell })]] : [])));
-      // Without its goals a long story drifts from one new stranger to the next.
-      const left = (await goals(ctx, k))
-        .filter((p) => !statusOf(p, k))
-        .map(({ quest, goal, deadline }) => (deadline?.label ? `${quest}: ${goal} (${deadline.label})` : `${quest}: ${goal}`));
+      const left = (await goals(ctx, k)).filter((p) => !statusOf(p, k)).map(({ quest, goal, deadline }) => (deadline?.label ? `${quest}: ${goal} (${deadline.label})` : `${quest}: ${goal}`));
       return Object.fromEntries([...stageFact, ...due, ...expired, ...picked, ...(left.length > 0 ? [["plot", ctx.t("goals", { list: left.join(" / ") })]] : [])]);
     },
     async check(_, ctx) {
       const quests = new Set((await goals(ctx)).map(({ quest }) => quest));
       const points = (await open(ctx)).filter(({ when }) => when);
-      return [
-        ...(quests.size > 0 ? [ctx.t("quests"), ...[...quests].map((quest) => `- ${quest}`)] : []),
-        ...(points.length > 0 ? [ctx.t("list"), ...points.map(({ id, when }) => `- ${id}: ${when}`)] : []),
-      ].join("\n");
+      return [...(quests.size > 0 ? [ctx.t("quests"), ...[...quests].map((q) => `- ${q}`)] : []), ...(points.length > 0 ? [ctx.t("list"), ...points.map(({ id, when }) => `- ${id}: ${when}`)] : [])].join("\n");
     },
   })
   .provide(view, {
     async show(_, ctx) {
-      const k = await getKnown(ctx);
+      const [k, [chosen, dynChosen], active] = [await getKnown(ctx), await getChosen(ctx), await ctx.state.get("filter")];
       const { reached, current, total } = await stageState(ctx, k);
-      const mainline = current
-        ? chunk(reached.map((p, index) => ({
-            name: p.stage!, value: { key: index === reached.length - 1 ? "current" : "done" },
-            ...(index === reached.length - 1 ? { share: reached.length / total } : {}),
-          }))).map((rows, i) => ({
-            place: "panel" as const,
-            block: { type: "card" as const, title: { key: "mainline", values: { done: reached.length, all: total } }, ...(i === 0 && current.about ? { text: current.about } : {}), rows },
-          }))
-        : [];
-      const visibleGoals = await goals(ctx, k);
-      const allQuests = collectQuests(visibleGoals, k);
-      const active = await ctx.state.get("filter");
+      const mainline = current ? chunk(reached.map((p, i) => ({ name: p.stage!, value: { key: i === reached.length - 1 ? "current" : "done" }, ...(i === reached.length - 1 ? { share: reached.length / total } : {}) })))
+        .map((rows, i) => ({ place: "panel" as const, block: { type: "card" as const, title: { key: "mainline", values: { done: reached.length, all: total } }, ...(i === 0 && current.about ? { text: current.about } : {}), rows } })) : [];
+      const visibleGoals = await goals(ctx, k), allQuests = collectQuests(visibleGoals, k);
       const hasFilter = active.status !== "all" || active.giver !== "" || active.query !== "";
       const filtered = allQuests.filter((q) => matches(q, active));
       const showFilter = allQuests.length > 0 && (hasFilter || allQuests.length >= 3 || visibleGoals.some((p) => p.giver || p.reward || p.deadline));
-      const filterBar = showFilter ? filterChoices(allQuests, active, hasFilter) : [];
       const questCards = filtered.flatMap((q) =>
         chunk([
           ...(q.giver ? [{ name: { key: "giver" }, value: q.giver }] : []),
           ...(q.reward ? [{ name: { key: "reward" }, value: q.reward }] : []),
           ...q.goals.map(({ goal, status, deadline }) => ({ name: goal, value: status === "open" && deadline ? { key: "open_deadline", values: { label: deadline } } : { key: status } })),
-        ]).map((rows, i) => ({
-          place: "panel" as const,
-          block: { type: "card" as const, title: { key: "quest", values: { quest: q.quest, done: q.done, all: q.all } }, ...(i === 0 && q.about ? { text: q.about } : {}), rows },
-        })),
+        ]).map((rows, i) => ({ place: "panel" as const, block: { type: "card" as const, title: { key: "quest", values: { quest: q.quest, done: q.done, all: q.all } }, ...(i === 0 && q.about ? { text: q.about } : {}), rows } })),
       );
       const emptyQuest = showFilter && filtered.length === 0 ? [{ place: "panel" as const, block: { type: "card" as const, title: { key: "no_quests" }, text: { key: "no_quests_hint" }, rows: [] } }] : [];
-      const [chosen, dynChosen] = [new Set(await ctx.state.get("chosen")), new Set(await ctx.state.get("dynamicChosen"))];
       const options = (await all(ctx)).filter((p) => statusOf(p, k) === "done").flatMap((p) => p.choices.filter((c) => !(p.dyn ? dynChosen : chosen).has(c.id))).slice(0, 100)
         .map(({ id, label }) => ({ label: { key: "choice", values: { label } }, call: "plot@1/choose", input: { id } }));
-      const hiddenChoices = options.length > 0 ? [{ place: "ideas" as const, block: { type: "choices" as const, options } }] : [];
-      return [...mainline, ...filterBar, ...questCards, ...emptyQuest, ...hiddenChoices];
+      return [...mainline, ...(showFilter ? filterChoices(allQuests, active, hasFilter) : []), ...questCards, ...emptyQuest, ...(options.length > 0 ? [{ place: "ideas" as const, block: { type: "choices" as const, options } }] : [])];
     },
   });

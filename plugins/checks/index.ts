@@ -65,9 +65,7 @@ const holds = (cond: Record<string, Cond>, current: Map<string, number | string>
     return typeof now === "number" && now >= (want.min ?? -Infinity) && now <= (want.max ?? Infinity);
   });
 
-async function hiddenIds(ctx: C): Promise<Set<string>> {
-  return new Set((await Promise.all(ctx.use.sheet.map((s) => s.hidden(null)))).flat());
-}
+const hiddenIds = async (ctx: C): Promise<Set<string>> => new Set((await Promise.all(ctx.use.sheet.map((s) => s.hidden(null)))).flat());
 
 async function activeHarder(ctx: C, kind?: string) {
   if (ctx.settings.harder.length === 0) return [];
@@ -91,10 +89,9 @@ async function applyCost(cost: Cost, ctx: C): Promise<boolean> {
   try {
     if ("item" in cost) {
       const bag = ctx.use.items[0];
-      if (!bag) return false;
-      const heldItem = (await bag.list(null)).find((i) => i.id === cost.item);
+      const heldItem = bag ? (await bag.list(null)).find((i) => i.id === cost.item) : undefined;
       if (!heldItem || heldItem.count < cost.count) return false;
-      await bag.lose({ id: cost.item, count: cost.count });
+      await bag!.lose({ id: cost.item, count: cost.count });
       return true;
     }
     const keeper = ctx.use.sheet[0];
@@ -121,11 +118,8 @@ async function settleCost(ctx: C, kind: string, difficulty: Difficulty, outcome:
 }
 
 const targetText = (system: CheckSystem, needed: number): Text =>
-  system.kind === "percentile"
-    ? { key: "needed_under", values: { needed } }
-    : system.kind === "pool"
-      ? { key: "needed_pool", values: { needed, success: system.success } }
-      : { key: "needed", values: { needed } };
+  system.kind === "percentile" ? { key: "needed_under", values: { needed } }
+    : system.kind === "pool" ? { key: "needed_pool", values: { needed, success: system.success } } : { key: "needed", values: { needed } };
 
 type CheckArgs = { what: string; difficulty: Difficulty; kind: string; person: string; edge: Edge; helps: string; hinders: string };
 
@@ -179,32 +173,22 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
         rule.kinds.length > 0 ? ctx.t("harder_kinds", { reason: rule.reason, kinds: rule.kinds.join(", ") }) : ctx.t("harder_all", { reason: rule.reason }),
       ]);
       const log = await ctx.state.get("log");
-      const lastIdx = log.findLastIndex((e) => e.by === "player");
-      const last = lastIdx >= 0 ? log[lastIdx] : undefined;
-      const playerFact: Record<string, string> =
-        !last ? {}
-        : {
-            "dice/player": `[#${lastIdx + 1}] ${
-              last.entry === "roll"
-                ? ctx.t("player_roll_fact", { label: last.label || last.dice, dice: last.dice, summary: last.summary })
-                : last.cost
-                  ? ctx.t("player_check_cost_fact", { what: last.what, dice: last.dice, outcome: last.outcome, cost: last.cost })
-                  : ctx.t("player_check_fact", { what: last.what, dice: last.dice, outcome: last.outcome })
-            }`,
-          };
+      const lastIdx = log.findLastIndex((e) => e.by === "player"), last = lastIdx >= 0 ? log[lastIdx] : undefined;
+      const playerFact: Record<string, string> = !last ? {} : {
+        "dice/player": `[#${lastIdx + 1}] ${last.entry === "roll"
+          ? ctx.t("player_roll_fact", { label: last.label || last.dice, dice: last.dice, summary: last.summary })
+          : last.cost ? ctx.t("player_check_cost_fact", { what: last.what, dice: last.dice, outcome: last.outcome, cost: last.cost })
+            : ctx.t("player_check_fact", { what: last.what, dice: last.dice, outcome: last.outcome })}`,
+      };
       const crit = ctx.settings.system?.critical;
       return {
         dice: ctx.t("rules"),
         ...(crit && (crit.success !== undefined || crit.failure !== undefined) && { "dice/critical": ctx.t("critical_rules") }),
         ...((ctx.settings.costs.length > 0 || ctx.settings.harder.length > 0) && { "dice/costs": ctx.t("cost_rules") }),
-        ...Object.fromEntries(active),
-        ...playerFact,
+        ...Object.fromEntries(active), ...playerFact,
       };
     },
-    async check(_, ctx) {
-      const list = kindList(ctx);
-      return list.length === 0 ? "" : { rules: [ctx.t("kinds"), ...list].join("\n"), current: "" };
-    },
+    check: async (_, ctx) => { const list = kindList(ctx); return list.length === 0 ? "" : { rules: [ctx.t("kinds"), ...list].join("\n"), current: "" }; },
   })
   .provide(check, {
     async attempt(input, ctx) {
@@ -213,13 +197,9 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
       const { result, settled, reasons, modReasons, isHarder } = await runCheck(input, ctx, "check");
       await ctx.use.kernel.handoff({
         data: {
-          reason: "check",
-          tried: input.what,
-          outcome: result.outcome,
-          ...(input.kind && { kind: input.kind }),
-          ...(modReasons.length > 0 && { modifiers: modReasons }),
-          ...(isHarder && { harder: reasons }),
-          ...(settled && { cost: settled.text }),
+          reason: "check", tried: input.what, outcome: result.outcome,
+          ...(input.kind && { kind: input.kind }), ...(modReasons.length > 0 && { modifiers: modReasons }),
+          ...(isHarder && { harder: reasons }), ...(settled && { cost: settled.text }),
         },
       });
       return null;
@@ -248,17 +228,13 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
       if (log.length === 0 && !system && kinds.length === 0 && costs.length === 0 && harder.length === 0) return [];
       const blocks: { place: "panel"; block: Block }[] = [];
       if (log.length > 0) {
-        const recent = log.slice(-LOG_VIEW_LIMIT).reverse();
         blocks.push({
           place: "panel",
           block: {
-            type: "card",
-            title: { key: "log_title", values: { count: log.length } },
-            rows: recent.map((e) =>
-              e.entry === "roll"
-                ? { name: e.label || e.dice, value: e.summary }
-                : { name: e.what, value: { key: "log_check", values: { dice: e.dice, outcome: e.outcome.replace("-", "_") } } },
-            ),
+            type: "card", title: { key: "log_title", values: { count: log.length } },
+            rows: log.slice(-LOG_VIEW_LIMIT).reverse().map((e) => e.entry === "roll"
+              ? { name: e.label || e.dice, value: e.summary }
+              : { name: e.what, value: { key: "log_check", values: { dice: e.dice, outcome: e.outcome.replace("-", "_") } } }),
           },
         });
       }
@@ -266,17 +242,9 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
       const options: Extract<Block, { type: "choices" }>["options"] = [
         { label: { key: "quick_roll", values: { dice: def } }, call: "check@1/roll", input: { dice: def } },
         ...(kinds.length > 0
-          ? kinds.slice(0, 4).map((k) => {
-              const about = k.about.trim();
-              return {
-                label: { key: "quick_check_kind", values: { kind: k.id } },
-                call: "check@1/start",
-                input: { what: about && about.length <= 80 ? about : k.id, kind: k.id, difficulty: "normal" },
-              };
-            })
+          ? kinds.slice(0, 4).map((k) => { const about = k.about.trim(); return { label: { key: "quick_check_kind", values: { kind: k.id } }, call: "check@1/start", input: { what: about && about.length <= 80 ? about : k.id, kind: k.id, difficulty: "normal" } }; })
           : [{ label: { key: "quick_check" }, call: "check@1/start", input: { what: ctx.t("quick_check_what"), difficulty: "normal" } }]),
       ];
-      blocks.push({ place: "panel", block: { type: "choices", options } });
-      return blocks;
+      return [...blocks, { place: "panel" as const, block: { type: "choices" as const, options } }];
     },
   });
