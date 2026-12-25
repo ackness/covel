@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { cn } from "@/lib/utils";
+import { useTrackOverlay } from "@/state/overlays.tsx";
 
 export type ConfirmOptions = {
   title: string;
@@ -37,15 +38,16 @@ export function ConfirmDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  useTrackOverlay(open && options !== null);
   if (!options) return null;
   return (
     <AlertDialog.Root open={open} onOpenChange={(next) => { if (!next && !busy) onCancel(); }}>
       <AlertDialog.Portal>
-        <AlertDialog.Overlay data-slot="confirm-overlay" className="covel-overlay fixed inset-0 z-[var(--z-overlay)] bg-[var(--scrim)] backdrop-blur-[2px]" />
+        <AlertDialog.Overlay data-slot="confirm-overlay" className="covel-overlay fixed inset-0 z-[var(--z-confirm)] bg-[var(--scrim)] backdrop-blur-[2px]" />
         <AlertDialog.Content
           data-slot="confirm-dialog"
           className={cn(
-            "covel-dialog fixed left-1/2 top-1/2 z-[var(--z-dialog)] flex w-[min(92vw,28rem)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-lg border border-border bg-popover p-5 text-popover-foreground shadow-[var(--shadow-lg)]",
+            "covel-dialog fixed left-1/2 top-1/2 z-[var(--z-confirm)] flex w-[min(92vw,28rem)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-lg border border-border bg-popover p-5 text-popover-foreground shadow-[var(--shadow-lg)]",
           )}
         >
           <div className="space-y-1.5">

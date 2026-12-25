@@ -5,6 +5,7 @@ import {
 } from "@/api/client.ts";
 import { useRouteHash } from "@/hooks/use-route-hash.ts";
 import { initialWorld, subscribeBrowserSaves, syncBrowserGames } from "@/lib/headless.ts";
+import { useOverlayCount } from "@/state/overlays.tsx";
 
 export type Mode = "dark" | "light";
 export type ReadingWidth = "narrow" | "normal" | "wide";
@@ -47,6 +48,7 @@ export type AppContextValue = {
   settingsOpen: boolean;
   settingsFocusModels: boolean;
   gameSettingsOpen: boolean;
+  openOverlays: number;
   t: (key: string, values?: Record<string, string | number>) => string;
   setLanguage: (next: string) => void;
   setTheme: (next: string) => void;
@@ -69,6 +71,9 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const { encodedGameId } = useRouteHash();
+  const openOverlays = useOverlayCount();
+  const openOverlaysRef = useRef(openOverlays);
+  const staleHomeRef = useRef(false);
   const [info, setInfo] = useState<Start | null>(null);
   const [offline, setOffline] = useState(false);
   const [language, setLanguageState] = useState<string>(() => localStorage.getItem("language") ?? navigator.language ?? "en");
@@ -133,12 +138,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [language, loadStart]);
 
-  /* Sync cross-tab IndexedDB save changes on Home in public mode. */
+  /* Sync openOverlays ref & flush any deferred cross-tab Home reload once overlays close. */
+  useEffect(() => {
+    openOverlaysRef.current = openOverlays;
+    if (openOverlays === 0 && staleHomeRef.current && !encodedGameId) {
+      staleHomeRef.current = false;
+      void loadStart(language);
+    }
+  }, [openOverlays, encodedGameId, language, loadStart]);
+
+  /* Sync cross-tab IndexedDB save changes on Home in public mode, deferring while any modal is open. */
   useEffect(() => {
     if (!info?.publicMode || encodedGameId) return;
     const ac = new AbortController();
     subscribeBrowserSaves((msg) => {
       if (msg.type === "saved" && msg.rev !== 1) return;
+      if (openOverlaysRef.current > 0) {
+        staleHomeRef.current = true;
+        return;
+      }
       void loadStart(language);
     }, ac.signal);
     return () => ac.abort();
@@ -150,10 +168,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       let decoded = encodedGameId;
       try { decoded = decodeURIComponent(encodedGameId); } catch {}
       const game = info.games.find((g) => g.id === decoded);
-      if (game?.world) {
-        const match = info.worlds.find((w) => w.id === game.world);
-        if (match) return match;
-      }
+      return game?.world ? info.worlds.find((w) => w.id === game.world) : undefined;
     }
     return initialWorld(info, lookingAt);
   }, [info, encodedGameId, lookingAt]);
@@ -272,6 +287,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     settingsOpen,
     settingsFocusModels,
     gameSettingsOpen,
+    openOverlays,
     t,
     setLanguage,
     setTheme,
@@ -290,7 +306,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     clearModelLost,
   }), [
     info, offline, language, theme, mode, activeMode, dualMode, readingWidth, lookingAt, activeWorld,
-    encodedGameId, modelLost, settingsOpen, settingsFocusModels, gameSettingsOpen, t, setLanguage,
+    encodedGameId, modelLost, settingsOpen, settingsFocusModels, gameSettingsOpen, openOverlays, t, setLanguage,
     setTheme, setMode, toggleMode, setReadingWidth, setLookingAt, reapplyAppearance, refreshStart,
     openSettings, closeSettings, setGameSettingsOpen, navigateHome, navigateGame, consumeHandoff, clearModelLost,
   ]);

@@ -1,26 +1,28 @@
-import { Progress as ProgressPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
+/**
+ * Styled native `<progress>` preserving V3 theme and world CSS selectors
+ * (e.g. `themes/book/theme.css` `progress` and `worlds/mistport/style.css` `.row:not(:has(progress))`).
+ */
 export function Progress({
   className,
   value = 0,
-  indicatorClassName,
+  trend,
   ...props
-}: ComponentProps<typeof ProgressPrimitive.Root> & { indicatorClassName?: string }) {
+}: Omit<ComponentProps<"progress">, "value" | "max"> & {
+  value?: number;
+  trend?: "up" | "down";
+}) {
   const pct = Math.max(0, Math.min(100, (value ?? 0) <= 1 ? (value ?? 0) * 100 : (value ?? 0)));
   return (
-    <ProgressPrimitive.Root
+    <progress
       data-slot="progress"
+      data-trend={trend}
+      max={100}
       value={pct}
-      className={cn("relative h-1.5 w-full overflow-hidden rounded-full bg-[var(--track)]", className)}
+      className={cn("covel-progress", className)}
       {...props}
-    >
-      <ProgressPrimitive.Indicator
-        data-slot="progress-indicator"
-        className={cn("h-full rounded-full bg-[var(--fill)] transition-[width] duration-300 ease-[var(--ease-out)] motion-reduce:transition-none", indicatorClassName)}
-        style={{ width: `${pct}%` }}
-      />
-    </ProgressPrimitive.Root>
+    />
   );
 }

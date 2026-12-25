@@ -23,6 +23,7 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     assetsDir: "ui",
+    assetsInlineLimit: 0,
   },
   server: {
     port: 5173,

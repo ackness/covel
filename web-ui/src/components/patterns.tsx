@@ -165,11 +165,7 @@ export function MeterBar({
         </span>
       </div>
       {share !== undefined ? (
-        <Progress
-          value={share}
-          aria-label={label}
-          indicatorClassName={cn(trend === "up" && "bg-success", trend === "down" && "bg-destructive")}
-        />
+        <Progress value={share} trend={trend} aria-label={label} />
       ) : null}
     </div>
   );

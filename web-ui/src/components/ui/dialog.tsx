@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
+import { useTrackOverlay } from "@/state/overlays.tsx";
 
 export function Dialog({ ...props }: ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
@@ -21,7 +22,7 @@ export function DialogOverlay({ className, ...props }: ComponentProps<typeof Dia
   return (
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
-      className={cn("covel-overlay fixed inset-0 z-[var(--z-overlay)] bg-[var(--scrim)] backdrop-blur-[2px]", className)}
+      className={cn("covel-overlay fixed inset-0 z-[var(--z-dialog)] bg-[var(--scrim)] backdrop-blur-[2px]", className)}
       {...props}
     />
   );
@@ -34,6 +35,7 @@ export function DialogContent({
   closeLabel,
   ...props
 }: ComponentProps<typeof DialogPrimitive.Content> & { showClose?: boolean; closeLabel: string }) {
+  useTrackOverlay(true);
   return (
     <DialogPortal>
       <DialogOverlay />

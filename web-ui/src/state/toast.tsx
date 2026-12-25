@@ -20,7 +20,13 @@ const MAX_TOASTS = 4;
 
 export function ToastProvider({ children, closeLabel }: { children: ReactNode; closeLabel: string }) {
   const [items, setItems] = useState<ToastItem[]>([]);
+  const itemsRef = useRef<ToastItem[]>([]);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  const updateItems = useCallback((next: ToastItem[]) => {
+    itemsRef.current = next;
+    setItems(next);
+  }, []);
 
   const dismiss = useCallback((id: string) => {
     const timer = timers.current.get(id);
@@ -28,32 +34,29 @@ export function ToastProvider({ children, closeLabel }: { children: ReactNode; c
       clearTimeout(timer);
       timers.current.delete(id);
     }
-    setItems((prev) => prev.map((item) => (item.id === id ? { ...item, closing: true } : item)));
+    updateItems(itemsRef.current.map((item) => (item.id === id ? { ...item, closing: true } : item)));
     const exitTimer = setTimeout(() => {
       timers.current.delete(`exit:${id}`);
-      setItems((prev) => prev.filter((item) => item.id !== id));
+      updateItems(itemsRef.current.filter((item) => item.id !== id));
     }, EXIT_MS);
     timers.current.set(`exit:${id}`, exitTimer);
-  }, []);
+  }, [updateItems]);
 
   const toast = useCallback((input: ToastInput | string) => {
     const normalized: ToastInput = typeof input === "string" ? { title: input } : input;
     const ms = normalized.durationMs ?? DEFAULT_MS;
-    let activeId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setItems((prev) => {
-      const existing = prev.find(
-        (item) =>
-          !item.closing &&
-          item.title === normalized.title &&
-          item.description === normalized.description &&
-          (item.variant ?? "default") === (normalized.variant ?? "default"),
-      );
-      if (existing) {
-        activeId = existing.id;
-        return prev;
-      }
-      return [...prev.slice(-(MAX_TOASTS - 1)), { id: activeId, ...normalized }];
-    });
+    const variant = normalized.variant ?? "default";
+    const existing = itemsRef.current.find(
+      (item) =>
+        !item.closing &&
+        item.title === normalized.title &&
+        item.description === normalized.description &&
+        (item.variant ?? "default") === variant,
+    );
+    const activeId = existing ? existing.id : `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    if (!existing) {
+      updateItems([...itemsRef.current.slice(-(MAX_TOASTS - 1)), { id: activeId, ...normalized }]);
+    }
     const prevTimer = timers.current.get(activeId);
     if (prevTimer) clearTimeout(prevTimer);
     if (ms > 0) {
@@ -61,7 +64,7 @@ export function ToastProvider({ children, closeLabel }: { children: ReactNode; c
       timers.current.set(activeId, timer);
     }
     return activeId;
-  }, [dismiss]);
+  }, [dismiss, updateItems]);
 
   useEffect(() => () => {
     for (const timer of timers.current.values()) clearTimeout(timer);

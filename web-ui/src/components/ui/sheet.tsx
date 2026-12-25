@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
+import { useTrackOverlay } from "@/state/overlays.tsx";
 
 export function Sheet({ ...props }: ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="sheet" {...props} />;
@@ -22,7 +23,7 @@ export function SheetOverlay({ className, ...props }: ComponentProps<typeof Dial
   return (
     <DialogPrimitive.Overlay
       data-slot="sheet-overlay"
-      className={cn("covel-overlay fixed inset-0 z-[var(--z-overlay)] bg-[var(--scrim)] backdrop-blur-[2px]", className)}
+      className={cn("covel-overlay fixed inset-0 z-[var(--z-sheet)] bg-[var(--scrim)] backdrop-blur-[2px]", className)}
       {...props}
     />
   );
@@ -52,6 +53,7 @@ export function SheetContent({
   closeLabel,
   ...props
 }: ComponentProps<typeof DialogPrimitive.Content> & VariantProps<typeof sheetVariants> & { closeLabel: string }) {
+  useTrackOverlay(true);
   return (
     <SheetPortal>
       <SheetOverlay />

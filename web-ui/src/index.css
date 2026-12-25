@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-mode="dark"], [data-mode="dark"] *));
 
 /* Bundled Latin variable faces (SIL OFL 1.1, served from /themes/{nocturne,book}/). */
 @font-face {
@@ -76,7 +77,7 @@
 
   /* Borders, scrims & elevation shadows */
   --line: light-dark(#dfe2e8, #23262e);
-  --line-strong: light-dark(#b4bac6, #3a3f4b);
+  --line-strong: light-dark(#8992a2, #3a3f4b);
   --scrim: light-dark(rgb(22 24 29 / 0.42), rgb(0 0 0 / 0.72));
   --home-scrim: light-dark(
     linear-gradient(75deg, rgb(245 246 248 / 0.94), rgb(245 246 248 / 0.64) 58%, rgb(245 246 248 / 0.22)),
@@ -123,6 +124,7 @@
   --z-overlay: 40;
   --z-sheet: 50;
   --z-dialog: 60;
+  --z-confirm: 65;
   --z-popover: 70;
   --z-toast: 80;
 }
@@ -227,6 +229,49 @@ html[data-mode="dark"] .covel-backdrop-img {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+.covel-accent-fill {
+  background: var(--accent-bg);
+}
+.covel-scroll {
+  overflow: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.covel-autogrow {
+  field-sizing: content;
+  max-height: 11rem;
+  overflow-y: auto;
+}
+
+/* Native <progress> styling preserving theme/world CSS selectors like .row:not(:has(progress)) */
+progress.covel-progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 0.375rem;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--track);
+}
+progress.covel-progress::-webkit-progress-bar {
+  background: var(--track);
+  border-radius: 999px;
+}
+progress.covel-progress::-webkit-progress-value {
+  background: var(--fill);
+  border-radius: 999px;
+  transition: width 300ms var(--ease-out);
+}
+progress.covel-progress::-moz-progress-bar {
+  background: var(--fill);
+  border-radius: 999px;
+}
+progress.covel-progress[data-trend="up"]::-webkit-progress-value { background: var(--good); }
+progress.covel-progress[data-trend="up"]::-moz-progress-bar { background: var(--good); }
+progress.covel-progress[data-trend="down"]::-webkit-progress-value { background: var(--danger); }
+progress.covel-progress[data-trend="down"]::-moz-progress-bar { background: var(--danger); }
 
 /* Motion keyframes & Radix data-[state] transitions */
 @keyframes covel-sweep { to { background-position: 200% 0; } }

@@ -1,6 +1,7 @@
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { Select as SelectPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
+import { getCspNonce } from "@/lib/csp.ts";
 import { cn } from "@/lib/utils";
 
 export function Select({ ...props }: ComponentProps<typeof SelectPrimitive.Root>) {
@@ -54,7 +55,7 @@ export function SelectContent({
         <SelectPrimitive.ScrollUpButton className="flex items-center justify-center py-1 text-muted-foreground">
           <ChevronUp className="size-3.5" aria-hidden="true" />
         </SelectPrimitive.ScrollUpButton>
-        <SelectPrimitive.Viewport className="p-1">{children}</SelectPrimitive.Viewport>
+        <SelectPrimitive.Viewport nonce={getCspNonce()} className="p-1">{children}</SelectPrimitive.Viewport>
         <SelectPrimitive.ScrollDownButton className="flex items-center justify-center py-1 text-muted-foreground">
           <ChevronDown className="size-3.5" aria-hidden="true" />
         </SelectPrimitive.ScrollDownButton>
