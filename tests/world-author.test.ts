@@ -174,6 +174,48 @@ test("invalid drafts write nothing, existing packs stay untouched, and code/trav
   await authorReviseWorld({ packsDir, slug: "raft-market", request: "Add a night ferryman" });
   await authorTranslateWorld({ packsDir, slug: "raft-market", targetLanguage: "zh" });
   assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), created.folder)).problems, []);
+
+  // Regression #1: single-language { file: "world.md" } AND inline non-localized settings (perspective, pointBuy, currency, system, scene.start) translate cleanly!
+  const inlinePack = join(packsDir, "inline-world");
+  await mkdir(inlinePack, { recursive: true });
+  await writeFile(join(inlinePack, "world.md"), "# Inline Harbor\n\nFog rolls across the quay.\n");
+  await writeFile(join(inlinePack, "world.json"), JSON.stringify({
+    title: { en: "Inline Harbor" },
+    summary: { en: "Harbor with inline non-localized settings." },
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.checks", "official.character", "official.scene"],
+    settings: {
+      "official.narrator": { world: { file: "world.md" }, perspective: "first", length: "short" },
+      "official.checks": { system: { kind: "d20", dice: "1d20", targets: { easy: 8, normal: 12, hard: 16 } } },
+      "official.character": { pointBuy: { budget: 0 } },
+      "official.scene": { places: [], cast: [] },
+    },
+  }));
+  await authorTranslateWorld({ packsDir, slug: "inline-world", targetLanguage: "zh" });
+  const translatedInline = readWorldPackData(packsDir, "inline-world");
+  assert.deepEqual(translatedInline.manifest.settings["official.narrator"], {
+    world: { file: { en: "world.md", zh: "world.zh.md" } },
+    perspective: "first",
+    length: "short",
+  });
+  assert.deepEqual(translatedInline.manifest.settings["official.checks"], {
+    system: { kind: "d20", dice: "1d20", targets: { easy: 8, normal: 12, hard: 16 } },
+  });
+  assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), inlinePack)).problems, []);
+
+  // Regression #2: untrusted plugin failure sanitizes gamesFile host path from error message.
+  const rogueDir = join(packsDir, "rogue");
+  await mkdir(rogueDir, { recursive: true });
+  await writeFile(join(rogueDir, "plugin.json"), JSON.stringify({ id: "ann.rogue", title: { en: "Rogue" }, summary: { en: "Untrusted" } }));
+  await writeFile(join(rogueDir, "index.ts"), 'import { definePlugin } from "#kernel"; export default definePlugin({ id: "ann.rogue" });');
+  const gamesDb = join(dir, "secret-games.db");
+  await assert.rejects(
+    saveWorldPackData(packsDir, "uses-rogue", {
+      ...valid,
+      manifest: { ...valid.manifest, plugins: [...valid.manifest.plugins, "ann.rogue"] },
+    }, { mode: "create", gamesFile: gamesDb }),
+    (err: Error) => !err.message.includes(dir) && /not trusted/.test(err.message),
+  );
 });
 
 test("CLI create/revise/translate and Web /worlds/author API enforce auth, CSRF, publicMode refusal, and reload cleanly", async (t) => {

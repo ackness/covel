@@ -113,21 +113,25 @@ function planTranslation(current: WorldPackData, src: string, dst: string) {
   for (const [pluginId, fields] of Object.entries(manifest.settings)) {
     const short = pluginId.split(".").at(-1) ?? pluginId;
     for (const [field, raw] of Object.entries(fields)) {
-      if (raw && typeof raw === "object" && !Array.isArray(raw) && "file" in raw && raw.file && typeof raw.file === "object" && !Array.isArray(raw.file)) {
-        const map = raw.file as Record<string, string>;
-        const srcFile = map[src] ?? map.en ?? Object.values(map)[0];
-        if (!srcFile || !(srcFile in current.files)) continue;
-        const dstFile = map[dst] ?? stemFor(srcFile, src, dst);
-        map[dst] = dstFile;
-        targets[dstFile] = current.files[srcFile]!;
-      } else if (typeof raw === "string" || (raw !== null && typeof raw === "object")) {
-        const ext = typeof raw === "string" ? "md" : "json";
-        const body = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2) + "\n";
-        const srcFile = `${short}-${field}.${src}.${ext}`;
-        const dstFile = `${short}-${field}.${dst}.${ext}`;
-        files[srcFile] = body;
+      if (raw && typeof raw === "object" && !Array.isArray(raw) && "file" in raw) {
+        if (typeof raw.file === "string" && raw.file in current.files) {
+          const dstFile = stemFor(raw.file, src, dst);
+          fields[field] = { file: { [src]: raw.file, [dst]: dstFile } };
+          targets[dstFile] = current.files[raw.file]!;
+        } else if (raw.file && typeof raw.file === "object" && !Array.isArray(raw.file)) {
+          const map = raw.file as Record<string, string>;
+          const srcFile = map[src] ?? map.en ?? Object.values(map)[0];
+          if (!srcFile || !(srcFile in current.files)) continue;
+          const dstFile = map[dst] ?? stemFor(srcFile, src, dst);
+          map[dst] = dstFile;
+          targets[dstFile] = current.files[srcFile]!;
+        }
+      } else if ((field === "world" || field === "party") && typeof raw === "string") {
+        const srcFile = `${short}-${field}.${src}.md`;
+        const dstFile = `${short}-${field}.${dst}.md`;
+        files[srcFile] = raw;
         fields[field] = { file: { [src]: srcFile, [dst]: dstFile } };
-        targets[dstFile] = body;
+        targets[dstFile] = raw;
       }
     }
   }
@@ -170,7 +174,8 @@ export function worldAuthor(validate: ValidateWorldDraft = async () => ({ proble
         { role: "user", text: JSON.stringify({ prompt: input.prompt, language: lang, main: input.main, plugins: input.plugins, schemas: input.schemas }) },
       ];
       return runTool(ctx, "world_draft", "Return a pure-data world draft", draftOut, messages, () => {
-        const short = input.prompt.split(/[.!?\n]/)[0]!.trim().slice(0, 48) || "Custom World";
+        const clause = input.prompt.split(/[.!?\n]/)[0]!.trim();
+        const short = (clause.length <= 48 ? clause : clause.slice(0, 48).replace(/\s+\S*$/, "").trim() || clause.slice(0, 48)) || "Custom World";
         const settings: Record<string, Record<string, Json>> = {};
         for (const [id, raw] of Object.entries(input.schemas)) {
           if (id === input.main || !raw || typeof raw !== "object" || Array.isArray(raw)) continue;

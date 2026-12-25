@@ -16,7 +16,8 @@ const CODE_FILE = /\.(?:[cm]?[tj]s)$/i;
 const SAFE_STATIC = /^[\w-]+(?:\.[\w-]+)*\.(?:webp|png|jpg|css)$/i;
 const stubMain = definePlugin({ id: "author.session" }).provide(mainContract, { respond: async () => null, takeOver: async () => null });
 const builtinNames = () => new Set(existsSync(worldsFolder) ? readdirSync(worldsFolder).map((n) => n.toLowerCase()) : []);
-const sanitize = (msg: string, ...roots: string[]) => roots.reduce((s, r) => (r ? s.replaceAll(r, "<pack>") : s), msg);
+const sanitize = (msg: string, ...roots: (string | undefined)[]) =>
+  roots.reduce<string>((s, r) => (r ? s.replaceAll(r, "<pack>") : s), msg);
 
 function ensureSlug(slug: string): string {
   if (!WORLD_SLUG.test(slug)) throw fail("invalid_input", "World id must use only letters, digits, hyphens and underscores");
@@ -101,31 +102,36 @@ async function stageAndValidate(packsDir: string, slug: string, data: WorldPackD
       for (const name of readdirSync(target)) if (SAFE_STATIC.test(name) && !lstatSync(join(target, name)).isSymbolicLink()) copyFileSync(join(target, name), join(staged, name));
     writeFileSync(join(staged, "world.json"), JSON.stringify(parsed.manifest, null, 2) + "\n", { flag: "wx" });
     for (const [name, content] of Object.entries(parsed.files)) writeFileSync(join(staged, name), content, { flag: "wx" });
+    const gamesDir = opts.gamesFile && opts.gamesFile !== ":memory:" ? dirname(resolve(opts.gamesFile)) : undefined;
     const single = findPacks({ packs: tmpRoot });
     if (single.errors.size > 0 || !single.worlds.has(slug)) {
-      const problems = [...single.errors.values()].map((m) => sanitize(m, staged, tmpRoot, root));
+      const problems = [...single.errors.values()].map((m) => sanitize(m, staged, tmpRoot, root, opts.gamesFile, gamesDir));
       cleanup();
       return { problems: problems.length ? problems : ["Invalid world manifest"], cleanup: () => {} };
     }
     const { problems } = await checkPack({ ...packs, worlds: new Map([...packs.worlds, [slug, single.worlds.get(slug)!]]) }, staged, opts.gamesFile);
     if (problems.length > 0) {
       cleanup();
-      return { problems: problems.map((m) => sanitize(m, staged, tmpRoot, root)), cleanup: () => {} };
+      return { problems: problems.map((m) => sanitize(m, staged, tmpRoot, root, opts.gamesFile, gamesDir)), cleanup: () => {} };
     }
     return {
       problems: [],
       cleanup,
       commit: () => {
+        let keepBackup = false;
         try {
           if (opts.mode === "create") {
-            if (existsSync(target)) throw fail("conflict", `World pack "${slug}" already exists`);
+            if (readdirSync(root).some((n) => n.toLowerCase() === slug.toLowerCase())) throw fail("conflict", `World pack "${slug}" already exists`);
             renameSync(staged, target);
           } else {
             const backup = join(tmpRoot, ".prev");
             renameSync(target, backup);
-            try { renameSync(staged, target); } catch (err) { renameSync(backup, target); throw err; }
+            try { renameSync(staged, target); } catch (err) {
+              try { renameSync(backup, target); } catch { keepBackup = true; }
+              throw err;
+            }
           }
-        } finally { cleanup(); }
+        } finally { if (!keepBackup) cleanup(); }
         return { id: slug, folder: target, files: ["world.json", ...Object.keys(parsed.files).sort()], title: parsed.manifest.title };
       },
     };
@@ -158,7 +164,9 @@ async function pluginSchemasFor(packsDir: string, ids: string[], gamesFile?: str
 const resolveModel = (modelsPath?: string, modelPlugin?: Plugin): Plugin =>
   modelPlugin ?? models(() => { const config = readModelsConfig(modelsPath); return config ? { config, keys: modelsPath ? readSavedKeys(modelsPath) : {} } : {}; }, { fallback: modelDemo() });
 
-async function runAuthorCall(opts: { packsDir: string; mode: "create" | "update"; explicitSlug?: string; modelsPath?: string; gamesFile?: string; language: string; modelPlugin?: Plugin; method: "create" | "revise" | "translate"; input: Json }) {
+export type CommitWrap = <R>(fn: () => Promise<R> | R) => Promise<R>;
+
+async function runAuthorCall(opts: { packsDir: string; mode: "create" | "update"; explicitSlug?: string; modelsPath?: string; gamesFile?: string; language: string; modelPlugin?: Plugin; commitWrap?: CommitWrap; method: "create" | "revise" | "translate"; input: Json }) {
   let pending: (() => SavedPack) | undefined;
   let cleanupPending = () => {};
   try {
@@ -180,13 +188,17 @@ async function runAuthorCall(opts: { packsDir: string; mode: "create" | "update"
     const res = await game.call(`world-author@1/${opts.method}`, opts.input);
     if (!res.ok) throw fail(res.error.code, res.error.message, { retryable: res.error.retryable });
     if (!pending) throw fail("internal", "World pack was not staged");
-    const committed = pending();
-    cleanupPending = () => {};
+    const runCommit = () => {
+      const done = pending!();
+      cleanupPending = () => {};
+      return done;
+    };
+    const committed = opts.commitWrap ? await opts.commitWrap(runCommit) : runCommit();
     return { ...committed, title: pick(committed.title, opts.language) ?? committed.id };
   } finally { cleanupPending(); }
 }
 
-export async function authorCreateWorld(opts: { packsDir: string; prompt: string; language?: string; gameplay?: string; slug?: string; modelsPath?: string; gamesFile?: string; modelPlugin?: Plugin }) {
+export async function authorCreateWorld(opts: { packsDir: string; prompt: string; language?: string; gameplay?: string; slug?: string; modelsPath?: string; gamesFile?: string; modelPlugin?: Plugin; commitWrap?: CommitWrap }) {
   const language = canonicalLanguage(opts.language ?? "en");
   const root = assertRealPacksDir(opts.packsDir, true);
   if (opts.slug) {
@@ -198,29 +210,29 @@ export async function authorCreateWorld(opts: { packsDir: string; prompt: string
   const schemas = await pluginSchemasFor(root, gp.plugins, opts.gamesFile);
   return runAuthorCall({
     packsDir: root, mode: "create", explicitSlug: opts.slug, modelsPath: opts.modelsPath, gamesFile: opts.gamesFile,
-    language, modelPlugin: opts.modelPlugin, method: "create",
+    language, modelPlugin: opts.modelPlugin, commitWrap: opts.commitWrap, method: "create",
     input: { prompt: opts.prompt, language, main: gp.main, plugins: gp.plugins, ...(opts.slug ? { slug: opts.slug } : {}), schemas },
   });
 }
 
-export async function authorReviseWorld(opts: { packsDir: string; slug: string; request: string; language?: string; modelsPath?: string; gamesFile?: string; modelPlugin?: Plugin }) {
+export async function authorReviseWorld(opts: { packsDir: string; slug: string; request: string; language?: string; modelsPath?: string; gamesFile?: string; modelPlugin?: Plugin; commitWrap?: CommitWrap }) {
   const language = canonicalLanguage(opts.language ?? "en");
   const current = readWorldPackData(opts.packsDir, opts.slug);
   const schemas = await pluginSchemasFor(opts.packsDir, current.manifest.plugins, opts.gamesFile);
   return runAuthorCall({
     packsDir: opts.packsDir, mode: "update", explicitSlug: opts.slug, modelsPath: opts.modelsPath, gamesFile: opts.gamesFile,
-    language, modelPlugin: opts.modelPlugin, method: "revise",
+    language, modelPlugin: opts.modelPlugin, commitWrap: opts.commitWrap, method: "revise",
     input: { slug: opts.slug, request: opts.request, language, current, schemas },
   });
 }
 
-export async function authorTranslateWorld(opts: { packsDir: string; slug: string; targetLanguage: string; sourceLanguage?: string; modelsPath?: string; gamesFile?: string; modelPlugin?: Plugin }) {
+export async function authorTranslateWorld(opts: { packsDir: string; slug: string; targetLanguage: string; sourceLanguage?: string; modelsPath?: string; gamesFile?: string; modelPlugin?: Plugin; commitWrap?: CommitWrap }) {
   const current = readWorldPackData(opts.packsDir, opts.slug);
   const targetLanguage = canonicalLanguage(opts.targetLanguage);
   const sourceLanguage = canonicalLanguage(opts.sourceLanguage ?? Object.keys(current.manifest.title)[0] ?? "en");
   return runAuthorCall({
     packsDir: opts.packsDir, mode: "update", explicitSlug: opts.slug, modelsPath: opts.modelsPath, gamesFile: opts.gamesFile,
-    language: targetLanguage, modelPlugin: opts.modelPlugin, method: "translate",
+    language: targetLanguage, modelPlugin: opts.modelPlugin, commitWrap: opts.commitWrap, method: "translate",
     input: { slug: opts.slug, targetLanguage, sourceLanguage, current },
   });
 }

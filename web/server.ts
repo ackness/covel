@@ -429,12 +429,12 @@ export function createWeb(options: WebOptions) {
       }
       if (request.method === "POST" && area === "worlds" && id === "author" && action && ["create", "revise", "translate"].includes(action)) {
         if (visitors || !canAuthorWorlds) throw fail("not_allowed", visitors ? "Disabled on a public server" : "World authoring is not enabled here");
+        const commitWrap = <R>(fn: () => Promise<R> | R) => serializeTrust(async () => { const res = await fn(); await refreshAfterTrust(); return res; });
         const out = action === "create"
-          ? await authorCreateWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, ...(await body(request, authorCreateReq)) })
+          ? await authorCreateWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, commitWrap, ...(await body(request, authorCreateReq)) })
           : action === "revise"
-            ? await authorReviseWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, ...(await body(request, authorReviseReq)) })
-            : await authorTranslateWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, ...(await body(request, authorTranslateReq)) });
-        await serializeTrust(() => refreshAfterTrust());
+            ? await authorReviseWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, commitWrap, ...(await body(request, authorReviseReq)) })
+            : await authorTranslateWorld({ packsDir: packsDir!, modelsPath, gamesFile: gamesPath, commitWrap, ...(await body(request, authorTranslateReq)) });
         return sendJson(response, { ok: true, id: out.id, title: out.title, files: out.files, worlds: describeWorlds(language) });
       }
       if (request.method === "POST" && url.pathname === "/restore") {
