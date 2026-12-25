@@ -1,5 +1,5 @@
 import type { Failure, Json, Result } from "#kernel";
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   fetchStart, hasPublicModelFlag, postApi, statusOf, streamGameEvents, syncPublicModelFlag, withLanguage,
   type OpenHandoff, type PendingEdit, type ScreenEvent, type ShownStep, type Start, type ViewBlock, type ViewsEvent,
@@ -54,7 +54,7 @@ export type SessionHost = {
   consumeHandoff: () => OpenHandoff | undefined;
   navigateGame: (gameId: string, handoff?: OpenHandoff) => void;
   clearModelLost: () => void;
-  modelLostInitial: boolean;
+  modelLost: boolean;
   isRemoving: () => boolean;
   getDraft: () => string;
   setDraft: (text: string) => void;
@@ -105,6 +105,7 @@ export class GameSession {
   private streamGen = 0;
   private navigating = false;
   private lastInfoHasModel = false;
+  private lastHostModelLost = false;
   private listeners = new Set<() => void>();
   private snap: GameSessionSnapshot;
 
@@ -152,11 +153,22 @@ export class GameSession {
 
   updateHost(host: SessionHost): void {
     this.host = host;
-    const hasModel = Boolean(host.getInfo()?.hasModel);
+    if (!this.handoffConsumed) return;
+    const info = host.getInfo();
+    const hasModel = Boolean(info?.hasModel);
     if (hasModel && !this.lastInfoHasModel) {
       this.clearModelLostState();
     }
     this.lastInfoHasModel = hasModel;
+    const modelLost = Boolean(info?.publicMode && !hasModel && host.modelLost);
+    if (modelLost && !this.lastHostModelLost && !this.snap.needsModelConfirm) {
+      const nextNotice: SessionNotice =
+        this.snap.notice?.kind === "idle"
+          ? { kind: "model_lost", withContinue: true }
+          : (this.snap.notice ?? { kind: "model_lost", withContinue: false });
+      this.emit({ needsModelConfirm: true, notice: nextNotice });
+    }
+    this.lastHostModelLost = modelLost;
   }
 
   getHandoffForReload(): OpenHandoff | undefined {
@@ -170,6 +182,7 @@ export class GameSession {
     this.sound = createSoundPlayer(this.ac.signal);
     const info = this.host.getInfo();
     this.lastInfoHasModel = Boolean(info?.hasModel);
+    this.lastHostModelLost = Boolean(info?.publicMode && !info.hasModel && this.host.modelLost);
     if (!this.handoffConsumed) {
       this.handoffConsumed = true;
       const external = this.host.consumeHandoff();
@@ -183,9 +196,8 @@ export class GameSession {
             }
           : undefined;
       const needsModelConfirm = Boolean(
-        info?.publicMode && (handoff?.modelLost || (!info.hasModel && this.host.modelLostInitial)),
+        info?.publicMode && (handoff?.modelLost || (!info.hasModel && this.host.modelLost)),
       );
-      if (this.host.modelLostInitial) this.host.clearModelLost();
       this.pendingError = handoff?.error;
       this.pendingRewrite = handoff?.rewrite;
       this.pendingEdit = handoff?.edit;
@@ -485,7 +497,15 @@ export class GameSession {
       return;
     }
     if (restored.code === "not_found") {
-      this.reconnect();
+      this.emit({
+        working: false,
+        idlePaused: true,
+        notice: {
+          kind: "error",
+          failure: { code: "not_found", message: this.host.t("browser_save_unavailable"), retryable: false },
+          extra: this.host.t("browser_save_unavailable"),
+        },
+      });
       return;
     }
     this.emit({ working: false, notice: this.restoreErrorNotice(restored.code, () => void this.resumeIdle()) });
@@ -1025,7 +1045,7 @@ export function useGameSession(host: SessionHost): { session: GameSession; snap:
   const session = useMemo(() => new GameSession(host), [host.encodedId, host.language]);
   const prevRef = useRef<{ encodedId: string; session: GameSession } | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     session.updateHost(host);
   });
 

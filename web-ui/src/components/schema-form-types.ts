@@ -14,6 +14,7 @@ export type SchemaFormProps = {
   schema: SchemaNode;
   values: Record<string, Json>;
   labels?: Record<string, string>;
+  disabled?: boolean;
   onChange?: (values: Record<string, Json>) => void;
   formRef?: { current: SchemaFormHandle | null };
 };

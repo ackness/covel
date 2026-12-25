@@ -125,7 +125,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
     consumeHandoff,
     navigateGame: remapNavigate,
     clearModelLost,
-    modelLostInitial: modelLost,
+    modelLost,
     isRemoving: () => removingRef.current,
     getDraft: () => draftRef.current,
     setDraft: updateDraft,
@@ -437,6 +437,8 @@ export default function GameView({ encodedId }: { encodedId: string }) {
               <ErrorBoundary
                 resetKey={`stage:${encodedId}`}
                 title={t("error_boundary_title")}
+                description={t("unavailable")}
+                detailsLabel={t("developer")}
                 resetLabel={t("error_boundary_reset")}
               >
                 <StageView
@@ -453,6 +455,8 @@ export default function GameView({ encodedId }: { encodedId: string }) {
             <ErrorBoundary
               resetKey={`story:${encodedId}`}
               title={t("error_boundary_title")}
+              description={t("unavailable")}
+              detailsLabel={t("developer")}
               resetLabel={t("error_boundary_reset")}
             >
               <StoryView

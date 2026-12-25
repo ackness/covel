@@ -155,6 +155,7 @@ export async function persistLiveSave(id: string, world: string | null, initialT
     if (!tx.ok) return { saved: false, issue: tx.issue };
     if (!tx.value) return { saved: true };
     if (tx.value.status === "conflict") return { saved: false, issue: "conflict" };
+    if (tx.value.status === "stale" && !tx.value.existing) return { saved: false, issue: "unavailable" };
     const rec = "record" in tx.value ? tx.value.record : tx.value.existing;
     if (rec) revs.set(id, rec.rev);
     if (tx.value.status === "write") broadcast({ type: "saved", id, rev: tx.value.record.rev, stepCount: tx.value.record.stepCount, tabId: TAB });

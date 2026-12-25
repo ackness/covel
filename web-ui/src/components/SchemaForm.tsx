@@ -244,7 +244,7 @@ function readObjectFields(
  * Shared JSON Schema form (used by Global Plugin Defaults, Per-Game Settings Sheet, and World Editor).
  * Preserves untouched nullable fields, propagates ancestor touches synchronously, and keeps live keyed array rows.
  */
-export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: SchemaFormProps) {
+export function SchemaForm({ schema, values, labels = {}, disabled = false, onChange, formRef }: SchemaFormProps) {
   const { t } = useApp();
   const baseId = useId();
   const invalidMsg = t("invalid_input");
@@ -346,6 +346,7 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
           control={
             <Select
               value={currentVal}
+              disabled={disabled}
               onValueChange={(val) => {
                 draft.index = val === EMPTY_SENTINEL ? -1 : Number(val);
                 touchField();
@@ -380,6 +381,7 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
             control={
               <Select
                 value={val}
+                disabled={disabled}
                 onValueChange={(next) => {
                   draft.value = next === "true" ? true : next === "false" ? false : null;
                   touchField();
@@ -408,6 +410,7 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
             <Switch
               id={inputId}
               checked={Boolean(draft.value)}
+              disabled={disabled}
               aria-label={label}
               onCheckedChange={(checked) => {
                 draft.value = checked;
@@ -434,6 +437,7 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
               type="number"
               className="covel-tabular w-32"
               value={draft.text}
+              disabled={disabled}
               min={spec.minimum}
               max={spec.maximum}
               step={step}
@@ -454,6 +458,7 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
         <Button
           size="sm"
           variant={draft.isNull ? "primary" : "outline"}
+          disabled={disabled}
           aria-pressed={draft.isNull}
           aria-label={t("field_unset", { names: label })}
           onClick={() => {
@@ -481,6 +486,7 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
               autoGrow
               rows={4}
               value={draft.text}
+              disabled={disabled}
               maxLength={spec.maxLength}
               placeholder={draft.isNull ? "-" : undefined}
               aria-label={label}
@@ -506,6 +512,7 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
                 id={inputId}
                 type="text"
                 value={draft.text}
+                disabled={disabled}
                 maxLength={spec.maxLength}
                 placeholder={draft.isNull ? "-" : undefined}
                 aria-label={label}
@@ -563,6 +570,7 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
                 <IconButton
                   variant="ghost"
                   size="icon-sm"
+                  disabled={disabled}
                   aria-label={t("delete")}
                   onClick={() => {
                     const pos = draft.rows.findIndex((r) => r.rowId === row.rowId);
@@ -580,6 +588,7 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
             <Button
               variant="secondary"
               size="sm"
+              disabled={disabled}
               onClick={() => {
                 draft.rows.push({ rowId: nextRowId(), item: buildFieldDraft(itemSpec, defaultFor(itemSpec), true) });
                 touchField();
@@ -605,6 +614,7 @@ export function SchemaForm({ schema, values, labels = {}, onChange, formRef }: S
             type="text"
             className="covel-tabular w-full sm:w-56"
             value={draft.kind === "json" ? draft.text : ""}
+            disabled={disabled}
             aria-label={label}
             onChange={(e) => {
               if (draft.kind === "json") {

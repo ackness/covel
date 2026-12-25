@@ -49,6 +49,7 @@ function PluginSchemaCard({
   values,
   labels,
   defaultOpen,
+  disabled,
   onChange,
   registerRef,
 }: {
@@ -58,6 +59,7 @@ function PluginSchemaCard({
   values: Record<string, Json>;
   labels?: Record<string, string>;
   defaultOpen: boolean;
+  disabled: boolean;
   onChange: (next: Record<string, Json>) => void;
   registerRef: (id: string, handle: SchemaFormHandle | null) => void;
 }) {
@@ -107,6 +109,7 @@ function PluginSchemaCard({
             schema={schema}
             values={values}
             labels={labels}
+            disabled={disabled}
             onChange={onChange}
             formRef={formRefAdapter}
           />
@@ -367,13 +370,19 @@ export default function WorldEditorDialog({
       ac.signal,
     );
     if (ac.signal.aborted) return;
-    setBusyAction(null);
 
     if ("ok" in res && res.ok) {
-      await onSaved(res.id);
+      try {
+        await onSaved(res.id);
+      } catch {
+        if (!ac.signal.aborted) setBusyAction(null);
+        return;
+      }
+      if (ac.signal.aborted) return;
       toast({ title: t("saved"), description: title.trim(), variant: "success" });
       onOpenChange(false);
     } else {
+      setBusyAction(null);
       const code = "error" in res ? res.error.code : "internal";
       const isConflict = statusOf(res) === 409 || code === "conflict";
       const items = "error" in res && res.error.message ? res.error.message.split("\n") : [t(code)];
@@ -382,8 +391,15 @@ export default function WorldEditorDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && busyAction === "save") return;
+        onOpenChange(next);
+      }}
+    >
       <DialogContent
+        showClose={busyAction !== "save"}
         closeLabel={t("close")}
         className="h-[min(88dvh,48rem)] w-[min(96vw,52rem)]"
         data-slot="world-editor-dialog"
@@ -589,6 +605,7 @@ export default function WorldEditorDialog({
                       values={values}
                       labels={pluginInfo?.labels}
                       defaultOpen={pluginId === chosenMain || Object.keys(values).length > 0}
+                      disabled={busyAction !== null}
                       onChange={(next) => {
                         cachedRef.current[pluginId] = next;
                       }}
@@ -641,7 +658,7 @@ export default function WorldEditorDialog({
                 {busyAction === "check" ? t("editor_checking") : t("editor_check")}
               </Button>
               <div className="flex items-center gap-2">
-                <Button variant="ghost" onClick={() => onOpenChange(false)}>
+                <Button variant="ghost" disabled={busyAction === "save"} onClick={() => onOpenChange(false)}>
                   {t("cancel")}
                 </Button>
                 <Button
