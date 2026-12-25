@@ -12,7 +12,22 @@ const state = {
   // What it was told, by id, as the conversation says it: only what changed, null for what is gone.
   told: appendOnly(z.record(z.string(), z.string().nullable())),
 };
-const settings = z.strictObject({ world: z.string().optional().describe("Background and rules of the world, sent to the narrator at the start") });
+const perspectiveSchema = z.enum(["default", "first", "second", "third", "omniscient"]);
+const lengthSchema = z.enum(["short", "medium", "long"]);
+const dialogueSchema = z.enum(["low", "balanced", "high"]);
+
+const STYLE_DEFAULTS = { perspective: "default", length: "medium", dialogue: "balanced" } as const;
+const STYLE_FIELDS = ["perspective", "length", "dialogue"] as const;
+
+const settings = z.strictObject({
+  world: z.string().optional().describe("Background and rules of the world, sent to the narrator at the start"),
+  perspective: perspectiveSchema
+    .default("default")
+    .describe("Narrative point of view; default keeps the world's own style")
+    .meta({ player: true }),
+  length: lengthSchema.default("medium").describe("Preferred length of each story passage").meta({ player: true }),
+  dialogue: dialogueSchema.default("balanced").describe("Share of character dialogue versus narration").meta({ player: true }),
+});
 
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
@@ -55,13 +70,20 @@ async function learn(ctx: C, news: string, before: string): Promise<string> {
   const told = new Map((await ctx.state.get("told")).flatMap(Object.entries<string | null>));
   const changes: Record<string, string | null> = {};
   const updates: string[] = [];
-  for (const keeper of ctx.use.facts) {
-    const facts = Object.entries(await keeper.tell({ news, before }));
-    const fresh = facts.filter(([id, text]) => told.get(id) !== text);
-    for (const [id] of facts) told.delete(id);
+  const apply = (entries: [string, string][]) => {
+    const fresh = entries.filter(([id, text]) => told.get(id) !== text);
+    for (const [id] of entries) told.delete(id);
     Object.assign(changes, Object.fromEntries(fresh));
     if (fresh.length > 0) updates.push(fresh.map(([, text]) => text).join("\n"));
+  };
+  const style: [string, string][] = [];
+  for (const field of STYLE_FIELDS) {
+    const id = `official.narrator/${field}`;
+    const value = ctx.settings[field];
+    if (value !== STYLE_DEFAULTS[field] || told.has(id)) style.push([id, ctx.t(`style_${field}_${value}`)]);
   }
+  apply(style);
+  for (const keeper of ctx.use.facts) apply(Object.entries(await keeper.tell({ news, before })));
   const gone = [...told].filter(([, text]) => text !== null) as [string, string][];
   for (const [id] of gone) changes[id] = null;
   const short = (text: string) => (text.length > 80 ? `${text.slice(0, 80)}...` : text);

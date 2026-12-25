@@ -1,5 +1,6 @@
 import type { Json, ReadableBlock } from "#kernel";
 import type { ShownStep } from "../messages.ts";
+import { drawImage, imageSrc } from "./assets.ts";
 import { splitDialogueParagraph, type CastMember } from "./dialogue.ts";
 import { el } from "./dom.ts";
 import { parseInline, parseProse, type Inline } from "./format.ts";
@@ -30,7 +31,7 @@ export function prose(text: string, streaming = false, cast: readonly CastMember
     el(
       "div",
       { className: "dialogue-line" },
-      avatar !== undefined && el("img", { className: "dialogue-avatar", src: `/worlds/${avatar}`, alt: "" }),
+      avatar !== undefined && el("img", { className: "dialogue-avatar", src: imageSrc(avatar), alt: "" }),
       el(
         "div",
         { className: "dialogue-body" },
@@ -91,7 +92,7 @@ export function drawBlock(block: ReadableBlock, options: DrawOptions = {}): HTML
     node = el(
       "section",
       { className: "card" },
-      block.image !== undefined && el("img", { src: `/worlds/${block.image}`, alt: "" }),
+      block.image !== undefined && drawImage(block.image),
       el("h2", { textContent: block.title }),
       block.text !== undefined && el("p", { textContent: block.text }),
       ...block.rows.map(({ name, value, share }) => {

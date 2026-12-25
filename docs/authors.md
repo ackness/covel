@@ -26,7 +26,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 
 | Plugin and fields | Player | Narrator | Bookkeeper |
 | --- | --- | --- | --- |
-| `official.narrator` · `world` | Story | Background, voice, rules and opening scene | Passage |
+| `official.narrator` · `world`, plus player settings `perspective`, `length`, `dialogue` | Story; editable style controls in Settings | Background, voice, rules and opening scene; active style preferences in newest message | Passage |
 | `official.character` · optional `questions[]`, `attributes[]`, `pointBuy` | Title, choices and point-buy allocation | Answered titles and attributes | Answered titles and attribute ids |
 | Each option has an `id` unique across questions, `name`, optional `about`, `tell`, `items[]` | Name and about, items once chosen | Chosen name, about, tell and free description | Chosen name and about |
 | `official.items` · `start[]` and character items with `name`, optional `about`, positive `count` (default 1) | All held items | Same | Same plus generated ids |
@@ -43,6 +43,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | `official.guide` · no settings | Suggestions from one extra request per passage | — | — |
 | `official.checks` · optional `system`, `kinds[]`, `costs[]`, `harder[]` | Roll, modifiers, harder reason, result and cost | Dice rules, critical rules, active penalties, outcome and settled cost | Attempt tool and check kinds |
 | `official.combat` · no settings | Enemy, health and actions | Fight result | Start tool |
+| `official.combat-dnd` · optional `foes[]`, `attackAttrs[]`, `armorAttr`, `restAttr`, `parleyAttr`, `hitDie`, `hitDice`, `proficiency`, `downed` | Round, AC, conditions, foes, combat actions, and recovery rest panel when wounded | Fight outcome, lingering conditions and downed rule | Preset foes list and start tool |
 | `official.author` · no settings | Proposed additions for approval | Accepted content follows its plugin | Same |
 
 Use integers for numbers. For stages, `start` is a zero-based index. `forward: true` prevents going backwards. Mark one visible number with a nonnegative minimum as `health: true` to carry wounds between fights. Write a precise `rule` giving both the trigger and amount.
@@ -487,6 +488,63 @@ Example `official.relations` settings:
   }
 }
 ```
+
+## Rolling oneself and check log
+
+Players can roll dice or start checks directly whenever `official.checks` is enabled:
+
+- **CLI commands**: `/roll <expr> [label]` (for example `/roll 2d6+1 Climb`) calls `check@1/roll`, and `/check [easy|normal|hard|extreme] <what>` calls `check@1/start`.
+- **Check log panel**: `official.checks` records every roll and check in an append-only log (showing the latest 12 entries in `view@1` with per-reader localized outcomes) plus quick roll and check buttons. Simple worlds without custom `official.checks` settings stay quiet with no Checks tab until a roll or check happens.
+- **Rules & undo**: player-started checks use the exact same `system`, `modifiers@1`, `harder` clocks, and failure `costs` as bookkeeper checks, report the latest player roll or check to the narrator via `facts@1`, and revert cleanly on `/undo`.
+
+## D&D-style combat and rests
+
+Use `official.combat-dnd` instead of `official.combat` for tactical multi-enemy fights with initiative, armor class, saving throws, conditions, morale, parley, and short/long rests. Both plugins provide `combat@1`, so existing worlds that list `official.combat` keep the simple fight unchanged.
+
+```json
+{
+  "official.combat-dnd": {
+    "attackAttrs": ["might", "agility"],
+    "armorAttr": "agility",
+    "restAttr": "endurance",
+    "parleyAttr": "presence",
+    "hitDie": "1d8",
+    "hitDice": 2,
+    "proficiency": 2,
+    "downed": "You collapse and wake later with your torch out.",
+    "foes": [
+      {
+        "id": "bog-hound", "name": "Bog hound", "about": "Starved swamp hound.",
+        "hp": 9, "ac": 12, "attack": 4, "damage": "1d6+2", "morale": 3, "initiative": 2,
+        "parley": true, "onHit": { "condition": "prone", "save": "might", "dc": 11 }
+      }
+    ]
+  }
+}
+```
+
+- **Multi-enemy encounters & equipment**: `combat@1/start` accepts either a single enemy or an `enemies[]` list, matching preset `foes[]` by `id` or `name` (case-insensitively). Player AC (`10 + armorAttr mod + best equipped armor`), attack bonus (`best attackAttrs mod + proficiency`), and weapon damage dice (best equipped `effects.damage`, or `1d4` unarmed) read from `official.character` and `official.items` when present and degrade cleanly when absent.
+- **Saving throws & conditions**: foes with `onHit: { condition, save, dc }` trigger a d20 saving throw on hit for `prone` (foes attack with advantage until you stand up on your turn), `poisoned` / `frightened` (your attacks have disadvantage), or `stunned` (lose your action for one round). Natural 20 rolls double weapon dice; natural 1 always misses; `Defend` imposes disadvantage on foe attacks.
+- **Morale & parley**: living foes with `morale` bolt once hit to or below that HP threshold; foes without `morale` fight to 0 HP. When any standing foe allows `parley`, `encounter@1/parley` resolves in initiative order (faster foes strike first) against DC 12 (DC 10 once any foe is hurt or down).
+- **Short & long rests (`encounter@1/rest`)**: outside combat, the Recovery panel stays hidden while at full HP, full hit dice, and free of lingering conditions. A **short rest** spends one hit die (`hitDie + restAttr mod`) to heal and clear non-poison conditions; a **long rest** restores full HP, recovers half of max hit dice (at least 1), clears all conditions including `poisoned`, and advances one day via `time@1/skip` when `official.time` is active.
+
+## Narrator style settings
+
+`official.narrator` exposes three optional player-editable settings (`.meta({ player: true })`) that players can adjust as browser defaults or mid-game through Settings (and `/set` in the command line), while worlds may also preset them in `world.json`:
+
+- **`perspective`**: `"default"` (world's own style), `"first"` (I), `"second"` (you), `"third"` (he / she / they), or `"omniscient"`.
+- **`length`**: `"short"`, `"medium"` (default), or `"long"`.
+- **`dialogue`**: `"low"`, `"balanced"` (default), or `"high"`.
+
+When all three stay at their defaults, nothing extra is sent to the model. When a setting is non-default or changes mid-game via `kernel@1/change`, the instruction is delivered only in the newest message's `[facts]` block so the opening prompt prefix stays stable for prompt caching, and `/undo` reverts it cleanly. The world's `world` prompt remains non-player and cannot be edited by players.
+
+## Generated and uploaded assets
+
+The built-in host plugin `official.assets` provides `assets@1` for generated illustrations, speech audio, and player-uploaded portraits. Plugins do not need to list it in `world.json`, and outside plugins can request `uses: ["assets@1"]` after consent.
+
+- **Two-phase flow (`assets@1/reserve`, `put`, `fail`)**: call `assets@1/reserve` with `{ kind: "image" | "audio", label?, gameId? }` during a step to receive an opaque `asset-<id>` right away, then show a card with `image: id` (or a `sound` block with `asset: id`). Once bytes arrive later, call `assets@1/put` (base64 data) to mark the asset `ready`, or `assets@1/fail` if generation fails. Because the step already holds the id, late arrivals never land in the wrong step and undo, branches, restarts, and restores need no special handling.
+- **Type, size, and serving limits**: files are validated strictly by magic bytes (allowing only PNG, JPEG, WebP up to 5 MB and MP3, WAV, OGG, WebM up to 15 MB, within the total store quota) and served at `/assets/<id>` only as `image/*` or `audio/*` with `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'`. While `pending`, the web page displays a placeholder and swaps in the image automatically once `ready`.
+- **Listing, deletion, and portrait uploads**: `assets@1/info`, `assets@1/list`, and player-only `assets@1/delete` expose stored media metadata and byte totals. In the web app, players can also upload portraits inside the Game Settings drawer (and add them to `official.scene`'s cast as an undoable step when `official.scene` is enabled).
 
 ## Dialogue narrator and Read nameplates
 

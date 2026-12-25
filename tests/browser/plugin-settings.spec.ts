@@ -175,11 +175,12 @@ test("schema-driven plugin settings: global defaults, live per-game updates, und
   assert.equal(await resetCard.getByRole("switch", { name: "Show hints" }).isChecked(), true);
   await settingsDialog.getByRole("button", { name: "Close" }).click();
 
-  // Simple world without player: true settings stays completely quiet (no Plugin settings heading).
+  // Simple world shows only active official player settings (Narrator), never uninstalled/inactive plugins like Story style.
   await startDemoGame(page, { world: "A Letter for the Lighthouse" });
   await page.getByRole("button", { name: "Adjust this game" }).click();
   await drawer.waitFor({ state: "visible" });
-  assert.equal(await drawer.getByRole("heading", { name: "Plugin settings" }).count(), 0);
+  await drawer.locator(".schema-card", { hasText: "Narrator" }).waitFor({ state: "visible" });
+  assert.equal(await drawer.locator(".schema-card", { hasText: "Story style" }).count(), 0);
   await drawer.getByRole("button", { name: "Close" }).click();
   assertNoErrors();
 });

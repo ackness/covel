@@ -135,5 +135,12 @@
   "provider_openai_compatible": "OpenAI 互換",
   "provider_anthropic": "Anthropic",
   "provider_google": "Google (Gemini)",
-  "provider_url_default": "任意 · 既定"
+  "provider_url_default": "任意 · 既定",
+  "asset_loading": "画像を読み込み中…",
+  "asset_failed": "画像を読み込めません",
+  "portraits": "立ち絵・ポートレート",
+  "portrait_name": "キャラクター名",
+  "upload_portrait": "画像をアップロード",
+  "add_to_cast": "登場人物に追加",
+  "portrait_invalid": "PNG・JPEG・WebP 形式の画像（5 MB 以下）を選んでください。"
 }

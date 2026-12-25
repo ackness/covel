@@ -135,5 +135,12 @@
   "provider_openai_compatible": "OpenAI-compatible",
   "provider_anthropic": "Anthropic",
   "provider_google": "Google (Gemini)",
-  "provider_url_default": "Optional · default"
+  "provider_url_default": "Optional · default",
+  "asset_loading": "Loading image…",
+  "asset_failed": "Image unavailable",
+  "portraits": "Portraits",
+  "portrait_name": "Character name",
+  "upload_portrait": "Upload portrait",
+  "add_to_cast": "Add to cast",
+  "portrait_invalid": "Choose a PNG, JPEG or WebP image (up to 5 MB)."
 }

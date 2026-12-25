@@ -189,6 +189,14 @@ for await (const raw of createInterface({ input: process.stdin })) {
       try { value = JSON.parse(match[3]!); } catch {}
       await call("kernel@1/change", { set: { [match[1]!]: { [match[2]!]: value } } });
     }
+  } else if (line === "/roll" || line.startsWith("/roll ")) {
+    const match = /^\/roll\s+(\S+)(?:\s+(.+))?$/.exec(line);
+    if (!match) out(`${t("invalid_input")}\n`);
+    else await call("check@1/roll", { dice: match[1]!, label: match[2]?.trim() ?? "" });
+  } else if (line === "/check" || line.startsWith("/check ")) {
+    const match = /^\/check\s+(?:(easy|normal|hard|extreme)\s+)?(.+)$/i.exec(line);
+    if (!match) out(`${t("invalid_input")}\n`);
+    else await call("check@1/start", { what: match[2]!.trim(), difficulty: (match[1]?.toLowerCase() ?? "normal") as Json });
   } else if (line === "/undo") {
     if (!game.canUndo()) out(`\n${t("nothing_to_undo")}\n`);
     else {
