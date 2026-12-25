@@ -54,7 +54,7 @@ Four things must always hold: saves are not damaged, secrets do not leak, keys d
 | Web page, bots, panels; sandbox | spec section 4; spec section 5 and design section 7 |
 | A new idea, or "did we try this before" | `dev/later.md`, design section 9 |
 
-The old system is in `ackness/covel`, the V2 experiment on its branch `feat/core-next`. They are references only: copy no large blocks and import nothing across repositories.
+The old system is on the `main` branch of `ackness/covel`, and the V2 experiment on its `feat/core-next` branch. They are references only: copy no large blocks and import nothing across repositories.
 
 ## Rules of this repository
 
@@ -78,7 +78,7 @@ The old system is in `ackness/covel`, the V2 experiment on its branch `feat/core
 
 ## Several agents at once
 
-- The main folder `covel-v3/` stays on `main`; one **integrator** merges there and nobody writes code in it.
+- The main checkout stays on `main`; one **integrator** merges there and nobody writes code in it.
 - One task = one branch = one worktree = one writer, in a separate worktree (see `git worktree list`). No `git stash`; use separate ports and save folders.
 - Split work by plugin folder without overlap; one person at a time changes the kernel. Merge a contract change first, on its own, and continue after everybody has updated.
 - Only the integrator changes this file, `dev/`, root configuration and the lockfile; others make suggestions in their report.
