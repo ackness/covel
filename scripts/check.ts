@@ -33,6 +33,13 @@ for (const entry of globSync("plugins/*/index.ts")) {
   for (const path of files) for (const name of imports(path)) if (!allowed(name)) problems.push(`${path} may not import ${name}`);
 }
 
+// Only plugins/models may talk to providers, and always through the Vercel AI SDK.
+for (const path of globSync("{kernel,contracts,plugins,cli,web,scripts,tests}/**/*.ts"))
+  if (!path.startsWith("plugins/models/"))
+    for (const name of imports(path))
+      if (name === "ai" || name.startsWith("ai/") || name.startsWith("@ai-sdk/"))
+        problems.push(`${path} may not import ${name}; only plugins/models may use the AI SDK`);
+
 // Everything but tests, texts and worlds. When it is full, something has to go before anything new comes in.
 limit("all code", globSync("{kernel,contracts,plugins,cli,web,scripts,themes}/**/*.{ts,css}"), 9500);
 

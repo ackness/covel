@@ -1,10 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { generateText } from "ai";
 import { z } from "zod";
 import { fail } from "#kernel";
-import { modelsSchema, scrubKey, type ModelsConfig, type SavedKey } from "../plugins/models/index.ts";
+import { modelsSchema, testConnection, type ModelsConfig, type SavedKey } from "../plugins/models/index.ts";
 
 const savedKeysSchema = z.record(z.string(), z.strictObject({ url: z.url(), key: z.string().min(1) }));
 
@@ -157,18 +155,12 @@ export async function testModelConnection(
   const sameUrl = Boolean(existing && existing.url === url);
   const resolved = sameUrl && existing ? resolveProviderKey(input.provider, existing, saved) : { apiKey: undefined, source: "none" as const };
   const apiKey = resolved.source === "env" ? resolved.apiKey : input.apiKey?.trim() || resolved.apiKey;
-  try {
-    const client = createOpenAICompatible({ name: input.provider, baseURL: url, apiKey, fetch: options.fetch });
-    await generateText({
-      model: client(input.model),
-      prompt: "Reply with OK.",
-      maxOutputTokens: 8,
-      maxRetries: 0,
-      abortSignal: AbortSignal.timeout(options.timeout ?? 20_000),
-    });
-    return { ok: true };
-  } catch (error) {
-    const rawMessage = error instanceof Error ? error.message : String(error);
-    return { ok: false, error: scrubKey(rawMessage, apiKey) };
-  }
+  return testConnection({
+    provider: input.provider,
+    model: input.model,
+    url,
+    apiKey,
+    fetch: options.fetch,
+    timeout: options.timeout,
+  });
 }

@@ -1,6 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { APICallError, jsonSchema, streamText, tool, type JSONSchema7 } from "ai";
+import { APICallError, generateText, jsonSchema, streamText, tool, type JSONSchema7 } from "ai";
 import { z } from "zod";
 import { definePlugin, fail, type Json, type Plugin } from "#kernel";
 import { model } from "#contracts/model";
@@ -66,6 +66,31 @@ function resolveTarget(
   if (provider.key !== undefined && !apiKey) throw new Error(`The provider "${providerName}" needs the environment variable ${provider.key}`);
   const open = createOpenAICompatible({ name: providerName, baseURL: provider.url, apiKey, fetch: fetchImpl, includeUsage: true });
   return { name, apiKey, model: open(name.slice(slash + 1)) };
+}
+
+/** Tests reachability and credentials for one provider/model through the Vercel AI SDK. */
+export async function testConnection(options: {
+  provider: string;
+  model: string;
+  url: string;
+  apiKey?: string;
+  fetch?: typeof fetch;
+  timeout?: number;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const client = createOpenAICompatible({ name: options.provider, baseURL: options.url, apiKey: options.apiKey, fetch: options.fetch });
+    await generateText({
+      model: client(options.model),
+      prompt: "Reply with OK.",
+      maxOutputTokens: 8,
+      maxRetries: 0,
+      abortSignal: AbortSignal.timeout(options.timeout ?? 20_000),
+    });
+    return { ok: true };
+  } catch (error) {
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: scrubKey(rawMessage, options.apiKey) };
+  }
 }
 
 /** Finds the model for a purpose and asks it, through the Vercel AI SDK. */
