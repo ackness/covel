@@ -57,9 +57,10 @@ body:not(:has(.game)) .covel-backdrop-img { opacity: 0.1; }
 [data-slot="home-worlds"] [data-slot="world-card"] { border-radius: var(--radius-sm); border-inline-start: 2px solid var(--line-strong); }
 [data-slot="home-worlds"] [data-slot="world-card"][aria-pressed="true"] { border-inline-start-color: var(--accent); }
 [data-slot="home-saves"] [data-slot="save-row"] { border-inline-start: 2px solid var(--accent-2); border-radius: var(--radius-sm); }
-[data-slot="story-feed"] { position: relative; padding-inline-start: 1.15rem; border-inline-start: 2px solid color-mix(in srgb, var(--line-strong) 65%, transparent); }
+[data-slot="story-feed"] { position: relative; padding-inline-start: 1.25rem; border-inline-start: 2px solid color-mix(in srgb, var(--line-strong) 70%, transparent); }
 [data-slot="prose-block"], [data-slot="said-block"] { position: relative; }
-[data-slot="prose-block"]::before, [data-slot="said-block"]::before { content: ""; position: absolute; inset-inline-start: -1.48rem; top: 0.65rem; width: 0.5rem; height: 0.5rem; border: 1.5px solid var(--accent); background: var(--ground); }
+[data-slot="said-block"] { width: 100%; max-width: none; justify-content: space-between; border-inline-start: 3px solid var(--accent); border-radius: var(--radius-sm); }
+[data-slot="prose-block"]::before, [data-slot="said-block"]::before { content: ""; position: absolute; inset-inline-start: -1.56rem; top: 0.65rem; width: 0.5rem; height: 0.5rem; border: 1.5px solid var(--accent); background: var(--ground); }
 [data-slot="said-block"]::before { background: var(--accent); }
 
 /* Dossier headers, terminal composer, dispatch switch choices & transit-window Stage */
