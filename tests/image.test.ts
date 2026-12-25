@@ -84,11 +84,16 @@ async function startMockImageServer(
     };
     requests.push(entry);
     const reply = await handler(entry);
-    res.writeHead(reply.status ?? 200, { "content-type": reply.contentType ?? "application/json" }).end(reply.body);
+    if (!res.destroyed && !res.writableEnded) {
+      res.writeHead(reply.status ?? 200, { "content-type": reply.contentType ?? "application/json" }).end(reply.body);
+    }
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => new Promise<void>((done) => server.close(() => done())));
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise<void>((done) => server.close(() => done()));
+  });
   const { port } = server.address() as AddressInfo;
   return { baseUrl: `http://127.0.0.1:${port}/v1`, requests };
 }
@@ -432,7 +437,10 @@ test("web POST /image enforces auth, CSRF, length cap, publicMode 403, 202 pendi
   const server = createWeb({ kernel, assets: store, packs, hasModel: false, modelsPath, password });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => new Promise<void>((done) => server.close(() => done())));
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise<void>((done) => server.close(() => done()));
+  });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   // Before configuring image role, /start reports hasImage: false and POST /image refuses even purpose:"default".
@@ -548,6 +556,11 @@ test("createProgram wires assets into models for true in-kernel async image gene
   const readyGate = new Promise<void>((r) => { releaseReady = r; });
   let releaseFail!: () => void;
   const failGate = new Promise<void>((r) => { releaseFail = r; });
+  let closeArrived!: () => void;
+  const closeArrivedP = new Promise<void>((r) => { closeArrived = r; });
+  let releaseClose!: () => void;
+  const closeGate = new Promise<void>((r) => { releaseClose = r; });
+  t.after(() => releaseClose());
   let callNum = 0;
 
   const mock = await startMockImageServer(t, async (req) => {
@@ -562,8 +575,13 @@ test("createProgram wires assets into models for true in-kernel async image gene
       await readyGate;
       return { body: JSON.stringify({ data: [{ b64_json: png.toString("base64") }] }) };
     }
-    await failGate;
-    return { status: 500, body: "upstream image failure" };
+    if (callNum === 2) {
+      await failGate;
+      return { status: 500, body: "upstream image failure" };
+    }
+    closeArrived();
+    await closeGate;
+    return { body: JSON.stringify({ data: [{ b64_json: png.toString("base64") }] }) };
   });
 
   const dir = mkdtempSync(join(tmpdir(), "covel-prog-img-"));
@@ -606,6 +624,16 @@ test("createProgram wires assets into models for true in-kernel async image gene
   releaseFail();
   for (let i = 0; i < 40 && prog.assets.info(out2.asset)?.status === "pending"; i++) await new Promise((r) => setTimeout(r, 25));
   assert.equal(prog.assets.info(out2.asset)?.status, "failed");
+
+  // Third async call is cancelled and settled to "failed" when program.close() runs!
+  const gen3 = await game.call("image@1/generate", { prompt: "Held open until close", async: true });
+  assert.equal(gen3.ok, true);
+  const out3 = gen3.value as { asset: string; pending: boolean };
+  assert.equal(out3.pending, true);
+  await closeArrivedP;
+  assert.equal(prog.assets.info(out3.asset)?.status, "pending");
+  await prog.close();
+  assert.equal(prog.assets.info(out3.asset)?.status, "failed");
 });
 
 test("server.close cancels in-flight sync /image and async 202 /image with open SSE immediately and settles cleanly", async (t) => {

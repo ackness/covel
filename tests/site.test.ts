@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -55,7 +55,27 @@ test("documentation site rejects broken links, missing cross-page anchors, and m
   );
 });
 
-test("buildSite checkOnly never touches --out, normal build refuses non-site/source dirs, and rebuilds owned output cleanly", async (t) => {
+test("documentation site accepts percent-encoded same-page anchors and rejects malformed or missing anchors", async (t) => {
+  const fakeRepo = await mkdtemp(join(tmpdir(), "covel-site-enc-"));
+  const outDir = await mkdtemp(join(tmpdir(), "covel-site-enc-out-"));
+  t.after(() => rm(fakeRepo, { recursive: true, force: true }));
+  t.after(() => rm(outDir, { recursive: true, force: true }));
+  await mkdir(join(fakeRepo, "docs"), { recursive: true });
+  await writeFile(
+    join(fakeRepo, "README.md"),
+    "# Guide\n\n## \u7b80\u4ecb\n\nJump to [intro](#%E7%AE%80%E4%BB%8B).\n",
+  );
+  const ok = await buildSite({ repoRoot: fakeRepo, outDir });
+  assert.deepEqual(ok.pages, ["index.html"]);
+  const html = await readFile(join(outDir, "index.html"), "utf8");
+  assert.ok(html.includes('href="#%E7%AE%80%E4%BB%8B"'), "original percent-encoded link href is preserved");
+
+  // Malformed percent encoding reports missing anchor cleanly without throwing URIError.
+  await writeFile(join(fakeRepo, "README.md"), "# Guide\n\nBad [link](#%E0%A4%A).\n");
+  await assert.rejects(buildSite({ repoRoot: fakeRepo, checkOnly: true }), /missing anchor "#%E0%A4%A"/);
+});
+
+test("buildSite checkOnly never touches --out, normal build refuses non-site/source/fake-marker dirs, and rebuilds owned output cleanly", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "covel-site-safe-"));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -70,6 +90,29 @@ test("buildSite checkOnly never touches --out, normal build refuses non-site/sou
 
   await assert.rejects(buildSite({ repoRoot: REPO_ROOT, outDir: userDir }), /Refusing to delete non-site/);
   assert.equal(readFileSync(join(userDir, "important.txt"), "utf8"), "DO_NOT_DELETE\n");
+
+  // #2: Fake .covel-site markers (directory, symlink, wrong content) must ALL be refused leaving sentinel.txt intact!
+  const dirMarker = join(root, "fake-dir-marker");
+  await mkdir(join(dirMarker, ".covel-site"), { recursive: true });
+  await writeFile(join(dirMarker, "sentinel.txt"), "KEEP_DIR\n");
+  await assert.rejects(buildSite({ repoRoot: REPO_ROOT, outDir: dirMarker }), /Refusing to delete non-site/);
+  assert.equal(readFileSync(join(dirMarker, "sentinel.txt"), "utf8"), "KEEP_DIR\n");
+
+  const validMarkerSrc = join(root, "real-marker-src");
+  await writeFile(validMarkerSrc, "covel-docs-site\n");
+  const linkMarker = join(root, "fake-link-marker");
+  await mkdir(linkMarker, { recursive: true });
+  await symlink(validMarkerSrc, join(linkMarker, ".covel-site"));
+  await writeFile(join(linkMarker, "sentinel.txt"), "KEEP_LINK\n");
+  await assert.rejects(buildSite({ repoRoot: REPO_ROOT, outDir: linkMarker }), /Refusing to delete non-site/);
+  assert.equal(readFileSync(join(linkMarker, "sentinel.txt"), "utf8"), "KEEP_LINK\n");
+
+  const badContent = join(root, "fake-content-marker");
+  await mkdir(badContent, { recursive: true });
+  await writeFile(join(badContent, ".covel-site"), "not-covel\n");
+  await writeFile(join(badContent, "sentinel.txt"), "KEEP_CONTENT\n");
+  await assert.rejects(buildSite({ repoRoot: REPO_ROOT, outDir: badContent }), /Refusing to delete non-site/);
+  assert.equal(readFileSync(join(badContent, "sentinel.txt"), "utf8"), "KEEP_CONTENT\n");
 
   // Protected source directories (repoRoot, docs/, site/) are refused even if empty/marked.
   await assert.rejects(buildSite({ repoRoot: REPO_ROOT, outDir: REPO_ROOT }), /protected source directory/);

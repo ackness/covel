@@ -140,8 +140,13 @@ test("only restores accept long games and bad files or missing packs leave no ga
   assert.equal((await post("/restore", { covel: 1, steps: [first, extra] })).error.code, "missing_pack");
   for (const bad of [null, {}, { ...file, covel: 2 }, { ...file, script: "code" }, { covel: 1, steps: [] },
     { covel: 1, steps: [{ ...first, seq: 1 }] }, { covel: 1, steps: [{ ...first, time: "never" }] },
-    { covel: 1, steps: [{ ...first, shows: [{ plugin: "official.sheet", block: { type: "choices", options: [] } }] }] }])
-    assert.equal((await post("/restore", bad)).error.code, "invalid_save");
+    { covel: 1, steps: [{ ...first, shows: [{ plugin: "official.sheet", block: { type: "choices", options: [] } }] }] },
+    { covel: 1, steps: [{ ...first, changes: first.changes.filter((c: Step["changes"][number]) => c.key !== "plugins") }] },
+    { covel: 1, steps: [{ ...first, changes: first.changes.filter((c: Step["changes"][number]) => c.key !== "settings") }] }]) {
+    const res = await fetch(`${base}/restore`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(bad) });
+    assert.equal(res.status, 400);
+    assert.equal(((await res.json()) as { error: { code: string } }).error.code, "invalid_save");
+  }
   first.call.input.world = "missing";
   assert.equal((await post("/restore", file)).error.code, "missing_pack");
   first.call.input.world = "mist-harbour";

@@ -66,6 +66,17 @@ export async function createProgram(options: { games: string; models?: string; d
   const assetsHost = assetsPlugin(assets);
   const debug = createDebugStore(options.debug ? { tracePath: options.debug, path: `${options.debug}.summary.json` } : {});
   const debugHost = debugPlugin(debug);
+  const shutdown = new AbortController();
+  const bgJobs = new Set<Promise<unknown>>();
+  const trackJob = (done: Promise<unknown>) => {
+    bgJobs.add(done);
+    void done.finally(() => bgJobs.delete(done));
+  };
+  const cancelBackground = async () => {
+    shutdown.abort();
+    while (bgJobs.size > 0) await Promise.allSettled([...bgJobs]);
+  };
+  let closePromise: Promise<void> | undefined;
   const modelPlugin = models(
     () => {
       const current = readModelsConfig(options.models);
@@ -77,7 +88,7 @@ export async function createProgram(options: { games: string; models?: string; d
         scrub: createProxyScrubber(options.models),
       };
     },
-    { fallback: modelDemo(), assets },
+    { fallback: modelDemo(), assets, shutdownSignal: shutdown.signal, trackJob },
   );
   const assemble = async () => {
     const packs = findPacks(options);
@@ -102,7 +113,12 @@ export async function createProgram(options: { games: string; models?: string; d
     models: config?.text ?? {},
     ...(modelError ? { modelConfigError: modelError } : {}),
     modelsPath: options.models,
-    close: () => ("close" in store ? store.close() : Promise.resolve()),
+    cancelBackground,
+    close: () =>
+      (closePromise ??= (async () => {
+        await cancelBackground();
+        if ("close" in store) await store.close();
+      })()),
   };
 }
 
@@ -125,15 +141,23 @@ export function isV1Save(file: unknown): boolean {
   if (!file || typeof file !== "object" || Array.isArray(file) || "covel" in file) return false;
   const v = file as Record<string, unknown>;
   if (v.format === "covel-player-archive") return true;
+  const isObj = (x: unknown): x is Record<string, unknown> => Boolean(x && typeof x === "object" && !Array.isArray(x));
   const arr = (k: string) => Array.isArray(v[k]);
-  const obj = (k: string) => Boolean(v[k] && typeof v[k] === "object" && !Array.isArray(v[k]));
+  const obj = (k: string) => isObj(v[k]);
   const str = (rec: Record<string, unknown>, k: string) => typeof rec[k] === "string" && rec[k].length > 0;
+  const hasItem = (k: string, pred: (item: Record<string, unknown>) => boolean) =>
+    Array.isArray(v[k]) && (v[k] as unknown[]).some((item) => isObj(item) && pred(item));
   const hasV1Session = (s: Record<string, unknown>) =>
     (str(s, "id") && str(s, "worldId")) || (str(s, "sessionId") && str(s, "worldId"));
+  const hasV1Turn = (t: Record<string, unknown>) => str(t, "id");
+  const hasV1Result = (r: Record<string, unknown>) => str(r, "id") || str(r, "sessionId") || typeof r.turnNumber === "number";
+  const hasV1Msg = (m: Record<string, unknown>) => str(m, "role") && typeof m.content === "string";
+  const hasV1Snap = (s: Record<string, unknown>) => str(s, "id") || str(s, "sessionId") || typeof s.turnNumber === "number";
+  const hasV1Plugin = (p: Record<string, unknown>) => str(p, "pluginId") || str(p, "id");
   if (typeof v.schemaVersion === "number" && str(v, "sessionId") && (obj("session") || arr("turnResults") || arr("turnMessages") || arr("pluginData"))) return true;
   if (obj("session") && hasV1Session(v.session as Record<string, unknown>) && (arr("messages") || arr("turns") || arr("turnResults") || arr("turnMessages") || arr("pluginState") || arr("pluginData") || arr("snapshots") || typeof v.schemaVersion === "number")) return true;
-  if (str(v, "worldId") && (arr("turnResults") || arr("turnMessages") || arr("pluginData") || arr("snapshots") || (arr("turns") && (v.turns as unknown[]).some((t) => Boolean(t && typeof t === "object" && "id" in t))))) return true;
-  return arr("turnResults") && arr("messages");
+  if (str(v, "worldId") && (hasItem("turnResults", hasV1Result) || hasItem("turnMessages", hasV1Msg) || hasItem("pluginData", hasV1Plugin) || hasItem("snapshots", hasV1Snap) || hasItem("turns", hasV1Turn))) return true;
+  return hasItem("turnResults", hasV1Result) && hasItem("messages", hasV1Msg);
 }
 
 export async function restore(kernel: Kernel, packs: Packs, file: unknown) {

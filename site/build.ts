@@ -11,6 +11,7 @@ const REPO_BRANCH = "next";
 const SITE_DIR = import.meta.dirname;
 const DEFAULT_REPO_ROOT = resolve(SITE_DIR, "..");
 const SITE_MARKER = ".covel-site";
+const SITE_MARKER_CONTENT = "covel-docs-site\n";
 
 function isSameOrParent(candidate: string, target: string): boolean {
   const rel = relative(candidate, target);
@@ -31,8 +32,16 @@ function assertSafeOutDir(outDir: string, repoRoot: string): void {
     throw new Error(`Site output path is not a regular directory: ${target}`);
   }
   const entries = readdirSync(target);
-  if (entries.length > 0 && !entries.includes(SITE_MARKER)) {
-    throw new Error(`Refusing to delete non-site output directory (missing ${SITE_MARKER} marker): ${target}`);
+  if (entries.length > 0) {
+    const markerPath = join(target, SITE_MARKER);
+    let validMarker = false;
+    try {
+      const mst = lstatSync(markerPath);
+      validMarker = mst.isFile() && !mst.isSymbolicLink() && readFileSync(markerPath, "utf8") === SITE_MARKER_CONTENT;
+    } catch {}
+    if (!validMarker) {
+      throw new Error(`Refusing to delete non-site output directory (missing valid ${SITE_MARKER} marker): ${target}`);
+    }
   }
 }
 
@@ -234,7 +243,9 @@ export async function buildSite(options: BuildOptions = {}): Promise<BuildResult
 
     for (const { from, target, anchor } of pendingAnchorChecks) {
       const targetDoc = rendered.get(target)!;
-      if (!targetDoc.anchors.has(anchor)) {
+      let decoded = anchor;
+      try { decoded = decodeURIComponent(anchor); } catch {}
+      if (!targetDoc.anchors.has(anchor) && !targetDoc.anchors.has(decoded)) {
         errors.push(`${from}: missing anchor "#${anchor}" in ${target.repoPath}`);
       }
     }
@@ -245,7 +256,7 @@ export async function buildSite(options: BuildOptions = {}): Promise<BuildResult
 
     await rm(outDir, { recursive: true, force: true });
     await mkdir(outDir, { recursive: true });
-    await writeFile(join(outDir, SITE_MARKER), "covel-docs-site\n", "utf8");
+    await writeFile(join(outDir, SITE_MARKER), SITE_MARKER_CONTENT, "utf8");
 
     await copyFile(join(SITE_DIR, "style.css"), join(outDir, "style.css"));
     await copyFile(join(SITE_DIR, "theme.js"), join(outDir, "theme.js"));

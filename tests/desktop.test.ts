@@ -183,18 +183,24 @@ test("desktop server bounds startup logs, drains post-ready stdio, reports unexp
   assert.equal(huge.length, MAX_STARTUP_LOG_BYTES);
   assert.ok(huge.endsWith("TAIL"));
 
-  // 2. Post-ready stdout flood drains cleanly without blocking and unexpected exit invokes onExit with bounded stderr!
+  // 2. Ready line + 30k trailing chars in ONE write is never dropped by log truncation, drains cleanly, and invokes onExit(42)!
   const dir = await mkdtemp(join(tmpdir(), "covel-desktop-life-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const fakeEntry = join(dir, "fake-server.mjs");
   await writeFile(
     fakeEntry,
-    `const idx = process.argv.indexOf("--port");
-const port = process.argv[idx + 1];
-process.stdout.write("http://localhost:" + port + "\\n");
-for (let i = 0; i < 64; i++) process.stdout.write("x".repeat(4096) + "\\n");
-process.stderr.write("y".repeat(8192) + "CRASH_TAIL\\n");
-setTimeout(() => process.exit(42), 30);
+    `import { createServer } from "node:http";
+const idx = process.argv.indexOf("--port");
+const port = Number(process.argv[idx + 1]);
+const fallback = setTimeout(() => process.exit(42), 2000);
+const server = createServer((_req, res) => {
+  clearTimeout(fallback);
+  res.end("ok");
+  process.stderr.write("y".repeat(8192) + "CRASH_TAIL\\n", () => process.exit(42));
+});
+server.listen(port, "127.0.0.1", () => {
+  process.stdout.write("http://localhost:" + port + "\\n" + "x".repeat(30000) + "\\n");
+});
 `,
   );
   let exitInfo: ServerExitInfo | undefined;
@@ -207,20 +213,23 @@ setTimeout(() => process.exit(42), 30);
     onExit: (info) => { exitInfo = info; resolveExit(); },
   });
   t.after(() => fake.stop());
+  await fetch(fake.url).catch(() => {});
   await exitedP;
   assert.equal(exitInfo?.code, 42);
   assert.ok(exitInfo && exitInfo.stderr.endsWith("CRASH_TAIL\n"));
   assert.ok(exitInfo && exitInfo.stderr.length <= 4096);
 
-  // 3. Real web/serve.ts graceful stop aborts pending 202 /image and records failed (never left pending on disk)!
+  // 3. Real web/serve.ts ignores inherited COVEL_HOST=127.0.0.2, binds 127.0.0.1, AND graceful stop aborts BOTH direct /image AND contract image@1/generate!
   let upstreamReqCount = 0;
-  let upstreamAborted = false;
-  let resolveUp!: () => void;
-  const upStarted = new Promise<void>((r) => { resolveUp = r; });
+  let upstreamAborts = 0;
+  let onNextUpstream: (() => void) | undefined;
+  const waitNextUpstream = () => new Promise<void>((r) => { onNextUpstream = r; });
   const mockUp = createServer((req) => {
     upstreamReqCount++;
-    resolveUp();
-    req.on("close", () => { upstreamAborted = true; });
+    const cb = onNextUpstream;
+    onNextUpstream = undefined;
+    cb?.();
+    req.on("close", () => { upstreamAborts++; });
   });
   mockUp.listen(0, "127.0.0.1");
   await once(mockUp, "listening");
@@ -228,8 +237,15 @@ setTimeout(() => process.exit(42), 30);
   const mockPort = (mockUp.address() as AddressInfo).port;
 
   const realData = join(dir, "real-data");
-  const srv = await startCovelServer({ serverRoot: REPO_ROOT, dataDir: realData });
+  const srv = await startCovelServer({
+    serverRoot: REPO_ROOT,
+    dataDir: realData,
+    env: { COVEL_HOST: "127.0.0.2" },
+  });
   t.after(() => srv.stop());
+  // Inherited COVEL_HOST=127.0.0.2 was overridden by --host 127.0.0.1!
+  assert.equal((await fetch(`${srv.url}/healthz`)).status, 200);
+
   await writeFile(
     join(realData, "models.json"),
     JSON.stringify({
@@ -239,19 +255,40 @@ setTimeout(() => process.exit(42), 30);
   );
 
   const authHeaders = { authorization: basicAuthHeader(srv.token), "content-type": "application/json" };
+  const up1 = waitNextUpstream();
   const img202 = await fetch(`${srv.url}/image`, {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({ prompt: "Graceful desktop shutdown test", async: true }),
+    body: JSON.stringify({ prompt: "Graceful desktop shutdown direct route", async: true }),
   });
   assert.equal(img202.status, 202);
-  const { asset } = (await img202.json()) as { asset: string };
-  await upStarted;
-  assert.equal(upstreamReqCount, 1);
+  const { asset: directAsset } = (await img202.json()) as { asset: string };
+  await up1;
+
+  // Also trigger in-kernel contract image@1/generate (async: true) via POST /games/:id/call!
+  const gRes = await fetch(`${srv.url}/games`, {
+    method: "POST",
+    headers: authHeaders,
+    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+  });
+  assert.equal(gRes.status, 200);
+  const { id: gameId } = (await gRes.json()) as { id: string };
+  const up2 = waitNextUpstream();
+  const callRes = await fetch(`${srv.url}/games/${gameId}/call`, {
+    method: "POST",
+    headers: authHeaders,
+    body: JSON.stringify({ name: "image@1/generate", input: { prompt: "Graceful desktop shutdown contract", async: true }, request: "img-call-1" }),
+  });
+  assert.equal(callRes.status, 200);
+  const callBody = (await callRes.json()) as { ok: true; value: { asset: string; pending: boolean } };
+  assert.equal(callBody.ok, true);
+  assert.equal(callBody.value.pending, true);
+  await up2;
+  assert.equal(upstreamReqCount, 2);
 
   await srv.stop();
   const index = JSON.parse(readFileSync(join(realData, "assets", "index.json"), "utf8")) as { id: string; status: string }[];
-  const rec = index.find((r) => r.id === asset);
-  assert.equal(rec?.status, "failed", "graceful desktop server stop must mark pending image asset failed");
-  assert.equal(upstreamAborted, true);
+  assert.equal(index.find((r) => r.id === directAsset)?.status, "failed", "direct /image pending asset must be failed on stop");
+  assert.equal(index.find((r) => r.id === callBody.value.asset)?.status, "failed", "contract image@1/generate pending asset must be failed on stop");
+  assert.equal(upstreamAborts, 2);
 });

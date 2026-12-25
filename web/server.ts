@@ -254,6 +254,7 @@ export type WebOptions =
       gamesPath?: string;
       packsDir?: string;
       reload?: () => Promise<{ kernel: Kernel; packs: Packs }>;
+      cancelBackground?: () => Promise<unknown>;
       packs: Packs;
       password?: string;
       testFetch?: typeof fetch;
@@ -275,6 +276,7 @@ export type WebOptions =
       gamesPath?: undefined;
       packsDir?: undefined;
       reload?: undefined;
+      cancelBackground?: undefined;
     };
 
 /**
@@ -372,7 +374,7 @@ export function createWeb(options: WebOptions) {
 
   function admit({ headers }: IncomingMessage): boolean {
     // Without a password, another website could rename its own host to reach the games through this browser.
-    if (!password) return visitors ? true : ["localhost", "127.0.0.1"].includes((headers.host ?? "").replace(/:\d+$/, ""));
+    if (!password) return visitors ? true : /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(headers.host ?? "");
     const [, sent = ""] = /^Basic (.+)$/i.exec(headers.authorization ?? "") ?? [];
     const given = Buffer.from(sent, "base64").toString().replace(/^[^:]*:/, ""); // Any user name will do.
     const hash = (text: string) => createHash("sha256").update(text).digest();
@@ -950,17 +952,19 @@ export function createWeb(options: WebOptions) {
     });
   });
   const closeServer = server.close.bind(server);
+  let bgDrain: Promise<unknown> | undefined;
   const startClose = () => {
     if (closing) return;
     closing = true;
     for (const job of mediaJobs.keys()) job.abort();
     for (const res of readers.keys()) res.end();
     readers.clear();
+    if (options.cancelBackground) bgDrain = options.cancelBackground();
     visitors?.disposeAll();
   };
   server.close = ((cb?: (err?: Error) => void) => {
     startClose();
-    const pending = [...mediaJobs.values()];
+    const pending = [...mediaJobs.values(), ...(bgDrain ? [bgDrain] : [])];
     const ret = closeServer((err?: Error) => {
       if (pending.length === 0) return void cb?.(err);
       void Promise.allSettled(pending).finally(() => cb?.(err));

@@ -15,6 +15,7 @@ export const state = {
   mode: (localStorage.getItem("mode") as "dark" | "light" | null) ?? null,
   readingWidth: localStorage.getItem("readingWidth") ?? "normal",
   info: undefined as unknown as Start,
+  modelLost: false,
   /** The world on the first page; another language does not change it. */
   lookingAt: undefined as string | undefined,
   opening: 0,
@@ -150,7 +151,25 @@ export function askRemoval(id: string) {
   dialog.showModal();
 }
 
-export type OpenHandoff = { error?: Failure; rewrite?: { text: string; request: string; parent: number } };
+const PUBLIC_MODEL_FLAG = "publicModelActive";
+let hadPublicModel = false;
+export function hasPublicModelFlag(): boolean {
+  if (hadPublicModel) return true;
+  try { return sessionStorage.getItem(PUBLIC_MODEL_FLAG) === "1"; } catch { return false; }
+}
+export function syncPublicModelFlag(active: boolean, explicitClear = false): boolean {
+  const prev = hasPublicModelFlag();
+  hadPublicModel = active;
+  try {
+    if (active) sessionStorage.setItem(PUBLIC_MODEL_FLAG, "1");
+    else sessionStorage.removeItem(PUBLIC_MODEL_FLAG);
+  } catch {}
+  if (active || explicitClear) state.modelLost = false;
+  else if (prev) state.modelLost = true;
+  return !active && !explicitClear && prev;
+}
+
+export type OpenHandoff = { error?: Failure; rewrite?: { text: string; request: string; parent: number }; modelLost?: boolean };
 export type DraftSource = string | (() => string);
 type Routes = {
   openHome: (world: WorldInfo | undefined, turn?: number) => Promise<void>;
@@ -169,7 +188,10 @@ export async function open(draft: DraftSource = "", handoff?: OpenHandoff): Prom
   }
   if (!response?.ok) return void setTimeout(() => turn === state.opening && open(draft, handoff), 2000);
   state.info = await response.json();
-  if (state.info.publicMode && (await syncBrowserGames(state.info), turn !== state.opening)) return;
+  if (state.info.publicMode) {
+    syncPublicModelFlag(state.info.hasModel);
+    if ((await syncBrowserGames(state.info), turn !== state.opening)) return;
+  }
   state.leave();
   state.leave = () => {};
   document.documentElement.lang = state.language;

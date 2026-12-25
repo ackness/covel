@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,9 +54,18 @@ test("isV1Save and program.restore return v1_save for V1 shapes, invalid_save fo
   assert.equal(isV1Save({ covel: 1, steps: [] }), false);
   assert.equal(isV1Save({ covel: 2, session: {}, messages: [] }), false);
   assert.equal(isV1Save({ hello: "world" }), false);
-  // #10: Generic JSON with empty session or worldId+state must NOT be misclassified as V1!
-  assert.equal(isV1Save({ session: {}, messages: [] }), false);
-  assert.equal(isV1Save({ worldId: "demo", state: {} }), false);
+  // #10 & #7: Generic JSON with empty session, worldId+state, empty arrays, or null turn id must NOT be misclassified as V1!
+  const nonV1Inputs = [
+    { not: "a save" },
+    { session: {}, messages: [] },
+    { worldId: "demo", state: {} },
+    { turnResults: [], messages: [] },
+    { worldId: "demo", snapshots: [] },
+    { worldId: "demo", turns: [{ id: null }] },
+  ];
+  for (const sample of nonV1Inputs) assert.equal(isV1Save(sample), false);
+  // Real structured turnResults + messages still recognized as V1.
+  assert.equal(isV1Save({ turnResults: [{ id: "tr-1" }], messages: [{ role: "assistant", content: "Hi" }] }), true);
 
   const texts = readTexts(join(import.meta.dirname, "../cli/texts"));
   for (const lang of ["en", "zh", "ja"]) {
@@ -71,7 +80,7 @@ test("isV1Save and program.restore return v1_save for V1 shapes, invalid_save fo
       (err) => toFailure(err).code === "v1_save",
     );
   }
-  for (const nonV1 of [{ not: "a save" }, { session: {}, messages: [] }, { worldId: "demo", state: {} }]) {
+  for (const nonV1 of nonV1Inputs) {
     await assert.rejects(
       () => restore(prog.kernel, prog.packs, nonV1),
       (err) => toFailure(err).code === "invalid_save",
@@ -207,6 +216,39 @@ test("storage-sqlite refuses V1 SQLite databases read-only with v1_save without 
     assert.equal(Buffer.compare(beforeBytes, readFileSync(v1Db)), 0, "probe failure must leave V1 DB bytes untouched");
     // Re-probing after lock release still recognizes V1 DB (no steps/titles table was created).
     assert.throws(() => storageSqlite(v1Db), (err) => toFailure(err).code === "v1_save");
+
+    // #6: Cleanly closed WAL-mode V1 DB produces ZERO -wal/-shm sidecars on read-only V1 probe!
+    const walDir = mkdtempSync(join(tmpdir(), "covel-h6-wal-"));
+    try {
+      const walDb = join(walDir, "v1-wal.db");
+      const w = new DatabaseSync(walDb);
+      w.exec("PRAGMA journal_mode = WAL; CREATE TABLE sessions (id TEXT PRIMARY KEY); INSERT INTO sessions VALUES ('s1');");
+      w.close();
+      assert.deepEqual(readdirSync(walDir), ["v1-wal.db"]);
+      const walBytes = readFileSync(walDb);
+      assert.throws(() => storageSqlite(walDb), (err) => toFailure(err).code === "v1_save");
+      assert.deepEqual(readdirSync(walDir), ["v1-wal.db"], "WAL V1 probe must not create -wal or -shm sidecars");
+      assert.equal(Buffer.compare(walBytes, readFileSync(walDb)), 0);
+
+      // Uncheckpointed -wal without -shm: still sees committed WAL table without creating -shm in original dir.
+      const unchkDir = mkdtempSync(join(tmpdir(), "covel-h6-unchk-"));
+      try {
+        const src = join(walDir, "live-wal.db");
+        const live = new DatabaseSync(src);
+        live.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE sessions (id TEXT PRIMARY KEY);");
+        const snap = join(unchkDir, "v1-unchk.db");
+        copyFileSync(src, snap);
+        copyFileSync(`${src}-wal`, `${snap}-wal`);
+        live.close();
+        assert.deepEqual(readdirSync(unchkDir).sort(), ["v1-unchk.db", "v1-unchk.db-wal"]);
+        assert.throws(() => storageSqlite(snap), (err) => toFailure(err).code === "v1_save");
+        assert.deepEqual(readdirSync(unchkDir).sort(), ["v1-unchk.db", "v1-unchk.db-wal"], "uncheckpointed WAL probe must not create -shm in original dir");
+      } finally {
+        rmSync(unchkDir, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(walDir, { recursive: true, force: true });
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

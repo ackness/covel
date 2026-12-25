@@ -6,7 +6,7 @@ import { after, before, test, type TestContext } from "node:test";
 import type { Browser } from "playwright";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, type DemoServer } from "./harness.ts";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, waitForState, type DemoServer } from "./harness.ts";
 
 let browser: Browser;
 
@@ -42,13 +42,24 @@ async function startPublicKeyFixture(t: TestContext) {
   t.after(() => { mock.closeAllConnections(); mock.close(); });
   const mockUrl = `http://127.0.0.1:${(mock.address() as AddressInfo).port}/v1`;
 
-  const visitors = await createPublicVisitors({ allowedModels: [mockUrl], allowLoopback: true, random: () => 0.5 });
-  const web = createWeb({ public: visitors }).listen(0, "127.0.0.1");
+  let clock = 1_000_000;
+  let visitors = await createPublicVisitors({ allowedModels: [mockUrl], allowLoopback: true, idleTtlMs: 30 * 60_000, now: () => clock, random: () => 0.5 });
+  let web = createWeb({ public: visitors }).listen(0, "127.0.0.1");
   await once(web, "listening");
   t.after(() => { web.closeAllConnections(); web.close(); });
   const port = (web.address() as AddressInfo).port;
   const server: DemoServer = { url: `http://127.0.0.1:${port}`, port, dir: "", gamesPath: "", modelsPath: "", packsDir: "", stop: async () => {} };
-  return { server, mockUrl, auths };
+  const advanceAndSweep = (ms: number) => { clock += ms; return visitors.sweep(); };
+  const restart = async () => {
+    await new Promise<void>((res, rej) => {
+      web.close((err) => (err ? rej(err) : res()));
+      web.closeAllConnections();
+    });
+    visitors = await createPublicVisitors({ allowedModels: [mockUrl], allowLoopback: true, idleTtlMs: 30 * 60_000, now: () => clock, random: () => 0.5 });
+    web = createWeb({ public: visitors }).listen(port, "127.0.0.1");
+    await once(web, "listening");
+  };
+  return { server, mockUrl, auths, stats: () => visitors.stats(), advanceAndSweep, restart };
 }
 
 test("public demo session key UI: test, apply, play turn, reload without leaking key, isolate Visitor B, and clear", async (t: TestContext) => {
@@ -146,4 +157,98 @@ test("phone width + zh-CN: public session model key panel works without overflow
   await dialog.getByText(/\u5df2\u6e05\u9664\u4f1a\u8bdd\u5bc6\u94a5/).waitFor({ state: "visible" });
   await dialog.locator(".drawer-head button").click();
   assertNoErrors();
+});
+
+test("session model loss after idle eviction or server restart warns without silent fallback to demo and preserves draft", async (t: TestContext) => {
+  const { server, auths, stats, advanceAndSweep, restart } = await startPublicKeyFixture(t);
+  const secret = "ephemeral-reset-guard-777777";
+
+  const a = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
+  const aPageErrors: string[] = [];
+  a.page.on("pageerror", (e) => aPageErrors.push(e.message));
+  await a.page.getByRole("button", { name: "Settings" }).click();
+  const dialog = a.page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("textbox", { name: "Model" }).fill("demo-live");
+  await dialog.getByLabel("API key").fill(secret);
+  await dialog.getByRole("button", { name: "Use for session" }).click();
+  await dialog.getByText(/Session model active/i).waitFor({ state: "visible" });
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  await startDemoGame(a.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await sendAnswer(a.page, "Check the signal lamp");
+  await a.page.locator(".story").getByText("Mock prose from demo-live.").first().waitFor({ state: "visible" });
+  const idBeforeIdle = a.page.url().split("#/")[1]!;
+  // Wait for browser auto-save to store the latest step before evicting.
+  await a.page.waitForFunction(async () => {
+    const db = await new Promise<IDBDatabase>((res, rej) => {
+      const r = indexedDB.open("covel-browser-saves", 1);
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    const list = await new Promise<any[]>((res, rej) => {
+      const q = db.transaction("saves", "readonly").objectStore("saves").getAll();
+      q.onsuccess = () => res(q.result);
+      q.onerror = () => rej(q.error);
+    });
+    return list.some((r) => !r.deleted && r.stepCount >= 3);
+  });
+
+  const alertNotice = a.page.locator('.notice[role="alert"]');
+  // 1. Idle eviction while session model is active: pauses reconnects and warns immediately.
+  await a.page.locator("main.game form").getByRole("textbox").fill("Keep this for real model");
+  assert.equal(advanceAndSweep(31 * 60_000), 1);
+  assert.equal(stats().visitors, 0);
+  await alertNotice.getByText(/session model key was cleared/i).waitFor({ state: "visible" });
+
+  // Submitting before re-entering the key restores the save, refreshes hasModel=false, keeps the draft, and MUST NOT commit a (demo) reply!
+  await a.page.locator("main.game form").getByRole("button").click();
+  await a.page.waitForFunction(
+    (oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle",
+    idBeforeIdle,
+  );
+  await alertNotice.getByText(/session model key was cleared/i).waitFor({ state: "visible" });
+  assert.equal(await a.page.locator("main.game form").getByRole("textbox").inputValue(), "Keep this for real model");
+  const storyAfterEvict = (await a.page.locator(".story").textContent()) ?? "";
+  assert.equal(storyAfterEvict.includes("(demo)"), false, "must not silently fall back to (demo) when model key was lost");
+  assert.equal(storyAfterEvict.includes("Keep this for real model"), false, "unsent draft must not be committed before player chooses");
+
+  // Re-entering key from the notice's Settings button clears the warning and lets the preserved draft run against the real model.
+  await alertNotice.getByRole("button", { name: "Settings" }).click();
+  await dialog.waitFor({ state: "visible" });
+  await dialog.getByRole("textbox", { name: "Model" }).fill("demo-live");
+  await dialog.getByLabel("API key").fill(secret);
+  await dialog.getByRole("button", { name: "Use for session" }).click();
+  await dialog.getByText(/Session model active/i).waitFor({ state: "visible" });
+  await dialog.getByRole("button", { name: "Close" }).click();
+  assert.equal(await alertNotice.textContent(), "");
+  await a.page.locator("main.game form").getByRole("button").click();
+  await a.page.waitForFunction(
+    () => document.documentElement.dataset.state === "idle" &&
+      [...document.querySelectorAll(".story .said-text")].some((n) => n.textContent === "Keep this for real model"),
+  );
+  assert.equal(((await a.page.locator(".story").textContent()) ?? "").includes("(demo)"), false);
+  assert.ok(auths.filter((h) => h === `Bearer ${secret}`).length >= 2);
+  await a.page.waitForFunction(async () => {
+    const db = await new Promise<IDBDatabase>((res, rej) => { const r = indexedDB.open("covel-browser-saves", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const list = await new Promise<any[]>((res, rej) => { const q = db.transaction("saves", "readonly").objectStore("saves").getAll(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    return list.some((r) => !r.deleted && r.stepCount >= 4);
+  });
+
+  // 2. Same-port server restart while session model is active: auto-restores and displays session_model_lost warning!
+  const idBeforeRestart = a.page.url().split("#/")[1]!;
+  await restart();
+  await a.page.waitForFunction(
+    (oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle",
+    idBeforeRestart,
+  );
+  await alertNotice.getByText(/session model key was cleared/i).waitFor({ state: "visible" });
+  await a.page.setViewportSize(VIEWPORTS.phone);
+  await assertNoOverflow(a.page, "phone session_model_lost notice");
+  await a.page.setViewportSize(VIEWPORTS.desktop);
+
+  // Sending again intentionally (after seeing the warning and without re-entering a key) proceeds in demo mode.
+  await sendAnswer(a.page, "Continue in demo mode");
+  await waitForState(a.page, "idle");
+  assert.match((await a.page.locator(".story").textContent()) ?? "", /\(demo\)/);
+  assert.deepEqual(aPageErrors, []);
 });

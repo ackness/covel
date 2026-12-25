@@ -1,5 +1,5 @@
 import type { Failure, Json, Result } from "#kernel";
-import type { ScreenEvent, ShownStep } from "../messages.ts";
+import type { ScreenEvent, ShownStep, Start } from "../messages.ts";
 import { isLiveOnServer, persistLiveSave, restoreBrowserSave, saveIssueKey, subscribeBrowserSaves, type SaveIssue } from "./browser-saves.ts";
 import { castFromScene } from "./dialogue.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
@@ -8,7 +8,7 @@ import { openGameSettings } from "./settings/game.ts";
 import { createSide } from "./side.ts";
 import { createSoundPlayer } from "./sound.ts";
 import { createStage } from "./stage.ts";
-import { activeMode, address, applyTheme, askRemoval, frame, isRemovingGame, json, open, post, resolvedTheme, state, statusOf, t, type DraftSource, type OpenHandoff } from "./start.ts";
+import { activeMode, address, applyTheme, askRemoval, frame, hasPublicModelFlag, isRemovingGame, json, open, post, resolvedTheme, state, statusOf, syncPublicModelFlag, t, type DraftSource, type OpenHandoff } from "./start.ts";
 import { createStory, drawBlock } from "./story.ts";
 
 /** `encoded` is the id as it stands in an address: the browser encodes it there. */
@@ -91,9 +91,11 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
   const details = el("dialog", { onclick: (event) => { if (event.target === details) details.close(); }, onclose: () => details.classList.remove("side-drawer") });
 
   /** The newest step this page has seen, and whether there is one to take back. */
-  let seen = 0, savedMark = "", savingMark = "", latestMark = "", saveAttempts = 0, restoring = false;
+  let seen = 0, savedMark = "", savingMark = "", latestMark = "", saveAttempts = 0, restoring = false, idlePaused = false;
   let saveTimer: ReturnType<typeof setTimeout> | undefined, pendingRemap: string | undefined, screenHead: ShownStep | undefined;
   let pendingError = handoff?.error, pendingRewrite = handoff?.rewrite;
+  let pendingModelLost = Boolean(handoff?.modelLost || state.modelLost);
+  state.modelLost = false;
   let undoable = false;
   let turnCount = 0;
   let editing: { seq: number; parent: number } | undefined;
@@ -240,8 +242,9 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
 
   function update(): void {
     const runningAuto = autoLeft > 0 || autoTimer !== undefined;
+    const hasError = notice.childNodes.length > 0 && !notice.dataset.kind;
     main.ariaBusy = String(busy());
-    document.documentElement.dataset.state = busy() ? "working" : notice.childNodes.length ? "failed" : composer.hidden ? "choice" : "idle";
+    document.documentElement.dataset.state = busy() ? "working" : hasError ? "failed" : composer.hidden ? "choice" : "idle";
     for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button, .said-edit, .reply-versions button, .version-compare button"))
       button.disabled = busy() || button.dataset.edge === "1";
     send.hidden = busy();
@@ -271,9 +274,10 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
       if (input.value.trim() === text) input.value = ""; // When trying again they may be writing the next one already.
       storyView.showSaid(text);
     }
-    notice.replaceChildren();
+    clearNotice();
     sending = true;
     update();
+    const hadModel = Boolean(state.info.publicMode && (state.info.hasModel || hasPublicModelFlag()));
     const result = await post<Result>(`${path}/call`, { name, input: value, request: mine.request, seen: at });
     if (left.signal.aborted) return false;
     if (!result.ok && state.info.publicMode && result.error.code === "not_found" && statusOf(result) === 404) {
@@ -282,6 +286,17 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
       pendingRemap = undefined;
       if (left.signal.aborted) return false;
       if (restored.ok) {
+        if (hadModel) {
+          const fresh = await fetch(address("/start"), { signal: left.signal })
+            .then((r) => (r.ok ? (r.json() as Promise<Start>) : undefined))
+            .catch(() => undefined);
+          if (left.signal.aborted) return false;
+          if (!fresh?.hasModel) {
+            if (fresh) syncPublicModelFlag(false);
+            goToRestored(restored.id, () => input.value || text || rewriteText || "", fresh ? { modelLost: true } : undefined);
+            return false;
+          }
+        }
         const again = await post<Result>(`/games/${encodeURIComponent(restored.id)}/call`, { name, input: value, request: mine.request, seen: at });
         if (left.signal.aborted) return false;
         if (again.ok) { mine.arrived = true; await persistLiveSave(restored.id, world?.id ?? game?.world ?? null, game?.title); }
@@ -322,7 +337,26 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
     else afterViews = sendNext;
   }
 
+  const clearNotice = () => { delete notice.dataset.kind; notice.replaceChildren(); };
+  function showModelLostNotice(withContinue = false): void {
+    notice.dataset.kind = "model_lost";
+    notice.replaceChildren(
+      el("span", { textContent: t("session_model_lost") }),
+      (state.info.publicModels?.allowed.length ?? 0) > 0
+        ? el("button", { type: "button", textContent: t("settings"), onclick: () => shellControls.openSettings(true) })
+        : "",
+      withContinue ? el("button", { type: "button", textContent: t("continue"), onclick: () => void open(() => input.value) }) : "",
+    );
+  }
+  function showIdleNotice(): void {
+    notice.dataset.kind = "idle";
+    notice.replaceChildren(
+      el("span", { textContent: t("session_idle") }),
+      el("button", { type: "button", textContent: t("continue"), onclick: () => void open(() => input.value) }),
+    );
+  }
   function report(error: Failure, again: () => void): void {
+    delete notice.dataset.kind;
     notice.replaceChildren(
       el("span", { textContent: t(error.code), title: error.message }),
       error.retryable && el("button", { textContent: t("retry"), onclick: again }) || "",
@@ -352,13 +386,28 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
         if (state.info.publicMode && isRemovingGame(gameId)) return;
         state.leave();
         return void frame(world, {}, el("p", { className: "notice", role: "alert", textContent: t("removed") }));
+      case "idle": {
+        idlePaused = true;
+        working = false;
+        liveStepPending = false;
+        storyView.clearPreview();
+        stageView.clearPreview();
+        stopAuto(false);
+        const lostModel = Boolean(state.info.publicMode && state.info.hasModel);
+        if (lostModel) {
+          state.info.hasModel = false;
+          if (state.info.publicModels) state.info.publicModels = { ...state.info.publicModels, active: undefined };
+          showModelLostNotice(true);
+        } else showIdleNotice();
+        break;
+      }
       case "screen": {
         stopAuto(false);
         screenHead = event.steps.at(-1);
         details.close(); // What it shows may have been undone.
         side.closeDrawer();
         if (editing && !event.steps.some((step) => step.seq === editing!.seq)) edit();
-        notice.replaceChildren();
+        clearNotice();
         working = true;
         liveStepPending = false;
         turnPreview = "";
@@ -371,7 +420,7 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
       case "step": {
         screenHead = event.step;
         if (details.querySelector(".adjust")) details.close();
-        notice.replaceChildren();
+        clearNotice();
         working = true; // Until the views come: the game may go on by itself.
         liveStepPending = true;
         turnPreview = "";
@@ -430,6 +479,10 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
           if (document.activeElement === document.body) focus.querySelector("button")?.focus(); // The one just used is gone.
         } else if (matchMedia("(hover: hover)").matches) input.focus();
         if (pendingError) { report(pendingError, () => void open(input.value)); pendingError = undefined; }
+        else if (pendingModelLost) {
+          pendingModelLost = false;
+          if (state.info.publicMode && !state.info.hasModel) showModelLostNotice();
+        }
         const saveMark = `${event.seen}:${event.branches.map((b) => `${b.seq}@${b.time}`).join(",")}`;
         if (state.info.publicMode && saveMark !== latestMark) { latestMark = saveMark; saveAttempts = 0; scheduleSave(saveMark); }
         break;
@@ -468,6 +521,12 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
     left.abort();
     delete document.documentElement.dataset.state;
   };
+  addEventListener("covel:models", () => {
+    if (!state.info.hasModel || notice.dataset.kind !== "model_lost") return;
+    if (idlePaused) showIdleNotice();
+    else clearNotice();
+    update();
+  }, { signal: left.signal });
   addEventListener(
     "keydown",
     (event) => {
@@ -521,14 +580,16 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
       buffer = events.pop()!;
       for (const event of events) if (event.startsWith("data: ")) storyView.grow(() => receive(JSON.parse(event.slice("data: ".length))));
     }
+    if (idlePaused) return;
     throw new Error("The connection ended");
   }
   const connect = (): void =>
     void listen().catch(() => {
-      if (left.signal.aborted) return;
+      if (left.signal.aborted || idlePaused) return;
+      delete notice.dataset.kind;
       notice.replaceChildren(t("offline"));
       update();
-      setTimeout(() => left.signal.aborted || connect(), 2000);
+      setTimeout(() => left.signal.aborted || idlePaused || connect(), 2000);
     });
   if (initRestoreError) { working = false; reportRestoreError(initRestoreError, () => void open(draft)); }
   else connect();

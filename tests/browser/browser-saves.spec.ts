@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import type { Browser, Page } from "playwright";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, startServer, undo, waitForState } from "./harness.ts";
+import { createWeb } from "../../web/server.ts";
+import { createPublicVisitors } from "../../web/visitors.ts";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, startServer, undo, waitForState, type DemoServer } from "./harness.ts";
 
 let browser: Browser;
 
@@ -689,4 +693,74 @@ test("R2 hardening: no-Web-Locks IDB lease (expired visitor) & rev/delete/rename
   await privPage.waitForTimeout(150);
   assert.deepEqual(await privPage.evaluate(() => (window as any).__privApiCounts), { idb: 0, channel: 0, locks: 0 });
   assert.deepEqual(privErrors, []);
+});
+
+test("public idle eviction pauses SSE without reclaiming visitor slot (maxVisitors: 1), preserves draft, resumes on player action, while server restart still auto-restores", async (t) => {
+  let clock = 1_000_000;
+  let visitors = await createPublicVisitors({ maxVisitors: 1, idleTtlMs: 30 * 60_000, now: () => clock, random: () => 0.5 });
+  let web = createWeb({ public: visitors }).listen(0, "127.0.0.1");
+  await once(web, "listening");
+  const port = (web.address() as AddressInfo).port;
+  t.after(() => { web.closeAllConnections(); web.close(); });
+  const server: DemoServer = { url: `http://127.0.0.1:${port}`, port, dir: "", gamesPath: "", modelsPath: "", packsDir: "", stop: async () => {} };
+
+  const a = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
+  const aPageErrors: string[] = [];
+  a.page.on("pageerror", (e) => aPageErrors.push(e.message));
+  await startDemoGame(a.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  const firstId = a.page.url().split("#/")[1]!;
+  await waitForIdb(a.page, 2);
+  assert.equal(visitors.stats().visitors, 1);
+
+  // Type a draft before going idle so we verify it survives idle eviction cleanly.
+  await a.page.locator("main.game form").getByRole("textbox").fill("Unsent note before idle");
+
+  // Evict idle Tab A -> SSE receives {"type":"idle"}, pauses reconnects, and frees the visitor slot.
+  clock += 31 * 60_000;
+  assert.equal(visitors.sweep(), 1);
+  assert.equal(visitors.stats().visitors, 0);
+  await a.page.getByText(/Session paused after inactivity/i).waitFor({ state: "visible" });
+  assert.equal(await a.page.locator("main.game form").getByRole("textbox").inputValue(), "Unsent note before idle");
+
+  // Wait past the 2s reconnect interval and sweep again -> idle Tab A must NOT reconnect or reclaim the slot!
+  await a.page.waitForTimeout(2600);
+  clock += 31 * 60_000;
+  visitors.sweep();
+  assert.equal(visitors.stats().visitors, 0, "idle tab must not auto-reconnect and reclaim visitor slot");
+
+  // With maxVisitors: 1, Visitor B can start and play without being blocked by idle Tab A.
+  const b = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US" });
+  await startDemoGame(b.page, { world: "A Letter for the Lighthouse", intro: "I am Visitor B" });
+  assert.equal(visitors.stats().visitors, 1);
+  b.assertNoErrors();
+
+  // Free Visitor B's slot, then Tab A submits its preserved draft -> restores from IndexedDB and sends the turn!
+  clock += 31 * 60_000;
+  assert.equal(visitors.sweep(), 1);
+  assert.equal(visitors.stats().visitors, 0);
+  await a.page.locator("main.game form").getByRole("button").click();
+  await a.page.waitForFunction((oldId) => {
+    if (location.hash.slice(2) === oldId || document.documentElement.dataset.state !== "idle") return false;
+    return [...document.querySelectorAll(".story .said-text")].some((n) => n.textContent === "Unsent note before idle");
+  }, firstId);
+  const resumedId = a.page.url().split("#/")[1]!;
+  assert.notEqual(resumedId, firstId);
+  assert.equal(visitors.stats().visitors, 1);
+  await waitForIdb(a.page, 3);
+
+  // Ordinary server restart (disposeAll without "idle" event) on the same port STILL auto-restores without player action!
+  await new Promise<void>((res, rej) => {
+    web.close((err) => (err ? rej(err) : res()));
+    web.closeAllConnections();
+  });
+  visitors = await createPublicVisitors({ maxVisitors: 1, idleTtlMs: 30 * 60_000, now: () => clock, random: () => 0.5 });
+  web = createWeb({ public: visitors }).listen(port, "127.0.0.1");
+  await once(web, "listening");
+  await a.page.waitForFunction(
+    (prevId) => location.hash.slice(2) !== prevId && document.documentElement.dataset.state === "idle",
+    resumedId,
+  );
+  assert.match((await a.page.locator("main.game").textContent()) ?? "", /Unsent note before idle/);
+  assert.equal(visitors.stats().visitors, 1);
+  assert.deepEqual(aPageErrors, []);
 });

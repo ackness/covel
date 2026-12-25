@@ -370,7 +370,10 @@ export async function testConnection(options: {
 }
 
 /** Finds the model for a purpose and asks it, through the Vercel AI SDK. */
-export function models(source: ModelsSource, options: { fetch?: typeof fetch; timeout?: number; fallback?: Plugin; assets?: MediaAssetSink } = {}) {
+export function models(
+  source: ModelsSource,
+  options: { fetch?: typeof fetch; timeout?: number; fallback?: Plugin; assets?: MediaAssetSink; shutdownSignal?: AbortSignal; trackJob?: (done: Promise<unknown>) => void } = {},
+) {
   const demo = options.fallback?.provides.get(model.name)?.methods.text;
   if (typeof source !== "function") {
     for (const purpose of Object.keys(source.text)) resolveTarget(source, {}, purpose, options.fetch);
@@ -476,9 +479,11 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
     .provide(image, {
       async generate(input, ctx) {
         const sink = options.assets ?? ctx.use?.assets?.[0];
-        const { done: _, ...out } = await generatePicture(source, input, {
-          fetch: options.fetch, timeout: options.timeout, signal: options.assets && input.async ? undefined : ctx.signal, assets: sink, allowAsync: Boolean(options.assets), reserveBefore: false,
+        const bg = Boolean(options.assets && input.async);
+        const { done, ...out } = await generatePicture(source, input, {
+          fetch: options.fetch, timeout: options.timeout, signal: bg ? options.shutdownSignal : ctx.signal, assets: sink, allowAsync: Boolean(options.assets), reserveBefore: false,
         });
+        if (done) options.trackJob?.(done);
         return out;
       },
     });

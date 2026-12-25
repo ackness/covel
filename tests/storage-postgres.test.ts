@@ -523,19 +523,22 @@ test("restore writes atomically across postgres, sqlite, memory and fallback sto
   const okRestored = await restore(sqliteKernel, packs, exported);
   assert.equal(okRestored.steps().length, srcGame.steps().length);
 
-  // 4. Legacy custom storage@1 without optional restore method cleans up via remove() on step-2 failure!
+  // 4. Custom storage@1 lacking atomic restore is rejected BEFORE writing (never appends or calls remove)!
   const legacyMap = new Map<string, Step[]>();
+  let legacyAppends = 0;
+  let legacyRemoves = 0;
   const legacyStore = definePlugin({ id: "test.legacy", scope: "host" }).provide(storage, {
     async append({ game, expected, step }) {
-      if (expected === 1) throw fail("unavailable", "disk full on step 2", { retryable: true });
+      legacyAppends++;
       const list = legacyMap.get(game) ?? [];
+      if (list.length !== expected) throw fail("conflict", "exists");
       list.push(step);
       legacyMap.set(game, list);
       return null;
     },
     read: async ({ game }) => legacyMap.get(game) ?? [],
     rename: async () => null,
-    remove: async ({ game }) => { legacyMap.delete(game); return null; },
+    remove: async ({ game }) => { legacyRemoves++; legacyMap.delete(game); return null; },
     list: async () => [...legacyMap.entries()].map(([game, steps]) => ({ game, time: steps.at(-1)!.time, origin: steps[0]!.call.input })),
   });
   const legacyKernel = createKernel({ plugins: [legacyStore, modelDemo(), ...loaded.plugins], texts: loaded.texts });
@@ -543,7 +546,27 @@ test("restore writes atomically across postgres, sqlite, memory and fallback sto
     restore(legacyKernel, fullProg.packs, exported),
     (err) => toFailure(err).code === "unavailable",
   );
-  assert.deepEqual(await legacyKernel.list(), [], "legacy append fallback must remove partial game on failure");
+  assert.equal(legacyAppends, 0, "must refuse before writing any step when storage lacks atomic restore");
+  assert.equal(legacyRemoves, 0, "must never call compensating remove() on missing restore");
+
+  // 5. Concurrent restore race to the exact same game ID: one wins, one gets conflict, winner stays 100% intact!
+  const raceMock = createMockPgPool();
+  const raceStoreA = storagePostgres("postgres://u:p@127.0.0.1:5432/db", { pool: { ...raceMock.pool, end: async () => {} } });
+  const raceStoreB = storagePostgres("postgres://u:p@127.0.0.1:5432/db", { pool: { ...raceMock.pool, end: async () => {} } });
+  const raceA = createKernel({ plugins: [raceStoreA, modelDemo(), ...loaded.plugins], texts: loaded.texts });
+  const raceB = createKernel({ plugins: [raceStoreB, modelDemo(), ...loaded.plugins], texts: loaded.texts });
+  const [resA, resB] = await Promise.allSettled([
+    raceA.restore("same-race-id", exported.steps),
+    raceB.restore("same-race-id", exported.steps),
+  ]);
+  const wins = [resA, resB].filter((r) => r.status === "fulfilled");
+  const losses = [resA, resB].filter((r): r is PromiseRejectedResult => r.status === "rejected");
+  assert.equal(wins.length, 1);
+  assert.equal(losses.length, 1);
+  assert.equal(toFailure(losses[0]!.reason).code, "conflict");
+  assert.deepEqual((await raceA.list()).map((g) => g.game), ["same-race-id"]);
+  assert.equal((await raceA.open("same-race-id")).steps().length, srcGame.steps().length);
+  await raceMock.pool.end();
 });
 
 test("storage-postgres acquires migration and per-game advisory locks after BEGIN and before table queries with exact params", async () => {
