@@ -1,7 +1,8 @@
 import { el } from "../dom.ts";
 import { state, t, type WorldInfo } from "../start.ts";
 import { createAppearanceSection } from "./appearance.ts";
-import { createDeveloperSection } from "./developer.ts";
+import { createDataSection } from "./data.ts";
+import { createDeveloperSection, isDeveloperMode } from "./developer.ts";
 import { createGeneralSection } from "./general.ts";
 import { createModelsSection } from "./models.ts";
 import { createNetworkSection } from "./network.ts";
@@ -20,6 +21,7 @@ export function openSettings(world: WorldInfo | undefined, onModeChange: () => v
     (on) => developer?.setVisible(on),
   );
   appearance = createAppearanceSection(world, () => (general.syncThemes(), onModeChange()));
+  const dataSection = createDataSection(world, () => (general.syncThemes(), appearance.syncControls(), developer?.setVisible(isDeveloperMode()), onModeChange()), () => dialog.close());
   const dialog: HTMLDialogElement = el(
     "dialog",
     { className: "settings-dialog", ariaLabel: t("settings"), onclick: (e) => { if (e.target === dialog) dialog.close(); }, onclose: () => dialog.remove() },
@@ -33,6 +35,7 @@ export function openSettings(world: WorldInfo | undefined, onModeChange: () => v
       modelsSection,
       createNetworkSection(),
       createPluginsSection(),
+      dataSection,
       developer?.section,
     ),
   );

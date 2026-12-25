@@ -14,6 +14,7 @@ export type SchemaNode = {
   multipleOf?: number;
   minLength?: number;
   maxLength?: number;
+  minItems?: number;
   items?: SchemaNode;
   properties?: Record<string, SchemaNode>;
   required?: string[];
@@ -27,6 +28,19 @@ export type SchemaNode = {
 
 export type Choice = { id: string; title: string; summary: string; problem?: string };
 export type GameplayPackView = { id: string; title: string; summary: string; main: string; plugins: string[] };
+export type WorldEditorState = {
+  slug: string;
+  language: string;
+  languages: string[];
+  title: string;
+  summary: string;
+  main: string;
+  first?: string;
+  theme?: string;
+  plugins: string[];
+  settings: Record<string, Record<string, Json>>;
+  schemas: Record<string, SchemaNode>;
+};
 
 export type ProviderType = "openai-compatible" | "openai" | "anthropic" | "google";
 
