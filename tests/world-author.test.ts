@@ -1,0 +1,171 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { definePlugin, type Json } from "#kernel";
+import { model } from "#contracts/model";
+import { checkPack } from "../cli/check.ts";
+import { findPacks } from "../cli/packs.ts";
+import { createProgram, loadWorld } from "../cli/program.ts";
+import { authorCreateWorld, authorReviseWorld, authorTranslateWorld, isEditableWorldPack, readWorldPackData, saveWorldPackData } from "../cli/world-author.ts";
+
+function mockModel(replies: ({ name: string; input: Json }[])[]) {
+  let i = 0;
+  return definePlugin({ id: "official.mock-model", scope: "host" }).provide(model, {
+    async text() {
+      const toolCalls = replies[Math.min(i++, replies.length - 1)] ?? [];
+      return { model: "mock", text: "", toolCalls, usage: { input: 10, cached: 0, output: 10 } };
+    },
+  });
+}
+
+test("create, revise and translate with mock model@1 pass checkPack, retry once on invalid draft, and play cleanly", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-g2-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const packsDir = join(dir, "packs");
+  const gamesDb = join(dir, "games.db");
+
+  // 1. Create: first attempt returns invalid plot reference -> checkPack fails -> second attempt succeeds!
+  const createModel = mockModel([
+    [{
+      name: "world_draft",
+      input: {
+        slug: "salt-tower",
+        title: "Salt Tower",
+        summary: "A crumbling beacon on salt flats.",
+        worldPrompt: "# Salt Tower\n\nWind howls over the flats.",
+        settings: {
+          "official.plot": { points: [{ id: "p1", quest: "Climb", goal: "Reach top", when: "You climb.", after: ["missing-id"] }] },
+        },
+      },
+    }],
+    [{
+      name: "world_draft",
+      input: {
+        slug: "salt-tower",
+        title: "Salt Tower",
+        summary: "A crumbling beacon on salt flats.",
+        worldPrompt: "# Salt Tower\n\nWind howls over the flats.",
+        settings: {
+          "official.lore": { entries: [{ id: "keeper", name: "Maren", text: "Guards the salt lens." }] },
+          "official.plot": { points: [{ id: "p1", quest: "Climb", goal: "Reach the lantern room", when: "The player reaches the lantern room." }] },
+        },
+      },
+    }],
+  ]);
+
+  const created = await authorCreateWorld({
+    packsDir, gamesFile: gamesDb, prompt: "A salt flat lighthouse mystery",
+    gameplay: "chronicle", language: "en", modelPlugin: createModel,
+  });
+  assert.equal(created.id, "salt-tower");
+  assert.ok(isEditableWorldPack(created.folder, packsDir));
+  assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), created.folder, gamesDb)).problems, []);
+
+  // Play a real turn + undo in the newly authored world!
+  const prog = await createProgram({ games: gamesDb, packs: packsDir, models: join(dir, "none.json") });
+  const { start } = await loadWorld(created.folder, "en", [], prog.packs);
+  const game = await prog.kernel.create({ id: "play-salt", ...start });
+  await game.resume();
+  assert.ok((await game.call("main@1/respond", { text: "Inspect the salt lens" })).ok);
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+
+  // 2. Revise with mock model updates lore + prompt atomically and passes checkPack.
+  const reviseModel = mockModel([
+    [{
+      name: "world_pack",
+      input: {
+        summary: { en: "A crumbling beacon hiding a sunken vault." },
+        files: { "world.en.md": "# Salt Tower\n\nWind howls over the flats. Beneath lies a sunken vault.\n" },
+      },
+    }],
+  ]);
+  await authorReviseWorld({ packsDir, gamesFile: gamesDb, slug: "salt-tower", request: "Add a sunken vault", modelPlugin: reviseModel });
+  const revised = readWorldPackData(packsDir, "salt-tower");
+  assert.match(revised.files["world.en.md"]!, /sunken vault/);
+  assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), created.folder, gamesDb)).problems, []);
+
+  // 3. Translate to Chinese preserves IDs/structure and passes full bilingual checkPack.
+  const translateModel = mockModel([
+    [{
+      name: "world_translation",
+      input: {
+        title: "盐塔",
+        summary: "隐藏着沉没密室的破败灯塔。",
+        files: {
+          "world.zh.md": "# 盐塔\n\n寒风掠过盐滩，塔下藏着一座沉没密室。\n",
+          "lore-entries.zh.json": JSON.stringify([{ id: "keeper", name: "玛伦", text: "看守盐晶透镜。" }]),
+          "plot-points.zh.json": JSON.stringify([{ id: "p1", quest: "登塔", goal: "抵达灯室", when: "玩家到达灯室。" }]),
+        },
+      },
+    }],
+  ]);
+  await authorTranslateWorld({ packsDir, gamesFile: gamesDb, slug: "salt-tower", targetLanguage: "zh", modelPlugin: translateModel });
+  const bilingual = readWorldPackData(packsDir, "salt-tower");
+  assert.equal(bilingual.manifest.title.zh, "盐塔");
+  assert.ok("world.zh.md" in bilingual.files);
+  const checked = await checkPack(findPacks({ packs: packsDir }), created.folder, gamesDb);
+  assert.deepEqual(checked.problems, []);
+  assert.deepEqual(checked.games.map((g) => g.id).sort(), ["salt-tower-en", "salt-tower-zh"]);
+});
+
+test("invalid drafts write nothing, existing packs stay untouched, and code/traversal/built-in overwrites are refused", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-g2-sec-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const packsDir = join(dir, "packs");
+  await mkdir(packsDir, { recursive: true });
+
+  // Demo fallback creates, revises, and translates cleanly offline.
+  const created = await authorCreateWorld({ packsDir, prompt: "Lantern market on floating rafts", slug: "raft-market", language: "en" });
+  const beforeMd = await readFile(join(created.folder, "world.en.md"), "utf8");
+
+  // Failed create (model always emits invalid code file or bad schema) writes NOTHING.
+  const evilModel = mockModel([
+    [{ name: "world_pack", input: { files: { "index.ts": "console.log('pwn')" } } }],
+  ]);
+  await assert.rejects(
+    authorReviseWorld({ packsDir, slug: "raft-market", request: "Add code", modelPlugin: evilModel }),
+    { code: "invalid_input" },
+  );
+  assert.equal(await readFile(join(created.folder, "world.en.md"), "utf8"), beforeMd);
+  assert.equal(existsSync(join(created.folder, "index.ts")), false);
+
+  // Failed create writes nothing to disk.
+  const badCreate = mockModel([
+    [{ name: "world_draft", input: { slug: "broken-pack", title: "Broken", summary: "Bad", worldPrompt: "Hi", settings: { "official.plot": { points: [{ id: "x", after: ["nope"] }] } } } }],
+  ]);
+  await assert.rejects(
+    authorCreateWorld({ packsDir, prompt: "Broken", gameplay: "chronicle", modelPlugin: badCreate }),
+    { code: "invalid_input" },
+  );
+  assert.equal(existsSync(join(packsDir, "broken-pack")), false);
+
+  // Direct saveWorldPackData refuses code files, path traversal, and built-in world collisions.
+  const valid = readWorldPackData(packsDir, "raft-market");
+  await assert.rejects(saveWorldPackData(packsDir, "../escape", valid, { mode: "create" }), { code: "invalid_input" });
+  await assert.rejects(saveWorldPackData(packsDir, "mist-harbour", valid, { mode: "create" }), { code: "not_allowed" });
+  await assert.rejects(saveWorldPackData(packsDir, "MIST-HARBOUR", valid, { mode: "create" }), { code: "not_allowed" });
+  await assert.rejects(
+    saveWorldPackData(packsDir, "code-pack", { ...valid, files: { ...valid.files, "hack.js": "1" } }, { mode: "create" }),
+    /ZodError|Only pure-data/,
+  );
+
+  // Refuses reading/editing a pack containing plugin code or symlinks.
+  const codePack = join(packsDir, "has-code");
+  await mkdir(codePack, { recursive: true });
+  await writeFile(join(codePack, "world.json"), JSON.stringify(valid.manifest));
+  await writeFile(join(codePack, "index.ts"), "export default {};");
+  assert.equal(isEditableWorldPack(codePack, packsDir), false);
+  assert.throws(() => readWorldPackData(packsDir, "has-code"), { code: "not_allowed" });
+
+  await symlink(created.folder, join(packsDir, "link-pack"));
+  assert.equal(isEditableWorldPack(join(packsDir, "link-pack"), packsDir), false);
+  assert.throws(() => readWorldPackData(packsDir, "link-pack"), { code: "not_allowed" });
+
+  // Demo revise & translate succeed and pass checkPack.
+  await authorReviseWorld({ packsDir, slug: "raft-market", request: "Add a night ferryman" });
+  await authorTranslateWorld({ packsDir, slug: "raft-market", targetLanguage: "zh" });
+  assert.deepEqual((await checkPack(findPacks({ packs: packsDir }), created.folder)).problems, []);
+});
