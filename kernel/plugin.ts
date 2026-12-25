@@ -1,6 +1,6 @@
 import type { z } from "zod";
-import type { Client, Contract, Methods } from "./contract.ts";
-import type { Block } from "./contracts.ts";
+import type { Client, Contract, Json, Methods } from "./contract.ts";
+import type { BlockInput } from "./contracts.ts";
 import type { Values } from "./texts.ts";
 
 /**
@@ -28,7 +28,7 @@ type ValueOf<S> = S extends AppendOnly<infer T> ? z.output<T>[] : S extends z.Zo
 type ItemOf<S> = S extends AppendOnly<infer T> ? z.input<T> : never;
 type ListKey<S> = { [K in keyof S]: S[K] extends AppendOnly<any> ? K : never }[keyof S] & string;
 
-/** What a world tells the plugin. A list marked with `.meta({ grows: true })` can also get more entries in a running game. */
+/** What a world tells the plugin. Lists with `.meta({ grows: true })` can grow, and fields with `.meta({ player: true })` can change in a running game. */
 export type SettingsSpec = z.ZodObject<any, any>;
 
 export type Ctx<U = {}, S extends StateSpec = {}, G extends SettingsSpec | undefined = undefined> = {
@@ -39,7 +39,7 @@ export type Ctx<U = {}, S extends StateSpec = {}, G extends SettingsSpec | undef
     append<K extends ListKey<S>>(key: K, item: ItemOf<S[K]>): Promise<void>;
   };
   /** Add something to the story. */
-  show(block: Block): Promise<void>;
+  show(block: BlockInput): Promise<void>;
   /** Text shown while the step is still running; it is not saved. */
   preview(text: string): Promise<void>;
   /** The language of this game, such as "en" or "zh-CN". */
@@ -66,6 +66,8 @@ export type Plugin = {
   uses: Record<string, { contract: Contract; every: boolean }>;
   state: StateSpec;
   settings?: SettingsSpec;
+  /** Optional full settings check (used by sandboxed plugins whose Zod refinements live in the guest VM). */
+  checkSettings?: (settings: Json, signal?: AbortSignal) => Promise<void>;
   provides: ReadonlyMap<
     string,
     { contract: Contract; methods: Record<string, (input: any, ctx: any) => Promise<unknown>> }

@@ -1,49 +1,215 @@
 import { z } from "zod";
-import { appendOnly, definePlugin, view } from "#kernel";
+import { appendOnly, definePlugin, fail, view, type Block, type Ctx } from "#kernel";
 import { facts } from "#contracts/facts";
+import { lore, loreCategorySchema, type LoreCategory, type LoreEntryView } from "#contracts/lore";
 
-const settings = z.strictObject({
-  entries: z.array(
-    z.strictObject({
-      id: z.string(),
-      name: z.string(),
-      keys: z.array(z.string()).default([]).describe("Other words that mean the same"),
-      text: z.string().describe("For the narrator"),
-      always: z.boolean().optional().describe("Tell the narrator even before the entry comes up"),
-      about: z.string().optional().describe("For the player"),
-      person: z.boolean().default(false).describe("Show as a character card in the panel once met"),
-      image: z.string().optional().describe("Picture for the card"),
-    }),
-  ).meta({ description: "People and places the narrator learns when mentioned or marked always", grows: true }),
+const CATEGORIES: readonly LoreCategory[] = ["person", "place", "item", "legend"];
+
+const entrySchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  keys: z.array(z.string()).default([]).describe("Other words that mean the same"),
+  text: z.string().describe("For the narrator"),
+  always: z.boolean().optional().describe("Tell the narrator even before the entry comes up"),
+  about: z.string().optional().describe("For the player"),
+  person: z.boolean().default(false).describe("Show as a character card in the panel once met"),
+  category: loreCategorySchema.optional().describe("Almanac category: person, place, item or legend"),
+  hidden: z.boolean().default(false).describe("Keep hidden from the player until explicitly learned"),
+  image: z.string().optional().describe("Picture for the card"),
 });
+const settings = z.strictObject({
+  entries: z.array(entrySchema).meta({ description: "People, places, items and legends introduced when mentioned or discovered", grows: true }),
+});
+const foundRecord = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  category: loreCategorySchema,
+  about: z.string().default(""),
+  keys: z.array(z.string()).default([]),
+});
+const filterSchema = z.strictObject({
+  category: loreCategorySchema.nullable().default(null),
+  query: z.string().nullable().default(null),
+});
+const state = {
+  told: appendOnly(z.string()),
+  found: appendOnly(foundRecord),
+  filter: filterSchema.nullable().default(null),
+};
+type C = Ctx<{}, typeof state, typeof settings>;
+
 /** More at once would drown what the player just said; the rest comes when it is mentioned again. */
 const AT_ONCE = 4;
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const mergeKeys = (base: readonly string[], extra: readonly string[]) =>
+  extra.reduce((out, k) => (out.some((e) => same(e, k)) ? out : [...out, k]), [...base]);
 
-/**
- * Introduces lore as it comes up, since long prompts cost more and can make models overlook things.
- */
-export default definePlugin({ id: "official.lore", state: { told: appendOnly(z.string()) }, settings })
+function appendNote(current: string, addition: string): string {
+  const clean = addition.trim();
+  if (!clean || current.toLowerCase().includes(clean.toLowerCase())) return current;
+  return current ? `${current} ${clean}` : clean;
+}
+
+type Merged = LoreEntryView & { visible: boolean; dynamic: boolean };
+
+async function collect(ctx: C) {
+  const met = new Set(await ctx.state.get("told"));
+  const byId = new Map<string, Merged>();
+  for (const e of ctx.settings.entries) {
+    const category = e.category ?? (e.person ? "person" : undefined);
+    if (!category) continue;
+    byId.set(e.id, {
+      id: e.id, name: e.name, category, about: e.about ?? "", keys: [...e.keys],
+      ...(e.image ? { image: e.image } : {}), visible: !e.hidden && met.has(e.id), dynamic: false,
+    });
+  }
+  for (const r of await ctx.state.get("found")) {
+    const existing = byId.get(r.id);
+    if (existing) {
+      existing.visible = true;
+      existing.about = appendNote(existing.about, r.about);
+      existing.keys = mergeKeys(existing.keys, r.keys);
+    } else {
+      const author = ctx.settings.entries.find((e) => e.id === r.id);
+      byId.set(r.id, {
+        id: r.id, name: author?.name ?? r.name, category: r.category,
+        about: appendNote(author?.about ?? "", r.about), keys: mergeKeys(author?.keys ?? [], r.keys),
+        ...(author?.image ? { image: author.image } : {}), visible: true, dynamic: !author,
+      });
+    }
+  }
+  const all = [...byId.values()];
+  const visible: LoreEntryView[] = all
+    .filter((e) => e.visible)
+    .map(({ id, name, category, about, keys, image }) => ({ id, name, category, about, keys, ...(image ? { image } : {}) }));
+  const counts: Record<LoreCategory, number> = { person: 0, place: 0, item: 0, legend: 0 };
+  for (const e of visible) counts[e.category] += 1;
+  return { all, visible, counts };
+}
+
+const matchesQuery = (e: LoreEntryView, query: string) =>
+  !query.trim() || [e.name, e.about, ...e.keys].some((f) => f.toLowerCase().includes(query.trim().toLowerCase()));
+const matchEntry = <T extends { id: string; name: string; keys: readonly string[] }>(list: readonly T[], id: string | undefined, name: string) =>
+  (id ? list.find((e) => e.id === id) : undefined) ?? list.find((e) => same(e.name, name) || e.keys.some((k) => same(k, name)));
+
+/** Introduces lore as it comes up and keeps a player-safe almanac of discovered people, places, items and legends. */
+export default definePlugin({ id: "official.lore", state, settings })
+  .provide(lore, {
+    async learn({ id, name, category, about, keys }, ctx) {
+      const { all } = await collect(ctx);
+      const author = matchEntry(ctx.settings.entries, id, name);
+      const existing = (author && all.find((e) => e.id === author.id)) ?? matchEntry(all, id, name);
+      const targetId = existing?.id ?? author?.id ?? ctx.id("lore", (c) => all.some((e) => e.id === c) || ctx.settings.entries.some((e) => e.id === c));
+      const targetName = existing?.name ?? author?.name ?? name;
+      const baseAbout = existing?.about ?? author?.about ?? "";
+      const nextAbout = appendNote(baseAbout, about);
+      if (!nextAbout) throw fail("invalid_input", `Almanac entry "${targetName}" needs a brief summary`);
+
+      const alreadyVisible = Boolean(existing?.visible);
+      const baseKeys = existing?.keys ?? author?.keys ?? [];
+      if (alreadyVisible && nextAbout === baseAbout && mergeKeys(baseKeys, keys).length === baseKeys.length)
+        return { id: targetId, created: false };
+
+      await ctx.state.append("found", { id: targetId, name: targetName, category: existing?.category ?? category, about, keys });
+      await ctx.show({ type: "text", text: { key: alreadyVisible ? "updated" : "discovered", values: { name: targetName } } });
+      return { id: targetId, created: !alreadyVisible };
+    },
+    async search({ category, query }, ctx) {
+      const { visible, counts } = await collect(ctx);
+      return {
+        total: visible.length,
+        counts,
+        entries: visible.filter((e) => (!category || e.category === category) && (!query || matchesQuery(e, query))),
+      };
+    },
+    async filter({ category, query }, ctx) {
+      const current = (await ctx.state.get("filter")) ?? { category: null, query: null };
+      const nextCategory = category === undefined ? current.category : category;
+      const nextQuery = query === undefined ? current.query : (query?.trim() || null);
+      if (nextCategory === current.category && nextQuery === current.query) return null;
+      await ctx.state.set("filter", nextCategory === null && nextQuery === null ? null : { category: nextCategory, query: nextQuery });
+      return null;
+    },
+  })
   .provide(facts, {
     async tell({ news, before }, ctx) {
       const { entries } = ctx.settings;
       const met = await ctx.state.get("told");
+      const unlocked = new Set((await ctx.state.get("found")).map((r) => r.id));
       const passage = `${before}\n${news}`.toLowerCase();
-      const found = entries
-        .filter((entry) => !met.includes(entry.id) && [entry.name, ...entry.keys].some((word) => passage.includes(word.toLowerCase())))
+      const newlyMet = entries
+        .filter((e) => !e.hidden && !met.includes(e.id) && [e.name, ...e.keys].some((w) => passage.includes(w.toLowerCase())))
         .slice(0, AT_ONCE);
-      for (const { id } of found) {
+      for (const { id } of newlyMet) {
         met.push(id);
         await ctx.state.append("told", id);
       }
-      return Object.fromEntries(entries.flatMap(({ id, name, text, always }) => (always || met.includes(id) ? [[`lore/${id}`, `${name}: ${text}`]] : [])));
+      const out: [string, string][] = entries.flatMap(({ id, name, text, always }) =>
+        always || met.includes(id) || unlocked.has(id) ? [[`lore/${id}`, `${name}: ${text}`]] : [],
+      );
+      for (const e of (await collect(ctx)).all) if (e.dynamic) out.push([`lore/${e.id}`, `${e.name}: ${e.about}`]);
+      return Object.fromEntries(out);
     },
-    check: async () => "",
+    async check(_, ctx) {
+      const { all } = await collect(ctx);
+      const fmt = (e: Merged) => `- ${e.id}: ${e.name} [${e.category}]${e.keys.length ? ` (${e.keys.join(", ")})` : ""}`;
+      const known = all.filter((e) => e.visible);
+      const locked = all.filter((e) => !e.visible);
+      return [
+        ...(known.length ? [ctx.t("known_list"), ...known.map(fmt)] : []),
+        ...(locked.length ? [ctx.t("locked_list"), ...locked.map(fmt)] : []),
+      ].join("\n");
+    },
   })
   .provide(view, {
     async show(_, ctx) {
-      const met = await ctx.state.get("told");
-      return ctx.settings.entries
-        .filter((entry) => entry.person && met.includes(entry.id))
-        .map(({ name, about, image }) => ({ place: "panel" as const, block: { type: "card" as const, title: name, text: about, image } }));
+      const { visible, counts } = await collect(ctx);
+      if (visible.length === 0) return [];
+      const active = await ctx.state.get("filter");
+      const portrait = (e: LoreEntryView) => ({
+        place: "panel" as const,
+        block: { type: "card" as const, title: e.name, ...(e.about ? { text: e.about } : {}), ...(e.image ? { image: e.image } : {}), rows: [] },
+      });
+      if (!active && visible.every((e) => e.category === "person")) return visible.map(portrait);
+
+      const shown = visible.filter((e) => (!active?.category || e.category === active.category) && (!active?.query || matchesQuery(e, active.query)));
+      const blocks: { place: "panel"; block: Block }[] = [];
+      if (active?.query) {
+        blocks.push({
+          place: "panel",
+          block: {
+            type: "card",
+            title: { key: "search_title", values: { query: active.query } },
+            ...(shown.length === 0 ? { text: { key: "no_matches" } } : {}),
+            rows: shown.map((e) => ({ name: e.name, value: e.about })),
+          },
+        });
+      } else if (shown.length === 0) {
+        blocks.push({ place: "panel", block: { type: "card", title: { key: "title" }, text: { key: "no_matches" }, rows: [] } });
+      } else {
+        for (const category of CATEGORIES) {
+          const group = shown.filter((e) => e.category === category);
+          if (!group.length) continue;
+          const rows = category === "person" ? group.filter((e) => !e.image) : group;
+          if (category === "person") blocks.push(...group.filter((e) => e.image).map(portrait));
+          if (rows.length)
+            blocks.push({
+              place: "panel",
+              block: { type: "card", title: { key: `group_${category}`, values: { count: rows.length } }, rows: rows.map((e) => ({ name: e.name, value: e.about })) },
+            });
+        }
+      }
+
+      const nonEmpty = CATEGORIES.filter((c) => counts[c] > 0);
+      if (nonEmpty.length >= 2 || active !== null) {
+        const options: Extract<Block, { type: "choices" }>["options"] = [];
+        if (active !== null)
+          options.push({ label: { key: "filter_all", values: { count: visible.length } }, call: "lore@1/filter", input: { category: null, query: null } });
+        for (const cat of nonEmpty)
+          if (!(active?.category === cat && !active?.query))
+            options.push({ label: { key: `group_${cat}`, values: { count: counts[cat] } }, call: "lore@1/filter", input: { category: cat, query: null } });
+        if (options.length) blocks.push({ place: "panel", block: { type: "choices", options } });
+      }
+      return blocks;
     },
   });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -22,10 +23,17 @@ test("world template passes pack check and plays cleanly in both languages", asy
   assert.equal(check.status, 0, check.stderr || check.stdout);
   assert.equal(check.stderr, "");
 
-  for (const [language, input] of [
-    ["en", "1\nAsh\nOpen the door\n/undo\n/quit\n"],
-    ["zh", "1\nAsh\nOpen the door\n/undo\n/quit\n"],
-  ] as const) {
+  for (const language of ["en", "zh"] as const) {
+    const character = JSON.parse(readFileSync(join(worldDir, `character.${language}.json`), "utf8")) as {
+      options: { name: string }[];
+    }[];
+    const uiTexts = JSON.parse(readFileSync(resolve(REPO_ROOT, `cli/texts/${language}/texts.json`), "utf8")) as Record<
+      string,
+      string
+    >;
+    const expectedRole = character[0]!.options[0]!.name;
+    const expectedUndone = uiTexts.undone!;
+
     const play = spawnSync(
       process.execPath,
       [
@@ -43,10 +51,13 @@ test("world template passes pack check and plays cleanly in both languages", asy
         "--language",
         language,
       ],
-      { cwd: REPO_ROOT, input, encoding: "utf8" },
+      { cwd: REPO_ROOT, input: "1\nAsh\nOpen the door\n/undo\n/quit\n", encoding: "utf8" },
     );
     assert.equal(play.status, 0, play.stderr);
+    assert.doesNotMatch(play.stdout, /^\s*!/m, play.stdout);
+    assert.ok(play.stdout.includes(expectedRole), `missing localized role (${language}) in stdout:\n${play.stdout}`);
     assert.match(play.stdout, /Open the door/);
+    assert.ok(play.stdout.includes(expectedUndone), `missing undo confirmation (${language}) in stdout:\n${play.stdout}`);
   }
 });
 

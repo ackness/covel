@@ -237,11 +237,12 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         undoable = event.undo;
         const nextShares = new Map<string, number>();
         side.render(event.status, event.panel, shares, nextShares);
-        focus.replaceChildren(...[...event.focus, ...event.ideas].map(({ plugin, block }) => drawBlock(block, { plugin, shares, nextShares, onChoose: choose })));
+        const focusBlocks = event.focus.filter((item) => item.block.type !== "sound");
+        focus.replaceChildren(...[...focusBlocks, ...event.ideas].flatMap(({ plugin, block }) => drawBlock(block, { plugin, shares, nextShares, onChoose: choose }) ?? []));
         shares = nextShares;
         // Who has to choose cannot type; who only gets ideas can.
-        focus.classList.toggle("ideas", event.focus.length === 0);
-        composer.hidden = event.focus.length > 0 && !editing;
+        focus.classList.toggle("ideas", focusBlocks.length === 0);
+        composer.hidden = focusBlocks.length > 0 && !editing;
         if (composer.hidden) {
           if (document.activeElement === document.body) focus.querySelector("button")?.focus(); // The one just used is gone.
         } else if (matchMedia("(hover: hover)").matches) input.focus();

@@ -56,7 +56,7 @@ export function createSide(options: {
 
   function renderTabs(items: ViewBlock[], shares?: Map<string, number>, nextShares?: Map<string, number>): void {
     lastPanel = items;
-    const grouped = Map.groupBy(items, (item) => item.plugin);
+    const grouped = Map.groupBy(items.filter((item) => item.block.type !== "sound"), (item) => item.plugin);
     const tabIds = [...grouped.keys(), ...(world ? ["__world__"] : [])];
     if (!tabIds.includes(activeTab)) activeTab = tabIds[0] ?? "";
     sideTabs.replaceChildren(
@@ -86,7 +86,7 @@ export function createSide(options: {
       );
     } else {
       const blocks = grouped.get(activeTab) ?? [];
-      sideBody.replaceChildren(...blocks.map(({ plugin, block }) => drawBlock(block, { plugin, shares, nextShares, onChoose })));
+      sideBody.replaceChildren(...blocks.flatMap(({ plugin, block }) => drawBlock(block, { plugin, shares, nextShares, onChoose }) ?? []));
     }
   }
 
@@ -99,7 +99,7 @@ export function createSide(options: {
       if (localStorage.getItem("panelClosed") === "1") main.classList.add("panel-closed");
     },
     render(status: ViewBlock[], panelItems: ViewBlock[], shares: Map<string, number> | undefined, nextShares: Map<string, number>) {
-      sideStatus.replaceChildren(...status.map(({ plugin, block }) => drawBlock(block, { plugin, shares, nextShares, onChoose })));
+      sideStatus.replaceChildren(...status.flatMap(({ plugin, block }) => drawBlock(block, { plugin, shares, nextShares, onChoose }) ?? []));
       renderTabs(panelItems, shares, nextShares);
     },
     closeDrawer() {

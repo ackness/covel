@@ -175,7 +175,7 @@ test("only a confirmed proposal reaches the narrator, until undo", async () => {
   const { game, proposals, asked, turn } = await setup({ "official.lore": { entries: [{ id: "ada", name: "Ada", text: "Private." }] } });
   const seen = game.steps().at(-1)!.seq;
   const propose = () => game.call("propose@1/propose", { text: "Ann is secretly a spy." }, undefined, seen);
-  for (const bad of [{ on: ["test.x"] }, { off: ["official.plot"] }, { add: { "official.items": { start: ["gold"] } } }] as Json[]) {
+  for (const bad of [{ on: ["test.x"] }, { off: ["official.plot"] }, { set: { "official.lore": { x: 1 } } }, { add: { "official.items": { start: ["gold"] } } }] as Json[]) {
     proposals.push(bad, bad);
     assert.equal((await propose()).ok, false);
     assert.equal(proposals.length, 0);
@@ -185,7 +185,7 @@ test("only a confirmed proposal reaches the narrator, until undo", async () => {
   const result = await propose();
   assert.ok(result.ok, JSON.stringify(result));
   const requests = asked.filter((r) => r.purpose === "author");
-  assert.equal(requests.length, 8);
+  assert.equal(requests.length, 10);
   proposals.push({ note: "No gold." });
   assert.deepEqual(await propose(), { ok: true, value: { add: {}, on: [], off: [], note: "No gold." } });
   assert.match(requests[0]!.last, /Ada/);
