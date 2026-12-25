@@ -119,17 +119,9 @@ aside .more {
   border-color: var(--line-strong);
 }
 
-/* Open stage in the middle: light panels along the left edge, translucent story wing on the right. */
 @media (min-width: 64rem) {
   .game {
-    grid-template: minmax(0, 1fr) / minmax(14rem, var(--panel-width)) 1fr minmax(0, var(--story-width));
     background: linear-gradient(90deg, rgb(7 10 14 / 0.35), transparent 36%, transparent 56%, rgb(7 10 14 / 0.65));
-  }
-  .reading {
-    grid-area: 1 / 3;
-  }
-  .game > aside {
-    grid-area: 1 / 1;
   }
 }
 @media (max-width: 64rem) {

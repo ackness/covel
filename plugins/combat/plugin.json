@@ -1,5 +1,5 @@
 {
   "id": "official.combat",
-  "title": { "en": "Combat" },
-  "summary": { "en": "Takes over during a fight." }
+  "title": { "en": "Combat", "zh": "战斗", "ja": "戦闘" },
+  "summary": { "en": "Takes over during a fight.", "zh": "在发生战斗时接管回合。", "ja": "戦闘中にターンを引き継ぎます。" }
 }

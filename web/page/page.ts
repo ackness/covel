@@ -1,7 +1,7 @@
 import type { Failure, Json, ReadableBlock, Result } from "#kernel";
 import type { Proposal } from "#contracts/propose";
 import type { Choice, ScreenEvent, ShownStep, Start, ViewBlock } from "../messages.ts";
-import { groupPanel, initialWorld, parseProse, proposalCards, type Inline } from "./format.ts";
+import { initialWorld, parseProse, proposalCards, type Inline } from "./format.ts";
 
 type Child = Node | string | false | undefined;
 
@@ -16,16 +16,59 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+function svgIcon(paths: string[]): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.8");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of paths) {
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+const ICONS = {
+  worlds: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z", "M2 12h20", "M12 2a15 15 0 0 1 0 20", "M12 2a15 15 0 0 0 0 20"],
+  session: ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"],
+  plugins: ["M12 2v4", "M12 18v4", "M4.93 4.93l2.83 2.83", "M16.24 16.24l2.83 2.83", "M2 12h4", "M18 12h4", "M4.93 19.07l2.83-2.83", "M16.24 7.76l2.83-2.83"],
+  sun: ["M12 4V2", "M12 22v-2", "M4.93 4.93 3.51 3.51", "M20.49 20.49l-1.42-1.42", "M2 12h2", "M20 12h2", "M4.93 19.07l-1.42 1.42", "M20.49 3.51l-1.42 1.42", "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"],
+  moon: ["M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"],
+  settings: ["M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"],
+  back: ["M15 18l-6-6 6-6"],
+  more: ["M5 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M17 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"],
+  panel: ["M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5Z", "M15 3v18"],
+};
+
 let language = localStorage.getItem("language") ?? navigator.language;
-let theme = localStorage.getItem("theme") ?? "";
+let theme = localStorage.getItem("theme") ?? "panel";
+let mode = (localStorage.getItem("mode") as "dark" | "light" | null) ?? null;
 let info: Start;
 const t = (key: string) => info.texts[key] ?? key;
 const address = (path: string) => `${path}?language=${encodeURIComponent(language)}`;
 
+function resolvedTheme(world: Start["worlds"][number] | undefined) {
+  const own = world?.theme ?? "panel";
+  const wanted = theme === "follow" ? own : theme;
+  const active = [wanted, own, "panel"].find((id) => info.themes.some((known) => known.id === id));
+  const meta = info.themes.find((item) => item.id === active);
+  return { active, own, meta };
+}
+
+function activeMode(meta: Start["themes"][number] | undefined): "dark" | "light" {
+  const modes = meta?.modes ?? ["dark"];
+  return mode && modes.includes(mode) ? mode : modes[0]!;
+}
+
 /** The theme the player chose or the world asks for. What a world adds was made for its own theme only. */
 function styles(world: Start["worlds"][number] | undefined): string[] {
-  const own = world?.theme ?? "nocturne";
-  const active = [theme, own].find((id) => info.themes.some((known) => known.id === id));
+  const { active, own } = resolvedTheme(world);
   return [...(active ? [`/themes/${active}/theme.css`] : []), ...(world?.style && active === own ? [`/worlds/${world.id}/${world.style}`] : [])];
 }
 
@@ -33,6 +76,9 @@ let themeTurn = 0;
 /** Waits for the new styles before the old ones go, and pages are drawn after it, so nobody sees a wrong look. */
 async function applyTheme(world: Start["worlds"][number] | undefined): Promise<void> {
   const turn = ++themeTurn;
+  const { active, meta } = resolvedTheme(world);
+  if (active) document.documentElement.dataset.theme = active;
+  document.documentElement.dataset.mode = activeMode(meta);
   const old = [...document.head.querySelectorAll<HTMLLinkElement>("link[data-theme]")];
   const wanted = styles(world);
   if (old.map((link) => link.getAttribute("href")).join() === wanted.join()) return;
@@ -85,24 +131,24 @@ async function open(draft = ""): Promise<void> {
   else await openHome(initialWorld(info, lookingAt), turn);
 }
 
-function frame(world: Start["worlds"][number] | undefined, actions: Child[], ...content: Node[]): void {
-  document.title = world ? `${world.title} - Covel` : "Covel";
+function openSettings(world: Start["worlds"][number] | undefined, onModeChange: () => void): void {
   const base = (tag: string) => new Intl.Locale(tag).language;
   const known = info.languages.find((tag) => tag === language) ?? info.languages.find((tag) => base(tag) === base(language));
-  const validTheme = info.themes.some((item) => item.id === theme) ? theme : "";
+  const validTheme = theme === "follow" || info.themes.some((item) => item.id === theme) ? theme : "panel";
   const themes = el(
     "select",
     {
       ariaLabel: t("theme"),
-      onchange: () => {
+      onchange: async () => {
         theme = themes.value;
-        if (theme) localStorage.setItem("theme", theme);
-        else localStorage.removeItem("theme");
-        void applyTheme(world);
+        localStorage.setItem("theme", theme);
+        await applyTheme(world);
+        syncModeRow();
+        onModeChange();
       },
     },
-    el("option", { value: "", selected: validTheme === "" }, t("follow_world")),
     ...info.themes.map((item) => el("option", { value: item.id, selected: item.id === validTheme }, item.title)),
+    el("option", { value: "follow", selected: validTheme === "follow" }, t("follow_world")),
   );
   const languages = el(
     "select",
@@ -111,6 +157,7 @@ function frame(world: Start["worlds"][number] | undefined, actions: Child[], ...
       onchange: () => {
         language = languages.value;
         localStorage.setItem("language", language);
+        dialog.close();
         void open(document.querySelector("textarea")?.value);
       },
     },
@@ -118,11 +165,94 @@ function frame(world: Start["worlds"][number] | undefined, actions: Child[], ...
       el("option", { value: tag, selected: tag === (known ?? language) }, new Intl.DisplayNames(tag, { type: "language" }).of(tag) ?? tag),
     ),
   );
+  const modeButton = el("button", {
+    type: "button",
+    onclick: () => {
+      const next = activeMode(resolvedTheme(world).meta) === "dark" ? "light" : "dark";
+      mode = next;
+      localStorage.setItem("mode", next);
+      document.documentElement.dataset.mode = next;
+      syncModeRow();
+      onModeChange();
+    },
+  });
+  const modeRow = el("div", { className: "settings-row" }, el("span", { textContent: t("theme") }), modeButton);
+  const syncModeRow = () => {
+    const meta = resolvedTheme(world).meta;
+    const dual = (meta?.modes.length ?? 1) > 1;
+    modeRow.hidden = !dual;
+    modeButton.textContent = activeMode(meta) === "dark" ? t("light_mode") : t("dark_mode");
+  };
+  syncModeRow();
+  const dialog: HTMLDialogElement = el(
+    "dialog",
+    { ariaLabel: t("settings"), onclick: (e) => e.target === dialog && dialog.close(), onclose: () => dialog.remove() },
+    el(
+      "div",
+      { className: "adjust" },
+      el("div", { className: "drawer-head" }, el("h2", { textContent: t("settings") }), el("button", { textContent: t("close"), onclick: () => dialog.close() })),
+      el(
+        "div",
+        { className: "settings-grid" },
+        el("div", { className: "settings-row" }, el("span", { textContent: t("language") }), languages),
+        el("div", { className: "settings-row" }, el("span", { textContent: t("theme") }), themes),
+        modeRow,
+      ),
+    ),
+  );
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function frame(
+  world: Start["worlds"][number] | undefined,
+  options: { inGame?: boolean; topbar?: HTMLElement; onPlugins?: () => void },
+  ...content: Node[]
+): { syncMode: () => void; openSettings: () => void; toggleMode: () => void } {
+  document.title = world ? `${world.title} - Covel` : "Covel";
+  const latest = info.games[0];
+  const worldsLink = el("a", { className: "rail-item", href: "#", ariaCurrent: options.inGame ? "" : "page" }, svgIcon(ICONS.worlds), el("span", { textContent: t("worlds") }));
+  const sessionLink = latest
+    ? el("a", { className: "rail-item", href: `#/${encodeURIComponent(latest.id)}`, ariaCurrent: options.inGame ? "page" : "" }, svgIcon(ICONS.session), el("span", { textContent: t("session") }))
+    : undefined;
+  const pluginsBtn = options.inGame && options.onPlugins
+    ? el("button", { type: "button", className: "rail-item", onclick: options.onPlugins }, svgIcon(ICONS.plugins), el("span", { textContent: t("plugins") }))
+    : undefined;
+  const modeBtn = el("button", { type: "button", className: "rail-item" });
+  const syncMode = () => {
+    const meta = resolvedTheme(world).meta;
+    const dual = (meta?.modes.length ?? 1) > 1;
+    modeBtn.hidden = !dual;
+    const isDark = activeMode(meta) === "dark";
+    modeBtn.title = isDark ? t("light_mode") : t("dark_mode");
+    modeBtn.ariaLabel = modeBtn.title;
+    modeBtn.replaceChildren(svgIcon(isDark ? ICONS.sun : ICONS.moon));
+  };
+  const toggleMode = () => {
+    const meta = resolvedTheme(world).meta;
+    if ((meta?.modes.length ?? 1) <= 1) return;
+    mode = activeMode(meta) === "dark" ? "light" : "dark";
+    localStorage.setItem("mode", mode);
+    document.documentElement.dataset.mode = mode;
+    syncMode();
+  };
+  modeBtn.onclick = toggleMode;
+  syncMode();
+  const settingsHandler = () => openSettings(world, syncMode);
+  const settingsBtn = el("button", { type: "button", className: "rail-item", onclick: settingsHandler, ariaLabel: t("settings") }, svgIcon(ICONS.settings), el("span", { textContent: t("settings") }));
+  const rail = el(
+    "nav",
+    { className: "rail", ariaLabel: "Covel" },
+    el("a", { className: "rail-brand", href: "#", ariaLabel: "Covel" }, el("img", { src: "/icon.png", alt: "" })),
+    el("div", { className: "rail-main" }, worldsLink, sessionLink, pluginsBtn),
+    el("div", { className: "rail-foot" }, modeBtn, settingsBtn),
+  );
+  const workspace = el("div", { className: "workspace" }, options.topbar, ...content);
   document.body.replaceChildren(
     world?.cover ? el("img", { className: "backdrop", src: `/worlds/${world.cover}`, alt: "" }) : "",
-    el("header", {}, el("a", { className: "brand", href: "#" }, el("img", { src: "/icon.png", alt: "" }), "Covel"), ...actions, themes, languages),
-    ...content,
+    el("div", { className: "shell" }, rail, workspace),
   );
+  return { syncMode, openSettings: settingsHandler, toggleMode };
 }
 
 function optionRow(item: Choice, control: HTMLElement) {
@@ -157,7 +287,7 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
   delete document.documentElement.dataset.state;
   await applyTheme(world);
   if (turn !== opening) return;
-  if (!world) return frame(undefined, []);
+  if (!world) return void frame(undefined, {});
   const games = info.games.filter((game) => game.world === world.id || game.world === null);
   const latest = games[0];
   const resume = latest && el("a", { className: "action primary", href: `#/${encodeURIComponent(latest.id)}`, textContent: t("continue_latest") });
@@ -193,7 +323,7 @@ async function openHome(world: Start["worlds"][number] | undefined, turn = ++ope
   const when = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
   frame(
     world,
-    [],
+    {},
     el(
       "main",
       { className: "home" },
@@ -263,7 +393,12 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
   const storyWrap = el("div", { className: "story-wrap" }, story, toEnd);
   const notice = el("div", { className: "notice", role: "alert" });
   const focus = el("div", { className: "focus" });
-  const panel = el("aside");
+  const sideStatus = el("div", { className: "side-status" });
+  const sideTabs = el("div", { className: "side-tabs", role: "tablist" });
+  const sideBody = el("div", { className: "side-body", role: "tabpanel" });
+  const panel = el("aside", {}, sideStatus, sideTabs, sideBody);
+  let activeTab = "";
+  let lastPanel: ViewBlock[] = [];
   const input = el("textarea", {
     value: draft,
     rows: 1,
@@ -315,26 +450,65 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     el("div", {}, el("div", { className: "drawer-head" }, el("h2", { textContent: t("panel") }), el("button", { textContent: t("close"), onclick: () => drawer.close() })), drawerBody),
   );
   const main = el("main", { className: "game" }, el("section", { className: "reading" }, storyWrap, notice, focus, editBanner, stop, composer), panel, details, drawer);
-  const panelButton = el("button", {
-    type: "button",
-    className: "panel-toggle",
-    hidden: true,
-    ariaHasPopup: "dialog",
-    ariaExpanded: "false",
-    textContent: t("panel"),
-    onclick: () => {
-      drawerBody.append(panel);
-      panelButton.ariaExpanded = "true";
-      drawer.showModal();
+  if (localStorage.getItem("panelClosed") === "1") main.classList.add("panel-closed");
+  const panelButton = el(
+    "button",
+    {
+      type: "button",
+      className: "icon-btn panel-toggle",
+      ariaLabel: t("toggle_panel"),
+      title: t("toggle_panel"),
+      onclick: () => {
+        if (matchMedia("(min-width: 64rem)").matches) {
+          const closed = main.classList.toggle("panel-closed");
+          localStorage.setItem("panelClosed", closed ? "1" : "0");
+        } else {
+          drawerBody.append(panel);
+          panelButton.ariaExpanded = "true";
+          drawer.showModal();
+        }
+      },
     },
-  });
+    svgIcon(ICONS.panel),
+  );
   /** The newest step this page has seen, and whether there is one to take back. */
   let seen = 0;
   let undoable = false;
+  let turnCount = 0;
   let editing: { seq: number; parent: number } | undefined;
   let afterViews: (() => void) | undefined;
-  const adjust = el("button", { textContent: t("adjust_short"), ariaLabel: t("adjust"), ariaHasPopup: "dialog" });
-  const undo = el("button", { textContent: t("undo"), onclick: () => void call("kernel@1/undo", null) });
+  const turnBadge = el("span", { className: "turn-badge" });
+  const updateTurn = (steps?: ShownStep[]) => {
+    if (steps) turnCount = steps.filter((s) => s.said || s.shows.some((x) => x.story)).length;
+    turnBadge.textContent = turnCount > 0 ? t("turn").replace("{count}", String(turnCount)) : "";
+  };
+  const adjust = el("button", { type: "button", className: "icon-btn", ariaLabel: t("adjust"), title: t("adjust"), ariaHasPopup: "dialog" }, svgIcon(ICONS.settings));
+  const undo = el("button", { type: "button", textContent: t("undo"), onclick: () => { moreMenu.open = false; void call("kernel@1/undo", null); } });
+  const gameId = game?.id ?? decodeURIComponent(encoded);
+  const mobilePlugins = el("button", { type: "button", className: "menu-mobile-only", textContent: t("plugins"), onclick: () => { moreMenu.open = false; adjust.click(); } });
+  const mobileMode = el("button", { type: "button", className: "menu-mobile-only", onclick: () => { moreMenu.open = false; shellControls.toggleMode(); syncMobileMode(); } });
+  const mobileSettings = el("button", { type: "button", className: "menu-mobile-only", textContent: t("settings"), onclick: () => { moreMenu.open = false; shellControls.openSettings(); } });
+  const moreMenu = el(
+    "details",
+    { className: "menu" },
+    el("summary", { ariaLabel: t("more"), title: t("more") }, svgIcon(ICONS.more)),
+    el(
+      "div",
+      { className: "menu-list" },
+      undo,
+      el("a", { href: `/games/${encoded}/save`, download: `${gameId}.json`, textContent: t("download"), onclick: () => { moreMenu.open = false; } }),
+      el("button", { type: "button", className: "problem", textContent: t("delete"), onclick: () => { moreMenu.open = false; askRemoval(gameId); } }),
+      mobilePlugins,
+      mobileMode,
+      mobileSettings,
+    ),
+  );
+  const syncMobileMode = () => {
+    const meta = resolvedTheme(world).meta;
+    mobileMode.hidden = (meta?.modes.length ?? 1) <= 1;
+    mobileMode.textContent = activeMode(meta) === "dark" ? t("light_mode") : t("dark_mode");
+  };
+  syncMobileMode();
   const needsChoice = () => !focus.classList.contains("ideas") && focus.childElementCount > 0;
 
   function edit(step?: ShownStep, clear = false): void {
@@ -438,32 +612,41 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
 
   /** Last seen bar fractions, so a rise or fall can be highlighted briefly on the next update. */
   let shares: Map<string, number> | undefined;
-  /** In the panel, a card with a longer text shows only its title until somebody wants to know more. */
-  const drawPanel = ({ plugin, block }: ViewBlock, nextShares?: Map<string, number>): HTMLElement => {
-    if (block.type !== "card" || block.text === undefined || block.rows.length === 0) return draw(block, false, plugin, nextShares);
-    const open = () => {
-      details.ariaLabel = block.title;
-      details.replaceChildren(el("div", {}, draw(block, false, plugin), el("button", { textContent: t("close"), onclick: () => details.close() }))); // So a click on the dialog itself is one beside it.
-      details.showModal();
-    };
-    const button = el("button", { className: "card more", textContent: block.title, ariaHasPopup: "dialog", onclick: open });
-    button.dataset.plugin = plugin;
-    return button;
-  };
-  const openGroups = new Set<string>();
-  const drawGroup = (items: ViewBlock[], nextShares: Map<string, number>): HTMLElement[] => {
-    const plugin = items[0]!.plugin;
-    if (items.length < 2 || items.some(({ block }) => block.type !== "card")) return items.map((item) => drawPanel(item, nextShares));
-    const titles = items.map(({ block }) => (block.type === "card" ? block.title : "")).filter(Boolean);
-    const group = el(
-      "details",
-      { className: "group", open: openGroups.has(plugin), ontoggle: () => (group.open ? openGroups.add(plugin) : openGroups.delete(plugin)) },
-      el("summary", {}, el("span", { className: "group-title", textContent: titles.slice(0, 2).join(", ") }), el("span", { className: "count", textContent: String(items.length) })),
-      el("div", { className: "group-body" }, ...items.map((item) => drawPanel(item, nextShares))),
+  function renderTabs(items: ViewBlock[], nextShares?: Map<string, number>): void {
+    lastPanel = items;
+    const grouped = Map.groupBy(items, (item) => item.plugin);
+    const tabIds = [...grouped.keys(), ...(world ? ["__world__"] : [])];
+    if (!tabIds.includes(activeTab)) activeTab = tabIds[0] ?? "";
+    sideTabs.replaceChildren(
+      ...tabIds.map((id) => {
+        const label = id === "__world__" ? t("world") : (info.plugins.find((p) => p.id === id)?.title ?? id);
+        return el("button", {
+          type: "button",
+          role: "tab",
+          ariaSelected: String(id === activeTab),
+          textContent: label,
+          onclick: () => {
+            activeTab = id;
+            renderTabs(lastPanel);
+          },
+        });
+      }),
     );
-    group.dataset.plugin = plugin;
-    return [group];
-  };
+    if (activeTab === "__world__" && world) {
+      sideBody.replaceChildren(
+        el(
+          "section",
+          { className: "card" },
+          world.cover && el("img", { className: "world-tab-cover", src: `/worlds/${world.cover}`, alt: "" }),
+          el("h2", { textContent: world.title }),
+          world.summary && el("p", { textContent: world.summary }),
+        ),
+      );
+    } else {
+      const blocks = grouped.get(activeTab) ?? [];
+      sideBody.replaceChildren(...blocks.map(({ plugin, block }) => draw(block, false, plugin, nextShares)));
+    }
+  }
   const draw = (block: ReadableBlock, isStory = false, plugin?: string, nextShares?: Map<string, number>): HTMLElement => {
     let node: HTMLElement;
     if (block.type === "text")
@@ -544,12 +727,19 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     if (step.parent !== null) bubble.append(el("button", { className: "said-edit", textContent: t("edit"), onclick: () => !busy() && edit(step) }));
     return bubble;
   }
-  function drawStep(step: ShownStep): Node[] {
+  function drawStep(step: ShownStep, openUpdates = false): Node[] {
     if (last && !last.arrived && step.request === last.request) {
       last.arrived = true;
       if (!sending && input.value === last.text) input.value = "";
     }
-    return [...(step.said ? [drawSaid(step)] : []), ...step.shows.map(({ block, story }) => draw(block, story))];
+    const hasStory = step.shows.some((s) => s.story);
+    if (!hasStory) return [...(step.said ? [drawSaid(step)] : []), ...step.shows.map(({ block, story }) => draw(block, story))];
+    const proseNodes = step.shows.filter((s) => s.story).map(({ block }) => draw(block, true));
+    const updates = step.shows.filter((s) => !s.story).map(({ block }) => draw(block, false));
+    const fold = updates.length > 0
+      ? [el("details", { className: "turn-updates", open: openUpdates }, el("summary", { textContent: t("turn_updates").replace("{count}", String(updates.length)) }), el("div", { className: "turn-updates-body" }, ...updates))]
+      : [];
+    return [...(step.said ? [drawSaid(step)] : []), ...proseNodes, ...fold];
   }
 
   let preview = "";
@@ -557,8 +747,8 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     switch (event.type) {
       case "removed":
         leave();
-        return frame(world, [], el("p", { className: "notice", role: "alert", textContent: t("removed") }));
-      case "screen":
+        return void frame(world, {}, el("p", { className: "notice", role: "alert", textContent: t("removed") }));
+      case "screen": {
         details.close(); // What it shows may have been undone.
         drawer.close();
         if (editing && !event.steps.some((step) => step.seq === editing!.seq)) edit();
@@ -567,17 +757,27 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
         anchor = undefined;
         working = true;
         live.replaceChildren();
-        story.replaceChildren(...event.steps.flatMap(drawStep), live);
+        let lastStoryIndex = -1;
+        for (let i = event.steps.length - 1; i >= 0; i--) if (event.steps[i]!.shows.some((s) => s.story)) { lastStoryIndex = i; break; }
+        story.replaceChildren(...event.steps.flatMap((step, i) => drawStep(step, i === lastStoryIndex)), live);
+        updateTurn(event.steps);
         story.scrollTop = story.scrollHeight;
         break;
+      }
       case "step": {
         if (details.querySelector(".adjust")) details.close();
         notice.replaceChildren();
         preview = "";
         working = true; // Until the views come: the game may go on by itself.
         live.replaceChildren();
-        const nodes = drawStep(event.step);
+        const hasStory = event.step.shows.some((s) => s.story);
+        if (hasStory) for (const open of story.querySelectorAll<HTMLDetailsElement>(".turn-updates[open]")) open.open = false;
+        const nodes = drawStep(event.step, hasStory);
         live.before(...nodes);
+        if (event.step.said || hasStory) {
+          turnCount += 1;
+          updateTurn();
+        }
         anchor =
           nodes.find((n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains("prose")) ??
           (anchor ?? nodes.find((n): n is HTMLElement => n instanceof HTMLElement));
@@ -600,9 +800,8 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
         adjust.onclick = event.main ? () => adjustGame(event) : null;
         undoable = event.undo;
         const nextShares = new Map<string, number>();
-        panel.replaceChildren(...groupPanel(event.panel).flatMap((group) => drawGroup(group, nextShares)));
-        panelButton.hidden = event.panel.length === 0;
-        if (panelButton.hidden && drawer.open) drawer.close();
+        sideStatus.replaceChildren(...event.status.map(({ plugin, block }) => draw(block, false, plugin, nextShares)));
+        renderTabs(event.panel, nextShares);
         focus.replaceChildren(...[...event.focus, ...event.ideas].map(({ plugin, block }) => draw(block, false, plugin, nextShares)));
         shares = nextShares;
         // Who has to choose cannot type; who only gets ideas can.
@@ -668,7 +867,16 @@ async function openGame(encoded: string, draft: string, turn: number): Promise<v
     });
   connect();
 
-  frame(world, [el("h1", { textContent: world?.title ?? game?.id ?? "" }), panelButton, adjust, undo], main);
+  const topbar = el(
+    "header",
+    { className: "topbar" },
+    el("a", { className: "back-link", href: "#" }, svgIcon(ICONS.back), el("span", { textContent: t("worlds") })),
+    world?.cover && el("img", { className: "session-thumb", src: `/worlds/${world.cover}`, alt: "" }),
+    el("h1", { textContent: world?.title ?? game?.id ?? "" }),
+    turnBadge,
+    el("div", { className: "topbar-actions" }, adjust, moreMenu, panelButton),
+  );
+  const shellControls = frame(world, { inGame: true, topbar, onPlugins: () => adjust.click() }, main);
   update();
 }
 

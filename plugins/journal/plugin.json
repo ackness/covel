@@ -1,5 +1,5 @@
 {
   "id": "official.journal",
-  "title": { "en": "Journal" },
-  "summary": { "en": "Keeps notes on the story." }
+  "title": { "en": "Memory", "zh": "记忆", "ja": "記憶" },
+  "summary": { "en": "Keeps notes on the story.", "zh": "记录故事中需要记住的要点。", "ja": "物語の重要な出来事を記録します。" }
 }

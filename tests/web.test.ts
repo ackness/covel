@@ -13,7 +13,7 @@ import { loadPlugins } from "../cli/plugins.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
-import { groupPanel, initialWorld, parseInline, parseProse, proposalCards } from "../web/page/format.ts";
+import { initialWorld, parseInline, parseProse, proposalCards } from "../web/page/format.ts";
 import { createWeb } from "../web/server.ts";
 
 async function setup(t: TestContext, password?: string, folder?: string) {
@@ -74,7 +74,7 @@ test("two pages follow one game, each in its own language", async (t) => {
 
   const views = en.at(-1)!;
   assert.ok(views.type === "views" && views.undo);
-  assert.ok(views.panel.some((item) => item.plugin === "official.sheet"));
+  assert.ok(views.status.some((item) => item.plugin === "official.sheet"));
   assert.ok(views.panel.some((item) => item.plugin === "official.plot"));
   assert.ok(views.focus.some((item) => item.plugin === "official.combat"));
   await post(`/games/${id}/call`, { name: "kernel@1/undo", input: null, request: "r2", seen: views.seen });
@@ -88,11 +88,12 @@ test("two pages follow one game, each in its own language", async (t) => {
   assert.deepEqual(start.games.map((game) => [game.id, game.world]), [[id, "mist-harbour"]]);
   assert.equal(start.texts.undo, "元に戻す");
   assert.equal(start.texts.follow_world, "世界に合わせる");
-  assert.deepEqual(start.themes.map((theme) => [theme.id, theme.title]), [
-    ["book", "書物"],
-    ["nocturne", "夜想"],
-    ["stage", "舞台"],
-  ]);
+  assert.deepEqual(start.themes.map((theme) => [theme.id, theme.title]),     [
+      ["book", "書物"],
+      ["nocturne", "夜想"],
+      ["panel", "パネル"],
+      ["stage", "舞台"],
+    ],);
   const mistport = start.worlds.find((world) => world.id === "mistport");
   assert.deepEqual([mistport?.theme, mistport?.style], ["stage", "style.css"]);
   const harbour = start.worlds.find((world) => world.id === "mist-harbour");
@@ -357,27 +358,6 @@ test("story formatting handles blocks, inline marks, streaming and never produce
   const res = await fetch(`${base}/format.ts`);
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-type") ?? "", /^text\/javascript\b/);
-});
-
-test("panel grouping pins live row cards on top and groups multi-card plugins", () => {
-  const groups = groupPanel([
-    { plugin: "custom.bio", block: { type: "card", title: "You", text: "A runner", rows: [{ name: "Origin", value: "Dock" }] } },
-    { plugin: "custom.people", block: { type: "card", title: "Su Yao", text: "Friend", rows: [] } },
-    { plugin: "custom.people", block: { type: "card", title: "Old Qi", text: "Missing", rows: [] } },
-    { plugin: "custom.bag", block: { type: "card", title: "Pack", rows: [{ name: "Lantern", value: "Brass" }] } },
-    { plugin: "custom.stats", block: { type: "card", title: "State", rows: [{ name: "HP", value: "8/10", share: 0.8 }] } },
-    { plugin: "custom.quests", block: { type: "card", title: "Main", text: "Find Qi", rows: [{ name: "Step", value: "open" }] } },
-  ]);
-  assert.deepEqual(
-    groups.map((items) => [items[0]!.plugin, items.length]),
-    [
-      ["custom.stats", 1],
-      ["custom.bag", 1],
-      ["custom.bio", 1],
-      ["custom.people", 2],
-      ["custom.quests", 1],
-    ],
-  );
 });
 
 test("start page chooses the world played last, falling back cleanly", () => {

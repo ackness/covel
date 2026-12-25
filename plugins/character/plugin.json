@@ -1,5 +1,5 @@
 {
   "id": "official.character",
-  "title": { "en": "Character" },
-  "summary": { "en": "Asks players who they are before the story begins." }
+  "title": { "en": "Character", "zh": "角色", "ja": "キャラクター" },
+  "summary": { "en": "Asks players who they are before the story begins.", "zh": "开局前让玩家决定自己是谁。", "ja": "物語が始まる前に主人公を決めます。" }
 }

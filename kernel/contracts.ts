@@ -80,10 +80,11 @@ export const main = defineContract("main@1", {
 });
 
 /**
+ * Status: live player state pinned at the top of the side column.
  * Panel: what stays beside the story. Focus: what the player has to deal with before anything else.
  * Ideas: what they could say, for them to change or ignore; not shown while something has the focus.
  */
-export const placeSchema = z.enum(["panel", "focus", "ideas"]);
+export const placeSchema = z.enum(["status", "panel", "focus", "ideas"]);
 export type Place = z.infer<typeof placeSchema>;
 
 export const view = defineContract("view@1", {

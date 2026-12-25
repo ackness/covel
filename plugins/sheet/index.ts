@@ -128,6 +128,6 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
             share: "stages" in value ? undefined : (at - value.min) / (value.max - value.min),
           };
         });
-      return rows.length === 0 ? [] : [{ place: "panel" as const, block: { type: "card" as const, title: { key: "title" }, rows } }];
+      return rows.length === 0 ? [] : [{ place: "status" as const, block: { type: "card" as const, title: { key: "title" }, rows } }];
     },
   });

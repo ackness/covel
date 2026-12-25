@@ -1,34 +1,34 @@
 /* Book: reading first. Cool rice paper, ink text, one teal-ink accent, hairlines and marginal notes. */
 :root {
-  color-scheme: light dark;
-  --ground: #f0f1ec;
-  --text: #1b2126;
-  --muted: #4a5459;
-  --accent: #2a5b60;
-  --accent-2: #2a5b60;
-  --em-color: #235a60;
-  --good: #256444;
-  --danger: #a63224;
-  --on-accent: #f7f8f4;
+  --ground: light-dark(#f0f1ec, #14181c);
+  --text: light-dark(#1b2126, #e4e7e1);
+  --muted: light-dark(#4a5459, #9ea8ad);
+  --accent: light-dark(#2a5b60, #86bcc1);
+  --accent-2: light-dark(#2a5b60, #86bcc1);
+  --em-color: light-dark(#235a60, #a8d4d8);
+  --good: light-dark(#256444, #84c59e);
+  --danger: light-dark(#a63224, #e4897a);
+  --on-accent: light-dark(#f7f8f4, #10161a);
   --surface: transparent;
-  --raised: #fafaf7;
-  --header-bg: #f0f1ec;
+  --raised: light-dark(#fafaf7, #1b2126);
+  --rail-bg: light-dark(#e9ebe5, #111518);
+  --header-bg: light-dark(#f0f1ec, #14181c);
   --input-bg: transparent;
-  --dialog-bg: #fafaf7;
-  --scrim: rgb(27 33 38 / 0.42);
+  --dialog-bg: light-dark(#fafaf7, #1b2126);
+  --scrim: light-dark(rgb(27 33 38 / 0.42), rgb(0 0 0 / 0.68));
   --home-scrim: none;
   --thumb-scrim: linear-gradient(transparent, rgb(27 33 38 / 0.88));
   --thumb-text: #f7f8f4;
-  --line: #cfd3c9;
-  --line-strong: #1b2126;
-  --hover-bg: rgb(42 91 96 / 0.08);
+  --line: light-dark(#cfd3c9, #2c333a);
+  --line-strong: light-dark(#1b2126, #c9cec8);
+  --hover-bg: light-dark(rgb(42 91 96 / 0.08), rgb(134 188 193 / 0.12));
   --focus-ring: none;
   --accent-bg: var(--accent);
   --said-bg: transparent;
   --said-line: var(--line);
-  --track: rgb(27 33 38 / 0.14);
+  --track: light-dark(rgb(27 33 38 / 0.14), rgb(255 255 255 / 0.14));
   --fill: var(--accent);
-  --page-bg: radial-gradient(ellipse 85% 65% at 50% 0%, rgb(255 255 250 / 0.55), transparent 72%), var(--ground);
+  --page-bg: var(--ground);
   --blur: none;
   --shadow: none;
   --card-shadow: none;
@@ -42,32 +42,6 @@
   --serif: "Newsreader", "Iowan Old Style", Georgia, ui-serif, serif;
 }
 
-/* Night reading: the same page, lamp off. */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ground: #14181c;
-    --text: #e4e7e1;
-    --muted: #9ea8ad;
-    --accent: #86bcc1;
-    --accent-2: #86bcc1;
-    --em-color: #a8d4d8;
-    --good: #84c59e;
-    --danger: #e4897a;
-    --on-accent: #10161a;
-    --raised: #1b2126;
-    --header-bg: #14181c;
-    --dialog-bg: #1b2126;
-    --scrim: rgb(0 0 0 / 0.68);
-    --line: #2c333a;
-    --line-strong: #c9cec8;
-    --hover-bg: rgb(134 188 193 / 0.12);
-    --track: rgb(255 255 255 / 0.14);
-    --page-bg: radial-gradient(ellipse 75% 55% at 50% 0%, rgb(134 188 193 / 0.06), transparent 68%), var(--ground);
-  }
-}
-
-header { order: 0; }
-main { order: 2; }
 .brand { font-style: normal; font-weight: 700; letter-spacing: 0.04em; }
 
 /* Keep the world picture out from behind the text: a quiet frontispiece on Home, none while reading. */
@@ -135,15 +109,8 @@ aside .more { padding: 0.45rem 0.25rem; }
 .card h2, .games h2 { font-family: var(--serif); font-weight: 700; letter-spacing: 0.08em; }
 progress { height: 0.2rem; border-radius: 0; }
 
-/* Printed page with marginal notes on the right, separated by a single hairline. */
 @media (min-width: 64rem) {
-  .game {
-    grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, var(--story-width)) minmax(14rem, var(--panel-width)) minmax(0, 1fr);
-    gap: 0 2rem;
-    padding: 0 1.25rem;
-  }
   .prose p { text-align: justify; }
-  .game > aside { padding-block: 1.75rem; padding-inline: 1.5rem 0; border-inline-start: 1px solid var(--line); }
 }
 @media (max-width: 64rem) {
   body:has(.home) .backdrop { width: calc(100% - 1.5rem); height: 7.5rem; margin-top: 0.75rem; }

@@ -54,5 +54,14 @@
   "stop": "停止",
   "to_end": "回到底部",
   "expired": "故事已经往前走了，请看过再选",
-  "cancelled": "已停止"
+  "cancelled": "已停止",
+  "session": "会话",
+  "world": "世界",
+  "settings": "设置",
+  "more": "更多",
+  "toggle_panel": "展开或收起右侧栏",
+  "light_mode": "浅色模式",
+  "dark_mode": "深色模式",
+  "turn": "第 {count} 回合",
+  "turn_updates": "本回合更新 · {count} 项"
 }

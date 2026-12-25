@@ -54,5 +54,14 @@
   "stop": "Stop",
   "to_end": "Jump to end",
   "expired": "The game has gone on since then",
-  "cancelled": "Stopped"
+  "cancelled": "Stopped",
+  "session": "Session",
+  "world": "World",
+  "settings": "Settings",
+  "more": "More",
+  "toggle_panel": "Toggle side panel",
+  "light_mode": "Light mode",
+  "dark_mode": "Dark mode",
+  "turn": "Turn {count}",
+  "turn_updates": "This turn’s updates · {count}"
 }
