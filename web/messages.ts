@@ -28,7 +28,7 @@ export type SchemaNode = {
 export type Choice = { id: string; title: string; summary: string; problem?: string };
 export type GameplayPackView = { id: string; title: string; summary: string; main: string; plugins: string[] };
 
-export type ProviderType = "openai-compatible" | "anthropic" | "google";
+export type ProviderType = "openai-compatible" | "openai" | "anthropic" | "google";
 
 export type PermissionStatus = "trusted" | "untrusted" | "changed";
 

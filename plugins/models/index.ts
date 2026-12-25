@@ -1,16 +1,20 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { APICallError, generateText, jsonSchema, streamText, tool, type JSONSchema7, type LanguageModel } from "ai";
+import { APICallError, generateSpeech, generateText, jsonSchema, streamText, tool, type JSONSchema7, type LanguageModel, type SpeechModel } from "ai";
 import { z } from "zod";
-import { definePlugin, fail, type Json, type Plugin } from "#kernel";
+import { definePlugin, every, fail, toFailure, type Json, type Plugin } from "#kernel";
+import { assets } from "#contracts/assets";
 import { model } from "#contracts/model";
+import { speech, type SpeechFormat } from "#contracts/speech";
 
-export const providerTypes = ["openai-compatible", "anthropic", "google"] as const;
+export const providerTypes = ["openai-compatible", "openai", "anthropic", "google"] as const;
 export type ProviderType = (typeof providerTypes)[number];
 
 export const defaultProviderUrls: Partial<Record<ProviderType, string>> = {
+  openai: "https://api.openai.com/v1",
   anthropic: "https://api.anthropic.com/v1",
   google: "https://generativelanguage.googleapis.com/v1beta",
 };
@@ -53,7 +57,7 @@ export const modelPriceSchema = z.strictObject({
 export type ModelPrice = z.infer<typeof modelPriceSchema>;
 
 export const modelsSchema = z.strictObject({
-  /** Configured providers by name (`openai-compatible`, `anthropic`, or `google`). `key` names an environment variable; a key itself never goes into a file. */
+  /** Configured providers by name (`openai-compatible`, `openai`, `anthropic`, or `google`). `key` names an environment variable; a key itself never goes into a file. */
   providers: z.record(z.string(), providerSchema),
   /** Which model does what, as "provider/model". Purposes that are not listed use the default. */
   text: z.object({ default: z.string() }).catchall(z.string()),
@@ -114,8 +118,21 @@ export function estimateCost(
   return (uncached * price.input + cached * (price.cached ?? price.input) + output * price.output) / 1_000_000;
 }
 
-/** A silent provider must not hold up a game for ever. */
 const TIMEOUT = 180_000;
+const SPEECH_TIMEOUT = 60_000;
+const MAX_SPEECH_BYTES = 15 * 1024 * 1024;
+
+function detectAudioMime(bytes: Uint8Array): string | null {
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (b.length >= 12 && b.subarray(0, 4).toString("ascii") === "RIFF" && b.subarray(8, 12).toString("ascii") === "WAVE") return "audio/wav";
+  if (b.length >= 4 && b.subarray(0, 4).toString("ascii") === "OggS") return "audio/ogg";
+  if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3 && b.subarray(0, Math.min(b.length, 64)).includes("webm"))
+    return "audio/webm";
+  if (b.length >= 10 && b.subarray(0, 3).toString("ascii") === "ID3" && b[3]! < 0xff && b[4]! < 0xff && (b[6]! | b[7]! | b[8]! | b[9]!) < 0x80)
+    return "audio/mpeg";
+  if (b.length >= 3 && b[0] === 0xff && (b[1]! & 0xe0) === 0xe0 && (b[1]! & 0x18) !== 0x08 && (b[1]! & 0x06) !== 0x00) return "audio/mpeg";
+  return null;
+}
 
 /** Providers only accept simple tool names. */
 const encode = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, "_");
@@ -151,71 +168,105 @@ type ProviderInit = { name: string; baseURL: string; apiKey?: string; fetch?: ty
 /** Explicit baseURL and apiKey prevent SDK fallbacks to ambient host environment variables. */
 const providerFactories: Record<ProviderType, (init: ProviderInit) => (modelId: string) => LanguageModel> = {
   "openai-compatible": ({ name, baseURL, apiKey, fetch }) => createOpenAICompatible({ name, baseURL, apiKey, fetch, includeUsage: true }),
+  openai: ({ name, baseURL, apiKey, fetch }) => createOpenAI({ name, baseURL, apiKey: apiKey ?? "", fetch }),
   anthropic: ({ name, baseURL, apiKey, fetch }) => createAnthropic({ name, baseURL, apiKey: apiKey ?? "", fetch }),
   google: ({ name, baseURL, apiKey, fetch }) => createGoogleGenerativeAI({ name, baseURL, apiKey: apiKey ?? "", fetch }),
 };
 
-function createModel(options: {
-  type?: ProviderType;
-  name: string;
-  model: string;
-  url?: string;
-  apiKey?: string;
-  fetch?: typeof fetch;
-}): LanguageModel {
+function createModel(options: { type?: ProviderType; name: string; model: string; url?: string; apiKey?: string; fetch?: typeof fetch }): LanguageModel {
   const type = options.type ?? "openai-compatible";
   const baseURL = effectiveProviderUrl({ type, url: options.url });
   if (!baseURL) throw new Error(`The provider "${options.name}" requires a url`);
   return providerFactories[type]({ name: options.name, baseURL, apiKey: options.apiKey, fetch: options.fetch })(options.model);
 }
 
-function resolveTarget(
-  config: ModelsConfig,
-  keys: Record<string, SavedKey>,
-  purpose: string,
-  fetchImpl?: typeof fetch,
-) {
-  const name = config.text[purpose] ?? config.text.default;
+function resolveProvider(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fallbackDefault: boolean) {
+  const name = Object.hasOwn(config.text, purpose) ? config.text[purpose] : (fallbackDefault ? config.text.default : undefined);
+  if (!name) throw fail("unavailable", `No model is configured for "${purpose}"`);
   const slash = name.indexOf("/"); // Model names may contain more of them.
   const providerName = name.slice(0, slash);
-  const provider = config.providers[providerName];
+  const provider = Object.hasOwn(config.providers, providerName) ? config.providers[providerName] : undefined;
   if (!provider) throw new Error(`"${name}" for "${purpose}" does not start with a known provider`);
   const targetUrl = effectiveProviderUrl(provider);
   if (!targetUrl) throw new Error(`The provider "${providerName}" requires a url`);
   const type = provider.type ?? "openai-compatible";
-  const fromEnv = provider.key === undefined ? undefined : process.env[provider.key];
-  const savedKey = keys[providerName];
-  const fromFile =
-    savedKey?.url === targetUrl && (savedKey.type ?? "openai-compatible") === type ? savedKey.key : undefined;
-  const apiKey = fromEnv ?? fromFile;
+  const savedKey = Object.hasOwn(keys, providerName) ? keys[providerName] : undefined;
+  const fromFile = savedKey?.url === targetUrl && (savedKey.type ?? "openai-compatible") === type ? savedKey.key : undefined;
+  const apiKey = (provider.key === undefined ? undefined : process.env[provider.key]) ?? fromFile;
   if (provider.key !== undefined && !apiKey) throw new Error(`The provider "${providerName}" needs the environment variable ${provider.key}`);
-  const target = createModel({ type, name: providerName, model: name.slice(slash + 1), url: targetUrl, apiKey, fetch: fetchImpl });
-  return { name, apiKey, model: target, params: resolveParams(config, purpose) };
+  return { name, providerName, modelId: name.slice(slash + 1), type, targetUrl, apiKey };
+}
+
+function resolveTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch) {
+  const { name, providerName, modelId, type, targetUrl, apiKey } = resolveProvider(config, keys, purpose, true);
+  return { name, apiKey, model: createModel({ type, name: providerName, model: modelId, url: targetUrl, apiKey, fetch: fetchImpl }), params: resolveParams(config, purpose) };
+}
+
+function resolveSpeechTarget(config: ModelsConfig, keys: Record<string, SavedKey>, purpose: string, fetchImpl?: typeof fetch): { name: string; apiKey?: string; model: SpeechModel } {
+  const { name, providerName, modelId, type, targetUrl, apiKey } = resolveProvider(config, keys, purpose, false);
+  if (type !== "openai" && type !== "openai-compatible") throw fail("unavailable", `Provider type "${type}" does not support speech`);
+  return { name, apiKey, model: createOpenAI({ name: providerName, baseURL: targetUrl, apiKey: apiKey ?? "", fetch: fetchImpl }).speech(modelId) };
+}
+
+export type SpeechAssetSink = {
+  reserve(input: { kind: "audio"; label?: string; gameId?: string }): { id: string } | Promise<{ id: string }>;
+  put(input: { id: string; kind: "audio"; mime: string; data: string }): unknown | Promise<unknown>;
+  fail(input: { id: string; reason: string }): unknown | Promise<unknown>;
+};
+
+/** Generates speech audio on explicit request through the Vercel AI SDK, optionally storing it in assets@1. */
+export async function synthesizeSpeech(
+  source: ModelsSource,
+  input: { text: string; voice?: string; format?: SpeechFormat; purpose?: string; label?: string; gameId?: string },
+  options: { fetch?: typeof fetch; timeout?: number; signal?: AbortSignal; assets?: SpeechAssetSink } = {},
+): Promise<{ model: string; mime: string; asset?: string; audioBase64?: string }> {
+  const { config, keys = {}, fetch: sourceFetch, scrub } = typeof source === "function" ? source() : { config: source, keys: {} };
+  if (!config) throw fail("unavailable", "No speech model is configured");
+  const clean = (text: string, apiKey?: string) => (scrub ? scrub(scrubKey(text, apiKey)) : scrubKey(text, apiKey));
+  let target: { name: string; apiKey?: string; model: SpeechModel };
+  try { target = resolveSpeechTarget(config, keys, input.purpose ?? "speech", options.fetch ?? sourceFetch); }
+  catch (error) { const f = toFailure(error); throw fail(f.code === "internal" ? "unavailable" : f.code, clean(f.message)); }
+  const reserved = options.assets
+    ? await options.assets.reserve({ kind: "audio", label: (input.label ?? input.text).trim().slice(0, 120) || undefined, gameId: input.gameId })
+    : undefined;
+  const timeout = AbortSignal.timeout(options.timeout ?? SPEECH_TIMEOUT);
+  const abortSignal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  try {
+    const { audio } = await generateSpeech({
+      model: target.model, text: input.text, maxRetries: 0, abortSignal,
+      ...(input.voice ? { voice: input.voice } : {}), ...(input.format ? { outputFormat: input.format } : {}),
+    });
+    const bytes = audio.uint8Array;
+    if (bytes.length > MAX_SPEECH_BYTES) throw fail("save_too_large", `Audio exceeds ${MAX_SPEECH_BYTES} byte limit`);
+    const mime = detectAudioMime(bytes);
+    if (!mime) throw fail("unavailable", `${target.name} returned unsupported audio`);
+    const audioBase64 = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+    if (reserved && options.assets) {
+      await options.assets.put({ id: reserved.id, kind: "audio", mime, data: audioBase64 });
+      return { model: target.name, mime, asset: reserved.id };
+    }
+    return { model: target.name, mime, audioBase64 };
+  } catch (error) {
+    const raw = error instanceof Error ? error.message : String(error);
+    const cleaned = clean(raw.startsWith(`${target.name} `) ? raw : `${target.name} failed: ${raw}`, target.apiKey);
+    if (reserved && options.assets) try { await options.assets.fail({ id: reserved.id, reason: cleaned.slice(0, 300) }); } catch {}
+    const { code } = toFailure(error);
+    throw fail(code === "save_too_large" || code === "invalid_input" ? code : "unavailable", cleaned, { retryable: !abortSignal.aborted && temporary(error) });
+  }
 }
 
 /** Tests reachability and credentials for one provider/model through the Vercel AI SDK. */
 export async function testConnection(options: {
-  provider: string;
-  model: string;
-  type?: ProviderType;
-  url?: string;
-  apiKey?: string;
-  fetch?: typeof fetch;
-  scrub?: (text: string) => string;
-  timeout?: number;
+  provider: string; model: string; type?: ProviderType; url?: string; apiKey?: string; fetch?: typeof fetch; scrub?: (text: string) => string; timeout?: number;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     await generateText({
       model: createModel({ type: options.type, name: options.provider, model: options.model, url: options.url, apiKey: options.apiKey, fetch: options.fetch }),
-      prompt: "Reply with OK.",
-      maxOutputTokens: 8,
-      maxRetries: 0,
-      abortSignal: AbortSignal.timeout(options.timeout ?? 20_000),
+      prompt: "Reply with OK.", maxOutputTokens: 8, maxRetries: 0, abortSignal: AbortSignal.timeout(options.timeout ?? 20_000),
     });
     return { ok: true };
   } catch (error) {
-    const rawMessage = error instanceof Error ? error.message : String(error);
-    const cleaned = scrubKey(rawMessage, options.apiKey);
+    const cleaned = scrubKey(error instanceof Error ? error.message : String(error), options.apiKey);
     return { ok: false, error: options.scrub ? options.scrub(cleaned) : cleaned };
   }
 }
@@ -227,7 +278,8 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
     for (const purpose of Object.keys(source.text)) resolveTarget(source, {}, purpose, options.fetch);
   }
 
-  return definePlugin({ id: "official.models", scope: "host" }).provide(model, {
+  return definePlugin({ id: "official.models", scope: "host", uses: { assets: every(assets) } })
+    .provide(model, {
     async text(input, ctx) {
       const { config, keys = {}, fetch: sourceFetch, scrub } = typeof source === "function" ? source() : { config: source, keys: {} };
       if (!config) {
@@ -311,5 +363,8 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
         throw fail("unavailable", scrub ? scrub(cleaned) : cleaned, { retryable: !output && temporary(error) });
       }
     },
-  });
+  })
+    .provide(speech, {
+      speak: (input, ctx) => synthesizeSpeech(source, input, { fetch: options.fetch, timeout: options.timeout, signal: ctx.signal, assets: ctx.use?.assets?.[0] }),
+    });
 }
