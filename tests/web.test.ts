@@ -389,6 +389,9 @@ test("built web-ui is served unconditionally with strict per-request nonce CSP a
   await writeFile(join(missingDir, "ui", "app.css"), "body{}\n");
   const okSrv = createWeb({ kernel, hasModel: false, packs, uiDir: missingDir });
   okSrv.close();
+  // Codex R2 #15: modulepreload alone (without a <script src="/ui/..."> entry tag) must also be rejected!
+  await writeFile(join(missingDir, "index.html"), '<!doctype html><html><head><link rel="modulepreload" href="/ui/runtime.js"><link rel="stylesheet" href="/ui/app.css"></head><body></body></html>');
+  assert.throws(() => createWeb({ kernel, hasModel: false, packs, uiDir: missingDir }), /Built UI missing; run pnpm --dir web-ui run build/);
 
   const { base } = await setup(t);
   const root1 = await fetch(`${base}/`);

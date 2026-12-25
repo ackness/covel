@@ -212,8 +212,9 @@ export type WebOptions =
 export function assertBuiltUi(uiDir: string): void {
   const indexPath = join(uiDir, "index.html");
   if (!existsSync(indexPath)) throw new Error("Built UI missing; run pnpm --dir web-ui run build");
-  const refs = new Set([...readFileSync(indexPath, "utf8").matchAll(/(?:src|href)=["'](\/ui\/[^"'?#]+)["']/gi)].map((m) => m[1]!));
-  if (![...refs].some((r) => r.endsWith(".js"))) throw new Error("Built UI missing; run pnpm --dir web-ui run build");
+  const html = readFileSync(indexPath, "utf8");
+  const refs = new Set([...html.matchAll(/(?:src|href)=["'](\/ui\/[^"'?#]+)["']/gi)].map((m) => m[1]!));
+  if (!/<script\b[^>]*\bsrc=["'](\/ui\/[^"'?#]+\.js)["']/i.test(html)) throw new Error("Built UI missing; run pnpm --dir web-ui run build");
   for (const ref of refs) if (!UI_ASSET.test(ref) || !existsSync(join(uiDir, ref.slice(1)))) throw new Error(`Built UI missing; run pnpm --dir web-ui run build (${ref})`);
 }
 

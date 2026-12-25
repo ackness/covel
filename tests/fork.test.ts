@@ -6,7 +6,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { createKernel, type Game, type Json, type Step } from "#kernel";
+import { createKernel, definePlugin, type Game, type Json, type Step } from "#kernel";
+import { model } from "#contracts/model";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { forkGame, loadWorld, originSchema, restore, save } from "../cli/program.ts";
@@ -263,6 +264,47 @@ test("forkGame isolates assets so deleting original or fork never breaks the oth
   const settingsStep = textFork.game.allSteps().find((s) => s.call.name === "kernel@1/change")!;
   assert.ok(JSON.stringify(settingsStep.changes).includes(clonedDual.id), "contract image ref must be rewritten to cloned asset");
   assert.ok(!JSON.stringify(settingsStep.changes).includes(dualImg.id), "old image ref must not remain in forked settings");
+
+  // Codex R2 #1: an official.scene character literally named "image" whose expression id equals the uploaded PNG id
+  // must keep expressions["image"] intact while rewriting only cast[].expressions[].image so scene@1/current keeps its portrait!
+  let pendingCast: Json | undefined;
+  const scripted = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
+    async text({ purpose }) {
+      const toolCalls = purpose === "judge" && pendingCast ? [{ name: "scene@1/cast", input: pendingCast }] : [];
+      if (purpose === "judge") pendingCast = undefined;
+      return { model: "test", text: purpose === "judge" ? "ok" : "Mirror smiles.", toolCalls, usage: { input: 0, cached: 0, output: 0 } };
+    },
+  });
+  const sceneKernel = createKernel({
+    plugins: [storageSqlite(":memory:"), assetsPlugin(assets), scripted, ...officialPlugins],
+    texts: officialTexts,
+    random: () => 0.5,
+  });
+  const sceneGame = await makeGame(sceneKernel, "scene-id-image", ["official.scene"]);
+  const exprPng = assets.put({ kind: "image", mime: "image/png", data: TINY_PNG, label: "Expr", gameId: sceneGame.id });
+  await callOk(sceneGame, "kernel@1/change", {
+    add: {
+      "official.scene": {
+        cast: [{ id: "image", name: "Mirror", expressions: [{ id: exprPng.id, name: "Smile", image: exprPng.id }] }],
+      },
+    },
+  });
+  pendingCast = { enter: ["image"], expressions: { image: exprPng.id } };
+  await callOk(sceneGame, "main@1/respond", { text: "Mirror enters smiling." });
+  const sceneFork = await forkGame(sceneKernel, packs, sceneGame.id, { assets });
+  const clonedExpr = assets.list({ gameId: sceneFork.id }).items.find((a) => a.label === "Expr")!;
+  assert.ok(clonedExpr && clonedExpr.id !== exprPng.id);
+  await sceneKernel.remove(sceneGame.id);
+  assets.delete(exprPng.id);
+  const curScene = await (await sceneKernel.open(sceneFork.id)).call("scene@1/current", null);
+  assert.equal(curScene.ok, true);
+  if (curScene.ok) {
+    const present = (curScene.value as { present: { id: string; expression?: string; image?: string }[] }).present;
+    assert.equal(present[0]?.id, "image");
+    assert.equal(present[0]?.expression, exprPng.id, "expression id mapping in scene state must stay untouched");
+    assert.equal(present[0]?.image, clonedExpr.id, "portrait image ref must resolve to cloned asset id");
+  }
+  assert.deepEqual(assets.read(clonedExpr.id)?.bytes, TINY_PNG);
 });
 
 test("HTTP POST /games/:id/fork works in local mode, exposes forkedFrom on /start, isolates assets, and enforces auth/validation", async (t) => {

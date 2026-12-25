@@ -55,25 +55,31 @@ let focusForm: ReadableForm | undefined;
 let previewed = "";
 
 const FORM_PAIR = /(?:"([^"]+)"|'([^']+)'|([^\s=]+))=(?:"([^"]*)"|'([^']*)'|(\S*))/g;
-
+function validFormValues(form: ReadableForm, values: Record<string, Json>): boolean {
+  const costs = form.budget?.costs;
+  let spent = 0;
+  for (const f of form.fields) {
+    const v = values[f.name];
+    if (f.kind === "number") {
+      const base = f.base ?? f.min;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < f.min || v > f.max || (v - f.min) % f.step !== 0) return false;
+      if (costs) { if (v < base || v - base >= costs.length) return false; spent += costs[v - base]!; } else if (form.budget) spent += v - base;
+    } else if (f.kind === "select" ? typeof v !== "string" || !f.options.some((o) => o.value === v) : typeof v !== "string") return false;
+  }
+  return !form.budget || (spent <= form.budget.total && (!form.budget.exact || spent === form.budget.total));
+}
 function parseFormArgs(form: ReadableForm, text: string): Record<string, Json> | null {
-  const trimmed = text.trim();
-  if (!trimmed) return Object.fromEntries(form.fields.map((f) => [f.name, f.value]));
-  if (trimmed.toLowerCase() === "auto") return trySolveForm(form);
-  const values: Record<string, Json> = Object.fromEntries(form.fields.map((f) => [f.name, f.value])), byName = new Map(form.fields.map((f) => [f.name, f]));
+  const trimmed = text.trim(), values: Record<string, Json> = Object.fromEntries(form.fields.map((f) => [f.name, f.value]));
+  if (!trimmed) return validFormValues(form, values) ? values : null;
+  if (trimmed.toLowerCase() === "auto") { const s = trySolveForm(form); return s && validFormValues(form, s) ? s : null; }
+  const byName = new Map(form.fields.map((f) => [f.name, f]));
   let matched = 0;
   for (const [, k1, k2, kb, q1, q2, bare] of trimmed.matchAll(FORM_PAIR)) {
     const field = byName.get((k1 ?? k2 ?? kb)!), rawVal = q1 ?? q2 ?? bare ?? "";
-    if (!field) return null;
-    if (field.kind === "number") {
-      const n = /^-?\d+$/.test(rawVal) ? Number(rawVal) : NaN, base = field.base ?? field.min, costs = form.budget?.costs;
-      if (!Number.isInteger(n) || n < field.min || n > field.max || (n - field.min) % field.step !== 0 || (costs && (n < base || n - base >= costs.length))) return null;
-      values[field.name] = n;
-    } else if (field.kind === "select" && !field.options.some((o) => o.value === rawVal)) return null;
-    else values[field.name] = rawVal;
-    matched++;
+    if (!field || (field.kind === "number" && !/^-?\d+$/.test(rawVal))) return null;
+    values[field.name] = field.kind === "number" ? Number(rawVal) : rawVal; matched++;
   }
-  return matched > 0 && trimmed.replace(FORM_PAIR, "").trim() === "" ? values : null;
+  return matched > 0 && trimmed.replace(FORM_PAIR, "").trim() === "" && validFormValues(form, values) ? values : null;
 }
 
 function printForm(block: ReadableForm, idx: number, isFocus: boolean): void {
@@ -312,8 +318,9 @@ for await (const raw of createInterface({ input: process.stdin })) {
     if (failed) await call(failed.name, failed.input, failed.request);
     else report(await game.resume());
   } else if (focusForm && (line === "" || parseFormArgs(focusForm, line) !== null)) {
-    const parsed = parseFormArgs(focusForm, line)!;
-    await call(focusForm.call, formPayload(focusForm, parsed));
+    const parsed = parseFormArgs(focusForm, line);
+    if (parsed) await call(focusForm.call, formPayload(focusForm, parsed));
+    else out(`${t("invalid_input")}\n`);
   } else if (line) {
     const option = /^\d+$/.test(line) ? options[Number(line) - 1] : undefined;
     await (option ? call(option.call, option.input) : call("main@1/respond", { text: line }));

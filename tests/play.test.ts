@@ -555,4 +555,46 @@ test("CLI /form prints field labels and select options, parses quoted keys, and 
   assert.match(res.stdout, /q\(Choice\)=first\{first:First Opt\|second:Second Opt\}/);
   assert.equal((res.stdout.match(/APPLIED:/g) ?? []).length, 1, `invalid attempts must be rejected before calling plugin:\n${res.stdout}`);
   assert.match(res.stdout, /APPLIED:\{"two words":4,"q":"second","note":"hi there"\}/);
+
+  // Codex R2 #17: a form with an invalid select default ("absent") refuses both bare Enter/default submit and partial overrides until fixed!
+  const badDefDir = join(packsDir, "baddefault");
+  await mkdir(badDefDir, { recursive: true });
+  await writeFile(join(badDefDir, "plugin.json"), JSON.stringify({ id: "ann.baddef", title: { en: "BadDef" }, summary: { en: "Bad default test." } }));
+  await writeFile(join(badDefDir, "world.json"), JSON.stringify({
+    title: { en: "BadDef World" }, main: "official.narrator", plugins: ["official.narrator", "ann.baddef"],
+    settings: { "official.narrator": { world: "A testing room." } },
+  }));
+  await writeFile(join(badDefDir, "index.ts"), `
+    import { defineContract, definePlugin, view } from "#kernel";
+    import { z } from "zod";
+    const c = defineContract("baddef@1", {
+      methods: { apply: { input: z.object({ q: z.string(), note: z.string() }), output: z.null(), effect: "write", callers: ["player"] } },
+    });
+    export default definePlugin({ id: "ann.baddef" })
+      .provide(c, { apply: async (input, ctx) => { await ctx.show({ type: "text", text: "SUBMITTED:" + JSON.stringify(input) }); return null; } })
+      .provide(view, {
+        show: async () => [{
+          place: "focus",
+          block: {
+            type: "form", title: "Pick", submit: "Go", call: "baddef@1/apply",
+            fields: [
+              { kind: "select", name: "q", label: "Choice", value: "absent", options: [{ value: "first", label: "First" }] },
+              { kind: "text", name: "note", label: "Note", value: "" },
+            ],
+          },
+        }],
+      });
+  `);
+  await writeFile(join(root, "trusted.json"), JSON.stringify({
+    "ann.formtest": consent(snapshot(folder).digest, []),
+    "ann.baddef": consent(snapshot(badDefDir).digest, []),
+  }));
+  const defRes = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--games", games, "--packs", packsDir, "--language", "en", "--world", "baddefault", "--game", "bd"],
+    { input: '\n/form 1\n/form 1 note=hello\nnote=hello\n/form 1 q=first note=ok\n/quit\n', encoding: "utf8" },
+  );
+  assert.equal(defRes.status, 0, defRes.stderr);
+  assert.equal((defRes.stdout.match(/SUBMITTED:/g) ?? []).length, 1, `invalid default must block all paths until fixed:\n${defRes.stdout}`);
+  assert.match(defRes.stdout, /SUBMITTED:\{"q":"first","note":"ok"\}/);
 });

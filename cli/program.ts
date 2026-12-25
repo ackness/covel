@@ -209,22 +209,33 @@ async function restoreGame(kernel: Kernel, packs: Packs, file: unknown, opts?: {
 
 export const restore = (kernel: Kernel, packs: Packs, file: unknown) => restoreGame(kernel, packs, file);
 
-const ASSET_REF_KEYS = new Set(["image", "asset", "backdrop"]);
 const isAssetRef = (v: unknown): v is string => typeof v === "string" && assetIdSchema.safeParse(v).success;
-const mapAssetFields = (value: unknown, fn: (id: string) => string): unknown =>
-  !value || typeof value !== "object" ? value : Array.isArray(value) ? value.map((item) => mapAssetFields(item, fn))
-    : Object.fromEntries(Object.entries(value).map(([k, v]) => [k, ASSET_REF_KEYS.has(k) && isAssetRef(v) ? fn(v) : mapAssetFields(v, fn)]));
-const mapStepAssets = (steps: Step[], fn: (id: string) => string): Step[] => steps.map((step) => ({
-  ...step,
-  call: step.call.name === "kernel@1/change" ? { ...step.call, input: mapAssetFields(step.call.input, fn) as Json } : step.call,
-  result: mapAssetFields(step.result, fn) as Json,
-  changes: step.changes.map((c) => ({ ...c, value: (ASSET_REF_KEYS.has(c.key) && isAssetRef(c.value) ? fn(c.value) : mapAssetFields(c.value, fn)) as Json })),
-  shows: step.shows.map((shown) => {
-    const b = shown.block;
-    if (b.type === "card" && isAssetRef(b.image)) return { ...shown, block: { ...b, image: fn(b.image) } };
-    return b.type === "sound" && isAssetRef(b.asset) ? { ...shown, block: { ...b, asset: fn(b.asset) } } : shown;
-  }),
-}));
+const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === "object" && !Array.isArray(v));
+const mapRef = (o: unknown, key: string, fn: (id: string) => string) => (isObj(o) && isAssetRef(o[key]) ? { ...o, [key]: fn(o[key]) } : o);
+const mapPropArr = (o: Record<string, unknown>, key: string, fn: (item: unknown) => unknown) => (Array.isArray(o[key]) ? { [key]: o[key].map(fn) } : {});
+function mapPluginSettings(settings: unknown, fn: (id: string) => string): unknown {
+  if (!isObj(settings)) return settings;
+  const out = { ...settings }, sc = out["official.scene"], lo = out["official.lore"], mu = out["official.music"];
+  const mapSub = (k: string) => (item: unknown) => { const x = mapRef(item, "image", fn); return isObj(x) ? { ...x, ...mapPropArr(x, k, (e) => mapRef(e, "image", fn)) } : x; };
+  if (isObj(sc)) out["official.scene"] = { ...sc, ...mapPropArr(sc, "places", mapSub("images")), ...mapPropArr(sc, "cast", mapSub("expressions")) };
+  if (isObj(lo)) out["official.lore"] = { ...lo, ...mapPropArr(lo, "entries", (e) => mapRef(e, "image", fn)) };
+  if (isObj(mu)) out["official.music"] = { ...mu, ...mapPropArr(mu, "tracks", (t) => mapRef(t, "asset", fn)) };
+  return out;
+}
+const mapStepAssets = (steps: Step[], fn: (id: string) => string): Step[] => steps.map((step) => {
+  const { name, input } = step.call, res = step.result;
+  const call = name === "kernel@1/change" && isObj(input)
+    ? { ...step.call, input: { ...input, ...(input.add !== undefined && { add: mapPluginSettings(input.add, fn) }), ...(input.set !== undefined && { set: mapPluginSettings(input.set, fn) }) } as Json }
+    : name.startsWith("assets@1/") ? { ...step.call, input: mapRef(input, "id", fn) as Json } : step.call;
+  const result = (name === "image@1/generate" || name === "speech@1/speak" ? mapRef(res, "asset", fn) : name.startsWith("assets@1/") ? mapRef(res, "id", fn)
+    : name === "scene@1/current" && isObj(res) ? { ...(mapRef(res, "backdrop", fn) as Record<string, unknown>), ...mapPropArr(res, "present", (p) => mapRef(p, "image", fn)) } : res) as Json;
+  return {
+    ...step, call, result,
+    changes: step.changes.map((c) => (c.plugin === "kernel" && c.key === "settings" ? { ...c, value: mapPluginSettings(c.value, fn) as Json } : c)),
+    shows: step.shows.map((s) => (s.block.type === "card" && isAssetRef(s.block.image) ? { ...s, block: { ...s.block, image: fn(s.block.image) } }
+      : s.block.type === "sound" && isAssetRef(s.block.asset) ? { ...s, block: { ...s.block, asset: fn(s.block.asset) } } : s)),
+  };
+});
 
 export type ForkGameOptions = { step?: number; mode?: "line" | "all"; assets?: AssetStore; beforeRestore?: (saved: { covel: 1; steps: Step[] }) => void };
 
@@ -236,11 +247,7 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
   const parsedOrigin = originSchema.safeParse(allSteps[0]?.call.input);
   if (!parsedOrigin.success) throw fail("invalid_save", "Cannot fork a game without world origin");
   const origin = parsedOrigin.data, title = (await kernel.list()).find((g) => g.game === gameId)?.title ?? "";
-  const cloneStep = (s: Step, seq: number, parent: number | null): Step => {
-    const c = structuredClone(s);
-    c.seq = seq; c.parent = parent; c.call.request = crypto.randomUUID();
-    return c;
-  };
+  const cloneStep = (s: Step, seq: number, parent: number | null): Step => { const c = structuredClone(s); c.seq = seq; c.parent = parent; c.call.request = crypto.randomUUID(); return c; };
   let forkedSteps: Step[];
   if (mode === "line") {
     const rawLine: Step[] = [];
@@ -249,26 +256,19 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
       if (!cur || (cur.parent !== null && cur.parent >= at)) throw fail("invalid_save", `Invalid step ${at}`);
       rawLine.push(cur); at = cur.parent;
     }
-    const kept = rawLine.reverse().filter(
-      (s) => !((s.call.name === "kernel@1/goto" || s.call.name === "kernel@1/undo") && s.changes.length === 0 && s.shows.length === 0),
-    );
+    const kept = rawLine.reverse().filter((s) => !((s.call.name === "kernel@1/goto" || s.call.name === "kernel@1/undo") && s.changes.length === 0 && s.shows.length === 0));
     const oldToNew = new Map(kept.map((s, i) => [s.seq, i]));
     forkedSteps = kept.map((s, i) => {
       const c = cloneStep(s, i, i === 0 ? null : i - 1);
-      if (c.call.name === "kernel@1/goto" && c.call.input && typeof c.call.input === "object" && !Array.isArray(c.call.input)) {
-        const target = (c.call.input as { step?: unknown }).step;
-        c.call.input = { step: (typeof target === "number" ? oldToNew.get(target) : undefined) ?? Math.max(0, i - 1) };
-      }
+      if (c.call.name === "kernel@1/goto" && isObj(c.call.input)) c.call.input = { step: (typeof c.call.input.step === "number" ? oldToNew.get(c.call.input.step) : undefined) ?? Math.max(0, i - 1) };
       return c;
     });
   } else {
     forkedSteps = allSteps.map((s) => cloneStep(s, s.seq, s.parent));
-    if (step !== allSteps.length - 1)
-      forkedSteps.push({
-        v: 1, seq: forkedSteps.length, parent: step, time: new Date().toISOString(),
-        call: { name: "kernel@1/goto", input: { step }, from: { type: "player", id: "local" }, request: crypto.randomUUID() },
-        result: null, changes: [], shows: [],
-      });
+    if (step !== allSteps.length - 1) forkedSteps.push({
+      v: 1, seq: forkedSteps.length, parent: step, time: new Date().toISOString(),
+      call: { name: "kernel@1/goto", input: { step }, from: { type: "player", id: "local" }, request: crypto.randomUUID() }, result: null, changes: [], shows: [],
+    });
   }
   const forkedFrom: ForkedFrom = { game: gameId, step }, newId = await freshId(kernel, origin.world), clonedAssets: string[] = [];
   let restoredId: string | undefined;
@@ -281,17 +281,14 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
         const blob = opts.assets!.read(oldId);
         if (!blob) return undefined;
         const created = opts.assets!.put({ kind: blob.info.kind, mime: blob.info.mime, data: blob.bytes, label: blob.info.label, gameId: newId });
-        clonedAssets.push(created.id);
-        return created.id;
+        return (clonedAssets.push(created.id), created.id);
       };
       for (const oldId of forkRefs) { const nextId = cloneAsset(oldId); if (nextId) rewrite.set(oldId, nextId); }
-      for (const item of opts.assets.list({ gameId, status: "ready" }).items)
-        if (!rewrite.has(item.id) && !(allRefs.has(item.id) && !forkRefs.has(item.id))) cloneAsset(item.id);
+      for (const item of opts.assets.list({ gameId, status: "ready" }).items) if (!rewrite.has(item.id) && !(allRefs.has(item.id) && !forkRefs.has(item.id))) cloneAsset(item.id);
       if (rewrite.size > 0) forkedSteps = mapStepAssets(forkedSteps, (id) => rewrite.get(id) ?? id);
     }
     const baseInput = forkedSteps[0]!.call.input;
-    const originInput = baseInput && typeof baseInput === "object" && !Array.isArray(baseInput) ? baseInput : {};
-    forkedSteps[0]!.call.input = { ...originInput, world: origin.world, extensions: origin.extensions, forkedFrom };
+    forkedSteps[0]!.call.input = { ...(isObj(baseInput) ? baseInput : {}), world: origin.world, extensions: origin.extensions, forkedFrom };
     const payload = { covel: 1 as const, steps: forkedSteps };
     opts.beforeRestore?.(payload);
     const game = await restoreGame(kernel, packs, payload, { id: newId, allowMissingWorld: true });
