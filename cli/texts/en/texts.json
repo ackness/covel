@@ -123,5 +123,9 @@
   "test_connection": "Test connection",
   "testing": "Testing…",
   "test_ok": "Connected",
-  "saved": "Saved"
+  "saved": "Saved",
+  "plugin_settings": "Plugin settings",
+  "plugin_defaults": "Defaults for new games",
+  "reset_defaults": "Reset",
+  "no_changes": "No changes to save."
 }

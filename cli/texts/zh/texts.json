@@ -123,5 +123,9 @@
   "test_connection": "测试连接",
   "testing": "测试中…",
   "test_ok": "连接成功",
-  "saved": "已保存"
+  "saved": "已保存",
+  "plugin_settings": "插件设置",
+  "plugin_defaults": "新局默认设置",
+  "reset_defaults": "恢复默认",
+  "no_changes": "没有需要保存的改动。"
 }
