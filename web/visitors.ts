@@ -1,0 +1,233 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { createKernel, fail, type Kernel, type Plugin, type Texts } from "#kernel";
+import { findPacks, type Packs } from "../cli/packs.ts";
+import { loadPlugins } from "../cli/plugins.ts";
+import { modelDemo } from "../plugins/model-demo/index.ts";
+import { createMemoryStorage, defaultStorageMemoryLimits, type StorageMemoryLimits } from "../plugins/storage-memory/index.ts";
+
+const COOKIE_NAME = "covel_visitor";
+const TOKEN_RE = /^[A-Za-z0-9_-]{32,64}$/;
+const MAX_RATE_BUCKETS = 10_000;
+
+export type PublicOptions = {
+  worlds?: string;
+  themes?: string;
+  maxVisitors?: number;
+  idleTtlMs?: number;
+  rateWindowMs?: number;
+  ipRateLimit?: number;
+  visitorRateLimit?: number;
+  maxStreamsPerVisitor?: number;
+  storage?: StorageMemoryLimits;
+  trustProxy?: boolean;
+  secureCookies?: boolean;
+  now?: () => number;
+  random?: () => number;
+};
+
+type RateBucket = { count: number; resetAt: number };
+type MemoryStore = ReturnType<typeof createMemoryStorage>;
+type VisitorRecord = { key: string; kernel: Kernel; storage: MemoryStore; readers: Map<ServerResponse, string>; lastActive: number; inFlight: number };
+
+export type VisitorSession = {
+  kernel: Kernel;
+  storage: MemoryStore;
+  readers: Map<ServerResponse, string>;
+  isNew: boolean;
+  release: () => void;
+  rollbackNew: (response: ServerResponse) => void;
+};
+
+const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+
+function positiveInt(value: number | undefined, fallback: number, name: string): number {
+  const n = value ?? fallback;
+  if (!Number.isInteger(n) || n < 1) throw new RangeError(`${name} must be a positive integer`);
+  return n;
+}
+
+function lastHeader(raw: string | string[] | undefined): string | undefined {
+  const text = Array.isArray(raw) ? raw.join(",") : raw;
+  return text?.split(",").map((s) => s.trim()).filter(Boolean).at(-1);
+}
+
+function readCookie(header: string | undefined, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
+  }
+  return undefined;
+}
+
+/** Creates an isolated per-visitor kernel pool for public demo mode: official bundled plugins only, in-memory storage, zero disk writes. */
+export async function createPublicVisitors(options: PublicOptions = {}) {
+  const maxVisitors = positiveInt(options.maxVisitors, 100, "maxVisitors");
+  const idleTtlMs = positiveInt(options.idleTtlMs, 30 * 60_000, "idleTtlMs");
+  const rateWindowMs = positiveInt(options.rateWindowMs, 60_000, "rateWindowMs");
+  const ipRateLimit = positiveInt(options.ipRateLimit, 120, "ipRateLimit");
+  const visitorRateLimit = positiveInt(options.visitorRateLimit, 60, "visitorRateLimit");
+  const maxStreamsPerVisitor = positiveInt(options.maxStreamsPerVisitor, 8, "maxStreamsPerVisitor");
+  const trustProxy = options.trustProxy === true;
+  const secureCookies = options.secureCookies === true;
+  const now = options.now ?? Date.now;
+  const storageLimits = options.storage ?? {};
+  const maxRestoreBytes = positiveInt(storageLimits.maxBytes, defaultStorageMemoryLimits.maxBytes, "maxBytes");
+
+  // Never scan outside packs or trusted.json in public mode; strip any external plugin even from custom folders.
+  const packs: Packs = findPacks({ worlds: options.worlds, themes: options.themes });
+  for (const [id, entry] of packs.plugins) if (entry.external) packs.plugins.delete(id);
+  const { plugins, texts }: { plugins: Plugin[]; texts: Record<string, Texts> } = await loadPlugins(packs);
+  if (plugins.some((p) => packs.plugins.get(p.id)?.external)) throw new Error("External plugins are forbidden in public mode");
+
+  const sessions = new Map<string, VisitorRecord>();
+  const ipBuckets = new Map<string, RateBucket>();
+  const visitorBuckets = new Map<string, RateBucket>();
+
+  function consumeRate(buckets: Map<string, RateBucket>, key: string, limit: number): void {
+    const t = now();
+    const existing = buckets.get(key);
+    if (existing && existing.resetAt > t) {
+      if (existing.count >= limit) throw fail("rate_limited", "Too many requests", { retryable: true });
+      existing.count += 1;
+      return;
+    }
+    if (buckets.size >= MAX_RATE_BUCKETS) {
+      for (const [k, b] of buckets) if (b.resetAt <= t) buckets.delete(k);
+      if (buckets.size >= MAX_RATE_BUCKETS) buckets.delete(buckets.keys().next().value!);
+    }
+    buckets.set(key, { count: 1, resetAt: t + rateWindowMs });
+  }
+
+  function disposeRecord(record: VisitorRecord): void {
+    sessions.delete(record.key);
+    visitorBuckets.delete(record.key);
+    for (const reader of record.readers.keys()) if (!reader.writableEnded) reader.end();
+    record.readers.clear();
+    void record.kernel
+      .list()
+      .then((list) => Promise.all(list.map((g) => record.kernel.remove(g.game).catch(() => {}))))
+      .catch(() => {})
+      .finally(() => record.storage.clear());
+  }
+
+  function sweep(): number {
+    const t = now();
+    let evicted = 0;
+    for (const record of [...sessions.values()]) {
+      if (record.inFlight === 0 && t - record.lastActive >= idleTtlMs) {
+        disposeRecord(record);
+        evicted += 1;
+      }
+    }
+    for (const [k, b] of ipBuckets) if (b.resetAt <= t) ipBuckets.delete(k);
+    return evicted;
+  }
+
+  const timer = setInterval(sweep, Math.min(Math.max(Math.floor(idleTtlMs / 2), 1000), 60_000));
+  timer.unref();
+
+  function wrap(record: VisitorRecord, isNew: boolean): VisitorSession {
+    record.inFlight += 1;
+    let released = false;
+    return {
+      kernel: record.kernel,
+      storage: record.storage,
+      readers: record.readers,
+      isNew,
+      release() {
+        if (released) return;
+        released = true;
+        record.inFlight = Math.max(0, record.inFlight - 1);
+        record.lastActive = now();
+      },
+      rollbackNew(response: ServerResponse) {
+        if (!isNew || record.storage.stats().games > 0) return;
+        if (!response.headersSent) response.removeHeader("set-cookie");
+        disposeRecord(record);
+      },
+    };
+  }
+
+  function checkRequest(request: IncomingMessage): void {
+    if (request.method !== "GET" && request.method !== "HEAD" && typeof request.headers.origin === "string") {
+      const origin = URL.parse(request.headers.origin);
+      const expectedHost = (trustProxy ? lastHeader(request.headers["x-forwarded-host"]) : undefined) ?? request.headers.host;
+      if (!origin || !expectedHost || origin.host.toLowerCase() !== expectedHost.toLowerCase())
+        throw fail("not_allowed", "Not from another website");
+    }
+    const ip = (trustProxy ? lastHeader(request.headers["x-forwarded-for"]) : undefined) ?? request.socket.remoteAddress ?? "unknown";
+    consumeRate(ipBuckets, ip, ipRateLimit);
+  }
+
+  function lookup(request: IncomingMessage): VisitorSession | undefined {
+    const token = readCookie(request.headers.cookie, COOKIE_NAME);
+    if (!token || !TOKEN_RE.test(token)) return undefined;
+    const key = hashToken(token);
+    const record = sessions.get(key);
+    if (!record) return undefined;
+    if (record.inFlight === 0 && now() - record.lastActive >= idleTtlMs) {
+      disposeRecord(record);
+      return undefined;
+    }
+    consumeRate(visitorBuckets, key, visitorRateLimit);
+    record.lastActive = now();
+    return wrap(record, false);
+  }
+
+  function acquire(request: IncomingMessage, response: ServerResponse): VisitorSession {
+    const existing = lookup(request);
+    if (existing) return existing;
+    sweep();
+    if (sessions.size >= maxVisitors) throw fail("unavailable", "Server is busy; try again later", { retryable: true });
+    const token = randomBytes(32).toString("base64url");
+    const key = hashToken(token);
+    const storage = createMemoryStorage(storageLimits);
+    const kernel = createKernel({ texts, plugins: [storage.plugin, modelDemo(), ...plugins], random: options.random });
+    const record: VisitorRecord = { key, kernel, storage, readers: new Map(), lastActive: now(), inFlight: 0 };
+    sessions.set(key, record);
+    consumeRate(visitorBuckets, key, visitorRateLimit);
+    const secure =
+      secureCookies ||
+      Boolean((request.socket as { encrypted?: boolean }).encrypted) ||
+      (trustProxy && lastHeader(request.headers["x-forwarded-proto"])?.toLowerCase() === "https");
+    response.setHeader("set-cookie", `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=/${secure ? "; Secure" : ""}`);
+    return wrap(record, true);
+  }
+
+  return {
+    packs,
+    maxRestoreBytes,
+    checkRequest,
+    lookup,
+    require(request: IncomingMessage) {
+      const session = lookup(request);
+      if (!session) throw fail("not_found", "No such game");
+      return session;
+    },
+    acquire,
+    guardStream(session: VisitorSession) {
+      if (session.readers.size >= maxStreamsPerVisitor)
+        throw fail("rate_limited", "Too many open streams", { retryable: true });
+    },
+    guardRestore(session: VisitorSession, file: unknown) {
+      const steps = file && typeof file === "object" && "steps" in file && Array.isArray((file as { steps: unknown }).steps)
+        ? (file as { steps: unknown[] }).steps
+        : undefined;
+      if (!steps) return;
+      const bytes = steps.reduce<number>((sum, item) => sum + Buffer.byteLength(JSON.stringify(item), "utf8"), 0);
+      if (!session.storage.canFit(steps.length, bytes, true)) throw fail("save_too_large", "Memory limit reached");
+    },
+    sweep,
+    stats: () => ({ visitors: sessions.size }),
+    disposeAll() {
+      clearInterval(timer);
+      for (const record of [...sessions.values()]) disposeRecord(record);
+      ipBuckets.clear();
+      visitorBuckets.clear();
+    },
+  };
+}
+
+export type PublicVisitors = Awaited<ReturnType<typeof createPublicVisitors>>;
