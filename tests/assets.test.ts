@@ -139,6 +139,24 @@ test("AssetStore handles reserve, put, fail, persistence, filters, quotas, MIME/
   assert.equal(reloaded.read(ready.id), null);
   assert.equal(reloaded.list().totalBytes, WEBM.length);
   assert.throws(() => reloaded.delete(ready.id), { code: "not_found" });
+
+  // Broken symlinks for storage dir, index.json, and asset blobs must all be rejected with not_allowed.
+  const brokenDir = join(dir, "broken-assets-dir");
+  await symlink(join(dir, "does-not-exist-dir"), brokenDir);
+  assert.throws(() => createAssetStore(brokenDir), { code: "not_allowed" });
+
+  const brokenIdxDir = join(dir, "broken-idx-dir");
+  await mkdir(brokenIdxDir, { recursive: true });
+  await symlink(join(dir, "does-not-exist-index.json"), join(brokenIdxDir, "index.json"));
+  assert.throws(() => createAssetStore(brokenIdxDir), { code: "not_allowed" });
+
+  const brokenBlobDir = join(dir, "broken-blob-dir");
+  const brokenBlobStore = createAssetStore(brokenBlobDir);
+  const uploaded = brokenBlobStore.put({ kind: "image", data: PNG, label: "swap-me" });
+  const blobPath = join(brokenBlobDir, `${uploaded.id}.png`);
+  rmSync(blobPath, { force: true });
+  await symlink(join(dir, "does-not-exist.png"), blobPath);
+  assert.throws(() => brokenBlobStore.read(uploaded.id), { code: "not_allowed" });
 });
 
 test("AssetStore guards live locks, keeps rename as commit point, and rolls back index/blob faults cleanly", async (t) => {

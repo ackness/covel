@@ -64,7 +64,8 @@ const isUsable = (i: Item) => i.usable || i.effects?.heal !== undefined || i.eff
 const isEquippable = (i: Item) => Boolean(i.equippable || i.equipped || i.slot || i.effects?.damage !== undefined || i.effects?.armor !== undefined);
 const hasFeature = (i: Item) => Boolean(i.equipped || i.equippable || i.slot || isUsable(i) || i.price !== undefined || i.effects);
 const normalize = (i: RawItem): Item => ({ ...i, about: i.about ?? "", count: i.count ?? 1, equipped: Boolean(i.equipped), usable: Boolean(i.usable) });
-const held = async (ctx: C): Promise<Item[]> => ((await ctx.state.get("held")) ?? ctx.settings.start.map((i, idx) => ({ ...i, id: i.id ?? `item-${idx + 1}` }))).map(normalize);
+// Stored state is returned unparsed on read, so normalize keeps pre-C5 saves compatible; settings.start is already Zod-defaulted.
+const held = async (ctx: C): Promise<Item[]> => (await ctx.state.get("held"))?.map(normalize) ?? ctx.settings.start.map((i, idx) => ({ ...i, id: startIdAt(i, idx) }));
 
 function resolvedShopId(ctx: C, item: { id?: string; name: string }): string | undefined {
   if (item.id) return item.id;

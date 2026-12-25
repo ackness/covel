@@ -10,6 +10,7 @@ import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import { DATA_FILE, WORLD_SLUG, worldAuthor, worldPackSchema, type WorldPackData } from "../plugins/world-author/index.ts";
 import { checkPack } from "./check.ts";
 import { EXCLUSIVE_SLOTS, loadGameplayPacks } from "./gameplay.ts";
+import { statNoFollow } from "./host-io.ts";
 import { dirIdentity, updateManagedPackDirId, withPackLock, type CommitHooks } from "./install.ts";
 import { readModelsConfig, readSavedKeys } from "./models.ts";
 import { findPacks, missing, parseJson, worldsFolder, type Packs } from "./packs.ts";
@@ -56,27 +57,41 @@ export function isEditableWorldPack(folder: string, packsDir?: string): boolean 
   } catch { return false; }
 }
 
-/** Computes an optimistic-concurrency version token combining directory identity and raw file contents. */
-export function worldPackVersion(packsDir: string, slug: string): string {
-  ensureSlug(slug);
-  const root = assertRealPacksDir(packsDir), folder = join(root, slug), id = dirIdentity(folder);
-  if (!id) throw fail("not_found", `World pack "${slug}" not found`);
-  if (!isEditableWorldPack(folder, root)) throw fail("not_allowed", `World pack "${slug}" is not an editable pure-data pack`);
+function openEditableFolder(root: string, slug: string, nonEditableCode: "not_allowed" | "conflict" = "not_allowed") {
+  const folder = join(root, slug);
+  if (!statNoFollow(folder, `World pack "${slug}"`, "unavailable")) throw fail("not_found", `World pack "${slug}" not found`);
+  const id = dirIdentity(folder);
+  if (!id || !isEditableWorldPack(folder, root)) throw fail(nonEditableCode, `World pack "${slug}" is not an editable pure-data pack`);
+  return { folder, id };
+}
+
+function hashEditableFolder(folder: string, id: string, collect?: Record<string, string>): string {
   const hash = createHash("sha256");
-  for (const name of readdirSync(folder).sort()) { hash.update(name); hash.update("\0"); hash.update(readFileSync(join(folder, name))); hash.update("\0"); }
+  for (const name of readdirSync(folder).sort()) {
+    const buf = readFileSync(join(folder, name));
+    hash.update(name); hash.update("\0"); hash.update(buf); hash.update("\0");
+    if (collect && (name === "world.json" || DATA_FILE.test(name))) collect[name] = buf.toString("utf8");
+  }
   return `${id}:${hash.digest("hex")}`;
 }
 
-/** Reads an editable user pure-data world pack into structured data (reusable by G3 world editor). */
-export function readWorldPackData(packsDir: string, slug: string): WorldPackData {
+function readEditablePack(packsDir: string, slug: string): { data: WorldPackData; version: string } {
   ensureSlug(slug);
-  const root = assertRealPacksDir(packsDir), folder = join(root, slug);
-  if (!existsSync(folder)) throw fail("not_found", `World pack "${slug}" not found`);
-  if (!isEditableWorldPack(folder, root)) throw fail("not_allowed", `World pack "${slug}" is not an editable pure-data pack`);
-  const manifest = parseJson(readFileSync(join(folder, "world.json"), "utf8"), "world.json");
-  const files = Object.fromEntries(readdirSync(folder).filter((n) => n !== "world.json" && DATA_FILE.test(n)).map((n) => [n, readFileSync(join(folder, n), "utf8")]));
-  return worldPackSchema.parse({ manifest, files });
+  const { folder, id } = openEditableFolder(assertRealPacksDir(packsDir), slug), raw: Record<string, string> = {};
+  const version = hashEditableFolder(folder, id, raw);
+  const { "world.json": manifestRaw = "", ...files } = raw;
+  return { version, data: worldPackSchema.parse({ manifest: parseJson(manifestRaw, "world.json"), files }) };
 }
+
+/** Computes an optimistic-concurrency version token combining directory identity and raw file contents. */
+export function worldPackVersion(packsDir: string, slug: string): string {
+  ensureSlug(slug);
+  const { folder, id } = openEditableFolder(assertRealPacksDir(packsDir), slug);
+  return hashEditableFolder(folder, id);
+}
+
+/** Reads an editable user pure-data world pack into structured data (reusable by G3 world editor). */
+export const readWorldPackData = (packsDir: string, slug: string): WorldPackData => readEditablePack(packsDir, slug).data;
 
 function precheckPack(data: WorldPackData, packs: Packs): string[] {
   const { main, plugins } = data.manifest, miss = missing(packs, plugins);
@@ -92,16 +107,15 @@ function precheckPack(data: WorldPackData, packs: Packs): string[] {
 
 type SavedPack = { id: string; folder: string; files: string[]; title: Record<string, string> };
 type StageResult = { problems: string[]; commit?: () => SavedPack; cleanup: () => void };
-type StageOpts = { mode: "create" | "update"; gamesFile?: string; expectedVersion?: string; hooks?: CommitHooks };
+type StageOpts = { mode: "create" | "update"; gamesFile?: string; expectedVersion?: string; prechecked?: boolean; hooks?: CommitHooks };
 
 async function stageAndValidate(packsDir: string, slug: string, data: WorldPackData, opts: StageOpts): Promise<StageResult> {
   ensureSlug(slug);
   const parsed = worldPackSchema.parse(data), root = assertRealPacksDir(packsDir, opts.mode === "create"), target = join(root, slug);
   if (opts.mode === "create" && readdirSync(root).some((n) => n.toLowerCase() === slug.toLowerCase())) throw fail("conflict", `World pack "${slug}" already exists`);
-  if (opts.mode === "update") {
-    if (!existsSync(target)) throw fail("not_found", `World pack "${slug}" not found`);
-    if (!isEditableWorldPack(target, root)) throw fail("not_allowed", `World pack "${slug}" cannot be updated`);
-    if (opts.expectedVersion && worldPackVersion(root, slug) !== opts.expectedVersion) throw fail("conflict", `World pack "${slug}" changed while editing; reload and try again`);
+  if (opts.mode === "update" && !opts.prechecked) {
+    const { id } = openEditableFolder(root, slug);
+    if (opts.expectedVersion && hashEditableFolder(target, id) !== opts.expectedVersion) throw fail("conflict", `World pack "${slug}" changed while editing; reload and try again`);
   }
   const packs = findPacks({ packs: root }), preErrs = precheckPack(parsed, packs);
   if (preErrs.length) return { problems: preErrs, cleanup: () => {} };
@@ -143,11 +157,10 @@ async function stageAndValidate(packsDir: string, slug: string, data: WorldPackD
               if (readdirSync(root).some((n) => n.toLowerCase() === slug.toLowerCase())) throw fail("conflict", `World pack "${slug}" already exists`);
               doRename(staged, target);
             } else {
-              if (!existsSync(target)) throw fail("not_found", `World pack "${slug}" no longer exists`);
-              if (!isEditableWorldPack(target, root)) throw fail(opts.expectedVersion ? "conflict" : "not_allowed", `World pack "${slug}" is no longer an editable pure-data pack`);
-              if (opts.expectedVersion && worldPackVersion(root, slug) !== opts.expectedVersion) throw fail("conflict", `World pack "${slug}" changed while editing; reload and try again`);
-              const prevDirId = dirIdentity(target), nextDirId = dirIdentity(staged);
-              if (!prevDirId || !nextDirId) throw fail("unavailable", `Could not inspect world pack "${slug}"`);
+              const { id: prevDirId } = openEditableFolder(root, slug, opts.expectedVersion ? "conflict" : "not_allowed");
+              if (opts.expectedVersion && hashEditableFolder(target, prevDirId) !== opts.expectedVersion) throw fail("conflict", `World pack "${slug}" changed while editing; reload and try again`);
+              const nextDirId = dirIdentity(staged);
+              if (!nextDirId) throw fail("unavailable", `Could not inspect world pack "${slug}"`);
               doRename(target, backup);
               try { doRename(staged, target); } catch (err) {
                 try { doRename(backup, target); } catch { keepBackup = true; throw fail("unavailable", `Failed to update world pack "${slug}" and could not restore backup; previous copy preserved at ${backup}`); }
@@ -237,13 +250,13 @@ export async function authorCreateWorld(opts: AuthorBaseOpts & { prompt: string;
 }
 
 export async function authorReviseWorld(opts: AuthorBaseOpts & { slug: string; request: string; language?: string }) {
-  const language = canonicalLanguage(opts.language ?? "en"), expectedVersion = worldPackVersion(opts.packsDir, opts.slug), current = readWorldPackData(opts.packsDir, opts.slug);
+  const language = canonicalLanguage(opts.language ?? "en"), { version: expectedVersion, data: current } = readEditablePack(opts.packsDir, opts.slug);
   const schemas = await pluginSchemasFor(opts.packsDir, current.manifest.plugins, opts.gamesFile);
   return runAuthorCall({ ...opts, mode: "update", explicitSlug: opts.slug, expectedVersion, language, method: "revise", input: { slug: opts.slug, request: opts.request, language, current, schemas } });
 }
 
 export async function authorTranslateWorld(opts: AuthorBaseOpts & { slug: string; targetLanguage: string; sourceLanguage?: string }) {
-  const expectedVersion = worldPackVersion(opts.packsDir, opts.slug), current = readWorldPackData(opts.packsDir, opts.slug);
+  const { version: expectedVersion, data: current } = readEditablePack(opts.packsDir, opts.slug);
   const targetLanguage = canonicalLanguage(opts.targetLanguage), sourceLanguage = canonicalLanguage(opts.sourceLanguage ?? Object.keys(current.manifest.title)[0] ?? "en");
   return runAuthorCall({ ...opts, mode: "update", explicitSlug: opts.slug, expectedVersion, language: targetLanguage, method: "translate", input: { slug: opts.slug, targetLanguage, sourceLanguage, current } });
 }
@@ -400,7 +413,7 @@ function applyEditorPatch(existing: WorldPackData, input: WorldEditorSubmit): Wo
 
 /** Loads an editable user world pack + full plugin JSON Schemas for the G3 world editor. */
 export async function readWorldEditorState(packsDir: string, slug: string, language = "en", gamesFile?: string): Promise<WorldEditorState> {
-  const version = worldPackVersion(packsDir, slug), pack = readWorldPackData(packsDir, slug), languages = Object.keys(pack.manifest.title);
+  const { version, data: pack } = readEditablePack(packsDir, slug), languages = Object.keys(pack.manifest.title);
   const matched = resolvePackLang(languages, language), lang = languages.includes(matched) ? matched : languages[0]!;
   const packs = findPacks({ packs: resolve(packsDir) });
   const schemas = (await pluginSchemasFor(packsDir, [...packs.plugins.keys()], gamesFile)) as Record<string, SchemaNode>;
@@ -417,7 +430,7 @@ export async function checkWorldEditorData(packsDir: string, slug: string, rawIn
   let patched: WorldPackData;
   try { patched = applyEditorPatch(readWorldPackData(packsDir, slug), editorSubmitSchema.parse(rawInput)); }
   catch (err) { const failure = toFailure(err); if (failure.code === "conflict") return { ok: false, problems: [failure.message] }; throw err; }
-  const staged = await stageAndValidate(packsDir, slug, patched, { mode: "update", gamesFile });
+  const staged = await stageAndValidate(packsDir, slug, patched, { mode: "update", gamesFile, prechecked: true });
   staged.cleanup();
   return { ok: staged.problems.length === 0, problems: staged.problems };
 }
@@ -429,9 +442,9 @@ export async function saveWorldEditorData(packsDir: string, slug: string, rawInp
     const issue = parsed.error.issues[0];
     throw fail("invalid_input", issue?.path.join(".") === "version" ? "World editor save requires a version token; reload and try again" : (issue?.message ?? "Invalid world editor input"));
   }
-  const input = parsed.data, root = assertRealPacksDir(packsDir);
-  if (worldPackVersion(root, slug) !== input.version) throw fail("conflict", `World pack "${slug}" changed while editing; reload and try again`);
-  const staged = await stageAndValidate(packsDir, slug, applyEditorPatch(readWorldPackData(packsDir, slug), input), { mode: "update", gamesFile: opts.gamesFile, expectedVersion: input.version, hooks: opts.hooks });
+  const input = parsed.data, { version, data: existing } = readEditablePack(packsDir, slug);
+  if (version !== input.version) throw fail("conflict", `World pack "${slug}" changed while editing; reload and try again`);
+  const staged = await stageAndValidate(packsDir, slug, applyEditorPatch(existing, input), { mode: "update", gamesFile: opts.gamesFile, expectedVersion: input.version, prechecked: true, hooks: opts.hooks });
   if (staged.problems.length > 0 || !staged.commit) { staged.cleanup(); throw fail("invalid_input", staged.problems.join("\n")); }
   let cleanupPending = staged.cleanup;
   try {

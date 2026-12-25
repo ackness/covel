@@ -89,7 +89,7 @@ export function parseProxyUrl(raw: string): ParsedProxy {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > 512 || CTRL.test(trimmed)) throw fail("invalid_input", "Invalid proxy URL");
   const parsed = URL.parse(trimmed);
-  if (!parsed) throw fail("invalid_input", "Invalid proxy URL");
+  if (!parsed || parsed.origin.length > 512) throw fail("invalid_input", "Invalid proxy URL");
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw fail("invalid_input", "Proxy URL must use http:// or https://");
   if (!parsed.hostname || (parsed.pathname !== "" && parsed.pathname !== "/") || parsed.search || parsed.hash)
     throw fail("invalid_input", "Proxy URL must be an origin (http://host:port)");
@@ -164,18 +164,21 @@ function readRegularJson<T>(path: string, schema: z.ZodType<T>, label: string): 
   try { return schema.parse(JSON.parse(readFileSync(path, "utf8"))); } catch { throw fail("internal", `${label} is invalid`); }
 }
 
-export function readNetworkConfig(modelsPath?: string): NetworkConfig | undefined {
+function readParsedNetworkConfig(modelsPath?: string): { config: NetworkConfig; parsed?: ParsedProxy } | undefined {
   if (!modelsPath) return undefined;
   const config = readRegularJson(networkPathOf(modelsPath), networkConfigSchema, "Network config");
   if (!config) return undefined;
+  let parsed: ParsedProxy | undefined;
   if (config.proxyUrl) {
-    const parsed = parseProxyUrl(config.proxyUrl);
+    parsed = parseProxyUrl(config.proxyUrl);
     if (parsed.username !== undefined || parsed.password !== undefined) throw fail("internal", "Network config must not contain credentials");
     config.proxyUrl = parsed.origin;
   }
   config.noProxy = parseNoProxy(config.noProxy);
-  return config;
+  return { config, parsed };
 }
+
+export const readNetworkConfig = (modelsPath?: string): NetworkConfig | undefined => readParsedNetworkConfig(modelsPath)?.config;
 
 const readNetworkAuth = (modelsPath?: string) => (modelsPath ? readRegularJson(networkKeysPathOf(modelsPath), networkAuthSchema, "Network credentials file") : undefined);
 
@@ -210,18 +213,17 @@ export const readEnvProxy = (env: NodeJS.ProcessEnv = process.env): EffectivePro
 
 /** Resolves active proxy settings from saved files (failing closed on invalid env proxy when useEnv is enabled). */
 export function readEffectiveProxy(modelsPath?: string, env: NodeJS.ProcessEnv = process.env): EffectiveProxy | undefined {
-  const config = readNetworkConfig(modelsPath);
-  if (config?.proxyUrl) {
-    const parsed = parseProxyUrl(config.proxyUrl);
+  const loaded = readParsedNetworkConfig(modelsPath);
+  if (loaded?.parsed) {
     const saved = readNetworkAuth(modelsPath);
-    const auth = saved && saved.url === parsed.origin && (saved.username || saved.password) ? saved : undefined;
-    const proxy: ParsedProxy = { ...parsed, ...(auth ? { username: auth.username, password: auth.password } : {}) };
-    return { httpProxy: proxy, httpsProxy: proxy, noProxy: config.noProxy };
+    const auth = saved && saved.url === loaded.parsed.origin && (saved.username || saved.password) ? saved : undefined;
+    const proxy: ParsedProxy = { ...loaded.parsed, ...(auth ? { username: auth.username, password: auth.password } : {}) };
+    return { httpProxy: proxy, httpsProxy: proxy, noProxy: loaded.config.noProxy };
   }
-  if (config?.useEnv === false) return { noProxy: config.noProxy, directOnly: true };
+  if (loaded?.config.useEnv === false) return { noProxy: loaded.config.noProxy, directOnly: true };
   const report = inspectEnvProxy(env);
   if (report.invalidProxy) throw fail("invalid_input", report.invalidProxy);
-  return report.effective ? { ...report.effective, noProxy: mergeNoProxy(config?.noProxy ?? [], report.effective.noProxy).list } : undefined;
+  return report.effective ? { ...report.effective, noProxy: mergeNoProxy(loaded?.config.noProxy ?? [], report.effective.noProxy).list } : undefined;
 }
 
 /** Credential-free view of network settings safe to send to web clients. */
@@ -245,12 +247,12 @@ export function describeNetwork(modelsPath?: string, env: NodeJS.ProcessEnv = pr
   return { proxyUrl, noProxy, useEnv, hasAuth, effectiveSource, ...(envProxy ? { envProxy } : {}), ...(warnings.length > 0 ? { envWarning: warnings.join("; ") } : {}) };
 }
 
-/** Validates both files against read-back schemas, then commits network.json and 0o600 network.keys.json atomically. */
+/** Validates network settings and commits network.json and 0o600 network.keys.json atomically. */
 export function saveNetwork(modelsPath: string, raw: z.input<typeof saveNetworkSchema>, env: NodeJS.ProcessEnv = process.env): NetworkView {
   const input = saveNetworkSchema.parse(raw), noProxy = parseNoProxy(input.noProxy), trimmedUrl = input.proxyUrl.trim();
   const netPath = networkPathOf(modelsPath), keysPath = networkKeysPathOf(modelsPath);
   if (!trimmedUrl) {
-    const config = input.useEnv && noProxy.length === 0 ? undefined : networkConfigSchema.parse({ noProxy, useEnv: input.useEnv });
+    const config: NetworkConfig | undefined = input.useEnv && noProxy.length === 0 ? undefined : { noProxy, useEnv: input.useEnv };
     commitFilePair([{ path: netPath, content: config ? `${JSON.stringify(config, null, 2)}\n` : undefined }, { path: keysPath, content: undefined }]);
     return describeNetwork(modelsPath, env);
   }
@@ -267,14 +269,10 @@ export function saveNetwork(modelsPath: string, raw: z.input<typeof saveNetworkS
       if (oldAuth && oldAuth.url === parsed.origin && (oldAuth.username || oldAuth.password)) nextAuth = oldAuth;
     }
   }
-  let validatedConfig: NetworkConfig, validatedAuth: NetworkAuth | undefined;
-  try {
-    validatedConfig = networkConfigSchema.parse({ proxyUrl: parsed.origin, noProxy, useEnv: input.useEnv });
-    validatedAuth = nextAuth ? networkAuthSchema.parse(nextAuth) : undefined;
-  } catch { throw fail("invalid_input", "Invalid network proxy settings"); }
+  const config: NetworkConfig = { proxyUrl: parsed.origin, noProxy, useEnv: input.useEnv };
   commitFilePair([
-    { path: netPath, content: `${JSON.stringify(validatedConfig, null, 2)}\n` },
-    { path: keysPath, content: validatedAuth ? `${JSON.stringify(validatedAuth, null, 2)}\n` : undefined, mode: 0o600 },
+    { path: netPath, content: `${JSON.stringify(config, null, 2)}\n` },
+    { path: keysPath, content: nextAuth ? `${JSON.stringify(nextAuth, null, 2)}\n` : undefined, mode: 0o600 },
   ]);
   return describeNetwork(modelsPath, env);
 }

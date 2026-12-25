@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
@@ -24,6 +24,7 @@ import {
   removeInstalledPack,
   removeTrustedSource,
   updateInstalledPack,
+  withPackLock,
 } from "../cli/install.ts";
 import { createProgram, resolveTrustGames } from "../cli/program.ts";
 import { findPacks } from "../cli/packs.ts";
@@ -1047,4 +1048,32 @@ test("H1 Codex R2 regressions: dual packsDir binding, vanished dir update, 2nd-J
     (e: { code?: string }) => e.code === "unavailable",
   );
   assert.equal(readdirSync(root).filter((n) => n.startsWith(".covel-tmp-") || n.startsWith(".covel-bak-")).length, 0, "ENOSPC must leave zero .covel-tmp/.covel-bak files");
+});
+
+test("withPackLock recovers confirmed dead-PID locks, refuses symlink locks, and never steals backdated live-PID locks", async (t: TestContext) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-install-lock-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsDir = join(root, "packs"), gamesPath = join(root, "games.db"), lockFile = join(root, ".covel-install.lock");
+  await mkdir(packsDir, { recursive: true });
+
+  // Dead PID lock is recovered cleanly.
+  const dead = spawnSync(process.execPath, ["-e", ""], { encoding: "utf8" });
+  assert.ok(dead.pid && dead.pid > 0);
+  await writeFile(lockFile, `${dead.pid}\n`);
+  assert.equal(withPackLock(packsDir, gamesPath, () => "recovered"), "recovered");
+  assert.equal(existsSync(lockFile), false);
+
+  // Symlink lock is rejected immediately with not_allowed.
+  const decoy = join(root, "decoy.txt");
+  await writeFile(decoy, "decoy");
+  await symlink(decoy, lockFile);
+  assert.throws(() => withPackLock(packsDir, gamesPath, () => "nope"), (e: { code?: string }) => e.code === "not_allowed");
+  rmSync(lockFile, { force: true });
+
+  // Backdated (60s old) live-PID lock is NEVER stolen by mtime.
+  await writeFile(lockFile, `${process.pid}\n`);
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(lockFile, old, old);
+  assert.throws(() => withPackLock(packsDir, gamesPath, () => "stolen"), (e: { code?: string }) => e.code === "conflict");
+  rmSync(lockFile, { force: true });
 });

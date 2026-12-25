@@ -40,16 +40,15 @@ export function scrubPostgresUrl(text: string): string {
 }
 
 function extractSecrets(url: string): string[] {
+  const parsed = URL.parse(url);
+  if (!parsed) return [];
   const found = new Set<string>();
-  try {
-    const parsed = new URL(url);
-    if (parsed.password) {
-      found.add(parsed.password);
-      try { found.add(decodeURIComponent(parsed.password)); } catch {}
-    }
-    const qp = parsed.searchParams.get("password");
-    if (qp) found.add(qp);
-  } catch {}
+  if (parsed.password) {
+    found.add(parsed.password);
+    try { found.add(decodeURIComponent(parsed.password)); } catch {}
+  }
+  const qp = parsed.searchParams.get("password");
+  if (qp) found.add(qp);
   return [...found].filter(Boolean).sort((a, b) => b.length - a.length);
 }
 
@@ -91,14 +90,8 @@ const LIST_GAMES = `
 /** All games in one PostgreSQL database, using the same storage@1 contract as SQLite. */
 export function storagePostgres(url: string, options: StoragePostgresOptions = {}): PostgresStoragePlugin {
   const trimmedUrl = url.trim();
-  if (!options.pool) {
-    if (!isPostgresUrl(trimmedUrl)) throw new Error(`Invalid PostgreSQL URL: ${scrubPostgresUrl(trimmedUrl)}`);
-    try {
-      const parsed = new URL(trimmedUrl);
-      if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") throw new Error("scheme");
-    } catch {
-      throw new Error(`Invalid PostgreSQL URL: ${scrubPostgresUrl(trimmedUrl)}`);
-    }
+  if (!options.pool && (!isPostgresUrl(trimmedUrl) || !URL.parse(trimmedUrl))) {
+    throw new Error(`Invalid PostgreSQL URL: ${scrubPostgresUrl(trimmedUrl)}`);
   }
 
   const secrets = extractSecrets(trimmedUrl);

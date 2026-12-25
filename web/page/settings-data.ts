@@ -274,9 +274,7 @@ export function backupSettings(store: StoreLike | undefined = defStore(), now = 
   if (store && Object.keys(collected).length === 0 && PREF_KEYS.some((k) => store.getItem(k) !== null)) {
     return { ok: false, reason: "corrupt_settings" };
   }
-  const checked = validateSettingsBundle(collected, true, schemas);
-  if (!checked.ok) return checked;
-  const backup: SettingsBackup = { savedAt: now.toISOString(), settings: checked.settings };
+  const backup: SettingsBackup = { savedAt: now.toISOString(), settings: collected };
   const payload = JSON.stringify({ covelSettings: 1, ...backup });
   if (payload.length > MAX_SETTINGS_CHARS) return { ok: false, reason: "invalid_size" };
   if (store) {
