@@ -8,7 +8,7 @@ import { createKernel, definePlugin } from "#kernel";
 import { model } from "#contracts/model";
 import { loadPlugins } from "../../cli/plugins.ts";
 import { storageSqlite } from "../../plugins/storage-sqlite/index.ts";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, undo } from "./harness.ts";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openApp, sendAnswer, startDemoGame, toggleColorMode, undo } from "./harness.ts";
 
 let browser: Browser;
 
@@ -95,7 +95,7 @@ test("desktop & phone: readable core memory topics and story summary panel after
   await assertNoOverflow(page, "desktop story summary dark");
 
   // Light mode renders cleanly without overflow.
-  await page.locator(".rail-foot button").first().click();
+  await toggleColorMode(page);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.mode), "light");
   await assertNoOverflow(page, "desktop story summary light");
 
@@ -108,7 +108,7 @@ test("desktop & phone: readable core memory topics and story summary panel after
     path: `/#/${gameId}`,
   });
   await phone.page.locator("button.panel-toggle").click();
-  const drawer = phone.page.locator("dialog.drawer");
+  const drawer = phone.page.locator('[data-slot="sheet-content"]');
   await drawer.waitFor({ state: "visible" });
   await drawer.getByRole("tab", { name: "\u8bb0\u5fc6" }).click();
   await drawer.getByRole("heading", { name: "\u7ea6\u5b9a\u4e0e\u627f\u8bfa" }).waitFor({ state: "visible" });

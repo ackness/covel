@@ -11,6 +11,7 @@ import {
   launchBrowser,
   openApp,
   startDemoGame,
+  toggleColorMode,
   waitForState,
 } from "./harness.ts";
 
@@ -120,9 +121,9 @@ test("desktop: D&D encounter card, defend/undo, recovery panel rests, and light 
   assert.equal(await page.getByRole("tab", { name: "Encounter" }).count(), 0);
 
   // Saying "fight" makes demo model start a combat@1/start fight against Wolf (matched to preset foe).
-  const form = page.locator("main.game form");
+  const form = page.locator(".game form");
   await form.getByRole("textbox").fill("fight");
-  await form.getByRole("button").click();
+  await form.locator('button[type="submit"]').click();
   await waitForState(page, "choice");
   await page.locator(".focus .card h2", { hasText: "Encounter (Round 1)" }).waitFor({ state: "visible" });
   await page.locator(".focus .card").getByText("20/20 (AC 16)").waitFor({ state: "visible" });
@@ -132,13 +133,23 @@ test("desktop: D&D encounter card, defend/undo, recovery panel rests, and light 
   // Click Defend -> advances to Round 2 (unless downed, impossible at 20 HP vs 1d6), then Undo returns to Round 1.
   await page.locator(".focus .choices button", { hasText: "Defend" }).click();
   await page.locator(".focus .card h2", { hasText: "Encounter (Round 2)" }).waitFor({ state: "visible" });
-  await page.locator("details.menu > summary").click();
-  await page.getByRole("button", { name: "Undo" }).click();
+  await waitForState(page, "choice");
+  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await Promise.all([
+    page.waitForResponse((r) => r.url().includes("/call") && r.request().method() === "POST"),
+    page.getByRole("menuitem", { name: "Undo" }).click(),
+  ]);
+  await page.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
   await page.locator(".focus .card h2", { hasText: "Encounter (Round 1)" }).waitFor({ state: "visible" });
+  await waitForState(page, "choice");
 
   // Undo the fight turn to return outside combat, lower HP to 10 via sheet@1/set, verify Recovery panel & rests.
-  await page.locator("details.menu > summary").click();
-  await page.getByRole("button", { name: "Undo" }).click();
+  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await Promise.all([
+    page.waitForResponse((r) => r.url().includes("/call") && r.request().method() === "POST"),
+    page.getByRole("menuitem", { name: "Undo" }).click(),
+  ]);
+  await page.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
   await waitForState(page, "idle");
   const gameId = await page.evaluate(() => location.hash.slice(2));
   const wound = await page.evaluate(async (id) => {
@@ -164,7 +175,7 @@ test("desktop: D&D encounter card, defend/undo, recovery panel rests, and light 
   assert.equal(await page.getByRole("tab", { name: "Encounter" }).count(), 0);
 
   // Light mode check.
-  await page.locator(".rail-foot button").first().click();
+  await toggleColorMode(page);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.mode), "light");
   await assertNoOverflow(page, "desktop dnd light");
   assertNoErrors();
@@ -180,9 +191,9 @@ test("phone & zh-CN: localized encounter card and recovery drawer fit cleanly, s
   });
 
   await startDemoGame(page, { world: "\u53e4\u51a2\u906d\u9047", intro: "\u6211\u70b9\u4eae\u63d0\u706f\u3002" });
-  const form = page.locator("main.game form");
+  const form = page.locator(".game form");
   await form.getByRole("textbox").fill("fight");
-  await form.getByRole("button").click();
+  await form.locator('button[type="submit"]').click();
   await waitForState(page, "choice");
   await page.locator(".focus .card h2", { hasText: "\u906d\u9047\u6218\uff08\u7b2c 1 \u8f6e\uff09" }).waitFor({ state: "visible" });
   const parleyBtn = page.locator(".focus .choices button", { hasText: "\u4ea4\u6d89" });
@@ -191,8 +202,8 @@ test("phone & zh-CN: localized encounter card and recovery drawer fit cleanly, s
   await assertNoOverflow(page, "phone zh-CN encounter");
 
   // Undo fight, wound player, check Recovery drawer in zh-CN.
-  await page.locator("details.menu > summary").click();
-  await page.getByRole("button", { name: "\u64a4\u9500" }).click();
+  await page.locator('.game header [data-slot="dropdown-menu-trigger"]').click();
+  await page.getByRole("menuitem", { name: "\u64a4\u9500" }).click();
   await waitForState(page, "idle");
   const gameId = await page.evaluate(() => location.hash.slice(2));
   await page.evaluate(async (id) => {
@@ -204,7 +215,7 @@ test("phone & zh-CN: localized encounter card and recovery drawer fit cleanly, s
   }, gameId);
   await waitForState(page, "idle");
   await page.locator("button.panel-toggle").click();
-  const drawer = page.locator("dialog.drawer");
+  const drawer = page.locator('[data-slot="sheet-content"]');
   await drawer.waitFor({ state: "visible" });
   await drawer.getByRole("tab", { name: "\u906d\u9047\u6218" }).click();
   await drawer.getByRole("heading", { name: "\u4f11\u6574" }).waitFor({ state: "visible" });
