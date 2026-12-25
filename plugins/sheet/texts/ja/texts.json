@@ -1,5 +1,6 @@
 {
   "title": "状態",
   "changed": "{name} {by, number, ::sign-always}",
-  "moved": "{name}：{to}"
+  "moved": "{name}：{to}",
+  "corrected": "{name}を修正：{to}"
 }

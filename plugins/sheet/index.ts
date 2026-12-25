@@ -83,6 +83,24 @@ export default definePlugin({ id: "official.sheet", uses, state, settings })
       if (next < 0) throw fail("invalid_input", `${id} has no stage "${to}"`);
       return put(ctx, value, now, next);
     },
+    async set({ id, value: target }, ctx) {
+      const { value, now } = await find(ctx, id);
+      if (value.hidden) throw fail("not_found", `No visible value ${id}`);
+      let next: number;
+      if ("stages" in value) {
+        if (typeof target !== "string") throw fail("invalid_input", `${id} expects a stage name`);
+        next = value.stages.indexOf(target);
+        if (next < 0) throw fail("invalid_input", `${id} has no stage "${target}"`);
+      } else {
+        if (typeof target !== "number") throw fail("invalid_input", `${id} expects an integer`);
+        if (target < value.min || target > value.max) throw fail("invalid_input", `${id} must be between ${value.min} and ${value.max}`);
+        next = target;
+      }
+      if (next === now) return null;
+      await ctx.show({ type: "text", text: { key: "corrected", values: { name: value.name, to: words(value, next) } } });
+      // Manual correction can reverse a forward-only value to fix a mistaken bookkeeper change.
+      return store(ctx, value, now, next);
+    },
   })
   .provide(health, {
     async get(_, ctx) {
