@@ -8,15 +8,17 @@ type CheckRes = { ok: boolean; problems: string[] };
 type SaveRes = { ok: true; id: string; worlds: Start["worlds"] };
 
 export function openWorldEditor(world: WorldInfo, onSaved: (id: string, worlds: Start["worlds"]) => void): void {
-  const body = el("div", { className: "settings-grid" }, el("small", { textContent: t("author_working") }));
+  const body = el("div", { className: "editor-scroll settings-grid" }, el("small", { textContent: t("author_working") }));
+  const footer = el("div", { className: "editor-foot" });
   const dialog: HTMLDialogElement = el(
     "dialog",
     { className: "settings-dialog editor-dialog", ariaLabel: t("editor_open"), onclick: (e) => { if (e.target === dialog) dialog.close(); }, onclose: () => dialog.remove() },
     el(
       "div",
-      { className: "adjust" },
+      { className: "adjust editor-shell" },
       el("div", { className: "drawer-head" }, el("h2", { textContent: `${t("editor_open")} - ${world.title}` }), el("button", { type: "button", textContent: t("close"), onclick: () => dialog.close() })),
       body,
+      footer,
     ),
   );
   document.body.append(dialog);
@@ -181,9 +183,11 @@ export function openWorldEditor(world: WorldInfo, onSaved: (id: string, worlds: 
         combatPlugins.length > 0 && el("label", { className: "settings-row" }, el("span", { textContent: t("combat_slot") }), combatSelect),
         el("fieldset", { className: "ready-group" }, el("legend", { textContent: t("extra_plugins") }), el("div", { className: "ready-grid" }, ...extraBoxes.map(({ plugin: p, input }) => el("label", { title: p.summary }, input, el("span", { textContent: p.title }))))),
         formsHost,
-        status,
-        el("div", { className: "save-actions" }, checkBtn, saveBtn, el("button", { type: "button", textContent: t("cancel"), onclick: () => dialog.close() })),
       ),
+    );
+    footer.replaceChildren(
+      status,
+      el("div", { className: "save-actions" }, checkBtn, saveBtn, el("button", { type: "button", textContent: t("cancel"), onclick: () => dialog.close() })),
     );
   }
   void load(state.language);
