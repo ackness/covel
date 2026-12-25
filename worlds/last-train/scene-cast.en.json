@@ -1,0 +1,12 @@
+[
+  {
+    "id": "dara-quinn", "name": "Dara Quinn", "aliases": ["Dara", "operator"],
+    "about": "Line 4 train operator",
+    "image": { "image": "dara-quinn.webp" },
+    "expressions": [{ "id": "urgent", "name": "Urgent", "image": { "image": "dara-quinn-urgent.webp" } }]
+  },
+  { "id": "theo-marsh", "name": "Theo Marsh", "aliases": ["Theo"], "about": "Off-duty signal maintainer", "image": { "image": "theo-marsh.webp" } },
+  { "id": "nadia-haddad", "name": "Nadia Haddad", "aliases": ["Nadia"], "about": "Night-shift nurse", "image": { "image": "nadia-haddad.webp" } },
+  { "id": "graham-pike", "name": "Graham Pike", "aliases": ["Graham"], "about": "Retired civil engineer", "image": { "image": "graham-pike.webp" } },
+  { "id": "kit-alvarez", "name": "Kit Alvarez", "aliases": ["Kit"], "about": "Food delivery rider", "image": { "image": "kit-alvarez.webp" } }
+]

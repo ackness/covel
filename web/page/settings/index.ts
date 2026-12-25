@@ -2,6 +2,7 @@ import { el } from "../dom.ts";
 import { t, type WorldInfo } from "../start.ts";
 import { createGeneralSection } from "./general.ts";
 import { createModelsSection } from "./models.ts";
+import { createNetworkSection } from "./network.ts";
 import { createPluginsSection } from "./plugins.ts";
 
 export function openSettings(world: WorldInfo | undefined, onModeChange: () => void, focusModels = false): void {
@@ -15,6 +16,7 @@ export function openSettings(world: WorldInfo | undefined, onModeChange: () => v
       el("div", { className: "drawer-head" }, el("h2", { textContent: t("settings") }), el("button", { textContent: t("close"), onclick: () => dialog.close() })),
       createGeneralSection(world, onModeChange, () => dialog.close()),
       modelsSection,
+      createNetworkSection(),
       createPluginsSection(),
     ),
   );

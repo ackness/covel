@@ -69,6 +69,59 @@
   border: 0;
   box-shadow: var(--hero-shadow);
 }
+.getting-ready {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 0.88rem;
+}
+.getting-ready > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.85rem;
+  list-style: none;
+  cursor: pointer;
+  color: var(--muted);
+  user-select: none;
+}
+.getting-ready > summary::-webkit-details-marker { display: none; }
+.getting-ready > summary::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border-inline-end: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 160ms ease;
+}
+.getting-ready[open] > summary::before { transform: rotate(45deg); }
+.getting-ready[open] > summary { border-bottom: 1px solid var(--line); color: var(--text); }
+.getting-ready > summary .badge { margin-inline-start: auto; }
+.ready-body { display: flex; flex-direction: column; gap: 0.65rem; padding: 0.75rem 0.85rem; }
+.ready-pack { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; flex-wrap: wrap; }
+.ready-pack select {
+  flex: 1 1 12rem;
+  min-width: 0;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--text);
+  font: inherit;
+}
+.ready-summary { color: var(--muted); }
+.ready-summary:empty { display: none; }
+.ready-group { margin: 0; padding: 0.5rem 0.65rem; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.ready-group legend { padding: 0 0.3rem; font-size: 0.78rem; color: var(--muted); }
+.ready-radios,
+.ready-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 0.35rem 0.75rem; }
+.ready-radios label,
+.ready-grid label { display: flex; align-items: center; gap: 0.4rem; cursor: pointer; min-width: 0; }
+.ready-radios input,
+.ready-grid input { flex: none; accent-color: var(--accent); }
+.ready-reset { align-self: flex-start; padding: 0.3rem 0.65rem; font-size: 0.8rem; }
 .games {
   max-height: 20rem;
   overflow: auto;
