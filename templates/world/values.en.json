@@ -1,0 +1,17 @@
+[
+  {
+    "id": "warmth",
+    "name": "Warmth",
+    "start": 6,
+    "min": 0,
+    "max": 10,
+    "rule": "Goes up by 2 to 4 when fresh fuel is fed to the stove; goes down by 1 to 2 when the door is opened to the wind or time passes without tending the fire."
+  },
+  {
+    "id": "storm",
+    "name": "Storm",
+    "start": 1,
+    "stages": ["calm", "snowfall", "blizzard"],
+    "rule": "Moves up one stage when the wind worsens or night deepens; moves down one stage only as dawn approaches."
+  }
+]
