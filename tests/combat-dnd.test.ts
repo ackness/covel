@@ -34,8 +34,8 @@ async function setup(
     const res = await game.call("main@1/respond", { text: "I draw my blade" });
     assert.ok(res.ok, JSON.stringify(res));
   };
-  const lastLines = () => game.steps().at(-1)!.shows.map((s) => game.render(s)).map((b) => (b.type === "text" ? b.text : b.type));
-  return { game, queue, startFight, asked, lastLines };
+  const stepLines = (offset = -1) => game.steps().at(offset)!.shows.map((s) => game.render(s)).map((b) => (b.type === "text" ? b.text : b.type));
+  return { game, queue, startFight, asked, lastLines: () => stepLines(-1), stepLines };
 }
 
 test("combat-dnd handles multiple enemies, preset bestiary, initiative order, targeting, and handoff", async () => {
@@ -57,7 +57,7 @@ test("combat-dnd handles multiple enemies, preset bestiary, initiative order, ta
   assert.match(asked.find((r) => r.purpose === "judge")!.last, /- hound: Bog hound \(HP 4, AC 12\)/);
   const choices = (await game.views()).map((v) => game.render(v)).find((b) => b.type === "choices");
   assert.ok(choices?.type === "choices");
-  assert.deepEqual(choices.options.map((o) => o.label), ["Attack Bog hound", "Attack Grave robber", "Defend", "Flee"]);
+  assert.deepEqual(choices.options.map((o) => o.label), ["Attack Bog hound", "Attack Grave robber", "Defend", "Parley", "Flee"]);
 
   // Hound attacks (d20=10 +3 = 13 vs AC 10 -> hits for 2); player attacks robber (d20=15 +2 = 17 vs AC 13 -> hits unarmed 1d4=4, robber 1 HP); robber misses (d20=2 +3 = 5 vs AC 10).
   queue.push(face(20, 10), face(4, 2), face(20, 15), face(4, 4), face(20, 2));
@@ -212,4 +212,64 @@ test("saving throws inflict prone, poisoned, frightened, and stunned with proper
   const afterCard = stun.game.render((await stun.game.views()).find((v) => v.place === "focus" && v.block.type === "card")!);
   assert.ok(afterCard.type === "card");
   assert.equal(afterCard.rows.some((r) => r.name === "Conditions"), false);
+});
+
+test("enemy morale routs living foes, undead ignore morale, and parley resolves in initiative order", async () => {
+  const { game, queue, startFight, lastLines, stepLines } = await setup({
+    "official.sheet": { values: [{ id: "hp", name: "HP", start: 25, min: 0, max: 25, health: true, rule: "HP." }] },
+    "official.character": {
+      attributes: [{ id: "presence", name: "Presence", base: 14, min: 8, max: 18, formula: "score" }], // +2
+    },
+    "official.combat-dnd": {
+      foes: [
+        { id: "robber", name: "Grave robber", hp: 6, ac: 10, attack: 2, damage: "1d4", morale: 3, initiative: -5, parley: true },
+        { id: "bones", name: "Ossuary dead", hp: 6, ac: 10, attack: 2, damage: "1d4", initiative: -5, parley: false },
+      ],
+    },
+  });
+
+  // Living foe with morale=3 flees when reduced to 3 HP, ending the fight as won!
+  await startFight({ enemy: "robber", hp: 6, attack: 2 }, face(20, 15), face(20, 5));
+  queue.push(face(20, 15), face(4, 3));
+  assert.ok((await game.call("combat@1/attack", null)).ok);
+  assert.deepEqual(stepLines(-2), [
+    "You hit Grave robber (15 + 2 = 17 vs AC 10) for 3.",
+    "Grave robber loses nerve and bolts!",
+  ]);
+  assert.match(JSON.stringify(game.steps().at(-1)!.call.input), /"outcome":"won".*"status":"fled"/);
+
+  // Undead foe (no morale, parley: false) hides Parley choice, refuses encounter@1/parley, and fights to 0 HP.
+  await startFight({ enemy: "bones", hp: 6, attack: 2 }, face(20, 15), face(20, 5));
+  const undeadChoices = (await game.views()).map((v) => game.render(v)).find((b) => b.type === "choices");
+  assert.ok(undeadChoices?.type === "choices");
+  assert.equal(undeadChoices.options.some((o) => o.call === "encounter@1/parley"), false);
+  const badParley = await game.call("encounter@1/parley", null);
+  assert.equal(badParley.ok, false);
+  // Drop undead to 2 HP: does NOT flee!
+  queue.push(face(20, 15), face(4, 4), face(20, 1));
+  assert.ok((await game.call("combat@1/attack", null)).ok);
+  assert.equal((await game.views()).some((v) => v.place === "focus"), true);
+  // Finish undead
+  queue.push(face(20, 15), face(4, 3));
+  assert.ok((await game.call("combat@1/attack", null)).ok);
+
+  // Parley: faster foe strikes first, failed parley lets slower foe strike; succeeded parley halts fight before slower foe strikes.
+  await startFight(
+    { enemy: "robber", hp: 6, attack: 2, enemies: [{ name: "robber", initiative: 5 }, { name: "bones", initiative: -5 }] },
+    face(20, 10), face(20, 15), face(20, 5),
+  );
+  // Fail parley (bonus = +2 presence + 2 prof = +4 vs DC 12): faster robber misses (2), player rolls 5 (+4=9 < 12), slower bones misses (2).
+  queue.push(face(20, 2), face(20, 5), face(20, 2));
+  assert.ok((await game.call("encounter@1/parley", null)).ok);
+  assert.equal(lastLines()[1], "Parley (5 + 4 = 9 vs DC 12): they refuse to listen.");
+  assert.equal(lastLines().length, 3);
+
+  // Succeed parley: faster robber misses (2), player rolls 10 (+4=14 >= 12) -> fight ends immediately (slower bones does NOT strike).
+  queue.push(face(20, 2), face(20, 10));
+  assert.ok((await game.call("encounter@1/parley", null)).ok);
+  assert.deepEqual(stepLines(-2), [
+    "Grave robber misses you (2 + 2 = 4 vs AC 10).",
+    "Parley (10 + 4 = 14 vs DC 12): weapons lower; the fight halts.",
+  ]);
+  assert.match(JSON.stringify(game.steps().at(-1)!.call.input), /"outcome":"parleyed"/);
 });

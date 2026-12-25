@@ -118,12 +118,13 @@ async function finish(ctx: C, fight: z.infer<typeof fightSchema>, isKept: boolea
   });
 }
 
-async function round(ctx: C, action: "attack" | "defend" | "flee", targetId?: string): Promise<null> {
+async function round(ctx: C, action: "attack" | "defend" | "flee" | "parley", targetId?: string): Promise<null> {
   const { fight, isKept } = await liveFight(ctx);
   if (!fight) throw fail("not_allowed", "There is no fight");
   const standing = () => fight.foes.filter((f) => f.status === "up");
   const target = targetId ? standing().find((f) => f.id === targetId) : standing()[0];
   if (action === "attack" && !target) throw fail("not_found", `No standing enemy ${targetId ?? ""}`);
+  if (action === "parley" && !standing().some((f) => f.parley)) throw fail("not_allowed", "None of these enemies will parley");
   const stats = await playerStats(ctx);
   const hasCond = (name: z.infer<typeof conditionSchema>) => fight.conditions.some((c) => c.name === name);
   const setCond = (name: z.infer<typeof conditionSchema>, rounds: number) => {
@@ -131,7 +132,7 @@ async function round(ctx: C, action: "attack" | "defend" | "flee", targetId?: st
   };
 
   const lines: Text[] = [];
-  let outcome: "won" | "downed" | "fled" | undefined;
+  let outcome: "won" | "downed" | "fled" | "parleyed" | undefined;
   let stunnedTurn = false;
   const foeStrike = (foe: z.infer<typeof activeFoeSchema>) => {
     const adv = hasCond("prone") || hasCond("stunned");
@@ -175,6 +176,14 @@ async function round(ctx: C, action: "attack" | "defend" | "flee", targetId?: st
         else lines.push({ key: "stuck" });
       } else if (action === "defend") {
         lines.push({ key: "defended" });
+      } else if (action === "parley") {
+        const bonus = modOf(stats.attrs, ctx.settings.parleyAttr) + ctx.settings.proficiency;
+        const dc = fight.foes.some((f) => f.status !== "up" || f.hp < f.maxHp) ? 10 : 12;
+        const nat = d(ctx, 20);
+        const total = nat + bonus;
+        const vals = { nat, mod: fmtMod(bonus), total, dc };
+        if (total >= dc) { outcome = "parleyed"; lines.push({ key: "parley_ok", values: vals }); }
+        else lines.push({ key: "parley_fail", values: vals });
       } else if (target) {
         const mode = hasCond("poisoned") || hasCond("frightened") ? "dis" : "normal";
         const roll = rollAttack(ctx, stats.atkBonus, target.ac, mode);
@@ -185,9 +194,9 @@ async function round(ctx: C, action: "attack" | "defend" | "flee", targetId?: st
           const dmg = rollDiceExpr(ctx, stats.weapon, roll.crit, stats.atkMod);
           target.hp = Math.max(0, target.hp - dmg);
           lines.push({ key: roll.crit ? "player_crit" : "player_hit", values: { ...vals, damage: dmg } });
-          if (target.hp === 0) {
-            target.status = "down";
-            lines.push({ key: "foe_down", values: { enemy: target.name } });
+          if (target.hp === 0 || (target.morale !== undefined && target.hp <= target.morale)) {
+            target.status = target.hp === 0 ? "down" : "fled";
+            lines.push({ key: target.status === "down" ? "foe_down" : "foe_fled", values: { enemy: target.name } });
             if (standing().length === 0) outcome = "won";
           }
         }
@@ -242,7 +251,7 @@ export default definePlugin({ id: ID, uses, state, settings })
     flee: (_, ctx) => round(ctx, "flee"),
   })
   .provide(encounter, {
-    parley: async () => { throw fail("unavailable", "Parley not enabled yet"); },
+    parley: (_, ctx) => round(ctx, "parley"),
     rest: async () => { throw fail("unavailable", "Rest not enabled yet"); },
   })
   .provide(facts, {
@@ -293,7 +302,15 @@ export default definePlugin({ id: ID, uses, state, settings })
         },
         {
           place: "focus" as const,
-          block: { type: "choices" as const, options: [...attacks, { label: { key: "defend" }, call: "combat@1/defend", input: null }, { label: { key: "flee" }, call: "combat@1/flee", input: null }] },
+          block: {
+            type: "choices" as const,
+            options: [
+              ...attacks,
+              { label: { key: "defend" }, call: "combat@1/defend", input: null },
+              ...(standing.some((f) => f.parley) ? [{ label: { key: "parley" }, call: "encounter@1/parley", input: null }] : []),
+              { label: { key: "flee" }, call: "combat@1/flee", input: null },
+            ],
+          },
         },
       ];
     },
