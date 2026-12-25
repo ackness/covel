@@ -1,13 +1,13 @@
 @import "tailwindcss";
 @custom-variant dark (&:where([data-mode="dark"], [data-mode="dark"] *));
 
-/* Bundled Latin variable faces (SIL OFL 1.1, served from /themes/{nocturne,book}/). */
+/* Bundled Latin variable faces (SIL OFL 1.1, served from /themes/default/). */
 @font-face {
   font-family: "Geist";
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
-  src: url("/themes/nocturne/geist-latin-wght-normal.woff2") format("woff2");
+  src: url("/themes/default/geist-latin-wght-normal.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
@@ -15,7 +15,7 @@
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
-  src: url("/themes/nocturne/fraunces-latin-opsz-normal.woff2") format("woff2");
+  src: url("/themes/default/fraunces-latin-opsz-normal.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
@@ -23,7 +23,7 @@
   font-style: italic;
   font-weight: 100 900;
   font-display: swap;
-  src: url("/themes/nocturne/fraunces-latin-opsz-italic.woff2") format("woff2");
+  src: url("/themes/default/fraunces-latin-opsz-italic.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
@@ -31,7 +31,7 @@
   font-style: normal;
   font-weight: 200 800;
   font-display: swap;
-  src: url("/themes/book/newsreader-latin-wght-normal.woff2") format("woff2");
+  src: url("/themes/default/newsreader-latin-wght-normal.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
@@ -39,7 +39,7 @@
   font-style: italic;
   font-weight: 200 800;
   font-display: swap;
-  src: url("/themes/book/newsreader-latin-wght-italic.woff2") format("woff2");
+  src: url("/themes/default/newsreader-latin-wght-italic.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
@@ -199,15 +199,7 @@ html[data-width="wide"] { --measure: max(56rem, var(--story-width)); }
   background: var(--page-bg);
 }
 
-/* Authentic theme backdrop semantics:
- * - Stage / Nocturne / Aurora: rich full-clarity world artwork behind theme scrim / glass wing.
- * - Book: framed frontispiece inside HomeView only; hidden completely in .game (pure rice paper).
- * - Panel / Modern / Paper / Abyss: soft wash on Home; hidden completely in .game. */
-html[data-theme="book"] .covel-viewport-backdrop,
-html[data-theme="panel"] body:has(.game) .backdrop,
-html[data-theme="modern"] body:has(.game) .backdrop,
-html[data-theme="paper"] body:has(.game) .backdrop,
-html[data-theme="abyss"] body:has(.game) .backdrop {
+html[data-safe-mode="1"] [data-slot="backdrop"] {
   display: none;
 }
 
@@ -220,109 +212,10 @@ body:not(:has(.game)) .covel-backdrop-scrim {
 body:has(.game) .covel-backdrop-scrim {
   background: none;
 }
-html[data-theme="nocturne"] body:has(.game) .covel-backdrop-img,
-html[data-theme="aurora"] body:has(.game) .covel-backdrop-img {
-  opacity: 0.48;
-}
-html[data-theme="panel"] body:not(:has(.game)) .covel-backdrop-img,
-html[data-theme="modern"] body:not(:has(.game)) .covel-backdrop-img,
-html[data-theme="paper"] body:not(:has(.game)) .covel-backdrop-img,
-html[data-theme="abyss"] body:not(:has(.game)) .covel-backdrop-img {
-  opacity: 0.34;
-}
 
 /* Resizable desktop Side Panel width (falls back cleanly to each theme's --panel-width). */
 .covel-side-panel {
   width: var(--user-panel-width, var(--panel-width));
-}
-
-/* Glass-wing reading layouts for Stage, Nocturne, and Aurora. */
-html:is([data-theme="stage"], [data-theme="nocturne"], [data-theme="aurora"]) .game:not(.in-stage) .reading {
-  background: var(--surface);
-  backdrop-filter: var(--blur);
-  box-shadow: var(--shadow);
-}
-html:is([data-theme="stage"], [data-theme="nocturne"], [data-theme="aurora"]) .game:not(.in-stage) .composer-dock {
-  background: transparent;
-}
-html:is([data-theme="stage"], [data-theme="nocturne"], [data-theme="aurora"]) .game aside.covel-side-panel {
-  background: color-mix(in srgb, var(--header-bg) 78%, transparent);
-  backdrop-filter: var(--blur);
-}
-@media (min-width: 64rem) {
-  html:is([data-theme="stage"], [data-theme="nocturne"], [data-theme="aurora"]) .game:not(.in-stage) .game-reading-stage {
-    padding: var(--gutter);
-    justify-content: center;
-  }
-  html:is([data-theme="stage"], [data-theme="nocturne"], [data-theme="aurora"]) .game:not(.in-stage) .reading {
-    flex: 0 1 calc(var(--measure) + 4.5rem);
-    max-width: 100%;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-  }
-}
-
-/* Book theme: literary paper-and-ink structure without breaking React/shadcn controls. */
-html[data-theme="book"] .home {
-  align-items: stretch;
-}
-html[data-theme="book"] .home .hero {
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  backdrop-filter: none;
-  padding-inline: 0;
-}
-html[data-theme="book"] .home .hero > div {
-  padding-inline: 0;
-}
-html[data-theme="book"] .game .composer-dock {
-  background: transparent;
-  border-top: 0;
-  backdrop-filter: none;
-}
-html[data-theme="book"] .reading form.composer-form {
-  background: transparent;
-  box-shadow: none;
-  padding-inline: 0;
-}
-html[data-theme="book"] .said {
-  width: 100%;
-  max-width: none;
-  justify-content: space-between;
-  box-shadow: none;
-}
-html[data-theme="book"] .dialogue-text {
-  text-indent: 0;
-}
-html[data-theme="book"] .ideas .choices {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0;
-}
-html[data-theme="book"] .ideas .choices button {
-  width: 100%;
-  justify-content: flex-start;
-  border: 0;
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-html[data-theme="book"] .game aside.covel-side-panel {
-  background: transparent;
-  backdrop-filter: none;
-}
-html[data-theme="book"] aside .card {
-  background: transparent;
-  box-shadow: none;
-}
-html[data-theme="book"] progress.covel-progress,
-html[data-theme="book"] progress.covel-progress::-webkit-progress-bar,
-html[data-theme="book"] progress.covel-progress::-webkit-progress-value,
-html[data-theme="book"] progress.covel-progress::-moz-progress-bar {
-  height: 0.2rem;
-  border-radius: 0;
 }
 
 @layer base {

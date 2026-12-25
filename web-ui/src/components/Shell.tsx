@@ -92,7 +92,7 @@ export function Shell({ children }: { children: ReactNode }) {
               {isDark ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
             </IconButton>
           ) : null}
-          <IconButton variant="ghost" aria-label={t("settings")} onClick={() => openSettings(false)}>
+          <IconButton variant="ghost" data-slot="settings-trigger" aria-label={t("settings")} onClick={() => openSettings(false)}>
             <Settings aria-hidden="true" />
           </IconButton>
         </div>
@@ -148,6 +148,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
         <button
           type="button"
+          data-slot="settings-trigger"
           onClick={() => openSettings(false)}
           className="flex min-w-14 cursor-pointer flex-col items-center gap-0.5 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
         >

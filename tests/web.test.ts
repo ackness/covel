@@ -200,8 +200,6 @@ test("theme and world stylesheets are served safely and path tricks are refused"
     "/themes/default/fraunces-latin-opsz-italic.woff2",
     "/themes/default/newsreader-latin-wght-normal.woff2",
     "/themes/default/newsreader-latin-wght-italic.woff2",
-    "/themes/nocturne/geist-latin-wght-normal.woff2",
-    "/themes/book/newsreader-latin-wght-normal.woff2",
   ]) {
     const res = await fetch(base + font);
     assert.equal(res.status, 200, font);
