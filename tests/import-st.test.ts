@@ -2,14 +2,17 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { MAX_IMPORT_BYTES, importSillyTavern } from "../cli/import-st.ts";
 import { findPacks } from "../cli/packs.ts";
-import { loadWorld } from "../cli/program.ts";
+import { createProgram, loadWorld } from "../cli/program.ts";
 import { extractPngCard } from "../cli/st-png.ts";
+import { createWeb } from "../web/server.ts";
+import { createPublicVisitors } from "../web/visitors.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
@@ -118,6 +121,9 @@ test("imports v2 JSON card with embedded character_book and lists unsupported fi
             {
               keys: ["observatory", "/eclipse.*/i"],
               secondary_keys: ["brass"],
+              case_sensitive: true,
+              priority: 80,
+              tags: ["astronomy", "clockwork"],
               content: "The Clockwork Observatory tracks three moons for {{char}}.",
               enabled: true,
               name: "Clockwork Observatory",
@@ -153,30 +159,44 @@ test("imports v2 JSON card with embedded character_book and lists unsupported fi
   assert.equal(result.loreCount, 3); // Sera Voss + Observatory + Three Moons
 
   const worldMd = readFileSync(join(outDir, "world.md"), "utf8");
+  const worldJson = JSON.parse(readFileSync(join(outDir, "world.json"), "utf8")) as {
+    first?: string; plugins: string[];
+    settings: { "official.character"?: { questions: { id: string; title: string; options: { id: string; tell: string }[] }[] } };
+  };
   const loreJson = readFileSync(join(outDir, "lore.json"), "utf8");
+  const loreParsed = JSON.parse(loreJson) as { name: string; secondaryKeys?: string[]; caseSensitive?: boolean; priority?: number; tags?: string[] }[];
   assert.equal(worldMd.includes("SECRET_CREATOR_NOTE_SHOULD_NOT_APPEAR"), false);
   assert.equal(worldMd.includes("SCRIPT_BODY_SECRET"), false);
   assert.equal(worldMd.includes("{{random"), false);
-  assert.match(loreJson, /Clockwork Observatory/);
+  assert.equal(worldJson.first, "official.character");
+  assert.ok(worldJson.plugins.includes("official.character"));
+  assert.equal(worldJson.settings["official.character"]?.questions[0]?.options.length, 3);
+  assert.match(worldJson.settings["official.character"]!.questions[0]!.options[1]!.tell, /Second greeting/);
+  assert.deepEqual(loreParsed[0]?.tags, ["steampunk", "mystery"]);
+  const obs = loreParsed.find((e) => e.name === "Clockwork Observatory");
+  assert.deepEqual(obs?.secondaryKeys, ["brass"]);
+  assert.equal(obs?.caseSensitive, true);
+  assert.equal(obs?.priority, 80);
+  assert.deepEqual(obs?.tags, ["astronomy", "clockwork"]);
   assert.match(loreJson, /Three Moons/);
 
   const report = result.unsupported.join("\n");
   for (const expected of [
     "creator_notes",
-    "alternate_greetings (2 omitted)",
     "card extensions (regex_scripts)",
     "executable SillyTavern macros",
     "system_prompt / post_history_instructions",
     "lorebook scan_depth",
     "lorebook token_budget",
     "lorebook recursive_scanning",
-    "lorebook secondary_keys",
     "regex lorebook keys (2 omitted)",
     "disabled lorebook entries (1 skipped)",
     "non-constant lorebook entries without literal keys (1 skipped)",
   ]) {
     assert.ok(report.includes(expected), `expected unsupported report to include "${expected}", got:\n${report}`);
   }
+  assert.equal(report.includes("alternate_greetings"), false, "alternate_greetings are now mapped to official.character");
+  assert.equal(report.includes("secondary_keys"), false, "secondary_keys are now preserved in official.lore");
   assert.equal(report.includes("SCRIPT_BODY_SECRET"), false, "must list extension keys without dumping bodies");
 
   const check = runCli("cli/pack.ts", ["--packs", join(root, "packs"), "--games", join(root, "games.db"), "check", outDir]);
@@ -257,11 +277,22 @@ test("imports v3 PNG card preferring ccv3, strips metadata from cover.png, and m
   assert.equal(coverBytes.toString("latin1").includes("ccv3"), false);
   assert.equal(coverBytes.toString("latin1").includes("HIDDEN_PNG_NOTE"), false);
 
-  const lore = JSON.parse(readFileSync(join(outDir, "lore.json"), "utf8")) as { name: string; keys: string[] }[];
+  const lore = JSON.parse(readFileSync(join(outDir, "lore.json"), "utf8")) as { name: string; keys: string[]; image?: { image: string } }[];
   assert.equal(lore.length, 2);
   assert.equal(lore[0]!.name, "Kestrel");
   assert.deepEqual(lore[0]!.keys, ["Kes"]);
+  assert.deepEqual(lore[0]!.image, { image: "cover.png" });
   assert.equal(lore[1]!.name, "Signal Tower");
+
+  const manifest = JSON.parse(readFileSync(join(outDir, "world.json"), "utf8")) as {
+    plugins: string[];
+    settings: { "official.scene"?: { cast: { id: string; image: { image: string } }[]; start: { present: string[] } } };
+  };
+  assert.ok(manifest.plugins.includes("official.scene"));
+  assert.deepEqual(manifest.settings["official.scene"]?.cast[0]?.image, { image: "cover.png" });
+  assert.deepEqual(manifest.settings["official.scene"]?.start.present, ["kestrel"]);
+  const loaded = await loadWorld(outDir, "en");
+  assert.equal((loaded.start.settings?.["official.scene"] as { cast: { image: string }[] }).cast[0]?.image, "kestrel-canyon/cover.png");
 
   const check = runCli("cli/pack.ts", ["--packs", packsDir, "--games", join(root, "games.db"), "check", outDir]);
   assert.equal(check.status, 0, check.stderr || check.stdout);
@@ -497,12 +528,14 @@ test("refuses non-empty targets without partial writes, resolves built-in collis
   assert.throws(() => importSillyTavern({ input: cardPath, packsDir: join(root, "packs"), id: "last-train" }), /built-in world/);
   assert.throws(() => importSillyTavern({ input: cardPath, out: join(root, "packs", "last-train") }), /built-in world/);
 
-  // Auto-generated id into --packs suffixes past built-in "last-train" and discovers cleanly, and reports use_regex + priority.
+  // Auto-generated id into --packs suffixes past built-in "last-train" and discovers cleanly, preserves priority, and reports use_regex.
   const packsDir = join(root, "packs");
   const auto = importSillyTavern({ input: cardPath, packsDir });
   assert.equal(auto.id, "last-train-2");
   assert.ok(auto.unsupported.includes("lorebook use_regex"), `missing use_regex in ${auto.unsupported}`);
-  assert.ok(auto.unsupported.includes("lorebook priority"), `missing priority in ${auto.unsupported}`);
+  assert.equal(auto.unsupported.includes("lorebook priority"), false, "priority is now preserved");
+  const autoLore = JSON.parse(readFileSync(join(packsDir, "last-train-2", "lore.json"), "utf8")) as { name: string; priority?: number }[];
+  assert.equal(autoLore.find((e) => e.name === "ticket")?.priority, 40);
   const discovered = findPacks({ packs: packsDir });
   assert.equal(discovered.errors.size, 0, JSON.stringify([...discovered.errors]));
   assert.ok(discovered.worlds.has("last-train-2"));
@@ -539,4 +572,89 @@ test("refuses non-empty targets without partial writes, resolves built-in collis
   const emptyRes = importSillyTavern({ input: zhCard, out: emptyDir, language: "en" });
   assert.equal(emptyRes.id, "empty-target");
   assert.ok(existsSync(join(emptyDir, "world.json")));
+});
+
+test("POST /packs/import-sillytavern imports PNG card + lorebook in private mode and enforces auth, CSRF, bounds, and public 403", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-web-st-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsDir = join(root, "packs");
+  await mkdir(packsDir, { recursive: true });
+  const prog = await createProgram({ games: join(root, "games.db"), packs: packsDir, models: join(root, "missing.json") });
+  const privServer = createWeb({ ...prog, password: "secret" });
+  const pubServer = createWeb({ public: await createPublicVisitors({}) });
+  await new Promise<void>((r) => privServer.listen(0, "127.0.0.1", () => r()));
+  await new Promise<void>((r) => pubServer.listen(0, "127.0.0.1", () => r()));
+  t.after(() => { privServer.close(); pubServer.close(); });
+
+  const privUrl = `http://127.0.0.1:${(privServer.address() as AddressInfo).port}`;
+  const pubUrl = `http://127.0.0.1:${(pubServer.address() as AddressInfo).port}`;
+  const auth = { authorization: `Basic ${Buffer.from(":secret").toString("base64")}`, "content-type": "application/json" };
+
+  const cardPayload = Buffer.from(JSON.stringify({
+    spec: "chara_card_v3",
+    data: {
+      name: "Mariner Lin",
+      description: "{{char}} tends the harbor beacon.",
+      first_mes: "Lin raises the shutter.",
+      alternate_greetings: ["Lin waits by the drydock."],
+    },
+  }), "utf8").toString("base64");
+  const png = pngWithChunks([textChunk("ccv3", cardPayload)]);
+  const loreJson = JSON.stringify({
+    entries: [{ keys: ["beacon"], secondary_keys: ["lens"], priority: 25, tags: ["harbor"], content: "The Fresnel lens turns on brass gears.", name: "Beacon Lens" }],
+  });
+
+  // Auth, CSRF, and public-mode protections.
+  assert.equal((await fetch(`${privUrl}/packs/import-sillytavern`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 401);
+  assert.equal((await fetch(`${privUrl}/packs/import-sillytavern`, { method: "POST", headers: { ...auth, "sec-fetch-site": "cross-site" }, body: "{}" })).status, 403);
+  assert.equal((await fetch(`${pubUrl}/packs/import-sillytavern`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ filename: "lin.png", contentBase64: png.toString("base64") }),
+  })).status, 403);
+
+  // Invalid base64 and built-in id collision rejected cleanly without leaking host paths.
+  const badB64 = await fetch(`${privUrl}/packs/import-sillytavern`, {
+    method: "POST", headers: auth,
+    body: JSON.stringify({ filename: "lin.png", contentBase64: "not!valid" }),
+  });
+  assert.equal(badB64.status, 400);
+  const builtinConflict = await fetch(`${privUrl}/packs/import-sillytavern`, {
+    method: "POST", headers: auth,
+    body: JSON.stringify({ filename: "lin.png", contentBase64: png.toString("base64"), id: "mistport" }),
+  });
+  assert.equal(builtinConflict.status, 409);
+  assert.equal((await builtinConflict.text()).includes(root), false);
+
+  // Oversized decoded card exceeds MAX_IMPORT_BYTES -> 413.
+  const hugeB64 = Buffer.alloc(MAX_IMPORT_BYTES + 3, 0x61).toString("base64");
+  const tooLarge = await fetch(`${privUrl}/packs/import-sillytavern`, {
+    method: "POST", headers: auth,
+    body: JSON.stringify({ filename: "huge.json", contentBase64: hugeB64 }),
+  });
+  assert.equal(tooLarge.status, 413);
+
+  // Valid PNG card + lorebook JSON returns 201 and reloads packs immediately.
+  const okRes = await fetch(`${privUrl}/packs/import-sillytavern`, {
+    method: "POST", headers: auth,
+    body: JSON.stringify({
+      filename: "../evil/lin.png",
+      contentBase64: png.toString("base64"),
+      lorebookFilename: "extra.json",
+      lorebookBase64: Buffer.from(loreJson, "utf8").toString("base64"),
+      language: "en",
+    }),
+  });
+  assert.equal(okRes.status, 201);
+  const body = (await okRes.json()) as { id: string; title: string; loreCount: number; hasCover: boolean; unsupported: string[] };
+  assert.equal(body.id, "mariner-lin");
+  assert.equal(body.title, "Mariner Lin");
+  assert.equal(body.loreCount, 2);
+  assert.equal(body.hasCover, true);
+  assert.deepEqual(body.unsupported, []);
+
+  // Reloaded /start advertises the imported world with its cover immediately.
+  const start = (await (await fetch(`${privUrl}/start`, { headers: { authorization: auth.authorization } })).json()) as { worlds: { id: string; cover?: string }[] };
+  const importedWorld = start.worlds.find((w) => w.id === "mariner-lin");
+  assert.ok(importedWorld);
+  assert.equal(importedWorld.cover, "mariner-lin/cover.png");
 });

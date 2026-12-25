@@ -11,6 +11,7 @@ import { createKernel, type Json, type Step } from "#kernel";
 import { findPacks } from "../cli/packs.ts";
 import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
+import { models } from "../plugins/models/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { ScreenEvent, Start } from "../web/messages.ts";
 import { initialWorld, parseInline, parseProse, proposalCards } from "../web/shared/format.ts";
@@ -689,4 +690,72 @@ test("the web server streams and restores sound blocks without breaking clients"
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(saveFile),
   })).json()) as { id: string };
   assert.ok(restored.id && restored.id !== id);
+});
+
+test("the web server streams live SSE reasoning deltas for preview turns and attaches reasoning to ShownStep without leaking judge thinking", async (t) => {
+  const sseChunk = (delta: object, finish: string | null = null) =>
+    `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+  let calls = 0;
+  const mockModel = models(
+    { providers: { one: { url: "http://one.test/v1" } }, text: { default: "one/story" } },
+    {
+      fetch: async (_url, init) => {
+        calls++;
+        const payload = JSON.parse(String(init?.body)) as { tools?: unknown[] };
+        const isJudge = Array.isArray(payload.tools) && payload.tools.length > 0;
+        const body = isJudge
+          ? sseChunk({ role: "assistant", reasoning_content: "SECRET_JUDGE_THOUGHT" }) + sseChunk({ content: "none" }, "stop") + "data: [DONE]\n\n"
+          : sseChunk({ role: "assistant", reasoning_content: "Weigh " }) + sseChunk({ reasoning_content: "the fog." }) + sseChunk({ content: `Passage ${calls}.` }, "stop") + "data: [DONE]\n\n";
+        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+      },
+    },
+  );
+  const packs = findPacks();
+  const { plugins, texts } = await loadPlugins(packs);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), mockModel, ...plugins], texts, random: () => 0.5 });
+  const server = createWeb({ kernel, hasModel: true, packs }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://localhost:${(server.address() as AddressInfo).port}`;
+
+  const created = (await (await fetch(`${base}/games`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ world: "mistport", language: "en", plugins: ["official.narrator", "official.bookkeeper"] }),
+  })).json()) as { id: string };
+
+  const openStream = async () => {
+    const res = await fetch(`${base}/games/${created.id}/events?language=en`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: "null",
+    });
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = "";
+    return async () => {
+      const evs: ScreenEvent[] = [];
+      while (evs.at(-1)?.type !== "views") {
+        const end = buf.indexOf("\n\n");
+        if (end < 0) buf += (await reader.read()).value ?? assert.fail("stream ended");
+        else { evs.push(JSON.parse(buf.slice("data: ".length, end))); buf = buf.slice(end + 2); }
+      }
+      return evs;
+    };
+  };
+
+  const watch = await openStream();
+  await watch(); // initial screen + views after opening
+
+  await fetch(`${base}/games/${created.id}/call`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "main@1/respond", input: { text: "Peer into the mist" }, request: "r-think" }),
+  });
+  const turnEvents = await watch();
+  const reasoningChunks = turnEvents.filter((e): e is { type: "reasoning"; text: string } => e.type === "reasoning").map((e) => e.text);
+  assert.equal(reasoningChunks.join(""), "Weigh the fog.");
+  assert.equal(JSON.stringify(turnEvents).includes("SECRET_JUDGE_THOUGHT"), false);
+  const stepEv = turnEvents.find((e): e is Extract<ScreenEvent, { type: "step" }> => e.type === "step");
+  assert.equal(stepEv?.step.reasoning, "Weigh the fog.");
+
+  // Reconnecting still gets reasoning attached on the screen's ShownStep.
+  const reconnected = await (await openStream())();
+  const screen = reconnected.find((e): e is Extract<ScreenEvent, { type: "screen" }> => e.type === "screen");
+  assert.equal(screen?.steps.at(-1)?.reasoning, "Weigh the fog.");
 });

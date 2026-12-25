@@ -403,3 +403,94 @@ test("web /debug endpoints enforce auth, CSRF, publicMode 403, live pricing, ret
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("debug detail exposes scrubbed messages, tools, reasoning, and output while redacting secrets and hidden world state", () => {
+  const dir = mkdtempSync(join(tmpdir(), "covel-detail-"));
+  try {
+    const summaryPath = join(dir, "debug.summary.json");
+    const store = createDebugStore({ path: summaryPath });
+    const now = new Date().toISOString();
+    const synthKey = ["sk", "live", "secret", "1234567890"].join("-");
+    const synthPath = ["", "Users", "alice", "private", "key.pem"].join("/");
+    store.record({
+      time: now, game: "g1", step: 1, id: 1, parent: null, plugin: "official.models", name: "model@1/text",
+      input: {
+        purpose: "narrate",
+        messages: [
+          { role: "system", text: "WORLD_SECRET_BACKSTORY_DO_NOT_LEAK" },
+          { role: "user", text: `[player] I inspect the seal with ${synthKey}\n\n[facts]\nSecret Debt: 42\nHidden Lore: CRYPT_SECRET` },
+        ],
+        tools: [],
+      },
+      result: {
+        ok: true,
+        value: {
+          model: "main/story",
+          reasoning: `Thinking about Bearer abcdefghij123456 and ${synthPath}`,
+          text: "The wax seal is cracked.",
+          toolCalls: [],
+          usage: { input: 200, cached: 50, output: 30 },
+        },
+      },
+      ms: 88,
+    });
+    store.record({
+      time: now, game: "g1", step: 1, id: 2, parent: null, plugin: "official.models", name: "model@1/text",
+      input: {
+        purpose: "judge",
+        messages: [
+          { role: "system", text: "JUDGE_SYSTEM_RULES" },
+          { role: "user", text: "HIDDEN_PLOT_SECRET_CONDITION and locked lore crypt" },
+        ],
+        tools: [{ name: "plot@1/happened", description: "mark", input: {} }, { name: "sheet@1/change", description: "chg", input: {} }],
+      },
+      result: {
+        ok: true,
+        value: {
+          model: "main/judge",
+          reasoning: "HIDDEN_JUDGE_REASONING_SECRET",
+          text: "none",
+          toolCalls: [{ name: "plot@1/happened", input: { id: "secret-node" } }],
+          usage: { input: 100, cached: 0, output: 10 },
+        },
+      },
+      ms: 41,
+    });
+
+    // Default report() stays summary-only; summary.json on disk stays summary-only too.
+    const summaryOnly = store.report({ game: "g1" });
+    assert.equal(summaryOnly.calls[0]!.detail, undefined);
+    assert.equal(summaryOnly.calls[1]!.detail, undefined);
+    const onDisk = readFileSync(summaryPath, "utf8");
+    assert.equal(onDisk.includes("The wax seal is cracked"), false);
+    assert.equal(onDisk.includes("WORLD_SECRET"), false);
+
+    // includeDetail exposes scrubbed trace detail with zero hidden world or credential leaks.
+    const detailed = store.report({ game: "g1", includeDetail: true });
+    const narrateCall = detailed.calls.find((c) => c.purpose === "narrate")!;
+    const judgeCall = detailed.calls.find((c) => c.purpose === "judge")!;
+    assert.ok(narrateCall.detail);
+    assert.match(narrateCall.detail.messages![0]!.text, /\[system prompt redacted/);
+    assert.match(narrateCall.detail.messages![1]!.text, /\[player\] I inspect the seal with \*\*\*/);
+    assert.match(narrateCall.detail.messages![1]!.text, /\[facts redacted\]/);
+    assert.match(narrateCall.detail.reasoning!, /Bearer \*\*\* and \[path\]/);
+    assert.equal(narrateCall.detail.output, "The wax seal is cracked.");
+
+    assert.ok(judgeCall.detail);
+    assert.deepEqual(judgeCall.detail.tools, ["plot@1/happened", "sheet@1/change"]);
+    assert.equal(judgeCall.detail.reasoning, undefined);
+    assert.equal(judgeCall.detail.output, "Tools: plot@1/happened");
+    assert.match(judgeCall.detail.messages![1]!.text, /\[judge context redacted/);
+
+    const serialized = JSON.stringify(detailed);
+    for (const forbidden of [
+      "WORLD_SECRET_BACKSTORY_DO_NOT_LEAK", "Secret Debt", "CRYPT_SECRET", synthKey,
+      "abcdefghij123456", synthPath, "HIDDEN_PLOT_SECRET_CONDITION",
+      "HIDDEN_JUDGE_REASONING_SECRET", "secret-node",
+    ]) {
+      assert.equal(serialized.includes(forbidden), false, `detail leaked forbidden token: ${forbidden}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
