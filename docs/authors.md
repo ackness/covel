@@ -569,3 +569,11 @@ Example world switching `main` to `official.narrator-dialogue` alongside `offici
   }
 }
 ```
+
+## Gameplay packs and choosing plugins before start
+
+Players can play any world with its own defaults in two clicks, or expand **Customize gameplay & plugins** on the home screen (or pass CLI flags) to start a world with a different gameplay preset or plugin combination:
+
+- **Pure-data presets (`cli/gameplay.json`)**: defines named gameplay packs (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`), each specifying `main` and `plugins[]` with localized titles and summaries in `cli/texts/`.
+- **Exclusive slots**: narrator (`official.narrator` vs `official.narrator-dialogue`) and combat (`official.combat` vs `official.combat-dnd`) are mutually exclusive; the UI shows them as radio groups and the server and CLI refuse conflicting pairs, untrusted external plugins, or empty plugin sets. Switching between official narrators automatically carries over the world's `world` prompt and strips unused plugin settings cleanly.
+- **Command-line flags (`cli/play.ts`)**: use `--gameplay <pack>` (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`), `--plugins <ids>` (comma-separated or repeatable), and `--without <ids>` when starting a new game. Extensions whose target plugins are turned off are filtered cleanly instead of failing startup.
