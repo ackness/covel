@@ -66,6 +66,17 @@ export async function createProgram(options: { games: string; models?: string; d
   const assetsHost = assetsPlugin(assets);
   const debug = createDebugStore(options.debug ? { tracePath: options.debug, path: `${options.debug}.summary.json` } : {});
   const debugHost = debugPlugin(debug);
+  const shutdown = new AbortController();
+  const bgJobs = new Set<Promise<unknown>>();
+  const trackJob = (done: Promise<unknown>) => {
+    bgJobs.add(done);
+    void done.finally(() => bgJobs.delete(done));
+  };
+  const cancelBackground = async () => {
+    shutdown.abort();
+    while (bgJobs.size > 0) await Promise.allSettled([...bgJobs]);
+  };
+  let closePromise: Promise<void> | undefined;
   const modelPlugin = models(
     () => {
       const current = readModelsConfig(options.models);
@@ -77,7 +88,7 @@ export async function createProgram(options: { games: string; models?: string; d
         scrub: createProxyScrubber(options.models),
       };
     },
-    { fallback: modelDemo(), assets },
+    { fallback: modelDemo(), assets, shutdownSignal: shutdown.signal, trackJob },
   );
   const assemble = async () => {
     const packs = findPacks(options);
@@ -101,7 +112,12 @@ export async function createProgram(options: { games: string; models?: string; d
     hasModel: config !== undefined,
     models: config?.text ?? {},
     modelsPath: options.models,
-    close: () => ("close" in store ? store.close() : Promise.resolve()),
+    cancelBackground,
+    close: () =>
+      (closePromise ??= (async () => {
+        await cancelBackground();
+        if ("close" in store) await store.close();
+      })()),
   };
 }
 

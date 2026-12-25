@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -229,6 +229,23 @@ test("storage-sqlite refuses V1 SQLite databases read-only with v1_save without 
       assert.throws(() => storageSqlite(walDb), (err) => toFailure(err).code === "v1_save");
       assert.deepEqual(readdirSync(walDir), ["v1-wal.db"], "WAL V1 probe must not create -wal or -shm sidecars");
       assert.equal(Buffer.compare(walBytes, readFileSync(walDb)), 0);
+
+      // Uncheckpointed -wal without -shm: still sees committed WAL table without creating -shm in original dir.
+      const unchkDir = mkdtempSync(join(tmpdir(), "covel-h6-unchk-"));
+      try {
+        const src = join(walDir, "live-wal.db");
+        const live = new DatabaseSync(src);
+        live.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE sessions (id TEXT PRIMARY KEY);");
+        const snap = join(unchkDir, "v1-unchk.db");
+        copyFileSync(src, snap);
+        copyFileSync(`${src}-wal`, `${snap}-wal`);
+        live.close();
+        assert.deepEqual(readdirSync(unchkDir).sort(), ["v1-unchk.db", "v1-unchk.db-wal"]);
+        assert.throws(() => storageSqlite(snap), (err) => toFailure(err).code === "v1_save");
+        assert.deepEqual(readdirSync(unchkDir).sort(), ["v1-unchk.db", "v1-unchk.db-wal"], "uncheckpointed WAL probe must not create -shm in original dir");
+      } finally {
+        rmSync(unchkDir, { recursive: true, force: true });
+      }
     } finally {
       rmSync(walDir, { recursive: true, force: true });
     }
