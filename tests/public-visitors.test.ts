@@ -7,7 +7,11 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import type { Json } from "#kernel";
+import { createKernel, type Json, type Step } from "#kernel";
+import { findPacks } from "../cli/packs.ts";
+import { loadPlugins } from "../cli/plugins.ts";
+import { modelDemo } from "../plugins/model-demo/index.ts";
+import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import type { Start } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
 import { createPublicVisitors, type PublicOptions } from "../web/visitors.ts";
@@ -196,6 +200,14 @@ test("public mode enforces maxVisitors, idle TTL eviction (ending SSE streams), 
   assert.equal(overSteps.ok, false);
   assert.equal(overSteps.error.code, "save_too_large");
 
+  // Previous game-call limit error must never contaminate subsequent invalid /restore requests.
+  for (let i = 0; i < 2; i++) {
+    const badRestore = await post("/restore", { covel: 99, steps: [] }, { cookie: cookie1 });
+    assert.equal(badRestore.status, 400);
+    const body = (await badRestore.json()) as { ok: false; error: { code: string } };
+    assert.equal(body.error.code, "invalid_save");
+  }
+
   // Download Visitor 1's save, then verify oversized restore returns 413 cleanly and leaves no zombie games.
   const saved = await (await req(`/games/${game1}/save`, { headers: { cookie: cookie1 } })).json();
   const overQuotaRestore = await post("/restore", saved, { cookie: cookie1 });
@@ -304,6 +316,83 @@ test("concurrent failing restore cannot delete another tab's created game for th
 
   const listed = ((await (await req("/start", { headers: { cookie } })).json()) as Start).games.map((g) => g.id).sort();
   assert.deepEqual(listed, [firstId, secondId].sort(), "concurrent failing restores must never delete a sibling tab's game");
+});
+
+test("save at exact maxBytes exports and restores cleanly; maxBytes - 1 rejects with zero leaked games or sessions", async (t) => {
+  // Measure exact stored step bytes for a 3-step game.
+  const measure = await setupPublic(t);
+  const created = await measure.post("/games", { world: "mist-harbour", language: "en" });
+  const c0 = cookiePair(created);
+  const { id: g0 } = (await created.json()) as { id: string };
+  assert.equal((await measure.post(`/games/${g0}/call`, { name: "character@1/choose", input: { option: "climbing" }, request: "1" }, { cookie: c0 })).status, 200);
+  const exported = (await (await measure.req(`/games/${g0}/save`, { headers: { cookie: c0 } })).json()) as { covel: number; steps: Step[] };
+  const exactBytes = exported.steps.reduce((sum, s) => sum + Buffer.byteLength(JSON.stringify(s), "utf8"), 0);
+  assert.ok(Buffer.byteLength(JSON.stringify(exported), "utf8") > exactBytes, "wrapper exceeds exact step bytes");
+
+  // At exact maxBytes: fresh visitor restores cleanly and deleting + restoring works on the same visitor.
+  const atLimit = await setupPublic(t, { storage: { maxBytes: exactBytes } });
+  const okRestore = await atLimit.post("/restore", exported);
+  assert.equal(okRestore.status, 200);
+  const okCookie = cookiePair(okRestore);
+  const { id: restoredId } = (await okRestore.json()) as { id: string };
+  assert.equal((await atLimit.post(`/games/${restoredId}/remove`, null, { cookie: okCookie })).status, 200);
+  assert.equal((await atLimit.post("/restore", exported, { cookie: okCookie })).status, 200);
+
+  // At maxBytes - 1: restore rejects with 413 leaving 0 games and 0 visitor sessions (no cookie minted).
+  const oneShort = await setupPublic(t, { storage: { maxBytes: exactBytes - 1 } });
+  const rejected = await oneShort.post("/restore", exported);
+  assert.equal(rejected.status, 413);
+  assert.equal(rejected.headers.get("set-cookie"), null);
+  assert.equal(oneShort.visitors.stats().visitors, 0);
+});
+
+test("public server.close() ends active SSE streams promptly without waiting for idle TTL, and private mode status codes stay unchanged", async (t) => {
+  // Public server shutdown closes an active SSE stream even if the client never disconnects itself.
+  const visitors = await createPublicVisitors({ idleTtlMs: 30 * 60_000, random: () => 0.5 });
+  const server = createWeb({ public: visitors }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const res = await fetch(`${base}/games`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ world: "mist-harbour", language: "en" }),
+  });
+  const cookie = cookiePair(res);
+  const { id } = (await res.json()) as { id: string };
+  const stream = await fetch(`${base}/games/${id}/events`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie },
+    body: "null",
+  });
+  assert.equal(stream.status, 200);
+  const reader = stream.body!.getReader();
+  assert.equal((await reader.read()).done, false);
+
+  const closed = new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  // Drain client side only as the server ends the stream; do NOT cancel the reader or call closeAllConnections().
+  const drained = (async () => { while (!(await reader.read()).done) {} })();
+  await Promise.race([
+    Promise.all([closed, drained]),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("server.close() hung with active SSE stream")), 3_000)),
+  ]);
+  assert.equal(visitors.stats().visitors, 0);
+
+  // Private mode preserves baseline HTTP status codes (e.g. unavailable -> 500 when assets store is absent).
+  const packs = findPacks();
+  const { plugins, texts } = await loadPlugins(packs);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...plugins], texts });
+  const priv = createWeb({ kernel, hasModel: false, packs }).listen(0, "127.0.0.1");
+  await once(priv, "listening");
+  t.after(() => { priv.closeAllConnections(); priv.close(); });
+  const privBase = `http://localhost:${(priv.address() as AddressInfo).port}`;
+  const start = (await (await fetch(`${privBase}/start`)).json()) as Start;
+  assert.equal(start.publicMode, undefined);
+  const noAssets = await fetch(`${privBase}/assets/upload`, {
+    method: "POST",
+    headers: { "content-type": "image/png" },
+    body: new Uint8Array([1, 2, 3]),
+  });
+  assert.equal(noAssets.status, 500);
 });
 
 test("web/serve.ts --public boots without touching disk games.db or models.json", async (t) => {

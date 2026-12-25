@@ -58,7 +58,10 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
   const secureCookies = options.secureCookies === true;
   const now = options.now ?? Date.now;
   const storageLimits = options.storage ?? {};
-  const maxRestoreBytes = positiveInt(storageLimits.maxBytes, defaultStorageMemoryLimits.maxBytes, "maxBytes");
+  const maxStepsPerGame = positiveInt(storageLimits.maxStepsPerGame, defaultStorageMemoryLimits.maxStepsPerGame, "maxStepsPerGame");
+  const maxBytes = positiveInt(storageLimits.maxBytes, defaultStorageMemoryLimits.maxBytes, "maxBytes");
+  // Bound HTTP restore payload above maxBytes to cover {"covel":1,"steps":[...]} wrapper and step commas while storage enforces exact maxBytes.
+  const maxRestoreBytes = maxBytes + maxStepsPerGame * 2 + 4096;
 
   // Never scan outside packs or trusted.json in public mode; strip any external plugin even from custom folders.
   const packs: Packs = findPacks({ worlds: options.worlds, themes: options.themes });
@@ -185,9 +188,9 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
       if (session.readers.size >= maxStreamsPerVisitor) throw fail("rate_limited", "Too many open streams", { retryable: true });
     },
     guardRestore(session: VisitorSession, file: unknown) {
-      const steps = file && typeof file === "object" && "steps" in file && Array.isArray((file as { steps: unknown }).steps)
-        ? (file as { steps: unknown[] }).steps : undefined;
-      if (!steps) return;
+      if (!file || typeof file !== "object") return;
+      const { covel, steps } = file as { covel?: unknown; steps?: unknown };
+      if (covel !== 1 || !Array.isArray(steps) || steps.length === 0) return;
       const bytes = steps.reduce<number>((sum, item) => sum + Buffer.byteLength(JSON.stringify(item), "utf8"), 0);
       if (!session.storage.canFit(steps.length, bytes, true)) throw fail("save_too_large", "Memory limit reached");
     },

@@ -79,6 +79,12 @@ for (const [label, makeStorage] of backends) {
     assert.deepEqual(await call("read", { game: "g1" }), []);
     assert.deepEqual((await call<{ game: string }[]>("list", null)).map((g) => g.game), ["g2"]);
 
+    // Tie-break identical timestamps deterministically by ascending game id (matching SQLite).
+    const sameTime = "2026-01-01T00:00:09.000Z";
+    await call("append", { game: "z", expected: 0, step: step(0, sameTime, { world: "w" }) });
+    await call("append", { game: "a", expected: 0, step: step(0, sameTime, { world: "w" }) });
+    assert.deepEqual((await call<{ game: string }[]>("list", null)).map((g) => g.game), ["a", "z", "g2"]);
+
     // Full kernel round-trip: create, play, undo, save, restore, rename, remove.
     const kernel = createKernel({ plugins: [makeStorage(), echo] });
     const game = await kernel.create({ id: "k1", main: "test.echo", plugins: ["test.echo"], origin: { world: "w" } });

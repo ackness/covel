@@ -36,10 +36,8 @@ const mime: Record<string, string> = {
   ".ttf": "font/ttf",
   ".otf": "font/otf",
 };
-const statuses: Record<string, number> = {
-  invalid_input: 400, invalid_save: 400, missing_pack: 400, save_too_large: 413,
-  not_allowed: 403, not_found: 404, conflict: 409, rate_limited: 429, unavailable: 503,
-};
+const statuses: Record<string, number> = { invalid_input: 400, invalid_save: 400, missing_pack: 400, save_too_large: 413, not_allowed: 403, not_found: 404, conflict: 409 };
+const publicStatuses: Record<string, number> = { ...statuses, rate_limited: 429, unavailable: 503 };
 const ASSET = /^[\w-]+(\.[\w-]+)*\.(css|webp|png|jpg|woff2|woff|ttf|otf)$/;
 
 const initial = (game: Game, key: string) => game.steps()[0]!.changes.find((c) => c.key === key)!.value as string;
@@ -408,7 +406,7 @@ export function createWeb(options: WebOptions) {
       }
       if (request.method === "POST" && url.pathname === "/restore") {
         // Leave room for several MB of history while bounding the JSON we hold in memory.
-        const file = await body(request, z.unknown(), visitors ? visitors.maxRestoreBytes : 16_000_000);
+        const file = await body(request, z.unknown(), visitors ? visitors.maxRestoreBytes : 16_000_000, Boolean(visitors));
         if (visitors) {
           session = visitors.acquire(request, response);
           try {
@@ -416,12 +414,13 @@ export function createWeb(options: WebOptions) {
               visitors.guardRestore(session!, file);
               const before = new Set((await session!.kernel.list()).map((g) => g.game));
               try {
-                const game = await restore(session!.kernel, packs, file);
-                return { id: game.id };
+                return await session!.storage.trackNewGameLimit(before, async () => {
+                  const game = await restore(session!.kernel, packs, file);
+                  return { id: game.id };
+                });
               } catch (error) {
-                const limitError = session!.storage.takeLimitError();
                 for (const g of await session!.kernel.list()) if (!before.has(g.game)) await session!.kernel.remove(g.game).catch(() => {});
-                throw limitError ?? error;
+                throw error;
               }
             }));
           } catch (error) {
@@ -448,11 +447,10 @@ export function createWeb(options: WebOptions) {
             session = visitors.acquire(request, response);
             try {
               const game = await session.runMutation(async () => {
-                try {
-                  return await session!.kernel.create({ id: await freshId(session!.kernel, input.world), ...start, with: extra });
-                } catch (error) {
-                  throw session!.storage.takeLimitError() ?? error;
-                }
+                const before = new Set((await session!.kernel.list()).map((g) => g.game));
+                return session!.storage.trackNewGameLimit(before, async () =>
+                  session!.kernel.create({ id: await freshId(session!.kernel, input.world), ...start, with: extra }),
+                );
               });
               return sendJson(response, { id: game.id });
             } catch (error) {
@@ -567,12 +565,20 @@ export function createWeb(options: WebOptions) {
       const safeMessage = visitors && failure.code === "internal" ? "Internal error" : (safeProblem(failure.message) ?? failure.message);
       if (response.headersSent) response.end();
       else {
-        if (failure.code === "rate_limited") response.setHeader("retry-after", String(visitors?.retryAfterSeconds ?? 60));
-        sendJson(response, { ok: false, error: { ...failure, message: safeMessage } }, statuses[failure.code] ?? 500);
+        if (visitors && failure.code === "rate_limited") response.setHeader("retry-after", String(visitors.retryAfterSeconds));
+        const status = (visitors ? publicStatuses : statuses)[failure.code] ?? 500;
+        sendJson(response, { ok: false, error: { ...failure, message: safeMessage } }, status);
       }
     });
   });
-  if (visitors) server.on("close", () => visitors.disposeAll());
+  if (visitors) {
+    const closeServer = server.close.bind(server);
+    server.close = ((cb?: (err?: Error) => void) => {
+      visitors.disposeAll();
+      return closeServer(cb);
+    }) as typeof server.close;
+    server.on("close", () => visitors.disposeAll());
+  }
   return server;
 }
 
@@ -670,13 +676,18 @@ async function rawBody(request: IncomingMessage, limit: number): Promise<Buffer>
   return Buffer.concat(chunks, total);
 }
 
-async function body<T>(request: IncomingMessage, schema: z.ZodType<T>, saveLimit?: number): Promise<T> {
+async function body<T>(request: IncomingMessage, schema: z.ZodType<T>, saveLimit?: number, byBytes = false): Promise<T> {
   // Browsers ask before sending this type across sites, and nobody answers them.
   if (!request.headers["content-type"]?.startsWith("application/json")) throw fail("invalid_input", "Send JSON");
-  let text = "";
-  for await (const chunk of request.setEncoding("utf8")) {
-    text += chunk;
-    if (text.length > (saveLimit ?? 100_000)) throw fail(saveLimit ? "save_too_large" : "invalid_input", "Too long");
+  let text: string;
+  if (byBytes && saveLimit !== undefined) {
+    text = (await rawBody(request, saveLimit)).toString("utf8");
+  } else {
+    text = "";
+    for await (const chunk of request.setEncoding("utf8")) {
+      text += chunk;
+      if (text.length > (saveLimit ?? 100_000)) throw fail(saveLimit ? "save_too_large" : "invalid_input", "Too long");
+    }
   }
   try {
     return schema.parse(JSON.parse(text));
