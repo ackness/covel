@@ -34,5 +34,11 @@ export const sheet = defineContract("sheet@1", {
       effect: "write",
       callers: ["player"],
     },
+    hidden: {
+      description: "Value ids (including derived .level ids) marked hidden on this sheet.",
+      input: z.null(),
+      output: z.array(z.string()),
+      effect: "read",
+    },
   },
 });

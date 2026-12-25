@@ -11,41 +11,77 @@ import { assetsPlugin, createAssetStore } from "../plugins/assets/index.ts";
 import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
+import { isPostgresUrl, storagePostgres } from "../plugins/storage-postgres/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
+const defaultGames = join(homedir(), ".covel-v3", "games.db");
+
 export const packHelp = `  --packs <folder>  Look here for additional packs
-  --games <file>    Use this games database and the trusted.json beside it
+  --games <file>    Use this games database (SQLite path or PostgreSQL URL) and trusted.json beside it
   --help            Show this help`;
 
 /** The options every program that opens games understands, for parseArgs. */
 export const programOptions = {
   packs: { type: "string", default: join(homedir(), ".covel-v3", "packs") },
-  /** The file with all games. */
-  games: { type: "string", default: join(homedir(), ".covel-v3", "games.db") },
+  /** The file with all games, or a PostgreSQL URL (COVEL_DATABASE_URL also sets it). */
+  games: { type: "string", default: defaultGames },
   /** Which models to use, see README.md. Without this file the answers are fixed. */
   models: { type: "string", default: join(homedir(), ".covel-v3", "models.json") },
   /** Writes every call to this file, to look for problems. */
   debug: { type: "string" },
 } as const satisfies ParseArgsOptionsConfig;
 
+export type StorageTarget = { kind: "sqlite"; path: string } | { kind: "postgres"; url: string };
+
+/** Picks SQLite or PostgreSQL from --games (or COVEL_DATABASE_URL when --games stays at default). */
+export function resolveStorageTarget(games?: string, databaseUrl = process.env.COVEL_DATABASE_URL): StorageTarget {
+  const given = games?.trim();
+  if (given && given !== defaultGames)
+    return isPostgresUrl(given) ? { kind: "postgres", url: given } : { kind: "sqlite", path: given };
+  const fromEnv = databaseUrl?.trim();
+  if (fromEnv) {
+    if (!isPostgresUrl(fromEnv)) throw new Error("COVEL_DATABASE_URL must start with postgres:// or postgresql://");
+    return { kind: "postgres", url: fromEnv };
+  }
+  return { kind: "sqlite", path: given || defaultGames };
+}
+
 export async function createProgram(options: { games: string; models?: string; debug?: string; packs?: string; worlds?: string; themes?: string }) {
-  const packs = findPacks(options);
-  const { plugins, texts } = await loadPlugins(packs, options.games);
-  for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
-  for (const { id, problem } of packs.plugins.values()) if (problem) console.error(`${id}: ${problem}`);
+  const target = resolveStorageTarget(options.games);
+  const trustGames =
+    target.kind === "sqlite"
+      ? target.path
+      : options.models
+        ? join(dirname(options.models), "games.db")
+        : options.packs
+          ? join(dirname(options.packs), "games.db")
+          : ":memory:";
+  const store = target.kind === "postgres" ? storagePostgres(target.url) : storageSqlite(target.path);
+  const assets = createAssetStore(trustGames === ":memory:" ? ":memory:" : join(dirname(trustGames), "assets"));
+  const assetsHost = assetsPlugin(assets);
+  const debug = options.debug ? debugJsonl(options.debug) : undefined;
+  const modelPlugin = models(() => ({ config: readModelsConfig(options.models), keys: options.models ? readSavedKeys(options.models) : {} }), { fallback: modelDemo() });
+  const assemble = async () => {
+    const packs = findPacks(options);
+    const { plugins, texts } = await loadPlugins(packs, trustGames);
+    for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
+    for (const { id, problem } of packs.plugins.values()) if (problem) console.error(`${id}: ${problem}`);
+    const kernel = createKernel({ texts, plugins: [store, assetsHost, ...(debug ? [debug] : []), modelPlugin, ...plugins] });
+    return { kernel, packs };
+  };
+  const { kernel, packs } = await assemble();
   const config = readModelsConfig(options.models);
-  const assets = createAssetStore(options.games === ":memory:" ? ":memory:" : join(dirname(options.games), "assets"));
-  const kernel = createKernel({
-    texts,
-    plugins: [
-      storageSqlite(options.games),
-      assetsPlugin(assets),
-      ...(options.debug ? [debugJsonl(options.debug)] : []),
-      models(() => ({ config: readModelsConfig(options.models), keys: options.models ? readSavedKeys(options.models) : {} }), { fallback: modelDemo() }),
-      ...plugins,
-    ],
-  });
-  return { kernel, packs, assets, hasModel: config !== undefined, models: config?.text ?? {}, modelsPath: options.models };
+  return {
+    kernel,
+    packs,
+    assets,
+    gamesPath: trustGames !== ":memory:" ? trustGames : undefined,
+    reload: assemble,
+    hasModel: config !== undefined,
+    models: config?.text ?? {},
+    modelsPath: options.models,
+    close: () => ("close" in store ? store.close() : Promise.resolve()),
+  };
 }
 
 const fileSetting = z.strictObject({ file: z.record(z.string(), fileName) });

@@ -12,6 +12,7 @@ import { checkPack } from "../cli/check.ts";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { createProgram, restore, save } from "../cli/program.ts";
+import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
@@ -215,15 +216,34 @@ test("use consumes items, applies heal and sheet effects atomically, and rejects
   assert.equal((await list()).find((i) => i.id === "ration")?.count, 2);
 });
 
-test("use still works cleanly when official.sheet is disabled", async () => {
-  const { game, list, messages } = await setup(
+test("use rejects items with missing effect providers without consuming them, while plain consumables still work", async () => {
+  // Plain consumable works without official.sheet.
+  const plain = await setup(
+    { "official.items": { start: [{ id: "ration", name: "Rations", count: 1, usable: true }] } },
+    { without: ["official.sheet"] },
+  );
+  assert.deepEqual(await plain.game.call("items@1/use", { id: "ration" }), { ok: true, value: { name: "Rations" } });
+  assert.deepEqual(plain.messages(), ["Used: Rations"]);
+  assert.deepEqual(await plain.list(), []);
+
+  // Mixed-effect potion refuses when official.sheet is absent without consuming the item.
+  const noSheet = await setup(
     { "official.items": { start: [{ id: "potion", name: "Healing draught", count: 1, effects: { heal: 5, change: { stamina: 2 } } }] } },
     { without: ["official.sheet"] },
   );
-  const res = await game.call("items@1/use", { id: "potion" });
-  assert.deepEqual(res, { ok: true, value: { name: "Healing draught" } });
-  assert.deepEqual(messages(), ["Used: Healing draught"]);
-  assert.deepEqual(await list(), []);
+  const res1 = await noSheet.game.call("items@1/use", { id: "potion" });
+  assert.ok(!res1.ok && res1.error.code === "unavailable");
+  assert.equal((await noSheet.list())[0]?.count, 1);
+
+  // Heal-only or mixed-effect potion refuses when official.sheet has no health value (leaving count and sheet untouched).
+  const noHealth = await setup({
+    "official.sheet": { values: [{ id: "stamina", name: "Stamina", start: 4, min: 0, max: 10, rule: "Effort." }] },
+    "official.items": { start: [{ id: "potion", name: "Healing draught", count: 2, effects: { heal: 4, change: { stamina: 2 } } }] },
+  });
+  const res2 = await noHealth.game.call("items@1/use", { id: "potion" });
+  assert.ok(!res2.ok && res2.error.code === "unavailable");
+  assert.equal((await noHealth.list())[0]?.count, 2);
+  assert.match(JSON.stringify(await noHealth.status()), /"4\/10"/);
 });
 
 test("drop validates existence and quantity, updates equipped state, and supports undo", async () => {
@@ -366,13 +386,124 @@ test("trading with an item currency deducts, refuses, restores empty currency, a
   assert.equal(coins?.name, "Silver coin");
   assert.equal(coins?.count, 7);
 
-  // Without configured currency, buy requires an explicit currency or refuses cleanly.
-  const plain = await setup({ "official.items": { start: [{ id: "coin", name: "Coin", count: 5 }] } });
-  const noCur = await plain.game.call("items@1/buy", { name: "Bread", price: 2 });
-  assert.ok(!noCur.ok && noCur.error.code === "not_allowed");
-  assert.ok((await plain.game.call("items@1/buy", { name: "Bread", price: 2, currency: "coin" })).ok);
-  assert.equal((await plain.list()).find((i) => i.id === "coin")?.count, 3);
-  assert.equal((await plain.list()).find((i) => i.name === "Bread")?.count, 1);
+  // Without configured currency, buy/sell refuse identically for hidden, unknown, and bag items (no currency guessing).
+  const plain = await setup({
+    "official.sheet": { values: [{ id: "secret", name: "Trust", start: 9, min: 0, max: 10, hidden: true, person: true, rule: "Secret." }] },
+    "official.items": { start: [{ id: "coin", name: "Coin", count: 5 }], shop: [{ id: "bread", name: "Bread", price: 2 }] },
+  });
+  const rNone = await plain.game.call("items@1/buy", { name: "Bread", price: 2 });
+  const rHidden = await plain.game.call("items@1/buy", { name: "Bread", price: 2, currency: "secret" });
+  const rUnknown = await plain.game.call("items@1/buy", { name: "Bread", price: 2, currency: "missing" });
+  assert.ok(!rNone.ok && !rHidden.ok && !rUnknown.ok);
+  assert.deepEqual(rHidden.error, rUnknown.error);
+  assert.equal(rNone.error.code, "not_allowed");
+  assert.equal((await plain.list()).length, 1);
+  // Shop without currency hides Buy buttons so UI never offers guaranteed-failing actions.
+  assert.equal((await plain.panel()).some((b) => b.type === "choices" && b.options.some((o) => o.call === "items@1/buy")), false);
+});
+
+test("trading blocks hidden currency values, rejects clamped sell overflow and catalog price tampering, strips hidden effects from list, reuses template ids, and applies equipped check modifiers", async () => {
+  // 1. Auto-assigned id collision in start is rejected at creation.
+  await assert.rejects(
+    setup({ "official.items": { start: [{ name: "First" }, { id: "item-1", name: "Second" }] } }),
+    { code: "invalid_input", message: /same id/ },
+  );
+
+  // 2. Hidden currency value gives the exact same rejection as an unknown currency value.
+  const hiddenCur = await setup({
+    "official.sheet": { values: [{ id: "secret_gold", name: "Trust", start: 9, min: 0, max: 10, hidden: true, rule: "Hidden." }] },
+    "official.items": { currency: { value: "secret_gold" }, shop: [{ id: "apple", name: "Apple", price: 2 }] },
+  });
+  const unknownCur = await setup({
+    "official.items": { currency: { value: "no_such_value" }, shop: [{ id: "apple", name: "Apple", price: 2 }] },
+  });
+  const hiddenBuy = await hiddenCur.game.call("items@1/buy", { name: "Apple", price: 2 });
+  const unknownBuy = await unknownCur.game.call("items@1/buy", { name: "Apple", price: 2 });
+  assert.ok(!hiddenBuy.ok && !unknownBuy.ok);
+  assert.deepEqual(hiddenBuy.error, unknownBuy.error);
+  assert.deepEqual(await hiddenCur.list(), []);
+
+  // 3. Selling verifies full sheet currency payout (partial overflow AND full balance both roll back atomically), and world prices win over caller prices.
+  const market = await setup({
+    "official.sheet": {
+      values: [
+        { id: "gold", name: "Gold", start: 9, min: 0, max: 10, rule: "Coins." },
+        { id: "secret", name: "Secret", stages: ["stranger", "confidant"], start: 0, hidden: true, rule: "Hidden." },
+      ],
+    },
+    "official.items": {
+      currency: { value: "gold", name: "Gold" },
+      start: [
+        { id: "charm", name: "Charm", price: 4, count: 1, effects: { move: { secret: "confidant" } } },
+        { id: "torch", name: "Torch", count: 1 },
+      ],
+      shop: [{ id: "potion", name: "Potion", price: 10, effects: { heal: 4 } }],
+    },
+  });
+  // items@1/list strips internal change/move effects so hidden stages never leak to players.
+  const charmView = (await market.list()).find((i) => i.id === "charm")!;
+  assert.equal(charmView.usable, true);
+  assert.equal(charmView.effects, undefined);
+  // Partial overflow (9 + 4 > 10) rejects and leaves both gold (9) and charm intact!
+  const overflow = await market.game.call("items@1/sell", { id: "charm" });
+  assert.ok(!overflow.ok && overflow.error.code === "not_allowed");
+  assert.match(JSON.stringify(await market.status()), /"9\/10"/);
+  assert.equal((await market.list()).some((i) => i.id === "charm"), true);
+  // Already-full balance (10/10) also rejects cleanly without losing the item!
+  const fullGold = await setup({
+    "official.sheet": { values: [{ id: "gold", name: "Gold", start: 10, min: 0, max: 10, rule: "Coins." }] },
+    "official.items": { currency: { value: "gold" }, start: [{ id: "pin", name: "Pin", price: 1, count: 1 }] },
+  });
+  const fullReject = await fullGold.game.call("items@1/sell", { id: "pin" });
+  assert.ok(!fullReject.ok && fullReject.error.code === "not_allowed");
+  assert.equal((await fullGold.list()).some((i) => i.id === "pin"), true);
+  // Catalog price tampering rejected (cannot buy price-10 potion for 1 or sell price-4 charm for 100).
+  assert.equal((await market.game.call("items@1/buy", { name: "Potion", price: 1 })).ok, false);
+  assert.equal((await market.game.call("items@1/sell", { id: "charm", price: 100 })).ok, false);
+  // Depleting torch and re-gaining it reuses template id "torch".
+  assert.ok((await market.game.call("items@1/drop", { id: "torch", count: 1 })).ok);
+  await market.turn("Find torch", "You find a torch.", { name: "items@1/gain", input: { name: "Torch" } });
+  assert.equal((await market.list()).find((i) => i.name === "Torch")?.id, "torch");
+
+  // 4. Item currency starting at 0 creates the stack with configured currency.item id so immediate buy works!
+  const barter = await setup({
+    "official.items": {
+      currency: { item: "coin", name: "Silver" },
+      start: [{ id: "ring", name: "Ring", price: 5, count: 1 }],
+      shop: [{ id: "cloak", name: "Cloak", price: 4 }],
+    },
+  });
+  assert.ok((await barter.game.call("items@1/sell", { id: "ring" })).ok);
+  const silver = (await barter.list()).find((i) => i.id === "coin");
+  assert.equal(silver?.name, "Silver");
+  assert.equal(silver?.count, 5);
+  assert.ok((await barter.game.call("items@1/buy", { name: "Cloak", price: 4 })).ok);
+  assert.equal((await barter.list()).find((i) => i.id === "coin")?.count, 1);
+  assert.equal((await barter.list()).some((i) => i.name === "Cloak"), true);
+
+  // 5. Equipped item effects.check applies via modifiers@1 and disappears when unequipped!
+  const kernel = createKernel({
+    plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins],
+    texts: officialTexts,
+    random: () => 5 / 20, // rolls 6 on 1d20
+  });
+  const checkGame = await kernel.create({
+    id: "gear-check",
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.character", "official.items", "official.checks"],
+    settings: {
+      "official.character": { attributes: [{ id: "str", name: "Strength", base: 10, min: 8, max: 18, formula: "score" }] },
+      "official.items": {
+        start: [{ id: "gauntlets", name: "Ogre Gauntlets", slot: "hands", equipped: true, effects: { check: { attribute: "str", modifier: 6 } } }],
+      },
+    },
+  });
+  await checkGame.resume();
+  const equippedRoll = await checkGame.call("check@1/start", { what: "lift gate", kind: "str", difficulty: "normal" });
+  assert.ok(equippedRoll.ok && (equippedRoll.value as { outcome: string }).outcome === "success");
+  assert.ok((await checkGame.call("items@1/unequip", { id: "gauntlets" })).ok);
+  const unequippedRoll = await checkGame.call("check@1/start", { what: "lift gate", kind: "str", difficulty: "normal" });
+  assert.ok(unequippedRoll.ok && (unequippedRoll.value as { outcome: string }).outcome === "failure");
 });
 
 test("equipment and trading survive restart, second route, save/restore, pack check and CLI", async (t) => {

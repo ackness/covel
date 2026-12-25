@@ -34,6 +34,25 @@ test("point-buy setup validates D&D cost tables, bounds, and exact budget reacha
   assert.match(checkPointBuySetup(dndAttrs, { budget: 27, costs: [0, 1, 2], exact: true })!, /does not cover/);
   assert.match(checkPointBuySetup(dndAttrs.slice(0, 2), { budget: 25, costs: dndBuy.costs, exact: true })!, /cannot be reached/);
   assert.equal(checkPointBuySetup(dndAttrs.slice(0, 2), { budget: 18, costs: dndBuy.costs, exact: true }), null);
+
+  // Linear wide-range point buy checks reachability in O(N) arithmetic without enumerating the full interval.
+  const wide = [
+    attributeSchema.parse({ id: "a", name: "A", min: 0, base: 100, max: 100_000, formula: "value" }),
+    attributeSchema.parse({ id: "b", name: "B", min: 0, base: 100, max: 100_000, formula: "value" }),
+  ];
+  const started = performance.now();
+  assert.equal(checkPointBuySetup(wide, { budget: 500, exact: true }), null);
+  assert.equal(checkPointBuySetup(wide, { budget: 500, exact: false }), null);
+  assert.ok(performance.now() - started < 5, "wide-range linear checkPointBuySetup should finish in < 5ms");
+
+  // Linear min < base where lowering one attribute + raising another still reaches exact budget (maxTotal >= budget), and rejects when maxTotal < budget.
+  const tradeOff = [
+    attributeSchema.parse({ id: "a", name: "A", min: 5, base: 10, max: 14, formula: "value" }),
+    attributeSchema.parse({ id: "b", name: "B", min: 5, base: 10, max: 12, formula: "value" }),
+  ];
+  assert.equal(checkPointBuySetup(tradeOff, { budget: 6, exact: true }), null);
+  assert.match(checkPointBuySetup(tradeOff, { budget: 7, exact: true })!, /cannot be reached/);
+  assert.equal(checkPointBuySetup(tradeOff, { budget: 7, exact: false }), null);
 });
 
 test("validateAllocation enforces exact budget, bounds, and cost table, and attributeModifier handles all 3 systems", () => {
