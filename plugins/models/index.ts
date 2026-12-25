@@ -64,7 +64,7 @@ export const modelsSchema = z.strictObject({
 });
 export type ModelsConfig = z.infer<typeof modelsSchema>;
 export type SavedKey = { url: string; key: string; type?: ProviderType };
-export type ModelsSource = ModelsConfig | (() => { config?: ModelsConfig; keys?: Record<string, SavedKey> });
+export type ModelsSource = ModelsConfig | (() => { config?: ModelsConfig; keys?: Record<string, SavedKey>; fetch?: typeof fetch });
 type TextOutput = z.output<typeof model.methods.text.output>;
 
 /** Drops unset fields and empty stop lists from a parameter block. */
@@ -227,13 +227,13 @@ export function models(source: ModelsSource, options: { fetch?: typeof fetch; ti
 
   return definePlugin({ id: "official.models", scope: "host" }).provide(model, {
     async text(input, ctx) {
-      const { config, keys = {} } = typeof source === "function" ? source() : { config: source, keys: {} };
+      const { config, keys = {}, fetch: sourceFetch } = typeof source === "function" ? source() : { config: source, keys: {} };
       if (!config) {
         if (!demo) throw fail("unavailable", "No model is configured");
         return (await demo(input, ctx)) as TextOutput;
       }
       const { purpose, messages, tools, preview } = input;
-      const { name, apiKey, model, params } = resolveTarget(config, keys, purpose, options.fetch);
+      const { name, apiKey, model, params } = resolveTarget(config, keys, purpose, options.fetch ?? sourceFetch);
       const { reasoningEffort, ...callParams } = params;
       const names = new Map(tools.map((t) => [encode(t.name), t.name]));
       const abortSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT)]);

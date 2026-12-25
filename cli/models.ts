@@ -1,6 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { fail } from "#kernel";
@@ -18,6 +16,7 @@ import {
   type ProviderType,
   type SavedKey,
 } from "../plugins/models/index.ts";
+import { resolveProxyFetch, writeAtomicFile } from "./proxy.ts";
 
 const savedKeysSchema = z.record(z.string(), z.strictObject({ url: z.url(), key: z.string().min(1), type: z.enum(providerTypes).optional() }));
 const safeKey = (schema: z.ZodString) => schema.refine((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype");
@@ -122,42 +121,6 @@ export function describeModels(modelsPath?: string): ModelsView {
   };
 }
 
-function windowsPrincipal(): string {
-  try {
-    const out = execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" });
-    const sid = /S-\d+(?:-\d+)+/.exec(out)?.[0];
-    if (sid) return `*${sid}`;
-  } catch {}
-  return userInfo().username;
-}
-
-function restrictOwnerOnly(path: string, mode: number): void {
-  if (process.platform === "win32") {
-    execFileSync("icacls", [path, "/inheritance:r", "/grant:r", `${windowsPrincipal()}:(F)`], { stdio: "ignore" });
-  } else {
-    chmodSync(path, mode);
-  }
-}
-
-function writeAtomic(path: string, content: string, mode?: number): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    if (mode !== undefined) {
-      // Lock down permissions on an empty file before writing secret bytes.
-      writeFileSync(tmp, "", { encoding: "utf8", mode });
-      restrictOwnerOnly(tmp, mode);
-      writeFileSync(tmp, content, "utf8");
-    } else {
-      writeFileSync(tmp, content, "utf8");
-    }
-    renameSync(tmp, path);
-  } catch (error) {
-    rmSync(tmp, { force: true });
-    throw error;
-  }
-}
-
 export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSchema>): ModelsView {
   const input = saveModelsSchema.parse(raw);
   const oldConfig = readModelsConfig(modelsPath);
@@ -231,8 +194,8 @@ export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSch
   }
 
   const config = modelsSchema.parse({ providers, text, ...(params ? { params } : {}), ...(prices ? { prices } : {}) });
-  writeAtomic(modelsPath, `${JSON.stringify(config, null, 2)}\n`);
-  writeAtomic(keysPathOf(modelsPath), `${JSON.stringify(nextKeys, null, 2)}\n`, 0o600);
+  writeAtomicFile(modelsPath, `${JSON.stringify(config, null, 2)}\n`);
+  writeAtomicFile(keysPathOf(modelsPath), `${JSON.stringify(nextKeys, null, 2)}\n`, 0o600);
   return describeModels(modelsPath);
 }
 
@@ -264,7 +227,7 @@ export async function testModelConnection(
     type,
     url,
     apiKey,
-    fetch: options.fetch,
+    fetch: options.fetch ?? resolveProxyFetch(modelsPath),
     timeout: options.timeout,
   });
 }
