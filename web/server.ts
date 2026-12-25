@@ -345,7 +345,7 @@ function follow(game: Game, language: string, response: ServerResponse, packs: P
     const settings = activePlayerSettings(game, on, packs);
     send({ type: "views", main, canPropose, on, extensions: installed(game).extensions,
       ...(settings ? { settings } : {}),
-      status: at("status"), panel: at("panel"), focus: at("focus"), ideas: at("ideas"), undo: game.canUndo(),
+      status: at("status"), panel: at("panel"), focus: at("focus"), ideas: at("ideas"), scene: at("scene"), undo: game.canUndo(),
       branches: branchesOf(game.allSteps()), seen: game.steps().at(-1)!.seq });
   };
   const refresh = () => void sendViews().catch((error) => send({ type: "failed", error: toFailure(error) }));

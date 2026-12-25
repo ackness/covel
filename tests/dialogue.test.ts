@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -12,7 +14,9 @@ import { loadPlugins } from "../cli/plugins.ts";
 import { loadWorld } from "../cli/program.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import type { ScreenEvent } from "../web/messages.ts";
 import { castFromScene, matchDialogueLine, mergeCast, parseDialogue, splitDialogueParagraph, type CastMember } from "../web/page/dialogue.ts";
+import { createWeb } from "../web/server.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
@@ -240,4 +244,58 @@ test("web/page/dialogue parses ASCII and fullwidth speaker lines strictly agains
   assert.equal(mergeCast(known, cast.slice(0, 2)), false);
   assert.equal(mergeCast(known, [{ name: "Su Yao", avatar: "w/su-alert.webp", expression: "alert" }]), true);
   assert.equal(known.get("su yao")?.avatar, "w/su-alert.webp");
+});
+
+test("web server streams official.scene backdrop and cast cards in views.scene for Read nameplates", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-d3-web-"));
+  t.after(() => rm(dir, { recursive: true }));
+  const packsDir = join(dir, "packs");
+  const worldDir = join(packsDir, "stageport");
+  await mkdir(worldDir, { recursive: true });
+  await writeFile(join(worldDir, "world.en.md"), "A quiet harbor.");
+  await writeFile(join(worldDir, "su.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+p6VQAAAAASUVORK5CYII=", "base64"));
+  await writeFile(
+    join(worldDir, "world.json"),
+    JSON.stringify({
+      title: { en: "Stageport" },
+      main: "official.narrator-dialogue",
+      plugins: ["official.narrator-dialogue", "official.scene"],
+      settings: {
+        "official.narrator-dialogue": { world: { file: { en: "world.en.md" } } },
+        "official.scene": {
+          places: [{ id: "pier", name: "Mist Pier" }],
+          cast: [{ id: "su", name: "Su Yao", image: "stageport/su.png" }],
+          start: { place: "pier", present: ["su"] },
+        },
+      },
+    }),
+  );
+  const packs = findPacks({ packs: packsDir });
+  const { plugins, texts } = await loadPlugins(packs);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...plugins], texts, random: () => 0.5 });
+  const server = createWeb({ kernel, hasModel: false, packs }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://localhost:${(server.address() as AddressInfo).port}`;
+  const { id } = (await (
+    await fetch(`${base}/games`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ world: "stageport", language: "en" }) })
+  ).json()) as { id: string };
+  const stream = await fetch(`${base}/games/${id}/events?language=en`, { method: "POST", headers: { "content-type": "application/json" }, body: "null" });
+  const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  let views: ScreenEvent | undefined;
+  while (views?.type !== "views") {
+    const end = buf.indexOf("\n\n");
+    if (end < 0) buf += (await reader.read()).value ?? assert.fail("stream ended");
+    else {
+      views = JSON.parse(buf.slice("data: ".length, end));
+      buf = buf.slice(end + 2);
+    }
+  }
+  const cast = castFromScene(views.scene);
+  assert.deepEqual(cast, [{ name: "Su Yao", avatar: "stageport/su.png" }]);
+  assert.equal((await fetch(`${base}/worlds/${cast[0]!.avatar}`)).status, 200);
 });
