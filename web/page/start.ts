@@ -169,7 +169,8 @@ export function syncPublicModelFlag(active: boolean, explicitClear = false): boo
   return !active && !explicitClear && prev;
 }
 
-export type OpenHandoff = { error?: Failure; rewrite?: { text: string; request: string; parent: number }; modelLost?: boolean };
+export type PendingEdit = { seq: number; parent: number; said?: string; request?: string; text: string };
+export type OpenHandoff = { error?: Failure; rewrite?: { text: string; request: string; parent: number }; edit?: PendingEdit; modelLost?: boolean };
 export type DraftSource = string | (() => string);
 type Routes = {
   openHome: (world: WorldInfo | undefined, turn?: number) => Promise<void>;

@@ -15,6 +15,7 @@ import {
 const COOKIE_NAME = "covel_visitor";
 const TOKEN_RE = /^[A-Za-z0-9_-]{32,64}$/;
 const MAX_RATE_BUCKETS = 10_000;
+const MAX_IDLE_TOMBSTONES = 10_000;
 
 export type PublicOptions = {
   worlds?: string; themes?: string; maxVisitors?: number; idleTtlMs?: number; rateWindowMs?: number;
@@ -95,7 +96,19 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
   const sessions = new Map<string, VisitorRecord>();
   const ipBuckets = new Map<string, RateBucket>();
   const visitorBuckets = new Map<string, RateBucket>();
+  const idleEvicted = new Map<string, number>();
+  const idleTombstoneTtlMs = Math.max(idleTtlMs, 60 * 60_000);
   let disposed = false;
+
+  function recordIdleEviction(key: string): void {
+    const t = now();
+    idleEvicted.delete(key);
+    if (idleEvicted.size >= MAX_IDLE_TOMBSTONES) {
+      for (const [k, exp] of idleEvicted) if (exp <= t) idleEvicted.delete(k);
+      if (idleEvicted.size >= MAX_IDLE_TOMBSTONES) idleEvicted.delete(idleEvicted.keys().next().value!);
+    }
+    idleEvicted.set(key, t + idleTombstoneTtlMs);
+  }
 
   function consumeRate(buckets: Map<string, RateBucket>, key: string, limit: number): void {
     const t = now();
@@ -122,6 +135,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
     replaceModel(record, undefined);
     sessions.delete(record.key);
     visitorBuckets.delete(record.key);
+    if (idle) recordIdleEviction(record.key);
     for (const reader of record.readers.keys()) {
       if (!reader.writableEnded) {
         if (idle) reader.write('data: {"type":"idle"}\n\n');
@@ -142,6 +156,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
       if (record.inFlight === 0 && t - record.lastActive >= idleTtlMs) { disposeRecord(record, true); evicted += 1; }
     }
     for (const [k, b] of ipBuckets) if (b.resetAt <= t) ipBuckets.delete(k);
+    for (const [k, exp] of idleEvicted) if (exp <= t) idleEvicted.delete(k);
     return evicted;
   }
 
@@ -280,6 +295,15 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
       if (blocked) throw blocked;
       return result;
     },
+    wasIdleEvicted(request: IncomingMessage): boolean {
+      const token = readCookie(request.headers.cookie, COOKIE_NAME);
+      if (!token || !TOKEN_RE.test(token)) return false;
+      const key = hashToken(token);
+      const exp = idleEvicted.get(key);
+      if (exp === undefined) return false;
+      if (exp <= now()) { idleEvicted.delete(key); return false; }
+      return true;
+    },
     require(request: IncomingMessage) {
       const session = lookup(request);
       if (!session) throw fail("not_found", "No such game");
@@ -302,6 +326,7 @@ export async function createPublicVisitors(options: PublicOptions = {}) {
       for (const record of [...sessions.values()]) disposeRecord(record);
       ipBuckets.clear();
       visitorBuckets.clear();
+      idleEvicted.clear();
     },
   };
 }

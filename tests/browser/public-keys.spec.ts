@@ -59,7 +59,8 @@ async function startPublicKeyFixture(t: TestContext) {
     web = createWeb({ public: visitors }).listen(port, "127.0.0.1");
     await once(web, "listening");
   };
-  return { server, mockUrl, auths, stats: () => visitors.stats(), advanceAndSweep, restart };
+  const dropConnections = () => { web.closeAllConnections(); };
+  return { server, mockUrl, auths, stats: () => visitors.stats(), advanceAndSweep, restart, dropConnections };
 }
 
 test("public demo session key UI: test, apply, play turn, reload without leaking key, isolate Visitor B, and clear", async (t: TestContext) => {
@@ -160,7 +161,7 @@ test("phone width + zh-CN: public session model key panel works without overflow
 });
 
 test("session model loss after idle eviction or server restart warns without silent fallback to demo and preserves draft", async (t: TestContext) => {
-  const { server, auths, stats, advanceAndSweep, restart } = await startPublicKeyFixture(t);
+  const { server, auths, stats, advanceAndSweep, restart, dropConnections } = await startPublicKeyFixture(t);
   const secret = "ephemeral-reset-guard-777777";
 
   const a = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
@@ -246,9 +247,121 @@ test("session model loss after idle eviction or server restart warns without sil
   await assertNoOverflow(a.page, "phone session_model_lost notice");
   await a.page.setViewportSize(VIEWPORTS.desktop);
 
+  // 3. A second transient SSE disconnect/reconnect BEFORE confirmation MUST re-display session_model_lost (not erase it)!
+  dropConnections();
+  await alertNotice.getByText(/Connection lost/i).waitFor({ state: "visible" });
+  await alertNotice.getByText(/session model key was cleared/i).waitFor({ state: "visible" });
+
   // Sending again intentionally (after seeing the warning and without re-entering a key) proceeds in demo mode.
   await sendAnswer(a.page, "Continue in demo mode");
   await waitForState(a.page, "idle");
   assert.match((await a.page.locator(".story").textContent()) ?? "", /\(demo\)/);
+  assert.deepEqual(aPageErrors, []);
+});
+
+test("rewrite (editing) across model loss preserves and verifies edit target instead of appending at tip, and reports conflict on mismatched route", async (t: TestContext) => {
+  const { server, advanceAndSweep } = await startPublicKeyFixture(t);
+  const secret = "rewrite-model-loss-guard-888888";
+
+  const a = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, locale: "en-US", allowHttpErrors: true });
+  const aPageErrors: string[] = [];
+  a.page.on("pageerror", (e) => aPageErrors.push(e.message));
+
+  // Enable session model, start game, send "Old line", wait for IDB auto-save.
+  await a.page.getByRole("button", { name: "Settings" }).click();
+  const dialog = a.page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("textbox", { name: "Model" }).fill("demo-live");
+  await dialog.getByLabel("API key").fill(secret);
+  await dialog.getByRole("button", { name: "Use for session" }).click();
+  await dialog.getByText(/Session model active/i).waitFor({ state: "visible" });
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  await startDemoGame(a.page, { world: "A Letter for the Lighthouse", intro: "I am Ash" });
+  await sendAnswer(a.page, "Old line");
+  await a.page.locator(".story").getByText("Mock prose from demo-live.").first().waitFor({ state: "visible" });
+  const idBeforeIdle = a.page.url().split("#/")[1]!;
+  await a.page.waitForFunction(async () => {
+    const db = await new Promise<IDBDatabase>((res, rej) => { const r = indexedDB.open("covel-browser-saves", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const list = await new Promise<any[]>((res, rej) => { const q = db.transaction("saves", "readonly").objectStore("saves").getAll(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    return list.some((r) => !r.deleted && r.stepCount >= 3);
+  });
+
+  // Start editing "Old line" -> change draft to "Replaced line" -> evict -> click Send!
+  const alertNotice = a.page.locator('.notice[role="alert"]');
+  await a.page.locator(".said-edit").last().click();
+  await a.page.locator(".editing").waitFor({ state: "visible" });
+  await a.page.locator("main.game form").getByRole("textbox").fill("Replaced line");
+  assert.equal(advanceAndSweep(31 * 60_000), 1);
+  await alertNotice.getByText(/session model key was cleared/i).waitFor({ state: "visible" });
+
+  await a.page.locator("main.game form").getByRole("button").click();
+  await a.page.waitForFunction(
+    (oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle",
+    idBeforeIdle,
+  );
+
+  // Must preserve edit banner, draft text, AND model-loss warning, without committing (demo) or losing edit target!
+  await alertNotice.getByText(/session model key was cleared/i).waitFor({ state: "visible" });
+  await a.page.locator(".editing").waitFor({ state: "visible" });
+  assert.equal(await a.page.locator("main.game form").getByRole("textbox").inputValue(), "Replaced line");
+  assert.deepEqual(await a.page.locator(".story .said-text").allTextContents(), ["I am Ash", "Old line"]);
+  assert.equal(((await a.page.locator(".story").textContent()) ?? "").includes("(demo)"), false);
+
+  // Re-configure key via notice's Settings button -> warning clears while edit banner stays active -> Send replaces "Old line"!
+  await alertNotice.getByRole("button", { name: "Settings" }).click();
+  await dialog.waitFor({ state: "visible" });
+  await dialog.getByRole("textbox", { name: "Model" }).fill("demo-live");
+  await dialog.getByLabel("API key").fill(secret);
+  await dialog.getByRole("button", { name: "Use for session" }).click();
+  await dialog.getByText(/Session model active/i).waitFor({ state: "visible" });
+  await dialog.getByRole("button", { name: "Close" }).click();
+  assert.equal(await alertNotice.textContent(), "");
+  await a.page.locator(".editing").waitFor({ state: "visible" });
+  await a.page.locator("main.game form").getByRole("button").click();
+  await a.page.waitForFunction(
+    () => document.documentElement.dataset.state === "idle" &&
+      [...document.querySelectorAll(".story .said-text")].some((n) => n.textContent === "Replaced line"),
+  );
+  assert.deepEqual(await a.page.locator(".story .said-text").allTextContents(), ["I am Ash", "Replaced line"]);
+  assert.equal(((await a.page.locator(".story").textContent()) ?? "").includes("(demo)"), false);
+  await a.page.waitForFunction(async () => {
+    const db = await new Promise<IDBDatabase>((res, rej) => { const r = indexedDB.open("covel-browser-saves", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const list = await new Promise<any[]>((res, rej) => { const q = db.transaction("saves", "readonly").objectStore("saves").getAll(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    return list.some((r) => !r.deleted && r.stepCount >= 5);
+  });
+
+  // Mismatched route conflict guard: edit "Replaced line", evict, and before reopened page connects another request rewinds away from "Replaced line"!
+  const idBeforeMismatch = a.page.url().split("#/")[1]!;
+  await a.page.locator(".said-edit").last().click();
+  await a.page.locator(".editing").waitFor({ state: "visible" });
+  await a.page.locator("main.game form").getByRole("textbox").fill("Should conflict");
+  let injectedRewind = false;
+  await a.page.route("**/start*", async (route) => {
+    if (!injectedRewind && route.request().url().includes("/start")) {
+      const resp = await route.fetch();
+      const body = (await resp.json()) as { games: { id: string }[] };
+      const restored = body.games.find((g) => g.id !== idBeforeMismatch);
+      if (restored) {
+        injectedRewind = true;
+        // Undo the restored game so "Replaced line" is no longer on the active route!
+        await a.page.evaluate(async (gid) => {
+          await fetch(`/games/${encodeURIComponent(gid)}/call`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ name: "kernel@1/undo", input: null, request: "rival-undo" }),
+          });
+        }, restored.id);
+      }
+      return route.fulfill({ response: resp });
+    }
+    return route.continue();
+  });
+  assert.equal(advanceAndSweep(31 * 60_000), 1);
+  await a.page.locator("main.game form").getByRole("button").click();
+  await alertNotice.getByText("Something else changed it at the same time").waitFor({ state: "visible" });
+  assert.equal(await a.page.locator(".editing").isHidden(), true, "conflicted edit must exit editing mode instead of targeting wrong step");
+  assert.equal(await a.page.locator("main.game form").getByRole("textbox").inputValue(), "Should conflict");
+  assert.equal((await a.page.locator(".story .said-text").allTextContents()).includes("Should conflict"), false);
+  await a.page.unroute("**/start*");
   assert.deepEqual(aPageErrors, []);
 });

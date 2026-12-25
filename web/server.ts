@@ -874,7 +874,16 @@ export function createWeb(options: WebOptions) {
         if (action === "events") {
           await body(request, z.null());
           if (visitors) {
-            session = visitors.require(request);
+            const existing = visitors.lookup(request);
+            if (!existing) {
+              if (visitors.wasIdleEvicted(request)) {
+                response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+                response.end(streamEvent({ type: "idle" }));
+                return;
+              }
+              throw fail("not_found", "No such game");
+            }
+            session = existing;
             visitors.guardStream(session);
             const game = await session.kernel.open(name);
             if (response.destroyed) return;
