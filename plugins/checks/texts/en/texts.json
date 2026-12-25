@@ -24,6 +24,7 @@
   "needed_under": "{needed} or under",
   "needed_pool": "needs {needed} ({success}+)",
   "harder": "Harder: {reason}",
+  "modifier": "Modifier",
   "advantage": "Advantage",
   "disadvantage": "Disadvantage",
   "helps": "Helps: {helps}",

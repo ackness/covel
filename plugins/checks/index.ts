@@ -3,6 +3,7 @@ import { definePlugin, every, fail, kernel, toFailure, type Ctx, type Text } fro
 import { check } from "#contracts/check";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
+import { modifiers } from "#contracts/modifiers";
 import { sheet } from "#contracts/sheet";
 import { readValues, values } from "#contracts/values";
 import { DEFAULT_SYSTEM, DIFFICULTIES, resolveCheck, stepDifficulty, systemSchema, type CheckSystem, type Difficulty, type Outcome } from "./rules.ts";
@@ -42,7 +43,7 @@ const settings = z.strictObject({
   harder: z.array(harderSchema).default([]).meta({ description: "Value conditions, such as full clocks, that make matching checks harder", grows: true }),
 });
 
-const uses = { kernel, values: every(values), sheet: every(sheet), items: every(items) };
+const uses = { kernel, values: every(values), sheet: every(sheet), items: every(items), modifiers: every(modifiers) };
 /** A reported result never leads to another roll. */
 const state = { open: z.boolean().default(false) };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
@@ -134,23 +135,31 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
     },
   })
   .provide(check, {
-    async attempt({ what, difficulty, kind, edge, helps, hinders }, ctx) {
+    async attempt({ what, difficulty, kind, person, edge, helps, hinders }, ctx) {
       if (!(await ctx.state.get("open"))) throw fail("not_allowed", "Only what the player tries is rolled for, once");
       await ctx.state.set("open", false);
       const system = ctx.settings.system ?? DEFAULT_SYSTEM;
       const raised = await activeHarder(ctx, kind);
-      const effective = stepDifficulty(difficulty, raised.reduce((sum, rule) => sum + rule.steps, 0));
-      const reasons = raised.map((rule) => rule.reason);
+      const mods = (await Promise.all(ctx.use.modifiers.map((m) => m.forCheck({ kind, what, person, system: system.kind })))).flat();
+      const modRating = mods.findLast((m) => m.rating !== undefined)?.rating;
+      const modBonus = mods.reduce((sum, m) => sum + (m.bonus ?? 0), 0);
+      const baseRating = system.kind === "percentile" ? system.base : system.kind === "pool" ? system.dice : 0;
+      const rating = modRating !== undefined ? modRating + modBonus : modBonus !== 0 ? baseRating + modBonus : undefined;
+      const extraSteps = raised.reduce((sum, rule) => sum + rule.steps, 0) + mods.reduce((sum, m) => sum + (m.steps ?? 0), 0);
+      const effective = stepDifficulty(difficulty, extraSteps);
+      const reasons = [...raised.map((rule) => rule.reason), ...mods.filter((m) => (m.steps ?? 0) > 0).map((m) => m.reason)];
+      const modReasons = mods.filter((m) => m.rating !== undefined || m.bonus !== undefined).map((m) => m.reason);
       const [adv, dis] = [Boolean(helps) || edge === "advantage", Boolean(hinders) || edge === "disadvantage"];
       const netEdge = adv === dis ? "none" : adv ? "advantage" : "disadvantage";
-      const result = resolveCheck(system, difficulty, effective, netEdge, ctx.random);
+      const result = resolveCheck(system, difficulty, effective, netEdge, ctx.random, rating);
       const settled = await settleCost(ctx, kind, difficulty, result.outcome);
-      const isHarder = effective !== difficulty && result.target !== result.baseTarget;
+      const isHarder = extraSteps > 0 && effective !== difficulty && result.target !== result.baseTarget;
       const row = (key: string, value: Text, values?: Record<string, string | number>) => ({ name: { key, values }, value });
       const hint: Text = result.edgeHint ? { key: result.edgeHint } : "";
       const rows = [
         row(difficulty, targetText(system, result.baseTarget)),
         ...(isHarder ? [row("harder", targetText(system, result.target), { reason: reasons.join(", ") })] : []),
+        ...(modReasons.length > 0 ? [row("modifier", modReasons.join(", "))] : []),
         ...(helps ? [row("helps", hint, { helps })] : []),
         ...(hinders ? [row("hinders", hint, { hinders })] : []),
         ...(!helps && edge === "advantage" ? [row("advantage", hint)] : []),
@@ -162,7 +171,15 @@ export default definePlugin({ id: "official.checks", uses, state, settings })
       ];
       await ctx.show({ type: "card", title: { key: "title", values: { what } }, rows });
       await ctx.use.kernel.handoff({
-        data: { reason: "check", tried: what, outcome: result.outcome, ...(kind && { kind }), ...(isHarder && { harder: reasons }), ...(settled && { cost: settled.text }) },
+        data: {
+          reason: "check",
+          tried: what,
+          outcome: result.outcome,
+          ...(kind && { kind }),
+          ...(modReasons.length > 0 && { modifiers: modReasons }),
+          ...(isHarder && { harder: reasons }),
+          ...(settled && { cost: settled.text }),
+        },
       });
       return null;
     },

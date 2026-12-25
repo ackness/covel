@@ -3,6 +3,7 @@ import { definePlugin, every, fail, view, type Ctx, type Text } from "#kernel";
 import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { health } from "#contracts/health";
+import { modifiers } from "#contracts/modifiers";
 import { sheet } from "#contracts/sheet";
 import { values } from "#contracts/values";
 
@@ -144,8 +145,45 @@ async function put(ctx: C, value: Value, before: number, now: number): Promise<n
   return store(ctx, value, before, now);
 }
 
+function affinityPenalty(ctx: C, value: Value, at: number): { reason: string; steps: number } | undefined {
+  if (!value.person || value.hidden) return undefined;
+  if ("stages" in value) {
+    const steps = Math.min(3, value.start - at);
+    return steps > 0 ? { reason: `${value.name} (${value.stages[at]!})`, steps } : undefined;
+  }
+  const level = levelOf(ctx, value, at);
+  if (!level) return undefined;
+  if (!value.levels) {
+    const idx = DEFAULT_LEVELS.findIndex((entry) => entry.key === level.token);
+    const steps = idx >= 0 && idx < 2 ? 2 - idx : 0;
+    return steps > 0 ? { reason: `${value.name} (${level.name})`, steps } : undefined;
+  }
+  const baseline = value.min < 0 ? 0 : value.start;
+  const neutral = value.levels.findLastIndex((entry) => baseline >= entry.min);
+  const current = value.levels.findLastIndex((entry) => at >= entry.min);
+  const steps = Math.min(3, neutral - current);
+  return steps > 0 ? { reason: `${value.name} (${level.name})`, steps } : undefined;
+}
+
+const matchesPerson = (value: Value, person: string, what: string) => {
+  const [name, p, w] = [value.name.toLowerCase(), person.trim().toLowerCase(), what.toLowerCase()];
+  if (p) return value.id.toLowerCase() === p || name === p || name.includes(p) || p.includes(name);
+  return Boolean(w) && w.includes(name);
+};
+
 /** Numbers and stages that the world defines: health, trust, the tide. The world also says what changes them. */
 export default definePlugin({ id: "official.sheet", uses, state, settings })
+  .provide(modifiers, {
+    async forCheck({ person, what }, ctx) {
+      if (!person && !what) return [];
+      const now = await ctx.state.get("now");
+      return all(ctx).flatMap((value) => {
+        if (!value.person || value.hidden || !matchesPerson(value, person, what)) return [];
+        const penalty = affinityPenalty(ctx, value, now[value.id] ?? value.start);
+        return penalty ? [penalty] : [];
+      });
+    },
+  })
   .provide(values, {
     async values(_, ctx) {
       const now = await ctx.state.get("now");

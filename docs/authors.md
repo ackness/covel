@@ -27,7 +27,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | Plugin and fields | Player | Narrator | Bookkeeper |
 | --- | --- | --- | --- |
 | `official.narrator` · `world` | Story | Background, voice, rules and opening scene | Passage |
-| `official.character` · `questions[]` with `id`, `title`, `options[]` | Title and choices | Answered titles | Answered titles |
+| `official.character` · optional `questions[]`, `attributes[]`, `pointBuy` | Title, choices and point-buy allocation | Answered titles and attributes | Answered titles and attribute ids |
 | Each option has an `id` unique across questions, `name`, optional `about`, `tell`, `items[]` | Name and about, items once chosen | Chosen name, about, tell and free description | Chosen name and about |
 | `official.items` · `start[]` and character items with `name`, optional `about`, positive `count` (default 1) | All held items | Same | Same plus generated ids |
 | `official.lore` · `entries[]` with `id`, `name`, `text`, optional aliases `keys[]`, `always`, `person`, `about`, `image` | For a person once mentioned, name, about and image | Name and text on matching name or alias, or from the start with `always: true` | — |
@@ -347,6 +347,28 @@ Example `official.sheet` affinity entries:
   }
 }
 ```
+
+## Attributes, point buy and check modifiers
+
+Worlds can declare starting character attributes and point-buy allocation in `official.character`, and any plugin can contribute check modifiers or difficulty shifts through `modifiers@1`.
+
+```json
+{
+  "official.character": {
+    "attributes": [
+      { "id": "might", "name": "Might", "about": "Lifting, forcing doors",
+        "base": 8, "min": 8, "max": 15, "formula": "score" },
+      { "id": "wits", "name": "Wits", "about": "Spotting clues, traps",
+        "base": 8, "min": 8, "max": 15, "formula": "score", "kinds": ["search"] }
+    ],
+    "pointBuy": { "budget": 10, "costs": [0, 1, 2, 3, 4, 5, 7, 9], "exact": true }
+  }
+}
+```
+
+- **Point buy (`character@1/adjust`, `character@1/allocate`)**: when `pointBuy.budget > 0`, character creation adds an interactive allocation step after questions (quiet when `attributes` is empty). Players can adjust attributes step by step or submit a complete allocation; invalid bounds or over/under-budget totals are rejected cleanly without committing state. `costs` gives cumulative point costs for `base + i` (for example D&D 5e `[0, 1, 2, 3, 4, 5, 7, 9]`); omit `costs` for linear 1-for-1 spending.
+- **Check integration (`modifiers@1`)**: `official.character` provides `values@1` (attribute scores by id), `character@1/attributes` (scores and modifiers for combat and clients), and `modifiers@1/forCheck`. Under `d20`, `formula` controls the check bonus (`"score"` = `floor((v - 10) / 2)`, `"value"` = `v`, `"range"` = `0..10`); under `percentile` and `pool`, the attribute score sets the base skill target or pool dice count.
+- **Affinity penalties**: `official.sheet` also provides `modifiers@1/forCheck`. When a check names a `person` (or mentions a visible `person: true` NPC in `what`) whose affinity is below neutral, checks become harder by 1 step for Cold and 2 steps for Hostile (up to `extreme`). Hidden affinity values never penalize or leak.
 
 ## Importing from SillyTavern
 

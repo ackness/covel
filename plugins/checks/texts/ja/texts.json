@@ -24,6 +24,7 @@
   "needed_under": "{needed} 以下",
   "needed_pool": "成功 {needed} 以上（{success}+）",
   "harder": "難化：{reason}",
+  "modifier": "修正",
   "advantage": "有利",
   "disadvantage": "不利",
   "helps": "有利：{helps}",
@@ -46,5 +47,6 @@
   "harder_kinds": "判定が難化（{reason}）：{kinds}。",
   "harder_all": "すべての判定が難化（{reason}）。",
   "check@1/attempt.kind": "世界の一覧に合う判定種別の id。一覧がないか該当しなければ空にする",
+  "check@1/attempt.person": "この行動で協力や同意が必要な人物の名前。いなければ空にする",
   "check@1/attempt.edge": "状況自体に明確な有利・不利があるか。特に偏りがなければ none"
 }
