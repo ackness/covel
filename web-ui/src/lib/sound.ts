@@ -1,2 +1,2 @@
-/** Re-exports Covel V3's pure, audited audio engine without legacy DOM/start coupling. */
-export * from "../../../web/page/sound.ts";
+/** Re-exports Covel V3's pure, audited audio engine. */
+export * from "../../../web/shared/sound.ts";

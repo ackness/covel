@@ -94,7 +94,7 @@ after(async () => {
 
 test("desktop dark & light: React Settings dialog covers General, Appearance (8 themes + custom + default font), Reading, Sound, Models, Network, Plugins+Data rebind, and Developer with 0 CSP violations", async (t) => {
   const mock = await startMockProvider(t);
-  const server = await startServer(t, { args: ["--ui", "react"] });
+  const server = await startServer(t);
   const { page, getCsp, assertNoErrors } = await openReactApp(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
   await page.locator('[data-slot="desktop-rail"]').waitFor({ state: "visible" });
 
@@ -298,7 +298,7 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (8 
 
 test("Models tab blocks overwrite on corrupt models.json and supports Public Visitor Own Key apply & clear", async (t) => {
   // Part A: Corrupt models.json shows destructive Alert and hides Save.
-  const corruptServer = await startServer(t, { args: ["--ui", "react"] });
+  const corruptServer = await startServer(t);
   await writeFile(corruptServer.modelsPath, "{ broken json");
   const s1 = await openReactApp(t, { browser, url: corruptServer.url, viewport: VIEWPORTS.desktop });
   await s1.page.getByRole("button", { name: "Settings" }).click();
@@ -313,7 +313,7 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
   // Part B: Public mode Visitor Own Key apply -> covel:models fires AFTER /start refresh -> real turn -> zero leak in Web Storage + IndexedDB + export -> clear -> demo banner returns.
   const mock = await startMockProvider(t);
   const visitors = await createPublicVisitors({ allowedModels: [mock.baseUrl], allowLoopback: true });
-  const pubSrv = createWeb({ public: visitors, ui: "react" }).listen(0, "127.0.0.1");
+  const pubSrv = createWeb({ public: visitors }).listen(0, "127.0.0.1");
   await once(pubSrv, "listening");
   t.after(() => new Promise<void>((done) => { pubSrv.closeAllConnections(); pubSrv.close(() => done()); }));
   const pubUrl = `http://localhost:${(pubSrv.address() as AddressInfo).port}`;
@@ -430,7 +430,7 @@ test("Models tab blocks overwrite on corrupt models.json and supports Public Vis
 });
 
 test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and nested Sheet -> ConfirmDialog overlay dimming", async (t) => {
-  const server = await startServer(t, { args: ["--ui", "react"] });
+  const server = await startServer(t);
   const { page, getCsp, assertNoErrors } = await openReactApp(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
 
   // Create two games in mistport (story gameplay so narrator is immediately editable) to test change.set, rename, and nested delete ConfirmDialog.
@@ -531,7 +531,7 @@ test("Game Settings Sheet: per-game change.set via SchemaForm, save rename, and 
 });
 
 test("phone 390x844 & zh-CN: localized tabbed Settings modal and Game Settings Sheet have 0px overflow and 0 CSP violations", async (t) => {
-  const server = await startServer(t, { args: ["--ui", "react"] });
+  const server = await startServer(t);
   const { page, getCsp, assertNoErrors } = await openReactApp(t, {
     browser,
     url: server.url,
@@ -648,7 +648,7 @@ test("SchemaForm handles nullable string ('' vs null), 3-way nullable boolean, n
   `);
   await writeFile(join(root, "trusted.json"), JSON.stringify({ "ann.schemaprobe": consent(snapshot(packDir).digest, []) }));
 
-  const server = await startServer(t, { args: ["--ui", "react", "--packs", packsDir, "--games", gamesPath] });
+  const server = await startServer(t, { args: ["--packs", packsDir, "--games", gamesPath] });
   const { page, getCsp, assertNoErrors } = await openReactApp(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
 
   // Open Settings -> Plugins and verify first nested edit + nullable boolean + array Add/Delete!
@@ -729,7 +729,7 @@ test("SchemaForm handles nullable string ('' vs null), 3-way nullable boolean, n
 });
 
 test("offline Settings & GameSettings overlay ErrorBoundary renders in viewport with Close button, recovers online, and ConfirmDialog Cancel restores focus inside Settings", async (t) => {
-  const server = await startServer(t, { args: ["--ui", "react"] });
+  const server = await startServer(t);
   const { page, errors, getCsp } = await openReactApp(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
 
   // Part 1: Offline Settings lazy chunk renders a centered viewport overlay with Close button, tracks overlays, and recovers online.

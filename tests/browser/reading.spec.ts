@@ -434,7 +434,15 @@ test("stage mid-turn streamText A->OFF->B->ON->C renders full ABC without stale 
   const stageNonProseCleared = await page.evaluate(async () => {
     localStorage.setItem("streamText", "1");
     const stageModule = "/stage.ts";
-    const { createStage } = (await import(stageModule)) as typeof import("../../web/page/stage.ts");
+    const { createStage } = (await import(stageModule)) as {
+      createStage: (opts: { world: string | undefined; signal: AbortSignal }) => {
+        root: HTMLElement;
+        setActive(on: boolean): void;
+        setSteps(steps: unknown[]): void;
+        appendStep(step: unknown): void;
+        setPreview(text: string): void;
+      };
+    };
     const ac = new AbortController();
     const stage = createStage({ world: undefined, signal: ac.signal });
     document.body.append(stage.root);

@@ -260,7 +260,7 @@ export async function buildSite(options: BuildOptions = {}): Promise<BuildResult
 
     await copyFile(join(SITE_DIR, "style.css"), join(outDir, "style.css"));
     await copyFile(join(SITE_DIR, "theme.js"), join(outDir, "theme.js"));
-    const iconPath = join(repoRoot, "web/page/icon.png");
+    const iconPath = join(repoRoot, "web/icon.png");
     if (existsSync(iconPath)) await copyFile(iconPath, join(outDir, "icon.png"));
 
     const docsRoot = join(repoRoot, "docs");

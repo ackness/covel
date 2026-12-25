@@ -67,7 +67,7 @@ The normative design tokens, primitives, z-index ladder, and React 19 Do/Don't r
 - **Security & CSP**: zero `'unsafe-inline'`, zero `dangerouslySetInnerHTML`/`innerHTML`, zero AI SDK imports, `assetsInlineLimit: 0`, pure ASCII in `.ts`/`.tsx` (enforced by `scripts/check.ts`), and zero client persistence of visitor or provider API keys.
 - **Theme bridge & DOM contract**: bind Tailwind tokens one-way onto V3's 8 themes via `@theme inline`; preserve `.game`, `[data-plugin="..."]`, native `<progress>`, and named groups (`group/<name>`, never bare `.group`); compute readable `--on-accent` contrast across `#hex`, `rgb()`, and `hsl()`.
 - **i18n & accessibility**: 100% localized UI copy via `useApp().t()` across `en`/`zh`/`ja`/`ru` (0 hardcoded strings, 0 missing keys); WCAG 2.2 AA contrast; keyboard roving focus, accessible names on custom controls, modal trigger focus restoration, and portal-scoped `openOverlays` hotkey gating.
-- **Verification**: run `pnpm --dir web-ui run check`, root `pnpm check`, relevant `tests/browser/react-*.spec.ts` against a real `--ui react` server (0 CSP/console/page/HTTP errors), and visual checks across desktop (dark + light) and 390px phone (`zh-CN` or long-label locale) with `0px` horizontal overflow.
+- **Verification**: run `pnpm --dir web-ui run check`, root `pnpm check`, relevant `tests/browser/react-*.spec.ts` against a real `web/serve.ts` server (0 CSP/console/page/HTTP errors), and visual checks across desktop (dark + light) and 390px phone (`zh-CN` or long-label locale) with `0px` horizontal overflow.
 
 ## 5. Project Skills
 

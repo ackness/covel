@@ -5,7 +5,7 @@ import { parseArgs, stripVTControlCharacters } from "node:util";
 import { toFailure, translate, type Game, type Json, type ReadableBlock, type Result, type Shown } from "#kernel";
 import { createProgram, freshId, loadWorld, packHelp, programOptions, restore, saidIn, save } from "./program.ts";
 import type { Proposal } from "#contracts/propose";
-import { proposalCards } from "../web/page/format.ts";
+import { proposalCards } from "../web/shared/format.ts";
 import { applyGameplaySelection } from "./gameplay.ts";
 import { describePlugins } from "./packs.ts";
 import { readTexts } from "./texts.ts";

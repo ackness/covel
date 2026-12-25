@@ -309,7 +309,15 @@ test("Stage & Read auto-swap pending asset-... images without a new turn, and St
   // Direct module check for #10: clearPreview cancels armed auto-play timer so old lines never jump.
   const stayedAtFirst = await page.evaluate(async () => {
     const modUrl = "/stage.ts";
-    const { createStage } = (await import(modUrl)) as { createStage: typeof import("../../web/page/stage.ts").createStage };
+    const { createStage } = (await import(modUrl)) as {
+      createStage: (opts: { world: string | undefined; signal: AbortSignal }) => {
+        root: HTMLElement;
+        setActive(on: boolean): void;
+        setSteps(steps: unknown[]): void;
+        setPreview(text: string): void;
+        clearPreview(): void;
+      };
+    };
     const ac = new AbortController();
     const stage = createStage({ world: undefined, signal: ac.signal });
     document.body.append(stage.root);

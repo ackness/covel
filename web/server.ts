@@ -2,7 +2,6 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { stripTypeScriptTypes } from "node:module";
 import { extname, join } from "node:path";
 import { z } from "zod";
 import { canonicalLanguage, fail, pick, toFailure, translate, type Game, type Json, type Kernel, type Step } from "#kernel";
@@ -31,13 +30,11 @@ import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
 const texts = readTexts(join(import.meta.dirname, "../cli/texts"));
-const page = join(import.meta.dirname, "page");
-const uiDir = join(import.meta.dirname, "../web-ui/dist");
-const files: Record<string, string> = { "/": "index.html", "/page.js": "page.ts", "/icon.png": "icon.png" };
-const PAGE_MODULE = /^\/(?:[\w-]+\/)?[\w-]+\.(?:ts|css)$/;
+const defaultUiDir = join(import.meta.dirname, "../web-ui/dist");
+const iconFile = join(import.meta.dirname, "icon.png");
 const UI_ASSET = /^\/ui\/[\w-]+(?:\.[\w-]+)*\.(?:js|css|woff2?|png|svg)$/;
 const mime: Record<string, string> = {
-  ".html": "text/html; charset=utf-8", ".ts": "text/javascript; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".svg": "image/svg+xml",
   ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
   ".ogg": "audio/ogg", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".webm": "audio/webm",
@@ -193,24 +190,15 @@ export function indexVersions(steps: readonly Step[], render: (shown: Step["show
 /** Sibling reply versions sharing the same real parent as `seq`, oldest first; undefined unless >= 2 exist. */
 export const versionsOf = (steps: readonly Step[], seq: number, render: (shown: Step["shows"][number]) => { type: string; text?: string }) => indexVersions(steps, render)(seq);
 
-export type UiMode = "legacy" | "react";
-
-export function resolveUiMode(raw?: string): UiMode {
-  const value = (raw ?? process.env.COVEL_UI ?? "").trim();
-  if (!value || value === "legacy") return "legacy";
-  if (value === "react") return "react";
-  throw new Error(`Invalid ui: ${value} (expected "legacy" or "react")`);
-}
-
 export type WebOptions =
   | {
       kernel: Kernel; assets?: AssetStore; debug?: DebugStore; hasModel: boolean; models?: Record<string, string>;
-      modelsPath?: string; gamesPath?: string; packsDir?: string; ui?: UiMode;
+      modelsPath?: string; gamesPath?: string; packsDir?: string; uiDir?: string;
       reload?: () => Promise<{ kernel: Kernel; packs: Packs }>; cancelBackground?: () => Promise<unknown>;
       packs: Packs; password?: string; testFetch?: typeof fetch; packFetch?: typeof fetch; public?: undefined;
     }
   | {
-      public: PublicVisitors; password?: string; testFetch?: typeof fetch; packFetch?: undefined; ui?: UiMode;
+      public: PublicVisitors; password?: string; testFetch?: typeof fetch; packFetch?: undefined; uiDir?: string;
       kernel?: undefined; assets?: undefined; debug?: undefined; packs?: undefined; hasModel?: undefined;
       models?: undefined; modelsPath?: undefined; gamesPath?: undefined; packsDir?: undefined; reload?: undefined; cancelBackground?: undefined;
     };
@@ -220,14 +208,11 @@ export type WebOptions =
  * Everybody plays the same games in private mode; in public mode each visitor gets an isolated in-memory kernel.
  */
 export function createWeb(options: WebOptions) {
-  const uiMode = resolveUiMode(options.ui);
+  const uiDir = options.uiDir ?? defaultUiDir;
   const reactIndex = join(uiDir, "index.html");
-  if (uiMode === "react") {
-    if (!existsSync(reactIndex)) throw new Error("React web UI is not built. Run: pnpm --dir web-ui run build");
-    const entry = readFileSync(reactIndex, "utf8").match(/\/ui\/[\w-]+(?:\.[\w-]+)*\.js/)?.[0];
-    if (!entry || !existsSync(join(uiDir, entry.slice(1)))) throw new Error("React web UI build is incomplete. Run: pnpm --dir web-ui run build");
-  }
-  const useReact = uiMode === "react";
+  if (!existsSync(reactIndex)) throw new Error("Built UI missing; run pnpm --dir web-ui run build");
+  const entry = readFileSync(reactIndex, "utf8").match(/\/ui\/[\w-]+(?:\.[\w-]+)*\.js/)?.[0];
+  if (!entry || !existsSync(join(uiDir, entry.slice(1)))) throw new Error("Built UI missing; run pnpm --dir web-ui run build");
   const visitors = options.public, assets = visitors ? undefined : options.assets, debugStore = visitors ? undefined : options.debug;
   const { password, modelsPath, gamesPath, packsDir, reload, packFetch } = options;
   let kernel = options.kernel, packs = visitors ? visitors.packs : options.packs;
@@ -357,14 +342,9 @@ export function createWeb(options: WebOptions) {
     if (!admit(request)) { response.writeHead(password ? 401 : 403, password ? { "www-authenticate": 'Basic realm="Covel", charset="UTF-8"' } : {}).end(); return; }
     const language = canonicalLanguage(url.searchParams.get("language") ?? "en");
     if (request.method === "GET") {
-      if (useReact) {
-        if (url.pathname === "/") return sendReactHtml(response, reactIndex);
-        if (UI_ASSET.test(url.pathname)) return sendFile(response, join(uiDir, url.pathname.slice(1)), "public, max-age=31536000, immutable");
-        if (url.pathname === "/icon.png") return sendFile(response, join(page, "icon.png"));
-      } else {
-        const file = files[url.pathname] ?? (PAGE_MODULE.test(url.pathname) ? url.pathname.slice(1) : undefined);
-        if (file) return sendFile(response, join(page, file));
-      }
+      if (url.pathname === "/") return sendReactHtml(response, reactIndex);
+      if (UI_ASSET.test(url.pathname)) return sendFile(response, join(uiDir, url.pathname.slice(1)), "public, max-age=31536000, immutable");
+      if (url.pathname === "/icon.png") return sendFile(response, iconFile);
     }
     if (!["same-origin", "none", undefined].includes(request.headers["sec-fetch-site"] as string | undefined)) throw fail("not_allowed", "Not from another website");
 
@@ -815,5 +795,5 @@ async function sendFile(response: ServerResponse, path: string, cacheControl = "
   response.writeHead(200, {
     "content-type": mime[type] ?? "application/octet-stream", "x-content-type-options": "nosniff",
     "cache-control": cacheControl, "content-security-policy": "default-src 'self'",
-  }).end(type === ".ts" ? stripTypeScriptTypes(content.toString()) : content);
+  }).end(content);
 }

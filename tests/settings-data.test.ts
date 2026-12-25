@@ -14,7 +14,7 @@ import {
   sanitizePluginDefaults,
   type PluginSchemas,
   type StoreLike,
-} from "../web/page/settings-data.ts";
+} from "../web/shared/settings-data.ts";
 
 const NARRATOR_SCHEMAS: PluginSchemas = {
   "official.narrator": {
