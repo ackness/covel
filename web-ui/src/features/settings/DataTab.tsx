@@ -8,12 +8,73 @@ import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
 import {
-  MAX_SETTINGS_CHARS, applySettings, backupSettings, formatBytes,
+  CUSTOM_PREFIX, MAX_SETTINGS_CHARS, applySettings, backupSettings, collectSettings, formatBytes,
   parseSettingsJson, pluginSchemasOf, prepareSettingsExport, readSettingsBackup, resetSettings, restoreSettingsBackup,
+  type SettingsBundle,
 } from "@/lib/headless.ts";
 import { downloadBlob } from "@/lib/utils";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
+
+type ImportCategoryId = "general" | "appearance" | "scoped" | "reading" | "customThemes" | "pluginDefaults";
+const IMPORT_CATEGORIES: readonly { id: ImportCategoryId; labelKey: string; keys: readonly (keyof SettingsBundle)[] }[] = [
+  { id: "general", labelKey: "import_cat_general", keys: ["language", "soundEnabled", "soundVolume", "viewMode", "panelClosed", "developerMode"] },
+  { id: "appearance", labelKey: "import_cat_appearance", keys: ["theme", "mode", "appearance", "themeSettings"] },
+  { id: "scoped", labelKey: "import_cat_scoped", keys: ["worldAppearances", "gameAppearances"] },
+  { id: "reading", labelKey: "import_cat_reading", keys: ["readingWidth", "streamText", "updatesOpen", "visibleMessages"] },
+  { id: "customThemes", labelKey: "import_cat_custom_themes", keys: ["customThemes"] },
+  { id: "pluginDefaults", labelKey: "import_cat_plugin_defaults", keys: ["pluginDefaults"] },
+];
+
+function mergeSelectedSettings(current: SettingsBundle, imported: SettingsBundle, selected: ReadonlySet<ImportCategoryId>): SettingsBundle {
+  const merged: SettingsBundle = { ...current };
+  for (const cat of IMPORT_CATEGORIES) {
+    if (!selected.has(cat.id)) continue;
+    for (const k of cat.keys) {
+      if (imported[k] !== undefined) (merged as Record<string, unknown>)[k] = imported[k];
+      else delete merged[k];
+    }
+  }
+  const hasCustom = (id: string) => (merged.customThemes ?? []).some((item) => `${CUSTOM_PREFIX}${item.id}` === id);
+  if (merged.theme?.startsWith(CUSTOM_PREFIX) && !hasCustom(merged.theme)) delete merged.theme;
+  for (const field of ["worldAppearances", "gameAppearances"] as const) {
+    const map = merged[field];
+    if (!map) continue;
+    const clean = Object.fromEntries(
+      Object.entries(map)
+        .map(([id, e]) => [id, e.theme?.startsWith(CUSTOM_PREFIX) && !hasCustom(e.theme) ? (({ theme: _, ...rest }) => rest)(e) : e] as const)
+        .filter(([, e]) => Object.keys(e).length > 0),
+    );
+    if (Object.keys(clean).length > 0) merged[field] = clean;
+    else delete merged[field];
+  }
+  return merged;
+}
+
+function ImportCategoryPicker({
+  categories, desc, selectedRef, t,
+}: { categories: readonly (typeof IMPORT_CATEGORIES)[number][]; desc: string; selectedRef: { current: Set<ImportCategoryId> }; t: (key: string) => string }) {
+  const [checked, setChecked] = useState<Set<ImportCategoryId>>(() => new Set(selectedRef.current));
+  const toggle = (id: ImportCategoryId) => setChecked((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    selectedRef.current = next;
+    return next;
+  });
+  return (
+    <span data-slot="import-category-picker" className="block space-y-2">
+      <span className="block">{desc}</span>
+      <span className="flex flex-col gap-1.5 pt-1">
+        {categories.map((cat) => (
+          <label key={cat.id} className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+            <input type="checkbox" checked={checked.has(cat.id)} onChange={() => toggle(cat.id)} className="size-3.5 accent-primary" />
+            <span>{t(cat.labelKey)}</span>
+          </label>
+        ))}
+      </span>
+    </span>
+  );
+}
 
 type AssetItem = { id: string; kind: "image" | "audio"; status: "pending" | "ready" | "failed"; mime?: string; bytes?: number; label?: string };
 type AssetList = { items: AssetItem[]; totalBytes: number; maxTotalBytes: number };
@@ -76,15 +137,30 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) 
       setErrorMsg(t("data_import_rejected"));
       return;
     }
+    const present = IMPORT_CATEGORIES.filter((cat) => cat.keys.some((k) => res.settings[k] !== undefined));
+    const selectedRef = { current: new Set<ImportCategoryId>(present.map((c) => c.id)) };
     const ok = await confirm({
-      title: t("confirm_import_title"),
-      description: t("confirm_import_body"),
+      title: present.length > 0 ? t("import_select_title") : t("confirm_import_title"),
+      description:
+        present.length > 0 ? (
+          <ImportCategoryPicker categories={present} desc={t("import_select_desc")} selectedRef={selectedRef} t={t} />
+        ) : (
+          t("confirm_import_body")
+        ),
       confirmLabel: t("confirm"),
       cancelLabel: t("cancel"),
       variant: "destructive",
+      onConfirm: () => {
+        if (present.length > 0 && selectedRef.current.size === 0) return t("no_changes");
+        return undefined;
+      },
     });
     if (!ok) return;
-    const applied = applySettings(res.settings);
+    const toApply =
+      present.length > 0 && selectedRef.current.size < present.length
+        ? mergeSelectedSettings(collectSettings(undefined, schemas), res.settings, selectedRef.current)
+        : res.settings;
+    const applied = applySettings(toApply);
     if (!applied.ok) {
       setErrorMsg(t("unavailable"));
       return;

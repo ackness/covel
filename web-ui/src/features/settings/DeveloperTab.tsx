@@ -1,4 +1,4 @@
-import { RefreshCw, Terminal, Trash2 } from "lucide-react";
+import { ChevronDown, RefreshCw, Terminal, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { postApi, type DebugReportView } from "@/api/client.ts";
 import { useConfirm } from "@/components/ConfirmDialog.tsx";
@@ -6,10 +6,47 @@ import { EmptyState, MeterBar, PanelSection, StatusBadge, SurfaceCard } from "@/
 import { Alert } from "@/components/ui/alert.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
 import type { DebugRetentionView } from "../../../../web/messages.ts";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
+
+type DebugCallDetail = { messages?: unknown; tools?: unknown; reasoning?: string; output?: unknown };
+type DetailedCall = DebugReportView["calls"][number] & { detail?: DebugCallDetail };
+
+const fmtTrace = (v: unknown) => {
+  if (typeof v === "string") return v;
+  try { return JSON.stringify(v, null, 2); } catch { return String(v); }
+};
+
+function TraceDetailDisclosure({ detail, t }: { detail: DebugCallDetail | undefined; t: (key: string) => string }) {
+  const [open, setOpen] = useState(false);
+  const sections = detail
+    ? ([["messages", "dev_trace_prompt", detail.messages], ["tools", "dev_trace_tools", detail.tools], ["reasoning", "dev_trace_reasoning", detail.reasoning], ["output", "dev_trace_raw", detail.output]] as const)
+        .filter(([, , val]) => val !== undefined && val !== null && (typeof val !== "string" || val.trim().length > 0) && (!Array.isArray(val) || val.length > 0))
+    : [];
+  if (sections.length === 0) return null;
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="pt-1.5">
+      <CollapsibleTrigger asChild>
+        <Button variant="ghost" size="xs" data-slot="dev-trace-toggle" className="h-6 gap-1 px-1.5 text-muted-foreground hover:text-foreground">
+          <ChevronDown className={open ? "size-3 rotate-180 transition-transform" : "size-3 transition-transform"} aria-hidden="true" />
+          <span>{t("dev_trace_expand")}</span>
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent data-slot="dev-trace-detail" className="mt-1.5 space-y-2 border-t border-border/70 pt-2">
+        <div className="flex justify-end"><Badge variant="outline" className="text-[10px]">{t("dev_trace_redacted")}</Badge></div>
+        {sections.map(([key, labelKey, val]) => (
+          <div key={key} className="space-y-1">
+            <div className="text-[11px] font-medium text-muted-foreground">{t(labelKey)}</div>
+            <pre className="covel-scroll max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-sm border border-border bg-secondary/40 p-2 font-mono text-[11px] leading-relaxed text-foreground">{fmtTrace(val)}</pre>
+          </div>
+        ))}
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
 
 const ALL_GAMES = "__covel_all_games__";
 const DAY_PRESETS = [1, 7, 30, 90];
@@ -204,7 +241,7 @@ export function DeveloperTab() {
 
         {report && report.calls.length > 0 ? (
           <div className="space-y-2">
-            {report.calls.map((c) => (
+            {(report.calls as DetailedCall[]).map((c) => (
               <SurfaceCard key={`${c.game}:${c.step}:${c.id}:${c.time}`} className="space-y-1 py-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -217,6 +254,7 @@ export function DeveloperTab() {
                 <div className="covel-tabular text-xs text-muted-foreground">
                   {`${t("debug_input", { count: c.input })} / ${t("debug_output", { count: c.output })} | ${t("debug_cache")} ${c.cacheShare}% | ${c.ms} ms | ${fmtCost(c.cost)}`}
                 </div>
+                <TraceDetailDisclosure detail={c.detail} t={t} />
               </SurfaceCard>
             ))}
           </div>
