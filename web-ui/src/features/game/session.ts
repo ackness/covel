@@ -120,13 +120,14 @@ export class GameSession {
   private rawPreview = "";
   private rawReasoning = "";
   private previewRaf: number | null = null;
-  private altState: { parent: number; text: string; remaining: number } | null = null;
+  private altRunSeq = 0;
+  private altState: { runId: number; parent: number; text: string; remaining: number; respondRequest?: string; narrativeSeq?: number } | null = null;
   private altNextPending = false;
   private screenHead: ShownStep | undefined;
   private lastCall: { what: string; request: string; text?: string; arrived: boolean } | undefined;
   private afterAuto: (() => void) | undefined;
   private pendingError: Failure | undefined;
-  private pendingRewrite: OpenHandoff["rewrite"] | undefined;
+  private pendingRewrite: (OpenHandoff["rewrite"] & { altRunId?: number }) | undefined;
   private pendingEdit: PendingEdit | undefined;
   private pendingRemap: string | undefined;
   private liveStepPending = false;
@@ -309,6 +310,8 @@ export class GameSession {
   }
 
   private cancelAlts(emit = true): void {
+    this.altRunSeq += 1;
+    if (this.pendingRewrite?.altRunId !== undefined) this.pendingRewrite = undefined;
     this.altState = null;
     this.altNextPending = false;
     if (emit && this.snap.generatingAlts) this.emit({ generatingAlts: false });
@@ -321,10 +324,11 @@ export class GameSession {
   generateAlternatives = (step: ShownStep): void => {
     if (this.busy() || this.altState || step.parent === null || !step.said) return;
     this.stopAuto(false);
-    this.altState = { parent: step.parent, text: step.said, remaining: 2 };
+    const runId = ++this.altRunSeq;
+    this.altState = { runId, parent: step.parent, text: step.said, remaining: 2 };
     this.altNextPending = false;
     this.emit({ generatingAlts: true, autoCompareSeq: null });
-    void this.rewrite(step.parent, step.said);
+    void this.rewrite(step.parent, step.said, runId);
   };
 
   private currentEdit(fallbackText?: string): PendingEdit | undefined {
@@ -730,7 +734,7 @@ export class GameSession {
       this.emit({ sending: false, ...(navOnly ? {} : { needsModelConfirm: false }) });
       if (this.altNextPending && this.altState) {
         this.altNextPending = false;
-        void this.rewrite(this.altState.parent, this.altState.text);
+        void this.rewrite(this.altState.parent, this.altState.text, this.altState.runId);
       }
       return true;
     }
@@ -800,7 +804,8 @@ export class GameSession {
     return { ok: false, code: err.code, message: err.message || this.host.t(err.code) };
   };
 
-  private finishRewrite(rw: { text: string; request: string; parent: number }): void {
+  private finishRewrite(rw: { text: string; request: string; parent: number; altRunId?: number }): void {
+    if (rw.altRunId !== undefined && this.altState?.runId !== rw.altRunId) return;
     if (
       this.screenHead &&
       this.screenHead.request === rw.request &&
@@ -809,8 +814,12 @@ export class GameSession {
     ) {
       if (this.snap.editing) this.setEditing(undefined, false);
       void this.call("main@1/respond", { text: rw.text }, undefined, this.screenHead.seq);
+      if (rw.altRunId !== undefined && this.altState?.runId === rw.altRunId) {
+        this.altState.respondRequest = this.lastCall?.request;
+        this.altState.narrativeSeq = undefined;
+      }
     } else {
-      this.cancelAlts();
+      if (rw.altRunId !== undefined) this.cancelAlts();
       if (!this.host.getDraft()) this.host.setDraft(rw.text);
       this.emit({
         notice: {
@@ -822,16 +831,17 @@ export class GameSession {
     }
   }
 
-  rewrite = async (parent: number, text: string): Promise<void> => {
+  rewrite = async (parent: number, text: string, altRunId?: number): Promise<void> => {
     const before = this.snap.seen;
     const ok = await this.call("kernel@1/goto", { step: parent }, () => void this.rewrite(parent, text), this.snap.seen, text);
+    if (altRunId !== undefined && this.altState?.runId !== altRunId) return;
     if (!ok || this.ac.signal.aborted || this.navigating) {
-      this.cancelAlts();
+      if (altRunId !== undefined) this.cancelAlts();
       return;
     }
     const request = this.lastCall?.request;
     if (!request) return;
-    const rw = { text, request, parent };
+    const rw = { text, request, parent, ...(altRunId !== undefined ? { altRunId } : {}) };
     const viewsPending =
       this.snap.seen === before ||
       (this.screenHead?.request === request && this.snap.seen !== this.screenHead.seq);
@@ -908,14 +918,13 @@ export class GameSession {
 
   private receive(event: ScreenEvent): void {
     if (this.ac.signal.aborted) return;
-    const maybeReasoning = event as ScreenEvent | { type: "reasoning"; text: string };
-    if (maybeReasoning.type === "reasoning") {
-      this.rawReasoning += maybeReasoning.text;
-      if (!this.snap.working) this.emit({ working: true });
-      this.schedulePreviewFlush();
-      return;
-    }
     switch (event.type) {
+      case "reasoning": {
+        this.rawReasoning += event.text;
+        if (!this.snap.working) this.emit({ working: true });
+        this.schedulePreviewFlush();
+        return;
+      }
       case "removed": {
         const info = this.host.getInfo();
         if (info?.publicMode && this.host.isRemoving()) return;
@@ -979,8 +988,7 @@ export class GameSession {
 
         const turnReasoning: Record<number, string> = {};
         for (const s of event.steps) {
-          const fromStep = (s as ShownStep & { reasoning?: string }).reasoning?.trim();
-          const saved = fromStep || this.snap.turnReasoning[s.seq];
+          const saved = s.reasoning?.trim() || this.snap.turnReasoning[s.seq];
           if (saved) turnReasoning[s.seq] = saved;
         }
         const turnCount = event.steps.filter((s) => s.said || s.shows.some((x) => x.story)).length;
@@ -1003,7 +1011,7 @@ export class GameSession {
         this.screenHead = event.step;
         this.markStepArrived(event.step);
         this.cancelPreviewRaf();
-        const stepReasoning = ((event.step as ShownStep & { reasoning?: string }).reasoning ?? this.rawReasoning).trim();
+        const stepReasoning = (event.step.reasoning ?? this.rawReasoning).trim();
         this.rawPreview = "";
         this.rawReasoning = "";
         this.liveStepPending = true;
@@ -1011,6 +1019,13 @@ export class GameSession {
           if (s.block.type === "sound" && !s.block.loop) this.sound?.playOnce(s.block.asset);
         }
         const hasStory = event.step.shows.some((s) => s.story);
+        if (
+          this.altState?.respondRequest &&
+          event.step.request === this.altState.respondRequest &&
+          (event.step.versions?.length || hasStory)
+        ) {
+          this.altState.narrativeSeq = event.step.seq;
+        }
         this.emit({
           steps: [...this.snap.steps, event.step],
           preview: "",
@@ -1094,14 +1109,16 @@ export class GameSession {
           this.finishRewrite(rw);
         } else if (this.altState) {
           if (fromLiveStep) {
-            this.altState.remaining -= 1;
-            if (this.altState.remaining > 0) {
+            const alt = this.altState;
+            alt.remaining -= 1;
+            if (alt.remaining > 0) {
               if (this.snap.sending) this.altNextPending = true;
-              else void this.rewrite(this.altState.parent, this.altState.text);
+              else void this.rewrite(alt.parent, alt.text, alt.runId);
             } else {
+              const compareSeq = alt.narrativeSeq ?? this.screenHead?.seq ?? null;
               this.altState = null;
               this.altNextPending = false;
-              this.emit({ generatingAlts: false, autoCompareSeq: this.screenHead?.seq ?? null });
+              this.emit({ generatingAlts: false, autoCompareSeq: compareSeq });
             }
           } else if (!this.snap.sending) {
             this.cancelAlts();

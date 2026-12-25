@@ -1,6 +1,6 @@
 import {
   BookOpen, Compass, Download, Eye, Globe, HardDrive, Maximize2, Moon, Package, Palette,
-  RotateCcw, Settings, ShieldAlert, Sparkles, Sun, VolumeX,
+  RotateCcw, Settings, ShieldAlert, Sparkles, Sun, Volume2, VolumeX,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { KeyCap } from "@/components/KeyCap.tsx";
@@ -66,7 +66,14 @@ export function CommandPalette() {
           { id: "game:view", group: "game" as const, label: `${t("view_read")} / ${t("view_stage")}`, keywords: "read stage view mode", icon: <Eye className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("toggle-view") },
           { id: "game:immersive", group: "game" as const, label: t("stage_immersive"), keywords: "immersive fullscreen stage", icon: <Maximize2 className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("immersive") },
         ] : []),
-        { id: "game:mute", group: "game", label: t("sound_mute"), keywords: "mute audio sound", icon: <VolumeX className="size-3.5" aria-hidden="true" />, run: () => emitGameCmd("mute") },
+        {
+          id: "game:mute",
+          group: "game",
+          label: activeGame?.muted ? t("sound_unmute") : t("sound_mute"),
+          keywords: "mute unmute audio sound",
+          icon: activeGame?.muted ? <Volume2 className="size-3.5" aria-hidden="true" /> : <VolumeX className="size-3.5" aria-hidden="true" />,
+          run: () => emitGameCmd("mute"),
+        },
         { id: "game:export-md", group: "game", label: t("export_markdown"), keywords: "export markdown md story", icon: <Download className="size-3.5" aria-hidden="true" />, run: exportMarkdown },
         { id: "game:adjust", group: "game", label: t("adjust"), keywords: "game settings plugins branches", icon: <Settings className="size-3.5" aria-hidden="true" />, run: () => setGameSettingsOpen(true) },
         { id: "nav:home", group: "nav", label: t("worlds"), keywords: "home worlds lobby", icon: <Globe className="size-3.5" aria-hidden="true" />, run: navigateHome },
@@ -91,7 +98,7 @@ export function CommandPalette() {
       list.push({ id: `save:${g.id}`, group: "saves", label: g.title || g.id, hint: g.world ?? undefined, keywords: `${g.title ?? ""} ${g.id} ${g.world ?? ""}`, icon: <BookOpen className="size-3.5" aria-hidden="true" />, run: () => navigateGame(g.id) });
     }
     return list;
-  }, [info, encodedGameId, activeGame?.hasScene, activeGame?.undoable, dualMode, activeMode, safeMode, t, exportMarkdown, setGameSettingsOpen, navigateHome, openSettings, toggleMode, exitSafeMode, enterSafeMode, setLookingAt, navigateGame]);
+  }, [info, encodedGameId, activeGame?.hasScene, activeGame?.undoable, activeGame?.muted, dualMode, activeMode, safeMode, t, exportMarkdown, setGameSettingsOpen, navigateHome, openSettings, toggleMode, exitSafeMode, enterSafeMode, setLookingAt, navigateGame]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

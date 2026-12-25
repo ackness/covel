@@ -1,5 +1,5 @@
 import { Check, Moon, PlugZap, Sun } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { postApi } from "@/api/client.ts";
 import { SecretInput } from "@/components/SecretInput.tsx";
 import { SegmentedControl } from "@/components/SegmentedControl.tsx";
@@ -23,6 +23,13 @@ const PRESETS: readonly { label: string; name: string; type: ProviderType; url: 
 
 type StepId = "lang" | "model" | "theme";
 
+function resolveOnboardingModel(providerName: string, rawModel: string): { model: string; fullRef: string } {
+  const trimmed = rawModel.trim();
+  const prefix = `${providerName}/`;
+  const model = trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed;
+  return { model, fullRef: model ? `${prefix}${model}` : "" };
+}
+
 /** Compact non-blocking 3-step setup wizard (Language -> optional Quick Model -> Theme Pack). */
 export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (next: boolean) => void }) {
   const { info, language, activeTheme, activeMode, dualMode, setLanguage, setTheme, setEffectiveMode, refreshStart, t } = useApp();
@@ -33,9 +40,18 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
   const [stepIndex, setStepIndex] = useState(0);
   const [draft, setDraft] = useState(() => ({ name: PRESETS[0]!.name, type: PRESETS[0]!.type, url: PRESETS[0]!.url, apiKey: "", model: PRESETS[0]!.model }));
   const [busy, setBusy] = useState<"idle" | "test" | "save">("idle");
-  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [status, setStatus] = useState<{ ok: boolean; text: string; key: string } | null>(null);
+  const testReqRef = useRef(0);
+  const draftKey = JSON.stringify([draft.name, draft.type, draft.url.trim(), draft.apiKey, draft.model.trim()]);
+  const resolved = resolveOnboardingModel(draft.name, draft.model);
 
-  useEffect(() => { if (open) { setStepIndex(0); setStatus(null); } }, [open]);
+  useEffect(() => {
+    testReqRef.current += 1;
+    setStatus(null);
+    setBusy("idle");
+    setDraft((d) => (d.apiKey ? { ...d, apiKey: "" } : d));
+    if (open) setStepIndex(0);
+  }, [open]);
   if (!info) return null;
 
   const idx = Math.min(stepIndex, steps.length - 1);
@@ -43,7 +59,21 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
   const isLast = idx === steps.length - 1;
   const builtin = info.themes.filter((item) => isBuiltinTheme(item.id));
   const themeChoices = builtin.length > 0 ? builtin : info.themes.slice(0, 5);
-  const finish = () => { try { localStorage.setItem("onboardingDone", "1"); } catch {} onOpenChange(false); };
+  const updateDraft = (fn: (d: typeof draft) => typeof draft) => {
+    if (busy === "save") return;
+    testReqRef.current += 1;
+    if (busy === "test") setBusy("idle");
+    setStatus(null);
+    setDraft(fn);
+  };
+  const visibleStatus = status && status.key === draftKey ? status : null;
+  const finish = () => {
+    testReqRef.current += 1;
+    setStatus(null);
+    setDraft((d) => (d.apiKey ? { ...d, apiKey: "" } : d));
+    try { localStorage.setItem("onboardingDone", "1"); } catch {}
+    onOpenChange(false);
+  };
 
   const providerPayload = () => ({
     name: draft.name,
@@ -53,25 +83,30 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
   });
 
   const handleTest = async () => {
-    if (!draft.model.trim() || busy !== "idle") return;
+    if (!resolved.model || busy !== "idle") return;
+    const reqId = ++testReqRef.current;
+    const reqKey = draftKey;
     setBusy("test");
     setStatus(null);
     const { name: provider, ...rest } = providerPayload();
-    const res = await postApi<{ ok: true } | { ok: false; error: string }>("/models/test", { provider, ...rest, model: draft.model.trim() });
+    const res = await postApi<{ ok: true } | { ok: false; error: string }>("/models/test", { provider, ...rest, model: resolved.model });
+    if (reqId !== testReqRef.current) return;
     setBusy("idle");
-    if ("ok" in res && res.ok) setStatus({ ok: true, text: t("test_ok") });
-    else setStatus({ ok: false, text: typeof res.error === "string" ? res.error : res.error.message || t(res.error.code) });
+    if ("ok" in res && res.ok) setStatus({ ok: true, text: t("test_ok"), key: reqKey });
+    else setStatus({ ok: false, text: typeof res.error === "string" ? res.error : res.error.message || t(res.error.code), key: reqKey });
   };
 
   const handleSaveModel = async () => {
-    const cleanModel = draft.model.trim();
-    if (!cleanModel || busy !== "idle") return;
+    if (!resolved.fullRef || busy !== "idle") return;
+    const reqId = ++testReqRef.current;
+    const reqKey = draftKey;
     setBusy("save");
     setStatus(null);
     const res = await postApi<{ ok: true }>("/models", {
       providers: [providerPayload()],
-      text: { default: cleanModel.startsWith(`${draft.name}/`) ? cleanModel : `${draft.name}/${cleanModel}` },
+      text: { default: resolved.fullRef },
     });
+    if (reqId !== testReqRef.current) return;
     setBusy("idle");
     if ("ok" in res && res.ok) {
       setDraft((d) => ({ ...d, apiKey: "" }));
@@ -81,7 +116,7 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
       toast({ title: t("saved"), variant: "success" });
       setStepIndex(steps.length - 1);
     } else {
-      setStatus({ ok: false, text: res.error.message || t(res.error.code) });
+      setStatus({ ok: false, text: res.error.message || t(res.error.code), key: reqKey });
     }
   };
 
@@ -116,23 +151,23 @@ export function OnboardingDialog({ open, onOpenChange }: { open: boolean; onOpen
               <p className="text-sm text-muted-foreground">{t("onboarding_model_desc")}</p>
               <div className="flex flex-wrap gap-1.5">
                 {PRESETS.map((p) => (
-                  <Button key={p.name} size="xs" variant={draft.name === p.name ? "primary" : "outline"} onClick={() => { setDraft((d) => ({ ...d, name: p.name, type: p.type, url: p.url, model: p.model })); setStatus(null); }}>
+                  <Button key={p.name} size="xs" variant={draft.name === p.name ? "primary" : "outline"} disabled={busy === "save"} onClick={() => updateDraft(() => ({ name: p.name, type: p.type, url: p.url, apiKey: "", model: p.model }))}>
                     {p.label}
                   </Button>
                 ))}
               </div>
               <div className="space-y-2">
-                <Input value={draft.url} onChange={(e) => setDraft((d) => ({ ...d, url: e.target.value }))} placeholder={t("provider_url_default")} aria-label={t("provider_url")} />
-                <SecretInput value={draft.apiKey} onChange={(e) => setDraft((d) => ({ ...d, apiKey: e.target.value }))} placeholder={t("public_key_placeholder")} aria-label={t("api_key")} showLabel={t("show_secret")} hideLabel={t("hide_secret")} />
-                <Input value={draft.model} onChange={(e) => setDraft((d) => ({ ...d, model: e.target.value }))} placeholder={t("public_model_placeholder")} aria-label={t("role_default")} />
+                <Input disabled={busy === "save"} value={draft.url} onChange={(e) => updateDraft((d) => ({ ...d, url: e.target.value }))} placeholder={t("provider_url_default")} aria-label={t("provider_url")} />
+                <SecretInput disabled={busy === "save"} value={draft.apiKey} onChange={(e) => updateDraft((d) => ({ ...d, apiKey: e.target.value }))} placeholder={t("public_key_placeholder")} aria-label={t("api_key")} showLabel={t("show_secret")} hideLabel={t("hide_secret")} />
+                <Input disabled={busy === "save"} value={draft.model} onChange={(e) => updateDraft((d) => ({ ...d, model: e.target.value }))} placeholder={t("public_model_placeholder")} aria-label={t("role_default")} />
               </div>
-              {status ? <Alert variant={status.ok ? "success" : "destructive"}>{status.text}</Alert> : null}
+              {visibleStatus ? <Alert variant={visibleStatus.ok ? "success" : "destructive"}>{visibleStatus.text}</Alert> : null}
               <div className="flex flex-wrap items-center gap-2">
-                <Button variant="secondary" size="sm" loading={busy === "test"} disabled={busy !== "idle" || !draft.model.trim()} onClick={() => void handleTest()}>
+                <Button variant="secondary" size="sm" loading={busy === "test"} disabled={busy !== "idle" || !resolved.model} onClick={() => void handleTest()}>
                   <PlugZap aria-hidden="true" />
                   {busy === "test" ? t("testing") : t("test_connection")}
                 </Button>
-                <Button variant="primary" size="sm" loading={busy === "save"} disabled={busy !== "idle" || !draft.model.trim()} onClick={() => void handleSaveModel()}>
+                <Button variant="primary" size="sm" loading={busy === "save"} disabled={busy !== "idle" || !resolved.fullRef} onClick={() => void handleSaveModel()}>
                   {t("save")}
                 </Button>
               </div>

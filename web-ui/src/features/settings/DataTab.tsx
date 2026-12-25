@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
 import {
-  CUSTOM_PREFIX, MAX_SETTINGS_CHARS, applySettings, backupSettings, collectSettings, formatBytes,
+  MAX_SETTINGS_CHARS, applySettings, backupSettings, formatBytes,
   parseSettingsJson, pluginSchemasOf, prepareSettingsExport, readSettingsBackup, resetSettings, restoreSettingsBackup,
   type SettingsBundle,
 } from "@/lib/headless.ts";
@@ -25,31 +25,6 @@ const IMPORT_CATEGORIES: readonly { id: ImportCategoryId; labelKey: string; keys
   { id: "customThemes", labelKey: "import_cat_custom_themes", keys: ["customThemes"] },
   { id: "pluginDefaults", labelKey: "import_cat_plugin_defaults", keys: ["pluginDefaults"] },
 ];
-
-function mergeSelectedSettings(current: SettingsBundle, imported: SettingsBundle, selected: ReadonlySet<ImportCategoryId>): SettingsBundle {
-  const merged: SettingsBundle = { ...current };
-  for (const cat of IMPORT_CATEGORIES) {
-    if (!selected.has(cat.id)) continue;
-    for (const k of cat.keys) {
-      if (imported[k] !== undefined) (merged as Record<string, unknown>)[k] = imported[k];
-      else delete merged[k];
-    }
-  }
-  const hasCustom = (id: string) => (merged.customThemes ?? []).some((item) => `${CUSTOM_PREFIX}${item.id}` === id);
-  if (merged.theme?.startsWith(CUSTOM_PREFIX) && !hasCustom(merged.theme)) delete merged.theme;
-  for (const field of ["worldAppearances", "gameAppearances"] as const) {
-    const map = merged[field];
-    if (!map) continue;
-    const clean = Object.fromEntries(
-      Object.entries(map)
-        .map(([id, e]) => [id, e.theme?.startsWith(CUSTOM_PREFIX) && !hasCustom(e.theme) ? (({ theme: _, ...rest }) => rest)(e) : e] as const)
-        .filter(([, e]) => Object.keys(e).length > 0),
-    );
-    if (Object.keys(clean).length > 0) merged[field] = clean;
-    else delete merged[field];
-  }
-  return merged;
-}
 
 function ImportCategoryPicker({
   categories, desc, selectedRef, t,
@@ -156,11 +131,10 @@ export function DataTab({ onSettingsSynced }: { onSettingsSynced: () => void }) 
       },
     });
     if (!ok) return;
-    const toApply =
-      present.length > 0
-        ? mergeSelectedSettings(collectSettings(undefined, schemas), res.settings, selectedRef.current)
-        : res.settings;
-    const applied = applySettings(toApply);
+    const selectedKeys = present.length > 0
+      ? new Set(IMPORT_CATEGORIES.filter((cat) => selectedRef.current.has(cat.id)).flatMap((cat) => cat.keys))
+      : undefined;
+    const applied = applySettings(res.settings, undefined, selectedKeys);
     if (!applied.ok) {
       setErrorMsg(t("unavailable"));
       return;

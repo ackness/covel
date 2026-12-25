@@ -289,22 +289,58 @@ function writePrefTransaction(store: StoreLike, writes: readonly [string, string
   }
 }
 
-export function applySettings(s: SettingsBundle, store: StoreLike | undefined = defStore()): StorageResult {
+export function applySettings(
+  s: SettingsBundle,
+  store: StoreLike | undefined = defStore(),
+  keys?: ReadonlySet<keyof SettingsBundle>,
+): StorageResult {
   if (!store) return { ok: true };
-  const scopedWrites = new Map<string, string | undefined>(listScopedAppearanceKeys(store).map((k) => [k, undefined]));
-  for (const [scope, map] of [["world", s.worldAppearances], ["game", s.gameAppearances]] as const)
-    for (const [id, val] of Object.entries(map ?? {})) if (isValidScopeId(id) && Object.keys(val).length > 0) scopedWrites.set(scopedAppearanceKey(scope, id), JSON.stringify(val));
-  const writes: [string, string | undefined][] = [
-    ...STR_KEYS.map((k): [string, string | undefined] => [k, s[k]]),
-    ...BOOL_KEYS.map((k): [string, string | undefined] => [k, s[k] !== undefined ? (s[k] ? "1" : "0") : undefined]),
-    ["soundVolume", s.soundVolume !== undefined ? String(s.soundVolume) : undefined],
-    ["visibleMessages", s.visibleMessages !== undefined ? String(s.visibleMessages) : undefined],
-    ["appearance", s.appearance && Object.keys(s.appearance).length ? JSON.stringify(s.appearance) : undefined],
-    ["customThemes", s.customThemes?.length ? JSON.stringify(s.customThemes) : undefined],
-    [THEME_SETTINGS_KEY, s.themeSettings && Object.keys(s.themeSettings).length ? JSON.stringify(s.themeSettings) : undefined],
-    ["pluginDefaults", s.pluginDefaults && Object.keys(s.pluginDefaults).length ? JSON.stringify(s.pluginDefaults) : undefined],
-    ...scopedWrites.entries(),
-  ];
+  const pick = (k: keyof SettingsBundle) => !keys || keys.has(k);
+  const rawCustom = pick("customThemes") ? s.customThemes : readJson(store, "customThemes");
+  const customIds = new Set(
+    Array.isArray(rawCustom) ? rawCustom.flatMap((x) => (isObj(x) && typeof x.id === "string" ? [`${CUSTOM_PREFIX}${x.id}`] : [])) : [],
+  );
+  const keepTheme = (ref?: string) => Boolean(ref) && (!ref!.startsWith(CUSTOM_PREFIX) || customIds.has(ref!));
+  const cleanScoped = (val: ScopedAppearance): ScopedAppearance =>
+    val.theme && !keepTheme(val.theme) ? (({ theme: _, ...rest }) => rest)(val) : val;
+
+  const scopedWrites = new Map<string, string | undefined>();
+  const existingScoped = listScopedAppearanceKeys(store);
+  for (const [scope, field] of [["world", "worldAppearances"], ["game", "gameAppearances"]] as const) {
+    const prefix = scopedAppearanceKey(scope, "");
+    if (pick(field)) {
+      for (const k of existingScoped) if (k.startsWith(prefix)) scopedWrites.set(k, undefined);
+      for (const [id, rawVal] of Object.entries(s[field] ?? {})) {
+        const val = cleanScoped(rawVal);
+        if (isValidScopeId(id) && Object.keys(val).length > 0) scopedWrites.set(scopedAppearanceKey(scope, id), JSON.stringify(val));
+      }
+    } else if (pick("customThemes")) {
+      for (const k of existingScoped) {
+        if (!k.startsWith(prefix)) continue;
+        const parsed = readJson(store, k);
+        if (isObj(parsed) && typeof parsed.theme === "string" && !keepTheme(parsed.theme)) {
+          const { theme: _, ...rest } = parsed;
+          scopedWrites.set(k, Object.keys(rest).length > 0 ? JSON.stringify(rest) : undefined);
+        }
+      }
+    }
+  }
+  const writes: [string, string | undefined][] = [];
+  for (const k of STR_KEYS) {
+    if (pick(k)) writes.push([k, k === "theme" ? (keepTheme(s.theme) ? s.theme : undefined) : s[k]]);
+    else if (k === "theme" && pick("customThemes")) {
+      const cur = store.getItem("theme");
+      if (cur && !keepTheme(cur)) writes.push(["theme", undefined]);
+    }
+  }
+  for (const k of BOOL_KEYS) if (pick(k)) writes.push([k, s[k] !== undefined ? (s[k] ? "1" : "0") : undefined]);
+  if (pick("soundVolume")) writes.push(["soundVolume", s.soundVolume !== undefined ? String(s.soundVolume) : undefined]);
+  if (pick("visibleMessages")) writes.push(["visibleMessages", s.visibleMessages !== undefined ? String(s.visibleMessages) : undefined]);
+  if (pick("appearance")) writes.push(["appearance", s.appearance && Object.keys(s.appearance).length ? JSON.stringify(s.appearance) : undefined]);
+  if (pick("customThemes")) writes.push(["customThemes", s.customThemes?.length ? JSON.stringify(s.customThemes) : undefined]);
+  if (pick("themeSettings")) writes.push([THEME_SETTINGS_KEY, s.themeSettings && Object.keys(s.themeSettings).length ? JSON.stringify(s.themeSettings) : undefined]);
+  if (pick("pluginDefaults")) writes.push(["pluginDefaults", s.pluginDefaults && Object.keys(s.pluginDefaults).length ? JSON.stringify(s.pluginDefaults) : undefined]);
+  writes.push(...scopedWrites.entries());
   if (writes.some(([k, v]) => v && (k === "appearance" || k === THEME_SETTINGS_KEY || scopedWrites.has(k)) && v.length > APPEARANCE_LIMITS.maxJsonChars)) return { ok: false, reason: "invalid_size" };
   return writePrefTransaction(store, writes);
 }

@@ -27,6 +27,7 @@ export type ActiveGameBridge = {
   steps: readonly ShownStep[];
   hasScene: boolean;
   undoable: boolean;
+  muted: boolean;
   views: ViewsEvent | null;
   error: string;
   call: (name: string, input: Json, at?: number) => Promise<GameCallResult>;
