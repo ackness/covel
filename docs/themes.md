@@ -87,7 +87,7 @@ Every visible UI primitive and feature container carries a semantic `data-slot="
 | **Visual-Novel Stage** | `stage`, `stage-viewport`, `stage-backdrop`, `stage-cast`, `stage-actor`, `stage-portrait`, `stage-dialogue`, `stage-nameplate`, `stage-speaker`, `stage-topbar`, `stage-controls` |
 | **Side & Floating Panel** | `side-panel`, `side-resize-handle`, `side-tabs`, `tab-unread`, `side-card`, `card-row`, `panel-pop-out`, `floating-panel`, `floating-panel-header`, `floating-panel-drag`, `floating-panel-body`, `floating-panel-reset`, `floating-panel-dock`, `floating-panel-resize`, `floating-placeholder`, `relations-graph`, `relations-expand`, `relations-dialog`, `relations-loading`, `relations-error` |
 | **World Author & Editor** | `world-author`, `author-error`, `world-editor`, `world-editor-dialog`, `editor-language`, `editor-status` |
-| **Settings & Game Settings** | `appearance-tab`, `appearance-scope`, `appearance-preview`, `theme-settings-section`, `game-theme-settings`, `provider-presets`, `schema-form` |
+| **Settings & Game Settings** | `appearance-tab`, `appearance-scope`, `appearance-mode`, `appearance-preview`, `theme-settings-section`, `game-theme-settings`, `provider-presets`, `schema-form` |
 | **UI Kit & Overlays** | `number-stepper`, `number-stepper-input`, `number-stepper-hint`, `segmented-control`, `segmented-control-item`, `action-bar`, `action-bar-start`, `action-bar-dirty`, `action-bar-end`, `secret-input`, `search-field`, `keycap`, `setting-row`, `panel-section`, `surface-card`, `meter-bar`, `empty-state`, `confirm-dialog`, `confirm-overlay`, `dialog-content`, `sheet-content`, `toast`, `toast-viewport`, `error-overlay` |
 | **Safe Mode & Rescue** | `safe-mode-banner`, `theme-trial-banner`, `settings-trigger` |
 
