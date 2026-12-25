@@ -140,7 +140,8 @@
   /* Motion tokens */
   --dur-fast: 120ms;
   --dur-base: 180ms;
-  --dur-overlay: 260ms;
+  --dur-slow: 260ms;
+  --dur-overlay: var(--dur-slow);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* Strict Z-Index Ladder (zero ad-hoc z-[999]) */
@@ -420,7 +421,7 @@ progress.covel-progress::-webkit-progress-bar {
 progress.covel-progress::-webkit-progress-value {
   background: var(--fill);
   border-radius: 999px;
-  transition: width 300ms var(--ease-out);
+  transition: width var(--dur-slow) var(--ease-out);
 }
 progress.covel-progress::-moz-progress-bar {
   background: var(--fill);
@@ -452,6 +453,8 @@ progress.covel-progress[data-trend="down"]::-moz-progress-bar { background: var(
 @keyframes covel-slide-left-out { from { transform: translateX(0); } to { transform: translateX(-100%); } }
 @keyframes covel-slide-bottom-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
 @keyframes covel-slide-bottom-out { from { transform: translateY(0); } to { transform: translateY(100%); } }
+@keyframes covel-slide-top-in { from { transform: translateY(-100%); } to { transform: translateY(0); } }
+@keyframes covel-slide-top-out { from { transform: translateY(0); } to { transform: translateY(-100%); } }
 @keyframes covel-collapsible-down {
   from { height: 0; opacity: 0; }
   to { height: var(--radix-collapsible-content-height); opacity: 1; }
@@ -471,7 +474,7 @@ progress.covel-progress[data-trend="down"]::-moz-progress-bar { background: var(
   transition: opacity var(--dur-overlay) var(--ease-out);
 }
 .anim-portrait {
-  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out), filter 200ms var(--ease-out);
+  transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out), filter var(--dur-base) var(--ease-out);
 }
 .covel-shimmer {
   background: linear-gradient(90deg, var(--raised) 25%, var(--hover-bg) 50%, var(--raised) 75%);
@@ -499,12 +502,18 @@ progress.covel-progress[data-trend="down"]::-moz-progress-bar { background: var(
 .covel-dialog[data-state="closed"] { animation: covel-zoom-out var(--dur-fast) ease-in; }
 .covel-popover[data-state="open"] { animation: covel-zoom-in var(--dur-fast) var(--ease-out); }
 .covel-popover[data-state="closed"] { animation: covel-fade-out var(--dur-fast) ease-in; }
-.covel-sheet-right[data-state="open"] { animation: covel-slide-right-in var(--dur-overlay) var(--ease-out); }
+.covel-sheet-right[data-state="open"] { animation: covel-slide-right-in var(--dur-slow) var(--ease-out); }
 .covel-sheet-right[data-state="closed"] { animation: covel-slide-right-out var(--dur-base) ease-in; }
-.covel-sheet-left[data-state="open"] { animation: covel-slide-left-in var(--dur-overlay) var(--ease-out); }
+.covel-sheet-left[data-state="open"] { animation: covel-slide-left-in var(--dur-slow) var(--ease-out); }
 .covel-sheet-left[data-state="closed"] { animation: covel-slide-left-out var(--dur-base) ease-in; }
-.covel-sheet-bottom[data-state="open"] { animation: covel-slide-bottom-in var(--dur-overlay) var(--ease-out); }
+[dir="rtl"] .covel-sheet-right[data-state="open"] { animation: covel-slide-left-in var(--dur-slow) var(--ease-out); }
+[dir="rtl"] .covel-sheet-right[data-state="closed"] { animation: covel-slide-left-out var(--dur-base) ease-in; }
+[dir="rtl"] .covel-sheet-left[data-state="open"] { animation: covel-slide-right-in var(--dur-slow) var(--ease-out); }
+[dir="rtl"] .covel-sheet-left[data-state="closed"] { animation: covel-slide-right-out var(--dur-base) ease-in; }
+.covel-sheet-bottom[data-state="open"] { animation: covel-slide-bottom-in var(--dur-slow) var(--ease-out); }
 .covel-sheet-bottom[data-state="closed"] { animation: covel-slide-bottom-out var(--dur-base) ease-in; }
+.covel-sheet-top[data-state="open"] { animation: covel-slide-top-in var(--dur-slow) var(--ease-out); }
+.covel-sheet-top[data-state="closed"] { animation: covel-slide-top-out var(--dur-base) ease-in; }
 .covel-collapsible { overflow: hidden; }
 .covel-collapsible[data-state="open"] { animation: covel-collapsible-down var(--dur-base) var(--ease-out); }
 .covel-collapsible[data-state="closed"] { animation: covel-collapsible-up var(--dur-fast) ease-in; }
@@ -512,21 +521,21 @@ progress.covel-progress[data-trend="down"]::-moz-progress-bar { background: var(
 .covel-toast[data-state="closing"] { animation: covel-toast-out var(--dur-fast) ease-in forwards; }
 
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
   .anim-prose-in,
   .anim-view-swap,
   .anim-backdrop,
   .anim-portrait,
   .covel-shimmer,
   .covel-working-bar,
-  .covel-caret,
-  .covel-overlay,
-  .covel-dialog,
-  .covel-popover,
-  .covel-sheet-right,
-  .covel-sheet-left,
-  .covel-sheet-bottom,
-  .covel-collapsible,
-  .covel-toast {
+  .covel-caret {
     animation: none !important;
     transition: none !important;
   }

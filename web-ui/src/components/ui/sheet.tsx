@@ -37,7 +37,7 @@ const sheetVariants = cva(
         right: "covel-sheet-right inset-y-0 end-0 h-full w-[min(92vw,26rem)] border-s border-border",
         left: "covel-sheet-left inset-y-0 start-0 h-full w-[min(92vw,26rem)] border-e border-border",
         bottom: "covel-sheet-bottom inset-x-0 bottom-0 max-h-[85dvh] rounded-t-lg border-t border-border pb-[env(safe-area-inset-bottom)]",
-        top: "inset-x-0 top-0 max-h-[85dvh] rounded-b-lg border-b border-border",
+        top: "covel-sheet-top inset-x-0 top-0 max-h-[85dvh] rounded-b-lg border-b border-border",
       },
     },
     defaultVariants: {

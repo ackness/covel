@@ -1,11 +1,26 @@
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { Select as SelectPrimitive } from "radix-ui";
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { getCspNonce } from "@/lib/csp.ts";
 import { cn } from "@/lib/utils";
+import { useTrackOverlay } from "@/state/overlays.tsx";
 
-export function Select({ ...props }: ComponentProps<typeof SelectPrimitive.Root>) {
-  return <SelectPrimitive.Root data-slot="select" {...props} />;
+export function Select({ open, defaultOpen, onOpenChange, ...props }: ComponentProps<typeof SelectPrimitive.Root>) {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(Boolean(defaultOpen));
+  const isOpen = open !== undefined ? open : uncontrolledOpen;
+  useTrackOverlay(isOpen);
+  return (
+    <SelectPrimitive.Root
+      data-slot="select"
+      open={open}
+      defaultOpen={defaultOpen}
+      onOpenChange={(next) => {
+        if (open === undefined) setUncontrolledOpen(next);
+        onOpenChange?.(next);
+      }}
+      {...props}
+    />
+  );
 }
 
 export function SelectValue({ ...props }: ComponentProps<typeof SelectPrimitive.Value>) {

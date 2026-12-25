@@ -40,10 +40,14 @@ const ICONS = {
 export function ToastViewport({
   items,
   onDismiss,
+  onPause,
+  onResume,
   closeLabel,
 }: {
   items: readonly ToastItem[];
   onDismiss: (id: string) => void;
+  onPause?: (id: string, kind: "hovered" | "focused") => void;
+  onResume?: (id: string, kind: "hovered" | "focused") => void;
   closeLabel: string;
 }) {
   if (items.length === 0) return null;
@@ -62,6 +66,14 @@ export function ToastViewport({
             data-slot="toast"
             data-state={item.closing ? "closing" : "open"}
             role={variant === "destructive" ? "alert" : "status"}
+            onMouseEnter={() => onPause?.(item.id, "hovered")}
+            onMouseLeave={() => onResume?.(item.id, "hovered")}
+            onFocus={() => onPause?.(item.id, "focused")}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                onResume?.(item.id, "focused");
+              }
+            }}
             className={cn(toastVariants({ variant: variant as VariantProps<typeof toastVariants>["variant"] }))}
           >
             <Icon className="toast-icon mt-0.5 size-4 shrink-0" aria-hidden="true" />
