@@ -339,15 +339,19 @@ export function createWeb(options: WebOptions) {
           }
         }
         const name = decode(id);
-        const active = visitors ? (session = visitors.require(request)).kernel : options.kernel;
-        const readers = session ? session.readers : sharedReaders;
+        const takeVisitor = () => {
+          const active = visitors ? (session = visitors.require(request)).kernel : options.kernel;
+          return { active, readers: session ? session.readers : sharedReaders };
+        };
         if (action === "rename") {
           const { title } = await body(request, renameGame);
+          const { active } = takeVisitor();
           await active.rename(name, title);
           return sendJson(response, null);
         }
         if (action === "remove") {
           await body(request, z.null());
+          const { active, readers } = takeVisitor();
           if (session && !session.storage.has(name)) throw fail("not_found", `No game ${name}`);
           await active.remove(name);
           for (const [reader, game] of readers) if (game === name) reader.end(streamEvent({ type: "removed" }));
@@ -355,6 +359,7 @@ export function createWeb(options: WebOptions) {
         }
         if (action === "events") {
           await body(request, z.null());
+          const { active, readers } = takeVisitor();
           if (visitors && session) visitors.guardStream(session);
           const game = await active.open(name);
           if (response.destroyed) return;
@@ -362,10 +367,11 @@ export function createWeb(options: WebOptions) {
           response.on("close", () => readers.delete(response));
           return follow(game, language, response, packs);
         }
-        const game = await active.open(name);
         if (action === "call") {
-          const { name, input, request: requestId, seen } = await body(request, playerCall);
-          if (name === "kernel@1/change" && input && typeof input === "object" && "extension" in input) {
+          const { name: method, input, request: requestId, seen } = await body(request, playerCall);
+          const { active } = takeVisitor();
+          const game = await active.open(name);
+          if (method === "kernel@1/change" && input && typeof input === "object" && "extension" in input) {
             const { extension } = input;
             if (typeof extension !== "string") throw fail("invalid_input", "Expected an extension id");
             const { world, extensions } = installed(game);
@@ -374,12 +380,14 @@ export function createWeb(options: WebOptions) {
             const head = game.steps().at(-1)!;
             if (extensions.includes(extension) && (seen ?? head.seq) === head.seq && head.call.request !== requestId) throw fail("conflict", "Already installed");
             const extra = await loadExtension(pack.folder, initial(game, "language"), world);
-            return sendJson(response, await game.call(name, { extension, ...extra }, requestId, seen ?? head.seq));
+            return sendJson(response, await game.call(method, { extension, ...extra }, requestId, seen ?? head.seq));
           }
-          return sendJson(response, await game.call(name, input as Json, requestId, seen));
+          return sendJson(response, await game.call(method, input as Json, requestId, seen));
         }
         if (action === "stop") {
           await body(request, z.null());
+          const { active } = takeVisitor();
+          const game = await active.open(name);
           game.stop();
           return sendJson(response, null);
         }
@@ -397,7 +405,8 @@ export function createWeb(options: WebOptions) {
       if (response.headersSent) response.end();
       else {
         if (failure.code === "rate_limited") response.setHeader("retry-after", "60");
-        sendJson(response, { ok: false, error: failure }, statuses[failure.code] ?? 500);
+        const error = visitors && failure.code === "internal" ? { ...failure, message: "Internal error" } : failure;
+        sendJson(response, { ok: false, error }, statuses[failure.code] ?? 500);
       }
     });
   });
