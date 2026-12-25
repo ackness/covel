@@ -1,10 +1,9 @@
-import { unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { toFailure, translate } from "#kernel";
 import { createProgram, programOptions } from "../cli/program.ts";
 import { readTexts } from "../cli/texts.ts";
-import { probeHostFor } from "./healthcheck.ts";
+import { claimHealthFile, parseListenHost } from "./healthcheck.ts";
 import { createWeb } from "./server.ts";
 import { createPublicVisitors } from "./visitors.ts";
 
@@ -12,7 +11,7 @@ const { values: args } = parseArgs({
   options: {
     ...programOptions,
     port: { type: "string", default: process.env.PORT || "3300" },
-    host: { type: "string", default: process.env.COVEL_HOST || "127.0.0.1" },
+    host: { type: "string", default: process.env.COVEL_HOST ?? "127.0.0.1" },
     worlds: { type: "string" },
     themes: { type: "string" },
     public: { type: "boolean", default: false },
@@ -24,6 +23,7 @@ const { values: args } = parseArgs({
 if (!/^\d+$/.test(args.port)) throw new Error(`Invalid port: ${args.port}`);
 const port = Number(args.port);
 if (!Number.isSafeInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid port: ${args.port}`);
+const rawHost = parseListenHost(args.host);
 const allowedModels = [...(args["allow-model"] ?? []), ...(process.env.COVEL_PUBLIC_MODEL_ORIGINS ? [process.env.COVEL_PUBLIC_MODEL_ORIGINS] : [])];
 const healthFile = process.env.COVEL_HEALTH_FILE;
 
@@ -50,15 +50,16 @@ const server = args.public
     })
   : createWeb({ ...program!, password: process.env.COVEL_PASSWORD });
 
-const rawHost = args.host.trim().replace(/^\[|\]$/g, "");
-if (healthFile) try { unlinkSync(healthFile); } catch {}
-server.listen(port, rawHost || undefined, () => {
+let releaseHealth: (() => void) | undefined;
+server.listen(port, rawHost, () => {
   const bound = server.address();
   const actualPort = bound && typeof bound === "object" ? bound.port : port;
   const boundHost = bound && typeof bound === "object" ? bound.address : rawHost;
-  const displayHost = rawHost || boundHost;
-  const shownHost = displayHost === "127.0.0.1" ? "localhost" : displayHost.includes(":") ? `[${displayHost}]` : displayHost;
-  if (healthFile) writeFileSync(healthFile, JSON.stringify({ host: probeHostFor(boundHost), port: actualPort }), { mode: 0o600 });
+  const shownHost = rawHost === "127.0.0.1" ? "localhost" : rawHost.includes(":") ? `[${rawHost}]` : rawHost;
+  if (healthFile) {
+    releaseHealth = claimHealthFile(healthFile, boundHost, actualPort);
+    if (!releaseHealth) console.error(`Refusing to overwrite COVEL_HEALTH_FILE: ${healthFile}`);
+  }
   console.log(`http://${shownHost}:${actualPort}`);
 });
 
@@ -66,7 +67,7 @@ let stopping = false;
 const shutdown = () => {
   if (stopping) return;
   stopping = true;
-  if (healthFile) try { unlinkSync(healthFile); } catch {}
+  releaseHealth?.();
   const forceExit = setTimeout(() => process.exit(1), 5000);
   forceExit.unref();
   server.close(() => {

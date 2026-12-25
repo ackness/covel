@@ -762,5 +762,22 @@ test("public idle eviction pauses SSE without reclaiming visitor slot (maxVisito
   );
   assert.match((await a.page.locator("main.game").textContent()) ?? "", /Unsent note before idle/);
   assert.equal(visitors.stats().visitors, 1);
+
+  // Missed idle event while offline: disconnect active SSE socket, sweep after 31 min while offline, reconnect -> server sends idle signal, 0 auto /restore, slot stays 0!
+  let restoreHitsWhileOffline = 0;
+  await a.page.route("**/restore", (r) => { restoreHitsWhileOffline += 1; return r.continue(); });
+  // Drop the open SSE connection without restarting the server or disposing sessions.
+  web.closeAllConnections();
+  await a.page.getByText(/Connection lost/i).waitFor({ state: "visible" });
+  // While Tab A is waiting to reconnect (0 active SSE readers!), advance clock 31 min and sweep!
+  clock += 31 * 60_000;
+  assert.equal(visitors.sweep(), 1);
+  assert.equal(visitors.stats().visitors, 0);
+  // Wait for Tab A's reconnect attempt -> server recognizes idle-evicted session and returns SSE {"type":"idle"} without allocating a visitor or triggering /restore!
+  await a.page.getByText(/Session paused after inactivity/i).waitFor({ state: "visible" });
+  await a.page.waitForTimeout(2600);
+  assert.equal(restoreHitsWhileOffline, 0, "missed idle event must pause without auto /restore");
+  assert.equal(visitors.stats().visitors, 0, "missed idle event must keep visitor slot free");
+  await a.page.unroute("**/restore");
   assert.deepEqual(aPageErrors, []);
 });

@@ -22,20 +22,30 @@ dev
 scripts
 templates
 
+# Runtime asset/media folders (preserve source plugins/assets)
+**/media
+**/assets
+!plugins/assets
+!plugins/assets/**
+
 # Local data, databases, traces, logs, and secrets (including nested paths)
 **/*.db
 **/*.db-*
 **/*.sqlite
 **/*.sqlite*
 **/*.jsonl
+**/*.summary.json
 **/*.log
 **/.env
 **/.env.*
+**/.covel-*
 **/models.json
 **/keys.json
+**/*.keys.json
 **/trusted.json
 **/sources.json
 **/installed.json
 **/network.json
+**/*.network.json
 **/network.keys.json
-**/media
+**/*.network.keys.json
