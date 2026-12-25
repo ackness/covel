@@ -128,6 +128,28 @@ test("exportCustomThemeJson round-trips cleanly, deduplicates IDs, computes cont
   assert.equal(appearanceCssVars({ accent: "hsl(220, 25%, 12%)" })["--on-accent"], "#ffffff");
   assert.equal(appearanceCssVars({ accent: "hsl(50 90% 75%)" })["--on-accent"], "#111318");
   assert.equal(appearanceCssVars({ accent: "#808080" })["--on-accent"], "#111318");
+  // Mid-gray #777 sits in the band where #111318 is only 4.16:1 and #ffffff is 4.48:1, while #000000 achieves 4.69:1 AA.
+  assert.equal(appearanceCssVars({ accent: "#777" })["--on-accent"], "#000000");
+  assert.ok(contrastRatio("#777777", "#000000") > 4.6);
+  assert.equal(appearanceCssVars({ accent: "#757575" })["--on-accent"], "#ffffff");
+  assert.ok(contrastRatio("#757575", "#ffffff") > 4.6);
+  // Translucent accents composite over actual background before choosing --on-accent.
+  assert.equal(appearanceCssVars({ ground: "#0d0e12", accent: "rgb(255 255 255 / 0.2)" })["--on-accent"], "#ffffff");
+  assert.equal(appearanceCssVars({ ground: "#ffffff", accent: "rgb(0 0 0 / 0.2)" })["--on-accent"], "#111318");
+  // Unified parser converts HSL, percentage RGB, and alpha colors into accurate hex & composited WCAG contrast ratios.
+  assert.equal(colorToHex("hsl(0 0% 50%)", "#0d0e12"), "#808080");
+  assert.equal(colorToHex("hsl(0, 0%, 50%)", "#0d0e12"), "#808080");
+  assert.equal(colorToHex("rgb(50% 50% 50%)", "#0d0e12"), "#808080");
+  assert.equal(colorToHex("rgb(255 255 255 / 0.5)", "#0d0e12", "#000000"), "#808080");
+  assert.equal(colorToHex("hsl(0 0% 100% / 50%)", "#0d0e12", "#000000"), "#808080");
+  assert.equal(colorToHex("rgba(255, 255, 255, 0.5)", "#0d0e12", "#000000"), "#808080");
+  assert.equal(contrastRatio("hsl(0 0% 50%)", "hsl(0 0% 50%)"), 1);
+  const halfWhiteOnBlack = contrastRatio("#000000", "rgb(255 255 255 / 0.5)");
+  assert.ok(halfWhiteOnBlack > 5.2 && halfWhiteOnBlack < 5.4, `expected ~5.32:1, got ${halfWhiteOnBlack}`);
+  const halfHslOnBlack = contrastRatio("#000000", "hsl(0 0% 100% / 50%)");
+  assert.ok(halfHslOnBlack > 5.2 && halfHslOnBlack < 5.4, `expected ~5.32:1, got ${halfHslOnBlack}`);
+  const translucentBg = contrastRatio("hsl(0 0% 100% / 0.5)", "#000000", "#000000");
+  assert.ok(translucentBg > 5.2 && translucentBg < 5.4, `expected ~5.32:1, got ${translucentBg}`);
   assert.ok(contrastRatio("#000000", "#ffffff") > 20.9);
   assert.ok(contrastRatio("rgb(13, 14, 18)", "#ffffff") > 18);
   assert.equal(contrastRatio("not-a-color", "#ffffff"), 1);

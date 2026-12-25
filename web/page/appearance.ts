@@ -50,15 +50,20 @@ const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 const NUM = "\\d{1,3}(?:\\.\\d+)?";
 const ALPHA = "(?:0|1|0?\\.\\d+|\\d{1,3}%)";
 const RGB_COMMA = new RegExp(`^rgb\\(\\s*(?:(${NUM})\\s*,\\s*(${NUM})\\s*,\\s*(${NUM})|(${NUM})%\\s*,\\s*(${NUM})%\\s*,\\s*(${NUM})%)\\s*\\)$`, "i");
+const RGBA_COMMA = new RegExp(`^rgba\\(\\s*(?:(${NUM})\\s*,\\s*(${NUM})\\s*,\\s*(${NUM})|(${NUM})%\\s*,\\s*(${NUM})%\\s*,\\s*(${NUM})%)\\s*,\\s*(${ALPHA})\\s*\\)$`, "i");
 const RGB_SPACE = new RegExp(`^rgb\\(\\s*(?:(${NUM})\\s+(${NUM})\\s+(${NUM})|(${NUM})%\\s+(${NUM})%\\s+(${NUM})%)(?:\\s*\\/\\s*(${ALPHA}))?\\s*\\)$`, "i");
 const HSL_COMMA = new RegExp(`^hsl\\(\\s*(${NUM})(?:deg)?\\s*,\\s*(${NUM})%\\s*,\\s*(${NUM})%\\s*\\)$`, "i");
+const HSLA_COMMA = new RegExp(`^hsla\\(\\s*(${NUM})(?:deg)?\\s*,\\s*(${NUM})%\\s*,\\s*(${NUM})%\\s*,\\s*(${ALPHA})\\s*\\)$`, "i");
 const HSL_SPACE = new RegExp(`^hsl\\(\\s*(${NUM})(?:deg)?\\s+(${NUM})%\\s+(${NUM})%(?:\\s*\\/\\s*(${ALPHA}))?\\s*\\)$`, "i");
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
+type Rgba = [number, number, number, number];
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
 const inRange = (s: string | undefined, max: number) => s !== undefined && Number(s) <= max;
 const validAlpha = (a: string | undefined) => a === undefined || (a.endsWith("%") ? Number(a.slice(0, -1)) <= 100 : Number(a) <= 1);
+const parseAlpha = (a: string | undefined) => a === undefined ? 1 : Math.max(0, Math.min(1, a.endsWith("%") ? Number(a.slice(0, -1)) / 100 : Number(a)));
+const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 
 function validFuncColor(trimmed: string): boolean {
   const rgb = RGB_COMMA.exec(trimmed) ?? RGB_SPACE.exec(trimmed);
@@ -82,54 +87,88 @@ export function sanitizeColor(raw: unknown): string | undefined {
   return validFuncColor(trimmed) ? trimmed.toLowerCase() : undefined;
 }
 
-/** Converts a hex or computed rgb() color into #rrggbb for <input type="color">. */
-export function colorToHex(color: string | undefined, fallback: string): string {
-  const safe = sanitizeColor(color);
-  if (safe?.startsWith("#")) return safe;
-  const rgb = /^rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})/.exec(color?.trim() ?? "");
-  if (!rgb) return fallback;
-  const hex = (v: string) => Math.max(0, Math.min(255, Number(v))).toString(16).padStart(2, "0");
-  return `#${hex(rgb[1]!)}${hex(rgb[2]!)}${hex(rgb[3]!)}`;
-}
-
-function parseColorRgb(color: string): [number, number, number] | undefined {
-  if (color.startsWith("#") && color.length === 7) {
-    return [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16) / 255) as [number, number, number];
+function parseColorRgba(raw: string | undefined): Rgba | undefined {
+  if (!raw) return undefined;
+  const color = raw.trim().toLowerCase();
+  const hex = HEX_RE.exec(color);
+  if (hex) {
+    const d = hex[1]!;
+    const full = d.length === 3 ? `${d[0]}${d[0]}${d[1]}${d[1]}${d[2]}${d[2]}` : d;
+    return [Number.parseInt(full.slice(0, 2), 16) / 255, Number.parseInt(full.slice(2, 4), 16) / 255, Number.parseInt(full.slice(4, 6), 16) / 255, 1];
   }
-  const rgb = RGB_COMMA.exec(color) ?? RGB_SPACE.exec(color);
+  const rgb = RGB_COMMA.exec(color) ?? RGB_SPACE.exec(color) ?? RGBA_COMMA.exec(color);
   if (rgb) {
+    const valid = (rgb[1] ? inRange(rgb[1], 255) && inRange(rgb[2], 255) && inRange(rgb[3], 255) : inRange(rgb[4], 100) && inRange(rgb[5], 100) && inRange(rgb[6], 100)) && validAlpha(rgb[7]);
+    if (!valid) return undefined;
     return rgb[1]
-      ? [Number(rgb[1]) / 255, Number(rgb[2]) / 255, Number(rgb[3]) / 255]
-      : [Number(rgb[4]) / 100, Number(rgb[5]) / 100, Number(rgb[6]) / 100];
+      ? [clamp01(Number(rgb[1]) / 255), clamp01(Number(rgb[2]) / 255), clamp01(Number(rgb[3]) / 255), parseAlpha(rgb[7])]
+      : [clamp01(Number(rgb[4]) / 100), clamp01(Number(rgb[5]) / 100), clamp01(Number(rgb[6]) / 100), parseAlpha(rgb[7])];
   }
-  const hsl = HSL_COMMA.exec(color) ?? HSL_SPACE.exec(color);
-  if (hsl) {
+  const hsl = HSL_COMMA.exec(color) ?? HSL_SPACE.exec(color) ?? HSLA_COMMA.exec(color);
+  if (hsl && inRange(hsl[1], 360) && inRange(hsl[2], 100) && inRange(hsl[3], 100) && validAlpha(hsl[4])) {
     const h = (Number(hsl[1]) % 360) / 60, s = Number(hsl[2]) / 100, l = Number(hsl[3]) / 100;
     const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h % 2) - 1)), m = l - c / 2;
     const [r, g, b] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x];
-    return [r + m, g + m, b + m];
+    return [clamp01(r + m), clamp01(g + m), clamp01(b + m), parseAlpha(hsl[4])];
   }
   return undefined;
 }
 
-function relativeLuminance(color: string): number | undefined {
-  const rgb = parseColorRgb(color);
-  if (!rgb) return undefined;
+function compositeOver(fg: Rgba, bg: Rgba): Rgba {
+  if (fg[3] >= 1) return fg;
+  const outA = fg[3] + bg[3] * (1 - fg[3]);
+  if (outA <= 0) return [0, 0, 0, 0];
+  return [
+    (fg[0] * fg[3] + bg[0] * bg[3] * (1 - fg[3])) / outA,
+    (fg[1] * fg[3] + bg[1] * bg[3] * (1 - fg[3])) / outA,
+    (fg[2] * fg[3] + bg[2] * bg[3] * (1 - fg[3])) / outA,
+    outA,
+  ];
+}
+
+function luminance(rgb: Rgba): number {
   const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
 }
 
-function contrastOnColor(color: string): string | undefined {
-  const lum = relativeLuminance(color);
-  return lum === undefined ? undefined : lum > 0.179 ? "#111318" : "#ffffff";
+const ratioFromLums = (l1: number, l2: number) => (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+
+/** Converts any safe hex, rgb/rgba, or hsl/hsla color into #rrggbb for <input type="color">, compositing alpha over backdrop when provided. */
+export function colorToHex(color: string | undefined, fallback: string, backdrop?: string): string {
+  const parsed = parseColorRgba(color);
+  if (!parsed) return fallback;
+  const bg = parsed[3] < 1 ? parseColorRgba(backdrop) : undefined;
+  const resolved = bg ? compositeOver(parsed, bg) : parsed;
+  const hex = (v: number) => Math.round(clamp01(v) * 255).toString(16).padStart(2, "0");
+  return `#${hex(resolved[0])}${hex(resolved[1])}${hex(resolved[2])}`;
 }
 
-/** Computes the WCAG 2.2 contrast ratio between two safe hex/rgb/hsl colors (returns 1 if unparseable). */
-export function contrastRatio(a: string, b: string): number {
-  const l1 = relativeLuminance(sanitizeColor(a) ?? a);
-  const l2 = relativeLuminance(sanitizeColor(b) ?? b);
-  if (l1 === undefined || l2 === undefined) return 1;
-  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+const LUM_WHITE = 1;
+const LUM_DARK_INK = luminance([0x11 / 255, 0x13 / 255, 0x18 / 255, 1]);
+
+function contrastOnColor(color: string, backdrop?: string): string | undefined {
+  const parsed = parseColorRgba(color);
+  if (!parsed) return undefined;
+  const bg = parsed[3] < 1 ? parseColorRgba(backdrop) : undefined;
+  const lum = luminance(bg ? compositeOver(parsed, bg) : parsed);
+  const vsWhite = ratioFromLums(lum, LUM_WHITE);
+  const vsInk = ratioFromLums(lum, LUM_DARK_INK);
+  if (vsInk >= 4.5 && vsInk >= vsWhite) return "#111318";
+  const vsBlack = ratioFromLums(lum, 0);
+  return vsWhite >= vsBlack ? "#ffffff" : "#000000";
+}
+
+/** Computes the WCAG 2.2 contrast ratio between background and foreground (compositing alpha over the background/backdrop; returns 1 if unparseable). */
+export function contrastRatio(background: string, foreground: string, backdrop?: string): number {
+  let bg = parseColorRgba(background);
+  const fg = parseColorRgba(foreground);
+  if (!bg || !fg) return 1;
+  if (bg[3] < 1) {
+    const base = parseColorRgba(backdrop);
+    if (base) bg = compositeOver(bg, base);
+  }
+  const effectiveFg = fg[3] < 1 ? compositeOver(fg, bg) : fg;
+  return ratioFromLums(luminance(bg), luminance(effectiveFg));
 }
 
 function checkRange(raw: unknown, [min, max]: readonly [number, number], step: number): number | undefined {
@@ -202,7 +241,7 @@ export function exportCustomThemeJson(theme: CustomTheme): string {
 }
 
 /** Maps validated overrides strictly to safe CSS custom properties without raw CSS injection. */
-export function appearanceCssVars(overrides: AppearanceOverrides): Record<string, string> {
+export function appearanceCssVars(overrides: AppearanceOverrides, backdrop?: string): Record<string, string> {
   const vars: Record<string, string> = {};
   if (overrides.font && overrides.font !== "default") vars["--story-font"] = FONT_STACKS[overrides.font];
   if (overrides.fontSize !== undefined) vars["--story-size"] = `${overrides.fontSize}px`;
@@ -214,7 +253,9 @@ export function appearanceCssVars(overrides: AppearanceOverrides): Record<string
   if (text) vars["--text"] = text;
   if (accent) {
     vars["--accent"] = vars["--accent-bg"] = vars["--fill"] = vars["--em-color"] = accent;
-    const onAccent = contrastOnColor(accent);
+    const baseBg = ground ?? backdrop;
+    const accentBg = surface ? colorToHex(surface, baseBg ?? "", baseBg) || surface : baseBg;
+    const onAccent = contrastOnColor(accent, accentBg);
     if (onAccent) vars["--on-accent"] = onAccent;
   }
   return vars;
@@ -223,7 +264,12 @@ export function appearanceCssVars(overrides: AppearanceOverrides): Record<string
 type StyleTarget = { style: { setProperty(name: string, value: string): void; removeProperty(name: string): string } };
 
 export function applyAppearanceToElement(target: StyleTarget, overrides: AppearanceOverrides): void {
-  const vars = appearanceCssVars(overrides);
+  let backdrop: string | undefined;
+  if (typeof Element !== "undefined" && target instanceof Element && typeof getComputedStyle === "function") {
+    const cs = getComputedStyle(target);
+    backdrop = cs.getPropertyValue("--surface").trim() || cs.getPropertyValue("--ground").trim() || undefined;
+  }
+  const vars = appearanceCssVars(overrides, backdrop);
   for (const prop of APPLIED_VARS) {
     if (hasOwn(vars, prop)) target.style.setProperty(prop, vars[prop]!);
     else target.style.removeProperty(prop);

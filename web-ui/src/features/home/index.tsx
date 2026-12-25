@@ -1,9 +1,11 @@
 import { ArrowRight, Languages, Pencil, Play, Sparkles, Upload, Wand2 } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { playerDefaultsPayload, postApi } from "@/api/client.ts";
+import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
+import { useRetryableLazy } from "@/hooks/use-retryable-lazy.ts";
 import { defaultReady, GettingReady, readyPayload, type ReadyDraft } from "./GettingReady.tsx";
 import { SavesSection } from "./SavesSection.tsx";
 import { WorldSelector } from "./WorldSelector.tsx";
@@ -11,8 +13,8 @@ import type { AuthorMode } from "@/features/world-author/index.tsx";
 import { useApp } from "@/state/app.tsx";
 import { useToast } from "@/state/toast.tsx";
 
-const WorldAuthorDialog = lazy(() => import("@/features/world-author/index.tsx"));
-const WorldEditorDialog = lazy(() => import("@/features/world-editor/index.tsx"));
+const loadWorldAuthor = () => import("@/features/world-author/index.tsx");
+const loadWorldEditor = () => import("@/features/world-editor/index.tsx");
 
 function readGuideDismissed(): boolean {
   try {
@@ -33,6 +35,12 @@ export default function HomeView() {
   const [guideDismissed, setGuideDismissed] = useState<boolean>(readGuideDismissed);
   const [authorMode, setAuthorMode] = useState<AuthorMode | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [authorRetry, setAuthorRetry] = useState(0);
+  const [editorRetry, setEditorRetry] = useState(0);
+
+  const WorldAuthorDialog = useRetryableLazy(loadWorldAuthor, authorRetry);
+  const WorldEditorDialog = useRetryableLazy(loadWorldEditor, editorRetry);
+  const reloadPage = () => window.location.reload();
 
   const [readyState, setReadyState] = useState<{ forWorld: string; draft: ReadyDraft } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -339,30 +347,66 @@ export default function HomeView() {
           onOpenRestore={() => fileInputRef.current?.click()}
         />
 
-        {/* Lazy-loaded Author & Editor Dialogs */}
+        {/* Lazy-loaded Author & Editor Dialogs with local focus-trapped error recovery */}
         {authorMode ? (
-          <Suspense fallback={null}>
-            <WorldAuthorDialog
-              open
-              mode={authorMode}
-              world={world}
-              onOpenChange={(nextOpen) => {
-                if (!nextOpen) setAuthorMode(null);
-              }}
-              onDone={handleWorldMutated}
-            />
-          </Suspense>
+          <ErrorBoundary
+            overlay
+            resetKey={`world-author:${authorMode}`}
+            title={t("error_boundary_title")}
+            description={t("unavailable")}
+            detailsLabel={t("developer")}
+            resetLabel={t("error_boundary_reset")}
+            refreshLabel={t("debug_refresh")}
+            closeLabel={t("close")}
+            onReset={() => setAuthorRetry((n) => n + 1)}
+            onAutoReset={() => setAuthorRetry((n) => n + 1)}
+            onClose={() => {
+              setAuthorRetry((n) => n + 1);
+              setAuthorMode(null);
+            }}
+            onRefresh={reloadPage}
+          >
+            <Suspense fallback={null}>
+              <WorldAuthorDialog
+                open
+                mode={authorMode}
+                world={world}
+                onOpenChange={(nextOpen) => {
+                  if (!nextOpen) setAuthorMode(null);
+                }}
+                onDone={handleWorldMutated}
+              />
+            </Suspense>
+          </ErrorBoundary>
         ) : null}
 
         {editorOpen && world ? (
-          <Suspense fallback={null}>
-            <WorldEditorDialog
-              open
-              world={world}
-              onOpenChange={setEditorOpen}
-              onSaved={handleWorldMutated}
-            />
-          </Suspense>
+          <ErrorBoundary
+            overlay
+            resetKey={`world-editor:${world.id}`}
+            title={t("error_boundary_title")}
+            description={t("unavailable")}
+            detailsLabel={t("developer")}
+            resetLabel={t("error_boundary_reset")}
+            refreshLabel={t("debug_refresh")}
+            closeLabel={t("close")}
+            onReset={() => setEditorRetry((n) => n + 1)}
+            onAutoReset={() => setEditorRetry((n) => n + 1)}
+            onClose={() => {
+              setEditorRetry((n) => n + 1);
+              setEditorOpen(false);
+            }}
+            onRefresh={reloadPage}
+          >
+            <Suspense fallback={null}>
+              <WorldEditorDialog
+                open
+                world={world}
+                onOpenChange={setEditorOpen}
+                onSaved={handleWorldMutated}
+              />
+            </Suspense>
+          </ErrorBoundary>
         ) : null}
       </div>
     </ScrollArea>

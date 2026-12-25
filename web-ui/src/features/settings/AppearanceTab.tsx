@@ -27,13 +27,25 @@ const COLOR_FIELDS = [
 
 type ColorKey = (typeof COLOR_FIELDS)[number]["key"];
 
-function readComputedColors(overrides: AppearanceOverrides): Record<ColorKey, string> {
+function readComputedColors(
+  overrides: AppearanceOverrides,
+  activeMode: "dark" | "light",
+): { raw: Record<ColorKey, string>; hex: Record<ColorKey, string>; pageBase: string } {
   const computed = getComputedStyle(document.documentElement);
-  const out = {} as Record<ColorKey, string>;
+  const pageBase = activeMode === "light" ? "#ffffff" : "#000000";
+  const raw = {} as Record<ColorKey, string>;
   for (const c of COLOR_FIELDS) {
-    out[c.key] = colorToHex(overrides[c.key] ?? computed.getPropertyValue(c.css), c.fallback);
+    raw[c.key] = (overrides[c.key] ?? computed.getPropertyValue(c.css).trim()) || c.fallback;
   }
-  return out;
+  const groundHex = colorToHex(raw.ground, COLOR_FIELDS[0].fallback, pageBase);
+  const surfaceHex = colorToHex(raw.surface, COLOR_FIELDS[1].fallback, groundHex);
+  const hex: Record<ColorKey, string> = {
+    ground: groundHex,
+    surface: surfaceHex,
+    text: colorToHex(raw.text, COLOR_FIELDS[2].fallback, surfaceHex),
+    accent: colorToHex(raw.accent, COLOR_FIELDS[3].fallback, surfaceHex),
+  };
+  return { raw, hex, pageBase };
 }
 
 export function AppearanceTab({
@@ -54,7 +66,7 @@ export function AppearanceTab({
   const [localRev, setLocalRev] = useState(0);
   const [themeName, setThemeName] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
-  const [computedColors, setComputedColors] = useState<Record<ColorKey, string>>(() => readComputedColors(loadAppearance()));
+  const [computedColors, setComputedColors] = useState(() => readComputedColors(loadAppearance(), activeMode));
 
   const resolution = useMemo(
     () => (info ? resolveTheme(info.themes, theme, activeWorld) : { active: "panel", own: "panel", meta: undefined, custom: undefined }),
@@ -81,7 +93,7 @@ export function AppearanceTab({
 
   useEffect(() => {
     if (previewRef.current) applyAppearanceToElement(previewRef.current, effective);
-    const frame = requestAnimationFrame(() => setComputedColors(readComputedColors(effective)));
+    const frame = requestAnimationFrame(() => setComputedColors(readComputedColors(effective, activeMode)));
     return () => cancelAnimationFrame(frame);
   }, [effective, theme, activeMode]);
 
@@ -96,7 +108,7 @@ export function AppearanceTab({
     const merged: AppearanceOverrides = { ...resolution.custom?.overrides, ...next };
     applyAppearanceToElement(document.documentElement, merged);
     if (previewRef.current) applyAppearanceToElement(previewRef.current, merged);
-    setComputedColors(readComputedColors(merged));
+    setComputedColors(readComputedColors(merged, activeMode));
     setLocalRev((n) => n + 1);
     reapplyAppearance();
   };
@@ -182,7 +194,7 @@ export function AppearanceTab({
     }
   };
 
-  const ratio = contrastRatio(computedColors.ground, computedColors.text);
+  const ratio = contrastRatio(computedColors.raw.ground, computedColors.raw.text, computedColors.pageBase);
   const ratioTone = ratio >= 4.5 ? "success" : ratio >= 3 ? "warning" : "danger";
   const fontVal: FontPreset = effective.font ?? "default";
   const fontSize = effective.fontSize ?? 17;
@@ -358,11 +370,11 @@ export function AppearanceTab({
                   <input
                     type="color"
                     aria-label={t(c.label)}
-                    value={computedColors[c.key]}
+                    value={computedColors.hex[c.key]}
                     onChange={(e) => commitOverrides({ [c.key]: e.target.value })}
                     className="h-7 w-10 shrink-0 cursor-pointer rounded-sm border border-input bg-transparent p-0.5"
                   />
-                  <span className="covel-tabular truncate text-xs text-muted-foreground">{computedColors[c.key]}</span>
+                  <span className="covel-tabular truncate text-xs text-muted-foreground">{computedColors.hex[c.key]}</span>
                 </div>
               </label>
             ))}

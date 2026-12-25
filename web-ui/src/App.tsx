@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType, type LazyExoticComponent } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { ConfirmProvider } from "@/components/ConfirmDialog.tsx";
 import { ErrorBoundary } from "@/components/ErrorBoundary.tsx";
 import { Shell } from "@/components/Shell.tsx";
 import { Button } from "@/components/ui/button.tsx";
+import { useRetryableLazy } from "@/hooks/use-retryable-lazy.ts";
 import bootstrapTexts from "@/lib/bootstrap-texts.json";
 import { AppProvider, useApp } from "@/state/app.tsx";
 import { OverlayProvider } from "@/state/overlays.tsx";
@@ -12,22 +13,6 @@ const loadHome = () => import("@/features/home/index.tsx");
 const loadGame = () => import("@/features/game/index.tsx");
 const loadSettings = () => import("@/features/settings/index.tsx");
 const loadGameSettings = () => import("@/features/game-settings/index.tsx");
-
-/** Creates a fresh `React.lazy` instance whenever `retryKey` increments so failed chunks can re-fetch cleanly. */
-function useRetryableLazy<P extends object>(
-  loader: () => Promise<{ default: ComponentType<P> }>,
-  retryKey: number,
-): LazyExoticComponent<ComponentType<P>> {
-  return useMemo(
-    () =>
-      lazy(async () => {
-        const mod = await loader();
-        if (!mod?.default) throw new Error("View module failed to load");
-        return mod;
-      }),
-    [loader, retryKey],
-  );
-}
 
 type BootstrapLocale = keyof typeof bootstrapTexts;
 function bootstrapCopy(language: string): { offline: string; retry: string } {
@@ -104,6 +89,8 @@ function AppWorkspace() {
           <ErrorBoundary
             resetKey={encodedGameId ?? "home"}
             title={t("error_boundary_title")}
+            description={t("unavailable")}
+            detailsLabel={t("developer")}
             resetLabel={t("error_boundary_reset")}
             refreshLabel={t("debug_refresh")}
             onReset={() => (encodedGameId ? setGameRetry((n) => n + 1) : setHomeRetry((n) => n + 1))}
@@ -121,6 +108,8 @@ function AppWorkspace() {
             overlay
             resetKey="settings"
             title={t("error_boundary_title")}
+            description={t("unavailable")}
+            detailsLabel={t("developer")}
             resetLabel={t("error_boundary_reset")}
             refreshLabel={t("debug_refresh")}
             closeLabel={t("close")}
@@ -143,6 +132,8 @@ function AppWorkspace() {
             overlay
             resetKey={`game-settings:${encodedGameId}`}
             title={t("error_boundary_title")}
+            description={t("unavailable")}
+            detailsLabel={t("developer")}
             resetLabel={t("error_boundary_reset")}
             refreshLabel={t("debug_refresh")}
             closeLabel={t("close")}
