@@ -2,27 +2,29 @@
 
 One line each. Work out how to express it with the three concepts before starting.
 
+## Next stage: clients
+- Modern web frontend (React + Tailwind CSS + shadcn/ui, or migrating V1's visual design) built as a replaceable client over the existing HTTP JSON + SSE contract boundary, without touching the kernel or plugins
+- Future native clients (mobile/desktop native UIs or chat bots) over the same HTTP JSON + SSE boundary
+
 ## To do later
 - Several players in one game (the log already records who spoke)
-- Login and administration of servers with several users (one password for all is there)
-- Importing SillyTavern character cards and lorebooks
-- Slow work such as images and video: by the time it is done the game may have been undone or branched, so first decide which step gets the result
+- Login and administration of servers with several users (one password and public visitor isolation are there)
+- Video or other long-running generated media beyond `image@1` and `speech@1` (reusing `assets@1` two-phase reservation)
 - Changing the language of a story halfway (the reading language can change at any time; changing the story language loses the cache)
-- Installing community language packs (the kernel can already take them; installing and merging several sources is missing)
-- Continuing automatically, characters who speak up by themselves (a host plugin calls on a timer)
+- Installing and merging community language packs from multiple sources (the kernel can already load extra language folders)
+- Scheduled real-time background timers for proactive characters (turn-driven `official.narrator-cast` and bounded `official.narrator-spectator` auto-advance are there)
 - Offline sync between devices
-- Switching storage while playing
-- Storage in the browser (IndexedDB)
-- Exporting a game as one file; cleaning up abandoned branches
-- Converting saves and plugin state between versions (around the first public release)
-- Plugins in other languages: a separate process that speaks the same message format; the contract tests must also run against it
+- Switching storage backends while playing
+- Pruning abandoned branches from a save (full single-file JSON export/restore is already there)
+- Converting saves and plugin state between major versions (around the first public release)
+- Plugins in other languages: a separate process speaking the same JSON contract boundary, validated by the contract tests
+- Additional model abilities (`decide`, `listen`, `embed`) if playtesting proves they beat `text` and keyword search
 
 ## To measure
-- Cache hit rates of the different providers and relays
-- How well the Vercel AI SDK supports decisions, speech and pictures inside `plugins/models`; leave out what it cannot do
+- Cache hit rates of the different providers and relays across long runs
 - After a won fight a narrator sometimes brings more enemies at once (seen in several games with swe-2-flash); since health lasts, this now costs something
 - Whether the notes of the journal help: a judge writes one in two of three passages, though told that most need none
-- The speed of QuickJS
+- The speed of QuickJS under heavier external plugins
 
 ## Not going to do
 - Stages, dependency graphs, general hooks, rewriting other plugins' calls, general background jobs

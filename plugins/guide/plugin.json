@@ -1,5 +1,15 @@
 {
   "id": "official.guide",
-  "title": { "en": "Guide", "zh": "建议", "ja": "提案" },
-  "summary": { "en": "Suggests what the player could say next.", "zh": "给出下一步行动或对话建议。", "ja": "次に取る行動やセリフを提案します。" }
+  "title": {
+    "en": "Guide",
+    "zh": "建议",
+    "ja": "提案",
+    "ru": "Подсказки"
+  },
+  "summary": {
+    "en": "Suggests what the player could say next.",
+    "zh": "给出下一步行动或对话建议。",
+    "ja": "次に取る行動やセリフを提案します。",
+    "ru": "Предлагает, что игрок может сказать или сделать дальше."
+  }
 }

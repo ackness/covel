@@ -25,21 +25,43 @@ function references(settings: NonNullable<NewGame["settings"]>, current: Record<
   const stages: unknown[] = [];
   const { points = [] } = (settings["official.plot"] ?? {}) as { points?: { id: string; if?: object; after?: string[]; cancels?: string[] }[] };
   const sheet = (settings["official.sheet"] ?? {}) as { values?: { id: string; stages?: string[] }[] };
-  for (const point of points) {
-    for (const key of ["after", "cancels"] as const)
-      for (const other of point[key] ?? [])
-        if (!points.some(({ id }) => id === other)) report(`plot.${point.id}.${key}: unknown point ${other}`);
-    for (const [id, want] of Object.entries(point.if ?? {})) {
+  const checks = (settings["official.checks"] ?? {}) as {
+    harder?: { id: string; if?: Record<string, unknown> }[];
+    costs?: { id: string; value?: string; to?: string; by?: number }[];
+  };
+  const checkCond = (scope: string, cond: object | undefined) => {
+    for (const [id, want] of Object.entries(cond ?? {})) {
       const names = sheet.values?.find((value) => value.id === id)?.stages;
-      const path = `plot.${point.id}.if.${id}`;
+      const path = `${scope}.if.${id}`;
       if (!Object.hasOwn(current, id)) report(`${path}: unknown value`);
       else if (Array.isArray(want) !== (typeof current[id] === "string")) report(`${path}: wrong kind of value`);
       else if (names && Array.isArray(want)) {
         const indices = want.map((stage) => names.indexOf(stage));
         if (indices.includes(-1)) report(`${path}: unknown stage ${want[indices.indexOf(-1)]}`);
-        stages.push([point.id, id, indices]);
+        stages.push([scope, id, indices]);
       }
     }
+  };
+  for (const point of points) {
+    for (const key of ["after", "cancels"] as const)
+      for (const other of point[key] ?? [])
+        if (!points.some(({ id }) => id === other)) report(`plot.${point.id}.${key}: unknown point ${other}`);
+    checkCond(`plot.${point.id}`, point.if);
+  }
+  for (const rule of checks.harder ?? []) checkCond(`checks.harder.${rule.id}`, rule.if);
+  for (const cost of checks.costs ?? []) {
+    if (!cost.value) continue;
+    const path = `checks.costs.${cost.id}.value`;
+    if (!Object.hasOwn(current, cost.value)) { report(`${path}: unknown value ${cost.value}`); continue; }
+    if (cost.to !== undefined) {
+      const names = sheet.values?.find((v) => v.id === cost.value)?.stages;
+      if (typeof current[cost.value] !== "string") report(`${path}: wrong kind of value`);
+      else if (names) {
+        const idx = names.indexOf(cost.to);
+        if (idx === -1) report(`${path}: unknown stage ${cost.to}`);
+        stages.push([`checks.costs.${cost.id}`, cost.value, idx]);
+      }
+    } else if (typeof current[cost.value] !== "number") report(`${path}: wrong kind of value`);
   }
   return stages;
 }

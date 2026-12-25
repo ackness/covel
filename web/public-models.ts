@@ -4,6 +4,7 @@ import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { z } from "zod";
 import { fail } from "#kernel";
+import { readBodyBuffer } from "../cli/host-io.ts";
 import { cleanParams, defaultProviderUrls, effectiveProviderUrl, modelParamsSchema, providerTypes, scrubKey, type ModelParams, type ProviderType } from "../plugins/models/index.ts";
 
 export const DEFAULT_PUBLIC_MODELS = [defaultProviderUrls.openai!, defaultProviderUrls.anthropic!, defaultProviderUrls.google!] as const;
@@ -142,35 +143,8 @@ export function resolveVisitorEndpoint(input: { type: ProviderType; url?: string
   return matchAllowedModel(raw, allowed).url.href.replace(/\/+$/, "");
 }
 
-async function toBodyBuffer(body: BodyInit | null | undefined, signal?: AbortSignal): Promise<Buffer | undefined> {
-  if (body == null) return undefined;
-  const check = (b: Buffer) => { if (b.byteLength > MAX_BODY_BYTES) throw fail("save_too_large", "Request body too large"); return b; };
-  if (typeof body === "string" || body instanceof URLSearchParams) return check(Buffer.from(body.toString(), "utf8"));
-  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return check(body instanceof ArrayBuffer ? Buffer.from(body) : Buffer.from(body.buffer, body.byteOffset, body.byteLength));
-  if (body instanceof Blob) { if (body.size > MAX_BODY_BYTES) throw fail("save_too_large", "Request body too large"); return Buffer.from(await body.arrayBuffer()); }
-  if (body instanceof ReadableStream) {
-    const reader = body.getReader(), chunks: Buffer[] = [];
-    let total = 0;
-    try {
-      for (;;) {
-        if (signal?.aborted) { void reader.cancel().catch(() => {}); throw abortReason(signal); }
-        let onAbort: (() => void) | undefined;
-        const next = signal
-          ? await Promise.race([
-              reader.read(),
-              new Promise<never>((_, reject) => { onAbort = () => { void reader.cancel().catch(() => {}); reject(abortReason(signal)); }; signal.addEventListener("abort", onAbort, { once: true }); }),
-            ]).finally(() => { if (onAbort) signal.removeEventListener("abort", onAbort); })
-          : await reader.read();
-        if (next.done) break;
-        const c = Buffer.from(next.value);
-        if ((total += c.byteLength) > MAX_BODY_BYTES) { void reader.cancel().catch(() => {}); throw fail("save_too_large", "Request body too large"); }
-        chunks.push(c);
-      }
-      return Buffer.concat(chunks, total);
-    } finally { reader.releaseLock(); }
-  }
-  throw fail("invalid_input", "Unsupported request body");
-}
+const toBodyBuffer = (body: BodyInit | null | undefined, signal?: AbortSignal) =>
+  readBodyBuffer(body, MAX_BODY_BYTES, { onLimit: () => fail("save_too_large", "Request body too large"), onAbort: abortReason, signal });
 
 /** Creates an SSRF-hardened, DNS-pinning, redirect-refusing fetch strictly bound to the operator allowlist. */
 export function createSafeModelFetch(

@@ -8,7 +8,7 @@ Read the prose once for what the player knows at the start. Write down where the
 
 Read it again for things that can change. Give each one a single owner. A bag of coins belongs in items. Trust that rises after a kindness belongs on the sheet. A road that reopens on day six is a plot point. Keep the reasons behind a betrayal aside until you know what should reveal them.
 
-Start from [templates/world](../templates/world/world.json), or see [mist-harbour](../worlds/mist-harbour/world.json) and [mistport](../worlds/mistport/world.json) for full bundled examples. The folder name is the pack id. Use letters, digits, hyphens and underscores.
+Start from [templates/world](../templates/world/world.json), or inspect the five bundled worlds—[mist-harbour](../worlds/mist-harbour/world.json), [mistport](../worlds/mistport/world.json), [lantern-barrow](../worlds/lantern-barrow/world.json), [last-train](../worlds/last-train/world.json), and [haruka-academy](../worlds/haruka-academy/world.json)—for complete examples. The folder name is the pack id. Use letters, digits, hyphens and underscores.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -27,16 +27,17 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | Plugin and fields | Player | Narrator | Bookkeeper |
 | --- | --- | --- | --- |
 | `official.narrator` · `world`, `compactAt`, plus player settings `perspective`, `length`, `dialogue` | Story, editable style controls in Settings, and condensed story summary once compacted | Background, voice, rules, opening scene, condensed summary and active style preferences in newest message | Passage |
+| `official.narrator-dialogue` · `world` | Plain `Name: "..."` dialogue lines (rendered with Read nameplates and avatars when `official.scene` is active) and narration | World rules, dialogue formatting rules, and updated facts | Passage |
 | `official.narrator-cast` · `world`, `cast[]` (`id`, `name`, `aliases[]`, `voice`), plus player settings `maxSpeakers` (`1..4`), `strategy` | Plain `Name: "..."` lines (with Read nameplates when `official.scene` is active) and speaker controls in Settings | Each speaking character hears its own system voice prompt, world background, missed lines, and updated facts | Combined passage |
 | `official.narrator-gm` · `world`, optional `party` | Protagonist and party replies to player GM scenes | World rules, party description, GM scenes, and updated facts | Passage |
 | `official.narrator-spectator` · `world` | Autonomous story passages, `Continue story` idea, and bounded auto-advance bar (`1..20`) with Stop button | World rules, continuation nudges or light player steers, and updated facts | Passage |
 | `official.character` · optional `questions[]`, `attributes[]`, `pointBuy` | Title, choices and point-buy allocation | Answered titles and attributes | Answered titles and attribute ids |
 | Each option has an `id` unique across questions, `name`, optional `about`, `tell`, `items[]` | Name and about, items once chosen | Chosen name, about, tell and free description | Chosen name and about |
-| `official.items` · `start[]` and character items with `name`, optional `about`, positive `count` (default 1) | All held items | Same | Same plus generated ids |
-| `official.lore` · `entries[]` with `id`, `name`, `text`, optional aliases `keys[]`, `always`, `person`, `about`, `image` | For a person once mentioned, name, about and image | Name and text on matching name or alias, or from the start with `always: true` | — |
-| `official.sheet` · `values[]` with `id`, `name`, `rule`, `start`, optional `hidden`, `forward`, `world`, `person` | Name, value, level and changes unless hidden | Name, current value and level, even hidden | Id, name, rule, hidden status, levels and value |
+| `official.items` · `start[]` and character items (`name`, optional `about`, `count`, `slot`, `equipped`, `equippable`, `usable`, `price`, `effects`), plus optional `currency`, `shop[]` | Held items, equipment, shop and currency | Held items and equipped gear | Same plus generated ids and trade/use tools |
+| `official.lore` · `entries[]` (`id`, `name`, `text`, optional `keys[]`, `always`, `person`, `category`, `hidden`, `about`, `image`) | Visible codex entries (name, category, about and image) once discovered | Name and text on matching name or alias, or from the start with `always: true` (never while `hidden`) | Discover (`learn`) tool and known entries |
+| `official.sheet` · `values[]` (`id`, `name`, `rule`, `start`, optional `hidden`, `forward`, `health`, `world`, `person`, `levels[]`), plus optional `rules[]` | Visible values, levels, world rules and changes unless hidden | Name, current value, level and world rules (including hidden values) | Id, name, rule, hidden status, levels and value |
 | Number fields `min`, `max`, optional `health`, `levels[]` (`min`, `name`), or ordered `stages[]` | Range, affinity level or current stage if visible | Range, level or current stage | Range, levels or all stages and current one |
-| `official.plot` · `points[]` with `id`, `when` and/or `if`, optional `after[]`, `cancels[]`, `tell` | — | Tell once reached | Eligible ids and when clauses |
+| `official.plot` · `points[]` (`id`, `when`/`if`, optional `after[]`, `cancels[]`, `tell`, `stage`, `hidden`, `choices[]`, `rewards[]`, `giver`, `reward`, `deadline`), plus optional `planner` | Reached stages, visible quests/deadlines/filters and unlocked hidden choices | `tell` once reached, active stage and open quests | Eligible ids and `when` clauses |
 | Optional `quest` and `goal` together, optional `about` | All three and status once prerequisites hold | Outstanding quest names and goals | Quest names |
 | `official.time` · `clock` with optional `parts[]`, `start`, `day`, `year`, `month`, `weekday`, `era`, `months[]`, `weekdays[]`, `rule` | Date, weekday and part of day | Current time | Parts, rule, current time and skip tool |
 | `official.scene` · optional `places[]`, `cast[]`, `times[]`, `start` | Current place/backdrop and present cast portraits in stage clients | Current place, mood, present cast and expressions | Listed place/cast ids, aliases, expressions, current scene and `move`/`cast` tools |
@@ -126,7 +127,7 @@ cp -R templates/plugin ~/.covel-v3/packs/watch
 - [`index.ts`](../templates/plugin/index.ts): holds `day` in plugin state, exposes it via `values@1`, advances it on each `[player]` passage via `review@1` while notifying `changes@1` listeners, and renders a `view@1` panel block.
 - [`texts/en/texts.json`](../templates/plugin/texts/en/texts.json) and [`texts/zh/texts.json`](../templates/plugin/texts/zh/texts.json): player-visible strings with matching `{day}` ICU placeholders.
 
-Import only `#kernel`, `#contracts/*`, `zod` and relative modules inside your folder. Await every call. Write only your own state. Return all tracked integers and stage names by unique id from `values@1/values(null)`. After writing, notify every `changes@1` listener. Use `facts@1/tell` for facts the narrator needs and `facts@1/check` for bookkeeper rules. Use `ctx.t` for model text, keys and values for players. Keep the same ICU placeholders in translations.
+Import only `#kernel`, `#contracts/*`, `zod` and relative modules inside your folder. Await every call. Write only your own state. Return all tracked integers and stage names by unique id from `values@1/values(null)`. After writing, notify every `changes@1` listener. Provide `review@1` for independent post-passage observers that run in parallel, or `after@1` when your plugin writes state or triggers `changes@1` listeners after the bookkeeper so sequential execution avoids write conflicts (as `official.time` and `official.plot`'s periodic planner do). Use `facts@1/tell` for facts the narrator needs and `facts@1/check` for bookkeeper rules. Use `ctx.t` for model text, keys and values for players. Keep the same ICU placeholders in translations.
 
 ## Check, then play
 

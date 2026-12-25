@@ -2,7 +2,11 @@
   "title": {
     "en": "Modern",
     "zh": "现代",
-    "ja": "モダン"
+    "ja": "モダン",
+    "ru": "Модерн"
   },
-  "modes": ["light", "dark"]
+  "modes": [
+    "light",
+    "dark"
+  ]
 }

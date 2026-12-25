@@ -4,7 +4,7 @@
 
 > **开发中：** 这是基于新内核重构的下一代 Covel（`next` 分支）。版本迭代期间存档格式可能变化。如需稳定版本，请使用 [`main`](https://github.com/ackness/covel/tree/main) 分支。
 
-一个极简内核加上随时可替换的插件。你可以在浏览器网页或命令行里游玩：模型负责讲述故事，规则插件负责记账、判定与战斗。
+一个极简内核加上随时可替换的插件。你可以在浏览器、命令行或桌面壳中游玩：模型负责讲述故事，规则插件负责记账、判定、时间、场景与战斗。
 
 ## 快速开始
 
@@ -15,24 +15,38 @@ pnpm install
 node web/serve.ts        # 打开 http://localhost:3300
 ```
 
-不配置模型也能直接试玩，此时系统会返回固定的演示回复。想接入真实模型，可以在网页的**设置 → 模型分工**中直接填写服务商、密钥与角色并测试连接，也可以手动编辑 `~/.covel-v3/models.json`：
+不配置模型也能直接试玩，此时系统会返回固定的演示回复。想接入真实模型，可以在网页的**设置 → 模型分工**中填写服务商、密钥与角色并测试连接（支持按任务配置参数与单价，并在**设置 → 网络**中配置 HTTP/HTTPS 代理），也可以编辑 `~/.covel-v3/models.json`：
 
 ```json
 {
-  "providers": { "main": { "url": "https://example.com/v1", "key": "MY_MODEL_KEY" } },
+  "providers": {
+    "main": { "type": "openai-compatible", "url": "https://example.com/v1", "key": "MY_MODEL_KEY" }
+  },
   "text": { "default": "main/some-model", "judge": "main/a-fast-model" }
 }
 ```
 
-服务商支持任意 OpenAI 兼容接口；`key` 填写保存密钥的环境变量名，而不是密钥本身。`narrate` 负责叙事，`judge` 负责记账与规则判定，`suggest` 负责行动建议，未单独配置的角色默认回退到 `default`。
+服务商支持 `openai`、`anthropic`、`google` 与 `openai-compatible`（默认）。`key` 填写保存密钥的环境变量名，而不是密钥本身；在网页中直接输入的密钥则保存在 `models.json` 旁边的受限密钥文件中。文本角色涵盖 `narrate`、`judge`、`suggest`、`compact`、`plan`、`actor`、`author`，未单独配置时自动回退到 `default`。可选的 `speech`（按需**朗读**）与 `image`（按需**配图**）只在玩家或插件显式请求时触发，且不会回退到 `default`。
+
+## 内置世界与游玩方式
+
+`worlds/` 目录随仓库提供五个中英双语世界：
+
+- **`mist-harbour`**（《给灯塔的信》）：紧凑的港湾悬疑短篇，包含开局问答、背包、检定与基础战斗。
+- **`mistport`**（《雾港：雾静之时》）：港城探案，包含舞台场景、任务线、图鉴、世界规则与隐藏秘密。
+- **`lantern-barrow`**（《提灯冢：灰苇挽歌》）：桌游风格地城探索，包含购点属性、装备词条、D&D 风格战术遭遇战（`official.combat-dnd`）与短/长休。
+- **`last-train`**（《十一月的末班车》）：密闭灾变求生，包含世界时间、失败时钟、递增检定难度、人物/势力关系图与任务时限。
+- **`haruka-academy`**（《遥风学园：海风文化祭》）：视觉小说风校园故事，包含对话叙述（`official.narrator-dialogue`）、昼夜背景立绘、好感度等级与隐藏选项。
+
+任何世界都可以按默认配置两步开局，也可以在首页展开**自定义玩法与插件**（或在命令行使用 `--gameplay`、`--plugins`、`--without`），在四套纯数据玩法包（`story`、`tabletop-rpg`、`visual-novel`、`chronicle`）以及五种官方叙述插件（`official.narrator`、`official.narrator-dialogue`、`official.narrator-cast`、`official.narrator-gm`、`official.narrator-spectator`）之间自由组合。
 
 ## 存档、调整与远程游玩
 
-所有存档都保存在 `~/.covel-v3/games.db`，网页端与命令行端共用同一份数据。如需改用 PostgreSQL，可设置环境变量 `COVEL_DATABASE_URL=postgres://...`（推荐，避免凭据出现在进程参数里）或传入 `--games postgres://...`，首次运行时会自动建表。
+所有存档都保存在 `~/.covel-v3/games.db`，网页端与命令行端共用同一份数据。如需改用 PostgreSQL，可设置环境变量 `COVEL_DATABASE_URL=postgres://...`（推荐，避免凭据出现在进程参数里）或传入 `--games postgres://...`，首次运行时会自动建表。旧版 Covel V1 的数据库与导出档会被只读识别并给出明确提示，不会改动原文件。
 
-- **下载与恢复：** 在首页或局内菜单可以下载完整存档（含全部剧情与世界秘密），也可以通过**打开存档**导入为独立新局（需要相同世界、扩展与插件），还能改名、切换故事路线或删除存档。
-- **边玩边改：** 开局前可勾选世界扩展，游玩中点右上角**调整本局**可以添加扩展或开关插件；接入模型后还可以直接描述想加入的人物、地点或目标，确认后再写入故事，随时可用**撤销**回退。
-- **手机或异地访问：** 网页默认只监听本机。如需跨设备访问，先设置访问密码，再挂一层隧道：
+- **下载、路线与恢复：** 在首页或局内菜单可以下载完整 JSON 存档（含全部剧情、分支与世界秘密），也可以通过**打开存档**导入为独立新局（需要相同世界、扩展与插件），并支持改名、分支切换、回复版本对比与永久删除。
+- **边玩边改：** 开局前可勾选世界扩展，游玩中点右上角**调整本局**可添加扩展、开关插件或修改玩家可见插件设置；接入模型后还可直接描述想加入的人物、地点或目标，审阅确认后再写入故事，随时可用**撤销**回退。
+- **手机或异地访问：** 网页默认只监听 `127.0.0.1`。如需跨设备访问，先设置访问密码，再挂一层隧道：
 
 ```sh
 COVEL_PASSWORD=... node web/serve.ts
@@ -50,7 +64,7 @@ docker run --rm -p 127.0.0.1:3300:3300 covel-v3
 
 容器以非 root 用户 `node` 运行，并在 `ENTRYPOINT` 中固定了 `--public`（追加 `--allow-model`、`--port` 等参数不会退回私有磁盘模式），监听 `0.0.0.0:$PORT`（默认 `3300`），`GET /healthz` 无需认证即可探测。
 
-如需允许公开访客在当前会话内存中使用自己的模型密钥，推荐通过环境变量 `COVEL_PUBLIC_MODEL_ORIGINS`（逗号分隔的 HTTPS 接口白名单，不覆盖默认 `CMD`）或追加 `--allow-model <url>` 启用：
+如需允许公开访客在当前会话内存中使用自己的模型密钥，推荐通过环境变量 `COVEL_PUBLIC_MODEL_ORIGINS`（逗号分隔的 HTTPS 接口白名单，或填 `default` 放行 OpenAI / Anthropic / Google 官方端点，不覆盖默认 `CMD`）或追加 `--allow-model <url|default>` 启用：
 
 ```sh
 docker run --rm -p 127.0.0.1:3300:3300 \
@@ -62,17 +76,45 @@ docker run --rm -p 127.0.0.1:3300:3300 \
 
 ## 命令行游玩
 
-`node cli/play.ts` 无需浏览器即可游玩：直接输入你的行动，遇到编号选项输入数字即可。支持 `/undo` 撤销、`/retry` 重试、`/quit` 退出。
+`node cli/play.ts` 无需浏览器即可游玩：直接输入你的行动，遇到编号选项输入数字即可。内置命令包括 `/undo` 撤销、`/retry` 重试、`/set` 修改玩家插件设置、`/roll` 与 `/check` 主动掷骰检定（启用 `official.checks` 时）、`/auto [轮数]` 自动推进（旁观模式）与 `/quit` 退出。
 
-常用选项：`--help` 查看帮助，`--demo` 即使已配置模型也强制使用固定演示回复，`--game <名>` 继续已有存档，`--new` 开新局，`--language zh` 指定界面语言，`--save <文件>` 导出存档，`--restore <文件>` 从存档恢复新局。
+运行 `node cli/play.ts --help` 查看完整选项（`--world`、`--with`、`--gameplay`、`--plugins`、`--without`、`--game`、`--new`、`--save`、`--restore`、`--language`、`--demo`、`--models`、`--debug`、`--packs`、`--games`）。
 
-## 多语言、主题与创作
+## 多语言、创作与扩展包
 
-- **语言：** 网页默认跟随浏览器语言，可在**设置**中随时切换；命令行跟随系统语言或 `--language`。故事使用开局时的语言书写，界面按钮、战斗提示与说明则会立即切换。为插件新增语言不需要改代码，在 `texts/` 下新建对应语言目录即可，缺失条目自动回退英文。
-- **创作自己的世界与插件：** 阅读[从故事到可玩世界](docs/authors.md)，从 [`templates/world/`](templates/world/) 或 [`templates/plugin/`](templates/plugin/) 起步，并用 `node cli/pack.ts check <目录>` 校验。外部插件需要你审阅权限并授权后，才会在 QuickJS 沙箱中运行；对外公开部署时请同时做好操作系统层面的隔离。
-- **主题：** 内置面板（Panel）、书卷（Book）、舞台（Stage）与夜幕（Nocturne）四套纯数据主题，详见[主题说明](docs/themes.md)。
+- **语言：** 界面、插件与主题内置英文（`en`）、简体中文（`zh`）、日语（`ja`）与俄语（`ru`）四种语言。网页默认跟随浏览器，可在**设置**中随时切换；命令行跟随系统语言或 `--language`。故事使用开局时的语言书写，界面按钮、提示与战斗信息则会立即切换。为插件新增语言不需要改代码，在 `texts/` 下新建对应语言目录即可，缺失条目自动回退英文。
+- **创作、编辑与安装扩展包：** 阅读[从故事到可玩世界](docs/authors.md)，从 [`templates/world/`](templates/world/) 或 [`templates/plugin/`](templates/plugin/) 起步；也可以直接在私有网页端或通过 `cli/pack.ts` 校验、安装、导入或对话生成纯数据世界包：
 
-架构与设计说明见 [dev/design.md](dev/design.md)。
+```sh
+node cli/pack.ts list
+node cli/pack.ts check <目录>
+node cli/pack.ts trust <插件ID>
+node cli/pack.ts install <zip|owner/repo@ref|目录URL>
+node cli/pack.ts import-sillytavern card.png --out ~/.covel-v3/packs --id my-world
+node cli/pack.ts create "云海峡谷上方的黄铜天文台" --id cloud-lens --language zh
+```
+
+外部插件必须先经你审阅权限并授权（`cli/pack.ts trust` 或**设置 → 权限**），才会在无 Node API、无文件与无网络访问的 QuickJS 沙箱中运行；对外公开部署时请同时做好操作系统层面的隔离。
+
+## 主题
+
+网页端内置八套纯数据主题（`panel` 面板、`book` 书卷、`stage` 舞台、`nocturne` 夜幕、`abyss` 深渊、`aurora` 极光、`modern` 现代与 `paper` 纸笺），并支持在**设置 → 外观**中实时微调配色与排版、保存或导入/导出纯数据自定义主题，详见[主题说明](docs/themes.md)。
+
+## 桌面壳与文档站
+
+- **桌面端（`desktop/`）：** 独立于根目录 workspace 的可选 Electron 外壳，在 `127.0.0.1` 上以每次启动独立认证令牌与隔离数据目录拉起 V3 服务：
+  ```sh
+  pnpm --dir desktop install
+  pnpm --dir desktop run dev        # 或 dist:mac / dist:win / dist:linux
+  ```
+- **静态文档站（`site/`）：** 直接从 `README*.md` 与 `docs/*.md` 生成中英文静态站点：
+  ```sh
+  pnpm --dir site run check
+  pnpm --dir site run build
+  pnpm --dir site run preview
+  ```
+
+架构设计、接口规范与后续方向见 [dev/design.md](dev/design.md)、[dev/spec.md](dev/spec.md) 与 [dev/later.md](dev/later.md)。
 
 ## 许可证
 

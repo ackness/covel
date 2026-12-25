@@ -4,6 +4,7 @@ import { request } from "node:http";
 import { pathToFileURL } from "node:url";
 
 const HEALTH_MARKER = "covel-health";
+const activeTokens = new Set<string>();
 type HealthMarker = { marker: typeof HEALTH_MARKER; pid: number; token: string; host: string; port: number };
 
 /** Validates an explicit listen host, rejecting blank strings and malformed brackets. */
@@ -54,14 +55,18 @@ export function claimHealthFile(file: string, host: string, port: number): (() =
     claimed = writeExclusive(file, body);
     if (!claimed) {
       const existing = readHealthMarker(file);
-      if (existing && !isPidAlive(existing.pid)) { try { unlinkSync(file); } catch {} claimed = writeExclusive(file, body); }
+      // Treat same-PID markers not owned by this live process as stale (e.g. PID 1 container restart after SIGKILL).
+      const stale = existing && !activeTokens.has(existing.token) && (existing.pid === process.pid || !isPidAlive(existing.pid));
+      if (stale) { try { unlinkSync(file); } catch {} claimed = writeExclusive(file, body); }
     }
   } catch { return undefined; }
   if (!claimed) return undefined;
+  activeTokens.add(token);
   let released = false;
   return () => {
     if (released) return;
     released = true;
+    activeTokens.delete(token);
     const current = readHealthMarker(file);
     if (current && current.pid === process.pid && current.token === token) try { unlinkSync(file); } catch {}
   };
