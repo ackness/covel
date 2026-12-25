@@ -655,3 +655,49 @@ Any pure-data world pack inside your packs folder also offers an **Edit world** 
 
 - **Schema-driven forms**: the editor loads the world's metadata, enabled plugins, and resolved per-language settings together with each plugin's JSON Schema (the same schemas and form renderer used by plugin settings), so editing narrator prompts, style defaults, time clocks, sheets, plots, lore, and other official plugins requires no custom per-plugin forms.
 - **Live check and atomic save**: clicking **Check** stages the edited pack in an isolated temporary folder and runs `cli/pack.ts check` (`checkPack`) across all languages without modifying disk; clicking **Save** validates through `checkPack` and swaps the pack atomically only when zero problems remain, reloading the server immediately so the edited world is ready to play.
+
+## Read aloud (speech)
+
+Text-to-speech is strictly opt-in and runs only on explicit player or plugin request—never automatically per turn:
+
+- **Provider & task configuration**: configure an `"openai"` provider (default `https://api.openai.com/v1`, optional custom URL) or an `"openai-compatible"` TTS endpoint in `models.json` or Global Settings -> Models, then assign the `"speech"` task (for example `"openai/tts-1"` or `"openai/gpt-4o-mini-tts"`). The `"speech"` role never falls back to `"default"`; leaving it blank keeps read-aloud completely off.
+- **Contract (`speech@1/speak`)**: host plugin `official.models` implements `speech@1/speak` through the Vercel AI SDK (`generateSpeech` + `@ai-sdk/openai`), honoring the configured outbound proxy, validating returned audio magic bytes (MP3, WAV, OGG, WebM up to 15 MB), scrubbing provider keys and proxy credentials from errors, and storing audio via `assets@1` (`reserve` -> `put` / `fail`) when `official.assets` is active.
+- **On-request Listen button**: in the web app, a compact **Listen** button appears below narrator passages only when a `"speech"` model is configured (hidden in demo and public modes). Clicking it requests `POST /speech` once per passage, caches the returned `/assets/<id>` URL for replay, and toggles to **Stop listening** during playback.
+
+## Installing packs
+
+Install, update, and remove V3 packs from local ZIP archives, GitHub repositories, or trusted V3 catalogs from the command line or **Settings -> Install packs**:
+
+```sh
+node cli/pack.ts install ./my-world.zip --id my-world
+node cli/pack.ts install covel-ai/example-pack@main
+node cli/pack.ts install https://worlds.covel.cc/v3/catalog.json --entry example-world
+node cli/pack.ts update my-world
+node cli/pack.ts remove my-world
+node cli/pack.ts sources add github:author/*
+```
+
+- **Trusted sources**: `github:covel-ai/*`, `https://api.covel.cc`, `https://plugins.covel.cc`, and `https://worlds.covel.cc` are trusted by default; other GitHub owners/repos or catalog origins must be explicitly added (`sources.json` beside `trusted.json`).
+- **V3 catalog JSON format**: a catalog returns JSON with an `entries` (or `packs`) array where each installable entry provides `id`, `title`, optional `summary`, and either a direct `archiveUrl` (optional `sha256`) or a `github` spec (`owner/repo[@ref][#subpath]`, with optional `ref` and `subpath`). Legacy V1 catalog exports without `archiveUrl` or `github` are shown as incompatible (`Not a V3 archive`) and cannot be installed:
+
+```json
+{
+  "entries": [
+    {
+      "id": "lantern-island",
+      "title": "Lantern Island",
+      "summary": "A coastal mystery world.",
+      "archiveUrl": "/archives/lantern-island-1.0.0.zip",
+      "sha256": "<64-hex-sha256>"
+    },
+    {
+      "id": "harbor-dice",
+      "title": "Harbor Dice",
+      "github": "covel-ai/example-packs@main#packs/harbor-dice"
+    }
+  ]
+}
+```
+
+- **Safe unpacking and V1 refusal**: ZIP archives unpack into a fresh temporary folder first, rejecting path traversal, symlinks, encrypted entries, and size bombs. Covel V1 packs (`world.yaml`, `PLUGIN.md`, or V1 `manifest.json`) are recognized statically and refused with a clear notice.
+- **Consent before execution**: installing or updating a pack never runs plugin code. Any installed plugin remains untrusted (or flips to `changed` on code update) until reviewed and granted consent via `node cli/pack.ts trust <id>` or **Settings -> Permissions**. Removing a pack also revokes its stored consent.

@@ -99,11 +99,18 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
     input.focus();
   }
 
+  const gameId = game?.id ?? decodeURIComponent(encoded);
   const storyView = createStory({
+    gameId,
+    signal: left.signal,
     isBusy: busy,
     editingSeq: () => editing?.seq,
     onEdit: (step) => edit(step),
     onChoose: choose,
+    onSwitchVersion: (target) => {
+      stopAuto(false);
+      void call("kernel@1/goto", { step: target });
+    },
     onStepArrived: (step) => {
       if (last && !last.arrived && step.request === last.request) {
         last.arrived = true;
@@ -138,7 +145,6 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   };
   const adjust = el("button", { type: "button", className: "icon-btn", ariaLabel: t("adjust"), title: t("adjust"), ariaHasPopup: "dialog" }, svgIcon(ICONS.settings));
   const undo = el("button", { type: "button", textContent: t("undo"), onclick: () => { moreMenu.open = false; stopAuto(false); void call("kernel@1/undo", null); } });
-  const gameId = game?.id ?? decodeURIComponent(encoded);
   const mobilePlugins = el("button", { type: "button", className: "menu-mobile-only", textContent: t("plugins"), onclick: () => { moreMenu.open = false; adjust.click(); } });
   const mobileMode = el("button", { type: "button", className: "menu-mobile-only", onclick: () => { moreMenu.open = false; shellControls.toggleMode(); syncMobileMode(); } });
   const mobileSettings = el("button", { type: "button", className: "menu-mobile-only", textContent: t("settings"), onclick: () => { moreMenu.open = false; shellControls.openSettings(); } });
@@ -208,7 +214,8 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
     const runningAuto = autoLeft > 0 || autoTimer !== undefined;
     main.ariaBusy = String(busy());
     document.documentElement.dataset.state = busy() ? "working" : notice.childNodes.length ? "failed" : composer.hidden ? "choice" : "idle";
-    for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button, .said-edit")) button.disabled = busy();
+    for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button, .said-edit, .reply-versions button, .version-compare button"))
+      button.disabled = busy() || button.dataset.edge === "1";
     send.hidden = busy();
     const showAuto = isSpectator && !needsChoice();
     stop.hidden = !busy() || showAuto;
