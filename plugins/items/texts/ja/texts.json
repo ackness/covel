@@ -1,6 +1,20 @@
 {
   "title": "持ち物",
+  "equipped_title": "装備中",
+  "backpack_title": "バックパック",
   "item": "{name}{count, plural, =1 {} other { ×#}}",
+  "detail": "{head} · {about}",
   "gained": "入手：{name}{count, plural, =1 {} other { ×#}}",
-  "lost": "手放した：{name}{count, plural, =1 {} other { ×#}}"
+  "lost": "手放した：{name}{count, plural, =1 {} other { ×#}}",
+  "equipped": "装備した：{name}",
+  "unequipped": "外した：{name}",
+  "action_equip": "{name}を装備",
+  "action_unequip": "{name}を外す",
+  "tag_equipped": "装備中",
+  "tag_equipped_slot": "装備中: {slot}",
+  "tag_slot": "枠: {slot}",
+  "tag_usable": "使用可",
+  "carries": "これまでに記録されたプレイヤーの持ち物：{list}",
+  "list": "プレイヤーの持ち物：",
+  "nothing": "なし"
 }

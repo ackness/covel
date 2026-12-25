@@ -1,5 +1,5 @@
 {
   "id": "official.items",
   "title": { "en": "Bag", "zh": "背包", "ja": "持ち物" },
-  "summary": { "en": "Keeps track of belongings and money.", "zh": "记录随身物品与金钱。", "ja": "所持品とお金を記録します。" }
+  "summary": { "en": "Keeps track of belongings, equipment and trading.", "zh": "记录随身物品、装备与交易。", "ja": "所持品・装備・取引を記録します。" }
 }
