@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input.tsx";
 import { Textarea } from "@/components/ui/textarea.tsx";
 import { SidePanel } from "@/features/side/index.ts";
 import { StageView } from "@/features/stage/index.ts";
+import { viewBlockKeys } from "@/features/story/FormBlock.tsx";
 import { BlockView, StoryView } from "@/features/story/index.ts";
 import { useDeleteGame } from "@/hooks/use-delete-game.tsx";
 import { persistLiveSave, readBrowserSave, restoreBrowserSave, saveIssueKey } from "@/lib/headless.ts";
@@ -58,6 +59,16 @@ export default function GameView({ encodedId }: { encodedId: string }) {
   const infoRef = useRef(info);
   const removingRef = useRef(false);
   const preserveDraftForRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+  const activeEncodedRef = useRef(encodedId);
+  activeEncodedRef.current = encodedId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const updateDraft = useCallback((next: string) => {
     draftRef.current = next;
@@ -271,12 +282,14 @@ export default function GameView({ encodedId }: { encodedId: string }) {
   const handleFork = useCallback(
     async (step?: number) => {
       if (forkingRef.current || busy) return;
+      const originEncoded = encodedId;
+      const originHash = `#/${originEncoded}`;
       forkingRef.current = true;
       setForkingSeq(step ?? -1);
       try {
         const payload: Json = step !== undefined ? { step } : {};
         let res = await postApi<{ id: string; world?: string | null; title?: string }>(
-          `/games/${encodedId}/fork`,
+          `/games/${originEncoded}/fork`,
           payload,
         );
         if (
@@ -325,10 +338,12 @@ export default function GameView({ encodedId }: { encodedId: string }) {
           toast({ title: t("fork_success"), variant: "success" });
         }
         await refreshStart();
-        navigateGame(res.id);
+        if (mountedRef.current && activeEncodedRef.current === originEncoded && location.hash === originHash) {
+          navigateGame(res.id);
+        }
       } finally {
         forkingRef.current = false;
-        setForkingSeq(null);
+        if (mountedRef.current) setForkingSeq(null);
       }
     },
     [activeWorld?.id, busy, encodedId, gameId, gameMeta?.title, gameMeta?.world, navigateGame, refreshStart, t, toast],
@@ -713,7 +728,10 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                 </Alert>
               ) : null}
 
-              {focusBlocks.length > 0 || ideaBlocks.length > 0 ? (
+              {focusBlocks.length > 0 || ideaBlocks.length > 0 ? (() => {
+                const focusKeys = viewBlockKeys(focusBlocks, "focus:");
+                const ideaKeys = viewBlockKeys(ideaBlocks, "idea:");
+                return (
                 <div
                   ref={focusRef}
                   data-slot={focusBlocks.length === 0 ? "ideas-bar" : "focus-area"}
@@ -721,7 +739,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                 >
                   {focusBlocks.map((item, i) => (
                     <BlockView
-                      key={`focus-${item.plugin}-${i}`}
+                      key={focusKeys[i]!}
                       block={item.block}
                       plugin={item.plugin}
                       trends={snap.trends}
@@ -735,7 +753,7 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                   ))}
                   {ideaBlocks.map((item, i) => (
                     <BlockView
-                      key={`idea-${item.plugin}-${i}`}
+                      key={ideaKeys[i]!}
                       block={item.block}
                       plugin={item.plugin}
                       trends={snap.trends}
@@ -747,7 +765,8 @@ export default function GameView({ encodedId }: { encodedId: string }) {
                     />
                   ))}
                 </div>
-              ) : null}
+                );
+              })() : null}
 
               {ideaUndoDraft !== null && !snap.editing ? (
                 <div

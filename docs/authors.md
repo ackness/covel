@@ -150,7 +150,7 @@ Import only `#kernel`, `#contracts/*`, `zod` and relative modules inside your fo
 ```
 
 - **Fields (`1..40`)**: `number` (integer `value`/`min`/`max`, optional `step`, `base`, `display: "score" | "value" | "range"`, `note`), `select` (`options` up to 100), and `text` (optional `placeholder`). When `nest` is set, submitted field values are nested under `input[nest]`; otherwise merged into `input`. Setting `inline: true` renders a compact panel toolbar form; leaving `inline: false` renders a full card/focus form (automatically themeable via `data-slot="form-block"` and `data-plugin`, and dockable inside the resizable/floating Side Panel).
-- **Security invariants**: `form` (like `choices`) is allowed **only** in `view@1`—never inside step `shows`—cannot target `kernel@1/*`, and rejects prototype/unsafe keys (`__proto__`, `constructor`, `prototype`, etc.) in `input`, `nest`, and field `name`.
+- **Security invariants**: `form` (like `choices`) is allowed **only** in `view@1`—rejected by `stepSchema` inside step history `shows` (including `ctx.show` and direct `kernel.restore`)—cannot target `kernel@1/*`, requires unique field `name` values, and rejects reserved prototype keys (`__proto__`, `constructor`, `prototype`, etc.) in `input`, `nest`, and field `name`.
 - **Append-only step tree & Fork as New Save**: every committed step stores `{ seq, parent, call, result, changes, shows }`. Players can branch via `goto`, undo, or fork any step into an independent save (`POST /games/:id/fork` with `mode: "line" | "all"` and optional `step`, or `/fork [step]` in CLI). Forking records `forkedFrom: { game, step }` in step 0's origin and clones referenced `assets@1` blobs so deleting or editing either save never affects the other.
 
 ## Check, then play

@@ -13,38 +13,44 @@ const MAX_H = 760;
 
 type Rect = { x: number; y: number; w: number; h: number };
 
-function defaultRect(dockedWidth = 0): Rect {
+function viewportBounds() {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  const w = Math.min(360, Math.max(MIN_W, vw - MARGIN * 2));
-  const h = Math.min(540, Math.max(MIN_H, vh - 116));
-  const rtl = getComputedStyle(document.documentElement).direction === "rtl";
-  const offset = dockedWidth > 0 ? dockedWidth + 16 : 24;
-  const x = rtl
-    ? Math.min(Math.max(MARGIN, vw - w - MARGIN), MARGIN + offset)
-    : Math.max(MARGIN, vw - w - offset);
-  const y = Math.min(Math.max(MARGIN, 64), Math.max(MARGIN, vh - h - MARGIN));
-  return { x, y, w, h };
+  const availW = Math.max(120, vw - MARGIN * 2);
+  const availH = Math.max(120, vh - MARGIN * 2);
+  const minW = Math.min(MIN_W, availW);
+  const minH = Math.min(MIN_H, availH);
+  const maxW = Math.max(minW, Math.min(MAX_W, availW));
+  const maxH = Math.max(minH, Math.min(MAX_H, availH));
+  return { vw, vh, minW, minH, maxW, maxH };
 }
 
 function clampRect(rect: Rect): Rect {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const maxW = Math.max(MIN_W, Math.min(MAX_W, vw - MARGIN * 2));
-  const maxH = Math.max(MIN_H, Math.min(MAX_H, vh - MARGIN * 2));
-  const w = Math.round(Math.max(MIN_W, Math.min(maxW, rect.w)));
-  const h = Math.round(Math.max(MIN_H, Math.min(maxH, rect.h)));
+  const { vw, vh, minW, minH, maxW, maxH } = viewportBounds();
+  const w = Math.round(Math.max(minW, Math.min(maxW, rect.w)));
+  const h = Math.round(Math.max(minH, Math.min(maxH, rect.h)));
   const x = Math.round(Math.max(MARGIN, Math.min(Math.max(MARGIN, vw - w - MARGIN), rect.x)));
   const y = Math.round(Math.max(MARGIN, Math.min(Math.max(MARGIN, vh - h - MARGIN), rect.y)));
   return { x, y, w, h };
 }
 
+function defaultRect(dockedWidth = 0): Rect {
+  const { vw, vh, minW, minH } = viewportBounds();
+  const w = Math.min(360, Math.max(minW, vw - MARGIN * 2));
+  const h = Math.min(540, Math.max(minH, vh - 116));
+  const rtl = getComputedStyle(document.documentElement).direction === "rtl";
+  const offset = dockedWidth > 0 ? dockedWidth + 16 : 24;
+  const x = rtl ? MARGIN + offset : vw - w - offset;
+  const y = 64;
+  return clampRect({ x, y, w, h });
+}
+
 function resizeRect(start: Rect, rawW: number, rawH: number, rtl: boolean): Rect {
   if (!rtl) return clampRect({ ...start, w: rawW, h: rawH });
-  const vw = window.innerWidth;
+  const { minW, maxW } = viewportBounds();
   const rightEdge = start.x + start.w;
-  const maxW = Math.max(MIN_W, Math.min(MAX_W, vw - MARGIN * 2, rightEdge - MARGIN));
-  const w = Math.round(Math.max(MIN_W, Math.min(maxW, rawW)));
+  const rtlMaxW = Math.max(minW, Math.min(maxW, rightEdge - MARGIN));
+  const w = Math.round(Math.max(minW, Math.min(rtlMaxW, rawW)));
   return clampRect({ ...start, x: rightEdge - w, w, h: rawH });
 }
 
