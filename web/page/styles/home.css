@@ -1,207 +1,112 @@
 /* Choosing a world */
 .no-model-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  flex-wrap: wrap;
+  display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;
 }
-.no-model-bar button {
-  padding: 0.3rem 0.7rem;
-  font-size: 0.82rem;
-}
+.no-model-bar button { padding: 0.3rem 0.7rem; font-size: 0.82rem; }
 .model-guide {
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
-  width: 100%;
-  padding: 0.75rem 0.9rem;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--surface);
+  display: flex; flex-direction: column; gap: 0.45rem; width: 100%; padding: 0.75rem 0.9rem;
+  border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface);
   font-size: 0.88rem;
 }
-.model-guide p {
-  color: var(--muted);
-}
-.hero .model-guide .primary {
-  padding: 0.3rem 0.7rem;
-  box-shadow: none;
-}
+.model-guide p { color: var(--muted); }
+.hero .model-guide .primary { padding: 0.3rem 0.7rem; box-shadow: none; }
 .home {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  display: grid;
-  grid-template-columns: minmax(0, 36rem) minmax(0, 18rem);
-  justify-content: space-between;
-  grid-auto-rows: max-content;
-  align-content: safe end;
-  align-items: end;
-  gap: 2rem;
-  padding: clamp(1.25rem, 4vw, 3.5rem);
-  background: var(--home-scrim);
+  flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 36rem) minmax(0, 18rem);
+  justify-content: space-between; grid-auto-rows: max-content; align-content: safe end; align-items: end;
+  gap: 2rem; padding: clamp(1.25rem, 4vw, 3.5rem); background: var(--home-scrim);
 }
-.hero {
-  display: grid;
-  justify-items: start;
-  gap: 1.1rem;
-}
-.hero h1 {
-  font: clamp(2.5rem, 7vw, 4.25rem) / 1.15 var(--display);
-  letter-spacing: 0.05em;
-}
+.hero { display: grid; justify-items: start; gap: 1.1rem; }
+.hero h1 { font: clamp(2.5rem, 7vw, 4.25rem) / 1.15 var(--display); letter-spacing: 0.05em; }
 .hero-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem;
 }
 .hero .action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.75rem 1.75rem;
-  border-color: var(--line-strong);
-  font-size: 1.05rem;
+  display: inline-flex; align-items: center; justify-content: center; padding: 0.75rem 1.75rem;
+  border-color: var(--line-strong); font-size: 1.05rem;
 }
-.hero .primary {
-  padding: 0.75rem 2.25rem;
-  border: 0;
-  box-shadow: var(--hero-shadow);
-}
+.hero .primary { padding: 0.75rem 2.25rem; border: 0; box-shadow: var(--hero-shadow); }
 .getting-ready {
-  width: 100%;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
+  width: 100%; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
   font-size: 0.88rem;
 }
 .getting-ready > summary {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 0.85rem;
-  list-style: none;
-  cursor: pointer;
-  color: var(--muted);
-  user-select: none;
+  display: flex; align-items: center; gap: 0.5rem; padding: 0.55rem 0.85rem; list-style: none; cursor: pointer;
+  color: var(--muted); user-select: none;
 }
 .getting-ready > summary::-webkit-details-marker { display: none; }
 .getting-ready > summary::before {
-  content: "";
-  width: 0.4rem;
-  height: 0.4rem;
-  border-inline-end: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(-45deg);
-  transition: transform 160ms ease;
+  content: ""; width: 0.4rem; height: 0.4rem; border-inline-end: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 160ms ease;
 }
 .getting-ready[open] > summary::before { transform: rotate(45deg); }
 .getting-ready[open] > summary { border-bottom: 1px solid var(--line); color: var(--text); }
 .getting-ready > summary .badge { margin-inline-start: auto; }
-.ready-body { display: flex; flex-direction: column; gap: 0.65rem; padding: 0.75rem 0.85rem; }
-.ready-pack { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; flex-wrap: wrap; }
+.ready-body {
+  display: flex; flex-direction: column; gap: 0.65rem; padding: 0.75rem 0.85rem;
+}
+.ready-pack {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; flex-wrap: wrap;
+}
 .ready-pack select {
-  flex: 1 1 12rem;
-  min-width: 0;
-  padding: 0.35rem 0.55rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--input-bg);
-  color: var(--text);
-  font: inherit;
+  flex: 1 1 12rem; min-width: 0; padding: 0.35rem 0.55rem; border: 1px solid var(--line);
+  border-radius: var(--radius-sm); background: var(--input-bg); color: var(--text); font: inherit;
 }
 .ready-summary { color: var(--muted); }
 .ready-summary:empty { display: none; }
-.ready-group { margin: 0; padding: 0.5rem 0.65rem; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.ready-group {
+  margin: 0; padding: 0.5rem 0.65rem; border: 1px solid var(--line); border-radius: var(--radius-sm);
+}
 .ready-group legend { padding: 0 0.3rem; font-size: 0.78rem; color: var(--muted); }
-.ready-radios,
-.ready-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 0.35rem 0.75rem; }
-.ready-radios label,
-.ready-grid label { display: flex; align-items: center; gap: 0.4rem; cursor: pointer; min-width: 0; }
-.ready-radios input,
-.ready-grid input { flex: none; accent-color: var(--accent); }
+.ready-radios, .ready-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 0.35rem 0.75rem; }
+.ready-radios label, .ready-grid label {
+  display: flex; align-items: center; gap: 0.4rem; cursor: pointer; min-width: 0;
+}
+.ready-radios input, .ready-grid input { flex: none; accent-color: var(--accent); }
 .ready-reset { align-self: flex-start; padding: 0.3rem 0.65rem; font-size: 0.8rem; }
 .author-field { display: grid; gap: 0.3rem; font-size: 0.88rem; }
-.author-field textarea,
-.author-field input { width: 100%; padding: 0.45rem 0.6rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--text); font: inherit; resize: vertical; }
-dialog.editor-dialog { width: min(44rem, 94vw); }
-dialog.editor-dialog > .adjust.editor-shell { display: flex; flex-direction: column; max-height: min(85dvh, 44rem); overflow: hidden; }
-.editor-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-inline-end: 0.25rem; }
-.editor-foot { flex: none; display: grid; gap: 0.5rem; padding-top: 0.75rem; border-top: 1px solid var(--line); }
-.editor-ok { color: var(--good); font-size: 0.88rem; margin: 0; }
-.games {
-  max-height: 20rem;
-  overflow: auto;
-  padding: 1rem;
+.author-field textarea, .author-field input {
+  width: 100%; padding: 0.45rem 0.6rem; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--input-bg); color: var(--text); font: inherit; resize: vertical;
 }
+dialog.editor-dialog { width: min(44rem, 94vw); }
+dialog.editor-dialog > .adjust.editor-shell {
+  display: flex; flex-direction: column; max-height: min(85dvh, 44rem); overflow: hidden;
+}
+.editor-scroll {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-inline-end: 0.25rem;
+}
+.editor-foot {
+  flex: none; display: grid; gap: 0.5rem; padding-top: 0.75rem; border-top: 1px solid var(--line);
+}
+.editor-ok { color: var(--good); font-size: 0.88rem; margin: 0; }
+.games { max-height: 20rem; overflow: auto; padding: 1rem; }
 .games > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  padding-block: 0.6rem;
-  font-size: 0.875rem;
+  display: flex; flex-wrap: wrap; gap: 0.35rem; padding-block: 0.6rem; font-size: 0.875rem;
 }
 .games > div + div { border-top: 1px solid var(--line); }
 .games a:not(.action) {
-  display: flex;
-  flex: 1 1 100%;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  column-gap: 0.5rem;
-  overflow-wrap: anywhere;
-  border-radius: 0.5rem;
+  display: flex; flex: 1 1 100%; flex-wrap: wrap; justify-content: space-between; align-items: center;
+  column-gap: 0.5rem; overflow-wrap: anywhere; border-radius: 0.5rem;
   transition: background-color 160ms ease, color 160ms ease;
 }
 .games .action, .games button { padding: 0.25rem 0.7rem; align-content: center; }
-.games a:hover {
-  background: var(--hover-bg);
-}
+.games a:hover { background: var(--hover-bg); }
 .worlds {
-  grid-column: 1 / -1;
-  display: flex;
-  gap: 0.75rem;
-  overflow-x: auto;
+  grid-column: 1 / -1; display: flex; gap: 0.75rem; overflow-x: auto;
 }
 .worlds button {
-  position: relative;
-  flex: 0 0 11rem;
-  height: 6.5rem;
-  padding: 0;
-  overflow: hidden;
+  position: relative; flex: 0 0 11rem; height: 6.5rem; padding: 0; overflow: hidden;
   box-shadow: var(--card-shadow);
 }
-.worlds img {
-  filter: saturate(0.76) brightness(0.84);
-  transition: transform 240ms ease, filter 240ms ease;
-}
-.worlds button:hover img,
-.worlds [aria-current="true"] img {
-  filter: saturate(1.06) brightness(1);
-  transform: scale(1.04);
-}
-.worlds [aria-current="true"] {
-  border-color: var(--accent-2);
-}
+.worlds img { filter: saturate(0.76) brightness(0.84); transition: transform 240ms ease, filter 240ms ease; }
+.worlds button:hover img, .worlds [aria-current="true"] img { filter: saturate(1.06) brightness(1); transform: scale(1.04); }
+.worlds [aria-current="true"] { border-color: var(--accent-2); }
 .worlds span {
-  position: absolute;
-  inset: auto 0 0;
-  padding: 1.5rem 0.75rem 0.5rem;
-  background: var(--thumb-scrim);
-  color: var(--thumb-text);
-  font-family: var(--display);
-  line-height: 1.25;
-  text-align: start;
-  white-space: normal;
+  position: absolute; inset: auto 0 0; padding: 1.5rem 0.75rem 0.5rem; background: var(--thumb-scrim);
+  color: var(--thumb-text); font-family: var(--display); line-height: 1.25; text-align: start; white-space: normal;
 }
 
 @media (max-width: 44rem) {
-  .home {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .worlds button {
-    flex: 0 0 9.5rem;
-    height: 5.75rem;
-  }
+  .home { grid-template-columns: minmax(0, 1fr); }
+  .worlds button { flex: 0 0 9.5rem; height: 5.75rem; }
 }
