@@ -1,10 +1,30 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { definePlugin, fail, storage, type Step } from "#kernel";
 
+const V1_TABLES = ["sessions", "turns", "turn_results", "turn_messages", "plugin_data", "state_snapshots", "lorebook_entries"];
+
+function assertNotV1Database(path: string): void {
+  if (path === ":memory:" || !existsSync(path)) return;
+  let probe: DatabaseSync | undefined;
+  try {
+    probe = new DatabaseSync(path, { readOnly: true });
+    const rows = probe.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[];
+    const names = new Set(rows.map((r) => r.name));
+    if (!names.has("steps") && V1_TABLES.some((t) => names.has(t))) {
+      throw fail("v1_save", "This SQLite file is a Covel V1 database and cannot be converted. Play it in Covel V1, or start a new game in V3.");
+    }
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "v1_save") throw error;
+  } finally {
+    probe?.close();
+  }
+}
+
 /** All games in one SQLite file; ":memory:" keeps them only while the program runs. */
 export function storageSqlite(path: string) {
+  assertNotV1Database(path);
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   // WAL lets several programs read and write; FULL means a confirmed step also survives a power cut.

@@ -649,6 +649,13 @@ node cli/pack.ts check ~/.covel-v3/packs/cloud-lens
 - **Pure data only, verified by `checkPack`**: `official.world-author` calls `model@1` (`purpose: "author"`) and writes only `world.json` plus `.md` and `.json` data files — never `.ts` or `.js` code. Every draft is staged in a temporary folder and validated with `cli/pack.ts check` (including bilingual structure/reference parity and a full demo opening + player turn) before being committed atomically; failed drafts write nothing and leave existing packs untouched.
 - **Safety boundaries**: built-in worlds under `worlds/`, symlinks, path traversal, and packs containing plugin code cannot be overwritten or edited. On the web server, the **Create world**, **Revise world**, and **Translate world** controls appear only in private mode with a configured packs folder and are disabled in public mode.
 
+## World editor
+
+Any pure-data world pack inside your packs folder also offers an **Edit world** button on the Home screen (private mode only; built-in worlds and packs containing plugin code stay read-only):
+
+- **Schema-driven forms**: the editor loads the world's metadata, enabled plugins, and resolved per-language settings together with each plugin's JSON Schema (the same schemas and form renderer used by plugin settings), so editing narrator prompts, style defaults, time clocks, sheets, plots, lore, and other official plugins requires no custom per-plugin forms.
+- **Live check and atomic save**: clicking **Check** stages the edited pack in an isolated temporary folder and runs `cli/pack.ts check` (`checkPack`) across all languages without modifying disk; clicking **Save** validates through `checkPack` and swaps the pack atomically only when zero problems remain, reloading the server immediately so the edited world is ready to play.
+
 ## Read aloud (speech)
 
 Text-to-speech is strictly opt-in and runs only on explicit player or plugin request—never automatically per turn:

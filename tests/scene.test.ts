@@ -527,3 +527,33 @@ test("bilingual scene world passes checkPack (including nested image validation)
   assert.equal(imgRes.status, 200);
   assert.equal(imgRes.headers.get("content-type"), "image/webp");
 });
+
+test("scene@1/move and scene@1/cast prefer exact id matches over earlier aliases or names", async (t) => {
+  const { game } = await createSceneGame(t, {
+    plugins: ["official.narrator", "official.bookkeeper", "official.scene"],
+    settings: {
+      "official.scene": {
+        places: [
+          { id: "old-pier", name: "Old Pier", aliases: ["port"] },
+          { id: "port", name: "Main Port" },
+        ],
+        cast: [
+          { id: "maya", name: "Maya", aliases: ["May"] },
+          { id: "may", name: "May Lin" },
+        ],
+        start: { place: "old-pier", present: [] },
+      },
+    },
+    judgeCalls: [
+      [
+        { name: "scene@1/move", input: { place: "port", present: ["may"] } },
+        { name: "scene@1/cast", input: { enter: ["May"], leave: [], expressions: {} } },
+      ],
+    ],
+  });
+  assert.ok((await game.call("main@1/respond", { text: "Head to the port with May." })).ok);
+  const views = (await game.views()).filter((v) => v.place === "scene").map((v) => game.render(v, "en"));
+  assert.equal(views[0]!.type === "card" && views[0]!.title, "Main Port");
+  assert.equal(views.length, 2);
+  assert.equal(views[1]!.type === "card" && views[1]!.title, "May Lin");
+});

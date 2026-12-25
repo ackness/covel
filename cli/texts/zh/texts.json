@@ -185,6 +185,10 @@
   "stage_next": "下一句",
   "stage_skip": "跳到末尾",
   "stage_empty": "等待故事开始……",
+  "browser_save_conflict": "另一个标签页保存了更新或不同的进度，请刷新以保持同步。",
+  "browser_save_quota": "浏览器存储空间已满，无法在本地保存本步。请下载存档保留进度。",
+  "browser_save_unavailable": "当前无法使用浏览器本地存储，请下载存档保留进度。",
+  "rate_limited": "当前请求过于频繁，请稍后再试。",
   "gameplay_story": "纯粹叙事",
   "gameplay_story_summary": "专注文字故事、笔记与建议，不启用骰子与数值系统。",
   "gameplay_tabletop-rpg": "桌面跑团",
@@ -312,5 +316,13 @@
   "media_usage": "已用空间",
   "media_empty": "暂无已存储的媒体文件。",
   "media_audio": "音频",
-  "media_public_unavailable": "公共服务模式不启用服务器媒体存储。"
+  "media_public_unavailable": "公共服务模式不启用服务器媒体存储。",
+  "editor_open": "编辑世界",
+  "editor_title": "世界标题",
+  "editor_summary": "简介",
+  "editor_check": "校验",
+  "editor_checking": "校验中……",
+  "editor_ok": "校验通过，没有发现问题。",
+  "editor_saving": "保存中……",
+  "v1_save": "这是 Covel V1 的存档，无法自动转换。请在 Covel V1 中继续游玩，或在 V3 中开始新局。"
 }

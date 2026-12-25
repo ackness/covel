@@ -185,6 +185,10 @@
   "stage_next": "次へ",
   "stage_skip": "すべて表示",
   "stage_empty": "物語の始まりを待っています……",
+  "browser_save_conflict": "別のタブで新しい、または異なる進行が保存されました。再読み込みして同期してください。",
+  "browser_save_quota": "ブラウザーの保存容量がいっぱいのため、この手順を保存できませんでした。ダウンロードして保管してください。",
+  "browser_save_unavailable": "ブラウザーのローカル保存が使えません。セーブをダウンロードして保管してください。",
+  "rate_limited": "リクエストが多すぎます。しばらくしてからもう一度お試しください。",
   "gameplay_story": "シンプル物語",
   "gameplay_story_summary": "ダイスや数値を使わず、文章・メモ・提案だけで物語を進めます。",
   "gameplay_tabletop-rpg": "TRPG モード",
@@ -312,5 +316,13 @@
   "media_usage": "使用容量",
   "media_empty": "保存済みのメディアはありません。",
   "media_audio": "音声",
-  "media_public_unavailable": "公開サーバーではサーバー側のメディア保存は無効です。"
+  "media_public_unavailable": "公開サーバーではサーバー側のメディア保存は無効です。",
+  "editor_open": "世界を編集",
+  "editor_title": "世界のタイトル",
+  "editor_summary": "概要",
+  "editor_check": "チェック",
+  "editor_checking": "チェック中…",
+  "editor_ok": "チェック通過：問題はありません。",
+  "editor_saving": "保存中…",
+  "v1_save": "これは Covel V1 のセーブデータのため変換できません。Covel V1 で続けるか、V3 で新しく始めてください。"
 }

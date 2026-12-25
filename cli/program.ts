@@ -117,7 +117,22 @@ export async function freshId(kernel: Kernel, world: string) {
 
 const savedStep = stepSchema.extend({ time: z.iso.datetime() });
 const savedGame = z.strictObject({ covel: z.literal(1), steps: z.array(savedStep).min(1) });
+
+/** Recognizes Covel V1 save/checkpoint/archive JSON files without false-positiving on V3 saves or arbitrary JSON. */
+export function isV1Save(file: unknown): boolean {
+  if (!file || typeof file !== "object" || Array.isArray(file) || "covel" in file) return false;
+  const v = file as Record<string, unknown>;
+  if (v.format === "covel-player-archive") return true;
+  const arr = (k: string) => Array.isArray(v[k]);
+  const obj = (k: string) => Boolean(v[k] && typeof v[k] === "object" && !Array.isArray(v[k]));
+  if (typeof v.schemaVersion === "number" && typeof v.sessionId === "string" && (obj("session") || arr("turnResults") || arr("turnMessages") || arr("pluginData"))) return true;
+  if (obj("session") && (arr("messages") || arr("turns") || arr("turnResults") || arr("turnMessages") || arr("pluginState") || arr("pluginData") || arr("snapshots") || typeof v.schemaVersion === "number")) return true;
+  if (typeof v.worldId === "string" && (arr("turns") || arr("messages") || arr("turnResults") || arr("snapshots") || obj("state"))) return true;
+  return arr("turnResults") && arr("messages");
+}
+
 export async function restore(kernel: Kernel, packs: Packs, file: unknown) {
+  if (isV1Save(file)) throw fail("v1_save", "This is a Covel V1 save and cannot be converted. Play it in Covel V1, or start a new game in V3.");
   try {
     const { steps } = savedGame.parse(file);
     const { world, extensions } = originSchema.parse(steps[0]!.call.input);

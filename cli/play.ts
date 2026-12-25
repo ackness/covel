@@ -83,7 +83,14 @@ function report(result: Result | undefined): void {
   previewed = "";
 }
 
-const { kernel, hasModel, packs } = await createProgram({ ...args, models: args.demo || args.save ? undefined : args.models });
+let program: Awaited<ReturnType<typeof createProgram>>;
+try {
+  program = await createProgram({ ...args, models: args.demo || args.save ? undefined : args.models });
+} catch (error) {
+  if (toFailure(error).code === "v1_save") (console.error(t("v1_save")), process.exit(1));
+  throw error;
+}
+const { kernel, hasModel, packs } = program;
 
 if (args.save) {
   try {

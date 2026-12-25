@@ -185,6 +185,10 @@
   "stage_next": "Next",
   "stage_skip": "Show all",
   "stage_empty": "Waiting for the story…",
+  "browser_save_conflict": "Another tab saved a newer or different version of this game. Reload to stay in sync.",
+  "browser_save_quota": "Browser storage is full, so this step could not be saved locally. Download a copy to keep it.",
+  "browser_save_unavailable": "Browser storage is unavailable here. Download your game to keep it.",
+  "rate_limited": "Too many requests right now. Wait a moment and try again.",
   "gameplay_story": "Plain Story",
   "gameplay_story_summary": "Pure prose storytelling with notes and suggestions, no dice or stats.",
   "gameplay_tabletop-rpg": "Tabletop RPG",
@@ -312,5 +316,13 @@
   "media_usage": "Storage used",
   "media_empty": "No stored media files.",
   "media_audio": "Audio",
-  "media_public_unavailable": "Stored media is disabled on a public server."
+  "media_public_unavailable": "Stored media is disabled on a public server.",
+  "editor_open": "Edit world",
+  "editor_title": "World title",
+  "editor_summary": "Summary",
+  "editor_check": "Check",
+  "editor_checking": "Checking…",
+  "editor_ok": "Check passed — 0 problems.",
+  "editor_saving": "Saving…",
+  "v1_save": "This is a Covel V1 save and cannot be converted. Play it in Covel V1, or start a new game in V3."
 }
