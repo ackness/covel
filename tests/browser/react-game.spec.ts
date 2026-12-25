@@ -1043,3 +1043,150 @@ test("desktop: onEdit preserves immediate user selection, More->Delete->Cancel n
   assert.deepEqual(errors, [], `unexpected browser errors:\n${errors.join("\n")}`);
   assert.deepEqual(httpErrors, [], `unexpected HTTP errors:\n${httpErrors.join("\n")}`);
 });
+
+test("public mode cleared IndexedDB: surfaces save warning + live download on next turn and stops idle Continue loop", async (t) => {
+  const { server, advanceAndSweep } = await startPublicModelReactFixture(t);
+  const { page, assertClean } = await openReactApp(t, { server, viewport: VIEWPORTS.desktop });
+
+  await createAndOpenGame(page, "mistport", "en");
+  await finishSetupChoices(page);
+  await sendTurn(page, "I am Ash");
+  await sendTurn(page, "Saved before IDB wipe");
+  await waitForIdbSave(page, 6);
+
+  // Clear origin IndexedDB while keeping cookies and the live page open.
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((res, rej) => {
+      const req = indexedDB.open("covel-browser-saves", 1);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+    await new Promise<void>((res, rej) => {
+      const tx = db.transaction("saves", "readwrite");
+      tx.objectStore("saves").clear();
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+    db.close();
+  });
+
+  // Playing another turn must surface the browser-storage warning (never report saved) and offer live /save download.
+  await sendTurn(page, "Turn after IDB wipe");
+  const saveAlert = page.locator("[data-slot='alert']", { hasText: /Browser storage is unavailable here/i });
+  await saveAlert.waitFor({ state: "visible" });
+
+  const idbCount = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((res, rej) => {
+      const req = indexedDB.open("covel-browser-saves", 1);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+    const rows = await new Promise<unknown[]>((res, rej) => {
+      const q = db.transaction("saves", "readonly").objectStore("saves").getAll();
+      q.onsuccess = () => res(q.result as unknown[]);
+      q.onerror = () => rej(q.error);
+    });
+    db.close();
+    return rows.length;
+  });
+  assert.equal(idbCount, 0, "cleared IndexedDB must stay empty rather than resurrecting");
+
+  const [liveDl] = await Promise.all([
+    page.waitForEvent("download"),
+    saveAlert.getByRole("button", { name: "Download" }).click(),
+  ]);
+  const liveJson = await readFile((await liveDl.path())!, "utf8");
+  assert.ok(liveJson.includes("Turn after IDB wipe"), "live /save download must include the latest post-wipe turn");
+
+  // Idle sweep after 31 minutes -> clicking Continue must stop looping idle and display an unrecoverable error.
+  assert.equal(advanceAndSweep(31 * 60_000), 1);
+  const idleAlert = page.locator("[data-slot='alert']", { hasText: /Session paused after inactivity/i });
+  await idleAlert.waitFor({ state: "visible" });
+  await idleAlert.getByRole("button", { name: "Continue" }).click();
+
+  const fatalAlert = page.locator("[data-slot='alert'][role='alert']", { hasText: /Not found/i });
+  await fatalAlert.waitFor({ state: "visible" });
+  assert.equal(await idleAlert.count(), 0, "Continue without local copy must stop looping idle");
+  assert.equal(await fatalAlert.getByRole("button", { name: "Continue" }).count(), 0);
+
+  await assertClean();
+});
+
+test("public mode completed /start before rewrite: active session latches modelLost, blocks demo rewrite, and preserves explicit Clear key exemption", async (t) => {
+  const { server, mockUrl } = await startPublicModelReactFixture(t);
+  const { page, context, assertClean } = await openReactApp(t, { server, viewport: VIEWPORTS.desktop });
+
+  const applyModel = async () => {
+    const status = await page.evaluate(async (url: string) => {
+      const r = await fetch("/models", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "openai-compatible", url, model: "demo-live", apiKey: "visitor-secret-early" }),
+      });
+      return r.status;
+    }, mockUrl);
+    assert.equal(status, 200);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("covel:models")));
+  };
+
+  await applyModel();
+  await page.reload();
+  await page.locator("main#main-content").waitFor({ state: "visible" });
+
+  await createAndOpenGame(page, "mistport", "en");
+  await finishSetupChoices(page);
+  await sendTurn(page, "I am Ash");
+  await sendTurn(page, "Original pier turn");
+  await page.locator(".story").getByText("Mock prose from demo-live.").first().waitFor({ state: "visible" });
+  await waitForIdbSave(page, 6);
+
+  // Exact Codex repro: clear cookies, open Plugins, wait for /start (hasModel=false) to finish, close drawer, THEN rewrite!
+  await context.clearCookies();
+  const startDone = page.waitForResponse((res) => res.url().includes("/start") && res.status() === 200);
+  await page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Plugins" }).click();
+  const adjustSheet = page.getByRole("dialog", { name: "Adjust this game" });
+  await adjustSheet.waitFor({ state: "visible" });
+  await startDone;
+  await page.keyboard.press("Escape");
+  await adjustSheet.waitFor({ state: "detached" });
+
+  const lostAlert = page.locator("[data-slot='alert']", { hasText: /session model key was cleared/i });
+  await lostAlert.waitFor({ state: "visible" });
+
+  const urlBeforeRewrite = page.url();
+  await page.locator(".story .said-edit").last().click();
+  await page.locator(".game .editing").waitFor({ state: "visible" });
+  const textarea = page.locator(".game form textarea");
+  await textarea.fill("Replacement after completed start");
+  await page.locator(".game form button[type='submit']").click();
+
+  await page.waitForFunction(
+    (oldUrl: string) => location.href !== oldUrl && document.documentElement.dataset.state === "idle",
+    urlBeforeRewrite,
+  );
+  await lostAlert.waitFor({ state: "visible" });
+  await page.locator(".game .editing").waitFor({ state: "visible" });
+  assert.equal(await textarea.inputValue(), "Replacement after completed start", "rewrite draft must be preserved");
+  assert.equal(await page.locator(".story .said-text", { hasText: "Original pier turn" }).count(), 1);
+  assert.equal(await page.locator(".story .said-text", { hasText: "Replacement after completed start" }).count(), 0);
+  assert.equal(await page.locator(".story", { hasText: "(demo)" }).count(), 0, "must never silently rewrite with demo");
+
+  // Explicit Clear key exemption: re-apply model -> cancel edit -> explicitly clear key in Settings -> demo turn proceeds cleanly with 0 warning.
+  await applyModel();
+  await lostAlert.waitFor({ state: "hidden" });
+  await page.locator(".game .editing").getByRole("button", { name: "Cancel" }).click();
+  await page.locator('[data-slot="desktop-rail"]').getByRole("button", { name: "Settings" }).click();
+  const settingsDlg = page.getByRole("dialog", { name: "Settings" });
+  await settingsDlg.waitFor({ state: "visible" });
+  await settingsDlg.locator('nav[role="tablist"]').getByRole("tab", { name: "Models" }).click();
+  await settingsDlg.getByRole("button", { name: "Clear key" }).click();
+  await settingsDlg.getByRole("button", { name: "Clear key" }).waitFor({ state: "detached" });
+  await settingsDlg.getByRole("button", { name: "Close" }).click();
+  await settingsDlg.waitFor({ state: "detached" });
+
+  assert.equal(await lostAlert.count(), 0, "explicit Clear key must not trigger model-lost warning");
+  await sendTurn(page, "Explicit demo turn");
+  assert.equal(await lostAlert.count(), 0);
+
+  await assertClean({ allowHttp404: true });
+});

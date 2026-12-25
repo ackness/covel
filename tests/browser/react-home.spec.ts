@@ -297,8 +297,76 @@ test("React Home: AI World Author (Create/Revise/Translate) and World Editor (Ch
   await page.getByRole("option", { name: /^zh/ }).click();
   await editorDlg.getByRole("tab", { name: /Plugin settings/ }).click();
   assert.equal(await worldField.inputValue(), zhWorldBefore, "clearing English world field must preserve Chinese world file ref");
-  await editorDlg.getByRole("button", { name: "Cancel" }).click();
+
+  // Slow-save lock regression: entire plugin form stays disabled through BOTH POST /save AND the post-save onSaved() /start refresh!
+  let releaseSave!: () => void;
+  const saveGate = new Promise<void>((r) => { releaseSave = r; });
+  let onSaveHeld!: () => void;
+  const saveHeld = new Promise<void>((r) => { onSaveHeld = r; });
+  let releaseStart!: () => void;
+  const startGate = new Promise<void>((r) => { releaseStart = r; });
+  let onStartHeld!: () => void;
+  const startHeld = new Promise<void>((r) => { onStartHeld = r; });
+  let holdNextStart = false;
+
+  await page.route("**/worlds/editor/cloud-lens/save*", async (route) => {
+    const resp = await route.fetch();
+    const body = await resp.text();
+    holdNextStart = true;
+    onSaveHeld();
+    await saveGate;
+    await route.fulfill({ response: resp, body });
+  }, { times: 1 });
+  await page.route("**/start*", async (route) => {
+    if (!holdNextStart) {
+      await route.continue();
+      return;
+    }
+    holdNextStart = false;
+    onStartHeld();
+    await startGate;
+    await route.continue();
+  });
+
+  await editorDlg.getByRole("button", { name: "Save" }).click();
+  await saveHeld;
+  assert.equal(await worldField.isDisabled(), true, "plugin SchemaForm textarea must be locked while POST /save is in flight");
+  assert.equal(await editorDlg.getByRole("button", { name: "Cancel" }).isDisabled(), true, "Cancel must be disabled during save");
+
+  releaseSave();
+  await startHeld;
+  await page.waitForTimeout(80);
+  assert.equal(await editorDlg.isVisible(), true, "editor dialog must remain open while onSaved() refresh is pending");
+  assert.equal(await worldField.isDisabled(), true, "plugin SchemaForm textarea must remain locked during onSaved() /start refresh");
+
+  releaseStart();
   await editorDlg.waitFor({ state: "detached" });
+  await page.unroute("**/start*");
+  await app.assertClean();
+});
+
+test("React Home: offline WorldAuthor chunk failure keeps Home mounted, shows focus-trapped overlay, and retries cleanly once online", async (t) => {
+  const server = await startServer(t, { args: ["--ui", "react"] });
+  const app = await openReactApp(t, { server, viewport: VIEWPORTS.desktop });
+  const { page, errors } = app;
+
+  await page.route("**/ui/world-author-*.js", (route) => route.abort("failed"));
+  await page.getByRole("button", { name: "Create world" }).click();
+
+  const errorOverlay = page.locator('[data-slot="error-overlay"]');
+  await errorOverlay.waitFor({ state: "visible" });
+  assert.equal(await page.locator('[data-slot="home-view"][data-ui="react"]').isVisible(), true, "Home must remain mounted behind local dialog ErrorBoundary");
+
+  await page.unroute("**/ui/world-author-*.js");
+  errors.length = 0;
+
+  await errorOverlay.getByRole("button", { name: "Reload view" }).click();
+  await errorOverlay.waitFor({ state: "detached" });
+  const authorDlg = page.getByRole("dialog", { name: "Create world" });
+  await authorDlg.waitFor({ state: "visible" });
+  await authorDlg.getByRole("button", { name: "Close" }).click();
+  await authorDlg.waitFor({ state: "detached" });
+
   await app.assertClean();
 });
 

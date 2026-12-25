@@ -744,6 +744,23 @@ test("offline Settings & GameSettings overlay ErrorBoundary renders in viewport 
   const focusInOverlay = await page.evaluate(() => Boolean(document.activeElement?.closest('[data-slot="error-overlay"]')));
   assert.equal(focusInOverlay, true, "overlay ErrorBoundary should move focus inside the modal alert");
 
+  // Focus trap check: Shift+Tab and Tab must stay inside Radix Dialog [data-slot="error-overlay"] (never escape to rail).
+  for (const key of ["Shift+Tab", "Shift+Tab", "Tab", "Tab"]) {
+    await page.keyboard.press(key);
+    const stillInside = await page.evaluate(() => Boolean(document.activeElement?.closest('[data-slot="error-overlay"]')));
+    assert.equal(stillInside, true, `${key} must remain trapped inside error-overlay Dialog`);
+  }
+
+  // Primary alert text must use localized copy (not raw English module error); technical detail lives in closed <details>.
+  const overlayCopy = await errorOverlay.evaluate((el) => {
+    const desc = el.querySelector('[data-slot="dialog-description"]')?.textContent?.trim() ?? "";
+    const details = el.querySelector("details");
+    return { desc, detailsOpen: details?.open ?? false, detailsText: details?.textContent ?? "" };
+  });
+  assert.equal(overlayCopy.desc, "Not available right now");
+  assert.equal(overlayCopy.detailsOpen, false, "technical error details must stay collapsed by default");
+  assert.ok(overlayCopy.detailsText.length > 0, "collapsed details should carry technical error diagnostic");
+
   await errorOverlay.getByRole("button", { name: "Close" }).click();
   await errorOverlay.waitFor({ state: "detached" });
   assert.equal(await page.locator("[data-open-overlays]").getAttribute("data-open-overlays"), "0");
@@ -757,6 +774,26 @@ test("offline Settings & GameSettings overlay ErrorBoundary renders in viewport 
   await settingsBtn.click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.waitFor({ state: "visible" });
+
+  // Part 1b: Custom HSL gray ground/text & mid-gray #777 accent report true #808080, 1.0:1 contrast, and #000000 --on-accent!
+  await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Appearance" }).click();
+  await dialog.locator('input[type="file"][aria-label="Import JSON"]').setInputFiles({
+    name: "hsl-gray.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({
+      covelTheme: 1,
+      name: "Neutral Gray",
+      base: "panel",
+      overrides: { ground: "hsl(0 0% 50%)", text: "hsl(0 0% 50%)", accent: "#777" },
+    })),
+  });
+  await dialog.getByText("1.0:1").waitFor({ state: "visible" });
+  const hslReadout = await page.evaluate(() => ({
+    ground: (document.querySelector('input[type="color"][aria-label="Background"]') as HTMLInputElement | null)?.value,
+    text: (document.querySelector('input[type="color"][aria-label="Ink"]') as HTMLInputElement | null)?.value,
+    onAccent: document.documentElement.style.getPropertyValue("--on-accent"),
+  }));
+  assert.deepEqual(hslReadout, { ground: "#808080", text: "#808080", onAccent: "#000000" });
 
   // Part 2: ConfirmDialog Cancel inside Settings -> Data -> Reset settings restores focus inside Settings Dialog (never BODY).
   await dialog.locator('nav[role="tablist"]').getByRole("tab", { name: "Data" }).click();
