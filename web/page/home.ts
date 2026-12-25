@@ -1,6 +1,6 @@
 import { el, optionRow } from "./dom.ts";
 import { openSettings } from "./settings/index.ts";
-import { applyTheme, askRemoval, download, frame, post, state, t, type WorldInfo } from "./start.ts";
+import { applyTheme, askRemoval, download, frame, playerDefaultsPayload, post, state, t, type WorldInfo } from "./start.ts";
 
 export async function openHome(world: WorldInfo | undefined, turn = ++state.opening): Promise<void> {
   state.lookingAt = world?.id;
@@ -18,7 +18,13 @@ export async function openHome(world: WorldInfo | undefined, turn = ++state.open
     textContent: latest ? t("new_game") : t("enter"),
     onclick: async () => {
       enter.disabled = true;
-      const made = await post<{ id: string }>("/games", { world: world.id, language: state.language, extensions: extensions.filter((e) => e.checked).map((e) => e.value) });
+      const settings = playerDefaultsPayload();
+      const made = await post<{ id: string }>("/games", {
+        world: world.id,
+        language: state.language,
+        extensions: extensions.filter((e) => e.checked).map((e) => e.value),
+        ...(settings ? { settings } : {}),
+      });
       if ("id" in made) location.hash = `/${made.id}`;
       else {
         enter.disabled = false;

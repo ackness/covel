@@ -1,4 +1,4 @@
-import type { ModelParamsView, ModelPriceView, ReasoningEffort, Start } from "../../messages.ts";
+import type { ModelParamsView, ModelPriceView, ProviderType, ReasoningEffort, Start } from "../../messages.ts";
 import { el } from "../dom.ts";
 import { post, state, t } from "../start.ts";
 
@@ -8,6 +8,11 @@ const BUILTIN_TASKS: [string, string, boolean][] = [
   ["judge", "role_judge", false],
   ["suggest", "role_suggest", false],
   ["author", "role_author", false],
+];
+const PROVIDER_TYPES: [ProviderType, string, string][] = [
+  ["openai-compatible", "provider_openai_compatible", "https://api.example.com/v1"],
+  ["anthropic", "provider_anthropic", "https://api.anthropic.com/v1"],
+  ["google", "provider_google", "https://generativelanguage.googleapis.com/v1beta"],
 ];
 const EFFORTS: ReasoningEffort[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const NUM_PARAMS: [keyof Omit<ModelParamsView, "reasoningEffort" | "stopSequences">, string, { min?: string; max?: string; step: string; int?: boolean }][] = [
@@ -20,7 +25,7 @@ const NUM_PARAMS: [keyof Omit<ModelParamsView, "reasoningEffort" | "stopSequence
   ["seed", "seed", { step: "1", int: true }],
 ];
 
-type DraftProvider = { name: string; url: string; apiKey: string; hasKey: boolean; keySource: "env" | "file" | "none" };
+type DraftProvider = { name: string; type: ProviderType; url: string; apiKey: string; hasKey: boolean; keySource: "env" | "file" | "none" };
 type DraftParams = Record<string, string>;
 type DraftTask = { key: string; origKey?: string; builtin: boolean; labelKey?: string; required?: boolean; model: string; params: DraftParams };
 type DraftPrice = { model: string; input: string; cached: string; output: string };
@@ -124,21 +129,43 @@ export function createModelsSection(): HTMLElement {
   }
 
   modelsSection.append(el("small", { textContent: t("models_shared_note") }));
-  const draftProviders: DraftProvider[] = state.info.modelConfig.providers.map((p) => ({ ...p, apiKey: "" }));
-  if (draftProviders.length === 0) draftProviders.push({ name: "main", url: "", apiKey: "", hasKey: false, keySource: "none" });
+  const draftProviders: DraftProvider[] = state.info.modelConfig.providers.map((p) => ({ ...p, type: p.type ?? "openai-compatible", apiKey: "" }));
+  if (draftProviders.length === 0) draftProviders.push({ name: "main", type: "openai-compatible", url: "", apiKey: "", hasKey: false, keySource: "none" });
   const draftTasks = buildTasks(state.info.modelConfig);
   const removedTasks = new Set<string>();
   const draftPrices = buildPrices(state.info.modelConfig);
 
+  const urlHint = (type: ProviderType) => {
+    const [, , hint] = PROVIDER_TYPES.find(([id]) => id === type) ?? PROVIDER_TYPES[0]!;
+    return type === "openai-compatible" ? hint : `${t("provider_url_default")} (${hint})`;
+  };
   const providersBox = el("div", { className: "provider-list" });
   const renderProviders = () => {
     providersBox.replaceChildren(
       ...draftProviders.map((p, idx) => {
         const nameInput = el("input", { type: "text", value: p.name, placeholder: t("provider_name"), ariaLabel: t("provider_name"), oninput: () => { p.name = nameInput.value; } });
-        const urlInput = el("input", { type: "url", value: p.url, placeholder: "https://api.example.com/v1", ariaLabel: t("provider_url"), oninput: () => { p.url = urlInput.value; } });
+        const urlInput = el("input", { type: "url", value: p.url, placeholder: urlHint(p.type), ariaLabel: t("provider_url"), oninput: () => { p.url = urlInput.value; } });
+        const typeSelect = el(
+          "select",
+          {
+            ariaLabel: t("provider_type"),
+            onchange: () => {
+              p.type = typeSelect.value as ProviderType;
+              urlInput.placeholder = urlHint(p.type);
+            },
+          },
+          ...PROVIDER_TYPES.map(([value, labelKey]) => el("option", { value, selected: p.type === value }, t(labelKey))),
+        );
         const keyHint = p.keySource === "env" ? t("key_env_hint") : p.hasKey ? t("key_saved_hint") : t("key_none_hint");
         const keyInput = el("input", { type: "password", value: p.apiKey, placeholder: keyHint, ariaLabel: t("api_key"), autocomplete: "off", oninput: () => { p.apiKey = keyInput.value; } });
-        return el("div", { className: "provider-card" }, el("div", { className: "provider-row" }, nameInput, delBtn(() => { draftProviders.splice(idx, 1); renderProviders(); })), urlInput, keyInput);
+        return el(
+          "div",
+          { className: "provider-card" },
+          el("div", { className: "provider-row" }, nameInput, delBtn(() => { draftProviders.splice(idx, 1); renderProviders(); })),
+          field(t("provider_type"), typeSelect),
+          urlInput,
+          keyInput,
+        );
       }),
     );
   };
@@ -195,12 +222,13 @@ export function createModelsSection(): HTMLElement {
       const provName = slash > 0 ? target.slice(0, slash) : draftProviders[0]?.name.trim() ?? "";
       const modelName = slash > 0 ? target.slice(slash + 1) : "";
       const draft = draftProviders.find((p) => p.name.trim() === provName);
-      if (!provName || !modelName || !draft?.url.trim()) return setProblem(t("invalid_input"));
+      const url = draft?.url.trim() ?? "";
+      if (!provName || !modelName || !draft || (draft.type === "openai-compatible" && !url)) return setProblem(t("invalid_input"));
       testBtn.disabled = true;
       statusMsg.className = "models-status";
       statusMsg.textContent = t("testing");
       const res = await post<{ ok: true } | { ok: false; error: string }>("/models/test", {
-        provider: provName, model: modelName, url: draft.url.trim(), ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
+        provider: provName, type: draft.type, model: modelName, url, ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
       });
       testBtn.disabled = false;
       if ("ok" in res && res.ok) { statusMsg.className = "models-status"; statusMsg.textContent = t("test_ok"); }
@@ -214,7 +242,12 @@ export function createModelsSection(): HTMLElement {
     onclick: async () => {
       const providers = draftProviders
         .filter((p) => p.name.trim() || p.url.trim())
-        .map((p) => ({ name: p.name.trim(), url: p.url.trim(), ...(p.apiKey.trim() ? { apiKey: p.apiKey.trim() } : {}) }));
+        .map((p) => ({
+          name: p.name.trim(),
+          type: p.type,
+          ...(p.url.trim() ? { url: p.url.trim() } : {}),
+          ...(p.apiKey.trim() ? { apiKey: p.apiKey.trim() } : {}),
+        }));
       const text: Record<string, string> = {};
       const params: Record<string, ModelParamsView> = {};
       const seenKeys = new Set<string>();
@@ -259,8 +292,8 @@ export function createModelsSection(): HTMLElement {
         document.querySelector(".no-model-bar")?.toggleAttribute("hidden", state.info.hasModel);
         document.querySelector(".model-guide")?.toggleAttribute("hidden", state.info.hasModel);
         removedTasks.clear();
-        draftProviders.splice(0, draftProviders.length, ...res.modelConfig.providers.map((p) => ({ ...p, apiKey: "" })));
-        if (draftProviders.length === 0) draftProviders.push({ name: "main", url: "", apiKey: "", hasKey: false, keySource: "none" });
+        draftProviders.splice(0, draftProviders.length, ...res.modelConfig.providers.map((p) => ({ ...p, type: p.type ?? "openai-compatible", apiKey: "" })));
+        if (draftProviders.length === 0) draftProviders.push({ name: "main", type: "openai-compatible", url: "", apiKey: "", hasKey: false, keySource: "none" });
         draftTasks.splice(0, draftTasks.length, ...buildTasks(res.modelConfig));
         draftPrices.splice(0, draftPrices.length, ...buildPrices(res.modelConfig));
         renderProviders();
@@ -272,7 +305,7 @@ export function createModelsSection(): HTMLElement {
       }
     },
   });
-  const addProviderBtn = el("button", { type: "button", textContent: t("add_provider"), onclick: () => { draftProviders.push({ name: "", url: "", apiKey: "", hasKey: false, keySource: "none" }); renderProviders(); } });
+  const addProviderBtn = el("button", { type: "button", textContent: t("add_provider"), onclick: () => { draftProviders.push({ name: "", type: "openai-compatible", url: "", apiKey: "", hasKey: false, keySource: "none" }); renderProviders(); } });
   const addTaskBtn = el("button", { type: "button", textContent: t("add_task"), onclick: () => { draftTasks.push({ key: "", builtin: false, model: "", params: {} }); renderTasks(); } });
   const addPriceBtn = el("button", { type: "button", textContent: t("add_price"), onclick: () => { draftPrices.push({ model: "", input: "", cached: "", output: "" }); renderPrices(); } });
   modelsSection.append(

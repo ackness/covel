@@ -75,6 +75,39 @@ export async function post<T>(path: string, body: Json | File): Promise<T | Extr
   }
 }
 
+const DEFAULTS_KEY = "pluginDefaults";
+export function readPluginDefaults(): Record<string, Record<string, Json>> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DEFAULTS_KEY) ?? "{}");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    return Object.fromEntries(
+      Object.entries(raw).filter(([, v]) => v && typeof v === "object" && !Array.isArray(v)),
+    ) as Record<string, Record<string, Json>>;
+  } catch {
+    return {};
+  }
+}
+
+export function writePluginDefaults(next: Record<string, Record<string, Json>>): void {
+  const cleaned = Object.fromEntries(Object.entries(next).filter(([, fields]) => Object.keys(fields).length > 0));
+  if (Object.keys(cleaned).length > 0) localStorage.setItem(DEFAULTS_KEY, JSON.stringify(cleaned));
+  else localStorage.removeItem(DEFAULTS_KEY);
+}
+
+/** Filters stored browser defaults to currently declared player-editable fields. */
+export function playerDefaultsPayload(): Record<string, Record<string, Json>> | undefined {
+  const stored = readPluginDefaults();
+  const out: Record<string, Record<string, Json>> = {};
+  for (const plugin of state.info.plugins) {
+    const props = plugin.playerSettings?.properties;
+    const saved = stored[plugin.id];
+    if (!props || !saved) continue;
+    const fields = Object.fromEntries(Object.entries(saved).filter(([k]) => Object.hasOwn(props, k)));
+    if (Object.keys(fields).length > 0) out[plugin.id] = fields;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export const download = (id: string) => el("a", { className: "action", href: `/games/${encodeURIComponent(id)}/save`, download: `${id}.json`, textContent: t("download") });
 
 export function askRemoval(id: string) {

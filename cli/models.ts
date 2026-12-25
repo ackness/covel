@@ -6,23 +6,27 @@ import { z } from "zod";
 import { fail } from "#kernel";
 import {
   cleanParams,
+  effectiveProviderUrl,
   modelParamsSchema,
   modelPriceSchema,
   modelsSchema,
+  providerTypes,
   testConnection,
   type ModelParams,
   type ModelPrice,
   type ModelsConfig,
+  type ProviderType,
   type SavedKey,
 } from "../plugins/models/index.ts";
 
-const savedKeysSchema = z.record(z.string(), z.strictObject({ url: z.url(), key: z.string().min(1) }));
+const savedKeysSchema = z.record(z.string(), z.strictObject({ url: z.url(), key: z.string().min(1), type: z.enum(providerTypes).optional() }));
 const safeKey = (schema: z.ZodString) => schema.refine((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype");
 const purposeKey = safeKey(z.string().trim().min(1).max(64).regex(/^[\w.-]+$/));
 const priceKey = safeKey(z.string().trim().min(1).max(200));
 
 export type ModelProviderView = {
   name: string;
+  type: ProviderType;
   url: string;
   hasKey: boolean;
   keySource: "env" | "file" | "none";
@@ -37,11 +41,14 @@ export type ModelsView = {
 
 export const saveModelsSchema = z.strictObject({
   providers: z.array(
-    z.strictObject({
-      name: purposeKey,
-      url: z.url(),
-      apiKey: z.string().max(512).optional(),
-    }),
+    z
+      .strictObject({
+        name: purposeKey,
+        type: z.enum(providerTypes).default("openai-compatible"),
+        url: z.url().optional(),
+        apiKey: z.string().max(512).optional(),
+      })
+      .refine((p) => p.type !== "openai-compatible" || Boolean(p.url), "OpenAI-compatible providers require a url"),
   ),
   text: z.record(purposeKey, z.string().trim()),
   params: z.record(purposeKey, modelParamsSchema).optional(),
@@ -51,7 +58,8 @@ export const saveModelsSchema = z.strictObject({
 export const testModelSchema = z.strictObject({
   provider: z.string().trim().min(1).max(64),
   model: z.string().trim().min(1).max(200),
-  url: z.url().optional(),
+  type: z.enum(providerTypes).optional(),
+  url: z.union([z.url(), z.literal("")]).optional(),
   apiKey: z.string().max(512).optional(),
 });
 
@@ -78,13 +86,17 @@ export function readModelsConfig(modelsPath?: string): ModelsConfig | undefined 
 
 export function resolveProviderKey(
   name: string,
-  provider: { url: string; key?: string },
+  provider: { type?: ProviderType; url?: string; key?: string },
   saved: Record<string, SavedKey>,
 ): { apiKey?: string; source: "env" | "file" | "none" } {
   const fromEnv = provider.key ? process.env[provider.key] : undefined;
   if (fromEnv) return { apiKey: fromEnv, source: "env" };
+  const type = provider.type ?? "openai-compatible";
+  const targetUrl = effectiveProviderUrl(provider);
   const fromFile = saved[name];
-  if (fromFile && fromFile.url === provider.url) return { apiKey: fromFile.key, source: "file" };
+  if (fromFile && targetUrl && fromFile.url === targetUrl && (fromFile.type ?? "openai-compatible") === type) {
+    return { apiKey: fromFile.key, source: "file" };
+  }
   return { apiKey: undefined, source: "none" };
 }
 
@@ -96,7 +108,8 @@ export function describeModels(modelsPath?: string): ModelsView {
     const { apiKey, source } = resolveProviderKey(name, provider, saved);
     return {
       name,
-      url: provider.url,
+      type: provider.type ?? "openai-compatible",
+      url: provider.url ?? "",
       hasKey: Boolean(apiKey),
       keySource: source,
     };
@@ -145,7 +158,7 @@ function writeAtomic(path: string, content: string, mode?: number): void {
   }
 }
 
-export function saveModels(modelsPath: string, raw: z.infer<typeof saveModelsSchema>): ModelsView {
+export function saveModels(modelsPath: string, raw: z.input<typeof saveModelsSchema>): ModelsView {
   const input = saveModelsSchema.parse(raw);
   const oldConfig = readModelsConfig(modelsPath);
   const oldKeys = readSavedKeys(modelsPath);
@@ -160,13 +173,22 @@ export function saveModels(modelsPath: string, raw: z.infer<typeof saveModelsSch
   const nextKeys: Record<string, SavedKey> = {};
   for (const item of input.providers) {
     if (item.name in providers) throw fail("invalid_input", `Duplicate provider "${item.name}"`);
+    const targetUrl = effectiveProviderUrl({ type: item.type, url: item.url });
+    if (!targetUrl) throw fail("invalid_input", `Provider "${item.name}" requires a url`);
     const prev = oldConfig?.providers[item.name];
-    // Preserve env var reference only when the provider name and URL are unchanged.
-    const keepEnv = prev && prev.url === item.url && prev.key ? prev.key : undefined;
-    providers[item.name] = { url: item.url, ...(keepEnv ? { key: keepEnv } : {}) };
+    // Preserve env var reference and saved key only when provider name, type and effective URL are unchanged.
+    const sameTarget = Boolean(prev && (prev.type ?? "openai-compatible") === item.type && effectiveProviderUrl(prev) === targetUrl);
+    const keepEnv = sameTarget && prev?.key ? prev.key : undefined;
+    providers[item.name] = {
+      ...(item.type !== "openai-compatible" ? { type: item.type } : {}),
+      ...(item.url ? { url: item.url } : {}),
+      ...(keepEnv ? { key: keepEnv } : {}),
+    };
     const entered = item.apiKey?.trim();
-    if (entered) nextKeys[item.name] = { url: item.url, key: entered };
-    else if (oldKeys[item.name] && oldKeys[item.name]!.url === item.url) nextKeys[item.name] = oldKeys[item.name]!;
+    if (entered) nextKeys[item.name] = { url: targetUrl, key: entered, ...(item.type !== "openai-compatible" ? { type: item.type } : {}) };
+    else if (sameTarget && oldKeys[item.name]?.url === targetUrl && (oldKeys[item.name]!.type ?? "openai-compatible") === item.type) {
+      nextKeys[item.name] = oldKeys[item.name]!;
+    }
   }
 
   // Merge with existing extra roles (e.g. author) not present in the submitted form.
@@ -216,22 +238,30 @@ export function saveModels(modelsPath: string, raw: z.infer<typeof saveModelsSch
 
 export async function testModelConnection(
   modelsPath: string | undefined,
-  raw: z.infer<typeof testModelSchema>,
+  raw: z.input<typeof testModelSchema>,
   options: { fetch?: typeof fetch; timeout?: number } = {},
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const input = testModelSchema.parse(raw);
   const config = readModelsConfig(modelsPath);
   const saved = modelsPath ? readSavedKeys(modelsPath) : {};
   const existing = config?.providers[input.provider];
-  const url = input.url ?? existing?.url;
-  if (!url) return { ok: false, error: `Unknown provider "${input.provider}"` };
-  // Match game runtime key precedence: env wins for matching URL, then entered key, then saved file key for matching URL.
-  const sameUrl = Boolean(existing && existing.url === url);
-  const resolved = sameUrl && existing ? resolveProviderKey(input.provider, existing, saved) : { apiKey: undefined, source: "none" as const };
+  const type = input.type ?? existing?.type ?? "openai-compatible";
+  const existingSameType = existing && (existing.type ?? "openai-compatible") === type ? existing : undefined;
+  const url =
+    input.url !== undefined
+      ? input.url === ""
+        ? effectiveProviderUrl({ type })
+        : input.url
+      : effectiveProviderUrl({ type, url: existingSameType?.url });
+  if (!url) return { ok: false, error: existing ? `Provider "${input.provider}" requires a url` : `Unknown provider "${input.provider}"` };
+  // Match game runtime key precedence: env wins for matching type + URL, then entered key, then saved key for matching type + URL.
+  const sameTarget = Boolean(existingSameType && effectiveProviderUrl(existingSameType) === url);
+  const resolved = sameTarget && existingSameType ? resolveProviderKey(input.provider, existingSameType, saved) : { apiKey: undefined, source: "none" as const };
   const apiKey = resolved.source === "env" ? resolved.apiKey : input.apiKey?.trim() || resolved.apiKey;
   return testConnection({
     provider: input.provider,
     model: input.model,
+    type,
     url,
     apiKey,
     fetch: options.fetch,
