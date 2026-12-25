@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -285,15 +285,18 @@ test("speech rejects missing speech role, unsupported providers, bogus audio byt
     assert.equal(ok.mime, "audio/mpeg");
   }
 
-  // Provider 401 echoing API key + proxy secret is scrubbed in both error and failed asset reason (located by exact label).
+  // Provider 401 echoing 4-char key suffix + proxy secret never leaks into error or persisted disk AssetStore reason.
   const secretKey = "tts-secret-key-9876543210";
   const proxySecret = "proxy-pass-xyz789";
   process.env.TEST_SPEECH_SECRET_KEY = secretKey;
   t.after(() => { delete process.env.TEST_SPEECH_SECRET_KEY; });
   const errMock = await startMockOpenAI(t, () => ({
     status: 401,
-    body: JSON.stringify({ error: { message: `bad key ${secretKey} via ${proxySecret}` } }),
+    body: JSON.stringify({ error: { message: `bad key ...3210 and ${secretKey} via ${proxySecret}` } }),
   }));
+  const diskDir = mkdtempSync(join(tmpdir(), "covel-speech-disk-401-"));
+  t.after(() => rmSync(diskDir, { recursive: true, force: true }));
+  const diskStore = createAssetStore(diskDir);
   await assert.rejects(
     synthesizeSpeech(
       () => ({
@@ -301,18 +304,34 @@ test("speech rejects missing speech role, unsupported providers, bogus audio byt
         scrub: (text) => text.replaceAll(proxySecret, "***"),
       }),
       { text: "Scrub test", label: "scrub-target" },
-      { assets: store },
+      { assets: diskStore },
     ),
     (error: { message?: string }) => {
       const msg = error.message ?? "";
-      return !msg.includes(secretKey) && !msg.includes("tts-se") && !msg.includes("543210") && !msg.includes(proxySecret);
+      return /HTTP 401/.test(msg) && !/3210|tts-se|543210|proxy-pass-xyz789|bad key/i.test(msg);
     },
   );
-  const failed = store.list().items.find((i) => i.label === "scrub-target");
+  const reopened = createAssetStore(diskDir);
+  const failed = reopened.list().items.find((i) => i.label === "scrub-target");
   assert.ok(failed);
   assert.equal(failed.status, "failed");
-  assert.match(failed.reason ?? "", /\*\*\*/);
-  assert.doesNotMatch(failed.reason ?? "", /tts-se|543210|proxy-pass-xyz789/);
+  assert.match(failed.reason ?? "", /authentication failed \(HTTP 401\)/);
+  assert.doesNotMatch(failed.reason ?? "", /3210|tts-se|543210|proxy-pass-xyz789|bad key/i);
+  assert.doesNotMatch(readFileSync(join(diskDir, "index.json"), "utf8"), /3210|tts-se|543210|proxy-pass-xyz789|bad key/i);
+
+  // HTTP 503 preserves retryable=true and maps to upstream server error without forwarding raw body.
+  await assert.rejects(
+    synthesizeSpeech(
+      { providers: { oai: { type: "openai", url: "http://retry.test/v1" } }, text: { default: "oai/m", speech: "oai/tts-1" } },
+      { text: "Retryable 503" },
+      { fetch: async () => new Response(JSON.stringify({ error: { message: "overloaded ...3210" } }), { status: 503, headers: { "content-type": "application/json" } }) },
+    ),
+    (error: { code?: string; message?: string; retryable?: boolean }) =>
+      error.code === "unavailable" &&
+      error.retryable === true &&
+      /upstream server error \(HTTP 503\)/.test(error.message ?? "") &&
+      !(error.message ?? "").includes("3210"),
+  );
 
   // Streaming response exceeding 15 MiB is aborted mid-stream with save_too_large without buffering the whole payload.
   let chunksPulled = 0;

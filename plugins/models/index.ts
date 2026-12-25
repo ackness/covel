@@ -5,7 +5,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { APICallError, generateImage, generateSpeech, generateText, jsonSchema, streamText, tool, type ImageModel, type JSONSchema7, type LanguageModel, type SpeechModel } from "ai";
 import { z } from "zod";
-import { definePlugin, every, fail, toFailure, type Json, type Plugin } from "#kernel";
+import { CovelError, definePlugin, every, fail, toFailure, type Json, type Plugin } from "#kernel";
 import { assets, detectMediaMime } from "#contracts/assets";
 import { image } from "#contracts/image";
 import { model } from "#contracts/model";
@@ -119,12 +119,10 @@ const detectMedia = (kind: "audio" | "image") => (bytes: Uint8Array): string | n
 /** Providers only accept simple tool names. */
 const encode = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, "_");
 
-function keyNeedles(apiKey?: string): { full: string[]; short: string[] } {
-  if (!apiKey) return { full: [], short: [] };
+function keyNeedles(apiKey?: string): string[] {
+  if (!apiKey) return [];
   const enc = encodeURIComponent(apiKey);
-  const full = (enc !== apiKey ? [apiKey, enc] : [apiKey]).sort((a, b) => b.length - a.length);
-  const short = [...new Set(full.flatMap((s) => (s.length >= 12 ? [s.slice(0, 6), s.slice(-6)] : [])).filter((p) => !full.includes(p)))];
-  return { full, short };
+  return (enc !== apiKey ? [apiKey, enc] : [apiKey]).sort((a, b) => b.length - a.length);
 }
 
 function suffixPrefixLen(text: string, needles: readonly string[]): number {
@@ -133,11 +131,10 @@ function suffixPrefixLen(text: string, needles: readonly string[]): number {
   return keep;
 }
 
-/** Removes full keys (raw and URL-encoded) and long prefix/suffix echoes from provider responses or errors. */
+/** Removes full keys (raw and URL-encoded) from model output or diagnostics without damaging ordinary prose. */
 export function scrubKey(text: string, apiKey?: string): string {
   if (!apiKey) return text;
-  const { full, short } = keyNeedles(apiKey);
-  return [...full, ...short].reduce((out, needle) => out.replaceAll(needle, "***"), text);
+  return keyNeedles(apiKey).reduce((out, needle) => out.replaceAll(needle, "***"), text);
 }
 
 function scrubJson(value: Json, clean: (text: string) => string): Json {
@@ -150,7 +147,69 @@ function scrubJson(value: Json, clean: (text: string) => string): Json {
   }));
 }
 
+function errorChain(error: unknown, depth = 0): unknown[] {
+  if (!error || depth > 3) return [];
+  const out: unknown[] = [error];
+  if (typeof error === "object") {
+    const rec = error as { cause?: unknown; lastError?: unknown; causes?: unknown };
+    if (rec.cause !== undefined) out.push(...errorChain(rec.cause, depth + 1));
+    if (rec.lastError !== undefined) out.push(...errorChain(rec.lastError, depth + 1));
+    if (Array.isArray(rec.causes)) for (const c of rec.causes) out.push(...errorChain(c, depth + 1));
+  }
+  return out;
+}
+
+const findCovelError = (error: unknown): CovelError | undefined =>
+  errorChain(error).find((e): e is CovelError => e instanceof CovelError);
+
+const HTTP_ERRORS: Record<number, string> = {
+  401: "authentication failed", 402: "payment required", 403: "access forbidden",
+  404: "endpoint or model not found", 407: "proxy authentication failed",
+  408: "request timed out", 429: "rate limited",
+};
+const AI_ERRORS: Record<string, string> = {
+  AI_NoImageGeneratedError: "no image generated", AI_NoSpeechGeneratedError: "no audio generated",
+  AI_NoOutputGeneratedError: "empty response from provider", AI_EmptyResponseBodyError: "empty response from provider",
+  AI_JSONParseError: "invalid response from provider", AI_TypeValidationError: "invalid response from provider",
+  AI_InvalidResponseDataError: "invalid response from provider", AI_InvalidStreamPartError: "invalid response from provider",
+  AI_StreamProviderError: "provider stream error",
+};
+const NET_CODES = /^(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPIPE|EAI_AGAIN|ERR_TLS_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE)/;
+
+/** Maps upstream provider/network failures to fixed local categories without forwarding raw upstream bodies. */
+function describeUpstreamError(error: unknown, signal?: AbortSignal): string {
+  const chain = errorChain(error);
+  const local = chain.find((e): e is CovelError => e instanceof CovelError);
+  if (local) return local.message;
+  const api = chain.find((e): e is APICallError => APICallError.isInstance(e));
+  if (api?.statusCode !== undefined) {
+    const s = api.statusCode;
+    if (HTTP_ERRORS[s]) return `${HTTP_ERRORS[s]} (HTTP ${s})`;
+    if (s >= 500 && s < 600) return `${api.responseHeaders?.["cf-mitigated"] === "challenge" ? "blocked by challenge" : "upstream server error"} (HTTP ${s})`;
+    return `${s >= 400 && s < 500 ? "request rejected" : "invalid response from provider"} (HTTP ${s})`;
+  }
+  for (const e of chain) {
+    if (!(e instanceof Error)) continue;
+    if (/^(?:Proxy request failed: )?Proxy authentication failed \(407\)$/.test(e.message)) return "proxy authentication failed (HTTP 407)";
+    const connect = /^(?:Proxy request failed: )?Proxy CONNECT rejected with status (\d+)$/.exec(e.message);
+    if (connect) return `proxy connection rejected (HTTP ${connect[1]})`;
+    if (/^(?:Proxy request failed: )?Proxy closed connection during TLS handshake$/.test(e.message)) return "proxy connection closed";
+    if (e.message === "Request body exceeds buffer limit") return "request body too large";
+  }
+  if ((signal?.reason instanceof Error && signal.reason.name === "TimeoutError") || chain.some((e) => e instanceof Error && e.name === "TimeoutError"))
+    return "request timed out";
+  if (signal?.aborted || chain.some((e) => e instanceof Error && e.name === "AbortError")) return "request cancelled";
+  for (const e of chain) if (e instanceof Error && AI_ERRORS[e.name]) return AI_ERRORS[e.name]!;
+  if (chain.some((e) => e instanceof Error && e.message.startsWith("Proxy request failed:"))) return "proxy connection failed";
+  if (
+    api ||
+    chain.some((e) => (e instanceof TypeError && /^(fetch failed|terminated)$/i.test(e.message)) || (e instanceof Error && typeof (e as NodeJS.ErrnoException).code === "string" && NET_CODES.test((e as NodeJS.ErrnoException).code!)))
+  ) return "network error";
+  return "upstream request failed";
+}
+
 function temporary(error: unknown): boolean {
+  if (findCovelError(error)) return false;
   if (!APICallError.isInstance(error))
     return error instanceof TypeError && /^(fetch failed|terminated)$/i.test(error.message);
   if (error.responseHeaders?.["cf-mitigated"] === "challenge") return false;
@@ -170,7 +229,7 @@ const providerFactories: Record<ProviderType, (init: ProviderInit) => (modelId: 
 function createModel(options: { type?: ProviderType; name: string; model: string; url?: string; apiKey?: string; fetch?: typeof fetch }): LanguageModel {
   const type = options.type ?? "openai-compatible";
   const baseURL = effectiveProviderUrl({ type, url: options.url });
-  if (!baseURL) throw new Error(`The provider "${options.name}" requires a url`);
+  if (!baseURL) throw fail("invalid_input", `The provider "${options.name}" requires a url`);
   return providerFactories[type]({ name: options.name, baseURL, apiKey: options.apiKey, fetch: options.fetch })(options.model);
 }
 
@@ -268,8 +327,8 @@ async function runMedia<M>(source: ModelsSource, spec: MediaSpec<M>, options: Me
       const saved = await options.assets.put({ ...(reserved ? { id: reserved.id } : { label, gameId: spec.gameId }), kind: spec.kind, mime, data: base64 });
       return { mime, base64, asset: reserved?.id ?? saved.id };
     } catch (error) {
-      const raw = error instanceof Error ? error.message : String(error);
-      const cleaned = clean(raw.startsWith(`${target.name} `) ? raw : `${target.name} failed: ${raw}`, target.apiKey);
+      const detail = describeUpstreamError(error, abortSignal);
+      const cleaned = clean(detail.startsWith(`${target.name} `) ? detail : `${target.name} failed: ${detail}`, target.apiKey);
       if (reserved && options.assets) try { await options.assets.fail({ id: reserved.id, reason: cleaned.slice(0, 300) }); } catch {}
       throw fail(mediaErrorCode(error, options.signal?.aborted), cleaned, { retryable: !abortSignal.aborted && temporary(error) });
     }
@@ -316,14 +375,15 @@ export async function generatePicture(
 export async function testConnection(options: {
   provider: string; model: string; type?: ProviderType; url?: string; apiKey?: string; fetch?: typeof fetch; scrub?: (text: string) => string; timeout?: number;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const abortSignal = AbortSignal.timeout(options.timeout ?? 20_000);
   try {
     await generateText({
       model: createModel({ type: options.type, name: options.provider, model: options.model, url: options.url, apiKey: options.apiKey, fetch: options.fetch }),
-      prompt: "Reply with OK.", maxOutputTokens: 8, maxRetries: 0, abortSignal: AbortSignal.timeout(options.timeout ?? 20_000),
+      prompt: "Reply with OK.", maxOutputTokens: 8, maxRetries: 0, abortSignal,
     });
     return { ok: true };
   } catch (error) {
-    const cleaned = scrubKey(error instanceof Error ? error.message : String(error), options.apiKey);
+    const cleaned = scrubKey(describeUpstreamError(error, abortSignal), options.apiKey);
     return { ok: false, error: options.scrub ? options.scrub(cleaned) : cleaned };
   }
 }
@@ -352,9 +412,7 @@ export function models(
       const names = new Map(tools.map((t) => [encode(t.name), t.name]));
       const abortSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(options.timeout ?? TIMEOUT), ...(sourceSignal ? [sourceSignal] : [])]);
       const clean = (s: string) => { const c = scrubKey(s, apiKey); return scrub ? scrub(c) : c; };
-      const { full: fullKeys, short: shortKeys } = keyNeedles(apiKey);
-      const longer = [...new Set([...fullKeys, ...(scrubTerms ?? []).filter(Boolean)])].sort((a, b) => b.length - a.length);
-      const allNeedles = [...new Set([...longer, ...shortKeys])].sort((a, b) => b.length - a.length);
+      const allNeedles = [...new Set([...keyNeedles(apiKey), ...(scrubTerms ?? []).filter(Boolean)])].sort((a, b) => b.length - a.length);
       const request = {
         model, abortSignal, maxRetries: 0, ...callParams,
         ...(reasoningEffort && reasoningEffort !== "provider-default" ? { reasoning: reasoningEffort } : {}),
@@ -371,16 +429,13 @@ export function models(
           if (part.type === "text-delta" && preview) {
             if (!allNeedles.length && !scrub) await ctx.preview(part.text);
             else {
-              pending = fullKeys.reduce((acc, n) => acc.replaceAll(n, "***"), pending + part.text);
-              const headEnd = pending.length - suffixPrefixLen(pending, longer);
-              pending = shortKeys.reduce((acc, n) => acc.replaceAll(n, "***"), pending.slice(0, headEnd)) + pending.slice(headEnd);
-              const tailStart = pending.length - suffixPrefixLen(pending, longer);
+              pending += part.text;
               let cut = pending.length - suffixPrefixLen(pending, allNeedles);
               for (let hit = true; hit && cut > 0;) {
                 hit = false;
                 for (const n of allNeedles) {
                   const idx = pending.indexOf(n, Math.max(0, cut - n.length + 1));
-                  if (idx >= 0 && idx < cut && idx + n.length > cut) { cut = idx + n.length <= tailStart ? idx + n.length : idx; hit = true; break; }
+                  if (idx >= 0 && idx < cut && idx + n.length > cut) { cut = idx; hit = true; break; }
                 }
               }
               if (cut > 0) { await ctx.preview(clean(pending.slice(0, cut))); pending = pending.slice(cut); }
@@ -390,7 +445,7 @@ export function models(
         if (preview && pending) await ctx.preview(clean(pending));
         if (failure) throw failure;
         const [text, toolCalls, usage, reason] = await Promise.all([result.text, result.toolCalls, result.usage, result.finishReason]);
-        if (reason === "length" || reason === "content-filter" || reason === "error") throw new Error(`stopped in the middle: ${reason}`);
+        if (reason === "length" || reason === "content-filter" || reason === "error") throw fail("unavailable", `stopped in the middle: ${reason}`);
         return {
           model: name, text: clean(text),
           toolCalls: toolCalls.map((call) => ({ name: names.get(call.toolName) ?? call.toolName, input: apiKey || scrub ? scrubJson(call.input as Json, clean) : (call.input as Json) })),
@@ -404,9 +459,9 @@ export function models(
         }
         return await attempt();
       } catch (error) {
-        const message = `${name} failed: ${error instanceof Error ? error.message : error}`;
-        const { code } = toFailure(error);
-        // Some providers or middleboxes repeat keys or proxy credentials they refuse.
+        const detail = describeUpstreamError(error, abortSignal);
+        const message = detail.startsWith(`${name} `) ? detail : `${name} failed: ${detail}`;
+        const code = findCovelError(error)?.code ?? toFailure(error).code;
         throw fail(code === "not_allowed" ? "not_allowed" : "unavailable", clean(message), { retryable: !output && !abortSignal.aborted && temporary(error) });
       }
     },

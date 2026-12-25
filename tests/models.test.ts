@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { createKernel } from "#kernel";
+import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
 import { defaultProviderUrls, estimateCost, models, modelsSchema, resolvePrice, testConnection } from "../plugins/models/index.ts";
+import narrator from "../plugins/narrator/index.ts";
+import { storageMemory } from "../plugins/storage-memory/index.ts";
+import { readTexts } from "../cli/texts.ts";
 
 const chunk = (delta: object, finish: string | null = null) =>
   `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
@@ -60,7 +68,194 @@ test("half an answer is none, and a key is never repeated", async () => {
   const { ask } = setup(chunk({ content: "They reach for the" }, "length") + "data: [DONE]\n\n");
   await assert.rejects(ask([{ role: "user", text: "hi" }]), /stopped in the middle/);
   const { ask: refused } = setup(JSON.stringify({ error: { message: `wrong key sk-test` } }), 401);
-  await assert.rejects(refused([{ role: "user", text: "hi" }]), /wrong key \*\*\*/);
+  await assert.rejects(
+    refused([{ role: "user", text: "hi" }]),
+    (err: { message?: string; retryable?: boolean }) =>
+      /one\/maker\/large failed: authentication failed \(HTTP 401\)/.test(err.message ?? "") &&
+      !(err.message ?? "").includes("sk-test") &&
+      !(err.message ?? "").includes("wrong key") &&
+      err.retryable === false,
+  );
+});
+
+test("upstream errors never forward 4-char key fragments to callers or raw debug JSONL while normal prose stays intact", async (t) => {
+  const key = "lantern-secret-9876";
+  const envName = "COVEL_TEST_FRAGMENT_KEY";
+  process.env[envName] = key;
+  t.after(() => { delete process.env[envName]; });
+
+  // 1. testConnection on 401 echoing only the last 4 chars of the key leaves zero fragment.
+  const conn = await testConnection({
+    provider: "one",
+    model: "m",
+    url: "http://one.test/v1",
+    apiKey: key,
+    fetch: async () => new Response(JSON.stringify({ error: { message: "Incorrect API key provided: ...9876" } }), {
+      status: 401,
+      headers: { "content-type": "application/json" },
+    }),
+  });
+  assert.equal(conn.ok, false);
+  if (!conn.ok) {
+    assert.equal(conn.error, "authentication failed (HTTP 401)");
+    assert.doesNotMatch(conn.error, /9876|lantern|Incorrect API key/i);
+  }
+
+  // 2. Full kernel turn with raw --debug JSONL: mock 401 echoing last 4 chars leaves zero fragment in error or JSONL.
+  const dir = mkdtempSync(join(tmpdir(), "covel-debug-401-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const tracePath = join(dir, "trace.jsonl");
+  const kernel = createKernel({
+    texts: { "official.narrator": readTexts(join(import.meta.dirname, "../plugins/narrator/texts")) },
+    plugins: [
+      storageMemory(),
+      debugJsonl(tracePath),
+      models(
+        { providers: { one: { url: "http://one.test/v1", key: envName } }, text: { default: "one/m" } },
+        {
+          fetch: async () => new Response(JSON.stringify({ error: { message: "Invalid key ending in 9876" } }), {
+            status: 401,
+            headers: { "content-type": "application/json" },
+          }),
+        },
+      ),
+      narrator,
+    ],
+  });
+  const game = await kernel.create({
+    id: "frag-test",
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    language: "en",
+    settings: { "official.narrator": { world: "Harbour." } },
+    origin: { world: "test" },
+  });
+  const turn = await game.call("main@1/respond", { text: "Look around." });
+  assert.equal(turn.ok, false);
+  if (!turn.ok) {
+    assert.equal(turn.error.code, "unavailable");
+    assert.equal(turn.error.retryable, false);
+    assert.match(turn.error.message, /HTTP 401/);
+    assert.doesNotMatch(turn.error.message, /9876|Invalid key/i);
+  }
+  const rawTrace = readFileSync(tracePath, "utf8");
+  assert.ok(rawTrace.includes("HTTP 401"), `expected mapped HTTP 401 in trace: ${rawTrace}`);
+  assert.doesNotMatch(rawTrace, /9876|Invalid key|lantern-secret/);
+
+  // 3. Status/category mapping, network/timeout handling, and SSE stream errors never forward raw upstream bodies while preserving retryable semantics.
+  for (const [status, headers, expected] of [
+    [403, {}, "access forbidden (HTTP 403)"],
+    [429, {}, "rate limited (HTTP 429)"],
+    [503, {}, "upstream server error (HTTP 503)"],
+    [503, { "cf-mitigated": "challenge" }, "blocked by challenge (HTTP 503)"],
+  ] as const) {
+    const res = await testConnection({
+      provider: "one",
+      model: "m",
+      url: "http://one.test/v1",
+      apiKey: key,
+      fetch: async () => new Response(JSON.stringify({ error: { message: `secret tail 9876 status ${status}` } }), {
+        status,
+        headers: { "content-type": "application/json", ...headers },
+      }),
+    });
+    assert.deepEqual(res, { ok: false, error: expected });
+  }
+  assert.deepEqual(
+    await testConnection({
+      provider: "one",
+      model: "m",
+      url: "http://one.test/v1",
+      apiKey: key,
+      fetch: async () => { throw new TypeError("fetch failed"); },
+    }),
+    { ok: false, error: "network error" },
+  );
+  assert.deepEqual(
+    await testConnection({
+      provider: "one",
+      model: "m",
+      url: "http://one.test/v1",
+      apiKey: key,
+      timeout: 25,
+      fetch: async (_u, init) => new Promise((_, rej) => init?.signal?.addEventListener("abort", () => rej(init.signal!.reason), { once: true })),
+    }),
+    { ok: false, error: "request timed out" },
+  );
+
+  // Verify models().text preserves retryable=false on 403/429/503-challenge and never leaks 9876.
+  for (const [status, headers, pattern] of [
+    [403, {}, /access forbidden \(HTTP 403\)/],
+    [429, {}, /rate limited \(HTTP 429\)/],
+    [503, { "cf-mitigated": "challenge" }, /blocked by challenge \(HTTP 503\)/],
+  ] as const) {
+    const p = models(
+      { providers: { one: { url: "http://one.test/v1", key: envName } }, text: { default: "one/m" } },
+      {
+        fetch: async () => new Response(JSON.stringify({ error: { message: `secret tail 9876 status ${status}` } }), {
+          status,
+          headers: { "content-type": "application/json", ...headers },
+        }),
+      },
+    );
+    await assert.rejects(
+      p.provides.get("model@1")!.methods.text!(
+        { purpose: "narrate", preview: false, messages: [{ role: "user", text: "hi" }], tools: [] },
+        { preview: async () => {}, signal: new AbortController().signal },
+      ),
+      (err: { message?: string; retryable?: boolean }) =>
+        pattern.test(err.message ?? "") && !(err.message ?? "").includes("9876") && err.retryable === false,
+    );
+  }
+
+  // SSE mid-stream provider error echoing 9876 never leaks raw upstream message.
+  const sseErrPlugin = models(
+    { providers: { one: { url: "http://one.test/v1", key: envName } }, text: { default: "one/m" } },
+    {
+      fetch: async () => new Response(`data: ${JSON.stringify({ error: { message: "stream rejected ...9876" } })}\n\n`, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      }),
+    },
+  );
+  await assert.rejects(
+    sseErrPlugin.provides.get("model@1")!.methods.text!(
+      { purpose: "narrate", preview: true, messages: [{ role: "user", text: "hi" }], tools: [] },
+      { preview: async () => {}, signal: new AbortController().signal },
+    ),
+    (err: { message?: string; retryable?: boolean }) =>
+      /provider stream error/.test(err.message ?? "") && !(err.message ?? "").includes("9876") && err.retryable === false,
+  );
+
+  // 4. Normal story prose containing the key's 6-char prefix ("lanter" / "lantern") and 4-char suffix ("9876") stays intact,
+  // while the full key (split across chunks or in tool args) is still scrubbed.
+  const prosePlugin = models(
+    { providers: { one: { url: "http://one.test/v1", key: envName } }, text: { default: "one/m" } },
+    {
+      fetch: async () => new Response(
+        chunk({ role: "assistant", content: "The lanter" }) +
+          chunk({ content: "n glows at pier 9876; full lanter" }) +
+          chunk({ content: "n-secret-9876 stays hidden." }) +
+          chunk({ tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "log_note", arguments: JSON.stringify({ note: "lantern 9876 and lantern-secret-9876" }) } }] }) +
+          chunk({}, "tool_calls") +
+          "data: [DONE]\n\n",
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      ),
+    },
+  );
+  const previews: string[] = [];
+  const res = (await prosePlugin.provides.get("model@1")!.methods.text!(
+    {
+      purpose: "narrate",
+      preview: true,
+      messages: [{ role: "user", text: "hi" }],
+      tools: [{ name: "log_note", description: "d", input: { type: "object", properties: { note: { type: "string" } } } }],
+    },
+    { preview: async (p: string) => void previews.push(p), signal: new AbortController().signal },
+  )) as { text: string; toolCalls: { input: { note: string } }[] };
+  assert.equal(previews.join(""), "The lantern glows at pier 9876; full *** stays hidden.");
+  assert.equal(res.text, "The lantern glows at pier 9876; full *** stays hidden.");
+  assert.equal(res.toolCalls[0]?.input.note, "lantern 9876 and ***");
 });
 
 test("each purpose gets its own model", async () => {

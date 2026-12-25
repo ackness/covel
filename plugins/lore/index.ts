@@ -173,8 +173,8 @@ export default definePlugin({ id: "official.lore", state, settings })
         met.push(id);
         await ctx.state.append("told", id);
       }
-      const out: [string, string][] = entries.flatMap(({ id, name, text, always }) =>
-        always || met.includes(id) || unlocked.has(id) ? [[`lore/${id}`, `${name}: ${text}`]] : [],
+      const out: [string, string][] = entries.flatMap(({ id, name, text, always, hidden }) =>
+        (!hidden && always) || met.includes(id) || unlocked.has(id) ? [[`lore/${id}`, `${name}: ${text}`]] : [],
       );
       for (const e of (await collect(ctx)).all) if (e.dynamic) out.push([`lore/dyn/${e.id}`, `${e.name}: ${e.about}`]);
       return Object.fromEntries(out);
