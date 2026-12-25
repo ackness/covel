@@ -1,36 +1,56 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { createKernel, definePlugin, type Json } from "#kernel";
-import { model } from "#contracts/model";
+import { createKernel, definePlugin, main, type Json } from "#kernel";
+import { model, type Message } from "#contracts/model";
+import { checkPack } from "../cli/check.ts";
+import { findPacks, worldsFolder } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
+import { loadWorld } from "../cli/program.ts";
+import { modelDemo } from "../plugins/model-demo/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import { createWeb } from "../web/server.ts";
 
 const { plugins: gamePlugins, texts: officialTexts } = await loadPlugins();
 
 type Call = { name: string; input: Json };
+type PlanReply = { toolCalls?: Call[]; text?: string; fail?: boolean };
 
 async function setup(
   t: TestContext,
   settings: Record<string, Record<string, Json>>,
-  options: { plugins?: string[]; language?: string } = {},
+  options: { plugins?: string[]; language?: string; planReplies?: PlanReply[] } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), "covel-b6-"));
   t.after(() => rm(dir, { recursive: true }));
   const db = join(dir, "games.db");
-  const asked: { purpose: string; last: string; system: string; tools: string[] }[] = [];
+  const asked: { purpose: string; last: string; messages: Message[]; tools: string[] }[] = [];
+  const planQueue = [...(options.planReplies ?? [])];
   let next: { story: string; calls: Call[] } = { story: "It begins.", calls: [] };
   const makeModel = () =>
     definePlugin({ id: "test.model", scope: "host" }).provide(model, {
       async text({ purpose, messages, tools }) {
         asked.push({
           purpose,
-          system: messages[0]?.text ?? "",
+          messages: structuredClone(messages),
           last: messages.at(-1)!.text,
           tools: (tools ?? []).map((tool) => tool.name),
         });
+        if (purpose === "plan") {
+          const reply = planQueue.shift() ?? { text: "not json" };
+          if (reply.fail) throw new Error("planner unavailable");
+          return {
+            model: "test",
+            text: reply.text ?? "",
+            toolCalls: reply.toolCalls ?? [],
+            usage: { input: 0, cached: 0, output: 0 },
+          };
+        }
         const judge = purpose === "judge";
         return {
           model: "test",
@@ -61,7 +81,13 @@ async function setup(
       const result = await game.call("main@1/respond", { text });
       assert.ok(result.ok, JSON.stringify(result));
       const of = (purpose: string) => asked.find((request) => request.purpose === purpose);
-      return { narrator: of("narrate")?.last ?? "", judge: of("judge")?.last ?? "", tools: of("judge")?.tools ?? [] };
+      return {
+        narrator: of("narrate")?.last ?? "",
+        narrateMessages: of("narrate")?.messages ?? [],
+        judge: of("judge")?.last ?? "",
+        tools: of("judge")?.tools ?? [],
+        planned: asked.filter((request) => request.purpose === "plan").length,
+      };
     },
   };
 }
@@ -226,4 +252,240 @@ test("hidden choices and rewards survive undo, restart, second route, download a
   const restored = await kernel.restore("g-copy", saved);
   assert.match(JSON.stringify(await viewsOf(restored, "en", "status")), /"6\/10"/);
   assert.doesNotMatch(JSON.stringify(await viewsOf(restored, "en", "ideas")), /Leave it untouched/);
+});
+
+test("planner is off by default with zero extra model calls", async (t) => {
+  const { turn } = await setup(t, { "official.sheet": { values: sampleValues }, "official.plot": { points: [] } });
+  for (let i = 0; i < 6; i++) {
+    const res = await turn(`Turn ${i}`, "Fog drifts.");
+    assert.equal(res.planned, 0);
+  }
+});
+
+test("planner adds valid if-gated hidden events every N turns without conflicting with concurrent bookkeeper writes, preserving prompt prefix", async (t) => {
+  const planReplies: PlanReply[] = [
+    {
+      toolCalls: [
+        {
+          name: "plan",
+          input: {
+            points: [
+              // Invalid condition referencing unknown value must be skipped cleanly.
+              { if: { unknown: { min: 1 } }, tell: "Should be ignored." },
+              // Valid hidden event with choice and rewards (invalid sheet reward filtered out, valid item kept).
+              {
+                if: { trust: { min: 5 } },
+                tell: "A dockhand slips a sealed brass key under the bench.",
+                choices: [
+                  {
+                    label: "Claim the brass key quietly",
+                    tell: "You pocket the brass key before anyone turns.",
+                    rewards: [{ item: "Brass Key", about: "Opens the salt locker." }, { value: "trust", to: "wrong-type" }],
+                  },
+                ],
+                rewards: [{ item: "Folded Map" }],
+              },
+            ],
+          },
+        },
+      ],
+    },
+    // Second firing uses JSON text fallback and reaches maxPlanned=2.
+    {
+      text: "```json\n" + JSON.stringify({ points: [{ if: { tide: ["flood"] }, tell: "The salt cellar floods." }] }) + "\n```",
+    },
+  ];
+  const points: Json = [{ id: "dock-lead", quest: "Pier", goal: "Meet the dockhand", when: "You meet the dockhand." }];
+  const { game, turn, viewsOf, kernel, makeKernel } = await setup(
+    t,
+    { "official.sheet": { values: sampleValues }, "official.plot": { points, planner: { enabled: true, every: 2, maxPlanned: 2 } } },
+    { planReplies },
+  );
+
+  // Turn 1: not yet interval (every=2).
+  const t1 = await turn("I watch the pier", "Lamps sway.");
+  assert.equal(t1.planned, 0);
+
+  // Turn 2: planner fires IN PARALLEL with bookkeeper calling plot@1/happened, plot@1/begin, and sheet@1/change!
+  const beforePlanSeq = game.steps().at(-1)!.seq;
+  const t2 = await turn(
+    "I greet the dockhand",
+    "He nods and asks for rope.",
+    { name: "plot@1/happened", input: { id: "dock-lead" } },
+    { name: "plot@1/begin", input: { quest: "Rope", about: "Needs rope.", goals: ["Bring rope"] } },
+    { name: "sheet@1/change", input: { id: "trust", by: 1 } },
+  );
+  assert.equal(t2.planned, 1);
+  // Both bookkeeper writes AND planned hidden event committed cleanly without Draft.absorb conflict.
+  assert.match(JSON.stringify(await viewsOf(game, "en", "panel")), /Rope \(0\/1\).*Pier \(1\/1\)/);
+  assert.deepEqual(await viewsOf(game, "en", "ideas"), [], "planned hidden event stays invisible while trust is 3 < 5");
+
+  // Prompt prefix check: every narrate call starts with the exact previous messages (cache intact).
+  const t3 = await turn("I help him haul", "He grins.", { name: "sheet@1/change", input: { id: "trust", by: 2 } });
+  assert.equal(t3.planned, 0);
+  assert.deepEqual(t3.narrateMessages.slice(0, t2.narrateMessages.length), t2.narrateMessages);
+  // Trust is now 5 -> planned hidden event unlocked, granting Folded Map and exposing the planned hidden choice!
+  assert.match(JSON.stringify(await viewsOf(game, "en", "panel")), /Folded Map/);
+  const ideas = await viewsOf(game, "en", "ideas");
+  assert.equal(ideas.length, 1);
+  const choiceOption = ideas[0]!.block.type === "choices" ? ideas[0]!.block.options[0]! : assert.fail("expected planned choice");
+  assert.equal(choiceOption.label, "[Hidden] Claim the brass key quietly");
+  assert.ok((await game.call(choiceOption.call, choiceOption.input)).ok);
+  assert.match(JSON.stringify(await viewsOf(game, "en", "panel")), /Brass Key/);
+
+  // Turn 4: planner fires a second time (reaches maxPlanned=2) and Turn 6 makes 0 calls (capped).
+  const t4 = await turn("I check the locker", "Rusty hinges.");
+  assert.equal(t4.planned, 1);
+  assert.deepEqual(t4.narrateMessages.slice(0, t3.narrateMessages.length), t3.narrateMessages);
+  assert.match(t4.narrator, /A dockhand slips a sealed brass key/);
+  assert.match(t4.narrator, /You pocket the brass key before anyone turns\./);
+
+  await turn("I look around", "Mist thickens.");
+  const t6 = await turn("I wait", "Still mist.");
+  assert.equal(t6.planned, 0, "stops calling model once maxPlanned is reached");
+
+  // Restart + save/restore keep planned events; undo/goto rewind cleanly.
+  const reopened = await makeKernel().open("g");
+  assert.match(JSON.stringify(await viewsOf(reopened, "en", "panel")), /Brass Key/);
+  const saved = await kernel.save("g");
+  const restored = await kernel.restore("g-plan-copy", saved);
+  assert.match(JSON.stringify(await viewsOf(restored, "en", "panel")), /Brass Key/);
+  assert.ok((await reopened.call("kernel@1/goto", { step: beforePlanSeq })).ok);
+  assert.doesNotMatch(JSON.stringify(await viewsOf(reopened, "en", "panel")), /Folded Map|Brass Key/);
+});
+
+test("planner safely ignores malformed output, model errors, and works in model-free or plot-disabled games", async (t) => {
+  const { game, turn } = await setup(
+    t,
+    { "official.sheet": { values: sampleValues }, "official.plot": { points: [], planner: { enabled: true, every: 1, maxPlanned: 4 } } },
+    {
+      planReplies: [
+        { text: "plain prose, not json" },
+        { toolCalls: [{ name: "plan", input: "{bad json" }] },
+        { toolCalls: [{ name: "plan", input: { points: [{ if: {}, tell: "Missing if." }] } }] },
+        { fail: true },
+      ],
+    },
+  );
+  for (let i = 0; i < 4; i++) await turn(`Step ${i}`, "Quiet.");
+
+  // Disabling official.plot leaves the game playable with zero errors.
+  assert.ok((await game.call("kernel@1/change", { off: ["official.plot"] })).ok);
+  const afterOff = await turn("Still walking", "Lanterns glow.");
+  assert.equal(afterOff.planned, 0);
+
+  // Model-free world with official.plot + planner enabled creates and runs cleanly.
+  const plainMain = definePlugin({ id: "test.plain" }).provide(main, {
+    respond: async (_, ctx) => (await ctx.show({ type: "text", text: "Quiet." }), null),
+    takeOver: async (_, ctx) => (await ctx.show({ type: "text", text: "Start." }), null),
+  });
+  const noModelKernel = createKernel({ plugins: [storageSqlite(":memory:"), plainMain, ...gamePlugins], texts: officialTexts });
+  const noModelGame = await noModelKernel.create({
+    id: "m0",
+    main: "test.plain",
+    plugins: ["test.plain", "official.sheet", "official.plot"],
+    settings: { "official.sheet": { values: sampleValues }, "official.plot": { points: [], planner: { enabled: true, every: 1 } } },
+  });
+  await noModelGame.resume();
+  assert.ok((await noModelGame.call("main@1/respond", { text: "Hello" })).ok);
+});
+
+test("bilingual pack check, CLI, web HTTP work with hidden choices/rewards and mist-harbour stays unchanged", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-b6-pack-"));
+  t.after(() => rm(root, { recursive: true }));
+  const packsDir = join(root, "packs");
+  const worldDir = join(packsDir, "secretport");
+  const gamesDb = join(root, "games.db");
+  await mkdir(worldDir, { recursive: true });
+  await writeFile(
+    join(worldDir, "world.json"),
+    JSON.stringify({
+      title: { en: "Secretport", zh: "\u79d8\u6e2f" },
+      summary: { en: "Secrets hide behind the tide.", zh: "\u79d8\u5bc6\u85cf\u5728\u6f6e\u6c34\u4e4b\u540e\u3002" },
+      main: "official.narrator",
+      plugins: ["official.narrator", "official.sheet", "official.items", "official.plot"],
+      settings: {
+        "official.narrator": { world: { file: { en: "world.en.md", zh: "world.zh.md" } } },
+        "official.sheet": { values: { file: { en: "values.en.json", zh: "values.zh.json" } } },
+        "official.plot": { points: { file: { en: "plot.en.json", zh: "plot.zh.json" } }, planner: { enabled: true, every: 2 } },
+      },
+    }),
+  );
+  await writeFile(join(worldDir, "world.en.md"), "A foggy dock.");
+  await writeFile(join(worldDir, "world.zh.md"), "\u4e00\u5ea7\u96fe\u7801\u5934\u3002");
+  await writeFile(
+    join(worldDir, "values.en.json"),
+    JSON.stringify([{ id: "trust", name: "Trust", start: 0, min: 0, max: 5, world: true, rule: "Rises on help." }]),
+  );
+  await writeFile(
+    join(worldDir, "values.zh.json"),
+    JSON.stringify([{ id: "trust", name: "\u4fe1\u4efb", start: 0, min: 0, max: 5, world: true, rule: "\u5e2e\u5fd9\u65f6\u4e0a\u5347\u3002" }]),
+  );
+  await writeFile(
+    join(worldDir, "plot.en.json"),
+    JSON.stringify([
+      {
+        id: "hidden-door",
+        hidden: true,
+        if: { trust: { min: 1 } },
+        tell: "A cellar latch clicks open.",
+        rewards: [{ item: "Rusty Token", about: "Old harbor coin." }],
+        choices: [{ id: "enter-cellar", label: "Slip into the cellar", rewards: [{ item: "Cellar Note" }] }],
+      },
+    ]),
+  );
+  await writeFile(
+    join(worldDir, "plot.zh.json"),
+    JSON.stringify([
+      {
+        id: "hidden-door",
+        hidden: true,
+        if: { trust: { min: 1 } },
+        tell: "\u5730\u7a96\u95e8\u9500\u8f7b\u54cd\u4e00\u58f0\u6253\u5f00\u3002",
+        rewards: [{ item: "\u751f\u9508\u4ee4\u724c", about: "\u65e7\u6e2f\u94dc\u5e01\u3002" }],
+        choices: [{ id: "enter-cellar", label: "\u6084\u6084\u6e9c\u8fdb\u5730\u7a96", rewards: [{ item: "\u5730\u7a96\u7eb8\u6761" }] }],
+      },
+    ]),
+  );
+
+  const packs = findPacks({ packs: packsDir });
+  const checked = await checkPack(packs, worldDir, gamesDb);
+  assert.deepEqual(checked.problems, []);
+  assert.equal(checked.games.length, 2);
+
+  // CLI: option 1 raises Trust to 1 (unlocking hidden-door + Rusty Token + hidden choice); then pick hidden choice (option 3) -> grants Cellar Note.
+  const cli = spawnSync(
+    process.execPath,
+    ["cli/play.ts", "--demo", "--new", "--world", "secretport", "--packs", packsDir, "--games", gamesDb, "--language", "en"],
+    { input: "1\n3\n/undo\n/quit\n", encoding: "utf8" },
+  );
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stdout, /Received: Rusty Token/);
+  assert.match(cli.stdout, /3\. \[Hidden\] Slip into the cellar/);
+  assert.match(cli.stdout, /Hidden action: Slip into the cellar/);
+  assert.match(cli.stdout, /Received: Cellar Note/);
+
+  // Web HTTP + simple world unchanged check.
+  const { plugins, texts } = await loadPlugins(packs);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...plugins], texts, random: () => 0.5 });
+  const server = createWeb({ kernel, hasModel: false, packs }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://localhost:${(server.address() as AddressInfo).port}`;
+  const post = async (path: string, body: Json) =>
+    (await (await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json()) as any;
+  const { id } = await post("/games", { world: "secretport", language: "zh-CN" });
+  assert.equal((await post(`/games/${id}/call`, { name: "sheet@1/set", input: { id: "trust", value: 1 }, request: "b6-1" })).ok, true);
+  assert.equal((await post(`/games/${id}/call`, { name: "plot@1/choose", input: { id: "enter-cellar" }, request: "b6-2" })).ok, true);
+  const webGame = await kernel.open(id);
+  assert.match(JSON.stringify(await webGame.views()), /\u5730\u7a96\u7eb8\u6761/);
+
+  // Existing bundled world mist-harbour stays unchanged (no hidden choices, planner off).
+  const harbour = await loadWorld(join(worldsFolder, "mist-harbour"), "en");
+  const simple = await kernel.create({ id: "harbour", ...harbour.start, first: undefined });
+  await simple.resume();
+  assert.equal((await simple.views()).some((v) => v.plugin === "official.plot" && v.place === "ideas"), false);
 });

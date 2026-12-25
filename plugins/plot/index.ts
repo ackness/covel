@@ -3,72 +3,36 @@ import { appendOnly, definePlugin, every, fail, view, type Ctx } from "#kernel";
 import { changes } from "#contracts/changes";
 import { facts } from "#contracts/facts";
 import { items } from "#contracts/items";
+import { model } from "#contracts/model";
 import { plot } from "#contracts/plot";
+import { review } from "#contracts/review";
 import { sheet } from "#contracts/sheet";
 import { readValues, values } from "#contracts/values";
+import { planPoints, plannerSchema, pointSchema, type Point, type Reward } from "./planner.ts";
 
-const rewardSchema = z.union([
-  z.strictObject({
-    item: z.string().trim().min(1).max(60).describe("Item granted to the player"),
-    about: z.string().max(120).default("").describe("Short item note"),
-    count: z.int().min(1).max(9999).default(1),
-  }),
-  z.strictObject({
-    value: z.string().min(1).describe("Numeric sheet value id to change"),
-    by: z.int().describe("Amount to add or subtract"),
-  }),
-  z.strictObject({
-    value: z.string().min(1).describe("Staged sheet value id to move"),
-    to: z.string().min(1).describe("Target stage name"),
-  }),
-]);
-const choiceSchema = z.strictObject({
-  id: z.string().min(1),
-  label: z.string().trim().min(1).max(160).describe("Hidden action shown to the player once unlocked"),
-  tell: z.string().min(1).optional().describe("What the narrator brings into the next passage once chosen"),
-  rewards: z.array(rewardSchema).default([]).describe("Items or value changes granted when chosen"),
-});
-const pointSchema = z
-  .strictObject({
-    id: z.string(),
-    when: z.string().min(1).optional().describe("What must have happened, judged by a model; without it, happens as soon as if and after allow"),
-    if: z.record(z.string(), z.union([z.array(z.string()).min(1), z.strictObject({ min: z.int().optional(), max: z.int().optional() })])).default({}).describe("Values the point waits for, by id: allowed stage names, or a number within min/max limits"),
-    quest: z.string().optional().describe("Quest name shown to the player; must be paired with goal"),
-    goal: z.string().optional().describe("Goal shown under its quest; omit with quest to keep the point secret"),
-    stage: z.string().min(1).optional().describe("Main-line stage title shown to the player once reached"),
-    hidden: z.boolean().default(false).describe("Keep invisible to the player until unlocked"),
-    about: z.string().optional().describe("What the player knows about the quest or stage; one point is enough"),
-    tell: z.string().optional().describe("What the narrator brings into the next passage once this has happened"),
-    choices: z.array(choiceSchema).default([]).describe("Hidden choices unlocked for the player once this point is reached"),
-    rewards: z.array(rewardSchema).default([]).describe("Items or value changes granted when this point is reached"),
-    after: z.array(z.string()).default([]).describe("Points that must have happened before"),
-    cancels: z.array(z.string()).default([]).describe("Points that can no longer happen afterwards"),
-  })
-  .refine((point) => (point.quest === undefined) === (point.goal === undefined), "quest and goal belong together")
-  .refine((point) => point.stage !== undefined || point.when !== undefined || Object.keys(point.if).length > 0, "a point needs when or if");
-type Reward = z.infer<typeof rewardSchema>;
-type Point = z.infer<typeof pointSchema>;
 const settings = z
-  .strictObject({ points: z.array(pointSchema).default([]).meta({ description: "Goals and secrets that can each happen once", grows: true }) })
-  .refine(
-    ({ points }) => {
-      const ids = points.flatMap((point) => point.choices.map((choice) => choice.id));
-      return new Set(ids).size === ids.length;
-    },
-    "two choices have the same id",
-  );
+  .strictObject({
+    points: z.array(pointSchema).default([]).meta({ description: "Goals and secrets that can each happen once", grows: true }),
+    planner: plannerSchema,
+  })
+  .refine(({ points }) => {
+    const ids = points.flatMap((point) => point.choices.map((choice) => choice.id));
+    return new Set(ids).size === ids.length;
+  }, "two choices have the same id");
 
-const uses = { providers: every(values), items: every(items), sheet: every(sheet) };
+const uses = { providers: every(values), items: every(items), sheet: every(sheet), models: every(model) };
 const state = {
   points: z.record(z.string(), z.enum(["done", "missed"])).default({}),
   /** What the player took on during the story. */
   taken: appendOnly(pointSchema),
-  /** Hidden choices the player has already taken. */
+  /** Planned hidden events and turn count live in separate keys so review@1 never conflicts with bookkeeper writes. */
+  planned: appendOnly(pointSchema),
+  plannerTurns: z.int().default(0),
   chosen: appendOnly(z.string()),
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
-const all = async (ctx: C): Promise<Point[]> => [...ctx.settings.points, ...(await ctx.state.get("taken"))];
+const all = async (ctx: C): Promise<Point[]> => [...ctx.settings.points, ...(await ctx.state.get("taken")), ...(await ctx.state.get("planned"))];
 
 /** Reached main-line stages in declared order, and the current one. */
 async function stageState(ctx: C, known: Record<string, "done" | "missed">) {
@@ -180,6 +144,20 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
     },
   })
   .provide(changes, { changed: (_, ctx) => settle(ctx) })
+  .provide(review, {
+    async review({ before, news, story }, ctx) {
+      const { enabled, every: interval, maxPlanned } = ctx.settings.planner;
+      if (!enabled || !news.startsWith("[player]")) return null;
+      const turns = (await ctx.state.get("plannerTurns")) + 1;
+      await ctx.state.set("plannerTurns", turns);
+      const llm = ctx.use.models[0];
+      const room = maxPlanned - (await ctx.state.get("planned")).length;
+      if (turns % interval !== 0 || !llm || room <= 0) return null;
+      const fresh = await planPoints(llm, ctx, { before, news, story }, await readValues(ctx.use.providers), await all(ctx), room);
+      for (const point of fresh) await ctx.state.append("planned", point);
+      return null;
+    },
+  })
   .provide(facts, {
     async tell(_, ctx) {
       await settle(ctx); // Some points may be due from the start, before anything changes.
@@ -213,21 +191,19 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
       const known = await ctx.state.get("points");
       const { reached, current, total } = await stageState(ctx, known);
       const mainline = current
-        ? [
-            {
-              place: "panel" as const,
-              block: {
-                type: "card" as const,
-                title: { key: "mainline", values: { done: reached.length, all: total } },
-                text: current.about,
-                rows: reached.map((point, index) => ({
-                  name: point.stage!,
-                  value: { key: index === reached.length - 1 ? "current" : "done" },
-                  ...(index === reached.length - 1 ? { share: reached.length / total } : {}),
-                })),
-              },
+        ? [{
+            place: "panel" as const,
+            block: {
+              type: "card" as const,
+              title: { key: "mainline", values: { done: reached.length, all: total } },
+              text: current.about,
+              rows: reached.map((point, index) => ({
+                name: point.stage!,
+                value: { key: index === reached.length - 1 ? "current" : "done" },
+                ...(index === reached.length - 1 ? { share: reached.length / total } : {}),
+              })),
             },
-          ]
+          }]
         : [];
       const quests = [...Map.groupBy(await goals(ctx), (point) => point.quest!)].map(([quest, points]) => ({
         left: points.filter(({ id }) => !known[id]).length,
