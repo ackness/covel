@@ -30,6 +30,7 @@ export type Choice = { id: string; title: string; summary: string; problem?: str
 export type GameplayPackView = { id: string; title: string; summary: string; main: string; plugins: string[] };
 export type WorldEditorState = {
   slug: string;
+  version: string;
   language: string;
   languages: string[];
   title: string;
