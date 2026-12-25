@@ -96,8 +96,11 @@ function printForm(block: ReadableForm, idx: number, isFocus: boolean): void {
 function print(game: Game, shown: Shown): void {
   const block = game.render(shown, args.language);
   if (block.type === "text") out(`\n${block.text}\n`);
-  else if (block.type === "card")
-    out(`\n[${block.title}] ${[...(block.text ? [block.text] : []), ...block.rows.map(({ name, value }) => `${name} ${value}`)].join(" | ")}\n`);
+  else if (block.type === "card") {
+    const m = block.media;
+    const mediaNote = m ? `[${m.kind}: ${m.title ?? m.alt ?? m.src}${m.kind === "web" && (m.title || m.alt) ? ` (${m.src})` : ""}]` : "";
+    out(`\n[${block.title}] ${[...(block.text ? [block.text] : []), ...(mediaNote ? [mediaNote] : []), ...block.rows.map(({ name, value }) => `${name} ${value}`)].join(" | ")}\n`);
+  }
   else if (block.type === "choices") {
     const taken = options.length; // Several lists can be open at once.
     options.push(...block.options);

@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { createKernel, definePlugin, type Game, type Json, type Step } from "#kernel";
+import { createKernel, definePlugin, main, type Game, type Json, type Step } from "#kernel";
 import { model } from "#contracts/model";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
@@ -300,11 +300,49 @@ test("forkGame isolates assets so deleting original or fork never breaks the oth
   assert.equal(curScene.ok, true);
   if (curScene.ok) {
     const present = (curScene.value as { present: { id: string; expression?: string; image?: string }[] }).present;
-    assert.equal(present[0]?.id, "image");
-    assert.equal(present[0]?.expression, exprPng.id, "expression id mapping in scene state must stay untouched");
-    assert.equal(present[0]?.image, clonedExpr.id, "portrait image ref must resolve to cloned asset id");
+    const mirror = present.find((p) => p.id === "image");
+    assert.ok(mirror, "expected character id 'image' to be present");
+    assert.equal(mirror.expression, exprPng.id, "expression id mapping in scene state must stay untouched");
+    assert.equal(mirror.image, clonedExpr.id, "portrait image ref must resolve to cloned asset id");
   }
   assert.deepEqual(assets.read(clonedExpr.id)?.bytes, TINY_PNG);
+
+  // Wave 2A: card.media.src rewrites non-web stored asset IDs on fork while leaving web URLs untouched.
+  const mediaPacks = findPacks();
+  const cardMediaPlugin = definePlugin({ id: "test.cardmedia" }).provide(main, {
+    takeOver: async () => null,
+    async respond({ text }, ctx) {
+      const [audioId, imgId] = text.split("|");
+      await ctx.show({ type: "card", title: "Clip", image: imgId, media: { kind: "audio", src: audioId!, title: "Voice" } });
+      await ctx.show({ type: "card", title: "Ref", media: { kind: "web", src: "https://example.com/ref", title: "Guide" } });
+      return null;
+    },
+  });
+  mediaPacks.plugins.set(cardMediaPlugin.id, { id: cardMediaPlugin.id, folder: "", title: { en: "CardMedia" }, summary: { en: "" }, external: false, uses: [] });
+  const mediaKernel = createKernel({
+    plugins: [storageSqlite(":memory:"), assetsPlugin(assets), modelDemo(), cardMediaPlugin, ...officialPlugins],
+    texts: officialTexts,
+    random: () => 0.5,
+  });
+  const mediaGame = await mediaKernel.create({ id: "card-media-orig", main: cardMediaPlugin.id, plugins: [cardMediaPlugin.id], origin: { world: "mistport", extensions: [] } });
+  await mediaGame.resume();
+  const clipAudio = assets.put({ kind: "audio", mime: "audio/wav", data: TINY_WAV, label: "ClipAudio", gameId: mediaGame.id });
+  const clipThumb = assets.put({ kind: "image", mime: "image/png", data: TINY_PNG, label: "ClipThumb", gameId: mediaGame.id });
+  await callOk(mediaGame, "main@1/respond", { text: `${clipAudio.id}|${clipThumb.id}` });
+  const mediaFork = await forkGame(mediaKernel, mediaPacks, mediaGame.id, { assets });
+  const clonedClipAudio = assets.list({ gameId: mediaFork.id }).items.find((a) => a.label === "ClipAudio")!;
+  const clonedClipThumb = assets.list({ gameId: mediaFork.id }).items.find((a) => a.label === "ClipThumb")!;
+  assert.ok(clonedClipAudio && clonedClipAudio.id !== clipAudio.id);
+  assert.ok(clonedClipThumb && clonedClipThumb.id !== clipThumb.id);
+  await mediaKernel.remove(mediaGame.id);
+  assets.delete(clipAudio.id);
+  assets.delete(clipThumb.id);
+  const forkedShows = (await mediaKernel.open(mediaFork.id)).allSteps().at(-1)!.shows;
+  assert.equal(forkedShows[0]?.block.type === "card" && forkedShows[0].block.image, clonedClipThumb.id);
+  assert.equal(forkedShows[0]?.block.type === "card" && forkedShows[0].block.media?.src, clonedClipAudio.id);
+  assert.equal(forkedShows[1]?.block.type === "card" && forkedShows[1].block.media?.src, "https://example.com/ref");
+  assert.deepEqual(assets.read(clonedClipAudio.id)?.bytes, TINY_WAV);
+  assert.deepEqual(assets.read(clonedClipThumb.id)?.bytes, TINY_PNG);
 });
 
 test("HTTP POST /games/:id/fork works in local mode, exposes forkedFrom on /start, isolates assets, and enforces auth/validation", async (t) => {

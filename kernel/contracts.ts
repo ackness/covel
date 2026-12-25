@@ -19,6 +19,7 @@ export type Text = z.infer<typeof textSchema>;
 /** A call a player can make by picking an option. */
 const safeProp = (k: string) => !(k in {}) && k !== "prototype";
 const safeKey = z.string().min(1).refine(safeProp, "unsafe key");
+const safeWebUrl = (src: string) => /^https?:\/\/(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:]+\])(?::\d{1,5})?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i.test(src);
 const safeRecord = z.custom<Record<string, Json>>((v) => Boolean(v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).every(safeProp)), "unsafe key").pipe(z.record(safeKey, json));
 const optionOf = <T extends z.ZodType>(text: T) => z.object({ label: text, call: z.string(), input: json });
 const formFieldOf = <T extends z.ZodType>(text: T) =>
@@ -35,6 +36,8 @@ const blockOf = <T extends z.ZodType>(text: T) =>
       title: text,
       /** A picture of the world, as "world/file". */
       image: z.string().optional(),
+      media: z.object({ kind: z.enum(["image", "audio", "video", "web"]), src: z.string().min(1), alt: text.optional(), title: text.optional() })
+        .refine((m) => m.kind !== "web" || safeWebUrl(m.src), "web media src must be an http(s) URL").optional(),
       text: text.optional(),
       /** `share` is how full something is, from 0 to 1; a client may draw a bar. */
       rows: z.array(z.object({ name: text, value: text, share: z.number().min(0).max(1).optional() })).max(100).default([]),
@@ -67,11 +70,12 @@ export function renderBlock(block: Block, words: (text: Text) => string): Readab
     case "text":
       return { type: "text", text: words(block.text) };
     case "card": {
-      const { text, ...card } = block;
+      const { text, media, ...card } = block;
       return {
         ...card,
         title: words(card.title),
         ...(text !== undefined && { text: words(text) }),
+        ...(media && { media: { kind: media.kind, src: media.src, ...(media.alt !== undefined && { alt: words(media.alt) }), ...(media.title !== undefined && { title: words(media.title) }) } }),
         rows: card.rows.map((row) => ({ ...row, name: words(row.name), value: words(row.value) })),
       };
     }
