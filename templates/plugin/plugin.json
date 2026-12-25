@@ -1,0 +1,6 @@
+{
+  "id": "ann.clock",
+  "uses": ["changes@1"],
+  "title": { "en": "Clock", "zh": "时钟" },
+  "summary": { "en": "One day per turn.", "zh": "每回合过一天。" }
+}
