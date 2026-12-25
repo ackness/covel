@@ -4,7 +4,11 @@ import type {
   InstalledPackView, ModelsView, NetworkView, ReplyVersion, SchemaNode, ScreenEvent, ShownStep,
   Start, TrustedSourcesView, ViewBlock, WorldEditorState,
 } from "../../../web/messages.ts";
-import { applyAppearanceToElement, findCustomTheme, loadAppearance, pluginSchemasOf, sanitizePluginDefaults } from "@/lib/headless.ts";
+import {
+  applyAppearanceToElement, applyThemeSettingsToElement, enforceSafeModeOnDocument, isSafeMode,
+  loadAppearance, loadScopedAppearance, loadThemeSettings, pluginSchemasOf,
+  resolveEffectiveAppearance, resolveThemeSelection, sanitizePluginDefaults,
+} from "@/lib/headless.ts";
 
 export type Screen = Extract<ScreenEvent, { type: "screen" }>;
 export type ViewsEvent = Extract<ScreenEvent, { type: "views" }>;
@@ -167,12 +171,7 @@ export function resolveTheme(
   selectedTheme: string,
   world: WorldInfo | undefined,
 ) {
-  const own = world?.theme ?? "panel";
-  const custom = findCustomTheme(selectedTheme);
-  const wanted = custom ? custom.base : selectedTheme === "follow" ? own : selectedTheme;
-  const active = [wanted, own, "panel"].find((id) => themes.some((known) => known.id === id));
-  const meta = themes.find((item) => item.id === active);
-  return { active, own, meta, custom };
+  return resolveThemeSelection(themes, selectedTheme, world?.theme);
 }
 
 export function resolveMode(
@@ -187,21 +186,39 @@ export function resolveMode(
 }
 
 let themeTurn = 0;
-/** Applies theme dataset attributes, Appearance overrides, and waits for theme/world CSS before swapping old links. */
+/** Applies theme dataset attributes, declarative theme settings, scoped overrides, and atomic CSS swaps (or Safe Mode unload). */
 export async function applyThemeStyles(
   themes: Start["themes"],
   selectedTheme: string,
   savedMode: "dark" | "light" | null,
   world: WorldInfo | undefined,
+  gameId?: string | null,
 ): Promise<void> {
   const turn = ++themeTurn;
-  const { active, own, meta, custom } = resolveTheme(themes, selectedTheme, world);
+  if (isSafeMode()) {
+    enforceSafeModeOnDocument(document);
+    return;
+  }
+  delete document.documentElement.dataset.safeMode;
+  const effective = resolveEffectiveAppearance({
+    themes,
+    globalTheme: selectedTheme,
+    globalMode: savedMode,
+    globalOverrides: loadAppearance(),
+    globalThemeSettings: loadThemeSettings(),
+    worldTheme: world?.theme,
+    worldThemeSettings: world?.themeSettings,
+    worldScope: world ? loadScopedAppearance("world", world.id) : undefined,
+    gameScope: gameId ? loadScopedAppearance("game", gameId) : undefined,
+  });
+  const { active, meta } = effective.resolution;
   if (active) document.documentElement.dataset.theme = active;
-  document.documentElement.dataset.mode = resolveMode(meta, savedMode, custom?.mode);
-  applyAppearanceToElement(document.documentElement, { ...custom?.overrides, ...loadAppearance() });
+  document.documentElement.dataset.mode = effective.mode;
+  applyAppearanceToElement(document.documentElement, effective.overrides);
+  applyThemeSettingsToElement(document.documentElement, meta?.settings, effective.themeSettings);
   const wanted = [
     ...(active ? [`/themes/${active}/theme.css`] : []),
-    ...(!custom && world?.style && active === own ? [`/worlds/${world.id}/${world.style}`] : []),
+    ...(world?.style && effective.useWorldStyle ? [`/worlds/${world.id}/${world.style}`] : []),
   ];
   const old = [...document.head.querySelectorAll<HTMLLinkElement>("link[data-theme]")];
   if (old.map((link) => link.getAttribute("href")).join() === wanted.join()) return;

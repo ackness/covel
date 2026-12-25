@@ -31,6 +31,8 @@ function memoryStore(initial: Record<string, string> = {}): StoreLike & { data: 
   const data = new Map(Object.entries(initial));
   return {
     data,
+    get length() { return data.size; },
+    key: (i) => [...data.keys()][i] ?? null,
     getItem: (k) => data.get(k) ?? null,
     setItem: (k, v) => void data.set(k, v),
     removeItem: (k) => void data.delete(k),
@@ -325,4 +327,49 @@ test("backup, reset, and restore backup preserve unrelated keys and recover pref
   assert.equal(formatBytes(512), "512 B");
   assert.equal(formatBytes(2048), "2.0 KB");
   assert.equal(formatBytes(3 * 1024 * 1024), "3.0 MB");
+});
+
+test("settings export/import, backup/restore, and reset cover themeSettings and scoped world/game appearances safely", () => {
+  const store = memoryStore({
+    theme: "default",
+    themeSettings: JSON.stringify({ default: { accent: "ocean", density: "compact" } }),
+    "appearanceWorld:mistport": JSON.stringify({ theme: "ink-mist", mode: "light", overrides: { fontSize: 18 }, themeSettings: { "ink-mist": { inkTone: "sepia" } } }),
+    "appearanceGame:mistport-1": JSON.stringify({ overrides: { lineHeight: 1.85 }, themeSettings: { "ink-mist": { proseIndent: false } } }),
+    unrelated: "keep-me",
+  });
+
+  const exported = exportSettingsJson(store, NARRATOR_SCHEMAS);
+  const parsed = parseSettingsJson(exported, NARRATOR_SCHEMAS);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.deepEqual(parsed.settings.themeSettings, { default: { accent: "ocean", density: "compact" } });
+  assert.deepEqual(parsed.settings.worldAppearances, {
+    mistport: { theme: "ink-mist", mode: "light", overrides: { fontSize: 18 }, themeSettings: { "ink-mist": { inkTone: "sepia" } } },
+  });
+  assert.deepEqual(parsed.settings.gameAppearances, {
+    "mistport-1": { overrides: { lineHeight: 1.85 }, themeSettings: { "ink-mist": { proseIndent: false } } },
+  });
+
+  // Strict import rejects remote CSS inside themeSettings or scoped appearances, and rejects sensitive/path scope IDs.
+  for (const bad of [
+    { themeSettings: { default: { accent: "url(https://evil.example/x)" } } },
+    { worldAppearances: { "../escape": { mode: "dark" } } },
+    { worldAppearances: { apiKey: { mode: "dark" } } },
+    { gameAppearances: { "g-1": { overrides: { ground: "url(https://evil.example/bg)" } } } },
+  ]) {
+    assert.equal(parseSettingsJson(JSON.stringify({ covelSettings: 1, settings: bad }), NARRATOR_SCHEMAS).ok, false);
+  }
+
+  // Backup -> reset clears themeSettings & scoped keys -> restore recovers them while preserving unrelated key.
+  const snap = backupSettings(store, new Date("2026-05-01T00:00:00.000Z"), NARRATOR_SCHEMAS);
+  assert.equal(snap.ok, true);
+  assert.equal(resetSettings(store).ok, true);
+  assert.equal(store.getItem("themeSettings"), null);
+  assert.equal(store.getItem("appearanceWorld:mistport"), null);
+  assert.equal(store.getItem("appearanceGame:mistport-1"), null);
+  assert.equal(store.getItem("unrelated"), "keep-me");
+
+  assert.equal(restoreSettingsBackup(store, NARRATOR_SCHEMAS).ok, true);
+  assert.deepEqual(collectSettings(store, NARRATOR_SCHEMAS).worldAppearances?.mistport?.theme, "ink-mist");
+  assert.deepEqual(collectSettings(store, NARRATOR_SCHEMAS).gameAppearances?.["mistport-1"]?.overrides, { lineHeight: 1.85 });
 });

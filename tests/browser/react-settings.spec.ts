@@ -92,7 +92,7 @@ after(async () => {
   await browser?.close();
 });
 
-test("desktop dark & light: React Settings dialog covers General, Appearance (8 themes + custom + default font), Reading, Sound, Models, Network, Plugins+Data rebind, and Developer with 0 CSP violations", async (t) => {
+test("desktop dark & light: React Settings dialog covers General, Appearance (5 themes + custom + default font), Reading, Sound, Models, Network, Plugins+Data rebind, and Developer with 0 CSP violations", async (t) => {
   const mock = await startMockProvider(t);
   const server = await startServer(t);
   const { page, getCsp, assertNoErrors } = await openReactApp(t, { browser, url: server.url, viewport: VIEWPORTS.desktop });
@@ -147,20 +147,20 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (8 
   await dialog.getByRole("switch", { name: "Developer mode" }).click();
   await desktopTabs.getByRole("tab", { name: "Developer" }).waitFor({ state: "visible" });
 
-  // 2. Appearance tab: all 8 built-in themes + dark-only stage + custom theme + default font override + malicious import rejection.
+  // 2. Appearance tab: all 5 dual-mode built-in themes + custom theme + default font override + malicious import rejection.
   await clickTab("Appearance");
-  for (const title of ["Panel", "Book", "Stage", "Nocturne", "Abyss", "Aurora", "Modern", "Paper"]) {
+  for (const title of ["Studio", "Ink & Mist", "Lantern Chronicle", "Midnight Dossier", "Breeze Stage"]) {
     await dialog.getByRole("button", { name: title, exact: true }).waitFor({ state: "visible" });
   }
-  await dialog.getByRole("button", { name: "Stage", exact: true }).click();
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "stage" && document.documentElement.dataset.mode === "dark");
-  // Dark-only theme hides Light/Dark mode switch in General tab.
+  await dialog.getByRole("button", { name: "Breeze Stage", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "breeze-stage" && document.documentElement.dataset.mode === "dark");
+  // Every built-in theme is dual-mode, so Light/Dark switch remains available in General tab.
   await clickTab("Settings");
-  assert.equal(await dialog.locator("#settings-mode").count(), 0);
+  assert.equal(await dialog.locator("#settings-mode").count(), 1);
 
   await clickTab("Appearance");
-  await dialog.getByRole("button", { name: "Paper", exact: true }).click();
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "paper");
+  await dialog.getByRole("button", { name: "Ink & Mist", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "ink-mist" && document.documentElement.getAttribute("data-theme-indent") === "true");
   await dialog.getByRole("combobox", { name: "Font family" }).click();
   await page.getByRole("option", { name: "Serif", exact: true }).click();
   await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--story-font").includes("Newsreader"));
@@ -242,10 +242,10 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (8 
   await dialog.getByRole("button", { name: "Back up now" }).click();
   await dialog.getByRole("button", { name: "Restore backup" }).waitFor({ state: "visible" });
 
-  // Delay abyss theme CSS and import settings with length="short" -> Plugins form MUST rebind immediately!
+  // Delay lantern-chronicle theme CSS and import settings with length="short" -> Plugins form MUST rebind immediately!
   let releaseCss!: () => void;
   const cssGate = new Promise<void>((r) => { releaseCss = r; });
-  await page.route("**/themes/abyss/theme.css", async (route) => {
+  await page.route("**/themes/lantern-chronicle/theme.css", async (route) => {
     await cssGate;
     await route.continue();
   }, { times: 1 });
@@ -255,7 +255,7 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (8 
     buffer: Buffer.from(JSON.stringify({
       covelSettings: 1,
       settings: {
-        theme: "abyss",
+        theme: "lantern-chronicle",
         mode: "dark",
         readingWidth: "narrow",
         developerMode: true,
@@ -268,7 +268,7 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (8 
   await dialog.getByRole("combobox", { name: "Perspective" }).click();
   await page.getByRole("option", { name: "First person (I)" }).click();
   releaseCss();
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "abyss");
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "lantern-chronicle");
   const afterImportDefaults = await page.evaluate(() => JSON.parse(localStorage.getItem("pluginDefaults") ?? "{}"));
   assert.equal(afterImportDefaults["official.narrator"]?.length, "short");
   assert.equal(afterImportDefaults["official.narrator"]?.perspective, "first");

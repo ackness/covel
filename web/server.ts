@@ -256,7 +256,7 @@ export function createWeb(options: WebOptions) {
   const describeWorlds = (language: string) => {
     const all = [...packs.worlds.values()], choice = (w: typeof all[number]) => ({ ...describe(w, language), problem: safeProblem(missing(packs, w.plugins)) });
     return all.filter((w) => !w.extends).map((w) => {
-      const boundTheme = packs.themes.get(w.theme ?? "panel");
+      const boundTheme = packs.themes.get(w.theme ?? "default");
       const themeSettings = w.themeSettings && boundTheme?.settings ? validateThemeSettings(boundTheme.settings, w.themeSettings).valid : undefined;
       return {
         ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
@@ -384,8 +384,11 @@ export function createWeb(options: WebOptions) {
     const [area, id, action, ...rest] = url.pathname.split("/").slice(1);
     if (rest.length > 0 && !(area === "worlds" && id === "editor" && rest.length === 1)) throw fail("not_found", "No such address");
     if (request.method === "GET" && (area === "themes" || area === "worlds") && id && action && ASSET.test(action)) {
-      const { folder } = area === "themes" ? required(packs.themes, id) : required(packs.worlds, id);
-      try { return sendFile(response, packFile(folder, action)); } catch { throw fail("not_found", "No such file"); }
+      const pack = area === "themes"
+        ? (packs.themes.get(id) ?? (action.endsWith(".woff2") ? packs.themes.get("default") : undefined))
+        : packs.worlds.get(id);
+      if (!pack) throw fail("not_found", `No pack ${id}`);
+      try { return sendFile(response, packFile(pack.folder, action)); } catch { throw fail("not_found", "No such file"); }
     }
 
     let session: VisitorSession | undefined;
