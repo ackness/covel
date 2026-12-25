@@ -1,0 +1,26 @@
+{
+  "en": {
+    "siteTitle": "Covel V3",
+    "home": "Overview",
+    "docsGroup": "Guides",
+    "onThisPage": "On this page",
+    "menu": "Menu",
+    "switchLanguage": "简体中文",
+    "lightMode": "Light",
+    "darkMode": "Dark",
+    "github": "GitHub",
+    "englishOnly": "EN"
+  },
+  "zh": {
+    "siteTitle": "Covel V3",
+    "home": "概览",
+    "docsGroup": "文档",
+    "onThisPage": "本页目录",
+    "menu": "菜单",
+    "switchLanguage": "English",
+    "lightMode": "浅色",
+    "darkMode": "深色",
+    "github": "GitHub",
+    "englishOnly": "EN"
+  }
+}

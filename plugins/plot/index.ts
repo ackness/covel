@@ -12,13 +12,14 @@ const pointSchema = z
     if: z.record(z.string(), z.union([z.array(z.string()).min(1), z.strictObject({ min: z.int().optional(), max: z.int().optional() })])).default({}).describe("Values the point waits for, by id: allowed stage names, or a number within min/max limits"),
     quest: z.string().optional().describe("Quest name shown to the player; must be paired with goal"),
     goal: z.string().optional().describe("Goal shown under its quest; omit with quest to keep the point secret"),
-    about: z.string().optional().describe("What the player knows about the quest; one point is enough"),
+    stage: z.string().min(1).optional().describe("Main-line stage title shown to the player once reached"),
+    about: z.string().optional().describe("What the player knows about the quest or stage; one point is enough"),
     tell: z.string().optional().describe("What the narrator brings into the next passage once this has happened"),
     after: z.array(z.string()).default([]).describe("Points that must have happened before"),
     cancels: z.array(z.string()).default([]).describe("Points that can no longer happen afterwards"),
   })
   .refine((point) => (point.quest === undefined) === (point.goal === undefined), "quest and goal belong together")
-  .refine((point) => point.when !== undefined || Object.keys(point.if).length > 0, "a point needs when or if");
+  .refine((point) => point.stage !== undefined || point.when !== undefined || Object.keys(point.if).length > 0, "a point needs when or if");
 type Point = z.infer<typeof pointSchema>;
 const settings = z.strictObject({ points: z.array(pointSchema).meta({ description: "Goals and secrets that can each happen once", grows: true }) });
 
@@ -31,6 +32,14 @@ const state = {
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 const all = async (ctx: C): Promise<Point[]> => [...ctx.settings.points, ...(await ctx.state.get("taken"))];
+
+/** Reached main-line stages in declared order, and the current one. */
+async function stageState(ctx: C, known: Record<string, "done" | "missed">) {
+  const stages = (await all(ctx)).filter((point) => point.stage);
+  const reached = stages.filter(({ id }) => known[id] === "done");
+  const total = stages.filter(({ id }) => known[id] !== "missed").length;
+  return { reached, current: reached.at(-1), total };
+}
 
 /** The goals the player sees. */
 async function goals(ctx: C) {
@@ -55,9 +64,10 @@ async function open(ctx: C): Promise<Point[]> {
 /** Marks a point, then every one that needs no judgement and can happen now. */
 async function settle(ctx: C, first?: Point): Promise<null> {
   for (let point = first; (point ??= (await open(ctx)).find(({ when }) => !when)); point = undefined) {
-    const { id, goal, cancels } = point;
+    const { id, goal, stage, cancels } = point;
     const known = await ctx.state.get("points");
     const missed = cancels.filter((other) => !known[other]);
+    if (stage) await ctx.show({ type: "text", text: { key: "entered", values: { stage } } });
     if (goal) await ctx.show({ type: "text", text: { key: "reached", values: { goal } } });
     for (const other of await goals(ctx)) if (missed.includes(other.id)) await showLost(ctx, other);
     await ctx.state.set("points", { ...known, ...Object.fromEntries(missed.map((other) => [other, "missed" as const])), [id]: "done" });
@@ -105,10 +115,14 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
     async tell(_, ctx) {
       await settle(ctx); // Some points may be due from the start, before anything changes.
       const known = await ctx.state.get("points");
+      const { current } = await stageState(ctx, known);
+      const stageFact = current
+        ? [["plot/stage", current.about ? ctx.t("stage_about", { stage: current.stage!, about: current.about }) : ctx.t("stage_fact", { stage: current.stage! })]]
+        : [];
       const due = (await all(ctx)).flatMap(({ id, tell }) => (tell && known[id] === "done" ? [[`plot/${id}`, ctx.t("bring", { tell })]] : []));
       // Without its goals a long story drifts from one new stranger to the next.
       const left = (await goals(ctx)).filter(({ id }) => !known[id]).map(({ quest, goal }) => `${quest}: ${goal}`);
-      return Object.fromEntries([...due, ...(left.length > 0 ? [["plot", ctx.t("goals", { list: left.join(" / ") })]] : [])]);
+      return Object.fromEntries([...stageFact, ...due, ...(left.length > 0 ? [["plot", ctx.t("goals", { list: left.join(" / ") })]] : [])]);
     },
     async check(_, ctx) {
       const quests = new Set((await goals(ctx)).map(({ quest }) => quest));
@@ -122,6 +136,24 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
   .provide(view, {
     async show(_, ctx) {
       const known = await ctx.state.get("points");
+      const { reached, current, total } = await stageState(ctx, known);
+      const mainline = current
+        ? [
+            {
+              place: "panel" as const,
+              block: {
+                type: "card" as const,
+                title: { key: "mainline", values: { done: reached.length, all: total } },
+                text: current.about,
+                rows: reached.map((point, index) => ({
+                  name: point.stage!,
+                  value: { key: index === reached.length - 1 ? "current" : "done" },
+                  ...(index === reached.length - 1 ? { share: reached.length / total } : {}),
+                })),
+              },
+            },
+          ]
+        : [];
       const quests = [...Map.groupBy(await goals(ctx), (point) => point.quest!)].map(([quest, points]) => ({
         left: points.filter(({ id }) => !known[id]).length,
         card: {
@@ -132,6 +164,6 @@ export default definePlugin({ id: "official.plot", uses, state, settings })
         },
       }));
       // What is finished goes to the end.
-      return quests.sort((a, b) => Number(a.left === 0) - Number(b.left === 0)).map(({ card }) => ({ place: "panel" as const, block: card }));
+      return [...mainline, ...quests.sort((a, b) => Number(a.left === 0) - Number(b.left === 0)).map(({ card }) => ({ place: "panel" as const, block: card }))];
     },
   });

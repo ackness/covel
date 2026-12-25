@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { appendOnly, definePlugin, every, fail, main, type Ctx } from "#kernel";
+import { after } from "#contracts/after";
 import { facts } from "#contracts/facts";
 import { messageSchema, model, type Message } from "#contracts/model";
 import { review } from "#contracts/review";
 
-const uses = { model, facts: every(facts), reviewers: every(review) };
+const uses = { model, facts: every(facts), reviewers: every(review), after: every(after) };
 const state = {
   // Sent to the model as it is and only ever added to, so the provider can reuse what it has read.
   talk: appendOnly(messageSchema),
@@ -45,6 +46,7 @@ async function tell(ctx: C, news: string): Promise<null> {
   // A story that was told and paid for is worth more than its bookkeeping.
   // They run side by side, so the player waits only for the slowest.
   await Promise.all(ctx.use.reviewers.map((reviewer) => reviewer.review({ before, news, story: text }).catch(() => {})));
+  for (const hook of ctx.use.after) await hook.after({ before, news, story: text }).catch(() => {});
   return null;
 }
 
