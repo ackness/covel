@@ -55,6 +55,8 @@ async function setup(
   };
   const panel = async (language = "en") =>
     (await game.views()).filter((v) => v.place === "panel" && v.plugin === "official.items").map((v) => game.render(v, language));
+  const status = async () =>
+    (await game.views()).filter((v) => v.place === "status").map((v) => game.render(v));
   const messages = (language = "en") =>
     game.steps().at(-1)!.shows.map((shown) => game.render(shown, language)).map((b) => (b.type === "text" ? b.text : ""));
   const turn = async (text: string, story: string, ...calls: Call[]) => {
@@ -67,7 +69,7 @@ async function setup(
       judge: asked.find((r) => r.purpose === "judge")?.last ?? "",
     };
   };
-  return { game, list, panel, messages, turn };
+  return { game, list, panel, status, messages, turn };
 }
 
 test("equip and unequip handle slots, replacement, views, narrator facts and plugin queries", async () => {
@@ -150,6 +152,98 @@ test("invalid starting equipment setup is refused", async () => {
     }),
     { code: "invalid_input", message: /same id/ },
   );
+});
+
+test("use consumes items, applies heal and sheet effects atomically, and rejects non-usable items", async () => {
+  const sheetValues: Json = [
+    { id: "hp", name: "Health", start: 10, min: 0, max: 20, health: true, rule: "Wounds." },
+    { id: "stamina", name: "Stamina", start: 4, min: 0, max: 10, rule: "Effort." },
+    { id: "status", name: "Condition", stages: ["poisoned", "clear"], start: 0, forward: true, rule: "Antidote." },
+  ];
+  const start: Json = [
+    { id: "potion", name: "Healing draught", count: 2, effects: { heal: "2d4+2" } },
+    { id: "tonic", name: "Antidote", count: 1, effects: { change: { stamina: 3 }, move: { status: "clear" } } },
+    { id: "bad", name: "Broken vial", count: 1, effects: { move: { status: "poisoned" } } },
+    { id: "ration", name: "Rations", count: 2, usable: true },
+    { id: "sword", name: "Short sword", slot: "weapon", effects: { damage: "1d6" } },
+  ];
+  const { game, list, panel, status, messages } = await setup({
+    "official.sheet": { values: sheetValues },
+    "official.items": { start },
+  });
+
+  const choices = (await panel()).find((b) => b.type === "choices");
+  assert.ok(choices && choices.type === "choices");
+  assert.ok(choices.options.some((o) => o.call === "items@1/use" && JSON.stringify(o.input) === '{"id":"potion","count":1}'));
+  assert.ok(choices.options.some((o) => o.call === "items@1/drop" && JSON.stringify(o.input) === '{"id":"sword","count":1}'));
+
+  const healed = await game.call("items@1/use", { id: "potion", count: 1 });
+  assert.deepEqual(healed, { ok: true, value: { name: "Healing draught", healed: 8 } });
+  assert.deepEqual(messages(), ["Used: Healing draught (+8)"]);
+  assert.equal((await list()).find((i) => i.id === "potion")?.count, 1);
+  assert.match(JSON.stringify(await status()), /"18\/20"/);
+
+  assert.ok((await game.call("items@1/use", { id: "tonic" })).ok);
+  assert.equal((await list()).find((i) => i.id === "tonic"), undefined);
+  const statusJson = JSON.stringify(await status());
+  assert.match(statusJson, /"7\/10"/);
+  assert.match(statusJson, /"clear"/);
+
+  // Moving a forward-only stage backwards fails and leaves Broken vial unconsumed.
+  const rollback = await game.call("items@1/use", { id: "bad" });
+  assert.ok(!rollback.ok && rollback.error.code === "not_allowed");
+  assert.equal((await list()).find((i) => i.id === "bad")?.count, 1);
+
+  assert.deepEqual(await game.call("items@1/use", { id: "ration", count: 2 }), { ok: true, value: { name: "Rations" } });
+  assert.deepEqual(messages(), ["Used: Rations ×2"]);
+  assert.equal((await list()).find((i) => i.id === "ration"), undefined);
+
+  const cantUse = await game.call("items@1/use", { id: "sword" });
+  assert.ok(!cantUse.ok && cantUse.error.code === "not_allowed");
+  const tooMany = await game.call("items@1/use", { id: "potion", count: 5 });
+  assert.ok(!tooMany.ok && tooMany.error.code === "not_allowed");
+  assert.equal((await list()).find((i) => i.id === "potion")?.count, 1);
+
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.equal((await list()).find((i) => i.id === "ration")?.count, 2);
+});
+
+test("use still works cleanly when official.sheet is disabled", async () => {
+  const { game, list, messages } = await setup(
+    { "official.items": { start: [{ id: "potion", name: "Healing draught", count: 1, effects: { heal: 5, change: { stamina: 2 } } }] } },
+    { without: ["official.sheet"] },
+  );
+  const res = await game.call("items@1/use", { id: "potion" });
+  assert.deepEqual(res, { ok: true, value: { name: "Healing draught" } });
+  assert.deepEqual(messages(), ["Used: Healing draught"]);
+  assert.deepEqual(await list(), []);
+});
+
+test("drop validates existence and quantity, updates equipped state, and supports undo", async () => {
+  const start: Json = [
+    { id: "dagger", name: "Dagger", count: 2, slot: "weapon", equipped: true },
+    { id: "rope", name: "Rope", count: 1 },
+  ];
+  const { game, list, messages } = await setup({ "official.items": { start } });
+
+  const missing = await game.call("items@1/drop", { id: "missing", count: 1 });
+  assert.ok(!missing.ok && missing.error.code === "not_found");
+
+  const tooMany = await game.call("items@1/drop", { id: "dagger", count: 3 });
+  assert.ok(!tooMany.ok && tooMany.error.code === "not_allowed");
+  assert.equal((await list()).find((i) => i.id === "dagger")?.count, 2);
+
+  assert.ok((await game.call("items@1/drop", { id: "dagger", count: 1 })).ok);
+  assert.deepEqual(messages(), ["Dropped: Dagger"]);
+  const remaining = (await list()).find((i) => i.id === "dagger")!;
+  assert.equal(remaining.count, 1);
+  assert.equal(remaining.equipped, true);
+
+  assert.ok((await game.call("items@1/drop", { id: "dagger", count: 1 })).ok);
+  assert.equal((await list()).find((i) => i.id === "dagger"), undefined);
+
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.equal((await list()).find((i) => i.id === "dagger")?.count, 1);
 });
 
 test("simple worlds without equipment look unchanged and disabling official.items keeps the game playable", async () => {

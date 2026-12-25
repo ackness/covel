@@ -93,5 +93,28 @@ export const items = defineContract("items@1", {
       effect: "write",
       callers: ["plugin", "player", "model"],
     },
+    use: {
+      description: "The player has just used up a consumable item from their belongings, such as a potion or ration.",
+      input: z.object({
+        id: z.string().describe("Its id from the list"),
+        count: z.int().min(1).max(9999).default(1).describe("How many were used"),
+      }),
+      output: z.object({
+        name: z.string(),
+        healed: z.int().optional(),
+      }),
+      effect: "write",
+      callers: ["plugin", "player", "model"],
+    },
+    drop: {
+      description: "Drop a chosen number of an item from the player's belongings.",
+      input: z.object({
+        id: z.string().describe("Its id from the list"),
+        count: z.int().min(1).max(9999).default(1).describe("How many to drop"),
+      }),
+      output: z.null(),
+      effect: "write",
+      callers: ["plugin", "player"],
+    },
   },
 });

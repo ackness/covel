@@ -1,7 +1,9 @@
 import { z } from "zod";
-import { definePlugin, fail, view, type Block, type Ctx, type Text } from "#kernel";
+import { definePlugin, every, fail, view, type Block, type Ctx, type Text } from "#kernel";
 import { facts } from "#contracts/facts";
-import { itemEffectSchema, items, type ItemView } from "#contracts/items";
+import { health } from "#contracts/health";
+import { itemEffectSchema, items, parseDice, type ItemView } from "#contracts/items";
+import { sheet } from "#contracts/sheet";
 
 const itemSchema = z.strictObject({
   id: z.string().trim().min(1).max(60).optional(),
@@ -30,11 +32,12 @@ const settings = z
     return new Set(slots).size === slots.length;
   }, "two starting items are equipped in the same slot");
 
+const uses = { sheet: every(sheet), health: every(health) };
 const state = {
   /** Null until something changes. */
   held: z.array(heldSchema).nullable().default(null),
 };
-type C = Ctx<{}, typeof state, typeof settings>;
+type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const isUsable = (item: Item) =>
@@ -76,8 +79,17 @@ function line(ctx: C, item: Item, detailed = false): string {
 const rowValue = (item: Item): Text =>
   item.slot && item.about ? { key: "detail", values: { head: item.slot, about: item.about } } : item.slot || item.about;
 
+function rollHeal(spec: number | string, random: () => number): number {
+  if (typeof spec === "number") return spec;
+  const parsed = parseDice(spec);
+  if (!parsed) throw fail("invalid_input", `Invalid heal dice ${spec}`);
+  let total = parsed.mod;
+  for (let i = 0; i < parsed.count; i++) total += 1 + Math.floor(random() * parsed.sides);
+  return Math.max(1, total);
+}
+
 /** What the player carries: belongings, equipped gear and consumables. */
-export default definePlugin({ id: "official.items", state, settings })
+export default definePlugin({ id: "official.items", uses, state, settings })
   .provide(items, {
     async list(_, ctx) {
       return (await held(ctx)).map(toView);
@@ -144,6 +156,48 @@ export default definePlugin({ id: "official.items", state, settings })
       await ctx.show({ type: "text", text: { key: "unequipped", values: { name: item.name } } });
       return null;
     },
+    async use({ id, count }, ctx) {
+      const list = await held(ctx);
+      const item = list.find((other) => other.id === id);
+      if (!item) throw fail("not_found", `The player has no ${id}`);
+      if (!isUsable(item)) throw fail("not_allowed", `${item.name} cannot be used`);
+      if (item.count < count) throw fail("not_allowed", `Only ${item.count} of ${item.name} left`);
+
+      let healed: number | undefined;
+      if (item.effects?.heal !== undefined) {
+        let total = 0;
+        for (let i = 0; i < count; i++) total += rollHeal(item.effects.heal, ctx.random);
+        const hp = await ctx.use.health[0]?.get(null);
+        if (hp) {
+          const nextHp = Math.min(hp.max, hp.now + total);
+          healed = Math.max(0, nextHp - hp.now);
+          await ctx.use.health[0]!.set({ now: nextHp });
+        }
+      }
+      const sheetProvider = ctx.use.sheet[0];
+      if (sheetProvider && item.effects?.change)
+        for (const [valueId, by] of Object.entries(item.effects.change)) await sheetProvider.change({ id: valueId, by: by * count });
+      if (sheetProvider && item.effects?.move)
+        for (const [valueId, to] of Object.entries(item.effects.move)) await sheetProvider.move({ id: valueId, to });
+
+      const left = item.count - count;
+      await ctx.state.set("held", list.flatMap((other) => (other !== item ? [other] : left > 0 ? [{ ...item, count: left }] : [])));
+      await ctx.show({
+        type: "text",
+        text: healed && healed > 0 ? { key: "used_healed", values: { name: item.name, count, healed } } : { key: "used", values: { name: item.name, count } },
+      });
+      return { name: item.name, ...(healed !== undefined ? { healed } : {}) };
+    },
+    async drop({ id, count }, ctx) {
+      const list = await held(ctx);
+      const item = list.find((other) => other.id === id);
+      if (!item) throw fail("not_found", `The player has no ${id}`);
+      if (item.count < count) throw fail("not_allowed", `Only ${item.count} of ${item.name} left`);
+      const left = item.count - count;
+      await ctx.state.set("held", list.flatMap((other) => (other !== item ? [other] : left > 0 ? [{ ...item, count: left }] : [])));
+      await ctx.show({ type: "text", text: { key: "dropped", values: { name: item.name, count } } });
+      return null;
+    },
   })
   .provide(facts, {
     async tell(_, ctx) {
@@ -174,6 +228,8 @@ export default definePlugin({ id: "official.items", state, settings })
       for (const item of list) {
         if (item.equipped) options.push({ label: { key: "action_unequip", values: { name: item.name } }, call: "items@1/unequip", input: { id: item.id } });
         else if (isEquippable(item)) options.push({ label: { key: "action_equip", values: { name: item.name } }, call: "items@1/equip", input: { id: item.id } });
+        if (isUsable(item)) options.push({ label: { key: "action_use", values: { name: item.name } }, call: "items@1/use", input: { id: item.id, count: 1 } });
+        options.push({ label: { key: "action_drop", values: { name: item.name } }, call: "items@1/drop", input: { id: item.id, count: 1 } });
       }
       if (options.length) blocks.push({ place: "panel", block: { type: "choices", options: options.slice(0, 100) } });
       return blocks;

@@ -8,8 +8,13 @@
   "lost": "失去：{name}{count, plural, =1 {} other { ×#}}",
   "equipped": "已装备：{name}",
   "unequipped": "已卸下：{name}",
+  "used": "已使用：{name}{count, plural, =1 {} other { ×#}}",
+  "used_healed": "已使用：{name}{count, plural, =1 {} other { ×#}}（+{healed}）",
+  "dropped": "已丢弃：{name}{count, plural, =1 {} other { ×#}}",
   "action_equip": "装备 {name}",
   "action_unequip": "卸下 {name}",
+  "action_use": "使用 {name}",
+  "action_drop": "丢弃 {name}",
   "tag_equipped": "已装备",
   "tag_equipped_slot": "已装备：{slot}",
   "tag_slot": "槽位：{slot}",
@@ -30,5 +35,8 @@
   "items@1/equip.id": "列表里的 id",
   "items@1/equip.slot": "如果该物品尚未指定槽位，可填写装备槽位",
   "items@1/unequip": "玩家在这段文字里刚刚脱下、收起或卸下了已装备的物品，但物品仍在身上。",
-  "items@1/unequip.id": "列表里的 id"
+  "items@1/unequip.id": "列表里的 id",
+  "items@1/use": "玩家在这段文字里刚刚消耗并使用了列表里的可消耗物品，例如药水或干粮。",
+  "items@1/use.id": "列表里的 id",
+  "items@1/use.count": "使用了多少"
 }
