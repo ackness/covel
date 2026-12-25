@@ -122,6 +122,7 @@ export function createStory(options: {
   editingSeq: () => number | undefined;
   onEdit: (step: ShownStep) => void;
   onChoose: ChooseHandler;
+  onSwitchVersion?: (target: number) => void;
   onStepArrived: (step: ShownStep) => void;
 }) {
   const live = el("div", { className: "live", ariaLive: "off" }); // Read out once it is complete, not with every word.
@@ -173,6 +174,57 @@ export function createStory(options: {
     return node;
   }
 
+  function drawVersions(step: ShownStep, proseNodes: HTMLElement[]): Node[] {
+    const versions = step.versions;
+    const index = versions && versions.length > 1 && options.onSwitchVersion ? versions.findIndex((v) => v.seq === step.seq) : -1;
+    if (index < 0 || !versions) return [];
+    const switchTo = (target: number) => !options.isBusy() && options.onSwitchVersion?.(target);
+    const arrow = (glyph: string, key: string, target: number | undefined) => {
+      const button = el("button", { type: "button", textContent: glyph, ariaLabel: t(key), title: t(key), disabled: target === undefined || options.isBusy(), onclick: () => target !== undefined && switchTo(target) });
+      if (target === undefined) button.dataset.edge = "1";
+      return button;
+    };
+    const compareBox = el("div", { className: "version-compare", hidden: true });
+    let comparing = false;
+    const compareBtn = el("button", {
+      type: "button",
+      className: "version-compare-toggle",
+      ariaPressed: "false",
+      textContent: t("version_compare"),
+      onclick: () => {
+        comparing = !comparing;
+        compareBtn.ariaPressed = String(comparing);
+        for (const node of proseNodes) node.hidden = comparing;
+        compareBox.hidden = !comparing;
+        if (!comparing) return void compareBox.replaceChildren();
+        const showSaid = new Set(versions.map((v) => v.said ?? "")).size > 1;
+        compareBox.replaceChildren(
+          ...versions.map((v, i) => {
+            const active = v.seq === step.seq;
+            return el(
+              "article",
+              { className: active ? "version-card active" : "version-card" },
+              el(
+                "div",
+                { className: "version-card-head" },
+                el("strong", { textContent: t("version_label").replace("{count}", String(i + 1)) }),
+                active
+                  ? el("span", { className: "badge", textContent: t("current") })
+                  : el("button", { type: "button", disabled: options.isBusy(), textContent: t("version_use"), onclick: () => switchTo(v.target) }),
+              ),
+              showSaid && v.said && el("p", { className: "version-said", textContent: v.said }),
+              el("div", { className: "version-card-body" }, ...v.texts.map((text) => prose(text, false, currentCast))),
+            );
+          }),
+        );
+      },
+    });
+    return [
+      el("div", { className: "reply-versions" }, arrow("\u2039", "version_prev", versions[index - 1]?.target), el("span", { className: "version-count", textContent: `${index + 1} / ${versions.length}` }), arrow("\u203a", "version_next", versions[index + 1]?.target), compareBtn),
+      compareBox,
+    ];
+  }
+
   function drawStep(step: ShownStep, openUpdates = false): Node[] {
     options.onStepArrived(step);
     const visible = step.shows.filter((s) => s.block.type !== "sound");
@@ -183,7 +235,7 @@ export function createStory(options: {
     const fold = updates.length > 0
       ? [el("details", { className: "turn-updates", open: openUpdates }, el("summary", { textContent: t("turn_updates").replace("{count}", String(updates.length)) }), el("div", { className: "turn-updates-body" }, ...updates))]
       : [];
-    return [...(step.said ? [drawSaid(step)] : []), ...proseNodes, ...fold];
+    return [...(step.said ? [drawSaid(step)] : []), ...proseNodes, ...drawVersions(step, proseNodes), ...fold];
   }
 
   return {

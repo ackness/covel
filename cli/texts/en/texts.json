@@ -202,5 +202,10 @@
   "auto_limit": "Auto turns (1–20)",
   "auto_start": "Auto-advance",
   "auto_progress": "Auto · {count}",
-  "auto_prompt": "Continue the story."
+  "auto_prompt": "Continue the story.",
+  "version_label": "Version {count}",
+  "version_prev": "Previous version",
+  "version_next": "Next version",
+  "version_compare": "Compare",
+  "version_use": "Use this version"
 }

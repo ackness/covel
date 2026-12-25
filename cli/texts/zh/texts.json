@@ -202,5 +202,10 @@
   "auto_limit": "自动回合数（1–20）",
   "auto_start": "自动推进",
   "auto_progress": "自动推进 · 剩余 {count}",
-  "auto_prompt": "继续推进故事。"
+  "auto_prompt": "继续推进故事。",
+  "version_label": "版本 {count}",
+  "version_prev": "上一版本",
+  "version_next": "下一版本",
+  "version_compare": "并排对比",
+  "version_use": "使用此版本"
 }

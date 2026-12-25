@@ -202,5 +202,10 @@
   "auto_limit": "自動ターン数（1〜20）",
   "auto_start": "自動進行",
   "auto_progress": "自動進行 · 残り {count}",
-  "auto_prompt": "物語を続けてください。"
+  "auto_prompt": "物語を続けてください。",
+  "version_label": "バージョン {count}",
+  "version_prev": "前のバージョン",
+  "version_next": "次のバージョン",
+  "version_compare": "並べて比較",
+  "version_use": "このバージョンを使う"
 }
