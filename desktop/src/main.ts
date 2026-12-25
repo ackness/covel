@@ -157,6 +157,19 @@ if (!app.requestSingleInstanceLock()) {
         dataDir,
         execPath: process.execPath,
         env: { ELECTRON_RUN_AS_NODE: "1" },
+        onExit: ({ code, signal, stderr }) => {
+          if (quitting) return;
+          server = null;
+          const base = app.getLocale().toLowerCase().split("-")[0] as keyof typeof texts;
+          const labels = texts[base] ?? texts.en;
+          const reason = signal ? `signal ${signal}` : `code ${code ?? "unknown"}`;
+          const msg = labels.serverExitedMessage.replaceAll("{code}", reason);
+          const detail = stderr.trim();
+          dialog.showErrorBox(labels.serverExitedTitle, detail ? `${msg}\n\n${detail}` : msg);
+          if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
+          mainWindow = null;
+          void shutdownAndQuit();
+        },
       });
       mainWindow = await createMainWindow(server);
       void promptForUpdate(mainWindow, updateStateFile);

@@ -56,3 +56,4 @@ const shutdown = () => {
 };
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
+if (process.env.COVEL_EXIT_ON_STDIN_EOF === "1") { process.stdin.resume(); process.stdin.once("end", shutdown); }
