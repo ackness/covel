@@ -20,6 +20,7 @@
     "@ai-sdk/openai-compatible": "^3.0.0",
     "ai": "^7.1.0",
     "intl-messageformat": "^12.2.1",
+    "quickjs-wasi": "3.10.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

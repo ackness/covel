@@ -5,14 +5,14 @@ import { parseArgs } from "node:util";
 import { pick, translate } from "#kernel";
 import { checkPack } from "./check.ts";
 import { describe, findPacks, missing, problem, required } from "./packs.ts";
-import { snapshot, trustFile, trustHint } from "./plugins.ts";
+import { consent, snapshot, trustFile, trustHint } from "./plugins.ts";
 import { packHelp, programOptions } from "./program.ts";
 import { readTexts } from "./texts.ts";
 
 const help = `Usage: node cli/pack.ts [options] list | check <folder> | trust <id>
   list              List packs without running their code
   check <folder>    Check a pack with fixed answers
-  trust <id>        Allow this version of a plugin to run with full rights
+  trust <id>        Allow this version of a plugin to run in the sandbox
 ${packHelp}`;
 
 async function run() {
@@ -55,12 +55,12 @@ async function run() {
     console.log(`${p.id}  ${JSON.stringify(title)}\n${JSON.stringify(summary)}\n${JSON.stringify(p.folder)}`);
     const prompt = createInterface({ input: process.stdin, output: process.stdout });
     try {
-      if (await prompt.question(translate(texts, language, "trust_plugin")! + " ") !== "yes") return;
+      if (await prompt.question(translate(texts, language, "trust_plugin", { names: p.uses.join(", ") || "-" })! + " ") !== "yes") return;
     } finally {
       prompt.close();
     }
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify({ ...trusted, [p.id]: digest }, null, 2) + "\n");
+    writeFileSync(path, JSON.stringify({ ...trusted, [p.id]: consent(digest, p.uses) }, null, 2) + "\n");
     return;
   }
   throw new Error(help);

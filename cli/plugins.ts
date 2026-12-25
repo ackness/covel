@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
+import { existsSync, statSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { createKernel, type Plugin, type Texts } from "#kernel";
 import { findPacks, problem, readJson, type Packs } from "./packs.ts";
+import { limit } from "./sandbox/limits.ts";
 import { readTexts } from "./texts.ts";
 
 export function trustFile(games: string) {
@@ -18,11 +18,13 @@ export function trustFile(games: string) {
 /** Bind names and lengths too, so no change in where one module ends and the next begins goes unnoticed. */
 export function snapshot(folder: string) {
   const hash = createHash("sha256");
+  let size = 0;
   const files = new Map<string, Buffer>();
   for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
     if (entry.isSymbolicLink()) throw new Error(`Symbolic link in plugin: ${entry.name}`);
     if (!entry.isFile() || !/\.[cm]?[jt]s$/.test(entry.name)) continue;
     const path = join(entry.parentPath, entry.name);
+    if ((size += statSync(path).size) > limit.bytes) throw Error("Plugin too large");
     files.set(relative(folder, path), readFileSync(path));
   }
   if (!files.has("index.ts")) throw new Error("Missing index.ts");
@@ -33,40 +35,23 @@ export function snapshot(folder: string) {
   return { files, digest: hash.digest("hex") };
 }
 
-// Keep the checked bytes for late imports too. A new consent gets its own module cache entries.
-const sources = new Map<string, { folder: string; source: Buffer }>();
-registerHooks({
-  resolve(name, context, next) {
-    const { parentURL } = context;
-    if (parentURL === import.meta.url && sources.has(name)) return { shortCircuit: true, url: name };
-    if (!parentURL || !sources.has(parentURL)) return next(name, context);
-    if (name === "#kernel" || name === "zod" || /^#contracts\/[a-z][a-z0-9-]*$/.test(name))
-      return { shortCircuit: true, url: import.meta.resolve(name) };
-    if (/^\.{1,2}\//.test(name)) {
-      const url = new URL(name, parentURL);
-      url.search = new URL(parentURL).search;
-      if (sources.get(url.href)?.folder === sources.get(parentURL)!.folder) return { shortCircuit: true, url: url.href };
-    }
-    throw new Error(`Import not allowed: ${name}`);
-  },
-  load(url, context, next) {
-    const source = sources.get(url)?.source;
-    return source ? { shortCircuit: true, format: "module-typescript", source } : next(url, context);
-  },
-});
-
 export function trustHint({ id, folder }: { id: string; folder: string }, games: string) {
   const quote = (path: string) => "'" + path.replaceAll("'", "'\\''") + "'";
   return `Review the code first, then run: node cli/pack.ts trust ${id} --packs ${quote(dirname(folder))} --games ${quote(games)}`;
 }
 
-async function external(folder: string, trusted?: string) {
+export const consent = (digest: string, uses: string[]) => digest + ":" + uses.toSorted().join(",");
+
+async function external({ id, folder, uses }: { id: string; folder: string; uses: string[] }, texts: Texts, trusted?: string) {
   if (!trusted) throw new Error("not trusted");
   const { files, digest } = snapshot(folder);
-  if (trusted !== digest) throw new Error("not trusted (code changed)");
-  const suffix = `?covel=${digest}`;
-  for (const [name, source] of files) sources.set(pathToFileURL(join(folder, name)).href + suffix, { folder, source });
-  return import(pathToFileURL(join(folder, "index.ts")).href + suffix);
+  // A bare digest is consent from before manifests listed the requested contracts.
+  if (trusted !== digest && trusted !== consent(digest, uses)) throw new Error("not trusted (code changed)");
+  const { sandbox } = await import("./sandbox.ts");
+  const plugin = await sandbox(id, digest, files, texts);
+  const names = [...new Set(Object.values(plugin.uses).map(u => u.contract.name))];
+  if (trusted !== digest && trusted !== consent(digest, names)) throw Error("plugin.json uses must list: " + names.join(", "));
+  return plugin;
 }
 
 export async function loadPlugins(packs: Packs = findPacks(), games?: string) {
@@ -83,12 +68,12 @@ export async function loadPlugins(packs: Packs = findPacks(), games?: string) {
   for (const entry of packs.plugins.values()) {
     const { id, folder } = entry;
     try {
-      const module = entry.external ? await external(folder, trusted[id]) : await import(pathToFileURL(join(folder, "index.ts")).href);
-      const plugin: Plugin = module.default;
+      const path = join(folder, "texts");
+      const messages: Texts = {};
+      const plugin: Plugin = entry.external ? await external(entry, messages, trusted[id]) : (await import(pathToFileURL(join(folder, "index.ts")).href)).default;
       if (plugin?.id !== id || plugin.scope !== "game") throw new Error(`Expected default export of game plugin ${id}`);
       createKernel({ plugins: [plugin] }); // Isolate installation errors before assembling the program.
-      const path = join(folder, "texts");
-      if (existsSync(path)) texts[id] = entry.texts = readTexts(path);
+      if (existsSync(path)) texts[id] = entry.texts = Object.assign(messages, readTexts(path));
       plugins.push(plugin);
     } catch (error) {
       entry.problem = problem(error);

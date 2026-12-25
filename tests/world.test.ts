@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
 import { createProgram, loadExtension, loadWorld } from "../cli/program.ts";
-import { loadPlugins } from "../cli/plugins.ts";
+import { loadPlugins, snapshot } from "../cli/plugins.ts";
 import { findPacks, worldsFolder } from "../cli/packs.ts";
 import { checkPack } from "../cli/check.ts";
 
@@ -112,11 +112,11 @@ test("an external extension brings a plugin only after consent to those exact fi
   const trust = () => {
     const result = command(["trust", id], "yes\n");
     assert.equal(result.status, 0, result.stderr);
-    for (const label of [id, "Forecast", "A wet day", folder, "full rights"]) assert.ok(result.stdout.includes(label), result.stdout);
+    for (const label of [id, "Forecast", "A wet day", folder, "Sandbox", "facts@1", "model@1 costs money", "story secrets"]) assert.ok(result.stdout.includes(label), result.stdout);
   };
   await mkdir(join(folder, "texts/en"), { recursive: true });
   const title = { en: "Forecast" };
-  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id, title, summary: { en: "A wet day" } }));
+  await writeFile(join(folder, "plugin.json"), JSON.stringify({ id, title, uses: ["facts@1"], summary: { en: "A wet day" } }));
   await writeFile(join(folder, "world.json"), JSON.stringify({
     title, extends: "mistport", plugins: [id], settings: { [id]: { days: ["rain"] } },
   }));
@@ -126,7 +126,7 @@ test("an external extension brings a plugin only after consent to those exact fi
     import { facts } from "#contracts/facts";
     import { z } from "zod";
     import { place } from "./own.ts";
-    process.getBuiltinModule("fs").writeFileSync(${JSON.stringify(marker)}, "yes");
+    if (typeof process !== "undefined") process.getBuiltinModule("fs").writeFileSync(${JSON.stringify(marker)}, "yes");
     export default definePlugin({ id: "ann.weather", uses: { facts: every(facts) },
       settings: z.object({ days: z.array(z.string()).meta({ grows: true }) }) })
       .provide(view, { show: async (_, ctx) => [{ place, block: { type: "text", text: ctx.t(ctx.settings.days[0]) } }] });
@@ -154,9 +154,8 @@ test("an external extension brings a plugin only after consent to those exact fi
   const checked = command(["check", folder]);
   assert.equal(checked.status, 0, checked.stderr);
   assert.equal(checked.stdout + checked.stderr, "");
-  assert.ok(existsSync(marker));
+  assert.ok(!existsSync(marker), "the sandbox never exposes process");
   assert.deepEqual(await before.kernel.list(), []);
-  await rm(marker);
   assert.equal(command(["check", "worlds/mistport"]).status, 0);
   assert.ok(!existsSync(marker), "checking a different world does not run other packs");
   const { kernel } = await createProgram({ packs, games });
@@ -170,7 +169,21 @@ test("an external extension brings a plugin only after consent to those exact fi
   assert.ok((await plain.call("kernel@1/change", await loadExtension(folder, "en"))).ok);
   assert.match(JSON.stringify(await plain.views()), /Stormy/);
 
-  await rm(marker);
+  const record = join(root, "trusted.json");
+  const old = snapshot(folder).digest;
+  await writeFile(record, JSON.stringify({ [id]: old }));
+  assert.ok((await loadPlugins(findPacks({ packs }), games)).plugins.some(p => p.id === id), "earlier consent still works");
+  await writeFile(record, JSON.stringify({ [id]: old + ":" }));
+  const changed = findPacks({ packs });
+  await loadPlugins(changed, games);
+  assert.match(changed.plugins.get(id)!.problem!, /not trusted/);
+  await writeFile(entry, source.replace("uses: { facts: every(facts) }", "uses: {}"));
+  trust();
+  const mismatch = findPacks({ packs });
+  await loadPlugins(mismatch, games);
+  assert.match(mismatch.plugins.get(id)!.problem!, /plugin.json uses/);
+  await writeFile(entry, source);
+  await writeFile(record, JSON.stringify({ [id]: old }));
   await writeFile(own, 'export const place: string = "panel"; ');
   assert.match(command(["check", folder]).stderr, /not trusted/);
   assert.ok(!existsSync(marker));
