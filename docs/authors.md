@@ -191,3 +191,39 @@ Example `official.sheet` and `official.plot` settings:
   }
 }
 ```
+
+## Hidden events, hidden choices, rewards and periodic planning
+
+`official.plot` also supports hidden events that stay invisible until their `if` or `when` conditions unlock, along with hidden player choices, automatic rewards and an optional periodic planner.
+
+- **Hidden events (`hidden: true`)**: points without `quest`/`goal` (or with `hidden: true`) stay hidden from the player and narrator until reached. Once reached, `tell` is sent to the narrator through `facts@1`, `rewards` settle automatically, and `choices` unlock.
+- **Hidden choices (`choices[]` and `plot@1/choose`)**: each choice declares a unique `id`, `label`, optional `tell` and optional `rewards`. Unlocked choices appear in `view@1` (`ideas`, prefixed `[Hidden]`) in both the web page and command line, and run `plot@1/choose` as a single undoable step that grants the choice's rewards and delivers its `tell` on the next passage.
+- **Unlockable rewards (`rewards[]`)**: each entry grants an item (`{ item, about?, count? }` through `items@1/gain`) or updates a sheet value (`{ value, by }` through `sheet@1/change` or `{ value, to }` through `sheet@1/move`). If `official.items` or `official.sheet` is switched off, rewards degrade cleanly without blocking the event.
+- **Optional periodic planner (`planner`)**: off by default (`{ "enabled": false, "every": 5, "maxPlanned": 6 }`) so no extra model calls run unless a world turns it on. When enabled, every `every` player turns `official.plot` asks `model@1` (`purpose: "plan"`) for up to two hidden `if`-gated events validated strictly against live `values@1`, storing them in separate state so concurrent bookkeeper calls never conflict.
+
+Example hidden event with choice, rewards and planner:
+
+```json
+{
+  "official.plot": {
+    "planner": { "enabled": true, "every": 5, "maxPlanned": 6 },
+    "points": [
+      {
+        "id": "secret-drawer",
+        "hidden": true,
+        "if": { "trust": { "min": 5 } },
+        "tell": "Su Yao glances toward a locked drawer.",
+        "rewards": [{ "item": "Unlogged Lantern", "about": "Cold tide-stone lamp." }],
+        "choices": [
+          {
+            "id": "ask-register",
+            "label": "Ask Su Yao privately about the duplicate register",
+            "tell": "Su Yao slides a salt-stained copybook across the desk.",
+            "rewards": [{ "item": "Register Notes" }, { "value": "trust", "by": 1 }]
+          }
+        ]
+      }
+    ]
+  }
+}
+```
