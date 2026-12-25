@@ -21,26 +21,14 @@ export function createStage(options: { world: WorldInfo | undefined; signal: Abo
   const root = el("div", { className: "stage-view", hidden: true });
   const historyBody = el("div", { className: "stage-history-body" });
   const historyDialog: HTMLDialogElement = el(
-    "dialog",
-    { className: "stage-history", ariaLabel: t("stage_history"), onclick: (e) => e.target === historyDialog && historyDialog.close() },
-    el(
-      "div",
-      { className: "stage-history-inner" },
+    "dialog", { className: "stage-history", ariaLabel: t("stage_history"), onclick: (e) => e.target === historyDialog && historyDialog.close() },
+    el("div", { className: "stage-history-inner" },
       el("div", { className: "drawer-head" }, el("h2", { textContent: t("stage_history") }), el("button", { type: "button", textContent: t("close"), onclick: () => historyDialog.close() })),
-      historyBody,
-    ),
+      historyBody),
   );
 
-  let active = false;
-  let sceneCards: CardBlock[] = [];
-  let steps: ShownStep[] = [];
-  let preview = "";
-  let lines: DialogueLine[] = [];
-  let lineIndex = 0;
-  let lastStorySeq = -1;
-  let auto = false;
-  let autoTimer: ReturnType<typeof setTimeout> | undefined;
-  let renderAbort: AbortController | undefined;
+  let active = false, sceneCards: CardBlock[] = [], steps: ShownStep[] = [], preview = "", lines: DialogueLine[] = [], lineIndex = 0, lastStorySeq = -1, auto = false;
+  let autoTimer: ReturnType<typeof setTimeout> | undefined, renderAbort: AbortController | undefined;
 
   const currentCast = () => castFromScene(sceneCards.map((block) => ({ plugin: "", block })));
   const clearAutoTimer = () => { if (autoTimer !== undefined) (clearTimeout(autoTimer), autoTimer = undefined); };

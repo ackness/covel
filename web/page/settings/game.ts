@@ -30,39 +30,15 @@ export function openGameSettings(options: {
   const head = el("div", { className: "drawer-head" }, el("h2", { textContent: t("adjust") }), close);
   const when = new Intl.DateTimeFormat(state.language, { dateStyle: "short", timeStyle: "short" });
 
-  // Story routes (branches)
   const branchesSection = el(
-    "section",
-    { className: "drawer-section" },
+    "section", { className: "drawer-section" },
     el("h3", { textContent: t("branches") }),
     branches.length > 1
-      ? el(
-          "div",
-          { className: "branch-list" },
-          ...branches.map((b) =>
-            el(
-              "div",
-              { className: b.active ? "branch-item active" : "branch-item" },
-              el(
-                "div",
-                { className: "branch-meta" },
-                el("strong", { textContent: t("turn").replace("{count}", String(b.turn)) }),
-                b.active && el("span", { className: "badge", textContent: t("current") }),
-                el("small", { textContent: when.format(new Date(b.time)) }),
-              ),
-              b.preview && el("p", { className: "branch-preview", textContent: b.preview }),
-              !b.active &&
-                el("button", {
-                  type: "button",
-                  textContent: t("switch"),
-                  onclick: () => {
-                    details.close();
-                    void call("kernel@1/goto", { step: b.seq }, undefined, seen);
-                  },
-                }),
-            ),
-          ),
-        )
+      ? el("div", { className: "branch-list" }, ...branches.map((b) =>
+          el("div", { className: b.active ? "branch-item active" : "branch-item" },
+            el("div", { className: "branch-meta" }, el("strong", { textContent: t("turn").replace("{count}", String(b.turn)) }), b.active && el("span", { className: "badge", textContent: t("current") }), el("small", { textContent: when.format(new Date(b.time)) })),
+            b.preview && el("p", { className: "branch-preview", textContent: b.preview }),
+            !b.active && el("button", { type: "button", textContent: t("switch"), onclick: () => { details.close(); void call("kernel@1/goto", { step: b.seq }, undefined, seen); } }))))
       : el("small", { textContent: t("no_branches") }),
   );
 
@@ -70,70 +46,54 @@ export function openGameSettings(options: {
   const worldGames = state.info.games.filter((g) => g.world === (world?.id ?? null) || g.world === null);
   const savesList = el("div", { className: "save-list" });
   const renderSaves = () => {
-    savesList.replaceChildren(
-      ...worldGames.map((g) => {
-        const isCurrent = g.id === gameId;
-        const row = el("div", { className: isCurrent ? "save-item active" : "save-item" });
-        const showNormal = () => {
-          const label = g.title ?? g.id;
-          const titleEl = isCurrent
-            ? el("strong", { textContent: label })
-            : el("a", { href: `#/${encodeURIComponent(g.id)}`, textContent: label, onclick: () => details.close() });
-          const renameBtn = el("button", { type: "button", textContent: t("rename"), onclick: showRename });
-          const delBtn = el("button", {
-            type: "button",
-            className: "problem",
-            textContent: t("delete"),
-            onclick: () => {
-              details.close();
-              askRemoval(g.id);
-            },
-          });
-          row.replaceChildren(
-            el(
-              "div",
-              { className: "save-info" },
-              el("div", { className: "save-title-row" }, titleEl, isCurrent && el("span", { className: "badge", textContent: t("current") })),
-              el("small", { textContent: `${when.format(new Date(g.time))}${g.title ? ` - ${g.id}` : ""}` }),
-            ),
-            el("div", { className: "save-actions" }, renameBtn, delBtn),
-          );
+    savesList.replaceChildren(...worldGames.map((g) => {
+      const isCurrent = g.id === gameId;
+      const row = el("div", { className: isCurrent ? "save-item active" : "save-item" });
+      const showNormal = () => {
+        const label = g.title ?? g.id;
+        const titleEl = isCurrent ? el("strong", { textContent: label }) : el("a", { href: `#/${encodeURIComponent(g.id)}`, textContent: label, onclick: () => details.close() });
+        row.replaceChildren(
+          el("div", { className: "save-info" },
+            el("div", { className: "save-title-row" }, titleEl, isCurrent && el("span", { className: "badge", textContent: t("current") })),
+            el("small", { textContent: `${when.format(new Date(g.time))}${g.title ? ` - ${g.id}` : ""}` })),
+          el("div", { className: "save-actions" },
+            el("button", { type: "button", textContent: t("rename"), onclick: showRename }),
+            el("button", { type: "button", className: "problem", textContent: t("delete"), onclick: () => { details.close(); askRemoval(g.id); } })),
+        );
+      };
+      const showRename = () => {
+        const nameInput = el("input", { type: "text", value: g.title ?? "", placeholder: g.id, ariaLabel: t("save_name"), maxLength: 120 });
+        const err = el("small", { className: "problem" });
+        const saveBtn = el("button", { type: "submit", className: "primary", textContent: t("save") });
+        const renameForm = el("form", { className: "rename-form" }, nameInput, el("div", { className: "save-actions" }, saveBtn, el("button", { type: "button", textContent: t("cancel"), onclick: showNormal })), err);
+        renameForm.onsubmit = async (event) => {
+          event.preventDefault();
+          saveBtn.disabled = true;
+          const nextTitle = nameInput.value.trim();
+          if (state.info.publicMode) {
+            const out = await renameBrowserSave(g.id, nextTitle, async (targetId, title) => {
+              const r = await post<null>(`/games/${encodeURIComponent(targetId)}/rename`, { title });
+              return r && !r.ok ? { ok: false, code: r.error.code, status: statusOf(r) } : { ok: true };
+            });
+            saveBtn.disabled = false;
+            if (!out.ok) return void (err.textContent = t(out.code));
+            g.id = out.id;
+          } else {
+            const res = await post<null>(`/games/${encodeURIComponent(g.id)}/rename`, { title: nextTitle });
+            saveBtn.disabled = false;
+            if (res && !res.ok) return void (err.textContent = t(res.error.code));
+          }
+          if (nextTitle) g.title = nextTitle;
+          else delete g.title;
+          showNormal();
         };
-        const showRename = () => {
-          const nameInput = el("input", { type: "text", value: g.title ?? "", placeholder: g.id, ariaLabel: t("save_name"), maxLength: 120 });
-          const err = el("small", { className: "problem" });
-          const saveBtn = el("button", { type: "submit", className: "primary", textContent: t("save") });
-          const cancelBtn = el("button", { type: "button", textContent: t("cancel"), onclick: showNormal });
-          const renameForm = el("form", { className: "rename-form" }, nameInput, el("div", { className: "save-actions" }, saveBtn, cancelBtn), err);
-          renameForm.onsubmit = async (event) => {
-            event.preventDefault();
-            saveBtn.disabled = true;
-            const nextTitle = nameInput.value.trim();
-            if (state.info.publicMode) {
-              const out = await renameBrowserSave(g.id, nextTitle, async (targetId, title) => {
-                const r = await post<null>(`/games/${encodeURIComponent(targetId)}/rename`, { title });
-                return r && !r.ok ? { ok: false, code: r.error.code, status: statusOf(r) } : { ok: true };
-              });
-              saveBtn.disabled = false;
-              if (!out.ok) { err.textContent = t(out.code); return; }
-              g.id = out.id;
-            } else {
-              const res = await post<null>(`/games/${encodeURIComponent(g.id)}/rename`, { title: nextTitle });
-              saveBtn.disabled = false;
-              if (res && !res.ok) { err.textContent = t(res.error.code); return; }
-            }
-            if (nextTitle) g.title = nextTitle;
-            else delete g.title;
-            showNormal();
-          };
-          row.replaceChildren(renameForm);
-          nameInput.focus();
-          nameInput.select();
-        };
-        showNormal();
-        return row;
-      }),
-    );
+        row.replaceChildren(renameForm);
+        nameInput.focus();
+        nameInput.select();
+      };
+      showNormal();
+      return row;
+    }));
   };
   renderSaves();
   if (state.info.publicMode) {

@@ -23,25 +23,12 @@ export function createSide(options: {
 
   const drawerBody = el("div", { className: "drawer-body" });
   const drawer: HTMLDialogElement = el(
-    "dialog",
-    {
-      className: "drawer",
-      ariaLabel: t("panel"),
-      onclick: (event) => event.target === drawer && drawer.close(),
-      onclose: () => {
-        mainEl?.append(panel);
-        panelButton.ariaExpanded = "false";
-      },
-    },
+    "dialog", { className: "drawer", ariaLabel: t("panel"), onclick: (event) => event.target === drawer && drawer.close(), onclose: () => { mainEl?.append(panel); panelButton.ariaExpanded = "false"; } },
     el("div", {}, el("div", { className: "drawer-head" }, el("h2", { textContent: t("panel") }), el("button", { textContent: t("close"), onclick: () => drawer.close() })), drawerBody),
   );
   const panelButton = el(
-    "button",
-    {
-      type: "button",
-      className: "icon-btn panel-toggle",
-      ariaLabel: t("toggle_panel"),
-      title: t("toggle_panel"),
+    "button", {
+      type: "button", className: "icon-btn panel-toggle", ariaLabel: t("toggle_panel"), title: t("toggle_panel"),
       onclick: () => {
         if (matchMedia("(min-width: 64rem)").matches) {
           const closed = mainEl?.classList.toggle("panel-closed") ?? false;
@@ -63,32 +50,14 @@ export function createSide(options: {
     const grouped = Map.groupBy(items.filter((item) => item.block.type !== "sound"), (item) => item.plugin);
     const tabIds = [...grouped.keys(), ...(world ? ["__world__"] : [])];
     if (!tabIds.includes(activeTab)) activeTab = tabIds[0] ?? "";
-    sideTabs.replaceChildren(
-      ...tabIds.map((id) => {
-        const label = id === "__world__" ? t("world") : (state.info.plugins.find((p) => p.id === id)?.title ?? id);
-        return el("button", {
-          type: "button",
-          role: "tab",
-          ariaSelected: String(id === activeTab),
-          textContent: label,
-          onclick: () => {
-            activeTab = id;
-            renderTabs(lastPanel);
-          },
-        });
-      }),
-    );
+    sideTabs.replaceChildren(...tabIds.map((id) => el("button", {
+      type: "button", role: "tab", ariaSelected: String(id === activeTab),
+      textContent: id === "__world__" ? t("world") : (state.info.plugins.find((p) => p.id === id)?.title ?? id),
+      onclick: () => { activeTab = id; renderTabs(lastPanel); },
+    })));
     const req = ++graphReq;
     if (activeTab === "__world__" && world) {
-      sideBody.replaceChildren(
-        el(
-          "section",
-          { className: "card" },
-          world.cover && el("img", { className: "world-tab-cover", src: `/worlds/${world.cover}`, alt: "" }),
-          el("h2", { textContent: world.title }),
-          world.summary && el("p", { textContent: world.summary }),
-        ),
-      );
+      sideBody.replaceChildren(el("section", { className: "card" }, world.cover && el("img", { className: "world-tab-cover", src: `/worlds/${world.cover}`, alt: "" }), el("h2", { textContent: world.title }), world.summary && el("p", { textContent: world.summary })));
     } else {
       const blocks = grouped.get(activeTab) ?? [];
       const drawn = blocks.flatMap(({ plugin, block }) => drawBlock(block, { plugin, shares, nextShares, onChoose }) ?? []);
@@ -96,19 +65,13 @@ export function createSide(options: {
         const slot = el("div", { className: "rel-graph-slot" });
         const title = state.info.plugins.find((p) => p.id === "official.relations")?.title ?? "Relations";
         sideBody.replaceChildren(slot, ...drawn);
-        void post<Result>(`/games/${encoded}/call`, {
-          name: "relations@1/list",
-          input: null,
-          request: crypto.randomUUID(),
-        }).then((res) => {
+        void post<Result>(`/games/${encoded}/call`, { name: "relations@1/list", input: null, request: crypto.randomUUID() }).then((res) => {
           if (req !== graphReq || activeTab !== "official.relations" || signal.aborted) return;
           if (!res || !res.ok || !res.value || typeof res.value !== "object" || !("nodes" in res.value)) return;
           const graph = res.value as RelationsGraphData;
           if (graph.nodes.length > 0) slot.replaceChildren(drawRelationsGraph(graph, title));
         });
-      } else {
-        sideBody.replaceChildren(...drawn);
-      }
+      } else sideBody.replaceChildren(...drawn);
     }
   }
 
