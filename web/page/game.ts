@@ -155,6 +155,10 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
     readBtn.ariaPressed = String(!inStage);
     stageBtn.ariaPressed = String(inStage);
   }
+  addEventListener("covel:settings", () => {
+    side.syncPanel();
+    setViewMode(localStorage.getItem("viewMode") === "stage" ? "stage" : "read", false);
+  }, { signal: left.signal });
 
   const turnBadge = el("span", { className: "turn-badge" });
   const updateTurn = (steps?: ShownStep[]) => {

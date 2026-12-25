@@ -106,14 +106,23 @@ export function createSchemaForm(options: {
     }
 
     if (type === "boolean") {
+      if (nullable) {
+        const initVal = current === true ? "true" : current === false ? "false" : "";
+        const select = el(
+          "select", { value: initVal, ariaLabel: label, onchange: touch },
+          el("option", { value: "", selected: initVal === "" }, "-"),
+          el("option", { value: "true", selected: initVal === "true" }, t("sound_on")),
+          el("option", { value: "false", selected: initVal === "false" }, t("sound_off")),
+        );
+        return {
+          node: row(select),
+          read: () => (!required && !touched ? { ok: true, value: undefined } : { ok: true, value: select.value === "" ? null : select.value === "true" }),
+        };
+      }
       const input = el("input", { type: "checkbox", role: "switch", checked: current === true, ariaLabel: label, onchange: touch });
       return {
         node: el("label", { className: "option" }, el("span", {}, label, desc && el("small", { textContent: desc })), input),
-        read: () => {
-          if (!required && !touched) return { ok: true, value: undefined };
-          if (nullable && !edited && current === null) return { ok: true, value: null };
-          return { ok: true, value: input.checked };
-        },
+        read: () => (!required && !touched ? { ok: true, value: undefined } : { ok: true, value: input.checked }),
       };
     }
 

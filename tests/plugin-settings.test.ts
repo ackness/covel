@@ -324,11 +324,17 @@ test("schema-form preserves untouched nullable booleans, propagates first nested
   assert.deepEqual(observed[0], { hints: null, preferences: { volume: 3 } });
   assert.deepEqual(form.read(), { ok: true, value: { hints: null, preferences: { volume: 3 } } });
 
-  // Explicitly toggling nullable hints switch updates it from null to true (and back to false).
-  const hintsInput = walk(rootEl, (n) => n.tagName === "INPUT" && n.ariaLabel === "hints")[0]!;
-  hintsInput.checked = true;
-  hintsInput.onchange?.();
+  // Explicitly selecting true, false, and null on nullable boolean select works cleanly.
+  const hintsSelect = walk(rootEl, (n) => n.tagName === "SELECT" && n.ariaLabel === "hints")[0]!;
+  hintsSelect.value = "true";
+  hintsSelect.onchange?.();
   assert.deepEqual(form.read(), { ok: true, value: { hints: true, preferences: { volume: 3 } } });
+  hintsSelect.value = "false";
+  hintsSelect.onchange?.();
+  assert.deepEqual(form.read(), { ok: true, value: { hints: false, preferences: { volume: 3 } } });
+  hintsSelect.value = "";
+  hintsSelect.onchange?.();
+  assert.deepEqual(form.read(), { ok: true, value: { hints: null, preferences: { volume: 3 } } });
 
   // #13: Editing scene.places[0].name while clearing required id and clicking Add/Delete preserves unfinished edits!
   const placesSchema = {
