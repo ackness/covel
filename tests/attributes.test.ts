@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createKernel, definePlugin, type Game, type Json } from "#kernel";
 import { model } from "#contracts/model";
+import { checkPack } from "../cli/check.ts";
+import { findPacks } from "../cli/packs.ts";
 import { loadPlugins } from "../cli/plugins.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 import {
@@ -223,4 +225,114 @@ test("checks apply character attributes via modifiers@1 across d20, percentile, 
     { name: "Modifier", value: "Stamina 5" },
     { name: "Rolled 8, 9, 10, 8, 2 (4 successes)", value: "Success" },
   ]);
+});
+
+test("low affinity on sheet makes checks harder via modifiers@1, keeps hidden affinity secret, and bilingual point-buy pack checks cleanly", async (t: TestContext) => {
+  const queue: number[] = [];
+  let calls: { name: string; input: Json }[] = [];
+  const scripted = definePlugin({ id: "test.model", scope: "host" }).provide(model, {
+    async text({ purpose }) {
+      return { model: "test", text: purpose === "judge" ? "none" : "You ask.", toolCalls: purpose === "judge" ? calls.splice(0) : [], usage: { input: 0, cached: 0, output: 0 } };
+    },
+  });
+  const kernel = createKernel({
+    plugins: [storageSqlite(":memory:"), scripted, ...gamePlugins],
+    texts: officialTexts,
+    random: () => queue.shift() ?? 0.5,
+  });
+  const game = await kernel.create({
+    id: "aff",
+    main: "official.narrator",
+    plugins: ["official.narrator", "official.bookkeeper", "official.sheet", "official.checks"],
+    settings: {
+      "official.sheet": {
+        values: [
+          { id: "graham", name: "Graham Pike", start: -30, min: -100, max: 100, person: true, rule: "Trust." },
+          { id: "mara", name: "Mara", start: -80, min: -100, max: 100, person: true, rule: "Trust." },
+          { id: "friend", name: "Su Yao", start: 40, min: -100, max: 100, person: true, rule: "Trust." },
+          { id: "spy", name: "Hidden Spy", start: -90, min: -100, max: 100, person: true, hidden: true, rule: "Secret." },
+        ],
+      },
+    },
+  });
+  await game.resume();
+  const attempt = async (input: Json, die: number) => {
+    queue.push((die - 0.5) / 20);
+    calls = [{ name: "check@1/attempt", input }];
+    const before = game.steps().length;
+    assert.ok((await game.call("main@1/respond", { text: "I persuade" })).ok);
+    const added = game.steps().slice(before);
+    const card = game.render(added[0]!.shows.find((s) => s.block.type === "card")!);
+    assert.ok(card.type === "card");
+    return { card, told: added[1]!.call.input };
+  };
+
+  // Cold affinity (-30) raises normal (11) -> hard (15); rolling 11 fails!
+  const cold = await attempt({ what: "ask for the key", difficulty: "normal", person: "Graham Pike" }, 11);
+  assert.deepEqual(cold.card.rows, [
+    { name: "Normal", value: "needs 11" },
+    { name: "Harder: Graham Pike (Cold)", value: "needs 15" },
+    { name: "Rolled 11", value: "Failure" },
+  ]);
+  assert.deepEqual(cold.told, { data: { reason: "check", tried: "ask for the key", outcome: "failure", harder: ["Graham Pike (Cold)"] } });
+
+  // Hostile affinity (-80) raises easy (7) by +2 steps -> hard (15); matched via `what` even when `person` omitted.
+  const hostile = await attempt({ what: "convince Mara to step aside", difficulty: "easy" }, 14);
+  assert.deepEqual(hostile.card.rows, [
+    { name: "Easy", value: "needs 7" },
+    { name: "Harder: Mara (Hostile)", value: "needs 15" },
+    { name: "Rolled 14", value: "Success at a cost" },
+  ]);
+
+  // Friendly affinity (+40) and hidden hostile affinity do NOT penalize or leak.
+  const friendly = await attempt({ what: "ask for help", difficulty: "normal", person: "Su Yao" }, 11);
+  assert.deepEqual(friendly.card.rows, [{ name: "Normal", value: "needs 11" }, { name: "Rolled 11", value: "Success" }]);
+  const hidden = await attempt({ what: "question", difficulty: "normal", person: "Hidden Spy" }, 11);
+  assert.deepEqual(hidden.card.rows, [{ name: "Normal", value: "needs 11" }, { name: "Rolled 11", value: "Success" }]);
+
+  // Raising Graham to Neutral via sheet@1/set removes the penalty; undo restores it.
+  assert.ok((await game.call("sheet@1/set", { id: "graham", value: 0 })).ok);
+  const neutral = await attempt({ what: "ask again", difficulty: "normal", person: "Graham Pike" }, 11);
+  assert.deepEqual(neutral.card.rows, [{ name: "Normal", value: "needs 11" }, { name: "Rolled 11", value: "Success" }]);
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  assert.ok((await game.call("kernel@1/undo", null)).ok);
+  const coldAgain = await attempt({ what: "ask again", difficulty: "normal", person: "Graham Pike" }, 11);
+  assert.equal(coldAgain.card.rows[1]?.name, "Harder: Graham Pike (Cold)");
+
+  // Bilingual point-buy pack passes cli/pack.ts check (finish_allocate chosen cleanly in <= 40 steps).
+  const root = await mkdtemp(join(tmpdir(), "covel-pb-pack-"));
+  t.after(() => rm(root, { recursive: true }));
+  const folder = join(root, "barrow");
+  await mkdir(folder, { recursive: true });
+  await writeFile(
+    join(folder, "world.json"),
+    JSON.stringify({
+      title: { en: "Barrow", zh: "古冢" },
+      main: "official.narrator",
+      first: "official.character",
+      plugins: ["official.character", "official.narrator", "official.bookkeeper", "official.sheet", "official.checks"],
+      settings: {
+        "official.narrator": { world: { file: { en: "en.md", zh: "zh.md" } } },
+        "official.character": {
+          attributes: { file: { en: "attrs.en.json", zh: "attrs.zh.json" } },
+          pointBuy: { budget: 6, costs: [0, 1, 2, 3, 4, 5, 7, 9] },
+        },
+        "official.sheet": { values: { file: { en: "values.en.json", zh: "values.zh.json" } } },
+      },
+    }),
+  );
+  await writeFile(join(folder, "en.md"), "A damp barrow.");
+  await writeFile(join(folder, "zh.md"), "一座潮湿的古冢。");
+  await writeFile(join(folder, "attrs.en.json"), JSON.stringify([
+    { id: "might", name: "Might", about: "Strength", base: 8, min: 8, max: 15, formula: "score" },
+    { id: "wits", name: "Wits", about: "Search", base: 8, min: 8, max: 15, formula: "score" },
+  ]));
+  await writeFile(join(folder, "attrs.zh.json"), JSON.stringify([
+    { id: "might", name: "力量", about: "力气", base: 8, min: 8, max: 15, formula: "score" },
+    { id: "wits", name: "智识", about: "搜寻", base: 8, min: 8, max: 15, formula: "score" },
+  ]));
+  await writeFile(join(folder, "values.en.json"), JSON.stringify([{ id: "graham", name: "Graham", start: 0, min: -100, max: 100, person: true, rule: "Trust." }]));
+  await writeFile(join(folder, "values.zh.json"), JSON.stringify([{ id: "graham", name: "格雷厄姆", start: 0, min: -100, max: 100, person: true, rule: "信任。" }]));
+  const { problems } = await checkPack(findPacks({ packs: root }), folder);
+  assert.deepEqual(problems, []);
 });
