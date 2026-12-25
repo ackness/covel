@@ -109,6 +109,7 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
   let shares: Map<string, number> | undefined;
   /** True only between a live `step` event and its trailing `views` (not on screen/reload/undo). */
   let liveStepPending = false;
+  let turnPreview = "";
 
   /** What to say is only proposed: it goes into the box, where it can still be changed. */
   function choose({ call: name, input: value }: { call: string; input: Json }): void {
@@ -360,6 +361,7 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
         notice.replaceChildren();
         working = true;
         liveStepPending = false;
+        turnPreview = "";
         storyView.showScreen(event.steps);
         stageView.setSteps(event.steps);
         updateTurn(event.steps);
@@ -371,6 +373,7 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
         notice.replaceChildren();
         working = true; // Until the views come: the game may go on by itself.
         liveStepPending = true;
+        turnPreview = "";
         const hasStory = storyView.appendStep(event.step);
         stageView.appendStep(event.step);
         for (const s of event.step.shows) if (s.block.type === "sound" && !s.block.loop) sound.playOnce(s.block.asset);
@@ -382,18 +385,21 @@ export async function openGame(encoded: string, draft: DraftSource, turn: number
       }
       case "preview":
         working = true;
-        storyView.appendPreview(event.text);
-        if (readReadingPrefs().streamText) stageView.setPreview(event.text);
+        turnPreview += event.text;
+        storyView.setPreview(turnPreview);
+        stageView.setPreview(turnPreview);
         break;
       case "failed":
         working = false;
         liveStepPending = false;
+        turnPreview = "";
         storyView.clearPreview();
         stageView.clearPreview();
         stopAuto(false);
         report(event.error, () => void open(input.value)); // Whoever opens a game sets it going again.
         break;
       case "views": {
+        turnPreview = "";
         storyView.clearPreview();
         stageView.clearPreview();
         working = false;
