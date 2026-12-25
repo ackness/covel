@@ -2,9 +2,22 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { fail } from "#kernel";
-import { modelsSchema, testConnection, type ModelsConfig, type SavedKey } from "../plugins/models/index.ts";
+import {
+  cleanParams,
+  modelParamsSchema,
+  modelPriceSchema,
+  modelsSchema,
+  testConnection,
+  type ModelParams,
+  type ModelPrice,
+  type ModelsConfig,
+  type SavedKey,
+} from "../plugins/models/index.ts";
 
 const savedKeysSchema = z.record(z.string(), z.strictObject({ url: z.url(), key: z.string().min(1) }));
+const safeKey = (schema: z.ZodString) => schema.refine((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype");
+const purposeKey = safeKey(z.string().trim().min(1).max(64).regex(/^[\w.-]+$/));
+const priceKey = safeKey(z.string().trim().min(1).max(200));
 
 export type ModelProviderView = {
   name: string;
@@ -16,17 +29,21 @@ export type ModelProviderView = {
 export type ModelsView = {
   providers: ModelProviderView[];
   text: Record<string, string>;
+  params?: Record<string, ModelParams>;
+  prices?: Record<string, ModelPrice>;
 };
 
 export const saveModelsSchema = z.strictObject({
   providers: z.array(
     z.strictObject({
-      name: z.string().trim().min(1).max(64).regex(/^[\w.-]+$/),
+      name: purposeKey,
       url: z.url(),
       apiKey: z.string().max(512).optional(),
     }),
   ),
-  text: z.record(z.string().trim().min(1), z.string().trim()),
+  text: z.record(purposeKey, z.string().trim()),
+  params: z.record(purposeKey, modelParamsSchema).optional(),
+  prices: z.record(priceKey, modelPriceSchema).optional(),
 });
 
 export const testModelSchema = z.strictObject({
@@ -82,7 +99,12 @@ export function describeModels(modelsPath?: string): ModelsView {
       keySource: source,
     };
   });
-  return { providers, text: { ...config.text } };
+  return {
+    providers,
+    text: { ...config.text },
+    ...(config.params && Object.keys(config.params).length > 0 ? { params: config.params } : {}),
+    ...(config.prices && Object.keys(config.prices).length > 0 ? { prices: config.prices } : {}),
+  };
 }
 
 function writeAtomic(path: string, content: string, mode?: number): void {
@@ -134,7 +156,29 @@ export function saveModels(modelsPath: string, raw: z.infer<typeof saveModelsSch
   }
   if (!text.default) throw fail("invalid_input", 'A "default" model is required');
 
-  const config = modelsSchema.parse({ providers, text });
+  // Merge optional generation params; an empty object clears one purpose, omitting `params` preserves existing ones.
+  const mergedParams: Record<string, ModelParams> = { ...(oldConfig?.params ?? {}) };
+  if (input.params !== undefined) {
+    for (const [purpose, value] of Object.entries(input.params)) {
+      const cleaned = cleanParams(value);
+      if (Object.keys(cleaned).length > 0) mergedParams[purpose] = cleaned;
+      else delete mergedParams[purpose];
+    }
+  }
+  const params = Object.keys(mergedParams).length > 0 ? mergedParams : undefined;
+
+  let prices: Record<string, ModelPrice> | undefined = oldConfig?.prices;
+  if (input.prices !== undefined) {
+    const cleaned: Record<string, ModelPrice> = {};
+    for (const [key, value] of Object.entries(input.prices)) {
+      const name = key.trim();
+      if (!name) continue;
+      cleaned[name] = { input: value.input, output: value.output, ...(value.cached !== undefined ? { cached: value.cached } : {}) };
+    }
+    prices = Object.keys(cleaned).length > 0 ? cleaned : undefined;
+  }
+
+  const config = modelsSchema.parse({ providers, text, ...(params ? { params } : {}), ...(prices ? { prices } : {}) });
   writeAtomic(modelsPath, `${JSON.stringify(config, null, 2)}\n`);
   writeAtomic(keysPathOf(modelsPath), `${JSON.stringify(nextKeys, null, 2)}\n`, 0o600);
   return describeModels(modelsPath);

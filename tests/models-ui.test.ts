@@ -129,3 +129,49 @@ test("testModelConnection scrubs full and partial keys and refuses saved key on 
   assert.equal(diffUrl.ok, false);
   assert.equal(seenAuth, null);
 });
+
+test("saveModels persists params, prices and single-task overrides while preserving them on partial saves", (t) => {
+  const modelsPath = join(tempDir(t), "models.json");
+  const saved = saveModels(modelsPath, {
+    providers: [{ name: "main", url: "https://api.example.test/v1" }],
+    text: { default: "main/base", combat: "main/tactician" },
+    params: {
+      default: { reasoningEffort: "low", maxOutputTokens: 2048, temperature: 0.7 },
+      combat: { reasoningEffort: "high", temperature: 0.2, stopSequences: ["DONE"] },
+    },
+    prices: {
+      "main/base": { input: 0.5, cached: 0.1, output: 1.5 },
+    },
+  });
+  assert.equal(saved.text.combat, "main/tactician");
+  assert.deepEqual(saved.params?.default, { reasoningEffort: "low", maxOutputTokens: 2048, temperature: 0.7 });
+  assert.deepEqual(saved.params?.combat, { reasoningEffort: "high", temperature: 0.2, stopSequences: ["DONE"] });
+  assert.deepEqual(saved.prices?.["main/base"], { input: 0.5, cached: 0.1, output: 1.5 });
+
+  // Partial save without params/prices preserves them
+  const partial = saveModels(modelsPath, {
+    providers: [{ name: "main", url: "https://api.example.test/v1" }],
+    text: { default: "main/base" },
+  });
+  assert.equal(partial.text.combat, "main/tactician");
+  assert.equal(partial.params?.combat?.reasoningEffort, "high");
+  assert.equal(partial.prices?.["main/base"]?.output, 1.5);
+
+  // Explicit empty params/prices and blank task clear them cleanly
+  const cleared = saveModels(modelsPath, {
+    providers: [{ name: "main", url: "https://api.example.test/v1" }],
+    text: { default: "main/base", combat: "" },
+    params: { default: {}, combat: {} },
+    prices: {},
+  });
+  assert.equal(cleared.text.combat, undefined);
+  assert.equal(cleared.params, undefined);
+  assert.equal(cleared.prices, undefined);
+  assert.throws(() =>
+    saveModels(modelsPath, {
+      providers: [{ name: "main", url: "https://api.example.test/v1" }],
+      text: { default: "main/base" },
+      params: { default: { temperature: 5 } },
+    }),
+  );
+});
