@@ -6,6 +6,7 @@ import { toFailure, translate, type Game, type Json, type ReadableBlock, type Re
 import { createProgram, freshId, loadWorld, packHelp, programOptions, restore, saidIn, save } from "./program.ts";
 import type { Proposal } from "#contracts/propose";
 import { proposalCards } from "../web/page/format.ts";
+import { applyGameplaySelection } from "./gameplay.ts";
 import { describePlugins } from "./packs.ts";
 import { readTexts } from "./texts.ts";
 
@@ -19,6 +20,9 @@ const { values: args } = parseArgs({
     demo: { type: "boolean" },
     new: { type: "boolean", default: false },
     with: { type: "string", multiple: true },
+    gameplay: { type: "string" },
+    plugins: { type: "string", multiple: true },
+    without: { type: "string", multiple: true },
     world: { type: "string", default: "mist-harbour" },
     language: { type: "string", default: Intl.DateTimeFormat().resolvedOptions().locale },
   },
@@ -27,6 +31,9 @@ if (args.help) {
   console.log(`Usage: node cli/play.ts [options]
   --world <id|folder>  Start in this world (default mist-harbour)
   --with <id|folder>   Add an extension at the start (repeatable)
+  --gameplay <pack>    Start with a named gameplay pack (story, tabletop-rpg, visual-novel, chronicle)
+  --plugins <ids>      Override enabled plugins (comma-separated or repeatable)
+  --without <ids>      Remove plugins from the starting set (comma-separated or repeatable)
   --game <name>        Open or create a named game (default "default")
   --save <file>        Write this game to a new file and exit
   --restore <file>     Play a new copy of a saved game
@@ -76,7 +83,14 @@ function report(result: Result | undefined): void {
   previewed = "";
 }
 
-const { kernel, hasModel, packs } = await createProgram({ ...args, models: args.demo || args.save ? undefined : args.models });
+let program: Awaited<ReturnType<typeof createProgram>>;
+try {
+  program = await createProgram({ ...args, models: args.demo || args.save ? undefined : args.models });
+} catch (error) {
+  if (toFailure(error).code === "v1_save") (console.error(t("v1_save")), process.exit(1));
+  throw error;
+}
+const { kernel, hasModel, packs } = program;
 
 if (args.save) {
   try {
@@ -110,7 +124,13 @@ async function start(): Promise<Game> {
     }
   }
   const folder = (name: string) => packs.worlds.get(name)?.folder ?? name;
-  const { title, start } = await loadWorld(folder(args.world), args.language, args.with?.map(folder), packs);
+  const splitList = (items?: string[]) => items?.flatMap((s) => s.split(",").map((x) => x.trim()).filter(Boolean));
+  const { title, start: loaded } = await loadWorld(folder(args.world), args.language, args.with?.map(folder), packs);
+  const start = applyGameplaySelection(loaded, packs, {
+    gameplay: args.gameplay,
+    plugins: splitList(args.plugins),
+    without: splitList(args.without),
+  });
   const id = args.new ? await freshId(kernel, basename(args.world)) : args.game;
   out(`${title} (--game ${id})\n`);
   return kernel.create({ id, ...start });
@@ -165,9 +185,14 @@ async function call(name: string, input: Json, request: string = crypto.randomUU
   }
 }
 
-/** Ctrl+C stops an answer that is being written; when there is none, it leaves. */
+/** Ctrl+C stops an answer or auto-advance that is running; when idle, it leaves. */
 let busy = false;
-process.on("SIGINT", () => (busy ? game.stop() : process.exit()));
+let autoStop = false;
+process.on("SIGINT", () => {
+  if (!busy) process.exit();
+  autoStop = true;
+  game.stop();
+});
 
 for await (const raw of createInterface({ input: process.stdin })) {
   busy = true;
@@ -197,6 +222,18 @@ for await (const raw of createInterface({ input: process.stdin })) {
     const match = /^\/check\s+(?:(easy|normal|hard|extreme)\s+)?(.+)$/i.exec(line);
     if (!match) out(`${t("invalid_input")}\n`);
     else await call("check@1/start", { what: match[2]!.trim(), difficulty: (match[1]?.toLowerCase() ?? "normal") as Json });
+  } else if (line === "/auto" || line.startsWith("/auto ")) {
+    const rawCount = line === "/auto" ? "3" : line.slice(6).trim();
+    const count = /^\d+$/.test(rawCount) ? Number(rawCount) : 0;
+    if (count < 1 || count > 20) out(`${t("invalid_input")}\n`);
+    else {
+      autoStop = false;
+      for (let i = 0; i < count && !autoStop; i++) {
+        if ((await game.views()).some((v) => v.place === "focus" && v.block.type === "choices")) break;
+        await call("main@1/respond", { text: t("auto_prompt") });
+        if (failed) break;
+      }
+    }
   } else if (line === "/undo") {
     if (!game.canUndo()) out(`\n${t("nothing_to_undo")}\n`);
     else {

@@ -1,0 +1,48 @@
+[
+  {
+    "id": "shiftReason",
+    "title": "Why you were on the last train",
+    "options": [
+      {
+        "id": "late-cover",
+        "name": "Covered a late platform shift at Wharf Street",
+        "about": "You locked the concourse gates before boarding and know which pumps looked worn",
+        "tell": "You covered a late Wharf Street platform shift and locked the side gates yourself twenty minutes before the surge cleared the wall."
+      },
+      {
+        "id": "helped-commuter",
+        "name": "Stayed behind to help an injured commuter",
+        "about": "You missed the earlier train and carry a spare foil blanket from the first-aid box",
+        "tell": "You missed the 23:20 train helping a commuter with a sprained ankle and grabbed a foil blanket from the booth before catching the last departure.",
+        "items": [{ "name": "Foil blanket", "about": "Thin emergency blanket from the Wharf Street booth" }]
+      },
+      {
+        "id": "beating-storm",
+        "name": "Racing the storm home across the river",
+        "about": "You know the Mercer Park hill climb and every numbered cross-passage by heart",
+        "tell": "You live uphill near Mercer Park and walk these tunnel inspection marks twice a month during track maintenance."
+      }
+    ]
+  },
+  {
+    "id": "habit",
+    "title": "Under pressure",
+    "options": [
+      {
+        "id": "plain-spoken",
+        "name": "Calm and plain-spoken",
+        "about": "States what is known and what is guesswork without dressing it up"
+      },
+      {
+        "id": "hands-on",
+        "name": "Checks latches and breakers twice",
+        "about": "Trusts physical gauges and steel bolts more than rumors over a crackling line"
+      },
+      {
+        "id": "watchful",
+        "name": "Watches the quiet corners of the car",
+        "about": "Notices who is shivering, who is hiding a phone screen, and who is edging for the door"
+      }
+    ]
+  }
+]

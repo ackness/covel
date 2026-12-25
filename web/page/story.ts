@@ -1,10 +1,10 @@
 import type { Json, ReadableBlock } from "#kernel";
 import type { ShownStep } from "../messages.ts";
-import { drawImage, imageSrc } from "./assets.ts";
+import { attachAssetImage, drawImage } from "./assets.ts";
 import { splitDialogueParagraph, type CastMember } from "./dialogue.ts";
 import { el } from "./dom.ts";
 import { parseInline, parseProse, type Inline } from "./format.ts";
-import { t } from "./start.ts";
+import { address, state, t } from "./start.ts";
 
 export type ChooseHandler = (option: { call: string; input: Json }) => void;
 
@@ -15,10 +15,11 @@ type DrawOptions = {
   nextShares?: Map<string, number>;
   onChoose?: ChooseHandler;
   cast?: readonly CastMember[];
+  signal?: AbortSignal;
 };
 
 /** Safe DOM formatting of story text; streaming adds an unfinished caret at the end. */
-export function prose(text: string, streaming = false, cast: readonly CastMember[] = []): HTMLElement {
+export function prose(text: string, streaming = false, cast: readonly CastMember[] = [], signal?: AbortSignal): HTMLElement {
   const inline = (nodes: Inline[]) =>
     nodes.map((node) => (typeof node === "string" ? node : node.type === "br" ? el("br") : el(node.type, { textContent: node.text })));
   const renderProseBlock = (block: ReturnType<typeof parseProse>[number]): HTMLElement =>
@@ -27,11 +28,16 @@ export function prose(text: string, streaming = false, cast: readonly CastMember
       : block.type === "quote"
         ? el("blockquote", {}, ...block.paragraphs.map((parts) => el("p", {}, ...inline(parts))))
         : el("p", {}, ...inline(block.children));
-  const renderDialogue = ({ speaker, avatar, text: speech }: { speaker?: string; avatar?: string; text: string }, live: boolean) =>
-    el(
+  const renderDialogue = ({ speaker, avatar, text: speech }: { speaker?: string; avatar?: string; text: string }, live: boolean) => {
+    let avatarEl: HTMLImageElement | false = false;
+    if (avatar !== undefined) {
+      avatarEl = el("img", { className: "dialogue-avatar", alt: "" });
+      attachAssetImage(avatarEl, avatar, { signal });
+    }
+    return el(
       "div",
       { className: "dialogue-line" },
-      avatar !== undefined && el("img", { className: "dialogue-avatar", src: imageSrc(avatar), alt: "" }),
+      avatarEl,
       el(
         "div",
         { className: "dialogue-body" },
@@ -39,6 +45,7 @@ export function prose(text: string, streaming = false, cast: readonly CastMember
         el("p", { className: "dialogue-text" }, ...inline(parseInline(speech, live))),
       ),
     );
+  };
   let children: HTMLElement[];
   if (cast.length === 0) {
     children = parseProse(text, streaming).map(renderProseBlock);
@@ -84,10 +91,10 @@ export function prose(text: string, streaming = false, cast: readonly CastMember
 }
 
 export function drawBlock(block: ReadableBlock, options: DrawOptions = {}): HTMLElement | undefined {
-  const { story: isStory = false, plugin, shares, nextShares, onChoose, cast } = options;
+  const { story: isStory = false, plugin, shares, nextShares, onChoose, cast, signal } = options;
   let node: HTMLElement;
   if (block.type === "text")
-    node = isStory ? prose(block.text, false, cast) : el("p", { className: "message", textContent: block.text });
+    node = isStory ? prose(block.text, false, cast, signal) : el("p", { className: "message", textContent: block.text });
   else if (block.type === "card")
     node = el(
       "section",
@@ -118,10 +125,13 @@ export function drawBlock(block: ReadableBlock, options: DrawOptions = {}): HTML
 }
 
 export function createStory(options: {
+  gameId?: string;
+  signal?: AbortSignal;
   isBusy: () => boolean;
   editingSeq: () => number | undefined;
   onEdit: (step: ShownStep) => void;
   onChoose: ChooseHandler;
+  onSwitchVersion?: (target: number) => void;
   onStepArrived: (step: ShownStep) => void;
 }) {
   const live = el("div", { className: "live", ariaLive: "off" }); // Read out once it is complete, not with every word.
@@ -130,7 +140,96 @@ export function createStory(options: {
   let anchor: HTMLElement | undefined;
   let preview = "";
   let currentCast: readonly CastMember[] = [];
-  const proseBlocks: { node: HTMLElement; text: string }[] = [];
+  let lastCastSig = "[]";
+  let renderAbort = new AbortController();
+  let previewAbort: AbortController | undefined;
+  const resetPreviewAbort = () => {
+    previewAbort?.abort();
+    previewAbort = undefined;
+  };
+  const resetRenderAbort = () => {
+    resetPreviewAbort();
+    renderAbort.abort();
+    renderAbort = new AbortController();
+    if (options.signal?.aborted) renderAbort.abort();
+  };
+  type ProseEntry = { node: HTMLElement; text: string; bar?: HTMLElement; asset?: string };
+  const proseBlocks: ProseEntry[] = [];
+  let playing: { btn: HTMLButtonElement; audio?: HTMLAudioElement; abort?: AbortController } | undefined;
+
+  function stopSpeech(): void {
+    if (!playing) return;
+    const cur = playing;
+    playing = undefined;
+    cur.abort?.abort();
+    if (cur.audio) { cur.audio.onended = cur.audio.onerror = null; cur.audio.pause(); cur.audio.removeAttribute("src"); cur.audio.load(); }
+    cur.btn.textContent = t("listen");
+    cur.btn.ariaPressed = "false";
+  }
+
+  function createListenBar(entry: ProseEntry): HTMLElement {
+    const errNode = el("small", { className: "speech-error problem", role: "alert", hidden: true });
+    const showErr = (msg: string) => { errNode.textContent = msg; errNode.hidden = false; };
+    const btn = el("button", {
+      type: "button",
+      className: "prose-listen",
+      ariaPressed: "false",
+      textContent: t("listen"),
+      onclick: async () => {
+        if (playing?.btn === btn) return stopSpeech();
+        stopSpeech();
+        errNode.hidden = true;
+        errNode.textContent = "";
+        if (!entry.asset) {
+          const text = entry.text.trim().slice(0, 4000);
+          if (!text) return;
+          const abort = new AbortController();
+          playing = { btn, abort };
+          btn.textContent = t("listen_loading");
+          btn.ariaPressed = "true";
+          try {
+            const response = await fetch(address("/speech"), {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ text, ...(options.gameId ? { gameId: options.gameId } : {}) }),
+              signal: abort.signal,
+            });
+            const data = (await response.json()) as { ok?: boolean; asset?: string; error?: { message?: string } };
+            if (playing?.btn !== btn || abort.signal.aborted) return;
+            if (!response.ok || !data.ok || !data.asset) {
+              stopSpeech();
+              return showErr(data.error?.message || t("speech_failed"));
+            }
+            entry.asset = data.asset;
+          } catch {
+            if (playing?.btn === btn && !abort.signal.aborted) { stopSpeech(); showErr(t("speech_failed")); }
+            return;
+          }
+        }
+        if (options.signal?.aborted) return stopSpeech();
+        const audio = new Audio(`/assets/${encodeURIComponent(entry.asset)}`);
+        playing = { btn, audio };
+        btn.textContent = t("listen_stop");
+        btn.ariaPressed = "true";
+        audio.onended = () => { if (playing?.audio === audio) stopSpeech(); };
+        audio.onerror = () => { if (playing?.audio === audio) { stopSpeech(); showErr(t("speech_failed")); } };
+        try { await audio.play(); }
+        catch { if (playing?.audio === audio) { stopSpeech(); showErr(t("speech_failed")); } }
+      },
+    });
+    return el("div", { className: "prose-actions" }, btn, errNode);
+  }
+
+  options.signal?.addEventListener("abort", () => (stopSpeech(), resetPreviewAbort(), renderAbort.abort()), { once: true });
+  addEventListener("covel:models", () => {
+    const on = Boolean(state.info.hasSpeech);
+    stopSpeech();
+    for (const entry of proseBlocks) {
+      entry.asset = undefined;
+      if (on && !entry.bar && entry.text.trim()) { entry.bar = createListenBar(entry); entry.node.after(entry.bar); }
+      else if (!on && entry.bar) { entry.bar.remove(); entry.bar = undefined; }
+    }
+  }, { signal: options.signal });
   const distance = () => story.scrollHeight - story.scrollTop - story.clientHeight;
   const toEnd = el("button", {
     type: "button",
@@ -167,10 +266,65 @@ export function createStory(options: {
     return bubble;
   }
 
-  function drawProseBlock(block: ReadableBlock): HTMLElement | undefined {
-    const node = drawBlock(block, { story: true, onChoose: options.onChoose, cast: currentCast });
-    if (node && block.type === "text") proseBlocks.push({ node, text: block.text });
-    return node;
+  function drawProseBlock(block: ReadableBlock): HTMLElement[] {
+    const node = drawBlock(block, { story: true, onChoose: options.onChoose, cast: currentCast, signal: renderAbort.signal });
+    if (!node) return [];
+    if (block.type !== "text") return [node];
+    const entry: ProseEntry = { node, text: block.text };
+    if (state.info.hasSpeech && block.text.trim()) entry.bar = createListenBar(entry);
+    proseBlocks.push(entry);
+    return entry.bar ? [node, entry.bar] : [node];
+  }
+
+  function drawVersions(step: ShownStep, proseNodes: HTMLElement[]): Node[] {
+    const versions = step.versions;
+    const index = versions && versions.length > 1 && options.onSwitchVersion ? versions.findIndex((v) => v.seq === step.seq) : -1;
+    if (index < 0 || !versions) return [];
+    const switchTo = (target: number) => !options.isBusy() && options.onSwitchVersion?.(target);
+    const arrow = (glyph: string, key: string, target: number | undefined) => {
+      const button = el("button", { type: "button", textContent: glyph, ariaLabel: t(key), title: t(key), disabled: target === undefined || options.isBusy(), onclick: () => target !== undefined && switchTo(target) });
+      if (target === undefined) button.dataset.edge = "1";
+      return button;
+    };
+    const compareBox = el("div", { className: "version-compare", hidden: true });
+    let comparing = false;
+    const compareBtn = el("button", {
+      type: "button",
+      className: "version-compare-toggle",
+      ariaPressed: "false",
+      textContent: t("version_compare"),
+      onclick: () => {
+        comparing = !comparing;
+        compareBtn.ariaPressed = String(comparing);
+        for (const node of proseNodes) node.hidden = comparing;
+        compareBox.hidden = !comparing;
+        if (!comparing) return void compareBox.replaceChildren();
+        const showSaid = new Set(versions.map((v) => v.said ?? "")).size > 1;
+        compareBox.replaceChildren(
+          ...versions.map((v, i) => {
+            const active = v.seq === step.seq;
+            return el(
+              "article",
+              { className: active ? "version-card active" : "version-card" },
+              el(
+                "div",
+                { className: "version-card-head" },
+                el("strong", { textContent: t("version_label").replace("{count}", String(i + 1)) }),
+                active
+                  ? el("span", { className: "badge", textContent: t("current") })
+                  : el("button", { type: "button", disabled: options.isBusy(), textContent: t("version_use"), onclick: () => switchTo(v.target) }),
+              ),
+              showSaid && v.said && el("p", { className: "version-said", textContent: v.said }),
+              el("div", { className: "version-card-body" }, ...v.texts.map((text) => prose(text, false, currentCast, renderAbort.signal))),
+            );
+          }),
+        );
+      },
+    });
+    return [
+      el("div", { className: "reply-versions" }, arrow("\u2039", "version_prev", versions[index - 1]?.target), el("span", { className: "version-count", textContent: `${index + 1} / ${versions.length}` }), arrow("\u203a", "version_next", versions[index + 1]?.target), compareBtn),
+      compareBox,
+    ];
   }
 
   function drawStep(step: ShownStep, openUpdates = false): Node[] {
@@ -178,20 +332,24 @@ export function createStory(options: {
     const visible = step.shows.filter((s) => s.block.type !== "sound");
     const hasStory = visible.some((s) => s.story);
     if (!hasStory) return [...(step.said ? [drawSaid(step)] : []), ...visible.flatMap(({ block, story }) => drawBlock(block, { story, onChoose: options.onChoose }) ?? [])];
-    const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawProseBlock(block) ?? []);
+    const proseNodes = visible.filter((s) => s.story).flatMap(({ block }) => drawProseBlock(block));
     const updates = visible.filter((s) => !s.story).flatMap(({ block }) => drawBlock(block, { onChoose: options.onChoose }) ?? []);
     const fold = updates.length > 0
       ? [el("details", { className: "turn-updates", open: openUpdates }, el("summary", { textContent: t("turn_updates").replace("{count}", String(updates.length)) }), el("div", { className: "turn-updates-body" }, ...updates))]
       : [];
-    return [...(step.said ? [drawSaid(step)] : []), ...proseNodes, ...fold];
+    return [...(step.said ? [drawSaid(step)] : []), ...proseNodes, ...drawVersions(step, proseNodes), ...fold];
   }
 
   return {
     wrap,
     grow,
     showScreen(steps: ShownStep[]) {
+      stopSpeech();
+      resetRenderAbort();
       preview = "";
       anchor = undefined;
+      currentCast = [];
+      lastCastSig = "[]";
       proseBlocks.length = 0;
       live.replaceChildren();
       let lastStoryIndex = -1;
@@ -200,12 +358,15 @@ export function createStory(options: {
       story.scrollTop = story.scrollHeight;
     },
     updateCast(nextCast: readonly CastMember[]) {
-      const hadCast = currentCast.length > 0;
+      const sig = JSON.stringify(nextCast);
+      if (sig === lastCastSig) return;
+      lastCastSig = sig;
       currentCast = nextCast;
-      if (!hadCast && nextCast.length === 0) return;
-      for (const { node, text } of proseBlocks) node.replaceChildren(...prose(text, false, nextCast).childNodes);
+      resetRenderAbort();
+      for (const { node, text } of proseBlocks) node.replaceChildren(...prose(text, false, nextCast, renderAbort.signal).childNodes);
     },
     appendStep(step: ShownStep): boolean {
+      resetPreviewAbort();
       preview = "";
       live.replaceChildren();
       const hasStory = step.shows.some((s) => s.story);
@@ -218,11 +379,15 @@ export function createStory(options: {
       return hasStory;
     },
     appendPreview(text: string) {
+      resetPreviewAbort();
+      previewAbort = new AbortController();
+      if (options.signal?.aborted) previewAbort.abort();
       preview += text;
       live.querySelector(".waiting, .prose")?.remove();
-      live.append((anchor = prose(preview, true, currentCast)));
+      live.append((anchor = prose(preview, true, currentCast, previewAbort.signal)));
     },
     clearPreview() {
+      resetPreviewAbort();
       preview = "";
     },
     clearAnchor() {

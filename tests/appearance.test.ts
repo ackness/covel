@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import { findPacks } from "../cli/packs.ts";
+import {
+  appearanceCssVars,
+  applyAppearanceToElement,
+  colorToHex,
+  exportCustomThemeJson,
+  importCustomThemeJson,
+  sanitizeColor,
+  validateOverrides,
+} from "../web/page/appearance.ts";
+
+test("Abyss, Aurora, Modern and Paper themes load cleanly via findPacks with dual modes and zero external URLs", async () => {
+  const packs = findPacks();
+  assert.equal(packs.errors.size, 0);
+  for (const id of ["abyss", "aurora", "modern", "paper"]) {
+    const theme = packs.themes.get(id);
+    assert.ok(theme, `missing theme ${id}`);
+    assert.ok(theme.title.en && theme.title.zh && theme.title.ja, `${id} should have en/zh/ja titles`);
+    assert.deepEqual([...theme.modes].sort(), ["dark", "light"], `${id} should support light and dark modes`);
+    const css = await readFile(join(theme.folder, "theme.css"), "utf8");
+    assert.doesNotMatch(css, /url\s*\(|@import|https?:\/\//i, `${id} theme.css must not load external resources`);
+  }
+});
+
+test("sanitizeColor and validateOverrides allow only safe tokens and bounded numeric values", () => {
+  assert.equal(sanitizeColor("#AbC"), "#aabbcc");
+  assert.equal(sanitizeColor("#1f2e3d"), "#1f2e3d");
+  assert.equal(sanitizeColor("rgb(12, 34, 56)"), "rgb(12, 34, 56)");
+  assert.equal(sanitizeColor("hsl(210 40% 50% / 0.8)"), "hsl(210 40% 50% / 0.8)");
+  assert.equal(colorToHex("rgb(255, 16, 0)", "#000000"), "#ff1000");
+
+  for (const bad of [
+    "url(https://evil.example/a.png)",
+    'url("http://127.0.0.1/x")',
+    "url(data:image/svg+xml,<svg/>)",
+    "@import 'https://evil.example/x.css'",
+    "javascript:alert(1)",
+    "expression(alert(1))",
+    "#fff; background: url(https://evil.example/x)",
+    "#112233} body { background: red }",
+    "#12345",
+    "red",
+  ]) {
+    assert.equal(sanitizeColor(bad), undefined, `should reject ${bad}`);
+  }
+
+  const good = validateOverrides({ font: "serif", fontSize: 18, lineHeight: 1.75, spacing: 1.2, ground: "#10141c", accent: "#e8b054" }, true);
+  assert.equal(good.ok, true);
+
+  assert.equal(validateOverrides({ fontSize: 99 }, true).ok, false);
+  assert.equal(validateOverrides({ fontSize: 8 }, true).ok, false);
+  assert.equal(validateOverrides({ lineHeight: 3.5 }, true).ok, false);
+  assert.equal(validateOverrides({ spacing: 0.2 }, true).ok, false);
+  assert.equal(validateOverrides({ font: "Comic Sans" }, true).ok, false);
+  assert.equal(validateOverrides({ backgroundImage: "url(https://evil.example)" }, true).ok, false);
+});
+
+test("importCustomThemeJson rejects external URLs, @import, data URIs, CSS breakouts, unknown keys and oversized payloads", () => {
+  const maliciousPayloads = [
+    JSON.stringify({ name: "Evil", base: "panel", overrides: { ground: "url(https://evil.example/bg.png)" } }),
+    JSON.stringify({ name: "Evil", base: "panel", overrides: { accent: "url(http://127.0.0.1:8080/leak)" } }),
+    JSON.stringify({ name: "Evil", base: "panel", overrides: { text: "data:text/css,body{color:red}" } }),
+    JSON.stringify({ name: "@import https://evil.example/x.css", base: "panel", overrides: {} }),
+    JSON.stringify({ name: "Evil", base: "panel", css: "body { background: url(https://evil.example/x); }" }),
+    JSON.stringify({ name: "Evil", base: "panel", overrides: { ground: "#000; } body { background: red }" } }),
+    JSON.stringify({ name: "Evil", base: "../stage", overrides: {} }),
+    JSON.stringify({ name: "Evil", base: "panel", overrides: { accent: "javascript:alert(1)" } }),
+    '{"name":"Proto","base":"panel","__proto__":{"polluted":true},"overrides":{}}',
+    JSON.stringify({ name: "Huge", base: "panel", overrides: { ground: "#111111" }, pad: "x".repeat(20_000) }),
+    "not json at all",
+  ];
+  for (const payload of maliciousPayloads) {
+    const result = importCustomThemeJson(payload);
+    assert.equal(result.ok, false, `must reject payload: ${payload.slice(0, 80)}`);
+  }
+});
+
+test("exportCustomThemeJson round-trips cleanly, deduplicates IDs, computes contrast and cleans up removed CSS vars", () => {
+  const imported = importCustomThemeJson(
+    JSON.stringify({
+      covelTheme: 1,
+      name: "Harbor Dusk",
+      base: "paper",
+      mode: "dark",
+      overrides: { font: "classic", fontSize: 19, lineHeight: 1.8, spacing: 1.15, ground: "#151822", surface: "#1f2433", text: "#f0ece4", accent: "#f5d76e" },
+    }),
+    ["harbor-dusk"],
+  );
+  assert.equal(imported.ok, true);
+  if (!imported.ok) return;
+  assert.equal(imported.theme.id, "harbor-dusk-2");
+  assert.equal(imported.theme.base, "paper");
+  assert.equal(imported.theme.mode, "dark");
+
+  const exported = exportCustomThemeJson(imported.theme);
+  const again = importCustomThemeJson(exported);
+  assert.equal(again.ok, true);
+  if (again.ok) assert.deepEqual(again.theme.overrides, imported.theme.overrides);
+
+  // Non-ASCII (CJK) custom theme names validate cleanly and fall back to safe ASCII slug IDs.
+  const cjk = importCustomThemeJson(JSON.stringify({ covelTheme: 1, name: "\u6d77\u98ce\u4e3b\u9898", base: "aurora", overrides: { accent: "#f095b4" } }));
+  assert.equal(cjk.ok, true);
+  if (cjk.ok) assert.equal(cjk.theme.id, "theme");
+
+  // Bright yellow accent yields dark --on-accent; dark accent yields white --on-accent.
+  const brightVars = appearanceCssVars(imported.theme.overrides);
+  assert.equal(brightVars["--on-accent"], "#111318");
+  assert.equal(brightVars["--story-size"], "19px");
+  assert.equal(brightVars["--story-leading"], "1.8");
+  assert.equal(brightVars["--story-gap"], "1.15");
+  const darkVars = appearanceCssVars({ accent: "#223366" });
+  assert.equal(darkVars["--on-accent"], "#ffffff");
+
+  // applyAppearanceToElement sets active vars and removes cleared vars.
+  const map = new Map<string, string>();
+  const target = {
+    style: {
+      setProperty: (k: string, v: string) => void map.set(k, v),
+      removeProperty: (k: string) => (map.delete(k), ""),
+    },
+  };
+  applyAppearanceToElement(target, imported.theme.overrides);
+  assert.equal(map.get("--ground"), "#151822");
+  assert.equal(map.get("--accent"), "#f5d76e");
+  applyAppearanceToElement(target, {});
+  assert.equal(map.size, 0);
+});

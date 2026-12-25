@@ -27,6 +27,9 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | Plugin and fields | Player | Narrator | Bookkeeper |
 | --- | --- | --- | --- |
 | `official.narrator` · `world`, `compactAt`, plus player settings `perspective`, `length`, `dialogue` | Story, editable style controls in Settings, and condensed story summary once compacted | Background, voice, rules, opening scene, condensed summary and active style preferences in newest message | Passage |
+| `official.narrator-cast` · `world`, `cast[]` (`id`, `name`, `aliases[]`, `voice`), plus player settings `maxSpeakers` (`1..4`), `strategy` | Plain `Name: "..."` lines (with Read nameplates when `official.scene` is active) and speaker controls in Settings | Each speaking character hears its own system voice prompt, world background, missed lines, and updated facts | Combined passage |
+| `official.narrator-gm` · `world`, optional `party` | Protagonist and party replies to player GM scenes | World rules, party description, GM scenes, and updated facts | Passage |
+| `official.narrator-spectator` · `world` | Autonomous story passages, `Continue story` idea, and bounded auto-advance bar (`1..20`) with Stop button | World rules, continuation nudges or light player steers, and updated facts | Passage |
 | `official.character` · optional `questions[]`, `attributes[]`, `pointBuy` | Title, choices and point-buy allocation | Answered titles and attributes | Answered titles and attribute ids |
 | Each option has an `id` unique across questions, `name`, optional `about`, `tell`, `items[]` | Name and about, items once chosen | Chosen name, about, tell and free description | Chosen name and about |
 | `official.items` · `start[]` and character items with `name`, optional `about`, positive `count` (default 1) | All held items | Same | Same plus generated ids |
@@ -37,6 +40,7 @@ These are the direct readers. The narrator may repeat anything it learns. The bo
 | Optional `quest` and `goal` together, optional `about` | All three and status once prerequisites hold | Outstanding quest names and goals | Quest names |
 | `official.time` · `clock` with optional `parts[]`, `start`, `day`, `year`, `month`, `weekday`, `era`, `months[]`, `weekdays[]`, `rule` | Date, weekday and part of day | Current time | Parts, rule, current time and skip tool |
 | `official.scene` · optional `places[]`, `cast[]`, `times[]`, `start` | Current place/backdrop and present cast portraits in stage clients | Current place, mood, present cast and expressions | Listed place/cast ids, aliases, expressions, current scene and `move`/`cast` tools |
+| `official.music` · `tracks[]` (`id`, `place`, `mood`, `time`, `asset`, `loop`) | Background audio in web clients when Sound is enabled in Settings | — | — |
 | `official.relations` · `entities[]` (`id`, `name`, `kind`, `aliases[]`, `about`, `hidden`) and `relations[]` (`from`, `to`, `label`, `attitude`, `mutual`, `note`, `hidden`) | Visible people, factions and relationships as graph and list | Visible relationships in latest message | Visible entities, relationships, `set` and `remove` tools |
 | `official.bookkeeper` · no settings | Results of tools | Updated facts next passage | Passage, facts and tools |
 | `official.journal` · no settings | Core memory notes (grouped by topic when tagged) | Core memory notes in newest message | Notes, topics and ids |
@@ -575,3 +579,125 @@ Example world switching `main` to `official.narrator-dialogue` alongside `offici
 - **Core memory (`official.journal`)**: the bookkeeper records durable facts, clues, and promises via `journal@1/note` with an optional `topic` (`"plot"`, `"people"`, `"world"`, or `"promise"`). Notes are readable by the player in the Memory panel (grouped by topic when tagged, or a plain Notes card when untagged) and reach the narrator through `facts@1`. The panel stays hidden when no notes exist.
 - **Chunked compaction (`official.narrator`)**: the full `talk` history in saved steps is always append-only and never truncated. When uncompacted conversation length reaches `compactAt` (default `24000` characters, at least 6 turn pairs), `official.narrator` condenses roughly 60% of the oldest uncompacted turn pairs in one `model@1` call (`purpose: "compact"`), keeping the most recent turns verbatim and refreshing live facts and core memories once right after compaction. Prompt prefixes stay cache-stable across turns between compactions, compaction failures degrade cleanly without losing the turn, undo reverts compaction atomically, and the condensed summary becomes readable in the Narrator panel only after compaction occurs.
 - **Measuring compaction (`scripts/playtest.ts`)**: pass optional `--compact-at <chars>` to test long-story compaction; `summary.json` reports `compaction.events` (before/after prompt tokens, characters, message count, live facts, and notes) alongside `brokenPrefixes` and `forgottenBefore` / `forgottenAfter`.
+
+## Gameplay packs and choosing plugins before start
+
+Players can play any world with its own defaults in two clicks, or expand **Customize gameplay & plugins** on the home screen (or pass CLI flags) to start a world with a different gameplay preset or plugin combination:
+
+- **Pure-data presets (`cli/gameplay.json`)**: defines named gameplay packs (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`), each specifying `main` and `plugins[]` with localized titles and summaries in `cli/texts/`.
+- **Exclusive slots**: narrator (`official.narrator`, `official.narrator-dialogue`, `official.narrator-cast`, `official.narrator-gm`, `official.narrator-spectator`) and combat (`official.combat` vs `official.combat-dnd`) are mutually exclusive; the UI shows them as radio groups and the server and CLI refuse conflicting pairs, untrusted external plugins, or empty plugin sets. Switching between official narrators automatically carries over the world's `world` prompt and strips unused plugin settings cleanly.
+- **Command-line flags (`cli/play.ts`)**: use `--gameplay <pack>` (`story`, `tabletop-rpg`, `visual-novel`, `chronicle`), `--plugins <ids>` (comma-separated or repeatable), and `--without <ids>` when starting a new game. Extensions whose target plugins are turned off are filtered cleanly instead of failing startup.
+
+## Other ways of playing
+
+Three official narrator plugins sit behind the same `main@1` contract as `official.narrator`, keeping `official.time`, `official.sheet`, `official.plot`, `official.bookkeeper`, `official.scene`, undo, branches, and saves working unchanged:
+
+- **Character voices (`official.narrator-cast`)**: each speaking character answers in its own `model@1` call (`purpose: "actor"`) with its own append-only history (prompt-cache safe) and outputs plain `Name: "..."` lines that render with Read nameplates and Stage view when paired with `official.scene`. Configure `cast[]` (`id`, `name`, optional `aliases[]`, `voice`), and players can tune `maxSpeakers` (`1..4`, default `2`) and `strategy` (`"mention"` addresses named characters first and rotates the rest without repeating the last speaker; `"round-robin"` rotates steadily). When `official.scene` is enabled, only currently present cast members speak. If one character call fails, the remaining speakers still complete the turn.
+- **Game Master (`official.narrator-gm`)**: swaps roles so the player narrates scenes, threats, and world events while the model plays the protagonist or party defined in `party` (plus `world`).
+- **Spectator (`official.narrator-spectator`)**: advances the story autonomously while letting the player nudge events or tap `Continue story`. When `official.narrator-spectator` is active on the web page, a compact bar appears above the composer with `Continue`, a bounded turn count (`1..20`, default `3`), `Auto-advance`, live remaining count, and `Stop` (halting immediately on `Stop`, errors, `focus` choices, manual input, undo, edit, or leaving). In the CLI (`cli/play.ts`), `/auto [count]` advances `1..20` turns (default `3`) and stops on `Ctrl+C`, errors, or `focus` choices. Worlds without `official.narrator-spectator` never show the web auto-advance bar.
+
+Example `world.json` swapping `main` to `official.narrator-cast`:
+
+```json
+{
+  "main": "official.narrator-cast",
+  "plugins": ["official.narrator-cast", "official.scene", "official.time"],
+  "settings": {
+    "official.narrator-cast": {
+      "world": { "file": { "en": "world.en.md", "zh": "world.zh.md" } },
+      "maxSpeakers": 2,
+      "strategy": "mention",
+      "cast": [
+        { "id": "su", "name": "Su Yao", "aliases": ["Clerk"], "voice": "Measured harbor clerk." },
+        { "id": "lin", "name": "Captain Lin", "aliases": ["Lin"], "voice": "Blunt smuggler." }
+      ]
+    }
+  }
+}
+```
+
+## Music by scene and mood
+
+Include `official.music` alongside `official.scene` (or any plugin exposing `scene.place`, `scene.mood`, or `part` via `values@1`) to match looping background audio tracks to the current scene:
+
+```json
+{
+  "official.music": {
+    "tracks": [
+      { "id": "default", "asset": "myworld/calm.ogg" },
+      { "id": "pier-night", "place": "pier", "time": "Night", "asset": "myworld/fog-night.ogg" },
+      { "id": "vault-tense", "place": "vault", "mood": "tense", "asset": "myworld/pulse.ogg" }
+    ]
+  }
+}
+```
+
+- **Matching rules (`tracks[]`)**: each entry accepts optional `place`, `mood`, and `time` (matched case-insensitively), required `asset` (either `"<world-id>/<file>.(ogg|mp3|wav|webm)"` next to `world.json` or an `official.assets` id `"asset-..."`), and optional `loop` (default `true`). Specificity scores `place` (4) + `mood` (2) + `time` (1); the highest score wins, ties keep the earlier entry, and unmatched scenes stay silent. `tracks[]` supports mid-game growth in extensions and running games.
+- **Audio serving & playback**: the web server serves world `.ogg`, `.mp3`, `.wav`, and `.webm` files under `/worlds/<id>/<file>` with matching `audio/*` MIME types and `X-Content-Type-Options: nosniff`; external URLs and path traversal are rejected. Sound is off by default until enabled in **Settings -> Sound** (with a persistent toggle and volume slider), keeping browsers quiet until opted in and leaving the CLI and worlds without `official.music` unaffected. One-shot `sound` blocks (`loop: false`) play only on live steps and never replay on reload or undo.
+
+## Creating, revising and translating a world pack by talking
+
+You can author, revise, and translate pure-data world packs inside your packs folder (`~/.covel-v3/packs/`) from either the command line or the web Home screen without writing code:
+
+```sh
+node cli/pack.ts create "A brass observatory above a canyon of clouds" --id cloud-lens --gameplay chronicle --language en
+node cli/pack.ts revise cloud-lens "Add a cracked bronze telescope facing north"
+node cli/pack.ts translate cloud-lens zh
+node cli/pack.ts check ~/.covel-v3/packs/cloud-lens
+```
+
+- **Pure data only, verified by `checkPack`**: `official.world-author` calls `model@1` (`purpose: "author"`) and writes only `world.json` plus `.md` and `.json` data files — never `.ts` or `.js` code. Every draft is staged in a temporary folder and validated with `cli/pack.ts check` (including bilingual structure/reference parity and a full demo opening + player turn) before being committed atomically; failed drafts write nothing and leave existing packs untouched.
+- **Safety boundaries**: built-in worlds under `worlds/`, symlinks, path traversal, and packs containing plugin code cannot be overwritten or edited. On the web server, the **Create world**, **Revise world**, and **Translate world** controls appear only in private mode with a configured packs folder and are disabled in public mode.
+
+## World editor
+
+Any pure-data world pack inside your packs folder also offers an **Edit world** button on the Home screen (private mode only; built-in worlds and packs containing plugin code stay read-only):
+
+- **Schema-driven forms**: the editor loads the world's metadata, enabled plugins, and resolved per-language settings together with each plugin's JSON Schema (the same schemas and form renderer used by plugin settings), so editing narrator prompts, style defaults, time clocks, sheets, plots, lore, and other official plugins requires no custom per-plugin forms.
+- **Live check and atomic save**: clicking **Check** stages the edited pack in an isolated temporary folder and runs `cli/pack.ts check` (`checkPack`) across all languages without modifying disk; clicking **Save** validates through `checkPack` and swaps the pack atomically only when zero problems remain, reloading the server immediately so the edited world is ready to play.
+
+## Read aloud (speech)
+
+Text-to-speech is strictly opt-in and runs only on explicit player or plugin request—never automatically per turn:
+
+- **Provider & task configuration**: configure an `"openai"` provider (default `https://api.openai.com/v1`, optional custom URL) or an `"openai-compatible"` TTS endpoint in `models.json` or Global Settings -> Models, then assign the `"speech"` task (for example `"openai/tts-1"` or `"openai/gpt-4o-mini-tts"`). The `"speech"` role never falls back to `"default"`; leaving it blank keeps read-aloud completely off.
+- **Contract (`speech@1/speak`)**: host plugin `official.models` implements `speech@1/speak` through the Vercel AI SDK (`generateSpeech` + `@ai-sdk/openai`), honoring the configured outbound proxy, validating returned audio magic bytes (MP3, WAV, OGG, WebM up to 15 MB), scrubbing provider keys and proxy credentials from errors, and storing audio via `assets@1` (`reserve` -> `put` / `fail`) when `official.assets` is active.
+- **On-request Listen button**: in the web app, a compact **Listen** button appears below narrator passages only when a `"speech"` model is configured (hidden in demo and public modes). Clicking it requests `POST /speech` once per passage, caches the returned `/assets/<id>` URL for replay, and toggles to **Stop listening** during playback.
+
+## Installing packs
+
+Install, update, and remove V3 packs from local ZIP archives, GitHub repositories, or trusted V3 catalogs from the command line or **Settings -> Install packs**:
+
+```sh
+node cli/pack.ts install ./my-world.zip --id my-world
+node cli/pack.ts install covel-ai/example-pack@main
+node cli/pack.ts install https://worlds.covel.cc/v3/catalog.json --entry example-world
+node cli/pack.ts update my-world
+node cli/pack.ts remove my-world
+node cli/pack.ts sources add github:author/*
+```
+
+- **Trusted sources**: `github:covel-ai/*`, `https://api.covel.cc`, `https://plugins.covel.cc`, and `https://worlds.covel.cc` are trusted by default; other GitHub owners/repos or catalog origins must be explicitly added (`sources.json` beside `trusted.json`).
+- **V3 catalog JSON format**: a catalog returns JSON with an `entries` (or `packs`) array where each installable entry provides `id`, `title`, optional `summary`, and either a direct `archiveUrl` (optional `sha256`) or a `github` spec (`owner/repo[@ref][#subpath]`, with optional `ref` and `subpath`). Legacy V1 catalog exports without `archiveUrl` or `github` are shown as incompatible (`Not a V3 archive`) and cannot be installed:
+
+```json
+{
+  "entries": [
+    {
+      "id": "lantern-island",
+      "title": "Lantern Island",
+      "summary": "A coastal mystery world.",
+      "archiveUrl": "/archives/lantern-island-1.0.0.zip",
+      "sha256": "<64-hex-sha256>"
+    },
+    {
+      "id": "harbor-dice",
+      "title": "Harbor Dice",
+      "github": "covel-ai/example-packs@main#packs/harbor-dice"
+    }
+  ]
+}
+```
+
+- **Safe unpacking and V1 refusal**: ZIP archives unpack into a fresh temporary folder first, rejecting path traversal, symlinks, encrypted entries, and size bombs. Covel V1 packs (`world.yaml`, `PLUGIN.md`, or V1 `manifest.json`) are recognized statically and refused with a clear notice.
+- **Consent before execution**: installing or updating a pack never runs plugin code. Any installed plugin remains untrusted (or flips to `changed` on code update) until reviewed and granted consent via `node cli/pack.ts trust <id>` or **Settings -> Permissions**. Removing a pack also revokes its stored consent.

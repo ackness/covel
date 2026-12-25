@@ -1,0 +1,15 @@
+{
+  "parts": ["Morning", "Lunch", "After School", "Club Hours", "Dusk", "After Closing"],
+  "start": 0,
+  "day": 8,
+  "month": 1,
+  "year": 1,
+  "weekday": 0,
+  "era": "Campus Year",
+  "months": [
+    { "name": "April", "days": 30 },
+    { "name": "May", "days": 31 }
+  ],
+  "weekdays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+  "rule": "Advance one period for a full club meeting, errand, rehearsal, or town outing. Brief hallway banter stays in the same period. Twenty-one days lead up to the Sea Breeze Culture Festival on Sunday, April 28."
+}

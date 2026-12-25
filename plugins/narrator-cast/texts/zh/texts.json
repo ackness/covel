@@ -1,0 +1,13 @@
+{
+  "gone": "以下已不再适用：{list}",
+  "fallback_rules": "请用 {language} 讲述互动故事。写一段简洁的旁白或对话（姓名：“……”），停在玩家可以行动的地方。",
+  "settings.cast.name": "姓名",
+  "settings.cast.aliases": "别名",
+  "settings.cast.voice": "角色设定与口吻",
+  "settings.maxSpeakers": "每回合发言人数",
+  "settings.maxSpeakers.description": "每回合最多由几位角色各自独立发言。",
+  "settings.strategy": "下一位发言者",
+  "settings.strategy.description": "决定先由被提及的角色回应，还是按顺序轮流发言。",
+  "settings.strategy.mention": "被提及者优先，再轮换",
+  "settings.strategy.round-robin": "按顺序轮换"
+}
