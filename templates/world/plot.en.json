@@ -1,0 +1,17 @@
+[
+  {
+    "id": "keep-fire",
+    "quest": "Through the Night",
+    "about": "Keep the post warm and safe until dawn clears the pass.",
+    "goal": "See the post safely through to morning",
+    "when": "Morning arrives with everyone inside the post alive and sheltered."
+  },
+  {
+    "id": "frostbite",
+    "if": {
+      "warmth": { "max": 2 },
+      "storm": ["blizzard"]
+    },
+    "tell": "Frost creeps across the inside of the shutters. Every simple task now takes clumsy, numbed hands."
+  }
+]

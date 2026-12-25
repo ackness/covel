@@ -1,0 +1,33 @@
+name: Bug report · 缺陷报告
+description: Report a Covel bug / 反馈 Covel 缺陷
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Either language is welcome. Report community package bugs in their own repository. / 中英文均可；社区插件或世界包的问题请到对应仓库反馈。
+  - type: input
+    id: version
+    attributes:
+      label: Version and platform / 版本与运行环境
+      placeholder: e.g. commit SHA on Linux/macOS/Windows, web or CLI
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      description: Which world or plugin is needed, if any? / 如需特定世界或插件，请注明。
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened and what did you expect? / 实际与预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Additional details (optional) / 补充信息（选填）
+      description: Include relevant model, logs or screenshots. Remove keys and private content. / 可附相关模型、日志或截图。请先移除密钥与个人内容。

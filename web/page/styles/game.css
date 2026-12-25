@@ -1,0 +1,195 @@
+/* Playing: on narrow screens the panel opens from the header button; wide windows place it beside. */
+.game {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  gap: 0.6rem;
+  padding: 0.6rem;
+}
+.reading {
+  position: relative;
+  grid-area: 1 / 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  backdrop-filter: var(--blur);
+  box-shadow: var(--shadow);
+  transition: border-color 180ms ease;
+}
+.reading::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+html[data-state="working"] .reading::before {
+  opacity: 1;
+  background: linear-gradient(90deg, transparent, var(--accent), var(--accent-2), transparent) 0 0 / 200% 100%;
+  animation: sweep 1.8s linear infinite;
+}
+html[data-state="working"] .reading form,
+html[data-state="choice"] .reading {
+  border-color: var(--line-strong);
+}
+html[data-state="choice"] .reading::before {
+  opacity: 0.7;
+  background: var(--accent-2);
+}
+html[data-state="failed"] .reading {
+  border-color: var(--danger);
+}
+html[data-state="failed"] .reading::before {
+  opacity: 1;
+  background: var(--danger);
+}
+@keyframes sweep {
+  to {
+    background-position: 200% 0;
+  }
+}
+
+.editing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0 var(--gutter) 0.45rem;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--accent-2);
+  font-size: 0.85rem;
+}
+.editing button {
+  padding: 0.2rem 0.6rem;
+  font-size: 0.8rem;
+}
+.stop {
+  align-self: flex-end;
+  margin: 0 var(--gutter) 0.75rem;
+  border-color: var(--line-strong);
+}
+.notice:not(:empty) {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem clamp(1rem, 4vw, 2.25rem);
+  font-size: 0.9rem;
+}
+form {
+  display: flex;
+  align-items: end;
+  gap: 0.6rem;
+  margin: 0 var(--gutter) 1.25rem;
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--input-bg);
+  transition: border-color 160ms ease, box-shadow 180ms ease;
+}
+form:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 11rem;
+  padding: 0.35rem 0.6rem;
+  border: 0;
+  background: none;
+  resize: none;
+  field-sizing: content;
+}
+textarea:focus-visible {
+  outline: 0; /* The whole form shows it. */
+}
+.focus:not(:empty) {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0 var(--gutter) 1.25rem;
+}
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+  gap: 0.75rem;
+  counter-reset: choice;
+}
+.choices button {
+  padding: 0.8rem;
+  white-space: normal;
+  border-color: var(--line-strong);
+}
+@media (hover: hover) and (pointer: fine) {
+  .focus .choices button {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    text-align: start;
+  }
+  .focus .choices button:nth-child(-n + 9) {
+    counter-increment: choice;
+  }
+  .focus .choices button:nth-child(-n + 9)::before {
+    content: counter(choice);
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    min-width: 1.45rem;
+    height: 1.45rem;
+    padding-inline: 0.25rem;
+    border: 1px solid var(--line-strong);
+    border-bottom-width: 2px;
+    border-radius: 0.3rem;
+    background: rgb(255 255 255 / 0.04);
+    color: var(--accent);
+    font: 600 0.78rem/1 var(--sans);
+    font-variant-numeric: tabular-nums;
+  }
+  .ideas .choices button:nth-child(-n + 9)::before {
+    border-color: var(--line);
+    color: var(--muted);
+  }
+}
+.ideas .choices {
+  grid: auto / auto-flow minmax(12rem, 1fr);
+  overflow-x: auto;
+}
+.ideas .choices button {
+  padding: 0.5rem 0.75rem;
+  border-color: var(--line);
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-align: start;
+}
+
+@media (min-width: 64rem) {
+  .game {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) var(--panel-width);
+    gap: 0;
+    padding: 0;
+  }
+  .game.panel-closed {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .reading {
+    width: min(100%, var(--story-width));
+    margin-inline: auto;
+    border-radius: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .ideas .choices {
+    grid: auto / repeat(auto-fit, minmax(12rem, 1fr));
+  }
+}

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
 import { createProgram, loadExtension, loadWorld } from "../cli/program.ts";
@@ -287,12 +287,7 @@ test("the author's example works in both languages and advances the plot on the 
   t.after(() => rm(root, { recursive: true }));
   const folder = join(root, "watch");
   const games = join(root, "games.db");
-  const page = await readFile("docs/authors.md", "utf8");
-  for (const [, file, body] of page.matchAll(/^`([\w./]+)`\n```(?:ts|json)\n([\s\S]*?)```/gm)) {
-    const path = join(folder, file!);
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, body!);
-  }
+  await cp("templates/plugin", folder, { recursive: true });
   const run = (cli: string, args: string[], input = "") =>
     spawnSync(process.execPath, [`cli/${cli}.ts`, "--packs", root, "--games", games, ...args], { input, encoding: "utf8" });
   const trust = () => assert.equal(run("pack", ["trust", "ann.clock"], "yes\n").status, 0);

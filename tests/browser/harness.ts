@@ -1,0 +1,311 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { createServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import type { TestContext } from "node:test";
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright";
+
+const REPO_ROOT = resolve(import.meta.dirname, "../..");
+
+export const VIEWPORTS = {
+  desktop: { width: 1280, height: 800 },
+  phone: { width: 390, height: 844 },
+} as const;
+
+export type Viewport = { width: number; height: number };
+
+export type ServerOptions = {
+  args?: string[];
+  env?: Record<string, string | undefined>;
+  gamesDb?: string;
+};
+
+export type DemoServer = {
+  url: string;
+  port: number;
+  dir: string;
+  gamesPath: string;
+  modelsPath: string;
+  packsDir: string;
+  stop: () => Promise<void>;
+};
+
+export type AppOptions = {
+  browser?: Browser;
+  server?: DemoServer;
+  serverOptions?: ServerOptions;
+  viewport?: Viewport;
+  locale?: string;
+  path?: string;
+  allowHttpErrors?: boolean;
+};
+
+export type AppSession = {
+  page: Page;
+  context: BrowserContext;
+  server: DemoServer;
+  errors: string[];
+  assertNoErrors: () => void;
+};
+
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const { port } = probe.address() as AddressInfo;
+  await new Promise<void>((done, fail) => probe.close((error) => (error ? fail(error) : done())));
+  return port;
+}
+
+async function stopChild(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  child.kill("SIGTERM");
+  const killTimer = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }, 3000);
+  killTimer.unref();
+  try {
+    await exited;
+  } finally {
+    clearTimeout(killTimer);
+  }
+}
+
+/** Spawns web/serve.ts on a free port with an isolated temp DB, packs dir and no real models. */
+export async function startServer(t: TestContext, options: ServerOptions = {}): Promise<DemoServer> {
+  const dir = await mkdtemp(join(tmpdir(), "covel-browser-"));
+  const gamesPath = join(dir, "games.db");
+  const modelsPath = join(dir, "models.json");
+  const packsDir = join(dir, "packs");
+  try {
+    await mkdir(packsDir, { recursive: true });
+    if (options.gamesDb) await copyFile(options.gamesDb, gamesPath);
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+
+  const env: NodeJS.ProcessEnv = { ...process.env, ...options.env };
+  if (!options.env || !("COVEL_PASSWORD" in options.env)) delete env.COVEL_PASSWORD;
+
+  let child: ChildProcess | undefined;
+  let port = 0;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    port = await freePort();
+    const expectedUrl = `http://localhost:${port}`;
+    const proc = spawn(
+      process.execPath,
+      [
+        resolve(REPO_ROOT, "web/serve.ts"),
+        "--port",
+        String(port),
+        "--games",
+        gamesPath,
+        "--models",
+        modelsPath,
+        "--packs",
+        packsDir,
+        ...(options.args ?? []),
+      ],
+      { cwd: REPO_ROOT, env, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let stdout = "";
+    let stderr = "";
+    try {
+      await new Promise<void>((done, fail) => {
+        const timer = setTimeout(() => fail(new Error(`Server did not start on ${expectedUrl}\n${stderr}`)), 15_000);
+        timer.unref();
+        proc.stdout.setEncoding("utf8");
+        proc.stderr.setEncoding("utf8");
+        proc.stdout.on("data", (chunk: string) => {
+          stdout += chunk;
+          if (stdout.split(/\r?\n/).includes(expectedUrl)) {
+            clearTimeout(timer);
+            done();
+          }
+        });
+        proc.stderr.on("data", (chunk: string) => {
+          stderr += chunk;
+        });
+        proc.once("error", (error) => {
+          clearTimeout(timer);
+          fail(error);
+        });
+        proc.once("exit", (code, signal) => {
+          clearTimeout(timer);
+          fail(new Error(`Server exited early (code=${code}, signal=${signal}): ${stderr}`));
+        });
+      });
+      child = proc;
+      break;
+    } catch (error) {
+      await stopChild(proc);
+      lastError = error;
+      if (!stderr.includes("EADDRINUSE")) break;
+    }
+  }
+
+  if (!child) {
+    await rm(dir, { recursive: true, force: true });
+    throw lastError;
+  }
+
+  const running = child;
+  let cleaned = false;
+  const stop = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    await stopChild(running);
+    await rm(dir, { recursive: true, force: true });
+  };
+  t.after(stop);
+
+  return { url: `http://127.0.0.1:${port}`, port, dir, gamesPath, modelsPath, packsDir, stop };
+}
+
+export function launchBrowser(): Promise<Browser> {
+  return chromium.launch({ headless: process.env.HEADED !== "1" });
+}
+
+/** Opens the web page in a fresh BrowserContext, collecting console, page and HTTP errors. */
+export async function openApp(t: TestContext, options: AppOptions = {}): Promise<AppSession> {
+  const server = options.server ?? (await startServer(t, options.serverOptions));
+  const ownBrowser = !options.browser;
+  const browser = options.browser ?? (await launchBrowser());
+  if (ownBrowser) t.after(() => browser.close());
+
+  const context = await browser.newContext({
+    viewport: options.viewport ?? VIEWPORTS.desktop,
+    locale: options.locale ?? "en-US",
+  });
+  t.after(() => context.close());
+
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(`console.error: ${message.text()}`);
+  });
+  if (!options.allowHttpErrors) {
+    page.on("response", (response) => {
+      if (response.status() >= 400) errors.push(`HTTP ${response.status()} ${response.url()}`);
+    });
+  }
+
+  await page.goto(`${server.url}${options.path ?? "/"}`);
+  await page.locator("main.home, main.game").waitFor({ state: "visible" });
+  return {
+    page,
+    context,
+    server,
+    errors,
+    assertNoErrors: () => assert.deepEqual(errors, [], `unexpected browser errors:\n${errors.join("\n")}`),
+  };
+}
+
+export async function waitForState(page: Page, states: string | readonly string[]): Promise<string> {
+  const allowed = Array.isArray(states) ? states : [states];
+  const handle = await page.waitForFunction(
+    (expected: readonly string[]) => {
+      const state = document.documentElement.dataset.state ?? "";
+      return expected.includes(state) ? state : false;
+    },
+    allowed,
+  );
+  return (await handle.jsonValue()) as string;
+}
+
+/** Starts a game from the home page using the demo model and finishes any character setup. */
+export async function startDemoGame(page: Page, options: { world?: string; intro?: string } = {}): Promise<void> {
+  if (options.world) {
+    await page.locator("nav.worlds button", { hasText: options.world }).click();
+  }
+  await page.locator(".hero-actions button.action").first().click();
+  await page.locator("main.game").waitFor({ state: "visible" });
+
+  let state = await waitForState(page, ["choice", "idle"]);
+  while (state === "choice") {
+    const prevTitle = (await page.locator(".focus .card h2").textContent()) ?? "";
+    await page.locator(".focus .choices button").first().click();
+    const handle = await page.waitForFunction((before: string) => {
+      const next = document.documentElement.dataset.state ?? "";
+      if (next === "idle") return next;
+      if (next === "choice") {
+        const title = document.querySelector(".focus .card h2")?.textContent ?? "";
+        if (title && title !== before) return next;
+      }
+      return false;
+    }, prevTitle);
+    state = (await handle.jsonValue()) as string;
+  }
+
+  if (options.intro !== undefined || (await page.locator(".story .prose").count()) === 0) {
+    await sendAnswer(page, options.intro ?? "I am Ash");
+  }
+}
+
+/** Submits a player response and waits for both the bubble and the narrator's reply to settle. */
+export async function sendAnswer(page: Page, text: string): Promise<void> {
+  const beforeProse = await page.locator(".story .prose").count();
+  const form = page.locator("main.game form");
+  await form.getByRole("textbox").fill(text);
+  await form.getByRole("button").click();
+  await page.waitForFunction(
+    ({ expectedProse, expectedText }: { expectedProse: number; expectedText: string }) => {
+      if (document.documentElement.dataset.state !== "idle") return false;
+      const proseCount = document.querySelectorAll(".story .prose").length;
+      if (proseCount <= expectedProse) return false;
+      const said = [...document.querySelectorAll(".story .said-text")].map((node) => node.textContent ?? "");
+      return said.at(-1) === expectedText;
+    },
+    { expectedProse: beforeProse, expectedText: text },
+  );
+}
+
+/** Triggers Undo from the topbar menu and waits for the story to revert. */
+export async function undo(page: Page, label = "Undo"): Promise<void> {
+  const beforeProse = await page.locator(".story .prose").count();
+  const beforeSaid = await page.locator(".story .said").count();
+  await page.locator("details.menu > summary").click();
+  await page.getByRole("button", { name: label }).click();
+  await page.waitForFunction(
+    ({ prose, said }: { prose: number; said: number }) => {
+      if (document.documentElement.dataset.state !== "idle") return false;
+      return (
+        document.querySelectorAll(".story .prose").length < prose ||
+        document.querySelectorAll(".story .said").length < said
+      );
+    },
+    { prose: beforeProse, said: beforeSaid },
+  );
+}
+
+/** Asserts the document has no horizontal overflow beyond the viewport width. */
+export async function assertNoOverflow(page: Page, context = "page"): Promise<void> {
+  const metrics = await page.evaluate(() => ({
+    clientWidth: document.documentElement.clientWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+    bodyScrollWidth: document.body.scrollWidth,
+  }));
+  assert.ok(
+    metrics.scrollWidth <= metrics.clientWidth + 1 && metrics.bodyScrollWidth <= metrics.clientWidth + 1,
+    `${context}: horizontal overflow (doc=${metrics.scrollWidth}, body=${metrics.bodyScrollWidth}, viewport=${metrics.clientWidth})`,
+  );
+}
+
+/** Asserts an element is visible with non-zero size and stays inside the horizontal viewport. */
+export async function assertInViewport(page: Page, locator: Locator, label: string): Promise<void> {
+  const viewport = page.viewportSize();
+  assert.ok(viewport, `${label}: viewport must be set`);
+  const box = await locator.boundingBox();
+  assert.ok(box && box.width > 0 && box.height > 0, `${label}: expected visible bounding box`);
+  assert.ok(
+    box.x >= -1 && box.x + box.width <= viewport.width + 1,
+    `${label}: clipped horizontally (x=${box.x}, width=${box.width}, viewport=${viewport.width})`,
+  );
+}

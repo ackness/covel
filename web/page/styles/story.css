@@ -1,0 +1,174 @@
+.turn-updates {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 0.85rem;
+}
+.turn-updates > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.8rem;
+  cursor: pointer;
+  list-style: none;
+  color: var(--muted);
+  font-weight: 500;
+}
+.turn-updates > summary::-webkit-details-marker {
+  display: none;
+}
+.turn-updates > summary::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border-inline-end: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 160ms ease;
+}
+.turn-updates[open] > summary::before {
+  transform: rotate(45deg);
+}
+.turn-updates-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0 0.8rem 0.7rem;
+}
+
+.story-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.story {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.75rem clamp(1rem, 4vw, 2.25rem);
+}
+.to-end {
+  position: absolute;
+  inset-block-end: 0.75rem;
+  inset-inline-end: var(--gutter);
+  z-index: 2;
+  padding: 0.38rem 0.85rem;
+  border-color: var(--line-strong);
+  border-radius: 999px;
+  background: var(--header-bg);
+  backdrop-filter: var(--blur);
+  box-shadow: var(--card-shadow);
+  font-size: 0.8125rem;
+}
+.prose p {
+  margin-bottom: 1.1em;
+  font: 1.0938rem/1.9 var(--serif);
+  overflow-wrap: break-word;
+}
+.prose em {
+  color: var(--em-color);
+}
+.prose blockquote {
+  margin-block: 1rem 1.15rem;
+  padding-inline-start: 1rem;
+  border-inline-start: 2px solid var(--accent);
+  color: var(--muted);
+}
+.prose blockquote p {
+  margin-bottom: 0.6em;
+}
+.prose blockquote p:last-child {
+  margin-bottom: 0;
+}
+.prose hr {
+  width: 38%;
+  margin: 1.6rem auto;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.prose .caret {
+  display: inline-block;
+  width: 0.14em;
+  height: 1.05em;
+  margin-inline-start: 0.14em;
+  vertical-align: -0.15em;
+  border-radius: 1px;
+  background: var(--accent-2);
+  animation: blink 1s steps(2, start) infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.said {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem;
+  width: fit-content;
+  max-width: 85%;
+  margin-block: 1.5rem;
+  margin-inline-start: auto;
+  padding: 0.6rem 1rem;
+  border: 1px solid var(--said-line);
+  border-radius: var(--radius) var(--radius) 0.2rem;
+  background: var(--said-bg);
+  white-space: pre-line;
+  overflow-wrap: break-word;
+  transition: border-color 160ms ease, box-shadow 180ms ease;
+}
+.said-text {
+  min-width: 0;
+}
+.said-edit {
+  flex: none;
+  padding: 0.14rem 0.5rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.78rem;
+  opacity: 0.82;
+}
+.said:hover .said-edit,
+.said:focus-within .said-edit,
+.said.editing-target .said-edit {
+  opacity: 1;
+  border-color: var(--line);
+}
+.said.editing-target {
+  border-color: var(--accent-2);
+  box-shadow: var(--focus-ring);
+}
+.message {
+  margin: 0.3rem 0;
+  padding-inline-start: 0.9rem;
+  border-inline-start: 2px solid var(--accent);
+  color: var(--muted);
+  font-size: 0.9375rem;
+  overflow-wrap: break-word;
+}
+.message + .prose,
+.card + .prose {
+  margin-top: 1.5rem;
+}
+.waiting {
+  color: var(--muted);
+  font-size: 0.875rem;
+  animation: breathe 2s ease-in-out infinite;
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (pointer: coarse), (max-width: 44rem) {
+  .said-edit {
+    opacity: 0.92;
+    border-color: var(--line);
+  }
+}
