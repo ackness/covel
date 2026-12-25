@@ -1,0 +1,18 @@
+{
+  "fight": "Encounter (Round {round})",
+  "you": "You",
+  "attack": "Attack",
+  "attack_target": "Attack {enemy}",
+  "defend": "Defend",
+  "flee": "Flee",
+  "begins": "The fight begins against {foes}! Initiative: {order}.",
+  "choose": "Pick a combat action first.",
+  "player_hit": "You hit {enemy} for {damage}.",
+  "foe_hit": "{enemy} hits you for {damage}.",
+  "foe_down": "{enemy} falls!",
+  "escaped": "You get away.",
+  "stuck": "You cannot get away.",
+  "status_down": "down",
+  "status_fled": "fled",
+  "foes_list": "Preset foes for combat@1/start (pass id or name):"
+}
