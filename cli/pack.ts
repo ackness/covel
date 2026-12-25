@@ -9,7 +9,7 @@ import { addTrustedSource, installFromCatalog, installFromGitHub, installFromZip
 import { ZIP_LIMITS } from "./zip.ts";
 import { describe, findPacks, missing, problem, required } from "./packs.ts";
 import { snapshot, trustFile, trustHint } from "./plugins.ts";
-import { packHelp, programOptions } from "./program.ts";
+import { packHelp, programOptions, resolveTrustGames } from "./program.ts";
 import { readTexts } from "./texts.ts";
 import { grantPermission } from "./trust.ts";
 
@@ -37,6 +37,7 @@ async function run() {
       help: { type: "boolean" },
       games: programOptions.games,
       packs: programOptions.packs,
+      models: { type: "string" },
       out: { type: "string" },
       lorebook: { type: "string" },
       id: { type: "string" },
@@ -48,16 +49,17 @@ async function run() {
     allowPositionals: true,
   });
   if (values.help) return console.log(help);
+  const stateGames = resolveTrustGames({ games: values.games, models: values.models, packs: values.packs });
   const language = Intl.DateTimeFormat().resolvedOptions().locale;
   if (action === "sources") {
     if (!target) {
-      const s = readTrustedSources(values.games);
+      const s = readTrustedSources(stateGames);
       for (const item of s.defaults) console.log("default", item);
       for (const item of s.custom) console.log("custom", item);
       return;
     }
-    if (target === "add" && more) { addTrustedSource(values.games, more); console.log("added", more); return; }
-    if (target === "remove" && more) { removeTrustedSource(values.games, more); console.log("removed", more); return; }
+    if (target === "add" && more) { addTrustedSource(stateGames, more); console.log("added", more); return; }
+    if (target === "remove" && more) { removeTrustedSource(stateGames, more); console.log("removed", more); return; }
     throw new Error(help);
   }
   const readLocalZip = (file: string) => {
@@ -68,20 +70,20 @@ async function run() {
   };
   if (action === "install" && target && !more) {
     const rec = target.toLowerCase().endsWith(".zip") && !/^https?:\/\//i.test(target)
-      ? installFromZip({ zipBytes: readLocalZip(target), packsDir: values.packs, gamesPath: values.games, slug: values.id, name: basename(target), subpath: values.subpath })
+      ? installFromZip({ zipBytes: readLocalZip(target), packsDir: values.packs, gamesPath: stateGames, slug: values.id, name: basename(target), subpath: values.subpath })
       : values.entry
-        ? await installFromCatalog({ catalogUrl: target, entryId: values.entry, packsDir: values.packs, gamesPath: values.games, slug: values.id })
-        : await installFromGitHub({ spec: target, packsDir: values.packs, gamesPath: values.games, slug: values.id, subpath: values.subpath });
+        ? await installFromCatalog({ catalogUrl: target, entryId: values.entry, packsDir: values.packs, gamesPath: stateGames, slug: values.id })
+        : await installFromGitHub({ spec: target, packsDir: values.packs, gamesPath: stateGames, slug: values.id, subpath: values.subpath });
     console.log("installed", rec.slug, rec.kinds.join(","), rec.pluginId ? "(plugin untrusted until consented)" : "");
     return;
   }
   if (action === "update" && target && !more) {
-    const rec = await updateInstalledPack({ slug: target, packsDir: values.packs, gamesPath: values.games, zipBytes: values.zip ? readLocalZip(values.zip) : undefined });
+    const rec = await updateInstalledPack({ slug: target, packsDir: values.packs, gamesPath: stateGames, zipBytes: values.zip ? readLocalZip(values.zip) : undefined, subpath: values.subpath });
     console.log("updated", rec.slug, rec.pluginId ? "(re-check plugin consent if code changed)" : "");
     return;
   }
   if (action === "remove" && target && !more) {
-    removeInstalledPack({ slug: target, packsDir: values.packs, gamesPath: values.games });
+    removeInstalledPack({ slug: target, packsDir: values.packs, gamesPath: stateGames });
     console.log("removed", target);
     return;
   }
@@ -117,16 +119,16 @@ async function run() {
       process.exitCode = 1;
       return;
     }
-    const { problems } = await checkPack(packs, folder, values.games);
+    const { problems } = await checkPack(packs, folder, stateGames);
     for (const line of problems) console.error(line);
     if (problems.length) process.exitCode = 1;
     return;
   }
-  const { trusted } = trustFile(values.games);
+  const { trusted } = trustFile(stateGames);
   if (action === "list" && !target) {
     for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
     for (const p of packs.plugins.values()) {
-      if (p.external && !trusted[p.id]) p.problem = "not trusted. " + trustHint(p, values.games);
+      if (p.external && !trusted[p.id]) p.problem = "not trusted. " + trustHint(p, stateGames);
       console.log("plugin", p.id, describe(p, language).title, p.problem ?? (p.external ? "consent recorded, code checked at load" : ""));
     }
     for (const w of packs.worlds.values())
@@ -147,7 +149,7 @@ async function run() {
     } finally {
       prompt.close();
     }
-    grantPermission(packs, values.games, { id: p.id, digest, uses: p.uses });
+    grantPermission(packs, stateGames, { id: p.id, digest, uses: p.uses });
     return;
   }
   throw new Error(help);

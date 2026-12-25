@@ -80,8 +80,12 @@ export function parseZip(buf: Buffer, options: { subpath?: string; stripRoot?: b
 
     // Cross-check Local File Header against Central Directory using raw bytes and fatal UTF-8.
     if (localOff + 30 > cdOff || buf.readUInt32LE(localOff) !== 0x04034b50) throw fail("invalid_input", "Corrupt ZIP local file header");
-    const lfhNameLen = buf.readUInt16LE(localOff + 26), dataStart = localOff + 30 + lfhNameLen + buf.readUInt16LE(localOff + 28);
-    if ((buf.readUInt16LE(localOff + 6) & 1) !== 0 || buf.readUInt16LE(localOff + 8) !== method || dataStart + comp > cdOff) {
+    const lfhFlags = buf.readUInt16LE(localOff + 6), lfhNameLen = buf.readUInt16LE(localOff + 26);
+    const dataStart = localOff + 30 + lfhNameLen + buf.readUInt16LE(localOff + 28);
+    if ((lfhFlags & 1) !== 0 || buf.readUInt16LE(localOff + 8) !== method || dataStart + comp > cdOff) {
+      throw fail("invalid_input", "Inconsistent ZIP local file header");
+    }
+    if ((lfhFlags & 0x08) === 0 && (buf.readUInt32LE(localOff + 14) !== crc || buf.readUInt32LE(localOff + 18) !== comp || buf.readUInt32LE(localOff + 22) !== uncomp)) {
       throw fail("invalid_input", "Inconsistent ZIP local file header");
     }
     const cdNameBytes = buf.subarray(at + 46, at + 46 + nameLen);
@@ -94,7 +98,17 @@ export function parseZip(buf: Buffer, options: { subpath?: string; stripRoot?: b
     seen.add(lower);
 
     if (isDir || mode === 0o040000) {
-      if (uncomp || comp) throw fail("invalid_input", "Directory entry in ZIP cannot contain data");
+      if (uncomp !== 0) throw fail("invalid_input", "Directory entry in ZIP cannot contain data");
+      if (comp > 0) {
+        if (method === 0) throw fail("invalid_input", "Directory entry in ZIP cannot contain data");
+        let dirData: Buffer;
+        try { dirData = inflateRawSync(buf.subarray(dataStart, dataStart + comp), { maxOutputLength: 1 }); }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") throw fail("invalid_input", "Directory entry in ZIP cannot contain data");
+          throw fail("invalid_input", "Failed to decompress ZIP entry");
+        }
+        if (dirData.length !== 0 || crc32(dirData) >>> 0 !== crc) throw fail("invalid_input", "Directory entry in ZIP cannot contain data");
+      }
       dirs.add(lower);
       at = next;
       continue;
@@ -121,6 +135,7 @@ export function parseZip(buf: Buffer, options: { subpath?: string; stripRoot?: b
     rawFiles.push({ path, data });
     at = next;
   }
+  if (at !== cdOff + cdSize) throw fail("invalid_input", "Corrupt ZIP central directory size");
 
   const fileSet = new Set(rawFiles.map((f) => f.path.toLowerCase()));
   for (const f of rawFiles) {

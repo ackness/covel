@@ -42,6 +42,7 @@ export function createPluginsSection(): HTMLElement {
 
   async function mutate(kind: "grant" | "revoke", perm: ExternalPluginPermission): Promise<void> {
     if (busyId || (kind === "grant" && !perm.digest)) return;
+    const reqLang = state.language;
     busyId = perm.id;
     notices.delete(perm.id);
     render();
@@ -50,16 +51,22 @@ export function createPluginsSection(): HTMLElement {
       kind === "grant" ? { id: perm.id, digest: perm.digest!, uses: perm.uses } : { id: perm.id },
     );
     busyId = undefined;
+    const stale = state.language !== reqLang || !section.isConnected || !section.closest("dialog[open]");
     if ("error" in res) {
+      if (stale) return;
       if (kind === "grant" && res.error.code === "conflict") {
         const latest = await fetch(address("/permissions")).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-        if (latest && Array.isArray(latest.permissions)) state.info.permissions = latest.permissions;
+        if (latest && Array.isArray(latest.permissions) && state.language === reqLang) state.info.permissions = latest.permissions;
         confirmingId = undefined;
         notices.set(perm.id, t("perm_changed_retry"));
       } else {
         notices.set(perm.id, t(res.error.code));
       }
       return render();
+    }
+    if (stale) {
+      if (!location.hash.slice(2)) void open();
+      return;
     }
     state.info.permissions = res.permissions;
     state.info.plugins = res.plugins;

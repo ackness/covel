@@ -176,6 +176,7 @@
   "pack_installed_consent": "{names} を導入しました。プラグインを実行する前に「権限」で確認・許可してください。",
   "pack_updated": "{names} を更新しました。",
   "pack_removed": "{names} を削除しました。",
+  "pack_catalog_unsupported": "V3 非対応",
   "view_read": "テキスト",
   "view_stage": "ステージ",
   "stage_auto": "オート",

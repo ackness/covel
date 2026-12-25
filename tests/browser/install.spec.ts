@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
@@ -122,10 +124,42 @@ test("pack install UI: V1 ZIP refusal, V3 ZIP install waiting for A7 consent, re
   await dialog.locator(".install-sources").getByRole("button", { name: "Add" }).click();
   await dialog.locator(".install-sources").getByText("github:demo-author/*").waitFor({ state: "visible" });
 
+  // V1 catalog without archiveUrl/github renders incompatible badge and NO Install button!
+  const v1CatSrv = createServer((_, res) => {
+    res.writeHead(200, { "content-type": "application/json" }).end(
+      JSON.stringify({ entries: [{ id: "clockwork-market", title: "Clockwork Market", repository: "covel-ai/covel-worlds", sourceRef: "main" }] }),
+    );
+  });
+  await new Promise<void>((resolve) => v1CatSrv.listen(0, "127.0.0.1", resolve));
+  t.after(() => v1CatSrv.close());
+  const v1CatBase = `http://127.0.0.1:${(v1CatSrv.address() as AddressInfo).port}`;
+  await dialog.getByRole("textbox", { name: "github:owner/* or https://..." }).fill(v1CatBase);
+  await dialog.locator(".install-sources").getByRole("button", { name: "Add" }).click();
+  await dialog.locator(".install-sources").getByText(v1CatBase).waitFor({ state: "visible" });
+  await dialog.getByRole("textbox", { name: /owner\/repo/i }).fill(`${v1CatBase}/catalog.json`);
+  await dialog.locator(".install-card > .provider-row").first().getByRole("button", { name: "Install" }).click();
+  const catRow = dialog.locator(".install-card .provider-row", { hasText: "Clockwork Market" });
+  await catRow.getByText("Not a V3 archive").waitFor({ state: "visible" });
+  assert.equal(await catRow.getByRole("button", { name: "Install" }).count(), 0);
+
   await dialog.locator(".install-item").getByRole("button", { name: "Remove" }).click();
   await dialog.locator(".install-item").waitFor({ state: "detached" });
   assert.equal(await dialog.locator(".perm-card").count(), 0);
+
+  // Closing Settings while an install is in flight still refreshes Home once the install completes!
+  let releaseZip!: () => void;
+  const zipGate = new Promise<void>((r) => { releaseZip = r; });
+  await page.route("**/packs/install/zip*", async (route) => {
+    const resp = await route.fetch();
+    await zipGate;
+    await route.fulfill({ response: resp });
+  });
+  await dialog.locator('input[type="file"][aria-label="Install ZIP"]').setInputFiles(v3Path1);
   await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "detached" });
+  releaseZip();
+  await page.locator("main.home").getByRole("button", { name: /Lantern Cove v1/ }).waitFor({ state: "visible" });
+  await page.unroute("**/packs/install/zip*");
   assertNoErrors();
 });
 
@@ -146,6 +180,7 @@ test("phone width + zh-CN: pack installer and trusted sources render without ove
   await dialog.getByRole("heading", { name: "\u5b89\u88c5\u6269\u5c55\u5305" }).waitFor({ state: "visible" });
   await dialog.locator('input[type="file"][aria-label="\u5b89\u88c5 ZIP"]').setInputFiles(v3Path);
   await dialog.locator(".perm-card", { hasText: "\u706f\u7b3c v1" }).waitFor({ state: "visible" });
+  await dialog.locator(".install-item", { hasText: "\u706f\u7b3c\u6e7e v1" }).waitFor({ state: "visible" });
   await dialog.locator(".install-card summary", { hasText: "\u53d7\u4fe1\u4efb\u6765\u6e90" }).click();
   await assertNoOverflow(page, "phone zh-CN pack installer");
   await dialog.locator(".install-item").getByRole("button", { name: "\u79fb\u9664" }).click();

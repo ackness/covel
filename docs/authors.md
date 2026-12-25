@@ -586,17 +586,38 @@ Players can play any world with its own defaults in two clicks, or expand **Cust
 
 ## Installing packs
 
-Install, update, and remove V3 packs from local ZIP archives, GitHub repositories, or trusted catalogs from the command line or **Settings -> Install packs**:
+Install, update, and remove V3 packs from local ZIP archives, GitHub repositories, or trusted V3 catalogs from the command line or **Settings -> Install packs**:
 
 ```sh
 node cli/pack.ts install ./my-world.zip --id my-world
 node cli/pack.ts install covel-ai/example-pack@main
-node cli/pack.ts install https://worlds.covel.cc/catalog.json --entry example-world
+node cli/pack.ts install https://worlds.covel.cc/v3/catalog.json --entry example-world
 node cli/pack.ts update my-world
 node cli/pack.ts remove my-world
 node cli/pack.ts sources add github:author/*
 ```
 
 - **Trusted sources**: `github:covel-ai/*`, `https://api.covel.cc`, `https://plugins.covel.cc`, and `https://worlds.covel.cc` are trusted by default; other GitHub owners/repos or catalog origins must be explicitly added (`sources.json` beside `trusted.json`).
+- **V3 catalog JSON format**: a catalog returns JSON with an `entries` (or `packs`) array where each installable entry provides `id`, `title`, optional `summary`, and either a direct `archiveUrl` (optional `sha256`) or a `github` spec (`owner/repo[@ref][#subpath]`, with optional `ref` and `subpath`). Legacy V1 catalog exports without `archiveUrl` or `github` are shown as incompatible (`Not a V3 archive`) and cannot be installed:
+
+```json
+{
+  "entries": [
+    {
+      "id": "lantern-island",
+      "title": "Lantern Island",
+      "summary": "A coastal mystery world.",
+      "archiveUrl": "/archives/lantern-island-1.0.0.zip",
+      "sha256": "<64-hex-sha256>"
+    },
+    {
+      "id": "harbor-dice",
+      "title": "Harbor Dice",
+      "github": "covel-ai/example-packs@main#packs/harbor-dice"
+    }
+  ]
+}
+```
+
 - **Safe unpacking and V1 refusal**: ZIP archives unpack into a fresh temporary folder first, rejecting path traversal, symlinks, encrypted entries, and size bombs. Covel V1 packs (`world.yaml`, `PLUGIN.md`, or V1 `manifest.json`) are recognized statically and refused with a clear notice.
 - **Consent before execution**: installing or updating a pack never runs plugin code. Any installed plugin remains untrusted (or flips to `changed` on code update) until reviewed and granted consent via `node cli/pack.ts trust <id>` or **Settings -> Permissions**. Removing a pack also revokes its stored consent.

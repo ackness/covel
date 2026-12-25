@@ -1,6 +1,6 @@
 import type { CatalogPackView, ExternalPluginPermission, InstalledPackView, Start, TrustedSourcesView } from "../../messages.ts";
 import { el } from "../dom.ts";
-import { address, post, state, t } from "../start.ts";
+import { address, open, post, state, t } from "../start.ts";
 
 type PackMutation = {
   ok: true; installed: InstalledPackView[]; sources: TrustedSourcesView; permissions: ExternalPluginPermission[];
@@ -12,61 +12,74 @@ export function createInstallPanel(onChanged: () => void): HTMLElement {
   let busy = false, statusText = "", statusError = false, catalogUrl = "", sourcesOpen = false;
   let catalogItems: CatalogPackView[] = [];
 
-  const setStatus = (text: string, isError = false) => { statusText = text; statusError = isError; render(); };
-  const applyState = (res: PackMutation, msg: string) => {
+  const isStale = (reqLang: string) => state.language !== reqLang || !box.isConnected || !box.closest("dialog[open]");
+  const refreshCurrent = () => {
+    if (!location.hash.slice(2)) return void open();
+    const curLang = state.language;
+    void fetch(address("/start")).then((r) => (r.ok ? r.json() : null)).then((next) => { if (next && state.language === curLang) state.info = next; }).catch(() => {});
+  };
+  const setStatus = (text: string, isError = false, reqLang?: string) => {
+    if (reqLang && isStale(reqLang)) return;
+    statusText = text; statusError = isError; render();
+  };
+  const applyState = (res: PackMutation, msg: string, reqLang: string) => {
+    if (isStale(reqLang)) return refreshCurrent();
     Object.assign(state.info, { installedPacks: res.installed, trustedSources: res.sources, permissions: res.permissions, plugins: res.plugins, worlds: res.worlds, ...(res.themes ? { themes: res.themes } : {}) });
     statusText = msg; statusError = false; onChanged(); render();
   };
-  async function runBusy(fn: () => Promise<void>): Promise<void> {
+  async function runBusy(fn: (reqLang: string) => Promise<void>): Promise<void> {
     if (busy) return;
+    const reqLang = state.language;
     busy = true; render();
-    try { await fn(); } catch { setStatus(t("unavailable"), true); }
-    finally { busy = false; render(); }
+    try { await fn(reqLang); } catch { setStatus(t("unavailable"), true, reqLang); }
+    finally { busy = false; if (!isStale(reqLang)) render(); }
   }
   const installMsg = (pack: InstalledPackView | undefined, fallback: string, replace = false) =>
     t(replace ? "pack_updated" : pack?.pluginId ? "pack_installed_consent" : "pack_installed").replace("{names}", () => pack?.title ?? fallback);
 
-  const uploadZip = (file: File, replaceSlug?: string) => runBusy(async () => {
+  const uploadZip = (file: File, replaceSlug?: string) => runBusy(async (reqLang) => {
     const qs = new URLSearchParams({ name: file.name, ...(replaceSlug ? { slug: replaceSlug, replace: "1" } : {}) });
     const raw = await fetch(`${address("/packs/install/zip")}&${qs.toString()}`, { method: "POST", headers: { "content-type": "application/zip" }, body: file });
     const data = (await raw.json()) as PackMutation | { ok: false; error: { code: string } };
-    if ("error" in data) return setStatus(t(data.error.code), true);
-    applyState(data, installMsg(data.pack, file.name, Boolean(replaceSlug)));
+    if ("error" in data) return setStatus(t(data.error.code), true, reqLang);
+    applyState(data, installMsg(data.pack, file.name, Boolean(replaceSlug)), reqLang);
   });
 
   const installSpec = (raw: string) => {
     const text = raw.trim();
     if (!text) return;
-    return runBusy(async () => {
+    return runBusy(async (reqLang) => {
       statusText = "";
       if (/^https?:\/\//i.test(text) && !/^https:\/\/github\.com\//i.test(text)) {
         const res = await post<{ entries: CatalogPackView[] }>("/packs/catalog", { url: text });
-        if ("error" in res) return setStatus(t(res.error.code), true);
+        if ("error" in res) return setStatus(t(res.error.code), true, reqLang);
+        if (isStale(reqLang)) return;
         catalogUrl = text;
         catalogItems = res.entries;
         return;
       }
       const res = await post<PackMutation>(address("/packs/install"), { kind: "github", spec: text });
-      if ("error" in res) return setStatus(t(res.error.code), true);
-      applyState(res, installMsg(res.pack, text));
+      if ("error" in res) return setStatus(t(res.error.code), true, reqLang);
+      applyState(res, installMsg(res.pack, text), reqLang);
     });
   };
 
-  const installCatalogItem = (entry: CatalogPackView) => catalogUrl && runBusy(async () => {
+  const installCatalogItem = (entry: CatalogPackView) => catalogUrl && entry.installable && runBusy(async (reqLang) => {
     const res = await post<PackMutation>(address("/packs/install"), { kind: "catalog", catalogUrl, entryId: entry.id });
-    if ("error" in res) return setStatus(t(res.error.code), true);
-    applyState(res, installMsg(res.pack, entry.title));
+    if ("error" in res) return setStatus(t(res.error.code), true, reqLang);
+    applyState(res, installMsg(res.pack, entry.title), reqLang);
   });
 
-  const mutatePack = (path: "/packs/update" | "/packs/remove", pack: InstalledPackView, key: "pack_updated" | "pack_removed") => runBusy(async () => {
+  const mutatePack = (path: "/packs/update" | "/packs/remove", pack: InstalledPackView, key: "pack_updated" | "pack_removed") => runBusy(async (reqLang) => {
     const res = await post<PackMutation>(address(path), { slug: pack.slug });
-    if ("error" in res) return setStatus(t(res.error.code), true);
-    applyState(res, t(key).replace("{names}", () => res.pack?.title ?? pack.title));
+    if ("error" in res) return setStatus(t(res.error.code), true, reqLang);
+    applyState(res, t(key).replace("{names}", () => res.pack?.title ?? pack.title), reqLang);
   });
 
-  const editSource = (action: "add" | "remove", source: string) => source.trim() && runBusy(async () => {
+  const editSource = (action: "add" | "remove", source: string) => source.trim() && runBusy(async (reqLang) => {
     const res = await post<{ ok: true; sources: TrustedSourcesView }>("/packs/sources", { action, source: source.trim() });
-    if ("error" in res) return setStatus(t(res.error.code), true);
+    if ("error" in res) return setStatus(t(res.error.code), true, reqLang);
+    if (isStale(reqLang)) return refreshCurrent();
     state.info.trustedSources = res.sources;
     statusText = "";
   });
@@ -110,7 +123,9 @@ export function createInstallPanel(onChanged: () => void): HTMLElement {
         ...catalogItems.map((entry) =>
           el("div", { className: "provider-row" },
             el("div", { className: "schema-label" }, el("strong", { textContent: entry.title }), entry.summary && el("small", { textContent: entry.summary })),
-            el("button", { type: "button", className: "primary", disabled: busy, textContent: t("install"), onclick: () => void installCatalogItem(entry) })),
+            entry.installable
+              ? el("button", { type: "button", className: "primary", disabled: busy, textContent: t("install"), onclick: () => void installCatalogItem(entry) })
+              : el("span", { className: "badge perm-warn", textContent: t("pack_catalog_unsupported") })),
         ),
         statusText && el("small", { className: statusError ? "problem" : "models-status", ariaLive: "polite", textContent: statusText }),
         el(

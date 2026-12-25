@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,13 +22,14 @@ import {
   removeTrustedSource,
   updateInstalledPack,
 } from "../cli/install.ts";
-import { createProgram } from "../cli/program.ts";
+import { createProgram, resolveTrustGames } from "../cli/program.ts";
 import { findPacks } from "../cli/packs.ts";
 import { loadPlugins, trustFile } from "../cli/plugins.ts";
 import { grantPermission, inspectPermissions } from "../cli/trust.ts";
 import { extractZipToDir, parseZip } from "../cli/zip.ts";
 import type { ExternalPluginPermission, InstalledPackView, Start } from "../web/messages.ts";
 import { createWeb } from "../web/server.ts";
+import { createPublicVisitors } from "../web/visitors.ts";
 
 /** Minimal ZIP writer for tests supporting custom names, compression, Unix modes, flags, and spoofed sizes. */
 export function makeTestZip(
@@ -41,7 +42,9 @@ export function makeTestZip(
     spoofUncompSize?: number;
     corruptCrc?: boolean;
     lfhName?: string;
+    zeroLfhSizes?: boolean;
   }[],
+  opts: { eocdCount?: number } = {},
 ): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
@@ -61,9 +64,9 @@ export function makeTestZip(
     lfh.writeUInt16LE(20, 4);
     lfh.writeUInt16LE(flags, 6);
     lfh.writeUInt16LE(method, 8);
-    lfh.writeUInt32LE(crc, 14);
-    lfh.writeUInt32LE(comp.length, 18);
-    lfh.writeUInt32LE(uncompSize, 22);
+    lfh.writeUInt32LE(e.zeroLfhSizes ? 0 : crc, 14);
+    lfh.writeUInt32LE(e.zeroLfhSizes ? 0 : comp.length, 18);
+    lfh.writeUInt32LE(e.zeroLfhSizes ? 0 : uncompSize, 22);
     lfh.writeUInt16LE(lfhNameBuf.length, 26);
     lfhNameBuf.copy(lfh, 30);
     locals.push(lfh, comp);
@@ -86,9 +89,10 @@ export function makeTestZip(
   }
   const cdBuf = Buffer.concat(centrals);
   const eocd = Buffer.alloc(22);
+  const count = opts.eocdCount ?? entries.length;
   eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt16LE(count, 8);
+  eocd.writeUInt16LE(count, 10);
   eocd.writeUInt32LE(cdBuf.length, 12);
   eocd.writeUInt32LE(offset, 16);
   return Buffer.concat([...locals, cdBuf, eocd]);
@@ -631,4 +635,259 @@ test("H1 security regressions: redirect repo check, %2e%2e catalog URL, malforme
   await writeFile(join(root, "sources.json"), "{not-json");
   const startRes = await fetch(base + "/start");
   assert.equal(startRes.status, 200);
+});
+
+test("H1 Codex R1 regressions: unmanaged dir protection, transactional replace/remove, slow-update concurrency, postgres CLI state, subpaths, ZIP strictness, V1 catalog, localized titles, and public mode", async (t: TestContext) => {
+  const root = await mkdtemp(join(tmpdir(), "covel-h1-codex-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const packsDir = join(root, "packs");
+  const gamesPath = join(root, "games.db");
+  const worldZip = (titleEn: string, titleZh = titleEn, prefix = "w") =>
+    makeTestZip([
+      {
+        name: `${prefix}/world.json`,
+        data: JSON.stringify({
+          title: { en: titleEn, zh: titleZh },
+          summary: { en: titleEn },
+          main: "official.narrator",
+          plugins: ["official.narrator"],
+          settings: { "official.narrator": { world: titleEn } },
+        }),
+        deflate: true,
+      },
+    ]);
+
+  // #1. Protect unmanaged directories on remove and replace (and mismatched key/slug in installed.json).
+  await mkdir(join(packsDir, "draft"), { recursive: true });
+  await writeFile(join(packsDir, "draft", "notes.txt"), "keep me");
+  assert.throws(
+    () => removeInstalledPack({ slug: "draft", packsDir, gamesPath }),
+    (e: { code?: string }) => e.code === "not_allowed",
+  );
+  assert.equal(await readFile(join(packsDir, "draft", "notes.txt"), "utf8"), "keep me");
+  assert.throws(
+    () => installFromZip({ zipBytes: worldZip("Overwrite"), packsDir, gamesPath, slug: "draft", replace: true }),
+    (e: { code?: string }) => e.code === "not_allowed",
+  );
+  assert.equal(await readFile(join(packsDir, "draft", "notes.txt"), "utf8"), "keep me");
+  // Mismatched key/slug in installed.json is also refused without touching unmanaged files.
+  await writeFile(
+    join(root, "installed.json"),
+    JSON.stringify({ draft: { slug: "other", title: "X", kinds: ["world"], source: { kind: "zip" }, installedAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", archiveSha256: "0".repeat(64) } }),
+  );
+  assert.throws(() => removeInstalledPack({ slug: "draft", packsDir, gamesPath }), (e: { code?: string }) => e.code === "not_allowed");
+  assert.throws(() => installFromZip({ zipBytes: worldZip("Overwrite"), packsDir, gamesPath, slug: "draft", replace: true }), (e: { code?: string }) => e.code === "not_allowed");
+  assert.equal(await readFile(join(packsDir, "draft", "notes.txt"), "utf8"), "keep me");
+  await rm(join(root, "installed.json"));
+
+  // #2. Transactional replace: corrupt trusted.json leaves old plugin pack, installed.json, and Web intact.
+  installFromZip({ zipBytes: makeV3PluginPackZip({ id: "ann.tx", versionTag: "v1" }), packsDir, gamesPath, slug: "txpack" });
+  const txPerm = inspectPermissions(findPacks({ packs: packsDir }), gamesPath, "en").find((p) => p.id === "ann.tx")!;
+  grantPermission(findPacks({ packs: packsDir }), gamesPath, { id: "ann.tx", digest: txPerm.digest!, uses: [] });
+  await writeFile(join(root, "trusted.json"), "{broken");
+  assert.throws(
+    () => installFromZip({ zipBytes: worldZip("Plain Replacement"), packsDir, gamesPath, slug: "txpack", replace: true }),
+    (e: { code?: string }) => e.code === "invalid_input",
+  );
+  assert.equal(existsSync(join(packsDir, "txpack", "plugin.json")), true, "old plugin pack must survive failed replace");
+  assert.equal(listInstalledPacks(packsDir, gamesPath).find((p) => p.slug === "txpack")?.pluginId, "ann.tx");
+  // Also corrupt trusted.json on remove leaves pack directory and installed.json intact!
+  assert.throws(
+    () => removeInstalledPack({ slug: "txpack", packsDir, gamesPath }),
+    (e: { code?: string }) => e.code === "invalid_input",
+  );
+  assert.equal(existsSync(join(packsDir, "txpack", "plugin.json")), true, "pack must survive failed remove on corrupt trusted.json");
+  await rm(join(root, "trusted.json"));
+
+  // #3. Transactional remove: symlinked config directory fails with not_allowed without deleting pack or records!
+  const symData = join(root, "sym-data");
+  await symlink(root, symData);
+  assert.throws(
+    () => removeInstalledPack({ slug: "txpack", packsDir, gamesPath: join(symData, "games.db") }),
+    (e: { code?: string }) => e.code === "not_allowed",
+  );
+  assert.equal(existsSync(join(packsDir, "txpack", "plugin.json")), true, "pack dir must remain intact when config dir is symlinked");
+  assert.ok(listInstalledPacks(packsDir, gamesPath).some((p) => p.slug === "txpack"));
+  removeInstalledPack({ slug: "txpack", packsDir, gamesPath });
+
+  // #4. Slow update TOCTOU: remove + reinstall with same slug causes stale slow update to return 409 conflict; remove-only returns 404.
+  let releaseUpdate!: () => void;
+  let updateGate: Promise<void> | null = null;
+  let ghPayload = worldZip("Initial GH");
+  const racingFetch: typeof fetch = async () => {
+    if (updateGate) await updateGate;
+    return new Response(new Uint8Array(ghPayload), { status: 200 });
+  };
+  const prog = await createProgram({ packs: packsDir, games: gamesPath });
+  const webSrv = createWeb({ ...prog, packFetch: racingFetch });
+  await new Promise<void>((resolve) => webSrv.listen(0, "127.0.0.1", resolve));
+  t.after(() => webSrv.close());
+  const base = `http://127.0.0.1:${(webSrv.address() as AddressInfo).port}`;
+  const postJson = (path: string, payload: unknown) =>
+    fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+
+  assert.equal((await postJson("/packs/install", { kind: "github", spec: "covel-ai/racepack", slug: "race" })).status, 200);
+  ghPayload = worldZip("Late GH");
+  updateGate = new Promise<void>((r) => { releaseUpdate = r; });
+  const slowUpd = postJson("/packs/update", { slug: "race" });
+  // While slow update is paused: remove "race" and install local ZIP "User choice" under the same slug!
+  assert.equal((await postJson("/packs/remove", { slug: "race" })).status, 200);
+  const localRes = await fetch(`${base}/packs/install/zip?slug=race&name=choice.zip&language=zh`, {
+    method: "POST",
+    headers: { "content-type": "application/zip" },
+    body: new Uint8Array(worldZip("User choice", "\u7528\u6237\u9009\u62e9")),
+  });
+  assert.equal(localRes.status, 200);
+  // #9. Localized Chinese title returned immediately on install AND on GET /start?language=zh!
+  const localBody = (await localRes.json()) as { pack: InstalledPackView; installed: InstalledPackView[] };
+  assert.equal(localBody.pack.title, "\u7528\u6237\u9009\u62e9");
+  assert.equal(localBody.installed.find((p) => p.slug === "race")?.title, "\u7528\u6237\u9009\u62e9");
+  const startZh = (await (await fetch(`${base}/start?language=zh`)).json()) as Start;
+  assert.equal(startZh.installedPacks.find((p) => p.slug === "race")?.title, "\u7528\u6237\u9009\u62e9");
+
+  releaseUpdate();
+  const conflictRes = await slowUpd;
+  assert.equal(conflictRes.status, 409);
+  assert.equal(listInstalledPacks(packsDir, gamesPath).find((p) => p.slug === "race")?.title, "User choice");
+
+  // Also slow update when pack is deleted (not reinstalled) -> 404 not_found.
+  assert.equal((await postJson("/packs/remove", { slug: "race" })).status, 200);
+  updateGate = null;
+  assert.equal((await postJson("/packs/install", { kind: "github", spec: "covel-ai/racepack", slug: "race" })).status, 200);
+  updateGate = new Promise<void>((r) => { releaseUpdate = r; });
+  const slowDelUpd = postJson("/packs/update", { slug: "race" });
+  assert.equal((await postJson("/packs/remove", { slug: "race" })).status, 200);
+  releaseUpdate();
+  assert.equal((await slowDelUpd).status, 404);
+
+  // #5. CLI --games postgres://... resolves local state beside --packs (never creating postgres:/... in cwd) and matches createProgram.
+  const pgCwd = await mkdtemp(join(tmpdir(), "covel-h1-pgcwd-"));
+  const pgData = await mkdtemp(join(tmpdir(), "covel-h1-pgdata-"));
+  t.after(() => rm(pgCwd, { recursive: true, force: true }));
+  t.after(() => rm(pgData, { recursive: true, force: true }));
+  const pgUrl = "postgres://u:SuperSecretPg@db.example/sample";
+  const pgPacks = join(pgData, "packs");
+  const pgCli = spawnSync(
+    process.execPath,
+    [join(import.meta.dirname, "../cli/pack.ts"), "sources", "add", "github:pg-org/*", "--games", pgUrl, "--packs", pgPacks],
+    { cwd: pgCwd, encoding: "utf8" },
+  );
+  assert.equal(pgCli.status, 0, pgCli.stderr);
+  assert.equal(existsSync(join(pgCwd, "postgres:")), false, "CLI must never create URL-derived folder in cwd");
+  assert.equal(existsSync(join(pgData, "sources.json")), true);
+  assert.equal(resolveTrustGames({ games: pgUrl, packs: pgPacks }), join(pgData, "games.db"));
+  const pgProg = await createProgram({ games: pgUrl, packs: pgPacks });
+  t.after(() => pgProg.close());
+  assert.equal(pgProg.gamesPath, join(pgData, "games.db"));
+  assert.ok(readTrustedSources(pgProg.gamesPath).custom.includes("github:pg-org/*"));
+
+  // #6. Preserve subpath in catalog GitHub entries (#subpath), validate catalog ref, and persist ZIP subpath across CLI & Web updates!
+  const multiRepoZip = makeTestZip([
+    { name: "repo-main/world.json", data: JSON.stringify({ title: { en: "Root World" }, summary: { en: "Root" }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: "Root" } } }), deflate: true },
+    { name: "repo-main/shelf/world.json", data: JSON.stringify({ title: { en: "Shelf World" }, summary: { en: "Shelf" }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: "Shelf" } } }), deflate: true },
+  ]);
+  const subCatSrv = createServer((req, res) => {
+    if (req.url === "/catalog.json") {
+      res.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          entries: [
+            { id: "shelf", title: "Shelf", github: "covel-ai/demo#shelf" },
+            { id: "badref", title: "BadRef", github: "covel-ai/demo", ref: "../escape" },
+            // #8. Legacy V1 catalog entry (no archiveUrl/github) -> installable: false!
+            { id: "clockwork-market", title: "Clockwork Market", repository: "covel-ai/covel-worlds", sourceRef: "main" },
+          ],
+        }),
+      );
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => subCatSrv.listen(0, "127.0.0.1", resolve));
+  t.after(() => subCatSrv.close());
+  const subCatBase = `http://127.0.0.1:${(subCatSrv.address() as AddressInfo).port}`;
+  addTrustedSource(gamesPath, subCatBase);
+  const subEntries = await fetchCatalog(`${subCatBase}/catalog.json`, gamesPath);
+  assert.equal(subEntries.find((e) => e.id === "shelf")?.installable, true);
+  assert.equal(subEntries.find((e) => e.id === "clockwork-market")?.installable, false);
+
+  const subFetch: typeof fetch = async (input, init) => {
+    const u = String(input);
+    if (u.startsWith("https://codeload.github.com/")) return new Response(new Uint8Array(multiRepoZip), { status: 200 });
+    return fetch(input, init);
+  };
+  const shelfRec = await installFromCatalog({ catalogUrl: `${subCatBase}/catalog.json`, entryId: "shelf", packsDir, gamesPath, fetch: subFetch });
+  assert.equal(shelfRec.title, "Shelf World", "catalog github#subpath must install the subpath world, not repo root");
+  assert.equal(shelfRec.source.kind === "catalog" && shelfRec.source.subpath, "shelf");
+  await assert.rejects(
+    () => installFromCatalog({ catalogUrl: `${subCatBase}/catalog.json`, entryId: "badref", packsDir, gamesPath, fetch: subFetch }),
+    (e: { code?: string }) => e.code === "invalid_input",
+  );
+
+  // Multi-pack ZIP with --subpath a persists subpath and carries it over on CLI update and Web replace!
+  const multiZip = (v: string) =>
+    makeTestZip([
+      { name: "bundle/a/world.json", data: JSON.stringify({ title: { en: `Alpha ${v}` }, summary: { en: "A" }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: v } } }), deflate: true },
+      { name: "bundle/b/world.json", data: JSON.stringify({ title: { en: `Beta ${v}` }, summary: { en: "B" }, main: "official.narrator", plugins: ["official.narrator"], settings: { "official.narrator": { world: v } } }), deflate: true },
+    ]);
+  const z1 = join(root, "bundle-v1.zip"), z2 = join(root, "bundle-v2.zip");
+  await writeFile(z1, multiZip("v1"));
+  await writeFile(z2, multiZip("v2"));
+  const cliInst = spawnSync(
+    process.execPath,
+    [join(import.meta.dirname, "../cli/pack.ts"), "install", z1, "--id", "alpha", "--subpath", "a", "--packs", packsDir, "--games", gamesPath],
+    { encoding: "utf8" },
+  );
+  assert.equal(cliInst.status, 0, cliInst.stderr);
+  assert.equal(listInstalledPacks(packsDir, gamesPath).find((p) => p.slug === "alpha")?.title, "Alpha v1");
+  const cliUpd = spawnSync(
+    process.execPath,
+    [join(import.meta.dirname, "../cli/pack.ts"), "update", "alpha", "--zip", z2, "--packs", packsDir, "--games", gamesPath],
+    { encoding: "utf8" },
+  );
+  assert.equal(cliUpd.status, 0, cliUpd.stderr);
+  assert.equal(listInstalledPacks(packsDir, gamesPath).find((p) => p.slug === "alpha")?.title, "Alpha v2");
+  const webRepl = await fetch(`${base}/packs/install/zip?slug=alpha&name=bundle-v3.zip&replace=1`, {
+    method: "POST",
+    headers: { "content-type": "application/zip" },
+    body: new Uint8Array(multiZip("v3")),
+  });
+  assert.equal(webRepl.status, 200);
+  assert.equal(((await webRepl.json()) as { pack: InstalledPackView }).pack.title, "Alpha v3");
+
+  // #7. ZIP parser strictness: DEFLATE empty dir accepted, non-empty deflated dir rejected, data-descriptor bit 3 accepted, mismatched LFH rejected, EOCD count mismatch rejected!
+  const pyDirZip = makeTestZip([
+    { name: "pkg/", data: "", deflate: true },
+    { name: "pkg/world.json", data: '{"ok":true}', deflate: true },
+  ]);
+  assert.equal(parseZip(pyDirZip).files.length, 1);
+  const badDeflateDir = makeTestZip([
+    { name: "pkg/", data: "secret", deflate: true, spoofUncompSize: 0 },
+    { name: "pkg/world.json", data: '{"ok":true}', deflate: true },
+  ]);
+  assert.throws(() => parseZip(badDeflateDir), (e: { code?: string }) => e.code === "invalid_input");
+  const validDataDesc = makeTestZip([{ name: "a.txt", data: "hello", deflate: true, flags: 0x08, zeroLfhSizes: true }]);
+  assert.equal(parseZip(validDataDesc).files[0]!.data.toString("utf8"), "hello");
+  const mismatchedLfh = makeTestZip([{ name: "a.txt", data: "hello", deflate: true, flags: 0, zeroLfhSizes: true }]);
+  assert.throws(() => parseZip(mismatchedLfh), (e: { code?: string }) => e.code === "invalid_input");
+  const truncatedEocd = makeTestZip(
+    [{ name: "a.txt", data: "1" }, { name: "b.txt", data: "2" }],
+    { eocdCount: 1 },
+  );
+  assert.throws(() => parseZip(truncatedEocd), (e: { code?: string }) => e.code === "invalid_input");
+
+  // E1 public mode: GET /start hides pack installer and GET/POST /packs* return 403.
+  const visitors = await createPublicVisitors();
+  t.after(() => visitors.disposeAll());
+  const pubSrv = createWeb({ public: visitors });
+  await new Promise<void>((resolve) => pubSrv.listen(0, "127.0.0.1", resolve));
+  t.after(() => pubSrv.close());
+  const pubBase = `http://127.0.0.1:${(pubSrv.address() as AddressInfo).port}`;
+  const pubStart = (await (await fetch(pubBase + "/start")).json()) as Start;
+  assert.equal(pubStart.canInstallPacks, false);
+  assert.deepEqual(pubStart.installedPacks, []);
+  assert.equal((await fetch(pubBase + "/packs")).status, 403);
+  assert.equal(
+    (await fetch(pubBase + "/packs/remove", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slug: "x" }) })).status,
+    403,
+  );
 });

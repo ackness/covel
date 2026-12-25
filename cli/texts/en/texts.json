@@ -176,6 +176,7 @@
   "pack_installed_consent": "Installed {names}. Review and grant consent in Permissions before running its plugin.",
   "pack_updated": "Updated {names}.",
   "pack_removed": "Removed {names}.",
+  "pack_catalog_unsupported": "Not a V3 archive",
   "view_read": "Read",
   "view_stage": "Stage",
   "stage_auto": "Auto",

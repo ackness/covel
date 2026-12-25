@@ -49,7 +49,7 @@ export type InstalledPackView = {
   title: string;
   kinds: ("world" | "extension" | "theme" | "plugin")[];
   pluginId?: string;
-  source: { kind: "zip" | "github" | "catalog"; name?: string; owner?: string; repo?: string; ref?: string; catalogUrl?: string; entryId?: string };
+  source: { kind: "zip" | "github" | "catalog"; name?: string; owner?: string; repo?: string; ref?: string; subpath?: string; catalogUrl?: string; entryId?: string };
   installedAt: string;
   updatedAt: string;
   archiveSha256: string;
@@ -62,6 +62,7 @@ export type CatalogPackView = {
   summary: string;
   version?: string;
   kind?: string;
+  installable: boolean;
 };
 
 export type TrustedSourcesView = { defaults: string[]; custom: string[]; all: string[] };

@@ -176,6 +176,7 @@
   "pack_installed_consent": "已安装 {names}。运行其插件前，请先在「权限」中审查并授予许可。",
   "pack_updated": "已更新 {names}。",
   "pack_removed": "已移除 {names}。",
+  "pack_catalog_unsupported": "非 V3 扩展包",
   "view_read": "阅读",
   "view_stage": "舞台",
   "stage_auto": "自动",

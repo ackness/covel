@@ -265,9 +265,17 @@ export function createWeb(options: WebOptions) {
       const slot = pluginSlot(p.id);
       return slot ? { ...p, slot } : p;
     });
+  const localizePack = (record: ReturnType<typeof listInstalledPacks>[number], language: string) => {
+    const title = (packs.worlds.get(record.slug)?.title && pick(packs.worlds.get(record.slug)!.title, language))
+      ?? (packs.themes.get(record.slug)?.title && pick(packs.themes.get(record.slug)!.title, language))
+      ?? (record.pluginId && packs.plugins.get(record.pluginId)?.title && pick(packs.plugins.get(record.pluginId)!.title, language))
+      ?? record.title;
+    return title === record.title ? record : { ...record, title };
+  };
+  const installedViews = (language: string) => listInstalledPacks(packsDir, gamesPath, false).map((r) => localizePack(r, language));
   const packState = (language: string) => ({
     ok: true as const,
-    installed: listInstalledPacks(packsDir, gamesPath, false),
+    installed: installedViews(language),
     sources: readTrustedSources(gamesPath, false),
     permissions: inspectPermissions(packs, gamesPath, language),
     plugins: describePluginViews(language),
@@ -303,7 +311,7 @@ export function createWeb(options: WebOptions) {
       gameplayPacks: describeGameplayPacks(packs, texts, language),
       permissions: visitors ? [] : inspectPermissions(packs, gamesPath, language),
       canEditPermissions,
-      installedPacks: visitors ? [] : listInstalledPacks(packsDir, gamesPath, false),
+      installedPacks: visitors ? [] : installedViews(language),
       trustedSources: visitors ? { defaults: defaultSources, custom: [], all: defaultSources } : readTrustedSources(gamesPath, false),
       canInstallPacks,
       worlds,
@@ -353,7 +361,7 @@ export function createWeb(options: WebOptions) {
         }
         if (area === "packs" && id === undefined) {
           if (visitors) throw fail("not_allowed", "Disabled on a public server");
-          return sendJson(response, { installed: listInstalledPacks(packsDir, gamesPath, false), sources: readTrustedSources(gamesPath, false), canInstallPacks });
+          return sendJson(response, { installed: installedViews(language), sources: readTrustedSources(gamesPath, false), canInstallPacks });
         }
         if (area === "network" && id === undefined) {
           if (visitors) throw fail("not_allowed", "Disabled on a public server");
@@ -489,12 +497,13 @@ export function createWeb(options: WebOptions) {
           }
           const zipBytes = await rawBody(request, ZIP_LIMITS.maxArchiveBytes, "pack_too_large");
           const prepared = prepareZipPack({
-            zipBytes, slug: url.searchParams.get("slug") || undefined, name: url.searchParams.get("name") || undefined, replace: url.searchParams.get("replace") === "1",
+            zipBytes, slug: url.searchParams.get("slug") || undefined, name: url.searchParams.get("name") || undefined,
+            subpath: url.searchParams.get("subpath") || undefined, replace: url.searchParams.get("replace") === "1",
           });
           return sendJson(response, await serializeTrust(async () => {
             const { record, affectedPluginIds } = commitPreparedPack(prepared, { packsDir: packsDir!, gamesPath: gamesPath! });
             await refreshAfterTrust(prepared.replace ? affectedPluginIds : undefined);
-            return { ...packState(language), pack: record };
+            return { ...packState(language), pack: localizePack(record, language) };
           }));
         }
         if (id === "install" && action === undefined) {
@@ -505,17 +514,16 @@ export function createWeb(options: WebOptions) {
           return sendJson(response, await serializeTrust(async () => {
             const { record, affectedPluginIds } = commitPreparedPack(prepared, { packsDir: packsDir!, gamesPath: gamesPath! });
             await refreshAfterTrust(input.replace ? affectedPluginIds : undefined);
-            return { ...packState(language), pack: record };
+            return { ...packState(language), pack: localizePack(record, language) };
           }));
         }
         if (id === "update" && action === undefined) {
           const input = await body(request, packUpdateSchema);
           const prepared = await prepareUpdatePack({ ...input, gamesPath: gamesPath!, fetch: getPackFetch() });
           return sendJson(response, await serializeTrust(async () => {
-            if (!listInstalledPacks(packsDir, gamesPath).some((p) => p.slug === input.slug)) throw fail("not_found", `Installed pack "${input.slug}" not found`);
             const { record, affectedPluginIds } = commitPreparedPack(prepared, { packsDir: packsDir!, gamesPath: gamesPath! });
             await refreshAfterTrust(affectedPluginIds);
-            return { ...packState(language), pack: record };
+            return { ...packState(language), pack: localizePack(record, language) };
           }));
         }
         if (id === "remove" && action === undefined) {
