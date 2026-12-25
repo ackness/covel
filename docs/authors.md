@@ -8,7 +8,7 @@ Read the prose once for what the player knows at the start. Write down where the
 
 Read it again for things that can change. Give each one a single owner. A bag of coins belongs in items. Trust that rises after a kindness belongs on the sheet. A road that reopens on day six is a plot point. Keep the reasons behind a betrayal aside until you know what should reveal them.
 
-Start from [templates/world](../templates/world/world.json), or inspect the five bundled worlds—[mist-harbour](../worlds/mist-harbour/world.json), [mistport](../worlds/mistport/world.json), [lantern-barrow](../worlds/lantern-barrow/world.json), [last-train](../worlds/last-train/world.json), and [haruka-academy](../worlds/haruka-academy/world.json)—for complete examples. The folder name is the pack id. Use letters, digits, hyphens and underscores.
+Start from [templates/world](../templates/world/world.json), or inspect the four bundled worlds—[mistport](../worlds/mistport/world.json), [lantern-barrow](../worlds/lantern-barrow/world.json), [last-train](../worlds/last-train/world.json), and [haruka-academy](../worlds/haruka-academy/world.json)—for complete examples. The folder name is the pack id. Use letters, digits, hyphens and underscores.
 
 ```sh
 pnpm install --frozen-lockfile

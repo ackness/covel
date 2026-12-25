@@ -30,10 +30,9 @@ node web/serve.ts        # 打开 http://localhost:3300
 
 ## 内置世界与游玩方式
 
-`worlds/` 目录随仓库提供五个中英双语世界：
+`worlds/` 目录随仓库提供四个中英双语世界：
 
-- **`mist-harbour`**（《给灯塔的信》）：紧凑的港湾悬疑短篇，包含开局问答、背包、检定与基础战斗。
-- **`mistport`**（《雾港：雾静之时》）：港城探案，包含舞台场景、任务线、图鉴、世界规则与隐藏秘密。
+- **`mistport`**（《雾港：雾静之时》）：港城探案，包含开局问答、任务线、图鉴、背包、检定、战斗与隐藏秘密。
 - **`lantern-barrow`**（《提灯冢：灰苇挽歌》）：桌游风格地城探索，包含购点属性、装备词条、D&D 风格战术遭遇战（`official.combat-dnd`）与短/长休。
 - **`last-train`**（《十一月的末班车》）：密闭灾变求生，包含世界时间、失败时钟、递增检定难度、人物/势力关系图与任务时限。
 - **`haruka-academy`**（《遥风学园：海风文化祭》）：视觉小说风校园故事，包含对话叙述（`official.narrator-dialogue`）、昼夜背景立绘、好感度等级与隐藏选项。
@@ -83,13 +82,14 @@ docker run --rm -p 127.0.0.1:3300:3300 \
 ## 多语言、创作与扩展包
 
 - **语言：** 界面、插件与主题内置英文（`en`）、简体中文（`zh`）、日语（`ja`）与俄语（`ru`）四种语言。网页默认跟随浏览器，可在**设置**中随时切换；命令行跟随系统语言或 `--language`。故事使用开局时的语言书写，界面按钮、提示与战斗信息则会立即切换。为插件新增语言不需要改代码，在 `texts/` 下新建对应语言目录即可，缺失条目自动回退英文。
-- **创作、编辑与安装扩展包：** 阅读[从故事到可玩世界](docs/authors.md)，从 [`templates/world/`](templates/world/) 或 [`templates/plugin/`](templates/plugin/) 起步；也可以直接在私有网页端或通过 `cli/pack.ts` 校验、安装、导入或对话生成纯数据世界包：
+- **创作、编辑与安装扩展包：** 阅读[从故事到可玩世界](docs/authors.md)，从 [`templates/world/`](templates/world/) 或 [`templates/plugin/`](templates/plugin/) 起步；也可以直接在私有网页端或通过 `cli/pack.ts` 校验、安装或对话生成纯数据世界包，并通过命令行导入 SillyTavern 角色卡与世界书（`import-sillytavern` 仅限命令行）：
 
 ```sh
 node cli/pack.ts list
 node cli/pack.ts check <目录>
 node cli/pack.ts trust <插件ID>
-node cli/pack.ts install <zip|owner/repo@ref|目录URL>
+node cli/pack.ts install <zip|owner/repo@ref>
+node cli/pack.ts install <目录URL> --entry <条目ID>
 node cli/pack.ts import-sillytavern card.png --out ~/.covel-v3/packs --id my-world
 node cli/pack.ts create "云海峡谷上方的黄铜天文台" --id cloud-lens --language zh
 ```

@@ -30,10 +30,9 @@ Supported provider types are `openai`, `anthropic`, `google`, and `openai-compat
 
 ## Bundled worlds and ways to play
 
-Five bilingual worlds ship under `worlds/`:
+Four bilingual worlds ship under `worlds/`:
 
-- **`mist-harbour`** (*A Letter for the Lighthouse*): concise noir harbor mystery with character questions, items, checks, and combat.
-- **`mistport`** (*Mistport: Quiet Fog*): harbor intrigue featuring stage views, quests, lore codex, world rules, and secrets.
+- **`mistport`** (*Mistport: Quiet Fog*): harbor intrigue featuring quests, lore codex, items, checks, combat, and secrets.
 - **`lantern-barrow`** (*Lantern Barrow: Elegy of Greyreed*): dark-fantasy dungeon delve with point-buy attributes, equipment, tactical D&D-style encounters (`official.combat-dnd`), and short/long rests.
 - **`last-train`** (*Last Train Under Calder*): survival thriller with world time, failure clocks, escalating check difficulty, faction relations, and quest deadlines.
 - **`haruka-academy`** (*Haruka Academy: Sea Breeze Festival*): visual-novel campus story with dialogue narration (`official.narrator-dialogue`), day/night stage backdrops, affinity levels, and hidden choices.
@@ -92,13 +91,14 @@ Adding a language to a plugin needs no code: create a folder next to `en/` under
 
 ## Worlds, packs, and plugins
 
-[Turn a story into a playable world](docs/authors.md), starting from [`templates/world/`](templates/world/) or [`templates/plugin/`](templates/plugin/). You can also author, revise, edit, import, or install pure-data packs directly from the web UI (private mode) or `cli/pack.ts`:
+[Turn a story into a playable world](docs/authors.md), starting from [`templates/world/`](templates/world/) or [`templates/plugin/`](templates/plugin/). You can also author, revise, edit, or install pure-data packs directly from the web UI (private mode) or `cli/pack.ts`, and import SillyTavern character cards/lorebooks via the CLI (`import-sillytavern` is CLI-only):
 
 ```sh
 node cli/pack.ts list
 node cli/pack.ts check <folder>
 node cli/pack.ts trust <plugin-id>
-node cli/pack.ts install <zip|owner/repo@ref|catalog-url>
+node cli/pack.ts install <zip|owner/repo@ref>
+node cli/pack.ts install <catalog-url> --entry <id>
 node cli/pack.ts import-sillytavern card.png --out ~/.covel-v3/packs --id my-world
 node cli/pack.ts create "A brass observatory above a canyon of clouds" --id cloud-lens
 ```
