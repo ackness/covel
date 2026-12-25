@@ -4,9 +4,9 @@ import { model, type Message } from "#contracts/model";
 
 export const WORLD_SLUG = /^[\w-]+$/;
 export const slugSchema = z.string().regex(WORLD_SLUG);
-export const DATA_FILE = /^[\w-]+(?:\.[\w-]+)*\.(?:md|json)$/;
+export const DATA_FILE = /^[\w-]+(?:\.[\w-]+)*\.(?:md|txt|json)$/;
 export const MAX_DATA_FILE_BYTES = 1024 * 1024;
-export const MAX_DATA_FILES = 32;
+export const MAX_DATA_FILES = 128;
 
 const nonEmptyMap = z.record(z.string().min(1), z.string().trim().min(1)).refine((r) => Object.keys(r).length > 0, "Expected at least one entry");
 export const worldManifestSchema = z.strictObject({

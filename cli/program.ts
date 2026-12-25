@@ -9,13 +9,15 @@ import { fileName, findPacks, imageName, missing, packFile, parseJson, readWorld
 import { loadPlugins } from "./plugins.ts";
 import { createProxyScrubber, resolveProxyFetch } from "./proxy.ts";
 import { assetsPlugin, createAssetStore } from "../plugins/assets/index.ts";
-import { debugJsonl } from "../plugins/debug-jsonl/index.ts";
+import { createDebugStore, debugPlugin } from "../plugins/debug-jsonl/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
 import { models } from "../plugins/models/index.ts";
 import { isPostgresUrl, storagePostgres } from "../plugins/storage-postgres/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
 
 const defaultGames = join(homedir(), ".covel-v3", "games.db");
+const defaultPacks = join(homedir(), ".covel-v3", "packs");
+const defaultModels = join(homedir(), ".covel-v3", "models.json");
 
 export const packHelp = `  --packs <folder>  Look here for additional packs
   --games <file>    Use this games database (SQLite path or PostgreSQL URL) and trusted.json beside it
@@ -23,11 +25,11 @@ export const packHelp = `  --packs <folder>  Look here for additional packs
 
 /** The options every program that opens games understands, for parseArgs. */
 export const programOptions = {
-  packs: { type: "string", default: join(homedir(), ".covel-v3", "packs") },
+  packs: { type: "string", default: defaultPacks },
   /** The file with all games, or a PostgreSQL URL (COVEL_DATABASE_URL also sets it). */
   games: { type: "string", default: defaultGames },
   /** Which models to use, see README.md. Without this file the answers are fixed. */
-  models: { type: "string", default: join(homedir(), ".covel-v3", "models.json") },
+  models: { type: "string", default: defaultModels },
   /** Writes every call to this file, to look for problems. */
   debug: { type: "string" },
 } as const satisfies ParseArgsOptionsConfig;
@@ -47,20 +49,23 @@ export function resolveStorageTarget(games?: string, databaseUrl = process.env.C
   return { kind: "sqlite", path: given || defaultGames };
 }
 
+/** Resolves the local state anchor beside SQLite (or beside models/packs when using PostgreSQL). */
+export function resolveTrustGames(options: { games?: string; models?: string; packs?: string }, databaseUrl = process.env.COVEL_DATABASE_URL): string {
+  const target = resolveStorageTarget(options.games, databaseUrl);
+  if (target.kind === "sqlite") return target.path;
+  if (options.models) return join(dirname(options.models), "games.db");
+  if (options.packs) return join(dirname(options.packs), "games.db");
+  return ":memory:";
+}
+
 export async function createProgram(options: { games: string; models?: string; debug?: string; packs?: string; worlds?: string; themes?: string }) {
   const target = resolveStorageTarget(options.games);
-  const trustGames =
-    target.kind === "sqlite"
-      ? target.path
-      : options.models
-        ? join(dirname(options.models), "games.db")
-        : options.packs
-          ? join(dirname(options.packs), "games.db")
-          : ":memory:";
+  const trustGames = resolveTrustGames(options);
   const store = target.kind === "postgres" ? storagePostgres(target.url) : storageSqlite(target.path);
   const assets = createAssetStore(trustGames === ":memory:" ? ":memory:" : join(dirname(trustGames), "assets"));
   const assetsHost = assetsPlugin(assets);
-  const debug = options.debug ? debugJsonl(options.debug) : undefined;
+  const debug = createDebugStore({ path: options.debug });
+  const debugHost = debugPlugin(debug);
   const modelPlugin = models(
     () => {
       const current = readModelsConfig(options.models);
@@ -79,7 +84,7 @@ export async function createProgram(options: { games: string; models?: string; d
     const { plugins, texts } = await loadPlugins(packs, trustGames);
     for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
     for (const { id, problem } of packs.plugins.values()) if (problem) console.error(`${id}: ${problem}`);
-    const kernel = createKernel({ texts, plugins: [store, assetsHost, ...(debug ? [debug] : []), modelPlugin, ...plugins] });
+    const kernel = createKernel({ texts, plugins: [store, assetsHost, debugHost, modelPlugin, ...plugins] });
     return { kernel, packs };
   };
   const { kernel, packs } = await assemble();
@@ -88,6 +93,7 @@ export async function createProgram(options: { games: string; models?: string; d
     kernel,
     packs,
     assets,
+    debug,
     gamesPath: trustGames !== ":memory:" ? trustGames : undefined,
     packsDir: options.packs,
     reload: assemble,
@@ -111,7 +117,22 @@ export async function freshId(kernel: Kernel, world: string) {
 
 const savedStep = stepSchema.extend({ time: z.iso.datetime() });
 const savedGame = z.strictObject({ covel: z.literal(1), steps: z.array(savedStep).min(1) });
+
+/** Recognizes Covel V1 save/checkpoint/archive JSON files without false-positiving on V3 saves or arbitrary JSON. */
+export function isV1Save(file: unknown): boolean {
+  if (!file || typeof file !== "object" || Array.isArray(file) || "covel" in file) return false;
+  const v = file as Record<string, unknown>;
+  if (v.format === "covel-player-archive") return true;
+  const arr = (k: string) => Array.isArray(v[k]);
+  const obj = (k: string) => Boolean(v[k] && typeof v[k] === "object" && !Array.isArray(v[k]));
+  if (typeof v.schemaVersion === "number" && typeof v.sessionId === "string" && (obj("session") || arr("turnResults") || arr("turnMessages") || arr("pluginData"))) return true;
+  if (obj("session") && (arr("messages") || arr("turns") || arr("turnResults") || arr("turnMessages") || arr("pluginState") || arr("pluginData") || arr("snapshots") || typeof v.schemaVersion === "number")) return true;
+  if (typeof v.worldId === "string" && (arr("turns") || arr("messages") || arr("turnResults") || arr("snapshots") || obj("state"))) return true;
+  return arr("turnResults") && arr("messages");
+}
+
 export async function restore(kernel: Kernel, packs: Packs, file: unknown) {
+  if (isV1Save(file)) throw fail("v1_save", "This is a Covel V1 save and cannot be converted. Play it in Covel V1, or start a new game in V3.");
   try {
     const { steps } = savedGame.parse(file);
     const { world, extensions } = originSchema.parse(steps[0]!.call.input);

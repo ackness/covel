@@ -14,6 +14,7 @@ export type SchemaNode = {
   multipleOf?: number;
   minLength?: number;
   maxLength?: number;
+  minItems?: number;
   items?: SchemaNode;
   properties?: Record<string, SchemaNode>;
   required?: string[];
@@ -27,6 +28,19 @@ export type SchemaNode = {
 
 export type Choice = { id: string; title: string; summary: string; problem?: string };
 export type GameplayPackView = { id: string; title: string; summary: string; main: string; plugins: string[] };
+export type WorldEditorState = {
+  slug: string;
+  language: string;
+  languages: string[];
+  title: string;
+  summary: string;
+  main: string;
+  first?: string;
+  theme?: string;
+  plugins: string[];
+  settings: Record<string, Record<string, Json>>;
+  schemas: Record<string, SchemaNode>;
+};
 
 export type ProviderType = "openai-compatible" | "openai" | "anthropic" | "google";
 
@@ -43,6 +57,29 @@ export type ExternalPluginPermission = {
   digest?: string;
   problem?: string;
 };
+
+export type InstalledPackView = {
+  slug: string;
+  title: string;
+  kinds: ("world" | "extension" | "theme" | "plugin")[];
+  pluginId?: string;
+  source: { kind: "zip" | "github" | "catalog"; name?: string; owner?: string; repo?: string; ref?: string; subpath?: string; catalogUrl?: string; entryId?: string };
+  installedAt: string;
+  updatedAt: string;
+  archiveSha256: string;
+  pluginDigest?: string;
+};
+
+export type CatalogPackView = {
+  id: string;
+  title: string;
+  summary: string;
+  version?: string;
+  kind?: string;
+  installable: boolean;
+};
+
+export type TrustedSourcesView = { defaults: string[]; custom: string[]; all: string[] };
 
 export type ModelProviderView = {
   name: string;
@@ -89,6 +126,16 @@ export type NetworkView = {
   envWarning?: string;
 };
 
+export type DebugRetentionView = { days: number; maxRecords: number };
+export type DebugCallView = {
+  id: number; time: string; game: string; step: number; purpose: string; model: string;
+  ok: boolean; error?: string; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number;
+};
+export type DebugReportView = {
+  calls: DebugCallView[]; games: string[]; retention: DebugRetentionView; file: boolean;
+  totals: { calls: number; failed: number; input: number; cached: number; output: number; cacheShare: number; ms: number; cost?: number };
+};
+
 export type Start = {
   texts: Record<string, string>;
   /** The languages this page is translated into; stories can be told in any other as well. */
@@ -105,10 +152,14 @@ export type Start = {
   network: NetworkView;
   canEditModels: boolean;
   sharedModels: boolean;
+  canDebug?: boolean;
   publicMode?: boolean;
   plugins: (Choice & { labels: Record<string, string>; playerSettings?: SchemaNode; slot?: "main" | "combat" })[];
   permissions: ExternalPluginPermission[];
   canEditPermissions: boolean;
+  installedPacks: InstalledPackView[];
+  trustedSources: TrustedSourcesView;
+  canInstallPacks: boolean;
   canAuthorWorlds?: boolean;
 };
 
