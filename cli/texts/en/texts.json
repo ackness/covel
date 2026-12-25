@@ -142,5 +142,21 @@
   "portrait_name": "Character name",
   "upload_portrait": "Upload portrait",
   "add_to_cast": "Add to cast",
-  "portrait_invalid": "Choose a PNG, JPEG or WebP image (up to 5 MB)."
+  "portrait_invalid": "Choose a PNG, JPEG or WebP image (up to 5 MB).",
+  "permissions": "Permissions",
+  "perm_trusted": "Trusted",
+  "perm_untrusted": "Untrusted",
+  "perm_changed": "Changed",
+  "perm_contracts": "Requested contracts",
+  "perm_no_contracts": "No extra contracts requested",
+  "perm_risk_model": "model@1 can call your AI model and spend money.",
+  "perm_risk_kernel": "kernel@1 can take over the conversation and trigger model calls.",
+  "perm_risk_facts": "facts@1 can read and reveal story secrets.",
+  "perm_risk_values": "values@1 can read hidden world values.",
+  "perm_changed_warning": "Code, texts, or requested contracts changed since last consent. Review before allowing again.",
+  "perm_changed_retry": "Files or requested permissions changed on disk. Review the updated details and try again.",
+  "perm_confirm_changed": "Allow this changed version?",
+  "perm_grant": "Grant consent",
+  "perm_revoke": "Revoke",
+  "perm_digest": "Digest"
 }

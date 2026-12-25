@@ -267,6 +267,20 @@ dialog.settings-dialog > .adjust {
   justify-content: space-between;
   gap: 0.5rem;
 }
+.perm-contracts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.perm-trusted { color: var(--good); }
+.perm-warn { color: var(--muted); }
+.perm-danger, .perm-sensitive { color: var(--danger); }
+.perm-risk { color: var(--muted); font-size: 0.78rem; }
+.perm-digest { font-size: 0.78rem; color: var(--muted); }
+.perm-digest summary { cursor: pointer; }
+.perm-digest code { display: block; margin-top: 0.25rem; word-break: break-all; font-size: 0.74rem; color: var(--text); }
+.perm-confirm { display: flex; flex-direction: column; gap: 0.35rem; }
 .settings-grid {
   display: grid;
   gap: 0.85rem;

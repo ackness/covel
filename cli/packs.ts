@@ -16,7 +16,7 @@ const localized = z.record(z.string(), z.string());
 const named = z.object({ title: localized.refine((t) => Object.keys(t).length > 0, "Expected a title") });
 const theme = named.extend({ modes: z.array(z.enum(["dark", "light"])).min(1).default(["dark"]) });
 const description = named.extend({ summary: localized.default({}) });
-const plugin = description.extend({ uses: z.array(z.string().regex(/^[a-z][a-z0-9-]*@\d+$/)).default([]), id: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/), summary: localized });
+export const pluginManifest = description.extend({ uses: z.array(z.string().regex(/^[a-z][a-z0-9-]*@\d+$/)).default([]), id: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/), summary: localized });
 const world = description.extend({
   extends: idName.optional(),
   cover: imageName.optional(),
@@ -45,6 +45,7 @@ export function parseJson(text: string, path: string) {
 }
 export const readJson = (folder: string, name: string) => parseJson(readFileSync(packFile(folder, name), "utf8"), name);
 export const readWorld = (folder: string) => world.parse(readJson(folder, "world.json"));
+export const readPluginManifest = (folder: string) => pluginManifest.parse(readJson(folder, "plugin.json"));
 export const describe = ({ id, title, summary }: z.infer<typeof description> & { id: string }, language: string) =>
   ({ id, title: pick(title, language) ?? id, summary: pick(summary, language) ?? "" });
 
@@ -70,7 +71,7 @@ export function playerSettingsSchema(schema?: z.ZodObject<z.ZodRawShape>): Schem
 }
 
 type Entry = { folder: string; id: string };
-type PluginEntry = Entry & z.infer<typeof plugin> & { external: boolean; problem?: string; texts?: Texts; settings?: z.ZodObject<z.ZodRawShape> };
+type PluginEntry = Entry & z.infer<typeof pluginManifest> & { external: boolean; problem?: string; texts?: Texts; settings?: z.ZodObject<z.ZodRawShape> };
 export type Packs = ReturnType<typeof findPacks>;
 
 export function describePlugins(packs: Packs, language: string) {
@@ -101,7 +102,7 @@ export function findPacks(options: { worlds?: string; themes?: string; packs?: s
       const id = basename(folder);
       const w = has("world.json") && readWorld(folder);
       const t = has("theme.json") && theme.parse(readJson(folder, "theme.json"));
-      const p = has("plugin.json") && plugin.parse(readJson(folder, "plugin.json"));
+      const p = has("plugin.json") && readPluginManifest(folder);
       if (!w && !t && !p) {
         if (external || folder === extra) throw new Error("Expected world.json, theme.json or plugin.json");
         hosts.add(`official.${id}`);
