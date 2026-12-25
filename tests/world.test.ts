@@ -50,7 +50,9 @@ test("every world can be played, and is the same in its languages", async () => 
     assert.deepEqual(problems, []);
     assert.deepEqual(games.map((game) => game.id), [`${world}-en`, `${world}-zh`]);
     for (const game of games) {
-      const told = game.steps().flatMap(({ changes }) => changes.filter(({ plugin, key }) => plugin === "official.narrator" && key === "talk"));
+      const told = game.steps().flatMap(({ changes }) =>
+        changes.filter(({ plugin, key }) => (plugin === "official.narrator" || plugin === "official.narrator-dialogue") && key === "talk"),
+      );
       assert.match(JSON.stringify(told), /\[facts\].*"assistant"/, "the story has begun");
       assert.doesNotMatch(JSON.stringify(game.steps().map((step) => step.shows)), /\[facts\]/, "secrets are only for the narrator");
     }
