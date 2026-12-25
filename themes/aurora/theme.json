@@ -1,0 +1,8 @@
+{
+  "title": {
+    "en": "Aurora",
+    "zh": "极光",
+    "ja": "オーロラ"
+  },
+  "modes": ["dark", "light"]
+}

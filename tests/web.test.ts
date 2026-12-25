@@ -89,9 +89,13 @@ test("two pages follow one game, each in its own language", async (t) => {
   assert.equal(start.texts.undo, "元に戻す");
   assert.equal(start.texts.follow_world, "世界に合わせる");
   assert.deepEqual(start.themes.map((theme) => [theme.id, theme.title]), [
+      ["abyss", "\u6df1\u6df5"],
+      ["aurora", "\u30aa\u30fc\u30ed\u30e9"],
       ["book", "書物"],
+      ["modern", "\u30e2\u30c0\u30f3"],
       ["nocturne", "夜想"],
       ["panel", "パネル"],
+      ["paper", "\u7d19\u7b8b"],
       ["stage", "舞台"],
     ],);
   const mistport = start.worlds.find((world) => world.id === "mistport");

@@ -1,0 +1,13 @@
+{
+  "gone": "No longer true: {list}",
+  "fallback_rules": "You narrate an interactive story in {language}. Write one concise beat in plain prose or dialogue (Name: \"...\") and stop where the player can act.",
+  "settings.cast.name": "Name",
+  "settings.cast.aliases": "Aliases",
+  "settings.cast.voice": "Voice",
+  "settings.maxSpeakers": "Speakers per turn",
+  "settings.maxSpeakers.description": "Maximum number of characters voiced individually on each turn.",
+  "settings.strategy": "Who speaks next",
+  "settings.strategy.description": "Choose whether addressed characters reply first or characters take turns in order.",
+  "settings.strategy.mention": "Addressed first, then rotate",
+  "settings.strategy.round-robin": "Rotate in order"
+}

@@ -4,6 +4,7 @@ import { castFromScene, mergeCast, type CastMember } from "./dialogue.ts";
 import { el, ICONS, svgIcon } from "./dom.ts";
 import { openGameSettings } from "./settings/game.ts";
 import { createSide } from "./side.ts";
+import { createSoundPlayer } from "./sound.ts";
 import { createStage } from "./stage.ts";
 import { activeMode, address, applyTheme, askRemoval, frame, json, open, post, resolvedTheme, state, t } from "./start.ts";
 import { createStory, drawBlock } from "./story.ts";
@@ -34,7 +35,22 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   });
   const send = el("button", { className: "primary", textContent: t("send") });
   const stopRequest = () => void post(`${path}/stop`, null);
-  const stop = el("button", { className: "stop", hidden: true, textContent: t("stop"), onclick: stopRequest });
+  let isSpectator = false;
+  let autoLeft = 0;
+  let autoTimer: ReturnType<typeof setTimeout> | undefined;
+  const stopAuto = (abort = false) => {
+    autoLeft = 0;
+    if (autoTimer) (clearTimeout(autoTimer), (autoTimer = undefined));
+    if (abort && busy()) stopRequest();
+    update();
+  };
+  const stop = el("button", { className: "stop", hidden: true, textContent: t("stop"), onclick: () => stopAuto(true) });
+  const autoLimit = el("input", { type: "number", min: "1", max: "20", value: "3", ariaLabel: t("auto_limit") });
+  const autoOne = el("button", { type: "button", textContent: t("continue"), onclick: () => void call("main@1/respond", { text: t("auto_prompt") }) });
+  const autoGo = el("button", { type: "button", className: "primary", textContent: t("auto_start"), onclick: () => startAuto() });
+  const autoStatus = el("span", { className: "auto-status", hidden: true });
+  const autoStopBtn = el("button", { type: "button", hidden: true, textContent: t("stop"), onclick: () => stopAuto(true) });
+  const autoBar = el("div", { className: "auto-bar", hidden: true }, autoOne, autoLimit, autoGo, autoStatus, autoStopBtn);
   const editBanner = el(
     "div",
     { className: "editing", hidden: true },
@@ -48,6 +64,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         event.preventDefault();
         const text = input.value.trim();
         if (!text) return;
+        stopAuto(false);
         if (editing) void rewrite(editing.parent, text);
         else void call("main@1/respond", { text });
       },
@@ -99,11 +116,12 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   });
   const side = createSide({ world, onChoose: choose, signal: left.signal });
   const stageView = createStage({ world, signal: left.signal });
+  const sound = createSoundPlayer(left.signal);
   let hasScene = false;
   const readBtn = el("button", { type: "button", ariaPressed: "true", textContent: t("view_read"), onclick: () => setViewMode("read", true) });
   const stageBtn = el("button", { type: "button", ariaPressed: "false", textContent: t("view_stage"), onclick: () => setViewMode("stage", true) });
   const viewToggle = el("div", { className: "view-toggle", role: "group", hidden: true }, readBtn, stageBtn);
-  const main = el("main", { className: "game" }, el("section", { className: "reading" }, storyView.wrap, stageView.root, notice, focus, editBanner, stop, composer), side.panel, details, side.drawer, stageView.historyDialog);
+  const main = el("main", { className: "game" }, el("section", { className: "reading" }, storyView.wrap, stageView.root, notice, focus, editBanner, autoBar, stop, composer), side.panel, details, side.drawer, stageView.historyDialog);
   side.bindMain(main);
 
   function setViewMode(mode: "read" | "stage", savePref = false): void {
@@ -122,7 +140,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
     turnBadge.textContent = turnCount > 0 ? t("turn").replace("{count}", String(turnCount)) : "";
   };
   const adjust = el("button", { type: "button", className: "icon-btn", ariaLabel: t("adjust"), title: t("adjust"), ariaHasPopup: "dialog" }, svgIcon(ICONS.settings));
-  const undo = el("button", { type: "button", textContent: t("undo"), onclick: () => { moreMenu.open = false; void call("kernel@1/undo", null); } });
+  const undo = el("button", { type: "button", textContent: t("undo"), onclick: () => { moreMenu.open = false; stopAuto(false); void call("kernel@1/undo", null); } });
   const mobilePlugins = el("button", { type: "button", className: "menu-mobile-only", textContent: t("plugins"), onclick: () => { moreMenu.open = false; adjust.click(); } });
   const mobileMode = el("button", { type: "button", className: "menu-mobile-only", onclick: () => { moreMenu.open = false; shellControls.toggleMode(); syncMobileMode(); } });
   const mobileSettings = el("button", { type: "button", className: "menu-mobile-only", textContent: t("settings"), onclick: () => { moreMenu.open = false; shellControls.openSettings(); } });
@@ -149,7 +167,33 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   syncMobileMode();
   const needsChoice = () => !focus.classList.contains("ideas") && focus.childElementCount > 0;
 
+  function startAuto(): void {
+    const n = Math.min(20, Math.max(1, Math.trunc(Number(autoLimit.value) || 3)));
+    autoLimit.value = String(n);
+    autoLeft = n;
+    void stepAuto();
+  }
+
+  async function stepAuto(): Promise<void> {
+    if (autoLeft <= 0 || left.signal.aborted || needsChoice() || busy()) return;
+    const before = seen;
+    if (!(await call("main@1/respond", { text: t("auto_prompt") }))) return;
+    if (autoLeft > 0) autoLeft -= 1;
+    update();
+    const schedule = () => {
+      if (autoLeft <= 0 || autoTimer !== undefined || left.signal.aborted || needsChoice() || notice.childNodes.length || busy()) return;
+      autoTimer = setTimeout(() => {
+        autoTimer = undefined;
+        void stepAuto();
+      }, 220);
+      update();
+    };
+    if (seen !== before) schedule();
+    else afterViews = schedule;
+  }
+
   function edit(step?: ShownStep, clear = false): void {
+    stopAuto(false);
     editing = step && step.parent !== null ? { seq: step.seq, parent: step.parent } : undefined;
     storyView.markEditing(editing?.seq);
     editBanner.hidden = !editing;
@@ -163,11 +207,21 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   }
 
   function update(): void {
+    const runningAuto = autoLeft > 0 || autoTimer !== undefined;
     main.ariaBusy = String(busy());
     document.documentElement.dataset.state = busy() ? "working" : notice.childNodes.length ? "failed" : composer.hidden ? "choice" : "idle";
     for (const button of main.querySelectorAll<HTMLButtonElement>(".choices button, .said-edit")) button.disabled = busy();
     send.hidden = busy();
-    stop.hidden = !busy();
+    const showAuto = isSpectator && !needsChoice();
+    stop.hidden = !busy() || showAuto;
+    autoBar.hidden = !showAuto;
+    autoOne.disabled = busy() || runningAuto;
+    autoLimit.disabled = busy() || runningAuto;
+    autoGo.hidden = runningAuto;
+    autoGo.disabled = busy();
+    autoStatus.hidden = !runningAuto;
+    autoStatus.textContent = t("auto_progress").replace("{count}", String(autoLeft));
+    autoStopBtn.hidden = !runningAuto && !busy();
     adjust.disabled = busy() || !adjust.onclick;
     undo.disabled = busy() || !undoable;
     storyView.syncBusy(busy());
@@ -191,6 +245,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
     sending = false;
     if (result.ok) mine.arrived = true;
     else if (!mine.arrived) {
+      stopAuto(false);
       report(result.error, retry ?? (() => void call(name, value, undefined, at)));
       if (name === "kernel@1/change" && result.error.code === "unavailable") notice.append(result.error.message);
       if (text) input.value ||= text;
@@ -240,6 +295,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         working = true; // Until the views come: the game may go on by itself.
         const hasStory = storyView.appendStep(event.step);
         stageView.appendStep(event.step);
+        for (const s of event.step.shows) if (s.block.type === "sound" && !s.block.loop) sound.playOnce(s.block.asset);
         if (event.step.said || hasStory) {
           turnCount += 1;
           updateTurn();
@@ -253,6 +309,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         break;
       case "failed":
         working = false;
+        stopAuto(false);
         report(event.error, () => void open(input.value)); // Whoever opens a game sets it going again.
         break;
       case "views": {
@@ -260,6 +317,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         stageView.clearPreview();
         working = false;
         seen = event.seen;
+        isSpectator = event.on.includes("official.narrator-spectator");
         if (event.scene.length === 0) {
           if (knownCast.size > 0) {
             knownCast.clear();
@@ -269,6 +327,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
           storyView.updateCast([...knownCast.values()]);
         }
         stageView.setScene(event.scene, [...knownCast.values()]);
+        sound.setLoop([...event.scene, ...event.panel, ...event.focus]);
         hasScene = event.scene.some((v) => v.block.type === "card");
         viewToggle.hidden = !hasScene;
         if (!hasScene && stageView.isActive()) setViewMode("read");
@@ -283,6 +342,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
         // Who has to choose cannot type; who only gets ideas can.
         focus.classList.toggle("ideas", focusBlocks.length === 0);
         composer.hidden = focusBlocks.length > 0 && !editing;
+        if (!isSpectator || focusBlocks.length > 0) stopAuto(false);
         if (composer.hidden) {
           if (document.activeElement === document.body) focus.querySelector("button")?.focus(); // The one just used is gone.
         } else if (matchMedia("(hover: hover)").matches) input.focus();
@@ -298,6 +358,7 @@ export async function openGame(encoded: string, draft: string, turn: number): Pr
   }
 
   state.leave = () => {
+    stopAuto(false);
     left.abort();
     delete document.documentElement.dataset.state;
   };

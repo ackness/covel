@@ -5,7 +5,7 @@ import { fail, translate, type Json, type NewGame, type Texts } from "#kernel";
 import { missing, type Packs } from "./packs.ts";
 
 export const EXCLUSIVE_SLOTS = {
-  main: ["official.narrator", "official.narrator-dialogue"] as readonly string[],
+  main: ["official.narrator", "official.narrator-dialogue", "official.narrator-cast", "official.narrator-gm", "official.narrator-spectator"] as readonly string[],
   combat: ["official.combat", "official.combat-dnd"] as readonly string[],
 } as const;
 

@@ -50,7 +50,9 @@ test("every world can be played, and is the same in its languages", async () => 
     assert.deepEqual(problems, []);
     assert.deepEqual(games.map((game) => game.id), [`${world}-en`, `${world}-zh`]);
     for (const game of games) {
-      const told = game.steps().flatMap(({ changes }) => changes.filter(({ plugin, key }) => plugin === "official.narrator" && key === "talk"));
+      const told = game.steps().flatMap(({ changes }) =>
+        changes.filter(({ plugin, key }) => (plugin === "official.narrator" || plugin === "official.narrator-dialogue") && key === "talk"),
+      );
       assert.match(JSON.stringify(told), /\[facts\].*"assistant"/, "the story has begun");
       assert.doesNotMatch(JSON.stringify(game.steps().map((step) => step.shows)), /\[facts\]/, "secrets are only for the narrator");
     }
@@ -67,7 +69,7 @@ test("every game plugin's settings schema converts to JSON Schema", () => {
   }
   assert.deepEqual(
     declared.sort(),
-    ["official.character", "official.checks", "official.combat-dnd", "official.items", "official.lore", "official.narrator", "official.narrator-dialogue", "official.plot", "official.relations", "official.scene", "official.sheet", "official.time"],
+    ["official.character", "official.checks", "official.combat-dnd", "official.items", "official.lore", "official.music", "official.narrator", "official.narrator-cast", "official.narrator-dialogue", "official.narrator-gm", "official.narrator-spectator", "official.plot", "official.relations", "official.scene", "official.sheet", "official.time"],
   );
 });
 

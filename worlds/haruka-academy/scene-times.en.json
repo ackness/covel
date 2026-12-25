@@ -1,0 +1,4 @@
+[
+  { "id": "day", "match": ["Morning", "Lunch", "After School", "Club Hours"] },
+  { "id": "night", "match": ["Dusk", "After Closing"] }
+]
