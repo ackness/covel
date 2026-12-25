@@ -1,16 +1,23 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
+import { createKernel } from "#kernel";
 import { createProgram, loadExtension, loadWorld } from "../cli/program.ts";
 import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 import { readTexts } from "../cli/texts.ts";
-import { describePlugins, findPacks, worldsFolder } from "../cli/packs.ts";
+import { describePlugins, findPacks, themeManifest, validateThemeSettings, worldsFolder } from "../cli/packs.ts";
 import { checkPack } from "../cli/check.ts";
+import { modelDemo } from "../plugins/model-demo/index.ts";
+import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+import type { Start } from "../web/messages.ts";
+import { createWeb } from "../web/server.ts";
 import { fixtureWorlds, mistHarbourFolder } from "./fixtures.ts";
 
 const { plugins: gamePlugins } = await loadPlugins();
@@ -352,4 +359,174 @@ test("the author's example works in both languages and advances the plot on the 
   const errors = (await check()).problems.join("\n");
   assert.match(errors, /zh.*today.*English/);
   assert.match(errors, /zh.*unused/);
+});
+
+test("theme.json declarative settings validate types, targets, and bounds and localize on /start with world themeSettings", async (t) => {
+  const validManifest = themeManifest.parse({
+    title: { en: "Lantern", zh: "\u706f\u7b3c" },
+    modes: ["dark", "light"],
+    settings: {
+      vignette: {
+        type: "boolean",
+        default: true,
+        attr: "data-theme-vignette",
+        label: { en: "Vignette", zh: "\u6697\u89d2" },
+        description: { en: "Soften edges.", zh: "\u67d4\u5316\u8fb9\u7f18\u3002" },
+      },
+      columnWidth: {
+        type: "number",
+        default: 68,
+        min: 52,
+        max: 84,
+        step: 2,
+        unit: "rem",
+        cssVar: "--theme-col-width",
+        label: { en: "Column width", zh: "\u680f\u5bbd" },
+      },
+      ornament: {
+        type: "enum",
+        options: ["minimal", "classic", "gilded"],
+        default: "classic",
+        attr: "data-theme-ornament",
+        label: { en: "Ornament", zh: "\u88c5\u9970" },
+        optionLabels: {
+          minimal: { en: "Minimal", zh: "\u6781\u7b80" },
+          classic: { en: "Classic", zh: "\u7ecf\u5178" },
+          gilded: { en: "Gilded", zh: "\u9540\u91d1" },
+        },
+      },
+      glowColor: {
+        type: "color",
+        default: "#fa0",
+        cssVar: "--theme-glow",
+        label: { en: "Lantern glow", zh: "\u706f\u5149" },
+      },
+    },
+  });
+  assert.equal(validManifest.settings?.glowColor?.default, "#ffaa00", "short hex normalized cleanly");
+
+  // Reject unsafe cssVar, unsafe attr, both/neither target, duplicate target, out-of-range defaults, bad enum, unsafe color, reserved/bad keys.
+  const base = { title: { en: "Bad" } };
+  const label = { en: "Field" };
+  const invalidCases: Record<string, unknown>[] = [
+    { ...base, settings: { a: { type: "color", default: "#112233", cssVar: "--ground", label } } },
+    { ...base, settings: { a: { type: "color", default: "#112233", cssVar: "url(https://evil.example)", label } } },
+    { ...base, settings: { a: { type: "color", default: "#112233", cssVar: "--theme-BAD", label } } },
+    { ...base, settings: { a: { type: "boolean", default: true, attr: "data-state", label } } },
+    { ...base, settings: { a: { type: "boolean", default: true, attr: "data-theme", label } } },
+    { ...base, settings: { a: { type: "boolean", default: true, attr: "onclick", label } } },
+    { ...base, settings: { a: { type: "boolean", default: true, label } } },
+    { ...base, settings: { a: { type: "boolean", default: true, cssVar: "--theme-a", attr: "data-theme-a", label } } },
+    {
+      ...base,
+      settings: {
+        a: { type: "boolean", default: true, cssVar: "--theme-dup", label },
+        b: { type: "boolean", default: false, cssVar: "--theme-dup", label },
+      },
+    },
+    { ...base, settings: { a: { type: "number", default: 120, min: 10, max: 100, cssVar: "--theme-n", label } } },
+    { ...base, settings: { a: { type: "number", default: 5, min: 10, max: 100, cssVar: "--theme-n", label } } },
+    { ...base, settings: { a: { type: "number", default: 10, min: 20, max: 10, cssVar: "--theme-n", label } } },
+    { ...base, settings: { a: { type: "number", default: 10, min: 0, max: 20, step: 0, cssVar: "--theme-n", label } } },
+    { ...base, settings: { a: { type: "number", default: 10, min: 0, max: 20, unit: "vh", cssVar: "--theme-n", label } } },
+    { ...base, settings: { a: { type: "enum", options: ["low", "high"], default: "mid", attr: "data-theme-e", label } } },
+    { ...base, settings: { a: { type: "enum", options: ["low", "low"], default: "low", attr: "data-theme-e", label } } },
+    { ...base, settings: { a: { type: "enum", options: ["Bad Value"], default: "Bad Value", attr: "data-theme-e", label } } },
+    { ...base, settings: { a: { type: "enum", options: ["low"], default: "low", attr: "data-theme-e", label, optionLabels: { ghost: { en: "Ghost" } } } } },
+    { ...base, settings: { a: { type: "color", default: "url(https://evil.example/x.png)", cssVar: "--theme-c", label } } },
+    { ...base, settings: { a: { type: "color", default: "expression(alert(1))", cssVar: "--theme-c", label } } },
+    { ...base, settings: { a: { type: "color", default: "#fff; background: red", cssVar: "--theme-c", label } } },
+    { ...base, settings: { BadKey: { type: "boolean", default: true, attr: "data-theme-k", label } } },
+    { ...base, settings: { constructor: { type: "boolean", default: true, attr: "data-theme-k", label } } },
+    { ...base, settings: { a: { type: "boolean", default: true, attr: "data-theme-k", label: {} } } },
+  ];
+  for (const bad of invalidCases) {
+    assert.throws(() => themeManifest.parse(bad), { name: "ZodError" }, `expected rejection for ${JSON.stringify(bad)}`);
+  }
+
+  // End-to-end findPacks + /start localization + world.json themeSettings validation & exposure.
+  const root = await mkdtemp(join(tmpdir(), "covel-theme-settings-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const themeDir = join(root, "lantern-pack");
+  await mkdir(themeDir, { recursive: true });
+  await writeFile(join(themeDir, "theme.json"), JSON.stringify({
+    title: { en: "Lantern", zh: "\u706f\u7b3c" },
+    modes: ["dark", "light"],
+    settings: {
+      vignette: { type: "boolean", default: true, attr: "data-theme-vignette", label: { en: "Vignette", zh: "\u6697\u89d2" } },
+      columnWidth: { type: "number", default: 68, min: 52, max: 84, step: 2, unit: "rem", cssVar: "--theme-col-width", label: { en: "Column width", zh: "\u680f\u5bbd" } },
+      ornament: {
+        type: "enum",
+        options: ["minimal", "classic"],
+        default: "classic",
+        attr: "data-theme-ornament",
+        label: { en: "Ornament", zh: "\u88c5\u9970" },
+        optionLabels: { minimal: { en: "Minimal", zh: "\u6781\u7b80" }, classic: { en: "Classic", zh: "\u7ecf\u5178" } },
+      },
+      glowColor: { type: "color", default: "#fa0", cssVar: "--theme-glow", label: { en: "Glow", zh: "\u706f\u5149" } },
+    },
+  }));
+  await writeFile(join(themeDir, "theme.css"), ":root { --theme-glow: #ffaa00; }");
+  await writeFile(join(themeDir, "world.json"), JSON.stringify({
+    title: { en: "Lantern Cove", zh: "\u706f\u6e7e" },
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    theme: "lantern-pack",
+    themeSettings: { vignette: false, columnWidth: 72, ornament: "minimal", glowColor: "#369" },
+    settings: { "official.narrator": { world: "A glowing cove." } },
+  }));
+
+  // Bad world with out-of-range themeSettings and bad world with CSS injection value are both rejected by findPacks.
+  const badRangeDir = join(root, "bad-range-world");
+  await mkdir(badRangeDir, { recursive: true });
+  await writeFile(join(badRangeDir, "world.json"), JSON.stringify({
+    title: { en: "Bad Range" },
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    theme: "lantern-pack",
+    themeSettings: { columnWidth: 999 },
+  }));
+  const badCssDir = join(root, "bad-css-world");
+  await mkdir(badCssDir, { recursive: true });
+  await writeFile(join(badCssDir, "world.json"), JSON.stringify({
+    title: { en: "Bad CSS" },
+    main: "official.narrator",
+    plugins: ["official.narrator"],
+    theme: "lantern-pack",
+    themeSettings: { glowColor: "url(https://evil.example/a.png)" },
+  }));
+
+  const packs = findPacks({ packs: root });
+  assert.ok(packs.themes.has("lantern-pack"));
+  assert.ok(packs.worlds.has("lantern-pack"));
+  assert.match(packs.errors.get(badRangeDir) ?? "", /columnWidth.*between 52 and 84/);
+  assert.ok(packs.errors.has(badCssDir), "unsafe CSS in world themeSettings must be rejected");
+  assert.equal(validateThemeSettings(validManifest.settings, { unknownKey: true }).errors.length, 1);
+
+  const { plugins, texts } = await loadPlugins(packs);
+  const kernel = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...plugins], texts });
+  const srv = createWeb({ kernel, hasModel: false, packs }).listen(0, "127.0.0.1");
+  await once(srv, "listening");
+  t.after(() => { srv.closeAllConnections(); srv.close(); });
+  const baseUrl = `http://localhost:${(srv.address() as AddressInfo).port}`;
+
+  const zhStart = (await (await fetch(`${baseUrl}/start?language=zh`)).json()) as Start;
+  const zhTheme = zhStart.themes.find((th) => th.id === "lantern-pack");
+  assert.deepEqual(zhTheme?.settings, {
+    vignette: { type: "boolean", default: true, attr: "data-theme-vignette", label: "\u6697\u89d2" },
+    columnWidth: { type: "number", default: 68, min: 52, max: 84, step: 2, unit: "rem", cssVar: "--theme-col-width", label: "\u680f\u5bbd" },
+    ornament: {
+      type: "enum",
+      options: ["minimal", "classic"],
+      default: "classic",
+      attr: "data-theme-ornament",
+      label: "\u88c5\u9970",
+      optionLabels: { minimal: "\u6781\u7b80", classic: "\u7ecf\u5178" },
+    },
+    glowColor: { type: "color", default: "#ffaa00", cssVar: "--theme-glow", label: "\u706f\u5149" },
+  });
+  const zhWorld = zhStart.worlds.find((w) => w.id === "lantern-pack");
+  assert.deepEqual(zhWorld?.themeSettings, { vignette: false, columnWidth: 72, ornament: "minimal", glowColor: "#336699" });
+  // Built-in themes without settings omit the optional field cleanly.
+  assert.equal("settings" in zhStart.themes.find((th) => th.id === "panel")!, false);
 });

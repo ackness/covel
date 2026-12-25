@@ -3,6 +3,7 @@ import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { fail, pick, translate, type Texts } from "#kernel";
 import type { SchemaNode } from "../web/messages.ts";
+import { sanitizeColor } from "../web/shared/appearance.ts";
 
 export const worldsFolder = join(import.meta.dirname, "../worlds");
 const themesFolder = join(import.meta.dirname, "../themes");
@@ -13,8 +14,80 @@ const idName = z.string().regex(/^[\w-]+$/);
 export const fileName = z.string().regex(/^[\w-]+(\.[\w-]+)*$/);
 export const imageName = fileName.regex(/\.(webp|png|jpg)$/);
 const localized = z.record(z.string(), z.string());
+const nonEmptyLocalized = localized.refine((t) => Object.keys(t).length > 0, "Expected localized text");
 const named = z.object({ title: localized.refine((t) => Object.keys(t).length > 0, "Expected a title") });
-export const themeManifest = named.extend({ modes: z.array(z.enum(["dark", "light"])).min(1).default(["dark"]) });
+const RESERVED_SETTING_KEYS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+const settingKey = z.string().regex(/^[a-z][a-zA-Z0-9-]{0,31}$/).refine((k) => !RESERVED_SETTING_KEYS.has(k), "Reserved setting key");
+const enumOption = z.string().regex(/^[a-z0-9-]{1,32}$/);
+const safeColor = z.string().refine((v) => sanitizeColor(v) !== undefined, "Expected a safe CSS color").transform((v) => sanitizeColor(v)!);
+const settingBase = {
+  label: nonEmptyLocalized,
+  description: nonEmptyLocalized.optional(),
+  cssVar: z.string().regex(/^--theme-[a-z0-9-]{1,40}$/).optional(),
+  attr: z.string().regex(/^data-theme-[a-z0-9-]{1,40}$/).optional(),
+};
+export const themeSettingSpec = z.discriminatedUnion("type", [
+  z.strictObject({ ...settingBase, type: z.literal("boolean"), default: z.boolean() }),
+  z.strictObject({
+    ...settingBase,
+    type: z.literal("number"),
+    default: z.number().finite(),
+    min: z.number().finite(),
+    max: z.number().finite(),
+    step: z.number().finite().positive().optional(),
+    unit: z.enum(["", "px", "rem", "em", "%"]).optional(),
+  }),
+  z.strictObject({
+    ...settingBase,
+    type: z.literal("enum"),
+    options: z.array(enumOption).min(1).max(32),
+    default: enumOption,
+    optionLabels: z.record(z.string(), nonEmptyLocalized).optional(),
+  }),
+  z.strictObject({ ...settingBase, type: z.literal("color"), default: safeColor }),
+]).superRefine((spec, ctx) => {
+  if ((spec.cssVar !== undefined) === (spec.attr !== undefined)) {
+    ctx.addIssue({ code: "custom", message: "Expected exactly one of cssVar or attr" });
+  }
+  if (spec.type === "number") {
+    if (spec.min > spec.max) ctx.addIssue({ code: "custom", path: ["min"], message: "min must not exceed max" });
+    if (spec.default < spec.min || spec.default > spec.max) {
+      ctx.addIssue({ code: "custom", path: ["default"], message: "default must lie between min and max" });
+    }
+  }
+  if (spec.type === "enum") {
+    const seen = new Set(spec.options);
+    if (seen.size !== spec.options.length) ctx.addIssue({ code: "custom", path: ["options"], message: "Duplicate option" });
+    if (!seen.has(spec.default)) ctx.addIssue({ code: "custom", path: ["default"], message: "default must be one of options" });
+    if (spec.optionLabels) {
+      for (const opt of Object.keys(spec.optionLabels)) {
+        if (!seen.has(opt)) ctx.addIssue({ code: "custom", path: ["optionLabels", opt], message: `Unknown option ${opt}` });
+      }
+    }
+  }
+});
+export type ThemeSettingSpec = z.output<typeof themeSettingSpec>;
+export type ThemeSettingValue = string | number | boolean;
+const themeSettingsRecord = z.record(settingKey, themeSettingSpec).superRefine((map, ctx) => {
+  const entries = Object.entries(map);
+  if (entries.length > 32) ctx.addIssue({ code: "custom", message: "Too many theme settings" });
+  const targets = new Set<string>();
+  for (const [key, spec] of entries) {
+    const target = spec.cssVar ?? spec.attr!;
+    if (targets.has(target)) ctx.addIssue({ code: "custom", path: [key], message: `Duplicate target ${target}` });
+    targets.add(target);
+  }
+});
+export const themeManifest = named.extend({
+  modes: z.array(z.enum(["dark", "light"])).min(1).default(["dark"]),
+  settings: themeSettingsRecord.optional(),
+});
+const worldThemeSettingValue = z.union([
+  z.boolean(),
+  z.number().finite(),
+  z.string().refine((v) => enumOption.safeParse(v).success || sanitizeColor(v) !== undefined, "Expected an enum option or safe CSS color"),
+]);
+const worldThemeSettings = z.record(settingKey, worldThemeSettingValue).refine((m) => Object.keys(m).length <= 32, "Too many theme settings");
 const description = named.extend({ summary: localized.default({}) });
 export const pluginManifest = description.extend({ uses: z.array(z.string().regex(/^[a-z][a-z0-9-]*@\d+$/)).default([]), id: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/), summary: localized });
 const world = description.extend({
@@ -22,6 +95,7 @@ const world = description.extend({
   cover: imageName.optional(),
   theme: idName.optional(),
   style: fileName.regex(/\.css$/).optional(),
+  themeSettings: worldThemeSettings.optional(),
   main: z.string().optional(),
   first: z.string().optional(),
   plugins: z.array(z.string()).optional(),
@@ -29,6 +103,36 @@ const world = description.extend({
 }).refine((w) => w.extends || w.main, { path: ["main"], message: "Expected a main plugin or extends" })
   .refine((w) => w.extends || w.plugins, { path: ["plugins"], message: "Expected a list of plugins" })
   .transform((w) => ({ ...w, plugins: w.plugins ?? [] }));
+
+/** Validates world or player themeSettings overrides against a theme's declared setting specs. */
+export function validateThemeSettings(
+  specs: Record<string, ThemeSettingSpec> | undefined,
+  values: Record<string, ThemeSettingValue>,
+): { valid: Record<string, ThemeSettingValue>; errors: string[] } {
+  const valid: Record<string, ThemeSettingValue> = {};
+  const errors: string[] = [];
+  for (const [key, value] of Object.entries(values)) {
+    const spec = specs && Object.hasOwn(specs, key) ? specs[key] : undefined;
+    if (!spec) { errors.push(`themeSettings.${key}: unknown setting`); continue; }
+    if (spec.type === "boolean") {
+      if (typeof value !== "boolean") errors.push(`themeSettings.${key}: expected boolean`);
+      else valid[key] = value;
+    } else if (spec.type === "number") {
+      if (typeof value !== "number" || !Number.isFinite(value) || value < spec.min || value > spec.max) {
+        errors.push(`themeSettings.${key}: expected number between ${spec.min} and ${spec.max}`);
+      } else valid[key] = value;
+    } else if (spec.type === "enum") {
+      if (typeof value !== "string" || !spec.options.includes(value)) {
+        errors.push(`themeSettings.${key}: expected one of ${spec.options.join(", ")}`);
+      } else valid[key] = value;
+    } else {
+      const clean = typeof value === "string" ? sanitizeColor(value) : undefined;
+      if (!clean) errors.push(`themeSettings.${key}: expected safe CSS color`);
+      else valid[key] = clean;
+    }
+  }
+  return { valid, errors };
+}
 
 export function packFile(folder: string, name: string) {
   const path = join(folder, name);
@@ -148,6 +252,17 @@ export function findPacks(options: { worlds?: string; themes?: string; packs?: s
     if (w.extends && (!worlds.has(w.extends) || worlds.get(w.extends)?.extends)) {
       errors.set(w.folder, `Unknown base world ${w.extends}`);
       worlds.delete(id);
+      continue;
+    }
+    if (w.themeSettings) {
+      const theme = themes.get(w.theme ?? (w.extends ? worlds.get(w.extends)?.theme : undefined) ?? "panel");
+      if (theme) {
+        const checked = validateThemeSettings(theme.settings, w.themeSettings);
+        if (checked.errors.length > 0) {
+          errors.set(w.folder, checked.errors.join("\n"));
+          worlds.delete(id);
+        }
+      }
     }
   }
   return { worlds, themes, plugins, errors };

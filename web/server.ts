@@ -12,7 +12,7 @@ import {
   listInstalledPacks, packSlugSchema, prepareUpdatePack, prepareZipPack, readTrustedSources, removeInstalledPack, removeTrustedSource,
 } from "../cli/install.ts";
 import { describeModels, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
-import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, type Packs } from "../cli/packs.ts";
+import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, validateThemeSettings, type Packs, type ThemeSettingSpec } from "../cli/packs.ts";
 import { extensionOf, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { describeNetwork, resolveProxyFetch, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
 import { readTexts } from "../cli/texts.ts";
@@ -25,7 +25,7 @@ import { ZIP_LIMITS } from "../cli/zip.ts";
 import { MAX_IMAGE_BYTES, type AssetStore } from "../plugins/assets/index.ts";
 import { debugRetentionSchema, type DebugStore } from "../plugins/debug-jsonl/index.ts";
 import { estimateCost } from "../plugins/models/index.ts";
-import type { Branch, ReplyVersion, ScreenEvent, ShownStep, Start } from "./messages.ts";
+import type { Branch, ReplyVersion, ScreenEvent, ShownStep, Start, ThemeSettingMeta } from "./messages.ts";
 import type { PublicVisitors, VisitorSession } from "./visitors.ts";
 
 /** The command line and the page say many of the same things, so they share their words. */
@@ -255,13 +255,46 @@ export function createWeb(options: WebOptions) {
   const safeProblem = (text: string | undefined) => text?.replace(/\. Review the code first, then run:.*$/, "");
   const describeWorlds = (language: string) => {
     const all = [...packs.worlds.values()], choice = (w: typeof all[number]) => ({ ...describe(w, language), problem: safeProblem(missing(packs, w.plugins)) });
-    return all.filter((w) => !w.extends).map((w) => ({
-      ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style, main: w.main!, plugins: w.plugins,
-      ...(canAuthorWorlds && isEditableWorldPack(w.folder, packsDir) ? { editable: true } : {}),
-      extensions: all.filter((extension) => extension.extends === w.id).map(choice),
-    }));
+    return all.filter((w) => !w.extends).map((w) => {
+      const boundTheme = packs.themes.get(w.theme ?? "panel");
+      const themeSettings = w.themeSettings && boundTheme?.settings ? validateThemeSettings(boundTheme.settings, w.themeSettings).valid : undefined;
+      return {
+        ...choice(w), cover: w.cover && `${w.id}/${w.cover}`, theme: w.theme, style: w.style,
+        ...(themeSettings && Object.keys(themeSettings).length > 0 ? { themeSettings } : {}),
+        main: w.main!, plugins: w.plugins,
+        ...(canAuthorWorlds && isEditableWorldPack(w.folder, packsDir) ? { editable: true } : {}),
+        extensions: all.filter((extension) => extension.extends === w.id).map(choice),
+      };
+    });
   };
-  const describeThemes = (language: string) => [...packs.themes.values()].map(({ id, title, modes }) => ({ id, title: pick(title, language) ?? id, modes }));
+  const localizeThemeSettings = (settings: Record<string, ThemeSettingSpec> | undefined, language: string): Record<string, ThemeSettingMeta> | undefined => {
+    if (!settings || Object.keys(settings).length === 0) return undefined;
+    const textOf = (map: Record<string, string>, fallback: string) => pick(map, language) ?? Object.values(map)[0] ?? fallback;
+    return Object.fromEntries(
+      Object.entries(settings).map(([key, spec]) => {
+        const base = {
+          label: textOf(spec.label, key),
+          ...(spec.description ? { description: textOf(spec.description, "") } : {}),
+          ...(spec.cssVar ? { cssVar: spec.cssVar } : { attr: spec.attr! }),
+        };
+        if (spec.type === "enum") {
+          const optionLabels = spec.optionLabels
+            ? Object.fromEntries(Object.entries(spec.optionLabels).map(([opt, labels]) => [opt, textOf(labels, opt)]))
+            : undefined;
+          return [key, { ...base, type: "enum" as const, options: spec.options, default: spec.default, ...(optionLabels ? { optionLabels } : {}) }];
+        }
+        if (spec.type === "number") {
+          return [key, { ...base, type: "number" as const, default: spec.default, min: spec.min, max: spec.max, ...(spec.step !== undefined ? { step: spec.step } : {}), ...(spec.unit !== undefined ? { unit: spec.unit } : {}) }];
+        }
+        return [key, { ...base, type: spec.type, default: spec.default } as ThemeSettingMeta];
+      }),
+    );
+  };
+  const describeThemes = (language: string) =>
+    [...packs.themes.values()].map(({ id, title, modes, settings }) => {
+      const localized = localizeThemeSettings(settings, language);
+      return { id, title: pick(title, language) ?? id, modes, ...(localized ? { settings: localized } : {}) };
+    });
   const describePluginViews = (language: string) => describePlugins(packs, language).map((p) => { const slot = pluginSlot(p.id); return slot ? { ...p, slot } : p; });
   const localizePack = (record: ReturnType<typeof listInstalledPacks>[number], language: string) => {
     const title = (packs.worlds.get(record.slug)?.title && pick(packs.worlds.get(record.slug)!.title, language))
