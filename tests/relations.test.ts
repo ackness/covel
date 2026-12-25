@@ -299,15 +299,19 @@ test("relations survive undo, second route, restart, download/restore, plugin of
   assert.equal(cli.status, 0, cli.stderr);
   assert.match(cli.stdout, /\[Relations\] Su Yao \u2192 Tide Guild Archivist \(Ally\)/);
 
-  // Simple fixture mist-harbour & mistport stay completely unchanged (no Relations tab/card).
-  for (const [name, folder] of [["mist-harbour", mistHarbourFolder], ["mistport", join(worldsFolder, "mistport")]] as const) {
-    const { start } = await loadWorld(folder, "en");
-    assert.ok(!start.plugins.includes("official.relations"));
-    const app = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins], texts: officialTexts });
-    const w = await app.create({ id: name, ...start, first: undefined });
-    await w.resume();
-    assert.ok(!(await w.views()).some((v) => v.plugin === "official.relations"));
-  }
+  // Simple fixture mist-harbour stays completely unchanged (no Relations tab/card), while mistport ships official.relations.
+  const { start: plainStart } = await loadWorld(mistHarbourFolder, "en");
+  assert.ok(!plainStart.plugins.includes("official.relations"));
+  const plainApp = createKernel({ plugins: [storageSqlite(":memory:"), modelDemo(), ...gamePlugins], texts: officialTexts });
+  const plainWorld = await plainApp.create({ id: "mist-harbour", ...plainStart, first: undefined });
+  await plainWorld.resume();
+  assert.ok(!(await plainWorld.views()).some((v) => v.plugin === "official.relations"));
+
+  const { start: mistportStart } = await loadWorld(join(worldsFolder, "mistport"), "en");
+  assert.ok(mistportStart.plugins.includes("official.relations"));
+  const mistportWorld = await plainApp.create({ id: "mistport", ...mistportStart, first: undefined });
+  await mistportWorld.resume();
+  assert.ok((await mistportWorld.views()).some((v) => v.plugin === "official.relations"));
 });
 
 test("revealing a hidden entity supersedes its configured mutual edge and >100 entities chunk cleanly", async () => {

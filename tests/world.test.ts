@@ -564,5 +564,8 @@ test("theme.json declarative settings validate types, targets, and bounds and lo
   assert.deepEqual(zhWorld?.themeSettings, { vignette: false, columnWidth: 72, ornament: "minimal", glowColor: "#336699" });
   // Themes without settings omit the optional field cleanly; built-in `default` ships localized declarative settings.
   assert.equal("settings" in zhStart.themes.find((th) => th.id === "plain-theme")!, false);
-  assert.deepEqual(Object.keys(zhStart.themes.find((th) => th.id === "default")?.settings ?? {}), ["accent", "density", "stageFraming"]);
+  assert.deepEqual(
+    Object.keys(zhStart.themes.find((th) => th.id === "default")?.settings ?? {}),
+    ["accent", "density", "stageFraming", "homeLayout"],
+  );
 });

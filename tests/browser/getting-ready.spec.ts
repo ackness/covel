@@ -34,7 +34,9 @@ test("getting ready keeps 2-click default start collapsed and supports choosing 
 
   await startDemoGame(def.page, { world: "Mistport: Quiet Fog" });
   const drawer = await openGameSettings(def.page);
-  assert.equal(await drawer.getByRole("switch", { name: /^Time\b/ }).isChecked(), false);
+  assert.equal(await drawer.getByRole("switch", { name: /^Encounter\b/ }).isChecked(), false);
+  assert.equal(await drawer.getByRole("switch", { name: /^Relations\b/ }).isChecked(), true);
+  assert.equal(await drawer.getByRole("switch", { name: /^Time\b/ }).isChecked(), true);
   await drawer.getByRole("button", { name: "Close" }).click();
   await drawer.waitFor({ state: "hidden" });
   def.assertNoErrors();
@@ -56,10 +58,10 @@ test("getting ready keeps 2-click default start collapsed and supports choosing 
   await assertNoOverflow(custom.page, "desktop home expanded");
 
   await startDemoGame(custom.page);
-  // Time panel appears because tabletop-rpg enabled official.time!
   await custom.page.locator('[data-slot="side-panel"] [role="tab"]', { hasText: "Time" }).waitFor({ state: "visible" });
   const drawer2 = await openGameSettings(custom.page);
   assert.equal(await drawer2.getByRole("switch", { name: /^Encounter\b/ }).isChecked(), true);
+  assert.equal(await drawer2.getByRole("switch", { name: /^Relations\b/ }).isChecked(), false);
   assert.equal(await drawer2.getByRole("switch", { name: /^Guide\b/ }).isChecked(), false);
   await drawer2.getByRole("button", { name: "Close" }).click();
   await drawer2.waitFor({ state: "hidden" });
