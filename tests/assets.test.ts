@@ -1,0 +1,273 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createKernel, definePlugin, main, view } from "#kernel";
+import { assets, type AssetInfo } from "#contracts/assets";
+import { review } from "#contracts/review";
+import { findPacks } from "../cli/packs.ts";
+import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
+import { createProgram } from "../cli/program.ts";
+import { assetsPlugin, createAssetStore, detectAssetMime } from "../plugins/assets/index.ts";
+import { modelDemo } from "../plugins/model-demo/index.ts";
+import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
+
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+const WEBP = Buffer.concat([Buffer.from("RIFF"), Buffer.from([12, 0, 0, 0]), Buffer.from("WEBPVP8 "), Buffer.from([0, 0, 0, 0])]);
+const WAV = Buffer.concat([Buffer.from("RIFF"), Buffer.from([12, 0, 0, 0]), Buffer.from("WAVEfmt "), Buffer.from([0, 0, 0, 0])]);
+const OGG = Buffer.concat([Buffer.from("OggS"), Buffer.from([0, 2, 0, 0])]);
+const WEBM = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x93, 0x42, 0x82, 0x84]), Buffer.from("webm")]);
+const MP3_ID3 = Buffer.concat([Buffer.from("ID3"), Buffer.from([3, 0, 0, 0, 0, 0, 0, 0xff, 0xfb, 0x90, 0x00])]);
+const MP3_SYNC = Buffer.from([0xff, 0xfb, 0x90, 0x64, 0x00, 0x00]);
+
+test("detectAssetMime accepts allowlisted image and audio formats and rejects unsafe files", () => {
+  assert.equal(detectAssetMime(PNG)?.mime, "image/png");
+  assert.equal(detectAssetMime(JPEG)?.mime, "image/jpeg");
+  assert.equal(detectAssetMime(WEBP)?.mime, "image/webp");
+  assert.equal(detectAssetMime(WAV)?.mime, "audio/wav");
+  assert.equal(detectAssetMime(OGG)?.mime, "audio/ogg");
+  assert.equal(detectAssetMime(WEBM)?.mime, "audio/webm");
+  assert.equal(detectAssetMime(MP3_ID3)?.mime, "audio/mpeg");
+  assert.equal(detectAssetMime(MP3_SYNC)?.mime, "audio/mpeg");
+
+  for (const unsafe of [
+    Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
+    Buffer.from("<!DOCTYPE html><html><script>alert(1)</script></html>"),
+    Buffer.from("export default function evil() {}"),
+    Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00]), // ELF binary
+    Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x93, 0x42, 0x82, 0x88]), Buffer.from("matroska")]),
+    Buffer.alloc(0),
+  ]) {
+    assert.equal(detectAssetMime(unsafe), null);
+  }
+});
+
+test("AssetStore handles reserve, put, fail, persistence, filters, quotas, MIME/size/path validation and delete", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-assets-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const assetsDir = join(dir, "assets");
+  const store = createAssetStore(assetsDir, { maxImageBytes: 256, maxAudioBytes: 512, maxTotalBytes: 600 });
+
+  // Reserve -> pending -> put -> ready
+  const pending = store.reserve({ kind: "image", label: "Mio portrait", gameId: "g1" });
+  assert.equal(pending.status, "pending");
+  assert.match(pending.id, /^asset-[a-z0-9]+$/);
+  assert.equal(store.read(pending.id), null);
+  assert.equal(store.info(pending.id)?.status, "pending");
+
+  // Kind mismatch and declared MIME mismatch refused cleanly while keeping pending state.
+  assert.throws(() => store.put({ id: pending.id, data: OGG }), { code: "invalid_input" });
+  assert.throws(() => store.put({ id: pending.id, mime: "image/jpeg", data: PNG }), { code: "invalid_input" });
+  assert.throws(() => store.put({ id: pending.id, mime: "image/svg+xml", data: Buffer.from("<svg/>") }), { code: "invalid_input" });
+  assert.throws(() => store.put({ id: pending.id, data: "not-valid-base64!!!" }), { code: "invalid_input" });
+  assert.equal(store.info(pending.id)?.status, "pending");
+
+  // Finalize with valid PNG bytes (base64).
+  const ready = store.put({ id: pending.id, mime: "image/png", data: PNG.toString("base64") });
+  assert.equal(ready.status, "ready");
+  assert.equal(ready.mime, "image/png");
+  assert.equal(ready.bytes, PNG.length);
+  assert.equal(ready.label, "Mio portrait");
+  assert.equal(ready.gameId, "g1");
+  assert.deepEqual(store.read(pending.id)?.bytes, PNG);
+
+  // Finalized asset cannot be overwritten or failed.
+  assert.throws(() => store.put({ id: pending.id, data: JPEG }), { code: "conflict" });
+  assert.throws(() => store.fail({ id: pending.id, reason: "late" }), { code: "conflict" });
+
+  // Reserve -> fail -> failed.
+  const doomed = store.reserve({ kind: "audio", label: "Line 1", gameId: "g1" });
+  const failed = store.fail({ id: doomed.id, reason: "provider timeout" });
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.reason, "provider timeout");
+
+  // Direct put for audio + size and total quota enforcement.
+  const audio = store.put({ kind: "audio", mime: "audio/webm; codecs=opus", data: WEBM, gameId: "g2" });
+  assert.equal(audio.status, "ready");
+  assert.equal(audio.mime, "audio/webm");
+  assert.throws(() => store.put({ kind: "image", data: Buffer.concat([PNG, Buffer.alloc(300)]) }), { code: "save_too_large" });
+  assert.throws(() => store.put({ kind: "audio", data: Buffer.concat([OGG, Buffer.alloc(508)]) }), { code: "save_too_large" });
+  assert.throws(() => store.put({ kind: "audio", data: Buffer.concat([OGG, Buffer.alloc(540)]) }), { code: "save_too_large" });
+
+  // Path traversal & invalid ids rejected.
+  for (const badId of ["../secret", "asset-a/b", "asset-..", "/etc/passwd", "plain"]) {
+    assert.throws(() => store.info(badId), { code: "invalid_input" });
+    assert.throws(() => store.read(badId), { code: "invalid_input" });
+    assert.throws(() => store.delete(badId), { code: "invalid_input" });
+  }
+
+  // Symlinked storage dir refused.
+  const linkDir = join(dir, "link-assets");
+  await symlink(assetsDir, linkDir);
+  assert.throws(() => createAssetStore(linkDir), { code: "not_allowed" });
+
+  // Persistence across store reload + list filters + delete freeing bytes.
+  const reloaded = createAssetStore(assetsDir, { maxImageBytes: 256, maxAudioBytes: 512, maxTotalBytes: 600 });
+  assert.deepEqual(reloaded.read(ready.id)?.bytes, PNG);
+  assert.equal(reloaded.list({ gameId: "g1" }).items.length, 2);
+  assert.equal(reloaded.list({ kind: "audio", status: "ready" }).items.length, 1);
+  assert.equal(reloaded.list().totalBytes, PNG.length + WEBM.length);
+
+  reloaded.delete(ready.id);
+  assert.equal(reloaded.info(ready.id), null);
+  assert.equal(reloaded.read(ready.id), null);
+  assert.equal(reloaded.list().totalBytes, WEBM.length);
+  assert.throws(() => reloaded.delete(ready.id), { code: "not_found" });
+});
+
+test("late-arriving assets stay bound to their original step across turns, undo, branches, restart and restore", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-assets-flow-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const db = join(dir, "games.db");
+  const assetsDir = join(dir, "assets");
+  const store = createAssetStore(assetsDir);
+  let reservedId = "";
+
+  const illustrator = definePlugin({ id: "test.illustrator", uses: { assets } }).provide(review, {
+    async review({ news }, ctx) {
+      if (!news.includes("paint")) return null;
+      const info = await ctx.use.assets.reserve({ kind: "image", label: "Harbour sketch" });
+      reservedId = info.id;
+      await ctx.show({ type: "card", title: "Illustration", image: info.id });
+      return null;
+    },
+  });
+
+  const { plugins: official, texts } = await loadPlugins();
+  const makeKernel = (s = store) =>
+    createKernel({ plugins: [storageSqlite(db), assetsPlugin(s), modelDemo(), illustrator, ...official], texts });
+
+  const kernel = makeKernel();
+  const game = await kernel.create({
+    id: "g",
+    main: "official.narrator",
+    plugins: ["official.narrator", "test.illustrator"],
+    settings: { "official.narrator": { world: "By the sea." } },
+  });
+  await game.resume();
+  const beforePaint = game.steps().at(-1)!.seq;
+
+  // Step reserves asset id immediately and shows card with pending asset id.
+  assert.ok((await game.call("main@1/respond", { text: "Please paint the lighthouse" })).ok);
+  const paintSeq = game.steps().at(-1)!.seq;
+  assert.match(reservedId, /^asset-[a-z0-9]+$/);
+  assert.equal(store.info(reservedId)?.status, "pending");
+
+  // Player moves on, then rewinds and branches BEFORE the image bytes arrive.
+  assert.ok((await game.call("main@1/respond", { text: "Walk away" })).ok);
+  assert.ok((await game.call("kernel@1/goto", { step: beforePaint })).ok);
+  assert.ok((await game.call("main@1/respond", { text: "Read quietly" })).ok);
+
+  // Late bytes arrive asynchronously after branching!
+  store.put({ id: reservedId, mime: "image/webp", data: WEBP });
+  assert.equal(store.info(reservedId)?.status, "ready");
+
+  // Current branch (without painting) does NOT contain the late card.
+  assert.equal(
+    game.steps().some((s) => s.shows.some((sh) => sh.block.type === "card" && sh.block.image === reservedId)),
+    false,
+  );
+
+  // Switching back to paintSeq finds the exact card, now backed by ready bytes, and survives restart + restore!
+  assert.ok((await game.call("kernel@1/goto", { step: paintSeq })).ok);
+  const reopened = await makeKernel(createAssetStore(assetsDir)).open("g");
+  assert.equal(
+    reopened.steps().some((s) => s.shows.some((sh) => sh.block.type === "card" && sh.block.image === reservedId)),
+    true,
+  );
+  const restored = await makeKernel(createAssetStore(assetsDir)).restore("copy", await kernel.save("g"));
+  assert.equal(
+    restored.steps().some((s) => s.shows.some((sh) => sh.block.type === "card" && sh.block.image === reservedId)),
+    true,
+  );
+});
+
+test("sandboxed external plugin can reserve, put, and inspect assets@1 while player-only delete and unsafe files stay blocked", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "covel-assets-sandbox-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const packsDir = join(dir, "packs");
+  const packDir = join(packsDir, "painter");
+  const gamesPath = join(dir, "games.db");
+  await mkdir(packDir, { recursive: true });
+
+  await writeFile(join(packDir, "plugin.json"), JSON.stringify({
+    id: "ann.painter",
+    title: { en: "Painter" },
+    summary: { en: "Sandboxed asset tester" },
+    uses: ["assets@1"],
+  }));
+  await writeFile(join(packDir, "index.ts"), `
+    import { definePlugin, main, view } from "#kernel";
+    import { assets } from "#contracts/assets";
+    import { z } from "zod";
+    const PNG = "${PNG.toString("base64")}";
+    export default definePlugin({
+      id: "ann.painter",
+      uses: { assets },
+      state: { last: z.string().nullable().default(null) },
+    })
+      .provide(main, {
+        async takeOver() { return null; },
+        async respond({ text }, ctx) {
+          if (text === "svg") {
+            await ctx.use.assets.put({ kind: "image", data: "${Buffer.from("<svg/>").toString("base64")}" });
+            return null;
+          }
+          if (text === "delete") {
+            const id = await ctx.state.get("last");
+            if (id) await ctx.use.assets.delete({ id });
+            return null;
+          }
+          const pending = await ctx.use.assets.reserve({ kind: "image", label: text });
+          const ready = await ctx.use.assets.put({ id: pending.id, mime: "image/png", data: PNG });
+          await ctx.state.set("last", ready.id);
+          await ctx.show({ type: "card", title: text, image: ready.id });
+          return null;
+        },
+      })
+      .provide(view, {
+        async show(_, ctx) {
+          const id = await ctx.state.get("last");
+          if (!id) return [];
+          const info = await ctx.use.assets.info({ id });
+          return info ? [{ place: "panel", block: { type: "card", title: info.status, image: info.id } }] : [];
+        },
+      });
+  `);
+  await writeFile(join(packDir, "world.json"), JSON.stringify({
+    title: { en: "Painter World" },
+    main: "ann.painter",
+    plugins: ["ann.painter"],
+  }));
+  await writeFile(join(dir, "trusted.json"), JSON.stringify({
+    "ann.painter": consent(snapshot(packDir).digest, ["assets@1"]),
+  }));
+
+  const { kernel, assets: store } = await createProgram({ games: gamesPath, packs: packsDir, models: join(dir, "none.json") });
+  const game = await kernel.create({ id: "g", main: "ann.painter", plugins: ["ann.painter"] });
+  await game.resume();
+
+  // Sandboxed reserve + put + info succeeds and persists beside games.db!
+  assert.ok((await game.call("main@1/respond", { text: "Sunset" })).ok);
+  const list = store.list();
+  assert.equal(list.items.length, 1);
+  const item = list.items[0] as AssetInfo;
+  assert.equal(item.status, "ready");
+  assert.equal(item.mime, "image/png");
+  assert.deepEqual(store.read(item.id)?.bytes, PNG);
+
+  // Unsafe SVG rejected cleanly inside sandbox.
+  const badSvg = await game.call("main@1/respond", { text: "svg" });
+  assert.equal(!badSvg.ok && badSvg.error.code, "invalid_input");
+
+  // Sandboxed plugin cannot call player-only assets@1/delete.
+  const badDel = await game.call("main@1/respond", { text: "delete" });
+  assert.equal(!badDel.ok && badDel.error.code, "not_allowed");
+  assert.equal(store.info(item.id)?.status, "ready");
+
+  // Player CAN delete via assets@1/delete.
+  assert.ok((await game.call("assets@1/delete", { id: item.id })).ok);
+  assert.equal(store.info(item.id), null);
+});
