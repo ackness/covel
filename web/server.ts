@@ -385,7 +385,8 @@ export function createWeb(options: WebOptions) {
         if (url.pathname === "/models") {
           if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
           const input = await body(request, saveModelsSchema);
-          return sendJson(response, { ok: true, modelConfig: saveModels(modelsPath, input) });
+          const modelConfig = saveModels(modelsPath, input);
+          return sendJson(response, { ok: true, modelConfig, hasSpeech: Boolean(modelConfig.text.speech) && Boolean(assets) });
         }
         const input = await body(request, testModelSchema);
         return sendJson(response, await testModelConnection(modelsPath, input, { fetch: options.testFetch }));

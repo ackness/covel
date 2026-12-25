@@ -226,6 +226,7 @@ export async function synthesizeSpeech(
   let target: { name: string; apiKey?: string; model: SpeechModel };
   try { target = resolveSpeechTarget(config, keys, input.purpose ?? "speech", options.fetch ?? sourceFetch); }
   catch (error) { const f = toFailure(error); throw fail(f.code === "internal" ? "unavailable" : f.code, clean(f.message)); }
+  if (options.signal?.aborted) throw fail("cancelled", "Stopped");
   const reserved = options.assets
     ? await options.assets.reserve({ kind: "audio", label: (input.label ?? input.text).trim().slice(0, 120) || undefined, gameId: input.gameId })
     : undefined;
@@ -251,7 +252,8 @@ export async function synthesizeSpeech(
     const cleaned = clean(raw.startsWith(`${target.name} `) ? raw : `${target.name} failed: ${raw}`, target.apiKey);
     if (reserved && options.assets) try { await options.assets.fail({ id: reserved.id, reason: cleaned.slice(0, 300) }); } catch {}
     const { code } = toFailure(error);
-    throw fail(code === "save_too_large" || code === "invalid_input" ? code : "unavailable", cleaned, { retryable: !abortSignal.aborted && temporary(error) });
+    const outCode = options.signal?.aborted ? "cancelled" : code === "save_too_large" || code === "invalid_input" ? code : "unavailable";
+    throw fail(outCode, cleaned, { retryable: !abortSignal.aborted && temporary(error) });
   }
 }
 

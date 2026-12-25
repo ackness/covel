@@ -290,13 +290,13 @@ export function createModelsSection(): HTMLElement {
       saveBtn.disabled = true;
       statusMsg.className = "models-status";
       statusMsg.textContent = "";
-      const res = await post<{ ok: true; modelConfig: Start["modelConfig"] }>("/models", { providers, text, params, prices });
+      const res = await post<{ ok: true; modelConfig: Start["modelConfig"]; hasSpeech?: boolean }>("/models", { providers, text, params, prices });
       saveBtn.disabled = false;
       if ("ok" in res && res.ok) {
         state.info.modelConfig = res.modelConfig;
         state.info.models = res.modelConfig.text;
         state.info.hasModel = Boolean(res.modelConfig.text.default);
-        state.info.hasSpeech = Boolean(res.modelConfig.text.speech);
+        state.info.hasSpeech = res.hasSpeech ?? Boolean(res.modelConfig.text.speech);
         dispatchEvent(new Event("covel:models"));
         document.querySelector(".no-model-bar")?.toggleAttribute("hidden", state.info.hasModel);
         document.querySelector(".model-guide")?.toggleAttribute("hidden", state.info.hasModel);
