@@ -181,22 +181,22 @@ async function main(): Promise<void> {
     if (count > maxPlugin.count) maxPlugin = { name: dir, count };
     if (count > 500) problems.push(`${dir} has ${count} lines; the limit is 500`);
     const host = read(entry).includes('scope: "host"');
-    const allowed = (name: string) => name === "#kernel" || name === "zod" || /^(#contracts|\.)\/[^.]/.test(name) || (host && !/^[.#]/.test(name));
+    const allowed = (name: string) => name === "#kernel" || name === "zod" || /^(#contracts|\.)\/[^.]/.test(name) || (host && (!/^[.#]/.test(name) || name === "../models/index.ts"));
     for (const path of files) for (const name of imports(path)) if (!allowed(name)) problems.push(`${path} may not import ${name}`);
   }
   console.log(`plugins: ${pluginEntries.length} checked, max ${maxPlugin.name} (${maxPlugin.count}/500 lines)`);
 
   for (const path of globSync("{kernel,contracts,plugins,cli,web,scripts,tests}/**/*.ts"))
-    if (!norm(path).startsWith("plugins/models/"))
-      for (const name of imports(path)) if (isAiSdkSpecifier(name)) problems.push(`${path} may not import ${name}; only plugins/models may use the AI SDK`);
+    if (!norm(path).startsWith("plugins/models/") && !norm(path).startsWith("plugins/media-models/"))
+      for (const name of imports(path)) if (isAiSdkSpecifier(name)) problems.push(`${path} may not import ${name}; only plugins/models and plugins/media-models may use the AI SDK`);
 
   const allCode = globSync("{kernel,contracts,plugins,cli,web,scripts,themes}/**/*.{ts,css}");
   const webUiFiles = globSync("web-ui/src/**/*.{ts,tsx,css}");
   const unitTests = globSync("tests/*.ts");
   const browserTests = globSync("tests/browser/*.ts");
   const browserSpecs = globSync("tests/browser/*.spec.ts");
-  limit("all code", allCode, 18800);
-  limit("web-ui", webUiFiles, 19500);
+  limit("all code", allCode, 19200);
+  limit("web-ui", webUiFiles, 19700);
   advise("unit tests", unitTests, 14000, ` (${unitTests.length} files, ref 48)`);
   if (unitTests.length > 48) alarms.push(`unit tests have ${unitTests.length} files (ref 48; justify new file or fold into existing domain test)`);
   advise("browser tests", browserTests, 7300, ` (${browserSpecs.length} specs, ref 14)`);

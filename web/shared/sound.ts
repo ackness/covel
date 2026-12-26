@@ -7,8 +7,13 @@ const FADE_STEP_MS = 30;
 const DUCK_FACTOR = 0.25;
 const listeners = new Set<() => void>();
 const fadeTimers = new WeakMap<HTMLAudioElement, ReturnType<typeof setInterval>>();
-const notify = () => { for (const fn of listeners) fn(); };
+type ActiveSpeech = { token: symbol; audio: HTMLAudioElement; onStop?: () => void };
+let activeSpeech: ActiveSpeech | null = null;
 const clampVol = (v: number) => Math.min(1, Math.max(0, v));
+const notify = () => {
+  if (activeSpeech) activeSpeech.audio.volume = effectiveSoundVolume();
+  for (const fn of listeners) fn();
+};
 const reducedMotion = () =>
   typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const clearFade = (audio: HTMLAudioElement) => {
@@ -47,12 +52,53 @@ export function getSoundVolume(): number {
   const value = raw ? Number(raw) : NaN;
   return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0.6;
 }
+export const effectiveSoundVolume = (): number => (isSoundEnabled() ? getSoundVolume() : 0);
 export const setSoundEnabled = (enabled: boolean): void => (localStorage.setItem("soundEnabled", enabled ? "1" : "0"), notify());
 export const setSoundVolume = (volume: number): void =>
   (localStorage.setItem("soundVolume", String(Math.round(Math.min(1, Math.max(0, volume)) * 100) / 100)), notify());
 export function subscribeSoundPrefs(fn: () => void): () => void {
   listeners.add(fn);
   return () => { listeners.delete(fn); };
+}
+
+const dispatchSpeechDuck = (active: boolean) => {
+  if (typeof dispatchEvent === "function" && typeof CustomEvent === "function") {
+    dispatchEvent(new CustomEvent("covel:media-duck", { detail: { id: "covel-exclusive-speech", active } }));
+  }
+};
+
+/** Stops the active TTS narration (optionally scoped to its playback token) and releases BGM ducking cleanly. */
+export function stopExclusiveSpeech(token?: symbol): void {
+  if (!activeSpeech || (token !== undefined && activeSpeech.token !== token)) return;
+  const prev = activeSpeech;
+  activeSpeech = null;
+  prev.audio.onended = prev.audio.onerror = null;
+  prev.audio.pause(); prev.audio.removeAttribute("src"); prev.audio.load();
+  dispatchSpeechDuck(false);
+  prev.onStop?.();
+}
+
+/** Exclusive TTS slot shared by Story and Stage: never overlaps voices, tracks mute/volume live, and ducks BGM safely. */
+export function playExclusiveSpeech(
+  src: string,
+  handlers: { onEnded?: () => void; onError?: () => void; onStop?: () => void } = {},
+): { token: symbol; ready: Promise<void> } {
+  stopExclusiveSpeech();
+  const token = Symbol("speech");
+  const audio = Object.assign(new Audio(src), { volume: effectiveSoundVolume() });
+  activeSpeech = { token, audio, onStop: handlers.onStop };
+  const release = (cb?: () => void) => {
+    if (activeSpeech?.token !== token) return;
+    activeSpeech = null;
+    audio.onended = audio.onerror = null;
+    dispatchSpeechDuck(false);
+    cb?.();
+  };
+  audio.onended = () => release(handlers.onEnded);
+  audio.onerror = () => release(handlers.onError);
+  dispatchSpeechDuck(true);
+  const ready = audio.play().catch((err) => { release(); throw err; });
+  return { token, ready };
 }
 
 /** Manages one looping scene track and live one-shot sounds for an open game. */

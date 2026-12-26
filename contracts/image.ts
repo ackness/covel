@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineContract } from "#kernel";
-import { assetIdSchema } from "./assets.ts";
+import { assetIdSchema, assetTagsSchema } from "./assets.ts";
 
 export const MAX_IMAGE_PROMPT = 2000;
 export const imageSizeSchema = z.string().regex(/^\d{2,4}x\d{2,4}$/);
@@ -16,6 +16,7 @@ export const image = defineContract("image@1", {
         aspectRatio: aspectRatioSchema.optional(),
         purpose: z.string().trim().min(1).max(64).default("image"),
         label: z.string().trim().min(1).max(120).optional(),
+        tags: assetTagsSchema.optional(),
         /** When true and assets@1 supports background writes, returns the reserved asset id immediately. */
         async: z.boolean().default(false),
       }),

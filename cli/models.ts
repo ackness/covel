@@ -2,12 +2,13 @@ import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { fail } from "#kernel";
+import { assetTagsSchema } from "#contracts/assets";
 import { MAX_IMAGE_PROMPT, aspectRatioSchema, imageSizeSchema } from "#contracts/image";
-import { MAX_SPEECH_TEXT, speechFormats } from "#contracts/speech";
+import { MAX_SPEECH_INSTRUCTIONS, MAX_SPEECH_TEXT, speechFormats } from "#contracts/speech";
+import { generatePicture, synthesizeSpeech, transcribeAudio, type MediaAssetSink } from "../plugins/media-models/index.ts";
 import {
   cleanParams,
   effectiveProviderUrl,
-  generatePicture,
   modelParamsSchema,
   modelPriceSchema,
   modelsSchema,
@@ -15,9 +16,7 @@ import {
   providerTypes,
   providerUrlSchema,
   resolveProviderAuth,
-  synthesizeSpeech,
   testConnection,
-  type MediaAssetSink,
   type ModelParams,
   type ModelPrice,
   type ModelsConfig,
@@ -76,9 +75,19 @@ export const speakSchema = z.strictObject({
   text: z.string().trim().min(1).max(MAX_SPEECH_TEXT),
   voice: z.string().trim().min(1).max(64).optional(),
   format: z.enum(speechFormats).optional(),
+  emotion: z.string().trim().min(1).max(40).optional(),
+  instructions: z.string().trim().min(1).max(MAX_SPEECH_INSTRUCTIONS).optional(),
+  speed: z.number().min(0.25).max(4).optional(),
+  language: z.string().trim().min(1).max(16).optional(),
   purpose: purposeKey.default("speech"),
   gameId: z.string().trim().min(1).max(120).optional(),
   label: z.string().trim().min(1).max(120).optional(),
+});
+
+export const transcribeQuerySchema = z.strictObject({
+  language: z.string().trim().min(1).max(16).optional(),
+  prompt: z.string().trim().min(1).max(500).optional(),
+  purpose: purposeKey.default("transcribe"),
 });
 
 export const imageRequestSchema = z.strictObject({
@@ -88,6 +97,7 @@ export const imageRequestSchema = z.strictObject({
   purpose: purposeKey.default("image"),
   gameId: z.string().trim().min(1).max(120).optional(),
   label: z.string().trim().min(1).max(120).optional(),
+  tags: assetTagsSchema.optional(),
   async: z.boolean().default(true),
 });
 
@@ -308,6 +318,18 @@ export async function generateSpeechAsset(
   const input = speakSchema.parse(raw);
   const source = mediaContext(modelsPath, "No speech model is configured", options.fetch);
   return synthesizeSpeech(source, input, options);
+}
+
+/** Transcribes raw speech audio bytes using the configured transcription model, keys, and proxy. */
+export async function transcribeAudioAsset(
+  modelsPath: string | undefined,
+  audio: Uint8Array,
+  raw: z.input<typeof transcribeQuerySchema> = {},
+  options: { mime?: string; fetch?: typeof fetch; timeout?: number; signal?: AbortSignal } = {},
+) {
+  const input = transcribeQuerySchema.parse(raw);
+  const source = mediaContext(modelsPath, "No transcription model is configured", options.fetch);
+  return transcribeAudio(source, { audio, mime: options.mime, language: input.language, prompt: input.prompt, purpose: input.purpose }, options);
 }
 
 /** Generates one image for an explicit player request using configured models, keys, proxy and asset store. */

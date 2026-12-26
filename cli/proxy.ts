@@ -429,7 +429,13 @@ export function createProxyFetch(config: EffectiveProxy | undefined, options: Pr
     const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined) ?? undefined;
     signal?.throwIfAborted();
     const redirectMode = init?.redirect ?? (input instanceof Request ? input.redirect : "follow");
-    const rawBody = init?.body !== undefined ? init.body : input instanceof Request ? input.body : undefined;
+    let rawBody = init?.body !== undefined ? init.body : input instanceof Request ? input.body : undefined;
+    if (rawBody instanceof FormData && method !== "GET" && method !== "HEAD") {
+      const encoded = new Response(rawBody);
+      const ct = encoded.headers.get("content-type");
+      if (ct && !headers.has("content-type")) headers.set("content-type", ct);
+      rawBody = encoded.body;
+    }
     let body = method === "GET" || method === "HEAD" ? undefined : await readBodyBuffer(rawBody, MAX_BODY_BYTES, { onLimit: () => new TypeError("Request body exceeds buffer limit"), signal });
 
     for (let hop = 0; hop <= maxRedirects; hop++) {

@@ -239,6 +239,13 @@ test("music selects most specific track across scene and time, validates assets,
       { code: "invalid_input" },
     );
   }
+  await assert.rejects(
+    createPluginHarness({ "official.music": { tracks: [{ asset: "port/a.ogg" }, { id: "track-1", asset: "port/b.ogg" }] } }, { plugins: ["official.narrator", "official.music"] }),
+    { code: "invalid_input", message: /duplicate track id/ },
+  );
+  const unnamed = await createPluginHarness({ "official.music": { tracks: [{ asset: "port/a.ogg" }] } }, { plugins: ["official.narrator", "official.music"] });
+  assert.ok((await unnamed.game.call("music@1/register", { id: "track-1", asset: "asset-11223344", play: true })).ok);
+  assert.deepEqual((await unnamed.game.views()).find((v) => v.block.type === "sound")?.block, { type: "sound", asset: "asset-11223344", loop: true });
 });
 
 test("music@1 supports agent/player manual switch, semantic tags, one-shot cues, silence, auto return, and exposes no volume tool", async () => {

@@ -11,15 +11,17 @@ import { assets, type AssetInfo } from "#contracts/assets";
 import { MAX_IMAGE_PROMPT, image } from "#contracts/image";
 import { review } from "#contracts/review";
 import { MAX_SPEECH_TEXT, speech } from "#contracts/speech";
-import { generateImageAsset, generateSpeechAsset, saveModels } from "../cli/models.ts";
+import { transcribe } from "#contracts/transcribe";
+import { generateImageAsset, generateSpeechAsset, saveModels, transcribeAudioAsset } from "../cli/models.ts";
 import { findPacks } from "../cli/packs.ts";
 import { consent, loadPlugins, snapshot } from "../cli/plugins.ts";
 import { createProgram, loadWorld } from "../cli/program.ts";
-import { saveNetwork } from "../cli/proxy.ts";
+import { createProxyFetch, saveNetwork } from "../cli/proxy.ts";
 import { readTexts } from "../cli/texts.ts";
 import { MAX_PENDING_ASSETS, assetsPlugin, createAssetStore, detectAssetMime } from "../plugins/assets/index.ts";
+import { generatePicture, mediaModels, synthesizeSpeech, transcribeAudio } from "../plugins/media-models/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
-import { generatePicture, models, modelsSchema, synthesizeSpeech, testConnection } from "../plugins/models/index.ts";
+import { models, modelsSchema, testConnection } from "../plugins/models/index.ts";
 import narrator from "../plugins/narrator/index.ts";
 import { storageMemory } from "../plugins/storage-memory/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
@@ -375,8 +377,14 @@ test("in-kernel image@1 & speech@1: no auto-triggers, async undo/branch/close, g
     if (path.endsWith("/chat/completions")) { res.writeHead(200, { "content-type": "text/event-stream" }).end(sseDone("Mist drifts over the wooden jetty.")); return; }
     if (path.endsWith("/audio/speech")) {
       speechCalls++;
+      const body = raw.length ? JSON.parse(raw.toString("utf8")) as { instructions?: string; model?: string } : {};
+      if (body.model === "strict-tts" && body.instructions) { res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "unknown field instructions" } })); return; }
       if (stallSpeech) { speechArrived(); res.on("close", () => { if (!res.writableEnded) res.destroy(); }); return; }
       res.writeHead(200, { "content-type": "audio/wav" }).end(WAV);
+      return;
+    }
+    if (path.endsWith("/audio/transcriptions")) {
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ text: "Inspect the fourth bell.", language: "en" }));
       return;
     }
     if (path.endsWith("/images/generations")) {
@@ -397,7 +405,7 @@ test("in-kernel image@1 & speech@1: no auto-triggers, async undo/branch/close, g
   const modelsPath = join(dir, "models.json");
   saveModels(modelsPath, {
     providers: [{ name: "oai", type: "openai-compatible", url: `${mock.url}/v1` }, { name: "tts", type: "openai", url: `${mock.url}/v1` }],
-    text: { default: "oai/chat", image: "oai/img", speech: "tts/gpt-4o-mini-tts", localTts: "oai/kokoro-tts" },
+    text: { default: "oai/chat", image: "oai/img", speech: "tts/gpt-4o-mini-tts", localTts: "oai/strict-tts", transcribe: "oai/asr-flash" },
   });
   const prog = await createProgram({ games: join(dir, "games.db"), models: modelsPath, packs: join(dir, "packs") });
   clean.add(() => prog.close());
@@ -406,12 +414,43 @@ test("in-kernel image@1 & speech@1: no auto-triggers, async undo/branch/close, g
   assert.equal((await game.call("main@1/respond", { text: "Inspect the pier." })).ok, true);
   assert.deepEqual([imgCalls, speechCalls], [0, 0]);
 
-  // Explicit speech@1/speak (OpenAI + openai-compatible) and game.stop() mid-flight leaving 0 pending assets.
-  const sp1 = await game.call(speech.methods.speak ? "speech@1/speak" : "", { text: "Fog clears.", voice: "shimmer", format: "wav" });
-  const sp2 = await game.call("speech@1/speak", { text: "Bell rings.", format: "wav", purpose: "localTts" });
+  // Explicit speech@1/speak (expressive emotion + strict openai-compatible 400 fallback), transcribe@1, image tags, and game.stop() mid-flight leaving 0 pending assets.
+  const sp1 = await game.call(speech.methods.speak ? "speech@1/speak" : "", { text: "Fog clears.", voice: "shimmer", emotion: "whisper", format: "wav" });
+  const sp2 = await game.call("speech@1/speak", { text: "Bell rings.", emotion: "tense", format: "wav", purpose: "localTts" });
   assert.ok(sp1.ok && sp2.ok);
   assert.deepEqual(prog.assets.read((sp1.value as { asset: string }).asset)?.bytes, WAV);
   assert.equal(prog.assets.info((sp2.value as { asset: string }).asset)?.status, "ready");
+  const tr1 = await game.call(transcribe.methods.transcribe ? "transcribe@1/transcribe" : "", { audioBase64: WAV.toString("base64"), language: "en-US" });
+  assert.ok(tr1.ok);
+  assert.equal((tr1.value as { text: string }).text, "Inspect the fourth bell.");
+  assert.equal((await game.call("transcribe@1/transcribe", { audioBase64: Buffer.from("<svg/>").toString("base64") })).ok, false);
+  assert.equal((await game.call("transcribe@1/transcribe", { audioBase64: "not*valid!base64" })).ok, false);
+  assert.equal((await game.call("transcribe@1/transcribe", { audioBase64: WAV.toString("base64"), mime: "audio/ogg" })).ok, false);
+  const m4a = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypM4A "), Buffer.alloc(8)]);
+  const mp4Audio = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypmp42"), Buffer.from("moov....soun")]);
+  const mp4Video = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypisom"), Buffer.from("moov....vide")]);
+  assert.deepEqual([detectAssetMime(m4a)?.mime, detectAssetMime(mp4Audio)?.mime, detectAssetMime(mp4Video)], ["audio/mp4", "audio/mp4", null]);
+  const proxyFetch = createProxyFetch({ directOnly: true, noProxy: [] });
+  const trDirect = await transcribeAudio(
+    { providers: { oai: { type: "openai-compatible", url: `${mock.url}/v1` } }, text: { default: "oai/chat", transcribe: "oai/asr" } },
+    { audio: WAV, mime: "audio/wav" },
+    { fetch: proxyFetch },
+  );
+  assert.equal(trDirect.text, "Inspect the fourth bell.");
+  // Empty env var falls back cleanly to saved key (parity with plugins/models).
+  const prevEmptyEnv = process.env.COVEL_EMPTY_MEDIA_KEY_TEST;
+  process.env.COVEL_EMPTY_MEDIA_KEY_TEST = "";
+  try {
+    const trSaved = await transcribeAudio(
+      () => ({ config: { providers: { oai: { type: "openai-compatible", url: `${mock.url}/v1`, key: "COVEL_EMPTY_MEDIA_KEY_TEST" } }, text: { default: "oai/chat", transcribe: "oai/asr" } }, keys: { oai: { url: `${mock.url}/v1`, key: "saved-file-key" } } }),
+      { audio: WAV },
+    );
+    assert.equal(trSaved.text, "Inspect the fourth bell.");
+  } finally {
+    if (prevEmptyEnv === undefined) delete process.env.COVEL_EMPTY_MEDIA_KEY_TEST;
+    else process.env.COVEL_EMPTY_MEDIA_KEY_TEST = prevEmptyEnv;
+  }
+  assert.ok(mediaModels({ providers: { oai: { type: "openai-compatible", url: `${mock.url}/v1` } }, text: { default: "oai/chat" } }).provides.has("transcribe@1"));
 
   stallSpeech = true;
   const cancellingSpeech = game.call("speech@1/speak", { text: "Cancel mid-flight" });
@@ -481,6 +520,7 @@ test("web /assets, /image, and /speech enforce auth, CSRF, MIME/length caps, pub
   const mock = await startMockHttp(clean, async (req, res) => {
     if (req.url?.endsWith("/images/generations")) { await new Promise((r) => setTimeout(r, 25)); res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ b64_json: TINY_PNG.toString("base64") }] })); return; }
     if (req.url?.endsWith("/audio/speech")) { res.writeHead(200, { "content-type": "audio/wav" }).end(WAV); return; }
+    if (req.url?.endsWith("/audio/transcriptions")) { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ text: "Listen to the tide bell.", language: "en" })); return; }
     res.writeHead(404).end();
   });
 
@@ -523,10 +563,19 @@ test("web /assets, /image, and /speech enforce auth, CSRF, MIME/length caps, pub
   assert.equal((await fetch(`${web.base}/assets/${upId}`, { method: "DELETE", headers: auth })).status, 200);
   assert.equal((await fetch(`${web.base}/assets/${upId}`, { headers: auth })).status, 404);
 
-  // 3. Configure image + speech -> auth, CSRF, validation, 202 async image + 200 speech + /assets serving + publicMode 403.
-  saveModels(modelsPath, { providers: [{ name: "oai", type: "openai", url: `${mock.url}/v1` }], text: { default: "oai/m", image: "oai/gpt-image-1", speech: "oai/tts-1" } });
+  // 3. Configure image + speech + transcribe -> auth, CSRF, validation, 202 async image (with tags) + 200 speech + 200 transcribe + /assets serving + publicMode 403.
+  saveModels(modelsPath, { providers: [{ name: "oai", type: "openai", url: `${mock.url}/v1` }], text: { default: "oai/m", image: "oai/gpt-image-1", speech: "oai/tts-1", transcribe: "oai/whisper-1" } });
   const s1 = (await web.get("/start", auth)).body;
-  assert.deepEqual([s1.hasImage, s1.hasSpeech], [true, true]);
+  assert.deepEqual([s1.hasImage, s1.hasSpeech, s1.hasTranscribe], [true, true, true]);
+  const wavBody = new Uint8Array(WAV);
+  assert.equal((await fetch(`${web.base}/transcribe`, { method: "POST", headers: { "content-type": "audio/wav" }, body: wavBody })).status, 401);
+  assert.equal((await fetch(`${web.base}/transcribe`, { method: "POST", headers: { ...auth, "content-type": "audio/wav", "sec-fetch-site": "cross-site" }, body: wavBody })).status, 403);
+  assert.equal((await fetch(`${web.base}/transcribe`, { method: "POST", headers: { ...auth, "content-type": "audio/wav" }, body: Buffer.from("<svg/>") })).status, 400);
+  assert.equal((await fetch(`${pub.base}/transcribe`, { method: "POST", headers: { "content-type": "audio/wav" }, body: wavBody })).status, 403);
+  const trHttp = await fetch(`${web.base}/transcribe?language=en`, { method: "POST", headers: { ...auth, "content-type": "audio/wav" }, body: wavBody });
+  assert.equal(trHttp.status, 200);
+  assert.equal(((await trHttp.json()) as { text: string }).text, "Listen to the tide bell.");
+  assert.equal((await transcribeAudioAsset(modelsPath, WAV, { language: "en" })).text, "Listen to the tide bell.");
 
   for (const [path, validBody, badBodies] of [
     ["/image", { prompt: "Hi" }, [{ prompt: "   " }, { prompt: "a".repeat(MAX_IMAGE_PROMPT + 1) }, { prompt: "Hi", size: "bad" }]],
@@ -540,9 +589,10 @@ test("web /assets, /image, and /speech enforce auth, CSRF, MIME/length caps, pub
   const pubStart = (await pub.get("/start")).body;
   assert.deepEqual([pubStart.hasImage, pubStart.hasSpeech], [false, false]);
 
-  const img202 = await web.post("/image", { prompt: "Harbour lantern.", gameId: "g-1" }, auth);
+  const img202 = await web.post("/image", { prompt: "Harbour lantern.", tags: ["stage", "backdrop"], gameId: "g-1" }, auth);
   assert.deepEqual([img202.status, img202.body.pending, img202.body.model], [202, true, "oai/gpt-image-1"]);
   for (let i = 0; i < 40 && (await web.get(`/assets/${img202.body.asset}/info`, auth)).body.status === "pending"; i++) await new Promise((r) => setTimeout(r, 25));
+  assert.deepEqual(store.info(img202.body.asset)?.tags, ["stage", "backdrop"]);
   const servedImg = await fetch(`${web.base}/assets/${img202.body.asset}`, { headers: auth });
   assert.deepEqual([servedImg.status, servedImg.headers.get("content-type"), Buffer.from(await servedImg.arrayBuffer())], [200, "image/png", TINY_PNG]);
 

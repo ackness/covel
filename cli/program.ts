@@ -12,6 +12,7 @@ import { assetIdSchema } from "#contracts/assets";
 import { assetsPlugin, createAssetStore, type AssetStore } from "../plugins/assets/index.ts";
 import { createDebugStore, debugPlugin } from "../plugins/debug-jsonl/index.ts";
 import { modelDemo } from "../plugins/model-demo/index.ts";
+import { mediaModels } from "../plugins/media-models/index.ts";
 import { models } from "../plugins/models/index.ts";
 import { isPostgresUrl, storagePostgres } from "../plugins/storage-postgres/index.ts";
 import { storageSqlite } from "../plugins/storage-sqlite/index.ts";
@@ -78,25 +79,24 @@ export async function createProgram(options: { games: string; models?: string; d
     while (bgJobs.size > 0) await Promise.allSettled([...bgJobs]);
   };
   let closePromise: Promise<void> | undefined;
-  const modelPlugin = models(
-    () => {
-      const current = readModelsConfig(options.models);
-      if (!current) return {};
-      return {
-        config: current,
-        keys: options.models ? readSavedKeys(options.models) : {},
-        fetch: resolveProxyFetch(options.models),
-        scrub: createProxyScrubber(options.models),
-      };
-    },
-    { fallback: modelDemo(), assets, shutdownSignal: shutdown.signal, trackJob },
-  );
+  const readModelSource = () => {
+    const current = readModelsConfig(options.models);
+    if (!current) return {};
+    return {
+      config: current,
+      keys: options.models ? readSavedKeys(options.models) : {},
+      fetch: resolveProxyFetch(options.models),
+      scrub: createProxyScrubber(options.models),
+    };
+  };
+  const modelPlugin = models(readModelSource, { fallback: modelDemo() });
+  const mediaPlugin = mediaModels(readModelSource, { assets, shutdownSignal: shutdown.signal, trackJob });
   const assemble = async () => {
     const packs = findPacks(options);
     const { plugins, texts } = await loadPlugins(packs, trustGames);
     for (const [folder, error] of packs.errors) console.error(`${folder}: ${error}`);
     for (const { id, problem } of packs.plugins.values()) if (problem) console.error(`${id}: ${problem}`);
-    const kernel = createKernel({ texts, plugins: [store, assetsHost, debugHost, modelPlugin, ...plugins] });
+    const kernel = createKernel({ texts, plugins: [store, assetsHost, debugHost, modelPlugin, mediaPlugin, ...plugins] });
     return { kernel, packs };
   };
   const { kernel, packs } = await assemble();
@@ -213,25 +213,56 @@ const isAssetRef = (v: unknown): v is string => typeof v === "string" && assetId
 const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === "object" && !Array.isArray(v));
 const mapRef = (o: unknown, key: string, fn: (id: string) => string) => (isObj(o) && isAssetRef(o[key]) ? { ...o, [key]: fn(o[key]) } : o);
 const mapPropArr = (o: Record<string, unknown>, key: string, fn: (item: unknown) => unknown) => (Array.isArray(o[key]) ? { [key]: o[key].map(fn) } : {});
+function mapRecordValues(o: unknown, fn: (v: unknown) => unknown): unknown {
+  if (!isObj(o)) return o;
+  return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fn(v)]));
+}
 function mapPluginSettings(settings: unknown, fn: (id: string) => string): unknown {
   if (!isObj(settings)) return settings;
   const out = { ...settings }, sc = out["official.scene"], lo = out["official.lore"], mu = out["official.music"];
-  const mapSub = (k: string) => (item: unknown) => { const x = mapRef(item, "image", fn); return isObj(x) ? { ...x, ...mapPropArr(x, k, (e) => mapRef(e, "image", fn)) } : x; };
-  if (isObj(sc)) out["official.scene"] = { ...sc, ...mapPropArr(sc, "places", mapSub("images")), ...mapPropArr(sc, "cast", mapSub("expressions")) };
+  const mapPlace = (item: unknown) => {
+    const x = mapRef(mapRef(item, "image", fn), "foreground", fn);
+    return isObj(x) ? { ...x, ...mapPropArr(x, "images", (e) => mapRef(mapRef(e, "image", fn), "foreground", fn)) } : x;
+  };
+  const mapCast = (item: unknown) => {
+    const x = mapRef(item, "image", fn);
+    return isObj(x) ? { ...x, ...mapPropArr(x, "expressions", (e) => mapRef(e, "image", fn)) } : x;
+  };
+  if (isObj(sc)) out["official.scene"] = { ...sc, ...mapPropArr(sc, "places", mapPlace), ...mapPropArr(sc, "cast", mapCast) };
   if (isObj(lo)) out["official.lore"] = { ...lo, ...mapPropArr(lo, "entries", (e) => mapRef(e, "image", fn)) };
   if (isObj(mu)) out["official.music"] = { ...mu, ...mapPropArr(mu, "tracks", (t) => mapRef(t, "asset", fn)) };
   return out;
 }
+const mapSceneChange = (key: string, value: unknown, fn: (id: string) => string): Json => {
+  if (key === "placeMedia") return mapRecordValues(value, (v) => mapRef(mapRef(v, "backdrop", fn), "foreground", fn)) as Json;
+  if (key === "castMedia") {
+    return mapRecordValues(value, (v) => {
+      const x = mapRef(v, "image", fn);
+      return isObj(x) && isObj(x.expressions) ? { ...x, expressions: mapRecordValues(x.expressions, (e) => (isAssetRef(e) ? fn(e) : e)) } : x;
+    }) as Json;
+  }
+  return value as Json;
+};
 const mapStepAssets = (steps: Step[], fn: (id: string) => string): Step[] => steps.map((step) => {
   const { name, input } = step.call, res = step.result;
   const call = name === "kernel@1/change" && isObj(input)
     ? { ...step.call, input: { ...input, ...(input.add !== undefined && { add: mapPluginSettings(input.add, fn) }), ...(input.set !== undefined && { set: mapPluginSettings(input.set, fn) }) } as Json }
-    : name.startsWith("assets@1/") ? { ...step.call, input: mapRef(input, "id", fn) as Json } : step.call;
+    : name === "scene@1/setMedia" && isObj(input)
+      ? { ...step.call, input: mapRef(mapRef(mapRef(input, "backdrop", fn), "foreground", fn), "image", fn) as Json }
+      : name === "music@1/register" && isObj(input)
+        ? { ...step.call, input: mapRef(input, "asset", fn) as Json }
+        : name.startsWith("assets@1/") ? { ...step.call, input: mapRef(input, "id", fn) as Json } : step.call;
   const result = (name === "image@1/generate" || name === "speech@1/speak" ? mapRef(res, "asset", fn) : name.startsWith("assets@1/") ? mapRef(res, "id", fn)
-    : name === "scene@1/current" && isObj(res) ? { ...(mapRef(res, "backdrop", fn) as Record<string, unknown>), ...mapPropArr(res, "present", (p) => mapRef(p, "image", fn)) } : res) as Json;
+    : name === "scene@1/current" && isObj(res) ? { ...(mapRef(mapRef(res, "backdrop", fn), "foreground", fn) as Record<string, unknown>), ...mapPropArr(res, "present", (p) => mapRef(p, "image", fn)) }
+      : name === "music@1/current" && isObj(res) ? mapRef(res, "asset", fn) : res) as Json;
   return {
     ...step, call, result,
-    changes: step.changes.map((c) => (c.plugin === "kernel" && c.key === "settings" ? { ...c, value: mapPluginSettings(c.value, fn) as Json } : c)),
+    changes: step.changes.map((c) =>
+      c.plugin === "kernel" && c.key === "settings" ? { ...c, value: mapPluginSettings(c.value, fn) as Json }
+        : c.plugin === "official.scene" && (c.key === "placeMedia" || c.key === "castMedia") ? { ...c, value: mapSceneChange(c.key, c.value, fn) }
+          : c.plugin === "official.music" && c.key === "runtimeTracks" && Array.isArray(c.value) ? { ...c, value: c.value.map((t) => mapRef(t, "asset", fn)) as Json }
+            : c,
+    ),
     shows: step.shows.map((s) => {
       if (s.block.type === "sound") return isAssetRef(s.block.asset) ? { ...s, block: { ...s.block, asset: fn(s.block.asset) } } : s;
       if (s.block.type !== "card") return s;
@@ -285,7 +316,7 @@ export async function forkGame(kernel: Kernel, packs: Packs, gameId: string, opt
       const cloneAsset = (oldId: string) => {
         const blob = opts.assets!.read(oldId);
         if (!blob) return undefined;
-        const created = opts.assets!.put({ kind: blob.info.kind, mime: blob.info.mime, data: blob.bytes, label: blob.info.label, gameId: newId });
+        const created = opts.assets!.put({ kind: blob.info.kind, mime: blob.info.mime, data: blob.bytes, label: blob.info.label, ...(blob.info.tags ? { tags: blob.info.tags } : {}), gameId: newId });
         return (clonedAssets.push(created.id), created.id);
       };
       for (const oldId of forkRefs) { const nextId = cloneAsset(oldId); if (nextId) rewrite.set(oldId, nextId); }

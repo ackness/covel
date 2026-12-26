@@ -30,9 +30,10 @@ async function makeGame(kernel: ReturnType<typeof createKernel>, id = "g1", extr
   return game;
 }
 
-async function callOk(game: Game, name: string, input: Json = null) {
+async function callOk(game: Game, name: string, input: Json = null): Promise<unknown> {
   const res = await game.call(name, input);
   assert.deepEqual(res.ok ? null : res.error, null);
+  return res.ok ? res.value : undefined;
 }
 
 const storyTexts = (game: Game) =>
@@ -243,6 +244,37 @@ test("forkGame isolates assets, rolls back on failure, and rewrites contract/sce
   assert.equal(shows[1]?.block.type === "card" && shows[1].block.media?.src, "https://example.com/ref");
   assert.deepEqual(assets.read(clonedClipAudio.id)?.bytes, TINY_WAV);
   assert.deepEqual(assets.read(clonedClipThumb.id)?.bytes, TINY_PNG);
+
+  // Runtime scene@1/setMedia (backdrop + foreground + cast) and music@1/register assets & tags are isolated across forkGame.
+  const rtKernel = mkKernel([modelDemo()]);
+  const rtGame = await rtKernel.create({
+    id: "rt-media-orig", main: "official.narrator", plugins: ["official.narrator", "official.scene", "official.music"],
+    origin: { world: "mistport", extensions: [] },
+    settings: {
+      "official.narrator": { world: "Pier." },
+      "official.scene": { places: [{ id: "pier", name: "Pier" }], cast: [{ id: "su", name: "Su" }], start: { place: "pier", present: ["su"] } },
+      "official.music": { tracks: [] },
+    },
+  });
+  await rtGame.resume();
+  const bgA = assets.put({ kind: "image", mime: "image/png", data: TINY_PNG, label: "RtBg", tags: ["stage", "bg"], gameId: rtGame.id });
+  const fgA = assets.put({ kind: "image", mime: "image/png", data: TINY_PNG, label: "RtFg", tags: ["stage", "fg"], gameId: rtGame.id });
+  const suA = assets.put({ kind: "image", mime: "image/png", data: TINY_PNG, label: "RtSu", tags: ["sprite"], gameId: rtGame.id });
+  const bgmA = assets.put({ kind: "audio", mime: "audio/wav", data: TINY_WAV, label: "RtBgm", tags: ["ambient"], gameId: rtGame.id });
+  await callOk(rtGame, "scene@1/setMedia", { place: "pier", backdrop: bgA.id, foreground: fgA.id });
+  await callOk(rtGame, "scene@1/setMedia", { person: "su", portrait: suA.id });
+  await callOk(rtGame, "music@1/register", { id: "rt-theme", asset: bgmA.id, loop: true, play: true });
+  const rtFork = await forkGame(rtKernel, packs, rtGame.id, { assets });
+  await rtKernel.remove(rtGame.id);
+  for (const id of [bgA.id, fgA.id, suA.id, bgmA.id]) assets.delete(id);
+  const openedRt = await rtKernel.open(rtFork.id);
+  const scState = (await callOk(openedRt, "scene@1/current", null)) as { backdrop?: string; foreground?: string; present: { image?: string }[] };
+  const muState = (await callOk(openedRt, "music@1/current", null)) as { asset?: string };
+  for (const [oldId, nextId, wantTag] of [[bgA.id, scState.backdrop, "bg"], [fgA.id, scState.foreground, "fg"], [suA.id, scState.present[0]?.image, "sprite"], [bgmA.id, muState.asset, "ambient"]] as const) {
+    assert.ok(nextId && nextId !== oldId, `fork must remap ${oldId}`);
+    assert.ok(assets.read(nextId), `cloned asset ${nextId} must remain readable`);
+    assert.ok(assets.info(nextId)?.tags?.includes(wantTag), `cloned asset ${nextId} must keep tag ${wantTag}`);
+  }
 });
 
 test("HTTP POST /games/:id/fork works in local and public modes with auth, validation, assets, and quota caps", async (t) => {

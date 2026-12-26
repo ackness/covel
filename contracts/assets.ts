@@ -110,10 +110,18 @@ export const ALLOWED_MEDIA_MIMES: Readonly<Record<string, { kind: AssetKind; ext
   "audio/wav": { kind: "audio", ext: "wav" },
   "audio/ogg": { kind: "audio", ext: "ogg" },
   "audio/webm": { kind: "audio", ext: "webm" },
+  "audio/mp4": { kind: "audio", ext: "m4a" },
 };
 
 const hasBytesAt = (b: Uint8Array, off: number, seq: readonly number[]): boolean =>
   off + seq.length <= b.length && seq.every((v, i) => b[off + i] === v);
+const containsBytes = (b: Uint8Array, seq: readonly number[]): boolean => {
+  const limit = b.length - seq.length;
+  for (let i = 0; i <= limit; i++) if (hasBytesAt(b, i, seq)) return true;
+  return false;
+};
+const MP4_SOUN = [0x73, 0x6f, 0x75, 0x6e] as const;
+const MP4_VIDE = [0x76, 0x69, 0x64, 0x65] as const;
 
 function isMpegFrameAt(b: Uint8Array, off: number): boolean {
   return off + 4 <= b.length && b[off] === 0xff && (b[off + 1]! & 0xe0) === 0xe0 && (b[off + 1]! & 0x18) !== 0x08 &&
@@ -131,6 +139,11 @@ export function detectMediaMime(b: Uint8Array): { mime: string; kind: AssetKind;
     if (hasBytesAt(b, 8, [0x57, 0x41, 0x56, 0x45])) return hit("audio/wav");
   }
   if (hasBytesAt(b, 0, [0x4f, 0x67, 0x67, 0x53])) return hit("audio/ogg");
+  if (b.length >= 12 && hasBytesAt(b, 4, [0x66, 0x74, 0x79, 0x70]) && !containsBytes(b, MP4_VIDE)) {
+    const isM4a = hasBytesAt(b, 8, [0x4d, 0x34, 0x41, 0x20]);
+    const isMp4 = hasBytesAt(b, 8, [0x6d, 0x70, 0x34, 0x32]) || hasBytesAt(b, 8, [0x69, 0x73, 0x6f, 0x6d]) || hasBytesAt(b, 8, [0x6d, 0x70, 0x34, 0x31]);
+    if (isM4a || (isMp4 && containsBytes(b, MP4_SOUN))) return hit("audio/mp4");
+  }
   if (hasBytesAt(b, 0, [0x1a, 0x45, 0xdf, 0xa3])) {
     const end = Math.min(b.length, 64) - 4;
     for (let i = 4; i <= end; i++) if (hasBytesAt(b, i, [0x77, 0x65, 0x62, 0x6d])) return hit("audio/webm");

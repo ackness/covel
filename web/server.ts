@@ -11,7 +11,8 @@ import {
   DEFAULT_TRUSTED_SOURCES, addTrustedSource, commitPreparedPack, downloadCatalogPack, downloadGitHubPack, fetchCatalog,
   listInstalledPacks, packSlugSchema, prepareUpdatePack, prepareZipPack, readTrustedSources, removeInstalledPack, removeTrustedSource,
 } from "../cli/install.ts";
-import { describeModels, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, readSavedKeys, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema } from "../cli/models.ts";
+import { MAX_TRANSCRIBE_BYTES } from "#contracts/transcribe";
+import { describeModels, generateImageAsset, generateSpeechAsset, imageRequestSchema, readModelsConfig, readSavedKeys, saveModels, saveModelsSchema, speakSchema, testModelConnection, testModelSchema, transcribeAudioAsset } from "../cli/models.ts";
 import { describe, describePlugins, hasPlayerMeta, missing, packFile, required, validateThemeSettings, type Packs, type ThemeSettingSpec } from "../cli/packs.ts";
 import { extensionOf, forkGame, freshId, loadExtension, loadWorld, originSchema, restore, saidIn, save } from "../cli/program.ts";
 import { createProxyScrubber, describeNetwork, resolveProxyFetch, saveNetwork, saveNetworkSchema } from "../cli/proxy.ts";
@@ -405,6 +406,7 @@ export function createWeb(options: WebOptions) {
       ...(canAuthorWorlds ? { canAuthorWorlds: true } : {}),
       worlds: describeWorlds(language), games, hasModel,
       hasSpeech: !visitors && !modelConfigError && Boolean(modelConfig.text.speech) && Boolean(assets) && Boolean(modelsPath),
+      hasTranscribe: !visitors && !modelConfigError && Boolean(modelConfig.text.transcribe) && Boolean(modelsPath),
       hasImage: !visitors && !modelConfigError && Boolean(modelConfig.text.image) && Boolean(assets) && Boolean(modelsPath),
       models: modelConfig.text, modelConfig, ...(modelConfigError ? { modelConfigError } : {}),
       network: !visitors && modelsPath ? describeNetwork(modelsPath) : describeNetwork(undefined, {}),
@@ -545,7 +547,12 @@ export function createWeb(options: WebOptions) {
         if (url.pathname === "/models") {
           if (!modelsPath) throw fail("not_allowed", "Models file is not configured");
           const modelConfig = saveModels(modelsPath, await body(request, saveModelsSchema));
-          return sendJson(response, { ok: true, modelConfig, hasSpeech: Boolean(modelConfig.text.speech) && Boolean(assets), hasImage: Boolean(modelConfig.text.image) && Boolean(assets) });
+          return sendJson(response, {
+            ok: true, modelConfig,
+            hasSpeech: Boolean(modelConfig.text.speech) && Boolean(assets),
+            hasTranscribe: Boolean(modelConfig.text.transcribe),
+            hasImage: Boolean(modelConfig.text.image) && Boolean(assets),
+          });
         }
         return sendJson(response, await testModelConnection(modelsPath, await body(request, testModelSchema), { fetch: options.testFetch }));
       }
@@ -560,6 +567,19 @@ export function createWeb(options: WebOptions) {
         if (id === "retention") return sendJson(response, { ok: true, retention: debugStore.setRetention(await body(request, debugRetentionSchema)) });
         debugStore.clear((await body(request, debugClearSchema)).game);
         return sendJson(response, { ok: true });
+      }
+      if (request.method === "POST" && url.pathname === "/transcribe") {
+        denyPublic();
+        if (!modelsPath) throw fail("unavailable", "Models file is not configured");
+        const audioBytes = await rawBody(request, MAX_TRANSCRIBE_BYTES);
+        const mime = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() || undefined;
+        const query = {
+          ...(url.searchParams.get("language") ? { language: url.searchParams.get("language")! } : {}),
+          ...(url.searchParams.get("prompt") ? { prompt: url.searchParams.get("prompt")! } : {}),
+          ...(url.searchParams.get("purpose") ? { purpose: url.searchParams.get("purpose")! } : {}),
+        };
+        const res = await trackMediaJob(response, true, (signal) => transcribeAudioAsset(modelsPath, audioBytes, query, { mime, fetch: options.testFetch, signal }));
+        return sendJson(response, { ok: true, text: res.text, model: res.model, ...(res.language ? { language: res.language } : {}) });
       }
       if (request.method === "POST" && (url.pathname === "/speech" || url.pathname === "/image")) {
         denyPublic();

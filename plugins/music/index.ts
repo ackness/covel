@@ -19,6 +19,13 @@ const trackSchema = z.strictObject({
 });
 const settings = z.strictObject({
   tracks: z.array(trackSchema).default([]).meta({ description: "Background music tracks matched by scene place, mood, time of day, or tags", grows: true }),
+}).superRefine(({ tracks }, issue) => {
+  const seen = new Set<string>();
+  tracks.forEach((t, i) => {
+    const id = (t.id ?? `track-${i + 1}`).trim().toLowerCase();
+    if (seen.has(id)) issue.addIssue({ code: "custom", message: `duplicate track id "${id}"` });
+    seen.add(id);
+  });
 });
 type Track = z.infer<typeof trackSchema>;
 const state = {
@@ -32,14 +39,14 @@ type C = Ctx<typeof uses, typeof state, typeof settings>;
 const same = (a: string | null | undefined, b: string) => Boolean(a && a.trim().toLowerCase() === b.trim().toLowerCase());
 const trackId = (track: Track, idx: number) => track.id ?? `track-${idx + 1}`;
 async function allTracks(ctx: C): Promise<Track[]> {
+  const base: Track[] = ctx.settings.tracks.map((t, i) => ({ ...t, id: trackId(t, i) }));
   const extra = await ctx.state.get("runtimeTracks");
-  if (!extra.length) return ctx.settings.tracks;
-  const out = [...ctx.settings.tracks];
+  if (!extra.length) return base;
   for (const t of extra) {
-    const idx = t.id ? out.findIndex((o) => same(o.id, t.id!)) : -1;
-    if (idx >= 0) out[idx] = t; else out.push(t);
+    const idx = t.id ? base.findIndex((o) => same(o.id, t.id!)) : -1;
+    if (idx >= 0) base[idx] = t; else base.push(t);
   }
-  return out;
+  return base;
 }
 
 function pickTrack(tracks: readonly Track[], now: { place?: string | null; placeName?: string; mood?: string | null; time?: string | null }) {

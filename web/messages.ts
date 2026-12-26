@@ -177,6 +177,7 @@ export type Start = {
   games: GameSummary[];
   hasModel: boolean;
   hasSpeech: boolean;
+  hasTranscribe: boolean;
   hasImage: boolean;
   models: Record<string, string>;
   modelConfig: ModelsView;
