@@ -2,7 +2,7 @@ import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
-import { FocusRestorer, OverlayTracker } from "@/state/overlays.tsx";
+import { FocusRestorer, guardCloseAutoFocus, OverlayTracker } from "@/state/overlays.tsx";
 
 export function Dialog({ ...props }: ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
@@ -33,6 +33,7 @@ export function DialogContent({
   children,
   showClose = true,
   closeLabel,
+  onCloseAutoFocus,
   ...props
 }: ComponentProps<typeof DialogPrimitive.Content> & { showClose?: boolean; closeLabel: string }) {
   return (
@@ -46,6 +47,7 @@ export function DialogContent({
           "covel-dialog fixed left-1/2 top-1/2 z-[var(--z-dialog)] flex max-h-[88dvh] w-[min(94vw,42rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-[var(--shadow-lg)]",
           className,
         )}
+        onCloseAutoFocus={(e) => guardCloseAutoFocus(e, onCloseAutoFocus)}
         {...props}
       >
         {children}

@@ -156,6 +156,35 @@ test("Onboarding wizard (non-blocking 3-step + skip model once configured), Ctrl
   assert.doesNotMatch(mdText, /<[a-z!/]/i);
   await page.locator('[data-slot="toast"]', { hasText: "Story exported as Markdown." }).waitFor({ state: "visible" });
 
+  // Chained overlay close: opening Settings from Ctrl+K CommandPalette must keep focus inside Settings (not yanked back to composer), and Escape restores focus cleanly.
+  const composer = page.locator('[data-slot="composer"] textarea');
+  await composer.focus();
+  await page.keyboard.press("Control+k");
+  await palette.waitFor({ state: "visible" });
+  await search.fill("preferences");
+  await palette.locator('[data-slot="command-palette-item"]', { hasText: "Settings" }).waitFor({ state: "visible" });
+  await page.keyboard.press("Enter");
+  await palette.waitFor({ state: "detached" });
+  const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+  await settingsDialog.waitFor({ state: "visible" });
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  assert.equal(
+    await settingsDialog.evaluate((el) => el.contains(document.activeElement)),
+    true,
+    "focus must stay inside newly opened Settings dialog after CommandPalette unmounts",
+  );
+  await page.keyboard.press("Escape");
+  await settingsDialog.waitFor({ state: "detached" });
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  assert.equal(
+    await page.evaluate(() => {
+      const a = document.activeElement;
+      return Boolean(a && a !== document.body && a !== document.documentElement);
+    }),
+    true,
+    "closing Settings via Escape must restore focus instead of dropping to BODY",
+  );
+
   await assertNoOverflow(page, "shell ux desktop");
   await assertClean();
 });

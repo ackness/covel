@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { Alert } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { cn } from "@/lib/utils";
-import { FocusRestorer, OverlayTracker } from "@/state/overlays.tsx";
+import { FocusRestorer, guardCloseAutoFocus, OverlayTracker } from "@/state/overlays.tsx";
 
 export type ConfirmOptions = {
   title: string;
@@ -47,6 +47,7 @@ export function ConfirmDialog({
         <AlertDialog.Overlay data-slot="confirm-overlay" className="covel-overlay fixed inset-0 z-[var(--z-confirm)] bg-[var(--scrim)] backdrop-blur-[2px]" />
         <AlertDialog.Content
           data-slot="confirm-dialog"
+          onCloseAutoFocus={(e) => guardCloseAutoFocus(e)}
           className={cn(
             "covel-dialog fixed left-1/2 top-1/2 z-[var(--z-confirm)] flex w-[min(92vw,28rem)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-lg border border-border bg-popover p-5 text-popover-foreground shadow-[var(--shadow-lg)]",
           )}

@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
-import { FocusRestorer, OverlayTracker } from "@/state/overlays.tsx";
+import { FocusRestorer, guardCloseAutoFocus, OverlayTracker } from "@/state/overlays.tsx";
 
 export function Sheet({ ...props }: ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="sheet" {...props} />;
@@ -51,6 +51,7 @@ export function SheetContent({
   className,
   children,
   closeLabel,
+  onCloseAutoFocus,
   ...props
 }: ComponentProps<typeof DialogPrimitive.Content> & VariantProps<typeof sheetVariants> & { closeLabel: string }) {
   return (
@@ -58,7 +59,7 @@ export function SheetContent({
       <OverlayTracker />
       <FocusRestorer />
       <SheetOverlay />
-      <DialogPrimitive.Content data-slot="sheet-content" className={cn(sheetVariants({ side }), className)} {...props}>
+      <DialogPrimitive.Content data-slot="sheet-content" className={cn(sheetVariants({ side }), className)} onCloseAutoFocus={(e) => guardCloseAutoFocus(e, onCloseAutoFocus)} {...props}>
         {children}
         <DialogPrimitive.Close
           data-slot="sheet-close"

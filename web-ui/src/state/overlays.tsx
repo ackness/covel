@@ -54,6 +54,17 @@ export function OverlayTracker(): null {
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** Suppresses Radix deferred close auto-focus when focus has already moved outside the closing overlay. */
+export function guardCloseAutoFocus(event: Event, userHandler?: (event: Event) => void): void {
+  userHandler?.(event);
+  if (event.defaultPrevented) return;
+  const active = document.activeElement;
+  const closing = event.currentTarget instanceof Node ? event.currentTarget : null;
+  if (active instanceof HTMLElement && active.isConnected && active !== document.body && active !== document.documentElement && (!closing || !closing.contains(active))) {
+    event.preventDefault();
+  }
+}
+
 /**
  * Captures active focus before Radix FocusScope runs and restores it on close if focus drops to BODY.
  * Falls back to the nearest still-open Dialog/Sheet (or `#main-content`) when triggered from an unmounted menu item.
@@ -63,7 +74,7 @@ export function FocusRestorer(): null {
   const mountedRef = useRef(false);
   if (openerRef.current === undefined) {
     const active = document.activeElement;
-    openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+    openerRef.current = active instanceof HTMLElement && active !== document.body && active !== document.documentElement ? active : null;
   }
   useEffect(() => {
     mountedRef.current = true;
@@ -73,7 +84,7 @@ export function FocusRestorer(): null {
       const restore = () => {
         if (mountedRef.current) return;
         const active = document.activeElement;
-        if (active && active !== document.body) return;
+        if (active && active !== document.body && active !== document.documentElement) return;
         if (opener?.isConnected) {
           opener.focus({ preventScroll: true });
           return;
