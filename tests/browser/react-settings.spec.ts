@@ -21,6 +21,7 @@ import {
   selectRadixOption,
   startMockAiServer,
   startServer,
+  waitUntil,
 } from "./harness.ts";
 
 let browser: Browser;
@@ -196,11 +197,11 @@ test("desktop dark & light: React Settings dialog covers General, Appearance (5 
   await dialog.locator('[data-slot="action-bar"]').getByRole("button", { name: "Test connection" }).click();
   await dialog.getByText("Connected").waitFor({ state: "visible" });
   await dialog.getByRole("button", { name: "Save" }).click();
-  await page.waitForFunction(async () => {
-    const res = await fetch("/start");
-    const data = (await res.json()) as { hasModel?: boolean };
-    return Boolean(data.hasModel);
-  });
+  await waitUntil(
+    () => page.evaluate(async () => Boolean(((await (await fetch("/start")).json()) as { hasModel?: boolean }).hasModel)),
+    15_000,
+    "hasModel",
+  );
   const savedModelsJson = JSON.parse(await readFile(server.modelsPath, "utf8")) as {
     providers: Record<string, unknown>;
     text: Record<string, string>;

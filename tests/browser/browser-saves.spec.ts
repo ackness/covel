@@ -22,6 +22,7 @@ import {
   startServer,
   undo,
   waitForState,
+  waitUntil,
   type DemoServer,
 } from "./harness.ts";
 
@@ -68,18 +69,23 @@ async function clearIdbSaves(page: Page): Promise<void> {
 }
 
 async function waitForIdb(page: Page, minSteps: number, matchId?: string, needle?: string): Promise<void> {
-  await page.waitForFunction(async ({ target, id, text }: { target: number; id?: string; text?: string }) => {
-    const db = await new Promise<IDBDatabase>((res, rej) => {
-      const r = indexedDB.open("covel-browser-saves", 1);
-      r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("saves")) r.result.createObjectStore("saves", { keyPath: "id" }); };
-      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-    });
-    try {
-      const list = await new Promise<SaveRow[]>((res, rej) => { const q = db.transaction("saves", "readonly").objectStore("saves").getAll(); q.onsuccess = () => res(q.result as SaveRow[]); q.onerror = () => rej(q.error); });
-      const active = list.filter((r) => !r.deleted);
-      return active.length === 1 && (!id || active[0]!.id === id) && active[0]!.stepCount >= target && (!text || JSON.stringify(active[0]!.save ?? "").includes(text));
-    } finally { db.close(); }
-  }, { target: minSteps, id: matchId, text: needle });
+  await waitUntil(
+    () =>
+      page.evaluate(async ({ target, id, text }: { target: number; id?: string; text?: string }) => {
+        const db = await new Promise<IDBDatabase>((res, rej) => {
+          const r = indexedDB.open("covel-browser-saves", 1);
+          r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("saves")) r.result.createObjectStore("saves", { keyPath: "id" }); };
+          r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+        });
+        try {
+          const list = await new Promise<SaveRow[]>((res, rej) => { const q = db.transaction("saves", "readonly").objectStore("saves").getAll(); q.onsuccess = () => res(q.result as SaveRow[]); q.onerror = () => rej(q.error); });
+          const active = list.filter((r) => !r.deleted);
+          return active.length === 1 && (!id || active[0]!.id === id) && active[0]!.stepCount >= target && (!text || JSON.stringify(active[0]!.save ?? "").includes(text));
+        } finally { db.close(); }
+      }, { target: minSteps, id: matchId, text: needle }),
+    15_000,
+    `IDB(${matchId ?? "any"},>=${minSteps},${needle ?? "*"})`,
+  );
 }
 
 const serverGames = (page: Page) => page.evaluate(async () => ((await (await fetch("/start")).json()) as { games: { id: string; title?: string }[] }).games);

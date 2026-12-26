@@ -301,6 +301,16 @@ export async function toggleColorMode(page: Page): Promise<void> {
   await page.locator(`${nav} button:has(svg.lucide-sun, svg.lucide-moon)`).click();
 }
 
+/** Polls an async predicate until true or throws on timeout (unlike `page.waitForFunction`, which treats any returned Promise as truthy). */
+export async function waitUntil(check: () => Promise<boolean>, timeoutMs = 15_000, label = "condition"): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for ${label}`);
+}
+
 export async function waitForState(page: Page, states: string | readonly string[]): Promise<string> {
   const allowed = Array.isArray(states) ? states : [states];
   const handle = await page.waitForFunction(

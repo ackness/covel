@@ -15,6 +15,7 @@ import {
   startDemoGame,
   startMockAiServer,
   waitForState,
+  waitUntil,
   type DemoServer,
 } from "./harness.ts";
 
@@ -54,20 +55,25 @@ async function startPublicKeyFixture(t: TestContext) {
 }
 
 async function waitForIdbText(page: Page, needle: string): Promise<void> {
-  await page.waitForFunction(async (text: string) => {
-    const db = await new Promise<IDBDatabase>((res, rej) => {
-      const r = indexedDB.open("covel-browser-saves", 1);
-      r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("saves")) r.result.createObjectStore("saves", { keyPath: "id" }); };
-      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-    });
-    try {
-      const list = await new Promise<Array<{ deleted?: boolean; save?: unknown }>>((res, rej) => {
-        const q = db.transaction("saves", "readonly").objectStore("saves").getAll();
-        q.onsuccess = () => res(q.result as Array<{ deleted?: boolean; save?: unknown }>); q.onerror = () => rej(q.error);
-      });
-      return list.some((r) => !r.deleted && JSON.stringify(r.save ?? "").includes(text));
-    } finally { db.close(); }
-  }, needle);
+  await waitUntil(
+    () =>
+      page.evaluate(async (text: string) => {
+        const db = await new Promise<IDBDatabase>((res, rej) => {
+          const r = indexedDB.open("covel-browser-saves", 1);
+          r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("saves")) r.result.createObjectStore("saves", { keyPath: "id" }); };
+          r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+        });
+        try {
+          const list = await new Promise<Array<{ deleted?: boolean; save?: unknown }>>((res, rej) => {
+            const q = db.transaction("saves", "readonly").objectStore("saves").getAll();
+            q.onsuccess = () => res(q.result as Array<{ deleted?: boolean; save?: unknown }>); q.onerror = () => rej(q.error);
+          });
+          return list.some((r) => !r.deleted && JSON.stringify(r.save ?? "").includes(text));
+        } finally { db.close(); }
+      }, needle),
+    15_000,
+    `IDB(${needle})`,
+  );
 }
 
 async function applyVisitorModelApi(page: Page, url: string, apiKey: string): Promise<void> {

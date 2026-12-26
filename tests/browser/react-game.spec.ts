@@ -17,6 +17,7 @@ import {
   toggleColorMode,
   undo,
   waitForState,
+  waitUntil,
 } from "./harness.ts";
 
 let browser: Browser;
@@ -249,12 +250,23 @@ test("Concurrent ordinary rewrite stale-head conflict, same-game language switch
   await finishSetupChoices(pub.page);
   await sendAnswer(pub.page, "I am Ash");
   await sendAnswer(pub.page, "Before adjust recovery");
-  await pub.page.waitForFunction(async () => {
-    const db = await new Promise<IDBDatabase>((res, rej) => { const r = indexedDB.open("covel-browser-saves", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-    const rows = await new Promise<Array<{ deleted?: boolean; save?: unknown }>>((res, rej) => { const q = db.transaction("saves", "readonly").objectStore("saves").getAll(); q.onsuccess = () => res(q.result as Array<{ deleted?: boolean; save?: unknown }>); q.onerror = () => rej(q.error); });
-    db.close();
-    return rows.some((r) => !r.deleted && JSON.stringify(r.save ?? "").includes("Before adjust recovery"));
-  });
+  await waitUntil(
+    () =>
+      pub.page.evaluate(async () => {
+        const db = await new Promise<IDBDatabase>((res, rej) => {
+          const r = indexedDB.open("covel-browser-saves", 1);
+          r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("saves")) r.result.createObjectStore("saves", { keyPath: "id" }); };
+          r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+        });
+        try {
+          if (!db.objectStoreNames.contains("saves")) return false;
+          const rows = await new Promise<Array<{ deleted?: boolean; save?: unknown }>>((res, rej) => { const q = db.transaction("saves", "readonly").objectStore("saves").getAll(); q.onsuccess = () => res(q.result as Array<{ deleted?: boolean; save?: unknown }>); q.onerror = () => rej(q.error); });
+          return rows.some((r) => !r.deleted && JSON.stringify(r.save ?? "").includes("Before adjust recovery"));
+        } finally { db.close(); }
+      }),
+    15_000,
+    "IDB(Before adjust recovery)",
+  );
 
   await pub.page.locator(".story .said-edit").last().click();
   const pubForm = pub.page.locator('form[data-slot="composer"]');

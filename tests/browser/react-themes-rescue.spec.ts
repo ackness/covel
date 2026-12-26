@@ -9,7 +9,7 @@ import type { Browser } from "playwright";
 import { createProgram } from "../../cli/program.ts";
 import { createWeb } from "../../web/server.ts";
 import { createPublicVisitors } from "../../web/visitors.ts";
-import { VIEWPORTS, assertNoOverflow, launchBrowser, openPage } from "./harness.ts";
+import { VIEWPORTS, assertNoOverflow, launchBrowser, openPage, waitUntil } from "./harness.ts";
 
 let browser: Browser;
 
@@ -805,20 +805,28 @@ test("Codex cutover regressions: dirty leave guard on save/branch switch (#4), s
   await pub.page.locator('[data-slot="home-hero"]').getByRole("button", { name: "Begin" }).click();
   await pub.page.waitForFunction(() => location.hash.startsWith("#/mistport-") && document.documentElement.dataset.state === "idle");
   const oldId = await pub.page.evaluate(() => decodeURIComponent(location.hash.slice(2)));
-  await pub.page.waitForFunction(async (id) => {
-    const db = await new Promise<IDBDatabase>((res, rej) => {
-      const req = indexedDB.open("covel-browser-saves", 1);
-      req.onsuccess = () => res(req.result);
-      req.onerror = () => rej(req.error);
-    });
-    const rec = await new Promise<unknown>((res, rej) => {
-      const req = db.transaction("saves", "readonly").objectStore("saves").get(id);
-      req.onsuccess = () => res(req.result);
-      req.onerror = () => rej(req.error);
-    });
-    db.close();
-    return Boolean(rec);
-  }, oldId);
+  await waitUntil(
+    () =>
+      pub.page.evaluate(async (id) => {
+        const db = await new Promise<IDBDatabase>((res, rej) => {
+          const req = indexedDB.open("covel-browser-saves", 1);
+          req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains("saves")) req.result.createObjectStore("saves", { keyPath: "id" }); };
+          req.onsuccess = () => res(req.result);
+          req.onerror = () => rej(req.error);
+        });
+        try {
+          if (!db.objectStoreNames.contains("saves")) return false;
+          const rec = await new Promise<unknown>((res, rej) => {
+            const req = db.transaction("saves", "readonly").objectStore("saves").get(id);
+            req.onsuccess = () => res(req.result);
+            req.onerror = () => rej(req.error);
+          });
+          return Boolean(rec);
+        } finally { db.close(); }
+      }, oldId),
+    15_000,
+    `IDB(${oldId})`,
+  );
 
   // Set save-scoped Ink & Mist on oldId while keeping global theme as Studio.
   await pub.page.locator('[data-slot="desktop-rail"] [data-slot="settings-trigger"]').click();
