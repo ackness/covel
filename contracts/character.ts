@@ -34,6 +34,16 @@ export const character = defineContract("character@1", {
       effect: "write",
       callers: ["player"],
     },
+    describe: {
+      description: "Submit structured character details (or skip) to finish creation and begin the story.",
+      input: z.object({
+        fields: z.record(z.string(), z.string().max(400)).default({}),
+        skip: z.boolean().default(false),
+      }),
+      output: z.null(),
+      effect: "write",
+      callers: ["player"],
+    },
     attributes: {
       description: "Current attribute scores and modifiers for this character.",
       input: z.null(),

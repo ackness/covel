@@ -1,0 +1,25 @@
+{
+  "fields": [
+    { "id": "name", "label": "Name", "placeholder": "e.g. Chen An, Sam, or what coworkers call you" },
+    { "id": "look", "label": "Gear & bearing", "placeholder": "e.g. Damp hi-vis transit jacket, badge clipped to collar, pocket torch" },
+    { "id": "note", "label": "What is on your mind", "placeholder": "e.g. Who is waiting above the river, or what you suspect about Wharf Street" }
+  ],
+  "presets": [
+    {
+      "label": "Quick start: Sam Chen (off-duty line technician)",
+      "fields": {
+        "name": "Sam Chen",
+        "look": "Damp reflective transit jacket, insulation tape and a small torch in the pocket",
+        "note": "Knows Line 4's pump rooms and cross-passages by heart and refuses to panic the car"
+      }
+    },
+    {
+      "label": "Quick start: Lin Zhou (steady night-shift inspector)",
+      "fields": {
+        "name": "Lin Zhou",
+        "look": "Dark shell jacket over a clipped station pass, eyes always checking gauges first",
+        "note": "Distrusts Control's vague assurances and wants eyes on the real water line"
+      }
+    }
+  ]
+}

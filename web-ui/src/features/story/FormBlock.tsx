@@ -762,8 +762,8 @@ export function FormBlock({
         <h2 className="break-words text-xs font-semibold tracking-tight text-foreground">{block.title}</h2>
       ) : null}
 
-      <div className="flex min-w-0 flex-col gap-2">
-        {block.fields.map((field) => {
+      <div className={cn("min-w-0", !block.inline && numberFields.length === 0 && block.fields.length >= 2 ? "grid grid-cols-1 gap-2 sm:grid-cols-2" : "flex flex-col gap-2")}>
+        {block.fields.map((field, idx) => {
           if (field.kind === "number") {
             const dom = domains.get(field.name)!;
             const val = Number(values[field.name] ?? field.value);
@@ -796,7 +796,8 @@ export function FormBlock({
             );
           }
 
-          return renderNonNumberField(field);
+          const spanFull = !block.inline && numberFields.length === 0 && block.fields.length % 2 === 1 && idx === block.fields.length - 1;
+          return spanFull ? <div key={field.name} className="min-w-0 sm:col-span-2">{renderNonNumberField(field)}</div> : renderNonNumberField(field);
         })}
       </div>
 

@@ -1,0 +1,25 @@
+{
+  "fields": [
+    { "id": "name", "label": "Name", "placeholder": "e.g. Ewan, Sera, or a borderland name" },
+    { "id": "look", "label": "Gear & mark", "placeholder": "e.g. Mud-splashed wool cloak, brass storm lamp, scar across the knuckles" },
+    { "id": "note", "label": "Oath or past", "placeholder": "e.g. Why you answered the bell, or who you promised to bring back" }
+  ],
+  "presets": [
+    {
+      "label": "Quick start: Ewan (quiet borderland wanderer)",
+      "fields": {
+        "name": "Ewan",
+        "look": "Travel-worn grey cloak, notched shortblade at the belt, mud dried to the boots",
+        "note": "Heard rumors of Greyreed's extinguished lamp and came to learn what sings beneath the hill"
+      }
+    },
+    {
+      "label": "Quick start: Sera (sharp-eyed lamp seeker)",
+      "fields": {
+        "name": "Sera",
+        "look": "Heavy navy wool coat, hooded brass lantern, charcoal smudges on her fingertips",
+        "note": "Determined to bring Lampkeeper Ysolde out alive before the ancient vigil fails for good"
+      }
+    }
+  ]
+}

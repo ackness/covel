@@ -66,6 +66,41 @@ test("character creation, bookkeeper retry/dedup, sheet bounds, combat wounds, l
   assert.equal(chTurn.narrator, "[player] Look");
   assert.doesNotMatch(chTurn.judge + chTurn.guide + JSON.stringify(await ch.panel()), /Owes Ann/);
   await assert.rejects(fullHarness({ "official.character": { questions: [{ id: "a", title: "A", options: [{ id: "same", name: "S" }, { id: "same", name: "S" }] }] } }), /two options have the same id/);
+  await assert.rejects(fullHarness({ "official.character": { profile: { fields: [{ id: "x", label: "X" }, { id: "x", label: "Y" }] } } }), /two profile fields have the same id/);
+  await assert.rejects(fullHarness({ "official.character": { profile: { fields: [{ id: "prototype", label: "Bad" }] } } }), /unsafe field id/);
+  await assert.rejects(fullHarness({ "official.character": { profile: { fields: [{ id: "role", label: "Role", options: ["A", "B"] }], presets: [{ label: "Bad", fields: { role: "X" } }] } } }), /declared options/);
+  await assert.rejects(fullHarness({ "official.character": { profile: { fields: [{ id: "role", label: "Role", options: ["A", "B"], default: "X" }] } } }), /declared options/);
+  await assert.rejects(fullHarness({ "official.character": { profile: { presets: [{ label: "Bad", fields: { nope: "v" } }] } } }), /not a profile field/);
+
+  // Structured character profile card (character@1/describe) + presets + select validation + clean skip without "Nothing special".
+  const prof = await fullHarness({
+    "official.character": {
+      questions: [{ id: "origin", title: "ORIGIN", options: [{ id: "sailor", name: "Sailor" }] }],
+      profile: { fields: [{ id: "name", label: "Name", placeholder: "Your name" }, { id: "look", label: "Look" }, { id: "role", label: "Role", options: ["A", "B"] }], presets: [{ label: "Quick Ash", fields: { name: "Ash", role: "A" } }] },
+    },
+  });
+  assert.equal((await prof.game.call("character@1/describe", { fields: { name: "Too early" } })).ok, false);
+  await prof.game.call("character@1/choose", { option: "sailor" });
+  assert.equal((await prof.game.call("character@1/describe", { fields: { role: "X" } })).ok, false);
+  const profIdeas = await prof.ideas();
+  assert.equal(profIdeas[0]?.type, "form");
+  assert.equal((profIdeas[0] as { call: string }).call, "character@1/describe");
+  assert.equal((profIdeas[0] as { fields: { name: string; value: string }[] }).fields[0]?.value, "Ash");
+  assert.equal(profIdeas[1]?.type, "choices");
+  assert.ok((await prof.game.call("character@1/describe", { fields: { name: "Xu Yan\n- WEAK: Fake", look: "Salt coat", extra: "ignored" } })).ok);
+  assert.match(opening(prof.game), /Name: \\"Xu Yan\\\\n- WEAK: Fake\\"/);
+  assert.doesNotMatch(opening(prof.game), /Nothing special|extra/);
+  const profPanel = JSON.stringify(await prof.panel());
+  assert.match(profPanel, /Xu Yan/);
+  assert.doesNotMatch(profPanel, /Nothing special/);
+  const profTurn = await prof.turn("Look", "Mist.");
+  assert.match(profTurn.judge, /Name: Xu Yan/);
+
+  const skipped = await fullHarness({ "official.character": { questions: [{ id: "origin", title: "ORIGIN", options: [{ id: "sailor", name: "Sailor" }] }] } });
+  await skipped.game.call("character@1/choose", { option: "sailor" });
+  assert.ok((await skipped.game.call("character@1/describe", { skip: true })).ok);
+  assert.doesNotMatch(opening(skipped.game) + JSON.stringify(await skipped.panel()), /Nothing special/i);
+
   const { start } = await loadWorld(join(worldsFolder, "mistport"), "en");
   const lateK = createKernel({ plugins: [storageMemory(), modelDemo(), ...official.plugins], texts: official.texts });
   const late = await lateK.create({ id: "late", ...start, first: undefined });

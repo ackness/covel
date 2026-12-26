@@ -1,0 +1,25 @@
+{
+  "fields": [
+    { "id": "name", "label": "Name", "placeholder": "e.g. Xu Yan, Ash, or your harbor call-name" },
+    { "id": "look", "label": "Appearance & habit", "placeholder": "e.g. Salt-stained oilskin coat, brass pencil tucked behind one ear" },
+    { "id": "note", "label": "Secret or motive", "placeholder": "e.g. What you owe Guildmaster Qi, or why the fourth bell unsettles you" }
+  ],
+  "presets": [
+    {
+      "label": "Quick start: Xu Yan (cautious archive clerk)",
+      "fields": {
+        "name": "Xu Yan",
+        "look": "Charcoal oilskin coat, faint tide-mark on one wrist, worn brass ledger pencil",
+        "note": "Determined to uncover what really led Guildmaster Qi down into the Undertow"
+      }
+    },
+    {
+      "label": "Quick start: Ah Chao (harbor-wise drifter)",
+      "fields": {
+        "name": "Ah Chao",
+        "look": "Faded canvas jacket dusted with sea salt, quiet footsteps and watchful eyes",
+        "note": "Owes Guildmaster Qi an old debt and trusts harbor whispers over Council decrees"
+      }
+    }
+  ]
+}

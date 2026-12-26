@@ -32,6 +32,7 @@
   "settings": {
     "official.character": {
       "questions": { "file": { "en": "character.en.json", "zh": "character.zh.json" } },
+      "profile": { "file": { "en": "character-profile.en.json", "zh": "character-profile.zh.json" } },
       "attributes": { "file": { "en": "attributes.en.json", "zh": "attributes.zh.json" } },
       "pointBuy": { "budget": 27, "costs": [0, 1, 2, 3, 4, 5, 7, 9], "exact": true }
     },

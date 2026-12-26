@@ -16,17 +16,51 @@ const optionSchema = z.strictObject({
   items: z.array(z.strictObject({ name: z.string(), about: z.string().default(""), count: z.int().min(1).default(1) })).default([]).describe("Belongings gained when chosen"),
 });
 const questionSchema = z.strictObject({ id: z.string(), title: z.string(), options: z.array(optionSchema).min(1) });
+const safeFieldId = z.string().min(1).max(32).refine((k) => !(k in {}) && k !== "prototype", "unsafe field id");
+const profileFieldSchema = z.strictObject({
+  id: safeFieldId,
+  label: z.string().min(1).max(40),
+  placeholder: z.string().max(120).optional(),
+  default: z.string().max(200).optional(),
+  options: z.array(z.string().min(1).max(60)).min(1).max(12).optional(),
+});
+const profilePresetSchema = z.strictObject({
+  label: z.string().min(1).max(60),
+  fields: z.record(z.string(), z.string().max(200)),
+});
+const profileSchema = z.strictObject({
+  fields: z.array(profileFieldSchema).min(1).max(6).optional(),
+  presets: z.array(profilePresetSchema).max(4).optional(),
+});
+const DEFAULT_FIELD_IDS = ["name", "look", "note"] as const;
 const settings = z
   .strictObject({
     questions: z.array(questionSchema).default([]).describe("Asked in order before the story begins"),
     attributes: z.array(attributeSchema).default([]).describe("Character attributes available for checks and combat"),
     pointBuy: pointBuySchema.optional().describe("Starting point-buy allocation rules for attributes"),
+    profile: profileSchema.optional().describe("Optional structured character creation card fields and quick-start presets"),
   })
-  .superRefine(({ questions, attributes, pointBuy }, issue) => {
+  .superRefine(({ questions, attributes, pointBuy, profile }, issue) => {
     const ids = questions.flatMap(({ options }) => options.map(({ id }) => id));
     if (new Set(ids).size !== ids.length) issue.addIssue({ code: "custom", message: "two options have the same id" });
     const problem = checkPointBuySetup(attributes, pointBuy);
     if (problem) issue.addIssue({ code: "custom", message: problem });
+    const fieldIds = profile?.fields?.map((f) => f.id) ?? [...DEFAULT_FIELD_IDS];
+    if (new Set(fieldIds).size !== fieldIds.length) issue.addIssue({ code: "custom", message: "two profile fields have the same id" });
+    const fieldMap = new Map((profile?.fields ?? []).map((f) => [f.id, f]));
+    for (const f of profile?.fields ?? []) {
+      if (f.options && f.default?.trim() && !f.options.includes(f.default.trim())) {
+        issue.addIssue({ code: "custom", message: `default for profile field "${f.id}" must be one of its declared options` });
+      }
+    }
+    const allowed = new Set(fieldIds);
+    for (const preset of profile?.presets ?? []) {
+      for (const [key, value] of Object.entries(preset.fields)) {
+        if (!allowed.has(key)) issue.addIssue({ code: "custom", message: `preset field "${key}" is not a profile field` });
+        const opts = fieldMap.get(key)?.options;
+        if (opts && value.trim() && !opts.includes(value.trim())) issue.addIssue({ code: "custom", message: `preset field "${key}" must be one of its declared options` });
+      }
+    }
   });
 
 const uses = { kernel, items: every(items), listeners: every(changes) };
@@ -37,13 +71,34 @@ const state = {
   alloc: z.record(z.string(), z.int()).nullable().default(null),
   /** True once starting point buy has been committed. */
   allocated: z.boolean().default(false),
-  /** What the player says about their character; with it the story begins. */
+  /** Structured character profile submitted via character@1/describe; null when unused or pending. */
+  profile: z.record(z.string(), z.string()).nullable().default(null),
+  /** What the player says about their character; non-null once creation finishes. */
   words: z.string().nullable().default(null),
 };
 type C = Ctx<typeof uses, typeof state, typeof settings>;
 
 const line = (title: string, { name, about }: z.infer<typeof optionSchema>) => `- ${title}: ${name}${about && ` (${about})`}`;
 const attrValue = (attr: Attribute, val: number) => (attr.formula === "score" ? `${val} (${signed(attributeMod(attr, val))})` : String(val));
+type ProfileField = z.infer<typeof profileFieldSchema>;
+
+function profileFieldsOf(ctx: C): ProfileField[] {
+  return ctx.settings.profile?.fields ?? [
+    { id: "name", label: ctx.t("field_name"), placeholder: ctx.t("field_name_hint"), default: ctx.t("field_name_default") },
+    { id: "look", label: ctx.t("field_look"), placeholder: ctx.t("field_look_hint"), default: ctx.t("field_look_default") },
+    { id: "note", label: ctx.t("field_note"), placeholder: ctx.t("field_note_hint"), default: ctx.t("field_note_default") },
+  ];
+}
+
+function profileEntries(fields: readonly ProfileField[], stored: Record<string, string> | null): [string, string][] {
+  if (!stored) return [];
+  const out: [string, string][] = [];
+  for (const f of fields) {
+    const val = stored[f.id]?.trim();
+    if (val) out.push([f.label, val]);
+  }
+  return out;
+}
 
 /** What was answered, what attribute scores hold, and what creation step is open. */
 async function current(ctx: C) {
@@ -56,7 +111,7 @@ async function current(ctx: C) {
   const scores = Object.fromEntries(attributes.map((a) => [a.id, stored?.[a.id] ?? a.base]));
   const allocated = await ctx.state.get("allocated");
   const buying = Boolean(asked && !open && attributes.length > 0 && pointBuy && pointBuy.budget > 0 && !allocated);
-  return { asked: asked !== null, chosen, answers, open, scores, buying, pointBuy, attributes, words: await ctx.state.get("words") };
+  return { asked: asked !== null, chosen, answers, open, scores, buying, pointBuy, attributes, profile: await ctx.state.get("profile"), words: await ctx.state.get("words") };
 }
 
 /** Asks what the world wants to know about the player's character and then lets the story begin. */
@@ -113,6 +168,24 @@ export default definePlugin({ id: "official.character", uses, state, settings })
       await ctx.show({ type: "text", text: { key: "describe" } });
       return null;
     },
+    async describe({ fields: submitted, skip }, ctx) {
+      const { asked, open, buying, words } = await current(ctx);
+      if (!asked || open || buying || words !== null) throw fail("not_allowed", "Character profile is not open");
+      const defs = profileFieldsOf(ctx), cleaned: Record<string, string> = {};
+      if (!skip) {
+        for (const f of defs) {
+          const val = submitted[f.id]?.trim();
+          if (!val) continue;
+          if (f.options && !f.options.includes(val)) throw fail("invalid_input", `${f.id} must be one of its declared options`);
+          cleaned[f.id] = val.slice(0, 400);
+        }
+      }
+      await ctx.state.set("profile", cleaned);
+      await ctx.state.set("words", "");
+      const filled = profileEntries(defs, cleaned);
+      if (filled.length > 0) await ctx.show({ type: "text", text: filled.map(([label, val]) => `${label}: ${val}`).join(" | ") });
+      return ctx.use.kernel.handoff({ data: { reason: "start" } });
+    },
     attributes: async (_, ctx) => {
       const { attributes, scores } = await current(ctx);
       return attributes.map((a) => ({ id: a.id, name: a.name, value: scores[a.id]!, mod: attributeMod(a, scores[a.id]!), min: a.min, max: a.max, kinds: a.kinds }));
@@ -126,25 +199,32 @@ export default definePlugin({ id: "official.character", uses, state, settings })
   })
   .provide(facts, {
     async tell(_, ctx): Promise<Record<string, string>> {
-      const { answers, words, attributes, scores } = await current(ctx);
+      const { answers, profile, words, attributes, scores } = await current(ctx);
       if (words === null) return {};
-      const list = answers.map(({ title, option }) => `${line(title, option)}${option.tell && `. ${option.tell}`}`).join("\n");
+      const details = [
+        ...profileEntries(profileFieldsOf(ctx), profile).map(([label, val]) => `- ${label}: ${JSON.stringify(val)}`),
+        ...answers.map(({ title, option }) => `${line(title, option)}${option.tell && `. ${option.tell}`}`),
+      ].join("\n");
+      const characterText = words
+        ? ctx.t("tell", { list: details, words: JSON.stringify(words) })
+        : details ? ctx.t("tell_structured", { list: details }) : "";
       return {
-        character: ctx.t("tell", { list, words: JSON.stringify(words) }),
+        ...(characterText && { character: characterText }),
         ...(attributes.length > 0 && { "character/attributes": ctx.t("attributes_tell", { list: attributes.map((a) => `${a.name}: ${attrValue(a, scores[a.id]!)}`).join(", ") }) }),
       };
     },
     async check(_, ctx) {
-      const { answers, attributes, scores } = await current(ctx);
+      const { answers, profile, attributes, scores } = await current(ctx);
+      const entries = profileEntries(profileFieldsOf(ctx), profile).map(([label, val]) => `- ${label}: ${val.replace(/\s+/g, " ")}`);
       return [
-        ...(answers.length > 0 ? [ctx.t("list"), ...answers.map(({ title, option }) => line(title, option))] : []),
+        ...(entries.length > 0 || answers.length > 0 ? [ctx.t("list"), ...entries, ...answers.map(({ title, option }) => line(title, option))] : []),
         ...(attributes.length > 0 ? [ctx.t("attributes_list"), ...attributes.map((a) => `- ${a.id}: ${a.name} ${attrValue(a, scores[a.id]!)}${a.about ? ` (${a.about})` : ""}`)] : []),
       ].join("\n");
     },
   })
   .provide(view, {
     async show(_, ctx) {
-      const { asked, answers, open, buying, pointBuy, attributes, scores, words } = await current(ctx);
+      const { asked, answers, open, buying, pointBuy, attributes, scores, profile, words } = await current(ctx);
       if (!asked) return [];
       const at = (place: "focus" | "ideas", block: BlockInput) => ({ place, block });
       if (open) return [
@@ -159,8 +239,28 @@ export default definePlugin({ id: "official.character", uses, state, settings })
           submit: { key: "finish_allocate" },
         })];
       }
-      if (words === null) return [at("ideas", { type: "choices", options: [{ label: { key: "nothing" }, call: "main@1/respond", input: { text: ctx.t("nothing") } }] })];
-      const rows = [...answers.map(({ title, option }) => ({ name: title, value: option.name })), ...attributes.map((a) => ({ name: a.name, value: attrValue(a, scores[a.id]!), share: (scores[a.id]! - a.min) / (a.max - a.min) }))];
-      return [{ place: "panel" as const, block: { type: "card" as const, title: { key: "title" }, text: words, rows } }];
+      if (words === null) {
+        const defaults = ctx.settings.profile?.presets?.[0]?.fields ?? {};
+        const fields = profileFieldsOf(ctx).map((f) => {
+          const value = f.default ?? defaults[f.id] ?? "";
+          return f.options
+            ? { kind: "select" as const, name: f.id, label: f.label, value: value || f.options[0]!, options: f.options.map((v) => ({ value: v, label: v })) }
+            : { kind: "text" as const, name: f.id, label: f.label, value, ...(f.placeholder ? { placeholder: f.placeholder } : {}) };
+        });
+        const quick = [
+          ...(ctx.settings.profile?.presets ?? []).map((p) => ({ label: p.label, call: "character@1/describe", input: { fields: p.fields } })),
+          { label: { key: "skip_start" }, call: "character@1/describe", input: { skip: true } },
+        ];
+        return [
+          at("ideas", { type: "form", title: { key: "profile_title" }, submit: { key: "profile_submit" }, call: "character@1/describe", nest: "fields", fields }),
+          at("ideas", { type: "choices", options: quick }),
+        ];
+      }
+      const rows = [
+        ...profileEntries(profileFieldsOf(ctx), profile).map(([name, value]) => ({ name, value })),
+        ...answers.map(({ title, option }) => ({ name: title, value: option.name })),
+        ...attributes.map((a) => ({ name: a.name, value: attrValue(a, scores[a.id]!), share: (scores[a.id]! - a.min) / (a.max - a.min) })),
+      ];
+      return [{ place: "panel" as const, block: { type: "card" as const, title: { key: "title" }, ...(words ? { text: words } : {}), rows } }];
     },
   });

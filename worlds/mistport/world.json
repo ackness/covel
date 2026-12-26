@@ -37,6 +37,12 @@
           "en": "character.en.json",
           "zh": "character.zh.json"
         }
+      },
+      "profile": {
+        "file": {
+          "en": "character-profile.en.json",
+          "zh": "character-profile.zh.json"
+        }
       }
     },
     "official.narrator": {
