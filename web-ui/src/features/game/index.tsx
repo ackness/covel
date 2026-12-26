@@ -105,7 +105,7 @@ export default function GameView({ encodedId, isStudio = false }: { encodedId: s
     setDraft(next);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     infoRef.current = info;
   }, [info]);
 

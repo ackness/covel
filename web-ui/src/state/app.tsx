@@ -170,11 +170,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     const data = res.data;
     if (data.publicMode) {
+      await syncBrowserGames(data);
+      if (seq !== loadSeq.current) return null;
       const lost = syncPublicModelFlag(data.hasModel);
       if (lost) setModelLost(true);
       else if (data.hasModel) setModelLost(false);
-      await syncBrowserGames(data);
-      if (seq !== loadSeq.current) return null;
     }
     setOffline(false);
     setInfo(data);

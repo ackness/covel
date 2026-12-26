@@ -39,7 +39,7 @@ let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(async () => { await browser?.close(); });
 
-type SaveRow = { id: string; title?: string; stepCount: number; rev: number; aliases?: string[]; deleted?: boolean };
+type SaveRow = { id: string; title?: string; stepCount: number; rev: number; aliases?: string[]; deleted?: boolean; save?: unknown };
 
 async function readIdbSaves(page: Page, includeDeleted = false): Promise<SaveRow[]> {
   return page.evaluate((allFlag: boolean) => new Promise((resolve, reject) => {
@@ -67,8 +67,8 @@ async function clearIdbSaves(page: Page): Promise<void> {
   }));
 }
 
-async function waitForIdb(page: Page, minSteps: number, matchId?: string): Promise<void> {
-  await page.waitForFunction(async ({ target, id }: { target: number; id?: string }) => {
+async function waitForIdb(page: Page, minSteps: number, matchId?: string, needle?: string): Promise<void> {
+  await page.waitForFunction(async ({ target, id, text }: { target: number; id?: string; text?: string }) => {
     const db = await new Promise<IDBDatabase>((res, rej) => {
       const r = indexedDB.open("covel-browser-saves", 1);
       r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("saves")) r.result.createObjectStore("saves", { keyPath: "id" }); };
@@ -77,9 +77,9 @@ async function waitForIdb(page: Page, minSteps: number, matchId?: string): Promi
     try {
       const list = await new Promise<SaveRow[]>((res, rej) => { const q = db.transaction("saves", "readonly").objectStore("saves").getAll(); q.onsuccess = () => res(q.result as SaveRow[]); q.onerror = () => rej(q.error); });
       const active = list.filter((r) => !r.deleted);
-      return active.length === 1 && (!id || active[0]!.id === id) && active[0]!.stepCount >= target;
+      return active.length === 1 && (!id || active[0]!.id === id) && active[0]!.stepCount >= target && (!text || JSON.stringify(active[0]!.save ?? "").includes(text));
     } finally { db.close(); }
-  }, { target: minSteps, id: matchId });
+  }, { target: minSteps, id: matchId, text: needle });
 }
 
 const serverGames = (page: Page) => page.evaluate(async () => ((await (await fetch("/start")).json()) as { games: { id: string; title?: string }[] }).games);
@@ -163,7 +163,7 @@ test("public mode auto-saves, downloads, restores on Home/mid-session/rewrite (i
   const mid = await openApp(t, { browser, server, viewport: VIEWPORTS.desktop, allowHttpErrors: true });
   await startDemoGame(mid.page, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   await sendAnswer(mid.page, "Original line to edit");
-  await waitForIdb(mid.page, 3);
+  await waitForIdb(mid.page, 3, undefined, "Original line to edit");
   const midForm = mid.page.locator('form[data-slot="composer"]');
   const idBeforeRewrite = mid.page.url().split("#/")[1]!;
   await mid.page.locator(".said-edit").last().click();
@@ -494,7 +494,7 @@ test("Hardening: no-Web-Locks IDB lease & rev/rename/delete races, quota live/of
   await startDemoGame(qPage, { world: "Mistport: Quiet Fog", intro: "I am Ash" });
   await sendAnswer(qPage, "Turn saved in IDB");
   const qId = qPage.url().split("#/")[1]!;
-  await waitForIdb(qPage, 3);
+  await waitForIdb(qPage, 3, qId, "Turn saved in IDB");
 
   await qPage.evaluate(() => { (window as unknown as { __forceQuota?: boolean }).__forceQuota = true; });
   await sendAnswer(qPage, "Latest turn after quota");
@@ -585,7 +585,7 @@ test("Hardening: no-Web-Locks IDB lease & rev/rename/delete races, quota live/of
   await finishSetupChoices(phone.page);
   await sendAnswer(phone.page, "\u67e5\u770b\u6808\u6865\u4e0a\u7684\u98ce\u706f");
   const origPhoneUrl = phone.page.url();
-  await waitForIdb(phone.page, 2);
+  await waitForIdb(phone.page, 2, undefined, "\u67e5\u770b\u6808\u6865\u4e0a\u7684\u98ce\u706f");
   await phone.context.clearCookies();
   await sendAnswer(phone.page, "\u6cbf\u7740\u7801\u5934\u5411\u949f\u5854\u8d70\u53bb");
   assert.notEqual(phone.page.url(), origPhoneUrl);
@@ -667,7 +667,7 @@ test("public idle eviction (maxVisitors: 1), server restart auto-restore, missed
   await form.locator('button[type="submit"]').click();
   await a.page.waitForFunction((oldId) => location.hash.slice(2) !== oldId && document.documentElement.dataset.state === "idle" && [...document.querySelectorAll(".story .said-text")].some((n) => n.textContent === "Unsent note before idle"), firstId);
   const resumedId = a.page.url().split("#/")[1]!;
-  await waitForIdb(a.page, 3);
+  await waitForIdb(a.page, 3, resumedId, "Unsent note before idle");
 
   // Ordinary server restart on same port auto-restores without player action.
   await new Promise<void>((res, rej) => { web.close((err) => (err ? rej(err) : res())); web.closeAllConnections(); });
